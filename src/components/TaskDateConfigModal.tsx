@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
 import { MAX_RECURRING_INTERVAL } from '../services/recurringTasks';
-import { resolveLogicalDate } from '../utils/logicalDate';
+import { parseStrictDateInput, resolveLogicalDate } from '../utils/logicalDate';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import {
   MAX_SAFE_PROGRESS_VALUE,
@@ -99,9 +99,12 @@ const SELECT_POPUP_STYLES = {
   popup: { root: { zIndex: NESTED_POPUP_Z_INDEX } },
 } as const;
 
+const MIN_HOUR_PROGRESS_VALUE = 0.02;
+
 function resolveTodayDayjs(logicalToday?: string, dayStartHour?: number): dayjs.Dayjs {
-  if (logicalToday && dayjs(logicalToday).isValid()) {
-    return dayjs(logicalToday).startOf('day');
+  const parsed = logicalToday ? parseStrictDateInput(logicalToday) : null;
+  if (parsed) {
+    return parsed.startOf('day');
   }
   return resolveLogicalDate(undefined, dayStartHour);
 }
@@ -132,7 +135,8 @@ function deriveAutoProjectStatus(
     );
   }
 
-  if (value?.startDate && today.isBefore(dayjs(value.startDate), 'day')) {
+  const parsedStart = value?.startDate ? parseStrictDateInput(value.startDate) : null;
+  if (parsedStart && today.isBefore(parsedStart, 'day')) {
     return 'not_started';
   }
 
@@ -277,22 +281,22 @@ function toFormValues(
 
   return {
     dateMode: mode,
-    singleDate: value?.startDate ? dayjs(value.startDate) : mode === 'single' ? today : undefined,
-    rangeStart: value?.startDate ? dayjs(value.startDate) : mode === 'range' ? today : undefined,
-    rangeEnd: value?.endDate ? dayjs(value.endDate) : undefined,
-    recurringStart: value?.startDate ? dayjs(value.startDate) : mode === 'recurring' ? today : undefined,
+    singleDate: (value?.startDate ? parseStrictDateInput(value.startDate) : null) ?? (mode === 'single' ? today : undefined),
+    rangeStart: (value?.startDate ? parseStrictDateInput(value.startDate) : null) ?? (mode === 'range' ? today : undefined),
+    rangeEnd: (value?.endDate ? parseStrictDateInput(value.endDate) : null) ?? undefined,
+    recurringStart: (value?.startDate ? parseStrictDateInput(value.startDate) : null) ?? (mode === 'recurring' ? today : undefined),
     recurringFrequency: value?.recurringRule?.frequency || 'daily',
     recurringInterval: Math.max(1, Math.floor(value?.recurringRule?.interval || 1)),
     recurringByDay: value?.recurringRule?.byDay || [],
-    recurringUntil: value?.recurringRule?.until ? dayjs(value.recurringRule.until) : undefined,
+    recurringUntil: (value?.recurringRule?.until ? parseStrictDateInput(value.recurringRule.until) : null) ?? undefined,
     projectKind,
     projectStatus,
     progressType,
     progressTotal: typeof progress?.total === 'number' ? progress.total : 10,
     progressUnit: normalizedUnit,
     progressCurrent: !isTimeMinute && typeof progress?.currentCount === 'number' ? progress.currentCount : 0,
-    progressStart: value?.startDate ? dayjs(value.startDate) : mode === 'progress' ? today : undefined,
-    progressEnd: value?.endDate ? dayjs(value.endDate) : undefined,
+    progressStart: (value?.startDate ? parseStrictDateInput(value.startDate) : null) ?? (mode === 'progress' ? today : undefined),
+    progressEnd: (value?.endDate ? parseStrictDateInput(value.endDate) : null) ?? undefined,
     projectStatusLocked,
   };
 }
@@ -366,7 +370,7 @@ function fromFormValues(
     : 1;
   const normalizedTotal = isCountOrDay || nextProgressUnit === MINUTE_UNIT
     ? Math.min(maxTotal, Math.max(1, Math.round(rawTotal)))
-    : Math.min(maxTotal, Math.max(0.1, Number(rawTotal.toFixed(2))));
+    : Math.min(maxTotal, Math.max(MIN_HOUR_PROGRESS_VALUE, Number(rawTotal.toFixed(2))));
   const rawCurrent = typeof values.progressCurrent === 'number' && Number.isFinite(values.progressCurrent)
     ? values.progressCurrent
     : 0;
@@ -662,7 +666,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 if (prevUnit === MINUTE_UNIT && nextUnit === HOUR_UNIT) {
                   resolvedTotal = Math.min(
                     getMaxProgressInputValue(HOUR_UNIT, true),
-                    Math.max(0.1, fromMinutes(resolvedTotal, HOUR_UNIT)),
+                    Math.max(MIN_HOUR_PROGRESS_VALUE, fromMinutes(resolvedTotal, HOUR_UNIT)),
                   );
                   form.setFieldValue('progressTotal', resolvedTotal);
                 } else if (prevUnit === HOUR_UNIT && nextUnit === MINUTE_UNIT) {
@@ -1133,7 +1137,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                     <div className="task-date-config-paper__field-row">
                       <Form.Item name="progressTotal" label="总目标" rules={[{ required: true, message: '请输入总目标' }]}>
                         <InputNumber
-                          min={isHourUnit ? 0.1 : 1}
+                          min={isHourUnit ? MIN_HOUR_PROGRESS_VALUE : 1}
                           max={totalMax}
                           precision={isHourUnit ? undefined : 0}
                           step={1}

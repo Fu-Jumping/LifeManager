@@ -264,6 +264,7 @@ const normalizeTransitionTask = (
 
   if (normalizedTask.dateMode === 'recurring' && !normalizedTask.occurrenceMeta) {
     normalizedTask.status = 'todo';
+    normalizedTask.endDate = undefined;
     normalizedTask.projectMeta = undefined;
     normalizedTask.progressConfig = undefined;
     if ('completedAt' in normalizedTask) {
@@ -271,9 +272,14 @@ const normalizeTransitionTask = (
     }
   } else if (!normalizedTask.occurrenceMeta) {
     normalizedTask.recurringRule = undefined;
+    if (normalizedTask.dateMode === 'single') {
+      normalizedTask.endDate = undefined;
+    }
     if (normalizedTask.dateMode !== 'progress') {
       normalizedTask.projectMeta = undefined;
       normalizedTask.progressConfig = undefined;
+    } else if (normalizedTask.projectMeta?.kind === 'continuous') {
+      normalizedTask.endDate = undefined;
     }
   }
 

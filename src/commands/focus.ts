@@ -24,7 +24,7 @@ import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '.
 import type { ElectronAPI } from '../types/electronApi';
 import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from '../services/progressRecords';
-import { syncProjectTask } from '../services/projectRules';
+import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
 import { toSafePositiveNumber } from '../utils/numberSanitize';
 
 export interface FocusSessionWriteOptions {
@@ -353,7 +353,7 @@ const computeTaskAndProgressMutation = (
     const oldFocusDuration = oldFocusByTask.get(task.id) || 0;
     const newFocusDuration = newFocusByTask.get(task.id) || 0;
     const baseTimeSpent = Math.max(0, (task.timeSpent || 0) - oldFocusDuration);
-    const nextTimeSpent = baseTimeSpent + newFocusDuration;
+    const nextTimeSpent = Math.round(baseTimeSpent + newFocusDuration);
     if (nextTimeSpent !== (task.timeSpent || 0)) {
       candidate = { ...candidate, timeSpent: nextTimeSpent };
       changed = true;
@@ -362,7 +362,7 @@ const computeTaskAndProgressMutation = (
     if (isFocusDayProgressTask(candidate)) {
       const nextCurrentCount = clampDaysCount(
         Math.max(0, sumTaskProgress(candidate.id, updatedProgressRecords, 'day')),
-        candidate.startDate,
+        resolveProjectStartDate(candidate, dayStartHour),
         currentDate,
       );
       if (candidate.progressConfig?.currentCount !== nextCurrentCount) {

@@ -177,6 +177,15 @@ if (isTamperedAuxPreload) {
       const snapshot = ipcRenderer.sendSync('app:get-startup-theme-snapshot') as StartupThemeSnapshot | null;
       return snapshot && typeof snapshot === 'object' ? snapshot : null;
     },
+    subscribeStartupThemeSnapshot: (callback: (snapshot: StartupThemeSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: StartupThemeSnapshot) => {
+        if (snapshot && typeof snapshot === 'object') {
+          callback(snapshot);
+        }
+      };
+      ipcRenderer.on('focus-lock-overlay:theme-changed', listener);
+      return () => ipcRenderer.removeListener('focus-lock-overlay:theme-changed', listener);
+    },
     focusSessionGetSnapshot: (): Promise<FocusSessionSnapshot | null> =>
       ipcRenderer.invoke('focus-session:get-snapshot'),
     focusSessionSubscribe: (callback: (snapshot: FocusSessionSnapshot) => void) => {

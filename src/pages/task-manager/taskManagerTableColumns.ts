@@ -1,6 +1,6 @@
-import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../types';
 import { formatMonthDay, formatTime } from '../../utils/dateFormatting';
+import { diffCalendarDaysUtc, formatLogicalDate, parseStrictDateInput } from '../../utils/logicalDate';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../utils/constants';
@@ -62,7 +62,7 @@ export const getTaskTimeValue = (task: Task) => {
 
 export const getTaskProgressSortValue = (task: Task, logicalDate?: string, dayStartHour = 0) => {
   if (!isProjectTask(task)) return -1;
-  const metrics = resolveTaskProgressMetrics(task, logicalDate || dayjs().format('YYYY-MM-DD'), dayStartHour);
+  const metrics = resolveTaskProgressMetrics(task, logicalDate || formatLogicalDate(undefined, dayStartHour), dayStartHour);
   return metrics?.percent ?? -1;
 };
 
@@ -74,7 +74,7 @@ export const sortTaskManagerTableTasks = (
   dayStartHour = 0,
 ) => {
   const multiplier = direction === 'ascend' ? 1 : -1;
-  const resolvedDate = logicalDate || dayjs().format('YYYY-MM-DD');
+  const resolvedDate = logicalDate || formatLogicalDate(undefined, dayStartHour);
   return [...tasks].sort((left, right) => {
     let result = 0;
 
@@ -111,8 +111,11 @@ export const formatTaskDateTime = (task: Task, settings?: AppSettings | null) =>
   const isRangeLike = task.dateMode === 'range' || (isProjectTask(task) && getProjectKind(task) === 'stage');
 
   if (isRangeLike && startStr && endStr && endStr !== startStr) {
-    const start = dayjs(startStr);
-    const end = dayjs(endStr);
+    const start = parseStrictDateInput(startStr);
+    const end = parseStrictDateInput(endStr);
+    if (!start || !end) {
+      return { date: '-', time: task.startTime ? formatTime(task.startTime, settings || undefined) : '' };
+    }
     const [orderedStart, orderedEnd] = end.isBefore(start, 'day') ? [end, start] : [start, end];
     return {
       date: `${formatMonthDay(orderedStart, settings || undefined)} ~ ${formatMonthDay(orderedEnd, settings || undefined)}`,
@@ -122,8 +125,9 @@ export const formatTaskDateTime = (task: Task, settings?: AppSettings | null) =>
 
   if (!startStr) return { date: '-', time: '' };
 
+  const parsedStart = parseStrictDateInput(startStr);
   return {
-    date: formatMonthDay(dayjs(startStr), settings || undefined),
+    date: parsedStart ? formatMonthDay(parsedStart, settings || undefined) : '-',
     time: task.startTime ? formatTime(task.startTime, settings || undefined) : '',
   };
 };
@@ -188,8 +192,12 @@ export const formatRelativeTaskDate = (
   const isRangeLike = task.dateMode === 'range' || (isProjectTask(task) && getProjectKind(task) === 'stage');
 
   if (isRangeLike && startStr && endStr && endStr !== startStr) {
-    const start = dayjs(startStr);
-    const end = dayjs(endStr);
+    const start = parseStrictDateInput(startStr);
+    const end = parseStrictDateInput(endStr);
+    if (!start || !end) {
+      const fallback = formatTaskDateTime(task, settings);
+      return { date: fallback.date, time: fallback.time, title: fallback.date, tone: 'plain' };
+    }
     const [orderedStart, orderedEnd] = end.isBefore(start, 'day') ? [end, start] : [start, end];
     const absoluteText = `${formatMonthDay(orderedStart, settings || undefined)} ~ ${formatMonthDay(orderedEnd, settings || undefined)}`;
     const completed = isProjectTask(task)
@@ -212,14 +220,18 @@ export const formatRelativeTaskDate = (
     return { date: '未排期', time: '', title: '未排期', tone: 'none' };
   }
 
-  const parsedTarget = dayjs(startStr).startOf('day');
-  const parsedToday = dayjs(logicalDate).startOf('day');
-  if (!parsedTarget.isValid() || !parsedToday.isValid()) {
+  const parsedTarget = parseStrictDateInput(startStr)?.startOf('day') ?? null;
+  const parsedToday = parseStrictDateInput(logicalDate)?.startOf('day') ?? null;
+  if (!parsedTarget || !parsedToday) {
     const fallback = formatTaskDateTime(task, settings);
     return { date: fallback.date, time: fallback.time, title: fallback.date, tone: 'plain' };
   }
 
-  const diffDays = parsedTarget.diff(parsedToday, 'day');
+  const diffDays = diffCalendarDaysUtc(parsedToday.format('YYYY-MM-DD'), parsedTarget.format('YYYY-MM-DD'));
+  if (diffDays === null) {
+    const fallback = formatTaskDateTime(task, settings);
+    return { date: fallback.date, time: fallback.time, title: fallback.date, tone: 'plain' };
+  }
   const absoluteDate = formatMonthDay(parsedTarget, settings || undefined);
   let dateLabel = absoluteDate;
   let tone: RelativeTaskDateTone = 'plain';

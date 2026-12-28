@@ -281,6 +281,7 @@ export const useFocusTargets = ({
 
   const pendingTaskIdsRef = React.useRef<Set<string>>(new Set());
   const pendingBooleanHabitIdsRef = React.useRef<Set<string>>(new Set());
+  const pendingHabitIncrementCountRef = React.useRef<Map<string, number>>(new Map());
   const habitRecordsRef = React.useRef<HabitRecord[]>(habitRecords);
   React.useEffect(() => {
     habitRecordsRef.current = habitRecords;
@@ -349,12 +350,17 @@ export const useFocusTargets = ({
       }
     },
     incrementCountHabit: async (habitView) => {
-      const previousRecord = findActiveHabitRecord(habitRecordsRef.current, habitView.id, resolvedDate);
+      const pendingKey = `${habitView.id}::${resolvedDate}`;
       const optimisticId = `optimistic-${habitView.id}-${resolvedDate}`;
+      const goal = Math.max(1, habitView.goal || 1);
+      pendingHabitIncrementCountRef.current.set(
+        pendingKey,
+        (pendingHabitIncrementCountRef.current.get(pendingKey) ?? 0) + 1,
+      );
       setHabitRecords((prev) => {
         const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
         const optimisticValue = (existing?.value ?? habitView.currentValue) + 1;
-        const completed = optimisticValue >= Math.max(1, habitView.goal || 1);
+        const completed = optimisticValue >= goal;
         const next = existing
           ? prev.map((item) => (item.id === existing.id ? { ...item, value: optimisticValue, completed } : item))
           : [
@@ -379,16 +385,70 @@ export const useFocusTargets = ({
           date: resolvedDate,
           delta: 1,
         });
-        habitRecordsRef.current = result.records;
-        setHabitRecords(result.records);
+        const remainingPending = Math.max(
+          0,
+          (pendingHabitIncrementCountRef.current.get(pendingKey) ?? 1) - 1,
+        );
+        if (remainingPending === 0) {
+          pendingHabitIncrementCountRef.current.delete(pendingKey);
+          habitRecordsRef.current = result.records;
+          setHabitRecords(result.records);
+        } else {
+          pendingHabitIncrementCountRef.current.set(pendingKey, remainingPending);
+          const merged = (() => {
+            const existing = findActiveHabitRecord(result.records, habitView.id, resolvedDate);
+            const mergedValue = (existing?.value ?? habitView.currentValue) + remainingPending;
+            const completed = mergedValue >= goal;
+            return existing
+              ? result.records.map((item) =>
+                  item.id === existing.id ? { ...item, value: mergedValue, completed } : item,
+                )
+              : [
+                  ...result.records,
+                  {
+                    id: optimisticId,
+                    habitId: habitView.id,
+                    date: resolvedDate,
+                    value: mergedValue,
+                    completed,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                    deletedAt: null,
+                  },
+                ];
+          })();
+          habitRecordsRef.current = merged;
+          setHabitRecords(merged);
+        }
       } catch (error) {
+        const remainingPending = Math.max(
+          0,
+          (pendingHabitIncrementCountRef.current.get(pendingKey) ?? 1) - 1,
+        );
+        if (remainingPending === 0) {
+          pendingHabitIncrementCountRef.current.delete(pendingKey);
+        } else {
+          pendingHabitIncrementCountRef.current.set(pendingKey, remainingPending);
+        }
         setHabitRecords((prev) => {
-          const next = previousRecord
-            ? prev.map((item) => (item.habitId === habitView.id && item.date === resolvedDate && !item.deletedAt ? previousRecord : item))
-            : prev.filter((item) => item.id !== optimisticId);
+          const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
+          if (!existing) {
+            return prev;
+          }
+          const revertedValue = Math.max(0, existing.value - 1);
+          const next = existing.id === optimisticId && revertedValue === 0
+            ? prev.filter((item) => item.id !== optimisticId)
+            : prev.map((item) =>
+                item.id === existing.id
+                  ? { ...item, value: revertedValue, completed: revertedValue >= goal }
+                  : item,
+              );
           habitRecordsRef.current = next;
           return next;
         });
+        if (remainingPending === 0) {
+          void refreshTargets();
+        }
         console.error('Failed to increment focus habit:', error);
         onErrorRef.current?.(toAppUserFriendlyError(error, '习惯打卡累加失败，请重试'));
       }

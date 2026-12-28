@@ -711,6 +711,9 @@ export const createWellnessCommands = (
     }
     const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
     const safeAmount = normalizeWaterAmount(input.amount, 0);
+    if (safeAmount <= 0) {
+      throw new Error('饮水量必须大于 0');
+    }
     const records = await wellnessRepo.readWaterRecords();
     const result = addWaterIntakeToRecords(
       records,

@@ -109,6 +109,11 @@ tokenForm.addEventListener('submit', async (event) => {
   const rawPort = customPortInput ? customPortInput.value.trim() : '';
   let customPort = null;
 
+  if (token !== '' && !/^[!-~]+$/.test(token)) {
+    showError('配对码格式无效，请仅粘贴 LifeManager 生成的英文/数字配对码。');
+    return;
+  }
+
   if (rawPort !== '') {
     if (!/^\d{1,5}$/.test(rawPort)) {
       showError('自定义本地端口必须为 1–65535 之间的整数。');

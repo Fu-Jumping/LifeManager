@@ -1439,27 +1439,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
           }
           monoSleepOffsetMs += jumpGapMs;
         } else {
-          if (
-            jumpGapMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
-            || jumpGapMs > MAX_WALL_JUMP_COMPENSATION_MS
-          ) {
-            pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, jumpGapMs);
-            return;
-          }
-          closeActiveSegment(lastTickWallMs, preJumpMonoMs);
-          elapsedMsSnapshot = getElapsedMsAt(preJumpMonoMs);
-          runningSinceMonoMs = null;
-          lastTickWallMs = null;
-          lastTickRawMonoMs = null;
-          clearTimer();
-          snapshot = {
-            ...snapshot,
-            status: 'paused',
-            elapsedMs: elapsedMsSnapshot,
-            isActive: false,
-          };
-          publishComputed('paused');
-          writeRecoveryDraftNow();
+          // LM-135: 正计时 10s–119s 与长跳变统一走 pauseForClockJumpOrSleep，写入 pendingClockJumpGapMs 供主窗与悬浮窗提示。
+          pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, jumpGapMs);
           return;
         }
       }

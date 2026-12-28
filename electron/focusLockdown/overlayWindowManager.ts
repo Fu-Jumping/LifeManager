@@ -62,6 +62,12 @@ export interface OverlayWindowManager {
   hideAll: () => void;
   broadcastLockSnapshot: (snapshot: FocusLockSnapshot) => void;
   broadcastFocusSnapshot: (snapshot: FocusSessionSnapshot) => void;
+  syncThemeSnapshot?: (snapshot: {
+    colorMode?: 'light' | 'dark';
+    colorScheme?: 'light' | 'dark';
+    theme?: string;
+    backgroundColor?: string;
+  }) => void;
   getOverlayWindows: () => ElectronBrowserWindow[];
   dispose: () => void;
 }
@@ -461,6 +467,25 @@ export const createOverlayWindowManager = (
     broadcastFocusSnapshot: (snapshot) => {
       for (const win of getOverlayWindows()) {
         safeSend(win, 'focus-session:snapshot', snapshot);
+      }
+    },
+    syncThemeSnapshot: (snapshot) => {
+      const bg = snapshot.backgroundColor
+        ?? (snapshot.colorMode === 'dark' || snapshot.colorScheme === 'dark' ? '#1e1e1e' : '#faf9f5');
+      for (const win of getOverlayWindows()) {
+        try {
+          if (typeof win.setBackgroundColor === 'function') {
+            win.setBackgroundColor(bg);
+          }
+        } catch {
+          // 忽略窗口关闭期间背景色更新异常
+        }
+        safeSend(win, 'focus-lock-overlay:theme-changed', {
+          colorMode: snapshot.colorMode,
+          colorScheme: snapshot.colorScheme,
+          theme: snapshot.theme,
+          backgroundColor: bg,
+        });
       }
     },
     getOverlayWindows,

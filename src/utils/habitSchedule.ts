@@ -7,7 +7,7 @@ import {
   parseStrictDateInput,
   resolveLogicalDate,
 } from './logicalDate';
-import { isActiveHabit, isActiveHabitRecord } from './syncFilters';
+import { compareIsoTimestamps, isActiveHabit, isActiveHabitRecord } from './syncFilters';
 
 const MAX_STREAK_LOOKBACK_DAYS = 3650;
 const CALENDAR_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -181,7 +181,7 @@ export function calculateHabitStreak(
       continue;
     }
     const existing = activeRecordsByDate.get(record.date);
-    if (!existing || (record.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+    if (!existing || compareIsoTimestamps(record.updatedAt, existing.updatedAt) >= 0) {
       activeRecordsByDate.set(record.date, record);
     }
   }

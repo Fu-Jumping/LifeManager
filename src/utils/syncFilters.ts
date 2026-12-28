@@ -19,6 +19,23 @@ export const isActiveHabitRecord = (record: HabitRecord): boolean =>
 export const isActiveFocusLog = (log: FocusLog): boolean =>
   !isSoftDeleted(log.deletedAt);
 
+export const compareIsoTimestamps = (
+  left?: string | null,
+  right?: string | null,
+): number => {
+  const leftMs = typeof left === 'string' && left.trim() ? Date.parse(left) : Number.NaN;
+  const rightMs = typeof right === 'string' && right.trim() ? Date.parse(right) : Number.NaN;
+  const leftValid = Number.isFinite(leftMs);
+  const rightValid = Number.isFinite(rightMs);
+  if (leftValid && rightValid) {
+    return leftMs - rightMs;
+  }
+  if (leftValid !== rightValid) {
+    return leftValid ? 1 : -1;
+  }
+  return 0;
+};
+
 export const findActiveHabitRecord = (
   records: HabitRecord[],
   habitId: string,
@@ -29,7 +46,7 @@ export const findActiveHabitRecord = (
     if (record.habitId !== habitId || record.date !== date || !isActiveHabitRecord(record)) {
       continue;
     }
-    if (!latest || (record.updatedAt ?? '') >= (latest.updatedAt ?? '')) {
+    if (!latest || compareIsoTimestamps(record.updatedAt, latest.updatedAt) >= 0) {
       latest = record;
     }
   }

@@ -1239,8 +1239,18 @@ const setupFocusSessionRuntime = () => {
   const focusCommands = createMainProcessFocusSessionCommands({
     deferFocusPersistence: () =>
       (leaseManager?.isWriteLeaseActive() ?? false) || isBackupInFlightSafe(),
-    onDeferFocusSession: (log) => {
-      focusDeferralTray?.enqueueFocusCompletion(log, log.tag || '专注完成');
+    onDeferFocusSession: async (log) => {
+      if (!focusDeferralTray) {
+        throw new Error('专注延后暂存通道不可用');
+      }
+      const item = focusDeferralTray.enqueueFocusCompletion(log, log.tag || '专注完成');
+      const persisted = focusDeferralTray.waitForPersistence
+        ? await focusDeferralTray.waitForPersistence()
+        : true;
+      if (!persisted) {
+        focusDeferralTray.removeDeferredItem?.(item.id);
+        throw new Error('专注延后暂存盘写入失败');
+      }
     },
   });
   focusSessionRuntime = createFocusSessionRuntime({
@@ -1253,11 +1263,18 @@ const setupFocusSessionRuntime = () => {
         return 0;
       }
     },
-    onPersistFailed: (log) => {
+    onPersistFailed: async (log) => {
       if (!focusDeferralTray) {
         return false;
       }
-      focusDeferralTray.enqueueFocusCompletion(log, log.tag || '专注完成');
+      const item = focusDeferralTray.enqueueFocusCompletion(log, log.tag || '专注完成');
+      const persisted = focusDeferralTray.waitForPersistence
+        ? await focusDeferralTray.waitForPersistence()
+        : true;
+      if (!persisted) {
+        focusDeferralTray.removeDeferredItem?.(item.id);
+        return false;
+      }
       return true;
     },
     onPersistError: (error, snapshot) => {
@@ -1827,6 +1844,10 @@ const syncAppearanceBackgroundColors = () => {
       mainWindow.setBackgroundColor(bg);
     }
     focusFloatingWindowManager?.syncBackgroundColor();
+    focusLockOverlayManager?.syncThemeSnapshot?.({
+      ...snapshot,
+      backgroundColor: bg,
+    });
   } catch {
     // Ignore background sync failures if DB is not initialized or window is closing.
   }

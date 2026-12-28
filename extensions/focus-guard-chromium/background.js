@@ -409,6 +409,27 @@ export const createFocusGuardBackground = ({
       return;
     }
 
+    if (!/^[!-~]+$/.test(token)) {
+      sessionState.consecutiveFailures = DEAD_MAN_MAX_FAILURES;
+      sessionState.lastSuccessAtMs = 0;
+      sessionState.lastLockState = null;
+      await clearAllSessionRules();
+      await saveStatus({
+        state: 'invalid_token',
+        connected: false,
+        enforcing: false,
+        mode: 'off',
+        phase: 'inactive',
+        focusLabel: '',
+        displayTime: '',
+        remainingSeconds: 0,
+        incognitoAllowed,
+        activeRuleCount: 0,
+        lastError: '配对码格式无效，请仅粘贴 LifeManager 生成的英文/数字配对码。',
+      });
+      return;
+    }
+
     const portsToTry = [];
     if (customPort !== null) {
       portsToTry.push(customPort);
@@ -429,45 +450,68 @@ export const createFocusGuardBackground = ({
       activeRuleCount: sessionState.activeRuleCount,
     };
 
-    let confirmedAuthFailed = false;
-    for (const port of portsToTry) {
-      const result = await tryHeartbeatOnPort(port, token, heartbeatBody);
-      if (result.kind === 'ok') {
-        const wasEnforcing = Boolean(sessionState.lastLockState?.enforcing);
-        const lockState = result.data.state;
-        sessionState.consecutiveFailures = 0;
-        sessionState.lastSuccessAtMs = now();
-        sessionState.lastLockState = lockState;
-        await persistSessionState();
+    const handleHeartbeatSuccess = async (port, result) => {
+      const wasEnforcing = Boolean(sessionState.lastLockState?.enforcing);
+      const lockState = result.data.state;
+      sessionState.consecutiveFailures = 0;
+      sessionState.lastSuccessAtMs = now();
+      sessionState.lastLockState = lockState;
+      await persistSessionState();
 
-        const ruleApply = await applyRulesFromState(lockState);
-        if (Boolean(lockState.enforcing) && (!wasEnforcing || ruleApply.updated)) {
-          await scanAndEnforceOpenTabs(lockState);
-        }
-
-        await chromeApi.storage.local.set({ lastPort: port });
-        await saveStatus({
-          state: 'connected',
-          connected: true,
-          port,
-          enforcing: Boolean(lockState.enforcing),
-          mode: lockState.mode || 'off',
-          phase: lockState.phase || 'inactive',
-          focusLabel: lockState.focusLabel || '',
-          displayTime: lockState.displayTime || '',
-          remainingSeconds:
-            typeof lockState.remainingSeconds === 'number' && Number.isFinite(lockState.remainingSeconds)
-              ? Math.max(0, Math.floor(lockState.remainingSeconds))
-              : 0,
-          incognitoAllowed,
-          activeRuleCount: ruleApply.count,
-          lastError: ruleApply.error ? '规则同步出现异常，将在下次心跳重试。' : null,
-        });
-        return;
+      const ruleApply = await applyRulesFromState(lockState);
+      if (Boolean(lockState.enforcing) && (!wasEnforcing || ruleApply.updated)) {
+        await scanAndEnforceOpenTabs(lockState);
       }
 
-      if (result.kind === 'auth_error' && result.confirmedLifeManager) {
+      await chromeApi.storage.local.set({ lastPort: port });
+      await saveStatus({
+        state: 'connected',
+        connected: true,
+        port,
+        enforcing: Boolean(lockState.enforcing),
+        mode: lockState.mode || 'off',
+        phase: lockState.phase || 'inactive',
+        focusLabel: lockState.focusLabel || '',
+        displayTime: lockState.displayTime || '',
+        remainingSeconds:
+          typeof lockState.remainingSeconds === 'number' && Number.isFinite(lockState.remainingSeconds)
+            ? Math.max(0, Math.floor(lockState.remainingSeconds))
+            : 0,
+        incognitoAllowed,
+        activeRuleCount: ruleApply.count,
+        lastError: ruleApply.error ? '规则同步出现异常，将在下次心跳重试。' : null,
+      });
+    };
+
+    let confirmedAuthFailed = false;
+    if (portsToTry.length > 0) {
+      const primaryPort = portsToTry[0];
+      const primaryResult = await tryHeartbeatOnPort(primaryPort, token, heartbeatBody);
+      if (primaryResult.kind === 'ok') {
+        await handleHeartbeatSuccess(primaryPort, primaryResult);
+        return;
+      }
+      if (primaryResult.kind === 'auth_error' && primaryResult.confirmedLifeManager) {
         confirmedAuthFailed = true;
+      }
+
+      const fallbackPorts = portsToTry.slice(1);
+      if (fallbackPorts.length > 0) {
+        const fallbackResults = await Promise.all(
+          fallbackPorts.map(async (port) => ({
+            port,
+            result: await tryHeartbeatOnPort(port, token, heartbeatBody),
+          })),
+        );
+        for (const { port, result } of fallbackResults) {
+          if (result.kind === 'ok') {
+            await handleHeartbeatSuccess(port, result);
+            return;
+          }
+          if (result.kind === 'auth_error' && result.confirmedLifeManager) {
+            confirmedAuthFailed = true;
+          }
+        }
       }
     }
 
@@ -640,6 +684,13 @@ export const createFocusGuardBackground = ({
     if (!message || typeof message !== 'object') return false;
     if (message.type === 'SAVE_TOKEN') {
       const token = typeof message.token === 'string' ? message.token.trim() : '';
+      if (token !== '' && !/^[!-~]+$/.test(token)) {
+        sendResponse({
+          ok: false,
+          error: '配对码格式无效，请仅粘贴 LifeManager 生成的英文/数字配对码。',
+        });
+        return true;
+      }
       const storagePatch = { pairingToken: token };
       if ('customPort' in message) {
         storagePatch.customPort = parseValidPort(message.customPort);

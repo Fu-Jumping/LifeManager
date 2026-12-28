@@ -1274,8 +1274,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
   const searchRecords = (options: FtsRecordSearchOptions): FtsRecordSearchResult[] => {
     const limit = clampLimit(options.limit);
-    const requireAllTerms = options.requireAllTerms === true;
-    const termOperator = options.requireAllTerms === false ? 'OR' : 'AND';
+    const requireAllTerms = options.requireAllTerms !== false;
+    const termOperator = requireAllTerms ? 'AND' : 'OR';
     const ftsQuery = buildFtsMatchQuery(options.query, { termOperator });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
     const likeChunkGroups = requireAllTerms ? extractLikeChunkTermGroups(options.query) : [];
@@ -1415,8 +1415,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
   const searchNotes = (options: FtsNoteSearchOptions): FtsNoteSearchResult[] => {
     const limit = clampLimit(options.limit);
-    const requireAllTerms = options.requireAllTerms === true;
-    const termOperator = options.requireAllTerms === false ? 'OR' : 'AND';
+    const requireAllTerms = options.requireAllTerms !== false;
+    const termOperator = requireAllTerms ? 'AND' : 'OR';
     const ftsQuery = buildFtsMatchQuery(options.query, { termOperator });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
     const likeChunkGroups = requireAllTerms ? extractLikeChunkTermGroups(options.query) : [];

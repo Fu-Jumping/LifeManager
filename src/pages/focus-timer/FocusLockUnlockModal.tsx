@@ -243,8 +243,9 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   };
 
   const trimmedReason = reason.trim();
+  const reasonCodePointLength = Array.from(trimmedReason).length;
   const remainingCooldown = Math.max(0, cooldownSeconds - waitedSeconds);
-  const canSubmitCooldown = remainingCooldown === 0 && trimmedReason.length >= minReasonLength && !submitting;
+  const canSubmitCooldown = remainingCooldown === 0 && reasonCodePointLength >= minReasonLength && !submitting;
 
   const handleCooldownUnlock = async (stopFocus: boolean) => {
     if (!canSubmitCooldown) return;
@@ -419,7 +420,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
               <label htmlFor="focus-unlock-reason-input" className="focus-unlock-modal__label">
                 <span>本次提前解锁的原因</span>
                 <span className="focus-unlock-modal__counter" data-testid="focus-unlock-reason-count">
-                  {trimmedReason.length} / {minReasonLength} 字
+                  {reasonCodePointLength} / {minReasonLength} 字
                 </span>
               </label>
               <DSTextarea

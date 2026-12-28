@@ -93,6 +93,10 @@ export interface BackupService {
 }
 
 const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024;
+const MAX_MANIFEST_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_BACKUP_PREFS_JSON_BYTES = 4 * 1024 * 1024;
+const MAX_NOTE_META_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_SNAPSHOT_JSON_BYTES = 128 * 1024 * 1024;
 const MANIFEST_BASE_RESERVE_BYTES = 1024;
 const MANIFEST_PER_ENTRY_RESERVE_BYTES = 140;
 const SKIPPED_NOTE_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
@@ -1962,6 +1966,21 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
     const kind = await detectBackupKindFromFile(resolvedPath);
     if (kind === 'json') {
+      const maxStandaloneJsonBytes = Math.min(maxBackupFileBytes, MAX_SNAPSHOT_JSON_BYTES);
+      if (fileSize > maxStandaloneJsonBytes) {
+        return {
+          inspection: {
+            valid: false,
+            kind: 'json',
+            filePath: resolvedPath,
+            error: `JSON 备份文件体积超过安全上限（最大 ${formatLimitBytesForNotice(maxStandaloneJsonBytes)}）`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
+        };
+      }
       try {
         const rawJson = await fs.readFile(resolvedPath, 'utf-8');
         const parsed = parseJsonStrippingBom(rawJson);
@@ -2054,7 +2073,20 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
       let manifest: BackupManifest;
       try {
-        const manifestBuf = await extractZipEntryToBuffer(resolvedPath, manifestMeta, zipLimits);
+        const manifestMaxTotal = Math.min(
+          zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+          MAX_MANIFEST_JSON_BYTES,
+        );
+        if (manifestMeta.uncompressedSize > MAX_MANIFEST_JSON_BYTES) {
+          throw new ZipLimitError(
+            'maxTotalBytes',
+            `manifest.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_MANIFEST_JSON_BYTES)}）`,
+          );
+        }
+        const manifestBuf = await extractZipEntryToBuffer(resolvedPath, manifestMeta, {
+          ...zipLimits,
+          maxTotalBytes: manifestMaxTotal,
+        });
         manifest = parseJsonStrippingBom(manifestBuf.toString('utf-8')) as BackupManifest;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -2436,7 +2468,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       } else if (hasJsonSnapshot && jsonSnapshotMeta) {
         try {
-          const snapshotBuf = await extractZipEntryToBuffer(resolvedPath, jsonSnapshotMeta, zipLimits);
+          if (jsonSnapshotMeta.uncompressedSize > MAX_SNAPSHOT_JSON_BYTES) {
+            throw new ZipLimitError(
+              'maxTotalBytes',
+              `db-snapshot.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_SNAPSHOT_JSON_BYTES)}）`,
+            );
+          }
+          const snapshotBuf = await extractZipEntryToBuffer(resolvedPath, jsonSnapshotMeta, {
+            ...zipLimits,
+            maxTotalBytes: Math.min(
+              zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+              MAX_SNAPSHOT_JSON_BYTES,
+            ),
+          });
           const parsedSnapshot = parseJsonStrippingBom(snapshotBuf.toString('utf-8'));
           const snapshotValidationError = validateJsonSnapshotFields(
             parsedSnapshot,
@@ -2478,7 +2522,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       const includesPrefs = Boolean(prefsMeta);
       if (prefsMeta) {
         try {
-          const prefsBuf = await extractZipEntryToBuffer(resolvedPath, prefsMeta, zipLimits);
+          if (prefsMeta.uncompressedSize > MAX_BACKUP_PREFS_JSON_BYTES) {
+            throw new ZipLimitError(
+              'maxTotalBytes',
+              `backup-prefs.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_BACKUP_PREFS_JSON_BYTES)}）`,
+            );
+          }
+          const prefsBuf = await extractZipEntryToBuffer(resolvedPath, prefsMeta, {
+            ...zipLimits,
+            maxTotalBytes: Math.min(
+              zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+              MAX_BACKUP_PREFS_JSON_BYTES,
+            ),
+          });
           const prefsParsed = parseJsonStrippingBom(prefsBuf.toString('utf-8'));
           if (!isPlainObject(prefsParsed)) {
             throw new Error('backup-prefs.json must be an object');
@@ -2534,7 +2590,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         try {
           validateBackupNoteEntryPath(entryName, currentNotesRoot);
           if (entryName.slice('notes/'.length).replace(/\\/g, '/') === NOTES_META_POSIX_PATH) {
-            const metaBuf = await extractZipEntryToBuffer(resolvedPath, entryMeta, zipLimits);
+            if (entryMeta.uncompressedSize > MAX_NOTE_META_JSON_BYTES) {
+              throw new ZipLimitError(
+                'maxTotalBytes',
+                `note-meta.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_NOTE_META_JSON_BYTES)}）`,
+              );
+            }
+            const metaBuf = await extractZipEntryToBuffer(resolvedPath, entryMeta, {
+              ...zipLimits,
+              maxTotalBytes: Math.min(
+                zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+                MAX_NOTE_META_JSON_BYTES,
+              ),
+            });
             transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
           }
         } catch (error) {
@@ -3002,7 +3070,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             warnings.push('当前应用处于旧版 JSON 存储模式，已恢复核心记录数据（AI 记忆与画像表需在 SQLite 模式下恢复）。');
           }
         } else if (jsonSnapshotMeta) {
-          const snapshotBuf = await extractZipEntryToBuffer(inspection.filePath, jsonSnapshotMeta, zipLimits);
+          if (jsonSnapshotMeta.uncompressedSize > MAX_SNAPSHOT_JSON_BYTES) {
+            throw new ZipLimitError(
+              'maxTotalBytes',
+              `db-snapshot.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_SNAPSHOT_JSON_BYTES)}）`,
+            );
+          }
+          const snapshotBuf = await extractZipEntryToBuffer(inspection.filePath, jsonSnapshotMeta, {
+            ...zipLimits,
+            maxTotalBytes: Math.min(
+              zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+              MAX_SNAPSHOT_JSON_BYTES,
+            ),
+          });
           const parsedSnapshot = parseJsonStrippingBom(snapshotBuf.toString('utf-8'));
           const normalized = normalizeAndDeduplicateSnapshot(parsedSnapshot);
           const legacyResult = await deps.replaceAllLegacySnapshot(normalized);
@@ -3025,7 +3105,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           for (const { meta, destPath, relPosix } of preparedNoteWrites) {
             await fs.mkdir(path.dirname(destPath), { recursive: true });
             if (relPosix === NOTES_META_POSIX_PATH) {
-              const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, zipLimits);
+              if (meta.uncompressedSize > MAX_NOTE_META_JSON_BYTES) {
+                throw new ZipLimitError(
+                  'maxTotalBytes',
+                  `note-meta.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_NOTE_META_JSON_BYTES)}）`,
+                );
+              }
+              const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, {
+                ...zipLimits,
+                maxTotalBytes: Math.min(
+                  zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+                  MAX_NOTE_META_JSON_BYTES,
+                ),
+              });
               const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
               await atomicWriteFileSafe(destPath, transformedMeta);
             } else {
@@ -3046,7 +3138,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
         const prefsMeta = zipIndex.entries.get('backup-prefs.json');
         if (prefsMeta) {
-          const prefsBuf = await extractZipEntryToBuffer(inspection.filePath, prefsMeta, zipLimits);
+          if (prefsMeta.uncompressedSize > MAX_BACKUP_PREFS_JSON_BYTES) {
+            throw new ZipLimitError(
+              'maxTotalBytes',
+              `backup-prefs.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_BACKUP_PREFS_JSON_BYTES)}）`,
+            );
+          }
+          const prefsBuf = await extractZipEntryToBuffer(inspection.filePath, prefsMeta, {
+            ...zipLimits,
+            maxTotalBytes: Math.min(
+              zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+              MAX_BACKUP_PREFS_JSON_BYTES,
+            ),
+          });
           const parsedPrefs = parseJsonStrippingBom(
             prefsBuf.toString('utf-8'),
           ) as Partial<BackupPreferencesPayload>;
@@ -3261,7 +3365,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               });
               dbRolledBack = true;
             } else if (rollbackJsonMeta) {
-              const jsonBuf = await extractZipEntryToBuffer(preRestoreBackupPath, rollbackJsonMeta, zipLimits);
+              if (rollbackJsonMeta.uncompressedSize > MAX_SNAPSHOT_JSON_BYTES) {
+                throw new ZipLimitError(
+                  'maxTotalBytes',
+                  `db-snapshot.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_SNAPSHOT_JSON_BYTES)}）`,
+                );
+              }
+              const jsonBuf = await extractZipEntryToBuffer(preRestoreBackupPath, rollbackJsonMeta, {
+                ...zipLimits,
+                maxTotalBytes: Math.min(
+                  zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+                  MAX_SNAPSHOT_JSON_BYTES,
+                ),
+              });
               const parsed = parseJsonStrippingBom(jsonBuf.toString('utf-8'));
               await deps.replaceAllLegacySnapshot(normalizeAndDeduplicateSnapshot(parsed));
               dbRolledBack = true;

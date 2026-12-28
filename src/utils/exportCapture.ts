@@ -737,7 +737,17 @@ export const captureElementToPngDataUrl = (
       if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
         throw new ExportTooLargeError();
       }
-      const dataUrl = canvas.toDataURL('image/png');
+      let dataUrl = '';
+      try {
+        dataUrl = canvas.toDataURL('image/png');
+      } finally {
+        try {
+          canvas.width = 0;
+          canvas.height = 0;
+        } catch {
+          // 兼容只读或简化的测试桩对象
+        }
+      }
       if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length <= 'data:image/png;base64,'.length) {
         throw new ExportTooLargeError();
       }

@@ -1,6 +1,5 @@
-import dayjs from 'dayjs';
 import { clampDaysCount } from '../utils/dayCountProgress';
-import { diffCalendarDaysUtc, formatLocalDateFromIso, formatLogicalDate } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLocalDateFromIso, formatLogicalDate, parseStrictDateInput } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
 import type {
   ProjectKind,
@@ -70,9 +69,9 @@ function isCalendarDateBefore(targetDate: string, startDate?: string): boolean {
   if (diff !== null) {
     return diff < 0;
   }
-  const target = dayjs(targetDate);
-  const start = dayjs(startDate);
-  return target.isValid() && start.isValid() && target.isBefore(start, 'day');
+  const target = parseStrictDateInput(targetDate);
+  const start = parseStrictDateInput(startDate);
+  return Boolean(target && start && target.isBefore(start, 'day'));
 }
 
 function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
@@ -385,13 +384,13 @@ function hasRangeOverlap(
   windowEnd: string,
 ): boolean {
   if (!range.startDate) return false;
-  const rawStart = dayjs(range.startDate);
-  const rawEnd = dayjs(range.endDate || windowEnd);
-  if (!rawStart.isValid() || !rawEnd.isValid()) return false;
+  const rawStart = parseStrictDateInput(range.startDate);
+  const rawEnd = parseStrictDateInput(range.endDate || windowEnd);
+  if (!rawStart || !rawEnd) return false;
   const [start, end] = rawEnd.isBefore(rawStart, 'day') ? [rawEnd, rawStart] : [rawStart, rawEnd];
-  const rawWinStart = dayjs(windowStart);
-  const rawWinEnd = dayjs(windowEnd);
-  if (!rawWinStart.isValid() || !rawWinEnd.isValid()) return false;
+  const rawWinStart = parseStrictDateInput(windowStart);
+  const rawWinEnd = parseStrictDateInput(windowEnd);
+  if (!rawWinStart || !rawWinEnd) return false;
   const [winStart, winEnd] = rawWinEnd.isBefore(rawWinStart, 'day')
     ? [rawWinEnd, rawWinStart]
     : [rawWinStart, rawWinEnd];

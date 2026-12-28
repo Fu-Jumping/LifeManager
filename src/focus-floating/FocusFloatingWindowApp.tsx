@@ -791,6 +791,17 @@ const FocusFloatingWindowApp: React.FC = () => {
         <div className="focus-floating-window__notice" role="status" aria-live="polite">
           本次专注已完成
         </div>
+      ) : snapshot.status === 'paused'
+        && typeof snapshot.pendingClockJumpGapMs === 'number'
+        && snapshot.pendingClockJumpGapMs > 0 ? (
+        <div
+          className="focus-floating-window__notice"
+          data-testid="focus-floating-clock-jump-notice"
+          role="status"
+          aria-live="polite"
+        >
+          检测到休眠或时间跳变，已自动暂停
+        </div>
       ) : null}
 
       <button

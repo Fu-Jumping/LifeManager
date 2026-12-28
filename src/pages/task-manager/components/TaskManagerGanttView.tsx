@@ -12,6 +12,8 @@ import {
   formatLogicalDate,
   isValidCalendarDate,
   parsePureCalendarDateParts,
+  parseStrictDateInput,
+  resolveLogicalDate,
   type ParsedCalendarDateParts,
 } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -59,9 +61,9 @@ const getTaskDateBounds = (task: Task, contextDate: string, dayStartHour?: numbe
     const startValue = range.startDate || range.endDate;
     const endValue = range.endDate || range.startDate;
     if (!startValue || !endValue) return null;
-    const start = dayjs(startValue).startOf('day');
-    const end = dayjs(endValue).startOf('day');
-    if (!start.isValid() || !end.isValid()) return null;
+    const start = parseStrictDateInput(startValue)?.startOf('day') ?? null;
+    const end = parseStrictDateInput(endValue)?.startOf('day') ?? null;
+    if (!start || !end) return null;
     return end.isBefore(start, 'day')
       ? { start: end, end: start }
       : { start, end };
@@ -71,9 +73,9 @@ const getTaskDateBounds = (task: Task, contextDate: string, dayStartHour?: numbe
   const endValue = task.endDate || task.startDate || task.planDate;
   if (!startValue || !endValue) return null;
 
-  const start = dayjs(startValue).startOf('day');
-  const end = dayjs(endValue).startOf('day');
-  if (!start.isValid() || !end.isValid()) return null;
+  const start = parseStrictDateInput(startValue)?.startOf('day') ?? null;
+  const end = parseStrictDateInput(endValue)?.startOf('day') ?? null;
+  if (!start || !end) return null;
 
   return end.isBefore(start, 'day')
     ? { start: end, end: start }
@@ -134,7 +136,7 @@ const getInitialGanttStartDate = (
   startOfWeek?: 0 | 1,
   filterRecurringOccurrences?: (occurrences: Task[]) => Task[],
 ) => {
-  const todayDate = dayjs(todayKey).startOf('day');
+  const todayDate = parseStrictDateInput(todayKey)?.startOf('day') ?? resolveLogicalDate(undefined, dayStartHour);
   const defaultStart = getDefaultGanttStartDate(todayDate);
   const defaultEnd = defaultStart.add(GANTT_VISIBLE_DAY_OFFSETS, 'day');
   const defaultStartKey = defaultStart.format('YYYY-MM-DD');
@@ -204,7 +206,10 @@ const getInitialGanttStartDate = (
     if (visible.length === 0) {
       continue;
     }
-    const occDate = dayjs(occurrence.effectiveDate).startOf('day');
+    const occDate = parseStrictDateInput(occurrence.effectiveDate)?.startOf('day') ?? null;
+    if (!occDate) {
+      continue;
+    }
     if (occurrence.effectiveDate < defaultStartKey) {
       recurringPastEnds.push(occDate);
     } else if (occurrence.effectiveDate > defaultEndKey) {
@@ -229,7 +234,7 @@ const getInitialGanttStartDate = (
       return null;
     }
     const hitDateKey = visible[0].startDate || visible[0].planDate || dateKey;
-    return dayjs(hitDateKey).startOf('day');
+    return parseStrictDateInput(hitDateKey)?.startOf('day') ?? null;
   };
 
   const dayAfterDefaultEnd = addCalendarDaysYmd(defaultEndKey, 1) ?? defaultEndKey;
@@ -549,7 +554,10 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour;
   const startOfWeek = settings?.schedule?.startOfWeek;
   const todayKey = logicalDate || formatLogicalDate(undefined, resolvedDayStartHour);
-  const todayDate = useMemo(() => dayjs(todayKey).startOf('day'), [todayKey]);
+  const todayDate = useMemo(
+    () => parseStrictDateInput(todayKey)?.startOf('day') ?? resolveLogicalDate(undefined, resolvedDayStartHour),
+    [resolvedDayStartHour, todayKey],
+  );
   const effectiveRecurringTemplates = useMemo(
     () => (recurringTemplates ?? tasks).filter(
       (task) => !task.deletedAt && task.dateMode === 'recurring' && Boolean(task.recurringRule),
@@ -576,7 +584,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       todayKey,
     ],
   );
-  const [startDate, setStartDate] = useState(() => dayjs(initialStartDateKey));
+  const [startDate, setStartDate] = useState(() => parseStrictDateInput(initialStartDateKey) ?? todayDate);
   const visibleDayOffsets = GANTT_VISIBLE_DAY_OFFSETS;
   const cellWidth = 40;
   const headerHeight = 40;
@@ -611,7 +619,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     if (filterFocusKey !== prevFilterFocusKeyRef.current) {
       prevFilterFocusKeyRef.current = filterFocusKey;
       hasUserChangedRangeRef.current = false;
-      setStartDate(dayjs(initialStartDateKey));
+      setStartDate(parseStrictDateInput(initialStartDateKey) ?? todayDate);
       return;
     }
 
@@ -619,8 +627,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       return;
     }
 
-    setStartDate(dayjs(initialStartDateKey));
-  }, [filterFocusKey, initialStartDateKey, startDate]);
+    setStartDate(parseStrictDateInput(initialStartDateKey) ?? todayDate);
+  }, [filterFocusKey, initialStartDateKey, startDate, todayDate]);
 
   const setUserStartDate = (nextStartDate: dayjs.Dayjs | ((current: dayjs.Dayjs) => dayjs.Dayjs)) => {
     hasUserChangedRangeRef.current = true;

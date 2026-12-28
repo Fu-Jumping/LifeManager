@@ -1,5 +1,5 @@
 import type { ProgressRecord, Task } from '../types';
-import { syncProjectTask } from '../services/projectRules';
+import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
 import { clampDaysCount, maxDaysInclusive } from './dayCountProgress';
 
 export function applyFocusLogToDayProgress(opts: {
@@ -10,41 +10,43 @@ export function applyFocusLogToDayProgress(opts: {
 }): { updatedTask: Task; addedRecords: ProgressRecord[] } {
   const { task, records, date, dayStartHour = 0 } = opts;
   const cfg = task.progressConfig;
-  if (task.dateMode !== 'progress' || !cfg || cfg.type !== 'time' || cfg.unit !== '天') {
+  if (task.dateMode !== 'progress' || !cfg || cfg.unit !== '天') {
     return { updatedTask: task, addedRecords: [] };
   }
 
-  const maxDays = maxDaysInclusive(task.startDate, date);
-  const current = clampDaysCount(cfg.currentCount || 0, task.startDate, date);
+  const startDate = resolveProjectStartDate(task, dayStartHour);
+  const maxDays = maxDaysInclusive(startDate, date);
+  const persistedCurrent = Math.max(0, cfg.currentCount || 0);
   const total = cfg.total || 0;
-  const nextStatus = current >= total ? 'completed' : 'todo';
+  const nextStatus = total > 0 && persistedCurrent >= total ? 'completed' : 'todo';
   const shouldSyncStatus = task.status === 'todo' || task.status === 'completed';
+  const focusRecordId = `${task.id}:${date}:focus-day`;
   const alreadyCounted = records.some(
-    (r) => r.taskId === task.id && r.unitType === 'day' && r.date === date && !r.deletedAt && r.delta > 0,
+    (r) =>
+      r.id === focusRecordId ||
+      (r.taskId === task.id && r.unitType === 'day' && r.date === date && !r.deletedAt && r.delta > 0),
   );
 
-  const clampedTask: Task = (() => {
-    const didClamp = current !== (cfg.currentCount || 0);
+  const syncedTask: Task = (() => {
     const didStatusChange = shouldSyncStatus && task.status !== nextStatus;
-    if (!didClamp && !didStatusChange) return task;
+    if (!didStatusChange) return task;
     const now = new Date().toISOString();
     return syncProjectTask({
       ...task,
-      status: didStatusChange ? nextStatus : task.status,
-      progressConfig: didClamp ? { ...cfg, currentCount: current } : cfg,
+      status: nextStatus,
       updatedAt: now,
     }, date, dayStartHour).task;
   })();
 
-  if (alreadyCounted) return { updatedTask: clampedTask, addedRecords: [] };
-  if (current >= maxDays) return { updatedTask: clampedTask, addedRecords: [] };
+  if (alreadyCounted) return { updatedTask: syncedTask, addedRecords: [] };
+  if (persistedCurrent >= maxDays) return { updatedTask: syncedTask, addedRecords: [] };
 
-  const next = clampDaysCount(current + 1, task.startDate, date);
-  if (next === current) return { updatedTask: clampedTask, addedRecords: [] };
+  const next = clampDaysCount(persistedCurrent + 1, startDate, date);
+  if (next === persistedCurrent) return { updatedTask: syncedTask, addedRecords: [] };
 
   const now = new Date().toISOString();
   const record: ProgressRecord = {
-    id: `${task.id}:${date}:focus-day`,
+    id: focusRecordId,
     taskId: task.id,
     date,
     unitType: 'day',
@@ -52,14 +54,15 @@ export function applyFocusLogToDayProgress(opts: {
     note: '专注计时',
     source: 'focus',
     createdAt: now,
+    updatedAt: now,
   };
 
-  const status = next >= total ? 'completed' : 'todo';
+  const status = total > 0 && next >= total ? 'completed' : 'todo';
 
   return {
     updatedTask: syncProjectTask(
       {
-        ...clampedTask,
+        ...syncedTask,
         status,
         progressConfig: { ...cfg, currentCount: next },
         updatedAt: now,

@@ -234,8 +234,15 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             <Form form={form} layout="vertical" disabled={submitting} className="paper-form-stack">
                 <div className="pc-dlg-grid">
                     <div>
-                        <Form.Item name="title" label="习惯名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
-                            <DSInput disabled={submitting} placeholder="例如：早起、阅读、喝水" onPressEnter={() => void handleOk()} />
+                        <Form.Item
+                            name="title"
+                            label="习惯名称"
+                            rules={[
+                                { required: true, whitespace: true, message: '请输入名称' },
+                                { max: 40, message: '习惯名称最多 40 个字' },
+                            ]}
+                        >
+                            <DSInput maxLength={40} disabled={submitting} placeholder="例如：早起、阅读、喝水" onPressEnter={() => void handleOk()} />
                         </Form.Item>
                     </div>
                     <div>
@@ -308,9 +315,16 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                         name="unit"
                                         label="单位"
                                         validateFirst
-                                        rules={isNumericType ? [{ required: true, whitespace: true, message: '请输入单位' }] : undefined}
+                                        rules={
+                                            isNumericType
+                                                ? [
+                                                    { required: true, whitespace: true, message: '请输入单位' },
+                                                    { max: 16, message: '单位最多 16 个字' },
+                                                ]
+                                                : [{ max: 16, message: '单位最多 16 个字' }]
+                                        }
                                     >
-                                        <DSInput disabled={submitting || habitType === 'boolean'} onPressEnter={() => void handleOk()} />
+                                        <DSInput maxLength={16} disabled={submitting || habitType === 'boolean'} onPressEnter={() => void handleOk()} />
                                     </Form.Item>
                                 );
                             }}

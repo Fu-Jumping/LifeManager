@@ -543,7 +543,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                 icon={<FigmaIcon name="plus" size={13} />}
                 onClick={() => {
                   if (slotTasks.length >= 3) {
-                    message.warning('当前课程时段最多只能关联 3 个任务');
+                    message.warning('当前课程时段最多只能安排 3 个任务');
                     return;
                   }
                   onAddTask(date, effectiveStartTime, effectiveEndTime);

@@ -289,7 +289,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
   const reached = amount >= goal;
   const remainMl = Math.max(0, goal - amount);
   const remainCups = Math.ceil(remainMl / WATER_CUP_ML);
-  const cupCount = Math.max(1, Math.round(goal / WATER_CUP_ML));
+  const cupCount = Math.max(1, Math.ceil(goal / WATER_CUP_ML));
   const filledCups = Math.min(cupCount, Math.round(amount / WATER_CUP_ML));
   const renderedCupCount = Math.min(MAX_WATER_CUPS_DISPLAY, cupCount);
 
@@ -518,8 +518,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
         const defaultGoal = recordInDb
           ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
           : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
-        const currentCupCount = Math.max(1, Math.round(defaultGoal / WATER_CUP_ML));
-        const cupIndex = Math.round(targetMl / WATER_CUP_ML);
+        const currentCupCount = Math.max(1, Math.ceil(defaultGoal / WATER_CUP_ML));
+        const cupIndex = Math.max(1, Math.ceil(targetMl / WATER_CUP_ML));
         const currentFilledCups = Math.min(currentCupCount, Math.round(currentAmount / WATER_CUP_ML));
         const isClickingTopLitCup =
           currentAmount === targetMl
@@ -529,7 +529,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
             && currentAmount <= targetMl
           );
         const effectiveTarget = isClickingTopLitCup
-          ? Math.max(0, targetMl - WATER_CUP_ML)
+          ? Math.max(0, (cupIndex - 1) * WATER_CUP_ML)
           : normalizeWaterAmount(targetMl, 0);
 
         if (currentAmount === effectiveTarget) return;
@@ -678,21 +678,24 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
         </p>
 
         <div className="water-cups" data-testid="water-cups">
-          {Array.from({ length: renderedCupCount }, (_, index) => (
-            <button
-              key={index + 1}
-              type="button"
-              className={`water-cup${index < filledCups ? ' is-filled' : ''}`}
-              data-cup={index + 1}
-              disabled={controlsDisabled}
-              aria-pressed={index < filledCups}
-              aria-label={`第 ${index + 1} 杯，共 ${(index + 1) * WATER_CUP_ML} 毫升`}
-              title={`第 ${index + 1} 杯 · ${(index + 1) * WATER_CUP_ML} mL`}
-              onClick={() => void setCupAmount((index + 1) * WATER_CUP_ML)}
-            >
-              <img src={waterCupAsset} alt="" />
-            </button>
-          ))}
+          {Array.from({ length: renderedCupCount }, (_, index) => {
+            const cupTargetMl = Math.min(goal, (index + 1) * WATER_CUP_ML);
+            return (
+              <button
+                key={index + 1}
+                type="button"
+                className={`water-cup${index < filledCups ? ' is-filled' : ''}`}
+                data-cup={index + 1}
+                disabled={controlsDisabled}
+                aria-pressed={index < filledCups}
+                aria-label={`第 ${index + 1} 杯，共 ${cupTargetMl} 毫升`}
+                title={`第 ${index + 1} 杯 · ${cupTargetMl} mL`}
+                onClick={() => void setCupAmount(cupTargetMl)}
+              >
+                <img src={waterCupAsset} alt="" />
+              </button>
+            );
+          })}
         </div>
 
         <div className="water-actions" role="group" aria-label="快速补水">

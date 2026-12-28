@@ -20,6 +20,7 @@ import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { SLEEP_FACTOR_LABELS } from '../../constants/sleepFactors';
 import {
+  compareIsoTimestamps,
   isActiveFocusLog,
   isActiveHabit,
   isActiveHabitRecord,
@@ -264,7 +265,7 @@ export const buildActiveHabitRecordMap = (records: HabitRecord[]): Map<string, H
     if (!isActiveHabitRecord(record)) return;
     const key = `${record.habitId}\u0000${record.date}`;
     const existing = map.get(key);
-    if (!existing || (record.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+    if (!existing || compareIsoTimestamps(record.updatedAt, existing.updatedAt) >= 0) {
       map.set(key, record);
     }
   });

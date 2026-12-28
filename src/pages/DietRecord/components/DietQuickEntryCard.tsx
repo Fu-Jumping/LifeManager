@@ -626,6 +626,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
     savingRecordRef.current = true;
     setSavingRecord(true);
+    const capturedGen = entrySessionGenRef.current;
     try {
       const nowIso = new Date().toISOString();
       let persistedImage = imagePath && !isEphemeralBlobUrl(imagePath) ? imagePath : undefined;
@@ -664,15 +665,23 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           console.error('Failed to mark diet favorite used:', usedError);
         });
       }
-      showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[mealType] || mealType} · ${record.time}`);
-      resetCreateFlow();
+      if (mountedRef.current) {
+        showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[mealType] || mealType} · ${record.time}`);
+      }
+      if (mountedRef.current && entrySessionGenRef.current === capturedGen) {
+        resetCreateFlow();
+      }
       onSaved?.(result.record);
     } catch (error) {
       console.error('Failed to save diet record:', error);
-      message.error('保存记录失败');
+      if (mountedRef.current) {
+        message.error('保存记录失败');
+      }
     } finally {
       savingRecordRef.current = false;
-      setSavingRecord(false);
+      if (mountedRef.current) {
+        setSavingRecord(false);
+      }
     }
   };
 

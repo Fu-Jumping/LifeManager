@@ -230,7 +230,7 @@ export const resolveCountdownNextTarget = (
     if (diffCandidate < 0) {
       year += 1;
       if (year > MAX_CALENDAR_YEAR) {
-        return dayjs(NaN);
+        return candidate;
       }
       candidate = buildYearlyCandidate(year, baseTarget.month(), baseTarget.date());
       if (!candidate.isValid()) {
@@ -267,7 +267,7 @@ export const resolveCountdownNextTarget = (
   if (!candidate.isAfter(now)) {
     year += 1;
     if (year > MAX_CALENDAR_YEAR) {
-      return dayjs(NaN);
+      return candidate;
     }
     candidate = buildYearlyCandidate(
       year,
@@ -291,6 +291,9 @@ const resolvePreviousYearlyOccurrence = (
   isAllDay: boolean,
 ): Dayjs => {
   const prevYear = nextTarget.year() - 1;
+  if (prevYear < MIN_CALENDAR_YEAR) {
+    return dayjs(NaN);
+  }
   return isAllDay
     ? buildYearlyCandidate(prevYear, baseTarget.month(), baseTarget.date())
     : buildYearlyCandidate(

@@ -643,7 +643,7 @@ export const createFocusLockCoordinator = (
             snapshot: buildSnapshot(false),
           };
         }
-        if (resolvedReason.length < activeSettings.minReasonLength) {
+        if (Array.from(resolvedReason).length < activeSettings.minReasonLength) {
           return {
             ok: false,
             error: `请至少填写 ${activeSettings.minReasonLength} 个字的放弃原因。`,
@@ -677,7 +677,7 @@ export const createFocusLockCoordinator = (
       exitedAtIso: new Date(currentNow).toISOString(),
       mode,
       method: inGrace ? 'grace' : request.method,
-      reason: resolvedReason.slice(0, 300),
+      reason: Array.from(resolvedReason).slice(0, 300).join(''),
       focusedSeconds,
       ...(focusSnap?.selection?.label ? { selectionLabel: truncateFocusLockLabel(focusSnap.selection.label) } : {}),
     };

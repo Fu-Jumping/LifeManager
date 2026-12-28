@@ -90,15 +90,20 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       const nextIsAllDay = parsedTarget.isValid()
         ? isCountdownAllDay(countdown.targetDate, countdown.isAllDay)
         : true;
-      const isStandardCategory = COUNTDOWN_CATEGORIES.some((item) => item.value === countdown.category);
+      const normalizedRawCategory = countdown.category.trim().toLowerCase();
+      const matchedStandardCategory = COUNTDOWN_CATEGORIES.find(
+        (item) =>
+          item.value.toLowerCase() === normalizedRawCategory
+          || item.label === countdown.category.trim(),
+      );
       const nextValues = {
         title: countdown.title,
         date: target,
         time: target,
         isAllDay: nextIsAllDay,
         repeatYearly: Boolean(countdown.repeatYearly),
-        category: isStandardCategory ? countdown.category : 'Other',
-        customCategory: isStandardCategory ? '' : countdown.category,
+        category: matchedStandardCategory?.value ?? 'Other',
+        customCategory: matchedStandardCategory ? '' : countdown.category,
         motto: countdown.motto ?? '',
       };
       setIsAllDay(nextIsAllDay);
@@ -147,7 +152,11 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         ? values.customCategory.trim()
         : '';
       const matchedBuiltInCategory = trimmedCustomCategory
-        ? COUNTDOWN_CATEGORIES.find((item) => item.label === trimmedCustomCategory)
+        ? COUNTDOWN_CATEGORIES.find(
+            (item) =>
+              item.label === trimmedCustomCategory
+              || item.value.toLowerCase() === trimmedCustomCategory.toLowerCase(),
+          )
         : undefined;
       const finalCategory = values.category === 'Other'
         ? (matchedBuiltInCategory?.value ?? (trimmedCustomCategory || 'Other'))

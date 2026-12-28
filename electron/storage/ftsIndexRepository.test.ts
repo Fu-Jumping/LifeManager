@@ -409,7 +409,7 @@ describe('ftsIndexRepository', () => {
     expect(() => repo.searchRecords({ query: '"*():-^' })).not.toThrow();
     const oversized = `图书馆 ${'x'.repeat(10_000)}`;
     expect(() => repo.searchRecords({ query: oversized })).not.toThrow();
-    expect(repo.searchRecords({ query: oversized }).some((r) => r.recordKey === 'journal:2026-10-10')).toBe(true);
+    expect(repo.searchRecords({ query: oversized, requireAllTerms: false }).some((r) => r.recordKey === 'journal:2026-10-10')).toBe(true);
 
     // Simulate FTS5 MATCH error while delegating LIKE fallback normally.
     const originalPrepare = db.prepare.bind(db);
@@ -426,17 +426,18 @@ describe('ftsIndexRepository', () => {
 
     try {
       // 3+ terms query forces fallbackTerms.length > 2 so fallback only triggers via ftsFailed.
-      const recordHits = repo.searchRecords({ query: '图书馆 睡眠 复盘' });
+      const recordHits = repo.searchRecords({ query: '图书馆 睡眠 复盘', requireAllTerms: false });
       expect(recordHits.length).toBeGreaterThan(0);
       expect(recordHits.every((r) => r.matchSource === 'like')).toBe(true);
 
-      // requireAllTerms: true enforces strict AND even in LIKE fallback
+      // 默认（未传 requireAllTerms）与 requireAllTerms: true 均执行严格 AND-LIKE
       const strictRecordHits = repo.searchRecords({ query: '高数 睡眠 复盘', requireAllTerms: true });
       expect(strictRecordHits.length).toBeGreaterThan(0);
       expect(strictRecordHits.every((r) => r.matchSource === 'like')).toBe(true);
       expect(repo.searchRecords({ query: '图书馆 睡眠 复盘', requireAllTerms: true })).toEqual([]);
+      expect(repo.searchRecords({ query: '图书馆 睡眠 复盘' })).toEqual([]);
 
-      const noteHits = repo.searchNotes({ query: '图书馆 错题 复盘' });
+      const noteHits = repo.searchNotes({ query: '图书馆 错题 复盘', requireAllTerms: false });
       expect(noteHits.length).toBeGreaterThan(0);
       expect(noteHits.every((r) => r.matchSource === 'like')).toBe(true);
 
@@ -779,7 +780,7 @@ describe('ftsIndexRepository', () => {
     }
   });
 
-  it('默认（未传 requireAllTerms）：FTS5 命中全词时仅返回交集文档，FTS5 为 0 时平滑降级 OR-LIKE 兼容历史调用方', () => {
+  it('默认（未传 requireAllTerms）：FTS5 与 LIKE 降级语义统一为 AND，仅显式 requireAllTerms: false 走 OR-LIKE', () => {
     const db = new Database(':memory:');
     ensureSchema(db);
     try {
@@ -849,17 +850,20 @@ describe('ftsIndexRepository', () => {
       expect(exactNotes.map((n) => n.notePath)).toEqual(['notes/both.md']);
       expect(exactNotes[0]?.matchSource).toBe('fts');
 
-      // 2. 当多词查询在 FTS5 下未命中（如部分词缺失），默认保留 OR-LIKE 兼容降级（如 notesTools.ts）
-      const compatNoteHits = repo.searchNotes({ query: 'React 不存在的词' });
+      // 2. 当多词查询在 FTS5 下未命中（如部分词缺失），默认保持严格 AND 不混入单词命中；显式 false 时 FTS5 与降级统一走 OR
+      expect(repo.searchNotes({ query: 'React 不存在的词' })).toEqual([]);
+      expect(repo.searchRecords({ query: 'React 词' })).toEqual([]);
+
+      const compatNoteHits = repo.searchNotes({ query: 'React 不存在的词', requireAllTerms: false });
       expect(compatNoteHits.length).toBeGreaterThan(0);
-      expect(compatNoteHits.every((n) => n.matchSource === 'like')).toBe(true);
+      expect(compatNoteHits.every((n) => n.matchSource === 'fts')).toBe(true);
       expect(compatNoteHits.map((n) => n.notePath)).toEqual(
         expect.arrayContaining(['notes/both.md', 'notes/react-only.md']),
       );
 
-      const compatRecordHits = repo.searchRecords({ query: 'React 词' });
+      const compatRecordHits = repo.searchRecords({ query: 'React 词', requireAllTerms: false });
       expect(compatRecordHits.length).toBeGreaterThan(0);
-      expect(compatRecordHits.every((r) => r.matchSource === 'like')).toBe(true);
+      expect(compatRecordHits.every((r) => r.matchSource === 'fts')).toBe(true);
     } finally {
       db.close();
     }

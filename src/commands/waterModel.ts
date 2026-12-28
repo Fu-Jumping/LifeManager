@@ -163,12 +163,16 @@ export const createLegacyWaterIntakeId = ({
 }): string =>
   `water:${date}:intake:${index}:${normalizeTime(time)}:${Math.round(amount)}`;
 
+let runtimeWaterIntakeSeq = 0;
+
 const createRuntimeWaterIntakeId = (date: string, nowIso: string): string => {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return `water:${date}:intake:${globalThis.crypto.randomUUID()}`;
   }
 
-  return `water:${date}:intake:${nowIso.replace(/[^0-9]/g, '')}`;
+  runtimeWaterIntakeSeq += 1;
+  const randomSuffix = Math.random().toString(36).slice(2, 8);
+  return `water:${date}:intake:${nowIso.replace(/[^0-9]/g, '')}-${runtimeWaterIntakeSeq}-${randomSuffix}`;
 };
 
 const normalizeWaterIntake = (

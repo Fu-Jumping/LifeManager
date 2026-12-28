@@ -27,6 +27,8 @@ export interface FocusDeferralTray {
     focusLog: Omit<FocusLog, 'id'>,
     summary?: string,
   ) => FocusDeferralItem;
+  removeDeferredItem?: (itemId: string) => void;
+  waitForPersistence?: () => Promise<boolean>;
   getPendingItems: () => FocusDeferralItem[];
   getPendingCount: () => number;
   flushPendingFocusCompletions: () => Promise<FlushFocusDeferralResult>;
@@ -112,10 +114,12 @@ export const createFocusDeferralTray = (
   let persistChain: Promise<void> = Promise.resolve();
   let quarantineChain: Promise<void> = Promise.resolve();
   let persistSeq = 0;
+  let lastPersistOk = true;
 
   const persistQueueBestEffort = () => {
     const persistPath = deps.persistPath;
     if (!persistPath) {
+      lastPersistOk = true;
       return;
     }
     const seq = ++persistSeq;
@@ -126,13 +130,31 @@ export const createFocusDeferralTray = (
         }
         const liveQueue = queue;
         if (liveQueue.length === 0) {
-          await fs.promises.rm(persistPath, { force: true }).catch(() => undefined);
+          await fs.promises.rm(persistPath, { force: true });
+          lastPersistOk = true;
           return;
         }
         const snapshot = JSON.stringify(liveQueue, null, 2);
         await atomicWriteFileSafe(persistPath, snapshot, { mode: 0o600 });
+        lastPersistOk = true;
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        lastPersistOk = false;
+        console.error('[focusDeferralTray] persist failed:', error);
+      });
+  };
+
+  const waitForPersistence = async (): Promise<boolean> => {
+    await persistChain;
+    return lastPersistOk;
+  };
+
+  const removeDeferredItem = (itemId: string): void => {
+    const prevLen = queue.length;
+    queue = queue.filter((item) => item.id !== itemId);
+    if (queue.length !== prevLen) {
+      notifyChange();
+    }
   };
 
   const persistQuarantineBestEffort = (entry: QuarantinedFocusDeferralEntry) => {
@@ -255,6 +277,8 @@ export const createFocusDeferralTray = (
 
   return {
     enqueueFocusCompletion,
+    removeDeferredItem,
+    waitForPersistence,
     getPendingItems,
     getPendingCount,
     flushPendingFocusCompletions,

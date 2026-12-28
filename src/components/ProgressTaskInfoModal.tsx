@@ -12,6 +12,7 @@ import {
 } from 'antd';
 import dayjs from 'dayjs';
 import { isImeComposingEvent } from '../utils/interactionGuards';
+import { diffCalendarDaysUtc } from '../utils/logicalDate';
 import type { MenuProps } from 'antd';
 import type { ProjectStatus, Task } from '../types';
 import { applyTaskProgress, setProjectTaskStatus } from '../commands/taskProgress';
@@ -171,7 +172,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     progressMetrics && progressMetrics.totalBase > 0 && progressMetrics.currentBase >= progressMetrics.totalBase,
   );
   const startDate = currentTask ? resolveProjectStartDate(currentTask, dayStartHour) : undefined;
-  const isFutureStart = Boolean(startDate && dayjs(effectiveToday).isBefore(dayjs(startDate), 'day'));
+  const startDiff = startDate ? diffCalendarDaysUtc(effectiveToday, startDate) : null;
+  const isFutureStart = startDiff !== null && startDiff > 0;
   const isDayProgress = progressMetrics?.isDayProgress ?? config?.unit === '天';
   const maxDays = isDayProgress ? maxDaysInclusive(startDate, effectiveToday) : Infinity;
   const isBeforeStart = isDayProgress && maxDays === 0;

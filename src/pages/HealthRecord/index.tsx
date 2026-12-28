@@ -12,6 +12,7 @@ import { useLogicalToday } from '../../hooks/useLogicalToday';
 import {
   formatLogicalDate,
   normalizeDayStartHour,
+  parseStrictDateInput,
   resolveLogicalDate,
 } from '../../utils/logicalDate';
 import DietHealthSection from './components/DietHealthSection';
@@ -60,8 +61,8 @@ const resolveInitialSelectedDate = (
   restoreState?: AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null,
   dayStartHour = 0,
 ) => {
-  const parsed = dayjs(restoreState?.selectedDate);
-  return parsed.isValid() ? parsed : resolveLogicalDate(undefined, dayStartHour);
+  const parsed = restoreState?.selectedDate ? parseStrictDateInput(restoreState.selectedDate) : null;
+  return parsed ?? resolveLogicalDate(undefined, dayStartHour);
 };
 
 const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
@@ -83,7 +84,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
     return formatLogicalDate(undefined, dayStartHour);
   }, [dayStartHour, hookTodayText]);
   const [selectedDate, setSelectedDate] = useState(() => resolveInitialSelectedDate(restoreState, 0));
-  const hasCustomDateRef = useRef(Boolean(restoreState?.selectedDate));
+  const hasCustomDateRef = useRef(Boolean(restoreState?.selectedDate && parseStrictDateInput(restoreState.selectedDate)));
 
   useEffect(() => {
     if (!hasCustomDateRef.current) {
@@ -146,9 +147,14 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
 
     let applied = false;
     if (restoreState.selectedDate) {
-      hasCustomDateRef.current = true;
-      const parsedRestoreDate = dayjs(restoreState.selectedDate);
-      setSelectedDate(parsedRestoreDate.isValid() ? parsedRestoreDate : resolveLogicalDate(undefined, dayStartHour));
+      const parsedRestoreDate = parseStrictDateInput(restoreState.selectedDate);
+      if (parsedRestoreDate) {
+        hasCustomDateRef.current = true;
+        setSelectedDate(parsedRestoreDate);
+      } else {
+        hasCustomDateRef.current = false;
+        setSelectedDate(resolveLogicalDate(undefined, dayStartHour));
+      }
       applied = true;
     }
     if (restoredSection) {

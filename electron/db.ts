@@ -165,19 +165,35 @@ export const broadcastDBUpdated = <K extends keyof DBData>(
   key: K,
   value: DBData[K],
 ) => {
+  if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') {
+    return;
+  }
+
+  const targetWindows = BrowserWindow.getAllWindows().filter((window) => {
+    if (!window || window.isDestroyed?.()) return false;
+    const contents = window.webContents;
+    if (!contents || contents.isDestroyed?.()) return false;
+    if (sender && contents === sender) return false;
+    return true;
+  });
+
+  if (targetWindows.length === 0) {
+    return;
+  }
+
   const payload = {
     key,
     value: cloneDBValue(value),
   };
 
-  if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') {
-    return;
-  }
-
-  BrowserWindow.getAllWindows().forEach((window) => {
-    if (window.isDestroyed()) return;
-    if (sender && window.webContents === sender) return;
-    window.webContents.send(DB_UPDATED_CHANNEL, payload);
+  targetWindows.forEach((window) => {
+    try {
+      const contents = window.webContents;
+      if (!contents || contents.isDestroyed?.()) return;
+      contents.send(DB_UPDATED_CHANNEL, payload);
+    } catch (error) {
+      console.warn('[DB] broadcastDBUpdated failed for window:', error);
+    }
   });
 };
 

@@ -8,7 +8,7 @@ import type { AppSettings, Task } from '../../../types';
 import { getProjectEffectiveRange, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
-import { resolveLogicalDate } from '../../../utils/logicalDate';
+import { parseStrictDateInput, resolveLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { hasVisibleOverlay } from '../../../utils/overlayVisibility';
@@ -50,8 +50,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   const calendarScrollbar = useTransientScrollbar();
   const [popupDate, setPopupDate] = useState<string | null>(null);
   const resolvedLogicalToday = useMemo(() => {
-    if (logicalDate && dayjs(logicalDate).isValid()) {
-      return dayjs(logicalDate).startOf('day');
+    const parsed = logicalDate ? parseStrictDateInput(logicalDate) : null;
+    if (parsed) {
+      return parsed.startOf('day');
     }
     return resolveLogicalDate(undefined, settings?.schedule?.dayStartHour);
   }, [logicalDate, settings?.schedule?.dayStartHour]);
@@ -65,8 +66,8 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   const selectClassNames = { popup: { root: 'paper-floating task-manager-paper-select-popup' } };
 
   const currentPanelDate = useMemo(() => {
-    const parsed = dayjs(panelDate ?? internalPanelDate);
-    return parsed.isValid() ? parsed : dayjs();
+    const parsed = parseStrictDateInput(panelDate ?? internalPanelDate);
+    return parsed ?? dayjs();
   }, [internalPanelDate, panelDate]);
   const currentPanelMode = panelMode ?? internalPanelMode;
 
@@ -100,9 +101,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         const endRaw = range.endDate || range.startDate;
         if (!startRaw || !endRaw) return;
 
-        const parsedStart = dayjs(startRaw).startOf('day');
-        const parsedEnd = dayjs(endRaw).startOf('day');
-        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+        const parsedStart = parseStrictDateInput(startRaw)?.startOf('day') ?? null;
+        const parsedEnd = parseStrictDateInput(endRaw)?.startOf('day') ?? null;
+        if (!parsedStart || !parsedEnd) return;
 
         const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
         const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
@@ -126,9 +127,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         const endRaw = task.endDate || task.startDate || task.planDate;
         if (!startRaw || !endRaw) return;
 
-        const parsedStart = dayjs(startRaw).startOf('day');
-        const parsedEnd = dayjs(endRaw).startOf('day');
-        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+        const parsedStart = parseStrictDateInput(startRaw)?.startOf('day') ?? null;
+        const parsedEnd = parseStrictDateInput(endRaw)?.startOf('day') ?? null;
+        if (!parsedStart || !parsedEnd) return;
 
         const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
         const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
@@ -176,8 +177,8 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
           task.planDate ||
           task.startDate;
         if (targetDate) {
-          const parsed = dayjs(targetDate);
-          if (parsed.isValid() && parsed.year() === currentPanelDate.year()) {
+          const parsed = parseStrictDateInput(targetDate);
+          if (parsed && parsed.year() === currentPanelDate.year()) {
             incrementMonth(parsed.format('YYYY-MM'), task.id);
           }
         }
@@ -189,9 +190,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         const startRaw = range.startDate || range.endDate;
         const endRaw = range.endDate || range.startDate;
         if (!startRaw || !endRaw) return;
-        const parsedStart = dayjs(startRaw).startOf('day');
-        const parsedEnd = dayjs(endRaw).startOf('day');
-        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+        const parsedStart = parseStrictDateInput(startRaw)?.startOf('day') ?? null;
+        const parsedEnd = parseStrictDateInput(endRaw)?.startOf('day') ?? null;
+        if (!parsedStart || !parsedEnd) return;
         const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
         const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
         if (rangeEnd.isBefore(yearStart, 'day') || rangeStart.isAfter(yearEnd, 'day')) return;
@@ -210,9 +211,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         const startRaw = task.startDate || task.planDate || task.endDate;
         const endRaw = task.endDate || task.startDate || task.planDate;
         if (!startRaw || !endRaw) return;
-        const parsedStart = dayjs(startRaw).startOf('day');
-        const parsedEnd = dayjs(endRaw).startOf('day');
-        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+        const parsedStart = parseStrictDateInput(startRaw)?.startOf('day') ?? null;
+        const parsedEnd = parseStrictDateInput(endRaw)?.startOf('day') ?? null;
+        if (!parsedStart || !parsedEnd) return;
         const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
         const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
         if (rangeEnd.isBefore(yearStart, 'day') || rangeStart.isAfter(yearEnd, 'day')) return;
@@ -227,8 +228,8 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
 
       const singleDate = task.planDate || task.startDate || task.endDate;
       if (singleDate) {
-        const parsed = dayjs(singleDate);
-        if (parsed.isValid() && parsed.year() === currentPanelDate.year()) {
+        const parsed = parseStrictDateInput(singleDate);
+        if (parsed && parsed.year() === currentPanelDate.year()) {
           incrementMonth(parsed.format('YYYY-MM'), task.id);
         }
       }

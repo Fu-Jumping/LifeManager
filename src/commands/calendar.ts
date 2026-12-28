@@ -189,22 +189,11 @@ export const createCalendarCommands = (
 ): CalendarCommands => {
   const repository = deps.calendarRepository ?? calendarRepository;
 
-  const saveCourse = (
-    course: Course,
-    nowIso = new Date().toISOString(),
-    options?: { rejectIfDeleted?: boolean },
-  ): Promise<SaveCourseResult> => enqueueCollectionOp('courses', async () => {
-    if (typeof course?.name !== 'string') {
-      throw new Error('课程名称必须为字符串');
-    }
-    const trimmedName = course.name.trim();
-    if (!trimmedName) {
-      throw new Error('课程名称不能为空');
-    }
-    if (!Array.isArray(course.schedule)) {
+  const validateCourseScheduleSlots = (schedule: Course['schedule']): void => {
+    if (!Array.isArray(schedule)) {
       throw new Error('课程安排格式无效');
     }
-    for (const slot of course.schedule) {
+    for (const slot of schedule) {
       if (!slot || typeof slot !== 'object' || Array.isArray(slot)) {
         throw new Error('课程安排条目格式无效');
       }
@@ -235,6 +224,21 @@ export const createCalendarCommands = (
         throw new Error('课程单双周类型无效');
       }
     }
+  };
+
+  const saveCourse = (
+    course: Course,
+    nowIso = new Date().toISOString(),
+    options?: { rejectIfDeleted?: boolean },
+  ): Promise<SaveCourseResult> => enqueueCollectionOp('courses', async () => {
+    if (typeof course?.name !== 'string') {
+      throw new Error('课程名称必须为字符串');
+    }
+    const trimmedName = course.name.trim();
+    if (!trimmedName) {
+      throw new Error('课程名称不能为空');
+    }
+    validateCourseScheduleSlots(course.schedule);
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
     }
@@ -552,9 +556,7 @@ export const createCalendarCommands = (
     if (!trimmedName) {
       throw new Error('课程名称不能为空');
     }
-    if (!Array.isArray(course.schedule)) {
-      throw new Error('课程安排格式无效');
-    }
+    validateCourseScheduleSlots(course.schedule);
 
     const canUseAtomicWrite =
       !deps.calendarRepository

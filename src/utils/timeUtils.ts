@@ -745,23 +745,29 @@ export const checkTimeConflict = <T extends { startTime: string; endTime: string
     endTime: string,
     existingLogs: T[]
 ): T[] => {
-    const parsedStart = parseHourMinute(startTime, { allow24: true });
+    const parsedStart = parseHourMinute(startTime, { allow24: false });
     const parsedEnd = parseHourMinute(endTime, { allow24: true });
     if (!parsedStart || !parsedEnd) {
         return [];
     }
     const start = parsedStart.totalMinutes;
     let end = parsedEnd.totalMinutes;
+    if (end === start) {
+        return [];
+    }
     if (end < start) end += 24 * 60;
 
     return existingLogs.filter((log) => {
-        const parsedLogStart = parseHourMinute(log.startTime, { allow24: true });
+        const parsedLogStart = parseHourMinute(log.startTime, { allow24: false });
         const parsedLogEnd = parseHourMinute(log.endTime, { allow24: true });
         if (!parsedLogStart || !parsedLogEnd) {
             return false;
         }
         const ls = parsedLogStart.totalMinutes;
         let le = parsedLogEnd.totalMinutes;
+        if (le === ls) {
+            return false;
+        }
         if (le < ls) le += 24 * 60;
         return start < le && end > ls;
     });

@@ -222,17 +222,24 @@ export function resolveLogicalDate(
   dayStartHour?: number,
 ): dayjs.Dayjs {
   const normalizedHour = normalizeDayStartHour(dayStartHour);
-  const parsed = now === undefined ? dayjs() : parseStrictDateInput(now);
-  const resolved = parsed ?? dayjs();
+  if (now === undefined) {
+    const resolved = dayjs();
+    return (resolved.hour() < normalizedHour ? resolved.subtract(1, 'day') : resolved).startOf('day');
+  }
+  const parsed = parseStrictDateInput(now);
+  if (!parsed) {
+    return dayjs(Number.NaN);
+  }
 
-  return (resolved.hour() < normalizedHour ? resolved.subtract(1, 'day') : resolved).startOf('day');
+  return (parsed.hour() < normalizedHour ? parsed.subtract(1, 'day') : parsed).startOf('day');
 }
 
 export function formatLogicalDate(
   now?: dayjs.ConfigType,
   dayStartHour?: number,
 ): string {
-  return resolveLogicalDate(now, dayStartHour).format('YYYY-MM-DD');
+  const resolved = resolveLogicalDate(now, dayStartHour);
+  return resolved.isValid() ? resolved.format('YYYY-MM-DD') : '';
 }
 
 export function formatLocalDateFromIso(

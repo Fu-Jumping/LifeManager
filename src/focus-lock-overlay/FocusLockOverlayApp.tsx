@@ -23,8 +23,11 @@ const FocusLockOverlayApp: React.FC = () => {
     let lastFocusSeq = -1;
     let lastLockSeq = -1;
 
-    try {
-      const theme = api?.getStartupThemeSnapshot?.();
+    const applyThemeSnapshot = (theme: {
+      colorMode?: 'light' | 'dark';
+      colorScheme?: 'light' | 'dark';
+      theme?: string;
+    } | null | undefined) => {
       const resolvedColorMode = theme?.colorMode ?? theme?.colorScheme;
       if (resolvedColorMode) {
         document.documentElement.setAttribute('data-color-mode', resolvedColorMode);
@@ -32,9 +35,19 @@ const FocusLockOverlayApp: React.FC = () => {
       if (theme?.theme) {
         document.documentElement.setAttribute('data-theme', theme.theme);
       }
+    };
+
+    try {
+      applyThemeSnapshot(api?.getStartupThemeSnapshot?.());
     } catch {
       // 启动主题快照不可用时沿用默认深色遮罩样式
     }
+
+    const unsubTheme = api?.subscribeStartupThemeSnapshot?.((next) => {
+      if (!cancelled) {
+        applyThemeSnapshot(next);
+      }
+    });
 
     const commitFocus = (next: FocusSessionSnapshot | null | undefined) => {
       if (cancelled || !next) return;
@@ -85,6 +98,7 @@ const FocusLockOverlayApp: React.FC = () => {
 
     return () => {
       cancelled = true;
+      unsubTheme?.();
       unsubFocus?.();
       unsubLock?.();
     };

@@ -1,5 +1,6 @@
 import type { DBData, Task } from '../types';
 import { isValidCalendarDate } from '../utils/logicalDate';
+import { compareIsoTimestamps } from '../utils/syncFilters';
 import {
   buildTaskOccurrenceRecordId,
   matchesRecurringTaskOnDate,
@@ -116,14 +117,23 @@ export const buildTaskRangeSummary = (
     isValidCalendarDate(options.startDate)
     && isValidCalendarDate(options.endDate)
     && options.startDate <= options.endDate;
+  const latestOccurrenceById = new Map<string, NonNullable<SnapshotLike['taskOccurrences']>[number]>();
+  if (hasValidRange) {
+    for (const occurrence of snapshot.taskOccurrences ?? []) {
+      if (!isValidCalendarDate(occurrence.occurrenceDate)) {
+        continue;
+      }
+      const occurrenceId = buildTaskOccurrenceRecordId(occurrence.taskId, occurrence.occurrenceDate);
+      const existing = latestOccurrenceById.get(occurrenceId);
+      if (!existing || compareIsoTimestamps(occurrence.updatedAt, existing.updatedAt) >= 0) {
+        latestOccurrenceById.set(occurrenceId, occurrence);
+      }
+    }
+  }
   const skippedRecurringCount = !hasValidRange
     ? 0
-    : (snapshot.taskOccurrences ?? []).reduce((count, occurrence) => {
+    : Array.from(latestOccurrenceById.entries()).reduce((count, [occurrenceId, occurrence]) => {
         if (occurrence.deletedAt || occurrence.statusOverride !== 'skipped') {
-          return count;
-        }
-
-        if (!isValidCalendarDate(occurrence.occurrenceDate)) {
           return count;
         }
 
@@ -137,8 +147,7 @@ export const buildTaskRangeSummary = (
         }
 
         if (
-          !occurrence.effectiveDate
-          && !matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })
+          !matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })
         ) {
           return count;
         }
@@ -148,7 +157,6 @@ export const buildTaskRangeSummary = (
           return count;
         }
 
-        const occurrenceId = buildTaskOccurrenceRecordId(occurrence.taskId, occurrence.occurrenceDate);
         if (visibleIds.has(occurrenceId)) {
           return count;
         }

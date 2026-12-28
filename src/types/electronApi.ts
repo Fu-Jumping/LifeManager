@@ -527,6 +527,7 @@ export interface ElectronAPI {
 
   // 应用启动与系统能力
   getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
+  subscribeStartupThemeSnapshot?: (callback: (snapshot: StartupThemeSnapshot) => void) => () => void;
   getStartupSnapshot?: () => StartupSnapshot | null;
   syncTempColorModeOverride?: (override: TempColorModeOverridePayload) => void;
   getTempColorModeOverride?: () => TempColorModeOverridePayload;

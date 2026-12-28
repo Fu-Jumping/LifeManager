@@ -7,7 +7,7 @@ import {
   isValidCalendarDate,
   parseHourMinute,
 } from '../utils/logicalDate';
-import { isSoftDeleted } from '../utils/syncFilters';
+import { compareIsoTimestamps, isSoftDeleted } from '../utils/syncFilters';
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -42,8 +42,8 @@ const shiftDate = (value: string, offsetDays: number): string => {
 };
 
 const parseTimeToMinutes = (value?: string): number | null => {
-  const parsed = value ? parseHourMinute(value, { allow24: false }) : null;
-  return parsed ? parsed.totalMinutes : null;
+  const parsed = value ? parseHourMinute(value, { allow24: true }) : null;
+  return parsed ? parsed.totalMinutes % 1440 : null;
 };
 
 export const resolveSingleNapDurationMinutes = (
@@ -53,10 +53,10 @@ export const resolveSingleNapDurationMinutes = (
   if (typeof nap.duration === 'number' && Number.isFinite(nap.duration) && nap.duration > 0) {
     return Math.round(nap.duration);
   }
-  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
-  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
-  if (start && end && start.totalMinutes !== end.totalMinutes) {
-    let diff = end.totalMinutes - start.totalMinutes;
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: true }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: true }) : null;
+  if (start && end && (start.totalMinutes % 1440) !== (end.totalMinutes % 1440)) {
+    let diff = end.totalMinutes - (start.totalMinutes % 1440);
     if (diff < 0) diff += 1440;
     return diff;
   }
@@ -78,28 +78,35 @@ export const isLateBedtimeMinutes = (bedtimeMinutes: number | null): boolean => 
 const normalizeNapIntervalSegments = (
   nap: Pick<SleepNapSession, 'startTime' | 'endTime'>,
 ): Array<[number, number]> | null => {
-  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
-  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
-  if (!start || !end || start.totalMinutes === end.totalMinutes) {
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: true }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: true }) : null;
+  if (!start || !end) {
     return null;
   }
-  if (end.totalMinutes > start.totalMinutes) {
-    return [[start.totalMinutes, end.totalMinutes]];
+  const startMin = start.totalMinutes % 1440;
+  const endMin = end.totalMinutes;
+  if (startMin === (endMin % 1440)) {
+    return null;
+  }
+  if (endMin > startMin) {
+    return [[startMin, endMin]];
   }
   return [
-    [start.totalMinutes, 1440],
-    [0, end.totalMinutes],
+    [startMin, 1440],
+    [0, endMin],
   ];
 };
 
 export const buildNormalizedSleepNapKey = (
   nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
 ): string => {
-  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
-  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
-  if (start && end && start.totalMinutes !== end.totalMinutes) {
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: true }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: true }) : null;
+  if (start && end && (start.totalMinutes % 1440) !== (end.totalMinutes % 1440)) {
     const pad = (value: number) => String(value).padStart(2, '0');
-    return `${pad(start.hour)}:${pad(start.minute)}|${pad(end.hour)}:${pad(end.minute)}`;
+    const startMin = start.totalMinutes % 1440;
+    const endMin = end.totalMinutes % 1440;
+    return `${pad(Math.floor(startMin / 60))}:${pad(startMin % 60)}|${pad(Math.floor(endMin / 60))}:${pad(endMin % 60)}`;
   }
   return `${nap.startTime ?? ''}|${nap.endTime ?? ''}|${resolveSingleNapDurationMinutes(nap)}`;
 };
@@ -166,9 +173,13 @@ export const resolveTotalNapDurationMinutes = (record: SleepRecord): number => {
 };
 
 export const hasMainNightSleepTime = (record: SleepRecord): boolean => {
-  const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
-  const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
-  return Boolean(parsedBed && parsedWake && parsedBed.totalMinutes !== parsedWake.totalMinutes);
+  const parsedBed = parseHourMinute(record.bedTime, { allow24: true });
+  const parsedWake = parseHourMinute(record.wakeTime, { allow24: true });
+  return Boolean(
+    parsedBed
+    && parsedWake
+    && (parsedBed.totalMinutes % 1440) !== (parsedWake.totalMinutes % 1440),
+  );
 };
 
 export const isNapOnlySleepRecord = (record: SleepRecord): boolean =>
@@ -247,9 +258,7 @@ export const compareSleepRecordPriority = (
     return candidateManual - incumbentManual;
   }
 
-  const candidateUpdated = candidate.updatedAt ?? '';
-  const incumbentUpdated = incumbent.updatedAt ?? '';
-  const recencyDiff = candidateUpdated.localeCompare(incumbentUpdated);
+  const recencyDiff = compareIsoTimestamps(candidate.updatedAt, incumbent.updatedAt);
   if (recencyDiff !== 0) {
     return recencyDiff;
   }
@@ -360,11 +369,10 @@ const dedupeLatestWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => 
       continue;
     }
 
-    const recordUpdated = record.updatedAt ?? '';
-    const existingUpdated = existing.updatedAt ?? '';
+    const recencyDiff = compareIsoTimestamps(record.updatedAt, existing.updatedAt);
     if (
-      recordUpdated > existingUpdated
-      || (recordUpdated === existingUpdated && record.amount >= existing.amount)
+      recencyDiff > 0
+      || (recencyDiff === 0 && record.amount >= existing.amount)
     ) {
       byDate.set(record.date, record);
     }
@@ -395,11 +403,10 @@ export const findWaterRecordForDate = (
       best = record;
       continue;
     }
-    const recordUpdated = record.updatedAt ?? '';
-    const bestUpdated = best.updatedAt ?? '';
+    const recencyDiff = compareIsoTimestamps(record.updatedAt, best.updatedAt);
     if (
-      recordUpdated > bestUpdated
-      || (recordUpdated === bestUpdated && record.amount >= best.amount)
+      recencyDiff > 0
+      || (recencyDiff === 0 && record.amount >= best.amount)
     ) {
       best = record;
     }
