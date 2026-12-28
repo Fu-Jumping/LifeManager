@@ -1026,15 +1026,20 @@ export const searchJournalEntries = (
   options?: { limit?: number },
   rootPath = getJournalRoot(),
 ): JournalSearchResult[] => {
+  if (typeof query !== 'string') return [];
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) return [];
 
-  const limit = Math.max(1, Math.floor(options?.limit ?? 50));
+  const rawLimit = typeof options?.limit === 'number' && Number.isFinite(options.limit)
+    ? options.limit
+    : 50;
+  const limit = Math.min(500, Math.max(1, Math.floor(rawLimit)));
   const results = getJournalEntries(journals)
     .map((entry) => {
       const { year, month, fileName } = getYearMonthParts(entry.date);
       const normalizedTitle = fileName.toLowerCase();
-      const normalizedContent = entry.lifeLog.toLowerCase();
+      const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
+      const normalizedContent = safeLifeLog.toLowerCase();
       const titleMatches = normalizedTitle.includes(normalizedQuery);
       const contentMatchIndex = normalizedContent.indexOf(normalizedQuery);
 
@@ -1272,6 +1277,12 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       assertMainWindowSender(event, 'journal-library:write-file');
       assertNoExternalWriteLease('journal-library:write-file');
       assertNoBackupInFlight();
+      if (typeof content !== 'string') {
+        throw createJournalLibraryError('INVALID_PATH', '日记正文必须是文本字符串');
+      }
+      if (Buffer.byteLength(content, 'utf8') > 20 * 1024 * 1024) {
+        throw createJournalLibraryError('INVALID_PATH', '日记内容超过 20 MB 上限');
+      }
       const root = getJournalRoot();
       const date = await getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
@@ -1381,6 +1392,12 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       assertMainWindowSender(event, 'journal-library:upsert-entry');
       assertNoExternalWriteLease('journal-library:upsert-entry');
       assertNoBackupInFlight();
+      if (!payload || typeof payload !== 'object' || typeof payload.lifeLog !== 'string') {
+        throw createJournalLibraryError('INVALID_PATH', '日记正文必须是文本字符串');
+      }
+      if (Buffer.byteLength(payload.lifeLog, 'utf8') > 20 * 1024 * 1024) {
+        throw createJournalLibraryError('INVALID_PATH', '日记内容超过 20 MB 上限');
+      }
       const root = getJournalRoot();
       const date = resolveTargetJournalDate(payload?.date);
       const outcome = await runSerializedDBWrite(async () => {

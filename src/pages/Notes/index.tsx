@@ -1874,7 +1874,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const importMarkdownFiles = async (
     files: File[],
-    options?: { hasDirectory?: boolean; directoryIndices?: Set<number> },
+    options?: { hasDirectory?: boolean; directoryIndices?: Set<number>; overrideTargetDir?: string },
   ) => {
     const directoryIndices = options?.directoryIndices;
     const directoryFiles = files.filter((_file, index) => Boolean(directoryIndices?.has(index)));
@@ -1901,7 +1901,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
 
     const runImport = async () => {
-      const targetDir = activeFileRef.current ? getDirname(activeFileRef.current) : rootPath;
+      const currentRoot = rootPathRef.current || rootPath;
+      const activeDir = activeFileRef.current ? getDirname(activeFileRef.current) : '';
+      const activeInRoot = Boolean(
+        activeDir
+        && currentRoot
+        && (isSamePath(activeDir, currentRoot) || isDescendantPath(activeDir, currentRoot)),
+      );
+      const targetDir = options?.overrideTargetDir !== undefined
+        ? options.overrideTargetDir
+        : (activeInRoot ? activeDir : currentRoot);
       let totalImported = 0;
       let totalSkipped = 0;
       let lastImportedPath: string | null = null;
@@ -1997,7 +2006,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       fileItemIdx += 1;
     }
 
-    await importMarkdownFiles(files, { hasDirectory, directoryIndices });
+    await importMarkdownFiles(files, {
+      hasDirectory,
+      directoryIndices,
+      overrideTargetDir: rootPathRef.current || rootPath,
+    });
   };
 
   const handleImportDragOver: React.DragEventHandler<HTMLElement> = (event) => {

@@ -453,6 +453,8 @@ const escapeMathForMdx = (expr: string): string => (
   })
 );
 
+import { transformMarkdownOutsideCode } from '../../utils/htmlSanitize';
+
 const restoreMathFromMdx = (expr: string): string => (
   expr
     .replace(/\\\\\\([_*[<])/g, '\\$1')
@@ -530,6 +532,15 @@ const normalizeNonCodeInlineAndTags = (
   });
 
   // 4. 规范化 HTML5 自闭合标签 (<br>, <hr>, <img ...>) 并转义非白名单裸尖括号（Array<T>、<待办>、x<10）
+  // 预索引每种闭合标签的最后出现位置，避免重复 slice 与正则回溯（O(N)）
+  const lastCloseIndexByTag = new Map<string, number>();
+  const closeScanRe = /<\/([A-Za-z][A-Za-z0-9:-]*)\s*>/g;
+  let closeScanMatch: RegExpExecArray | null;
+  while ((closeScanMatch = closeScanRe.exec(out)) !== null) {
+    lastCloseIndexByTag.set(closeScanMatch[1]!.toLowerCase(), closeScanMatch.index);
+  }
+  const tagAtCursorRe = /<(\/?)([A-Za-z][A-Za-z0-9:-]*)(\s[^<>]*?)?(\/?)>/y;
+
   let result = '';
   let i = 0;
   while (i < out.length) {
@@ -541,18 +552,14 @@ const normalizeNonCodeInlineAndTags = (
     }
     if (ch === '<') {
       const next = out[i + 1];
-      if (!next) {
+      if (!next || next === ' ') {
         result += '\\<';
         i += 1;
         continue;
       }
-      if (next === ' ') {
-        result += '\\<';
-        i += 1;
-        continue;
-      }
-      // 检测完整 HTML 标签候选 <tag ...> 或 </tag>
-      const tagMatch = /^<(\/?)([A-Za-z][A-Za-z0-9:-]*)(\s[^<>]*?)?(\/?)>/.exec(out.slice(i));
+      // 检测完整 HTML 标签候选 <tag ...> 或 </tag>（sticky y 标志免除 out.slice(i)）
+      tagAtCursorRe.lastIndex = i;
+      const tagMatch = tagAtCursorRe.exec(out);
       if (tagMatch) {
         const isClosing = tagMatch[1] === '/';
         const tagName = tagMatch[2]!;
@@ -582,8 +589,8 @@ const normalizeNonCodeInlineAndTags = (
           }
           // 若是成对标签但文档片段内找不到对应闭合标签，则转义 `<` 避免严格 MDX JSX 崩溃。
           if (!isClosing && !isSelfClosing) {
-            const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
-            if (!closeRe.test(out.slice(i + fullMatch.length))) {
+            const lastCloseIdx = lastCloseIndexByTag.get(lower);
+            if (lastCloseIdx === undefined || lastCloseIdx < i + fullMatch.length) {
               result += `\\<${out.slice(i + 1, i + fullMatch.length)}`;
               i += fullMatch.length;
               continue;
@@ -629,82 +636,7 @@ const normalizeNonCodeInlineAndTags = (
 const transformOutsideCode = (
   markdown: string,
   transformer: (nonCodeSegment: string) => string,
-): string => {
-  if (!markdown) return markdown;
-  const parts = markdown.split(/(\r?\n)/);
-  const out: string[] = [];
-  let plainBuffer = '';
-  let activeFenceChar: '`' | '~' | null = null;
-  let activeFenceLen = 0;
-
-  const flushPlain = () => {
-    if (!plainBuffer) return;
-    // 跳过行内代码 span（支持多反引号定界符）
-    let segmentOut = '';
-    let chunkStart = 0;
-    let i = 0;
-    while (i < plainBuffer.length) {
-      if (plainBuffer[i] === '`') {
-        let ticks = 1;
-        while (i + ticks < plainBuffer.length && plainBuffer[i + ticks] === '`') {
-          ticks += 1;
-        }
-        const delimiter = '`'.repeat(ticks);
-        const closeIdx = plainBuffer.indexOf(delimiter, i + ticks);
-        if (closeIdx >= 0) {
-          if (i > chunkStart) {
-            segmentOut += transformer(plainBuffer.slice(chunkStart, i));
-          }
-          segmentOut += plainBuffer.slice(i, closeIdx + ticks);
-          i = closeIdx + ticks;
-          chunkStart = i;
-          continue;
-        }
-        i += ticks;
-        continue;
-      }
-      i += 1;
-    }
-    if (chunkStart < plainBuffer.length) {
-      segmentOut += transformer(plainBuffer.slice(chunkStart));
-    }
-    out.push(segmentOut);
-    plainBuffer = '';
-  };
-
-  for (let idx = 0; idx < parts.length; idx += 1) {
-    const token = parts[idx]!;
-    if (token === '\n' || token === '\r\n') {
-      if (activeFenceChar) {
-        out.push(token);
-      } else {
-        plainBuffer += token;
-      }
-      continue;
-    }
-    const trimmed = token.trimStart();
-    if (!activeFenceChar) {
-      const openFence = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (openFence) {
-        flushPlain();
-        activeFenceChar = openFence[1]![0] as '`' | '~';
-        activeFenceLen = openFence[1]!.length;
-        out.push(token);
-        continue;
-      }
-      plainBuffer += token;
-    } else {
-      out.push(token);
-      const closeFence = new RegExp(`^${activeFenceChar}{${activeFenceLen},}\\s*$`).exec(trimmed);
-      if (closeFence) {
-        activeFenceChar = null;
-        activeFenceLen = 0;
-      }
-    }
-  }
-  flushPlain();
-  return out.join('');
-};
+): string => transformMarkdownOutsideCode(markdown, transformer);
 
 const convertReferenceLinks = (markdown: string): string => {
   const refDefs = new Map<string, string>();

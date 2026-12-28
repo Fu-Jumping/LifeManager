@@ -1288,5 +1288,15 @@ describe('journal library backend', () => {
     );
     expect(backupRes.success).toBe(true);
     expect(backupRes.backupPath).toContain('.conflicts');
+
+    // LM-088: reject non-string content on write-file and upsert-entry
+    expect(await writeHandler(mainEv, filePath, null as unknown as string)).toMatchObject({
+      success: false,
+      code: 'INVALID_PATH',
+    });
+    expect(await upsertHandler(mainEv, { date: targetDate, lifeLog: 123 as unknown as string })).toMatchObject({
+      success: false,
+      code: 'INVALID_PATH',
+    });
   });
 });

@@ -2659,15 +2659,28 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     try {
       const answeredAt = new Date().toISOString();
       let matched: AIClarificationState | null = null;
-      const nextStates = prevClarifications.map((item) => {
-        if (item.question.id !== input.questionId || item.status !== 'pending') {
+      const normalizedOptionIds = input.optionIds && input.optionIds.length > 0
+        ? [...input.optionIds]
+        : (input.optionId ? [input.optionId] : undefined);
+      const targetIndex = input.stateId
+        ? prevClarifications.findIndex(
+            (item) => item.id === input.stateId && item.status === 'pending',
+          )
+        : prevClarifications.findIndex(
+            (item) => item.question.id === input.questionId && item.status === 'pending',
+          );
+      if (targetIndex < 0) {
+        return false;
+      }
+      const nextStates = prevClarifications.map((item, idx) => {
+        if (idx !== targetIndex) {
           return item;
         }
         matched = item;
         return {
           ...item,
           status: 'answered' as const,
-          selectedOptionIds: input.optionId ? [input.optionId] : undefined,
+          selectedOptionIds: normalizedOptionIds,
           freeformAnswer: input.text,
           answeredAt,
         };

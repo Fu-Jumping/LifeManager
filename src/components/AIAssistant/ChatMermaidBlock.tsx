@@ -152,9 +152,42 @@ const loadMermaidModule = (): Promise<Mermaid> => {
   return mermaidModulePromise;
 };
 
+const MAX_MERMAID_SOURCE_CHARS = 20_000;
+const MAX_MERMAID_SOURCE_LINES = 500;
+const MERMAID_RENDER_TIMEOUT_MS = 12_000;
+
+const SVG_PAINT_URL_ATTRS = [
+  'fill',
+  'stroke',
+  'filter',
+  'clip-path',
+  'mask',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'cursor',
+] as const;
+
 const enqueueMermaidRender = <T,>(task: () => Promise<T>): Promise<T> => {
-  const run = mermaidRenderQueue.then(task, task);
-  // 保持队列永不滞留在 rejected 态，单次渲染失败不影响后续图表排队执行。
+  const runWithTimeout = async (): Promise<T> => {
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        task(),
+        new Promise<never>((_resolve, reject) => {
+          timerId = setTimeout(() => {
+            reject(new Error('图表渲染超时，已跳过以免阻塞其他图表'));
+          }, MERMAID_RENDER_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+      }
+    }
+  };
+  const run = mermaidRenderQueue.then(runWithTimeout, runWithTimeout);
+  // 保持队列永不滞留在 rejected 态，单次渲染失败或超时不影响后续图表排队执行。
   mermaidRenderQueue = run.then(
     () => undefined,
     () => undefined,
@@ -681,7 +714,7 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): stri
     return '';
   }
   if (typeof DOMParser === 'undefined' || typeof document === 'undefined') {
-    return rawSvg;
+    return '';
   }
 
   const parsedDoc = new DOMParser().parseFromString(rawSvg, 'text/html');
@@ -773,23 +806,43 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): stri
         }
       }
 
+      const isAnchorTag = tagLower === 'a';
       if (element.hasAttribute('href')) {
-        const href = element.getAttribute('href') ?? '';
-        if (
-          !isSafeSanitizedHref(href)
-          || (tagLower === 'use' && !href.trim().startsWith('#'))
-        ) {
+        const href = (element.getAttribute('href') ?? '').trim();
+        const allowedHref = isAnchorTag
+          ? isSafeSanitizedHref(href)
+          : href.startsWith('#');
+        if (!allowedHref) {
           element.removeAttribute('href');
+        } else if (isAnchorTag && !href.startsWith('#')) {
+          element.setAttribute('target', '_blank');
+          element.setAttribute('rel', 'noopener noreferrer');
         }
       }
 
       if (element.hasAttribute('xlink:href')) {
-        const xlinkHref = element.getAttribute('xlink:href') ?? '';
-        if (
-          !isSafeSanitizedHref(xlinkHref)
-          || (tagLower === 'use' && !xlinkHref.trim().startsWith('#'))
-        ) {
+        const xlinkHref = (element.getAttribute('xlink:href') ?? '').trim();
+        const allowedXlinkHref = isAnchorTag
+          ? isSafeSanitizedHref(xlinkHref)
+          : xlinkHref.startsWith('#');
+        if (!allowedXlinkHref) {
           element.removeAttribute('xlink:href');
+        } else if (isAnchorTag && !xlinkHref.startsWith('#')) {
+          element.setAttribute('target', '_blank');
+          element.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+
+      for (const paintAttr of SVG_PAINT_URL_ATTRS) {
+        if (!element.hasAttribute(paintAttr)) continue;
+        const rawVal = element.getAttribute(paintAttr) ?? '';
+        if (/url\s*\(/i.test(rawVal)) {
+          const cleaned = sanitizeCssUrlCalls(rawVal);
+          if (cleaned === 'none') {
+            element.removeAttribute(paintAttr);
+          } else if (cleaned !== rawVal) {
+            element.setAttribute(paintAttr, cleaned);
+          }
         }
       }
 
@@ -896,6 +949,16 @@ const ChatMermaidBlockInner = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [modalZoom, setModalZoom] = useState(1);
   const [containerVisible, setContainerVisible] = useState(true);
+  const [allowOversizedRender, setAllowOversizedRender] = useState(false);
+
+  const isOversizedSource = useMemo(() => (
+    source.length > MAX_MERMAID_SOURCE_CHARS
+    || source.split('\n').length > MAX_MERMAID_SOURCE_LINES
+  ), [source]);
+
+  useEffect(() => {
+    setAllowOversizedRender(false);
+  }, [source]);
 
   const modalTitleId = useId();
   const rootRef = useRef<HTMLElement>(null);
@@ -994,7 +1057,7 @@ const ChatMermaidBlockInner = ({
       setError(null);
       return;
     }
-    if (!containerVisible) {
+    if (!containerVisible || (isOversizedSource && !allowOversizedRender)) {
       return;
     }
 
@@ -1009,34 +1072,34 @@ const ChatMermaidBlockInner = ({
       if (!active) {
         return null;
       }
-      const mermaid = await loadMermaidModule();
-      if (!active) {
-        return null;
-      }
-      if (initializedColorMode !== colorMode) {
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: 'strict',
-          suppressErrorRendering: true,
-          darkMode: colorMode === 'dark',
-          theme: 'base',
-          htmlLabels: false,
-          flowchart: { htmlLabels: false },
-          class: { htmlLabels: false },
-          state: { htmlLabels: false } as Record<string, unknown>,
-          mindmap: { htmlLabels: false } as Record<string, unknown>,
-          themeVariables:
-            colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
-        });
-        initializedColorMode = colorMode;
-      }
-      if (typeof mermaid.parse === 'function') {
-        await mermaid.parse(source);
-      }
-      if (!active) {
-        return null;
-      }
       try {
+        const mermaid = await loadMermaidModule();
+        if (!active) {
+          return null;
+        }
+        if (initializedColorMode !== colorMode) {
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: 'strict',
+            suppressErrorRendering: true,
+            darkMode: colorMode === 'dark',
+            theme: 'base',
+            htmlLabels: false,
+            flowchart: { htmlLabels: false },
+            class: { htmlLabels: false },
+            state: { htmlLabels: false } as Record<string, unknown>,
+            mindmap: { htmlLabels: false } as Record<string, unknown>,
+            themeVariables:
+              colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
+          });
+          initializedColorMode = colorMode;
+        }
+        if (typeof mermaid.parse === 'function') {
+          await mermaid.parse(source);
+        }
+        if (!active) {
+          return null;
+        }
         const result = await mermaid.render(renderId, source);
         return sanitizeMermaidSvgMarkup(result.svg, renderId);
       } finally {
@@ -1070,7 +1133,7 @@ const ChatMermaidBlockInner = ({
       active = false;
       cleanupMermaidTempElements(renderId);
     };
-  }, [source, closed, colorMode, containerVisible]);
+  }, [source, closed, colorMode, containerVisible, isOversizedSource, allowOversizedRender]);
 
   const modalSvg = useMemo(
     () => (svg && modalOpen ? rewriteSvgIds(svg, 'aiwb-mermaid-modal-') : null),
@@ -1182,6 +1245,26 @@ const ChatMermaidBlockInner = ({
         <p className="aiwb-mermaid__error">图表渲染失败</p>
         <p className="aiwb-mermaid__errdetail">
           这张图表的格式有误，暂时无法画出来。你可以让 AI 重新生成一次。
+        </p>
+        <ChatCodeBlock code={source} language="mermaid" />
+      </section>
+    );
+  }
+
+  if (isOversizedSource && !allowOversizedRender) {
+    return (
+      <section ref={rootRef} className="aiwb-mermaid is-fallback" data-testid="ai-chat-mermaid-oversized">
+        <div className="aiwb-mermaid__actions">
+          <button
+            type="button"
+            className="aiwb-mermaid__zoom"
+            onClick={() => setAllowOversizedRender(true)}
+          >
+            仍然渲染
+          </button>
+        </div>
+        <p className="aiwb-mermaid__fallback-note" role="note">
+          图表源码较大（超过 {MAX_MERMAID_SOURCE_CHARS} 字符或 {MAX_MERMAID_SOURCE_LINES} 行），暂未自动渲染，已展示源码。
         </p>
         <ChatCodeBlock code={source} language="mermaid" />
       </section>

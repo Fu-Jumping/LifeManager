@@ -56,10 +56,14 @@ vi.mock('../db', () => ({
   getMainSqliteDatabase: () => null,
 }));
 
-vi.mock('../mediaAccess', () => ({
-  authorizeMediaFilesForSession: vi.fn(),
-  isNotesExportSenderUrl: () => false,
-}));
+vi.mock('../mediaAccess', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../mediaAccess')>();
+  return {
+    ...actual,
+    authorizeMediaFilesForSession: vi.fn(),
+    isNotesExportSenderUrl: () => false,
+  };
+});
 
 vi.mock('../windowNavigationGuard', () => ({
   attachWindowNavigationGuards: vi.fn(),

@@ -377,7 +377,6 @@ const DETAILS_OPEN_PATTERN = /^\s*<details(\s[^>]*)?>/i;
 const DETAILS_OPEN_TAG_AT_START = /^<details(?:\s[^>]*)?>/i;
 const DETAILS_CLOSE_TAG_AT_START = /^<\/details\s*>/i;
 const DETAILS_EXTRACT_PATTERN = /^\s*<details((?:\s[^>]*)?)>([\s\S]*)<\/details>\s*$/i;
-const SUMMARY_EXTRACT_PATTERN = /^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>/i;
 
 interface DetailsLineScanResult {
   depth: number;
@@ -389,6 +388,62 @@ interface DetailsLineScanResult {
  * 逐字符扫描单行内的 `<details>` / `</details>` 开闭标签深度，
  * 跳过行内反引号代码片段（如 `` `<details>` ``），防止代码字面量干扰层级配对。
  */
+const extractTopLevelSummary = (innerRaw: string): { summaryText: string; bodySource: string } | null => {
+  const startMatch = /^\s*/.exec(innerRaw);
+  const startIdx = startMatch ? startMatch[0].length : 0;
+  if (!/^<summary(?:\s|>)/i.test(innerRaw.slice(startIdx))) {
+    return null;
+  }
+  const openTagMatch = /^<summary(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>/i.exec(innerRaw.slice(startIdx));
+  if (!openTagMatch) {
+    return null;
+  }
+  const contentStart = startIdx + openTagMatch[0].length;
+  let i = contentStart;
+  while (i < innerRaw.length) {
+    const ch = innerRaw[i];
+    if (ch === '`') {
+      let tickLen = 1;
+      while (i + tickLen < innerRaw.length && innerRaw[i + tickLen] === '`') {
+        tickLen += 1;
+      }
+      let searchIdx = i + tickLen;
+      let closeTickIdx = -1;
+      while (searchIdx < innerRaw.length) {
+        if (innerRaw[searchIdx] !== '`') {
+          searchIdx += 1;
+          continue;
+        }
+        let runLen = 1;
+        while (searchIdx + runLen < innerRaw.length && innerRaw[searchIdx + runLen] === '`') {
+          runLen += 1;
+        }
+        if (runLen === tickLen) {
+          closeTickIdx = searchIdx;
+          break;
+        }
+        searchIdx += runLen;
+      }
+      if (closeTickIdx !== -1) {
+        i = closeTickIdx + tickLen;
+        continue;
+      }
+      i += tickLen;
+      continue;
+    }
+    if (ch === '<' && /^<\/summary\s*>/i.test(innerRaw.slice(i))) {
+      const closeMatch = /^<\/summary\s*>/i.exec(innerRaw.slice(i))!;
+      const rawSummary = innerRaw.slice(contentStart, i).trim();
+      return {
+        summaryText: rawSummary || '详细信息',
+        bodySource: innerRaw.slice(0, startIdx) + innerRaw.slice(i + closeMatch[0].length),
+      };
+    }
+    i += 1;
+  }
+  return null;
+};
+
 const scanDetailsTagsOnLine = (
   line: string,
   initialDepth: number,
@@ -404,8 +459,23 @@ const scanDetailsTagsOnLine = (
       while (i + tickCount < line.length && line[i + tickCount] === '`') {
         tickCount += 1;
       }
-      const fenceToken = '`'.repeat(tickCount);
-      const closeTickIdx = line.indexOf(fenceToken, i + tickCount);
+      let searchIdx = i + tickCount;
+      let closeTickIdx = -1;
+      while (searchIdx < line.length) {
+        if (line[searchIdx] !== '`') {
+          searchIdx += 1;
+          continue;
+        }
+        let runLen = 1;
+        while (searchIdx + runLen < line.length && line[searchIdx + runLen] === '`') {
+          runLen += 1;
+        }
+        if (runLen === tickCount) {
+          closeTickIdx = searchIdx;
+          break;
+        }
+        searchIdx += runLen;
+      }
       if (closeTickIdx !== -1) {
         i = closeTickIdx + tickCount;
         continue;
@@ -506,6 +576,7 @@ const CURRENCY_WITH_PROSE_PATTERN =
 
 const MAX_INLINE_DEPTH = 3;
 const MAX_NESTED_BLOCK_DEPTH = 4;
+const MAX_LIST_NESTING_DEPTH = 10;
 
 type TableAlign = 'left' | 'center' | 'right' | undefined;
 type ListKind = 'bullet' | 'ordered';
@@ -1084,6 +1155,8 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0, streaming = false
   let pendingEmptyLines: string[] = [];
   let cursor = 0;
   let noMoreDetailsClose = false;
+  let failedDetailsScanCount = 0;
+  const MAX_FAILED_DETAILS_SCANS = 8;
 
   while (cursor < lines.length) {
     const line = lines[cursor];
@@ -1100,12 +1173,17 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0, streaming = false
     const detailsScan =
       fenceOpenLength === 0
       && !noMoreDetailsClose
+      && failedDetailsScanCount < MAX_FAILED_DETAILS_SCANS
       && depth < MAX_NESTED_BLOCK_DEPTH
       && DETAILS_OPEN_PATTERN.test(line)
         ? findDetailsBlockEnd(lines, cursor)
         : null;
-    if (detailsScan && !detailsScan.sawCloseTag) {
-      noMoreDetailsClose = true;
+    if (detailsScan && detailsScan.endIndex === -1) {
+      if (!detailsScan.sawCloseTag) {
+        noMoreDetailsClose = true;
+      } else {
+        failedDetailsScanCount += 1;
+      }
     }
 
     if (fenceOpen) {
@@ -1271,7 +1349,11 @@ const buildNestedListTree = (listLines: ParsedListLine[]): ListNode => {
     }
 
     const current = stack[stack.length - 1];
-    if (entry.indent >= current.indent + 2 && current.items.length > 0) {
+    if (
+      entry.indent >= current.indent + 2
+      && current.items.length > 0
+      && stack.length < MAX_LIST_NESTING_DEPTH
+    ) {
       const parentItem = current.items[current.items.length - 1];
       const childList: ListNode = {
         kind: entry.kind,
@@ -1333,10 +1415,10 @@ const renderListNode = (
           />
           <span className="aiwb-md__task-content">
             {parseInlineTokens(item.text, itemKey)}
-            {item.children.map((child, childIndex) =>
-              renderListNode(child, `${itemKey}-sub${childIndex}`, true),
-            )}
           </span>
+          {item.children.map((child, childIndex) =>
+            renderListNode(child, `${itemKey}-sub${childIndex}`, true),
+          )}
         </li>
       );
     }
@@ -1531,12 +1613,10 @@ const parseChatChunkUncached = (
           const openMatch = rawDetailBlock.match(/^\s*<details((?:\s[^>]*)?)>/i);
           innerRaw = openMatch ? rawDetailBlock.slice(openMatch[0].length) : rawDetailBlock;
         }
-        const summaryMatch = innerRaw.match(SUMMARY_EXTRACT_PATTERN);
-        const summaryText = summaryMatch
-          ? ((summaryMatch[1] ?? '详细信息').trim() || '详细信息')
-          : '详细信息';
-        const bodySource = summaryMatch
-          ? innerRaw.replace(summaryMatch[0], '')
+        const topLevelSummary = extractTopLevelSummary(innerRaw);
+        const summaryText = topLevelSummary ? topLevelSummary.summaryText : '详细信息';
+        const bodySource = topLevelSummary
+          ? topLevelSummary.bodySource
           : (!isClosed ? innerRaw.replace(/^\s*<summary[^>]*>[\s\S]*$/i, '') : innerRaw);
         const bodyRaw = stripBlankOuterLines(bodySource);
 

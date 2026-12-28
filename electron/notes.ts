@@ -30,6 +30,7 @@ import {
   detectImageFormatFromBuffer,
   isNotesExportSenderUrl,
 } from './mediaAccess';
+import * as mediaAccessModule from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
@@ -1187,9 +1188,19 @@ export const resolveNoteImageFilePath = (
     return null;
   }
 
-  const direct = localMediaSourceToFilePath(decoded);
+  const direct = localMediaSourceToFilePath(decoded, {
+    baseDir: path.dirname(path.resolve(noteFilePath)),
+    rootDir: notesRoot,
+    requireRootDir: true,
+  });
   if (direct) {
-    return direct;
+    try {
+      const safePath = resolvePathInRoot(direct, notesRoot);
+      assertNotRootOrInternalNotePath(safePath, notesRoot);
+      return safePath;
+    } catch {
+      return null;
+    }
   }
 
   if (
@@ -1725,7 +1736,16 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
     try {
       assertNotesReadSender(event, 'notes:read-dir');
       const root = await ensureRootExists();
-      const tree = await runInNotesRootQueue(root, () => buildFileTree(root));
+      let skipMetaPrune = false;
+      try {
+        assertNoExternalWriteLease('notes:read-dir');
+        assertNoBackupInFlight();
+      } catch {
+        skipMetaPrune = true;
+      }
+      const tree = await runInNotesRootQueue(root, () =>
+        buildFileTree(root, 0, new Set(), root, { skipMetaPrune }),
+      );
       return { success: true, rootPath: root, data: tree };
     } catch (error) {
       console.error('notes:read-dir failed', error);
@@ -1861,6 +1881,12 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         if (typeof filePath !== 'string' || !filePath.trim()) {
           throw createNotesError('INVALID_PATH', '名称不能为空');
         }
+        if (typeof content !== 'string') {
+          throw createNotesError('INVALID_PATH', '笔记正文必须是文本字符串');
+        }
+        if (Buffer.byteLength(content, 'utf8') > MAX_NOTE_OPEN_BYTES) {
+          throw createNotesError('INVALID_PATH', '笔记内容超过 20 MB 上限，无法保存');
+        }
         const safePath = resolvePathInRoot(filePath, root);
         assertNotRootOrInternalNotePath(safePath, root);
         validateRelativeNoteSegments(safePath, root);
@@ -1870,9 +1896,13 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           await assertSafeNotePathTarget(root, safePath);
           await assertWritableNoteTarget(safePath);
 
+          const preStat = await fs.stat(safePath).catch(() => null);
+          if (preStat && preStat.size > MAX_NOTE_OPEN_BYTES) {
+            throw createNotesError('INVALID_PATH', '目标笔记文件超过 20 MB 上限，已取消覆盖');
+          }
           const diskRaw = await fs.readFile(safePath);
           const diskContent = decodeMarkdownBuffer(diskRaw);
-          const stat = await fs.stat(safePath).catch(() => null);
+          const stat = preStat ?? (await fs.stat(safePath).catch(() => null));
           const diskSha256 = computeNoteSha256(diskContent);
 
           if (!options?.forceOverwrite) {
@@ -1966,6 +1996,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const safeOldPath = resolvePathInRoot(oldPath, root);
       assertNotRootOrInternalNotePath(safeOldPath, root);
       const safeNewPath = resolveAndValidateTargetPath(newPath, root);
+      let warning: string | undefined;
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:rename');
         assertNoBackupInFlight();
@@ -1976,11 +2007,14 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
         }
         await assertValidMoveTarget(safeOldPath, safeNewPath);
+        markSelfNoteWrite(safeOldPath);
+        markSelfNoteWrite(safeNewPath);
         await renameWithRetry(safeOldPath, safeNewPath);
         try {
           await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
         } catch (metaError) {
           console.warn('[notes] Metadata migration after rename failed:', metaError);
+          warning = '笔记已重命名，但标签与星标记录暂时未能同步，请稍后刷新检查';
         }
         const renamedStat = await fs.stat(safeNewPath).catch(() => null);
         if (renamedStat?.isDirectory()) {
@@ -1990,7 +2024,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           await syncSingleNoteFtsBestEffort(root, safeNewPath);
         }
       });
-      return { success: true };
+      return warning ? { success: true, warning } : { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to rename note');
     }
@@ -2223,19 +2257,31 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             });
           }
 
+          const createdDirs: string[] = [];
           await fs.mkdir(folderAbsPath, { recursive: true });
+          createdDirs.push(folderAbsPath);
           const realFolder = typeof fs.realpath === 'function'
             ? await fs.realpath(folderAbsPath).catch(() => null)
             : path.resolve(folderAbsPath);
           if (!realFolder || !assertRealRelativePathSafe(realRoot, realFolder).ok) {
+            for (const dir of createdDirs.reverse()) {
+              await fs.rmdir(dir).catch(() => undefined);
+            }
             throw createNotesError('INVALID_PATH', '还原目录越界，已取消撤回');
           }
           for (const safeSubAbs of safeSubDirs) {
+            const existed = await pathExists(safeSubAbs);
             await fs.mkdir(safeSubAbs, { recursive: true });
+            if (!existed) {
+              createdDirs.push(safeSubAbs);
+            }
             const realSub = typeof fs.realpath === 'function'
               ? await fs.realpath(safeSubAbs).catch(() => null)
               : path.resolve(safeSubAbs);
             if (!realSub || !assertRealRelativePathSafe(realRoot, realSub).ok) {
+              for (const dir of createdDirs.reverse()) {
+                await fs.rmdir(dir).catch(() => undefined);
+              }
               throw createNotesError('INVALID_PATH', '还原目录越界，已取消撤回');
             }
           }
@@ -2252,9 +2298,13 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             for (const rolled of movedBack.reverse()) {
               await renameWithRetry(rolled.originalAbs, rolled.movedAbs).catch(() => undefined);
             }
+            for (const dir of createdDirs.reverse()) {
+              await fs.rmdir(dir).catch(() => undefined);
+            }
             throw moveErr;
           }
 
+          let warning: string | undefined;
           if (verifiedPairs.length > 0 || (manifest.metaDocs && Object.keys(manifest.metaDocs).length > 0)) {
             const metaPatch: Record<string, NoteMetaEntry | null> = {};
             for (const pair of verifiedPairs) {
@@ -2267,6 +2317,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               await writeMergedNotesMetaToRoot(root, { version: 1, docs: metaPatch });
             } catch (metaError) {
               console.warn('[notes] Metadata restore after undo-delete-folder-keep-notes failed:', metaError);
+              warning = '目录已撤回，但部分标签与星标记录暂时未能恢复';
             }
           }
 
@@ -2276,6 +2327,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             success: true,
             restoredPath: folderAbsPath,
             restoredCount: verifiedPairs.length,
+            ...(warning ? { warning } : {}),
           };
         }
 
@@ -2364,6 +2416,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           metaDocs: originalMetaDocs,
         };
 
+        const warnings: string[] = [];
         let manifestStaged = false;
         try {
           await fs.mkdir(entryDir, { recursive: true });
@@ -2376,6 +2429,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         } catch (stageError) {
           console.warn('[notes] Failed to stage delete-folder-keep-notes undo manifest:', stageError);
           await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+          warnings.push('撤回记录未能保存，此次删除空壳将无法一键撤回');
         }
 
         try {
@@ -2404,6 +2458,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             await writeMergedNotesMetaToRoot(root, { version: 1, docs: metaPatch });
           } catch (metaError) {
             console.warn('[notes] Metadata migration after delete-folder-keep-notes failed:', metaError);
+            warnings.push('笔记已移出，但标签与星标记录暂时未能同步');
           }
         }
 
@@ -2412,6 +2467,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           success: true,
           movedCount: movedRecords.length,
           ...(manifestStaged ? { undoToken: token } : {}),
+          ...(warnings.length > 0 ? { warning: warnings.join('；') } : {}),
         };
       });
     } catch (error) {
@@ -2692,6 +2748,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const safeSourcePath = resolvePathInRoot(sourcePath, root);
       assertNotRootOrInternalNotePath(safeSourcePath, root);
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
+      let warning: string | undefined;
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:move');
         assertNoBackupInFlight();
@@ -2702,11 +2759,14 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
         }
         await assertValidMoveTarget(safeSourcePath, safeTargetPath);
+        markSelfNoteWrite(safeSourcePath);
+        markSelfNoteWrite(safeTargetPath);
         await renameWithRetry(safeSourcePath, safeTargetPath);
         try {
           await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
         } catch (metaError) {
           console.warn('[notes] Metadata migration after move failed:', metaError);
+          warning = '笔记已移动，但标签与星标记录暂时未能同步，请稍后刷新检查';
         }
         const movedStat = await fs.stat(safeTargetPath).catch(() => null);
         if (movedStat?.isDirectory()) {
@@ -2716,7 +2776,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           await syncSingleNoteFtsBestEffort(root, safeTargetPath);
         }
       });
-      return { success: true };
+      return warning ? { success: true, warning } : { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to move note');
     }
@@ -2921,12 +2981,64 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       assertMainWindowSender(event, 'notes:set-root');
       assertNoExternalWriteLease('notes:set-root');
       assertNoBackupInFlight();
-      if (!nextRootPath || typeof nextRootPath !== 'string') {
-        throw createNotesError('INVALID_PATH', 'Invalid notes root path');
+      if (typeof nextRootPath !== 'string') {
+        throw createNotesError('INVALID_PATH', '笔记根目录路径无效');
+      }
+      const trimmedRoot = nextRootPath.trim();
+      if (!trimmedRoot || trimmedRoot.includes('\0')) {
+        throw createNotesError('INVALID_PATH', '笔记根目录不能为空且不能包含空字符');
+      }
+      const resolvedRoot = path.resolve(trimmedRoot);
+      const parsedFsRoot = path.parse(resolvedRoot).root;
+      if (path.resolve(parsedFsRoot) === resolvedRoot) {
+        throw createNotesError('INVALID_PATH', '不能直接将磁盘根目录设为笔记目录');
+      }
+      if (typeof mediaAccessModule.isSensitiveMediaPath === 'function') {
+        const sensitive = mediaAccessModule.isSensitiveMediaPath(trimmedRoot, {
+          userDataDir: app.getPath('userData'),
+          allowUserDataMediaSubdir: false,
+        });
+        if (sensitive) {
+          throw createNotesError('INVALID_PATH', '不能选择系统目录、网络路径或应用数据目录作为笔记目录');
+        }
+      }
+      const journalRoot = path.resolve(
+        process.env.LM_JOURNAL_ROOT?.trim()
+        || path.join(app.getPath('documents'), 'LifeManager', 'Journals'),
+      );
+      const isCaseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+      const normalizeForOverlap = (target: string): string => {
+        const normalized = path.resolve(target);
+        return isCaseInsensitive ? normalized.toLowerCase() : normalized;
+      };
+      const isEqualOrInside = (child: string, parent: string): boolean => {
+        const rel = path.relative(normalizeForOverlap(parent), normalizeForOverlap(child));
+        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+      };
+      if (isEqualOrInside(resolvedRoot, journalRoot) || isEqualOrInside(journalRoot, resolvedRoot)) {
+        throw createNotesError('INVALID_PATH', '笔记目录不能与日记库目录相同或互相包含');
+      }
+
+      const existingLstat = await fs.lstat(resolvedRoot).catch(() => null);
+      if (existingLstat) {
+        if (existingLstat.isSymbolicLink()) {
+          throw createNotesError('INVALID_PATH', '不能将符号链接设为笔记目录');
+        }
+        if (!existingLstat.isDirectory()) {
+          throw createNotesError('INVALID_PATH', '目标路径已存在且不是文件夹');
+        }
+        const realNotes = typeof fs.realpath === 'function'
+          ? await fs.realpath(resolvedRoot).catch(() => resolvedRoot)
+          : resolvedRoot;
+        const realJournal = typeof fs.realpath === 'function'
+          ? await fs.realpath(journalRoot).catch(() => journalRoot)
+          : journalRoot;
+        if (isEqualOrInside(realNotes, realJournal) || isEqualOrInside(realJournal, realNotes)) {
+          throw createNotesError('INVALID_PATH', '笔记目录不能与日记库目录相同或互相包含');
+        }
       }
 
       const previousRoot = getNotesRoot();
-      const resolvedRoot = path.resolve(nextRootPath);
       if (!isSameNotesRoot(previousRoot, resolvedRoot)) {
         await drainNotesRootQueue(previousRoot);
       }
@@ -2939,6 +3051,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         await syncAllNotesFtsBestEffort(resolvedRoot);
         startNotesWatcher(resolvedRoot);
       });
+      broadcastNotesChanged();
       return { success: true, rootPath: resolvedRoot };
     } catch (error) {
       return toErrorResult(error, 'Failed to set notes root');

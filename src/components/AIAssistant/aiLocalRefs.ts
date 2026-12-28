@@ -1,4 +1,5 @@
 import { readRawDbSnapshot } from '../../services/dbSnapshot';
+import { getNotesMutationVersion } from '../../services/notes';
 import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import type { FileNode } from '../../types/electronApi';
 import type { AIAttachedLocalRef } from '../../types/ai';
@@ -55,7 +56,7 @@ const LOCAL_REF_DISPLAY_LIMITS: Record<LocalRefKind, number> = {
 };
 
 const NOTES_DIR_CACHE_TTL_MS = 15_000;
-let notesDirCache: { fetchedAt: number; entries: LocalRefCatalogEntry[] } | null = null;
+let notesDirCache: { fetchedAt: number; version: number; entries: LocalRefCatalogEntry[] } | null = null;
 
 export const clearLocalRefCatalogCache = (): void => {
   notesDirCache = null;
@@ -265,7 +266,12 @@ export const loadLocalRefCatalog = async (
   }
 
   try {
-    if (notesDirCache && now - notesDirCache.fetchedAt < NOTES_DIR_CACHE_TTL_MS) {
+    const currentNotesVersion = getNotesMutationVersion();
+    if (
+      notesDirCache
+      && notesDirCache.version === currentNotesVersion
+      && now - notesDirCache.fetchedAt < NOTES_DIR_CACHE_TTL_MS
+    ) {
       for (const entry of notesDirCache.entries) {
         refs.push(entry.ref);
       }
@@ -282,7 +288,7 @@ export const loadLocalRefCatalog = async (
           }
           return left.ref.title.localeCompare(right.ref.title);
         });
-        notesDirCache = { fetchedAt: now, entries: noteEntries };
+        notesDirCache = { fetchedAt: now, version: getNotesMutationVersion(), entries: noteEntries };
         for (const entry of noteEntries) {
           refs.push(entry.ref);
         }

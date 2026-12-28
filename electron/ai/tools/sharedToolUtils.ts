@@ -994,7 +994,16 @@ export const validateTaskPatchObject = (
         normalized.title = sanitizedTitle;
         break;
       }
-      case 'description':
+      case 'description': {
+        if (typeof value !== 'string') {
+          return { ok: false, error: 'description 必须为字符串' };
+        }
+        if (value.length > 10_000) {
+          return { ok: false, error: 'description 不能超过 10000 个字符' };
+        }
+        normalized.description = value.trim();
+        break;
+      }
       case 'color': {
         if (typeof value !== 'string') {
           return { ok: false, error: `${key} 必须为字符串` };
@@ -1055,8 +1064,14 @@ export const validateTaskPatchObject = (
         break;
       }
       case 'estimatedTime': {
-        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-          return { ok: false, error: 'estimatedTime 必须为非负数字' };
+        if (
+          typeof value !== 'number'
+          || !Number.isFinite(value)
+          || !Number.isInteger(value)
+          || value < 0
+          || value > 100_000
+        ) {
+          return { ok: false, error: 'estimatedTime 必须为 0..100000 之间的整数' };
         }
         normalized.estimatedTime = value;
         break;

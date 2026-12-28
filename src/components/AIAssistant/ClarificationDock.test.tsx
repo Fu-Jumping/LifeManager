@@ -111,6 +111,8 @@ describe('ClarificationDock', () => {
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-multi',
+      stateId: multiState.id,
+      optionIds: ['option-m1', 'option-m2'],
       text: '任务、睡眠',
     });
     // 提交后清空该题本地草稿。
@@ -131,6 +133,7 @@ describe('ClarificationDock', () => {
     // 自由文本优先：trim 后提交，且不携带 optionId。
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-single',
+      stateId: singleState.id,
       text: '明天早上',
     });
     expect(input.value).toBe('');
@@ -148,6 +151,8 @@ describe('ClarificationDock', () => {
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-single',
+      stateId: singleState.id,
+      optionIds: ['option-a'],
       text: '使用当前日期（补充：改为周五）',
     });
 
@@ -161,6 +166,8 @@ describe('ClarificationDock', () => {
     expect(onAnswer).toHaveBeenCalledTimes(2);
     expect(onAnswer).toHaveBeenLastCalledWith({
       questionId: 'question-multi',
+      stateId: multiState.id,
+      optionIds: ['option-m1', 'option-m2'],
       text: '任务、睡眠（补充：重点看周末）',
     });
   });
@@ -174,6 +181,7 @@ describe('ClarificationDock', () => {
 
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-single',
+      stateId: singleState.id,
       optionId: 'option-b',
     });
   });
@@ -241,6 +249,7 @@ describe('ClarificationDock', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-single',
+      stateId: singleState.id,
       text: '补充说明',
     });
   });
@@ -282,6 +291,7 @@ describe('ClarificationDock', () => {
     expect(onAnswer).toHaveBeenCalledTimes(2);
     expect(onAnswer).toHaveBeenLastCalledWith({
       questionId: 'question-multi',
+      stateId: multiState.id,
       text: '回答2草稿',
     });
   });

@@ -123,14 +123,25 @@ export const ClarificationDock = ({
     if (freeformText && selectedLabels.length > 0) {
       payload = {
         questionId: state.question.id,
+        stateId: state.id,
+        optionIds: [...draft.selectedOptionIds],
         text: `${selectedLabels.join('、')}（补充：${freeformText}）`,
       };
     } else if (freeformText) {
-      payload = { questionId: state.question.id, text: freeformText };
+      payload = { questionId: state.question.id, stateId: state.id, text: freeformText };
     } else if (state.question.selectionMode === 'multiple' && selectedLabels.length > 0) {
-      payload = { questionId: state.question.id, text: selectedLabels.join('、') };
+      payload = {
+        questionId: state.question.id,
+        stateId: state.id,
+        optionIds: [...draft.selectedOptionIds],
+        text: selectedLabels.join('、'),
+      };
     } else if (draft.selectedOptionIds.length === 1) {
-      payload = { questionId: state.question.id, optionId: draft.selectedOptionIds[0] };
+      payload = {
+        questionId: state.question.id,
+        stateId: state.id,
+        optionId: draft.selectedOptionIds[0],
+      };
     }
     if (!payload) {
       return;

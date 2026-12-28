@@ -541,4 +541,30 @@ describe('ChatMermaidBlock', () => {
       window.MutationObserver = OrigMO;
     }
   });
+
+  it('LM-094 & LM-099: strips external SVG image/paint URLs and shows fallback with manual trigger for oversized source', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: '<svg id="m1"><image href="https://tracker.example/p.png" /><rect fill="url(https://tracker.example/bg)" width="10" height="10" /><a href="https://example.com"><text>ok</text></a></svg>',
+    });
+    const { unmount } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const canvas = document.querySelector('.aiwb-mermaid__canvas')!;
+    expect(canvas.innerHTML).not.toContain('tracker.example');
+    expect(canvas.querySelector('a')?.getAttribute('rel')).toBe('noopener noreferrer');
+    unmount();
+
+    mermaidRender.mockClear();
+    const oversizedSource = `graph TD\n${Array.from({ length: 505 }, (_, i) => `A${i}-->B${i}`).join('\n')}`;
+    render(<ChatMermaidBlock source={oversizedSource} />);
+    expect(screen.getByTestId('ai-chat-mermaid-oversized')).toBeInTheDocument();
+    expect(mermaidRender).not.toHaveBeenCalled();
+
+    mermaidRender.mockResolvedValueOnce({ svg: '<svg id="m2"><rect width="4" height="4" /></svg>' });
+    fireEvent.click(screen.getByRole('button', { name: '仍然渲染' }));
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+  });
 });

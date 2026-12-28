@@ -972,6 +972,7 @@ export const buildFileTree = async (
   depth = 0,
   visitedRealDirs: Set<string> = new Set(),
   rootPath: string = dirPath,
+  options?: { skipMetaPrune?: boolean },
 ): Promise<FileNode[]> => {
   if (depth > MAX_NOTES_TREE_DEPTH) {
     return [];
@@ -1032,7 +1033,7 @@ export const buildFileTree = async (
     nodes.push(node);
   }
 
-  if (depth === 0) {
+  if (depth === 0 && !options?.skipMetaPrune) {
     try {
       const scannedRelKeys = new Set<string>();
       collectFileRelKeysFromTree(dirPath, nodes, scannedRelKeys);

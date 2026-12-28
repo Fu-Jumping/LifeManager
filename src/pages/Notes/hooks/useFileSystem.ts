@@ -681,7 +681,31 @@ export const useFileSystem = () => {
     setSaveState('saving');
     try {
       const createRes = await api.create(targetPath, 'file');
-      if (!createRes.success && createRes.code !== 'TARGET_ALREADY_EXISTS') {
+      if (createRes.code === 'TARGET_ALREADY_EXISTS') {
+        const diskRes = await api.readFile(targetPath);
+        if (diskRes.success && typeof diskRes.content === 'string') {
+          if (diskRes.content === contentToSave) {
+            syncMissingTarget(null);
+            recordPersistedVersion(targetPath, diskRes.sha256, diskRes.mtimeMs);
+            if (activeFileRef.current && isSamePath(activeFileRef.current, targetPath)) {
+              syncPersistedContent(contentToSave);
+            }
+            setSaveState('idle');
+            if (pendingSaveRef.current.size === 0) {
+              clearRendererDirty('notes-editor');
+            }
+            await loadTree();
+            return true;
+          }
+          setSaveState('error');
+          message.warning('目标位置已存在外部新建的同名笔记，已取消覆盖，请检查最新内容');
+          return false;
+        }
+        setSaveState('error');
+        message.warning('目标位置已存在同名笔记，已取消覆盖以避免丢失外部改动');
+        return false;
+      }
+      if (!createRes.success) {
         setSaveState('error');
         message.error(toAppUserFriendlyError(createRes.error, '重建笔记文件失败'));
         return false;
@@ -689,6 +713,7 @@ export const useFileSystem = () => {
 
       const writeRes = await api.writeFile(targetPath, contentToSave);
       if (!writeRes.success) {
+        await api.delete(targetPath).catch(() => undefined);
         setSaveState('error');
         message.error(toAppUserFriendlyError(writeRes.error, '保存重建后的笔记失败'));
         return false;

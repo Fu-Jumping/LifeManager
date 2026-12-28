@@ -919,4 +919,17 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
       aiUndoneItems: [],
     });
   });
+
+  it('LM-101: ignores negated whitelist phrases like 不要只复盘任务，还要看睡眠', () => {
+    const excluded = detectReflectionExcludedDomains('不要只复盘任务，还要看睡眠和习惯');
+    expect(excluded).not.toContain('sleep');
+    expect(excluded).not.toContain('habit');
+    expect(excluded).not.toContain('focus');
+    expect(excluded).not.toContain('diet');
+
+    const realWhitelist = detectReflectionExcludedDomains('只复盘任务和专注');
+    expect(realWhitelist).toContain('sleep');
+    expect(realWhitelist).not.toContain('task');
+    expect(realWhitelist).not.toContain('focus');
+  });
 });

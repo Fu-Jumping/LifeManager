@@ -231,6 +231,12 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const frontmatterPrefixRef = useRef(frontmatterInfo.rawBlock);
   frontmatterPrefixRef.current = frontmatterInfo.rawBlock;
   const [frontmatterExpanded, setFrontmatterExpanded] = useState(false);
+  const [frontmatterDraft, setFrontmatterDraft] = useState<string | null>(null);
+  const [frontmatterDraftError, setFrontmatterDraftError] = useState<string | null>(null);
+  useEffect(() => {
+    setFrontmatterDraft(null);
+    setFrontmatterDraftError(null);
+  }, [effectiveSessionKey]);
 
   const lastSanitizeMetaRef = useRef<{
     sessionKey: string | number;
@@ -696,19 +702,33 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             </div>
           </div>
           {frontmatterExpanded ? (
-            <textarea
-              className="notes-frontmatter-banner__editor"
-              aria-label="文档属性头 YAML"
-              value={frontmatterInfo.yamlContent}
-              spellCheck={false}
-              rows={Math.min(10, Math.max(2, frontmatterInfo.yamlContent.split('\n').length))}
-              onChange={(event) => {
-                const nextYaml = event.target.value;
-                const nextPrefix = nextYaml.trim().length > 0 ? `---\n${nextYaml}\n---\n` : '';
-                frontmatterPrefixRef.current = nextPrefix;
-                onChange(`${nextPrefix}${frontmatterInfo.body}`);
-              }}
-            />
+            <>
+              <textarea
+                className="notes-frontmatter-banner__editor"
+                aria-label="文档属性头 YAML"
+                value={frontmatterDraft ?? frontmatterInfo.yamlContent}
+                spellCheck={false}
+                rows={Math.min(10, Math.max(2, (frontmatterDraft ?? frontmatterInfo.yamlContent).split('\n').length))}
+                onChange={(event) => {
+                  const nextYaml = event.target.value;
+                  if (/^[ \t]*(?:---|\.\.\.)[ \t]*$/m.test(nextYaml)) {
+                    setFrontmatterDraft(nextYaml);
+                    setFrontmatterDraftError('属性头内部不能包含单独的 --- 或 ... 分隔行，请修改后再保存');
+                    return;
+                  }
+                  setFrontmatterDraft(null);
+                  setFrontmatterDraftError(null);
+                  const nextPrefix = nextYaml.trim().length > 0 ? `---\n${nextYaml}\n---\n` : '';
+                  frontmatterPrefixRef.current = nextPrefix;
+                  onChange(`${nextPrefix}${frontmatterInfo.body}`);
+                }}
+              />
+              {frontmatterDraftError ? (
+                <div role="alert" style={{ fontSize: 12, color: 'var(--lm-ds-danger-base, #cf1322)', marginTop: 4 }}>
+                  {frontmatterDraftError}
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

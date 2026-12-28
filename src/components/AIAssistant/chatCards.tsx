@@ -139,6 +139,7 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
       dispatchAnswer(
         {
           questionId: question.id,
+          optionIds: [...draft.selectedOptionIds],
           text: `${selectedLabels.join('、')}（补充：${freeformText}）`,
         },
         question.id,
@@ -151,7 +152,11 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
     }
     if (question.selectionMode === 'multiple' && selectedLabels.length > 0) {
       dispatchAnswer(
-        { questionId: question.id, text: selectedLabels.join('、') },
+        {
+          questionId: question.id,
+          optionIds: [...draft.selectedOptionIds],
+          text: selectedLabels.join('、'),
+        },
         question.id,
       );
     }

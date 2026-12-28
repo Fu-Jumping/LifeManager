@@ -30,10 +30,12 @@ import {
   type AtRefPopoverHandle,
 } from './AtRefPopover';
 import {
+  clearLocalRefCatalogCache,
   loadLocalRefCatalog,
   LOCAL_REF_KIND_META,
   MAX_ATTACHED_LOCAL_REFS,
 } from './aiLocalRefs';
+import { subscribeNotesChanged } from '../../services/notes';
 import { PermissionPrivacyPopover } from './PermissionPrivacyPopover';
 import {
   getPermissionPresetLabel,
@@ -307,6 +309,12 @@ export const ComposerBar = memo(function ComposerBar({
     setAtOpenedByTyping(false);
     setActiveMenu('perm');
   }, [modelOpen, onUpdatePermissions, openPermissionsSignal, permissionSettings]);
+
+  useEffect(() => (
+    subscribeNotesChanged(() => {
+      clearLocalRefCatalogCache();
+    })
+  ), []);
 
   useEffect(() => {
     if (activeMenu !== 'at' || !onAttachedRefsChange) {

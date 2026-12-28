@@ -941,12 +941,13 @@ const sanitizeNonCodeMarkdownSegment = (
 };
 
 /**
- * 清洗 Markdown 原文中的高危原始 HTML 标签、内联事件（`on*`）、`autofocus` 与危险 URI，
- * 同时完整保留围栏代码块（``` / ~~~）、行内代码（`...`）、普通文本尖括号及安全元素。
+ * 在 CommonMark 围栏代码块与行内代码 span 之外执行线性 O(N) 文本转换。
+ * 严格遵循 CommonMark §4.5（最多 3 个前导空格；反引号围栏 info 字符串不可含反引号）。
  */
-export const sanitizeMarkdownHtml = (
+export const transformMarkdownOutsideCode = (
   markdown: string,
-  mediaResolveOptions?: LocalMediaResolveOptions,
+  transformer: (nonCodeSegment: string) => string,
+  options?: { skipHtmlTags?: boolean },
 ): string => {
   if (!markdown) return markdown;
 
@@ -959,13 +960,11 @@ export const sanitizeMarkdownHtml = (
   const flushPlainBuffer = () => {
     if (!plainBuffer) return;
     if (!plainBuffer.includes('`')) {
-      resultParts.push(sanitizeNonCodeMarkdownSegment(plainBuffer, mediaResolveOptions));
+      resultParts.push(transformer(plainBuffer));
       plainBuffer = '';
       return;
     }
 
-    // Pre-index backtick run start positions by exact run length in O(N)
-    // so matching inline code delimiters is O(1) amortized for any backtick pattern.
     const runsByLength = new Map<number, number[]>();
     for (let i = 0; i < plainBuffer.length;) {
       if (plainBuffer[i] === '`') {
@@ -986,7 +985,8 @@ export const sanitizeMarkdownHtml = (
     }
 
     const ptrByLength = new Map<number, number>();
-    const lastGtIdx = plainBuffer.lastIndexOf('>');
+    const skipHtmlTags = options?.skipHtmlTags === true;
+    const lastGtIdx = skipHtmlTags ? plainBuffer.lastIndexOf('>') : -1;
     const failedAttrPosCache = new Set<number>();
     const unclosedBracePositions = new Set<number>();
     let cursor = 0;
@@ -998,7 +998,7 @@ export const sanitizeMarkdownHtml = (
         cursor += 2;
         continue;
       }
-      if (ch === '<' && cursor <= lastGtIdx) {
+      if (skipHtmlTags && ch === '<' && cursor <= lastGtIdx) {
         const parsed = parseHtmlTagAt(
           plainBuffer,
           cursor,
@@ -1032,7 +1032,7 @@ export const sanitizeMarkdownHtml = (
         }
         if (closeIdx >= 0) {
           if (nonCode) {
-            resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
+            resultParts.push(transformer(nonCode));
             nonCode = '';
           }
           resultParts.push(plainBuffer.slice(cursor, closeIdx + ticks));
@@ -1044,7 +1044,7 @@ export const sanitizeMarkdownHtml = (
         continue;
       }
       const nextTick = plainBuffer.indexOf('`', cursor + 1);
-      const nextLt = cursor <= lastGtIdx ? plainBuffer.indexOf('<', cursor + 1) : -1;
+      const nextLt = skipHtmlTags && cursor <= lastGtIdx ? plainBuffer.indexOf('<', cursor + 1) : -1;
       const nextBs = plainBuffer.indexOf('\\', cursor + 1);
       let nextStop = plainBuffer.length;
       if (nextTick >= 0 && nextTick < nextStop) nextStop = nextTick;
@@ -1054,7 +1054,7 @@ export const sanitizeMarkdownHtml = (
       cursor = nextStop;
     }
     if (nonCode) {
-      resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
+      resultParts.push(transformer(nonCode));
     }
     plainBuffer = '';
   };
@@ -1062,13 +1062,12 @@ export const sanitizeMarkdownHtml = (
   for (let idx = 0; idx < lines.length; idx += 2) {
     const line = lines[idx] ?? '';
     const eol = lines[idx + 1] ?? '';
-    const trimmedStart = line.trimStart();
 
     if (!activeFenceChar) {
-      const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmedStart);
+      const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
       if (fenceMatch) {
         const fenceToken = fenceMatch[1]!;
-        const infoString = trimmedStart.slice(fenceToken.length);
+        const infoString = fenceMatch[2] ?? '';
         // CommonMark §4.5: backtick code fence info strings cannot contain backtick characters.
         if (fenceToken[0] === '`' && infoString.includes('`')) {
           plainBuffer += line + eol;
@@ -1083,14 +1082,18 @@ export const sanitizeMarkdownHtml = (
       plainBuffer += line + eol;
     } else {
       resultParts.push(line + eol);
+      let startIdx = 0;
+      while (startIdx < 3 && startIdx < line.length && line[startIdx] === ' ') {
+        startIdx += 1;
+      }
       let fenceCount = 0;
-      while (fenceCount < trimmedStart.length && trimmedStart[fenceCount] === activeFenceChar) {
+      while (startIdx + fenceCount < line.length && line[startIdx + fenceCount] === activeFenceChar) {
         fenceCount += 1;
       }
       let isClosingFence = fenceCount >= activeFenceLen;
       if (isClosingFence) {
-        for (let k = fenceCount; k < trimmedStart.length; k += 1) {
-          if (!/\s/.test(trimmedStart[k]!)) {
+        for (let k = startIdx + fenceCount; k < line.length; k += 1) {
+          if (line[k] !== ' ' && line[k] !== '\t') {
             isClosingFence = false;
             break;
           }
@@ -1106,6 +1109,21 @@ export const sanitizeMarkdownHtml = (
   flushPlainBuffer();
   return resultParts.join('');
 };
+
+/**
+ * 清洗 Markdown 原文中的高危原始 HTML 标签、内联事件（`on*`）、`autofocus` 与危险 URI，
+ * 同时完整保留围栏代码块（``` / ~~~）、行内代码（`...`）、普通文本尖括号及安全元素。
+ */
+export const sanitizeMarkdownHtml = (
+  markdown: string,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): string => (
+  transformMarkdownOutsideCode(
+    markdown,
+    (nonCodeSegment) => sanitizeNonCodeMarkdownSegment(nonCodeSegment, mediaResolveOptions),
+    { skipHtmlTags: true },
+  )
+);
 
 const MDX_BROKEN_IMAGE_MARKER = 'imgLoadError';
 

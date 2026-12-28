@@ -400,8 +400,13 @@ export const detectReflectionExcludedDomains = (text: string): ReflectionPackDom
     const trimmedSentence = sentence.trim();
     if (!trimmedSentence) continue;
 
-    // 1) 正向白名单（「只复盘任务和专注」/「仅看睡眠」）
+    // 1) 正向白名单（「只复盘任务和专注」/「仅看睡眠」），跳过被否定前缀修饰的白名单（如「不要只复盘任务」）
     for (const match of trimmedSentence.matchAll(REFLECTION_WHITELIST_PATTERN)) {
+      const matchIndex = match.index ?? 0;
+      const beforeMatch = trimmedSentence.slice(Math.max(0, matchIndex - 4), matchIndex);
+      if (/(?:不要|不必|不用|无需|不能|不可|并非|不是|别|勿|不)\s*$/.test(beforeMatch)) {
+        continue;
+      }
       const body = match[1] ?? '';
       const domains = findMentionedReflectionDomains(body, true);
       for (const domain of domains) whitelisted.add(domain);

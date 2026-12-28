@@ -16,7 +16,9 @@ export interface AIInspectorSelection {
 
 export interface AIClarificationAnswerInput {
   questionId: string;
+  stateId?: string;
   optionId?: string;
+  optionIds?: string[];
   text?: string;
 }
 

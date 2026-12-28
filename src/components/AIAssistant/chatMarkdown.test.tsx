@@ -926,4 +926,30 @@ describe('T14-13 嵌套 <details> 深度计数与未闭合退化保护', () => {
     const tickHost = renderBlocks('[标签 `未闭合\n[正常](https://example.com/ok) 结尾`');
     expect(tickHost.querySelector('a')?.getAttribute('href')).toBe('https://example.com/ok');
   });
+
+  it('LM-098: does not steal inner <summary>, caps deep list nesting, and renders task sublists outside span', () => {
+    const nestedDetails = renderBlocks('<details>\n<details><summary>内层标题</summary>内层内容</details>\n</details>');
+    const allSummaries = Array.from(nestedDetails.querySelectorAll('summary')).map((s) => s.textContent);
+    expect(allSummaries).toContain('详细信息');
+    expect(allSummaries).toContain('内层标题');
+
+    const deepLines = Array.from({ length: 18 }, (_, i) => `${'  '.repeat(i)}- item-${i}`).join('\n');
+    const deepHost = renderBlocks(deepLines);
+    let maxUlDepth = 0;
+    deepHost.querySelectorAll('ul').forEach((ul) => {
+      let d = 1;
+      let parent = ul.parentElement;
+      while (parent && parent !== deepHost) {
+        if (parent.tagName === 'UL' || parent.tagName === 'OL') d += 1;
+        parent = parent.parentElement;
+      }
+      if (d > maxUlDepth) maxUlDepth = d;
+    });
+    expect(maxUlDepth).toBeLessThanOrEqual(10);
+
+    const taskSub = renderBlocks('- [x] 父任务\n  - 子项');
+    const taskContentSpan = taskSub.querySelector('.aiwb-md__task-content');
+    expect(taskContentSpan?.querySelector('ul')).toBeNull();
+    expect(taskSub.querySelector('li.aiwb-md__task-item > ul')).not.toBeNull();
+  });
 });

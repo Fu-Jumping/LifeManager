@@ -2357,11 +2357,18 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         ? restoredSessionDraft.chatComposerText
         : '';
 
-      // 无痕模式下选择历史持久化会话时：显式干净退出无痕态并清理无痕待审批单，绝不把持久化会话混入无痕态。
+      // 无痕模式下选择历史持久化会话时：显式干净退出无痕态并恢复进入无痕前的全局执行历史，绝不把持久化会话混入无痕态。
+      let restoredPersistedExecutions: AIActionExecution[] | undefined;
       if (latestRef.current.state.incognito) {
         latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
         lc.preIncognitoSession = null;
         lc.preIncognitoExplicitNewId = null;
+        if (lc.preIncognitoPersistedExecutions) {
+          restoredPersistedExecutions = lc.preIncognitoPersistedExecutions;
+          lc.preIncognitoPersistedExecutions = null;
+        } else {
+          restoredPersistedExecutions = await aiChatRepository.readAllExecutions().catch(() => [] as AIActionExecution[]);
+        }
       }
       lc.explicitNewConversationSessionId = null;
       latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
@@ -2376,6 +2383,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         session: resolvedSession,
         messages,
         executions,
+        ...(restoredPersistedExecutions !== undefined
+          ? { persistedExecutions: restoredPersistedExecutions }
+          : {}),
         clarifications: resolvedSession.clarifications ?? [],
         composerText: nextComposerText,
         inspectorSelection: null,

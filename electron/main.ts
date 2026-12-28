@@ -552,6 +552,12 @@ const broadcastJournalLibraryChanged = () => {
   sendToAllRendererWindows('journal-library:changed');
 };
 
+const broadcastJournalMirrorConflicts = (conflicts: unknown[] | undefined) => {
+  if (!Array.isArray(conflicts) || conflicts.length === 0) return;
+  console.warn(`[journal-library] reconcile detected ${conflicts.length} mirror conflict(s) backed up to .conflicts.`);
+  sendToAllRendererWindows('journal-library:mirror-conflicts', conflicts);
+};
+
 const broadcastAllRefresh = async () => {
   broadcastAllDBCollections(null);
   broadcastNotesChanged();
@@ -3075,7 +3081,8 @@ const setupExternalAgentRuntime = () => {
       focusLockCoordinator?.getGateDecision('backup-restore').reason
       ?? '当前处于专注锁定中，请先解锁并结束专注后再执行此操作。',
     reconcileJournalMirror: async (journals) => {
-      await reconcileJournalLibraryMirror(getJournalRoot(), journals || {});
+      const result = await reconcileJournalLibraryMirror(getJournalRoot(), journals || {});
+      broadcastJournalMirrorConflicts(result?.conflicts);
     },
     purgeExternalUndoHistory: purgeExternalUndoHistoryCompletely,
     clearFocusDeferralTray: clearFocusDeferralTrayCompletely,
@@ -4448,7 +4455,8 @@ if (acquiredSingleInstanceLock) {
         return warnings.length > 0 ? { warnings } : undefined;
       },
       reconcileJournalMirror: async () => {
-        await reconcileJournalLibraryMirror(getJournalRoot(), getMainDB().data.journals || {});
+        const result = await reconcileJournalLibraryMirror(getJournalRoot(), getMainDB().data.journals || {});
+        broadcastJournalMirrorConflicts(result?.conflicts);
       },
       syncFtsAfterRestore: async () => {
         const sqliteDb = getMainSqliteDatabase();

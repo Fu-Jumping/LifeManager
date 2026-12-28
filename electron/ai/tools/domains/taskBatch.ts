@@ -13,6 +13,7 @@ import type {
 } from '../../../../src/types';
 import { reconcileUpdatedTaskSideEffects } from './tasks';
 import { normalizeDayStartHour } from '../../../../src/utils/logicalDate';
+import { sanitizeTaskTitle } from '../../../../src/shared/taskTitle';
 import type { ExpectedVersionRef } from '../hitlGate';
 import { resolveLogicalTodayDate } from '../readTools';
 import {
@@ -609,6 +610,13 @@ export const createTaskBatchWriteTools = (
       if (args.title !== undefined && !isNonEmptyString(args.title)) {
         return { ok: false, error: 'taskOccurrence.upsert title 必须为非空字符串' };
       }
+      const sanitizedOccTitle = typeof args.title === 'string' ? sanitizeTaskTitle(args.title) : undefined;
+      if (args.title !== undefined && !sanitizedOccTitle) {
+        return { ok: false, error: 'taskOccurrence.upsert title 不能为空' };
+      }
+      if (typeof args.description === 'string' && args.description.length > 10_000) {
+        return { ok: false, error: 'description 不能超过 10000 个字符' };
+      }
       const normalizedStart = args.startTime !== undefined && args.startTime !== null && args.startTime !== ''
         ? normalizeClockTime(args.startTime)
         : undefined;
@@ -624,8 +632,11 @@ export const createTaskBatchWriteTools = (
       if (normalizedStart && normalizedEnd && normalizedStart >= normalizedEnd) {
         return { ok: false, error: 'startTime 必须早于 endTime' };
       }
-      if (args.estimatedTime !== undefined && (!isFiniteNumber(args.estimatedTime) || args.estimatedTime < 0)) {
-        return { ok: false, error: 'estimatedTime 必须是非负数字' };
+      if (
+        args.estimatedTime !== undefined
+        && (!isFiniteNumber(args.estimatedTime) || !Number.isInteger(args.estimatedTime) || args.estimatedTime < 0 || args.estimatedTime > 100_000)
+      ) {
+        return { ok: false, error: 'estimatedTime 必须为 0..100000 之间的整数' };
       }
       if (args.scene !== undefined && !VALID_TASK_SCENES.includes(args.scene as TaskScene)) {
         return { ok: false, error: 'scene 取值不合法' };
@@ -647,7 +658,7 @@ export const createTaskBatchWriteTools = (
           date: rawDate.trim(),
           ...(args.effectiveDate !== undefined ? { effectiveDate: trimNullable(args.effectiveDate) } : {}),
           ...(rawStatus !== undefined ? { status: rawStatus } : {}),
-          ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
+          ...(sanitizedOccTitle !== undefined ? { title: sanitizedOccTitle } : {}),
           ...(args.description !== undefined
             ? { description: args.description === null || (typeof args.description === 'string' && args.description.trim() === '') ? null : (args.description as string) }
             : {}),

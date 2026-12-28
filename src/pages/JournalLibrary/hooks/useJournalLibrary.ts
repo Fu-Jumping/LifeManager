@@ -1406,9 +1406,15 @@ export const useJournalLibrary = () => {
         }
       })();
     });
+    const unsubscribeMirrorConflicts = api.onMirrorConflicts?.((conflicts) => {
+      if (Array.isArray(conflicts) && conflicts.length > 0) {
+        syncUnrecognizedConflicts(conflicts as JournalMirrorConflict[]);
+      }
+    });
     return () => {
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
       unsubscribeChanged?.();
+      unsubscribeMirrorConflicts?.();
     };
   }, [
     api,
@@ -1420,6 +1426,7 @@ export const useJournalLibrary = () => {
     syncDraftContent,
     syncPersistedContent,
     syncTreeState,
+    syncUnrecognizedConflicts,
   ]);
 
   const updateJournalMeta = useCallback(

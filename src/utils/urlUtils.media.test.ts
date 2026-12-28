@@ -3,6 +3,7 @@ import {
   isEphemeralBlobUrl,
   isSafeImageSrc,
   localMediaSourceToFilePath,
+  MAX_SAFE_DATA_IMAGE_URL_LENGTH,
   resolveLocalMediaDisplayUrl,
   toLifeManagerThumbnailUrl,
 } from './urlUtils';
@@ -120,5 +121,32 @@ describe('local media url helpers', () => {
     expect(resolveLocalMediaDisplayUrl('\\\\server\\share\\shot.png')).toBe(
       'lifemanager-file://__unc__/server/share/shot.png',
     );
+  });
+
+  it('LM-087 & LM-092: enforces rootDir boundary on absolute/file URLs when requireRootDir=true and caps oversized data:image URLs', () => {
+    expect(
+      localMediaSourceToFilePath('C:\\Users\\sky\\Pictures\\secret.png', {
+        baseDir: 'C:\\Notes\\Work',
+        rootDir: 'C:\\Notes',
+        requireRootDir: true,
+      }),
+    ).toBeNull();
+    expect(
+      localMediaSourceToFilePath('file:///C:/Users/sky/Pictures/secret.png', {
+        baseDir: 'C:\\Notes\\Work',
+        rootDir: 'C:\\Notes',
+        requireRootDir: true,
+      }),
+    ).toBeNull();
+    expect(
+      localMediaSourceToFilePath('C:\\Notes\\assets\\ok.png', {
+        baseDir: 'C:\\Notes\\Work',
+        rootDir: 'C:\\Notes',
+        requireRootDir: true,
+      }),
+    ).toBe('C:/Notes/assets/ok.png');
+
+    const hugeDataUrl = `data:image/png;base64,${'A'.repeat(MAX_SAFE_DATA_IMAGE_URL_LENGTH)}`;
+    expect(isSafeImageSrc(hugeDataUrl)).toBe(false);
   });
 });

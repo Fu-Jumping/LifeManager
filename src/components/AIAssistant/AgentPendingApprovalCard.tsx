@@ -237,11 +237,26 @@ const MIN_POSITIVE_NUMERIC_FIELDS = new Set<EditableFieldKey>([
 
 const MAX_NUMERIC_FIELD_VALUE = 1_000_000_000;
 
+const MAX_TEXT_LENGTH_BY_FIELD: Partial<Record<EditableFieldKey, number>> = {
+  title: 200,
+  name: 200,
+  memo: 200,
+  description: 5000,
+  note: 5000,
+  content: 50_000,
+};
+
 const getNumericLowerBound = (field: EditableFieldKey): number =>
   (MIN_POSITIVE_NUMERIC_FIELDS.has(field) ? 1 : 0);
 
-const getNumericUpperBound = (toolName: string, field: EditableFieldKey): number =>
-  (toolName.startsWith('focusLog.') && field === 'duration' ? 1439 : MAX_NUMERIC_FIELD_VALUE);
+const getNumericUpperBound = (toolName: string, field: EditableFieldKey): number => {
+  if (toolName.startsWith('focusLog.') && field === 'duration') return 1439;
+  if (toolName === 'water.setAmount' && field === 'amount') return 20_000;
+  if (field === 'calories') return 20_000;
+  if (field === 'cost') return 100_000;
+  if (field === 'estimatedTime' || field === 'estimatedMinutes') return 100_000;
+  return MAX_NUMERIC_FIELD_VALUE;
+};
 
 const isValidStrictIsoDate = (value: string): boolean => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -329,10 +344,25 @@ const validateEditedFieldValue = (
     if (numeric > maxValue) {
       return `${spec.label}不能超过 ${maxValue}`;
     }
-    if (spec.field === 'calories' && !Number.isInteger(numeric)) {
+    if (
+      (
+        spec.field === 'calories'
+        || spec.field === 'estimatedTime'
+        || spec.field === 'estimatedMinutes'
+        || (toolName === 'water.setAmount' && spec.field === 'amount')
+        || (toolName.startsWith('focusLog.') && spec.field === 'duration')
+      )
+      && !Number.isInteger(numeric)
+    ) {
       return `${spec.label}必须为非负整数`;
     }
     return null;
+  }
+  const maxTextLength = spec.field === 'memo' && toolName.startsWith('sleep.')
+    ? 200
+    : MAX_TEXT_LENGTH_BY_FIELD[spec.field];
+  if (maxTextLength !== undefined && rawValue.length > maxTextLength) {
+    return `${spec.label}不能超过 ${maxTextLength} 个字符`;
   }
   if (REQUIRED_NON_EMPTY_STRING_FIELDS.has(spec.field)) {
     if (!trimmed) {
@@ -389,6 +419,28 @@ const validateFields = (
 
   const startDateSpec = specByField.get('startDate');
   const endDateSpec = specByField.get('endDate');
+  const bedTimeSpec = specByField.get('bedTime');
+  const wakeTimeSpec = specByField.get('wakeTime');
+  if (
+    toolName.startsWith('sleep.')
+    && bedTimeSpec
+    && wakeTimeSpec
+    && (!bedTimeSpec.readOnly || !wakeTimeSpec.readOnly)
+  ) {
+    const bedTime = (valueByField.get('bedTime') ?? '').trim();
+    const wakeTime = (valueByField.get('wakeTime') ?? '').trim();
+    if (
+      !errors.has('bedTime')
+      && !errors.has('wakeTime')
+      && bedTime
+      && wakeTime
+      && isValidStrictTime(bedTime)
+      && isValidStrictTime(wakeTime)
+      && bedTime === wakeTime
+    ) {
+      errors.set(wakeTimeSpec.readOnly ? 'bedTime' : 'wakeTime', '起床时间不能与入睡时间相同');
+    }
+  }
   let hasMultiDaySpan = false;
   if (startDateSpec && endDateSpec && (!startDateSpec.readOnly || !endDateSpec.readOnly)) {
     const startDate = (valueByField.get('startDate') ?? '').trim();

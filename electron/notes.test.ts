@@ -801,6 +801,7 @@ describe('electron notes handlers', () => {
     expect(writtenPaths[0]).toContain(rootA);
 
     // Calling set-root(RootB) must wait for RootA's queued write before switching notesRootPath.
+    fsMock.lstat.mockResolvedValue({ isSymbolicLink: () => false, isDirectory: () => true });
     const setRootPromise = setRoot(mainEvent, rootB);
     await Promise.resolve();
     expect(mod.getNotesRoot()).toBe(rootA);
@@ -900,8 +901,9 @@ describe('electron notes handlers', () => {
     fsMock.readFile.mockResolvedValueOnce(
       [
         '# Resized Images',
-        '<img src="C:\\Users\\demo\\Pictures\\resized\\hero.png" width="420" />',
-        "<img width='280' src='lifemanager-file://D/Media/gallery/photo.webp' />",
+        '<img src="C:\\Documents\\LifeManager\\Notes\\assets\\hero.png" width="420" />',
+        "<img width='280' src='lifemanager-file://C/Documents/LifeManager/Notes/assets/photo.webp' />",
+        '<img src="C:\\Users\\demo\\Pictures\\outside\\blocked.png" width="240" />',
       ].join('\n'),
     );
 
@@ -927,9 +929,12 @@ describe('electron notes handlers', () => {
     const authorizedFiles = authorizeMediaFilesForSessionMock.mock.calls[0]?.[0] ?? [];
     expect(authorizedFiles.map((p: string) => p.replace(/\\/g, '/'))).toEqual(
       expect.arrayContaining([
-        'C:/Users/demo/Pictures/resized/hero.png',
-        'D:/Media/gallery/photo.webp',
+        'C:/Documents/LifeManager/Notes/assets/hero.png',
+        'C:/Documents/LifeManager/Notes/assets/photo.webp',
       ]),
+    );
+    expect(authorizedFiles.map((p: string) => p.replace(/\\/g, '/'))).not.toContain(
+      'C:/Users/demo/Pictures/outside/blocked.png',
     );
   });
 
@@ -971,7 +976,10 @@ describe('electron notes handlers', () => {
         'C:\\Documents\\LifeManager\\Notes\\draft.md',
         'C:\\Documents\\LifeManager\\Notes\\renamed.md',
       );
-      expect(renameRes).toEqual({ success: true });
+      expect(renameRes).toEqual({
+        success: true,
+        warning: expect.stringContaining('标签与星标'),
+      });
       expect(fsMock.rename).toHaveBeenCalledWith(
         'C:\\Documents\\LifeManager\\Notes\\draft.md',
         'C:\\Documents\\LifeManager\\Notes\\renamed.md',
@@ -988,7 +996,10 @@ describe('electron notes handlers', () => {
         'C:\\Documents\\LifeManager\\Notes\\renamed.md',
         'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
       );
-      expect(moveRes).toEqual({ success: true });
+      expect(moveRes).toEqual({
+        success: true,
+        warning: expect.stringContaining('标签与星标'),
+      });
       expect(fsMock.rename).toHaveBeenCalledWith(
         'C:\\Documents\\LifeManager\\Notes\\renamed.md',
         'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
@@ -1184,5 +1195,31 @@ describe('electron notes handlers', () => {
     );
     const utf8BomRes = await readHandler({}, targetPath);
     expect(utf8BomRes).toMatchObject({ success: true, content: '# 中文笔记 UTF8BOM' });
+  });
+
+  it('LM-087, LM-088, LM-090: blocks out-of-root absolute image paths, oversized writes, and unsafe set-root targets', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+    const notesRoot = 'C:\\Documents\\LifeManager\\Notes';
+    const noteFile = 'C:\\Documents\\LifeManager\\Notes\\demo.md';
+
+    expect(mod.resolveNoteImageFilePath('file:///C:/Users/sky/Pictures/id.png', noteFile, notesRoot)).toBeNull();
+    expect(mod.resolveNoteImageFilePath('C:\\Users\\sky\\Desktop\\secret.png', noteFile, notesRoot)).toBeNull();
+    expect(mod.resolveNoteImageFilePath('./assets/ok.png', noteFile, notesRoot)).toContain('assets');
+
+    const mainEvent = await createTrustedMainEvent();
+    const writeHandler = handlers.get('notes:write-file')!;
+    const badType = await writeHandler(mainEvent, noteFile, 123 as unknown as string);
+    expect(badType).toMatchObject({ success: false, code: 'INVALID_PATH' });
+    const tooLarge = await writeHandler(mainEvent, noteFile, 'x'.repeat(20 * 1024 * 1024 + 1));
+    expect(tooLarge).toMatchObject({ success: false, code: 'INVALID_PATH' });
+
+    const setRootHandler = handlers.get('notes:set-root')!;
+    expect(await setRootHandler(mainEvent, '   ')).toMatchObject({ success: false, code: 'INVALID_PATH' });
+    expect(await setRootHandler(mainEvent, 'C:\\')).toMatchObject({ success: false, code: 'INVALID_PATH' });
+    expect(await setRootHandler(mainEvent, 'C:\\Documents\\LifeManager\\Journals')).toMatchObject({
+      success: false,
+      code: 'INVALID_PATH',
+    });
   });
 });

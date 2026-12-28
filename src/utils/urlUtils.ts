@@ -126,6 +126,7 @@ const decodeUrlToPath = (urlString: string): string | null => {
 };
 
 const SAFE_EXTERNAL_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+export const MAX_SAFE_DATA_IMAGE_URL_LENGTH = 7_000_000;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp);base64,[a-z0-9+/=\s]+$/i;
 
 /**
@@ -159,7 +160,10 @@ export const isEphemeralBlobUrl = (rawSrc?: string | null): boolean =>
 export const isSafeImageSrc = (rawSrc?: string | null): boolean => {
   const trimmed = String(rawSrc ?? '').trim();
   if (!trimmed || isEphemeralBlobUrl(trimmed)) return false;
-  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true;
+  if (/^data:image\//i.test(trimmed)) {
+    if (trimmed.length > MAX_SAFE_DATA_IMAGE_URL_LENGTH) return false;
+    return SAFE_DATA_IMAGE_RE.test(trimmed);
+  }
   try {
     const parsed = new URL(trimmed);
     return (
@@ -336,6 +340,31 @@ const resolveRelativeLocalMediaPath = (
     : `/${stack.join('/')}`;
 };
 
+const isResolvedFilePathWithinRoot = (resolvedPath: string, rootDir: string): boolean => {
+  if (!resolvedPath || !rootDir || resolvedPath.includes('\0') || rootDir.includes('\0')) {
+    return false;
+  }
+  if (normalizeSlashes(resolvedPath).startsWith('//')) {
+    return false;
+  }
+  const parsedPath = parseAbsolutePathRootAndSegments(resolvedPath);
+  const parsedRoot = parseAbsolutePathRootAndSegments(rootDir);
+  if (!parsedPath || !parsedRoot || parsedPath.rootKey !== parsedRoot.rootKey) {
+    return false;
+  }
+  if (parsedPath.segments.length <= parsedRoot.segments.length) {
+    return false;
+  }
+  for (let i = 0; i < parsedRoot.segments.length; i += 1) {
+    const left = parsedPath.caseInsensitive ? parsedPath.segments[i]!.toLowerCase() : parsedPath.segments[i]!;
+    const right = parsedRoot.caseInsensitive ? parsedRoot.segments[i]!.toLowerCase() : parsedRoot.segments[i]!;
+    if (left !== right) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const localMediaSourceToFilePath = (
   source?: string | null,
   options?: LocalMediaResolveOptions,
@@ -344,16 +373,25 @@ export const localMediaSourceToFilePath = (
   if (!value) return null;
   if (isBundledAppAssetUrl(value)) return null;
 
+  const requireRootDir = options?.requireRootDir === true;
+  const rootDir = options?.rootDir?.trim();
+  const guardRoot = (candidate: string | null): string | null => {
+    if (!candidate) return null;
+    if (!requireRootDir) return candidate;
+    if (!rootDir) return null;
+    return isResolvedFilePathWithinRoot(candidate, rootDir) ? candidate : null;
+  };
+
   if (value.startsWith('\\\\')) {
-    return stripWindowsExtendedPathPrefix(normalizeSlashes(value));
+    return guardRoot(stripWindowsExtendedPathPrefix(normalizeSlashes(value)));
   }
   if (WINDOWS_ABSOLUTE_PATH_RE.test(value) || value.startsWith('/')) {
-    return stripWindowsExtendedPathPrefix(normalizeSlashes(value));
+    return guardRoot(stripWindowsExtendedPathPrefix(normalizeSlashes(value)));
   }
 
   if (value.startsWith('file://') || value.startsWith('lifemanager-file://')) {
     const decoded = decodeUrlToPath(value);
-    return decoded ? stripWindowsExtendedPathPrefix(normalizeSlashes(decoded)) : null;
+    return guardRoot(decoded ? stripWindowsExtendedPathPrefix(normalizeSlashes(decoded)) : null);
   }
 
   return resolveRelativeLocalMediaPath(value, options);

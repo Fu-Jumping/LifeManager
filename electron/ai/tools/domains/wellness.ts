@@ -69,6 +69,9 @@ export const createWellnessWriteTools = (
       if (!isNonEmptyString(args.name)) {
         return { ok: false, error: 'diet.create 缺少有效 name' };
       }
+      if (args.name.trim().length > 200) {
+        return { ok: false, error: 'diet.create name 不能超过 200 个字符' };
+      }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'diet.create date 必须为 YYYY-MM-DD' };
       }
@@ -138,6 +141,12 @@ export const createWellnessWriteTools = (
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      if (containsSensitiveCredential(args.name as string).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('permission_denied', '检测到疑似敏感凭证，禁止写入饮食记录。', false),
+        };
+      }
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const mealType = args.type as MealType;
@@ -258,6 +267,9 @@ export const createWellnessWriteTools = (
       }
       if (args.name !== undefined && !isNonEmptyString(args.name)) {
         return { ok: false, error: 'diet.update name 必须为非空字符串' };
+      }
+      if (typeof args.name === 'string' && args.name.trim().length > 200) {
+        return { ok: false, error: 'diet.update name 不能超过 200 个字符' };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'diet.update date 必须为 YYYY-MM-DD' };
@@ -479,6 +491,9 @@ export const createWellnessWriteTools = (
     validateArgs: (args) => {
       if (!isNonEmptyString(args.name)) {
         return { ok: false, error: 'dietFavorite.upsert 缺少有效 name' };
+      }
+      if (args.name.trim().length > 200) {
+        return { ok: false, error: 'dietFavorite.upsert name 不能超过 200 个字符' };
       }
       if (args.icons !== undefined && (!Array.isArray(args.icons) || !args.icons.every((x) => typeof x === 'string'))) {
         return { ok: false, error: 'icons 必须是字符串数组' };
@@ -939,6 +954,12 @@ export const createWellnessWriteTools = (
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      if (containsSensitiveCredential(args.name as string).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('permission_denied', '检测到疑似敏感凭证，禁止写入饮食记录。', false),
+        };
+      }
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const goal = args.goal as number;

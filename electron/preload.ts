@@ -818,6 +818,15 @@ const mainJournalLibraryAPI: JournalLibraryAPI = {
     ipcRenderer.on('journal-library:changed', listener);
     return () => ipcRenderer.removeListener('journal-library:changed', listener);
   },
+  onMirrorConflicts: (callback: (conflicts: unknown[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, conflicts: unknown[]) => {
+      if (Array.isArray(conflicts)) {
+        callback(conflicts);
+      }
+    };
+    ipcRenderer.on('journal-library:mirror-conflicts', listener);
+    return () => ipcRenderer.removeListener('journal-library:mirror-conflicts', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('journalLibraryAPI', mainJournalLibraryAPI);

@@ -65,10 +65,14 @@ vi.mock('../ipcSenderGuard', () => ({
   unregisterAuxiliaryWindowSender: vi.fn(),
 }));
 
-vi.mock('../mediaAccess', () => ({
-  authorizeMediaFilesForSession: vi.fn(),
-  isNotesExportSenderUrl: vi.fn(() => false),
-}));
+vi.mock('../mediaAccess', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../mediaAccess')>();
+  return {
+    ...actual,
+    authorizeMediaFilesForSession: vi.fn(),
+    isNotesExportSenderUrl: vi.fn(() => false),
+  };
+});
 
 vi.mock('../db', () => ({
   isBackupOperationInFlight: () => false,

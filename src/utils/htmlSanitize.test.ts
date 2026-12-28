@@ -645,5 +645,14 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
       expect(sanitizedTilde).toContain('<script>keep-tilde</script>');
       expect(sanitizedTilde).not.toContain('strip-after-tilde');
     });
+
+    it('LM-091: treats 4-space indented backticks as non-fence text and still sanitizes HTML after them', () => {
+      const indented = [
+        '    ```',
+        '<script>evil-after-indent</script>',
+      ].join('\n');
+      const sanitized = sanitizeMarkdownHtml(indented);
+      expect(sanitized).not.toContain('evil-after-indent');
+    });
   });
 });

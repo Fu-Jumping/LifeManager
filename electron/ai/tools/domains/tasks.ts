@@ -354,9 +354,15 @@ export const createTaskWriteTools = (
       }
       if (
         args.estimatedTime !== undefined
-        && (typeof args.estimatedTime !== 'number' || !Number.isFinite(args.estimatedTime) || args.estimatedTime < 0)
+        && (
+          typeof args.estimatedTime !== 'number'
+          || !Number.isFinite(args.estimatedTime)
+          || !Number.isInteger(args.estimatedTime)
+          || args.estimatedTime < 0
+          || args.estimatedTime > 100_000
+        )
       ) {
-        return { ok: false, error: 'estimatedTime 必须为非负数字' };
+        return { ok: false, error: 'estimatedTime 必须为 0..100000 之间的整数' };
       }
       const startTime = args.startTime !== undefined ? normalizeClockTime(args.startTime) : undefined;
       if (args.startTime !== undefined && !startTime) {
@@ -371,6 +377,9 @@ export const createTaskWriteTools = (
       }
       if (args.description !== undefined && typeof args.description !== 'string') {
         return { ok: false, error: 'description 必须为字符串' };
+      }
+      if (typeof args.description === 'string' && args.description.length > 10_000) {
+        return { ok: false, error: 'description 不能超过 10000 个字符' };
       }
       if (args.color !== undefined && typeof args.color !== 'string') {
         return { ok: false, error: 'color 必须为字符串' };

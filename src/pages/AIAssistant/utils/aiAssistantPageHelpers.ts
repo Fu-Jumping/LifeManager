@@ -464,15 +464,25 @@ export const buildChatClarificationStatusByQuestionId = (
     if (state.status !== 'answered') {
       continue;
     }
+    if (table[state.question.id]?.status === 'pending') {
+      continue;
+    }
     const optionLabels = (state.selectedOptionIds ?? [])
       .map((optionId) => state.question.options
         .find((option) => option.id === optionId)?.label)
       .filter((label): label is string => Boolean(label));
+    const freeform = (state.freeformAnswer ?? '').trim();
+    let answerLabel: string | undefined;
+    if (optionLabels.length > 0 && freeform) {
+      answerLabel = `${optionLabels.join('、')}（补充：${freeform}）`;
+    } else if (optionLabels.length > 0) {
+      answerLabel = optionLabels.join('、');
+    } else {
+      answerLabel = freeform || undefined;
+    }
     table[state.question.id] = {
       status: 'answered',
-      answerLabel: optionLabels.length > 0
-        ? optionLabels.join('、')
-        : (state.freeformAnswer ?? '').trim() || undefined,
+      answerLabel,
     };
   }
   return table;

@@ -16,7 +16,12 @@ import { showGlobalToast } from './globalToast';
 
 export const NOTES_CHANGED_EVENT = 'lifemanager:notes-changed';
 
+let notesMutationVersion = 0;
+
+export const getNotesMutationVersion = (): number => notesMutationVersion;
+
 export const dispatchNotesChanged = (): void => {
+  notesMutationVersion += 1;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(NOTES_CHANGED_EVENT));
   }
@@ -168,38 +173,53 @@ const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
   create: async (path: string, type: 'file' | 'directory') => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.create(path, type);
+    const res = await api.create(path, type);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   rename: async (oldPath: string, newPath: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.rename(oldPath, newPath);
+    const res = await api.rename(oldPath, newPath);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   delete: async (path: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.delete(path);
+    const res = await api.delete(path);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   undoDelete: async (undoToken: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return typeof api.undoDelete === 'function'
-      ? api.undoDelete(undoToken)
-      : { success: false, error: '当前环境暂不支持撤回删除笔记' };
+    if (typeof api.undoDelete !== 'function') {
+      return { success: false, error: '当前环境暂不支持撤回删除笔记' };
+    }
+    const res = await api.undoDelete(undoToken);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   deleteFolderKeepNotes: async (folderPath: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return typeof api.deleteFolderKeepNotes === 'function'
-      ? api.deleteFolderKeepNotes(folderPath)
-      : { success: false, error: '当前环境暂不支持删壳留笔记' };
+    if (typeof api.deleteFolderKeepNotes !== 'function') {
+      return { success: false, error: '当前环境暂不支持删壳留笔记' };
+    }
+    const res = await api.deleteFolderKeepNotes(folderPath);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   duplicate: async (filePath: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return typeof api.duplicate === 'function'
-      ? api.duplicate(filePath)
-      : { success: false, error: '当前环境暂不支持创建笔记副本' };
+    if (typeof api.duplicate !== 'function') {
+      return { success: false, error: '当前环境暂不支持创建笔记副本' };
+    }
+    const res = await api.duplicate(filePath);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   exportMarkdown: async (filePath: string, defaultFileName?: string) => {
     return typeof api.exportMarkdown === 'function'
@@ -209,24 +229,33 @@ const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
   importFolder: async (sourceDir: string, targetDir?: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return typeof api.importFolder === 'function'
-      ? api.importFolder(sourceDir, targetDir)
-      : { success: false, error: '当前环境暂不支持导入文件夹' };
+    if (typeof api.importFolder !== 'function') {
+      return { success: false, error: '当前环境暂不支持导入文件夹' };
+    }
+    const res = await api.importFolder(sourceDir, targetDir);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   move: async (sourcePath: string, targetPath: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.move(sourcePath, targetPath);
+    const res = await api.move(sourcePath, targetPath);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   importMarkdown: async (sourcePath: string, targetDir?: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.importMarkdown(sourcePath, targetDir);
+    const res = await api.importMarkdown(sourcePath, targetDir);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   setRoot: async (path: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.setRoot(path);
+    const res = await api.setRoot(path);
+    if (res.success) dispatchNotesChanged();
+    return res;
   },
   writeMeta: async (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) => {
     const blocked = getBlockedNotesWriteResult();

@@ -164,14 +164,14 @@ export interface NotesAPI {
   readFile: (path: string) => Promise<{ success: boolean; content?: string; mtimeMs?: number; sha256?: string; rootPath?: string; error?: string; code?: string }>;
   writeFile: (path: string, content: string, options?: NoteWriteOptions) => Promise<{ success: boolean; mtimeMs?: number; sha256?: string; conflict?: NoteWriteConflict; error?: string; code?: string }>;
   create: (path: string, type: 'file' | 'directory') => Promise<{ success: boolean; error?: string; code?: string }>;
-  rename: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  rename: (oldPath: string, newPath: string) => Promise<{ success: boolean; warning?: string; error?: string; code?: string }>;
   delete: (path: string) => Promise<{ success: boolean; undoToken?: string; error?: string; code?: string }>;
-  undoDelete: (undoToken: string) => Promise<{ success: boolean; restoredPath?: string; restoredCount?: number; error?: string; code?: string }>;
-  deleteFolderKeepNotes: (folderPath: string) => Promise<{ success: boolean; movedCount?: number; undoToken?: string; error?: string; code?: string }>;
+  undoDelete: (undoToken: string) => Promise<{ success: boolean; restoredPath?: string; restoredCount?: number; warning?: string; error?: string; code?: string }>;
+  deleteFolderKeepNotes: (folderPath: string) => Promise<{ success: boolean; movedCount?: number; undoToken?: string; warning?: string; error?: string; code?: string }>;
   duplicate: (filePath: string) => Promise<{ success: boolean; duplicatedPath?: string; error?: string; code?: string }>;
   exportMarkdown: (filePath: string, defaultFileName?: string) => Promise<{ success: boolean; savedPath?: string; canceled?: boolean; error?: string; code?: string }>;
   importFolder: (sourceDir: string, targetDir?: string) => Promise<{ success: boolean; importedCount?: number; skippedCount?: number; importedPaths?: string[]; error?: string; code?: string }>;
-  move: (sourcePath: string, targetPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  move: (sourcePath: string, targetPath: string) => Promise<{ success: boolean; warning?: string; error?: string; code?: string }>;
   reveal: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   openPath: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   importMarkdown: (sourcePath: string, targetDir?: string) => Promise<{ success: boolean; importedPath?: string; error?: string; code?: string }>;
@@ -267,6 +267,7 @@ export interface JournalLibraryAPI {
   getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; updatedAt?: string; error?: string; code?: string }>;
   onChanged?: (callback: () => void) => (() => void);
+  onMirrorConflicts?: (callback: (conflicts: unknown[]) => void) => (() => void);
 }
 
 export interface ExternalAgentClientConfigOptions {
