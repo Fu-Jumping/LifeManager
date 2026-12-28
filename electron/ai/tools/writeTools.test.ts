@@ -3583,12 +3583,22 @@ describe('writeTools', () => {
         expect(badRecErr.message).not.toContain('untilDate');
       }
 
-      // AI-078: inverted startTime/endTime rejected
+      // AI-078 / LM-056 (Q9): equal startTime/endTime rejected; overnight and 24:00 endTime allowed
       const badTaskTime = await getTool('task.create').execute(
-        { title: '倒挂任务', startTime: '16:00', endTime: '09:00' },
+        { title: '零时长任务', startTime: '16:00', endTime: '16:00' },
         bypass,
       );
       expect(badTaskTime).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const overnightTaskTime = await getTool('task.create').execute(
+        { title: '跨午夜任务', startTime: '23:30', endTime: '00:30' },
+        bypass,
+      );
+      expect(overnightTaskTime.kind).toBe('ok');
+      const end24TaskTime = await getTool('task.create').execute(
+        { title: '晚间24点任务', startTime: '22:00', endTime: '24:00' },
+        bypass,
+      );
+      expect(end24TaskTime.kind).toBe('ok');
 
       // AI-080: overlapping semester rejected; deleting current promotes remaining active
       const overlapSem = await getTool('semester.upsert').execute(

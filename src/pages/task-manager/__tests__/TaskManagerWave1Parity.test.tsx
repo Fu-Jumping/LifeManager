@@ -303,4 +303,80 @@ describe('TaskManager Wave 1 parity (A-09..12, B-06..08)', () => {
       quadrant: 'q2',
     }));
   });
+
+  it('LM-055 & LM-058: guards rapid double-Enter quick-add and blocks future-start project status switch with warning', async () => {
+    let resolveAdd!: (id: string) => void;
+    const onQuickAdd = vi.fn(() => new Promise<string>((resolve) => {
+      resolveAdd = resolve;
+    }));
+    const futureProject = buildTask({
+      id: 'proj-future',
+      title: '未来项目',
+      dateMode: 'progress',
+      startDate: '2026-06-25',
+      planDate: '2026-06-25',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+      projectMeta: { kind: 'continuous', status: 'not_started', manualStatus: 'not_started' },
+    });
+
+    render(
+      <AntdApp>
+        <TaskManagerTaskTableView
+          tasks={[futureProject]}
+          logicalDate="2026-06-20"
+          onEdit={vi.fn()}
+          onView={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onQuickAdd={onQuickAdd}
+          onDelete={vi.fn()}
+          onAddTask={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const input = screen.getByTestId('task-manager-quickadd-input');
+    fireEvent.change(input, { target: { value: '防止重复创建' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onQuickAdd).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveAdd('new-id');
+      await Promise.resolve();
+    });
+
+    const projRow = screen.getByTestId('task-manager-table-row');
+    fireEvent.click(within(projRow).getByTestId('task-manager-table-status-trigger'));
+    fireEvent.click(await screen.findByText('进行中'));
+    expect(await screen.findByText('项目开始日期晚于今天，暂不能设为进行中')).toBeInTheDocument();
+  });
+
+  it('LM-057: disables blocked day-project check-in and preserves inspector title draft while acting', () => {
+    const futureDayProject = buildTask({
+      id: 'proj-day-future',
+      title: '未来按天项目',
+      dateMode: 'progress',
+      startDate: '2026-06-25',
+      planDate: '2026-06-25',
+      progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 0 },
+      projectMeta: { kind: 'continuous', status: 'not_started', manualStatus: 'not_started' },
+    });
+
+    render(
+      <AntdApp>
+        <TaskManagerInspectorPanel
+          task={futureDayProject}
+          logicalDate="2026-06-20"
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onTaskRefresh={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const checkinBtn = screen.getByTestId('task-manager-inspector-checkin');
+    expect(checkinBtn).toBeDisabled();
+    expect(checkinBtn).toHaveAttribute('title', '项目尚未开始，暂不能打卡');
+  });
 });

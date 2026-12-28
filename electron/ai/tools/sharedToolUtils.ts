@@ -7,6 +7,7 @@ import {
   resolveRecurringOccurrenceTask,
 } from '../../../src/services/recurringTasks';
 import { normalizeAIAssistantTaskScene } from '../../../src/shared/taskDefaults';
+import { sanitizeTaskTitle } from '../../../src/shared/taskTitle';
 import type {
   DateMode,
   DBData,
@@ -200,11 +201,17 @@ export const isNonEmptyString = (value: unknown): value is string =>
 export const isValidIsoDate = (value: unknown): value is string =>
   typeof value === 'string' && isValidCalendarDate(value.trim());
 
-export const normalizeClockTime = (value: unknown): string | null => {
+export const normalizeClockTime = (
+  value: unknown,
+  opts?: { allow24?: boolean },
+): string | null => {
   if (typeof value !== 'string') {
     return null;
   }
   const trimmed = value.trim();
+  if (opts?.allow24 && /^24:00(?::00)?$/.test(trimmed)) {
+    return '24:00';
+  }
   const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(trimmed);
   if (!match) {
     return null;
@@ -825,6 +832,22 @@ export const validateMergedTaskUpdate = (
     return { ok: false, error: 'endDate 不能早于 startDate' };
   }
 
+  const effectiveStartTime =
+    changes.startTime === null
+      ? undefined
+      : typeof changes.startTime === 'string'
+        ? changes.startTime
+        : target.startTime;
+  const effectiveEndTime =
+    changes.endTime === null
+      ? undefined
+      : typeof changes.endTime === 'string'
+        ? changes.endTime
+        : target.endTime;
+  if (effectiveStartTime && effectiveEndTime && effectiveStartTime === effectiveEndTime) {
+    return { ok: false, error: 'startTime 与 endTime 不能相同' };
+  }
+
   return { ok: true };
 };
 
@@ -964,7 +987,11 @@ export const validateTaskPatchObject = (
         if (!isNonEmptyString(value)) {
           return { ok: false, error: 'title 不能为空' };
         }
-        normalized.title = value.trim();
+        const sanitizedTitle = sanitizeTaskTitle(value);
+        if (!sanitizedTitle) {
+          return { ok: false, error: 'title 不能为空' };
+        }
+        normalized.title = sanitizedTitle;
         break;
       }
       case 'description':
@@ -1036,7 +1063,7 @@ export const validateTaskPatchObject = (
       }
       case 'startTime':
       case 'endTime': {
-        const clock = normalizeClockTime(value);
+        const clock = normalizeClockTime(value, key === 'endTime' ? { allow24: true } : undefined);
         if (!clock) {
           return { ok: false, error: `${key} 必须为有效的 HH:MM 时间` };
         }

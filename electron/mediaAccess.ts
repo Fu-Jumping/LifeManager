@@ -169,15 +169,36 @@ const safeDecodeURIComponent = (value: string) => {
 const getPathImpl = (platform: NodeJS.Platform) =>
   platform === 'win32' ? path.win32 : path.posix;
 
+const stripWindowsExtendedPathPrefix = (
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  if (platform === 'win32' && /^[\\/]{2}\?[\\/][a-zA-Z]:(?:[\\/]|$)/.test(value)) {
+    return value.slice(4);
+  }
+  return value;
+};
+
 const normalizeFsPath = (value: string, platform: NodeJS.Platform = process.platform) => {
   const pathImpl = getPathImpl(platform);
-  const resolved = pathImpl.resolve(value);
+  const stripped = stripWindowsExtendedPathPrefix(value, platform);
+  const resolved = pathImpl.resolve(stripped);
 
   if (platform === 'win32' && /^[a-z]:/.test(resolved)) {
     return `${resolved[0].toUpperCase()}${resolved.slice(1)}`;
   }
 
   return resolved;
+};
+
+const resolveRealpathSync = (targetPath: string): string => {
+  const realpathFn = fs.realpathSync as typeof fs.realpathSync & {
+    native?: (p: string) => string;
+  };
+  if (typeof realpathFn?.native === 'function') {
+    return realpathFn.native(targetPath);
+  }
+  return realpathFn(targetPath);
 };
 
 const normalizeRootList = (roots: string[], platform: NodeJS.Platform = process.platform) => {
@@ -762,7 +783,7 @@ export const authorizeMediaFilesForSession = (
       if (!stat.isFile()) {
         continue;
       }
-      realPath = normalizeFsPath(fs.realpathSync(normalized), platform);
+      realPath = normalizeFsPath(resolveRealpathSync(normalized), platform);
     } catch {
       continue;
     }
@@ -892,7 +913,7 @@ export const revokeSessionAuthorizedMediaPath = (
   const directKey = normalizeFilePathForCompare(normalized, platform);
   let removed = sessionAuthorizedMediaFiles.delete(directKey);
   try {
-    const realPath = normalizeFsPath(fs.realpathSync(normalized), platform);
+    const realPath = normalizeFsPath(resolveRealpathSync(normalized), platform);
     const realKey = normalizeFilePathForCompare(realPath, platform);
     if (sessionAuthorizedMediaFiles.delete(realKey)) {
       removed = true;
@@ -915,7 +936,7 @@ export const isMediaFileAuthorizedForSession = (
   let entry = sessionAuthorizedMediaFiles.get(directKey);
   if (!entry) {
     try {
-      const realPath = normalizeFsPath(fs.realpathSync(normalized), platform);
+      const realPath = normalizeFsPath(resolveRealpathSync(normalized), platform);
       const realKey = normalizeFilePathForCompare(realPath, platform);
       entry = sessionAuthorizedMediaFiles.get(realKey);
     } catch {
@@ -933,6 +954,30 @@ export const getSessionAuthorizedMediaFiles = (): string[] =>
 
 export const clearSessionAuthorizedMediaFiles = (): void => {
   sessionAuthorizedMediaFiles.clear();
+};
+
+export const clearSessionAuthorizedMediaFilesWithinDir = (
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform,
+): void => {
+  if (typeof dirPath !== 'string' || dirPath.trim().length === 0) {
+    return;
+  }
+  const normalizedDir = normalizeFsPath(dirPath, platform);
+  let realDir = normalizedDir;
+  try {
+    realDir = normalizeFsPath(resolveRealpathSync(normalizedDir), platform);
+  } catch {
+    // 目录可能尚未创建
+  }
+  for (const [key, entry] of sessionAuthorizedMediaFiles.entries()) {
+    if (
+      isPathEqualOrWithinDir(entry.realPath, normalizedDir, platform)
+      || isPathEqualOrWithinDir(entry.realPath, realDir, platform)
+    ) {
+      sessionAuthorizedMediaFiles.delete(key);
+    }
+  }
 };
 
 const normalizeGrantList = (
@@ -991,11 +1036,26 @@ export const collectAuthorizedMediaGrants = (
     allowUserDataMediaSubdir: false,
   };
 
+  const isRealPathSensitiveIfExists = (targetPath: string): boolean => {
+    try {
+      if (!fs.existsSync(targetPath)) {
+        return false;
+      }
+      const real = normalizeFsPath(resolveRealpathSync(targetPath), platform);
+      return isSensitiveMediaPath(real, sensitiveCheckOptions);
+    } catch {
+      return false;
+    }
+  };
+
   if (selection.baseDir) {
     if (isSensitiveMediaPath(selection.baseDir, sensitiveCheckOptions)) {
       return { roots: [], files: [] };
     }
     const normalizedBase = normalizeFsPath(selection.baseDir, platform);
+    if (isRealPathSensitiveIfExists(normalizedBase)) {
+      return { roots: [], files: [] };
+    }
     // 文件夹模式绝不自动授予 .svg 访问权限
     return {
       roots: [{ path: normalizedBase, allowSvg: false }],
@@ -1018,7 +1078,7 @@ export const collectAuthorizedMediaGrants = (
     if (!isAllowedLifemanagerMediaExtension(normalizedFile, { allowSvg })) {
       continue;
     }
-    if (isSensitiveMediaPath(normalizedFile, sensitiveCheckOptions)) {
+    if (isSensitiveMediaPath(normalizedFile, sensitiveCheckOptions) || isRealPathSensitiveIfExists(normalizedFile)) {
       continue;
     }
     const key = normalizeFilePathForCompare(normalizedFile, platform);
@@ -1048,12 +1108,26 @@ export const collectAuthorizedMediaRoots = (
     platform,
     allowUserDataMediaSubdir: false,
   };
+  const isRealPathSensitiveIfExists = (targetPath: string): boolean => {
+    try {
+      if (!fs.existsSync(targetPath)) {
+        return false;
+      }
+      const real = normalizeFsPath(resolveRealpathSync(targetPath), platform);
+      return isSensitiveMediaPath(real, sensitiveCheckOptions);
+    } catch {
+      return false;
+    }
+  };
 
   if (selection.baseDir) {
     if (isSensitiveMediaPath(selection.baseDir, sensitiveCheckOptions)) {
       return [];
     }
     const normalizedBase = normalizeFsPath(selection.baseDir, platform);
+    if (isRealPathSensitiveIfExists(normalizedBase)) {
+      return [];
+    }
     return [normalizedBase];
   }
 
@@ -1062,7 +1136,7 @@ export const collectAuthorizedMediaRoots = (
       .filter((filePath) => !isUncOrNetworkPath(filePath) && isAllowedLifemanagerMediaExtension(filePath, { allowSvg }))
       .map((filePath) => normalizeFsPath(filePath, platform))
       .map((filePath) => pathImpl.dirname(filePath))
-      .filter((dir) => !isSensitiveMediaPath(dir, sensitiveCheckOptions)),
+      .filter((dir) => !isSensitiveMediaPath(dir, sensitiveCheckOptions) && !isRealPathSensitiveIfExists(dir)),
     platform,
   );
 };
@@ -1212,7 +1286,7 @@ export const revokeAuthorizedMediaGrant = (
     const normalized = normalizeFsPath(targetPath, platform);
     keysToRemove.add(normalizeFilePathForCompare(normalized, platform));
     try {
-      const real = normalizeFsPath(fs.realpathSync(normalized), platform);
+      const real = normalizeFsPath(resolveRealpathSync(normalized), platform);
       keysToRemove.add(normalizeFilePathForCompare(real, platform));
     } catch {
       // 目标可能已被删除
@@ -1225,6 +1299,53 @@ export const revokeAuthorizedMediaGrant = (
   const nextFiles = existing.files.filter(
     (entry) => !keysToRemove.has(normalizeFilePathForCompare(entry.path, platform)),
   );
+  const nextGrants: PersistedMediaGrantsV2 = {
+    version: 2,
+    roots: nextRoots,
+    files: nextFiles,
+  };
+  if (nextRoots.length !== existing.roots.length || nextFiles.length !== existing.files.length) {
+    writeAuthorizedMediaGrants(rootsPath, nextGrants, platform);
+  }
+  return nextGrants;
+};
+
+export const revokeAuthorizedMediaGrantsWithinDir = (
+  rootsPath: string,
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => {
+  const existing = readAuthorizedMediaGrants(rootsPath, platform);
+  if (typeof dirPath !== 'string' || dirPath.trim().length === 0) {
+    return existing;
+  }
+  const normalizedDir = normalizeFsPath(dirPath, platform);
+  let realDir = normalizedDir;
+  try {
+    realDir = normalizeFsPath(resolveRealpathSync(normalizedDir), platform);
+  } catch {
+    // 目录可能尚未创建
+  }
+  const isInside = (target: string): boolean => {
+    const normalizedTarget = normalizeFsPath(target, platform);
+    if (
+      isPathEqualOrWithinDir(normalizedTarget, normalizedDir, platform)
+      || isPathEqualOrWithinDir(normalizedTarget, realDir, platform)
+    ) {
+      return true;
+    }
+    try {
+      const realTarget = normalizeFsPath(resolveRealpathSync(normalizedTarget), platform);
+      return (
+        isPathEqualOrWithinDir(realTarget, normalizedDir, platform)
+        || isPathEqualOrWithinDir(realTarget, realDir, platform)
+      );
+    } catch {
+      return false;
+    }
+  };
+  const nextRoots = existing.roots.filter((entry) => !isInside(entry.path));
+  const nextFiles = existing.files.filter((entry) => !isInside(entry.path));
   const nextGrants: PersistedMediaGrantsV2 = {
     version: 2,
     roots: nextRoots,

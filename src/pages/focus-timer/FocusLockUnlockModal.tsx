@@ -292,19 +292,25 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     };
   }, [cancelHold, holding]);
 
+  const getMonotonicMs = () => (
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now()
+  );
+
   const beginHoldSequence = React.useCallback(() => {
     if (submittingRef.current || holdTriggeredRef.current) return;
     clearHoldTimer();
     const challengePromise = startChallenge('hold_5s');
-    holdStartRef.current = Date.now();
+    holdStartRef.current = getMonotonicMs();
     setHolding(true);
     setErrorMessage(null);
     setNoticeMessage(null);
 
     holdTimerRef.current = window.setInterval(() => {
       if (holdStartRef.current === null) return;
-      const elapsed = Date.now() - holdStartRef.current;
-      const clamped = Math.min(holdTargetMs, elapsed);
+      const elapsed = getMonotonicMs() - holdStartRef.current;
+      const clamped = Math.max(0, Math.min(holdTargetMs, elapsed));
       setHeldMs(clamped);
       if (elapsed >= holdTargetMs && !holdTriggeredRef.current) {
         holdTriggeredRef.current = true;

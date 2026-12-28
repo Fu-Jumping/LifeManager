@@ -2974,13 +2974,19 @@ const AppInner: React.FC = () => {
                 data-testid="focus-lock-recovery-banner"
               >
                 <Alert
-                  type="info"
+                  type={focusLockRecoveryNotice.status === 'failed' ? 'warning' : 'info'}
                   showIcon
-                  title="上次异常退出前的专注已自动结算且未重新锁屏"
+                  title={
+                    focusLockRecoveryNotice.status === 'failed'
+                      ? '上次异常退出前的专注记录暂未能写入'
+                      : '上次异常退出前的专注已自动结算且未重新锁屏'
+                  }
                   description={
-                    focusLockRecoveryNotice.focusedMinutes > 0
-                      ? `已安全保留${focusLockRecoveryNotice.selectionLabel ? `「${focusLockRecoveryNotice.selectionLabel}」` : ''} ${focusLockRecoveryNotice.focusedMinutes} 分钟的专注记录，你可以随时重新开始专注。`
-                      : '未满计入时长的片段已安全清理，应用不会自动死锁，可随时前往专注页重新开始。'
+                    focusLockRecoveryNotice.status === 'failed'
+                      ? `「${focusLockRecoveryNotice.selectionLabel || '上次专注'}」（约 ${focusLockRecoveryNotice.focusedMinutes} 分钟）暂未能写入数据库，草稿已保留，将在下次启动时重试。`
+                      : focusLockRecoveryNotice.focusedMinutes > 0
+                        ? `已安全保留${focusLockRecoveryNotice.selectionLabel ? `「${focusLockRecoveryNotice.selectionLabel}」` : ''} ${focusLockRecoveryNotice.focusedMinutes} 分钟的专注记录，你可以随时重新开始专注。`
+                        : '未满计入时长的片段已安全清理，应用不会自动死锁，可随时前往专注页重新开始。'
                   }
                   action={(
                     <Space size={8}>

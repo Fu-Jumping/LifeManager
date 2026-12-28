@@ -103,6 +103,16 @@ export const ARRAY_COLLECTIONS = [
 export type ArrayCollection = (typeof ARRAY_COLLECTIONS)[number];
 
 /**
+ * 备份恢复预检与主库文件替换共用的 27 张核心业务表清单（单一真源）。
+ */
+export const REQUIRED_SQLITE_SWAP_TABLES = [
+  'meta',
+  'journals',
+  'settings_kv',
+  ...ARRAY_COLLECTIONS,
+] as const;
+
+/**
  * 实体表列化抽取配置：声明每集合的 ext_id / date / status / type 各自从 payload 的
  * 哪个字段路径提取（支持点号路径）。缺省成员表示该列不从该集合提取，落 NULL。
  *

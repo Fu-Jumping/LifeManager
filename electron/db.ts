@@ -19,7 +19,7 @@ import {
 import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNormalization';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
 import { cleanupOrphanedTaskDependentsInCollections } from '../src/shared/taskCleanup';
-import { formatLogicalDate } from '../src/utils/logicalDate';
+import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import {
   archiveCorruptSqliteFile,
   isEmptyOrphanSqliteDb,
@@ -34,10 +34,13 @@ import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
 import {
   ARRAY_COLLECTIONS,
   DB_COLLECTIONS,
+  REQUIRED_SQLITE_SWAP_TABLES,
   SCHEMA_VERSION,
   V2_ENTITY_TABLE_NAMES,
   readSchemaVersion,
 } from './storage/schema';
+
+export { REQUIRED_SQLITE_SWAP_TABLES };
 import { deduplicateEntityCollections } from './storage/collectionCodec';
 import {
   isSqliteBusyOrLockedError,
@@ -682,7 +685,7 @@ export interface DbLifecycleHooks {
   reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void>;
   purgeExternalUndoHistory?: () => Promise<void>;
   clearFocusDeferralTray?: () => Promise<void> | void;
-  clearManagedMediaDir?: () => Promise<void>;
+  clearManagedMediaDir?: (options?: { keepSettings?: boolean }) => Promise<void>;
   onDbCollectionsWritten?: (changedKeys: ReadonlyArray<keyof DBData>) => void;
   onSqliteSwapped?: () => void;
   onDatabaseCleared?: () => void;
@@ -1089,14 +1092,31 @@ export const mutateMainDB = async <T>(
       broadcastDBUpdated(null, key, cloneDBValue(activeDb.data[key]));
     }
 
-    if (uniqueKeys.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
-      syncFtsForChangedKeys(uniqueKeys);
+    const ftsKeysToSync = collectFtsKeysToSync(previousData, activeDb.data, uniqueKeys);
+    if (ftsKeysToSync.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
+      syncFtsForChangedKeys(ftsKeysToSync);
     }
 
     notifyDbCollectionsWritten(uniqueKeys);
 
     return result;
   });
+
+const collectFtsKeysToSync = (
+  previousData: DBData,
+  nextData: DBData,
+  changedKeys: ReadonlyArray<keyof DBData>,
+): Array<keyof DBData> => {
+  const result = new Set<keyof DBData>(changedKeys);
+  if (
+    result.has('settings')
+    && normalizeDayStartHour(previousData.settings?.schedule?.dayStartHour)
+      !== normalizeDayStartHour(nextData.settings?.schedule?.dayStartHour)
+  ) {
+    result.add('tasks');
+  }
+  return [...result];
+};
 
 const syncFtsForChangedKeys = (
   changedKeys: readonly (keyof DBData)[],
@@ -1170,13 +1190,6 @@ export const replaceAllDBData = async (
     throw error;
   }
 };
-
-const REQUIRED_SQLITE_SWAP_TABLES = [
-  'meta',
-  'journals',
-  'settings_kv',
-  ...ARRAY_COLLECTIONS,
-] as const;
 
 const formatPreSqliteTimestamp = (date = new Date()): string => {
   const pad2 = (value: number): string => String(value).padStart(2, '0');
@@ -1526,9 +1539,11 @@ const selectBackend = async (
           userDataPath: userDataDir,
           latestPreSqliteBackupPath: findLatestPreSqliteBackup(userDataDir),
         };
+        preventBlankJsonFallback = true;
         console.warn(
-          `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; initializing a fresh database.`,
+          `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; starting with a NEW EMPTY database.`,
         );
+        return SqliteStore.open(sqlitePath);
       } else {
         preventBlankJsonFallback = true;
         try {
@@ -1836,7 +1851,7 @@ export const setupDB = async () => {
         updatedKeys,
       );
       bumpCollectionGenerations(effectiveChangedKeys);
-      syncFtsForChangedKeys(effectiveChangedKeys);
+      syncFtsForChangedKeys(collectFtsKeysToSync(previousData, activeDb.data, effectiveChangedKeys));
       const nextSnapshot = cloneDBData(activeDb.data);
       for (const key of updatedKeys) {
         broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
@@ -1874,7 +1889,7 @@ export const setupDB = async () => {
         [validKey],
       );
       bumpCollectionGenerations(effectiveChangedKeys);
-      syncFtsForChangedKeys(effectiveChangedKeys);
+      syncFtsForChangedKeys(collectFtsKeysToSync(previousData, activeDb.data, effectiveChangedKeys));
       const nextSnapshot = cloneDBData(activeDb.data);
       broadcastDBUpdated(event?.sender ?? null, validKey, nextSnapshot[validKey]);
       for (const implicitKey of implicitChangedKeys) {
@@ -1995,7 +2010,7 @@ export const setupDB = async () => {
       }
       if (dbLifecycleHooks.clearManagedMediaDir) {
         try {
-          await dbLifecycleHooks.clearManagedMediaDir();
+          await dbLifecycleHooks.clearManagedMediaDir({ keepSettings });
         } catch (mediaError) {
           console.error('[DB Clear All] Failed to clear managed media dir:', mediaError);
           warnings.push('部分本地托管图片未能清理。');

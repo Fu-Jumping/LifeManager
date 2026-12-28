@@ -314,4 +314,39 @@ describe('FocusLockUnlockModal', () => {
 
     expect((screen.getByTestId('focus-unlock-stop-checkbox') as HTMLInputElement).checked).toBe(true);
   });
+
+  it('LM-061: uses monotonic clock and clamps hold progress when wall clock jumps backwards', async () => {
+    let monoMs = 1_000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => monoMs);
+    const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const onConfirmUnlock = vi.fn().mockResolvedValue({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    });
+
+    try {
+      render(
+        <FocusLockUnlockModal
+          open
+          lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 5 })}
+          onClose={vi.fn()}
+          onConfirmUnlock={onConfirmUnlock}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.pointerDown(screen.getByTestId('focus-unlock-hold-btn'), { button: 0 });
+        dateNowSpy.mockReturnValue(1_000_000 - 3_600_000); // wall clock jumps back 1h
+        monoMs += 1_000;
+        vi.advanceTimersByTime(1_000);
+        await Promise.resolve();
+      });
+
+      expect(screen.getByTestId('focus-unlock-hold-btn').textContent).toContain('4.0s');
+      expect(screen.getByTestId('focus-unlock-hold-btn').textContent).not.toContain('360');
+    } finally {
+      perfSpy.mockRestore();
+      dateNowSpy.mockRestore();
+    }
+  });
 });

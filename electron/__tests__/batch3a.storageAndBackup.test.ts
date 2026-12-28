@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -76,6 +77,7 @@ import {
   createZipBuffer,
   readZipBuffer,
   readZipIndexFromFile,
+  writeZipFileFromEntries,
   ZipLimitError,
 } from '../backup/zipArchive';
 import {
@@ -86,7 +88,8 @@ import {
 import { createNotificationManager } from '../notifications';
 import { deduplicateEntityRecords } from '../storage/collectionCodec';
 import * as jsonMigrator from '../storage/jsonMigrator';
-import { ARRAY_COLLECTIONS } from '../storage/schema';
+import { ARRAY_COLLECTIONS, SCHEMA_VERSION } from '../storage/schema';
+import { BACKUP_FORMAT_VERSION } from '../../src/types/backup';
 import { SqliteStore } from '../storage/sqliteStore';
 import { getZoomAction } from '../zoom';
 
@@ -832,6 +835,133 @@ describe('Wave 3 Batch 3A — Storage, Backup, Notifications & Zoom', () => {
       expect(getZoomAction({ type: 'keyDown', control: true, alt: false, key: '0' })).toBe('reset');
       expect(getZoomAction({ type: 'keyDown', control: true, key: '=' })).toBe('zoomIn');
       expect(getZoomAction({ type: 'keyDown', control: true, key: '-' })).toBe('zoomOut');
+    });
+  });
+
+  describe('LM-049 & LM-050: full 27-table inspect check and symlink-segment restore precheck', () => {
+    it('rejects backup ZIP missing any of the 27 required tables during inspectBackupFile (LM-049)', async () => {
+      const dir = createTempDir('lm-lm049-');
+      const dbPath = path.join(dir, 'partial.db');
+      const store = SqliteStore.open(dbPath);
+      store.close();
+      const rawDb = new Database(dbPath);
+      rawDb.exec('DROP TABLE "sleepRecords"');
+      rawDb.close();
+
+      const zipPath = path.join(dir, 'partial.zip');
+      const dbBytes = fs.readFileSync(dbPath);
+      const manifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        appVersion: '2.3.0',
+        exportedAt: new Date().toISOString(),
+        storageBackend: 'sqlite',
+        schemaVersion: SCHEMA_VERSION,
+        notesIncluded: false,
+        secretsExcluded: true,
+        summary: {
+          tasks: 0, habits: 0, journals: 0, focusLogs: 0, weeklyReviews: 0,
+          aiChatSessions: 0, userProfileFields: 0, memoryItems: 0, notesFiles: 0,
+        },
+        entries: {
+          'lifemanager.db': {
+            bytes: dbBytes.byteLength,
+            sha256: crypto.createHash('sha256').update(dbBytes).digest('hex'),
+          },
+        },
+      };
+      await writeZipFileFromEntries(zipPath, [
+        { name: 'lifemanager.db', kind: 'file', filePath: dbPath },
+        { name: 'manifest.json', kind: 'buffer', data: Buffer.from(JSON.stringify(manifest), 'utf8') },
+      ] as any);
+
+      const service = createBackupService({
+        getUserDataDir: () => dir,
+        getNotesRoot: () => path.join(dir, 'notes'),
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => ({} as any),
+        normalizeSnapshot: (raw) => raw as any,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+      });
+
+      const inspected = await service.inspectBackupFile(zipPath);
+      expect(inspected.valid).toBe(false);
+      expect(inspected.error).toContain('备份数据库缺少核心表：sleepRecords');
+    });
+
+    it('rejects restoring note or media files through a symlink/junction directory even when target exists (LM-050)', async () => {
+      const dir = createTempDir('lm-lm050-');
+      const userDataDir = path.join(dir, 'userData');
+      const notesRoot = path.join(dir, 'notes');
+      const outsideDir = path.join(dir, 'outside');
+      const mediaRoot = path.join(userDataDir, 'media');
+      fs.mkdirSync(notesRoot, { recursive: true });
+      fs.mkdirSync(mediaRoot, { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideDir, 'target.md'), 'outside', 'utf8');
+      fs.writeFileSync(path.join(outsideDir, 'pic.png'), 'png', 'utf8');
+
+      const linkedNotes = path.join(notesRoot, 'linked');
+      const linkedMedia = path.join(mediaRoot, 'linked');
+      fs.symlinkSync(outsideDir, linkedNotes, process.platform === 'win32' ? 'junction' : 'dir');
+      fs.symlinkSync(outsideDir, linkedMedia, process.platform === 'win32' ? 'junction' : 'dir');
+
+      const dbPath = path.join(dir, 'valid.db');
+      const store = SqliteStore.open(dbPath);
+      store.close();
+      const dbBytes = fs.readFileSync(dbPath);
+      const noteBytes = Buffer.from('injected', 'utf8');
+      const mediaBytes = Buffer.from('png2', 'utf8');
+      const zipPath = path.join(dir, 'linked.zip');
+      const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+      const manifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        appVersion: '2.3.0',
+        exportedAt: new Date().toISOString(),
+        storageBackend: 'sqlite',
+        schemaVersion: SCHEMA_VERSION,
+        notesIncluded: true,
+        secretsExcluded: true,
+        summary: {
+          tasks: 0, habits: 0, journals: 0, focusLogs: 0, weeklyReviews: 0,
+          aiChatSessions: 0, userProfileFields: 0, memoryItems: 0, notesFiles: 1,
+        },
+        entries: {
+          'lifemanager.db': { bytes: dbBytes.byteLength, sha256: sha(dbBytes) },
+          'notes/linked/target.md': { bytes: noteBytes.byteLength, sha256: sha(noteBytes) },
+          'media/linked/pic.png': { bytes: mediaBytes.byteLength, sha256: sha(mediaBytes) },
+        },
+      };
+      await writeZipFileFromEntries(zipPath, [
+        { name: 'lifemanager.db', kind: 'file', filePath: dbPath },
+        { name: 'notes/linked/target.md', kind: 'buffer', data: noteBytes },
+        { name: 'media/linked/pic.png', kind: 'buffer', data: mediaBytes },
+        { name: 'manifest.json', kind: 'buffer', data: Buffer.from(JSON.stringify(manifest), 'utf8') },
+      ] as any);
+
+      const service = createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => ({} as any),
+        normalizeSnapshot: (raw) => raw as any,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+      });
+
+      await expect(service.restoreBackupFile(zipPath)).rejects.toThrow(/符号链接|目录联接/);
+      expect(fs.readFileSync(path.join(outsideDir, 'target.md'), 'utf8')).toBe('outside');
+      expect(fs.readFileSync(path.join(outsideDir, 'pic.png'), 'utf8')).toBe('png');
     });
   });
 });

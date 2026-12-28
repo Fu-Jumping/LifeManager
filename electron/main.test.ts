@@ -561,6 +561,7 @@ vi.mock('./mediaAccess', async (importOriginal) => {
     authorizeMediaFilesForSessionAsync: vi.fn(async (paths: string[]) => paths),
     clearAuthorizedMediaGrants: vi.fn(),
     clearSessionAuthorizedMediaFiles: vi.fn(),
+    clearSessionAuthorizedMediaFilesWithinDir: vi.fn(),
     clampThumbnailSize: vi.fn((size: number) => size),
     collectAuthorizedMediaGrants: vi.fn(() => ({ roots: [], files: [] })),
     collectAuthorizedMediaRoots: vi.fn(() => []),
@@ -581,6 +582,7 @@ vi.mock('./mediaAccess', async (importOriginal) => {
     readAuthorizedMediaGrants: vi.fn(() => ({ version: 2, roots: [], files: [] })),
     readAuthorizedMediaRoots: vi.fn(() => []),
     resolveLifemanagerRequestPath: vi.fn(() => 'C:\\file.png'),
+    revokeAuthorizedMediaGrantsWithinDir: vi.fn(() => ({ version: 2, roots: [], files: [] })),
   };
 });
 
@@ -2314,10 +2316,15 @@ describe('main window bootstrap', () => {
     resetNotesFtsMock.mockClear();
     resetSharedAIMemoryCacheMock.mockClear();
 
+    mockStoreData.set('focusSession.recoveryDraft', { version: 1, savedAtMs: Date.now() });
+    mockStoreData.set('focusLock.earlyExitLog', [{ id: 'exit-old', reason: 'stale' }]);
+
     const restored = await restorePkgHandler!(mainEvent(mainWin), { filePath: exported.filePath });
     expect(restored.ok).toBe(true);
 
-    // Verify all STOR-5 / STOR-8 / AIBE-4 / AIBE-5 invariants
+    // Verify all STOR-5 / STOR-8 / AIBE-4 / AIBE-5 / LM-052 invariants
+    expect(mockStoreData.get('focusSession.recoveryDraft')).toBeUndefined();
+    expect(mockStoreData.get('focusLock.earlyExitLog')).toBeUndefined();
     expect(getFocusSnapshotHandler!(mainEvent(mainWin)).status).toBe('idle');
     expect(getFocusSnapshotHandler!(mainEvent(mainWin)).selection).toBeNull();
     expect(fs.existsSync(path.join(currentUserDataDir, 'bridge-undo'))).toBe(false);
@@ -4016,6 +4023,29 @@ describe('main window bootstrap', () => {
     expect(fs.existsSync(mediaFile)).toBe(false);
     expect(fs.existsSync(notesFile)).toBe(true);
     expect(fs.existsSync(backupFile)).toBe(true);
+
+    // LM-053: keepSettings: true revokes only managed media dir grants, false clears all
+    const clearAllSessionMock = vi.mocked(mediaMod.clearSessionAuthorizedMediaFiles);
+    const clearWithinMock = vi.mocked(mediaMod.clearSessionAuthorizedMediaFilesWithinDir);
+    const clearAllGrantsMock = vi.mocked(mediaMod.clearAuthorizedMediaGrants);
+    const revokeWithinMock = vi.mocked(mediaMod.revokeAuthorizedMediaGrantsWithinDir);
+    clearAllSessionMock.mockClear();
+    clearWithinMock.mockClear();
+    clearAllGrantsMock.mockClear();
+    revokeWithinMock.mockClear();
+
+    await capturedDbLifecycleHooks.clearManagedMediaDir?.({ keepSettings: true });
+    expect(clearWithinMock).toHaveBeenCalledWith(path.join(currentUserDataDir, 'media'));
+    expect(revokeWithinMock).toHaveBeenCalledWith(
+      path.join(currentUserDataDir, 'media-roots.json'),
+      path.join(currentUserDataDir, 'media'),
+    );
+    expect(clearAllSessionMock).not.toHaveBeenCalled();
+    expect(clearAllGrantsMock).not.toHaveBeenCalled();
+
+    await capturedDbLifecycleHooks.clearManagedMediaDir?.({ keepSettings: false });
+    expect(clearAllSessionMock).toHaveBeenCalledTimes(1);
+    expect(clearAllGrantsMock).toHaveBeenCalledTimes(1);
 
     // 2. AUD-026: auxiliary notes-export=1 window filters media through resolveAuthorizedExportNoteMediaPaths and rejects missing filePath
     const authorizeHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:authorize-paths')?.[1] as

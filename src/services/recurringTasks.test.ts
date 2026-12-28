@@ -470,6 +470,27 @@ describe('recurringTasks', () => {
     }
   });
 
+  it('LM-060: clamps extreme or non-finite recurring interval safely', () => {
+    const hugeDaily = createTask({
+      id: 'huge-interval-daily',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1e12 },
+    });
+    expect(matchesRecurringTaskOnDate(hugeDaily, '2026-05-01')).toBe(true);
+    expect(matchesRecurringTaskOnDate(hugeDaily, '2026-05-02')).toBe(false);
+    // Clamped to 3650 days (10 years): 2026-05-01 + 3650 days = 2036-04-28
+    expect(matchesRecurringTaskOnDate(hugeDaily, '2036-04-28')).toBe(true);
+
+    const infiniteDaily = createTask({
+      id: 'inf-interval-daily',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: Number.POSITIVE_INFINITY },
+    });
+    expect(matchesRecurringTaskOnDate(infiniteDaily, '2026-05-02')).toBe(true);
+  });
+
   it('T06-03: keeps postponed occurrence visibility consistent between range and detail resolution after rule edits and guards invalid dates', () => {
     // Task originally occurred on Wed 2026-05-13, postponed to Fri 2026-05-15,
     // and then parent rule was changed to Monday-only ([1]).

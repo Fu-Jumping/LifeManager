@@ -716,8 +716,15 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               <InputNumber min={1} max={1439} precision={0} style={{ width: '100%' }} />
             </Form.Item>
 
-            <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
-              <DSInput disabled={confirmLoading} />
+            <Form.Item
+              name="tag"
+              label="专注内容"
+              rules={[
+                { required: true, whitespace: true, message: '请输入专注内容' },
+                { max: 200, message: '专注内容不能超过 200 个字符' },
+              ]}
+            >
+              <DSInput maxLength={200} disabled={confirmLoading} />
             </Form.Item>
           </div>
           </section>

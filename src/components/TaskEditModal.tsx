@@ -25,7 +25,8 @@ import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } 
 import { isImeComposingEvent } from '../utils/interactionGuards';
 import { IconLabel } from './generated-icons/IconLabel';
 import PcColorSwatchField from './PcDialogControls';
-import { DSButton, DSInput, DSSegmented, DSTag } from './design-system';
+import { DSButton, DSCheckbox, DSInput, DSSegmented, DSTag } from './design-system';
+import { MAX_TASK_TITLE_LENGTH, sanitizeTaskTitle } from '../shared/taskTitle';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -51,6 +52,22 @@ const parseTimeForPicker = (timeStr?: string): dayjs.Dayjs | null => {
   }
   const fallback = dayjs(timeStr, 'HH:mm');
   return fallback.isValid() ? fallback : null;
+};
+
+const isCrossDayTaskTimeRange = (
+  startStr?: string,
+  endStr?: string,
+  dayStartHour = 0,
+): boolean => {
+  if (!startStr || !endStr) return false;
+  const startParsed = parseHourMinute(startStr, { allow24: false });
+  const endParsed = parseHourMinute(endStr, { allow24: true });
+  if (!startParsed || !endParsed) return false;
+  if (endParsed.totalMinutes < startParsed.totalMinutes) {
+    return true;
+  }
+  const switchMinutes = normalizeDayStartHour(dayStartHour) * 60;
+  return switchMinutes > 0 && startParsed.totalMinutes < switchMinutes && endParsed.totalMinutes > switchMinutes;
 };
 
 const resolveTimeRange = (
@@ -99,6 +116,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
   const initialTimeModeRef = useRef<'all_day' | 'time'>('all_day');
   const timeModeRef = useRef<'all_day' | 'time'>('all_day');
+  const initialTimeRangeRef = useRef<{ startTime?: string; endTime?: string }>({});
+  const timeRangeDirtyRef = useRef(false);
+  const [endIs24Hour, setEndIs24Hour] = useState(false);
+  const watchedTimeRange = Form.useWatch('timeRange', form) as [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined;
   const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
   const { currentTheme } = useTheme();
   const hasUserChangedColorRef = useRef(false);
@@ -161,6 +182,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       descriptionRef.current = '';
       initialTimeModeRef.current = 'all_day';
       timeModeRef.current = 'all_day';
+      initialTimeRangeRef.current = {};
+      timeRangeDirtyRef.current = false;
+      setEndIs24Hour(false);
       hasUserChangedColorRef.current = false;
       hasUserChangedDateRef.current = false;
       prevDateModeRef.current = undefined;
@@ -187,6 +211,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       const nextTimeMode: 'all_day' | 'time' = initialRange ? 'time' : 'all_day';
       initialTimeModeRef.current = nextTimeMode;
       timeModeRef.current = nextTimeMode;
+      initialTimeRangeRef.current = { startTime: task.startTime, endTime: task.endTime };
+      timeRangeDirtyRef.current = false;
+      setEndIs24Hour(task.endTime === '24:00');
       setTimeMode(nextTimeMode);
       const syncedProgressConfig =
         task.dateMode === 'progress'
@@ -225,6 +252,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       const nextTimeMode: 'all_day' | 'time' = initialStartTime ? 'time' : 'all_day';
       initialTimeModeRef.current = nextTimeMode;
       timeModeRef.current = nextTimeMode;
+      initialTimeRangeRef.current = { startTime: initialStartTime, endTime: initialEndTime };
+      timeRangeDirtyRef.current = false;
+      setEndIs24Hour(initialEndTime === '24:00');
       setTimeMode(nextTimeMode);
       form.setFieldsValue({
         color: getDefaultTaskColorForTheme(currentThemeRef.current),
@@ -402,11 +432,24 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       let endTime: string | undefined;
 
       if (timeMode === 'time' && values.timeRange) {
-        startTime = values.timeRange[0].format('HH:mm');
-        endTime = values.timeRange[1].format('HH:mm');
+        if (
+          task
+          && !timeRangeDirtyRef.current
+          && initialTimeRangeRef.current.startTime
+          && initialTimeRangeRef.current.endTime
+        ) {
+          startTime = initialTimeRangeRef.current.startTime;
+          endTime = initialTimeRangeRef.current.endTime;
+        } else {
+          startTime = values.timeRange[0].format('HH:mm');
+          endTime = endIs24Hour ? '24:00' : values.timeRange[1].format('HH:mm');
+        }
       }
 
       const { timeRange: _timeRange, dateConfig, ...restValues } = values;
+      const sanitizedTitle = typeof restValues.title === 'string'
+        ? sanitizeTaskTitle(restValues.title)
+        : restValues.title;
 
       const dateProps: Partial<Task> = {};
       if (dateConfig) {
@@ -428,6 +471,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
       const taskData = {
         ...restValues,
+        title: sanitizedTitle,
         description,
         startTime,
         endTime,
@@ -554,6 +598,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   }
                 : {
                     ...restValues,
+                    title: sanitizedTitle,
                     description,
                     startTime,
                     endTime,
@@ -779,6 +824,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               >
                 <DSInput
                   placeholder="请输入任务名称"
+                  maxLength={MAX_TASK_TITLE_LENGTH}
                   disabled={isSaving}
                   onPressEnter={(event) => {
                     if (isImeComposingEvent(event)) return;
@@ -898,6 +944,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   value={timeMode}
                   onChange={(value) => {
                     timeModeRef.current = value;
+                    timeRangeDirtyRef.current = true;
+                    if (value === 'all_day') {
+                      setEndIs24Hour(false);
+                    }
                     setTimeMode(value);
                   }}
                   aria-label="时间安排"
@@ -906,31 +956,74 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 />
 
                 {timeMode === 'time' && (
-                  <Form.Item
-                    name="timeRange"
-                    rules={[
-                      { required: true, message: '请选择起止时间' },
-                      {
-                        validator(_, rangeValue: [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined) {
-                          if (!rangeValue || !rangeValue[0] || !rangeValue[1]) {
+                  <>
+                    <Form.Item
+                      name="timeRange"
+                      rules={[
+                        { required: true, message: '请选择起止时间' },
+                        {
+                          validator(_, rangeValue: [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined) {
+                            if (!rangeValue || !rangeValue[0] || !rangeValue[1]) {
+                              return Promise.resolve();
+                            }
+                            const startMinutes = rangeValue[0].hour() * 60 + rangeValue[0].minute();
+                            const endMinutes = endIs24Hour
+                              ? 1440
+                              : (rangeValue[1].hour() * 60 + rangeValue[1].minute());
+                            if (endMinutes === startMinutes) {
+                              return Promise.reject(new Error('结束时间不能与开始时间相同'));
+                            }
                             return Promise.resolve();
-                          }
-                          const startMinutes = rangeValue[0].hour() * 60 + rangeValue[0].minute();
-                          const endMinutes = rangeValue[1].hour() * 60 + rangeValue[1].minute();
-                          if (endMinutes <= startMinutes) {
-                            return Promise.reject(new Error('结束时间必须晚于开始时间'));
-                          }
-                          return Promise.resolve();
+                          },
                         },
-                      },
-                    ]}
-                  >
-                    <RangePicker
-                      picker="time"
-                      format="HH:mm"
-                      classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
-                    />
-                  </Form.Item>
+                      ]}
+                    >
+                      <RangePicker
+                        picker="time"
+                        format="HH:mm"
+                        onChange={() => {
+                          timeRangeDirtyRef.current = true;
+                          setEndIs24Hour(false);
+                          formDirtyRef.current = true;
+                        }}
+                        classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
+                      />
+                    </Form.Item>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
+                      <DSCheckbox
+                        checked={endIs24Hour}
+                        disabled={isSaving}
+                        onChange={(checked) => {
+                          timeRangeDirtyRef.current = true;
+                          formDirtyRef.current = true;
+                          setEndIs24Hour(checked);
+                          if (checked) {
+                            const currentRange = form.getFieldValue('timeRange') as [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined;
+                            if (currentRange?.[0]) {
+                              form.setFieldValue('timeRange', [
+                                currentRange[0],
+                                currentRange[0].hour(23).minute(59).second(0).millisecond(0),
+                              ]);
+                            }
+                          }
+                          void form.validateFields(['timeRange']).catch(() => undefined);
+                        }}
+                      >
+                        结束为 24:00
+                      </DSCheckbox>
+                      {(() => {
+                        const startStr = !timeRangeDirtyRef.current && initialTimeRangeRef.current.startTime
+                          ? initialTimeRangeRef.current.startTime
+                          : watchedTimeRange?.[0]?.format('HH:mm');
+                        const endStr = !timeRangeDirtyRef.current && initialTimeRangeRef.current.endTime
+                          ? initialTimeRangeRef.current.endTime
+                          : (endIs24Hour ? '24:00' : watchedTimeRange?.[1]?.format('HH:mm'));
+                        return isCrossDayTaskTimeRange(startStr, endStr, resolvedDayStartHour) ? (
+                          <DSTag data-testid="task-edit-cross-day-badge">次日</DSTag>
+                        ) : null;
+                      })()}
+                    </div>
+                  </>
                 )}
               </Form.Item>
             </section>

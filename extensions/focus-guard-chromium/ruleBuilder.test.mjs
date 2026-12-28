@@ -223,4 +223,25 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(evaluateUrlAgainstLockState('https://localhost.evil.com/', wlState).blocked).toBe(true);
     expect(evaluateUrlAgainstLockState('chrome://extensions/', wlState).blocked).toBe(false);
   });
+
+  it('LM-062: truncates redirect URL label and rule params to 64 code points', () => {
+    const longLabel = '标'.repeat(300);
+    const longRule = 'bilibili.com/' + 'x'.repeat(200);
+    const rules = buildSessionRules(
+      {
+        enforcing: true,
+        mode: 'work-focus',
+        focusLabel: longLabel,
+        siteListMode: 'blacklist',
+        siteRules: [{ pattern: longRule, label: longLabel, enabled: true }],
+        siteAllowExceptions: [],
+      },
+      'chrome-extension://test-id/blocked.html',
+    );
+    const redirectRule = rules.find((rule) => rule.action.type === 'redirect');
+    expect(redirectRule).toBeTruthy();
+    const redirectUrl = new URL(redirectRule.action.redirect.url);
+    expect(Array.from(redirectUrl.searchParams.get('label') || '').length).toBe(64);
+    expect(Array.from(redirectUrl.searchParams.get('rule') || '').length).toBe(64);
+  });
 });

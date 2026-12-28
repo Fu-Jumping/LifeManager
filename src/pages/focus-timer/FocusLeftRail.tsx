@@ -257,6 +257,7 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
           id="focus-quick-input"
           ref={quickInputRef}
           type="text"
+          maxLength={120}
           placeholder="+ 添加任务（回车新建 / Shift+回车自由）"
           autoComplete="off"
           spellCheck={false}

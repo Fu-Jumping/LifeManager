@@ -453,4 +453,63 @@ describe('media access helpers', () => {
     clearSessionAuthorizedMediaFiles();
     expect(isMediaFileAuthorizedForSession(validPng)).toBe(false);
   });
+
+  it('LM-047 & LM-053: strips Windows \\\\?\\<Drive>: prefix for sensitive path checks and scopes managed media revocation', async () => {
+    const {
+      clearSessionAuthorizedMediaFilesWithinDir,
+      collectAuthorizedMediaGrants,
+      revokeAuthorizedMediaGrantsWithinDir,
+      addAuthorizedMediaGrants,
+      readAuthorizedMediaGrants,
+    } = await import('./mediaAccess');
+
+    expect(isSensitiveMediaPath('\\\\?\\C:\\Windows\\System32\\a.png', { platform: 'win32' })).toBe(true);
+    expect(isSensitiveMediaPath('\\\\?\\UNC\\server\\share\\a.png', { platform: 'win32' })).toBe(true);
+    expect(
+      isSensitiveMediaPath('\\\\?\\C:\\Users\\demo\\AppData\\Roaming\\LifeManager\\secrets\\db.json', {
+        platform: 'win32',
+        userDataDir: 'C:\\Users\\demo\\AppData\\Roaming\\LifeManager',
+      }),
+    ).toBe(true);
+    expect(
+      collectAuthorizedMediaGrants(
+        { filePaths: ['\\\\?\\C:\\Windows\\System32\\a.png'], baseDir: null },
+        { platform: 'win32' },
+      ),
+    ).toEqual({ roots: [], files: [] });
+    expect(
+      collectAuthorizedMediaRoots(
+        { filePaths: [], baseDir: '\\\\?\\C:\\Windows\\System32' },
+        { platform: 'win32' },
+      ),
+    ).toEqual([]);
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-lm053-'));
+    tempDirs.push(tempDir);
+    const managedDir = path.join(tempDir, 'userData', 'media');
+    const externalDir = path.join(tempDir, 'external');
+    fs.mkdirSync(managedDir, { recursive: true });
+    fs.mkdirSync(externalDir, { recursive: true });
+    const managedPng = path.join(managedDir, 'managed.png');
+    const externalPng = path.join(externalDir, 'external.png');
+    fs.writeFileSync(managedPng, 'png');
+    fs.writeFileSync(externalPng, 'png');
+
+    clearSessionAuthorizedMediaFiles();
+    authorizeMediaFilesForSession([managedPng, externalPng], { userDataDir: path.join(tempDir, 'userData') });
+    clearSessionAuthorizedMediaFilesWithinDir(managedDir);
+    expect(isMediaFileAuthorizedForSession(managedPng)).toBe(false);
+    expect(isMediaFileAuthorizedForSession(externalPng)).toBe(true);
+
+    const rootsPath = path.join(tempDir, 'media-roots.json');
+    addAuthorizedMediaGrants(rootsPath, {
+      roots: [{ path: managedDir, allowSvg: false }, { path: externalDir, allowSvg: false }],
+      files: [{ path: managedPng, allowSvg: false }, { path: externalPng, allowSvg: false }],
+    });
+    revokeAuthorizedMediaGrantsWithinDir(rootsPath, managedDir);
+    const remaining = readAuthorizedMediaGrants(rootsPath);
+    expect(remaining.roots.map((r) => r.path)).toEqual([path.resolve(externalDir)]);
+    expect(remaining.files.map((f) => f.path)).toEqual([path.resolve(externalPng)]);
+    clearSessionAuthorizedMediaFiles();
+  });
 });

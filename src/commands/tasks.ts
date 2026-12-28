@@ -9,6 +9,7 @@ import {
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
 import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
+import { sanitizeTaskTitle } from '../shared/taskTitle';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
 import { computeNonFocusProgressDeltaWhileDeleted } from '../services/progressRecords';
@@ -27,6 +28,7 @@ export interface SaveTaskResult {
   task: Task;
   tasks: Task[];
   created: boolean;
+  changed?: boolean;
 }
 
 export interface SaveTasksResult {
@@ -442,6 +444,13 @@ export const createTaskCommands = (
       updatedAt: nowIso,
     };
 
+    if (typeof normalizedTask.title === 'string') {
+      normalizedTask.title =
+        sanitizeTaskTitle(normalizedTask.title)
+        || existingTask?.title
+        || normalizedTask.title.trim();
+    }
+
     if (normalizedTask.dateMode === 'recurring' && !normalizedTask.occurrenceMeta) {
       normalizedTask.status = 'todo';
       normalizedTask.endDate = undefined;
@@ -611,21 +620,31 @@ export const createTaskCommands = (
             task,
             tasks: snapshot.tasks,
             created: false,
+            changed: false,
           };
         }
 
         const existingRecord = (snapshot.taskOccurrences ?? []).find(
           (item) => item.id === task.id && !item.deletedAt,
         );
+        if (existingRecord?.statusOverride === 'skipped') {
+          return {
+            task,
+            tasks: snapshot.tasks,
+            created: false,
+            changed: false,
+          };
+        }
         const effectiveDate =
           task.planDate && task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
         if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
           throw new Error('重复日程日期格式无效');
         }
+        const sanitizedTitle = sanitizeTaskTitle(task.title) || baseTask.title;
         const nextRecord: TaskOccurrenceRecord = {
           ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
           ...(effectiveDate ? { effectiveDate } : {}),
-          ...(task.title !== baseTask.title ? { titleOverride: task.title } : {}),
+          ...(sanitizedTitle !== baseTask.title ? { titleOverride: sanitizedTitle } : {}),
           ...((task.description ?? '') !== (baseTask.description ?? '')
             ? { descriptionOverride: task.description?.length ? task.description : null }
             : {}),
@@ -847,9 +866,12 @@ export const createTaskCommands = (
     const nextStatus = isRecurringTemplate
       ? 'todo'
       : (patch.status ?? existingTask.status);
+    const nextTitle = patch.title !== undefined
+      ? (sanitizeTaskTitle(patch.title) || existingTask.title)
+      : existingTask.title;
     const nextTask: Task = {
       ...existingTask,
-      title: patch.title ?? existingTask.title,
+      title: nextTitle,
       description: hasDescriptionPatch ? patch.description : existingTask.description,
       planDate: nextPlanDate,
       estimatedTime: hasEstimatedTimePatch ? patch.estimatedTime : existingTask.estimatedTime,

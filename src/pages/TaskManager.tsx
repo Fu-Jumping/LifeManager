@@ -6,6 +6,7 @@ import localeData from 'dayjs/plugin/localeData';
 import { v4 as uuidv4 } from 'uuid';
 import type { Task } from '../types';
 import { saveTask } from '../commands/tasks';
+import { sanitizeTaskTitle } from '../shared/taskTitle';
 import type {
   AIAssistantLaunchRequest,
   AIAssistantTaskManagerSourceState,
@@ -239,7 +240,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   }, []);
 
   const handleQuickAddTask = useCallback(async (rawTitle: string): Promise<string | null> => {
-    const title = rawTitle.trim();
+    const title = sanitizeTaskTitle(rawTitle);
     if (!title) return null;
     const scope = viewState.timeScopeFilter ?? 'all';
     const isUnscheduled = scope === 'unscheduled';

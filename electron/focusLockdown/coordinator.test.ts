@@ -447,4 +447,33 @@ describe('FocusLockCoordinator', () => {
 
     coordinator.dispose();
   });
+
+  it('LM-062: truncates overlong selectionLabel and focusLabel to 80 code points', async () => {
+    const longLabel = '专'.repeat(120);
+    const entries: FocusLockEarlyExitEntry[] = [];
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        mode: 'work-focus',
+        siteListMode: 'blacklist',
+        siteRules: [{ id: 'site:bili', pattern: 'bilibili.com', enabled: true }],
+      }),
+      getFocusSnapshot: () => makeFocusSnap({
+        selection: { type: 'custom', label: longLabel },
+      }),
+      earlyExitStore: {
+        read: () => entries,
+        write: (next) => { entries.splice(0, entries.length, ...next); },
+      },
+      now: () => 61_000,
+      monotonicNow: () => 61_000,
+    });
+
+    coordinator.armLock('work-focus');
+    expect(Array.from(coordinator.getBridgeStatePayload().focusLabel).length).toBe(80);
+    const unlocked = await coordinator.requestEmergencyUnlock({ method: 'grace', reason: 'test' });
+    expect(unlocked.ok).toBe(true);
+    expect(Array.from(entries[0]?.selectionLabel ?? '').length).toBe(80);
+    coordinator.dispose();
+  });
 });

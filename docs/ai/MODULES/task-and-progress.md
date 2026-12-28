@@ -166,3 +166,10 @@
 - **筛选、清理、列表与弹窗懒挂载（`T06-04`、`T06-05`、`T06-07`、`T06-08`、`T06-09`）**：`src/pages/taskManagerFilters.ts` 的 `if (project)` 分支同步响应 `showCompleted`；`src/shared/taskCleanup.ts` 彻底删任务时解绑 `focusLogs[].taskId` 与子任务，恢复时保留非专注投入；`TaskManagerTaskTableView.tsx` 支持双击重置列宽与表头双向滚动同步；`TaskManager.tsx` 按首次打开懒挂载弹窗后保持挂载并用 `visible` 控制显隐；`TaskEditModal.tsx` / `TaskDateConfigModal.tsx` 补全时间序校验、IME 防误触与 `paperFloatingPanelClassNames` 透传。
 - **项目进度不归零、封顶与校验（`T07-02`~`T07-06`、`T07-09`、`T07-10`）**：`src/services/projectRules.ts` 的被动 `syncProjectTask` 在 `date < startDate` 时仅做展示/状态裁剪，严禁清零已累计的 `progressConfig.currentCount`；`src/services/taskProgressMetrics.ts` 在 `currentBase < totalBase` 时进度百分比封顶 `99%`；`ProjectCompanionProgressView.tsx` 与 `ProgressTaskInfoModal.tsx` 严拒负数、`0`、超天数与非法小数输入（小时制支持 `0.5` 精度），未开始计数/时长项目禁止推进并将「解除搁置 + 记推进」合并为原子命令；变更进度单位软删旧流水时同步归零 `timeSpent`。
 - **多学期与时间/统计关联对齐（`T09-02`、`T14-04`）**：`src/shared/courseVisibility.ts`（`resolveSemesterForWeek`、`doSemesterDateRangesOverlap`）与 `SemesterConfigModal.tsx` 补齐多学期新建/切换/软删、日期重叠校验与按浏览周自动匹配学期（保留「未配置学期时默认课程每周生效」规则）；`TaskManager.tsx` 通过 `onAIContextStateChange` 向全局 AI 入口同步当前视图与日期上下文（保留页内不显示 AI 入口按钮的规则）。
+
+## 11. 第三批第一组中危缺陷修复（2026-12-28，LM-054–LM-060）
+
+- **已跳过重复日程防复活（`LM-054`）**：`src/commands/tasks.ts` 的 `saveTask` 在重复日程分支持有写锁后显式拦截 `existingRecord?.statusOverride === 'skipped'`，返回 `changed: false` 且不覆写跳过状态。
+- **跨日范围与 `24:00` 保留契约（`LM-056` / 第 9 题）**：`TaskEditModal.tsx` 与 AI 任务工具（`electron/ai/tools/domains/tasks.ts`、`sharedToolUtils.ts`）统一允许 `endTime: '24:00'` 与跨午夜/跨用户 `schedule.dayStartHour` 切换时间时段，仅拦截 `startTime === endTime`；编辑既有任务未改动时间时保留原始起止值，跨日时展示「次日」标记。
+- **任务标题清洗与防重入/提示补齐（`LM-055`、`LM-057`–`LM-059`）**：新建 `src/shared/taskTitle.ts` 统一 `MAX_TASK_TITLE_LENGTH = 200` 与 `sanitizeTaskTitle`（剔除空字符、控制字符与双向控制符），接入任务命令、AI 工具与输入入口；列表快速添加与行内状态切换补齐同步 `useRef` 防重入与未来开始日/`changed: false` 提示；右侧详情栏按 `maxDaysInclusive` 与 `toMinutes` 禁用受限 `+1`/`-1` 按钮，异步保存期间输入置为只读且失焦不清空草稿。
+- **重复间隔上限与甘特安全日期步进（`LM-060`）**：`src/services/recurringTasks.ts` 导出 `MAX_RECURRING_INTERVAL = 3650` 并对 `NaN`/`Infinity`/超大间隔安全钳制；`TaskDateConfigModal.tsx` 同步 `max`；`TaskManagerGanttView.tsx` 的 `addCalendarDaysYmd` 越界或无效时返回 `null` 并终止循环。

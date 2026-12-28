@@ -986,4 +986,28 @@ describe('FocusRecordDetailModal', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1);
     view2.unmount();
   });
+
+  it('LM-067: rejects whitespace-only focus tag in FocusRecordDetailModal', async () => {
+    const record = {
+      id: 'detail-ws-tag',
+      date: '2026-06-10',
+      startTime: '10:00',
+      endTime: '10:30',
+      duration: 30,
+      tag: '原标题',
+    };
+    render(
+      <AntdApp>
+        <FocusRecordDetailModal visible onCancel={vi.fn()} onSuccess={vi.fn()} record={record} />
+      </AntdApp>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    const tagInput = within(dialog).getByLabelText('专注内容');
+    await waitFor(() => expect(tagInput).toHaveValue('原标题'));
+    fireEvent.change(tagInput, { target: { value: '   ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /更\s*新/ }));
+
+    expect(await within(dialog).findByText('请输入专注内容')).toBeInTheDocument();
+  });
 });

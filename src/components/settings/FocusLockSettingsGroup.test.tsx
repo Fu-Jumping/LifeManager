@@ -244,4 +244,33 @@ describe('FocusLockSettingsGroup', () => {
     expect(screen.getByTestId('focus-lock-feedback').textContent).toContain(`最多 ${FOCUS_LOCK_MAX_RULES} 条`);
     expect(onCommit).not.toHaveBeenCalled();
   });
+
+  it('LM-063: rejects unparseable URLs and overlong app/site rules, and counts only valid rules for empty whitelist warning', () => {
+    const onCommit = vi.fn();
+    render(
+      <FocusLockSettingsGroup
+        settings={buildSettings({
+          siteListMode: 'whitelist',
+          siteRules: [
+            { id: 'site:bad', pattern: 'user:pass@bilibili.com', enabled: true },
+          ],
+        })}
+        search={alwaysMatchSearch}
+        onCommit={onCommit}
+      />,
+    );
+
+    expect(screen.getByTestId('focus-lock-site-empty-whitelist-hint')).toBeInTheDocument();
+
+    for (const invalid of ['http://user:pass@bilibili.com', 'bilibili.com.', 'bilibili.com:99999', `https://example.com/${'a'.repeat(260)}`]) {
+      fireEvent.change(screen.getByTestId('focus-lock-site-input'), { target: { value: invalid } });
+      fireEvent.click(screen.getByTestId('focus-lock-site-add-btn'));
+      expect(onCommit).not.toHaveBeenCalled();
+    }
+
+    fireEvent.change(screen.getByTestId('focus-lock-app-input'), { target: { value: `${'a'.repeat(129)}.exe` } });
+    fireEvent.click(screen.getByTestId('focus-lock-app-add-btn'));
+    expect(screen.getByTestId('focus-lock-feedback').textContent).toContain('128');
+    expect(onCommit).not.toHaveBeenCalled();
+  });
 });

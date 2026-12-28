@@ -6,7 +6,8 @@ import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 import dayjs from 'dayjs';
 import type { AppSettings, Task, TaskStatus } from '../../../types';
 import { setProjectTaskStatus } from '../../../commands/taskProgress';
-import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
+import { getProjectStatus, isProjectTask, PROJECT_STATUS_META, resolveProjectStartDate } from '../../../services/projectRules';
+import { MAX_TASK_TITLE_LENGTH, sanitizeTaskTitle } from '../../../shared/taskTitle';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
@@ -511,6 +512,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   });
   const [quickAddValue, setQuickAddValue] = useState('');
   const [quickAddSubmitting, setQuickAddSubmitting] = useState(false);
+  const quickAddSubmittingRef = useRef(false);
+  const statusUpdatingTaskIdsRef = useRef<Set<string>>(new Set());
   const quickAddInputRef = useRef<HTMLInputElement | null>(null);
   const prevExternalDateSortRef = useRef(externalDateSortDirection);
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
@@ -562,6 +565,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     task: Task,
     nextStatus: keyof typeof PROJECT_STATUS_META,
   ) => {
+    if (statusUpdatingTaskIdsRef.current.has(task.id)) return;
     const currentStatus = getProjectStatus(task, effectiveDate, resolvedDayStartHour);
     if (currentStatus === nextStatus) return;
     if (
@@ -572,22 +576,36 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
       return;
     }
+    const startDate = resolveProjectStartDate(task, resolvedDayStartHour);
+    if (nextStatus === 'in_progress' && startDate && startDate > effectiveDate) {
+      notifyMessage('warning', '项目开始日期晚于今天，暂不能设为进行中');
+      return;
+    }
+    statusUpdatingTaskIdsRef.current.add(task.id);
     try {
-      await setProjectTaskStatus({
+      const result = await setProjectTaskStatus({
         taskId: task.id,
         date: effectiveDate,
         status: nextStatus,
       });
+      if (!result.changed) {
+        notifyMessage('warning', '项目状态未变更，请确认项目日期与当前进度');
+        return;
+      }
       await onTaskRefresh?.();
     } catch (error) {
       console.error('Update project status failed:', error);
       notifyMessage('error', '更新项目状态失败，请重试');
+    } finally {
+      statusUpdatingTaskIdsRef.current.delete(task.id);
     }
   };
 
   const submitQuickAdd = async () => {
-    const trimmed = quickAddValue.trim();
-    if (!trimmed || !onQuickAdd || quickAddSubmitting) return;
+    if (quickAddSubmittingRef.current) return;
+    const trimmed = sanitizeTaskTitle(quickAddValue);
+    if (!trimmed || !onQuickAdd) return;
+    quickAddSubmittingRef.current = true;
     setQuickAddSubmitting(true);
     try {
       const result = await onQuickAdd(trimmed);
@@ -595,6 +613,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
         setQuickAddValue('');
       }
     } finally {
+      quickAddSubmittingRef.current = false;
       setQuickAddSubmitting(false);
     }
   };
@@ -931,6 +950,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
               id="tm-quickadd-input"
               data-testid="task-manager-quickadd-input"
               type="text"
+              maxLength={MAX_TASK_TITLE_LENGTH}
               className="tm-quickadd__input"
               placeholder="快速添加任务，按 Enter 创建…"
               value={quickAddValue}

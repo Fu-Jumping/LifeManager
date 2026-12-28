@@ -1362,4 +1362,127 @@ describe('focus session runtime', () => {
     expect(() => validateFocusLogMutateRequest({ action: 'add', log: payload })).not.toThrow();
     runtime.dispose();
   });
+
+  it('LM-064: reports accurate activeOutcome for failed and below-threshold recovery drafts', async () => {
+    const failedDraftStore = {
+      draft: {
+        version: 1 as const,
+        savedAtMs: Date.now(),
+        hasActiveSession: true,
+        mode: 'stopwatch' as const,
+        customMinutes: 25,
+        initialTimeSeconds: 0,
+        selection: { type: 'custom' as const, label: '失败恢复' },
+        status: 'running' as const,
+        startedAtMs: new Date(2026, 5, 10, 10, 0, 0).getTime(),
+        startedDate: '2026-06-10',
+        startedTime: '10:00',
+        elapsedMs: 120_000,
+        cumulativeFocusMs: 120_000,
+        cycle: null,
+        segments: [{ startMs: new Date(2026, 5, 10, 10, 0, 0).getTime(), endMs: new Date(2026, 5, 10, 10, 2, 0).getTime() }],
+      },
+      read() { return this.draft; },
+      write(next: any) { this.draft = next; },
+      clear() { this.draft = null as any; },
+    };
+    const failedRuntime = createFocusSessionRuntime({
+      addFocusSession: async () => { throw new Error('disk error'); },
+      onPersistFailed: () => false,
+      recoveryDraftStore: failedDraftStore,
+    });
+    const failedOutcome = await failedRuntime.restoreOrFlushRecoveryOnStartup();
+    expect(failedOutcome.recovered).toBe(true);
+    expect(failedOutcome.activeOutcome).toBe('failed');
+    failedRuntime.dispose();
+
+    const shortDraftStore = {
+      draft: {
+        version: 1 as const,
+        savedAtMs: Date.now(),
+        hasActiveSession: true,
+        mode: 'stopwatch' as const,
+        customMinutes: 25,
+        initialTimeSeconds: 0,
+        selection: { type: 'custom' as const, label: '过短片段' },
+        status: 'running' as const,
+        startedAtMs: new Date(2026, 5, 10, 10, 0, 0).getTime(),
+        startedDate: '2026-06-10',
+        startedTime: '10:00',
+        elapsedMs: 40_000,
+        cumulativeFocusMs: 40_000,
+        cycle: null,
+        segments: [{ startMs: new Date(2026, 5, 10, 10, 0, 0).getTime(), endMs: new Date(2026, 5, 10, 10, 0, 40).getTime() }],
+        pendingPersistFailures: [
+          {
+            date: '2026-06-10',
+            startTime: '09:00',
+            endTime: '09:10',
+            duration: 10,
+            tag: '旧失败项',
+          },
+        ],
+      },
+      read() { return this.draft; },
+      write(next: any) { this.draft = next; },
+      clear() { this.draft = null as any; },
+    };
+    const shortRuntime = createFocusSessionRuntime({
+      addFocusSession: async () => undefined,
+      recoveryDraftStore: shortDraftStore,
+    });
+    const shortOutcome = await shortRuntime.restoreOrFlushRecoveryOnStartup();
+    expect(shortOutcome.recovered).toBe(true);
+    expect(shortOutcome.activeOutcome).toBe('below-threshold');
+    shortRuntime.dispose();
+  });
+
+  it('LM-065: attaches segments when short pauses accumulate >= 60s or cross custom dayStartHour', async () => {
+    let capturedPayload: { segments?: Array<{ startMs: number; endMs: number }> } | null = null;
+    const addFocusSession = vi.fn(async (log: { segments?: Array<{ startMs: number; endMs: number }> }) => {
+      capturedPayload = log;
+    });
+    let wallMs = new Date(2026, 5, 10, 3, 50, 0).getTime();
+    let monoMs = 1_000;
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      getDayStartHour: () => 4,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '短暂停累计跨日' },
+      soundsEnabled: false,
+    });
+
+    // Two 35s pauses (total 70s >= 60s, each < 60s) around 04:00 switch hour
+    wallMs += 5 * 60_000;
+    monoMs += 5 * 60_000;
+    runtime.pause();
+    wallMs += 35_000;
+    monoMs += 35_000;
+    runtime.resume();
+
+    wallMs += 5 * 60_000;
+    monoMs += 5 * 60_000;
+    runtime.pause();
+    wallMs += 35_000;
+    monoMs += 35_000;
+    runtime.resume();
+
+    wallMs += 10 * 60_000;
+    monoMs += 10 * 60_000;
+    await runtime.stop({ save: true });
+    expect(capturedPayload).not.toBeNull();
+    const resolvedPayload = capturedPayload as unknown as { segments?: Array<{ startMs: number; endMs: number }> };
+    expect(resolvedPayload.segments).toBeDefined();
+    expect(resolvedPayload.segments!.length).toBeGreaterThanOrEqual(3);
+    runtime.dispose();
+  });
 });

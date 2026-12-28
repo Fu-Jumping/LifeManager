@@ -138,6 +138,7 @@ export interface FocusLockRecoveryNotice {
   selectionLabel?: string;
   focusedMinutes: number;
   recoveredAtIso: string;
+  status?: 'persisted' | 'deferred' | 'failed';
 }
 
 export interface FocusLockUnlockResult {

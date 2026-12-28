@@ -86,10 +86,23 @@ const overlapsRange = (
   rangeEnd: dayjs.Dayjs,
 ) => !bounds.end.isBefore(rangeStart, 'day') && !bounds.start.isAfter(rangeEnd, 'day');
 
-const addCalendarDaysYmd = (ymd: string, deltaDays: number): string => {
+const addCalendarDaysYmd = (ymd: string, deltaDays: number): string | null => {
+  if (!Number.isFinite(deltaDays)) {
+    return null;
+  }
   const [year, month, day] = ymd.split('-').map(Number);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return null;
+  }
   const utc = new Date(Date.UTC(year, month - 1, day + deltaDays));
-  const y = String(utc.getUTCFullYear()).padStart(4, '0');
+  if (!Number.isFinite(utc.getTime())) {
+    return null;
+  }
+  const utcYear = utc.getUTCFullYear();
+  if (utcYear < 1 || utcYear > 9999) {
+    return null;
+  }
+  const y = String(utcYear).padStart(4, '0');
   const m = String(utc.getUTCMonth() + 1).padStart(2, '0');
   const d = String(utc.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
@@ -107,7 +120,7 @@ const getUtcDayOfWeek = (parts: ParsedCalendarDateParts): number => (
   new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()
 );
 
-const getUtcWeekStartYmd = (parts: ParsedCalendarDateParts, startOfWeek: 0 | 1): string => {
+const getUtcWeekStartYmd = (parts: ParsedCalendarDateParts, startOfWeek: 0 | 1): string | null => {
   const offset = (getUtcDayOfWeek(parts) - startOfWeek + 7) % 7;
   return addCalendarDaysYmd(formatCalendarYmd(parts.year, parts.month, parts.day), -offset);
 };
@@ -219,8 +232,8 @@ const getInitialGanttStartDate = (
     return dayjs(hitDateKey).startOf('day');
   };
 
-  const dayAfterDefaultEnd = addCalendarDaysYmd(defaultEndKey, 1);
-  const dayBeforeDefaultStart = addCalendarDaysYmd(defaultStartKey, -1);
+  const dayAfterDefaultEnd = addCalendarDaysYmd(defaultEndKey, 1) ?? defaultEndKey;
+  const dayBeforeDefaultStart = addCalendarDaysYmd(defaultStartKey, -1) ?? defaultStartKey;
   const resolvedStartOfWeek: 0 | 1 = startOfWeek === 0 ? 0 : 1;
 
   for (const template of recurringTemplates) {
@@ -272,6 +285,7 @@ const getInitialGanttStartDate = (
           for (let step = firstStep; checks < maxChecks && steps < maxSteps; step += 1) {
             steps += 1;
             const dateKey = addCalendarDaysYmd(anchorStart, step * interval);
+            if (!dateKey) break;
             if (until && dateKey > until) break;
             checks += 1;
             const hit = resolveCandidateHitDate(template, dateKey);
@@ -283,29 +297,36 @@ const getInitialGanttStartDate = (
         } else if (frequency === 'weekly' && weeklyAllowedDays) {
           const anchorWeekYmd = getUtcWeekStartYmd(anchorParts, resolvedStartOfWeek);
           const searchWeekYmd = getUtcWeekStartYmd(searchParts, resolvedStartOfWeek);
-          const weekDiff = Math.round((diffCalendarDaysUtc(anchorWeekYmd, searchWeekYmd) ?? 0) / 7);
-          const firstWeekStep = weekDiff <= 0 ? 0 : Math.floor(weekDiff / interval);
+          if (anchorWeekYmd && searchWeekYmd) {
+            const weekDiff = Math.round((diffCalendarDaysUtc(anchorWeekYmd, searchWeekYmd) ?? 0) / 7);
+            const firstWeekStep = weekDiff <= 0 ? 0 : Math.floor(weekDiff / interval);
 
-          for (let weekStep = firstWeekStep; checks < maxChecks && steps < maxSteps && !futureHit; weekStep += 1) {
-            steps += 1;
-            const weekStart = addCalendarDaysYmd(anchorWeekYmd, weekStep * interval * 7);
-            if (until && weekStart > until) break;
-            for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
-              const dow = (resolvedStartOfWeek + dayOffset) % 7;
-              if (!weeklyAllowedDays.has(dow)) continue;
-              const dateKey = addCalendarDaysYmd(weekStart, dayOffset);
-              if (dateKey < searchStartKey || dateKey < anchorStart) continue;
-              if (until && dateKey > until) {
-                checks = maxChecks;
-                break;
+            for (let weekStep = firstWeekStep; checks < maxChecks && steps < maxSteps && !futureHit; weekStep += 1) {
+              steps += 1;
+              const weekStart = addCalendarDaysYmd(anchorWeekYmd, weekStep * interval * 7);
+              if (!weekStart) break;
+              if (until && weekStart > until) break;
+              for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
+                const dow = (resolvedStartOfWeek + dayOffset) % 7;
+                if (!weeklyAllowedDays.has(dow)) continue;
+                const dateKey = addCalendarDaysYmd(weekStart, dayOffset);
+                if (!dateKey) {
+                  checks = maxChecks;
+                  break;
+                }
+                if (dateKey < searchStartKey || dateKey < anchorStart) continue;
+                if (until && dateKey > until) {
+                  checks = maxChecks;
+                  break;
+                }
+                checks += 1;
+                const hit = resolveCandidateHitDate(template, dateKey);
+                if (hit) {
+                  futureHit = hit;
+                  break;
+                }
+                if (checks >= maxChecks) break;
               }
-              checks += 1;
-              const hit = resolveCandidateHitDate(template, dateKey);
-              if (hit) {
-                futureHit = hit;
-                break;
-              }
-              if (checks >= maxChecks) break;
             }
           }
         } else if (frequency === 'monthly') {
@@ -369,6 +390,7 @@ const getInitialGanttStartDate = (
           for (let step = lastStep; step >= 0 && checks < maxChecks && steps < maxSteps; step -= 1) {
             steps += 1;
             const dateKey = addCalendarDaysYmd(anchorStart, step * interval);
+            if (!dateKey) break;
             checks += 1;
             const hit = resolveCandidateHitDate(template, dateKey);
             if (hit) {
@@ -379,28 +401,32 @@ const getInitialGanttStartDate = (
         } else if (frequency === 'weekly' && weeklyAllowedDays) {
           const anchorWeekYmd = getUtcWeekStartYmd(anchorParts, resolvedStartOfWeek);
           const endWeekYmd = getUtcWeekStartYmd(searchEndParts, resolvedStartOfWeek);
-          const weekDiff = Math.round((diffCalendarDaysUtc(anchorWeekYmd, endWeekYmd) ?? 0) / 7);
-          const lastWeekStep = Math.floor(weekDiff / interval);
+          if (anchorWeekYmd && endWeekYmd) {
+            const weekDiff = Math.round((diffCalendarDaysUtc(anchorWeekYmd, endWeekYmd) ?? 0) / 7);
+            const lastWeekStep = Math.floor(weekDiff / interval);
 
-          for (let weekStep = lastWeekStep; weekStep >= 0 && checks < maxChecks && steps < maxSteps && !pastHit; weekStep -= 1) {
-            steps += 1;
-            const weekStart = addCalendarDaysYmd(anchorWeekYmd, weekStep * interval * 7);
-            for (let dayOffset = 6; dayOffset >= 0; dayOffset -= 1) {
-              const dow = (resolvedStartOfWeek + dayOffset) % 7;
-              if (!weeklyAllowedDays.has(dow)) continue;
-              const dateKey = addCalendarDaysYmd(weekStart, dayOffset);
-              if (dateKey > searchEndKey) continue;
-              if (dateKey < anchorStart) {
-                checks = maxChecks;
+            for (let weekStep = lastWeekStep; weekStep >= 0 && checks < maxChecks && steps < maxSteps && !pastHit; weekStep -= 1) {
+              steps += 1;
+              const weekStart = addCalendarDaysYmd(anchorWeekYmd, weekStep * interval * 7);
+              if (!weekStart) break;
+              for (let dayOffset = 6; dayOffset >= 0; dayOffset -= 1) {
+                const dow = (resolvedStartOfWeek + dayOffset) % 7;
+                if (!weeklyAllowedDays.has(dow)) continue;
+                const dateKey = addCalendarDaysYmd(weekStart, dayOffset);
+                if (!dateKey) continue;
+                if (dateKey > searchEndKey) continue;
+                if (dateKey < anchorStart) {
+                  checks = maxChecks;
+                  break;
+                }
+                checks += 1;
+                const hit = resolveCandidateHitDate(template, dateKey);
+                if (hit) {
+                  pastHit = hit;
                 break;
               }
-              checks += 1;
-              const hit = resolveCandidateHitDate(template, dateKey);
-              if (hit) {
-                pastHit = hit;
-                break;
+                if (checks >= maxChecks) break;
               }
-              if (checks >= maxChecks) break;
             }
           }
         } else if (frequency === 'monthly') {

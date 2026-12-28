@@ -882,7 +882,7 @@ describe('TaskEditModal project mode', () => {
     });
   });
 
-  it('CALFOC-10: normalizes legacy 24:00 endTime to 23:59 instead of wrapping to overnight 00:00 when saving title edits', async () => {
+  it('CALFOC-10: preserves legacy 24:00 endTime instead of wrapping to overnight 00:00 or truncating to 23:59 when saving title edits', async () => {
     const legacyMidnightEndTask = {
       id: 'legacy-2400-task',
       title: '旧版拉满至24点任务',
@@ -924,7 +924,7 @@ describe('TaskEditModal project mode', () => {
     const saved = (window as any).__test_db__.tasks[0];
     expect(saved.title).toBe('只改了标题的晚间任务');
     expect(saved.startTime).toBe('22:00');
-    expect(saved.endTime).toBe('23:59');
+    expect(saved.endTime).toBe('24:00');
     expect(resolveEffectiveTimeRange(saved.startTime, saved.endTime)?.isOvernight).toBe(false);
   });
 
@@ -1034,7 +1034,7 @@ describe('TaskEditModal project mode', () => {
     expect(onCancelTitleDirty).not.toHaveBeenCalled();
   });
 
-  it('T06-08: enforces start < end timeRange validation, guards IME composition Enter, and resets mirrored project status when exiting project mode', async () => {
+  it('T06-08: enforces start !== end timeRange validation, guards IME composition Enter, and resets mirrored project status when exiting project mode', async () => {
     const pausedProjectTask = {
       id: 'proj-paused-to-single',
       title: '搁置项目转单日',
@@ -1044,7 +1044,7 @@ describe('TaskEditModal project mode', () => {
       dateMode: 'progress' as const,
       startDate: '2026-05-01',
       startTime: '14:00',
-      endTime: '13:00',
+      endTime: '14:00',
       progressConfig: { type: 'count' as const, total: 10, unit: '次', currentCount: 2 },
       projectMeta: { kind: 'continuous' as const, status: 'paused' as const, manualStatus: 'paused' as const },
       createdAt: '2026-05-01T08:00:00.000Z',
@@ -1076,10 +1076,68 @@ describe('TaskEditModal project mode', () => {
     fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true, keyCode: 229 });
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
 
-    // 3. Invalid end <= start time range blocks save with explicit error
+    // 3. Invalid end === start (0-minute block) time range blocks save with explicit error
     fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
-    expect(await screen.findByText('结束时间必须晚于开始时间', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('结束时间不能与开始时间相同', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('LM-056: preserves 24:00 endTime and allows saving overnight and cross-dayStartHour tasks with 次日 badge', async () => {
+    const end24Task = {
+      id: 'task-end-24',
+      title: '深夜复习',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single' as const,
+      planDate: '2026-05-01',
+      startDate: '2026-05-01',
+      startTime: '22:00',
+      endTime: '24:00',
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    const crossSwitchTask = {
+      id: 'task-cross-switch',
+      title: '跨切换时间值守',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single' as const,
+      planDate: '2026-05-01',
+      startDate: '2026-05-01',
+      startTime: '02:00',
+      endTime: '05:00',
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [end24Task, crossSwitchTask];
+    const onSuccess = vi.fn();
+
+    const { rerender } = render(
+      <AntdApp>
+        <TaskEditModal visible onCancel={vi.fn()} onSuccess={onSuccess} task={end24Task} dayStartHour={4} />
+      </AntdApp>,
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), { target: { value: '深夜复习（更新）' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect((window as any).__test_db__.tasks.find((t: any) => t.id === 'task-end-24')?.endTime).toBe('24:00');
+
+    rerender(
+      <AntdApp>
+        <TaskEditModal visible onCancel={vi.fn()} onSuccess={onSuccess} task={crossSwitchTask} dayStartHour={4} />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByTestId('task-edit-cross-day-badge')).toHaveTextContent('次日');
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), { target: { value: '跨切换时间值守（更新）' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2));
+    const savedCross = (window as any).__test_db__.tasks.find((t: any) => t.id === 'task-cross-switch');
+    expect(savedCross?.startTime).toBe('02:00');
+    expect(savedCross?.endTime).toBe('05:00');
   });
 
   it('T06-02: switching a recurring task to single mode in TaskEditModal clears recurringRule and soft-deletes taskOccurrences', async () => {

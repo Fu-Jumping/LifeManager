@@ -16,6 +16,7 @@ import type {
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
 import { normalizePomodoroSettings } from '../src/shared/pomodoroSettings';
+import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 
 type TimerId = ReturnType<typeof setInterval>;
 
@@ -69,6 +70,7 @@ export interface FocusRecoveryOutcome {
   recovered: boolean;
   persisted: boolean;
   deferred?: boolean;
+  activeOutcome?: 'persisted' | 'deferred' | 'failed' | 'below-threshold' | 'none';
   draft: FocusSessionRecoveryDraft | null;
 }
 
@@ -115,6 +117,7 @@ export interface FocusSessionRuntimeDeps {
   recoveryIntervalMs?: number;
   /** 可选初始状态快照（供 Dry-Run 沙箱同步真实运行/暂停态）。 */
   initialSnapshot?: FocusSessionSnapshot | null;
+  getDayStartHour?: () => number;
   now?: () => number;
   monotonicNow?: () => number;
   setInterval?: typeof setInterval;
@@ -324,6 +327,7 @@ export const createFocusSessionRuntime = ({
   recoveryDraftStore,
   recoveryIntervalMs = DEFAULT_FOCUS_RECOVERY_INTERVAL_MS,
   initialSnapshot,
+  getDayStartHour,
   now,
   monotonicNow,
   setInterval: scheduleInterval = setInterval,
@@ -444,15 +448,28 @@ export const createFocusSessionRuntime = ({
         && dayjs(first.startMs).format('HH:mm') === dayjs(last.endMs).format('HH:mm')
       );
     }
-    return segments.some((seg, idx) => {
-      if (idx === 0) return false;
+    let safeDayStartHour = 0;
+    try {
+      safeDayStartHour = normalizeDayStartHour(getDayStartHour?.() ?? 0);
+    } catch {
+      safeDayStartHour = 0;
+    }
+    let totalPauseGapMs = 0;
+    for (let idx = 1; idx < segments.length; idx += 1) {
       const prev = segments[idx - 1]!;
-      return (
-        seg.startMs < prev.endMs
-        || seg.startMs - prev.endMs >= PAUSE_SPLIT_GAP_MS
-        || dayjs(prev.endMs).format('YYYY-MM-DD') !== dayjs(seg.startMs).format('YYYY-MM-DD')
-      );
-    });
+      const seg = segments[idx]!;
+      if (seg.startMs < prev.endMs) {
+        return true;
+      }
+      totalPauseGapMs += seg.startMs - prev.endMs;
+      if (totalPauseGapMs >= PAUSE_SPLIT_GAP_MS) {
+        return true;
+      }
+      if (formatLogicalDate(prev.endMs, safeDayStartHour) !== formatLogicalDate(seg.startMs, safeDayStartHour)) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const getElapsedMsAt = (monoNowMs: number): number => {
@@ -1916,7 +1933,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     },
     restoreOrFlushRecoveryOnStartup: async () => {
       if (snapshot.status === 'running' || snapshot.status === 'paused' || !recoveryDraftStore) {
-        return { recovered: false, persisted: false, deferred: false, draft: null };
+        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
       let rawDraft: unknown;
@@ -1924,7 +1941,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         rawDraft = recoveryDraftStore.read();
       } catch (error) {
         console.warn('[focusSessionRuntime] Failed to read recovery draft on startup:', error);
-        return { recovered: false, persisted: false, deferred: false, draft: null };
+        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
       const draft = normalizeRecoveryDraft(rawDraft);
@@ -1932,7 +1949,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         if (rawDraft != null) {
           clearRecoveryDraftNow();
         }
-        return { recovered: false, persisted: false, deferred: false, draft: null };
+        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
       const queuedItems = draft.pendingPersistFailures ?? [];
@@ -1942,7 +1959,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
 
       if (queuedItems.length === 0 && !activePayload) {
         clearRecoveryDraftNow();
-        return { recovered: false, persisted: false, deferred: false, draft: null };
+        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
       const remainingPending: FocusSessionPersistInput[] = [];
@@ -2025,10 +2042,19 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       const persisted = allResolved && (activePersisted || anyQueuePersisted);
       const deferred = allResolved && !persisted && (activeDeferred || anyQueueDeferred);
 
+      const activeOutcome: FocusRecoveryOutcome['activeOutcome'] = !activePayload
+        ? (draft.hasActiveSession !== false ? 'below-threshold' : 'none')
+        : activePersisted
+          ? 'persisted'
+          : activeDeferred
+            ? 'deferred'
+            : 'failed';
+
       return {
         recovered: true,
         persisted,
         deferred,
+        activeOutcome,
         draft,
       };
     },

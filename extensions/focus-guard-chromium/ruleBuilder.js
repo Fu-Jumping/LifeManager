@@ -309,11 +309,25 @@ export const evaluateUrlAgainstLockState = (rawUrl, state) => {
   return matchedRule ? { blocked: true, matchedRule } : { blocked: false };
 };
 
+const MAX_REDIRECT_PARAM_LENGTH = 64;
+
+const truncateRedirectParam = (value, maxLength = MAX_REDIRECT_PARAM_LENGTH) => {
+  const str = String(value);
+  const codePoints = Array.from(str);
+  if (codePoints.length <= maxLength) {
+    return str;
+  }
+  return codePoints.slice(0, maxLength).join('');
+};
+
 export const buildBlockedPageUrl = (blockedPageUrl, params = {}) => {
   const url = new URL(blockedPageUrl);
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '') {
-      url.searchParams.set(key, String(value));
+      const normalized = (key === 'label' || key === 'rule')
+        ? truncateRedirectParam(value, MAX_REDIRECT_PARAM_LENGTH)
+        : String(value);
+      url.searchParams.set(key, normalized);
     }
   }
   return url.toString();

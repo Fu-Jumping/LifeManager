@@ -847,4 +847,55 @@ describe('SQLite error classification, busy retry, and external write lease guar
     const candidate = mod.getMainDB() as unknown as { close?: () => void };
     candidate.close?.();
   });
+
+  it('LM-048: 0-byte SQLite without db.json creates NEW EMPTY database and refuses blank db.json fallback on transient open failure', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    fs.writeFileSync(sqlitePath, Buffer.alloc(0));
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    expect(fs.readdirSync(dir).some((file) => file.includes('lifemanager.db.corrupt-'))).toBe(true);
+    expect(warnSpy.mock.calls.flat().map(String).join('\n')).toContain('NEW EMPTY');
+    expect(mod.getMainDB().data.habits).toEqual([]);
+    expect(fs.existsSync(path.join(dir, 'db.json'))).toBe(false);
+    (mod.getMainDB() as unknown as { close?: () => void }).close?.();
+  });
+
+  it('LM-051: updating settings.schedule.dayStartHour resyncs tasks FTS record dates', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const mainEv = await createMainSenderEvent();
+    await handlers.get('db:update')!(mainEv, 'tasks', [
+      {
+        id: 'task-midnight-fts',
+        title: '凌晨复盘任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: new Date(2026, 5, 10, 2, 0, 0).toISOString(),
+        updatedAt: new Date(2026, 5, 10, 2, 0, 0).toISOString(),
+      },
+    ]);
+
+    const sqliteDb = mod.getMainSqliteDatabase()!;
+    const beforeRow = sqliteDb
+      .prepare('SELECT record_date FROM fts_records WHERE record_key = ?')
+      .get('task:task-midnight-fts') as { record_date?: string } | undefined;
+    expect(beforeRow?.record_date).toBe('2026-06-10');
+
+    await handlers.get('db:update')!(mainEv, 'settings', { schedule: { dayStartHour: 4 } });
+
+    const afterRow = sqliteDb
+      .prepare('SELECT record_date FROM fts_records WHERE record_key = ?')
+      .get('task:task-midnight-fts') as { record_date?: string } | undefined;
+    expect(afterRow?.record_date).toBe('2026-06-09');
+    (mod.getMainDB() as unknown as { close?: () => void }).close?.();
+  });
 });

@@ -376,4 +376,43 @@ describe('SupplementaryFocusModal', () => {
     const dateInput = within(modal).getByDisplayValue('2026-04-10');
     expect(dateInput).toBeInTheDocument();
   });
+
+  it('LM-067: rejects whitespace-only tag and still fetches latest getDB() dayStartHour when isConcurrent is checked', async () => {
+    vi.mocked(getDB).mockResolvedValue({
+      settings: { schedule: { dayStartHour: 4 } },
+      focusLogs: [],
+      tasks: [],
+      habits: [],
+    } as any);
+    vi.mocked(addFocusSession).mockResolvedValue(undefined as any);
+    const onSuccess = vi.fn();
+
+    render(
+      <AntdApp>
+        <SupplementaryFocusModal visible onCancel={vi.fn()} onSuccess={onSuccess} />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    const tagInput = within(modal).getByLabelText('专注内容');
+    await waitFor(() => expect(tagInput).toHaveValue('自主学习'));
+    fireEvent.change(tagInput, { target: { value: '   ' } });
+    const timeInputs = within(modal).getAllByPlaceholderText('选择时间');
+    setTimeInput(timeInputs[0], '10:00');
+    setTimeInput(timeInputs[1], '10:30');
+    fireEvent.click(within(modal).getByRole('button', { name: /保存记录/ }));
+
+    expect(await within(modal).findByText('请输入专注内容')).toBeInTheDocument();
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    vi.mocked(getDB).mockClear();
+    fireEvent.change(tagInput, { target: { value: '有效专注' } });
+    fireEvent.click(within(modal).getByRole('checkbox', { name: '允许时间重叠' }));
+    fireEvent.click(within(modal).getByRole('button', { name: /保存记录/ }));
+
+    await waitFor(() => {
+      expect(getDB).toHaveBeenCalled();
+      expect(addFocusSession).toHaveBeenCalledTimes(1);
+    });
+  });
 });

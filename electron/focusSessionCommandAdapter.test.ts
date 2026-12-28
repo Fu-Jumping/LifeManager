@@ -882,4 +882,47 @@ describe('focus session command adapter', () => {
     expect(byDate.get('2026-06-07')).toBe(20);
     expect(dbMock.data.focusLogs.reduce((sum, item) => sum + item.duration, 0)).toBe(120);
   });
+
+  it('LM-066 & LM-067: advances date when subdividing >1439min focus log and rejects invalid tag/content payloads', async () => {
+    dbMock.data = {
+      ...createDbData(),
+      settings: { schedule: { dayStartHour: 0 } } as DBData['settings'],
+    };
+    const { createMainProcessFocusSessionCommands, validateFocusLogMutateRequest } = await import('./focusSessionCommandAdapter');
+    let idSeq = 0;
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `sub-${++idSeq}`,
+      now: () => '2026-12-28T00:00:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-12-26',
+      startTime: '00:00',
+      endTime: '00:01',
+      duration: 2880,
+      tag: '超长无分段测试',
+    });
+
+    const dates = [...new Set(dbMock.data.focusLogs.map((item) => item.date))].sort();
+    expect(dates).toEqual(['2026-12-26', '2026-12-27']);
+    const dayTotals = new Map<string, number>();
+    for (const log of dbMock.data.focusLogs) {
+      dayTotals.set(log.date, (dayTotals.get(log.date) ?? 0) + log.duration);
+    }
+    expect(dayTotals.get('2026-12-26')).toBe(1440);
+    expect(dayTotals.get('2026-12-27')).toBe(1440);
+
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '   ' },
+    })).toThrow(/不能为空/);
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: 'a'.repeat(201) },
+    })).toThrow(/200/);
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', content: 123 as any },
+    })).toThrow(/笔记内容/);
+  });
 });

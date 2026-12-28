@@ -21,6 +21,18 @@ import {
 
 export const FOCUS_LOCK_EARLY_EXIT_STORE_KEY = 'focusLock.earlyExitLog';
 
+const MAX_FOCUS_LOCK_LABEL_LENGTH = 80;
+
+const truncateFocusLockLabel = (raw?: string): string => {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const codePoints = Array.from(trimmed);
+  return codePoints.length <= MAX_FOCUS_LOCK_LABEL_LENGTH
+    ? trimmed
+    : codePoints.slice(0, MAX_FOCUS_LOCK_LABEL_LENGTH).join('').trimEnd();
+};
+
 const UNLOCK_CHALLENGE_TOLERANCE_MS = 200;
 
 export interface FocusLockEarlyExitStore {
@@ -667,7 +679,7 @@ export const createFocusLockCoordinator = (
       method: inGrace ? 'grace' : request.method,
       reason: resolvedReason.slice(0, 300),
       focusedSeconds,
-      ...(focusSnap?.selection?.label ? { selectionLabel: focusSnap.selection.label } : {}),
+      ...(focusSnap?.selection?.label ? { selectionLabel: truncateFocusLockLabel(focusSnap.selection.label) } : {}),
     };
     appendEarlyExitLog(entry);
 
@@ -773,7 +785,7 @@ export const createFocusLockCoordinator = (
       enforcing,
       phase,
       mode,
-      focusLabel: focusSnap?.selection?.label ?? '专注进行中',
+      focusLabel: truncateFocusLockLabel(focusSnap?.selection?.label) || '专注进行中',
       displayTime: focusSnap?.displayTime ?? '00:00',
       remainingSeconds: focusSnap?.timeSeconds ?? 0,
       siteListMode: settings.siteListMode,

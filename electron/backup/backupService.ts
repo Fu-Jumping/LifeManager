@@ -28,6 +28,7 @@ import {
 } from '../storage/collectionCodec';
 import {
   ARRAY_COLLECTIONS,
+  REQUIRED_SQLITE_SWAP_TABLES,
   SCHEMA_VERSION,
   readSchemaVersion,
 } from '../storage/schema';
@@ -91,7 +92,6 @@ export interface BackupService {
   ) => Promise<BackupRestoreResult>;
 }
 
-const CORE_SQLITE_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
 const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024;
 const MANIFEST_BASE_RESERVE_BYTES = 1024;
 const MANIFEST_PER_ENTRY_RESERVE_BYTES = 140;
@@ -873,6 +873,63 @@ const checkFileHandleWritable = async (filePath: string): Promise<void> => {
   await handle.close();
 };
 
+const isRealPathEqualOrWithin = (
+  candidateReal: string,
+  rootReal: string,
+): boolean => {
+  const normCandidate = process.platform === 'win32'
+    ? path.resolve(candidateReal).toLowerCase()
+    : path.resolve(candidateReal);
+  const normRoot = process.platform === 'win32'
+    ? path.resolve(rootReal).toLowerCase()
+    : path.resolve(rootReal);
+  const rel = path.relative(normRoot, normCandidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+const assertNoSymlinkSegmentsWithinRoot = async (
+  rootDir: string,
+  targetPath: string,
+  label: string,
+): Promise<void> => {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`${label}目标路径越界，已取消恢复：${targetPath}`);
+  }
+  const rootReal = await fs.realpath(resolvedRoot);
+  const segments = rel.split(path.sep).filter(Boolean);
+  let cursor = resolvedRoot;
+  let deepestExisting = resolvedRoot;
+
+  for (let index = 0; index < segments.length; index += 1) {
+    cursor = path.join(cursor, segments[index]!);
+    const isFinal = index === segments.length - 1;
+    try {
+      const stat = await fs.lstat(cursor);
+      if (stat.isSymbolicLink()) {
+        throw new Error(`${label}目标路径包含符号链接或目录联接（${cursor}），已取消恢复`);
+      }
+      if (!isFinal && !stat.isDirectory()) {
+        throw new Error(`${label}目标路径所在父目录不是有效目录（${cursor}），已取消恢复`);
+      }
+      deepestExisting = cursor;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') {
+        break;
+      }
+      throw error;
+    }
+  }
+
+  const deepestReal = await fs.realpath(deepestExisting);
+  if (!isRealPathEqualOrWithin(deepestReal, rootReal)) {
+    throw new Error(`${label}目标路径真实位置超出根目录（${deepestExisting}），已取消恢复`);
+  }
+};
+
 /**
  * T04-06: 在执行破坏性恢复前预检笔记目录与待删除/待覆盖文件的写删权限，
  * 尽可能在修改数据库或删改任意笔记前拦截只读或被占用文件。
@@ -969,6 +1026,7 @@ const precheckNotesDirWritableForRestore = async (
 
   for (const { destPath, relPosix } of preparedWrites) {
     assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');
+    await assertNoSymlinkSegmentsWithinRoot(notesRoot, destPath, '笔记');
     if (await pathExists(destPath)) {
       await verifyFileWritable(destPath);
     }
@@ -1039,6 +1097,10 @@ const precheckMediaDirWritableForRestore = async (
     const resolvedDest = path.resolve(destPath);
     if (checkedFiles.has(resolvedDest)) continue;
     checkedFiles.add(resolvedDest);
+
+    if (mediaRootExists) {
+      await assertNoSymlinkSegmentsWithinRoot(mediaRoot, resolvedDest, '媒体');
+    }
 
     try {
       const stat = await fs.lstat(resolvedDest);
@@ -2264,7 +2326,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             };
           }
 
-          for (const requiredTable of CORE_SQLITE_TABLES) {
+          for (const requiredTable of REQUIRED_SQLITE_SWAP_TABLES) {
             if (!tableExists(checkDb, requiredTable)) {
               return {
                 inspection: {

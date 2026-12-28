@@ -142,6 +142,7 @@ import {
   clampThumbnailSize,
   clearAuthorizedMediaGrants,
   clearSessionAuthorizedMediaFiles,
+  clearSessionAuthorizedMediaFilesWithinDir,
   collectAuthorizedMediaGrants,
   createMediaThumbnailCacheKey,
   detectImageFormatFromBuffer,
@@ -163,6 +164,7 @@ import {
   readAuthorizedMediaGrants,
   resolveLifemanagerRequestPath,
   revokeAuthorizedMediaGrant,
+  revokeAuthorizedMediaGrantsWithinDir,
   revokeSessionAuthorizedMediaPath,
 } from './mediaAccess';
 import { filePathToCanonicalLifeManagerUrl } from '../src/utils/urlUtils';
@@ -190,6 +192,7 @@ import { registerSingleInstanceGuard } from './singleInstance';
 import {
   createFocusSessionRuntime,
   createStoreBackedRecoveryDraftStore,
+  FOCUS_SESSION_RECOVERY_DRAFT_KEY,
   type FocusSessionIdlePreviewInput,
   type FocusSessionRuntime,
 } from './focusSessionRuntime';
@@ -201,6 +204,7 @@ import {
 import {
   createFocusLockCoordinator,
   createStoreBackedEarlyExitStore,
+  FOCUS_LOCK_EARLY_EXIT_STORE_KEY,
   type FocusLockCoordinator,
 } from './focusLockdown/coordinator';
 import {
@@ -1236,6 +1240,13 @@ const setupFocusSessionRuntime = () => {
   focusSessionRuntime = createFocusSessionRuntime({
     addFocusSession: focusCommands.addFocusSession,
     recoveryDraftStore: createStoreBackedRecoveryDraftStore(store),
+    getDayStartHour: () => {
+      try {
+        return getMainDB().data.settings?.schedule?.dayStartHour ?? 0;
+      } catch {
+        return 0;
+      }
+    },
     onPersistFailed: (log) => {
       if (!focusDeferralTray) {
         return false;
@@ -3068,14 +3079,24 @@ const setupExternalAgentRuntime = () => {
     },
     purgeExternalUndoHistory: purgeExternalUndoHistoryCompletely,
     clearFocusDeferralTray: clearFocusDeferralTrayCompletely,
-    clearManagedMediaDir: async () => {
+    clearManagedMediaDir: async (options) => {
       const mediaDir = path.join(app.getPath('userData'), 'media');
-      if (typeof clearSessionAuthorizedMediaFiles === 'function') {
-        clearSessionAuthorizedMediaFiles();
-      }
       const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
-      if (typeof clearAuthorizedMediaGrants === 'function') {
-        clearAuthorizedMediaGrants(mediaRootsPath);
+      const keepSettings = options?.keepSettings === true;
+      if (keepSettings) {
+        if (typeof clearSessionAuthorizedMediaFilesWithinDir === 'function') {
+          clearSessionAuthorizedMediaFilesWithinDir(mediaDir);
+        }
+        if (typeof revokeAuthorizedMediaGrantsWithinDir === 'function') {
+          revokeAuthorizedMediaGrantsWithinDir(mediaRootsPath, mediaDir);
+        }
+      } else {
+        if (typeof clearSessionAuthorizedMediaFiles === 'function') {
+          clearSessionAuthorizedMediaFiles();
+        }
+        if (typeof clearAuthorizedMediaGrants === 'function') {
+          clearAuthorizedMediaGrants(mediaRootsPath);
+        }
       }
       if (!fs.existsSync(mediaDir)) {
         return;
@@ -3659,15 +3680,33 @@ if (acquiredSingleInstanceLock) {
     ? focusSessionRuntime.restoreOrFlushRecoveryOnStartup()
         .then((outcome) => {
           if (outcome?.recovered && outcome.draft && outcome.draft.hasActiveSession !== false) {
+            const activeOutcome = outcome.activeOutcome;
+            if (activeOutcome === 'none') {
+              return;
+            }
             const totalMs = Math.max(
               0,
               Number.isFinite(outcome.draft.cumulativeFocusMs) ? outcome.draft.cumulativeFocusMs : 0,
               Number.isFinite(outcome.draft.elapsedMs) ? outcome.draft.elapsedMs : 0,
             );
+            const focusedMinutes = activeOutcome === 'below-threshold'
+              ? 0
+              : Math.max(0, Math.round(totalMs / 60_000));
+            const status = activeOutcome === 'failed'
+              ? 'failed'
+              : activeOutcome === 'deferred'
+                ? 'deferred'
+                : activeOutcome === 'persisted'
+                  ? 'persisted'
+                  : undefined;
+            if (activeOutcome !== 'below-threshold' && !status && !outcome.persisted && !outcome.deferred) {
+              return;
+            }
             pendingFocusLockRecoveryNotice = {
               ...(outcome.draft.selection?.label ? { selectionLabel: outcome.draft.selection.label } : {}),
-              focusedMinutes: Math.max(0, Math.round(totalMs / 60_000)),
+              focusedMinutes,
               recoveredAtIso: new Date().toISOString(),
+              ...(status ? { status } : {}),
             };
           }
         })
@@ -4766,6 +4805,10 @@ if (acquiredSingleInstanceLock) {
               ? { rendererPrefs: payload.rendererPrefs }
               : undefined,
           );
+          if (typeof store?.delete === 'function') {
+            store.delete(FOCUS_SESSION_RECOVERY_DRAFT_KEY);
+            store.delete(FOCUS_LOCK_EARLY_EXIT_STORE_KEY);
+          }
           await purgeExternalUndoHistoryCompletely();
           await clearFocusDeferralTrayCompletely();
           resetStateAfterDatabaseChange();

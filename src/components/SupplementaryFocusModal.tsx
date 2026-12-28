@@ -208,7 +208,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
         return;
       }
 
-      const latestDb = !values.isConcurrent ? await getDB() : null;
+      const latestDb = await getDB();
       const activeDayStartHour = latestDb?.settings?.schedule?.dayStartHour ?? dayStartHour;
 
       const draft = buildFocusLogDraftFromForm(
@@ -353,8 +353,15 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
           onValuesChange={onValuesChange}
         >
           <section className="paper-section-card">
-            <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
-              <DSInput placeholder="例如：高数第四章刷题" disabled={confirmLoading} />
+            <Form.Item
+              name="tag"
+              label="专注内容"
+              rules={[
+                { required: true, whitespace: true, message: '请输入专注内容' },
+                { max: 200, message: '专注内容不能超过 200 个字符' },
+              ]}
+            >
+              <DSInput placeholder="例如：高数第四章刷题" maxLength={200} disabled={confirmLoading} />
             </Form.Item>
           </section>
 

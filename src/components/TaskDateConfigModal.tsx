@@ -3,6 +3,7 @@ import { App, DatePicker, Form, InputNumber, Radio, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
+import { MAX_RECURRING_INTERVAL } from '../services/recurringTasks';
 import { resolveLogicalDate } from '../utils/logicalDate';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import {
@@ -960,7 +961,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 <div className="task-date-config-paper__section">
                   <div className="task-date-config-paper__field-row task-date-config-paper__field-row--interval">
                     <Form.Item name="recurringInterval" label="每隔" rules={[{ required: true, message: '请输入重复间隔' }]}>
-                      <InputNumber min={1} step={1} precision={0} style={{ width: '100%' }} />
+                      <InputNumber min={1} max={MAX_RECURRING_INTERVAL} step={1} precision={0} style={{ width: '100%' }} />
                     </Form.Item>
                     <Form.Item name="recurringFrequency" label="单位" rules={[{ required: true, message: '请选择重复单位' }]}>
                       <Select

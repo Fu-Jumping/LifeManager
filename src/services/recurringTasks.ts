@@ -30,6 +30,7 @@ type MigrationResult = {
 
 const ACTIVE_TASK_STATUSES: TaskStatus[] = ['todo', 'completed', 'blocked', 'in_review'];
 export const MAX_RECURRING_RANGE_DAYS = 3660;
+export const MAX_RECURRING_INTERVAL = 3650;
 
 export const buildTaskOccurrenceRecordId = (
   taskId: string,
@@ -201,7 +202,10 @@ export const matchesRecurringTaskOnDate = (
     }
   }
 
-  const interval = Math.max(1, Math.floor(recurringRule.interval || 1));
+  const rawInterval = recurringRule.interval;
+  const interval = typeof rawInterval === 'number' && Number.isFinite(rawInterval)
+    ? Math.min(MAX_RECURRING_INTERVAL, Math.max(1, Math.floor(rawInterval)))
+    : 1;
 
   if (recurringRule.frequency === 'daily') {
     return diffDays % interval === 0;

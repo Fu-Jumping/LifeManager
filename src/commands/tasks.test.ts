@@ -1943,4 +1943,87 @@ describe('task commands', () => {
     await expect(rbCommands.restoreDeletedTask('proj-day-rb', '2026-06-05T09:00:00.000Z')).rejects.toThrow('disk full');
     expect(rbTasks[0]?.deletedAt).toBe('2026-06-05T08:00:00.000Z');
   });
+
+  it('LM-054 & LM-059: refuses to revive skipped recurring occurrences in saveTask and sanitizes unsafe/overlong task titles', async () => {
+    const baseRecurring: Task = {
+      id: 'rec-skip-1',
+      title: '每日晨读',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    let tasksState: Task[] = [baseRecurring];
+    let occurrencesState: any[] = [
+      {
+        id: 'rec-skip-1:2026-05-10',
+        taskId: 'rec-skip-1',
+        occurrenceDate: '2026-05-10',
+        statusOverride: 'skipped',
+        createdAt: '2026-05-10T08:00:00.000Z',
+        updatedAt: '2026-05-10T08:00:00.000Z',
+      },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasksState,
+        writeAll: async (next) => {
+          tasksState = next;
+          return next;
+        },
+        findById: async (id) => tasksState.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: tasksState,
+          taskOccurrences: occurrencesState,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrencesState : tasksState),
+        writeCollection: async (key: string, value: any) => {
+          if (key === 'taskOccurrences') occurrencesState = value;
+          if (key === 'tasks') tasksState = value;
+        },
+      } as any,
+    });
+
+    const saveSkippedResult = await commands.saveTask({
+      ...baseRecurring,
+      id: 'rec-skip-1:2026-05-10',
+      title: '试图覆盖已跳过日程',
+      status: 'todo',
+      dateMode: 'single',
+      planDate: '2026-05-10',
+      occurrenceMeta: {
+        source: 'resolved-recurring-occurrence',
+        taskId: 'rec-skip-1',
+        occurrenceDate: '2026-05-10',
+        effectiveDate: '2026-05-10',
+      },
+    });
+    expect(saveSkippedResult.changed).toBe(false);
+    expect(occurrencesState[0]?.statusOverride).toBe('skipped');
+
+    const unsafeTitle = `前\u0000\u202E\n${'字'.repeat(250)}`;
+    const saved = await commands.saveTask({
+      id: 'task-sanitize-lm059',
+      title: unsafeTitle,
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single',
+      planDate: '2026-05-10',
+      createdAt: '2026-05-10T08:00:00.000Z',
+      updatedAt: '2026-05-10T08:00:00.000Z',
+    });
+    expect(Array.from(saved.task.title).some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code <= 0x1f || code === 0x202e;
+    })).toBe(false);
+    expect(Array.from(saved.task.title).length).toBe(200);
+  });
 });

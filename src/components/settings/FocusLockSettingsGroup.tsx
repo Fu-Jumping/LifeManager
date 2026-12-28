@@ -18,6 +18,7 @@ import {
   type FocusLockMode,
   type FocusLockSettings,
 } from '../../shared/focusLockTypes';
+import { parseSitePattern } from '../../shared/focusLockUrlMatch';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 import { DSButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
 import {
@@ -180,10 +181,16 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   );
 
   const hasEnabledAppRules = lock.appRules.some((item) => item.enabled);
-  const hasEnabledSiteRules = lock.siteRules.some((item) => item.enabled);
+  const hasEnabledSiteRules = lock.siteRules.some(
+    (item) => item.enabled && parseSitePattern(item.pattern) !== null,
+  );
 
   const addAppRule = (rawName: string, label?: string) => {
     const trimmed = rawName.trim();
+    if (trimmed.length > 128) {
+      setFeedback('软件名称或路径过长（最多 128 个字符），请缩短后再添加。');
+      return;
+    }
     const key = normalizeProcessIdentifier(trimmed);
     if (!key) return;
     if (isSystemExemptProcess(trimmed)) {
@@ -227,9 +234,17 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   const addSiteRule = (rawPattern: string, label?: string) => {
     const trimmed = rawPattern.trim();
     if (!trimmed) return;
+    if (trimmed.length > 256) {
+      setFeedback('网站规则过长（最多 256 个字符），请缩短后再添加。');
+      return;
+    }
     const normalized = normalizeSitePattern(trimmed);
-    if (!normalized) {
-      setFeedback('网站规则格式无效，请勿包含空格、*、|、^ 等特殊字符。');
+    if (!normalized || !parseSitePattern(normalized)) {
+      setFeedback('网站规则格式无效，请勿包含空格、*、|、^ 等特殊字符或非法端口/账号信息。');
+      return;
+    }
+    if (normalized.length > 256) {
+      setFeedback('网站规则过长（最多 256 个字符），请缩短后再添加。');
       return;
     }
     if (lock.siteRules.some((item) => item.pattern === normalized)) {
@@ -265,9 +280,17 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   const addExceptionRule = (rawPattern: string) => {
     const trimmed = rawPattern.trim();
     if (!trimmed) return;
+    if (trimmed.length > 256) {
+      setFeedback('学习例外路径过长（最多 256 个字符），请缩短后再添加。');
+      return;
+    }
     const normalized = normalizeSitePattern(trimmed);
-    if (!normalized) {
-      setFeedback('学习例外路径格式无效，请勿包含空格、*、|、^ 等特殊字符。');
+    if (!normalized || !parseSitePattern(normalized)) {
+      setFeedback('学习例外路径格式无效，请勿包含空格、*、|、^ 等特殊字符或非法端口/账号信息。');
+      return;
+    }
+    if (normalized.length > 256) {
+      setFeedback('学习例外路径过长（最多 256 个字符），请缩短后再添加。');
       return;
     }
     if (lock.siteAllowExceptions.some((item) => item.pattern === normalized)) {

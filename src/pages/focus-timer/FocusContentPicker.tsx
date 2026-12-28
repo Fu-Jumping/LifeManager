@@ -92,6 +92,7 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
         <input
           ref={searchRef}
           type="text"
+          maxLength={120}
           placeholder="搜索今日任务，或输入自由专注主题"
           autoComplete="off"
           spellCheck={false}

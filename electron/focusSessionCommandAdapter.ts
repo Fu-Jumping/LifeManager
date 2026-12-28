@@ -380,6 +380,7 @@ const sanitizePersistedFocusLogs = (
           [
             {
               ...log,
+              date: formatLogicalDate(startAt, safeHour),
               sessionId,
               startTime: startAt.format('HH:mm'),
               endTime: midAt.format('HH:mm'),
@@ -388,6 +389,7 @@ const sanitizePersistedFocusLogs = (
             {
               ...log,
               id: createId(),
+              date: formatLogicalDate(midAt, safeHour),
               sessionId,
               startTime: midAt.format('HH:mm'),
               endTime: endAt.format('HH:mm'),
@@ -915,6 +917,16 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   }
   if (typeof raw.tag !== 'string') {
     throw new Error('专注标签无效');
+  }
+  const trimmedTag = raw.tag.trim();
+  if (!trimmedTag) {
+    throw new Error('专注内容不能为空');
+  }
+  if (Array.from(trimmedTag).length > 200) {
+    throw new Error('专注内容不能超过 200 个字符');
+  }
+  if (raw.content !== undefined && typeof raw.content !== 'string') {
+    throw new Error('专注笔记内容格式无效');
   }
   if (raw.segments !== undefined) {
     if (!Array.isArray(raw.segments)) {

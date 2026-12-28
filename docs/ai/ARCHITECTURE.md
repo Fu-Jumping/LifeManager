@@ -173,7 +173,9 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 3. 归档底层 `electron/backup/zipArchive.ts` 提供零依赖 PKZIP 2.0 读写（基于 `node:zlib`，支持 STORED/DEFLATE、UTF-8 文件名、Zip-Slip 路径校验、CRC32 与资源上限防护）
 4. 业务编排 `electron/backup/backupService.ts`：
    - 导出 `.zip` 时通过 `db.backup()` 截取 SQLite v2 在线热快照 `lifemanager.db`（设 `journal_mode = DELETE` 并过期挂起的 `agent_pending_runs`；JSON 回退模式写 `db-snapshot.json`），打包 Notes 工作区与 `.lifemanager/note-meta.json`、`<userData>/media` 托管媒体文件（`media/*`）、安全 `electron-store` 与渲染层 `localStorage` 偏好（`backup-prefs.json`），并写入含逐项 SHA-256 摘要的 `manifest.json`（`secretsExcluded: true`）
-   - 恢复前强制在 `<userData>/backups/pre-restore-*.zip` 生成应急备份；校验 `manifest.json` 与 SHA-256 后，通过 `swapMainSqliteFile`（`electron/db.ts`）原子替换主库（或回退写回 JSON 快照）、恢复 Notes（若 `.zip` 的 `manifest.notesIncluded === false` 或不含任何 `notes/` 条目，则保留本机现有笔记与 `.lifemanager/note-meta.json` 不删除并在预检警告及确认框明确提示）、`<userData>/media`（含 Zip-Slip 路径校验与失败分阶段回滚）与安全偏好、调用 `reconcileJournalLibraryMirror` 对账日记库镜像，并触发 FTS5 索引重建（`syncFtsAfterRestore`）
+   - 恢复前强制在 `<userData>/backups/pre-restore-*.zip` 生成应急备份；校验 `manifest.json`、SHA-256 与同源 27 张核心业务表清单 `REQUIRED_SQLITE_SWAP_TABLES`（抽离于 `electron/storage/schema.ts`，由 `backupService.ts` 与 `db.ts` 共用）后，逐段校验 `notes/` 与 `media/` 目标路径不含符号链接或目录联接（即使目标文件已存在），通过 `swapMainSqliteFile`（`electron/db.ts`）原子替换主库（或回退写回 JSON 快照）、恢复 Notes（若 `.zip` 的 `manifest.notesIncluded === false` 或不含任何 `notes/` 条目，则保留本机现有笔记与 `.lifemanager/note-meta.json` 不删除并在预检警告及确认框明确提示）、`<userData>/media` 与安全偏好、清理 `electron-store` 中的 `focusSession.recoveryDraft` 与 `focusLock.earlyExitLog`、调用 `reconcileJournalLibraryMirror` 对账日记库镜像，并触发 FTS5 索引重建（`syncFtsAfterRestore`）
+   - `db:clear-all` 调用 `clearManagedMediaDir({ keepSettings })` 时，若保留设置则仅吊销 `<userData>/media` 目录内的会话与持久化媒体授权，保留外部自定义背景/白噪音授权；当 `settings.schedule.dayStartHour` 发生变化时，主进程联动刷新 `tasks` 全文搜索索引日期
+   - 0 字节 SQLite 主库在无 `db.json` 场景下与损坏库保持一致：禁止静默回退创建空白 `db.json`，并创建新空库与提示恢复指引
 5. `safeStorage` 加密的 AI 与联网搜索 API Key（`electron/ai/secretStore.ts`）永远不写入备份包，恢复后提示用户重新核对/填写密钥（`apiKeysExcludedNotice: true`）
 
 ### 5.5 AI 对话与 Agent 运行时流

@@ -18,6 +18,9 @@ import {
   resolveProjectStartDate,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
+import { maxDaysInclusive } from '../../../utils/dayCountProgress';
+import { toMinutes } from '../../../utils/progressTime';
+import { MAX_TASK_TITLE_LENGTH, sanitizeTaskTitle } from '../../../shared/taskTitle';
 import {
   PROJECT_PROGRESS_FULL_BLOCK_MESSAGE,
   hasProjectReachedTarget,
@@ -229,7 +232,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       return baseTask;
     }
     const merged: Task = { ...baseTask };
-    const trimmedTitle = titleDraftRef.current.trim();
+    const trimmedTitle = sanitizeTaskTitle(titleDraftRef.current);
     if (trimmedTitle && trimmedTitle !== baseTask.title) {
       merged.title = trimmedTitle;
     }
@@ -341,11 +344,14 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       titleDebounceRef.current = null;
     }
     const baseline = latestTaskRef.current ?? task;
-    if (isRecurringTemplate || acting) {
+    if (isRecurringTemplate) {
       setTitleDraft(baseline.title);
       return;
     }
-    const trimmed = titleDraftRef.current.trim();
+    if (acting) {
+      return;
+    }
+    const trimmed = sanitizeTaskTitle(titleDraftRef.current);
     if (!trimmed) {
       setTitleDraft(baseline.title);
       return;
@@ -364,8 +370,11 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       descDebounceRef.current = null;
     }
     const baseline = latestTaskRef.current ?? task;
-    if (isRecurringTemplate || acting) {
+    if (isRecurringTemplate) {
       setDescDraft(baseline.description ?? '');
+      return;
+    }
+    if (acting) {
       return;
     }
     const nextDesc = descDraftRef.current;
@@ -520,8 +529,38 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     }
   };
 
+  const projectStartDate = projectTask ? resolveProjectStartDate(task, dayStartHour) : undefined;
+  const isBeforeProjectStart = Boolean(
+    progressMetrics?.isDayProgress && projectStartDate && projectStartDate > logicalDate,
+  );
+  const maxProjectDays = progressMetrics?.isDayProgress
+    ? maxDaysInclusive(projectStartDate, logicalDate)
+    : Infinity;
+  const plusOneBlockedReason = progressMetrics?.isDayProgress
+    ? isBeforeProjectStart
+      ? '项目尚未开始，暂不能打卡'
+      : progressMetrics.currentBase >= maxProjectDays
+        ? '今日天数已记录，明天可继续打卡'
+        : undefined
+    : undefined;
+  const minusOneBlockedReason = progressMetrics
+    ? progressMetrics.currentBase <= 0
+      ? '当前进度已为 0'
+      : progressMetrics.isTime && !progressMetrics.isDayProgress && progressMetrics.currentBase + toMinutes(-1, progressMetrics.unit) < 0
+        ? `当前不足 1 ${progressMetrics.unit}，无法减少`
+        : undefined
+    : undefined;
+
   const handleProjectProgressDelta = async (delta: number) => {
     if (!projectTask || actingRef.current) return;
+    if (delta > 0 && plusOneBlockedReason) {
+      message?.info?.(plusOneBlockedReason);
+      return;
+    }
+    if (delta < 0 && minusOneBlockedReason) {
+      message?.info?.(minusOneBlockedReason);
+      return;
+    }
     actingRef.current = true;
     setActing(true);
     try {
@@ -539,6 +578,8 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       if (result.changed) {
         message?.success?.(result.reopened ? '项目已重新开始，进度已更新' : '进度已更新');
         await onTaskRefresh();
+      } else {
+        message?.info?.('进度未变更，请确认项目日期与当前进度');
       }
     } catch {
       message?.error?.('更新进度失败');
@@ -622,11 +663,12 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
           />
           <input
             type="text"
+            maxLength={MAX_TASK_TITLE_LENGTH}
             className="task-manager-inspector__title"
             aria-label="任务标题"
             placeholder="任务标题"
             value={titleDraft}
-            readOnly={isRecurringTemplate}
+            readOnly={isRecurringTemplate || acting}
             onChange={(event) => {
               setTitleDraft(event.target.value);
               if (titleDebounceRef.current !== null) {
@@ -636,7 +678,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
               if (!isRecurringTemplate && !acting) {
                 titleDebounceRef.current = window.setTimeout(() => {
                   titleDebounceRef.current = null;
-                  const trimmed = titleDraftRef.current.trim();
+                  const trimmed = sanitizeTaskTitle(titleDraftRef.current);
                   const baseline = latestTaskRef.current;
                   if (baseline && trimmed && trimmed !== baseline.title) {
                     void runTaskUpdate((base) => ({ ...base, title: trimmed }));
@@ -668,7 +710,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
               value={descDraft}
               height="auto"
               preview={isRecurringTemplate ? 'preview' : 'live'}
-              readOnly={isRecurringTemplate}
+              readOnly={isRecurringTemplate || acting}
               hideToolbar={isRecurringTemplate}
               collapsibleToolbar={!isRecurringTemplate}
               placeholder={isRecurringTemplate ? '重复规则任务请点击右上角「完整编辑」修改说明…' : '添加备注、复盘要点或子任务…'}
@@ -837,7 +879,8 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 type="button"
                 className="task-manager-inspector__proj-step"
                 aria-label="减少一个进度单位"
-                disabled={acting || progressMetrics.currentBase <= 0}
+                title={minusOneBlockedReason}
+                disabled={acting || Boolean(minusOneBlockedReason)}
                 onClick={() => void handleProjectProgressDelta(-1)}
               >
                 <FigmaIcon name="minus" size={13} />
@@ -846,7 +889,8 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 type="button"
                 className="task-manager-inspector__proj-checkin"
                 data-testid="task-manager-inspector-checkin"
-                disabled={acting}
+                title={plusOneBlockedReason}
+                disabled={acting || Boolean(plusOneBlockedReason)}
                 onClick={() => void handleProjectProgressDelta(1)}
               >
                 <FigmaIcon name="plus" size={13} />

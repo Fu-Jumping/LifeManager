@@ -19,6 +19,7 @@ import {
   inferTaskSceneFromText,
   normalizeAIAssistantTaskScene,
 } from '../../../../src/shared/taskDefaults';
+import { sanitizeTaskTitle } from '../../../../src/shared/taskTitle';
 import type {
   DateMode,
   DBData,
@@ -361,12 +362,12 @@ export const createTaskWriteTools = (
       if (args.startTime !== undefined && !startTime) {
         return { ok: false, error: 'startTime 必须为有效的 HH:MM' };
       }
-      const endTime = args.endTime !== undefined ? normalizeClockTime(args.endTime) : undefined;
+      const endTime = args.endTime !== undefined ? normalizeClockTime(args.endTime, { allow24: true }) : undefined;
       if (args.endTime !== undefined && !endTime) {
         return { ok: false, error: 'endTime 必须为有效的 HH:MM' };
       }
-      if (startTime && endTime && startTime >= endTime) {
-        return { ok: false, error: 'startTime 必须早于 endTime' };
+      if (startTime && endTime && startTime === endTime) {
+        return { ok: false, error: 'startTime 与 endTime 不能相同' };
       }
       if (args.description !== undefined && typeof args.description !== 'string') {
         return { ok: false, error: 'description 必须为字符串' };
@@ -386,10 +387,14 @@ export const createTaskWriteTools = (
         return { ok: false, error: 'endDate 不能早于 startDate' };
       }
 
+      const sanitizedTitle = sanitizeTaskTitle(args.title);
+      if (!sanitizedTitle) {
+        return { ok: false, error: 'title 不能为空' };
+      }
       return {
         ok: true,
         normalized: {
-          title: args.title.trim(),
+          title: sanitizedTitle,
           ...(typeof args.description === 'string' && args.description.trim()
             ? { description: args.description.trim() }
             : {}),
