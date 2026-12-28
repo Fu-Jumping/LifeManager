@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   decodeCsvBuffer,
+  MAX_SLEEP_CSV_ROWS,
+  MAX_SLEEP_NAPS_PER_DAY,
   MAX_SLEEP_NIGHT_AWAKENINGS,
   mergeSleepImportBatch,
   parseCsvTable,
@@ -375,5 +377,103 @@ describe('sleepImport', () => {
     const day13After = withNightAndNap.records.find((r) => r.date === '2026-05-13')!;
     expect(day13After.updatedAt).toBe(day13UpdatedAt);
     expect(day13After.naps![0]!.id).toBe(day13NapId);
+  });
+
+  it('LM-069 / LM-070 / LM-071 / LM-076: re-clamps latency, deduplicates headers, enforces caps/sanitization, and preserves other-source naps', () => {
+    // LM-070: duplicate headers collision ("日期,日期 (2),日期" -> 3 unique columns)
+    const dupHeaders = parseCsvTable(['日期,日期 (2),日期', '2026-05-01,2026-05-02,2026-05-03'].join('\n'));
+    expect(dupHeaders.headers).toEqual(['日期', '日期 (2)', '日期 (3)']);
+
+    // LM-071: row cap warning above MAX_SLEEP_CSV_ROWS
+    const hugeLines = ['date,bedTime,wakeTime'];
+    for (let i = 0; i < MAX_SLEEP_CSV_ROWS + 5; i += 1) {
+      hugeLines.push('2026-05-01,23:00,07:00');
+    }
+    const hugeTable = parseCsvTable(hugeLines.join('\n'));
+    expect(hugeTable.rows).toHaveLength(MAX_SLEEP_CSV_ROWS);
+    expect((hugeTable.warnings ?? []).some((w) => w.includes(String(MAX_SLEEP_CSV_ROWS)))).toBe(true);
+
+    // LM-071: memo control/bidi stripping & 200-char cap + nap cap at MAX_SLEEP_NAPS_PER_DAY
+    const dirtyMemo = `睡前\u0000\u202E阅读${'A'.repeat(250)}`;
+    const napDrafts = Array.from({ length: MAX_SLEEP_NAPS_PER_DAY + 4 }, (_, idx) => {
+      const startHour = 10 + Math.floor(idx / 2);
+      const startMin = (idx % 2) * 30;
+      const endMin = startMin + 20;
+      return {
+        date: '2026-05-20',
+        bedTime: `${String(startHour).padStart(2, '0')}:${String(startMin).padStart(2, '0')}`,
+        wakeTime: `${String(startHour).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`,
+        memo: dirtyMemo,
+        source: 'import-xiaomi' as const,
+      };
+    });
+    const cappedBatch = mergeSleepImportBatch(
+      [],
+      [
+        { date: '2026-05-20', bedTime: '23:00', wakeTime: '07:00', memo: dirtyMemo, source: 'import-xiaomi' },
+        ...napDrafts,
+      ],
+      '2026-05-21T08:00:00.000Z',
+    );
+    expect(cappedBatch.records[0].memo).toHaveLength(200);
+    expect(cappedBatch.records[0].memo?.includes('\u0000')).toBe(false);
+    expect(cappedBatch.records[0].memo?.includes('\u202E')).toBe(false);
+    expect(cappedBatch.records[0].naps).toHaveLength(MAX_SLEEP_NAPS_PER_DAY);
+
+    // LM-069: supplementing manual nap-only record with night sleep re-clamps oversized latency
+    const manualNapOnly: SleepRecord = {
+      id: 'manual-nap-only',
+      date: '2026-05-21',
+      bedTime: '',
+      wakeTime: '',
+      duration: 0,
+      quality: 4,
+      tags: [],
+      sleepLatencyMinutes: 600,
+      naps: [{ id: 'mn1', startTime: '13:00', endTime: '13:30', duration: 30, source: 'manual' }],
+      source: 'manual',
+      createdAt: '2026-05-21T08:00:00.000Z',
+      updatedAt: '2026-05-21T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const supplemented = mergeSleepImportBatch(
+      [manualNapOnly],
+      [{ date: '2026-05-21', bedTime: '01:00', wakeTime: '05:00', source: 'import-xiaomi' }],
+      '2026-05-21T09:00:00.000Z',
+    );
+    expect(supplemented.records[0].duration).toBe(240);
+    expect(supplemented.records[0].sleepLatencyMinutes).toBeLessThan(240);
+
+    // LM-076 (Q10): re-importing import-xiaomi preserves import-huawei naps and deduplicates identical windows
+    const existingMixed: SleepRecord = {
+      id: 'mixed-day',
+      date: '2026-05-22',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 4,
+      tags: [],
+      source: 'import-xiaomi',
+      naps: [
+        { id: 'huawei-nap', startTime: '13:00', endTime: '13:30', duration: 30, source: 'import-huawei' },
+        { id: 'xiaomi-old-nap', startTime: '15:00', endTime: '15:30', duration: 30, source: 'import-xiaomi' },
+      ],
+      createdAt: '2026-05-22T08:00:00.000Z',
+      updatedAt: '2026-05-22T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const reimported = mergeSleepImportBatch(
+      [existingMixed],
+      [
+        { date: '2026-05-22', bedTime: '23:10', wakeTime: '07:10', source: 'import-xiaomi' },
+        { date: '2026-05-22', bedTime: '13:00', wakeTime: '13:30', source: 'import-xiaomi' },
+        { date: '2026-05-22', bedTime: '16:00', wakeTime: '16:25', source: 'import-xiaomi' },
+      ],
+      '2026-05-22T09:00:00.000Z',
+    );
+    expect(reimported.records[0].naps?.map((n) => n.id)).toContain('huawei-nap');
+    expect(reimported.records[0].naps?.filter((n) => n.startTime === '13:00' && n.endTime === '13:30')).toHaveLength(1);
+    expect(reimported.records[0].naps?.some((n) => n.startTime === '16:00' && n.endTime === '16:25')).toBe(true);
+    expect(reimported.records[0].naps?.some((n) => n.id === 'xiaomi-old-nap')).toBe(false);
   });
 });

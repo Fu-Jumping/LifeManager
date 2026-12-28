@@ -367,4 +367,24 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
       );
     });
   });
+
+  it('LM-068: enforces minimum positive goal of 0.01 on numeric goal input', async () => {
+    const onSave = vi.fn();
+    renderHabitForm({ onSave });
+
+    fireEvent.change(screen.getByPlaceholderText('例如：早起、阅读、喝水'), {
+      target: { value: '极小目标拦截' },
+    });
+    const comboboxes = screen.getAllByRole('combobox');
+    await selectAntdOption(comboboxes[0], '计数 (次/个)');
+
+    const goalSpin = screen.getByRole('spinbutton') as HTMLInputElement;
+    fireEvent.change(goalSpin, { target: { value: '0.001' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/目标数值不能小于 0\.01/)).toBeInTheDocument();
+    });
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

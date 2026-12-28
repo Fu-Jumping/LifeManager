@@ -73,6 +73,22 @@ export const doSemesterDateRangesOverlap = (
   return leftRange.startDate <= rightRange.endDate && rightRange.startDate <= leftRange.endDate;
 };
 
+export const findOverlappingSemesterPairs = (
+  semesters: readonly Semester[] | null | undefined,
+  startOfWeek: 0 | 1 = 1,
+): Array<[Semester, Semester]> => {
+  const active = (semesters ?? []).filter((semester) => !semester.deletedAt);
+  const pairs: Array<[Semester, Semester]> = [];
+  for (let i = 0; i < active.length; i += 1) {
+    for (let j = i + 1; j < active.length; j += 1) {
+      if (doSemesterDateRangesOverlap(active[i]!, active[j]!, startOfWeek)) {
+        pairs.push([active[i]!, active[j]!]);
+      }
+    }
+  }
+  return pairs;
+};
+
 /**
  * 按当前查看周解析匹配的活动学期：
  * 1. 无任何未删除学期时返回 undefined（保留“未配置学期时默认课程每周生效”规则）；

@@ -654,4 +654,55 @@ describe('SleepHealthSection refresh behavior', () => {
       });
     });
   });
+
+  it('LM-071 & memo hydration race: caps note input at 200 chars and keeps typed draft across DB update before blur', async () => {
+    const initial = createSleepRecord({ id: 'sleep-hydrated', memo: '旧备注' });
+    getDBMock.mockResolvedValue({
+      sleepRecords: [initial],
+      settings: { schedule: { dayStartHour: 0 } },
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={today} todayText={today.format('YYYY-MM-DD')} />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const noteInput = await screen.findByTestId('sleep-note-input') as HTMLInputElement;
+    expect(noteInput).toHaveAttribute('maxLength', '200');
+    expect(noteInput.value).toBe('旧备注');
+
+    // 在防抖尚未落盘前输入备注，并立即触发外部 DB 更新回流
+    fireEvent.change(noteInput, { target: { value: '水合期间输入的备注' } });
+    expect(noteInput.value).toBe('水合期间输入的备注');
+
+    getDBMock.mockResolvedValue({
+      sleepRecords: [{ ...initial, memo: '远端旧版本' }],
+      settings: { schedule: { dayStartHour: 0 } },
+    });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'sleepRecords' } }));
+      await Promise.resolve();
+    });
+
+    // 未提交的草稿不得被回流清空
+    expect((screen.getByTestId('sleep-note-input') as HTMLInputElement).value).toBe('水合期间输入的备注');
+
+    // 失焦必须读取最新 memoDraftRef 并保存
+    fireEvent.blur(screen.getByTestId('sleep-note-input'));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sleep-hydrated',
+          memo: '水合期间输入的备注',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+  });
 });

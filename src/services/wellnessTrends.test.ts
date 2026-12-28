@@ -450,4 +450,33 @@ describe('T12-07 / T05-04 / T11-06: unified sleep validity & water deduplication
     expect(kpis.endDate).toBe('2026-05-10');
     expect(kpis.recordedNights).toBe(1);
   });
+
+  it('LM-076 (Q10) & LM-077: prioritizes manual sleep records over newer imports and filters invalid wakeEnergy values', () => {
+    const manualRecord: SleepRecord = {
+      ...sleep('manual-1', '2026-05-10', '23:10', 4, 460),
+      source: 'manual',
+      wakeEnergy: 4,
+      updatedAt: '2026-05-10T08:00:00.000Z',
+    };
+    const newerImport: SleepRecord = {
+      ...sleep('import-1', '2026-05-10', '23:30', 2, 420),
+      source: 'import-xiaomi',
+      wakeEnergy: 2,
+      updatedAt: '2026-05-10T12:00:00.000Z',
+    };
+    const deduped = dedupeSleepRecordsByDate([newerImport, manualRecord]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].id).toBe('manual-1');
+
+    const badFractional: SleepRecord = {
+      ...sleep('bad-1', '2026-05-09', '23:00', 4, 450),
+      wakeEnergy: 3.5 as SleepRecord['wakeEnergy'],
+    };
+    const badRange: SleepRecord = {
+      ...sleep('bad-2', '2026-05-08', '23:00', 4, 450),
+      wakeEnergy: 9 as SleepRecord['wakeEnergy'],
+    };
+    const metrics = calculateSleepTrendMetricsFromRecords([manualRecord, badFractional, badRange]);
+    expect(metrics.wakeEnergyAverage).toBe(4);
+  });
 });

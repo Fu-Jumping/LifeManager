@@ -2,7 +2,7 @@
 
 适用范围：理解 DB 结构、主数据源和镜像层
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-28
 
 建议先读：`ARCHITECTURE.md`
 
@@ -60,7 +60,7 @@ export interface DBData {
 - **脏表级原子落库**：`SqliteStore.write()`（`electron/storage/sqliteStore.ts`）对各集合序列化行做 SHA-256 摘要比对，仅在单个同步事务内重写发生变更的集合（`DELETE + 批量 INSERT`），未改动集合零 SQL 写入；任一步异常整体回滚。
 - **语义微差**：SQLite 路径下 `db:read` 返回的 DBData 恒为 26 键全集（空集合为空数组、`journals` 为 `{}`、`settings` 缺席时为 undefined）；JSON 回退路径下从未写入的可缺省键保持缺席。渲染端 `ensureArray` 补齐使两种形状对页面等价。
 - 机器级备份口径：SQLite 保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库为单个自洽文件；应用内正式备份支持完整 `.zip` 备份包（`electron/backup/backupService.ts` 通过 `db.backup()` 生成热快照，附带 Notes 工作区、`<userData>/media` 托管媒体 `media/*`、安全偏好与 `manifest.json` SHA-256 摘要）与 `.json` 整库快照。
-- 本地软删除与规范化语义：`deletedAt` / `updatedAt` 字段以及 `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts` 仅作为本地软删除过滤、回收与字段规范化工具使用（`normalizeDietRecord` 等同时负责卡路里等数值的非负整数归一化）。
+- 本地软删除与规范化语义：`deletedAt` / `updatedAt` 字段以及 `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`、`src/shared/sleepSanitize.ts` 仅作为本地软删除过滤、回收与字段规范化工具使用（`normalizeDietRecord` 归一化卡路里等非负整数，`normalizeSleepRecord` 与 `sleepImport` 统一通过 `sanitizeSleepMemo` / `sanitizeSleepDurationMinutes` / `sanitizeSleepLatencyForDuration` 清洗睡眠记录；`waterModel` 统一封顶单日 `MAX_WATER_AMOUNT_ML = 20_000` 并抛出 `WaterDailyLimitExceededError`；`habits` 统一要求 `MIN_HABIT_GOAL = 0.01`）。
 
 ## 2. 高频业务模型
 

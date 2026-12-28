@@ -11,6 +11,7 @@ import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { isActiveSyncEntity, isSoftDeleted } from '../../../utils/syncFilters';
+import { resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
 import { CORE_MEAL_TYPES } from './healthMetrics';
 import { HEALTH_RECORD_SCROLL_TOP_EVENT } from './HealthRecordScene';
 import { FEELING_LABELS, MEAL_LABELS } from '../../../constants/diet';
@@ -273,13 +274,21 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
       ));
       const nowIso = new Date().toISOString();
 
+      const mergedIcons = icons.length > 0
+        ? icons
+        : (existingFavorite ? resolveDietFavoriteIcons(existingFavorite) : []);
+      const mergedTags = record.tags && record.tags.length > 0
+        ? record.tags
+        : (existingFavorite?.tags ?? record.tags);
+      const mergedFeeling = record.feeling ?? existingFavorite?.feeling;
+
       const result = await saveDietFavorite(
         {
           id: existingFavorite?.id ?? uuidv4(),
           name: existingFavorite?.name ?? record.name.trim(),
-          icons,
-          tags: record.tags,
-          feeling: record.feeling,
+          icons: mergedIcons,
+          tags: mergedTags,
+          feeling: mergedFeeling,
           createdAt: existingFavorite?.createdAt ?? nowIso,
           updatedAt: existingFavorite?.updatedAt ?? nowIso,
           deletedAt: null,

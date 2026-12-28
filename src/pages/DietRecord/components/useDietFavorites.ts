@@ -251,17 +251,28 @@ export const useDietFavorites = ({
         return;
       }
 
-      await saveDietFavorite({
-        ...favorite,
-        icons: resolveDietFavoriteIcons(favorite),
-        name: nextName,
-      });
+      const nowIso = new Date().toISOString();
+      await saveDietFavorite(
+        {
+          ...favorite,
+          icons: resolveDietFavoriteIcons(favorite),
+          name: nextName,
+        },
+        nowIso,
+        { rejectIfDeleted: true, rejectIfDuplicateName: true },
+      );
       message.success('常吃已重命名');
       setRenamingId(null);
       setRenameValue('');
     } catch (error) {
       if (isDietFavoriteDuplicateNameError(error)) {
         showToast('这道菜已经在常吃列表里了');
+        return;
+      }
+      if (error instanceof Error && error.message.includes('已被删除')) {
+        showToast('该常吃项已被删除');
+        setRenamingId(null);
+        setRenameValue('');
         return;
       }
       console.error('Failed to rename diet favorite:', error);

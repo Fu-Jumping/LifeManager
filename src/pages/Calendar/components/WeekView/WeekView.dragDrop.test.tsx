@@ -1,4 +1,4 @@
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
@@ -653,5 +653,73 @@ describe('WeekView native drag contracts', () => {
     };
     const narrowedSessions = resolveActiveCourseSessionsForWeek([narrowedWeekCourse] as any, week1Days, 1, [staleException] as any, semester as any);
     expect(narrowedSessions).toHaveLength(0);
+  });
+
+  it('LM-081 (Q9): renders 次日 label on drag-over preview ghost when range crosses midnight or dayStartHour', () => {
+    const data = buildData();
+    data.settings = { schedule: { startHour: 0, endHour: 24, startOfWeek: 1, dayStartHour: 4 } };
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={0}
+        endHour={24}
+        dayStartHour={4}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const lane = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"]')
+      ?? container.querySelector<HTMLElement>('[data-date="2026-05-04"].cal-lane')
+      ?? container.querySelector<HTMLElement>('.cal-col-body[data-date="2026-05-04"]');
+    expect(lane).not.toBeNull();
+    vi.spyOn(lane!, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      left: 0,
+      right: 120,
+      bottom: 24 * 52,
+      width: 120,
+      height: 24 * 52,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // 23:00 拖入 120 分钟 -> 跨午夜到次日 01:00
+    act(() => {
+      const dragEvent = new MouseEvent('dragover', {
+        bubbles: true,
+        cancelable: true,
+        clientY: 23 * 52,
+      });
+      Object.defineProperty(dragEvent, 'dataTransfer', {
+        value: buildDataTransfer('timed-task', 120),
+      });
+      lane!.dispatchEvent(dragEvent);
+    });
+
+    const ghost = container.querySelector('.cal-ghost.is-drop');
+    expect(ghost).not.toBeNull();
+    expect(ghost?.textContent).toContain('次日');
+    expect(ghost?.textContent).toContain('跨夜');
+
+    // 03:00 拖入 120 分钟 -> 跨越用户设定的换日时间 04:00 到 05:00
+    act(() => {
+      const switchEvent = new MouseEvent('dragover', {
+        bubbles: true,
+        cancelable: true,
+        clientY: 3 * 52,
+      });
+      Object.defineProperty(switchEvent, 'dataTransfer', {
+        value: buildDataTransfer('timed-task', 120),
+      });
+      lane!.dispatchEvent(switchEvent);
+    });
+
+    const switchGhost = container.querySelector('.cal-ghost.is-drop');
+    expect(switchGhost?.textContent).toContain('次日');
   });
 });

@@ -229,4 +229,50 @@ describe('weekly review commands', () => {
       completionRate: 66,
     });
   });
+
+  it('LM-085: rejects invalid date ranges and does not reuse a deleted review from a different week', async () => {
+    const deletedOtherWeek: WeeklyReview = {
+      id: 'review-other-week',
+      startDate: '2026-03-02',
+      endDate: '2026-03-08',
+      content: 'Deleted old week',
+      nextWeekPlan: '',
+      statsSnapshot: { totalFocusMinutes: 0, completedTasks: 0, completionRate: 0 },
+      createdAt: '2026-03-02T08:00:00.000Z',
+      updatedAt: '2026-03-08T08:00:00.000Z',
+      deletedAt: '2026-03-09T08:00:00.000Z',
+    };
+    let store: WeeklyReview[] = [deletedOtherWeek];
+    const commands = createWeeklyReviewCommands({
+      weeklyReviewRepository: {
+        readAll: async () => store,
+        writeAll: async (reviews) => {
+          store = reviews;
+          return reviews;
+        },
+      },
+      createId: () => 'review-new-week',
+    });
+
+    await expect(
+      commands.saveWeeklyReview({ startDate: '2026-03-15', endDate: '2026-03-09', content: 'bad range' }),
+    ).rejects.toThrow();
+    await expect(
+      commands.saveWeeklyReview({ startDate: '2026-02-30', endDate: '2026-03-05', content: 'bad date' }),
+    ).rejects.toThrow();
+
+    const saved = await commands.saveWeeklyReview(
+      {
+        id: 'review-other-week',
+        startDate: '2026-03-09',
+        endDate: '2026-03-15',
+        content: 'New week content',
+      },
+      '2026-03-15T10:00:00.000Z',
+      { rejectIfDeleted: true },
+    );
+    expect(saved.created).toBe(true);
+    expect(saved.review.id).toBe('review-new-week');
+    expect(saved.review.deletedAt).toBeNull();
+  });
 });

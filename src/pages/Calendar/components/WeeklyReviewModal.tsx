@@ -593,11 +593,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     goal: h.goal,
                     unit: h.unit,
                     color: h.color,
-                    dailyChecks: weekDates.map((d) => (
-                        d <= effectiveEndStr
-                        && isHabitDueOnDate(h, d, resolvedDayStartHour)
-                        && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
-                    )),
+                    dailyChecks: weekDates.map((d) => {
+                        const hasRecord = Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`));
+                        return (
+                            d <= effectiveEndStr
+                            && isHabitDueOnDate(h, d, resolvedDayStartHour, { respectCreatedAt: true, hasRecord })
+                            && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
+                        );
+                    }),
                 };
             })
             .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
@@ -1075,10 +1078,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 goal: h.goal,
                 unit: h.unit,
                 color: h.color,
-                dailyChecks: lastWeekDates.map((d) => (
-                    isHabitDueOnDate(h, d, resolvedDayStartHour)
-                    && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
-                )),
+                dailyChecks: lastWeekDates.map((d) => {
+                    const hasRecord = Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`));
+                    return (
+                        isHabitDueOnDate(h, d, resolvedDayStartHour, { respectCreatedAt: true, hasRecord })
+                        && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
+                    );
+                }),
             };
         }).sort((a, b) => b.completedDays - a.completedDays);
 
@@ -1785,6 +1791,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 username={data?.settings?.general?.username || '用户'}
                                 dayStartHour={resolvedDayStartHour}
                                 startOfWeek={resolvedStartOfWeek}
+                                logicalToday={logicalToday.format('YYYY-MM-DD')}
                             />
                         ) : (
                             <WeeklySummaryExportComponent
@@ -1811,6 +1818,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 username={data?.settings?.general?.username || '用户'}
                                 dayStartHour={resolvedDayStartHour}
                                 startOfWeek={resolvedStartOfWeek}
+                                logicalToday={logicalToday.format('YYYY-MM-DD')}
                             />
                         )}
                     </div>

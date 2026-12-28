@@ -3,6 +3,7 @@ import {
   MAX_WATER_AMOUNT_ML,
   MAX_WATER_GOAL_ML,
   MIN_WATER_GOAL_ML,
+  normalizeDailyWaterRecord,
   restoreWaterIntakeToRecords,
   setWaterGoalOnRecords,
   softDeleteWaterIntakeFromRecords,
@@ -707,6 +708,27 @@ export const createWellnessWriteTools = (
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const amount = args.amount as number;
       const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
+      const existingDay = (snapshot.waterRecords ?? []).find((r) => r.date === date && !r.deletedAt);
+      const existingAmount = existingDay
+        ? normalizeDailyWaterRecord(existingDay, defaultGoal).amount
+        : 0;
+      const incomingIntakeId = typeof args.intakeId === 'string' ? args.intakeId.trim() : '';
+      const existingIntakeAmount = incomingIntakeId && existingDay
+        ? (existingDay.intakes ?? [])
+            .filter((item) => !item.deletedAt && item.intakeId === incomingIntakeId)
+            .reduce((sum, item) => sum + (Number.isFinite(item.amount) && item.amount > 0 ? Math.round(item.amount) : 0), 0)
+        : 0;
+      const effectiveBaseAmount = Math.max(0, existingAmount - existingIntakeAmount);
+      if (effectiveBaseAmount + Math.round(amount) > MAX_WATER_AMOUNT_ML) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `单日饮水量不能超过 ${MAX_WATER_AMOUNT_ML} mL（当前已记 ${existingAmount} mL）`,
+            true,
+          ),
+        };
+      }
 
       return {
         ok: true,

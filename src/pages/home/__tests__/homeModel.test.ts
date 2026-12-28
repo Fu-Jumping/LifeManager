@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import { buildHomeV1FixtureDb } from '../../../test/homeV1Fixture';
 import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 import { buildHomeDuration, buildHomeSummaryModel, buildTaskDateLabel, isHabitDueOnDate } from '../homeModel';
+import { countMarkdownVisibleChars } from '../../../utils/markdownPlainText';
 
 const today = () => dayjs().format('YYYY-MM-DD');
 
@@ -107,7 +108,7 @@ describe('homeModel', () => {
     const data = buildHomeV1FixtureDb();
     const model = buildHomeSummaryModel(data, today());
     expect(model.journal.value).toContain('亲爱的付老师');
-    expect(model.journal.chars).toBe(data.journals[today()].lifeLog.length);
+    expect(model.journal.chars).toBe(countMarkdownVisibleChars(data.journals[today()].lifeLog));
     expect(model.journal.updatedLabel).toBe('13:00');
   });
 
@@ -522,5 +523,29 @@ describe('homeModel', () => {
       diet: { dailyWaterGoal: 100 },
     };
     expect(buildHomeSummaryModel(lowGoalData, today()).diet.waterGoal).toBe(500);
+  });
+
+  it('LM-079 (Q8) & LM-086: counts markdown visible chars and respects habit createdAt when checking due dates', () => {
+    const mdData = buildHomeV1FixtureDb();
+    mdData.journals[today()] = {
+      ...mdData.journals[today()],
+      lifeLog: '**加粗**',
+    };
+    expect(buildHomeSummaryModel(mdData, today()).journal.chars).toBe(2);
+
+    const midWeekHabit = {
+      id: 'h-midweek',
+      title: '周中新建习惯',
+      type: 'boolean' as const,
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' as const },
+      archived: false,
+      createdAt: '2026-05-06T08:00:00.000Z',
+      updatedAt: '2026-05-06T08:00:00.000Z',
+    };
+    expect(isHabitDueOnDate(midWeekHabit, '2026-05-05', 0, { respectCreatedAt: true, hasRecord: false })).toBe(false);
+    expect(isHabitDueOnDate(midWeekHabit, '2026-05-05', 0, { respectCreatedAt: true, hasRecord: true })).toBe(true);
+    expect(isHabitDueOnDate(midWeekHabit, '2026-05-06', 0, { respectCreatedAt: true, hasRecord: false })).toBe(true);
   });
 });

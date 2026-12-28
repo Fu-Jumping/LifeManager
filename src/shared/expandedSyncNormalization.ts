@@ -1,5 +1,10 @@
 import { mergeWaterRecords, normalizeDailyWaterRecord } from '../commands/waterModel';
 import { isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
+import {
+  sanitizeSleepDurationMinutes,
+  sanitizeSleepLatencyForDuration,
+  sanitizeSleepMemo,
+} from './sleepSanitize';
 import type {
   Course,
   CourseException,
@@ -240,19 +245,17 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
   const createdAt = record.createdAt ?? toDayStartIso(record.date);
   const updatedAt = record.updatedAt ?? createdAt;
   const source = isSleepRecordSource(record.source) ? record.source : 'manual';
+  const duration = sanitizeSleepDurationMinutes(record.duration);
   return omitUndefinedFields({
     id: normalizeEntityId(record.id) ?? '',
     date: record.date ?? '1970-01-01',
     bedTime: record.bedTime ?? '00:00',
     wakeTime: record.wakeTime ?? '00:00',
-    duration:
-      typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration >= 0
-        ? Math.round(record.duration)
-        : 0,
+    duration,
     quality: normalizeOptionalScale1To5(record.quality) ?? 3,
     tags: Array.isArray(record.tags) ? record.tags : [],
-    memo: record.memo,
-    sleepLatencyMinutes: normalizeOptionalNonNegativeInteger(record.sleepLatencyMinutes),
+    memo: sanitizeSleepMemo(record.memo),
+    sleepLatencyMinutes: sanitizeSleepLatencyForDuration(record.sleepLatencyMinutes, duration),
     nightAwakenings: normalizeOptionalNonNegativeInteger(record.nightAwakenings),
     wakeEnergy: normalizeOptionalWakeEnergy(record.wakeEnergy),
     naps: Array.isArray(record.naps)

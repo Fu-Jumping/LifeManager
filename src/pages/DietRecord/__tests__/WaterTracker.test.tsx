@@ -5,6 +5,7 @@ import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DailyWater, WaterIntake } from '../../../types';
 import { DB_UPDATED_EVENT } from '../../../services/db';
+import { WaterDailyLimitExceededError } from '../../../commands/waterModel';
 import WaterTracker from '../components/WaterTracker';
 import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
@@ -1103,5 +1104,63 @@ describe('WaterTracker（原型水面板）', () => {
     const hydratedPanel = await waitForHydrated();
     expect(hydratedPanel.textContent).toContain('400');
     expect(screen.getByTestId('water-quick-200')).not.toBeDisabled();
+  });
+
+  it('LM-072 & LM-073: refetches after external DB update during in-flight mutation and surfaces daily water cap message', async () => {
+    const targetDate = dateFor(30);
+    let releaseAdd!: () => void;
+    addWaterIntakeMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseAdd = () => resolve({
+          record: waterRecord(targetDate, { amount: 200 }),
+          intake: intake({ amount: 200 }),
+        });
+      }),
+    );
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [waterRecord(targetDate, { amount: 0, intakes: [] })],
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={targetDate} todayText={targetDate} dayStartHour={0} />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitForHydrated();
+
+    const callsBefore = getDBMock.mock.calls.length;
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 在途写入期间收到外部 DB_UPDATED_EVENT（如 AI 刚记录了另一杯水）
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [waterRecord(targetDate, { amount: 500, intakes: [intake({ intakeId: 'ext-1', amount: 500 })] })],
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'waterRecords' } }));
+    });
+
+    await act(async () => {
+      releaseAdd();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(getDBMock.mock.calls.length).toBeGreaterThan(callsBefore + 1);
+      expect(screen.getByTestId('water-tracker').textContent).toContain('500');
+    });
+
+    // LM-073: 超出单日上限 20,000 mL 时展示明确提示
+    addWaterIntakeMock.mockRejectedValueOnce(new WaterDailyLimitExceededError(20_000));
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('单日饮水量不能超过 20000 mL');
+    });
   });
 });

@@ -453,4 +453,45 @@ describe('calendar commands', () => {
     // 写调休记录失败后，课程必须恢复为修改前的时间 08:00
     expect(state.courses[0]?.schedule[0]?.startTime).toBe('08:00');
   });
+
+  it('LM-085: rejects blank course names and malformed schedule slots in saveCourse', async () => {
+    const { repo } = createInMemoryCalendarRepo({
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+    const baseCourse: Course = {
+      id: 'c-invalid',
+      name: '编译原理',
+      color: '#1677ff',
+      schedule: [
+        { id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 16 },
+      ],
+      semesterId: 'sem-1',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    await expect(commands.saveCourse({ ...baseCourse, name: '   ' })).rejects.toThrow();
+    await expect(
+      commands.saveCourse({
+        ...baseCourse,
+        schedule: [{ ...baseCourse.schedule[0], dayOfWeek: 8 }],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      commands.saveCourse({
+        ...baseCourse,
+        schedule: [{ ...baseCourse.schedule[0], startTime: '10:00', endTime: '09:00' }],
+      }),
+    ).rejects.toThrow();
+    await expect(
+      commands.saveCourse({
+        ...baseCourse,
+        schedule: [{ ...baseCourse.schedule[0], weekType: 'invalid' as 'all' }],
+      }),
+    ).rejects.toThrow();
+  });
 });

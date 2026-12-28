@@ -240,6 +240,13 @@ export const compareSleepRecordPriority = (
     return candidateValid - incumbentValid;
   }
 
+  // Q10 (LM-076): 同日有效性相同层级下优先保留 manual 手动记录
+  const candidateManual = (candidate.source ?? 'manual') === 'manual' ? 1 : 0;
+  const incumbentManual = (incumbent.source ?? 'manual') === 'manual' ? 1 : 0;
+  if (candidateManual !== incumbentManual) {
+    return candidateManual - incumbentManual;
+  }
+
   const candidateUpdated = candidate.updatedAt ?? '';
   const incumbentUpdated = incumbent.updatedAt ?? '';
   const recencyDiff = candidateUpdated.localeCompare(incumbentUpdated);
@@ -713,7 +720,14 @@ export const calculateSleepTrendMetricsFromRecords = (
     .filter((value): value is number => value !== null);
   const wakeEnergyValues = relevantRecords
     .map((record) => record.wakeEnergy)
-    .filter((value): value is NonNullable<SleepRecord['wakeEnergy']> => value !== undefined && Number.isFinite(value));
+    .filter(
+      (value): value is NonNullable<SleepRecord['wakeEnergy']> =>
+        typeof value === 'number'
+        && Number.isFinite(value)
+        && Number.isInteger(value)
+        && value >= 1
+        && value <= 5,
+    );
   const totalNightMinutes = netDurations.reduce((sum, value) => sum + value, 0);
   const totalNapMinutes = relevantRecords.reduce(
     (sum, record) => sum + resolveTotalNapDurationMinutes(record),

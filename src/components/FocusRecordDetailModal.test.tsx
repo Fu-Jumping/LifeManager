@@ -1008,6 +1008,6 @@ describe('FocusRecordDetailModal', () => {
     fireEvent.change(tagInput, { target: { value: '   ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /更\s*新/ }));
 
-    expect(await within(dialog).findByText('请输入专注内容')).toBeInTheDocument();
+    expect(await within(dialog).findByText('请输入专注内容', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 });

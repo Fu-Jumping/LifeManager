@@ -577,4 +577,66 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
 
     expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年5月1日');
   });
+
+  it('LM-075: excludes days before habit createdAt from weekly completion rate unless recorded', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 8, 12, 0, 0));
+
+    (window as any).__test_db__.habits = [
+      {
+        id: 'h-midweek',
+        title: '周中新建习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-05-06T08:00:00.000Z',
+        updatedAt: '2026-05-06T08:00:00.000Z',
+      },
+    ];
+    (window as any).__test_db__.habitRecords = [
+      {
+        id: 'r-0506',
+        habitId: 'h-midweek',
+        date: '2026-05-06',
+        value: 1,
+        completed: true,
+        createdAt: '2026-05-06T09:00:00.000Z',
+        updatedAt: '2026-05-06T09:00:00.000Z',
+      },
+      {
+        id: 'r-0507',
+        habitId: 'h-midweek',
+        date: '2026-05-07',
+        value: 1,
+        completed: true,
+        createdAt: '2026-05-07T09:00:00.000Z',
+        updatedAt: '2026-05-07T09:00:00.000Z',
+      },
+      {
+        id: 'r-0508',
+        habitId: 'h-midweek',
+        date: '2026-05-08',
+        value: 1,
+        completed: true,
+        createdAt: '2026-05-08T09:00:00.000Z',
+        updatedAt: '2026-05-08T09:00:00.000Z',
+      },
+    ];
+
+    render(
+      <AntdApp>
+        <HabitTracker active />
+      </AntdApp>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 本周为 5/4–5/10（7 天），但习惯 5/6 才创建 -> 分母应为 5 天（5/6–5/10）而非 7 天，即 3 / 5（60%）
+    expect(screen.getAllByText(/3 \/ 5/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/60/).length).toBeGreaterThan(0);
+  });
 });

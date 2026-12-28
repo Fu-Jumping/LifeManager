@@ -154,4 +154,41 @@ describe('WeeklySummaryExport', () => {
 
     expect(screen.getByText('2026 - 2027 年')).toBeInTheDocument();
   });
+
+  it('LM-078: uses logicalToday to clamp future endDate on exported progress project cards', () => {
+    render(
+      <WeeklySummaryExport
+        startDate="2026-05-04"
+        endDate="2026-05-10"
+        logicalToday="2026-05-06"
+        stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+        dailyFocus={[]}
+        tagDistribution={[]}
+        habits={[]}
+        reviewContent=""
+        nextWeekPlan=""
+        progressTasks={[
+          {
+            id: 'proj-future',
+            title: '复习高数',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-05-04',
+            endDate: '2026-05-10',
+            createdAt: '2026-05-04T00:00:00.000Z',
+            updatedAt: '2026-05-06T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 7, unit: '天', currentCount: 3 },
+            projectMeta: { kind: 'stage', status: 'in_progress' },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('复习高数')).toBeInTheDocument();
+    // 截止日 2026-05-10 晚于 logicalToday(2026-05-06)，不得显示逾期文案
+    expect(screen.queryByText(/逾期/)).not.toBeInTheDocument();
+    expect(screen.getByText('2026-05-04 ~ 2026-05-10')).toBeInTheDocument();
+  });
 });

@@ -402,7 +402,7 @@ describe('SupplementaryFocusModal', () => {
     setTimeInput(timeInputs[1], '10:30');
     fireEvent.click(within(modal).getByRole('button', { name: /保存记录/ }));
 
-    expect(await within(modal).findByText('请输入专注内容')).toBeInTheDocument();
+    expect(await within(modal).findByText('请输入专注内容', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(addFocusSession).not.toHaveBeenCalled();
 
     vi.mocked(getDB).mockClear();

@@ -33,6 +33,7 @@ import boardSleepAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2A
 import boardMoodAsset from '../../../assets/home-v1/cards/img1F970SmilingFaceWithHearts1024Px01021.png';
 import boardSleepChartAsset from '../../../assets/decarding/sleep.png';
 import SleepQuickAdjust, { type SleepQuickAdjustPatch } from './SleepQuickAdjust';
+import { MAX_SLEEP_MEMO_LENGTH, sanitizeSleepMemo } from '../../../shared/sleepSanitize';
 import { useHealthToast } from './HealthToastContext';
 import { useHealthCsvImport } from './HealthCsvContext';
 import {
@@ -197,7 +198,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     clearRendererDirty('sleep-health');
     if (pendingMemo) {
       const nowIso = new Date().toISOString();
-      const nextMemo = pendingMemo.value.trim() || undefined;
+      const nextMemo = sanitizeSleepMemo(pendingMemo.value);
       const base =
         pendingRecordRef.current
         && pendingRecordRef.current.id === pendingMemo.record.id
@@ -321,7 +322,20 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     if (prev.date === selectedDateText && prev.id === nextId) {
       return;
     }
+    const isInitialHydrationForSameDate = (
+      prev.date === selectedDateText
+      && prev.id === undefined
+      && nextId !== undefined
+    );
     prevMemoContextRef.current = { date: selectedDateText, id: nextId };
+    if (
+      isInitialHydrationForSameDate
+      && pendingMemoRef.current
+      && pendingMemoRef.current.record.date === selectedDateText
+      && pendingMemoRef.current.record.id === nextId
+    ) {
+      return;
+    }
     window.clearTimeout(memoTimerRef.current);
     memoTimerRef.current = 0;
     const pendingMemo = pendingMemoRef.current;
@@ -332,14 +346,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       pendingMemo
       && (pendingMemo.record.date !== selectedDateText || pendingMemo.record.id !== nextId)
     ) {
-      const nextMemo = pendingMemo.value.trim() || undefined;
+      const nextMemo = sanitizeSleepMemo(pendingMemo.value);
       const base =
         pendingRecordRef.current
         && pendingRecordRef.current.id === pendingMemo.record.id
         && pendingRecordRef.current.date === pendingMemo.record.date
           ? pendingRecordRef.current
           : pendingMemo.record;
-      const prevMemo = base.memo?.trim() || undefined;
+      const prevMemo = sanitizeSleepMemo(base.memo);
       if (nextMemo !== prevMemo) {
         commitSleepPatchRef.current({ memo: nextMemo }, base);
       }
@@ -354,7 +368,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     if (memoDraftRef.current !== null && memoDraftRef.current !== lastCommittedDraftRef.current) {
       return;
     }
-    const incomingMemo = selectedRecord?.memo?.trim() || undefined;
+    const incomingMemo = sanitizeSleepMemo(selectedRecord?.memo);
     const echo = lastCommittedEchoRef.current;
     if (echo && echo.recordId === selectedRecord?.id && echo.memo === incomingMemo) {
       return;
@@ -377,14 +391,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       memoTimerRef.current = 0;
       const pendingMemo = pendingMemoRef.current;
       pendingMemoRef.current = null;
-      const nextMemo = pendingMemo.value.trim() || undefined;
+      const nextMemo = sanitizeSleepMemo(pendingMemo.value);
       const base =
         pendingRecordRef.current
         && pendingRecordRef.current.id === pendingMemo.record.id
         && pendingRecordRef.current.date === pendingMemo.record.date
           ? pendingRecordRef.current
           : pendingMemo.record;
-      const prevMemo = base.memo?.trim() || undefined;
+      const prevMemo = sanitizeSleepMemo(base.memo);
       lastCommittedDraftRef.current = null;
       lastCommittedEchoRef.current = null;
       if (nextMemo !== prevMemo) {
@@ -461,7 +475,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const commitMemo = useCallback((value: string, targetRecord?: SleepRecord, clearDraft = false) => {
     pendingMemoRef.current = null;
     const base = targetRecord ?? selectedRecord;
-    const normalized = value.trim() || undefined;
+    const normalized = sanitizeSleepMemo(value);
     if (clearDraft) {
       lastCommittedDraftRef.current = null;
       lastCommittedEchoRef.current = null;
@@ -856,18 +870,20 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               <span>睡前 / 梦境一句话</span>
               <input
                 type="text"
+                maxLength={MAX_SLEEP_MEMO_LENGTH}
                 data-testid="sleep-note-input"
                 value={memoDraft ?? (record.memo ?? '')}
                 placeholder="例如：睡前读了 20 分钟书，睡得比较沉"
                 onChange={(event) => handleMemoChange(event.target.value)}
                 onBlur={() => {
-                  if (memoDraft === null) return;
+                  const currentDraft = memoDraftRef.current;
+                  if (currentDraft === null) return;
                   window.clearTimeout(memoTimerRef.current);
                   memoTimerRef.current = 0;
-                  const nextMemo = memoDraft.trim() || undefined;
-                  const prevMemo = record.memo?.trim() || undefined;
+                  const nextMemo = sanitizeSleepMemo(currentDraft);
+                  const prevMemo = sanitizeSleepMemo(record.memo);
                   if (nextMemo !== prevMemo) {
-                    commitMemo(memoDraft, undefined, true);
+                    commitMemo(currentDraft, undefined, true);
                   } else {
                     pendingMemoRef.current = null;
                     lastCommittedDraftRef.current = null;
@@ -877,13 +893,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 onKeyDown={(event) => {
                   if (isImeComposingEvent(event)) return;
                   if (event.key === 'Enter') {
-                    if (memoDraft === null) return;
+                    const currentDraft = memoDraftRef.current;
+                    if (currentDraft === null) return;
                     window.clearTimeout(memoTimerRef.current);
                     memoTimerRef.current = 0;
-                    const nextMemo = memoDraft.trim() || undefined;
-                    const prevMemo = record.memo?.trim() || undefined;
+                    const nextMemo = sanitizeSleepMemo(currentDraft);
+                    const prevMemo = sanitizeSleepMemo(record.memo);
                     if (nextMemo !== prevMemo) {
-                      commitMemo(memoDraft, undefined, true);
+                      commitMemo(currentDraft, undefined, true);
                     } else {
                       pendingMemoRef.current = null;
                       lastCommittedDraftRef.current = null;

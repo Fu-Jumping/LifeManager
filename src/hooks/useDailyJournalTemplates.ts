@@ -33,6 +33,9 @@ export const useDailyJournalTemplates = (
   const [lastError, setLastError] = useState<string | null>(null);
   const migratedRef = useRef(false);
   const mountedRef = useRef(true);
+  const saveSeqRef = useRef(0);
+  const lastPersistedStoreRef = useRef<JournalTemplateStore>(store);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -47,6 +50,7 @@ export const useDailyJournalTemplates = (
     if (externalSettingsTemplates === undefined && skipInitialLoad) return;
     if (externalSettingsTemplates) {
       const { store: resolved, needsDbMigration } = resolveJournalTemplateStore(externalSettingsTemplates);
+      lastPersistedStoreRef.current = resolved;
       setStore(resolved);
       if (needsDbMigration && !migratedRef.current) {
         migratedRef.current = true;
@@ -60,6 +64,7 @@ export const useDailyJournalTemplates = (
     }
     if (skipInitialLoad) {
       const { store: resolved, needsDbMigration } = resolveJournalTemplateStore(null);
+      lastPersistedStoreRef.current = resolved;
       setStore(resolved);
       if (needsDbMigration && !migratedRef.current) {
         migratedRef.current = true;
@@ -78,6 +83,7 @@ export const useDailyJournalTemplates = (
       if (!mountedRef.current) return;
       const persisted = db?.settings?.dailySummary?.journalTemplates;
       const { store: resolved, needsDbMigration } = resolveJournalTemplateStore(persisted);
+      lastPersistedStoreRef.current = resolved;
       setStore(resolved);
       if (needsDbMigration && !migratedRef.current) {
         migratedRef.current = true;
@@ -112,7 +118,9 @@ export const useDailyJournalTemplates = (
       }
       const nextSettings = custom.detail?.value as DBData['settings'] | undefined;
       if (nextSettings?.dailySummary?.journalTemplates) {
-        setStore(loadJournalTemplateStore(nextSettings.dailySummary.journalTemplates));
+        const nextStore = loadJournalTemplateStore(nextSettings.dailySummary.journalTemplates);
+        lastPersistedStoreRef.current = nextStore;
+        setStore(nextStore);
       } else {
         void loadAndMaybeMigrate();
       }
@@ -121,6 +129,7 @@ export const useDailyJournalTemplates = (
     const handleLocalTemplatesChanged = (event: Event) => {
       const custom = event as CustomEvent<JournalTemplateStore>;
       if (custom.detail && Array.isArray(custom.detail.customTemplates)) {
+        lastPersistedStoreRef.current = custom.detail;
         setStore(custom.detail);
       } else {
         void loadAndMaybeMigrate();
@@ -148,31 +157,46 @@ export const useDailyJournalTemplates = (
 
   const saveStore = useCallback(async (nextStore: JournalTemplateStore): Promise<boolean> => {
     setLastError(null);
-    const previousStore = store;
+    const seq = ++saveSeqRef.current;
     setStore(nextStore);
-    const result = await persistJournalTemplateStore(nextStore);
-    if (!result.ok) {
-      if (mountedRef.current) {
-        setStore(previousStore);
-        setLastError(toAppUserFriendlyError(result.error, '模板保存失败，请稍后重试'));
+    const run = saveQueueRef.current.then(async () => {
+      const result = await persistJournalTemplateStore(nextStore);
+      if (!result.ok) {
+        if (mountedRef.current && saveSeqRef.current === seq) {
+          setStore(lastPersistedStoreRef.current);
+          setLastError(toAppUserFriendlyError(result.error, '模板保存失败，请稍后重试'));
+        }
+        return false;
       }
-      return false;
-    }
-    if (mountedRef.current) {
-      setStore(result.store);
-    }
-    return true;
-  }, [store]);
+      lastPersistedStoreRef.current = result.store;
+      if (mountedRef.current && saveSeqRef.current === seq) {
+        setStore(result.store);
+      }
+      return true;
+    });
+    saveQueueRef.current = run.then(() => undefined, () => undefined);
+    return run;
+  }, []);
 
   const saveStoreSyncFallback = useCallback((nextStore: JournalTemplateStore): boolean => {
     const ok = saveJournalTemplateStore(nextStore);
     if (ok) {
+      const seq = ++saveSeqRef.current;
       setStore(nextStore);
-      void persistJournalTemplateStore(nextStore).then((res) => {
-        if (!res.ok && mountedRef.current) {
-          setLastError(toAppUserFriendlyError(res.error, '模板写入数据库失败'));
+      const run = saveQueueRef.current.then(async () => {
+        const res = await persistJournalTemplateStore(nextStore);
+        if (!res.ok) {
+          if (mountedRef.current && saveSeqRef.current === seq) {
+            setLastError(toAppUserFriendlyError(res.error, '模板写入数据库失败'));
+          }
+          return;
+        }
+        lastPersistedStoreRef.current = res.store;
+        if (mountedRef.current && saveSeqRef.current === seq) {
+          setStore(res.store);
         }
       });
+      saveQueueRef.current = run.then(() => undefined, () => undefined);
     }
     return ok;
   }, []);

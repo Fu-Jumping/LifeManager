@@ -15,6 +15,7 @@ import {
   normalizeDailyWaterRecord,
   normalizeWaterAmount,
   resolvePositiveWaterGoal,
+  WaterDailyLimitExceededError,
 } from '../../../commands/waterModel';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { updateUserSettings } from '../../../commands/settings';
@@ -333,8 +334,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       try {
         await performAddWater(targetDate, nextAmount, label);
       } catch (error) {
-        console.error(error);
-        showToast('记录失败');
+        if (error instanceof WaterDailyLimitExceededError) {
+          showToast(error.message);
+        } else {
+          console.error(error);
+          showToast('记录失败');
+        }
       }
     });
   };

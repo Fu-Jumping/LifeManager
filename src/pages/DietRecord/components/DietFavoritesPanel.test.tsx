@@ -140,6 +140,8 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     await waitFor(() => {
       expect(saveDietFavoriteMock).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'fav-1', name: '燕麦碗（改名）' }),
+        expect.any(String),
+        { rejectIfDeleted: true, rejectIfDuplicateName: true },
       );
     });
   });
@@ -448,6 +450,8 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
           name: '新版面条',
           icons: ['FaBowlRice'],
         }),
+        expect.any(String),
+        { rejectIfDeleted: true, rejectIfDuplicateName: true },
       );
     });
   });

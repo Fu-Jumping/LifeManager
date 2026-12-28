@@ -269,13 +269,27 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
   return { records, warnings };
 };
 
+import {
+  sanitizeSleepMemo,
+} from '../shared/sleepSanitize';
+
+export const MAX_SLEEP_CSV_ROWS = 5000;
+export const MAX_SLEEP_NAPS_PER_DAY = 12;
+
 const normalizeCsvHeaders = (rawHeaders: string[]): string[] => {
   const seenCounts = new Map<string, number>();
+  const usedNames = new Set<string>();
   return rawHeaders.map((raw, index) => {
     const base = raw.trim() || `列${index + 1}`;
-    const count = (seenCounts.get(base) ?? 0) + 1;
+    let count = (seenCounts.get(base) ?? 0) + 1;
+    let candidate = count === 1 ? base : `${base} (${count})`;
+    while (usedNames.has(candidate)) {
+      count += 1;
+      candidate = `${base} (${count})`;
+    }
     seenCounts.set(base, count);
-    return count === 1 ? base : `${base} (${count})`;
+    usedNames.add(candidate);
+    return candidate;
   });
 };
 
@@ -286,7 +300,15 @@ export const parseCsvTable = (csvText: string): ParsedCsvTable => {
   }
 
   const headers = normalizeCsvHeaders(records[0]);
-  const rows = records.slice(1).map((values) => {
+  const rawDataRows = records.slice(1);
+  const allWarnings = [...warnings];
+  const cappedRows = rawDataRows.length > MAX_SLEEP_CSV_ROWS
+    ? rawDataRows.slice(0, MAX_SLEEP_CSV_ROWS)
+    : rawDataRows;
+  if (rawDataRows.length > MAX_SLEEP_CSV_ROWS) {
+    allWarnings.push(`CSV 数据超过 ${MAX_SLEEP_CSV_ROWS} 行，已仅截取前 ${MAX_SLEEP_CSV_ROWS} 行解析（共 ${rawDataRows.length} 行）`);
+  }
+  const rows = cappedRows.map((values) => {
     const row: Record<string, string> = {};
     headers.forEach((header, headerIndex) => {
       row[header] = values[headerIndex] ?? '';
@@ -294,7 +316,7 @@ export const parseCsvTable = (csvText: string): ParsedCsvTable => {
     return row;
   });
 
-  return { headers, rows, warnings };
+  return { headers, rows, warnings: allWarnings };
 };
 
 const MIN_UNIX_SECONDS = 946_684_800; // 2000-01-01T00:00:00Z
@@ -629,7 +651,7 @@ const parseDraftRowsWithStats = (
       bedTime,
       wakeTime,
       quality,
-      memo: mapping.memo ? row[mapping.memo]?.trim() || undefined : undefined,
+      memo: mapping.memo ? sanitizeSleepMemo(row[mapping.memo]) : undefined,
       sleepLatencyMinutes: sanitizeSleepLatency(rawLatency, durationMinutes),
       nightAwakenings: parseOptionalNightAwakenings(
         mapping.nightAwakenings ? row[mapping.nightAwakenings] : undefined,
@@ -729,8 +751,12 @@ const mergeDeduplicatedNaps = (
   if (added.length === 0) {
     return { naps: existingNaps as SleepNapSession[] | undefined, changed: false };
   }
+  const merged = [...baseNaps, ...added].slice(0, MAX_SLEEP_NAPS_PER_DAY);
+  if (merged.length === baseNaps.length) {
+    return { naps: existingNaps as SleepNapSession[] | undefined, changed: false };
+  }
   return {
-    naps: [...baseNaps, ...added],
+    naps: merged,
     changed: true,
   };
 };
@@ -843,7 +869,7 @@ export const applySleepImportBatch = (
 
     const draft: SleepImportRowDraft = {
       ...rawDraft,
-      memo: rawDraft.memo?.trim() || undefined,
+      memo: sanitizeSleepMemo(rawDraft.memo),
       quality: sanitizeScaleValue(rawDraft.quality) as SleepQuality | undefined,
       sleepLatencyMinutes: sanitizeSleepLatency(rawDraft.sleepLatencyMinutes, draftDuration),
       nightAwakenings: sanitizeNightAwakenings(rawDraft.nightAwakenings),
@@ -875,6 +901,10 @@ export const applySleepImportBatch = (
         if (!dupNap.note && napSession.note) {
           dupNap.note = napSession.note;
         }
+        skipped += 1;
+        return;
+      }
+      if (existingGroup.naps.length >= MAX_SLEEP_NAPS_PER_DAY) {
         skipped += 1;
         return;
       }
@@ -999,7 +1029,9 @@ export const applySleepImportBatch = (
           : resolveDurationMinutes(existing.bedTime, existing.wakeTime));
       const existingLatency = existing.sleepLatencyMinutes;
       const nextLatency = (existingLatency !== undefined && existingLatency !== null)
-        ? existingLatency
+        ? (shouldSupplementNightSleep
+          ? sanitizeSleepLatency(existingLatency, existingDuration)
+          : existingLatency)
         : (draft !== null && draft.sleepLatencyMinutes !== undefined
           ? sanitizeSleepLatency(draft.sleepLatencyMinutes, existingDuration)
           : existingLatency);
@@ -1088,10 +1120,26 @@ export const applySleepImportBatch = (
       return;
     }
 
-    const nextNaps = (existing.naps && existing.naps.length > 0 && draftNaps.length === 0)
+    const incomingSources = new Set(draftNaps.map((nap) => nap.source ?? draft.source ?? 'import-mapped'));
+    const existingNapsList = Array.isArray(existing.naps) ? existing.naps : [];
+    const preservedOtherSourceNaps = existingNapsList.filter(
+      (exNap) => !incomingSources.has(exNap.source ?? existing.source ?? 'import-mapped'),
+    );
+    const sameSourceExistingNaps = existingNapsList.filter(
+      (exNap) => incomingSources.has(exNap.source ?? existing.source ?? 'import-mapped'),
+    );
+    const preservedKeys = new Set(preservedOtherSourceNaps.map(buildNapDedupKey));
+    const reusedSameSource = draftNaps.length > 0
+      ? reuseExistingNapsForReimport(sameSourceExistingNaps, draftNaps)
+          .filter((nap) => !preservedKeys.has(buildNapDedupKey(nap)))
+      : [];
+    const nextNaps = (existingNapsList.length > 0 && draftNaps.length === 0)
       ? existing.naps
       : (draftNaps.length > 0
-        ? reuseExistingNapsForReimport(existing.naps, draftNaps)
+        ? [
+            ...preservedOtherSourceNaps,
+            ...reusedSameSource,
+          ].slice(0, MAX_SLEEP_NAPS_PER_DAY)
         : (existing.naps ?? []));
     const nextBedTime = draft.bedTime;
     const nextWakeTime = draft.wakeTime;

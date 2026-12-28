@@ -6,6 +6,7 @@ import {
 } from '../repositories/weeklyReviewRepository';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 export interface SaveWeeklyReviewInput {
   id?: string;
@@ -68,7 +69,10 @@ const resolveTargetReview = (
     (review) => isActiveReview(review) && isSameWeekRange(review, input),
   );
 
-  return activeSameWeek ?? reviewById;
+  if (activeSameWeek) {
+    return activeSameWeek;
+  }
+  return reviewById && isSameWeekRange(reviewById, input) ? reviewById : undefined;
 };
 
 export const createWeeklyReviewCommands = (
@@ -80,16 +84,26 @@ export const createWeeklyReviewCommands = (
   return {
     saveWeeklyReview: (input, nowIso = new Date().toISOString(), options) =>
       enqueueCollectionOp('weeklyReviews', async () => {
+        if (
+          !isValidCalendarDate(input.startDate)
+          || !isValidCalendarDate(input.endDate)
+          || input.startDate > input.endDate
+        ) {
+          throw new Error('周回顾日期范围无效');
+        }
         if (!deps.weeklyReviewRepository) {
           invalidateRawDbSnapshot();
         }
         const reviews = await repository.readAll();
-      const targetReview = resolveTargetReview(reviews, input);
-      if (options?.rejectIfDeleted && targetReview?.deletedAt) {
-        throw new Error('该周回顾已被删除');
-      }
-      const nextReview: WeeklyReview = {
-        id: targetReview?.id ?? input.id ?? createId(),
+        const targetReview = resolveTargetReview(reviews, input);
+        if (options?.rejectIfDeleted && targetReview?.deletedAt) {
+          throw new Error('该周回顾已被删除');
+        }
+        const conflictingOtherWeekId = !targetReview && input.id
+          ? reviews.some((review) => review.id === input.id && !isSameWeekRange(review, input))
+          : false;
+        const nextReview: WeeklyReview = {
+          id: targetReview?.id ?? (conflictingOtherWeekId ? createId() : (input.id ?? createId())),
         startDate: input.startDate,
         endDate: input.endDate,
         content: input.content,

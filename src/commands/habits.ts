@@ -56,18 +56,23 @@ export interface SoftDeleteHabitRecordResult {
   records: HabitRecord[];
 }
 
+export const MIN_HABIT_GOAL = 0.01;
+
 const normalizeHabitNumericValue = (value: number): number =>
   Math.round(value * 1_000_000) / 1_000_000;
 
-const isHabitGoalReached = (value: number, goal: number): boolean => value + 1e-9 >= goal;
+const isHabitGoalReached = (value: number, goal: number): boolean =>
+  Number.isFinite(goal) && goal > 0 && value + 1e-9 >= goal;
 
 const normalizeHabitGoal = (goal: unknown, type?: Habit['type']): number => {
   if (type === 'boolean') {
     return 1;
   }
-  return typeof goal === 'number' && Number.isFinite(goal) && goal > 0
-    ? normalizeHabitNumericValue(goal)
-    : 1;
+  if (typeof goal !== 'number' || !Number.isFinite(goal) || goal <= 0) {
+    return 1;
+  }
+  const normalized = normalizeHabitNumericValue(goal);
+  return normalized >= MIN_HABIT_GOAL ? normalized : 1;
 };
 
 export const createHabitCommands = (
@@ -367,9 +372,13 @@ export const createHabitCommands = (
             if (
               resolvedType !== 'boolean'
               && typeof habit.goal === 'number'
-              && (!Number.isFinite(habit.goal) || habit.goal > MAX_SAFE_PROGRESS_VALUE)
             ) {
-              throw new Error('习惯目标数值超出允许范围');
+              if (!Number.isFinite(habit.goal) || habit.goal > MAX_SAFE_PROGRESS_VALUE) {
+                throw new Error('习惯目标数值超出允许范围');
+              }
+              if (normalizeHabitNumericValue(habit.goal) < MIN_HABIT_GOAL) {
+                throw new Error(`目标数值不能小于 ${MIN_HABIT_GOAL}`);
+              }
             }
             const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
             const created = !existingHabit;
@@ -434,9 +443,13 @@ export const createHabitCommands = (
         if (
           resolvedType !== 'boolean'
           && typeof habit.goal === 'number'
-          && (!Number.isFinite(habit.goal) || habit.goal > MAX_SAFE_PROGRESS_VALUE)
         ) {
-          throw new Error('习惯目标数值超出允许范围');
+          if (!Number.isFinite(habit.goal) || habit.goal > MAX_SAFE_PROGRESS_VALUE) {
+            throw new Error('习惯目标数值超出允许范围');
+          }
+          if (normalizeHabitNumericValue(habit.goal) < MIN_HABIT_GOAL) {
+            throw new Error(`目标数值不能小于 ${MIN_HABIT_GOAL}`);
+          }
         }
         const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
         const created = !existingHabit;

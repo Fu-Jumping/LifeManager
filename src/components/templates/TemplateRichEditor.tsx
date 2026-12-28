@@ -693,6 +693,115 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       emitChange();
     }, [context, emitChange, isEditable]);
 
+    const resolveSafeInsertRange = (el: HTMLElement, rawRange: Range): Range => {
+      const range = rawRange.cloneRange();
+      const startEl = range.startContainer.nodeType === Node.TEXT_NODE
+        ? range.startContainer.parentElement
+        : (range.startContainer as HTMLElement);
+      const insideChip = startEl?.closest?.('[data-tpl-var]');
+      if (insideChip && el.contains(insideChip)) {
+        range.setStartAfter(insideChip);
+        range.collapse(true);
+      }
+      const insideTodoBox = startEl?.closest?.('[data-htpl-todo-toggle]');
+      if (insideTodoBox) {
+        const textBox = insideTodoBox.parentElement?.querySelector('.lm-htpl-todo__text');
+        if (textBox) {
+          range.selectNodeContents(textBox);
+          range.collapse(true);
+        }
+      }
+      return range;
+    };
+
+    const appendInlineTokens = (container: DocumentFragment | HTMLElement, text: string) => {
+      const tokens = text.split(TEMPLATE_VAR_SPLIT_RE);
+      for (const token of tokens) {
+        if (!token) continue;
+        const varMatch = /^\{\{(date|doneTasks|focusDuration|sleepSummary|waterSummary)\}\}$/.exec(token);
+        if (varMatch && varMatch[1] && TEMPLATE_VAR_LABEL_MAP[varMatch[1] as JournalTemplateVarKey]) {
+          container.appendChild(createChipElement(varMatch[1] as JournalTemplateVarKey, context, false));
+        } else {
+          container.appendChild(document.createTextNode(token));
+        }
+      }
+    };
+
+    const insertPlainTextWithTokens = (el: HTMLElement, rawRange: Range, plain: string) => {
+      const safeRange = resolveSafeInsertRange(el, rawRange);
+      safeRange.deleteContents();
+      const lines = plain.replace(/\r\n?/g, '\n').split('\n');
+      const sel = window.getSelection();
+
+      const firstFrag = document.createDocumentFragment();
+      appendInlineTokens(firstFrag, lines[0] ?? '');
+      let lastNode: Node | null = firstFrag.lastChild;
+      safeRange.insertNode(firstFrag);
+
+      if (lines.length > 1) {
+        const startEl = safeRange.startContainer.nodeType === Node.TEXT_NODE
+          ? safeRange.startContainer.parentElement
+          : (safeRange.startContainer as HTMLElement);
+        const todoRow = startEl?.closest?.('.lm-htpl-todo') as HTMLElement | null;
+        const listItem = startEl?.closest?.('li') as HTMLElement | null;
+        const block = todoRow ?? listItem ?? (startEl?.closest?.('p, h1, h2, h3, h4, blockquote, div') as HTMLElement | null);
+
+        let anchor: Node | null = (block && block !== el && el.contains(block)) ? block : null;
+        for (let i = 1; i < lines.length; i += 1) {
+          const lineText = lines[i] ?? '';
+          let newBlock: HTMLElement;
+          let targetContent: HTMLElement;
+          if (todoRow) {
+            newBlock = document.createElement('div');
+            newBlock.className = 'lm-htpl-todo';
+            const toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'lm-htpl-todo__toggle';
+            toggle.setAttribute('data-htpl-todo-toggle', '1');
+            toggle.setAttribute('contenteditable', 'false');
+            toggle.setAttribute('aria-pressed', 'false');
+            const textSpan = document.createElement('span');
+            textSpan.className = 'lm-htpl-todo__text';
+            newBlock.appendChild(toggle);
+            newBlock.appendChild(textSpan);
+            targetContent = textSpan;
+          } else if (listItem) {
+            newBlock = document.createElement('li');
+            targetContent = newBlock;
+          } else {
+            newBlock = document.createElement('p');
+            targetContent = newBlock;
+          }
+          if (lineText) {
+            appendInlineTokens(targetContent, lineText);
+          } else {
+            targetContent.appendChild(document.createElement('br'));
+          }
+          if (anchor && anchor.parentNode) {
+            anchor.parentNode.insertBefore(newBlock, anchor.nextSibling);
+          } else {
+            el.appendChild(newBlock);
+          }
+          anchor = newBlock;
+          lastNode = targetContent.lastChild ?? targetContent;
+        }
+      }
+
+      if (lastNode && sel) {
+        const afterRange = document.createRange();
+        if (lastNode.nodeType === Node.ELEMENT_NODE && (lastNode as HTMLElement).tagName === 'BR') {
+          afterRange.setStartBefore(lastNode);
+        } else {
+          afterRange.setStartAfter(lastNode);
+        }
+        afterRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(afterRange);
+        lastRangeRef.current = afterRange.cloneRange();
+      }
+      emitChange();
+    };
+
     const insertVar = useCallback((key: JournalTemplateVarKey) => {
       if (!isEditable) return;
       const el = editorRef.current;
@@ -703,23 +812,7 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
 
       const remembered = lastRangeRef.current;
       if (remembered && el.contains(remembered.startContainer)) {
-        range = remembered.cloneRange();
-        const startEl = range.startContainer.nodeType === Node.TEXT_NODE
-          ? range.startContainer.parentElement
-          : (range.startContainer as HTMLElement);
-        const insideChip = startEl?.closest?.('[data-tpl-var]');
-        if (insideChip && el.contains(insideChip)) {
-          range.setStartAfter(insideChip);
-          range.collapse(true);
-        }
-        const insideTodoBox = startEl?.closest?.('[data-htpl-todo-toggle]');
-        if (insideTodoBox) {
-          const textBox = insideTodoBox.parentElement?.querySelector('.lm-htpl-todo__text');
-          if (textBox) {
-            range.selectNodeContents(textBox);
-            range.collapse(true);
-          }
-        }
+        range = resolveSafeInsertRange(el, remembered);
       } else {
         let targetBlock = el.lastElementChild as HTMLElement | null;
         if (!targetBlock) {
@@ -922,34 +1015,45 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
     const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
       if (!isEditable) return;
       event.preventDefault();
+      const el = editorRef.current;
       const plain = event.clipboardData.getData('text/plain');
-      if (!plain) return;
+      if (!el || !plain) return;
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
-      const range = sel.getRangeAt(0);
-      range.deleteContents();
-      const frag = document.createDocumentFragment();
-      const tokens = plain.split(TEMPLATE_VAR_SPLIT_RE);
-      for (const token of tokens) {
-        if (!token) continue;
-        const varMatch = /^\{\{(date|doneTasks|focusDuration|sleepSummary|waterSummary)\}\}$/.exec(token);
-        if (varMatch && varMatch[1] && TEMPLATE_VAR_LABEL_MAP[varMatch[1] as JournalTemplateVarKey]) {
-          frag.appendChild(createChipElement(varMatch[1] as JournalTemplateVarKey, context, false));
-        } else {
-          frag.appendChild(document.createTextNode(token));
-        }
+      insertPlainTextWithTokens(el, sel.getRangeAt(0), plain);
+    };
+
+    const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+      if (!isEditable) return;
+      event.preventDefault();
+    };
+
+    const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+      if (!isEditable) return;
+      event.preventDefault();
+      const el = editorRef.current;
+      if (!el) return;
+      const plain = event.dataTransfer?.getData('text/plain') || '';
+      if (!plain) return;
+      let targetRange: Range | null = null;
+      const doc = document as Document & {
+        caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      };
+      if (typeof doc.caretRangeFromPoint === 'function') {
+        targetRange = doc.caretRangeFromPoint(event.clientX, event.clientY);
       }
-      const lastNode = frag.lastChild;
-      range.insertNode(frag);
-      if (lastNode) {
-        const afterRange = document.createRange();
-        afterRange.setStartAfter(lastNode);
-        afterRange.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(afterRange);
-        lastRangeRef.current = afterRange.cloneRange();
+      if (!targetRange || !el.contains(targetRange.startContainer)) {
+        const sel = window.getSelection();
+        targetRange = (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer))
+          ? sel.getRangeAt(0)
+          : (lastRangeRef.current && el.contains(lastRangeRef.current.startContainer) ? lastRangeRef.current : null);
       }
-      emitChange();
+      if (!targetRange) {
+        targetRange = document.createRange();
+        targetRange.selectNodeContents(el);
+        targetRange.collapse(false);
+      }
+      insertPlainTextWithTokens(el, targetRange, plain);
     };
 
     return (
@@ -1028,6 +1132,8 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
             onMouseUp={rememberRange}
             onClick={handleClick}
             onPaste={handlePaste}
+            onDragOver={handleDragOver}
+            onDrop={handleDrop}
           />
         ) : (
           renderContent ?? null

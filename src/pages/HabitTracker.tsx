@@ -270,6 +270,14 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     [dayStartHour],
   );
 
+  const isHabitDueForStats = useCallback(
+    (habit: Habit, date: Dayjs) => isHabitDueOnDate(habit, date, dayStartHour, {
+      respectCreatedAt: true,
+      hasRecord: Boolean(findActiveHabitRecord(records, habit.id, date.format('YYYY-MM-DD'))),
+    }),
+    [dayStartHour, records],
+  );
+
   const getRecord = useCallback(
     (habitId: string, date: Dayjs) => findActiveHabitRecord(records, habitId, date.format('YYYY-MM-DD')),
     [records],
@@ -461,6 +469,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         getRecord={getRecord}
         calculateStreak={calculateStreak}
         isHabitDue={isHabitDue}
+        isHabitDueForStats={isHabitDueForStats}
         focusActive={focusActive}
         railNode={railNode}
         railVisible={railVisible}

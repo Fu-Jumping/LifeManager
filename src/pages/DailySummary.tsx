@@ -33,6 +33,7 @@ import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
 import { buildDailySummaryExportData, getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
+import { MAX_WATER_AMOUNT_ML } from '../commands/waterModel';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
 import HomeTemplateStudioModal from './home/HomeTemplateStudioModal';
@@ -1713,7 +1714,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return;
     }
     const safeCups = Math.max(0, Math.min(10, Math.round(cupCount)));
-    const targetMl = Math.round((goalMl / 10) * safeCups);
+    const rawTargetMl = Math.round((goalMl / 10) * safeCups);
+    const targetMl = Math.min(MAX_WATER_AMOUNT_ML, rawTargetMl);
     const targetDate = currentDate;
     waterSavingRef.current = true;
     setWaterSaving(true);
@@ -1728,7 +1730,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           waterRecords: result.records,
         }));
       }
-      message.success(targetMl > 0 ? `已记录饮水 ${targetMl} mL` : '已清空今日饮水记录');
+      if (rawTargetMl > MAX_WATER_AMOUNT_ML) {
+        message.warning(`单日饮水量上限为 ${MAX_WATER_AMOUNT_ML} mL，已按上限保存`);
+      } else {
+        message.success(targetMl > 0 ? `已记录饮水 ${targetMl} mL` : '已清空今日饮水记录');
+      }
     } catch (error) {
       message.error(toAppUserFriendlyError(error, '更新饮水记录失败，请重试'));
     } finally {
@@ -1964,7 +1970,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const activeHabitRecords = (data.habitRecords ?? []).filter((record) => !record.deletedAt);
     const dueHabits = (data.habits ?? [])
       .filter(isActiveHabit)
-      .filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour));
+      .filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour, {
+        respectCreatedAt: true,
+        hasRecord: Boolean(findActiveHabitRecord(activeHabitRecords, habit.id, currentDate)),
+      }));
     const completedHabits = dueHabits.filter((habit) => findActiveHabitRecord(activeHabitRecords, habit.id, currentDate)?.completed);
     const pendingHabitTitles = dueHabits
       .filter((habit) => !findActiveHabitRecord(activeHabitRecords, habit.id, currentDate)?.completed)

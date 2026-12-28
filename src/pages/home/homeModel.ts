@@ -22,6 +22,7 @@ import { formatLogicalDate, isLogicalToday, isValidCalendarDate, parseHourMinute
 import { sumSafePositive } from '../../utils/numberSanitize';
 import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
 import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
+import { countMarkdownVisibleChars } from '../../utils/markdownPlainText';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import type {
   DBData,
@@ -259,7 +260,8 @@ export const isHabitDueOnDate = (
   habit: Habit,
   date: string,
   dayStartHour = 0,
-): boolean => isHabitDueOnDateShared(habit, date, dayStartHour);
+  options?: { respectCreatedAt?: boolean; hasRecord?: boolean },
+): boolean => isHabitDueOnDateShared(habit, date, dayStartHour, options);
 
 const formatHabitUnit = (unit?: string): string => {
   const value = (unit ?? '').trim();
@@ -481,7 +483,10 @@ const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
 const buildHomeHabits = (data: DBData, currentDate: string): HomeHabitView[] => {
   const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const records = data.habitRecords.filter((record) => !record.deletedAt);
-  const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour));
+  const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour, {
+    respectCreatedAt: true,
+    hasRecord: Boolean(findActiveHabitRecord(records, habit.id, currentDate)),
+  }));
 
   return dueHabits
     .map((habit, index) => {
@@ -623,7 +628,7 @@ const buildHomeJournal = (data: DBData, currentDate: string): HomeJournalView =>
   const updatedAt = journal?.updatedAt ? dayjs(journal.updatedAt) : null;
   return {
     value,
-    chars: value.length,
+    chars: countMarkdownVisibleChars(value),
     updatedLabel: updatedAt?.isValid() ? updatedAt.format('HH:mm') : null,
   };
 };

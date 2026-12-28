@@ -25,6 +25,15 @@ export const MAX_WATER_GOAL_ML = 5000;
 export const DEFAULT_WATER_GOAL_ML = 2000;
 export const MAX_WATER_AMOUNT_ML = 20_000;
 
+export class WaterDailyLimitExceededError extends Error {
+  readonly code = 'WATER_DAILY_LIMIT_EXCEEDED';
+
+  constructor(limitMl: number = MAX_WATER_AMOUNT_ML) {
+    super(`单日饮水量不能超过 ${limitMl} mL`);
+    this.name = 'WaterDailyLimitExceededError';
+  }
+}
+
 export const normalizeWaterAmount = (value: unknown, fallback = 0): number => {
   const safeFallback =
     typeof fallback === 'number' && Number.isFinite(fallback) && fallback >= 0
@@ -201,10 +210,13 @@ const sortIntakes = (intakes: WaterIntake[]): WaterIntake[] =>
   );
 
 const sumActiveIntakes = (intakes: WaterIntake[]): number =>
-  Math.round(
-    intakes
-      .filter((intake) => !isSoftDeleted(intake.deletedAt))
-      .reduce((total, intake) => total + normalizeWaterAmount(intake.amount, 0), 0),
+  Math.min(
+    MAX_WATER_AMOUNT_ML,
+    Math.round(
+      intakes
+        .filter((intake) => !isSoftDeleted(intake.deletedAt))
+        .reduce((total, intake) => total + normalizeWaterAmount(intake.amount, 0), 0),
+    ),
   );
 
 const resolveRecordDeletedAt = (
@@ -434,6 +446,9 @@ export const addWaterIntakeToRecords = (
     updatedAt: nowIso,
     deletedAt: null,
   };
+  if (base.amount + intake.amount > MAX_WATER_AMOUNT_ML) {
+    throw new WaterDailyLimitExceededError(MAX_WATER_AMOUNT_ML);
+  }
   const record = normalizeDailyWaterRecord(
     {
       ...base,

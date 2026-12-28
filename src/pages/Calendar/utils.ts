@@ -20,10 +20,28 @@ export const DEFAULT_CALENDAR_TASK_MINUTES = 45;
 
 const MINUTES_PER_DAY = 24 * 60;
 
-export const parseTimeToMinutes = (value?: string): number => {
-    if (!value) return 0;
+export const parseTimeToMinutesStrict = (value?: string): number | null => {
+    if (!value) return null;
     const parsed = parseHourMinute(value, { allow24: true });
-    return parsed ? parsed.totalMinutes : 0;
+    return parsed ? parsed.totalMinutes : null;
+};
+
+export const parseTimeToMinutes = (value?: string): number => (
+    parseTimeToMinutesStrict(value) ?? 0
+);
+
+export const isCrossDayClockRange = (
+    startTime?: string,
+    endTime?: string,
+    dayStartHour = 0,
+): boolean => {
+    const start = parseTimeToMinutesStrict(startTime);
+    const end = parseTimeToMinutesStrict(endTime);
+    if (start === null || end === null) return false;
+    if (end < start) return true;
+    const switchHour = Number.isFinite(dayStartHour) ? Math.max(0, Math.min(23, Math.floor(dayStartHour))) : 0;
+    const switchMinutes = switchHour * 60;
+    return switchMinutes > 0 && start < switchMinutes && end > switchMinutes;
 };
 
 export const formatMinutesToHHMM = (value: number): string => {
@@ -131,10 +149,10 @@ export const computeTimeRangeDurationMinutes = (
     endTime?: string,
     fallbackMinutes = 60,
 ): number => {
-    if (!startTime) return 0;
-    const start = parseTimeToMinutes(startTime);
-    if (!endTime) return fallbackMinutes;
-    const end = parseTimeToMinutes(endTime);
+    const start = parseTimeToMinutesStrict(startTime);
+    if (start === null) return 0;
+    const end = parseTimeToMinutesStrict(endTime);
+    if (end === null) return fallbackMinutes;
     if (end < start) {
         return (MINUTES_PER_DAY - start) + end;
     }

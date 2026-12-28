@@ -752,4 +752,49 @@ describe('wellness commands', () => {
     expect(napOnlyAfter.updatedAt).toBe(savedUpdatedAt);
     expect(napOnlyAfter.naps!.map((n) => n.id)).toEqual(savedNapIds);
   });
+
+  it('LM-077: clamps and sanitizes sleep duration, latency, quality, wakeEnergy, and memo on saveSleepRecord', async () => {
+    let store: SleepRecord[] = [];
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => store,
+        writeSleepRecords: async (records) => {
+          store = records;
+          return records;
+        },
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const saved = await commands.saveSleepRecord(
+      {
+        id: 'sleep-sanitize',
+        date: '2026-05-15',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 9999,
+        quality: 4.8 as SleepRecord['quality'],
+        wakeEnergy: 9 as SleepRecord['wakeEnergy'],
+        sleepLatencyMinutes: 2000,
+        memo: `晚安\u0000\u202E${'B'.repeat(240)}`,
+        tags: [],
+        createdAt: '2026-05-15T08:00:00.000Z',
+        updatedAt: '2026-05-15T08:00:00.000Z',
+      },
+      '2026-05-15T09:00:00.000Z',
+    );
+
+    expect(saved.record.duration).toBe(1440);
+    expect(saved.record.sleepLatencyMinutes).toBeLessThan(1440);
+    expect(saved.record.quality).toBe(3);
+    expect(saved.record.wakeEnergy).toBeUndefined();
+    expect(saved.record.memo).toHaveLength(200);
+    expect(saved.record.memo?.includes('\u0000')).toBe(false);
+    expect(saved.record.memo?.includes('\u202E')).toBe(false);
+  });
 });

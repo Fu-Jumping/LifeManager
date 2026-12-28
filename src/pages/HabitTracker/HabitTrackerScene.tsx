@@ -45,6 +45,7 @@ interface HabitTrackerSceneProps {
   getRecord: (habitId: string, date: Dayjs) => HabitRecord | undefined;
   calculateStreak: (habitId: string) => number;
   isHabitDue: (habit: Habit, date: Dayjs) => boolean;
+  isHabitDueForStats?: (habit: Habit, date: Dayjs) => boolean;
   focusActive: boolean;
   railNode?: HTMLElement | null;
   railVisible?: boolean;
@@ -90,6 +91,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   getRecord,
   calculateStreak,
   isHabitDue,
+  isHabitDueForStats,
   focusActive,
   railNode = null,
   railVisible = false,
@@ -223,6 +225,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     return dueHabits;
   }, [dueHabits, habitFilter, selectedDate, getRecord]);
 
+  const dueForStats = isHabitDueForStats ?? isHabitDue;
+
   const stats = useMemo(() => {
     const streaks = activeHabits.map((habit) => calculateStreak(habit.id));
     const maxStreak = streaks.reduce((max, value) => Math.max(max, value), 0);
@@ -230,7 +234,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     let totalCells = 0;
     activeHabits.forEach((habit) => {
       weekDays.forEach((date) => {
-        if (!isHabitDue(habit, date)) return;
+        if (!dueForStats(habit, date)) return;
         totalCells += 1;
         if (getRecord(habit.id, date)?.completed) doneCells += 1;
       });
@@ -241,15 +245,15 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
       totalCells,
       weekRate: totalCells ? Math.round((doneCells / totalCells) * 100) : 0,
     };
-  }, [activeHabits, weekDays, isHabitDue, getRecord, calculateStreak]);
+  }, [activeHabits, weekDays, dueForStats, getRecord, calculateStreak]);
 
   const renderHabitRow = (habit: Habit) => {
     const record = getRecord(habit.id, selectedDate);
     const completed = Boolean(record?.completed);
     const streak = calculateStreak(habit.id);
     const color = habit.color || 'var(--lm-paper-accent)';
-    const weekDoneCount = weekDays.filter((date) => isHabitDue(habit, date) && getRecord(habit.id, date)?.completed).length;
-    const weekDueCount = weekDays.filter((date) => isHabitDue(habit, date)).length;
+    const weekDoneCount = weekDays.filter((date) => dueForStats(habit, date) && getRecord(habit.id, date)?.completed).length;
+    const weekDueCount = weekDays.filter((date) => dueForStats(habit, date)).length;
     const selectedDateStr = selectedDate.format('YYYY-MM-DD');
     const isMainPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${selectedDateStr}`));
     const isDeleting = Boolean(deletingHabitIds?.has(habit.id));
@@ -603,7 +607,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               const active = date.isSame(selectedDate, 'day');
               const isToday = date.isSame(logicalToday, 'day');
               const isFutureDay = date.isAfter(logicalToday, 'day');
-              const dueHabitsOnDate = activeHabits.filter((habit) => isHabitDue(habit, date));
+              const dueHabitsOnDate = activeHabits.filter((habit) => dueForStats(habit, date));
               const dueRecords = dueHabitsOnDate
                 .map((habit) => getRecord(habit.id, date))
                 .filter((record): record is HabitRecord => Boolean(record && !record.deletedAt));

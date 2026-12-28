@@ -132,7 +132,7 @@ describe('Calendar Wave 1 parity (A-13, B-09, B-10, B-11)', () => {
     fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '14:00' } });
     fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '14:10' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('结束时间需至少晚于开始时间 15 分钟');
+    expect(screen.getByRole('alert')).toHaveTextContent('任务时长需至少 15 分钟');
     expect(onTaskDateTimeUpdate).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '15:30' } });

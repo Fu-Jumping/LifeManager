@@ -14,6 +14,7 @@ import {
   formatMinutesToHHMM,
   getSemesterWeek,
   getWeekRange,
+  isCrossDayClockRange,
   isOvernightTimeRange,
   resolveActiveCourseSessionsForWeek,
   resolveEffectiveTimeRange,
@@ -174,7 +175,15 @@ const WeekView: React.FC<WeekViewProps> = ({
   const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set());
   const [internalNow, setInternalNow] = useState(() => dayjs());
   const [draftGhost, setDraftGhost] = useState<{ date: string; start: number; end: number } | null>(null);
-  const [dropGhost, setDropGhost] = useState<{ date: string; start: number; end: number; endLabel?: string; title: string } | null>(null);
+  const [dropGhost, setDropGhost] = useState<{
+    date: string;
+    start: number;
+    end: number;
+    endLabel?: string;
+    isCrossDay?: boolean;
+    isOvernight?: boolean;
+    title: string;
+  } | null>(null);
   const [composer, setComposer] = useState<QuickComposer | null>(null);
   const [composerTitle, setComposerTitle] = useState('');
   const [isWeekEntering, setIsWeekEntering] = useState(false);
@@ -622,7 +631,9 @@ const WeekView: React.FC<WeekViewProps> = ({
     const start = clamp(anchor, displayStartHour * 60, maxStart);
     const ghostEnd = Math.min(displayEndHour * 60, start + duration);
     const endLabel = computeWrappedEndTime(formatMinutes(start), duration);
-    setDropGhost({ date: dateStr, start, end: ghostEnd, endLabel, title });
+    const isOvernight = start + duration > 24 * 60;
+    const isCrossDay = isOvernight || isCrossDayClockRange(formatMinutes(start), endLabel, dayStartHour ?? 0);
+    setDropGhost({ date: dateStr, start, end: ghostEnd, endLabel, isCrossDay, isOvernight, title });
   };
 
   const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>, dateStr: string) => {
@@ -1373,7 +1384,13 @@ const WeekView: React.FC<WeekViewProps> = ({
                     }}
                   >
                     <span className="cal-ghost__title">{dropGhost.title}</span>
-                    <span className="cal-ghost__time">{formatCalendarTime(formatMinutes(dropGhost.start), timeFormat)} – {formatCalendarTime(dropGhost.endLabel ?? formatMinutes(dropGhost.end), timeFormat)}</span>
+                    <span className="cal-ghost__time">
+                      {formatCalendarTime(formatMinutes(dropGhost.start), timeFormat)}
+                      {' – '}
+                      {dropGhost.isCrossDay ? '次日 ' : ''}
+                      {formatCalendarTime(dropGhost.endLabel ?? formatMinutes(dropGhost.end), timeFormat)}
+                      {dropGhost.isOvernight ? '（跨夜）' : ''}
+                    </span>
                   </div>
                 ) : null}
               </div>

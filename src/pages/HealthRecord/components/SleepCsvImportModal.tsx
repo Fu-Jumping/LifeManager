@@ -25,6 +25,7 @@ import { DSButton, FigmaIcon } from '../../../components/design-system';
    不引入原型演示假数据（铁律 3）。 */
 
 export const MAX_SLEEP_CSV_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_PREVIEW_ROWS = 200;
 
 const getColumnOptions = (headers: string[]) =>
   headers.map((header) => ({ label: header, value: header }));
@@ -73,7 +74,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   const previewScrollbar = useTransientScrollbar();
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const previewRows = useMemo(
-    () => pendingDrafts.map((item, index) => ({
+    () => pendingDrafts.slice(0, MAX_PREVIEW_ROWS).map((item, index) => ({
       ...item,
       __rowKey: `${item.date}:${item.bedTime}:${item.wakeTime}:${index}`,
     })),
@@ -481,6 +482,14 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                 className={`sleep-csv-preview ${previewScrollbar.scrollbarClassName}`}
                 onScroll={previewScrollbar.handleScroll}
               >
+                {pendingDrafts.length > MAX_PREVIEW_ROWS ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginBottom: 8 }}
+                    title={`共解析 ${pendingDrafts.length} 条记录，为保证流畅仅预览前 ${MAX_PREVIEW_ROWS} 条（确认导入时会处理全部记录）。`}
+                  />
+                ) : null}
                 <Table<SleepImportRowDraft & { __rowKey: string }>
                   size="small"
                   rowKey="__rowKey"

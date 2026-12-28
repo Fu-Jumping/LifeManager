@@ -2,7 +2,7 @@
 
 适用范围：修改每日总结、日记联动、明日计划、今日视图逻辑、日期切换与导出联动
 
-最后更新时间：2026-12-27
+最后更新时间：2026-12-28
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除。`DailySummary` 的旧 garden 舞台分支（`layout='garden'`）与 `DailySummaryGardenScene`、`daily-summary-garden` 素材均已删除；App 挂载 `<DailySummary />` 不再传 layout，页面只保留纸面首页路径，首页 UI 由 `src/pages/home/`（`HomeDailySummaryPage.tsx` 等）承载。下文第 3 节「数字花园舞台结构」为已拆除的历史结构，仅作历史记录；Hero 温室窗景、天气装饰、花盆等描述不再对应任何现存代码。
 
@@ -48,7 +48,13 @@
 - `past` 选项内置日期选择能力
 - 首屏后切日期不再触发整页 loading
 - `DailySummary.tsx` 已接入 `useLogicalToday`（`src/hooks/useLogicalToday.ts`），在 `settings.schedule.dayStartHour` 跨换日点、窗口聚焦及电源恢复时自动切换逻辑今日，并通过 `onBeforeDateChange` 预先冲洗未保存日记草稿
-- 睡眠与饮水聚合统一消费 `src/services/wellnessTrends.ts`（`dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`），首页睡眠卡（「近 7 天平均」）与 `dailySummaryExport.ts`、健康记录、统计页口径完全对齐
+- 睡眠与饮水聚合统一消费 `src/services/wellnessTrends.ts`（`dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`），首页睡眠卡（「近 7 天平均」）与 `dailySummaryExport.ts`、健康记录、统计页口径完全对齐；同日睡眠记录优先保留 `manual` 手动录入（Q10 / `LM-076`），CSV 同日重导保留其他来源已有午睡并按时段去重；单日饮水总量统一封顶 `20,000 mL`（Q7 / `LM-073`），超出时拦截提示
+- 首页「今日记录」可见字数与 `dailySummaryExport.ts` 统一使用 `countMarkdownVisibleChars`（Q8 / `LM-079`），去除 Markdown 语法标记
+- 首页、`DailySummary`、`WeeklyReviewModal` 与 `HabitTracker` 的周完成率/月历统计统一向 `isHabitDueOnDate` 传入 `{ respectCreatedAt: true, hasRecord }`（`LM-075` / `LM-086`），新建习惯不追溯拉低建前统计分母
+- 周历检查器与周历拖拽预览统一通过 `Calendar/utils.ts` 的 `parseTimeToMinutesStrict` 与 `isCrossDayClockRange` 支持跨午夜及跨 `schedule.dayStartHour` 切换时间，并显式标示「次日」（Q9 / `LM-080` / `LM-081`）
+- 睡眠文本与入睡耗时清洗收敛到单一真源 `src/shared/sleepSanitize.ts`（`MAX_SLEEP_MEMO_LENGTH = 200`、`MAX_SLEEP_DURATION_MINUTES = 1440`、`sanitizeSleepMemo` 按码点剔除控制字符与双向控制符）；`SleepHealthSection` 仅在 `(selectedDateText, selectedRecord?.id)` 真正切换时清草稿，避免首次水合丢失备注
+- 数值习惯最小正目标统一为 `MIN_HABIT_GOAL = 0.01`（`src/commands/habits.ts`，`LM-068`）
+- 模板富文本编辑器 `TemplateRichEditor.tsx` 抽取 `resolveSafeInsertRange` 与 `insertPlainTextWithTokens` 共用于粘贴与拖放（`LM-083`）；`useDailyJournalTemplates.ts` 增加递增序号、`lastPersistedStoreRef` 与串行队列防止迟到失败覆盖新保存状态（`LM-084`）
 - 关闭设置中 `sections.tomorrow` 时隐藏第 4 格，不再残留静态明日计划计数
 
 ### 2.2 日记保存链路、草稿防丢与模板库（2026-12-27 更新）

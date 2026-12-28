@@ -178,6 +178,24 @@ vi.mock('../../DietRecord/components/DietTimeline', () => ({
       </button>
       <button
         type="button"
+        data-testid={`mock-fav-bare-${date}`}
+        onClick={() => onFavoriteRecord?.({
+          id: 'meal-bare-1',
+          date,
+          time: '09:00',
+          type: 'breakfast',
+          name: 'Coffee Latte',
+          icons: [],
+          tags: [],
+          createdAt: '2026-05-10T09:00:00.000Z',
+          updatedAt: '2026-05-10T09:00:00.000Z',
+          deletedAt: null,
+        })}
+      >
+        fav-bare
+      </button>
+      <button
+        type="button"
         data-testid={`mock-fill-${date}`}
         onClick={() => onFillSlot?.('dinner', '18:30')}
       >
@@ -575,5 +593,58 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     expect(strip.textContent).toContain('今日餐次');
     expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-today-text', '2026-05-11');
     expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-day-start-hour', '4');
+  });
+
+  it('LM-074: preserves existing favorite icons, tags, and feeling when timeline record lacks them', async () => {
+    const existingFav: DietFavorite = {
+      id: 'fav-preserve-1',
+      name: 'Coffee Latte',
+      icons: ['FaMugHot'],
+      tags: ['homemade'],
+      feeling: 'perfect',
+      createdAt: '2026-01-10T08:00:00.000Z',
+      updatedAt: '2026-02-10T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const bareMeal: DietRecord = {
+      id: 'meal-bare-1',
+      date: '2026-05-10',
+      time: '09:00',
+      type: 'breakfast',
+      name: 'Coffee Latte',
+      tags: [],
+      createdAt: '2026-05-10T09:00:00.000Z',
+      updatedAt: '2026-05-10T09:00:00.000Z',
+    };
+    getDBMock.mockResolvedValue({
+      dietRecords: [bareMeal as unknown as Record<string, unknown>],
+      waterRecords: [],
+      dietFavorites: [existingFav],
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-diet-workspace');
+    fireEvent.click(screen.getByTestId('mock-fav-bare-2026-05-10'));
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'fav-preserve-1',
+          icons: ['FaMugHot'],
+          tags: ['homemade'],
+          feeling: 'perfect',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
   });
 });

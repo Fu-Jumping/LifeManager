@@ -9,6 +9,7 @@ import {
 } from '../../../commands/calendar';
 import {
   doSemesterDateRangesOverlap,
+  findOverlappingSemesterPairs,
   getSemesterDateRange,
 } from '../../../shared/courseVisibility';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
@@ -348,12 +349,36 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
                   新建学期
                 </DSGhostButton>
               </div>
+              {(() => {
+                const overlapPairs = findOverlappingSemesterPairs(activeSemesters, startOfWeek);
+                if (overlapPairs.length === 0) return null;
+                return (
+                  <div
+                    role="alert"
+                    data-testid="semester-overlap-warning"
+                    style={{
+                      marginBottom: 8,
+                      padding: '6px 10px',
+                      borderRadius: 6,
+                      fontSize: 12,
+                      color: 'var(--lm-ds-warning-base, #d48806)',
+                      background: 'var(--lm-ds-warning-bg, rgba(250, 173, 20, 0.12))',
+                      border: '1px solid var(--lm-ds-warning-border, rgba(250, 173, 20, 0.35))',
+                    }}
+                  >
+                    当前每周起始日下有学期区间重叠（{overlapPairs.map(([a, b]) => `「${a.name}」与「${b.name}」`).join('、')}），请核对并调整起止日期。
+                  </div>
+                );
+              })()}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {activeSemesters.map((semester) => {
                   const normalizedTotalWeeks = normalizeSemesterTotalWeeks(semester.totalWeeks);
                   const range = getSemesterDateRange(semester.startDate, normalizedTotalWeeks, startOfWeek);
                   const isSelected = editingSemesterId === semester.id;
                   const isRowMutating = mutatingId === semester.id;
+                  const hasOverlap = activeSemesters.some(
+                    (other) => other.id !== semester.id && doSemesterDateRangesOverlap(semester, other, startOfWeek),
+                  );
                   return (
                     <div
                       key={semester.id}
@@ -407,6 +432,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
                             {semester.name}
                           </span>
                           {semester.isCurrent ? <DSTag color="themed" size="sm">当前</DSTag> : null}
+                          {hasOverlap ? <DSTag color="yellow" size="sm">区间重叠</DSTag> : null}
                         </span>
                         <span style={{ fontSize: 11.5, color: 'var(--lm-paper-text-secondary)' }}>
                           {range ? `${range.startDate} ~ ${range.endDate}` : semester.startDate} · {normalizedTotalWeeks} 周

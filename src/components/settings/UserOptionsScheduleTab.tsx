@@ -1,6 +1,8 @@
 import React from 'react';
-import { Select } from 'antd';
+import { App, Select } from 'antd';
 import { formatDate } from '../../utils/dateFormatting';
+import { getDB } from '../../services/db';
+import { findOverlappingSemesterPairs } from '../../shared/courseVisibility';
 import { paperFloatingPanelClassNames } from '../paper';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 import {
@@ -76,6 +78,7 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
   sectionRef,
   onCommit,
 }) => {
+  const { message } = App.useApp();
   const { schedule } = settings;
   const isChineseFormat = schedule.dateFormat === 'YYYY年MM月DD日';
   const endHourOptions = Array.from({ length: 24 - schedule.startHour }, (_, idx) => {
@@ -142,9 +145,27 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
               ariaLabel="每周起始日"
               options={WEEK_START_OPTIONS}
               value={schedule.startOfWeek}
-              onChange={(startOfWeek) => onCommit({
-                schedule: { startOfWeek },
-              }, { immediate: true })}
+              onChange={(startOfWeek) => {
+                onCommit({
+                  schedule: { startOfWeek },
+                }, { immediate: true });
+                void (async () => {
+                  try {
+                    const db = await getDB();
+                    const overlaps = findOverlappingSemesterPairs(db?.semesters, startOfWeek);
+                    if (overlaps.length > 0) {
+                      const [firstA, firstB] = overlaps[0];
+                      const extra = overlaps.length > 1 ? `（共 ${overlaps.length} 组）` : '';
+                      message.warning(
+                        `按新起始日计算，学期「${firstA.name}」与「${firstB.name}」的日期区间出现重叠${extra}，请前往学期配置检查`,
+                        6,
+                      );
+                    }
+                  } catch {
+                    // 设置已保存；重叠提示读取失败时不阻断切换。
+                  }
+                })();
+              }}
             />
           )}
         />

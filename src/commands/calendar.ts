@@ -5,7 +5,7 @@ import {
   type CalendarRepository,
 } from '../repositories/calendarRepository';
 import { appRepository } from '../repositories/appRepository';
-import { isValidCalendarDate } from '../utils/logicalDate';
+import { isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
 import { doSemesterDateRangesOverlap, getSemesterDateRange } from '../shared/courseVisibility';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
@@ -194,12 +194,46 @@ export const createCalendarCommands = (
     nowIso = new Date().toISOString(),
     options?: { rejectIfDeleted?: boolean },
   ): Promise<SaveCourseResult> => enqueueCollectionOp('courses', async () => {
+    if (typeof course?.name !== 'string') {
+      throw new Error('课程名称必须为字符串');
+    }
     const trimmedName = course.name.trim();
     if (!trimmedName) {
       throw new Error('课程名称不能为空');
     }
     if (!Array.isArray(course.schedule)) {
       throw new Error('课程安排格式无效');
+    }
+    for (const slot of course.schedule) {
+      if (!slot || typeof slot !== 'object' || Array.isArray(slot)) {
+        throw new Error('课程安排条目格式无效');
+      }
+      if (
+        typeof slot.dayOfWeek !== 'number'
+        || !Number.isInteger(slot.dayOfWeek)
+        || slot.dayOfWeek < 1
+        || slot.dayOfWeek > 7
+      ) {
+        throw new Error('课程星期必须为 1–7 的整数');
+      }
+      const startParsed = parseHourMinute(slot.startTime, { allow24: false });
+      const endParsed = parseHourMinute(slot.endTime, { allow24: true });
+      if (!startParsed || !endParsed || endParsed.totalMinutes <= startParsed.totalMinutes) {
+        throw new Error('课程起止时间无效');
+      }
+      if (
+        typeof slot.startWeek !== 'number'
+        || !Number.isInteger(slot.startWeek)
+        || slot.startWeek < 1
+        || typeof slot.endWeek !== 'number'
+        || !Number.isInteger(slot.endWeek)
+        || slot.endWeek < slot.startWeek
+      ) {
+        throw new Error('课程周次范围无效');
+      }
+      if (slot.weekType !== 'all' && slot.weekType !== 'odd' && slot.weekType !== 'even') {
+        throw new Error('课程单双周类型无效');
+      }
     }
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();

@@ -460,4 +460,32 @@ describe('waterModel', () => {
     expect(store[0].amount).toBe(400);
     expect(store[0].intakes[0].deletedAt).toBeNull();
   });
+
+  it('LM-073 (Q7): throws WaterDailyLimitExceededError when daily sum exceeds 20,000 mL and clamps normalized sum', async () => {
+    const mod = await import('./waterModel');
+
+    const first = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-02', amount: 19_500, time: '09:00' },
+      { nowIso: '2026-03-02T09:00:00.000Z' },
+    );
+    expect(() =>
+      mod.addWaterIntakeToRecords(
+        first.records,
+        { date: '2026-03-02', amount: 600, time: '10:00' },
+        { nowIso: '2026-03-02T10:00:00.000Z' },
+      ),
+    ).toThrow(mod.WaterDailyLimitExceededError);
+
+    const oversized = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-03-03',
+      date: '2026-03-03',
+      goal: 2000,
+      intakes: [
+        { intakeId: 'a', time: '08:00', amount: 15_000, createdAt: '2026-03-03T08:00:00.000Z', updatedAt: '2026-03-03T08:00:00.000Z' },
+        { intakeId: 'b', time: '09:00', amount: 10_000, createdAt: '2026-03-03T09:00:00.000Z', updatedAt: '2026-03-03T09:00:00.000Z' },
+      ],
+    });
+    expect(oversized.amount).toBe(20_000);
+  });
 });

@@ -282,6 +282,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                                     if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
                                                         throw new Error('目标数值必须大于 0');
                                                     }
+                                                    if (Math.round(val * 1_000_000) / 1_000_000 < 0.01) {
+                                                        throw new Error('目标数值不能小于 0.01');
+                                                    }
                                                     if (val > MAX_SAFE_PROGRESS_VALUE) {
                                                         throw new Error(`目标数值不能超过 ${MAX_SAFE_PROGRESS_VALUE}`);
                                                     }

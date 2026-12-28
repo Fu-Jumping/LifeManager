@@ -33,6 +33,12 @@ import {
 import { compareSleepRecordPriority } from '../services/wellnessTrends';
 import { isSoftDeleted } from '../utils/syncFilters';
 import {
+  sanitizeScale1To5Int,
+  sanitizeSleepDurationMinutes,
+  sanitizeSleepLatencyForDuration,
+  sanitizeSleepMemo,
+} from '../shared/sleepSanitize';
+import {
   normalizeDietCalories,
   normalizeDietCost,
 } from '../shared/expandedSyncNormalization';
@@ -240,24 +246,30 @@ const normalizeSleepRecord = (
   const rawAwakenings = 'nightAwakenings' in record
     ? record.nightAwakenings
     : existing?.nightAwakenings;
+  const rawDuration = 'duration' in record ? record.duration : existing?.duration;
+  const duration = sanitizeSleepDurationMinutes(rawDuration);
+  const rawLatency = 'sleepLatencyMinutes' in record
+    ? record.sleepLatencyMinutes
+    : existing?.sleepLatencyMinutes;
+  const rawQuality = 'quality' in record ? record.quality : existing?.quality;
+  const rawWakeEnergy = 'wakeEnergy' in record ? record.wakeEnergy : existing?.wakeEnergy;
+  const rawMemo = 'memo' in record ? record.memo : existing?.memo;
   const normalized: SleepRecord = {
     ...(existing ?? {}),
     ...record,
     id: existing?.id ?? record.id,
-    quality: record.quality ?? existing?.quality ?? 3,
+    duration,
+    quality: sanitizeScale1To5Int(rawQuality) ?? sanitizeScale1To5Int(existing?.quality) ?? 3,
     tags: record.tags ?? existing?.tags ?? [],
+    memo: sanitizeSleepMemo(rawMemo),
     naps: record.naps ?? existing?.naps ?? [],
     source: record.source ?? existing?.source ?? 'manual',
     sourceUpdatedAt: record.sourceUpdatedAt ?? existing?.sourceUpdatedAt ?? nowIso,
-    sleepLatencyMinutes: 'sleepLatencyMinutes' in record
-      ? (record.sleepLatencyMinutes ?? undefined)
-      : existing?.sleepLatencyMinutes,
+    sleepLatencyMinutes: sanitizeSleepLatencyForDuration(rawLatency, duration),
     nightAwakenings: rawAwakenings === undefined
       ? undefined
       : sanitizeNightAwakenings(rawAwakenings),
-    wakeEnergy: 'wakeEnergy' in record
-      ? (record.wakeEnergy ?? undefined)
-      : existing?.wakeEnergy,
+    wakeEnergy: sanitizeScale1To5Int(rawWakeEnergy),
     createdAt: record.createdAt ?? existing?.createdAt ?? nowIso,
     updatedAt: nowIso,
   };

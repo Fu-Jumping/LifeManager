@@ -15,8 +15,10 @@ import {
   getSemesterWeek,
   isCourseScheduleActiveInSemesterWeek,
   isOvernightTimeRange,
+  isCrossDayClockRange,
   normalizeSemesterTotalWeeks,
   parseTimeToMinutes,
+  parseTimeToMinutesStrict,
   resolveActiveCourseSessionsForWeek,
   resolveCourseExceptionsForDate,
   resolveCourseSessionAnchorForWeek,
@@ -842,14 +844,21 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     };
 
     const handleSaveTime = async () => {
-      const startMin = parseTimeToMinutes(startTimeDraft);
-      const endMin = parseTimeToMinutes(endTimeDraft);
-      if (!startTimeDraft || !endTimeDraft || !Number.isFinite(startMin) || !Number.isFinite(endMin)) {
+      const startMin = parseTimeToMinutesStrict(startTimeDraft);
+      const endMin = parseTimeToMinutesStrict(endTimeDraft);
+      if (!startTimeDraft || !endTimeDraft || startMin === null || endMin === null || startMin >= 1440) {
         setTimeEditError('请填写完整的开始和结束时间');
         return;
       }
-      if (endMin - startMin < 15) {
-        setTimeEditError('结束时间需至少晚于开始时间 15 分钟');
+      if (endMin === startMin) {
+        setTimeEditError('结束时间不能与开始时间相同');
+        return;
+      }
+      const durationMinutes = endMin < startMin
+        ? (1440 - startMin) + endMin
+        : endMin - startMin;
+      if (durationMinutes < 15) {
+        setTimeEditError('任务时长需至少 15 分钟');
         return;
       }
       if (!onTaskDateTimeUpdate || savingSchedule) return;
@@ -1026,6 +1035,21 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                     setTimeEditError(null);
                   }}
                 />
+                {isCrossDayClockRange(startTimeDraft, endTimeDraft, dayStartHour ?? 0) ? (
+                  <span
+                    data-testid="cal-insp-cross-day-badge"
+                    style={{
+                      fontSize: 11,
+                      padding: '1px 5px',
+                      borderRadius: 4,
+                      background: 'var(--lm-paper-accent-soft)',
+                      color: 'var(--lm-paper-accent)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    次日
+                  </span>
+                ) : null}
               </div>
               <button
                 type="button"

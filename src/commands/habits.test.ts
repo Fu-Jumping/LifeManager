@@ -6,6 +6,7 @@ import {
   archiveHabit,
   createHabitCommands,
   incrementHabitRecord,
+  MIN_HABIT_GOAL,
   saveHabit,
   softDeleteHabitRecord,
   upsertHabitRecord,
@@ -181,7 +182,7 @@ describe('habit commands', () => {
     ]);
   });
 
-  it('normalizes empty or non-positive habit goal to 1 and serializes concurrent saves', async () => {
+  it('rejects non-positive habit goal and serializes concurrent saves (LM-068)', async () => {
     let store: Habit[] = [];
     const commands = createHabitCommands({
       habitRepository: {
@@ -199,12 +200,34 @@ describe('habit commands', () => {
       },
     });
 
+    await expect(commands.saveHabit({
+      id: 'habit-zero',
+      title: 'Habit Zero',
+      type: 'count',
+      goal: 0,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-03-23T08:00:00.000Z',
+    })).rejects.toThrow(`目标数值不能小于 ${MIN_HABIT_GOAL}`);
+
+    await expect(commands.saveHabit({
+      id: 'habit-neg',
+      title: 'Habit Neg',
+      type: 'count',
+      goal: -3,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-03-23T08:00:00.000Z',
+    })).rejects.toThrow(`目标数值不能小于 ${MIN_HABIT_GOAL}`);
+
     const [first, second] = await Promise.all([
       commands.saveHabit({
         id: 'habit-a',
         title: 'Habit A',
         type: 'count',
-        goal: 0,
+        goal: 2,
         unit: '次',
         frequency: { type: 'daily' },
         archived: false,
@@ -214,7 +237,7 @@ describe('habit commands', () => {
         id: 'habit-b',
         title: 'Habit B',
         type: 'count',
-        goal: -3,
+        goal: 3,
         unit: '次',
         frequency: { type: 'daily' },
         archived: false,
@@ -222,8 +245,8 @@ describe('habit commands', () => {
       }),
     ]);
 
-    expect(first.habit.goal).toBe(1);
-    expect(second.habit.goal).toBe(1);
+    expect(first.habit.goal).toBe(2);
+    expect(second.habit.goal).toBe(3);
     expect(store.map((item) => item.id)).toEqual(['habit-a', 'habit-b']);
   });
 
@@ -577,5 +600,49 @@ describe('habit commands', () => {
       readRecordsSpy.mockRestore();
       writeRecordsSpy.mockRestore();
     }
+  });
+
+  it('LM-068: rejects habit goal below MIN_HABIT_GOAL and never marks zero value completed', async () => {
+    let habitsStore: Habit[] = [];
+    let recordsStore: HabitRecord[] = [];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habitsStore,
+        writeHabits: async (next) => {
+          habitsStore = next;
+          return next;
+        },
+        readHabitRecords: async () => recordsStore,
+        writeHabitRecords: async (next) => {
+          recordsStore = next;
+          return next;
+        },
+      },
+    });
+
+    const baseHabit: Habit = {
+      id: 'habit-tiny-goal',
+      title: '喝水',
+      type: 'count',
+      goal: 1e-7,
+      unit: '杯',
+      frequency: { type: 'daily' },
+      archived: false,
+      color: '#1677ff',
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+      deletedAt: null,
+    };
+
+    await expect(commands.saveHabit(baseHabit, '2026-05-01T08:00:00.000Z')).rejects.toThrow(`目标数值不能小于 ${MIN_HABIT_GOAL}`);
+    await expect(commands.saveHabit({ ...baseHabit, goal: 0 }, '2026-05-01T08:00:00.000Z')).rejects.toThrow(`目标数值不能小于 ${MIN_HABIT_GOAL}`);
+
+    // 兼容历史库里残留 goal=0 的记录：打卡值为 0 时不得自动判定已完成
+    habitsStore = [{ ...baseHabit, goal: 0 }];
+    const upserted = await commands.upsertHabitRecord(
+      { habitId: baseHabit.id, date: '2026-05-10', value: 0 },
+      '2026-05-10T08:00:00.000Z',
+    );
+    expect(upserted.record.completed).toBe(false);
   });
 });

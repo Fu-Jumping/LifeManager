@@ -8,6 +8,7 @@ import CalendarLeftRail from './components/CalendarLeftRail';
 import {
   DEFAULT_CALENDAR_TASK_MINUTES,
   findFirstAvailableSlot,
+  isCrossDayClockRange,
   resolveCourseSessionAnchorForWeek,
   resolveQuickSlotMinStartMinutes,
 } from './utils';
@@ -1008,5 +1009,42 @@ describe('CalendarInspector', () => {
       selected: { type: 'task', id: 'task-1' },
     })} />);
     expect(screen.getByRole('button', { name: '移回待排' })).toBeInTheDocument();
+  });
+
+  it('LM-080 (Q9): detects crossing midnight and dayStartHour, allows overnight time saves, and shows 次日 badge', async () => {
+    expect(isCrossDayClockRange('23:00', '01:00', 0)).toBe(true);
+    expect(isCrossDayClockRange('03:00', '05:00', 4)).toBe(true);
+    expect(isCrossDayClockRange('09:00', '10:00', 4)).toBe(false);
+
+    const onTaskDateTimeUpdate = vi.fn(async () => true);
+    const overnightTask = {
+      ...task,
+      id: 'task-overnight',
+      startTime: '23:00',
+      endTime: '01:00',
+    };
+
+    renderInspector({
+      selected: { type: 'task', id: 'task-overnight' },
+      weekTasks: [overnightTask],
+      allTasks: [overnightTask],
+      dayStartHour: 4,
+      onTaskDateTimeUpdate,
+    });
+
+    fireEvent.click(screen.getByTestId('cal-insp-time-btn'));
+    expect(screen.getByTestId('cal-insp-cross-day-badge')).toHaveTextContent('次日');
+
+    const startInput = screen.getByLabelText('开始时间') as HTMLInputElement;
+    const endInput = screen.getByLabelText('结束时间') as HTMLInputElement;
+    fireEvent.change(startInput, { target: { value: '23:30' } });
+    fireEvent.change(endInput, { target: { value: '00:30' } });
+    expect(screen.getByTestId('cal-insp-cross-day-badge')).toHaveTextContent('次日');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(onTaskDateTimeUpdate).toHaveBeenCalledWith(
+      overnightTask,
+      expect.objectContaining({ startTime: '23:30', endTime: '00:30' }),
+    );
   });
 });

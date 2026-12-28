@@ -92,6 +92,7 @@ export interface WeeklySummaryExportProps {
   username?: string;
   dayStartHour?: number;
   startOfWeek?: 0 | 1;
+  logicalToday?: string;
 }
 
 const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
@@ -112,6 +113,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   username: _username = '用户',
   dayStartHour = 0,
   startOfWeek,
+  logicalToday,
 }) => {
   const themeCtx = useTheme();
   const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
@@ -138,9 +140,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
   const effectiveProgressDate = useMemo(() => {
-    const logicalToday = formatLogicalDate(new Date(), dayStartHour);
-    return endDate > logicalToday ? logicalToday : endDate;
-  }, [dayStartHour, endDate]);
+    const resolvedToday = logicalToday ?? formatLogicalDate(new Date(), dayStartHour);
+    return endDate > resolvedToday ? resolvedToday : endDate;
+  }, [dayStartHour, endDate, logicalToday]);
 
   const resolvedProjects = useMemo(
     () =>
@@ -343,8 +345,8 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           <div className="lm-export-projects-grid">
             {resolvedProjects.map(({ task, metrics }) => {
               const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
-              const status = getProjectStatus(task, endDate, dayStartHour);
-              const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
+              const status = getProjectStatus(task, effectiveProgressDate, dayStartHour);
+              const dateSummary = getProjectDateSummary(task, effectiveProgressDate, dayStartHour);
               return (
                 <div className="lm-export-project-card" key={task.id} data-project-status={status}>
                   <div className="lm-export-project-card__top">

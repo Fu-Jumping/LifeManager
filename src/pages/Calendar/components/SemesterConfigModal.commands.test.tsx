@@ -232,4 +232,42 @@ describe('SemesterConfigModal command wiring', () => {
     expect(await screen.findByText(/重叠/)).toBeInTheDocument();
     expect(saveSemesterConfigMock).not.toHaveBeenCalled();
   });
+
+  it('LM-082: renders overlap alert and 区间重叠 tag when active semesters overlap', async () => {
+    const semA = {
+      id: 'sem-a',
+      name: '2026 春',
+      startDate: '2026-03-02',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const semB = {
+      id: 'sem-b',
+      name: '2026 暑期Overlap',
+      startDate: '2026-06-01',
+      totalWeeks: 8,
+      isCurrent: false,
+      createdAt: '2026-03-02T00:00:00.000Z',
+      updatedAt: '2026-03-02T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    render(
+      <AntdApp>
+        <SemesterConfigModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          currentSemester={semA}
+          semesters={[semA, semB]}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findAllByText('区间重叠')).toHaveLength(2);
+    expect(screen.getByTestId('semester-overlap-warning')).toHaveTextContent('学期区间重叠');
+  });
 });
