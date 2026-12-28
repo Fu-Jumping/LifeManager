@@ -43,6 +43,7 @@ import { useTheme, type ThemeMode } from '../../context/ThemeContext';
 import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
 import type { DBData, ProgressRecord } from '../../types';
 import { DSButton } from '../../components/design-system';
+import { buildStatisticsExportFileName } from '../../shared/brand';
 import StatisticsScene from './StatisticsScene';
 import StatExportModal from './components/StatExportModal';
 import {
@@ -88,14 +89,6 @@ const STATISTICS_RELEVANT_DB_KEYS = new Set<keyof DBData>([
   'dailyStats',
   'countdowns',
 ]);
-
-const buildStatisticsExportFileName = (rangeType: StatisticsRangeType, fileNameToken: string) => {
-  if (rangeType === 'today') {
-    return `LifeManager_Statistics_today_${fileNameToken}.png`;
-  }
-
-  return `LifeManager_Statistics_${rangeType}_${fileNameToken}.png`;
-};
 
 interface StatisticsPageProps {
   initialCategoryKey?: 'diet' | null;

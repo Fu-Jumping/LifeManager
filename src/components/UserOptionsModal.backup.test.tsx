@@ -135,13 +135,13 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
 
     backupExportPackageMock.mockResolvedValue({
       canceled: false,
-      filePath: 'D:\\Exports\\lifemanager-backup-20261211-120000.zip',
+      filePath: 'D:\\Exports\\qingzhu-backup-20261211-120000.zip',
       kind: 'zip',
       secretsExcluded: true,
     });
     backupExportJsonMock.mockResolvedValue({
       canceled: false,
-      filePath: 'D:\\Exports\\lifemanager-backup-20261211-120001.json',
+      filePath: 'D:\\Exports\\qingzhu-backup-20261211-120001.json',
       kind: 'json',
       secretsExcluded: true,
     });
@@ -173,7 +173,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     });
 
     expect(
-      await screen.findByText(/完整备份已保存至：D:\\Exports\\lifemanager-backup-20261211-120000\.zip（不含 AI 接口密钥）/),
+      await screen.findByText(/完整备份已保存至：D:\\Exports\\qingzhu-backup-20261211-120000\.zip（不含 AI 接口密钥）/),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /导出 JSON/ }));

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Space, Typography } from 'antd';
 import { CORE_SPIRIT } from '../shared/coreSpirit';
+import { APP_BRAND_NAME } from '../shared/brand';
 import { markStartupTrace } from '../services/startupTrace';
 import { releaseBootSplash } from '../startup/bootSplashBridge';
 import { getStartupReadiness } from '../startup/startupReadiness';
@@ -238,7 +239,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               alt="Logo"
             />
             <Text style={{ fontSize: 24, fontWeight: 600, color: 'var(--lm-paper-text)', letterSpacing: '1px' }}>
-              LifeManager
+              {APP_BRAND_NAME}
             </Text>
           </Space>
         </div>

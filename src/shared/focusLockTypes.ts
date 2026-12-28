@@ -169,7 +169,10 @@ export const FOCUS_LOCK_MAX_RULES = 200;
 export const FOCUS_LOCK_MAX_EARLY_EXIT_LOGS = 50;
 
 export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
-  // LifeManager 自身标识（开发态 Electron 进程树由 activeAppMonitor 按 PID/路径精确豁免，严禁将通用 'electron' 列入免拦表）
+  // 青竹 / 历史 LifeManager 自身标识（开发态 Electron 进程树由 activeAppMonitor 按 PID/路径精确豁免，严禁将通用 'electron' 列入免拦表）
+  'qingzhu',
+  '青竹',
+  'cn.qingzhuapp.desktop',
   'lifemanager',
   'com.lifemanager.app',
   // Windows 系统外壳、输入法、登录凭据与系统交互组件

@@ -92,13 +92,11 @@ const killProcessTree = (pid) => {
 };
 
 const pkgJson = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-const defaultExePath = path.join(
-  repoRoot,
-  'release',
-  pkgJson.version,
-  'win-unpacked',
-  'LifeManager.exe',
-);
+const unpackedDir = path.join(repoRoot, 'release', pkgJson.version, 'win-unpacked');
+const defaultExePath = ['Qingzhu.exe', 'LifeManager.exe']
+  .map((name) => path.join(unpackedDir, name))
+  .find((candidate) => existsSync(candidate))
+  ?? path.join(unpackedDir, 'Qingzhu.exe');
 const exePath = path.resolve(getArg('exe', defaultExePath));
 const liveMode = hasFlag('live');
 const outDir = path.resolve(getArg('out-dir', path.join(repoRoot, 'artifacts/eval')));

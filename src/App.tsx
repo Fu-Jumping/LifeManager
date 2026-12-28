@@ -13,6 +13,7 @@ import { useTheme } from './context/ThemeContext';
 import './index.css';
 import './styles/overlay-scrollbars.css';
 import { homeV1Assets } from './assets/home-v1/homeV1AssetManifest';
+import { APP_BRAND_NAME } from './shared/brand';
 import PageLoadingState from './components/PageLoadingState';
 import { PageErrorBoundary, SectionErrorBoundary } from './components/ErrorBoundary';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
@@ -2866,14 +2867,14 @@ const AppInner: React.FC = () => {
                     <img
                       className="lm-sidebar-brand-icon"
                       src={homeV1Assets.appLogo}
-                      alt="LifeManager Logo"
+                      alt={`${APP_BRAND_NAME} Logo`}
                       width={18}
                       height={18}
                       draggable={false}
                       style={{ display: 'block' }}
                     />
                     <span className="lm-sidebar-brand-text">
-                      LifeManager
+                      {APP_BRAND_NAME}
                     </span>
                   </div>
                   <button

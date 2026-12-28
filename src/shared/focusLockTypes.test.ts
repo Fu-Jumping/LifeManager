@@ -59,6 +59,10 @@ describe('focusLockTypes', () => {
     expect(isSystemExemptProcess('Electron.exe')).toBe(false);
     expect(isSystemExemptProcess('"/Applications/Electron.app"')).toBe(false);
 
+    expect(isSystemExemptProcess('Qingzhu.exe')).toBe(true);
+    expect(isSystemExemptProcess('青竹.exe')).toBe(true);
+    expect(isSystemExemptProcess('cn.qingzhuapp.desktop')).toBe(true);
+    expect(isSystemExemptProcess('CN.QINGZHUAPP.DESKTOP')).toBe(true);
     expect(isSystemExemptProcess('LifeManager.exe')).toBe(true);
     expect(isSystemExemptProcess('com.lifemanager.app')).toBe(true);
     expect(isSystemExemptProcess('COM.LIFEMANAGER.APP')).toBe(true);
@@ -92,6 +96,8 @@ describe('focusLockTypes', () => {
       appRules: [{ id: 'code', name: 'Code.exe', enabled: true }],
     };
 
+    expect(shouldBlockDesktopApp('Qingzhu.exe', whitelistSettings)).toBe(false);
+    expect(shouldBlockDesktopApp('cn.qingzhuapp.desktop', whitelistSettings)).toBe(false);
     expect(shouldBlockDesktopApp('LifeManager.exe', whitelistSettings)).toBe(false);
     expect(shouldBlockDesktopApp('com.lifemanager.app', whitelistSettings)).toBe(false);
     expect(shouldBlockDesktopApp('explorer.exe', whitelistSettings)).toBe(false);

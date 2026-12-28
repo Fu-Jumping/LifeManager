@@ -6,6 +6,7 @@ import 'dayjs/locale/zh-cn';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { upsertJournalEntry } from '../commands/journals';
 import { getJournalLibraryAPI } from '../services/journalLibrary';
+import { buildDailySummaryExportFileName } from '../shared/brand';
 import type { JournalWriteConflict } from '../global';
 import { incrementHabitRecord, upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
@@ -1817,7 +1818,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       flushSync(() => {
         setShowExportContent(false);
       });
-      const fileName = `LifeManager_DailySummary_${exportDate}.png`;
+      const fileName = buildDailySummaryExportFileName(exportDate);
       
       if (
         window.electronAPI?.saveImage

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "LifeManager 专注守卫",
+  "name": "青竹 专注守卫",
   "version": "1.0.0",
-  "description": "配合 LifeManager 桌面端在工作防分心模式下按黑白名单拦截分心网站，支持学习例外路径与失联 15 秒自动恢复上网。",
+  "description": "配合 青竹 桌面端在工作防分心模式下按黑白名单拦截分心网站，支持学习例外路径与失联 15 秒自动恢复上网。",
   "permissions": [
     "declarativeNetRequest",
     "storage",
@@ -21,7 +21,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "LifeManager 专注守卫"
+    "default_title": "青竹 专注守卫"
   },
   "web_accessible_resources": [
     {

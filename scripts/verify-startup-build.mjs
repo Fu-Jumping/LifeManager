@@ -35,8 +35,8 @@ if (!fs.existsSync(indexHtmlPath)) {
     failures.push('dist/index.html 缺少 <html lang="zh-CN">');
   }
 
-  if (!indexHtml.includes('<title>LifeManager</title>')) {
-    failures.push('dist/index.html 标题必须为 <title>LifeManager</title>');
+  if (!indexHtml.includes('<title>青竹</title>')) {
+    failures.push('dist/index.html 标题必须为 <title>青竹</title>');
   }
 
   if (indexHtml.includes('fonts.googleapis.com') || indexHtml.includes('fonts.gstatic.com')) {
@@ -315,7 +315,7 @@ const findUnpackedResourcesDir = () => {
       const macResources = path.join(
         releaseVersionDir,
         entry.name,
-        `${packageJson.build?.productName ?? 'LifeManager'}.app`,
+        `${packageJson.build?.productName ?? '青竹'}.app`,
         'Contents',
         'Resources',
       );

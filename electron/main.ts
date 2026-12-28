@@ -168,6 +168,12 @@ import {
   revokeSessionAuthorizedMediaPath,
 } from './mediaAccess';
 import { filePathToCanonicalLifeManagerUrl } from '../src/utils/urlUtils';
+import {
+  APP_BRAND_NAME,
+  APP_PERSISTED_USER_DATA_DIR_NAME,
+  APP_USER_MODEL_ID,
+  buildBackupExportBaseName,
+} from '../src/shared/brand';
 import { cleanupOrphanedDietMediaFiles } from './dietMediaCleanup';
 import {
   MAX_SAVE_IMAGE_BASE64_LENGTH,
@@ -264,13 +270,53 @@ import type {
 
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen, powerMonitor, session } = electron;
 
-// 隔离验收/自动化场景：在 app ready 之前把 userData 与 documents 重定向到临时目录。
-// 未设置 LM_USER_DATA_DIR 时保持正式路径；正式启动不受影响。
-const isolatedUserDataDir = process.env.LM_USER_DATA_DIR?.trim();
-if (isolatedUserDataDir) {
-  app.setPath('userData', isolatedUserDataDir);
-  app.setPath('documents', path.join(isolatedUserDataDir, 'Documents'));
+export interface AppUserDataPathTarget {
+  getPath: (name: 'appData' | 'userData' | 'documents') => string;
+  setPath: (name: 'userData' | 'documents', value: string) => void;
 }
+
+export interface ConfigureAppUserDataPathOptions {
+  isolatedDir?: string;
+  forcePin?: boolean;
+}
+
+/**
+ * 隔离验收/自动化场景：在 app ready 之前把 userData 与 documents 重定向到临时目录；
+ * 正式运行（开发态与打包版）显式锚定 userData 到 <appData>/lifemanager，
+ * 确保 productName 改为「青竹」后既有本地 SQLite 主库与加密 AI 密钥零搬家、零断层。
+ */
+export const configureAppUserDataPath = (
+  targetApp: AppUserDataPathTarget,
+  options: ConfigureAppUserDataPathOptions = {},
+): string | null => {
+  const trimmedIsolated = options.isolatedDir?.trim();
+  if (trimmedIsolated) {
+    targetApp.setPath('userData', trimmedIsolated);
+    targetApp.setPath('documents', path.join(trimmedIsolated, 'Documents'));
+    return trimmedIsolated;
+  }
+
+  if (options.forcePin === false) {
+    return null;
+  }
+
+  const appDataDir = typeof targetApp.getPath === 'function'
+    ? String(targetApp.getPath('appData') || '').trim()
+    : '';
+  if (!appDataDir) {
+    return null;
+  }
+
+  const pinnedUserDataDir = path.join(appDataDir, APP_PERSISTED_USER_DATA_DIR_NAME);
+  targetApp.setPath('userData', pinnedUserDataDir);
+  return pinnedUserDataDir;
+};
+
+const isolatedUserDataDir = process.env.LM_USER_DATA_DIR?.trim();
+configureAppUserDataPath(app, {
+  isolatedDir: isolatedUserDataDir,
+  forcePin: !process.env.VITEST,
+});
 
 installSafeMainProcessLogging();
 
@@ -2680,8 +2726,8 @@ const ensureGuiShellInitialized = () => {
           buttons: ['退出程序', '隐藏到系统托盘并继续提醒', '取消'],
           defaultId: 1,
           cancelId: 2,
-          title: '关闭 LifeManager',
-          message: '关闭窗口后，你希望 LifeManager 如何处理？',
+          title: `关闭 ${APP_BRAND_NAME}`,
+          message: `关闭窗口后，你希望${APP_BRAND_NAME}如何处理？`,
           detail: '选择“隐藏到系统托盘并继续提醒”后，应用会继续在后台运行，并保留系统提醒。',
           checkboxLabel: '记住我的选择，可在用户选项中修改',
           noLink: true,
@@ -3750,7 +3796,7 @@ if (acquiredSingleInstanceLock) {
   setupAIModelDiscovery();
   setupAIProviderValidation();
   setupAIMemory();
-  app.setAppUserModelId('com.lifemanager.app');
+  app.setAppUserModelId(APP_USER_MODEL_ID);
 
   const checkExternalOpenGate = () =>
     focusLockCoordinator?.getGateDecision('open-external') ?? { allowed: true };
@@ -4715,7 +4761,7 @@ if (acquiredSingleInstanceLock) {
       defaultDir: string | undefined,
       extension: 'zip' | 'json',
     ): Promise<string | null> => {
-      const baseName = `lifemanager-backup-${formatBackupTimestamp()}`;
+      const baseName = buildBackupExportBaseName(formatBackupTimestamp());
       const fileName = `${baseName}.${extension}`;
       const normalizedDefaultDir = typeof defaultDir === 'string' ? defaultDir.trim() : '';
       let invalidDefaultDir: string | null = null;
@@ -4754,7 +4800,7 @@ if (acquiredSingleInstanceLock) {
       const defaultDialogPath = canUseLastPath
         ? path.join(normalizedLastPath, fileName)
         : fileName;
-      const filterName = extension === 'zip' ? 'LifeManager 完整备份包' : 'JSON 备份文件';
+      const filterName = extension === 'zip' ? `${APP_BRAND_NAME} 完整备份包` : 'JSON 备份文件';
       const { canceled, filePath: dialogPath } = await runExclusiveDialog(
         senderWebContents,
         (parent) =>
@@ -4850,14 +4896,14 @@ if (acquiredSingleInstanceLock) {
             ? dialog.showOpenDialog(parent, {
                 properties: ['openFile'],
                 filters: [
-                  { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+                  { name: `${APP_BRAND_NAME} 备份文件`, extensions: ['zip', 'json'] },
                   { name: '所有文件', extensions: ['*'] },
                 ],
               })
             : dialog.showOpenDialog({
                 properties: ['openFile'],
                 filters: [
-                  { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+                  { name: `${APP_BRAND_NAME} 备份文件`, extensions: ['zip', 'json'] },
                   { name: '所有文件', extensions: ['*'] },
                 ],
               }),
@@ -5508,7 +5554,7 @@ if (acquiredSingleInstanceLock) {
         buttons: ['退出并结束专注', '取消'],
         defaultId: 1,
         cancelId: 1,
-        title: '退出 LifeManager',
+        title: `退出 ${APP_BRAND_NAME}`,
         message: '当前有进行中的专注计时，确定要退出吗？',
         detail: '退出会结束当前这次专注；选择取消可继续计时。',
         noLink: true,

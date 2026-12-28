@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { UPDATES_ENABLED } from '../../constants/features';
+import {
+  APP_BRAND_NAME,
+  APP_GITHUB_REPO_URL,
+  APP_OFFICIAL_WEBSITE_URL,
+} from '../../shared/brand';
 import { DSButton, FigmaIcon } from '../design-system';
 import { SettingsGroup, SettingsRow, SettingsSection } from './SettingsControls';
 import type { SettingsSearchMatchState } from './settingsSearch';
@@ -19,7 +24,6 @@ interface UpdateCheckFeedback {
 }
 
 const GITHUB_AUTHOR_NAME = 'Fu-Jumping';
-const GITHUB_REPO_URL = 'https://github.com/Fu-Jumping/LifeManager';
 
 const normalizeVersion = (version?: string): string =>
   typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
@@ -208,9 +212,9 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
       <SettingsGroup title="应用信息" hidden={!search.matchesGroup('about-info')}>
         <div className="about-card">
           <div className="about-brand">
-            <img src={appIconUrl} alt="LifeManager 应用图标" className="about-brand__logo" />
+            <img src={appIconUrl} alt={`${APP_BRAND_NAME} 应用图标`} className="about-brand__logo" />
             <div>
-              <div className="about-brand__name">LifeManager</div>
+              <div className="about-brand__name">{APP_BRAND_NAME}</div>
               <div className="about-brand__version">
                 版本 v{appVersion} · 个人成长与日常管理桌面应用
               </div>
@@ -224,7 +228,18 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
               <span>陪伴你的个人成长与日常记录 · © 2026 {GITHUB_AUTHOR_NAME}</span>
               <a
                 className="about-repo-link"
-                href={GITHUB_REPO_URL}
+                href={APP_OFFICIAL_WEBSITE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`前往${APP_BRAND_NAME}官方网站（qingzhuapp.cn）`}
+                data-testid="about-official-website-link"
+              >
+                <FigmaIcon name="external-link" size={13} aria-hidden={true} />
+                <span>官方网站</span>
+              </a>
+              <a
+                className="about-repo-link"
+                href={APP_GITHUB_REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="前往 GitHub 仓库（Fu-Jumping/LifeManager）"

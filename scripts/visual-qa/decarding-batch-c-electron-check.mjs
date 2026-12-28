@@ -1232,7 +1232,7 @@ const runInteractions = async (page) => {
   await escapeOrSecondClick(page);
   // 「本周」统计图不是每天都可导出：应用规则是周日可导、周一自动改导上一周、其余日子直接拦下
   // （src/pages/Statistics/exportLogic.ts）。所以导出前明确切到「今日」页签——今日区间任何一天都可导出，
-  // 导出图按应用约定命名为 LifeManager_Statistics_today_<日期>.png。
+  // 导出图按应用约定命名为 青竹_数据统计_今日_<日期>.png。
   await page.getByTestId('stat-range-tabs').getByRole('button', { name: '今日' }).click();
   await page.waitForTimeout(500);
   await page.getByTestId('statistics-export-button').click();

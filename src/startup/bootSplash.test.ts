@@ -38,7 +38,7 @@ describe('native boot splash', () => {
 
   it('keeps a static boot splash node as the first body content', () => {
     expect(indexHtml).toContain('<div id="lm-boot-splash"');
-    expect(indexHtml).toContain('LifeManager');
+    expect(indexHtml).toContain('青竹');
     expect(indexHtml).toContain('lm-boot-splash__dots');
     expect(indexHtml.indexOf('id="lm-boot-splash"')).toBeLessThan(indexHtml.indexOf('id="root"'));
   });

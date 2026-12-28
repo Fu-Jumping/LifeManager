@@ -40,7 +40,7 @@ describe('UserOptionsAboutTab', () => {
     }
   });
 
-  it('renders v1.0.0 version, Fu-Jumping author credit, and clickable GitHub repository link', () => {
+  it('renders Qingzhu brand, v1.0.0 version, Fu-Jumping author credit, official website link, and GitHub repository link', () => {
     render(
       <UserOptionsAboutTab
         appIconUrl="/logo.ico"
@@ -50,8 +50,13 @@ describe('UserOptionsAboutTab', () => {
       />,
     );
 
+    expect(screen.getByText('青竹')).toBeInTheDocument();
     expect(screen.getByText(/版本 v1\.0\.0/)).toBeInTheDocument();
     expect(screen.getByText(/© 2026 Fu-Jumping/)).toBeInTheDocument();
+    const websiteLink = screen.getByTestId('about-official-website-link');
+    expect(websiteLink).toHaveAttribute('href', 'https://qingzhuapp.cn');
+    expect(websiteLink).toHaveAttribute('target', '_blank');
+    expect(websiteLink).toHaveAttribute('rel', 'noopener noreferrer');
     const repoLink = screen.getByTestId('about-github-repo-link');
     expect(repoLink).toHaveAttribute('href', 'https://github.com/Fu-Jumping/LifeManager');
     expect(repoLink).toHaveAttribute('target', '_blank');

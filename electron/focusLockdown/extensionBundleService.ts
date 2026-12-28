@@ -3,6 +3,12 @@ import path from 'node:path';
 import * as electron from 'electron';
 import type { BrowserWindow, Dialog, Shell } from 'electron';
 import type { FocusLockExtensionExportResult } from '../../src/shared/focusLockTypes';
+import {
+  APP_BRAND_NAME,
+  FOCUS_GUARD_BRAND_NAME,
+  FOCUS_GUARD_EXPORT_DIR_NAME,
+  FOCUS_GUARD_LEGACY_EXPORT_DIR_NAME,
+} from '../../src/shared/brand';
 
 export interface ExportFocusLockExtensionDeps {
   dialog: Pick<Dialog, 'showOpenDialog'>;
@@ -13,7 +19,8 @@ export interface ExportFocusLockExtensionDeps {
   isPackaged?: boolean;
 }
 
-export const FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME = 'LifeManager-Focus-Guard';
+export const FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME = FOCUS_GUARD_EXPORT_DIR_NAME;
+export const FOCUS_LOCK_EXTENSION_LEGACY_EXPORT_DIR_NAME = FOCUS_GUARD_LEGACY_EXPORT_DIR_NAME;
 export const FOCUS_LOCK_EXTENSION_README_NAME = 'README-安装说明.txt';
 
 export const EXTENSION_REQUIRED_FILES = [
@@ -29,24 +36,24 @@ export const EXTENSION_REQUIRED_FILES = [
 ] as const;
 
 const INSTALL_GUIDE_TEXT = [
-  'LifeManager 专注守卫（浏览器伴侣小插件）安装与配对指南',
+  `${FOCUS_GUARD_BRAND_NAME}（浏览器伴侣小插件）安装与配对指南`,
   '================================================',
   '',
   '第 1 步：请保留本文件夹在当前位置，后续不要随意删除或移动它。',
   '第 2 步：在 Chrome 地址栏打开 chrome://extensions（或在 Edge 打开 edge://extensions）。',
   '第 3 步：打开页面右上角的「开发者模式」开关，点击「加载已解压的扩展程序」，选中本文件夹。',
-  '第 4 步：点击浏览器右上角的「LifeManager 专注守卫」图标，粘贴你在 LifeManager 设置页复制的配对码并点击「保存并连接」。',
+  `第 4 步：点击浏览器右上角的「${FOCUS_GUARD_BRAND_NAME}」图标，粘贴你在 ${APP_BRAND_NAME} 设置页复制的配对码并点击「保存并连接」。`,
   '',
   '本地端口说明：',
-  '- 插件默认会自动扫描本地回环端口 47831–47835，无需手动配置即可与 LifeManager 桌面端配对。',
-  '- 若本机 47831–47835 这 5 个端口全部被其他软件或系统端口段占用，LifeManager 会自动回退到随机本地端口；届时请到 LifeManager「设置 → 专注与提醒 → 专注锁定」查看当前实际端口，填入插件弹窗的「自定义本地端口」输入框后再点「保存并连接」。',
+  `- 插件默认会自动扫描本地回环端口 47831–47835，无需手动配置即可与 ${APP_BRAND_NAME} 桌面端配对。`,
+  `- 若本机 47831–47835 这 5 个端口全部被其他软件或系统端口段占用，${APP_BRAND_NAME} 会自动回退到随机本地端口；届时请到 ${APP_BRAND_NAME}「设置 → 专注与提醒 → 专注锁定」查看当前实际端口，填入插件弹窗的「自定义本地端口」输入框后再点「保存并连接」。`,
   '',
   '更新方式：',
-  '- 升级版本重新导出时，可直接选中已有的 LifeManager-Focus-Guard 文件夹原地覆盖更新（不会嵌套生成子文件夹，也会自动清理旧版本残留文件），随后在浏览器扩展页点击该扩展的刷新图标即可生效。',
+  `- 升级版本重新导出时，可直接选中已有的 ${FOCUS_GUARD_EXPORT_DIR_NAME}（或旧版 ${FOCUS_GUARD_LEGACY_EXPORT_DIR_NAME}）文件夹原地覆盖更新（不会嵌套生成子文件夹，也会自动清理旧版本残留文件），随后在浏览器扩展页点击该扩展的刷新图标即可生效。`,
   '',
   '安全说明：',
   '- 建议在扩展「详情」页面勾选「在无痕模式下启用」，防止无痕窗口绕过拦截。',
-  '- 若 LifeManager 主程序退出或意外崩溃，插件会在失联 15 秒后自动清空所有网站拦截规则，绝不会导致断网。',
+  `- 若 ${APP_BRAND_NAME} 主程序退出或意外崩溃，插件会在失联 15 秒后自动清空所有网站拦截规则，绝不会导致断网。`,
   '- 本插件仅持有独立的专注只读配对码，无法读取你的笔记、日记或操作你的任务数据。',
   '',
 ].join('\r\n');
@@ -110,7 +117,11 @@ export const resolveBundledFocusExtensionDir = async (
 
 const resolveExportTargetDir = (selectedDir: string): string => {
   const resolvedSelected = path.resolve(selectedDir);
-  if (path.basename(resolvedSelected).toLowerCase() === FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME.toLowerCase()) {
+  const selectedBase = path.basename(resolvedSelected).toLowerCase();
+  if (
+    selectedBase === FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME.toLowerCase()
+    || selectedBase === FOCUS_LOCK_EXTENSION_LEGACY_EXPORT_DIR_NAME.toLowerCase()
+  ) {
     return resolvedSelected;
   }
   return path.join(resolvedSelected, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME);
@@ -134,7 +145,7 @@ export const exportFocusLockExtensionBundle = async (
 
     const parent = deps.getParentWindow?.();
     const dialogOptions = {
-      title: '选择导出 LifeManager 浏览器伴侣插件的文件夹',
+      title: `选择导出 ${APP_BRAND_NAME} 浏览器伴侣插件的文件夹`,
       properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
     };
     const selection = parent && !parent.isDestroyed()

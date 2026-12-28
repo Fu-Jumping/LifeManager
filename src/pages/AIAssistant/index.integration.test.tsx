@@ -285,7 +285,7 @@ describe('AIAssistantPage integration', () => {
     });
 
     expect(
-      (await screen.findAllByText('AI 助手需要在 LifeManager 桌面客户端中运行')).length,
+      (await screen.findAllByText('AI 助手需要在 青竹 桌面客户端中运行')).length,
     ).toBeGreaterThanOrEqual(1);
   });
 });

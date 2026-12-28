@@ -334,7 +334,7 @@ const capture = async (page, name) => {
   const filesAfterExport = await readdir(exportDir);
   console.log('[qa-timing] errs@after-export=', report.consoleErrors.length, JSON.stringify(report.consoleErrors.map((e) => e.slice(0, 60))));
   check('导出 PNG 真实落盘', filesAfterExport.length > filesBeforeExport && Boolean(exportedPng), `${exportedPng ?? '无文件'} console=${report.consoleErrors.slice(0, 2).join(' | ')}`);
-  check('导出文件名为今日合同', !exportedPng || /^LifeManager_Statistics_today_\d{4}-\d{2}-\d{2}\.png$/.test(exportedPng), exportedPng);
+  check('导出文件名为今日合同', !exportedPng || /^青竹_数据统计_今日_\d{4}-\d{2}-\d{2}\.png$/.test(exportedPng), exportedPng);
   await capture(page, 'after-export.png');
 
   // 10. 窄屏抽屉（1180×860：画布宽 < 980 容器断点；先确保外壳侧栏展开，避免 74px 收起态把画布宽顶到断点上方）

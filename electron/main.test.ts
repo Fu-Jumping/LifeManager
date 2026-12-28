@@ -438,7 +438,7 @@ vi.mock('./db', () => ({
 }));
 
 vi.mock('./journalLibrary', () => ({
-  getJournalRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Journals') : 'C:\\Documents\\LifeManager\\Journals')),
+  getJournalRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Journals') : 'C:\\Documents\\青竹\\Journals')),
   reconcileJournalLibraryMirror: vi.fn(async () => ({ removedFiles: 0, writtenFiles: 0 })),
   syncJournalMirror: vi.fn(async () => ''),
   drainJournalMirrorQueue: vi.fn(async () => {}),
@@ -452,7 +452,7 @@ vi.mock('./notes', () => ({
   cleanupAllExportWindows: vi.fn(),
   cleanupNotesWatcher: vi.fn(),
   collectNotesForFts: vi.fn(async () => []),
-  getNotesRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Notes') : 'C:\\Documents\\LifeManager\\Notes')),
+  getNotesRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Notes') : 'C:\\Documents\\青竹\\Notes')),
   isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
   resetNotesFtsInitialized: vi.fn(),
   resolveAuthorizedExportNoteMediaPaths: vi.fn((_noteFilePath: string, candidatePaths: readonly string[]) => [...candidatePaths]),
@@ -3233,7 +3233,7 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
 
     expect(dialogMock.showMessageBox).toHaveBeenCalledWith(
-      expect.objectContaining({ title: '退出 LifeManager' }),
+      expect.objectContaining({ title: '退出 青竹' }),
     );
     // Must NOT pass hidden mainWin as first argument!
     expect(dialogMock.showMessageBox.mock.calls[0]?.[0]).not.toBe(mainWin);
@@ -4361,5 +4361,34 @@ describe('main window bootstrap', () => {
     beforeQuitListener!(quitEv);
     // 已安全撤锁，不会因 focusLockCoordinator 触发 trayManager.cancelQuit
     expect(trayManagerInstance.cancelQuit).not.toHaveBeenCalled();
+  });
+
+  it('pins userData to <appData>/lifemanager in normal mode and redirects both paths in isolated mode', async () => {
+    const { configureAppUserDataPath } = await import('./main');
+    const calls: Array<[string, string]> = [];
+    const targetApp = {
+      getPath: (name: 'appData' | 'userData' | 'documents') => {
+        if (name === 'appData') return 'C:\\Users\\demo\\AppData\\Roaming';
+        if (name === 'userData') return 'C:\\Users\\demo\\AppData\\Roaming\\青竹';
+        return 'C:\\Users\\demo\\Documents';
+      },
+      setPath: (name: 'userData' | 'documents', value: string) => {
+        calls.push([name, value]);
+      },
+    };
+
+    const pinned = configureAppUserDataPath(targetApp);
+    expect(pinned).toBe(path.join('C:\\Users\\demo\\AppData\\Roaming', 'lifemanager'));
+    expect(calls).toEqual([
+      ['userData', path.join('C:\\Users\\demo\\AppData\\Roaming', 'lifemanager')],
+    ]);
+
+    calls.length = 0;
+    const isolated = configureAppUserDataPath(targetApp, { isolatedDir: 'C:\\Temp\\iso-lm' });
+    expect(isolated).toBe('C:\\Temp\\iso-lm');
+    expect(calls).toEqual([
+      ['userData', 'C:\\Temp\\iso-lm'],
+      ['documents', path.join('C:\\Temp\\iso-lm', 'Documents')],
+    ]);
   });
 });

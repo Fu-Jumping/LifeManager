@@ -110,7 +110,7 @@ tokenForm.addEventListener('submit', async (event) => {
   let customPort = null;
 
   if (token !== '' && !/^[!-~]+$/.test(token)) {
-    showError('配对码格式无效，请仅粘贴 LifeManager 生成的英文/数字配对码。');
+    showError('配对码格式无效，请仅粘贴 青竹 生成的英文/数字配对码。');
     return;
   }
 

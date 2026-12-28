@@ -35,7 +35,7 @@
 
 ## 2. 项目快照
 
-LifeManager 是一个面向个人成长与生活管理的桌面应用，核心是：
+青竹（对外品牌名：`青竹` / `Qingzhu`，官方网站：`https://qingzhuapp.cn`，打包程序名：`Qingzhu.exe`，系统应用编号：`cn.qingzhuapp.desktop`；代码仓库与内部技术标识保持 `lifemanager` / `LifeManager`）是一个面向个人成长与生活管理的桌面应用，核心是：
 
 - Electron 40 主进程 + 预加载脚本
 - React 19 + TypeScript 5.9 渲染进程
@@ -72,6 +72,8 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 ### 3.2 数据边界
 
 - 结构化数据以主进程 SQLite（`electron/storage/sqliteStore.ts`）为主、lowdb JSON 为回退，核心类型定义在 `src/types/index.ts`
+- 非隔离生产环境的 `userData` 目录由 `electron/main.ts` 的 `configureAppUserDataPath` 固定为 `<appData>/lifemanager`，与对外品牌名「青竹」分离，确保本机既有 `lifemanager.db` 与加密密钥零搬家
+- 新安装环境下，未配置自定义路径时默认文档目录为 `Documents/青竹/Notes` 与 `Documents/青竹/Journals`；若磁盘已存在历史 `Documents/LifeManager/{Notes,Journals}` 且新目录尚未创建，自动沿用历史目录
 - 绝大多数业务数据通过 `window.electronAPI` 读写
 - 日记库是 `journals` 数据的镜像 / 文件化视图，不是独立主数据源
 - Notes 是独立文件系统工作区，不与主数据库共享同一存储模型

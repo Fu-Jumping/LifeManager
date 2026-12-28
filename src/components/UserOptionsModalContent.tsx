@@ -11,6 +11,7 @@ import {
 } from '../services/db';
 import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { toAppUserFriendlyError, toBackupUserWarning } from '../shared/userFacingErrors';
+import { buildBackupExportBaseName } from '../shared/brand';
 import type { AppSettings, DBData } from '../types';
 import type { BackupRendererPrefs } from '../types/backup';
 import type {
@@ -1605,7 +1606,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `lifemanager-backup-${dayjs().format('YYYYMMDD-HHmmss')}.json`;
+    a.download = `${buildBackupExportBaseName(dayjs().format('YYYYMMDD-HHmmss'))}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

@@ -79,8 +79,8 @@
     "vitest": "^4.0.18"
   },
   "build": {
-    "appId": "com.lifemanager.app",
-    "productName": "LifeManager",
+    "appId": "cn.qingzhuapp.desktop",
+    "productName": "青竹",
     "copyright": "Copyright © 2026 Fu-Jumping",
     "directories": {
       "output": "release/${version}",
@@ -125,7 +125,7 @@
       }
     ],
     "win": {
-      "executableName": "LifeManager",
+      "executableName": "Qingzhu",
       "icon": "icon.ico",
       "target": [
         {
@@ -139,7 +139,7 @@
     "mac": {
       "identity": null,
       "extendInfo": {
-        "NSAppleEventsUsageDescription": "LifeManager 在「工作防分心」专注锁定模式下需要通过系统自动化权限识别当前前台软件，并在你切入受限软件时将其温和隐藏，帮助你保持专注。"
+        "NSAppleEventsUsageDescription": "青竹 在「工作防分心」专注锁定模式下需要通过系统自动化权限识别当前前台软件，并在你切入受限软件时将其温和隐藏，帮助你保持专注。"
       },
       "target": [
         {

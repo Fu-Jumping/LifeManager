@@ -1,6 +1,6 @@
-# LifeManager
+# 青竹（LifeManager）
 
-LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的桌面应用。当前仓库同时包含：
+青竹（代码仓库保留原名 `LifeManager`，官方网站：<https://qingzhuapp.cn>）是一个以个人成长、生活管理和长期陪跑为核心的桌面应用。当前仓库同时包含：
 
 - Electron 桌面端
 - React 渲染进程

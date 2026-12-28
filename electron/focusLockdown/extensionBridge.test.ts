@@ -337,7 +337,7 @@ describe('Focus lock extension HTTP bridge isolation & heartbeat', () => {
     expect(cancelResult).toEqual({ ok: false, canceled: true });
     expect(openPathSpy).not.toHaveBeenCalled();
 
-    // 3. 首次导出到父目录：生成 LifeManager-Focus-Guard 且 README 含端口与自定义端口说明
+    // 3. 首次导出到父目录：生成 Qingzhu-Focus-Guard 且 README 含端口与自定义端口说明
     const exportParent = path.join(tmpDir, 'export-target');
     fs.mkdirSync(exportParent, { recursive: true });
     const firstExport = await exportFocusLockExtensionBundle({
@@ -388,5 +388,23 @@ describe('Focus lock extension HTTP bridge isolation & heartbeat', () => {
     for (const fileName of EXTENSION_REQUIRED_FILES) {
       expect(fs.existsSync(path.join(expectedTargetDir, fileName))).toBe(true);
     }
+
+    // 5. 选中历史遗留的 LifeManager-Focus-Guard 文件夹同样原地覆盖更新不套娃
+    const legacyDir = path.join(exportParent, 'LifeManager-Focus-Guard');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyStale = path.join(legacyDir, 'old-manifest-backup.txt');
+    fs.writeFileSync(legacyStale, 'old', 'utf8');
+    const legacyUpdate = await exportFocusLockExtensionBundle({
+      dialog: {
+        showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [legacyDir] })) as never,
+      },
+      shell: { openPath: openPathSpy },
+      appRootPath: process.cwd(),
+      isPackaged: false,
+    });
+    expect(legacyUpdate).toEqual({ ok: true, exportedDir: legacyDir });
+    expect(fs.existsSync(path.join(legacyDir, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME))).toBe(false);
+    expect(fs.existsSync(legacyStale)).toBe(false);
+    expect(fs.existsSync(path.join(legacyDir, 'manifest.json'))).toBe(true);
   });
 });

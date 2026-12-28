@@ -19,7 +19,7 @@ describe('startup theme snapshot', () => {
 
     expect(bootHtml).not.toContain('#F0FDF4');
     expect(bootHtml).toContain('<html lang="zh-CN">');
-    expect(bootHtml).toContain('<title>LifeManager</title>');
+    expect(bootHtml).toContain('<title>青竹</title>');
     expect(bootHtml).toContain('background: #FBF9F6;');
     expect(bootHtml).toContain("font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;");
     expect(bootHtml).not.toContain('OPPO Sans 4.0');

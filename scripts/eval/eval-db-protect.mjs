@@ -101,11 +101,11 @@ const runPowerShellJson = async (psCommand) => {
   return '';
 };
 
-// 生命体探测：仅查 electron.exe / LifeManager.exe 且命令行含 LifeManager 路径，避免误伤工具链 node.exe。
+// 生命体探测：仅查 electron.exe / Qingzhu.exe / LifeManager.exe 且命令行含对应路径，避免误伤工具链 node.exe。
 const detectAppProcesses = async () => {
   if (process.platform !== 'win32') return [];
   const text = await runPowerShellJson(
-    "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'electron.exe' -or $_.Name -eq 'LifeManager.exe') -and $_.CommandLine -like '*LifeManager*' } | Select-Object ProcessId, Name | ConvertTo-Json -Compress",
+    "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'electron.exe' -or $_.Name -eq 'Qingzhu.exe' -or $_.Name -eq 'LifeManager.exe') -and ($_.CommandLine -like '*Qingzhu*' -or $_.CommandLine -like '*LifeManager*') } | Select-Object ProcessId, Name | ConvertTo-Json -Compress",
   );
   if (!text) return [];
   try {
@@ -145,14 +145,14 @@ const assertAppNotRunning = async () => {
     const processes = await detectAppProcesses();
     if (processes.length > 0) {
       console.error(
-        `拒绝执行：检测到 LifeManager 应用进程仍在运行（${processes.map((p) => `${p.Name}:${p.ProcessId}`).join(', ')}）。`,
+        `拒绝执行：检测到 青竹 应用进程仍在运行（${processes.map((p) => `${p.Name}:${p.ProcessId}`).join(', ')}）。`,
       );
-      console.error('请先完全退出 LifeManager（含托盘退出与专注悬浮窗），再执行本命令。');
+      console.error('请先完全退出 青竹（含托盘退出与专注悬浮窗），再执行本命令。');
       process.exit(1);
     }
   }
   if (DB_FILE && (await isFileLocked(DB_FILE))) {
-    console.error(`拒绝执行：${DB_FILE} 被占用（数据库文件锁定）。请先完全退出 LifeManager 应用。`);
+    console.error(`拒绝执行：${DB_FILE} 被占用（数据库文件锁定）。请先完全退出 青竹 应用。`);
     process.exit(1);
   }
 };

@@ -188,7 +188,7 @@ describe('Statistics custom export', () => {
     await waitFor(() => {
       expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          fileName: `LifeManager_Statistics_year_${year}-01-01_${year}-12-31.png`,
+          fileName: `青竹_数据统计_本年_${year}-01-01_${year}-12-31.png`,
         }),
       );
       const capturedElement = captureElementToPngDataUrlMock.mock.calls[0]?.[0];

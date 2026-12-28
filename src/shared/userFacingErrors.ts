@@ -35,7 +35,7 @@ const APP_ERROR_RULES: readonly ErrorRule[] = [
   },
   {
     pattern: /结构版本.*高于当前应用支持版本/i,
-    message: '这份备份来自更新版本的 LifeManager，请先把软件更新到最新版后再恢复。',
+    message: '这份备份来自更新版本的青竹，请先把软件更新到最新版后再恢复。',
   },
   {
     pattern: /创建恢复前安全快照失败/i,

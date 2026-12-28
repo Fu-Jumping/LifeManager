@@ -103,7 +103,7 @@ describe('WeeklyReviewModal default export flow', () => {
       expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
         expect.objectContaining({
           exportPath: 'C:\\Exports',
-          fileName: expect.stringMatching(/^LifeManager_WeeklyReview_/),
+          fileName: expect.stringMatching(/^青竹_周回顾_/),
           saveImage: expect.any(Function),
           selectFolder: expect.any(Function),
           persistExportPath: expect.any(Function),
@@ -133,7 +133,7 @@ describe('WeeklyReviewModal default export flow', () => {
       await waitFor(() => {
         expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
           expect.objectContaining({
-            fileName: 'LifeManager_WeeklyReview_2026-03-02_2026-03-08.png',
+            fileName: '青竹_周回顾_2026-03-02_2026-03-08.png',
           }),
         );
       }, { timeout: 10000 });

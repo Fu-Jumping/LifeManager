@@ -69,10 +69,21 @@ export const resolvePackagedAppExecutable = (packageRoot: string): string | null
 
   const candidates =
     process.platform === 'win32'
-      ? [path.resolve(packageRoot, '..', '..', 'LifeManager.exe')]
+      ? [
+          path.resolve(packageRoot, '..', '..', 'Qingzhu.exe'),
+          path.resolve(packageRoot, '..', '..', '青竹.exe'),
+          path.resolve(packageRoot, '..', '..', 'LifeManager.exe'),
+        ]
       : process.platform === 'darwin'
-        ? [path.resolve(packageRoot, '..', '..', 'MacOS', 'LifeManager')]
-        : [path.resolve(packageRoot, '..', '..', 'lifemanager')];
+        ? [
+            path.resolve(packageRoot, '..', '..', 'MacOS', '青竹'),
+            path.resolve(packageRoot, '..', '..', 'MacOS', 'Qingzhu'),
+            path.resolve(packageRoot, '..', '..', 'MacOS', 'LifeManager'),
+          ]
+        : [
+            path.resolve(packageRoot, '..', '..', 'qingzhu'),
+            path.resolve(packageRoot, '..', '..', 'lifemanager'),
+          ];
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {

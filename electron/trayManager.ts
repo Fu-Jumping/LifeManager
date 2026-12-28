@@ -1,3 +1,4 @@
+import { APP_BRAND_NAME } from '../src/shared/brand';
 import * as electron from 'electron';
 import type { Tray as ElectronTray } from 'electron';
 
@@ -64,8 +65,8 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   const syncTrayMetadata = (targetTray: ElectronTray) => {
     const notices = [focusLockNotice, externalAgentNotice].filter(Boolean);
     const tooltip = notices.length > 0
-      ? `LifeManager · ${notices.join(' · ')}`
-      : 'LifeManager';
+      ? `${APP_BRAND_NAME} · ${notices.join(' · ')}`
+      : APP_BRAND_NAME;
     targetTray.setToolTip(tooltip);
 
     const template: electron.MenuItemConstructorOptions[] = [];
@@ -89,7 +90,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     const quitBlocked = Boolean(options.isQuitBlocked?.());
     template.push(
       {
-        label: '打开 LifeManager',
+        label: `打开 ${APP_BRAND_NAME}`,
         click: () => restoreAndDisposeTray(),
       },
       {

@@ -61,7 +61,7 @@ describe('Batch 3E Modern Web, CSS & A11y Regressions (AUD-229, AUD-292, AUD-293
 
       expect(head).toMatch(/<meta\s+name="color-scheme"\s+content="light dark"\s*\/?>/);
       expect(html).toContain('<html lang="zh-CN">');
-      expect(html).toContain('<title>LifeManager</title>');
+      expect(html).toContain('<title>青竹</title>');
       expect(html).toContain('id="lm-boot-splash"');
       expect(html).toContain('./lm-boot.js');
       expect(head).toContain('http-equiv="Content-Security-Policy"');

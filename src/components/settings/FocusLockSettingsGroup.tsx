@@ -837,7 +837,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
             <ol className="focus-lock-guide-list">
               <li>点击上方「一键导出插件文件夹」，选一个长期保留的本地文件夹保存。</li>
               <li>打开 Chrome（chrome://extensions）或 Edge（edge://extensions），打开右上角「开发者模式」，点击「加载已解压的扩展程序」并选中刚导出的文件夹。</li>
-              <li>点击浏览器右上角的 LifeManager 插件图标，粘贴此处复制的配对码即可自动连上（建议同时在插件详情里开启「在无痕模式下启用」）。</li>
+              <li>点击浏览器右上角的 青竹 插件图标，粘贴此处复制的配对码即可自动连上（建议同时在插件详情里开启「在无痕模式下启用」）。</li>
             </ol>
           </div>
         </details>

@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-12-27
+最后更新时间：2026-12-28
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -2644,3 +2644,13 @@
 - 落地动作：规则档案保存在 `artifacts/full-audit-2026-12-27/decisions-confirmed.md`；第一批全部 3 项 P0（`LM-001`、`LM-002`、`LM-003`）按 `docs/plans/2026-12-27-audit-batch-1-p0-fixes-plan.md` 完成修复与验证。
 - 后续约束：第 2–4 批修复必须严格遵守以上 13 项规则，不得擅自偏离。
 - 关联模块：BackupService / Notes / BatchUndoManager / AI 隐私与记忆 / Settings / Wellness / Statistics / Tasks / Calendar
+
+- 日期：2026-12-28
+- 对话类型：关键修改 / 关键偏好（对外品牌切换为「青竹」与任务栏图标全站统一）
+- 对话摘要：面向国内公开发布前，用户拍板将软件对外品牌名由 `LifeManager` 统一改为「青竹」（`Qingzhu`，官网 `https://qingzhuapp.cn`），并补充要求将左上角标题栏图标（及共享同一图标资源的导出长图页脚印章）统一为任务栏正式图标（三根独立渐变绿柱 + 白色尖头叶片），淘汰旧版扁平连柱胖叶图。
+- 落地动作与当前权威规范：
+  1. **品牌唯一真相源与首屏隔离**：对外品牌常量、官网/仓库 URL 与导出文件名构造函数统一收口到零 Node 依赖模块 `src/shared/brand.ts`；`vite.config.ts` 将 `/src/shared/brand` 单独拆入 `shared-brand` chunk，确保 `SplashScreen` 与 `App` 的静态传递依赖隔离通过 `scripts/verify-startup-build.mjs`。
+  2. **对外「青竹」与内部 `lifemanager` 边界**：安装包产品名 `build.productName` 为「青竹」、程序名 `Qingzhu.exe`、应用编号 `cn.qingzhuapp.desktop`；主进程非隔离生产环境 `userData` 固定在 `%APPDATA%\lifemanager`，仓库名、`package.json` 顶层 `name`、`lifemanager.db`、`.lifemanager`、`lifemanager-file://`、`lifemanager:*`、握手头 `X-LifeManager-Bridge` 与 `lm`/MCP 标识保持不变。新装默认文档目录为 `Documents/青竹/{Notes,Journals}`，若旧 `Documents/LifeManager/{Notes,Journals}` 已存在且新目录不存在则自动沿用旧目录。
+  3. **品牌图标全站统一红线**：`src/assets/home-v1/homeV1AssetManifest.ts` 的 `appLogo` 已从 `imgFrame11.png` 切换为 `../logo-128.webp`（与任务栏 `build/icon.ico`、`public/logo-128.webp` 同源），由 `src/shared/brand.test.ts` 守卫，后续禁止回退为 `imgFrame11.png`。
+  4. **设置页「关于」入口**：标题展示「青竹」，页脚并列保留 `官方网站`（`https://qingzhuapp.cn`，`data-testid="about-official-website-link"`）与 `GitHub 仓库`（`data-testid="about-github-repo-link"`）。
+- 关联模块：`src/shared/brand.ts` / `vite.config.ts` / `package.json` / `electron/main.ts` / `electron/notes.ts` / `electron/journalLibrary.ts` / `src/assets/home-v1/homeV1AssetManifest.ts` / `src/App.tsx` / `src/components/settings/UserOptionsAboutTab.tsx` / `src/components/summary-export/ExportPosterShell.tsx` / `extensions/focus-guard-chromium/*` / `docs/plans/2026-12-28-qingzhu-brand-rename-plan.md`

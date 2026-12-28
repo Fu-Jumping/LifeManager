@@ -17,7 +17,7 @@ export const SESSION_STATE_KEY = 'guardSessionState';
 const BRIDGE_HEADER_NAME = 'x-lifemanager-bridge';
 const BRIDGE_HEADER_VALUE = 'focus-lock';
 const RETRYING_ERROR_TEXT = '主程序暂时失联，正在重试（超过 15 秒将自动解除拦截）';
-const DISCONNECTED_ERROR_TEXT = '未检测到 LifeManager 运行，网站拦截已自动解除';
+const DISCONNECTED_ERROR_TEXT = '未检测到 青竹 运行，网站拦截已自动解除';
 
 const parseValidPort = (raw) => {
   if (typeof raw === 'number') {
@@ -425,7 +425,7 @@ export const createFocusGuardBackground = ({
         remainingSeconds: 0,
         incognitoAllowed,
         activeRuleCount: 0,
-        lastError: '配对码格式无效，请仅粘贴 LifeManager 生成的英文/数字配对码。',
+        lastError: '配对码格式无效，请仅粘贴 青竹 生成的英文/数字配对码。',
       });
       return;
     }
@@ -531,7 +531,7 @@ export const createFocusGuardBackground = ({
         remainingSeconds: 0,
         incognitoAllowed,
         activeRuleCount: 0,
-        lastError: '配对码无效或已在 LifeManager 中重置，请重新复制粘贴配对码。',
+        lastError: '配对码无效或已在 青竹 中重置，请重新复制粘贴配对码。',
       });
       return;
     }
@@ -687,7 +687,7 @@ export const createFocusGuardBackground = ({
       if (token !== '' && !/^[!-~]+$/.test(token)) {
         sendResponse({
           ok: false,
-          error: '配对码格式无效，请仅粘贴 LifeManager 生成的英文/数字配对码。',
+          error: '配对码格式无效，请仅粘贴 青竹 生成的英文/数字配对码。',
         });
         return true;
       }

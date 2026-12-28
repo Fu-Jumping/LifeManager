@@ -126,7 +126,7 @@ describe('journal library backend', () => {
 
   it('stores a non-empty journal under YYYY/YYYY-MM/YYYY-MM-DD.md', async () => {
     const mod = await import('./journalLibrary');
-    const root = 'C:\\Documents\\LifeManager\\Journals';
+    const root = 'C:\\Documents\\青竹\\Journals';
 
     expect(mod.getJournalMirrorPath(root, '2026-03-18')).toBe(
       path.join(root, '2026', '2026-03', '2026-03-18.md'),
@@ -135,7 +135,7 @@ describe('journal library backend', () => {
 
   it('writes the raw lifeLog body to the mirror file', async () => {
     const mod = await import('./journalLibrary');
-    const root = 'C:\\Documents\\LifeManager\\Journals';
+    const root = 'C:\\Documents\\青竹\\Journals';
 
     await mod.syncJournalMirror(root, '2026-03-18', 'line 1\n\n- item');
 
@@ -157,7 +157,7 @@ describe('journal library backend', () => {
 
   it('deletes the mirror file when lifeLog becomes empty', async () => {
     const mod = await import('./journalLibrary');
-    const root = 'C:\\Documents\\LifeManager\\Journals';
+    const root = 'C:\\Documents\\青竹\\Journals';
 
     await mod.syncJournalMirror(root, '2026-03-18', '');
 
@@ -167,7 +167,7 @@ describe('journal library backend', () => {
 
   it('keeps an empty mirror file when the journal is explicitly visible in the library', async () => {
     const mod = await import('./journalLibrary');
-    const root = 'C:\\Documents\\LifeManager\\Journals';
+    const root = 'C:\\Documents\\青竹\\Journals';
 
     await mod.syncJournalMirror(root, '2026-03-18', '', { showInLibrary: true });
 
@@ -254,7 +254,7 @@ describe('journal library backend', () => {
 
     const result = await handler!(
       mainEv,
-      path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md'),
+      path.join('C:\\Documents\\青竹\\Journals', '2026', '2026-03', '2026-03-18.md'),
     );
 
     expect(result).toEqual(expect.objectContaining({
@@ -262,7 +262,7 @@ describe('journal library backend', () => {
       content: '',
       sha256: expect.any(String),
     }));
-    const createdTarget = path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md');
+    const createdTarget = path.join('C:\\Documents\\青竹\\Journals', '2026', '2026-03', '2026-03-18.md');
     const tempPattern = new RegExp(
       `^${path.dirname(createdTarget).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]\\.lm-[0-9a-f]+\\.tmp$`,
     );
@@ -292,7 +292,7 @@ describe('journal library backend', () => {
     expect(handler).toBeTruthy();
 
     const filePath = path.join(
-      'C:\\Documents\\LifeManager\\Journals',
+      'C:\\Documents\\青竹\\Journals',
       '2026',
       '2026-03',
       '2026-03-18.md',
@@ -581,7 +581,7 @@ describe('journal library backend', () => {
 
     it('removes stale mirror files, prunes empty month/year dirs, and writes expected visible entries', async () => {
       const mod = await import('./journalLibrary');
-      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const root = path.resolve('C:\\Documents\\青竹\\Journals');
 
       const vfs = createVirtualFs(
         {
@@ -633,7 +633,7 @@ describe('journal library backend', () => {
 
     it('handles an empty root and empty journals map cleanly', async () => {
       const mod = await import('./journalLibrary');
-      const root = path.resolve('C:\\Documents\\LifeManager\\EmptyJournals');
+      const root = path.resolve('C:\\Documents\\青竹\\EmptyJournals');
       const vfs = createVirtualFs({}, [root]);
 
       const result = await mod.reconcileJournalLibraryMirror(root, {});
@@ -643,7 +643,7 @@ describe('journal library backend', () => {
 
     it('rejects non-calendar dates like 2026-02-31 and removes misplaced mirror copies during reconcile (FOC-19)', async () => {
       const mod = await import('./journalLibrary');
-      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const root = path.resolve('C:\\Documents\\青竹\\Journals');
 
       expect(() => mod.getJournalMirrorPath(root, '2026-02-31')).toThrow('Invalid journal date');
 
@@ -669,7 +669,7 @@ describe('journal library backend', () => {
     it('T10-04: backs up externally modified mirror file on read-file without silently losing external edits', async () => {
       const mod = await import('./journalLibrary');
       mod.setupJournalLibraryHandlers();
-      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const root = path.resolve('C:\\Documents\\青竹\\Journals');
       const mirrorPath = path.join(root, '2026', '2026-03', '2026-03-18.md');
       const vfs = createVirtualFs({}, [root]);
 
@@ -712,7 +712,7 @@ describe('journal library backend', () => {
     it('T10-04: backs up externally modified mirror and untracked date .md, and preserves non-date external .md files during reconcile', async () => {
       const mod = await import('./journalLibrary');
       mod.setupJournalLibraryHandlers();
-      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const root = path.resolve('C:\\Documents\\青竹\\Journals');
       const existingMirror = path.join(root, '2026', '2026-03', '2026-03-18.md');
       const untrackedDateFile = path.join(root, '2026', '2026-03', '2026-03-25.md');
       const externalTopNote = path.join(root, 'external-diary.md');
@@ -791,7 +791,7 @@ describe('journal library backend', () => {
 
     it('T10-04: avoids false conflicts when upgrading from pre-meta mirrors whose disk content matches DB and preserves showInLibrary', async () => {
       const mod = await import('./journalLibrary');
-      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const root = path.resolve('C:\\Documents\\青竹\\Journals');
       const mirror18 = path.join(root, '2026', '2026-03', '2026-03-18.md');
       const mirror21 = path.join(root, '2026', '2026-03', '2026-03-21.md');
 
@@ -818,7 +818,7 @@ describe('journal library backend', () => {
     it('T10-04: surfaces conflict backup on reveal and write-file when mirror was externally edited', async () => {
       const mod = await import('./journalLibrary');
       mod.setupJournalLibraryHandlers();
-      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const root = path.resolve('C:\\Documents\\青竹\\Journals');
       const mirrorPath = path.join(root, '2026', '2026-03', '2026-03-18.md');
       const vfs = createVirtualFs(
         {
@@ -888,7 +888,7 @@ describe('journal library backend', () => {
 
       const writeRes = await handlers.get('journal-library:write-file')!(
         mainEv,
-        'C:\\Documents\\LifeManager\\Journals\\2026\\2026-12\\2026-12-19.md',
+        'C:\\Documents\\青竹\\Journals\\2026\\2026-12\\2026-12-19.md',
         '青柠汽水与晨跑记录',
       );
       expect(writeRes.success).toBe(true);
@@ -913,7 +913,7 @@ describe('journal library backend', () => {
     const mod = await import('./journalLibrary');
     mod.setupJournalLibraryHandlers();
 
-    const root = 'C:\\Documents\\LifeManager\\Journals';
+    const root = 'C:\\Documents\\青竹\\Journals';
     const filePath = path.join(root, '2026', '2026-03', '2026-03-18.md');
     const writtenContents: string[] = [];
     let latestDiskMirror = '';
@@ -1053,7 +1053,7 @@ describe('journal library backend', () => {
 
       const pathBlocked = await openPathHandler(
         { sender: auxSender },
-        'C:\\Documents\\LifeManager\\Journals\\2026\\2026-03\\2026-03-18.md',
+        'C:\\Documents\\青竹\\Journals\\2026\\2026-03\\2026-03-18.md',
       );
       expect(pathBlocked.success).toBe(false);
       expect(shellMock.openPath).not.toHaveBeenCalled();
@@ -1172,7 +1172,7 @@ describe('journal library backend', () => {
 
   it('T10-11: resolvePathInRoot enforces fs.realpath containment against symlinks escaping journalRoot', async () => {
     const mod = await import('./journalLibrary');
-    const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+    const root = path.resolve('C:\\Documents\\青竹\\Journals');
     const outside = path.resolve('C:\\OutsideSecret\\2026-03-18.md');
 
     const realpathMock = vi.fn(async (targetPath: string) => {
@@ -1211,7 +1211,7 @@ describe('journal library backend', () => {
     mod.setupJournalLibraryHandlers();
 
     const targetDate = '2026-03-18';
-    const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+    const root = path.resolve('C:\\Documents\\青竹\\Journals');
     const filePath = path.join(root, '2026', '2026-03', `${targetDate}.md`);
     journalsState.data.journals = {
       [targetDate]: {
@@ -1298,5 +1298,34 @@ describe('journal library backend', () => {
       success: false,
       code: 'INVALID_PATH',
     });
+  });
+
+  it('defaults to Documents/青竹/Journals on clean installs and falls back to legacy Documents/LifeManager/Journals when it exists', async () => {
+    const fsReal = await import('node:fs');
+    const os = await import('node:os');
+    const electronMod = await import('electron');
+    const mod = await import('./journalLibrary');
+
+    const prevJournalRoot = process.env.LM_JOURNAL_ROOT;
+    delete process.env.LM_JOURNAL_ROOT;
+    const tempDocs = fsReal.mkdtempSync(path.join(os.tmpdir(), 'qingzhu-journal-root-'));
+    const getPathSpy = vi.spyOn(electronMod.app, 'getPath').mockImplementation((name: string) =>
+      name === 'documents' ? tempDocs : path.join(tempDocs, 'UserData'));
+
+    try {
+      expect(mod.getJournalRoot()).toBe(path.join(tempDocs, '青竹', 'Journals'));
+
+      const legacyJournals = path.join(tempDocs, 'LifeManager', 'Journals');
+      fsReal.mkdirSync(legacyJournals, { recursive: true });
+      expect(mod.getJournalRoot()).toBe(legacyJournals);
+
+      const nextJournals = path.join(tempDocs, '青竹', 'Journals');
+      fsReal.mkdirSync(nextJournals, { recursive: true });
+      expect(mod.getJournalRoot()).toBe(nextJournals);
+    } finally {
+      getPathSpy.mockRestore();
+      if (prevJournalRoot !== undefined) process.env.LM_JOURNAL_ROOT = prevJournalRoot;
+      fsReal.rmSync(tempDocs, { recursive: true, force: true });
+    }
   });
 });

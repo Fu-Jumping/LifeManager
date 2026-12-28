@@ -157,7 +157,7 @@ describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () =
 
     const writeRes = await handlers.get('journal-library:write-file')!(
       mainEv,
-      path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-12', '2026-12-18.md'),
+      path.join('C:\\Documents\\青竹\\Journals', '2026', '2026-12', '2026-12-18.md'),
       'blocked edit',
     );
     expect(writeRes.success).toBe(false);

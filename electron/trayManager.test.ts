@@ -164,7 +164,7 @@ describe('tray manager close behavior', () => {
 
     const firstTray = trayInstances[0];
     const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
-    const openMenuItem = menuTemplate?.find((item) => item.label === '打开 LifeManager');
+    const openMenuItem = menuTemplate?.find((item) => item.label === '打开 青竹');
 
     openMenuItem?.click?.();
 
@@ -300,7 +300,7 @@ describe('tray manager close behavior', () => {
     const firstTray = trayInstances[0];
     const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
     const quitMenuItem = menuTemplate?.find((item) => item.label === '退出');
-    const openMenuItem = menuTemplate?.find((item) => item.label === '打开 LifeManager');
+    const openMenuItem = menuTemplate?.find((item) => item.label === '打开 青竹');
 
     quitMenuItem?.click?.();
     expect(firstTray?.destroy).not.toHaveBeenCalled();

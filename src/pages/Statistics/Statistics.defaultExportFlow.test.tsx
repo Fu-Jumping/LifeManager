@@ -157,7 +157,7 @@ describe('Statistics default export flow', () => {
       expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
         expect.objectContaining({
           exportPath: 'C:\\Exports',
-          fileName: expect.stringMatching(/^LifeManager_Statistics_today_/),
+          fileName: expect.stringMatching(/^青竹_数据统计_今日_/),
           saveImage: expect.any(Function),
           selectFolder: expect.any(Function),
           persistExportPath: expect.any(Function),

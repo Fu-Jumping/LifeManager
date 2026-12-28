@@ -220,7 +220,7 @@ describe('focus-guard-chromium background', () => {
     expect(mock.localData.guardStatus.state).toBe('disconnected');
     expect(mock.localData.guardStatus.enforcing).toBe(false);
     expect(mock.localData.guardStatus.activeRuleCount).toBe(0);
-    expect(mock.localData.guardStatus.lastError).toBe('未检测到 LifeManager 运行，网站拦截已自动解除');
+    expect(mock.localData.guardStatus.lastError).toBe('未检测到 青竹 运行，网站拦截已自动解除');
     expect(mock.getCurrentRules()).toEqual([]);
   });
 

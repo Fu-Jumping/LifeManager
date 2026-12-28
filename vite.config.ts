@@ -24,6 +24,12 @@ const resolveManualChunk = (id: string) => {
     return 'figma-icons'
   }
 
+  // 品牌常量同时被开屏页（SplashScreen）与主应用（App）静态引用：
+  // 单独拆成零依赖轻量块，避免 Rollup 将其并入 App 块导致开屏页被动加载整个 App 入口。
+  if (normalizedId.includes('/src/shared/brand')) {
+    return 'shared-brand'
+  }
+
   if (!normalizedId.includes('/node_modules/')) {
     return undefined
   }

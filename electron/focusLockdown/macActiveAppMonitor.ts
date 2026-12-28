@@ -6,7 +6,7 @@ const PERMISSION_BACKOFF_INITIAL_MS = 2_000;
 const PERMISSION_BACKOFF_MAX_MS = 30_000;
 
 export const MAC_AUTOMATION_PERMISSION_HINT =
-  'macOS 自动化权限未授权（-1743）：请在「系统设置 → 隐私与安全性 → 自动化」中允许 LifeManager 控制 System Events，已自动退避重试以避免频繁触发系统权限日志。';
+  'macOS 自动化权限未授权（-1743）：请在「系统设置 → 隐私与安全性 → 自动化」中允许 青竹 控制 System Events，已自动退避重试以避免频繁触发系统权限日志。';
 
 export type OsascriptRunner = (args: readonly string[]) => Promise<string>;
 

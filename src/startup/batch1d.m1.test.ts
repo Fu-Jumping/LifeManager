@@ -104,10 +104,10 @@ describe('Batch 1D M1 — Chunk isolation, font subsetting, and offline HTML/fon
     }
   });
 
-  it('AUD-035: enforces lang="zh-CN", <title>LifeManager</title>, and offline system font stacks without external fonts', () => {
+  it('AUD-035: enforces lang="zh-CN", <title>青竹</title>, and offline system font stacks without external fonts', () => {
     const indexHtml = readRepoFile('index.html');
     expect(indexHtml).toContain('<html lang="zh-CN">');
-    expect(indexHtml).toContain('<title>LifeManager</title>');
+    expect(indexHtml).toContain('<title>青竹</title>');
     expect(indexHtml).not.toContain('fonts.googleapis.com');
     expect(indexHtml).not.toContain('fonts.gstatic.com');
 

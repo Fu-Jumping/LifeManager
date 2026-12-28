@@ -353,7 +353,7 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     });
 
     expect(await screen.findByText('帮我安排今天的复习计划')).toBeInTheDocument();
-    expect((await screen.findAllByText('AI 助手需要在 LifeManager 桌面客户端中运行')).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText('AI 助手需要在 青竹 桌面客户端中运行')).length).toBeGreaterThanOrEqual(1);
   });
 
   it('sends turns directly to aiAgentRun without prior connection test and passes recent conversation history', async () => {

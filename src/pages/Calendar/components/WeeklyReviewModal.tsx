@@ -13,6 +13,7 @@ import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import { saveWeeklyReview } from '../../../commands/weeklyReviews';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
+import { APP_BRAND_NAME, buildWeeklyReviewExportFileName } from '../../../shared/brand';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { DBData, WeeklyReview, Task } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
@@ -1259,11 +1260,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         if (type === 'info') message.info(msg);
                     },
                     dataUrl: url,
-                    fileName: `LifeManager_WeeklyReview_${filenameDate}.png`,
+                    fileName: buildWeeklyReviewExportFileName(filenameDate),
                 });
             } else {
                 const link = document.createElement('a');
-                link.download = `LifeManager_WeeklyReview_${filenameDate}.png`;
+                link.download = buildWeeklyReviewExportFileName(filenameDate);
                 link.href = url;
                 link.click();
                 message.success('导出成功');
@@ -1770,7 +1771,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         <div style={{ textAlign: 'center', marginTop: 32 }}>
                             <Space align="center" size={8}>
                                 <img src={appIconUrl} alt="Logo" width={20} height={20} style={{ borderRadius: 4 }} />
-                                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--lm-ds-label-primary)' }}>LifeManager</span>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--lm-ds-label-primary)' }}>{APP_BRAND_NAME}</span>
                             </Space>
                         </div>
                     </div>

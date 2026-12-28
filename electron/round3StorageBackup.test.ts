@@ -537,8 +537,8 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
     setupNotesHandlers();
     setupJournalLibraryHandlers();
 
-    const notesRoot = path.join(dir, 'Documents', 'LifeManager', 'Notes');
-    const journalsRoot = path.join(dir, 'Documents', 'LifeManager', 'Journals');
+    const notesRoot = path.join(dir, 'Documents', '青竹', 'Notes');
+    const journalsRoot = path.join(dir, 'Documents', '青竹', 'Journals');
     fs.mkdirSync(notesRoot, { recursive: true });
     fs.mkdirSync(journalsRoot, { recursive: true });
     const noteFile = path.join(notesRoot, 'existing.md');

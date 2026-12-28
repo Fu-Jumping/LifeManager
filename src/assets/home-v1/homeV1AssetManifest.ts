@@ -1,7 +1,7 @@
 // 首页 v1 运行时素材清单
 // 来源：.design/figma-refresh-v1/sources/home/assets/ 与 sources/icons/svg/263-20.svg
 // 位图按显示尺寸 3 倍导出；原始文件名保留，归档节点见 homeV1AssetSources。
-import appLogo from './icons/imgFrame11.png';
+import appLogo from '../logo-128.webp';
 import windowMinimize from './icons/imgMinus.svg';
 import windowMaximize from './icons/imgExpandDiagonal.svg';
 import windowClose from './icons/imgCross.svg';
@@ -107,7 +107,7 @@ export type HomeV1AssetKey = keyof typeof homeV1Assets;
 
 // 归档节点与原始文件名，供交付报告和后续追溯；运行时代码只引用 homeV1Assets。
 export const homeV1AssetSources: Record<HomeV1AssetKey, { archive: string; node?: string; note?: string }> = {
-  appLogo: { archive: 'assets/imgFrame11.png', node: 'I157:1883;157:2167' },
+  appLogo: { archive: 'src/assets/logo-128.webp', note: '统一对齐任务栏正式图标（与 build/icon.ico、public/logo-128.webp 同源），替代早期首页设计稿残留的 imgFrame11.png' },
   windowMinimize: { archive: 'assets/imgMinus.svg', node: 'I31:1808;31:1700' },
   windowMaximize: { archive: 'assets/imgExpandDiagonal.svg', node: 'I31:1808;31:1702' },
   windowClose: { archive: 'assets/imgCross.svg', node: 'I31:1808;31:1704' },

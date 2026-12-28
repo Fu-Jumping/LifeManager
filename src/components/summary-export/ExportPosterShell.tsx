@@ -1,5 +1,6 @@
 import React from 'react';
 import homeV1Assets from '../../assets/home-v1/homeV1AssetManifest';
+import { APP_BRAND_NAME } from '../../shared/brand';
 import {
   buildExportRootCssVars,
   type ExportColorMode,
@@ -100,8 +101,8 @@ export const ExportPosterFooter: React.FC<{ now?: Date }> = ({ now }) => {
   return (
     <footer className="lm-export-footer">
       <span className="lm-export-footer__brand">
-        <img src={homeV1Assets.appLogo} alt="LifeManager" crossOrigin="anonymous" />
-        <span>LifeManager</span>
+        <img src={homeV1Assets.appLogo} alt={APP_BRAND_NAME} crossOrigin="anonymous" />
+        <span>{APP_BRAND_NAME}</span>
       </span>
       <span className="lm-export-footer__time">{timestamp}</span>
     </footer>

@@ -85,7 +85,7 @@ import {
 } from './useAIChatSessionStore';
 import type { AgentApprovalAndUndoStore } from './useAgentApprovalAndUndo';
 
-const DESKTOP_REQUIRED_NOTICE = 'AI 助手需要在 LifeManager 桌面客户端中运行';
+const DESKTOP_REQUIRED_NOTICE = 'AI 助手需要在 青竹 桌面客户端中运行';
 let nextTurnRunnerOwnerSeq = 1;
 
 export interface UseAgentTurnRunnerOptions {

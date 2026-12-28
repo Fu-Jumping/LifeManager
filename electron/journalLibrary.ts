@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import * as electron from 'electron';
 import dayjs from 'dayjs';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as dbModule from './db';
@@ -11,6 +12,10 @@ import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { assertMainWindowSender } from './ipcSenderGuard';
 import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
+import {
+  APP_DEFAULT_DOCUMENTS_DIR_NAME,
+  APP_LEGACY_DOCUMENTS_DIR_NAME,
+} from '../src/shared/brand';
 
 const { app, ipcMain, shell } = electron;
 
@@ -365,12 +370,18 @@ const getYearMonthParts = (date: string) => {
 
 export const getJournalRoot = (): string => {
   // 隔离验收/自动化场景可通过 LM_JOURNAL_ROOT 把 Markdown 镜像重定向到临时目录。
-  // 未设置时保持正式行为（Documents/LifeManager/Journals）。
+  // 未设置时默认使用 Documents/青竹/Journals；若新目录尚未创建且磁盘上已存在历史 Documents/LifeManager/Journals 则自动沿用。
   const override = process.env.LM_JOURNAL_ROOT?.trim();
   if (override) {
     return override;
   }
-  return path.join(app.getPath('documents'), 'LifeManager', 'Journals');
+  const documentsDir = app.getPath('documents');
+  const nextDefault = path.join(documentsDir, APP_DEFAULT_DOCUMENTS_DIR_NAME, 'Journals');
+  const legacyDefault = path.join(documentsDir, APP_LEGACY_DOCUMENTS_DIR_NAME, 'Journals');
+  if (!existsSync(nextDefault) && existsSync(legacyDefault)) {
+    return legacyDefault;
+  }
+  return nextDefault;
 };
 
 const ensureJournalRootExists = async () => {

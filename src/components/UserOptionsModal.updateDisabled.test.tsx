@@ -75,7 +75,7 @@ describe('UserOptionsModal 更新模块隐藏', () => {
       </AntdApp>,
     );
 
-    await screen.findByText('LifeManager', undefined, {
+    await screen.findByText('青竹', undefined, {
       timeout: LAZY_OPTIONS_TIMEOUT_MS,
     });
     expect(screen.queryByText('软件更新')).toBeNull();

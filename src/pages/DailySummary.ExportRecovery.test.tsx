@@ -160,7 +160,7 @@ describe('DailySummary export path recovery flow (T04-03)', () => {
       expect(saveImageMock).toHaveBeenCalledTimes(2);
       expect(saveImageMock).toHaveBeenLastCalledWith(
         'data:image/png;base64,mock',
-        expect.stringMatching(/^LifeManager_DailySummary_\d{4}-\d{2}-\d{2}\.png$/),
+        expect.stringMatching(/^青竹_每日总结_\d{4}-\d{2}-\d{2}\.png$/),
         undefined,
       );
     });

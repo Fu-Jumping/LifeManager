@@ -17,6 +17,10 @@ import {
 import * as ipcSenderGuardModule from './ipcSenderGuard';
 import { fileURLToPath } from 'node:url';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
+import {
+  APP_DEFAULT_DOCUMENTS_DIR_NAME,
+  APP_LEGACY_DOCUMENTS_DIR_NAME,
+} from '../src/shared/brand';
 import type {
   NoteWriteConflict,
   NoteWriteOptions,
@@ -738,7 +742,13 @@ export const getNotesRoot = (): string => {
     return path.resolve(customPath);
   }
 
-  return path.join(app.getPath('documents'), 'LifeManager', 'Notes');
+  const documentsDir = app.getPath('documents');
+  const nextDefault = path.join(documentsDir, APP_DEFAULT_DOCUMENTS_DIR_NAME, 'Notes');
+  const legacyDefault = path.join(documentsDir, APP_LEGACY_DOCUMENTS_DIR_NAME, 'Notes');
+  if (!existsSync(nextDefault) && existsSync(legacyDefault)) {
+    return legacyDefault;
+  }
+  return nextDefault;
 };
 
 export const ensureRootExists = async () => {

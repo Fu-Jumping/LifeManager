@@ -106,10 +106,10 @@ describe('MonthlySummaryExport', () => {
     );
 
     expect(originalTags).toEqual(snapshot);
-    expect(screen.getByText('LifeManager')).toBeInTheDocument();
+    expect(screen.getByText('青竹')).toBeInTheDocument();
     expect(screen.getByText(/导出时间 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/)).toBeInTheDocument();
     expect(screen.queryByText(/Generated on/)).not.toBeInTheDocument();
-    expect(screen.getByAltText('LifeManager')).toHaveAttribute('crossorigin', 'anonymous');
+    expect(screen.getByAltText('青竹')).toHaveAttribute('crossorigin', 'anonymous');
 
     rerender(
       <MonthlySummaryExport
