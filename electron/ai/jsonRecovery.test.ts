@@ -162,4 +162,19 @@ describe('jsonRecovery', () => {
     const capped = extractJsonCandidates(manyClosed, 5);
     expect(capped).toHaveLength(5);
   });
+
+  it('LLM-22: preserves outer JSON containing embedded triple backticks inside string values', () => {
+    const raw = '```json\n{"title":"示例","content":"请参考：\\n```ts\\nconst x = 1;\\n```"}\n```';
+    expect(stripOuterMarkdownFence(raw)).toBe(
+      '{"title":"示例","content":"请参考：\\n```ts\\nconst x = 1;\\n```"}',
+    );
+    expect(parseJsonLenient(raw)).toEqual({
+      title: '示例',
+      content: '请参考：\n```ts\nconst x = 1;\n```',
+    });
+    expect(parseJsonObjectLenient(raw)).toEqual({
+      title: '示例',
+      content: '请参考：\n```ts\nconst x = 1;\n```',
+    });
+  });
 });

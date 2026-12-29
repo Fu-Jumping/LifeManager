@@ -68,5 +68,9 @@ export const filterAIModelOptions = (
     return options;
   }
 
-  return options.filter((option) => option.id.toLowerCase().includes(query));
+  return options.filter(
+    (option) =>
+      option.id.toLowerCase().includes(query)
+      || option.label.toLowerCase().includes(query),
+  );
 };

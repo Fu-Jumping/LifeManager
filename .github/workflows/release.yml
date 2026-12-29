@@ -10,6 +10,8 @@ jobs:
   build-windows:
     name: Build Windows Release
     runs-on: windows-latest
+    env:
+      VITE_UPDATES_ENABLED: 'true'
 
     steps:
       - name: Checkout code
@@ -33,19 +35,27 @@ jobs:
       - name: Build CLI bundle
         run: npm run build:cli
 
-      - name: Verify startup build
-        run: node scripts/verify-startup-build.mjs
+      - name: Build Focus Guard extension
+        run: npm run build:extension
+
+      - name: Verify startup build (pre-package)
+        run: node scripts/verify-startup-build.mjs --skip-unpacked
 
       - name: Build & Publish Electron app (Windows)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
         run: npx electron-builder --win --publish always
 
+      - name: Verify startup build (packaged)
+        run: node scripts/verify-startup-build.mjs --require-unpacked
+
   # ── macOS job: 构建 DMG，等 Windows Release 创建完再上传 ─────────────
   build-macos:
     name: Build macOS Release
     runs-on: macos-latest
     needs: [build-windows]   # 等 Windows 创建好 Release 后再上传
+    env:
+      VITE_UPDATES_ENABLED: 'true'
 
     steps:
       - name: Checkout code
@@ -69,13 +79,19 @@ jobs:
       - name: Build CLI bundle
         run: npm run build:cli
 
-      - name: Verify startup build
-        run: node scripts/verify-startup-build.mjs
+      - name: Build Focus Guard extension
+        run: npm run build:extension
+
+      - name: Verify startup build (pre-package)
+        run: node scripts/verify-startup-build.mjs --skip-unpacked
 
       - name: Build Electron app (macOS)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --mac --publish never
+
+      - name: Verify startup build (packaged)
+        run: node scripts/verify-startup-build.mjs --require-unpacked
 
       - name: Upload macOS artifacts to GitHub Release
         env:

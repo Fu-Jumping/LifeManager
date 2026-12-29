@@ -922,6 +922,7 @@ export const createJournalWriteTools = (
           weekEnd,
           ...(userRequest ? { userRequest } : {}),
           ...(excludedDomains.length > 0 ? { excludedDomains } : {}),
+          ...(ctx.runId ? { runId: ctx.runId } : {}),
           ...(ctx.signal ? { signal: ctx.signal } : {}),
         });
         if (generated && typeof generated === 'object' && 'busy' in generated && generated.busy === true) {

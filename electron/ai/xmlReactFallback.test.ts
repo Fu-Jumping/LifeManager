@@ -973,4 +973,45 @@ describe('xmlReactFallback', () => {
     expect(parsedTail.visibleText).toBe('后文');
     expect(parsedTail.toolCalls).toHaveLength(1);
   });
+
+  it('LLM-18 / LLM-19 / LLM-20: handles nested/unclosed <think>, quoted </think>, chained tool_calls in one fence, and single-backtick newline reset', () => {
+    // LLM-18: nested <think> and unclosed <think> and quoted "</think>"
+    expect(stripInternalToolMarkup('前缀<think>外层<think>内层</think>继续</think>可见正文')).toBe('前缀可见正文');
+    expect(stripInternalToolMarkup('保留前缀<think>未闭合独白')).toBe('保留前缀');
+    expect(stripInternalToolMarkup('请勿在回复里写 "</think>" 标签。')).toBe('请勿在回复里写 "</think>" 标签。');
+
+    const nestedStreamOut: string[] = [];
+    let nestedOrphans = 0;
+    const nestedStreamFilter = createXmlToolTagStreamFilter(
+      (chunk) => nestedStreamOut.push(chunk),
+      { onOrphanThinkClose: () => { nestedOrphans += 1; } },
+    );
+    nestedStreamFilter.push('前缀<think>a<think>b</think>c</think>正文');
+    nestedStreamFilter.flush();
+    expect(nestedOrphans).toBe(0);
+    expect(nestedStreamOut.join('')).toBe('前缀正文');
+
+    // LLM-19: two consecutive <tool_call> blocks inside one wrapper fence leave no empty fence shell
+    const chainedFence = [
+      '准备执行。',
+      '```xml',
+      '<tool_call>{"name":"a","arguments":{}}</tool_call>',
+      '<tool_call>{"name":"b","arguments":{}}</tool_call>',
+      '```',
+      '完毕。',
+    ].join('\n');
+    const chainedParsed = parseXmlToolCalls(chainedFence);
+    expect(chainedParsed.toolCalls).toHaveLength(2);
+    expect(chainedParsed.visibleText).not.toContain('```');
+    expect(chainedParsed.visibleText).toContain('准备执行。');
+    expect(chainedParsed.visibleText).toContain('完毕。');
+
+    // LLM-20: stray single backtick resets at newline so subsequent internal tags remain filtered
+    const strayTickOut: string[] = [];
+    const strayTickFilter = createXmlToolTagStreamFilter((chunk) => strayTickOut.push(chunk));
+    strayTickFilter.push('这里不小心打了一个 ` 反引号\n<think>秘密独白</think>可见回答');
+    strayTickFilter.flush();
+    expect(strayTickOut.join('')).not.toContain('秘密独白');
+    expect(strayTickOut.join('')).toContain('可见回答');
+  });
 });

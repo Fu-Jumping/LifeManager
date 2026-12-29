@@ -411,13 +411,33 @@ export const createStreamDeltaPump = (params: {
 
     if (event.kind === 'reset') {
       clearTimer();
-      activeStepIndex = -1;
       state.targetText = '';
       state.displayedText = '';
       state.statusText = '';
-      targetReasoningByStep.clear();
-      displayedReasoningByStep.clear();
-      toolCallsByStep.clear();
+      if (hasFiniteStepIndex) {
+        // 仅清理当前重试步及之后的缓冲，保留前序已完成步骤的工具卡与思考过程。
+        for (const key of Array.from(targetReasoningByStep.keys())) {
+          if (key === UNSTEPPED_KEY || key >= rawStepIndex) {
+            targetReasoningByStep.delete(key);
+          }
+        }
+        for (const key of Array.from(displayedReasoningByStep.keys())) {
+          if (key === UNSTEPPED_KEY || key >= rawStepIndex) {
+            displayedReasoningByStep.delete(key);
+          }
+        }
+        for (const key of Array.from(toolCallsByStep.keys())) {
+          if (key >= rawStepIndex) {
+            toolCallsByStep.delete(key);
+          }
+        }
+        activeStepIndex = Math.max(-1, rawStepIndex - 1);
+      } else {
+        activeStepIndex = -1;
+        targetReasoningByStep.clear();
+        displayedReasoningByStep.clear();
+        toolCallsByStep.clear();
+      }
       leadingFlushDone = false;
       leadingTextFlushDone = false;
       state.dirty = false;

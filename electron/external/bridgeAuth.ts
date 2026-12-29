@@ -261,6 +261,23 @@ export function isForbiddenBrowserOrigin(
   return true;
 }
 
+/**
+ * 合并两组允许的工具域分组（求交集）；任一侧未限制或包含 'all' 时返回另一侧限制。
+ */
+export function intersectAllowedGroups(
+  left?: readonly McpToolDomainGroup[],
+  right?: readonly McpToolDomainGroup[],
+): McpToolDomainGroup[] | undefined {
+  if (left === undefined || left.includes('all')) {
+    return right !== undefined ? [...right] : undefined;
+  }
+  if (right === undefined || right.includes('all')) {
+    return [...left];
+  }
+  const rightSet = new Set(right);
+  return left.filter((group) => rightSet.has(group));
+}
+
 export interface BridgeAuthSuccess {
   ok: true;
   clientId: ExternalClientId | string;

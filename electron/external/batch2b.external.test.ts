@@ -997,6 +997,34 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       );
       expect(resolvePackagedAppExecutable(resolvedRoot)).toBe(exePath);
     });
+
+    it('EXT-01: prefers sibling app.asar.unpacked/bin/lm.mjs even when app.asar/bin/lm.mjs appears to exist', async () => {
+      const rootDir = await createTempDir('lm-ext01-asar-');
+      const resourcesDir = path.join(rootDir, 'resources');
+      const asarDir = path.join(resourcesDir, 'app.asar');
+      const unpackedDir = path.join(resourcesDir, 'app.asar.unpacked');
+      const mainEntryFile = path.join(asarDir, 'dist-electron', 'main.js');
+
+      await fs.mkdir(path.join(asarDir, 'bin'), { recursive: true });
+      await fs.mkdir(path.dirname(mainEntryFile), { recursive: true });
+      await fs.mkdir(path.join(unpackedDir, 'bin'), { recursive: true });
+      await fs.writeFile(path.join(asarDir, 'bin', 'lm.mjs'), '#!/usr/bin/env node\n', 'utf-8');
+      await fs.writeFile(path.join(unpackedDir, 'bin', 'lm.mjs'), '#!/usr/bin/env node\n', 'utf-8');
+      await fs.writeFile(mainEntryFile, '// stub\n', 'utf-8');
+
+      expect(path.resolve(resolvePackageRoot(pathToFileURL(mainEntryFile).href))).toBe(
+        path.resolve(unpackedDir),
+      );
+      expect(resolveCliEntryPath(pathToFileURL(mainEntryFile).href)).toBe(
+        path.join(unpackedDir, 'bin', 'lm.mjs'),
+      );
+
+      // 若同级 app.asar.unpacked/bin/lm.mjs 不存在，则回退保持既有 app.asar 路径
+      await fs.rm(path.join(unpackedDir, 'bin', 'lm.mjs'));
+      expect(path.resolve(resolvePackageRoot(pathToFileURL(mainEntryFile).href))).toBe(
+        path.resolve(asarDir),
+      );
+    });
   });
 
   describe('AUD-122 & AUD-123: snapshotService 流式哈希、CAS 去重与失败原子清理', () => {

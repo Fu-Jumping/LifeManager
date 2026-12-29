@@ -2,6 +2,7 @@
 // 渲染进程全局桥接声明：统一从 src/types/electronApi.ts 单一类型真源消费。
 import type { DBData } from './types';
 import type {
+  CheckForUpdatesResult,
   DBGenerationSnapshot,
   DBUpdateOptions,
   DBWriteConflictMode,
@@ -16,6 +17,7 @@ import type {
   ExternalAgentRotateClientTokenResult,
   FileNode,
   FocusFloatingElectronAPI,
+  FocusLockOverlayElectronAPI,
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusLogWriteOptions,
@@ -36,11 +38,15 @@ import type {
   NotesExportElectronAPI,
   NotesLibraryMeta,
   NotesLibraryMetaWritePayload,
+  QuitAndInstallReason,
+  QuitAndInstallResult,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  UpdateCheckErrorCode,
 } from './types/electronApi';
 
 export type {
+  CheckForUpdatesResult,
   DBGenerationSnapshot,
   DBUpdateOptions,
   DBWriteConflictMode,
@@ -55,6 +61,7 @@ export type {
   ExternalAgentRotateClientTokenResult,
   FileNode,
   FocusFloatingElectronAPI,
+  FocusLockOverlayElectronAPI,
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusLogWriteOptions,
@@ -75,8 +82,11 @@ export type {
   NotesExportElectronAPI,
   NotesLibraryMeta,
   NotesLibraryMetaWritePayload,
+  QuitAndInstallReason,
+  QuitAndInstallResult,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  UpdateCheckErrorCode,
 };
 
 declare module '*.ico' {

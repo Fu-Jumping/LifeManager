@@ -160,6 +160,34 @@ export const isDBValueEqual = (left: unknown, right: unknown): boolean => {
   return true;
 };
 
+const resolveWindowRoleForDb = (
+  sender: ElectronWebContents | null | undefined,
+): 'main' | 'focus-floating' | 'focus-lock-overlay' | 'notes-export' | 'unknown' => {
+  if (!sender) {
+    return 'unknown';
+  }
+  try {
+    const resolver = ipcSenderGuardModule.resolveWindowSenderRole;
+    if (typeof resolver === 'function') {
+      return resolver(sender);
+    }
+  } catch {
+    // Vitest partial mock 未导出 resolveWindowSenderRole 时退回 URL 解析
+  }
+  const rawUrl = typeof sender.getURL === 'function' ? sender.getURL() : '';
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.searchParams.has('focusFloating')) return 'focus-floating';
+      if (parsed.searchParams.has('focusLockOverlay')) return 'focus-lock-overlay';
+      if (parsed.searchParams.has('notes-export')) return 'notes-export';
+    } catch {
+      return 'unknown';
+    }
+  }
+  return 'main';
+};
+
 export const broadcastDBUpdated = <K extends keyof DBData>(
   sender: ElectronWebContents | null,
   key: K,
@@ -174,7 +202,10 @@ export const broadcastDBUpdated = <K extends keyof DBData>(
     const contents = window.webContents;
     if (!contents || contents.isDestroyed?.()) return false;
     if (sender && contents === sender) return false;
-    return true;
+    const role = resolveWindowRoleForDb(contents);
+    if (role === 'main') return true;
+    if (role === 'focus-floating') return key === 'settings';
+    return false;
   });
 
   if (targetWindows.length === 0) {
@@ -1787,7 +1818,12 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:read', (event) => {
     assertTrustedDbReadSender(event, 'db:read');
-    return cloneDBData(getMainDB().data);
+    const data = getMainDB().data;
+    const sender = event?.sender as ElectronWebContents | null | undefined;
+    if (sender && resolveWindowRoleForDb(sender) === 'focus-floating') {
+      return { settings: cloneDBValue(data.settings) };
+    }
+    return cloneDBData(data);
   });
   ipcMain.handle('db:get-generations', (event) => {
     assertTrustedDbReadSender(event, 'db:get-generations');

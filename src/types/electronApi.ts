@@ -32,7 +32,6 @@ import type {
   AIConnectionValidationResult,
   AISecretEndpointBinding,
   AISecretStatus,
-  AISecretValueSnapshot,
 } from '../shared/ai/providerTypes';
 import type {
   AgentListPendingOptions,
@@ -231,7 +230,7 @@ export interface JournalMetaEntry {
 }
 
 export interface JournalLibraryAPI {
-  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; todayDate?: string; error?: string; code?: string }>;
+  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; todayDate?: string; conflicts?: unknown[]; error?: string; code?: string }>;
   readFile: (path: string) => Promise<{ success: boolean; content?: string; updatedAt?: string; sha256?: string; conflict?: unknown; error?: string; code?: string }>;
   writeFile: (path: string, content: string, options?: JournalWriteOptions) => Promise<{
     success: boolean;
@@ -314,7 +313,51 @@ export interface ExternalAgentFlushFocusTrayResult {
 
 export interface ElectronUpdateInfo {
   version?: string;
+  manualDownloadRequired?: boolean;
+  downloadUrl?: string;
   [key: string]: unknown;
+}
+
+export type UpdateCheckErrorCode =
+  | 'disabled'
+  | 'network'
+  | 'rate-limit'
+  | 'not-found'
+  | 'signature'
+  | 'timeout'
+  | 'server'
+  | 'config'
+  | 'unknown';
+
+export interface CheckForUpdatesResult {
+  ok: boolean;
+  disabled?: boolean;
+  manualDownloadRequired?: boolean;
+  downloadUrl?: string;
+  updateInfo?: ElectronUpdateInfo | null;
+  errorCode?: UpdateCheckErrorCode;
+  error?: string;
+}
+
+export type QuitAndInstallReason =
+  | 'disabled'
+  | 'blockedByFocusLock'
+  | 'blockedByBackup'
+  | 'notDownloaded'
+  | 'manualDownloadRequired'
+  | 'error';
+
+export interface QuitAndInstallResult {
+  ok: boolean;
+  pending?: boolean;
+  disabled?: boolean;
+  blockedByFocusLock?: boolean;
+  blockedByBackup?: boolean;
+  notDownloaded?: boolean;
+  manualDownloadRequired?: boolean;
+  downloadUrl?: string;
+  reason?: QuitAndInstallReason;
+  error?: string;
 }
 
 export type DBWriteConflictMode = 'reject' | 'merge-by-id';
@@ -406,13 +449,30 @@ export interface NotesExportElectronAPI {
   authorizeMediaPaths: (filePaths: string[]) => Promise<string[]>;
 }
 
+export interface FocusLockOverlayElectronAPI {
+  getStartupThemeSnapshot: () => StartupThemeSnapshot | null;
+  subscribeStartupThemeSnapshot: (
+    callback: (snapshot: StartupThemeSnapshot) => void,
+  ) => (() => void);
+  focusSessionGetSnapshot: () => Promise<FocusSessionSnapshot | null>;
+  focusSessionSubscribe: (
+    callback: (snapshot: FocusSessionSnapshot) => void,
+  ) => (() => void);
+  focusLockGetSnapshot: () => Promise<FocusLockSnapshot | null>;
+  focusLockSubscribe: (
+    callback: (snapshot: FocusLockSnapshot) => void,
+  ) => (() => void);
+  focusLockDismissBlockedPrompt: () => Promise<FocusLockSnapshot | null>;
+  focusLockRevealMain: (options?: { openUnlockModal?: boolean }) => Promise<boolean>;
+}
+
 export interface FocusFloatingElectronAPI {
-  getStartupSnapshot: () => StartupThemeSnapshot | null;
+  getStartupThemeSnapshot: () => StartupThemeSnapshot | null;
   getTempColorModeOverride?: () => TempColorModeOverridePayload;
   subscribeTempColorModeOverride?: (
     callback: (override: TempColorModeOverridePayload) => void,
   ) => (() => void);
-  dbRead: () => Promise<DBData>;
+  dbRead: () => Promise<Pick<DBData, 'settings'>>;
   dbSubscribeUpdated: (
     callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
   ) => (() => void);
@@ -477,13 +537,12 @@ export interface ElectronAPI {
   }) => Promise<BackupRestoreResult>;
 
   // AI 密钥与模型连接
-  aiSecretReadStatus?: () => Promise<AISecretStatus>;
-  aiSecretRead?: () => Promise<AISecretValueSnapshot>;
+  aiSecretReadStatus?: (providerPreset?: string) => Promise<AISecretStatus>;
   aiSecretSave?: (
     apiKey: string,
     binding?: AISecretEndpointBinding | null,
   ) => Promise<AISecretStatus>;
-  aiSecretClear?: () => Promise<AISecretStatus>;
+  aiSecretClear?: (providerPreset?: string) => Promise<AISecretStatus>;
   aiSearchSecretReadStatus?: () => Promise<AISecretStatus>;
   aiSearchSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
   aiSearchSecretClear?: () => Promise<AISecretStatus>;
@@ -526,7 +585,6 @@ export interface ElectronAPI {
 
   // 应用启动与系统能力
   getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
-  subscribeStartupThemeSnapshot?: (callback: (snapshot: StartupThemeSnapshot) => void) => () => void;
   getStartupSnapshot?: () => StartupSnapshot | null;
   syncTempColorModeOverride?: (override: TempColorModeOverridePayload) => void;
   getTempColorModeOverride?: () => TempColorModeOverridePayload;
@@ -666,8 +724,8 @@ export interface ElectronAPI {
   externalAgentSubscribeHubUpdated?: (listener: () => void) => (() => void);
 
   // 自动更新
-  checkForUpdates: () => Promise<unknown>;
-  quitAndInstall: () => Promise<void>;
+  checkForUpdates: () => Promise<CheckForUpdatesResult>;
+  quitAndInstall: () => Promise<QuitAndInstallResult>;
   onUpdateAvailable: (callback: (info: ElectronUpdateInfo) => void) => (() => void);
   onUpdateNotAvailable?: (callback: (info: ElectronUpdateInfo) => void) => (() => void);
   onUpdateDownloaded: (callback: (info: ElectronUpdateInfo) => void) => (() => void);

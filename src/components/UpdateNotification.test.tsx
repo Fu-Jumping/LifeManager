@@ -204,4 +204,47 @@ describe('UpdateNotification', () => {
     });
     expect(screen.queryByTestId('update-notification-pill')).not.toBeInTheDocument();
   });
+
+  it('IPC-02 & IPC-05: displays specific quitAndInstall failure reason and classified update error messages', async () => {
+    let downloadedCb: ((info: { version?: string }) => void) | undefined;
+    let errorCb: ((err: string) => void) | undefined;
+    const quitAndInstall = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      blockedByFocusLock: true,
+      reason: 'blockedByFocusLock',
+      error: '当前处于专注锁定中，请先解锁再重启更新',
+    });
+
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onUpdateAvailable: vi.fn(() => () => undefined),
+      onDownloadProgress: vi.fn(() => () => undefined),
+      onUpdateDownloaded: vi.fn((cb) => {
+        downloadedCb = cb;
+        return () => undefined;
+      }),
+      onUpdateError: vi.fn((cb) => {
+        errorCb = cb;
+        return () => undefined;
+      }),
+      quitAndInstall,
+    };
+
+    render(
+      <AntdApp>
+        <UpdateNotification />
+      </AntdApp>,
+    );
+
+    act(() => {
+      downloadedCb?.({ version: '2.7.0' });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '立即重启' }));
+    expect(await screen.findByText('当前处于专注锁定中，请先解锁再重启更新')).toBeInTheDocument();
+
+    act(() => {
+      errorCb?.('HTTP 403 rate limit exceeded');
+    });
+    expect(await screen.findByText('检查或下载更新过于频繁（服务器限流），请稍后重试。')).toBeInTheDocument();
+  });
 });

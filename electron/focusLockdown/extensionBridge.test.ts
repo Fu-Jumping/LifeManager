@@ -362,12 +362,12 @@ describe('Focus lock extension HTTP bridge isolation & heartbeat', () => {
     expect(readmeText).toContain('47831–47835');
     expect(readmeText).toContain('自定义本地端口');
 
-    // 4. 在已有导出目录里制造旧残留文件/目录，并直接选中该目录本身二次导出 -> 原地更新不套娃 + 清理残留
-    const staleFile = path.join(expectedTargetDir, 'legacy-obsolete.js');
-    const staleNestedDir = path.join(expectedTargetDir, 'old-subdir');
-    fs.writeFileSync(staleFile, 'old', 'utf8');
-    fs.mkdirSync(staleNestedDir, { recursive: true });
-    fs.writeFileSync(path.join(staleNestedDir, 'junk.txt'), 'junk', 'utf8');
+    // 4. 在已有导出目录里放入用户个人文件/子目录，并直接选中该目录本身二次导出 -> 原地更新不套娃 + 严格保留名单外文件并提示
+    const personalFile = path.join(expectedTargetDir, 'legacy-obsolete.js');
+    const personalNestedDir = path.join(expectedTargetDir, 'old-subdir');
+    fs.writeFileSync(personalFile, 'user-note', 'utf8');
+    fs.mkdirSync(personalNestedDir, { recursive: true });
+    fs.writeFileSync(path.join(personalNestedDir, 'junk.txt'), 'keep-me', 'utf8');
 
     const inPlaceExport = await exportFocusLockExtensionBundle({
       dialog: {
@@ -381,19 +381,26 @@ describe('Focus lock extension HTTP bridge isolation & heartbeat', () => {
       isPackaged: false,
     });
 
-    expect(inPlaceExport).toEqual({ ok: true, exportedDir: expectedTargetDir });
+    expect(inPlaceExport).toMatchObject({
+      ok: true,
+      exportedDir: expectedTargetDir,
+      preservedEntries: expect.arrayContaining(['legacy-obsolete.js', 'old-subdir']),
+    });
+    expect(inPlaceExport.warning).toContain('legacy-obsolete.js');
+    expect(inPlaceExport.warning).toContain('old-subdir');
     expect(fs.existsSync(path.join(expectedTargetDir, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME))).toBe(false);
-    expect(fs.existsSync(staleFile)).toBe(false);
-    expect(fs.existsSync(staleNestedDir)).toBe(false);
+    expect(fs.existsSync(personalFile)).toBe(true);
+    expect(fs.readFileSync(personalFile, 'utf8')).toBe('user-note');
+    expect(fs.existsSync(path.join(personalNestedDir, 'junk.txt'))).toBe(true);
     for (const fileName of EXTENSION_REQUIRED_FILES) {
       expect(fs.existsSync(path.join(expectedTargetDir, fileName))).toBe(true);
     }
 
-    // 5. 选中历史遗留的 LifeManager-Focus-Guard 文件夹同样原地覆盖更新不套娃
+    // 5. 选中历史遗留的 LifeManager-Focus-Guard 文件夹同样原地覆盖更新不套娃，且不删除用户已有文件
     const legacyDir = path.join(exportParent, 'LifeManager-Focus-Guard');
     fs.mkdirSync(legacyDir, { recursive: true });
-    const legacyStale = path.join(legacyDir, 'old-manifest-backup.txt');
-    fs.writeFileSync(legacyStale, 'old', 'utf8');
+    const legacyUserFile = path.join(legacyDir, 'old-manifest-backup.txt');
+    fs.writeFileSync(legacyUserFile, 'keep-backup', 'utf8');
     const legacyUpdate = await exportFocusLockExtensionBundle({
       dialog: {
         showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [legacyDir] })) as never,
@@ -402,9 +409,14 @@ describe('Focus lock extension HTTP bridge isolation & heartbeat', () => {
       appRootPath: process.cwd(),
       isPackaged: false,
     });
-    expect(legacyUpdate).toEqual({ ok: true, exportedDir: legacyDir });
+    expect(legacyUpdate).toMatchObject({
+      ok: true,
+      exportedDir: legacyDir,
+      preservedEntries: ['old-manifest-backup.txt'],
+    });
+    expect(legacyUpdate.warning).toContain('old-manifest-backup.txt');
     expect(fs.existsSync(path.join(legacyDir, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME))).toBe(false);
-    expect(fs.existsSync(legacyStale)).toBe(false);
+    expect(fs.existsSync(legacyUserFile)).toBe(true);
     expect(fs.existsSync(path.join(legacyDir, 'manifest.json'))).toBe(true);
   });
 });

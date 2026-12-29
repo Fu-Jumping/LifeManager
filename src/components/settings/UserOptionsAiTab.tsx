@@ -12,9 +12,11 @@ import {
 } from '../../shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../../shared/ai/endpointProfile';
 import { toAppUserFriendlyError, toSettingsUserFriendlyWarning } from '../../shared/userFacingErrors';
-import type { AIWebSearchSettingsConfig } from '../../types/aiStream';
+import type { AIWebSearchSettingsDisplayConfig } from './useSettingsAutosave';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 import type { AIReplyLength } from '../../types/aiChat';
+import { REPLY_LENGTH_OPTIONS } from '../AIAssistant/replyLengthOptions';
+import type { AISecretStatusWithMeta } from '../../services/aiSecretStore';
 import { DSButton, DSGhostButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
 import { PaperModal, paperFloatingPanelClassNames } from '../paper';
 import ExternalAgentStatusPanel from './ExternalAgentStatusPanel';
@@ -33,10 +35,10 @@ interface UserOptionsAiTabProps {
   visible?: boolean;
   resetSessionToken?: number;
   settings: AppSettings;
-  webSearchConfig: AIWebSearchSettingsConfig;
+  webSearchConfig: AIWebSearchSettingsDisplayConfig;
   search: SettingsSearchMatchState;
   sectionRef?: (node: HTMLElement | null) => void;
-  aiSecretStatus: AISecretStatus | null;
+  aiSecretStatus: AISecretStatusWithMeta | null;
   aiKeyDraft: string;
   aiSecretLoading: boolean;
   aiValidationLoading: boolean;
@@ -44,7 +46,7 @@ interface UserOptionsAiTabProps {
   aiModelDiscoveryLoading: boolean;
   aiModelDiscoveryResult: AIModelDiscoveryResult | null;
   aiEndpointNeedsKeyConfirm?: boolean;
-  aiWebSearchKeyStatus: boolean | null;
+  aiWebSearchKeyStatus: AISecretStatus | null;
   aiWebSearchKeyDraft: string;
   aiWebSearchKeySaving: boolean;
   showWebSearchKey: boolean;
@@ -97,12 +99,6 @@ const PROVIDER_OPTION_ORDER: readonly AIProviderPreset[] = [
   'gemini-openai',
   'new-api',
   'custom-openai-compatible',
-];
-
-const REPLY_LENGTH_OPTIONS: ReadonlyArray<{ value: AIReplyLength; label: string }> = [
-  { value: 'concise', label: '简洁' },
-  { value: 'balanced', label: '中等' },
-  { value: 'detailed', label: '详尽' },
 ];
 
 const REPLY_LENGTH_DESC: Record<AIReplyLength, string> = {
@@ -174,7 +170,7 @@ const renderProviderOptionLabel = (providerPreset: AIProviderPreset): React.Reac
 };
 
 const getSecretStatusLine = (
-  status: AISecretStatus | null,
+  status: AISecretStatusWithMeta | null,
 ): { tone: 'muted' | 'success' | 'warn'; text: string } => {
   if (!status) {
     return { tone: 'warn', text: '无法读取本机 API Key 状态。' };
@@ -185,14 +181,54 @@ const getSecretStatusLine = (
       text: '本机已保存的 API Key 暂时无法解密，原密钥仍保留在本地，请检查系统钥匙串或重新填写保存。',
     };
   }
+  const maskedSuffix = status.maskedHint ? `（${status.maskedHint}）` : '';
   if (status.storageMode === 'safe-storage') {
     return status.hasKey
-      ? { tone: 'success', text: 'API Key 已加密保存在本机安全存储。' }
+      ? { tone: 'success', text: `API Key 已加密保存在本机安全存储${maskedSuffix}。` }
       : { tone: 'muted', text: '当前设备尚未保存 API Key。' };
   }
   return status.hasKey
-    ? { tone: 'warn', text: '当前环境仅在本次打开期间临时保存 API Key，关闭后需重新填写。' }
+    ? { tone: 'warn', text: `当前环境仅在本次打开期间临时保存 API Key${maskedSuffix}，关闭后需重新填写。` }
     : { tone: 'warn', text: '当前环境不支持长期安全保存密钥。' };
+};
+
+const getWebSearchSecretStatusLine = (
+  status: AISecretStatus | null,
+): { tone: 'muted' | 'success' | 'warn'; text: string } => {
+  if (!status) {
+    return { tone: 'muted', text: '密钥仅保存在本机加密存储。' };
+  }
+  if (status.decryptFailed) {
+    return {
+      tone: 'warn',
+      text: '已保存的 Tavily 密钥暂时无法解密，原密钥仍保留在本地，可重新填写或点击清除。',
+    };
+  }
+  if (status.storageMode === 'session-only') {
+    return status.hasKey
+      ? { tone: 'warn', text: '当前环境仅在本次打开期间临时保存 Tavily 密钥，关闭后需重新填写。' }
+      : { tone: 'warn', text: '当前环境不支持长期安全保存 Tavily 密钥。' };
+  }
+  return status.hasKey
+    ? { tone: 'success', text: '已保存密钥（仅保存在本机加密存储），输入新值可替换。' }
+    : { tone: 'muted', text: '尚未保存密钥；未保存时联网搜索暂不可用。' };
+};
+
+const CAPABILITY_LABELS: ReadonlyArray<{ key: keyof NonNullable<AIConnectionValidationResult['capabilityChecks']>; label: string }> = [
+  { key: 'structuredOutputs', label: '结构化输出' },
+  { key: 'toolCalling', label: '工具调用' },
+  { key: 'streaming', label: '流式输出' },
+  { key: 'multiTurn', label: '多轮对话' },
+  { key: 'chineseStable', label: '中文稳定' },
+];
+
+const CAPABILITY_LEVEL_META: Record<string, { tone: 'success' | 'warn' | 'muted' | 'danger'; text: string }> = {
+  verified: { tone: 'success', text: '已验证' },
+  inferred: { tone: 'success', text: '推断支持' },
+  preset: { tone: 'muted', text: '默认支持' },
+  unverified: { tone: 'warn', text: '待验证' },
+  limited: { tone: 'warn', text: '受限' },
+  unsupported: { tone: 'danger', text: '不支持' },
 };
 
 const getValidationMeta = (
@@ -361,9 +397,11 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   const endpointPreview = resolveAIEndpointProfile(providerPreset, baseUrlValue);
 
   const secretStatusLine = getSecretStatusLine(aiSecretStatus);
+  const webSearchSecretStatusLine = getWebSearchSecretStatusLine(aiWebSearchKeyStatus);
   const validationMeta = getValidationMeta(aiValidationResult);
   const modelDiscoveryLine = getModelDiscoveryLine(aiModelDiscoveryLoading, aiModelDiscoveryResult);
   const providerModelHint = getProviderModelHint(providerPreset);
+  const regionalBaseUrls = selectedPreset?.regionalBaseUrls ?? [];
 
   const inlineWarnings = Array.from(new Set([
     ...(aiValidationResult?.warnings ?? []),
@@ -484,6 +522,43 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                 onBlur={(event) => onAiBaseUrlCommit(event.currentTarget.value)}
                 onPressEnter={(event) => onAiBaseUrlCommit(event.currentTarget.value)}
               />
+              {regionalBaseUrls.length > 1 ? (
+                <div
+                  style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}
+                  data-testid="ai-regional-base-url-switch"
+                  role="group"
+                  aria-label="切换区域地址"
+                >
+                  {regionalBaseUrls.map((region) => {
+                    const normalizedCurrent = baseUrlValue.trim().replace(/\/+$/, '');
+                    const normalizedRegion = region.baseUrl.replace(/\/+$/, '');
+                    const isActive = normalizedCurrent === normalizedRegion;
+                    return (
+                      <DSButton
+                        key={region.id}
+                        size="sm"
+                        intent={isActive ? 'themed' : 'solid'}
+                        mode={isActive ? 'primary' : 'outlined'}
+                        data-testid={`ai-region-btn-${region.id}`}
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          onAiConfigFieldMutated();
+                          onCommit({
+                            ai: {
+                              baseUrl: region.baseUrl,
+                              lastValidatedAt: null,
+                              lastValidation: null,
+                            },
+                          }, { immediate: true });
+                          onAiBaseUrlCommit(region.baseUrl);
+                        }}
+                      >
+                        {region.label}
+                      </DSButton>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
 
             <div className="field-group" data-testid="ai-model-field">
@@ -523,7 +598,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                   intent="solid"
                   mode="outlined"
                   loading={aiModelDiscoveryLoading}
-                  disabled={aiModelDiscoveryLoading || !baseUrlValue.trim()}
+                  disabled={aiModelDiscoveryLoading || !baseUrlValue.trim() || !aiSecretStatus?.hasKey}
+                  title={!aiSecretStatus?.hasKey ? '请先保存 API Key 后再拉取模型列表' : undefined}
                   onClick={onRefreshModels}
                 >
                   拉取列表
@@ -552,7 +628,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               data-testid="ai-endpoint-key-confirm-hint"
               role="status"
             >
-              服务商或接口地址已变更，为避免将旧密钥发送到新地址，已暂停自动拉取；请确认或更新密钥后手动点击「拉取列表」
+              服务商或接口地址已变更，已暂停自动拉取；手动点击「测试连接」或「拉取列表」会将当前已保存密钥发往新地址，请先确认或更新密钥。
             </span>
           ) : null}
         </div>
@@ -566,7 +642,15 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                   id="ai-api-key-input"
                   aria-label="API Key"
                   type={showApiKey ? 'text' : 'password'}
-                  placeholder="粘贴当前设备使用的密钥"
+                  placeholder={
+                    aiSecretStatus?.hasKey
+                      ? (
+                        aiSecretStatus.maskedHint
+                          ? `已保存（${aiSecretStatus.maskedHint}），输入新值可替换`
+                          : '已保存，输入新值可替换'
+                      )
+                      : '粘贴当前设备使用的密钥'
+                  }
                   autoComplete="new-password"
                   value={aiKeyDraft}
                   onChange={(event) => onAiKeyDraftChange(event.target.value)}
@@ -662,6 +746,36 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               {inlineWarnings.map((warning) => (
                 <span key={warning} className="status-banner__warn">{warning}</span>
               ))}
+              {aiValidationResult?.capabilityChecks ? (
+                <div
+                  data-testid="ai-validation-capability-checks"
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}
+                >
+                  {CAPABILITY_LABELS.map(({ key, label }) => {
+                    const check = aiValidationResult.capabilityChecks?.[key];
+                    if (!check) return null;
+                    const meta = CAPABILITY_LEVEL_META[check.level] ?? CAPABILITY_LEVEL_META.unverified;
+                    return (
+                      <span
+                        key={key}
+                        className={`field-hint field-hint--${meta.tone}`}
+                        title={check.detail}
+                        data-testid={`ai-cap-check-${key}`}
+                        data-level={check.level}
+                        style={{
+                          padding: '1px 6px',
+                          borderRadius: 4,
+                          border: '1px solid currentColor',
+                          fontSize: 12,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        {label}：{meta.text}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -847,6 +961,33 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
 
           {showWebSearchDetails ? (
             <div className="sub-panel">
+              {webSearchConfig.legacyProviderNotice || webSearchConfig.provider === 'native' ? (
+                <div
+                  className="status-banner"
+                  data-tone="warn"
+                  data-testid="ai-web-search-legacy-notice"
+                  style={{ marginBottom: 12 }}
+                >
+                  <div className="status-banner__copy">
+                    <span>
+                      {webSearchConfig.legacyProviderNotice
+                        || '当前所选联网搜索模式暂不可用，请切换为专用搜索服务（Tavily）。'}
+                    </span>
+                  </div>
+                  <DSButton
+                    size="sm"
+                    intent="themed"
+                    mode="outlined"
+                    data-testid="ai-web-search-switch-tavily"
+                    onClick={() => onCommit(null, {
+                      immediate: true,
+                      webSearchPatch: { provider: 'tavily' },
+                    })}
+                  >
+                    切换为 Tavily
+                  </DSButton>
+                </div>
+              ) : null}
               <div className="field-group">
                 <label className="field-label" htmlFor="settings-tavily-url">Tavily 接口地址</label>
                 <DSInput
@@ -862,6 +1003,15 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                     webSearchPatch: { endpoint: event.target.value },
                   })}
                 />
+                {webSearchConfig.invalidEndpointError ? (
+                  <span
+                    className="field-hint field-hint--warn"
+                    data-testid="ai-web-search-invalid-endpoint"
+                    role="status"
+                  >
+                    {webSearchConfig.invalidEndpointError}
+                  </span>
+                ) : null}
               </div>
 
               <div className="field-group mt-12">
@@ -875,7 +1025,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                       data-testid="ai-web-search-key"
                       value={aiWebSearchKeyDraft}
                       onChange={(event) => onAiWebSearchKeyDraftChange(event.target.value)}
-                      placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
+                      placeholder={aiWebSearchKeyStatus?.hasKey ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
                       autoComplete="new-password"
                       suffix={(
                         <DSGhostButton
@@ -901,7 +1051,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                   >
                     保存密钥
                   </DSButton>
-                  {aiWebSearchKeyStatus ? (
+                  {aiWebSearchKeyStatus?.hasKey || aiWebSearchKeyStatus?.decryptFailed ? (
                     <DSButton
                       intent="danger"
                       mode="outlined"
@@ -913,12 +1063,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                     </DSButton>
                   ) : null}
                 </div>
-                <span className="field-hint">
-                  {aiWebSearchKeyStatus === null
-                    ? '密钥仅保存在本机加密存储。'
-                    : aiWebSearchKeyStatus
-                      ? '已保存密钥（仅保存在本机加密存储），输入新值可替换。'
-                      : '尚未保存密钥；未保存时联网搜索暂不可用。'}
+                <span className={`field-hint field-hint--${webSearchSecretStatusLine.tone}`}>
+                  {webSearchSecretStatusLine.text}
                 </span>
               </div>
             </div>

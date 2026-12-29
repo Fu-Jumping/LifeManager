@@ -87,6 +87,21 @@ const startCountdownFromSeconds = (seconds) => {
 
 const applyLiveGuardStatus = (status) => {
   if (!status || typeof status !== 'object') return;
+  if (status.enforcing === false) {
+    stopCountdownTimer();
+    countdownTargetEndMs = null;
+    if (focusLabelEl) {
+      focusLabelEl.textContent = '专注锁定已解除';
+    }
+    if (reasonTextEl) {
+      reasonTextEl.textContent = '当前专注锁定已解除，你可以返回原页面继续浏览。';
+    }
+    if (countdownBoxEl && countdownValueEl) {
+      countdownBoxEl.hidden = false;
+      countdownValueEl.textContent = '已解除';
+    }
+    return;
+  }
   if (typeof status.focusLabel === 'string' && status.focusLabel.trim() && focusLabelEl) {
     focusLabelEl.textContent = status.focusLabel.trim();
   }

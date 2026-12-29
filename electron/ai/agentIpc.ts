@@ -108,6 +108,22 @@ const isOptionalActiveViewContext = (value: unknown): boolean => {
   return true;
 };
 
+const isOptionalValidIsoDate = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'string' && Number.isFinite(Date.parse(value)));
+
+const isOptionalExplicitSkillMeta = (value: unknown): boolean => {
+  if (value === undefined) return true;
+  if (!isPlainObject(value)) return false;
+  return isOptionalString(value.modeLabel) && isOptionalBoolean(value.hasUserSupplement);
+};
+
+const isOptionalReasoningEffort = (value: unknown): boolean =>
+  value === undefined
+  || value === 'default'
+  || value === 'low'
+  || value === 'medium'
+  || value === 'high';
+
 const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
   if (!isPlainObject(input)) return false;
   return (
@@ -128,11 +144,12 @@ const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
     && isOptionalFiniteNumber(input.maxSteps)
     && isOptionalFiniteNumber(input.dayStartHour)
     && (input.startOfWeek === undefined || input.startOfWeek === 0 || input.startOfWeek === 1)
-    && (input.nowIso === undefined || (typeof input.nowIso === 'string' && Number.isFinite(Date.parse(input.nowIso))))
+    && isOptionalValidIsoDate(input.nowIso)
     && isOptionalActiveViewContext(input.activeViewContext)
-    && isOptionalString(input.reasoningEffort)
+    && isOptionalReasoningEffort(input.reasoningEffort)
     && isOptionalString(input.replyLength)
     && isOptionalString(input.explicitSkill)
+    && isOptionalExplicitSkillMeta(input.explicitSkillMeta)
     && (input.attachedRefs === undefined || (Array.isArray(input.attachedRefs) && input.attachedRefs.every(isPlainObject)))
     && (input.history === undefined || (Array.isArray(input.history) && input.history.every(isPlainObject)))
   );
@@ -152,6 +169,8 @@ const validateAgentResumePayload = (input: unknown): input is AgentResumeInput =
     && isOptionalString(input.model)
     && isOptionalBoolean(input.enableStreaming)
     && isOptionalBoolean(input.webSearchEnabled)
+    && isOptionalReasoningEffort(input.reasoningEffort)
+    && isOptionalValidIsoDate(input.nowIso)
     && isOptionalStringArray(input.approvedToolCallIds)
     && modifiedArgsValid
   );
@@ -161,12 +180,12 @@ const validateAgentRejectPayload = (input: unknown): input is AgentRejectInput =
   isPlainObject(input)
   && typeof input.runId === 'string'
   && isOptionalString(input.reason)
-  && isOptionalString(input.nowIso);
+  && isOptionalValidIsoDate(input.nowIso);
 
 const validateAgentRefreshPayload = (input: unknown): input is AgentRefreshPendingInput =>
   isPlainObject(input)
   && typeof input.runId === 'string'
-  && isOptionalString(input.nowIso);
+  && isOptionalValidIsoDate(input.nowIso);
 
 const validateAgentUndoPayload = (input: unknown): input is AgentUndoInput =>
   isPlainObject(input)

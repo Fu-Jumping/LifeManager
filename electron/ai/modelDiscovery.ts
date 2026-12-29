@@ -42,7 +42,7 @@ const normalizeSecretVersion = (value: unknown): number =>
 const mapStatusCodeToErrorCode = (
   statusCode: number,
 ): AIConnectionValidationErrorCode => {
-  if (statusCode === 400) {
+  if (statusCode === 400 || statusCode === 405 || statusCode === 422) {
     return 'bad-request';
   }
   if (statusCode === 401) {
@@ -53,6 +53,9 @@ const mapStatusCodeToErrorCode = (
   }
   if (statusCode === 404) {
     return 'not-found';
+  }
+  if (statusCode === 408) {
+    return 'timeout';
   }
   if (statusCode === 429) {
     return 'rate-limit';
@@ -158,7 +161,7 @@ const normalizeThrownError = (
       error: {
         code,
         statusCode: error.statusCode,
-        retryable: code === 'rate-limit' || code === 'server-error',
+        retryable: code === 'rate-limit' || code === 'timeout' || (code === 'server-error' && error.statusCode !== 501),
         message: error.message,
       },
     });
@@ -297,8 +300,14 @@ export const discoverAIModels = async (
       timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS,
       signal: deps.signal,
     });
-    // 嵌入/重排模型对对话与解析不可用，发现环节直接不检测。
+    // 嵌入/重排/语音/生图等非对话模型在发现环节直接过滤。
     const models = excludeNonChatModels(discovered);
+    const discoveryWarnings = [...endpointProfile.warnings];
+    if (input.providerPreset === 'azure-openai' && models.length > 0) {
+      discoveryWarnings.push(
+        'Azure 模型列表通常返回基础模型名称，请确认实际填入的是资源中已创建的部署名称。',
+      );
+    }
 
     return {
       ok: true,
@@ -312,7 +321,7 @@ export const discoverAIModels = async (
       message: models.length > 0
         ? `已发现 ${models.length} 个可选模型`
         : '未发现可选模型，可继续手动填写',
-      warnings: buildWarnings(endpointProfile.endpointTier, endpointProfile.warnings),
+      warnings: buildWarnings(endpointProfile.endpointTier, discoveryWarnings),
       models,
       error: null,
     };
@@ -330,7 +339,7 @@ export const discoverAIModels = async (
       );
     }
     const sanitizedError = error instanceof Error
-      ? new Error(formatSafeErrorSnippet(error.message, [apiKey]))
+      ? new Error(formatSafeErrorSnippet(error.message, [apiKey]), { cause: error })
       : error;
     if (error instanceof ProviderValidationHttpError) {
       return normalizeThrownError(
@@ -375,6 +384,8 @@ const isValidModelDiscoveryInput = (value: unknown): value is AIModelDiscoveryIn
   return true;
 };
 
+const activeModelDiscoveryControllers = new Map<number, AbortController>();
+
 export const setupAIModelDiscovery = (): void => {
   ipcMain.removeHandler('ai:list-models');
 
@@ -383,14 +394,31 @@ export const setupAIModelDiscovery = (): void => {
     async (event, input: AIModelDiscoveryInput) => {
       assertMainWindowSender(event, 'ai:list-models');
       if (!isValidModelDiscoveryInput(input)) {
-        throw new Error('模型探测参数无效');
+        return buildPreflightError(
+          { providerPreset: 'openai' },
+          'bad-request',
+          '模型探测参数无效',
+          new Date().toISOString(),
+          0,
+        );
       }
-      const secretStore = getAiSecretStore();
-      const apiKey = secretStore.readApiKey();
-      return discoverAIModels(input, {
-        apiKey,
-        secretVersion: secretStore.getStatus().secretVersion,
-      });
+      const senderId = event.sender?.id ?? 0;
+      activeModelDiscoveryControllers.get(senderId)?.abort();
+      const controller = new AbortController();
+      activeModelDiscoveryControllers.set(senderId, controller);
+      try {
+        const secretStore = getAiSecretStore();
+        const apiKey = secretStore.readApiKey(input.providerPreset);
+        return await discoverAIModels(input, {
+          apiKey,
+          secretVersion: secretStore.getStatus(input.providerPreset).secretVersion,
+          signal: controller.signal,
+        });
+      } finally {
+        if (activeModelDiscoveryControllers.get(senderId) === controller) {
+          activeModelDiscoveryControllers.delete(senderId);
+        }
+      }
     },
   );
 };

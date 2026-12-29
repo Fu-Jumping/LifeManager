@@ -6,7 +6,6 @@ import type {
   AIConnectionValidationInput,
   AIConnectionValidationResult,
   AISecretEndpointBinding,
-  AISecretValueSnapshot,
 } from '../src/shared/ai/providerTypes';
 import type {
   BackupExportResult,
@@ -52,6 +51,7 @@ import type {
   ExternalAgentBatchOperationResult,
   ExternalAgentRotateClientTokenResult,
   FocusFloatingElectronAPI,
+  FocusLockOverlayElectronAPI,
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusPersistErrorPayload,
@@ -172,7 +172,7 @@ if (isTamperedAuxPreload) {
   contextBridge.exposeInMainWorld('notesAPI', notesExportNotesAPI);
   contextBridge.exposeInMainWorld('notesExportInternal', notesExportInternalAPI);
 } else if (isFocusLockOverlayPreload) {
-  const overlayElectronAPI = {
+  const overlayElectronAPI: FocusLockOverlayElectronAPI = {
     getStartupThemeSnapshot: (): StartupThemeSnapshot | null => {
       const snapshot = ipcRenderer.sendSync('app:get-startup-theme-snapshot') as StartupThemeSnapshot | null;
       return snapshot && typeof snapshot === 'object' ? snapshot : null;
@@ -208,7 +208,7 @@ if (isTamperedAuxPreload) {
   contextBridge.exposeInMainWorld('electronAPI', overlayElectronAPI);
 } else if (isFocusFloatingPreload) {
   const focusFloatingElectronAPI: FocusFloatingElectronAPI = {
-    getStartupSnapshot: (): StartupThemeSnapshot | null => {
+    getStartupThemeSnapshot: (): StartupThemeSnapshot | null => {
       const snapshot = ipcRenderer.sendSync('app:get-startup-theme-snapshot') as StartupThemeSnapshot | null;
       if (!snapshot || typeof snapshot !== 'object') {
         return null;
@@ -410,8 +410,11 @@ const mainElectronAPI: ElectronAPI = {
     rendererPrefs?: BackupRendererPrefs;
   }): Promise<BackupRestoreResult> =>
     ipcRenderer.invoke('backup:restore-package', payload),
-  aiSecretReadStatus: () => ipcRenderer.invoke('ai-secret:status'),
-  aiSecretRead: (): Promise<AISecretValueSnapshot> => ipcRenderer.invoke('ai-secret:read'),
+  aiSecretReadStatus: (providerPreset?: string) => (
+    providerPreset !== undefined
+      ? ipcRenderer.invoke('ai-secret:status', providerPreset)
+      : ipcRenderer.invoke('ai-secret:status')
+  ),
   aiSecretSave: (
     apiKey: string,
     binding?: AISecretEndpointBinding | null,
@@ -420,7 +423,11 @@ const mainElectronAPI: ElectronAPI = {
       ? ipcRenderer.invoke('ai-secret:save', apiKey, binding)
       : ipcRenderer.invoke('ai-secret:save', apiKey)
   ),
-  aiSecretClear: () => ipcRenderer.invoke('ai-secret:clear'),
+  aiSecretClear: (providerPreset?: string) => (
+    providerPreset !== undefined
+      ? ipcRenderer.invoke('ai-secret:clear', providerPreset)
+      : ipcRenderer.invoke('ai-secret:clear')
+  ),
   // 联网搜索服务的独立密钥槽（与主 API key 同一加密机制）。
   aiSearchSecretReadStatus: () => ipcRenderer.invoke('ai-search-secret:status'),
   aiSearchSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-search-secret:save', apiKey),

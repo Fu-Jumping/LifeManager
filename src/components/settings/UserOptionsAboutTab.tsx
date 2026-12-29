@@ -6,6 +6,7 @@ import {
   APP_OFFICIAL_WEBSITE_URL,
 } from '../../shared/brand';
 import { DSButton, FigmaIcon } from '../design-system';
+import type { CheckForUpdatesResult, UpdateCheckErrorCode } from '../../types/electronApi';
 import { SettingsGroup, SettingsRow, SettingsSection } from './SettingsControls';
 import type { SettingsSearchMatchState } from './settingsSearch';
 
@@ -27,6 +28,50 @@ const GITHUB_AUTHOR_NAME = 'Fu-Jumping';
 
 const normalizeVersion = (version?: string): string =>
   typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
+
+const formatUpdateCheckErrorMessage = (errorCode?: UpdateCheckErrorCode, rawError?: unknown): string => {
+  const raw = typeof rawError === 'string' ? rawError : (rawError instanceof Error ? rawError.message : '');
+  const lower = raw.toLowerCase();
+  const resolvedCode: UpdateCheckErrorCode = errorCode ?? (
+    /403|rate[\s-]?limit|quota|too many requests/.test(lower)
+      ? 'rate-limit'
+      : /404|latest(?:-mac)?\.yml|enoent|no published versions/.test(lower)
+        ? 'not-found'
+        : /signature|codesign|checksum|sha512|certificate|not signed|squirrel/.test(lower)
+          ? 'signature'
+          : /timeout|etimedout|econnaborted/.test(lower)
+            ? 'timeout'
+            : /500|502|503|504|bad gateway|service unavailable/.test(lower)
+              ? 'server'
+              : /enotfound|econnrefused|econnreset|ehostunreach|err_internet|err_network|offline|network/.test(lower)
+                ? 'network'
+                : /invalid url|not configured/.test(lower)
+                  ? 'config'
+                  : 'unknown'
+  );
+  switch (resolvedCode) {
+    case 'disabled':
+      return '当前版本未开启在线更新';
+    case 'rate-limit':
+      return '检查更新过于频繁（服务器限流），请稍后重试';
+    case 'not-found':
+      return '未找到可用的更新清单文件，可能尚未发布新版本';
+    case 'signature':
+      return '更新包签名或校验失败，请前往 GitHub Releases 手动下载';
+    case 'timeout':
+      return '检查更新超时，请稍后重试';
+    case 'network':
+      return '检查更新失败，请检查网络连接后重试';
+    case 'server':
+      return '更新服务器暂时不可用，请稍后重试';
+    case 'config':
+      return '更新源配置异常，请前往 GitHub Releases 查看最新版';
+    default:
+      return raw.trim()
+        ? `检查更新失败：${raw.trim().slice(0, 100)}`
+        : '检查更新失败，请稍后重试';
+  }
+};
 
 const detectMacPlatform = (): boolean => {
   if (typeof navigator === 'undefined') return false;
@@ -92,7 +137,13 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
       const cleanVersion = normalizeVersion(info?.version);
       setUpdateFeedback({
         tone: 'info',
-        text: cleanVersion ? `发现新版本 v${cleanVersion}，正在后台下载...` : '发现新版本，正在后台下载...',
+        text: info?.manualDownloadRequired
+          ? (cleanVersion
+              ? `发现新版本 v${cleanVersion}，请前往 GitHub Releases 手动下载安装`
+              : '发现新版本，请前往 GitHub Releases 手动下载安装')
+          : (cleanVersion
+              ? `发现新版本 v${cleanVersion}，正在后台下载...`
+              : '发现新版本，正在后台下载...'),
       });
     });
 
@@ -117,13 +168,13 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
       });
     });
 
-    const cleanupError = api.onUpdateError?.(() => {
+    const cleanupError = api.onUpdateError?.((err) => {
       if (!isMountedRef.current) return;
       eventResolvedRef.current = true;
       setCheckingUpdates(false);
       setUpdateFeedback({
         tone: 'danger',
-        text: '检查更新失败，请检查网络连接后重试',
+        text: formatUpdateCheckErrorMessage(undefined, err),
       });
     });
 
@@ -154,17 +205,32 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
     });
 
     try {
-      const result = await checkForUpdates() as {
-        ok?: boolean;
-        disabled?: boolean;
-        updateInfo?: { version?: string };
-      } | null | undefined;
+      const result: CheckForUpdatesResult | null | undefined = await checkForUpdates();
       if (!isMountedRef.current) return;
       if (result && result.disabled) {
         setCheckingUpdates(false);
         setUpdateFeedback({
           tone: 'info',
           text: '当前版本未开启在线更新',
+        });
+        return;
+      }
+      if (result && result.ok === false) {
+        setCheckingUpdates(false);
+        setUpdateFeedback({
+          tone: 'danger',
+          text: formatUpdateCheckErrorMessage(result.errorCode, result.error),
+        });
+        return;
+      }
+      if (result && result.manualDownloadRequired) {
+        setCheckingUpdates(false);
+        const remoteVersion = normalizeVersion(result.updateInfo?.version);
+        setUpdateFeedback({
+          tone: 'info',
+          text: remoteVersion
+            ? `发现新版本 v${remoteVersion}，当前 macOS 版本请前往 GitHub Releases 手动下载安装`
+            : '发现新版本，当前 macOS 版本请前往 GitHub Releases 手动下载安装',
         });
         return;
       }
@@ -184,13 +250,13 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           });
         }
       }
-    } catch {
+    } catch (error) {
       if (!isMountedRef.current) return;
       if (!eventResolvedRef.current) {
         setCheckingUpdates(false);
         setUpdateFeedback({
           tone: 'danger',
-          text: '检查更新失败，请检查网络连接后重试',
+          text: formatUpdateCheckErrorMessage(undefined, error),
         });
       }
     }

@@ -2,10 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import { DSButton, DSGhostButton, FigmaIcon } from './design-system';
 import { UPDATES_ENABLED } from '../constants/features';
-
-interface UpdateVersionInfo {
-    version?: string;
-}
+import type { ElectronUpdateInfo, QuitAndInstallResult } from '../types/electronApi';
 
 export interface UpdateNotificationProps {
     isFocusFullscreen?: boolean;
@@ -22,6 +19,74 @@ const normalizeVersionString = (version?: string): string => {
     return version.trim().replace(/^v/i, '');
 };
 
+const describeUpdateError = (err: unknown): string => {
+    const raw = typeof err === 'string' ? err : (err instanceof Error ? err.message : '');
+    const lower = raw.toLowerCase();
+    if (/403|rate[\s-]?limit|quota|too many requests/.test(lower)) {
+        return '检查或下载更新过于频繁（服务器限流），请稍后重试。';
+    }
+    if (/404|latest(?:-mac)?\.yml|enoent|no published versions/.test(lower)) {
+        return '未找到可用的更新清单文件，可能尚未发布新版本。';
+    }
+    if (/signature|codesign|checksum|sha512|certificate|not signed|squirrel/.test(lower)) {
+        return '更新包签名或校验失败，请前往 GitHub Releases 手动下载安装。';
+    }
+    if (/timeout|etimedout|econnaborted/.test(lower)) {
+        return '连接更新服务器超时，请稍后重试。';
+    }
+    if (/500|502|503|504|bad gateway|service unavailable/.test(lower)) {
+        return '更新服务器暂时不可用，请稍后重试。';
+    }
+    if (/enotfound|econnrefused|econnreset|ehostunreach|err_internet|err_network|offline|network/.test(lower)) {
+        return '请检查网络连接后稍后重试。';
+    }
+    if (/invalid url|not configured/.test(lower)) {
+        return '更新源配置异常，请前往 GitHub Releases 手动查看。';
+    }
+    return raw.trim()
+        ? `更新异常：${raw.trim().slice(0, 120)}`
+        : '检查或下载更新失败，请稍后重试。';
+};
+
+const describeQuitAndInstallFailure = (res: QuitAndInstallResult): { title: string; description: string } => {
+    if (res.reason === 'manualDownloadRequired' || res.manualDownloadRequired) {
+        return {
+            title: '请前往 Releases 手动下载更新',
+            description: res.downloadUrl
+                ? `当前 macOS 版本未配置签名，请打开 ${res.downloadUrl} 手动下载安装。`
+                : (res.error || '当前 macOS 版本未配置签名，请前往 GitHub Releases 手动下载安装。'),
+        };
+    }
+    if (res.reason === 'blockedByFocusLock' || res.blockedByFocusLock) {
+        return {
+            title: '暂时无法重启更新',
+            description: res.error || '当前处于专注锁定中，请先解锁后再重启更新。',
+        };
+    }
+    if (res.reason === 'blockedByBackup' || res.blockedByBackup) {
+        return {
+            title: '暂时无法重启更新',
+            description: res.error || '正在执行备份或恢复，请等待完成后再重启更新。',
+        };
+    }
+    if (res.reason === 'notDownloaded' || res.notDownloaded) {
+        return {
+            title: '更新尚未下载完成',
+            description: res.error || '请等待新版本下载完成后再重启安装。',
+        };
+    }
+    if (res.reason === 'disabled' || res.disabled) {
+        return {
+            title: '在线更新已关闭',
+            description: res.error || '当前版本未开启在线更新。',
+        };
+    }
+    return {
+        title: '重启更新未启动',
+        description: res.error || '请确认当前没有阻塞退出的弹窗后再试。',
+    };
+};
+
 const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     isFocusFullscreen = false,
 }) => {
@@ -29,7 +94,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     const [phase, setPhase] = useState<UpdatePhase>('idle');
     const phaseRef = useRef<UpdatePhase>('idle');
     const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
-    const [versionInfo, setVersionInfo] = useState<UpdateVersionInfo | null>(null);
+    const [versionInfo, setVersionInfo] = useState<ElectronUpdateInfo | null>(null);
     const [dismissed, setDismissed] = useState(false);
     const [restarting, setRestarting] = useState(false);
     const restartingRef = useRef(false);
@@ -93,16 +158,17 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             resetRestartLock();
         }, 5500);
         try {
-            const res = await Promise.resolve(quitAndInstall()) as { ok?: boolean } | undefined;
+            const res = await Promise.resolve(quitAndInstall());
             if (res && res.ok === false) {
                 resetRestartLock();
                 if (mountedRef.current) {
+                    const detail = describeQuitAndInstallFailure(res);
                     notification.error({
                         key: UPDATE_ERROR_NOTIFICATION_KEY,
-                        title: '重启更新未启动',
-                        description: '请确认当前没有阻塞退出的弹窗后再试。',
+                        title: detail.title,
+                        description: detail.description,
                         placement: 'bottomRight',
-                        duration: 4.5,
+                        duration: 5.5,
                     });
                 }
             }
@@ -197,9 +263,10 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         const api = window.electronAPI;
         if (!api) return;
 
-        const cleanupAvailable = api.onUpdateAvailable?.((info: UpdateVersionInfo) => {
-            setUpdatePhase('downloading');
-            setDownloadProgress(0);
+        const cleanupAvailable = api.onUpdateAvailable?.((info: ElectronUpdateInfo) => {
+            const requiresManual = Boolean(info?.manualDownloadRequired);
+            setUpdatePhase(requiresManual ? 'idle' : 'downloading');
+            setDownloadProgress(requiresManual ? null : 0);
             setVersionInfo(info ?? null);
             setDismissed(false);
             readyNotificationOpenRef.current = false;
@@ -207,14 +274,19 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
             if (!isFocusFullscreenRef.current) {
                 const cleanVersion = normalizeVersionString(info?.version);
+                const versionLabel = cleanVersion ? ` v${cleanVersion}` : '';
                 notification.info({
                     key: UPDATE_AVAILABLE_NOTIFICATION_KEY,
                     title: '发现新版本',
-                    description: cleanVersion
-                        ? `发现新版本 v${cleanVersion}，正在后台下载...`
-                        : '发现新版本，正在后台下载...',
+                    description: requiresManual
+                        ? (info?.downloadUrl
+                            ? `发现新版本${versionLabel}，当前 macOS 版本请前往 ${info.downloadUrl} 手动下载安装。`
+                            : `发现新版本${versionLabel}，当前 macOS 版本请前往 GitHub Releases 手动下载安装。`)
+                        : (cleanVersion
+                            ? `发现新版本 v${cleanVersion}，正在后台下载...`
+                            : '发现新版本，正在后台下载...'),
                     placement: 'bottomRight',
-                    duration: 4.5,
+                    duration: requiresManual ? 8 : 4.5,
                 });
             }
         });
@@ -226,7 +298,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             setDownloadProgress(normalizedPercent);
         });
 
-        const cleanupDownloaded = api.onUpdateDownloaded?.((info: UpdateVersionInfo) => {
+        const cleanupDownloaded = api.onUpdateDownloaded?.((info: ElectronUpdateInfo) => {
             setUpdatePhase('ready');
             setDownloadProgress(100);
             setVersionInfo(info ?? null);
@@ -248,7 +320,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                 notification.error({
                     key: UPDATE_ERROR_NOTIFICATION_KEY,
                     title: '检查或下载更新失败',
-                    description: '请检查网络连接后稍后重试。',
+                    description: describeUpdateError(err),
                     placement: 'bottomRight',
                     duration: 4.5,
                 });

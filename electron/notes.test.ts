@@ -1252,4 +1252,69 @@ describe('electron notes handlers', () => {
       fsReal.rmSync(tempDocs, { recursive: true, force: true });
     }
   });
+
+  it('IPC-03 & IPC-06: blocks notes:set-root overlapping Documents/青竹/Journals and binds notes-export notes:read-file to URL filePath', async () => {
+    const prevJournalRoot = process.env.LM_JOURNAL_ROOT;
+    delete process.env.LM_JOURNAL_ROOT;
+    const mod = await import('./notes');
+    const senderGuard = await import('./ipcSenderGuard');
+    const { registerMainWindowSender, registerAuxiliaryWindowSender } = senderGuard;
+
+    const mainSender = {
+      getURL: () => 'http://localhost:5173/',
+      isDestroyed: () => false,
+    };
+    const mainEvent = { sender: mainSender, senderFrame: { parent: null } };
+    registerMainWindowSender(mainSender);
+    mod.setupNotesHandlers();
+
+    try {
+      const setRootHandler = handlers.get('notes:set-root')!;
+      expect(await setRootHandler(mainEvent, 'C:\\Documents\\青竹\\Journals')).toMatchObject({
+        success: false,
+        code: 'INVALID_PATH',
+      });
+      expect(await setRootHandler(mainEvent, 'C:\\Documents\\青竹\\Journals\\sub')).toMatchObject({
+        success: false,
+        code: 'INVALID_PATH',
+      });
+
+      const root = mod.getNotesRoot();
+      const targetNote = `${root}\\target.md`;
+      const otherNote = `${root}\\secret.md`;
+      fsMock.stat.mockResolvedValue({ isFile: () => true, size: 12, mtimeMs: 100 });
+      fsMock.lstat.mockResolvedValue({ isSymbolicLink: () => false, isFile: () => true, isDirectory: () => false });
+      fsMock.realpath.mockImplementation(async (p: string) => p);
+      fsMock.readFile.mockResolvedValue(Buffer.from('# Target', 'utf8'));
+
+      const exportSender = {
+        getURL: () => `http://localhost:5173/?notes-export=1&filePath=${encodeURIComponent(targetNote)}`,
+        isDestroyed: () => false,
+      };
+      registerAuxiliaryWindowSender(exportSender, 'notes-export');
+      const exportEvent = { sender: exportSender, senderFrame: { parent: null } };
+
+      const readHandler = handlers.get('notes:read-file')!;
+      expect(await readHandler(exportEvent, otherNote)).toMatchObject({
+        success: false,
+        code: 'INVALID_PATH',
+      });
+      expect(await readHandler(exportEvent, targetNote)).toMatchObject({
+        success: true,
+        content: '# Target',
+      });
+
+      const missingParamSender = {
+        getURL: () => 'http://localhost:5173/?notes-export=1',
+        isDestroyed: () => false,
+      };
+      registerAuxiliaryWindowSender(missingParamSender, 'notes-export');
+      expect(await readHandler({ sender: missingParamSender, senderFrame: { parent: null } }, targetNote)).toMatchObject({
+        success: false,
+        code: 'INVALID_PATH',
+      });
+    } finally {
+      if (prevJournalRoot !== undefined) process.env.LM_JOURNAL_ROOT = prevJournalRoot;
+    }
+  });
 });

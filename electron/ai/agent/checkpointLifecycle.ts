@@ -87,14 +87,18 @@ const validatePendingRunLifecycle = (
 
   const checkpoint = parseCheckpointState(existing.stateJson);
   const expiresAtMs = Date.parse(existing.expiresAt);
-  const nowMs = Date.parse(nowIso);
-  const isRunExpired = Number.isFinite(expiresAtMs) && Number.isFinite(nowMs)
-    ? expiresAtMs <= nowMs
-    : existing.expiresAt <= nowIso;
+  const parsedNowMs = Date.parse(nowIso);
+  const effectiveNowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+  const effectiveNowIso = Number.isFinite(parsedNowMs)
+    ? new Date(parsedNowMs).toISOString()
+    : new Date(effectiveNowMs).toISOString();
+  const isRunExpired = Number.isFinite(expiresAtMs)
+    ? expiresAtMs <= effectiveNowMs
+    : false;
 
   if (existing.status === 'expired' || (existing.status === 'awaiting_approval' && isRunExpired)) {
     if (existing.status === 'awaiting_approval') {
-      repo.transitionRunStatus(runId, 'awaiting_approval', 'expired', nowIso);
+      repo.transitionRunStatus(runId, 'awaiting_approval', 'expired', effectiveNowIso);
     }
     return { ok: false, reason: 'expired', existing, checkpoint };
   }

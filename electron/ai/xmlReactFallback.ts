@@ -60,7 +60,7 @@ const BARE_INVOKE_OPEN_SINGLE_REGEX = /<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:
 const BARE_INVOKE_CLOSE_TAG_REGEX = /<\/(?:antml:)?invoke\s*>/i;
 const BARE_TOOL_STRAY_CLOSE_TAG_REGEX = /<\/(?:(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter|result)\s*>/gi;
 const BARE_TOOL_STRAY_CLOSE_SINGLE_REGEX = /<\/(?:(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter|result)\s*>/i;
-const UNCLOSED_TOOL_MARKUP_PREFIX_REGEX = /(?:<tool_call\b|<[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b)/gi;
+const UNCLOSED_TOOL_MARKUP_PREFIX_REGEX = /(?:<tool_call\b|<think\b|<[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b)/gi;
 const INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX = /(?:<tool_call\b|<\/?[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')|<\/?think\b|<\/?ds_safety\b)/i;
 const XML_JSON_OUTER_FENCE_LANGS = new Set(['', 'xml', 'json']);
 const XML_DSML_OUTER_FENCE_LANGS = new Set(['', 'xml', 'dsml']);
@@ -1383,9 +1383,18 @@ const computeProtectedCodeRanges = (
   return [...effectiveFenceRanges, ...inlineRanges].sort((a, b) => a.start - b.start);
 };
 
+const isQuotedTagToken = (text: string, start: number, end: number): boolean => {
+  const prev = start > 0 ? text[start - 1] : '';
+  const next = end < text.length ? text[end] : '';
+  return (prev === '"' && next === '"')
+    || (prev === "'" && next === "'")
+    || (prev === '“' && next === '”')
+    || (prev === '`' && next === '`');
+};
+
 /**
- * 剥离模型正文中意外泄漏的思考过程标记（成对 `<think>...</think>` 及无开标签的孤立 `</think>`）。
- * 仅在围栏代码块（``` 与 ~~~）及行内反引号跨度（`...` / ``...``）外生效，避免误删代码示例中的标签。
+ * 剥离模型正文中意外泄漏的思考过程标记（成对及嵌套 `<think>...</think>`、未闭合 `<think>` 及无开标签的孤立 `</think>`）。
+ * 仅在围栏代码块（``` 与 ~~~）及行内反引号跨度（`...` / ``...``）外生效，避免误删代码示例或引号内讨论的标签。
  */
 const stripLeakedThinkingMarkup = (text: string): string => {
   if (!text) {
@@ -1393,26 +1402,69 @@ const stripLeakedThinkingMarkup = (text: string): string => {
   }
 
   const initialRanges = computeProtectedCodeRanges(text);
+  const thinkTokenRegex = /<think(?:\s[^>]*)?>|<\/think\s*>/gi;
+  const pairedThinkRanges: LinearPairedBlock[] = [];
+  let depth = 0;
+  let outerStart = -1;
+  let tokenMatch: RegExpExecArray | null = thinkTokenRegex.exec(text);
 
-  // 1) 剥离代码块及行内代码外成对出现的 `<think>...</think>`（线性扫描防 ReDoS）
-  const pairedThinkBlocks = scanLinearPairedBlocks(text, {
-    openPrefixRegex: THINK_OPEN_PREFIX_REGEX,
-    hasClosingBracket: true,
-    closeTagRegex: THINK_CLOSE_TAG_GLOBAL_REGEX,
-    codeRanges: initialRanges,
-    consumeTrailingHorizontalSpaces: true,
-  });
-  const cleaned = stripLinearRanges(text, pairedThinkBlocks);
+  while (tokenMatch !== null) {
+    const tokenStart = tokenMatch.index;
+    const tokenRaw = tokenMatch[0];
+    let tokenEnd = tokenStart + tokenRaw.length;
+    if (!isIndexInsideCodeFence(initialRanges, tokenStart)) {
+      if (tokenRaw[1] === '/') {
+        if (depth > 0) {
+          depth -= 1;
+          if (depth === 0 && outerStart >= 0) {
+            while (tokenEnd < text.length) {
+              const ch = text.charCodeAt(tokenEnd);
+              if (ch !== 32 && ch !== 9) {
+                break;
+              }
+              tokenEnd += 1;
+            }
+            pairedThinkRanges.push({
+              start: outerStart,
+              end: tokenEnd,
+              attrs: '',
+              inner: '',
+            });
+            outerStart = -1;
+          }
+        }
+      } else {
+        if (depth === 0) {
+          outerStart = tokenStart;
+        }
+        depth += 1;
+      }
+    }
+    tokenMatch = thinkTokenRegex.exec(text);
+  }
 
-  // 2) 若仍残留代码外无开标签的孤立 `</think>`（模型跳过开标签直接在正文里思考并输出闭合标签），
-  //    裁掉最后一个代码外 `</think>` 及之前全部思考独白与同行前缀空格，保留后面的 Markdown 表格/正文。
+  if (depth > 0 && outerStart >= 0) {
+    pairedThinkRanges.push({
+      start: outerStart,
+      end: text.length,
+      attrs: '',
+      inner: '',
+    });
+  }
+
+  const cleaned = stripLinearRanges(text, pairedThinkRanges);
+
+  // 若仍残留代码外且未被引号包裹的孤立 `</think>`（模型跳过开标签直接在正文里思考并输出闭合标签），
+  // 裁掉最后一个有效孤立 `</think>` 及之前全部思考独白与同行前缀空格，保留后面的 Markdown 表格/正文。
   const cleanedRanges = computeProtectedCodeRanges(cleaned);
   const orphanCloseRegex = /<\/think\s*>/gi;
   let lastOutsideCloseEnd = -1;
   let closeMatch: RegExpExecArray | null = orphanCloseRegex.exec(cleaned);
   while (closeMatch !== null) {
-    if (!isIndexInsideCodeFence(cleanedRanges, closeMatch.index)) {
-      lastOutsideCloseEnd = closeMatch.index + closeMatch[0].length;
+    const start = closeMatch.index;
+    const end = start + closeMatch[0].length;
+    if (!isIndexInsideCodeFence(cleanedRanges, start) && !isQuotedTagToken(cleaned, start, end)) {
+      lastOutsideCloseEnd = end;
     }
     closeMatch = orphanCloseRegex.exec(cleaned);
   }
@@ -1496,6 +1548,12 @@ export const containsInternalToolOrThinkingMarkup = (text: string): boolean => {
   return INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX.test(text);
 };
 
+const stripEmptyWrapperFences = (text: string): string =>
+  text.replace(
+    /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*(?:xml|json|dsml|kimi)?[ \t]*\r?\n[ \t\r\n]*\1[ \t]*(?:\r?\n|$)/gim,
+    '',
+  );
+
 /**
  * 剥离模型正文中残留的内部工具指令标记（<tool_call>、DeepSeek DSML 单/多竖线调用块、Kimi 调用块）、
  * 泄漏思考标签及 `<ds_safety>` 安全标注标签，防止原样展示给用户。
@@ -1507,8 +1565,14 @@ export const stripInternalToolMarkup = (text: string): string => {
 
   let cleaned = stripLeakedThinkingMarkup(text);
   cleaned = stripProviderSafetyTags(cleaned);
-  cleaned = stripLinearRanges(
-    cleaned,
+  let removedAnyToolBlock = false;
+  const stripBlocks = (nextBlocks: LinearPairedBlock[]): void => {
+    if (nextBlocks.length > 0) {
+      removedAnyToolBlock = true;
+      cleaned = stripLinearRanges(cleaned, nextBlocks);
+    }
+  };
+  stripBlocks(
     scanLinearPairedBlocks(cleaned, {
       openPrefixRegex: TOOL_CALL_OPEN_PREFIX_REGEX,
       hasClosingBracket: true,
@@ -1517,8 +1581,7 @@ export const stripInternalToolMarkup = (text: string): string => {
       outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
     }),
   );
-  cleaned = stripLinearRanges(
-    cleaned,
+  stripBlocks(
     scanLinearPairedBlocks(cleaned, {
       openPrefixRegex: DSML_CALLS_OPEN_PREFIX_REGEX,
       hasClosingBracket: true,
@@ -1527,9 +1590,12 @@ export const stripInternalToolMarkup = (text: string): string => {
       outerFenceLangs: XML_DSML_OUTER_FENCE_LANGS,
     }),
   );
-  cleaned = stripDsmlInvokeBlocks(cleaned);
-  cleaned = stripLinearRanges(
-    cleaned,
+  const afterDsmlInvoke = stripDsmlInvokeBlocks(cleaned);
+  if (afterDsmlInvoke !== cleaned) {
+    removedAnyToolBlock = true;
+    cleaned = afterDsmlInvoke;
+  }
+  stripBlocks(
     scanLinearPairedBlocks(cleaned, {
       openPrefixRegex: KIMI_SECTION_OPEN_GLOBAL_REGEX,
       hasClosingBracket: false,
@@ -1538,31 +1604,37 @@ export const stripInternalToolMarkup = (text: string): string => {
       outerFenceLangs: XML_JSON_KIMI_OUTER_FENCE_LANGS,
     }),
   );
-  cleaned = stripLinearRanges(
-    cleaned,
-    scanKimiSingleCalls(cleaned, computeProtectedCodeRanges(cleaned)),
+  stripBlocks(
+    scanKimiSingleCalls(cleaned, computeProtectedCodeRanges(cleaned)) as unknown as LinearPairedBlock[],
   );
-  cleaned = stripLinearRanges(
-    cleaned,
+  stripBlocks(
     scanLinearPairedBlocks(cleaned, {
       openPrefixRegex: BARE_FUNCTION_CALLS_OPEN_PREFIX_REGEX,
       hasClosingBracket: true,
       closeTagRegex: BARE_FUNCTION_CALLS_CLOSE_GLOBAL_REGEX,
-      codeRanges: computeProtectedCodeRanges(cleaned),
+      codeRanges: computeProtectedCodeRanges(cleaned, { excludeWrapperLangs: true }),
       outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
     }),
   );
-  cleaned = stripBareInvokeBlocks(cleaned);
+  const afterBareInvoke = stripBareInvokeBlocks(cleaned);
+  if (afterBareInvoke !== cleaned) {
+    removedAnyToolBlock = true;
+    cleaned = afterBareInvoke;
+  }
   const unclosedIdx = findFirstUnclosedToolMarkupIndex(
     cleaned,
     computeProtectedCodeRanges(cleaned),
   );
   if (unclosedIdx >= 0) {
     cleaned = cleaned.slice(0, unclosedIdx);
+    removedAnyToolBlock = true;
   }
   cleaned = stripTagWithAttrsOutsideCodeFences(cleaned, DSML_STRAY_OPEN_PREFIX_REGEX);
   cleaned = replaceOutsideCodeFences(cleaned, KIMI_STRAY_TAG_REGEX);
   cleaned = replaceOutsideCodeFences(cleaned, BARE_TOOL_STRAY_CLOSE_TAG_REGEX);
+  if (removedAnyToolBlock) {
+    cleaned = stripEmptyWrapperFences(cleaned);
+  }
   return normalizeVisibleMarkupText(cleaned);
 };
 
@@ -1646,7 +1718,7 @@ export const parseXmlToolCalls = (
     parseKimiInvokesFromContent(afterKimiVisible, toolCalls, allocateCallId, fenceOptions);
   }
 
-  const bareCodeRanges = computeProtectedCodeRanges(afterKimiVisible, { excludeWrapperLangs: false });
+  const bareCodeRanges = computeProtectedCodeRanges(afterKimiVisible, fenceOptions);
   const bareBlocks = scanLinearPairedBlocks(afterKimiVisible, {
     openPrefixRegex: BARE_FUNCTION_CALLS_OPEN_PREFIX_REGEX,
     hasClosingBracket: true,
@@ -1655,7 +1727,7 @@ export const parseXmlToolCalls = (
     outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
   });
   for (const block of bareBlocks) {
-    parseBareInvokesFromContent(block.inner, toolCalls, allocateCallId, { excludeWrapperLangs: false });
+    parseBareInvokesFromContent(block.inner, toolCalls, allocateCallId, fenceOptions);
   }
   const afterBareVisible = stripLinearRanges(afterKimiVisible, bareBlocks);
 
@@ -1666,14 +1738,17 @@ export const parseXmlToolCalls = (
     (attrs) => BARE_INVOKE_NAME_ATTR_REGEX.test(attrs),
   );
   const strayBareCodeRanges = strayBareMatch
-    ? computeProtectedCodeRanges(afterBareVisible, { excludeWrapperLangs: false })
+    ? computeProtectedCodeRanges(afterBareVisible, fenceOptions)
     : [];
   if (strayBareMatch && !isIndexInsideCodeFence(strayBareCodeRanges, strayBareMatch.start)) {
-    parseBareInvokesFromContent(afterBareVisible, toolCalls, allocateCallId, { excludeWrapperLangs: false });
+    parseBareInvokesFromContent(afterBareVisible, toolCalls, allocateCallId, fenceOptions);
   }
 
+  const strippedVisible = stripInternalToolMarkup(afterBareVisible);
   return {
-    visibleText: stripInternalToolMarkup(afterBareVisible),
+    visibleText: toolCalls.length > 0
+      ? normalizeVisibleMarkupText(stripEmptyWrapperFences(strippedVisible))
+      : strippedVisible,
     toolCalls,
   };
 };
@@ -1716,12 +1791,16 @@ export const createXmlToolTagStreamFilter = (
 
   let buffer = '';
   let atLineStart = true;
+  let lastEmittedChar = '';
   let hasEmittedVisibleText = false;
   let trimLeadingWhitespaceMode: 'none' | 'horizontal' | 'all' = 'none';
   let activeMarkupKind: ActiveMarkupKind | null = null;
   let insideDsmlParameter = false;
   let insideBareParameter = false;
+  let thinkDepth = 0;
   let inlineCodeTickLen = 0;
+  let inlineCodeSpanChars = 0;
+  const MAX_INLINE_CODE_SPAN_CHARS = 512;
   let jsonBodyState = {
     awaitingStart: false,
     depth: 0,
@@ -1826,6 +1905,7 @@ export const createXmlToolTagStreamFilter = (
     }
     hasEmittedVisibleText = true;
     atLineStart = chunk.endsWith('\n');
+    lastEmittedChar = chunk[chunk.length - 1] ?? '';
     onVisibleDelta(chunk);
   };
 
@@ -2310,11 +2390,20 @@ export const createXmlToolTagStreamFilter = (
             continue;
           }
         } else if (activeMarkupKind === 'think') {
+          const openMatch = THINK_OPEN_TAG_REGEX.exec(buffer);
           const closeMatch = THINK_CLOSE_TAG_REGEX.exec(buffer);
+          if (openMatch && (!closeMatch || openMatch.index < closeMatch.index)) {
+            thinkDepth += 1;
+            buffer = buffer.slice(openMatch.index + openMatch[0].length);
+            continue;
+          }
           if (closeMatch) {
+            thinkDepth = Math.max(0, thinkDepth - 1);
             buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
-            activeMarkupKind = null;
-            trimLeadingWhitespaceMode = hasEmittedVisibleText ? 'horizontal' : 'all';
+            if (thinkDepth === 0) {
+              activeMarkupKind = null;
+              trimLeadingWhitespaceMode = hasEmittedVisibleText ? 'horizontal' : 'all';
+            }
             continue;
           }
         } else if (activeMarkupKind === 'ds-safety') {
@@ -2619,31 +2708,61 @@ export const createXmlToolTagStreamFilter = (
         trimLeadingWhitespaceMode = 'none';
       }
 
-      // 5.5) 行内反引号代码跨度（`...` / ``...``）内原样透传，防止 `` `</think>` `` 触发孤立闭合清空回复。
+      // 5.5) 行内反引号代码跨度（`...` / ``...``）内原样透传，防止 `` `</think>` `` 触发孤立闭合清空回复；
+      //      单反引号跨行、遇代码围栏起点或超长未闭合时自动复位，避免内部标签长期失滤。
       if (inlineCodeTickLen > 0) {
         if (!buffer) {
           return;
         }
-        const blankLineMatch = /\r?\n[ \t]*\r?\n/.exec(buffer);
+        const fenceLineInside = findEarliestCompleteFenceLine(buffer, atLineStart);
+        const newlineMatch = inlineCodeTickLen === 1
+          ? /\r?\n/.exec(buffer)
+          : /\r?\n[ \t]*\r?\n/.exec(buffer);
         const tickMatch = /`+/.exec(buffer);
-        if (blankLineMatch && (!tickMatch || blankLineMatch.index < tickMatch.index)) {
-          const emitEnd = blankLineMatch.index + blankLineMatch[0].length;
-          emitVisible(buffer.slice(0, emitEnd));
-          buffer = buffer.slice(emitEnd);
-          inlineCodeTickLen = 0;
-          continue;
+
+        const resetCandidates: Array<{ kind: 'fence' | 'newline' | 'tick'; index: number; length: number }> = [];
+        if (fenceLineInside) {
+          resetCandidates.push({ kind: 'fence', index: fenceLineInside.index, length: 0 });
+        }
+        if (newlineMatch) {
+          resetCandidates.push({ kind: 'newline', index: newlineMatch.index, length: newlineMatch[0].length });
         }
         if (tickMatch) {
-          const runEnd = tickMatch.index + tickMatch[0].length;
+          resetCandidates.push({ kind: 'tick', index: tickMatch.index, length: tickMatch[0].length });
+        }
+        resetCandidates.sort((a, b) => a.index - b.index);
+        const firstHit = resetCandidates[0];
+
+        if (firstHit) {
+          if (firstHit.kind === 'fence') {
+            if (firstHit.index > 0) {
+              emitVisible(buffer.slice(0, firstHit.index));
+              buffer = buffer.slice(firstHit.index);
+            }
+            inlineCodeTickLen = 0;
+            inlineCodeSpanChars = 0;
+            continue;
+          }
+          if (firstHit.kind === 'newline') {
+            const emitEnd = firstHit.index + firstHit.length;
+            emitVisible(buffer.slice(0, emitEnd));
+            buffer = buffer.slice(emitEnd);
+            inlineCodeTickLen = 0;
+            inlineCodeSpanChars = 0;
+            continue;
+          }
+          const runEnd = firstHit.index + firstHit.length;
           if (!isFlush && runEnd === buffer.length) {
-            emitVisible(buffer.slice(0, tickMatch.index));
-            buffer = buffer.slice(tickMatch.index);
+            emitVisible(buffer.slice(0, firstHit.index));
+            buffer = buffer.slice(firstHit.index);
             return;
           }
           emitVisible(buffer.slice(0, runEnd));
           buffer = buffer.slice(runEnd);
-          if (tickMatch[0].length === inlineCodeTickLen) {
+          inlineCodeSpanChars += runEnd;
+          if (firstHit.length === inlineCodeTickLen || inlineCodeSpanChars > MAX_INLINE_CODE_SPAN_CHARS) {
             inlineCodeTickLen = 0;
+            inlineCodeSpanChars = 0;
           }
           continue;
         }
@@ -2655,8 +2774,13 @@ export const createXmlToolTagStreamFilter = (
             return;
           }
         }
+        inlineCodeSpanChars += buffer.length;
         emitVisible(buffer);
         buffer = '';
+        if (inlineCodeSpanChars > MAX_INLINE_CODE_SPAN_CHARS) {
+          inlineCodeTickLen = 0;
+          inlineCodeSpanChars = 0;
+        }
         return;
       }
 
@@ -2807,14 +2931,38 @@ export const createXmlToolTagStreamFilter = (
           emitVisible(buffer.slice(0, earliest.index + earliest.length));
           buffer = buffer.slice(earliest.index + earliest.length);
           inlineCodeTickLen = earliest.length;
+          inlineCodeSpanChars = 0;
           continue;
         }
 
         if (earliest.kind === 'orphan-think-close') {
+          // 引号内提及的 "</think>" / '</think>'（含跨 chunk 切分）视为普通文本透传，避免误清空此前回复。
+          const closeEnd = earliest.index + earliest.length;
+          const prevChar = earliest.index > 0 ? buffer[earliest.index - 1] : lastEmittedChar;
+          if (!isFlush && closeEnd === buffer.length && (prevChar === '"' || prevChar === "'" || prevChar === '“' || prevChar === '`')) {
+            const prefix = buffer.slice(0, earliest.index);
+            if (prefix) {
+              emitVisible(prefix);
+              buffer = buffer.slice(earliest.index);
+            }
+            return;
+          }
+          const nextChar = closeEnd < buffer.length ? buffer[closeEnd] : '';
+          const quotedOrphan =
+            (prevChar === '"' && nextChar === '"')
+            || (prevChar === "'" && nextChar === "'")
+            || (prevChar === '“' && nextChar === '”')
+            || (prevChar === '`' && nextChar === '`');
+          if (quotedOrphan) {
+            emitVisible(buffer.slice(0, closeEnd));
+            buffer = buffer.slice(closeEnd);
+            continue;
+          }
           // 孤立闭合 `</think>`：丢弃当前缓冲区内前置独白与闭合标签及紧随前导空白，并通知上层回溯清理
-          buffer = buffer.slice(earliest.index + earliest.length);
+          buffer = buffer.slice(closeEnd);
           hasEmittedVisibleText = false;
           atLineStart = true;
+          lastEmittedChar = '';
           trimLeadingWhitespaceMode = 'all';
           options?.onOrphanThinkClose?.();
           continue;
@@ -2855,6 +3003,7 @@ export const createXmlToolTagStreamFilter = (
           && earliest.kind !== 'bare-stray-close'
         ) {
           activeMarkupKind = earliest.kind;
+          thinkDepth = earliest.kind === 'think' ? 1 : 0;
           insideDsmlParameter = false;
           insideBareParameter = false;
           resetJsonBodyState();

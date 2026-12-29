@@ -264,7 +264,13 @@ describe('AI model discovery', () => {
     await expect(handler!({ sender: auxSender, senderFrame: { parent: null } }, { providerPreset: 'openai' })).rejects.toThrow('未授权');
     await expect(handler!({ sender: mainSender, senderFrame: { parent: {} } }, { providerPreset: 'openai' })).rejects.toThrow('子框架');
     setIpcSenderGuardBypassForTests(true);
-    await expect(handler!({ sender: null }, { providerPreset: '' })).rejects.toThrow('模型探测参数无效');
+    await expect(handler!({ sender: null }, { providerPreset: '' })).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: 'bad-request',
+        message: '模型探测参数无效',
+      },
+    });
     resetIpcSenderRegistryForTests();
   });
 

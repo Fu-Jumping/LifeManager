@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteStore } from './storage/sqliteStore';
@@ -35,7 +36,11 @@ vi.mock('electron', () => ({
     getAllWindows: vi.fn(() => [
       {
         isDestroyed: () => false,
-        webContents: { isDestroyed: () => false, send: sendMock },
+        webContents: {
+          isDestroyed: () => false,
+          getURL: () => pathToFileURL(path.resolve('dist/index.html')).href,
+          send: sendMock,
+        },
       },
     ]),
   },

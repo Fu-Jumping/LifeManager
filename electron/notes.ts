@@ -10,6 +10,7 @@ import path from 'node:path';
 import Store from 'electron-store';
 import { getSharedConfigStore } from './safeStore';
 import {
+  AUXILIARY_WINDOW_QUERY_KEYS,
   assertMainWindowSender,
   registerAuxiliaryWindowSender,
   unregisterAuxiliaryWindowSender,
@@ -32,8 +33,10 @@ import * as dbModule from './db';
 import {
   authorizeMediaFilesForSession,
   detectImageFormatFromBuffer,
+  extractNotesExportFilePathFromUrl,
   isNotesExportSenderUrl,
 } from './mediaAccess';
+import { getJournalRoot } from './journalLibrary';
 import * as mediaAccessModule from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
@@ -1421,7 +1424,7 @@ const isAuxiliaryWindowUrl = (rawUrl: string | null | undefined): boolean => {
   }
   try {
     const parsed = new URL(rawUrl);
-    return parsed.searchParams.get('notes-export') === '1' || parsed.searchParams.get('focusFloating') === '1';
+    return AUXILIARY_WINDOW_QUERY_KEYS.some((key) => parsed.searchParams.has(key));
   } catch {
     return false;
   }
@@ -1633,13 +1636,23 @@ const assertNotesReadSender = (
       exportGuard = ipcSenderGuardModule.assertTrustedMainOrNotesExportSender as
         | ((evArg: unknown, ch: string) => void)
         | undefined;
-    } catch {
-      // Vitest partial module mock 未导出 assertTrustedMainOrNotesExportSender 时保持兼容
-      return;
+    } catch (error) {
+      if (process.env.VITEST) {
+        // Vitest partial module mock 未导出 assertTrustedMainOrNotesExportSender 时仅在测试环境兼容
+        return;
+      }
+      throw error instanceof Error
+        ? error
+        : new Error(`未授权的窗口尝试调用接口：${channel}`);
     }
     if (typeof exportGuard === 'function') {
       exportGuard(ev, channel);
+      return;
     }
+    if (process.env.VITEST) {
+      return;
+    }
+    assertMainWindowSender(ev as Parameters<typeof assertMainWindowSender>[0], channel);
     return;
   }
   assertMainWindowSender(ev as Parameters<typeof assertMainWindowSender>[0], channel);
@@ -1853,8 +1866,38 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
       validateRelativeNoteSegments(safePath, root);
+
+      const sender = (event as { sender?: { getURL?: () => string } } | null | undefined)?.sender;
+      const senderUrl = typeof sender?.getURL === 'function' ? sender.getURL() : '';
+      let senderRole: string | undefined;
+      try {
+        senderRole = ipcSenderGuardModule.resolveWindowSenderRole?.(sender);
+      } catch {
+        senderRole = undefined;
+      }
+      const isNotesExportCaller =
+        senderRole === 'notes-export' || isNotesExportSenderUrl(senderUrl);
+      let expectedExportSafePath: string | null = null;
+      if (isNotesExportCaller) {
+        const expectedRawPath = extractNotesExportFilePathFromUrl(senderUrl);
+        if (!expectedRawPath) {
+          throw createNotesError('INVALID_PATH', '导出窗口缺少目标笔记路径，已拒绝读取');
+        }
+        expectedExportSafePath = resolvePathInRoot(expectedRawPath, root);
+        assertNotRootOrInternalNotePath(expectedExportSafePath, root);
+        if (normalizePathForCompare(safePath) !== normalizePathForCompare(expectedExportSafePath)) {
+          throw createNotesError('INVALID_PATH', '导出窗口仅允许读取当前导出笔记');
+        }
+      }
+
       const fileData = await runInNotesRootQueue(root, async () => {
-        await assertSafeNotePathTarget(root, safePath);
+        const realTarget = await assertSafeNotePathTarget(root, safePath);
+        if (expectedExportSafePath) {
+          const realExpected = await assertSafeNotePathTarget(root, expectedExportSafePath);
+          if (normalizePathForCompare(realTarget) !== normalizePathForCompare(realExpected)) {
+            throw createNotesError('INVALID_PATH', '导出窗口仅允许读取当前导出笔记');
+          }
+        }
         const stat = await fs.stat(safePath).catch(() => null);
         if (stat && typeof stat.isFile === 'function' && !stat.isFile()) {
           throw createNotesError('INVALID_PATH', '目标不是有效的笔记文件');
@@ -3013,10 +3056,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           throw createNotesError('INVALID_PATH', '不能选择系统目录、网络路径或应用数据目录作为笔记目录');
         }
       }
-      const journalRoot = path.resolve(
-        process.env.LM_JOURNAL_ROOT?.trim()
-        || path.join(app.getPath('documents'), 'LifeManager', 'Journals'),
-      );
+      const journalRoot = path.resolve(getJournalRoot());
       const isCaseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
       const normalizeForOverlap = (target: string): string => {
         const normalized = path.resolve(target);

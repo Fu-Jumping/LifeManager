@@ -70,8 +70,11 @@ const validateBridgeUrl = (rawUrl: string): URL => {
   } catch {
     throw new Error(`bridgeUrl 格式无效: ${rawUrl}`);
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`bridgeUrl 仅支持 http/https 协议: ${rawUrl}`);
+  if (parsed.protocol !== 'http:') {
+    throw new Error(`bridgeUrl 仅支持本地 http:// 回环地址协议: ${rawUrl}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('bridgeUrl 不允许包含内嵌账号密码');
   }
   if (!ALLOWED_BRIDGE_LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
     throw new Error('bridgeUrl 必须指向本地回环地址（127.0.0.1 / localhost / ::1）');
@@ -110,10 +113,12 @@ const buildHttpEndpointUrl = (
     return { httpUrl: placeholderUrl, usesPortPlaceholder: true };
   }
   const parsed = validateBridgeUrl(trimmed);
-  if (group === 'all') {
-    return { httpUrl: trimmed, usesPortPlaceholder: false };
+  if (parsed.pathname === '' || parsed.pathname === '/') {
+    parsed.pathname = '/mcp';
   }
-  parsed.searchParams.set('group', group);
+  if (group !== 'all') {
+    parsed.searchParams.set('group', group);
+  }
   return { httpUrl: parsed.toString(), usesPortPlaceholder: false };
 };
 

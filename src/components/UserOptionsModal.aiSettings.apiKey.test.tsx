@@ -33,12 +33,12 @@ vi.mock('./settings/UserOptionsAboutTab', () => ({ default: () => null }));
 vi.setConfig({ testTimeout: SLOW_AI_SETTINGS_TEST_TIMEOUT_MS });
 
 const {
-  aiSecretRead: aiSecretReadMock,
+  aiSecretReadStatus: aiSecretReadStatusMock,
   aiSecretSave: aiSecretSaveMock,
   aiSecretClear: aiSecretClearMock,
 } = userOptionsAiSettingsMocks;
 
-describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
+describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框', () => {
   beforeEach(() => {
     resetUserOptionsAiSettingsMocks();
   });
@@ -47,7 +47,7 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     vi.useRealTimers();
   });
 
-  it('auto-saves non-empty AI API key, does not auto-clear on empty draft, and clears only after explicit confirmation', async () => {
+  it('saves AI API key only on explicit save click, clears draft after save, does not auto-clear on empty draft, and clears only after explicit confirmation', async () => {
     const {
       apiKeyInput,
     } = await renderAiSettingsModal();
@@ -56,17 +56,20 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
       target: { value: ' sk-test-key ' },
     });
     await flushAiKeyAutosave();
+    expect(aiSecretSaveMock).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
     await waitFor(() => {
-      expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-test-key ');
+      expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-test-key ', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
     });
 
-    // Clearing the input draft must NOT auto-clear stored API key after 450ms
-    fireEvent.change(apiKeyInput, {
-      target: { value: '' },
+    // Write-only input: saved plaintext is NOT kept in the input value after save
+    await waitFor(() => {
+      expect(apiKeyInput).toHaveValue('');
     });
-    await flushAiKeyAutosave();
-
     expect(aiSecretClearMock).not.toHaveBeenCalled();
     expect(await screen.findByTestId('ai-key-empty-draft-hint')).toBeInTheDocument();
     expect(screen.getByTestId('settings-save-status')).not.toHaveTextContent('密钥有未保存更改');
@@ -83,26 +86,14 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     });
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
-  it('reloads the saved API key draft when reopening the modal', async () => {
-    aiSecretReadMock
-      .mockResolvedValueOnce({
-        apiKey: 'sk-existing-key',
-        status: {
-          hasKey: true,
-          storageMode: 'safe-storage',
-          canPersist: true,
-          secretVersion: 3,
-        },
-      })
-      .mockResolvedValueOnce({
-        apiKey: 'sk-existing-key',
-        status: {
-          hasKey: true,
-          storageMode: 'safe-storage',
-          canPersist: true,
-          secretVersion: 3,
-        },
-      });
+  it('shows masked status hint without hydrating plaintext API key when reopening the modal', async () => {
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      maskedHint: 'sk-••••key',
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 3,
+    } as AISecretStatus);
 
     const onClose = vi.fn();
     const { rerender } = render(
@@ -111,7 +102,9 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByLabelText('API Key')).toHaveValue('sk-existing-key');
+    const input1 = await screen.findByLabelText('API Key');
+    expect(input1).toHaveValue('');
+    expect(await screen.findByText(/sk-••••key/)).toBeInTheDocument();
 
     rerender(
       <AntdApp>
@@ -125,7 +118,9 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByLabelText('API Key')).toHaveValue('sk-existing-key');
+    const input2 = await screen.findByLabelText('API Key');
+    expect(input2).toHaveValue('');
+    expect(await screen.findByText(/sk-••••key/)).toBeInTheDocument();
   });
 
   it('T13-02: reflects AI API Key draft, saving, just-saved, and save-error states in top save-status pill and confirms on close failure', async () => {
@@ -152,10 +147,13 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     expect(statusPill).toHaveAttribute('data-state', 'warn');
     expect(statusPill).toHaveTextContent('密钥有未保存更改');
 
-    // Once autosave kicks off, status transitions to saving
-    await flushAiKeyAutosave();
+    // Explicit save click transitions to saving
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
     await waitFor(() => {
-      expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-draft-1');
+      expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-draft-1', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
     });
     expect(statusPill).toHaveTextContent('正在保存...');
 
@@ -179,15 +177,14 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     fireEvent.change(apiKeyInput, { target: { value: 'sk-fail-key' } });
     expect(statusPill).toHaveTextContent('密钥有未保存更改');
 
-    await flushAiKeyAutosave();
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
     await waitFor(() => {
       expect(statusPill).toHaveAttribute('data-state', 'warn');
       expect(statusPill).not.toHaveTextContent('已自动保存');
     });
 
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
-    expect(await screen.findByRole('button', { name: '直接关闭' })).toBeInTheDocument();
-    expect(screen.getAllByText('部分设置保存失败，是否仍要关闭？').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('密钥有未保存更改，是否直接关闭？')).length).toBeGreaterThan(0);
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
@@ -292,7 +289,12 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
           aiValidationResult={null}
           aiModelDiscoveryLoading={false}
           aiModelDiscoveryResult={null}
-          aiWebSearchKeyStatus={false}
+          aiWebSearchKeyStatus={{
+            hasKey: false,
+            storageMode: 'safe-storage',
+            canPersist: true,
+            secretVersion: 0,
+          }}
           aiWebSearchKeyDraft=""
           aiWebSearchKeySaving={false}
           showWebSearchKey={false}
@@ -334,17 +336,14 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
 
   it('AI-045 & AI-131: uses persisted confirmedEndpoint on reopen, pauses autosave and prompts on close when unconfirmed, and warns on decryptFailed', async () => {
     const { aiListModels: aiListModelsMock } = userOptionsAiSettingsMocks;
-    aiSecretReadMock.mockResolvedValueOnce({
-      apiKey: 'sk-old-openai-key',
-      status: {
-        hasKey: true,
-        storageMode: 'safe-storage',
-        canPersist: true,
-        secretVersion: 5,
-        confirmedEndpoint: {
-          providerPreset: 'deepseek',
-          endpointKey: 'https://api.deepseek.com/v1',
-        },
+    aiSecretReadStatusMock.mockResolvedValueOnce({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 5,
+      confirmedEndpoint: {
+        providerPreset: 'openai',
+        endpointKey: 'https://relay.example.com/v1',
       },
     });
     const onClose = vi.fn();
@@ -361,7 +360,7 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     });
     expect(aiListModelsMock).not.toHaveBeenCalled();
 
-    // 未确认新端点时，输入草稿不触发 450ms 自动保存，关闭弹窗需二次确认
+    // 未确认新端点时，输入草稿不触发自动保存，关闭弹窗需二次确认
     fireEvent.change(apiKeyInput, { target: { value: 'sk-new-openai-key' } });
     await flushAiKeyAutosave();
     expect(aiSecretSaveMock).not.toHaveBeenCalled();
@@ -382,15 +381,12 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     unmount();
 
     // decryptFailed 场景显式给出温和提示而非「尚未保存 API Key」
-    aiSecretReadMock.mockResolvedValueOnce({
-      apiKey: null,
-      status: {
-        hasKey: false,
-        storageMode: 'safe-storage',
-        canPersist: true,
-        secretVersion: 5,
-        decryptFailed: true,
-      },
+    aiSecretReadStatusMock.mockResolvedValueOnce({
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 5,
+      decryptFailed: true,
     });
     render(
       <AntdApp>

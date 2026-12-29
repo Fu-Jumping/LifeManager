@@ -194,4 +194,47 @@ describe('clientConfigs', () => {
       }),
     ).toThrow();
   });
+
+  it('EXT-10: auto-appends /mcp for empty or root bridgeUrl and rejects https or embedded credentials', () => {
+    const bare = generateClientConfig({
+      clientId: 'claude',
+      transport: 'http',
+      bridgeUrl: 'http://127.0.0.1:47831',
+    });
+    expect(JSON.parse(bare.content).mcpServers.lifemanager.url).toBe('http://127.0.0.1:47831/mcp');
+
+    const rootWithGroup = generateClientConfig({
+      clientId: 'claude',
+      transport: 'http',
+      group: 'notes',
+      bridgeUrl: 'http://127.0.0.1:47831/',
+    });
+    expect(JSON.parse(rootWithGroup.content).mcpServers.lifemanager.url).toBe(
+      'http://127.0.0.1:47831/mcp?group=notes',
+    );
+
+    expect(() =>
+      generateClientConfig({
+        clientId: 'claude',
+        transport: 'http',
+        bridgeUrl: 'https://127.0.0.1:47831/mcp',
+      }),
+    ).toThrow(/http/i);
+
+    expect(() =>
+      generateClientConfig({
+        clientId: 'claude',
+        transport: 'http',
+        bridgeUrl: 'http://user:pass@127.0.0.1:47831/mcp',
+      }),
+    ).toThrow(/账号密码/);
+
+    expect(() =>
+      generateClientConfig({
+        clientId: 'claude',
+        transport: 'http',
+        bridgeUrl: 'http://evil.example/mcp',
+      }),
+    ).toThrow(/回环/);
+  });
 });

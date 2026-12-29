@@ -4,7 +4,7 @@ import type {
   AIModelRuntimeSettings,
   AIReplyLength,
 } from '../../types/ai';
-import type { AIProviderCapabilitySnapshot } from './providerTypes';
+import type { AIProviderCapabilitySnapshot, AIValidationSurface } from './providerTypes';
 
 export const AI_REPLY_LENGTHS = ['concise', 'balanced', 'detailed'] as const;
 
@@ -35,6 +35,7 @@ export interface ResolveAIModelRuntimeSettingsInput {
   mode: AIModelRuntimeMode;
   model: string;
   providerCapabilities?: AIProviderCapabilitySnapshot | null;
+  surface?: AIValidationSurface;
   custom?: Partial<AIModelRuntimeSettings>;
 }
 
@@ -77,12 +78,15 @@ const supportsStreaming = (
 
 const resolveDeepReasoningParameters = (
   capabilities: AIProviderCapabilitySnapshot | null | undefined,
+  surface: AIValidationSurface = 'chat-completions',
 ): Record<string, unknown> => {
   if (capabilities?.supportsReasoningEffort) {
-    return { reasoning_effort: 'high' };
+    return surface === 'responses'
+      ? { reasoning: { effort: 'high' } }
+      : { reasoning_effort: 'high' };
   }
 
-  if (capabilities?.supportsThinking) {
+  if (capabilities?.supportsThinking && surface !== 'responses') {
     return { thinking: { type: 'enabled' } };
   }
 
@@ -93,10 +97,11 @@ const createPresetSettings = (
   mode: Exclude<AIModelRuntimeMode, 'custom'>,
   model: string,
   providerCapabilities: AIProviderCapabilitySnapshot | null | undefined,
+  surface?: AIValidationSurface,
 ): AIModelRuntimeSettings => {
   const preset = AI_MODEL_RUNTIME_PRESETS[mode];
   const customParameters = mode === 'deep'
-    ? resolveDeepReasoningParameters(providerCapabilities)
+    ? resolveDeepReasoningParameters(providerCapabilities, surface)
     : {};
 
   return {
@@ -128,5 +133,10 @@ export const resolveAIModelRuntimeSettings = (
     return createCustomSettings(input.model, input.custom);
   }
 
-  return createPresetSettings(input.mode, input.model, input.providerCapabilities);
+  return createPresetSettings(
+    input.mode,
+    input.model,
+    input.providerCapabilities,
+    input.surface,
+  );
 };

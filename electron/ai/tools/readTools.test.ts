@@ -691,6 +691,29 @@ describe('readTools', () => {
       data: { ok: true, status: 'disabled' },
     });
 
+    // EXT-06: 公开 http/https 网址不得被本地盘符正则误杀，但本地路径与回环地址仍须拦截
+    for (const urlQuery of [
+      'https://react.dev/reference/react',
+      '查一下 http://docs.python.org/3/library/re.html',
+    ]) {
+      const okUrl = await bus.executeToolCall(
+        { id: `url-${urlQuery.length}`, name: 'web.search', args: { query: urlQuery } },
+        makeContext(),
+      );
+      expect(okUrl.kind, `expected public URL allowed: ${urlQuery}`).toBe('ok');
+    }
+    for (const localQuery of [
+      '读一下C:\\Users\\alice\\note.md',
+      'D:/private/diary.md',
+      'http://127.0.0.1:47831/v1/status',
+    ]) {
+      const blockedLocal = await bus.executeToolCall(
+        { id: `local-${localQuery.length}`, name: 'web.search', args: { query: localQuery } },
+        makeContext(),
+      );
+      expect(blockedLocal.kind, `expected local query blocked: ${localQuery}`).toBe('blocked');
+    }
+
     const busNullWeb = createAgentToolRegistry(
       createReadTools({ getSnapshot: buildSampleSnapshot, webSearch: null }),
     );

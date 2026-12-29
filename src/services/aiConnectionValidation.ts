@@ -17,7 +17,7 @@ export interface AIConnectionValidationComparableConfig {
   secretVersion?: number | null;
 }
 
-const normalizeComparableBaseUrl = (value: string | null | undefined): string => {
+export const normalizeEndpointForComparison = (value: string | null | undefined): string => {
   if (typeof value !== 'string') {
     return '';
   }
@@ -27,12 +27,17 @@ const normalizeComparableBaseUrl = (value: string | null | undefined): string =>
   }
   try {
     const parsed = new URL(trimmed);
-    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
-    return `${parsed.origin}${normalizedPath}${parsed.search}${parsed.hash}`.replace(/\/+$/, '');
+    if (parsed.origin && parsed.origin !== 'null') {
+      const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+      return `${parsed.origin.toLowerCase()}${normalizedPath}${parsed.search}`.replace(/\/+$/, '');
+    }
+    return trimmed;
   } catch {
     return trimmed;
   }
 };
+
+const normalizeComparableBaseUrl = normalizeEndpointForComparison;
 
 const normalizeComparableModel = (value: string | null | undefined): string =>
   typeof value === 'string' ? value.trim() : '';

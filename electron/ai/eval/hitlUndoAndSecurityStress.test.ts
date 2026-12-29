@@ -2436,10 +2436,11 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       for (const c of cases) {
         const ws = track(createIsolatedWorkspace(seedTaskDB()));
         let attempt = 0;
+        let recoverNextRun = false;
 
         const fakeFetch: typeof fetch = async () => {
           attempt += 1;
-          if (attempt === 1) {
+          if (!recoverNextRun) {
             if (c.timeout) {
               const err = new Error('request timed out');
               err.name = 'TimeoutError';
@@ -2476,7 +2477,12 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
         expect(errRes.error?.retryable).toBe(true);
         expect(errRes.error?.message).not.toContain(secretKey);
         expect(JSON.stringify(errRes)).not.toContain(secretKey);
+        if (c.status === 429) {
+          // LLM-09: 持续 429 会先执行有界退避重试（默认最多 2 次重试共 3 次请求），耗尽后才失败。
+          expect(attempt).toBe(3);
+        }
 
+        recoverNextRun = true;
         const okRes = await service.run(
           buildBaseRunInput({
             runId: `run-ok-${c.name}`,

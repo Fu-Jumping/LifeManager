@@ -9,6 +9,7 @@ import {
   isRedirectStatus,
   readBoundedText,
   resolveAndAssertSafeUrl,
+  resolveProxyConfigForUrl,
   validateAiProviderBaseUrl,
   type HostLookupFn,
   type ResolvedHostAddress,
@@ -46,7 +47,45 @@ export const DEFAULT_REDIRECT_BLOCK_MESSAGE =
 export const INVALID_API_KEY_CHARS_MESSAGE =
   '当前保存的 API Key 包含非英文/非法字符，请在设置中重新填写。';
 
-const SURFACE_FALLBACK_STATUS_CODES = new Set([400, 404, 405, 422, 501]);
+const SURFACE_FALLBACK_STATUS_CODES = new Set([400, 403, 404, 405, 422, 500, 501, 502, 503]);
+const RETRYABLE_HTTP_STATUS_CODES = new Set([429, 502, 503, 504]);
+export const MAX_TRANSIENT_HTTP_RETRIES = 2;
+export const MAX_RETRY_AFTER_MS = 5_000;
+
+export const parseRetryAfterMs = (
+  headerValue: string | null | undefined,
+  maxMs = MAX_RETRY_AFTER_MS,
+): number | null => {
+  if (!headerValue) {
+    return null;
+  }
+  const trimmed = headerValue.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(maxMs, Math.round(seconds * 1000));
+    }
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    return Math.min(maxMs, Math.max(0, parsedDate - Date.now()));
+  }
+  return null;
+};
+
+const computeHttpRetryDelayMs = (
+  response: Response,
+  attempt: number,
+): number => {
+  const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+  if (retryAfterMs !== null) {
+    return retryAfterMs;
+  }
+  return Math.min(2_000, TRANSIENT_NETWORK_RETRY_BACKOFF_MS * (2 ** attempt));
+};
 
 export const isByteStringHeaderError = (error: unknown, depth = 0): boolean => {
   if (!error || depth > 4) {
@@ -125,10 +164,11 @@ export const normalizeModelOptions = (value: unknown): AIModelOption[] => {
     throw new Error('bad-response');
   }
 
+  const rawData = (value as { data: unknown[] }).data;
   const seen = new Set<string>();
   const models: AIModelOption[] = [];
 
-  for (const item of (value as { data: unknown[] }).data) {
+  for (const item of rawData) {
     if (!item || typeof item !== 'object') {
       continue;
     }
@@ -148,7 +188,7 @@ export const normalizeModelOptions = (value: unknown): AIModelOption[] => {
     });
   }
 
-  if (models.length === 0) {
+  if (rawData.length > 0 && models.length === 0) {
     throw new Error('bad-response');
   }
 
@@ -283,6 +323,7 @@ export const createStreamTimeoutController = (
   const firstByteTimeoutMs = options.firstByteTimeoutMs ?? STREAM_FIRST_BYTE_TIMEOUT_MS;
   const chunkIntervalTimeoutMs = options.chunkIntervalTimeoutMs ?? STREAM_CHUNK_INTERVAL_TIMEOUT_MS;
   const controller = new AbortController();
+  let disposed = false;
   let chunkTimer: ReturnType<typeof setTimeout> | null = null;
   const firstByteTimer = setTimeoutImpl(
     () => abortWithTimeout(controller, 'first-byte'),
@@ -290,6 +331,9 @@ export const createStreamTimeoutController = (
   );
 
   const resetChunkTimer = () => {
+    if (disposed) {
+      return;
+    }
     if (chunkTimer !== null) {
       clearTimeoutImpl(chunkTimer);
     }
@@ -302,14 +346,22 @@ export const createStreamTimeoutController = (
   return {
     signal: controller.signal,
     onHeaders: () => {
+      if (disposed) {
+        return;
+      }
       clearTimeoutImpl(firstByteTimer);
       resetChunkTimer();
     },
     onChunk: resetChunkTimer,
     dispose: () => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
       clearTimeoutImpl(firstByteTimer);
       if (chunkTimer !== null) {
         clearTimeoutImpl(chunkTimer);
+        chunkTimer = null;
       }
     },
   };
@@ -398,7 +450,63 @@ const waitForRetryBackoff = (
 export interface TransportRequestOptions {
   lookupHost?: HostLookupFn;
   externalSignal?: AbortSignal;
+  /** 可选最大重试次数（默认 MAX_TRANSIENT_HTTP_RETRIES，覆盖 429/502/503/504 与瞬态网络错误）。 */
+  maxRetries?: number;
 }
+
+const resolveDnsAndProxyForRequest = async (
+  fetchImpl: typeof fetch,
+  url: string,
+  timeoutMs: number,
+  surface: AIValidationSurface,
+  dnsSignal: AbortSignal | undefined,
+  externalSignal: AbortSignal | undefined,
+  options?: Pick<TransportRequestOptions, 'lookupHost'>,
+): Promise<{
+  pinnedAddresses: readonly ResolvedHostAddress[];
+  usePinnedFetch: boolean;
+  effectiveFetch: typeof fetch;
+}> => {
+  throwIfRunCancelled(externalSignal);
+  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  let pinnedAddresses: readonly ResolvedHostAddress[] = [];
+  if (shouldCheckDns) {
+    try {
+      pinnedAddresses = await resolveAndAssertSafeUrl(url, {
+        mode: 'ai-provider',
+        lookupHost: options?.lookupHost,
+        timeoutMs,
+        signal: dnsSignal,
+      });
+    } catch (dnsError) {
+      if (externalSignal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      if (dnsError instanceof Error && (dnsError.name === 'AbortError' || dnsError.name === 'TimeoutError')) {
+        throw new Error('timeout');
+      }
+      throw new ProviderValidationHttpError(
+        403,
+        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
+        surface,
+      );
+    }
+  }
+
+  let effectiveFetch = fetchImpl;
+  let usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
+  if (fetchImpl === globalThis.fetch) {
+    const proxyConfig = await resolveProxyConfigForUrl(url, { signal: dnsSignal });
+    if (proxyConfig.useProxy) {
+      usePinnedFetch = false;
+      if (proxyConfig.netFetch) {
+        effectiveFetch = proxyConfig.netFetch;
+      }
+    }
+  }
+
+  return { pinnedAddresses, usePinnedFetch, effectiveFetch };
+};
 
 export const postJson = async (
   fetchImpl: typeof fetch,
@@ -410,7 +518,7 @@ export const postJson = async (
   signalOverride?: AbortSignal,
   externalSignal?: AbortSignal,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
-  options?: Pick<TransportRequestOptions, 'lookupHost'>,
+  options?: Pick<TransportRequestOptions, 'lookupHost' | 'maxRetries'>,
 ): Promise<Response> => {
   try {
     validateAiProviderBaseUrl(url);
@@ -422,27 +530,31 @@ export const postJson = async (
     );
   }
 
-  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  const deadlineAt = Date.now() + Math.max(0, timeoutMs);
+  const needsDnsOrProxy = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
   let pinnedAddresses: readonly ResolvedHostAddress[] = [];
-  if (shouldCheckDns) {
-    try {
-      pinnedAddresses = await resolveAndAssertSafeUrl(url, {
-        mode: 'ai-provider',
-        lookupHost: options?.lookupHost,
-      });
-    } catch (dnsError) {
-      throw new ProviderValidationHttpError(
-        403,
-        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
-        surface,
-      );
-    }
+  let usePinnedFetch = false;
+  let effectiveFetch = fetchImpl;
+  if (needsDnsOrProxy) {
+    const resolved = await resolveDnsAndProxyForRequest(
+      fetchImpl,
+      url,
+      timeoutMs,
+      surface,
+      signalOverride ?? externalSignal,
+      externalSignal,
+      options,
+    );
+    pinnedAddresses = resolved.pinnedAddresses;
+    usePinnedFetch = resolved.usePinnedFetch;
+    effectiveFetch = resolved.effectiveFetch;
   }
 
   const serializedBody = JSON.stringify(body);
-  const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
+  const maxRetries = options?.maxRetries ?? MAX_TRANSIENT_HTTP_RETRIES;
+  const maxAttempts = maxRetries + 1;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     throwIfRunCancelled(externalSignal);
     try {
       const requestHeaders: Record<string, string> = {
@@ -461,7 +573,7 @@ export const postJson = async (
             },
             pinnedAddresses,
           )
-        : await fetchImpl(url, {
+        : await effectiveFetch(url, {
             method: 'POST',
             redirect: 'manual',
             headers: requestHeaders,
@@ -475,6 +587,20 @@ export const postJson = async (
           redirectMessage,
           surface,
         );
+      }
+      if (
+        RETRYABLE_HTTP_STATUS_CODES.has(response.status)
+        && attempt + 1 < maxAttempts
+        && !signalOverride?.aborted
+        && !externalSignal?.aborted
+      ) {
+        const delayMs = computeHttpRetryDelayMs(response, attempt);
+        const remainingMs = deadlineAt - Date.now();
+        if (remainingMs > delayMs) {
+          void response.body?.cancel?.().catch(() => undefined);
+          await waitForRetryBackoff(delayMs, signalOverride, externalSignal);
+          continue;
+        }
       }
       return response;
     } catch (error) {
@@ -490,14 +616,13 @@ export const postJson = async (
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
         throw new Error('timeout');
       }
-      // 仅在尚未收到响应头与任何流式分块、未中止、且明确命中瞬态传输/Socket 断开时执行 1 次退避重试。
-      if (attempt === 0 && !signalOverride?.aborted && isTransientNetworkError(error)) {
-        await waitForRetryBackoff(
-          TRANSIENT_NETWORK_RETRY_BACKOFF_MS,
-          signalOverride,
-          externalSignal,
-        );
-        continue;
+      // 仅在尚未收到响应头与任何流式分块、未中止、且明确命中瞬态传输/Socket 断开时执行有界退避重试。
+      if (attempt + 1 < maxAttempts && !signalOverride?.aborted && isTransientNetworkError(error)) {
+        const delayMs = Math.min(2_000, TRANSIENT_NETWORK_RETRY_BACKOFF_MS * (2 ** attempt));
+        if (deadlineAt - Date.now() > delayMs) {
+          await waitForRetryBackoff(delayMs, signalOverride, externalSignal);
+          continue;
+        }
       }
 
       throw new Error(`network:${surface}`);
@@ -527,69 +652,98 @@ export const getJson = async (
   }
 
   throwIfRunCancelled(options?.externalSignal);
-  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
-  let pinnedAddresses: readonly ResolvedHostAddress[] = [];
-  if (shouldCheckDns) {
-    try {
-      pinnedAddresses = await resolveAndAssertSafeUrl(url, {
-        mode: 'ai-provider',
-        lookupHost: options?.lookupHost,
-      });
-    } catch (dnsError) {
-      throw new ProviderValidationHttpError(
-        403,
-        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
-        surface,
-      );
-    }
-  }
-
+  const deadlineAt = Date.now() + Math.max(0, timeoutMs);
   const linked = createLinkedAbortSignal(
     createAbortSignal(timeoutMs),
     options?.externalSignal,
   );
-  const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
+  const maxRetries = options?.maxRetries ?? MAX_TRANSIENT_HTTP_RETRIES;
+  const maxAttempts = maxRetries + 1;
+
   try {
-    throwIfRunCancelled(options?.externalSignal);
-    const response = usePinnedFetch
-      ? await fetchWithPinnedDns(
-          url,
-          {
-            method: 'GET',
-            headers,
-            signal: linked.signal,
-          },
-          pinnedAddresses,
-        )
-      : await fetchImpl(url, {
-          method: 'GET',
-          redirect: 'manual',
-          headers,
-          signal: linked.signal,
-        });
-    if (isRedirectStatus(response.status)) {
-      void response.body?.cancel?.().catch(() => undefined);
-      throw new ProviderValidationHttpError(
-        response.status,
-        redirectMessage,
+    const needsDnsOrProxy = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+    let pinnedAddresses: readonly ResolvedHostAddress[] = [];
+    let usePinnedFetch = false;
+    let effectiveFetch = fetchImpl;
+    if (needsDnsOrProxy) {
+      const resolved = await resolveDnsAndProxyForRequest(
+        fetchImpl,
+        url,
+        timeoutMs,
         surface,
+        linked.signal,
+        options?.externalSignal,
+        options,
       );
-    }
-    return response;
-  } catch (error) {
-    if (error instanceof ProviderValidationHttpError) {
-      throw error;
-    }
-    if (error instanceof ProviderRunCancelledError || options?.externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (isByteStringHeaderError(error)) {
-      throw new ProviderValidationHttpError(400, INVALID_API_KEY_CHARS_MESSAGE, surface);
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
+      pinnedAddresses = resolved.pinnedAddresses;
+      usePinnedFetch = resolved.usePinnedFetch;
+      effectiveFetch = resolved.effectiveFetch;
     }
 
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      throwIfRunCancelled(options?.externalSignal);
+      try {
+        const response = usePinnedFetch
+          ? await fetchWithPinnedDns(
+              url,
+              {
+                method: 'GET',
+                headers,
+                signal: linked.signal,
+              },
+              pinnedAddresses,
+            )
+          : await effectiveFetch(url, {
+              method: 'GET',
+              redirect: 'manual',
+              headers,
+              signal: linked.signal,
+            });
+        if (isRedirectStatus(response.status)) {
+          void response.body?.cancel?.().catch(() => undefined);
+          throw new ProviderValidationHttpError(
+            response.status,
+            redirectMessage,
+            surface,
+          );
+        }
+        if (
+          RETRYABLE_HTTP_STATUS_CODES.has(response.status)
+          && attempt + 1 < maxAttempts
+          && !linked.signal?.aborted
+          && !options?.externalSignal?.aborted
+        ) {
+          const delayMs = computeHttpRetryDelayMs(response, attempt);
+          if (deadlineAt - Date.now() > delayMs) {
+            void response.body?.cancel?.().catch(() => undefined);
+            await waitForRetryBackoff(delayMs, linked.signal, options?.externalSignal);
+            continue;
+          }
+        }
+        return response;
+      } catch (error) {
+        if (error instanceof ProviderValidationHttpError) {
+          throw error;
+        }
+        if (error instanceof ProviderRunCancelledError || options?.externalSignal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        if (isByteStringHeaderError(error)) {
+          throw new ProviderValidationHttpError(400, INVALID_API_KEY_CHARS_MESSAGE, surface);
+        }
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          throw new Error('timeout');
+        }
+        if (attempt + 1 < maxAttempts && !linked.signal?.aborted && isTransientNetworkError(error)) {
+          const delayMs = Math.min(2_000, TRANSIENT_NETWORK_RETRY_BACKOFF_MS * (2 ** attempt));
+          if (deadlineAt - Date.now() > delayMs) {
+            await waitForRetryBackoff(delayMs, linked.signal, options?.externalSignal);
+            continue;
+          }
+        }
+        throw new Error(`network:${surface}`);
+      }
+    }
     throw new Error(`network:${surface}`);
   } finally {
     linked.dispose();
@@ -602,11 +756,16 @@ export const postJsonWithStreamSupport = async (
   url: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
-  request: { timeoutMs: number; enableStreaming?: boolean; signal?: AbortSignal },
+  request: {
+    timeoutMs: number;
+    enableStreaming?: boolean;
+    signal?: AbortSignal;
+    totalDeadlineTimeoutMs?: number;
+  },
   surface: AIValidationSurface,
   timeouts: StreamTimeoutOptions,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
-  options?: Pick<TransportRequestOptions, 'lookupHost'>,
+  options?: Pick<TransportRequestOptions, 'lookupHost' | 'maxRetries'>,
 ): Promise<{
   response: Response;
   timeout: StreamTimeoutController | null;
@@ -640,8 +799,14 @@ export const postJsonWithStreamSupport = async (
     }
   }
 
-  const timeout = createStreamTimeoutController(timeouts);
-  const totalDeadlineMs = resolveStreamingTotalDeadlineMs(request.timeoutMs, timeouts);
+  const effectiveTimeouts =
+    typeof request.totalDeadlineTimeoutMs === 'number'
+    && Number.isFinite(request.totalDeadlineTimeoutMs)
+    && request.totalDeadlineTimeoutMs > 0
+      ? { ...timeouts, totalDeadlineTimeoutMs: request.totalDeadlineTimeoutMs }
+      : timeouts;
+  const timeout = createStreamTimeoutController(effectiveTimeouts);
+  const totalDeadlineMs = resolveStreamingTotalDeadlineMs(request.timeoutMs, effectiveTimeouts);
   const totalDeadlineSignal = createAbortSignal(totalDeadlineMs);
   const deadlineLinked = createLinkedAbortSignal(timeout.signal, totalDeadlineSignal);
   const linked = createLinkedAbortSignal(deadlineLinked.signal, request.signal);
@@ -738,8 +903,25 @@ export const consumeStreamingBody = async (
   deps.timeout.onHeaders();
   const body = response.body;
   if (!body || typeof body.getReader !== 'function') {
+    let rejectFallbackAbort: ((err: unknown) => void) | null = null;
+    const fallbackAbortPromise = new Promise<never>((_resolve, reject) => {
+      rejectFallbackAbort = reject;
+    });
+    fallbackAbortPromise.catch(() => undefined);
+    const onFallbackExternalAbort = () => rejectFallbackAbort?.(new ProviderRunCancelledError());
+    const onFallbackTimeoutAbort = () => {
+      const err = new Error('timeout');
+      err.name = 'TimeoutError';
+      rejectFallbackAbort?.(err);
+    };
+    deps.externalSignal?.addEventListener('abort', onFallbackExternalAbort, { once: true });
+    deps.timeout.signal.addEventListener('abort', onFallbackTimeoutAbort, { once: true });
+    deps.totalDeadlineSignal?.addEventListener('abort', onFallbackTimeoutAbort, { once: true });
     try {
-      const text = await readBoundedText(response, maxBytes);
+      const text = await Promise.race([
+        readBoundedText(response, maxBytes),
+        fallbackAbortPromise,
+      ]);
       throwIfRunCancelled(deps.externalSignal);
       if (deps.totalDeadlineSignal?.aborted) {
         throw new Error('timeout');
@@ -760,6 +942,9 @@ export const consumeStreamingBody = async (
       }
       throw error;
     } finally {
+      deps.externalSignal?.removeEventListener('abort', onFallbackExternalAbort);
+      deps.timeout.signal.removeEventListener('abort', onFallbackTimeoutAbort);
+      deps.totalDeadlineSignal?.removeEventListener('abort', onFallbackTimeoutAbort);
       deps.timeout.dispose();
     }
   }

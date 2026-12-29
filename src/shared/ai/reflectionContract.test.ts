@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
+  AI_REFLECTION_JSON_SCHEMA,
   buildReflectionSystemPrompt,
   buildReflectionUserPrompt,
   isWeeklyReflectionRequest,
@@ -239,5 +240,26 @@ describe('reflectionContract request detection & normalization', () => {
       title: '今晚 23:30 前入睡',
       note: '提前放下手机',
     });
+  });
+
+  it('LLM-01: keeps suggestedAction.note required & nullable for strict mode and lists dimension enum in system prompt', () => {
+    expect(AI_REFLECTION_JSON_SCHEMA.properties.suggestedAction.required).toEqual(['title', 'note']);
+    expect(AI_REFLECTION_JSON_SCHEMA.properties.suggestedAction.properties.note.type).toEqual([
+      'string',
+      'null',
+    ]);
+
+    const normalizedWithNullNote = normalizeAIReflectionLetterResult({
+      observations: [],
+      suggestedAction: { title: '明早喝一杯温水', note: null },
+      lastWeekReviewComment: '',
+      encouragement: '继续保持。',
+    });
+    expect(normalizedWithNullNote.suggestedAction).toEqual({ title: '明早喝一杯温水' });
+
+    const systemPrompt = buildReflectionSystemPrompt();
+    for (const dim of ['task', 'focus', 'sleep', 'diet', 'water', 'habit', 'journal', 'overall']) {
+      expect(systemPrompt).toContain(dim);
+    }
   });
 });

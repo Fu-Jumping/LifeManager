@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ProviderRunCancelledError } from '../providerRegistry';
 import {
   createOpenAICompatibleProvider,
+  isNativeToolUnsupportedHttpError,
   resolveStreamingTotalDeadlineMs,
   STREAM_CHUNK_INTERVAL_TIMEOUT_MS,
   STREAM_FIRST_BYTE_TIMEOUT_MS,
@@ -14,9 +15,11 @@ import {
   getJson,
   isTransientNetworkError,
   joinEndpointPath,
+  parseRetryAfterMs,
   postJson,
   readBoundedJsonBody,
 } from './httpTransport';
+import { ProviderValidationHttpError } from '../providerRegistry';
 
 const createEventStreamResponse = (chunks: string[]) =>
   new Response(chunks.join('\n'), {
@@ -111,6 +114,24 @@ describe('openai-compatible provider streaming', () => {
       apiKey: 'sk-openai',
       timeoutMs: 10_000,
     })).rejects.toThrow('bad-response');
+  });
+
+  it('UV-12: returns an empty array for structurally valid empty { data: [] } models payloads', async () => {
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+    })).resolves.toEqual([]);
   });
 
   it('parses a Responses API event stream when streaming is enabled', async () => {
@@ -1697,8 +1718,10 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
 
   it('AI-060 & AI-008: routes DashScope enable_thinking, skips disabling Kimi thinking/R1, and redacts SSE error events with apiKey', async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
+    const capturedUrls: string[] = [];
     const provider = createOpenAICompatibleProvider({
-      fetchImpl: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrls.push(String(input));
         capturedBodies.push(JSON.parse(String(init?.body)));
         return createJsonResponse(200, {
           output_text: 'ok',
@@ -1717,7 +1740,9 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'hi' }],
     });
-    expect(capturedBodies[0]?.enable_thinking).toBe(true);
+    expect(capturedUrls[0]).toContain('/responses');
+    // LLM-10: enable_thinking 仅属于 chat-completions，不得混入 /responses。
+    expect(capturedBodies[0]?.enable_thinking).toBeUndefined();
     expect(capturedBodies[0]?.reasoning_effort).toBeUndefined();
 
     await provider.runChat({
@@ -1799,5 +1824,219 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
         tools: [],
       }),
     ).rejects.toThrow(/timeout/i);
+  });
+
+  it('LLM-05 / LLM-07 / LLM-09 / LLM-11 / LLM-12 / LLM-13 / LLM-23 / LLM-27 regression checks', async () => {
+    // LLM-05: chat-completions parseInput injects detailed JSON schema into systemPrompt
+    let capturedSystem = '';
+    const schemaProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        capturedSystem = body.messages[0].content;
+        return createJsonResponse(200, {
+          choices: [{ message: { role: 'assistant', content: '{"ok":true}' } }],
+        });
+      }) as typeof fetch,
+    });
+    await schemaProvider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schemaName: 'demo_schema',
+      schema: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+      },
+    });
+    expect(capturedSystem).toContain('demo_schema');
+    expect(capturedSystem).toContain('"ok":{"type":"boolean"}');
+
+    // LLM-07: schema/param validation 400 must NOT trigger XML fallback; genuine unsupported MUST
+    expect(
+      isNativeToolUnsupportedHttpError(
+        new ProviderValidationHttpError(400, "Invalid 'tools[0].function.name': Expected '^[a-zA-Z0-9_-]+$'.", 'chat-completions'),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isNativeToolUnsupportedHttpError(
+        new ProviderValidationHttpError(400, 'Invalid schema for function create_task: missing required property', 'responses'),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isNativeToolUnsupportedHttpError(
+        new ProviderValidationHttpError(400, 'Tools are not supported by this model', 'responses'),
+        true,
+      ),
+    ).toBe(true);
+
+    // LLM-09: bounded 429/502/503 retry + Retry-After capping on getJson and postJson
+    expect(parseRetryAfterMs('120')).toBe(5_000);
+    expect(parseRetryAfterMs('0')).toBe(0);
+    let getAttempts = 0;
+    const retriedGet = await getJson(
+      vi.fn(async () => {
+        getAttempts += 1;
+        if (getAttempts === 1) {
+          return new Response('rate limit', { status: 429, headers: { 'Retry-After': '0' } });
+        }
+        return createJsonResponse(200, { data: [{ id: 'm1' }] });
+      }) as typeof fetch,
+      'https://api.openai.com/v1/models',
+      { Authorization: 'Bearer sk-x' },
+      5_000,
+      'responses',
+    );
+    expect(retriedGet.status).toBe(200);
+    expect(getAttempts).toBe(2);
+
+    let postAttempts = 0;
+    const retriedPost = await postJson(
+      vi.fn(async () => {
+        postAttempts += 1;
+        if (postAttempts === 1) {
+          return new Response('bad gateway', { status: 502 });
+        }
+        return createJsonResponse(200, { ok: true });
+      }) as typeof fetch,
+      'https://api.openai.com/v1/responses',
+      { Authorization: 'Bearer sk-x' },
+      { ping: true },
+      5_000,
+      'responses',
+    );
+    expect(retriedPost.status).toBe(200);
+    expect(postAttempts).toBe(2);
+
+    // LLM-09 + LLM-23: validateConnection falls back on 502/403 and respects abort signal
+    const cancelDuringValidate = new AbortController();
+    const validateFetch = vi.fn(async () => {
+      cancelDuringValidate.abort();
+      return createJsonResponse(404, { error: { message: 'not found' } });
+    });
+    const validateProvider = createOpenAICompatibleProvider({ fetchImpl: validateFetch as typeof fetch });
+    await expect(
+      validateProvider.validateConnection({
+        providerPreset: 'custom-openai-compatible',
+        baseUrl: 'https://relay-abort.example.com/v1',
+        model: 'm',
+        apiKey: 'sk-x',
+        timeoutMs: 5_000,
+        signal: cancelDuringValidate.signal,
+      }),
+    ).rejects.toThrow();
+    expect(validateFetch).toHaveBeenCalledTimes(1);
+
+    // LLM-11: SiliconFlow Thinking models must not get enable_thinking: false
+    // LLM-12: deepseek-chat keeps temperature when reasoningEffort is default; Responses runChat forwards temperature
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const paramsProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seenBodies.push(JSON.parse(String(init?.body)));
+        return createJsonResponse(200, {
+          output_text: 'ok',
+          choices: [{ message: { role: 'assistant', content: 'ok' } }],
+        });
+      }) as typeof fetch,
+    });
+    await paramsProvider.runChat({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'Qwen/Qwen3-235B-A22B-Thinking-2507',
+      apiKey: 'sk-sf',
+      timeoutMs: 5_000,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(seenBodies[0].enable_thinking).toBeUndefined();
+
+    await paramsProvider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 5_000,
+      temperature: 0.4,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(seenBodies[1].temperature).toBe(0.4);
+
+    await paramsProvider.runChat({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-oa',
+      timeoutMs: 5_000,
+      temperature: 0.25,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(seenBodies[2].temperature).toBe(0.25);
+
+    // LLM-13: streaming chat-completions retries without stream_options when gateway returns 400
+    const streamOptBodies: Array<Record<string, unknown>> = [];
+    const streamOptProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        streamOptBodies.push(JSON.parse(String(init?.body)));
+        if (streamOptBodies.length === 1) {
+          return createJsonResponse(400, { error: { message: 'Unknown parameter: stream_options' } });
+        }
+        return createEventStreamResponse([
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+          '',
+          'data: [DONE]',
+          '',
+        ]);
+      }) as typeof fetch,
+    });
+    const streamStep = await streamOptProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 5_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+    expect(streamStep.text).toBe('ok');
+    expect(streamOptBodies[0].stream_options).toEqual({ include_usage: true });
+    expect(streamOptBodies[1].stream_options).toBeUndefined();
+
+    // LLM-27: createStreamTimeoutController ignores onHeaders/onChunk after dispose
+    const setTimeoutSpy = vi.fn(() => 1 as unknown as ReturnType<typeof setTimeout>);
+    const clearTimeoutSpy = vi.fn();
+    const ctrl = createStreamTimeoutController({
+      firstByteTimeoutMs: 100,
+      chunkIntervalTimeoutMs: 100,
+      setTimeoutImpl: setTimeoutSpy as unknown as typeof setTimeout,
+      clearTimeoutImpl: clearTimeoutSpy as unknown as typeof clearTimeout,
+    });
+    ctrl.dispose();
+    const callsAfterDispose = setTimeoutSpy.mock.calls.length;
+    ctrl.onHeaders();
+    ctrl.onChunk();
+    expect(setTimeoutSpy).toHaveBeenCalledTimes(callsAfterDispose);
+
+    // LLM-27: GET /models error reports preset primarySurface instead of hardcoded 'responses'
+    const modelsFailProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => createJsonResponse(401, { error: { message: 'bad key' } })) as typeof fetch,
+    });
+    await expect(
+      modelsFailProvider.listModels({
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-ds',
+        timeoutMs: 5_000,
+      }),
+    ).rejects.toMatchObject({ surface: 'chat-completions', statusCode: 401 });
   });
 });

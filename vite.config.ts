@@ -132,6 +132,8 @@ export default defineConfig({
           '',
         );
         if (ctx?.server) {
+          // 唯一开发态 CSP 放宽点：运行时主文档响应头由 electron/main.ts buildDocumentCspPolicy 统一覆写，
+          // index.html 仅作生产 file:// 首帧静态兜底并由 scripts/verify-startup-build.mjs 校验。
           nextHtml = nextHtml.replace(
             /(<meta\s+http-equiv="Content-Security-Policy"\s+content=")([^"]*)(")/i,
             (_match, prefix: string, content: string, suffix: string) => {

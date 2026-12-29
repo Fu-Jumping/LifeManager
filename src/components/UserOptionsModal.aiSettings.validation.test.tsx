@@ -9,7 +9,6 @@ import {
   userOptionsAiSettingsMocks,
 } from '../test/userOptionsAiSettingsMocks';
 import {
-  flushAiKeyAutosave,
   flushSettingsAutosave,
   openAiProviderDropdown,
   renderAiSettingsModal,
@@ -136,10 +135,13 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
     expect(await screen.findByText('连接成功')).toBeInTheDocument();
 
     fireEvent.change(apiKeyInput, { target: { value: ' sk-new-key ' } });
-    await flushAiKeyAutosave();
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
 
     await waitFor(() => {
-      expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-new-key ');
+      expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-new-key ', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
       expect(saveSettingsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({

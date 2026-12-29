@@ -23,7 +23,7 @@ const GREEN_CAPABILITIES: AIProviderCapabilities = {
 
 const CHAT_PRIMARY_CAPABILITIES: AIProviderCapabilities = {
   structuredOutputs: true,
-  toolCalling: false,
+  toolCalling: true,
   streaming: true,
   multiTurn: true,
   chineseStable: true,
@@ -37,7 +37,40 @@ const YELLOW_CAPABILITIES: AIProviderCapabilities = {
   chineseStable: true,
 };
 
-export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
+export interface AIProviderRegionalBaseUrl {
+  id: 'cn' | 'intl';
+  label: string;
+  baseUrl: string;
+}
+
+export type AIProviderPresetEntry = AIProviderPresetDefinition & {
+  /** 国内 / 国际等官方区域备选地址，供设置页提供一键切换（不改变 defaultBaseUrl 兼容行为）。 */
+  regionalBaseUrls?: readonly AIProviderRegionalBaseUrl[];
+};
+
+export const AI_PROVIDER_REGIONAL_BASE_URLS: Partial<Record<
+  AIProviderPreset,
+  readonly AIProviderRegionalBaseUrl[]
+>> = {
+  'dashscope-qwen': [
+    { id: 'cn', label: '国内区', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+    { id: 'intl', label: '国际区', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
+  ],
+  'moonshot-kimi': [
+    { id: 'cn', label: '国内区 (.cn)', baseUrl: 'https://api.moonshot.cn/v1' },
+    { id: 'intl', label: '国际区 (.ai)', baseUrl: 'https://api.moonshot.ai/v1' },
+  ],
+  siliconflow: [
+    { id: 'cn', label: '国内区 (.cn)', baseUrl: 'https://api.siliconflow.cn/v1' },
+    { id: 'intl', label: '国际区 (.com)', baseUrl: 'https://api.siliconflow.com/v1' },
+  ],
+  zhipu: [
+    { id: 'cn', label: '国内区 (bigmodel.cn)', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
+    { id: 'intl', label: '国际区 (z.ai)', baseUrl: 'https://api.z.ai/api/paas/v4' },
+  ],
+};
+
+export const AI_PROVIDER_PRESETS: AIProviderPresetEntry[] = [
   {
     id: 'openai',
     kind: 'openai-compatible',
@@ -79,6 +112,7 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     logoAlt: 'DeepSeek logo',
     logoKind: 'image',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
+    // 待人工联网核实：占位模型别名与默认上下文预算（128k）须定期对照官方最新接口文档确认。
     modelPlaceholder: 'deepseek-v4-flash',
     readiness: 'green',
     capabilities: CHAT_PRIMARY_CAPABILITIES,
@@ -94,6 +128,7 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     logoAlt: 'Qwen DashScope logo',
     logoKind: 'image',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    regionalBaseUrls: AI_PROVIDER_REGIONAL_BASE_URLS['dashscope-qwen'],
     modelPlaceholder: 'qwen-plus',
     readiness: 'green',
     capabilities: GREEN_CAPABILITIES,
@@ -125,6 +160,8 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     logoAlt: 'Kimi Moonshot logo',
     logoKind: 'image',
     defaultBaseUrl: 'https://api.moonshot.ai/v1',
+    regionalBaseUrls: AI_PROVIDER_REGIONAL_BASE_URLS['moonshot-kimi'],
+    // 待人工联网核实：占位模型名需对照 Moonshot 官方当前在售列表确认。
     modelPlaceholder: 'kimi-k2-0905-preview',
     readiness: 'green',
     capabilities: CHAT_PRIMARY_CAPABILITIES,
@@ -140,6 +177,7 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     logoAlt: 'SiliconFlow logo',
     logoKind: 'image',
     defaultBaseUrl: 'https://api.siliconflow.com/v1',
+    regionalBaseUrls: AI_PROVIDER_REGIONAL_BASE_URLS.siliconflow,
     modelPlaceholder: 'Qwen/Qwen3-8B',
     readiness: 'green',
     capabilities: CHAT_PRIMARY_CAPABILITIES,
@@ -155,6 +193,7 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     logoAlt: 'Zhipu logo',
     logoKind: 'image',
     defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    regionalBaseUrls: AI_PROVIDER_REGIONAL_BASE_URLS.zhipu,
     modelPlaceholder: 'glm-4.5-flash',
     readiness: 'green',
     capabilities: CHAT_PRIMARY_CAPABILITIES,
@@ -196,11 +235,11 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
 
 export const AI_PROVIDER_PRESET_MAP = Object.fromEntries(
   AI_PROVIDER_PRESETS.map((preset) => [preset.id, preset]),
-) as Record<AIProviderPreset, AIProviderPresetDefinition>;
+) as Record<AIProviderPreset, AIProviderPresetEntry>;
 
 export const getAIProviderPreset = (
   preset: AIProviderPreset | null | undefined,
-): AIProviderPresetDefinition | null =>
+): AIProviderPresetEntry | null =>
   preset ? AI_PROVIDER_PRESET_MAP[preset] ?? null : null;
 
 export const isPlaceholderProviderBaseUrl = (

@@ -55,7 +55,12 @@ describe('Settings Wave 1 parity (A-05, A-06, A-18)', () => {
           aiValidationResult={null}
           aiModelDiscoveryLoading={false}
           aiModelDiscoveryResult={null}
-          aiWebSearchKeyStatus={false}
+          aiWebSearchKeyStatus={{
+            hasKey: false,
+            storageMode: 'safe-storage',
+            canPersist: true,
+            secretVersion: 0,
+          }}
           aiWebSearchKeyDraft=""
           aiWebSearchKeySaving={false}
           showWebSearchKey={false}

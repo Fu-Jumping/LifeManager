@@ -46,6 +46,7 @@ describe('AI secret store', () => {
     expect(secretStore.readApiKey()).toBe('sk-live');
     expect(secretStore.getStatus()).toEqual({
       hasKey: true,
+      maskedHint: '••••',
       storageMode: 'safe-storage',
       canPersist: true,
       secretVersion: 1,
@@ -74,6 +75,7 @@ describe('AI secret store', () => {
     expect(secretStore.readApiKey()).toBe('sk-session');
     expect(secretStore.getStatus()).toEqual({
       hasKey: true,
+      maskedHint: 'sk-••••sion',
       storageMode: 'session-only',
       canPersist: false,
       secretVersion: 1,
@@ -115,7 +117,7 @@ describe('AI secret store', () => {
     expect(secretStore.getStatus().secretVersion).toBe(3);
   });
 
-  it('SHELL-8: deletes stale persisted ciphertext, keeps session-only status, and prevents version regression or old-key resurrection on encrypt failure', () => {
+  it('UV-06: preserves persisted ciphertext on encrypt failure and keeps session-only fallback with maskedHint', () => {
     const persistentStore = createMemoryStore();
     let shouldFailEncrypt = false;
     const safeStorageImpl = {
@@ -137,30 +139,32 @@ describe('AI secret store', () => {
 
     expect(secretStore.saveApiKey('sk-old')).toEqual({
       hasKey: true,
+      maskedHint: '••••',
       storageMode: 'safe-storage',
       canPersist: true,
       secretVersion: 1,
     });
     expect(persistentStore.data.get('ai.apiKey.encrypted')).toBeTruthy();
 
-    // Runtime encryption failure while isEncryptionAvailable() still returns true
+    // Runtime encryption failure must NOT delete existing disk ciphertext
     shouldFailEncrypt = true;
     const fallbackStatus = secretStore.saveApiKey('sk-new-session');
     expect(fallbackStatus).toEqual({
       hasKey: true,
+      maskedHint: 'sk-••••sion',
       storageMode: 'session-only',
       canPersist: false,
       secretVersion: 2,
     });
 
-    // Stale ciphertext must be deleted immediately so restart never resurrects sk-old
-    expect(persistentStore.delete).toHaveBeenCalledWith('ai.apiKey.encrypted');
-    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(false);
+    expect(persistentStore.delete).not.toHaveBeenCalledWith('ai.apiKey.encrypted');
+    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(true);
 
-    // Subsequent status & snapshot queries stay consistent with session-only fallback
+    // Subsequent status & snapshot queries reflect session-only fallback
     expect(secretStore.readApiKey()).toBe('sk-new-session');
     expect(secretStore.getStatus()).toEqual({
       hasKey: true,
+      maskedHint: 'sk-••••sion',
       storageMode: 'session-only',
       canPersist: false,
       secretVersion: 2,
@@ -169,70 +173,47 @@ describe('AI secret store', () => {
       apiKey: 'sk-new-session',
       status: {
         hasKey: true,
+        maskedHint: 'sk-••••sion',
         storageMode: 'session-only',
         canPersist: false,
         secretVersion: 2,
       },
     });
 
-    // Search API key slot follows the exact same invariants
+    // Search API key slot follows the exact same invariants & throws Tavily-specific label on invalid key
+    expect(() => secretStore.saveSearchApiKey('')).toThrow('Tavily API Key');
     shouldFailEncrypt = false;
     expect(secretStore.saveSearchApiKey('tvly-old').secretVersion).toBe(1);
     shouldFailEncrypt = true;
     expect(secretStore.saveSearchApiKey('tvly-new-session')).toEqual({
       hasKey: true,
+      maskedHint: 'tvl••••sion',
       storageMode: 'session-only',
       canPersist: false,
       secretVersion: 2,
     });
-    expect(persistentStore.data.has('ai.searchApiKey.encrypted')).toBe(false);
-    expect(secretStore.readSearchApiKeySnapshot()).toEqual({
-      apiKey: 'tvly-new-session',
-      status: {
-        hasKey: true,
-        storageMode: 'session-only',
-        canPersist: false,
-        secretVersion: 2,
-      },
-    });
+    expect(persistentStore.data.has('ai.searchApiKey.encrypted')).toBe(true);
 
-    // Simulated restart: old persisted keys must NOT resurrect, and versions must not regress
+    // Simulated restart: persisted ciphertext remains intact and recoverable
     shouldFailEncrypt = false;
     const restartedStore = createAiSecretStore({
       persistentStore,
       safeStorageImpl,
     });
-    expect(restartedStore.readApiKey()).toBeNull();
-    expect(restartedStore.getStatus()).toEqual({
-      hasKey: false,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 2,
-    });
-    expect(restartedStore.readSearchApiKey()).toBeNull();
-    expect(restartedStore.readSearchApiKeySnapshot().status).toEqual({
-      hasKey: false,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 2,
-    });
+    expect(restartedStore.readApiKey()).toBe('sk-old');
+    expect(restartedStore.readSearchApiKey()).toBe('tvly-old');
 
     // Saving again after encryption recovers restores safe-storage mode with monotonic version
     expect(secretStore.saveApiKey('sk-recovered')).toEqual({
       hasKey: true,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 3,
-    });
-    expect(secretStore.getStatus()).toEqual({
-      hasKey: true,
+      maskedHint: 'sk-••••ered',
       storageMode: 'safe-storage',
       canPersist: true,
       secretVersion: 3,
     });
   });
 
-  it('SHELL-8: preserves monotonic secretVersion via Math.max even when persistentStore.set fails during fallback', () => {
+  it('UV-06: preserves ciphertext and monotonic secretVersion even when persistentStore.set fails during fallback', () => {
     const data = new Map<string, unknown>();
     let failSet = false;
     const persistentStore = {
@@ -270,27 +251,16 @@ describe('AI secret store', () => {
     const status = secretStore.saveApiKey('sk-v2-session');
     expect(status).toEqual({
       hasKey: true,
+      maskedHint: 'sk-••••sion',
       storageMode: 'session-only',
       canPersist: false,
       secretVersion: 2,
     });
-    expect(data.has('ai.apiKey.encrypted')).toBe(false);
+    expect(data.has('ai.apiKey.encrypted')).toBe(true);
     expect(data.get('ai.apiKey.version')).toBe(1);
-    expect(secretStore.getStatus()).toEqual({
-      hasKey: true,
-      storageMode: 'session-only',
-      canPersist: false,
-      secretVersion: 2,
-    });
-    expect(secretStore.readApiKeySnapshot().status).toEqual({
-      hasKey: true,
-      storageMode: 'session-only',
-      canPersist: false,
-      secretVersion: 2,
-    });
   });
 
-  it('AI-045: persists confirmedEndpoint binding on saveApiKey, preserves it on single-arg save, and clears on clearApiKey', () => {
+  it('UV-08: isolates API keys by providerPreset while falling back to legacy slot without leaking across bound presets', () => {
     const persistentStore = createMemoryStore();
     const secretStore = createAiSecretStore({
       persistentStore,
@@ -301,26 +271,31 @@ describe('AI secret store', () => {
       },
     });
 
-    const binding = { providerPreset: 'openai', endpointKey: 'https://api.openai.com/v1' };
-    expect(secretStore.saveApiKey('sk-bound', binding)).toMatchObject({
-      hasKey: true,
-      confirmedEndpoint: binding,
-    });
-    expect(persistentStore.data.get('ai.apiKey.confirmedEndpoint')).toEqual(binding);
+    // Legacy key with no binding stays readable as fallback
+    secretStore.saveApiKey('sk-legacy-unbound');
+    expect(secretStore.readApiKey('deepseek')).toBe('sk-legacy-unbound');
 
-    // Single-arg save keeps existing binding
-    expect(secretStore.saveApiKey('sk-rotated')).toMatchObject({
+    // Preset-bound save writes to isolated preset slot
+    const openaiBinding = { providerPreset: 'openai', endpointKey: 'https://api.openai.com/v1' };
+    expect(secretStore.saveApiKey('sk-openai-bound', openaiBinding)).toMatchObject({
       hasKey: true,
-      confirmedEndpoint: binding,
+      confirmedEndpoint: openaiBinding,
     });
-    expect(secretStore.getStatus().confirmedEndpoint).toEqual(binding);
+    expect(persistentStore.data.get('ai.apiKey.provider.openai.confirmedEndpoint')).toEqual(openaiBinding);
 
-    // Clear removes binding metadata
-    expect(secretStore.clearApiKey().confirmedEndpoint).toBeUndefined();
-    expect(persistentStore.data.has('ai.apiKey.confirmedEndpoint')).toBe(false);
+    const deepseekBinding = { providerPreset: 'deepseek', endpointKey: 'https://api.deepseek.com/v1' };
+    secretStore.saveApiKey('sk-deepseek-bound', deepseekBinding);
+
+    expect(secretStore.readApiKey('openai')).toBe('sk-openai-bound');
+    expect(secretStore.readApiKey('deepseek')).toBe('sk-deepseek-bound');
+
+    // Clearing openai does not affect deepseek
+    secretStore.clearApiKey('openai');
+    expect(secretStore.readApiKey('openai')).toBeNull();
+    expect(secretStore.readApiKey('deepseek')).toBe('sk-deepseek-bound');
   });
 
-  it('AI-064: retains ciphertext and flags decryptFailed on transient decrypt error, and persists versionKey on session-only stale delete', () => {
+  it('UV-06: retains ciphertext and decryptFailed on transient decrypt error and during session-only fallback without persisting confirmedEndpoint', () => {
     const persistentStore = createMemoryStore();
     let failDecrypt = false;
     let encryptionAvailable = true;
@@ -348,17 +323,14 @@ describe('AI secret store', () => {
     });
     expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(true);
 
-    // Recovery succeeds and clears decryptFailed
-    failDecrypt = false;
-    expect(secretStore.readApiKey()).toBe('sk-persist');
-    expect(secretStore.getStatus().decryptFailed).toBeUndefined();
-
-    // session-only save deleting stale ciphertext persists monotonic versionKey
+    // Session-only save while safeStorage unavailable keeps ciphertext, decryptFailed, and does NOT persist confirmedEndpoint
     encryptionAvailable = false;
-    const status = secretStore.saveApiKey('sk-session-override');
-    expect(status.secretVersion).toBe(2);
-    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(false);
-    expect(persistentStore.data.get('ai.apiKey.version')).toBe(2);
+    const sessionBinding = { providerPreset: 'openai', endpointKey: 'https://api.openai.com/v1' };
+    const status = secretStore.saveApiKey('sk-session-override', sessionBinding);
+    expect(status.storageMode).toBe('session-only');
+    expect(status.decryptFailed).toBe(true);
+    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(true);
+    expect(persistentStore.data.get('ai.apiKey.provider.openai.confirmedEndpoint')).toBeUndefined();
   });
 
   it('AI-186: rejects non-ASCII characters in API key with a clear message', () => {

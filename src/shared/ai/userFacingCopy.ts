@@ -790,7 +790,7 @@ const DOT_IDENTIFIER_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\b
 const FUNCTION_CALL_SYNTAX_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\s*\(/;
 
 const SENSITIVE_CREDENTIAL_DETECT_REGEXES: readonly RegExp[] = [
-  /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/i,
+  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/i,
   /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|key|password)=[^&\s"'<>）)]+/i,
   /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client_secret|password)\s*[:=]\s*[^\s,;，；"'<>）)]+/i,
   /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/,
@@ -798,6 +798,11 @@ const SENSITIVE_CREDENTIAL_DETECT_REGEXES: readonly RegExp[] = [
   /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{16,}/,
   /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{16,}/,
   /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}/,
+  /(?<![A-Za-z0-9])nvapi-[A-Za-z0-9_-]{12,}/,
+  /(?<![A-Za-z0-9])gsk_[A-Za-z0-9_-]{12,}/,
+  /(?<![A-Za-z0-9])xai-[A-Za-z0-9_-]{12,}/,
+  /(?<![A-Za-z0-9])hf_[A-Za-z0-9_-]{12,}/,
+  /(?<![A-Za-z0-9])pplx-[A-Za-z0-9_-]{12,}/,
 ];
 
 const SENSITIVE_PATH_DETECT_REGEXES: readonly RegExp[] = [
@@ -824,7 +829,7 @@ export const redactSensitiveText = (text: string): string => {
     return text;
   }
   return text
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi, 'Bearer [已隐藏凭据]')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [已隐藏凭据]')
     .replace(
       /([?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|key|password)=)[^&\s"'<>）)]+/gi,
       '$1[已隐藏]',
@@ -838,6 +843,11 @@ export const redactSensitiveText = (text: string): string => {
     .replace(/(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{16,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{16,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])nvapi-[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])gsk_[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])xai-[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])hf_[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])pplx-[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|*?`）)，。；,;]+/g, '[本地路径]')
     .replace(/(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'<>`）)，。；,;]+/g, '[本地路径]');
 };
@@ -1122,19 +1132,19 @@ export const toUserFriendlyErrorMessage = (
     return 'AI 服务返回的数据格式异常，请稍后重试。';
   }
 
-  if (/Incorrect API key|invalid[_ ]api[_ ]key|\b401\b|unauthorized/i.test(stripped)) {
+  if (/Incorrect API key|invalid[_ ]api[_ ]key|(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)401\b(?!\s*ms\b)|unauthorized/i.test(stripped)) {
     return '访问密钥无效或已过期，请在设置中核对后重试。';
   }
 
-  if (/\b403\b|forbidden/i.test(stripped)) {
+  if (/(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)403\b(?!\s*ms\b)|forbidden/i.test(stripped)) {
     return '当前配置暂无访问权限，请检查设置中的服务与密钥。';
   }
 
-  if (/rate[_ ]limit|rpm[_ ]limit|tpm[_ ]limit|quota[_ ]exceeded|too many requests|\b429\b/i.test(stripped)) {
+  if (/rate[_ ]limit|rpm[_ ]limit|tpm[_ ]limit|quota[_ ]exceeded|too many requests|(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)429\b(?!\s*ms\b)/i.test(stripped)) {
     return '当前模型接口触发了请求频率限制，请稍等片刻再试，或在设置中切换其他模型。';
   }
 
-  if (/\b50[0234]\b|internal server error|bad gateway|service unavailable/i.test(stripped)) {
+  if (/(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)50[0234]\b(?!\s*ms\b)|internal server error|bad gateway|service unavailable/i.test(stripped)) {
     return 'AI 服务暂时繁忙或不可用，请稍后重试。';
   }
 

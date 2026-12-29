@@ -335,7 +335,9 @@ export const ModelSelect = ({
         onKeyDown={handleTriggerKeyDown}
       >
         <span className="aiwb-chip-model__label">
-          {showEffortSuffix ? `${model} · ${activeEffortOption?.label}` : model}
+          {model.trim()
+            ? (showEffortSuffix ? `${model} · ${activeEffortOption?.label}` : model)
+            : '选择模型'}
         </span>
         <ChevronDownIcon size={12} strokeWidth={2.4} />
       </button>
@@ -438,7 +440,7 @@ export const ModelSelect = ({
                       )}
                       <span className="aiwb-model-menu__provider-name">{preset.label}</span>
                     </span>
-                    <span className="aiwb-model-menu__provider-status">未配置</span>
+                    <span className="aiwb-model-menu__provider-status">去配置</span>
                   </button>
                 ))}
               </div>

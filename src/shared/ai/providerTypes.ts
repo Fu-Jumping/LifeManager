@@ -109,6 +109,7 @@ export type AIConnectionValidationErrorCode =
   | 'rate-limit'
   | 'bad-request'
   | 'server-error'
+  | 'cancelled'
   | 'unknown';
 
 export interface AIConnectionValidationError {

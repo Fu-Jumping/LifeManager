@@ -93,16 +93,13 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
 
       const secretStatus = {
         hasKey: true,
+        maskedHint: 'sk-••••999',
         storageMode: 'safe-storage' as const,
         canPersist: true,
         secretVersion: 1,
       };
       const clearSpy = vi.spyOn(aiSecretStore, 'clear').mockRejectedValue(new Error('Keychain locked'));
       vi.spyOn(aiSecretStore, 'readStatus').mockResolvedValue(secretStatus);
-      vi.spyOn(aiSecretStore, 'read').mockResolvedValue({
-        apiKey: 'sk-committed-secret-999',
-        status: secretStatus,
-      });
 
       const errorMessages: string[] = [];
       const validateSpy = vi.fn(async () => ({
@@ -129,7 +126,6 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
 
       (window as { electronAPI?: Partial<ElectronAPI> }).electronAPI = {
         aiSecretReadStatus: vi.fn(async () => secretStatus),
-        aiSecretRead: vi.fn(async () => ({ apiKey: 'sk-committed-secret-999', status: secretStatus })),
         aiSecretClear: clearSpy as unknown as ElectronAPI['aiSecretClear'],
         aiValidateConnection: validateSpy,
         aiListModels: vi.fn(async () => ({
@@ -193,7 +189,8 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
 
       const apiKeyInput = (await screen.findByLabelText('API Key')) as HTMLInputElement;
       await waitFor(() => {
-        expect(apiKeyInput.value).toBe('sk-committed-secret-999');
+        expect(apiKeyInput.value).toBe('');
+        expect(screen.getByText(/sk-••••999/)).toBeInTheDocument();
       });
 
       const clearBtn = await screen.findByTestId('ai-settings-clear-api-key');
@@ -208,9 +205,10 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
         expect(clearSpy).toHaveBeenCalledTimes(1);
       });
 
-      // Key input must retain/restore the committed key after clear fails
+      // UV-05: Write-only input remains empty and masked saved status stays intact after clear fails
       await waitFor(() => {
-        expect(apiKeyInput.value).toBe('sk-committed-secret-999');
+        expect(apiKeyInput.value).toBe('');
+        expect(screen.getByText(/sk-••••999/)).toBeInTheDocument();
       });
 
       // Clicking "测试连接" must NOT replay aiSecretStore.clear()

@@ -101,8 +101,6 @@ describe('AI stream bridge', () => {
       'status',
       'reset',
       'replace-final-reply',
-      'done',
-      'error',
       'tool-call-start',
       'tool-call-result',
       'skill-loaded',
@@ -110,6 +108,8 @@ describe('AI stream bridge', () => {
       'ui-artifact-open',
       'ui-state-snapshot',
       'ui-state-delta',
+      'done',
+      'error',
     ];
 
     kinds.forEach((kind, index) => {
@@ -153,6 +153,9 @@ describe('AI stream bridge', () => {
     bridge.send('run-replace', { kind: 'done', payload: '' });
     const countAfterDone = windowMock.send.mock.calls.length;
     bridge.send('run-replace', { kind: 'replace-final-reply', payload: '迟到覆盖' });
+    bridge.send('run-replace', { kind: 'tool-call-start', payload: '{}' });
+    bridge.send('run-replace', { kind: 'tool-call-result', payload: '{}' });
+    bridge.send('run-replace', { kind: 'status', payload: '迟到状态' });
     expect(windowMock.send).toHaveBeenCalledTimes(countAfterDone);
 
     bridge.send('run-replace', { kind: 'reset', payload: '' });

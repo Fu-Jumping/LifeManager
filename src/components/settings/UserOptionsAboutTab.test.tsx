@@ -183,4 +183,35 @@ describe('UserOptionsAboutTab', () => {
     );
     expect(screen.queryByTestId('about-check-updates-btn')).not.toBeInTheDocument();
   });
+
+  it('IPC-04 & IPC-05: shows classified errorCode text and manual download guidance for unsigned macOS', async () => {
+    const checkForUpdates = vi.fn()
+      .mockResolvedValueOnce({ ok: false, errorCode: 'rate-limit', error: '403' })
+      .mockResolvedValueOnce({
+        ok: true,
+        manualDownloadRequired: true,
+        downloadUrl: 'https://github.com/Fu-Jumping/LifeManager/releases/latest',
+        updateInfo: { version: '2.8.0' },
+      });
+    (window as { electronAPI?: unknown }).electronAPI = { checkForUpdates };
+
+    render(
+      <UserOptionsAboutTab
+        appIconUrl="/logo.ico"
+        appVersion="2.3.0"
+        coreSpirit="测试精神"
+        search={computeSettingsSearchState('')}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('about-check-updates-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('about-update-feedback')).toHaveTextContent('服务器限流');
+    });
+
+    fireEvent.click(screen.getByTestId('about-check-updates-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('about-update-feedback')).toHaveTextContent('手动下载安装');
+    });
+  });
 });

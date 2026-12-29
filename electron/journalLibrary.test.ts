@@ -51,6 +51,7 @@ const journalsState = {
 const enqueueMainDBWriteMock = vi.fn(<T>(task: () => Promise<T>) => task());
 const broadcastDBUpdatedMock = vi.fn();
 const bumpCollectionGenerationsMock = vi.fn();
+const assertNoBackupInFlightMock = vi.fn();
 let sqliteDbMock: unknown = null;
 
 vi.mock('node:fs/promises', () => ({
@@ -81,6 +82,7 @@ vi.mock('./db', () => ({
   enqueueMainDBWrite: enqueueMainDBWriteMock,
   broadcastDBUpdated: broadcastDBUpdatedMock,
   bumpCollectionGenerations: bumpCollectionGenerationsMock,
+  assertNoBackupInFlight: assertNoBackupInFlightMock,
 }));
 
 let mainEv: { sender: { getURL: () => string; isDestroyed: () => boolean }; senderFrame: { parent: null } };
@@ -111,6 +113,7 @@ describe('journal library backend', () => {
     journalsState.data.settings = undefined;
     enqueueMainDBWriteMock.mockClear();
     broadcastDBUpdatedMock.mockClear();
+    assertNoBackupInFlightMock.mockReset();
   });
 
   afterEach(async () => {
@@ -1326,6 +1329,55 @@ describe('journal library backend', () => {
       getPathSpy.mockRestore();
       if (prevJournalRoot !== undefined) process.env.LM_JOURNAL_ROOT = prevJournalRoot;
       fsReal.rmSync(tempDocs, { recursive: true, force: true });
+    }
+  });
+
+  it('IPC-11: save-conflict-backup enforces lease/backup guards, 20 MB limit, and consumes sanitized label', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    const backupHandler = handlers.get('journal-library:save-conflict-backup')!;
+
+    // Consumes sanitized label in filename
+    const labelledRes = await backupHandler(mainEv, {
+      date: '2026-03-18',
+      content: '草稿内容',
+      label: 'local/../draft:*1',
+    });
+    expect(labelledRes.success).toBe(true);
+    expect(labelledRes.backupPath).toMatch(/2026-03-18\.local-draft-1\.conflict-/);
+
+    // Rejects > 20 MB payload
+    const tooLarge = 'a'.repeat(20 * 1024 * 1024 + 1);
+    expect(await backupHandler(mainEv, { date: '2026-03-18', content: tooLarge })).toMatchObject({
+      success: false,
+      code: 'FILE_TOO_LARGE',
+    });
+
+    // Rejects while external write lease is active
+    mod.setExternalWriteLeaseGuard((_channel: string) => {
+      throw new Error('外部协同写入进行中');
+    });
+    try {
+      expect(await backupHandler(mainEv, { date: '2026-03-18', content: 'draft' })).toMatchObject({
+        success: false,
+        error: expect.stringContaining('外部协同写入'),
+      });
+    } finally {
+      mod.setExternalWriteLeaseGuard(null);
+    }
+
+    // Rejects while backup is in flight
+    assertNoBackupInFlightMock.mockImplementation(() => {
+      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+    });
+    try {
+      expect(await backupHandler(mainEv, { date: '2026-03-18', content: 'draft' })).toMatchObject({
+        success: false,
+        error: expect.stringContaining('备份或恢复'),
+      });
+    } finally {
+      assertNoBackupInFlightMock.mockReset();
     }
   });
 });

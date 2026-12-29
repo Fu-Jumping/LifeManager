@@ -32,12 +32,15 @@ export const ReplyLengthSelect = ({
   const listboxId = useId();
 
   const currentIndex = REPLY_LENGTH_OPTIONS.findIndex((option) => option.value === value);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (justOpened) {
       setHighlightIndex(currentIndex >= 0 ? currentIndex : 0);
       menuRef.current?.focus();
-    } else {
+    } else if (!open) {
       setAlignEnd(false);
     }
   }, [open, currentIndex]);

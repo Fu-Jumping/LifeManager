@@ -98,6 +98,9 @@ export const createAIStreamBridge = (deps: AIStreamBridgeDeps = {}): AIStreamBri
           input.kind === 'text-delta'
           || input.kind === 'reasoning-delta'
           || input.kind === 'replace-final-reply'
+          || input.kind === 'tool-call-start'
+          || input.kind === 'tool-call-result'
+          || input.kind === 'status'
         )
       ) {
         return;

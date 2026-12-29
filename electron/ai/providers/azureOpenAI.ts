@@ -1,4 +1,8 @@
-import type { AIModelOption, AIProviderKind } from '../../../src/shared/ai/providerTypes';
+import type {
+  AIModelOption,
+  AIProviderKind,
+  AIValidationSurface,
+} from '../../../src/shared/ai/providerTypes';
 import { isExplicitAIReasoningEffort } from '../../../src/shared/ai/modelRuntimeSettings';
 import {
   markModelNativeToolUnsupported,
@@ -30,24 +34,29 @@ import {
   readAgentStepNonStreamingBody,
   readAgentStepStreamingBody,
   readAndParseStreamingBody,
-  readBoundedBody,
-  readBoundedJsonBody,
+  runWithSurfaceFallback,
   throwIfRunCancelled,
   type StreamTimeoutOptions,
 } from './httpTransport';
 import {
-  extractResponsesPlainTextWithMeta,
-  parseResponsesStructuredBodyWithMeta,
+  type AgentStepParsedResult,
   type PlainTextWithReasoning,
   type ProviderChatRequestWithStream,
   type ProviderParseRequestWithStream,
   type StructuredBodyWithReasoning,
 } from './structuredOutput';
 import {
+  buildChatAgentBody,
+  buildChatBodyForSurface,
+  buildParseBody,
   buildResponsesAgentBody,
+  buildValidationBody,
+  extractChatSurfaceMeta,
   finalizeAgentStepResult,
+  getSurfacePath,
   isModelInherentThinkingMode,
   isNativeToolUnsupportedHttpError,
+  parseStructuredResult,
   prepareAgentStepContext,
   resolveDefaultAgentStepMaxTokens,
   resolveProviderReasoningExtras,
@@ -55,6 +64,23 @@ import {
 
 const AZURE_REDIRECT_BLOCK_MESSAGE =
   'Azure 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。';
+
+const isAzureClassicDeploymentUrl = (baseUrl: string): boolean => {
+  try {
+    const parsed = new URL(baseUrl);
+    return /\/deployments\/[^/]+/i.test(parsed.pathname);
+  } catch {
+    return /\/deployments\/[^/]+/i.test(baseUrl);
+  }
+};
+
+const getAzureSurfaceMessage = (
+  surface: AIValidationSurface,
+  action: 'validate' | 'parse' | 'chat',
+): string => {
+  const base = action === 'validate' ? '连接成功' : action === 'parse' ? '解析完成' : '对话完成';
+  return surface === 'responses' ? base : `${base}，但当前 endpoint 使用兼容回退链路`;
+};
 
 const sanitizeAzureHttpError = (error: unknown, apiKey: string): unknown => {
   if (error instanceof ProviderValidationHttpError) {
@@ -89,6 +115,14 @@ export const createAzureOpenAIProvider = (deps: {
     listModels: async (
       request: ProviderListModelsRequest,
     ): Promise<AIModelOption[]> => {
+      if (isAzureClassicDeploymentUrl(request.baseUrl)) {
+        throw new ProviderValidationHttpError(
+          400,
+          '当前 Azure 地址指向单个部署路径（/deployments/...），无法自动拉取模型列表，请手动填写部署名称。',
+          'chat-completions',
+        );
+      }
+
       const response = await getJson(
         fetchImpl,
         joinEndpointPath(request.baseUrl, '/models'),
@@ -107,132 +141,112 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
-      const payload = await readBoundedJsonBody(response);
-      return normalizeModelOptions(payload);
+      const payload = await response.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        throw new Error('bad-response');
+      }
+      return normalizeModelOptions(parsed);
     },
     validateConnection: async (
       request: ProviderValidationRequest,
     ): Promise<ProviderValidationSuccess> => {
-      const response = await postJson(
-        fetchImpl,
-        joinEndpointPath(request.baseUrl, '/responses'),
-        buildAuthHeaders(request.apiKey),
-        {
-          model: request.model,
-          input: 'ping',
-          max_output_tokens: 1,
-        },
-        request.timeoutMs,
-        'responses',
-        request.signal,
-        request.signal,
-        AZURE_REDIRECT_BLOCK_MESSAGE,
-      );
+      const { surface } = await runWithSurfaceFallback({
+        primarySurface: 'responses',
+        fallbackSurface: 'chat-completions',
+        signal: request.signal,
+        execute: async (targetSurface) => {
+          const response = await postJson(
+            fetchImpl,
+            joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
+            buildAuthHeaders(request.apiKey),
+            buildValidationBody(targetSurface, request.model),
+            request.timeoutMs,
+            targetSurface,
+            request.signal,
+            request.signal,
+            AZURE_REDIRECT_BLOCK_MESSAGE,
+          );
 
-      if (!response.ok) {
-        throw new ProviderValidationHttpError(
-          response.status,
-          await parseErrorMessage(response, request.apiKey),
-          'responses',
-        );
-      }
+          if (!response.ok) {
+            throw new ProviderValidationHttpError(
+              response.status,
+              await parseErrorMessage(response, request.apiKey),
+              targetSurface,
+            );
+          }
+        },
+      });
 
       return {
-        surface: 'responses',
-        message: '连接成功',
+        surface,
+        message: getAzureSurfaceMessage(surface, 'validate'),
       };
     },
     parseInput: async (
       request: ProviderParseRequest,
     ): Promise<ProviderParseSuccess> => {
       const { onDelta } = request as ProviderParseRequestWithStream;
-      const profile = resolveAgentModelToolProfile(
-        'azure-openai',
-        request.model,
-        request.baseUrl,
-      );
-      const isThinkingActive = isExplicitAIReasoningEffort(request.reasoningEffort)
-        || isModelInherentThinkingMode('azure-openai', request.model, profile);
-      const { responsesExtras } = resolveProviderReasoningExtras(
-        'azure-openai',
-        request.model,
-        request.reasoningEffort,
-        profile,
-        isThinkingActive,
-      );
-      const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
-        fetchImpl,
-        joinEndpointPath(request.baseUrl, '/responses'),
-        buildAuthHeaders(request.apiKey),
-        {
-          model: request.model,
-          input: [
-            {
-              role: 'system',
-              content: [{ type: 'input_text', text: request.systemPrompt }],
-            },
-            {
-              role: 'user',
-              content: [{ type: 'input_text', text: request.userPrompt }],
-            },
-          ],
-          max_output_tokens: request.maxTokens ?? (isThinkingActive ? 4096 : 900),
-          ...(request.enableStreaming ? { stream: true } : {}),
-          ...responsesExtras,
-          text: {
-            format: {
-              type: 'json_schema',
-              name: request.schemaName,
-              schema: request.schema,
-              strict: true,
-            },
-          },
+      const azureRequest: ProviderParseRequest = {
+        ...request,
+        providerPreset: 'azure-openai',
+      };
+
+      const { surface: usedSurface, result: structured } = await runWithSurfaceFallback({
+        primarySurface: 'responses',
+        fallbackSurface: 'chat-completions',
+        signal: request.signal,
+        execute: async (surface): Promise<StructuredBodyWithReasoning> => {
+          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+            fetchImpl,
+            joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
+            buildAuthHeaders(request.apiKey),
+            buildParseBody(surface, azureRequest),
+            request,
+            surface,
+            streamTimeoutOptions,
+            AZURE_REDIRECT_BLOCK_MESSAGE,
+          );
+
+          try {
+            throwIfRunCancelled(request.signal);
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey),
+                surface,
+              );
+            }
+
+            if (timeout) {
+              return await readAndParseStreamingBody(
+                response,
+                surface,
+                timeout,
+                onDelta,
+                'structured',
+                request.signal,
+                { apiKey: request.apiKey, totalDeadlineSignal },
+              );
+            }
+            return await parseStructuredResult(surface, response, request.signal);
+          } catch (error) {
+            if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+              throw new ProviderRunCancelledError();
+            }
+            throw sanitizeAzureHttpError(error, request.apiKey);
+          } finally {
+            disposeSignal();
+            timeout?.dispose();
+          }
         },
-        request,
-        'responses',
-        streamTimeoutOptions,
-        AZURE_REDIRECT_BLOCK_MESSAGE,
-      );
-
-      let structured: StructuredBodyWithReasoning;
-      try {
-        throwIfRunCancelled(request.signal);
-        if (!response.ok) {
-          throw new ProviderValidationHttpError(
-            response.status,
-            await parseErrorMessage(response, request.apiKey),
-            'responses',
-          );
-        }
-
-        if (timeout) {
-          structured = await readAndParseStreamingBody(
-            response,
-            'responses',
-            timeout,
-            onDelta,
-            'structured',
-            request.signal,
-            { apiKey: request.apiKey, totalDeadlineSignal },
-          );
-        } else {
-          structured = parseResponsesStructuredBodyWithMeta(
-            await readBoundedBody(response, request.signal),
-          );
-        }
-      } catch (error) {
-        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-          throw new ProviderRunCancelledError();
-        }
-        throw sanitizeAzureHttpError(error, request.apiKey);
-      } finally {
-        disposeSignal();
-        timeout?.dispose();
-      }
+      });
 
       return {
-        surface: 'responses',
-        message: '解析完成',
+        surface: usedSurface,
+        message: getAzureSurfaceMessage(usedSurface, 'parse'),
         ...(structured.reasoning ? { reasoning: structured.reasoning } : {}),
         rawResult: structured.value,
       };
@@ -248,86 +262,84 @@ export const createAzureOpenAIProvider = (deps: {
       );
       const isThinkingActive = isExplicitAIReasoningEffort(request.reasoningEffort)
         || isModelInherentThinkingMode('azure-openai', request.model, profile);
-      const { responsesExtras } = resolveProviderReasoningExtras(
+      const { chatExtras, responsesExtras } = resolveProviderReasoningExtras(
         'azure-openai',
         request.model,
         request.reasoningEffort,
         profile,
         isThinkingActive,
       );
-      const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
-        fetchImpl,
-        joinEndpointPath(request.baseUrl, '/responses'),
-        buildAuthHeaders(request.apiKey),
-        {
-          model: request.model,
-          input: [
-            {
-              role: 'system',
-              content: [{ type: 'input_text', text: request.systemPrompt }],
-            },
-            ...request.messages.map((message) => ({
-              role: message.role,
-              content: [{
-                type: message.role === 'assistant' ? 'output_text' : 'input_text',
-                text: message.content,
-              }],
-            })),
-          ],
-          max_output_tokens: request.maxTokens
-            ?? resolveDefaultAgentStepMaxTokens(
-              'azure-openai',
-              request.model,
-              isThinkingActive,
-            ),
-          ...(request.enableStreaming ? { stream: true } : {}),
-          ...responsesExtras,
-        },
-        request,
-        'responses',
-        streamTimeoutOptions,
-        AZURE_REDIRECT_BLOCK_MESSAGE,
+      const defaultMaxTokens = resolveDefaultAgentStepMaxTokens(
+        'azure-openai',
+        request.model,
+        isThinkingActive,
       );
+      const azureRequest: ProviderChatRequest = {
+        ...request,
+        providerPreset: 'azure-openai',
+      };
 
-      let chatMeta: PlainTextWithReasoning;
-      try {
-        throwIfRunCancelled(request.signal);
-        if (!response.ok) {
-          throw new ProviderValidationHttpError(
-            response.status,
-            await parseErrorMessage(response, request.apiKey),
-            'responses',
+      const { surface: usedSurface, result: chatMeta } = await runWithSurfaceFallback({
+        primarySurface: 'responses',
+        fallbackSurface: 'chat-completions',
+        signal: request.signal,
+        execute: async (surface): Promise<PlainTextWithReasoning> => {
+          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+            fetchImpl,
+            joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
+            buildAuthHeaders(request.apiKey),
+            buildChatBodyForSurface(
+              surface,
+              azureRequest,
+              profile,
+              isThinkingActive,
+              chatExtras,
+              responsesExtras,
+              defaultMaxTokens,
+            ),
+            request,
+            surface,
+            streamTimeoutOptions,
+            AZURE_REDIRECT_BLOCK_MESSAGE,
           );
-        }
 
-        if (timeout) {
-          chatMeta = await readAndParseStreamingBody(
-            response,
-            'responses',
-            timeout,
-            onDelta,
-            'plain-text',
-            request.signal,
-            { apiKey: request.apiKey, totalDeadlineSignal },
-          );
-        } else {
-          chatMeta = extractResponsesPlainTextWithMeta(
-            await readBoundedBody(response, request.signal),
-          );
-        }
-      } catch (error) {
-        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-          throw new ProviderRunCancelledError();
-        }
-        throw sanitizeAzureHttpError(error, request.apiKey);
-      } finally {
-        disposeSignal();
-        timeout?.dispose();
-      }
+          try {
+            throwIfRunCancelled(request.signal);
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey),
+                surface,
+              );
+            }
+
+            if (timeout) {
+              return await readAndParseStreamingBody(
+                response,
+                surface,
+                timeout,
+                onDelta,
+                'plain-text',
+                request.signal,
+                { apiKey: request.apiKey, totalDeadlineSignal },
+              );
+            }
+            return await extractChatSurfaceMeta(surface, response, request.signal);
+          } catch (error) {
+            if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+              throw new ProviderRunCancelledError();
+            }
+            throw sanitizeAzureHttpError(error, request.apiKey);
+          } finally {
+            disposeSignal();
+            timeout?.dispose();
+          }
+        },
+      });
 
       return {
-        surface: 'responses',
-        message: '对话完成',
+        surface: usedSurface,
+        message: getAzureSurfaceMessage(usedSurface, 'chat'),
         ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
         text: chatMeta.value,
       };
@@ -338,72 +350,75 @@ export const createAzureOpenAIProvider = (deps: {
       throwIfRunCancelled(request.signal);
       const ctx = prepareAgentStepContext(request);
 
-      const runSingleAttempt = async (useXmlFallback: boolean): Promise<AgentStepSuccess> => {
-        const body = buildResponsesAgentBody(request, ctx, useXmlFallback);
-        const effectiveStreamTimeouts =
-          typeof request.totalDeadlineTimeoutMs === 'number'
-          && Number.isFinite(request.totalDeadlineTimeoutMs)
-          && request.totalDeadlineTimeoutMs > 0
-            ? { ...streamTimeoutOptions, totalDeadlineTimeoutMs: request.totalDeadlineTimeoutMs }
-            : streamTimeoutOptions;
+      const executeWithSurfaceFallback = async (useXmlFallback: boolean): Promise<AgentStepSuccess> => {
+        const { surface, result: parsed } = await runWithSurfaceFallback({
+          primarySurface: 'responses',
+          fallbackSurface: 'chat-completions',
+          signal: request.signal,
+          execute: async (targetSurface): Promise<AgentStepParsedResult> => {
+            const body = targetSurface === 'responses'
+              ? buildResponsesAgentBody(request, ctx, useXmlFallback)
+              : buildChatAgentBody(request, ctx, useXmlFallback);
 
-        const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
-          fetchImpl,
-          joinEndpointPath(request.baseUrl, '/responses'),
-          buildAuthHeaders(request.apiKey),
-          body,
-          request,
-          'responses',
-          effectiveStreamTimeouts,
-          AZURE_REDIRECT_BLOCK_MESSAGE,
-        );
-
-        try {
-          throwIfRunCancelled(request.signal);
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response, request.apiKey),
-              'responses',
+            const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+              fetchImpl,
+              joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
+              buildAuthHeaders(request.apiKey),
+              body,
+              request,
+              targetSurface,
+              streamTimeoutOptions,
+              AZURE_REDIRECT_BLOCK_MESSAGE,
             );
-          }
 
-          const parsed = timeout
-            ? await readAgentStepStreamingBody(
-                response,
-                'responses',
-                timeout,
-                request.onDelta,
-                useXmlFallback,
-                request.signal,
-                { apiKey: request.apiKey, totalDeadlineSignal },
-              )
-            : await readAgentStepNonStreamingBody(
-                response,
-                'responses',
-                request.signal,
-                request.apiKey,
-              );
+            try {
+              throwIfRunCancelled(request.signal);
+              if (!response.ok) {
+                throw new ProviderValidationHttpError(
+                  response.status,
+                  await parseErrorMessage(response, request.apiKey),
+                  targetSurface,
+                );
+              }
 
-          return finalizeAgentStepResult(parsed, 'responses', request, ctx, useXmlFallback);
-        } catch (error) {
-          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-            throw new ProviderRunCancelledError();
-          }
-          throw sanitizeAzureHttpError(error, request.apiKey);
-        } finally {
-          disposeSignal();
-          timeout?.dispose();
-        }
+              return timeout
+                ? await readAgentStepStreamingBody(
+                    response,
+                    targetSurface,
+                    timeout,
+                    request.onDelta,
+                    useXmlFallback,
+                    request.signal,
+                    { apiKey: request.apiKey, totalDeadlineSignal },
+                  )
+                : await readAgentStepNonStreamingBody(
+                    response,
+                    targetSurface,
+                    request.signal,
+                    request.apiKey,
+                  );
+            } catch (error) {
+              if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+                throw new ProviderRunCancelledError();
+              }
+              throw sanitizeAzureHttpError(error, request.apiKey);
+            } finally {
+              disposeSignal();
+              timeout?.dispose();
+            }
+          },
+        });
+
+        return finalizeAgentStepResult(parsed, surface, request, ctx, useXmlFallback);
       };
 
       const startWithXml = ctx.hasTools && ctx.profile.nativeToolsMode === 'xml-fallback';
       if (startWithXml) {
-        return runSingleAttempt(true);
+        return executeWithSurfaceFallback(true);
       }
 
       try {
-        return await runSingleAttempt(false);
+        return await executeWithSurfaceFallback(false);
       } catch (error) {
         if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
           throw new ProviderRunCancelledError();
@@ -414,7 +429,7 @@ export const createAzureOpenAIProvider = (deps: {
         }
 
         markModelNativeToolUnsupported(request.providerPreset, request.model, request.baseUrl);
-        return runSingleAttempt(true);
+        return executeWithSurfaceFallback(true);
       }
     },
   };

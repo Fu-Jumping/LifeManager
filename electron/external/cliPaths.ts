@@ -18,6 +18,18 @@ const isLifeManagerPackageDir = (dir: string): boolean => {
   }
 };
 
+const resolveUnpackedAsarDirIfPresent = (dir: string): string | null => {
+  const normalized = dir.replace(/\\/g, '/');
+  if (!/\/app\.asar$/i.test(normalized)) {
+    return null;
+  }
+  const unpackedDir = dir.replace(/app\.asar$/i, 'app.asar.unpacked');
+  if (fs.existsSync(path.join(unpackedDir, 'bin', 'lm.mjs'))) {
+    return unpackedDir;
+  }
+  return null;
+};
+
 /**
  * 基于当前模块真实位置向上定位 LifeManager 根目录或解包目录（绝不依赖 process.cwd()）。
  */
@@ -27,6 +39,12 @@ export const resolvePackageRoot = (fromMetaUrl: string = import.meta.url): strin
   let fallbackBinRoot: string | null = null;
 
   for (let depth = 0; depth < MAX_WALK_DEPTH; depth += 1) {
+    // Electron 主进程内 fs.existsSync('.../app.asar/bin/lm.mjs') 会因 asar 补丁返回 true；
+    // 命中 app.asar 时必须优先检查同级 app.asar.unpacked/bin/lm.mjs，确保外部 Node 可直接启动 CLI。
+    const unpackedAsarDir = resolveUnpackedAsarDirIfPresent(current);
+    if (unpackedAsarDir) {
+      return unpackedAsarDir;
+    }
     if (
       /\/app\.asar(?:\.unpacked)?$/i.test(current.replace(/\\/g, '/'))
       && fs.existsSync(path.join(current, 'bin', 'lm.mjs'))

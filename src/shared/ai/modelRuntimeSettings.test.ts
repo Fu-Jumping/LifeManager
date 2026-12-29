@@ -132,6 +132,32 @@ describe('resolveAIModelRuntimeSettings', () => {
       thinking: { type: 'enabled' },
     });
   });
+
+  it('LLM-27: emits Responses-compatible reasoning parameters when surface is responses', () => {
+    const responsesEffort = resolveAIModelRuntimeSettings({
+      mode: 'deep',
+      model: 'o3-mini',
+      surface: 'responses',
+      providerCapabilities: {
+        supportsStreaming: true,
+        supportsReasoningEffort: true,
+      },
+    });
+    expect(responsesEffort.customParameters).toEqual({
+      reasoning: { effort: 'high' },
+    });
+
+    const responsesThinkingOnly = resolveAIModelRuntimeSettings({
+      mode: 'deep',
+      model: 'custom',
+      surface: 'responses',
+      providerCapabilities: {
+        supportsStreaming: true,
+        supportsThinking: true,
+      },
+    });
+    expect(responsesThinkingOnly.customParameters).toEqual({});
+  });
 });
 
 describe('reasoning effort helpers', () => {

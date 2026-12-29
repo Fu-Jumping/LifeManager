@@ -164,7 +164,7 @@ const MIN_SAFE_UTC_DAY_MS = Date.UTC(100, 0, 1);
 const MAX_SAFE_UTC_DAY_MS = Date.UTC(9999, 11, 31);
 const MAX_WEB_QUERY_LENGTH = 300;
 const PRIVATE_QUERY_PATTERNS: readonly RegExp[] = [
-  /[a-zA-Z]:[\\/][^\s]+/,
+  /(?<![a-zA-Z0-9+.-])[a-zA-Z]:[\\/][^\s]+/,
   /%(?:APPDATA|LOCALAPPDATA|USERPROFILE|HOMEPATH|TEMP|TMP)%/i,
   /(?:^|\s)\/(?:Users|home|etc|var|Windows)\/[^\s]+/i,
   /file:\/\//i,

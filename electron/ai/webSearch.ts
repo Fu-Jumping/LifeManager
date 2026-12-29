@@ -45,16 +45,25 @@ const { ipcMain } = electron;
 
 import {
   AI_WEB_SEARCH_DEFAULT_ENDPOINT,
+  AI_WEB_SEARCH_INVALID_ENDPOINT_MESSAGE,
+  AI_WEB_SEARCH_LEGACY_NATIVE_NOTICE,
+  extractInvalidWebSearchEndpoint,
+  isLegacyNativeWebSearchProvider,
+  migrateLegacyWebSearchConfig,
   normalizeWebSearchConfig,
   normalizeWebSearchEndpoint,
   type AIWebSearchConfig,
+  type AIWebSearchConfigReadResult,
   type AIWebSearchProviderKind,
 } from './webSearchConfig';
 
 export {
   AI_WEB_SEARCH_DEFAULT_ENDPOINT,
+  AI_WEB_SEARCH_LEGACY_NATIVE_NOTICE,
+  migrateLegacyWebSearchConfig,
   normalizeWebSearchEndpoint,
   type AIWebSearchConfig,
+  type AIWebSearchConfigReadResult,
   type AIWebSearchProviderKind,
 };
 
@@ -225,7 +234,7 @@ const buildAnswerFromResults = (query: string, results: AIWebSearchRawResult[]):
 };
 
 export interface AIWebSearchService {
-  readConfig: () => AIWebSearchConfig;
+  readConfig: () => AIWebSearchConfigReadResult;
   saveConfig: (config: AIWebSearchConfig) => AIWebSearchConfig;
   runSearch: (
     query: string,
@@ -249,8 +258,29 @@ export const createAIWebSearchService = (
   const secretStore = deps.secretStore ?? null;
   const now = deps.now ?? (() => new Date().toISOString());
 
-  const readConfig = (): AIWebSearchConfig =>
-    normalizeWebSearchConfig(deps.configStore?.get(CONFIG_STORE_KEY));
+  const readConfig = (): AIWebSearchConfigReadResult => {
+    const rawConfig = deps.configStore?.get(CONFIG_STORE_KEY);
+    const normalized = normalizeWebSearchConfig(rawConfig);
+    const invalidEndpoint = extractInvalidWebSearchEndpoint(rawConfig);
+    const legacyNative = isLegacyNativeWebSearchProvider(normalized.provider);
+    if (!invalidEndpoint && !legacyNative) {
+      return normalized;
+    }
+    return {
+      ...normalized,
+      ...(invalidEndpoint
+        ? {
+            invalidEndpoint: invalidEndpoint.rawEndpoint,
+            invalidEndpointError: invalidEndpoint.message,
+          }
+        : {}),
+      ...(legacyNative
+        ? {
+            legacyProviderNotice: AI_WEB_SEARCH_LEGACY_NATIVE_NOTICE,
+          }
+        : {}),
+    };
+  };
 
   const tavilySearch = async (
     query: string,
@@ -269,8 +299,19 @@ export const createAIWebSearchService = (
       );
     }
 
-    const apiKey = secretStore.readSearchApiKey();
+    const keySnapshot = typeof secretStore.readSearchApiKeySnapshot === 'function'
+      ? secretStore.readSearchApiKeySnapshot()
+      : undefined;
+    const apiKey = keySnapshot?.apiKey ?? secretStore.readSearchApiKey();
     if (!apiKey) {
+      if (keySnapshot?.status?.decryptFailed) {
+        return buildErrorSearchResult(
+          'unavailable',
+          'missing-api-key',
+          false,
+          '已保存的联网搜索密钥暂时无法解密读取，请在设置中重新填写或清除后重填。',
+        );
+      }
       return buildErrorSearchResult(
         'unavailable',
         'missing-api-key',
@@ -369,22 +410,16 @@ export const createAIWebSearchService = (
       }
       const isTimeout = error instanceof Error
         && (error.name === 'TimeoutError' || error.name === 'AbortError' || error.message === 'timeout');
-      const isByteString = error instanceof Error && /ByteString/i.test(error.message);
-      const code: AIAssistantParseErrorCode = isTimeout
-        ? 'timeout'
-        : isByteString
-          ? 'bad-request'
-          : 'network';
-      const message = isByteString
-        ? '联网搜索密钥包含非英文/非法字符，请在设置中重新填写。'
-        : toUserFriendlyErrorMessage(
-          formatSafeErrorSnippet(
-            error instanceof Error ? error.message : String(error ?? ''),
-            [apiKey],
-          ),
-          '联网搜索请求失败，请检查网络连接后重试。',
-        );
-      return buildErrorSearchResult('error', code, !isByteString, message);
+      const code: AIAssistantParseErrorCode = isTimeout ? 'timeout' : 'network';
+      // Tavily api_key 位于 JSON 请求体而非 HTTP 请求头，不得将 ByteString 等底层请求错误误归因给密钥字符。
+      const message = toUserFriendlyErrorMessage(
+        formatSafeErrorSnippet(
+          error instanceof Error ? error.message : String(error ?? ''),
+          [apiKey],
+        ),
+        '联网搜索请求失败，请检查网络连接后重试。',
+      );
+      return buildErrorSearchResult('error', code, true, message);
     } finally {
       linked.dispose();
     }
@@ -467,20 +502,13 @@ export const createAIWebSearchService = (
           }
 
           const rawConfig = deps.configStore?.get(CONFIG_STORE_KEY);
-          const rawEndpoint = (
-            rawConfig
-            && typeof rawConfig === 'object'
-            && !Array.isArray(rawConfig)
-            && typeof (rawConfig as { endpoint?: unknown }).endpoint === 'string'
-          )
-            ? (rawConfig as { endpoint: string }).endpoint.trim()
-            : '';
-          if (rawEndpoint && !normalizeWebSearchEndpoint(rawEndpoint)) {
+          const invalidEndpoint = extractInvalidWebSearchEndpoint(rawConfig);
+          if (invalidEndpoint) {
             return buildErrorSearchResult(
               'error',
               'bad-request',
               false,
-              '自定义联网搜索服务地址无效，请填写有效的 HTTPS 网址。',
+              invalidEndpoint.message || AI_WEB_SEARCH_INVALID_ENDPOINT_MESSAGE,
             );
           }
 
@@ -496,12 +524,12 @@ export const createAIWebSearchService = (
           }
 
           if (config.provider === 'native') {
-            // provider 原生搜索工具面尚未接入（无对应 provider 端点实现），如实返回结构化不可用。
+            // provider 原生搜索工具面尚未接入（无对应 provider 端点实现），如实返回结构化不可用并指引重新保存切换。
             return buildErrorSearchResult(
               'unavailable',
               'unknown',
               false,
-              '当前所选 AI 服务暂不支持直接联网搜索，请在设置中切换为专用搜索服务。',
+              AI_WEB_SEARCH_LEGACY_NATIVE_NOTICE,
             );
           }
 

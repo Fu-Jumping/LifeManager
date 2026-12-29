@@ -23,6 +23,15 @@ export const FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME = FOCUS_GUARD_EXPORT_DIR_NAME;
 export const FOCUS_LOCK_EXTENSION_LEGACY_EXPORT_DIR_NAME = FOCUS_GUARD_LEGACY_EXPORT_DIR_NAME;
 export const FOCUS_LOCK_EXTENSION_README_NAME = 'README-安装说明.txt';
 
+export interface ExportFocusLockExtensionResult extends FocusLockExtensionExportResult {
+  /** 目录内存在名单外个人文件或子目录时给出保留提示，绝不静默删除。 */
+  warning?: string;
+  preservedEntries?: string[];
+}
+
+/** 仅允许自动清理明确列出的历史插件文件名（绝不递归删除未知目录或用户文件）。 */
+export const KNOWN_LEGACY_EXTENSION_FILES: readonly string[] = [];
+
 export const EXTENSION_REQUIRED_FILES = [
   'manifest.json',
   'background.js',
@@ -49,7 +58,7 @@ const INSTALL_GUIDE_TEXT = [
   `- 若本机 47831–47835 这 5 个端口全部被其他软件或系统端口段占用，${APP_BRAND_NAME} 会自动回退到随机本地端口；届时请到 ${APP_BRAND_NAME}「设置 → 专注与提醒 → 专注锁定」查看当前实际端口，填入插件弹窗的「自定义本地端口」输入框后再点「保存并连接」。`,
   '',
   '更新方式：',
-  `- 升级版本重新导出时，可直接选中已有的 ${FOCUS_GUARD_EXPORT_DIR_NAME}（或旧版 ${FOCUS_GUARD_LEGACY_EXPORT_DIR_NAME}）文件夹原地覆盖更新（不会嵌套生成子文件夹，也会自动清理旧版本残留文件），随后在浏览器扩展页点击该扩展的刷新图标即可生效。`,
+  `- 升级版本重新导出时，可直接选中已有的 ${FOCUS_GUARD_EXPORT_DIR_NAME}（或旧版 ${FOCUS_GUARD_LEGACY_EXPORT_DIR_NAME}）文件夹原地覆盖更新（不会嵌套生成子文件夹，仅更新插件自身文件并保留文件夹内的其他个人文件），随后在浏览器扩展页点击该扩展的刷新图标即可生效。`,
   '',
   '安全说明：',
   '- 建议在扩展「详情」页面勾选「在无痕模式下启用」，防止无痕窗口绕过拦截。',
@@ -129,7 +138,7 @@ const resolveExportTargetDir = (selectedDir: string): string => {
 
 export const exportFocusLockExtensionBundle = async (
   deps: ExportFocusLockExtensionDeps,
-): Promise<FocusLockExtensionExportResult> => {
+): Promise<ExportFocusLockExtensionResult> => {
   try {
     const sourceDir = await resolveBundledFocusExtensionDir(
       deps.resourcesPath,
@@ -185,23 +194,38 @@ export const exportFocusLockExtensionBundle = async (
       'utf8',
     );
 
-    // 清理目标目录中不再属于预期清单的陈旧文件（保留目录本身，避免 Windows 资源管理器或浏览器占用报错）
+    // 仅清理明确列出的已知历史插件文件；严禁递归删除名单外的用户个人文件或子目录。
     const expectedLowerNames = new Set<string>([
       ...EXTENSION_REQUIRED_FILES.map((name) => name.toLowerCase()),
       FOCUS_LOCK_EXTENSION_README_NAME.toLowerCase(),
     ]);
+    const legacyFileLowerNames = new Set<string>(
+      KNOWN_LEGACY_EXTENSION_FILES.map((name) => name.toLowerCase()),
+    );
+    const preservedEntries: string[] = [];
     const existingEntries = await fs.readdir(targetDir, { withFileTypes: true });
     for (const entry of existingEntries) {
-      if (!expectedLowerNames.has(entry.name.toLowerCase())) {
-        await fs.rm(path.join(targetDir, entry.name), { recursive: true, force: true });
+      const lowerName = entry.name.toLowerCase();
+      if (expectedLowerNames.has(lowerName)) {
+        continue;
       }
+      if (legacyFileLowerNames.has(lowerName) && entry.isFile()) {
+        await fs.rm(path.join(targetDir, entry.name), { force: true });
+        continue;
+      }
+      preservedEntries.push(entry.name);
     }
+
+    const warning = preservedEntries.length > 0
+      ? `已更新插件文件，并保留了文件夹内的 ${preservedEntries.length} 个其他条目（未删除）：${preservedEntries.join('、')}`
+      : undefined;
 
     void deps.shell.openPath(targetDir).catch(() => undefined);
 
     return {
       ok: true,
       exportedDir: targetDir,
+      ...(warning ? { warning, preservedEntries } : {}),
     };
   } catch (error) {
     return {

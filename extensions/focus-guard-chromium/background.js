@@ -444,10 +444,11 @@ export const createFocusGuardBackground = ({
     }
 
     const version = chromeApi.runtime.getManifest().version;
+    const sentRuleCount = sessionState.activeRuleCount;
     const heartbeatBody = {
       extensionVersion: version,
       incognitoAllowed,
-      activeRuleCount: sessionState.activeRuleCount,
+      activeRuleCount: sentRuleCount,
     };
 
     const handleHeartbeatSuccess = async (port, result) => {
@@ -461,6 +462,15 @@ export const createFocusGuardBackground = ({
       const ruleApply = await applyRulesFromState(lockState);
       if (Boolean(lockState.enforcing) && (!wasEnforcing || ruleApply.updated)) {
         await scanAndEnforceOpenTabs(lockState);
+      }
+
+      // 规则数变化后立刻补发一次心跳上报最新 activeRuleCount，避免桌面端滞后一拍（5s）。
+      if (ruleApply.count !== sentRuleCount) {
+        await tryHeartbeatOnPort(port, token, {
+          extensionVersion: version,
+          incognitoAllowed,
+          activeRuleCount: ruleApply.count,
+        });
       }
 
       await chromeApi.storage.local.set({ lastPort: port });

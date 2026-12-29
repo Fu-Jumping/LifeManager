@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { AUXILIARY_WINDOW_QUERY_KEYS } from './ipcSenderGuard';
 
 export type MediaSelectionKind = 'background' | 'audio';
 
@@ -361,7 +362,7 @@ const isTrustedMainAppSenderUrl = (
     return false;
   }
 
-  if (parsed.searchParams.has('notes-export') || parsed.searchParams.has('focusFloating')) {
+  if (AUXILIARY_WINDOW_QUERY_KEYS.some((key) => parsed.searchParams.has(key))) {
     return false;
   }
 
@@ -396,7 +397,11 @@ export const isTrustedNotesExportSenderUrl = (
     return false;
   }
 
-  if (parsed.searchParams.has('focusFloating')) {
+  if (
+    AUXILIARY_WINDOW_QUERY_KEYS.some(
+      (key) => key !== 'notes-export' && parsed.searchParams.has(key),
+    )
+  ) {
     return false;
   }
 

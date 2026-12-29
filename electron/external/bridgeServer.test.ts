@@ -1241,10 +1241,14 @@ describe('createHeadlessBridgeLifecycle', () => {
     }
   });
 
-  it('EXT-6: allows non-R3 dryRun previews under read/write_r1 scopes while keeping R3 and group restrictions blocked', async () => {
+  it('EXT-6 & AI-097: allows non-R3 dryRun previews under write_r1 scope while blocking read dryRun, R3, and group violations', async () => {
     const userDataDir = makeTempDir();
     const authManager = createBridgeAuthManager();
-    const { token: readToken } = authManager.issueClientToken('claude', {
+    const { token: writeR1Token } = authManager.issueClientToken('claude', {
+      scope: 'write_r1',
+      allowedGroups: ['core'],
+    });
+    const { token: readToken } = authManager.issueClientToken('workbuddy', {
       scope: 'read',
       allowedGroups: ['core'],
     });
@@ -1273,14 +1277,14 @@ describe('createHeadlessBridgeLifecycle', () => {
     });
     const started = await server.start();
     try {
-      // Non-R3 write tool with dryRun: true under read scope -> allowed
+      // Non-R3 write tool with dryRun: true under write_r1 scope -> allowed
       const dryRunRes = await sendRawHttpRequest({
         port: started.port,
         method: 'POST',
         path: '/v1/tools/call',
         headers: {
           Host: `127.0.0.1:${started.port}`,
-          Authorization: `Bearer ${readToken}`,
+          Authorization: `Bearer ${writeR1Token}`,
           'Content-Type': 'application/json',
           'X-LM-Client-Id': 'claude',
         },
@@ -1293,6 +1297,26 @@ describe('createHeadlessBridgeLifecycle', () => {
       expect(dryRunRes.statusCode).toBe(200);
       expect(executeTool).toHaveBeenCalledTimes(1);
 
+      // AI-097: read scope dryRun on write tool -> 403 SCOPE_INSUFFICIENT
+      const readDryRunRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${readToken}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'workbuddy',
+        },
+        body: JSON.stringify({
+          toolName: 'task.create',
+          args: { title: '只读预览拦截', planDate: '2026-12-20' },
+          context: { dryRun: true },
+        }),
+      });
+      expect(readDryRunRes.statusCode).toBe(403);
+      expect(JSON.parse(readDryRunRes.body)).toMatchObject({ errorCode: 'SCOPE_INSUFFICIENT' });
+
       // R3 tool even with dryRun: true -> still 403 R3_FORBIDDEN
       const r3DryRunRes = await sendRawHttpRequest({
         port: started.port,
@@ -1300,7 +1324,7 @@ describe('createHeadlessBridgeLifecycle', () => {
         path: '/v1/tools/call',
         headers: {
           Host: `127.0.0.1:${started.port}`,
-          Authorization: `Bearer ${readToken}`,
+          Authorization: `Bearer ${writeR1Token}`,
           'Content-Type': 'application/json',
           'X-LM-Client-Id': 'claude',
         },
@@ -1320,7 +1344,7 @@ describe('createHeadlessBridgeLifecycle', () => {
         path: '/v1/tools/call',
         headers: {
           Host: `127.0.0.1:${started.port}`,
-          Authorization: `Bearer ${readToken}`,
+          Authorization: `Bearer ${writeR1Token}`,
           'Content-Type': 'application/json',
           'X-LM-Client-Id': 'claude',
         },
@@ -1446,6 +1470,74 @@ describe('createHeadlessBridgeLifecycle', () => {
       expect(res.statusCode).toBe(413);
       expect(String(res.headers.connection ?? '').toLowerCase()).toBe('close');
       expect(JSON.parse(res.body)).toMatchObject({ ok: false, errorCode: 'PAYLOAD_TOO_LARGE' });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('EXT-12: returns 400 on malformed URL, intersects allowedGroups for dual master clientIds, and uses SCOPE_INSUFFICIENT on read dryRun', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    authManager.updateClientPolicy('codex', { scope: 'write_r2_trusted_snapshot', allowedGroups: ['notes', 'core'] });
+    authManager.updateClientPolicy('claude', { scope: 'write_r2_trusted_snapshot', allowedGroups: ['core', 'focus'] });
+    authManager.updateClientPolicy('workbuddy', { scope: 'read' });
+
+    const executor = createStubExecutor();
+    const server = createExternalBridgeServer({
+      userDataDir,
+      authManager,
+      executor,
+    });
+    const started = await server.start();
+    try {
+      const badUrlRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'GET',
+        path: 'http://[::1',
+        headers: { Host: `127.0.0.1:${started.port}` },
+      });
+      expect(badUrlRes.statusCode).toBe(400);
+      expect(JSON.parse(badUrlRes.body)).toMatchObject({ ok: false, errorCode: 'INVALID_URL' });
+
+      // master 双 clientId：header=codex (notes,core) + body=claude (core,focus) -> 交集仅 ['core']
+      const dualRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'codex',
+        },
+        body: JSON.stringify({
+          toolName: 'notes.update_note',
+          args: { path: 'a.md', content: 'x' },
+          context: { clientId: 'claude' },
+        }),
+      });
+      expect(dualRes.statusCode).toBe(403);
+      expect(JSON.parse(dualRes.body)).toMatchObject({ ok: false, errorCode: 'GROUP_FORBIDDEN' });
+
+      // read scope dryRun 写工具统一返回 SCOPE_INSUFFICIENT
+      const dryRunRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'workbuddy',
+        },
+        body: JSON.stringify({
+          toolName: 'task.create',
+          args: { title: 'preview' },
+          context: { dryRun: true },
+        }),
+      });
+      expect(dryRunRes.statusCode).toBe(403);
+      expect(JSON.parse(dryRunRes.body)).toMatchObject({ ok: false, errorCode: 'SCOPE_INSUFFICIENT' });
     } finally {
       await server.stop();
     }

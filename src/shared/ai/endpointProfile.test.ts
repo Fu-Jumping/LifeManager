@@ -60,4 +60,24 @@ describe('resolveAIEndpointProfile', () => {
       expect(profile.warnings, `${preset.id} (${preset.defaultBaseUrl})`).toEqual([]);
     }
   });
+
+  it('LLM-08: recognizes dashscope-intl and api.z.ai and exposes regionalBaseUrls for regional presets', () => {
+    expect(
+      resolveAIEndpointProfile('dashscope-qwen', 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'),
+    ).toMatchObject({ endpointTier: 'official', warnings: [] });
+    expect(
+      resolveAIEndpointProfile('zhipu', 'https://api.z.ai/api/paas/v4'),
+    ).toMatchObject({ endpointTier: 'official', warnings: [] });
+
+    const kimi = AI_PROVIDER_PRESETS.find((item) => item.id === 'moonshot-kimi');
+    const siliconflow = AI_PROVIDER_PRESETS.find((item) => item.id === 'siliconflow');
+    expect(kimi?.regionalBaseUrls?.map((r) => r.baseUrl)).toEqual([
+      'https://api.moonshot.cn/v1',
+      'https://api.moonshot.ai/v1',
+    ]);
+    expect(siliconflow?.regionalBaseUrls?.map((r) => r.baseUrl)).toEqual([
+      'https://api.siliconflow.cn/v1',
+      'https://api.siliconflow.com/v1',
+    ]);
+  });
 });

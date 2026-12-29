@@ -1601,9 +1601,24 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     });
     expect(result.current.turnRunner.clarificationBusy).toBe(false);
 
-    // 结束澄清触发的 sendMessage
-    act(() => {
+    // 结束澄清触发的 sendMessage 并等待后台锁收敛（UV-10）
+    await act(async () => {
       result.current.turnRunner.cancelActiveRun();
+      resolveRun({
+        ok: false,
+        status: 'cancelled',
+        runId: 'run-clarify-cancel',
+        sessionId: 'sess-runner',
+        assistantMessageId: 'msg-clarify-cancel',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 1, completionTokens: 1, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+        error: { code: 'cancelled', message: 'cancelled', retryable: false },
+      });
+      await Promise.resolve();
     });
 
     // 5. (#70 #8) handleClearContext 落库后广播 AI_SURFACE_SYNC_EVENT

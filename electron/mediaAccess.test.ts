@@ -191,6 +191,19 @@ describe('media access helpers', () => {
     expect(
       isTrustedMediaSender(9, 3, {
         allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?notes-export=1&focusLockOverlay=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(3, 3, {
+        senderUrl: 'http://localhost:5173/?focusLockOverlay=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
         senderUrl: 'http://localhost:5173/?notes-export=0',
         devServerUrl: 'http://localhost:5173',
       }),

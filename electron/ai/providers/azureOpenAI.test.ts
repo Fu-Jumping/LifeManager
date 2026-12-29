@@ -90,6 +90,24 @@ describe('azure-openai provider streaming', () => {
     })).rejects.toThrow('bad-response');
   });
 
+  it('UV-12: returns an empty array for structurally valid empty Azure { data: [] } models payloads', async () => {
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+    })).resolves.toEqual([]);
+  });
+
   it('parses a Responses API event stream when streaming is enabled', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       expect(init?.headers).toMatchObject({
@@ -732,5 +750,83 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     });
     expect(capturedBodies[1]?.reasoning).toEqual({ effort: 'high' });
     expect(capturedBodies[1]?.max_output_tokens).toBe(4096);
+  });
+
+  it('LLM-06: skips /models for classic /deployments/ URLs and falls back /responses -> /chat/completions across methods', async () => {
+    const deploymentBaseUrl = 'https://res.openai.azure.com/openai/deployments/gpt4?api-version=2024-10-21';
+    const listFetch = vi.fn();
+    const providerSkipModels = createAzureOpenAIProvider({ fetchImpl: listFetch as typeof fetch });
+    await expect(
+      providerSkipModels.listModels({
+        providerPreset: 'azure-openai',
+        baseUrl: deploymentBaseUrl,
+        apiKey: 'az-key',
+        timeoutMs: 10_000,
+      }),
+    ).rejects.toThrow('手动填写部署名称');
+    expect(listFetch).not.toHaveBeenCalled();
+
+    const calledUrls: string[] = [];
+    const fallbackProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calledUrls.push(url);
+        if (url.includes('/responses')) {
+          return createJsonResponse(404, { error: { message: 'Resource not found' } });
+        }
+        return createJsonResponse(200, {
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"ok":true}' } }],
+        });
+      }) as typeof fetch,
+    });
+
+    const val = await fallbackProvider.validateConnection({
+      providerPreset: 'azure-openai',
+      baseUrl: deploymentBaseUrl,
+      model: 'gpt4',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+    });
+    expect(val.surface).toBe('chat-completions');
+
+    const parsed = await fallbackProvider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: deploymentBaseUrl,
+      model: 'gpt4',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schemaName: 'test_schema',
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
+    });
+    expect(parsed.surface).toBe('chat-completions');
+    expect(parsed.rawResult).toEqual({ ok: true });
+
+    const chat = await fallbackProvider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: deploymentBaseUrl,
+      model: 'gpt4',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+      temperature: 0.3,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(chat.surface).toBe('chat-completions');
+    expect(chat.text).toBe('{"ok":true}');
+
+    const step = await fallbackProvider.runAgentStep!({
+      providerPreset: 'azure-openai',
+      baseUrl: deploymentBaseUrl,
+      model: 'gpt4',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+    expect(step.surface).toBe('chat-completions');
+    expect(calledUrls.filter((u) => u.includes('/chat/completions'))).toHaveLength(4);
   });
 });

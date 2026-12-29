@@ -18,7 +18,15 @@ export interface IpcEventLike {
   senderFrame?: SenderFrameLike | null;
 }
 
+export const AUXILIARY_WINDOW_QUERY_KEYS = [
+  'notes-export',
+  'focusFloating',
+  'focusLockOverlay',
+] as const;
+
+export type AuxiliaryWindowQueryKey = (typeof AUXILIARY_WINDOW_QUERY_KEYS)[number];
 export type AuxiliaryWindowSenderKind = 'notes-export' | 'focus-floating' | 'focus-lock-overlay' | 'auxiliary';
+export type RendererWindowRole = 'main' | 'notes-export' | 'focus-floating' | 'focus-lock-overlay' | 'unknown';
 
 let mainWebContents: SenderLike | null = null;
 const auxiliaryWebContents = new Map<SenderLike, AuxiliaryWindowSenderKind>();
@@ -65,17 +73,89 @@ export const resetIpcSenderRegistryForTests = (): void => {
 const isSenderAlive = (sender: SenderLike | null | undefined): sender is SenderLike =>
   Boolean(sender) && (typeof sender!.isDestroyed !== 'function' || !sender!.isDestroyed());
 
-const hasAuxiliaryQueryParam = (rawUrl: string): boolean => {
+export const hasAuxiliaryWindowQueryParam = (rawUrl: string): boolean => {
   try {
     const parsed = new URL(rawUrl);
-    return (
-      parsed.searchParams.has('notes-export')
-      || parsed.searchParams.has('focusFloating')
-      || parsed.searchParams.has('focusLockOverlay')
-    );
+    return AUXILIARY_WINDOW_QUERY_KEYS.some((key) => parsed.searchParams.has(key));
   } catch {
     return true;
   }
+};
+
+const hasAuxiliaryQueryParam = hasAuxiliaryWindowQueryParam;
+
+export const resolveAuxiliaryWindowKindFromUrl = (
+  rawUrl: string | null | undefined,
+): Exclude<AuxiliaryWindowSenderKind, 'auxiliary'> | null => {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const matches = AUXILIARY_WINDOW_QUERY_KEYS.filter((key) => parsed.searchParams.has(key));
+  if (matches.length !== 1) {
+    return null;
+  }
+  const matchedKey = matches[0]!;
+  const values = parsed.searchParams.getAll(matchedKey);
+  if (values.length !== 1 || values[0] !== '1') {
+    return null;
+  }
+  if (matchedKey === 'notes-export') return 'notes-export';
+  if (matchedKey === 'focusFloating') return 'focus-floating';
+  return 'focus-lock-overlay';
+};
+
+export const isAuxiliaryWindowUrl = (rawUrl: string | null | undefined): boolean => {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return false;
+  }
+  return hasAuxiliaryWindowQueryParam(rawUrl);
+};
+
+/**
+ * 解析窗口发送方角色，用于按角色裁剪 db:read 与主进程广播（fail-closed）。
+ */
+export const resolveWindowSenderRole = (
+  sender: SenderLike | null | undefined,
+): RendererWindowRole => {
+  if (!isSenderAlive(sender)) {
+    return 'unknown';
+  }
+  const registeredAux = auxiliaryWebContents.get(sender);
+  if (registeredAux) {
+    return registeredAux === 'auxiliary' ? 'unknown' : registeredAux;
+  }
+  if (isSenderAlive(mainWebContents) && sender === mainWebContents) {
+    if (typeof sender.getURL !== 'function') {
+      return 'main';
+    }
+    const rawUrl = sender.getURL();
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      return 'unknown';
+    }
+    return hasAuxiliaryQueryParam(rawUrl) ? 'unknown' : 'main';
+  }
+  if (typeof sender.getURL !== 'function') {
+    return 'unknown';
+  }
+  const rawUrl = sender.getURL();
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return 'unknown';
+  }
+  const auxKind = resolveAuxiliaryWindowKindFromUrl(rawUrl);
+  if (auxKind) {
+    return auxKind;
+  }
+  if (hasAuxiliaryQueryParam(rawUrl)) {
+    return 'unknown';
+  }
+  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets();
+  return isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths) ? 'main' : 'unknown';
 };
 
 const assertTopLevelSenderFrame = (

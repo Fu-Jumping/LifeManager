@@ -304,3 +304,140 @@ export const buildToolWireNameCodec = (
     },
   };
 };
+
+const STRICT_UNSUPPORTED_SCHEMA_KEYWORDS = new Set([
+  'minItems',
+  'maxItems',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'uniqueItems',
+  'default',
+]);
+
+export interface AdaptToolSchemaOptions {
+  strict?: boolean;
+  stripUnsupportedKeywords?: boolean;
+  allowNullableUnion?: boolean;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const adaptSchemaNode = (
+  node: unknown,
+  options: AdaptToolSchemaOptions,
+  state: { hasOpenObject: boolean },
+  seen = new WeakSet<object>(),
+): unknown => {
+  if (Array.isArray(node)) {
+    return node.map((item) => adaptSchemaNode(item, options, state, seen));
+  }
+  if (!isRecord(node) || seen.has(node)) {
+    return node;
+  }
+  seen.add(node);
+
+  try {
+    const strict = options.strict === true;
+    const stripKeywords = options.stripUnsupportedKeywords === true || strict;
+    const allowNullableUnion = options.allowNullableUnion !== false;
+    const adapted: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(node)) {
+      if (stripKeywords && STRICT_UNSUPPORTED_SCHEMA_KEYWORDS.has(key)) {
+        continue;
+      }
+      if (key === 'type' && Array.isArray(value) && !allowNullableUnion) {
+        const types = value.filter((item): item is string => typeof item === 'string');
+        const nonNullTypes = types.filter((item) => item !== 'null');
+        if (nonNullTypes.length === 1 && types.includes('null')) {
+          adapted.anyOf = [{ type: nonNullTypes[0] }, { type: 'null' }];
+        } else if (nonNullTypes.length === 1) {
+          adapted.type = nonNullTypes[0];
+        } else if (nonNullTypes.length > 1) {
+          adapted.anyOf = types.map((t) => ({ type: t }));
+        } else {
+          adapted.type = value;
+        }
+        continue;
+      }
+      if (key === 'properties' && isRecord(value)) {
+        const nextProps: Record<string, unknown> = {};
+        for (const [propName, propSchema] of Object.entries(value)) {
+          nextProps[propName] = adaptSchemaNode(propSchema, options, state, seen);
+        }
+        adapted.properties = nextProps;
+        continue;
+      }
+      if (key === 'items') {
+        adapted.items = adaptSchemaNode(value, options, state, seen);
+        continue;
+      }
+      if ((key === 'anyOf' || key === 'oneOf' || key === 'allOf') && Array.isArray(value)) {
+        adapted[key] = value.map((item) => adaptSchemaNode(item, options, state, seen));
+        continue;
+      }
+      adapted[key] = value;
+    }
+
+    const nodeType = adapted.type;
+    const isObjectNode = nodeType === 'object'
+      || (Array.isArray(nodeType) && nodeType.includes('object'));
+    if (isObjectNode) {
+      const hasProperties = isRecord(adapted.properties);
+      if (!hasProperties && strict) {
+        state.hasOpenObject = true;
+      }
+    }
+
+    return adapted;
+  } finally {
+    seen.delete(node);
+  }
+};
+
+/**
+ * 按目标服务商能力在发送边界裁剪工具 JSON Schema（不修改原始冻结定义及 schemaHash）：
+ * - 严格模式下移除 `minItems`/`minimum`/`maximum` 等易引发 400 的校验约束；
+ * - 若存在无 `properties` 的自由对象节点（如 `recurringRule`），自动降级取消 `strict: true` 防止误拒合法字段；
+ * - 当 `allowNullableUnion: false` 时，将 `type: ['string', 'null']` 转为 `anyOf`。
+ */
+export const adaptToolSchemaForProvider = (
+  parameters: Record<string, unknown>,
+  options: AdaptToolSchemaOptions = {},
+): { parameters: Record<string, unknown>; strictCompatible: boolean } => {
+  const state = { hasOpenObject: false };
+  const adapted = adaptSchemaNode(parameters, options, state);
+  return {
+    parameters: isRecord(adapted) ? adapted : {},
+    strictCompatible: !state.hasOpenObject,
+  };
+};
+
+export const adaptToolDefinitionForProvider = (
+  tool: AgentToolDefinition,
+  options: {
+    allowStrictToolSchema: boolean;
+    stripUnsupportedKeywords?: boolean;
+    allowNullableUnion?: boolean;
+  },
+): { parameters: Record<string, unknown>; strict?: boolean } => {
+  const useStrict = options.allowStrictToolSchema && tool.strict === true;
+  const adapted = adaptToolSchemaForProvider(tool.parameters, {
+    strict: useStrict,
+    stripUnsupportedKeywords: options.stripUnsupportedKeywords ?? useStrict,
+    allowNullableUnion: options.allowNullableUnion ?? true,
+  });
+  const effectiveStrict = useStrict && adapted.strictCompatible
+    ? true
+    : (options.allowStrictToolSchema && tool.strict === false ? false : undefined);
+  return {
+    parameters: adapted.parameters,
+    ...(effectiveStrict !== undefined ? { strict: effectiveStrict } : {}),
+  };
+};

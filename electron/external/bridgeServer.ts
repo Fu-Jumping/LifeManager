@@ -22,6 +22,7 @@ import {
 import {
   createBridgeAuthManager,
   extractBearerToken,
+  intersectAllowedGroups,
   isAllowedLoopbackHost,
   isForbiddenBrowserOrigin,
   narrowBridgeScope,
@@ -467,15 +468,21 @@ export function createExternalBridgeServer(
       return rechecked;
     }
     const narrowedScope = narrowBridgeScope(baseAuth.scope, rechecked.scope);
+    const mergedAllowedGroups = intersectAllowedGroups(
+      baseAuth.allowedGroups,
+      rechecked.allowedGroups,
+    );
     if (baseAuth.clientId !== 'external') {
       return {
         ...baseAuth,
         scope: narrowedScope,
+        allowedGroups: mergedAllowedGroups,
       };
     }
     return {
       ...rechecked,
       scope: narrowedScope,
+      allowedGroups: mergedAllowedGroups,
     };
   };
 
@@ -530,7 +537,17 @@ function applyFocusLockCorsHeaders(
       return;
     }
 
-    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      sendJson(res, 400, {
+        ok: false,
+        errorCode: 'INVALID_URL',
+        errorMessage: 'Malformed request URL.',
+      });
+      return;
+    }
     const pathname = parsedUrl.pathname;
     const method = (req.method ?? 'GET').toUpperCase();
 
@@ -756,14 +773,18 @@ function applyFocusLockCorsHeaders(
         return;
       }
 
-      if (!isDryRun && !isAllowedByBridgeScope(riskLevel, effectiveScope)) {
+      const isReadDryRunWrite =
+        isDryRun && effectiveScope === 'read' && (riskLevel === 'R1' || riskLevel === 'R2');
+      if (isReadDryRunWrite || (!isDryRun && !isAllowedByBridgeScope(riskLevel, effectiveScope))) {
         sendJson(res, 403, {
           ok: false,
           toolName,
           riskLevel,
           undoAvailable: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: `Scope "${effectiveScope}" does not permit ${riskLevel} tool "${toolName}".`,
+          errorCode: isReadDryRunWrite ? 'SCOPE_INSUFFICIENT' : 'SCOPE_FORBIDDEN',
+          errorMessage: isReadDryRunWrite
+            ? `Scope "${effectiveScope}" does not permit dry-run for ${riskLevel} tool "${toolName}".`
+            : `Scope "${effectiveScope}" does not permit ${riskLevel} tool "${toolName}".`,
         });
         return;
       }

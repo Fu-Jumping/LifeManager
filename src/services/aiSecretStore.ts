@@ -1,24 +1,31 @@
 import type {
+  AISecretEndpointBinding,
   AISecretStatus,
-  AISecretValueSnapshot,
 } from '../shared/ai/providerTypes';
 
+export type AISecretStatusWithMeta = AISecretStatus & {
+  maskedHint?: string;
+  presetStatuses?: Record<string, AISecretStatusWithMeta>;
+};
+
 export interface AISecretStore {
-  readStatus: () => Promise<AISecretStatus>;
-  read: () => Promise<AISecretValueSnapshot>;
-  save: (apiKey: string) => Promise<AISecretStatus>;
-  clear: () => Promise<AISecretStatus>;
+  readStatus: () => Promise<AISecretStatusWithMeta>;
+  save: (
+    apiKey: string,
+    binding?: AISecretEndpointBinding | null,
+  ) => Promise<AISecretStatusWithMeta>;
+  clear: () => Promise<AISecretStatusWithMeta>;
 }
 
 export const AI_SECRET_STATUS_CHANGED_EVENT = 'lifemanager:ai-secret-status-changed';
 
-const dispatchAISecretStatusChanged = (status: AISecretStatus): void => {
+const dispatchAISecretStatusChanged = (status: AISecretStatusWithMeta): void => {
   if (typeof window === 'undefined') {
     return;
   }
 
   window.dispatchEvent(
-    new CustomEvent<AISecretStatus>(AI_SECRET_STATUS_CHANGED_EVENT, {
+    new CustomEvent<AISecretStatusWithMeta>(AI_SECRET_STATUS_CHANGED_EVENT, {
       detail: status,
     }),
   );
@@ -30,21 +37,16 @@ export const createAISecretStore = (): AISecretStore => ({
       throw new Error('aiSecretReadStatus is unavailable');
     }
 
-    return window.electronAPI.aiSecretReadStatus();
+    return await window.electronAPI.aiSecretReadStatus() as AISecretStatusWithMeta;
   },
-  read: async () => {
-    if (!window.electronAPI?.aiSecretRead) {
-      throw new Error('aiSecretRead is unavailable');
-    }
-
-    return window.electronAPI.aiSecretRead();
-  },
-  save: async (apiKey) => {
+  save: async (apiKey, binding) => {
     if (!window.electronAPI?.aiSecretSave) {
       throw new Error('aiSecretSave is unavailable');
     }
 
-    const nextStatus = await window.electronAPI.aiSecretSave(apiKey);
+    const nextStatus = (binding !== undefined
+      ? await window.electronAPI.aiSecretSave(apiKey, binding)
+      : await window.electronAPI.aiSecretSave(apiKey)) as AISecretStatusWithMeta;
     dispatchAISecretStatusChanged(nextStatus);
     return nextStatus;
   },
@@ -53,7 +55,7 @@ export const createAISecretStore = (): AISecretStore => ({
       throw new Error('aiSecretClear is unavailable');
     }
 
-    const nextStatus = await window.electronAPI.aiSecretClear();
+    const nextStatus = await window.electronAPI.aiSecretClear() as AISecretStatusWithMeta;
     dispatchAISecretStatusChanged(nextStatus);
     return nextStatus;
   },

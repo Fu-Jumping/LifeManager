@@ -10,15 +10,28 @@ export interface BalancedJsonSlice {
   endIndex: number;
 }
 
-const OUTER_MARKDOWN_FENCE_REGEX = /^```(?:jsonc|json|xml)?\s*([\s\S]*?)\s*```$/i;
+const OUTER_MARKDOWN_FENCE_REGEX = /^```(?:jsonc|json|xml)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i;
+const OUTER_MARKDOWN_FENCE_INLINE_REGEX = /^```(?:jsonc|json|xml)?\s*([\s\S]*?)\s*```$/i;
 
 /**
  * 剥离单层外包 Markdown 代码围栏（如 ```json ... ``` 或 ```xml ... ```）。
+ * 优先匹配最外层成对围栏，避免 JSON 字符串值内嵌 ``` 时被非贪婪正则提前截断。
  */
 export const stripOuterMarkdownFence = (text: string): string => {
   const trimmed = text.trim();
-  const fencedMatch = trimmed.match(OUTER_MARKDOWN_FENCE_REGEX);
-  return fencedMatch?.[1] ? fencedMatch[1].trim() : trimmed;
+  const outerLineMatch = trimmed.match(OUTER_MARKDOWN_FENCE_REGEX);
+  if (outerLineMatch?.[1] !== undefined) {
+    return outerLineMatch[1].trim();
+  }
+  const fencedMatch = trimmed.match(OUTER_MARKDOWN_FENCE_INLINE_REGEX);
+  if (!fencedMatch?.[1]) {
+    return trimmed;
+  }
+  const inner = fencedMatch[1].trim();
+  if (inner.includes('```')) {
+    return trimmed;
+  }
+  return inner;
 };
 
 /**
@@ -525,6 +538,7 @@ export const extractJsonCandidates = (text: string, maxCandidates = 24): string[
  * 宽松解析任意 JSON 值（对象或数组）：先尝试直解，失败后按优先级遍历 `extractJsonCandidates`。
  */
 export const parseJsonLenient = (rawText: string): unknown => {
+  const trimmedRaw = rawText.trim();
   const candidate = stripOuterMarkdownFence(rawText);
   if (!candidate) {
     throw new Error('Empty JSON content');
@@ -537,15 +551,18 @@ export const parseJsonLenient = (rawText: string): unknown => {
     directError = error;
   }
 
-  const candidates = extractJsonCandidates(candidate);
-  for (const item of candidates) {
-    if (item === candidate) {
-      continue;
-    }
-    try {
-      return JSON.parse(item);
-    } catch {
-      // 跳过说明文字中的非 JSON 片段（如 {占位符}），继续尝试下一个候选。
+  const scanSources = candidate !== trimmedRaw ? [candidate, trimmedRaw] : [candidate];
+  for (const source of scanSources) {
+    const candidates = extractJsonCandidates(source);
+    for (const item of candidates) {
+      if (item === candidate) {
+        continue;
+      }
+      try {
+        return JSON.parse(item);
+      } catch {
+        // 跳过说明文字中的非 JSON 片段（如 {占位符}），继续尝试下一个候选。
+      }
     }
   }
 
@@ -558,6 +575,7 @@ export const parseJsonLenient = (rawText: string): unknown => {
  * （允许跳过双份粘连 JSON 后半段或说明文案占位符，但严禁把截断外层对象内部的嵌套子对象当成外层参数返回）。
  */
 export const parseJsonObjectLenient = (rawText: string): unknown => {
+  const trimmedRaw = rawText.trim();
   const candidate = stripOuterMarkdownFence(rawText);
   if (!candidate) {
     throw new Error('Empty JSON object');
@@ -570,30 +588,33 @@ export const parseJsonObjectLenient = (rawText: string): unknown => {
     directError = error;
   }
 
-  const scan = scanBalancedJsonSpans(candidate, 0, {
-    maxTopLevelSpans: 24,
-    maxNestedSpans: 24,
-  });
+  const scanSources = candidate !== trimmedRaw ? [candidate, trimmedRaw] : [candidate];
+  for (const source of scanSources) {
+    const scan = scanBalancedJsonSpans(source, 0, {
+      maxTopLevelSpans: 24,
+      maxNestedSpans: 24,
+    });
 
-  // 合并合法的 `{...}` 候选（按原文位置升序，严格过滤掉位于未闭合外层 JSON 根内部的嵌套子对象）。
-  const objectSpans = [...scan.topLevelSpans, ...scan.nestedSpans]
-    .filter(
-      (span) =>
-        span.opener === '{'
-        && !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart),
-    )
-    .sort((left, right) => left.startIndex - right.startIndex);
+    // 合并合法的 `{...}` 候选（按原文位置升序，严格过滤掉位于未闭合外层 JSON 根内部的嵌套子对象）。
+    const objectSpans = [...scan.topLevelSpans, ...scan.nestedSpans]
+      .filter(
+        (span) =>
+          span.opener === '{'
+          && !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart),
+      )
+      .sort((left, right) => left.startIndex - right.startIndex);
 
-  let attempts = 0;
-  for (const slice of objectSpans) {
-    if (attempts >= 24) {
-      break;
-    }
-    attempts += 1;
-    try {
-      return JSON.parse(slice.candidate);
-    } catch {
-      // 继续寻找下一个合法的配平对象
+    let attempts = 0;
+    for (const slice of objectSpans) {
+      if (attempts >= 24) {
+        break;
+      }
+      attempts += 1;
+      try {
+        return JSON.parse(slice.candidate);
+      } catch {
+        // 继续寻找下一个合法的配平对象
+      }
     }
   }
 

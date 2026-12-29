@@ -390,6 +390,9 @@ export const buildSessionRules = (state, blockedPageUrl) => {
   }
 
   // 2. 学习例外路径（最高业务优先级，允许在拦截整站的同时放行指定课程/文档页）
+  // 注意：Chrome MV3 DNR urlFilter 按字面子串匹配，对带多个查询参数的网址存在参数顺序敏感限制
+  // （例如 ?a=1&v=AbCdEf 与 ?v=AbCdEf&a=1）；重排参数后的精确放行/拦截由 background.js 依赖
+  // evaluateUrlAgainstLockState（基于 URLSearchParams 忽略参数顺序）扫描标签页与 SPA 路由兜底完成。
   for (const { parsed } of enabledExceptions) {
     const urlFilter = `||${parsed.normalized}^`;
     rules.push({

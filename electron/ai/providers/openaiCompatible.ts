@@ -24,6 +24,7 @@ import type {
   AgentStepSuccess,
 } from '../agentToolTypes';
 import {
+  adaptToolDefinitionForProvider,
   buildToolWireNameCodec,
   freezeToolDefinitions,
   stripForeignProviderMeta,
@@ -98,11 +99,26 @@ export {
   type StreamTimeoutOptions,
 } from './httpTransport';
 
-const getSurfacePath = (
+export const getSurfacePath = (
   surface: AIValidationSurface,
 ): string => (surface === 'responses' ? '/responses' : '/chat/completions');
 
-const buildValidationBody = (
+const buildEndpointCacheKey = (
+  providerPreset: ProviderParseRequest['providerPreset'],
+  baseUrl: string,
+): string => `${providerPreset}::${baseUrl.trim().replace(/\/+$/, '').toLowerCase()}`;
+
+export const isStreamOptionsUnsupportedHttpError = (error: unknown): boolean => {
+  if (!(error instanceof ProviderValidationHttpError)) {
+    return false;
+  }
+  if (error.statusCode !== 400 && error.statusCode !== 422) {
+    return false;
+  }
+  return /stream_options|include_usage/i.test(error.message);
+};
+
+export const buildValidationBody = (
   surface: AIValidationSurface,
   model: string,
 ): Record<string, unknown> => (
@@ -168,11 +184,31 @@ const shouldDisableSiliconFlowEnableThinking = (
   }
 
   const normalizedModel = model.trim().toLowerCase();
-  if (/(?:r1|reasoner|qwq)/.test(normalizedModel)) {
+  if (/(?:r1|reasoner|qwq|thinking)/.test(normalizedModel)) {
     return false;
   }
   return /(?:qwen3|glm[-_/. ]?(?:4\.[567]|5)|kimi|seed-oss|deepseek)/i.test(normalizedModel);
 };
+
+const resolveThinkingBudgetForEffort = (
+  effort: AIExplicitReasoningEffort,
+): number | undefined => {
+  if (effort === 'low') {
+    return 2048;
+  }
+  if (effort === 'medium') {
+    return 8192;
+  }
+  return undefined;
+};
+
+export const shouldOmitTemperature = (
+  providerPreset: ProviderParseRequest['providerPreset'],
+  profile: AgentModelToolProfile,
+  isThinkingActive: boolean,
+): boolean =>
+  isThinkingActive
+  || ((providerPreset === 'openai' || providerPreset === 'azure-openai') && profile.supportsReasoningEffort);
 
 export const resolveProviderReasoningExtras = (
   providerPreset: ProviderParseRequest['providerPreset'],
@@ -189,12 +225,36 @@ export const resolveProviderReasoningExtras = (
     : null;
 
   if (profile.supportsDashscopeEnableThinking) {
-    return explicitReasoningEffort
-      ? {
-          chatExtras: { enable_thinking: true },
-          responsesExtras: { enable_thinking: true },
-        }
-      : { chatExtras: {}, responsesExtras: {} };
+    if (!explicitReasoningEffort) {
+      return { chatExtras: {}, responsesExtras: {} };
+    }
+    const thinkingBudget = resolveThinkingBudgetForEffort(explicitReasoningEffort);
+    // enable_thinking 与 thinking_budget 属于 chat-completions 参数，绝不混入 /responses。
+    return {
+      chatExtras: {
+        enable_thinking: true,
+        ...(thinkingBudget !== undefined ? { thinking_budget: thinkingBudget } : {}),
+      },
+      responsesExtras: {},
+    };
+  }
+
+  if (providerPreset === 'siliconflow' && explicitReasoningEffort) {
+    const thinkingBudget = resolveThinkingBudgetForEffort(explicitReasoningEffort);
+    return {
+      chatExtras: {
+        enable_thinking: true,
+        ...(thinkingBudget !== undefined ? { thinking_budget: thinkingBudget } : {}),
+      },
+      responsesExtras: {},
+    };
+  }
+
+  if (profile.supportsThinkingToggle && explicitReasoningEffort) {
+    return {
+      chatExtras: { thinking: { type: 'enabled' } },
+      responsesExtras: {},
+    };
   }
 
   const canSendReasoningEffort = profile.supportsReasoningEffort && explicitReasoningEffort !== null;
@@ -217,7 +277,39 @@ export const resolveProviderReasoningExtras = (
   };
 };
 
-const buildParseBody = (
+const hasDetailedJsonSchema = (schema: Record<string, unknown>): boolean => {
+  if (!schema || typeof schema !== 'object') {
+    return false;
+  }
+  const keys = Object.keys(schema);
+  if (keys.length === 0) {
+    return false;
+  }
+  return keys.length > 1
+    || 'properties' in schema
+    || 'required' in schema
+    || 'items' in schema
+    || 'enum' in schema
+    || 'oneOf' in schema
+    || 'anyOf' in schema
+    || 'allOf' in schema;
+};
+
+const appendSchemaConstraintToSystemPrompt = (
+  systemPrompt: string,
+  schemaName: string,
+  schema: Record<string, unknown>,
+): string => {
+  if (!hasDetailedJsonSchema(schema)) {
+    return systemPrompt;
+  }
+  const schemaJson = JSON.stringify(schema);
+  const label = schemaName.trim() ? `（名称：${schemaName.trim()}）` : '';
+  const constraint = `JSON Schema${label}：\n${schemaJson}`;
+  return systemPrompt.trim() ? `${systemPrompt}\n\n${constraint}` : constraint;
+};
+
+export const buildParseBody = (
   surface: AIValidationSurface,
   request: ProviderParseRequest,
 ): Record<string, unknown> => {
@@ -235,6 +327,7 @@ const buildParseBody = (
     profile,
     isThinkingActive,
   );
+  const omitTemp = shouldOmitTemperature(request.providerPreset, profile, isThinkingActive);
   const defaultResponsesMaxTokens = isThinkingActive ? 4096 : 900;
 
   if (surface === 'responses') {
@@ -267,7 +360,14 @@ const buildParseBody = (
   return {
     model: request.model,
     messages: [
-      { role: 'system', content: request.systemPrompt },
+      {
+        role: 'system',
+        content: appendSchemaConstraintToSystemPrompt(
+          request.systemPrompt,
+          request.schemaName,
+          request.schema,
+        ),
+      },
       { role: 'user', content: request.userPrompt },
     ],
     ...(request.enableStreaming ? { stream: true } : {}),
@@ -275,12 +375,65 @@ const buildParseBody = (
       type: 'json_object',
     },
     ...chatExtras,
-    ...(profile.supportsReasoningEffort ? {} : { temperature: 0.2 }),
+    ...(omitTemp ? {} : { temperature: 0.2 }),
     max_tokens: request.maxTokens ?? (isThinkingActive ? 4096 : 900),
   };
 };
 
-const getChatSuccessMessage = (
+export const buildChatBodyForSurface = (
+  surface: AIValidationSurface,
+  request: ProviderChatRequest,
+  profile: AgentModelToolProfile,
+  isThinkingActive: boolean,
+  chatExtras: Record<string, unknown>,
+  responsesExtras: Record<string, unknown>,
+  defaultChatMaxTokens: number,
+): Record<string, unknown> => {
+  const omitTemp = shouldOmitTemperature(request.providerPreset, profile, isThinkingActive);
+  const historyMessages = request.messages.map((message) => ({
+    role: message.role,
+    content: message.content,
+  }));
+
+  if (surface === 'responses') {
+    return {
+      model: request.model,
+      input: [
+        {
+          role: 'system',
+          content: [{ type: 'input_text', text: request.systemPrompt }],
+        },
+        ...historyMessages.map((message) => ({
+          role: message.role,
+          content: [{
+            type: message.role === 'assistant' ? 'output_text' : 'input_text',
+            text: message.content,
+          }],
+        })),
+      ],
+      max_output_tokens: request.maxTokens ?? defaultChatMaxTokens,
+      ...(request.enableStreaming ? { stream: true } : {}),
+      ...responsesExtras,
+      ...(request.temperature !== undefined && !omitTemp
+        ? { temperature: request.temperature }
+        : {}),
+    };
+  }
+
+  return {
+    model: request.model,
+    messages: [
+      { role: 'system', content: request.systemPrompt },
+      ...historyMessages,
+    ],
+    ...(request.enableStreaming ? { stream: true } : {}),
+    ...chatExtras,
+    ...(omitTemp ? {} : { temperature: request.temperature ?? 0.6 }),
+    max_tokens: request.maxTokens ?? defaultChatMaxTokens,
+  };
+};
+
+export const getChatSuccessMessage = (
   providerPreset: ProviderValidationRequest['providerPreset'],
   surface: AIValidationSurface,
 ): string => {
@@ -291,7 +444,7 @@ const getChatSuccessMessage = (
   return '对话完成，但当前 endpoint 使用兼容回退链路';
 };
 
-const extractChatSurfaceMeta = async (
+export const extractChatSurfaceMeta = async (
   surface: AIValidationSurface,
   response: Response,
   externalSignal?: AbortSignal,
@@ -302,7 +455,7 @@ const extractChatSurfaceMeta = async (
     : extractChatPlainTextWithMeta(text);
 };
 
-const getSuccessMessage = (
+export const getSuccessMessage = (
   providerPreset: ProviderValidationRequest['providerPreset'],
   surface: AIValidationSurface,
   action: 'validate' | 'parse',
@@ -316,7 +469,7 @@ const getSuccessMessage = (
     : '解析完成，但当前 endpoint 使用兼容回退链路';
 };
 
-const parseStructuredResult = async (
+export const parseStructuredResult = async (
   surface: AIValidationSurface,
   response: Response,
   externalSignal?: AbortSignal,
@@ -376,7 +529,7 @@ export const isModelInherentThinkingMode = (
     return /(?:qwq|thinking)/.test(normalizedModel) || /^qwen3(?!.*instruct)/.test(normalizedModel);
   }
   if (providerPreset === 'siliconflow') {
-    return /(?:r1|reasoner|qwq)/.test(normalizedModel);
+    return /(?:r1|reasoner|qwq|thinking)/.test(normalizedModel);
   }
   if (providerPreset === 'moonshot-kimi') {
     return /(?:thinking|reason)/.test(normalizedModel);
@@ -577,30 +730,35 @@ export const buildResponsesAgentBody = (
       ?? resolveDefaultAgentStepMaxTokens(request.providerPreset, request.model, ctx.isThinkingActive),
     ...(request.enableStreaming ? { stream: true } : {}),
     ...responsesExtras,
-    ...(request.temperature !== undefined && !ctx.profile.supportsReasoningEffort
+    ...(request.temperature !== undefined
+      && !shouldOmitTemperature(request.providerPreset, ctx.profile, ctx.isThinkingActive)
       ? { temperature: request.temperature }
       : {}),
     ...(ctx.hasTools && !useXmlFallback
       ? {
-          tools: ctx.frozen.tools.map((tool) => ({
-            type: 'function',
-            name: ctx.toolWireCodec.toWireName(tool.name),
-            description: tool.description,
-            parameters: tool.parameters,
-            ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
-              ? { strict: tool.strict }
-              : {}),
-          })),
+          tools: ctx.frozen.tools.map((tool) => {
+            const adapted = adaptToolDefinitionForProvider(tool, {
+              allowStrictToolSchema: ctx.profile.allowStrictToolSchema,
+            });
+            return {
+              type: 'function',
+              name: ctx.toolWireCodec.toWireName(tool.name),
+              description: tool.description,
+              parameters: adapted.parameters,
+              ...(adapted.strict !== undefined ? { strict: adapted.strict } : {}),
+            };
+          }),
           ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
         }
       : {}),
   };
 };
 
-const buildChatAgentBody = (
+export const buildChatAgentBody = (
   request: AgentStepRequest,
   ctx: PreparedAgentStepContext,
   useXmlFallback: boolean,
+  options: { includeStreamOptions?: boolean } = {},
 ): Record<string, unknown> => {
   const { chatExtras } = buildAgentReasoningExtras(request, ctx);
   const systemText = buildAgentSystemPrompt(request.systemPrompt, ctx, useXmlFallback);
@@ -630,7 +788,11 @@ const buildChatAgentBody = (
           role: 'assistant',
           content: msg.content,
         };
-        if (ctx.profile.preserveReasoningContentInToolLoop && typeof msg.reasoningContent === 'string') {
+        if (
+          ctx.profile.preserveReasoningContentInToolLoop
+          && typeof msg.reasoningContent === 'string'
+          && msg.reasoningContent.length > 0
+        ) {
           assistantItem.reasoning_content = msg.reasoningContent;
         }
         if (ctx.profile.preserveExtraContent && msg.providerMeta?.extraContent) {
@@ -661,36 +823,44 @@ const buildChatAgentBody = (
     }
   }
 
+  const canIncludeStreamUsage =
+    options.includeStreamOptions !== false
+    && ctx.profile.supportsStreamIncludeUsage;
+  const omitTemp = shouldOmitTemperature(request.providerPreset, ctx.profile, ctx.isThinkingActive);
+
   return {
     model: request.model,
     messages: serializedMessages,
     ...(request.enableStreaming
       ? {
           stream: true,
-          ...(ctx.profile.supportsStreamIncludeUsage
+          ...(canIncludeStreamUsage
             ? { stream_options: { include_usage: true } }
             : {}),
         }
       : {}),
     ...chatExtras,
-    ...(ctx.profile.supportsReasoningEffort
+    ...(omitTemp
       ? {}
       : { temperature: request.temperature ?? 0.6 }),
     max_tokens: request.maxTokens
       ?? resolveDefaultAgentStepMaxTokens(request.providerPreset, request.model, ctx.isThinkingActive),
     ...(ctx.hasTools && !useXmlFallback
       ? {
-          tools: ctx.frozen.tools.map((tool) => ({
-            type: 'function',
-            function: {
-              name: ctx.toolWireCodec.toWireName(tool.name),
-              description: tool.description,
-              parameters: tool.parameters,
-              ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
-                ? { strict: tool.strict }
-                : {}),
-            },
-          })),
+          tools: ctx.frozen.tools.map((tool) => {
+            const adapted = adaptToolDefinitionForProvider(tool, {
+              allowStrictToolSchema: ctx.profile.allowStrictToolSchema,
+            });
+            return {
+              type: 'function',
+              function: {
+                name: ctx.toolWireCodec.toWireName(tool.name),
+                description: tool.description,
+                parameters: adapted.parameters,
+                ...(adapted.strict !== undefined ? { strict: adapted.strict } : {}),
+              },
+            };
+          }),
           ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
         }
       : {}),
@@ -710,11 +880,22 @@ export const isNativeToolUnsupportedHttpError = (
   }
 
   const message = error.message.toLowerCase();
-  const mentionsToolFeature = /(?:tools?|function(?:_call(?:ing)?)?|tool_choice)/.test(message);
-  const indicatesUnsupported = /(?:not\s+support|unsupported|doesn't\s+support|does\s+not\s+support|cannot|not\s+allow|not\s+enable|disabled|unrecognized|unknown|extra\s+inputs|invalid|不支持|不可用)/.test(
+  const mentionsToolFeature = /(?:\btools?\b|\bfunction(?:_call(?:ing)?)?\b|\btool_choice\b)/.test(message);
+  if (!mentionsToolFeature) {
+    return false;
+  }
+
+  const indicatesSchemaOrParamValidationError = /(?:invalid\s+(?:schema|argument|parameter|value|type|pattern|regex|json)|schema\s+(?:error|validation|mismatch|invalid)|expected\s+['"^a-z]|missing\s+required\s+(?:property|field|parameter)|additionalproperties|\bminitems\b|\bmaxitems\b|\bminimum\b|\bmaximum\b|enum\s+value|tools\[\d+\]\.(?:function\.)?(?:parameters|name|description)|function\.parameters|invalid\s+['"]?tools\[\d+\])/.test(
     message,
   );
-  return mentionsToolFeature && indicatesUnsupported;
+  if (indicatesSchemaOrParamValidationError) {
+    return false;
+  }
+
+  const indicatesUnsupported = /(?:not\s+support(?:ed)?|unsupported|doesn't\s+support|does\s+not\s+support|not\s+allow(?:ed)?|not\s+enable(?:d)?|\bdisabled\b|unrecognized\s+(?:request\s+argument|parameter|field)|unknown\s+(?:parameter|field|argument)|extra\s+inputs\s+are\s+not\s+permitted|不支持|不可用)/.test(
+    message,
+  );
+  return indicatesUnsupported;
 };
 
 const collectExistingToolCallIds = (messages: readonly AgentMessage[]): Set<string> => {
@@ -824,12 +1005,47 @@ export const createOpenAICompatibleProvider = (deps: {
 } = {}): AIProviderAdapter => {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const streamTimeoutOptions: StreamTimeoutOptions = deps.streamTimeouts ?? {};
+  // 实例级缓存避免跨独立适配器/测试实例互相污染，同时保留单实例运行期跳过无效探测的收益。
+  const gatewayPreferredSurfaceCache = new Map<string, AIValidationSurface>();
+  const streamOptionsUnsupportedCache = new Set<string>();
+
+  const resolveRequestSurfaces = (
+    providerPreset: ProviderParseRequest['providerPreset'],
+    baseUrl: string,
+  ): { primarySurface: AIValidationSurface; fallbackSurface: AIValidationSurface | null } => {
+    const defaultPrimary = getProviderPrimarySurface(providerPreset);
+    const defaultFallback = getProviderFallbackSurface(providerPreset);
+    if (
+      (providerPreset === 'new-api' || providerPreset === 'custom-openai-compatible')
+      && defaultFallback === 'chat-completions'
+    ) {
+      const cached = gatewayPreferredSurfaceCache.get(buildEndpointCacheKey(providerPreset, baseUrl));
+      if (cached === 'chat-completions') {
+        return { primarySurface: 'chat-completions', fallbackSurface: null };
+      }
+    }
+    return { primarySurface: defaultPrimary, fallbackSurface: defaultFallback };
+  };
+
+  const rememberWorkingSurface = (
+    providerPreset: ProviderParseRequest['providerPreset'],
+    baseUrl: string,
+    surface: AIValidationSurface,
+  ): void => {
+    if (
+      (providerPreset === 'new-api' || providerPreset === 'custom-openai-compatible')
+      && surface === 'chat-completions'
+    ) {
+      gatewayPreferredSurfaceCache.set(buildEndpointCacheKey(providerPreset, baseUrl), surface);
+    }
+  };
 
   return {
     kind: 'openai-compatible' satisfies AIProviderKind,
     listModels: async (
       request: ProviderListModelsRequest,
     ) => {
+      const modelsSurface = getProviderPrimarySurface(request.providerPreset);
       const response = await getJson(
         fetchImpl,
         joinEndpointPath(request.baseUrl, '/models'),
@@ -837,7 +1053,7 @@ export const createOpenAICompatibleProvider = (deps: {
           Authorization: `Bearer ${request.apiKey}`,
         },
         request.timeoutMs,
-        'responses',
+        modelsSurface,
         undefined,
         { externalSignal: request.signal },
       );
@@ -846,7 +1062,7 @@ export const createOpenAICompatibleProvider = (deps: {
         throw new ProviderValidationHttpError(
           response.status,
           await parseErrorMessage(response, request.apiKey),
-          'responses',
+          modelsSurface,
         );
       }
 
@@ -857,8 +1073,10 @@ export const createOpenAICompatibleProvider = (deps: {
       request: ProviderValidationRequest,
     ): Promise<ProviderValidationSuccess> => {
       getAIProviderPreset(request.providerPreset);
-      const primarySurface = getProviderPrimarySurface(request.providerPreset);
-      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const { primarySurface, fallbackSurface } = resolveRequestSurfaces(
+        request.providerPreset,
+        request.baseUrl,
+      );
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
@@ -866,6 +1084,7 @@ export const createOpenAICompatibleProvider = (deps: {
       const { surface } = await runWithSurfaceFallback({
         primarySurface,
         fallbackSurface,
+        signal: request.signal,
         execute: async (targetSurface) => {
           const response = await postJson(
             fetchImpl,
@@ -886,6 +1105,7 @@ export const createOpenAICompatibleProvider = (deps: {
           }
         },
       });
+      rememberWorkingSurface(request.providerPreset, request.baseUrl, surface);
 
       return {
         surface,
@@ -896,8 +1116,10 @@ export const createOpenAICompatibleProvider = (deps: {
       request: ProviderParseRequest,
     ): Promise<ProviderParseSuccess> => {
       getAIProviderPreset(request.providerPreset);
-      const primarySurface = getProviderPrimarySurface(request.providerPreset);
-      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const { primarySurface, fallbackSurface } = resolveRequestSurfaces(
+        request.providerPreset,
+        request.baseUrl,
+      );
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
@@ -952,6 +1174,7 @@ export const createOpenAICompatibleProvider = (deps: {
           }
         },
       });
+      rememberWorkingSurface(request.providerPreset, request.baseUrl, usedSurface);
 
       return {
         surface: usedSurface,
@@ -964,8 +1187,10 @@ export const createOpenAICompatibleProvider = (deps: {
       request: ProviderChatRequest,
     ): Promise<ProviderChatSuccess> => {
       getAIProviderPreset(request.providerPreset);
-      const primarySurface = getProviderPrimarySurface(request.providerPreset);
-      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const { primarySurface, fallbackSurface } = resolveRequestSurfaces(
+        request.providerPreset,
+        request.baseUrl,
+      );
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
@@ -984,53 +1209,11 @@ export const createOpenAICompatibleProvider = (deps: {
         profile,
         isThinkingActive,
       );
-      const historyMessages = request.messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-      }));
-
       const defaultChatMaxTokens = resolveDefaultAgentStepMaxTokens(
         request.providerPreset,
         request.model,
         isThinkingActive,
       );
-      const buildChatBody = (surface: AIValidationSurface): Record<string, unknown> => {
-        if (surface === 'responses') {
-          return {
-            model: request.model,
-            input: [
-              {
-                role: 'system',
-                content: [{ type: 'input_text', text: request.systemPrompt }],
-              },
-              ...historyMessages.map((message) => ({
-                role: message.role,
-                content: [{
-                  type: message.role === 'assistant' ? 'output_text' : 'input_text',
-                  text: message.content,
-                }],
-              })),
-            ],
-            max_output_tokens: request.maxTokens ?? defaultChatMaxTokens,
-            ...(request.enableStreaming ? { stream: true } : {}),
-            ...responsesExtras,
-          };
-        }
-
-        return {
-          model: request.model,
-          messages: [
-            { role: 'system', content: request.systemPrompt },
-            ...historyMessages,
-          ],
-          ...(request.enableStreaming ? { stream: true } : {}),
-          ...chatExtras,
-          ...(profile.supportsReasoningEffort
-            ? {}
-            : { temperature: request.temperature ?? 0.6 }),
-          max_tokens: request.maxTokens ?? defaultChatMaxTokens,
-        };
-      };
 
       const { surface: usedSurface, result: chatMeta } = await runWithSurfaceFallback({
         primarySurface,
@@ -1041,7 +1224,15 @@ export const createOpenAICompatibleProvider = (deps: {
             fetchImpl,
             joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             authHeaders,
-            buildChatBody(surface),
+            buildChatBodyForSurface(
+              surface,
+              request,
+              profile,
+              isThinkingActive,
+              chatExtras,
+              responsesExtras,
+              defaultChatMaxTokens,
+            ),
             request,
             surface,
             streamTimeoutOptions,
@@ -1081,6 +1272,7 @@ export const createOpenAICompatibleProvider = (deps: {
           }
         },
       });
+      rememberWorkingSurface(request.providerPreset, request.baseUrl, usedSurface);
 
       return {
         surface: usedSurface,
@@ -1094,12 +1286,15 @@ export const createOpenAICompatibleProvider = (deps: {
     ): Promise<AgentStepSuccess> => {
       throwIfRunCancelled(request.signal);
       getAIProviderPreset(request.providerPreset);
-      const primarySurface = getProviderPrimarySurface(request.providerPreset);
-      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const { primarySurface, fallbackSurface } = resolveRequestSurfaces(
+        request.providerPreset,
+        request.baseUrl,
+      );
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
       const ctx = prepareAgentStepContext(request);
+      const endpointKey = buildEndpointCacheKey(request.providerPreset, request.baseUrl);
 
       const executeWithSurfaceFallback = async (useXmlFallback: boolean): Promise<{
         surface: AIValidationSurface;
@@ -1111,66 +1306,79 @@ export const createOpenAICompatibleProvider = (deps: {
           signal: request.signal,
           // 当 /responses 报 tool-unsupported 时先回退到 /chat/completions 原生工具面，仅在两者均不支持时再降级 XML。
           execute: async (targetSurface): Promise<AgentStepParsedResult> => {
-            const body = targetSurface === 'responses'
-              ? buildResponsesAgentBody(request, ctx, useXmlFallback)
-              : buildChatAgentBody(request, ctx, useXmlFallback);
+            const runTargetAttempt = async (allowStreamOptions: boolean): Promise<AgentStepParsedResult> => {
+              const body = targetSurface === 'responses'
+                ? buildResponsesAgentBody(request, ctx, useXmlFallback)
+                : buildChatAgentBody(request, ctx, useXmlFallback, {
+                    includeStreamOptions: allowStreamOptions && !streamOptionsUnsupportedCache.has(endpointKey),
+                  });
 
-            const effectiveStreamTimeouts =
-              typeof request.totalDeadlineTimeoutMs === 'number'
-              && Number.isFinite(request.totalDeadlineTimeoutMs)
-              && request.totalDeadlineTimeoutMs > 0
-                ? { ...streamTimeoutOptions, totalDeadlineTimeoutMs: request.totalDeadlineTimeoutMs }
-                : streamTimeoutOptions;
+              const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+                fetchImpl,
+                joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
+                authHeaders,
+                body,
+                request,
+                targetSurface,
+                streamTimeoutOptions,
+              );
 
-            const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
-              fetchImpl,
-              joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
-              authHeaders,
-              body,
-              request,
-              targetSurface,
-              effectiveStreamTimeouts,
-            );
+              try {
+                throwIfRunCancelled(request.signal);
+                if (!response.ok) {
+                  throw new ProviderValidationHttpError(
+                    response.status,
+                    await parseErrorMessage(response, request.apiKey),
+                    targetSurface,
+                  );
+                }
 
-            try {
-              throwIfRunCancelled(request.signal);
-              if (!response.ok) {
-                throw new ProviderValidationHttpError(
-                  response.status,
-                  await parseErrorMessage(response, request.apiKey),
-                  targetSurface,
-                );
-              }
+                if (!timeout) {
+                  return await readAgentStepNonStreamingBody(
+                    response,
+                    targetSurface,
+                    request.signal,
+                    request.apiKey,
+                  );
+                }
 
-              if (!timeout) {
-                return await readAgentStepNonStreamingBody(
+                return await readAgentStepStreamingBody(
                   response,
                   targetSurface,
+                  timeout,
+                  request.onDelta,
+                  useXmlFallback,
                   request.signal,
-                  request.apiKey,
+                  { apiKey: request.apiKey, totalDeadlineSignal },
                 );
+              } catch (error) {
+                if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+                  throw new ProviderRunCancelledError();
+                }
+                throw sanitizeCaughtProviderError(error, request.apiKey);
+              } finally {
+                disposeSignal();
+                timeout?.dispose();
               }
+            };
 
-              return await readAgentStepStreamingBody(
-                response,
-                targetSurface,
-                timeout,
-                request.onDelta,
-                useXmlFallback,
-                request.signal,
-                { apiKey: request.apiKey, totalDeadlineSignal },
-              );
+            const sentStreamOptions =
+              targetSurface === 'chat-completions'
+              && request.enableStreaming === true
+              && ctx.profile.supportsStreamIncludeUsage
+              && !streamOptionsUnsupportedCache.has(endpointKey);
+            try {
+              return await runTargetAttempt(true);
             } catch (error) {
-              if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-                throw new ProviderRunCancelledError();
+              if (sentStreamOptions && isStreamOptionsUnsupportedHttpError(error)) {
+                streamOptionsUnsupportedCache.add(endpointKey);
+                return runTargetAttempt(false);
               }
-              throw sanitizeCaughtProviderError(error, request.apiKey);
-            } finally {
-              disposeSignal();
-              timeout?.dispose();
+              throw error;
             }
           },
         });
+        rememberWorkingSurface(request.providerPreset, request.baseUrl, surface);
         return { surface, parsed };
       };
 

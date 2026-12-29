@@ -554,4 +554,36 @@ describe('focus-guard-chromium background', () => {
     expect(mock.localData.guardStatus.state).toBe('connected');
     expect(mock.localData.guardStatus.connected).toBe(true);
   });
+
+  it('EXT-13: 规则数变化后立刻补发一次心跳上报最新 activeRuleCount，避免滞后 5 秒', async () => {
+    const reportedCounts = [];
+    const mock = createMockChrome({
+      localStore: { pairingToken: 'lmfg_fresh_count_token' },
+    });
+
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (String(url).includes(':47831/')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        reportedCounts.push(body.activeRuleCount);
+        return makeJsonResponse(
+          200,
+          { ok: true, state: makeEnforcingState() },
+          { 'X-LifeManager-Bridge': 'focus-lock' },
+        );
+      }
+      throw new Error('ECONNREFUSED');
+    });
+
+    const bg = createFocusGuardBackground({
+      chromeApi: mock.chromeApi,
+      fetchImpl,
+      now: () => 800_000,
+    });
+    cleanups.push(() => bg.stop());
+
+    await bg.pollOnce();
+    const expectedRuleCount = mock.getCurrentRules().length;
+    expect(expectedRuleCount).toBeGreaterThan(0);
+    expect(reportedCounts).toEqual([0, expectedRuleCount]);
+  });
 });

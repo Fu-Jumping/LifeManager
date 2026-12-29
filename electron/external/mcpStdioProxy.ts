@@ -26,7 +26,9 @@ const DEFAULT_READY_TIMEOUT_MS = 25_000;
 const DEFAULT_POLL_INTERVAL_MS = 150;
 const DEFAULT_LAUNCH_COOLDOWN_MS = 15_000;
 const DEFAULT_LAUNCH_LOCK_STALE_MS = 45_000;
-const HEALTH_PROBE_TIMEOUT_MS = 1_500;
+const HEALTH_PROBE_TIMEOUT_MS = 3_000;
+const HEALTH_PROBE_ALIVE_RETRIES = 2;
+const HEALTH_PROBE_RETRY_DELAY_MS = 300;
 const GRACEFUL_EXIT_WAIT_MS = 1_500;
 const GRACEFUL_EXIT_POLL_MS = 100;
 const MCP_REQUEST_TIMEOUT_MS = 60_000;
@@ -160,7 +162,7 @@ const drainAndDiscardResponseBody = async (response: Response | null | undefined
   }
 };
 
-const readResponseTextBounded = async (
+export const readResponseTextBounded = async (
   response: Response,
   maxBytes = MAX_MCP_RESPONSE_BYTES,
 ): Promise<string> => {
@@ -255,17 +257,20 @@ export const readBridgeDiscoveryFile = async (
   discoveryPath: string,
 ): Promise<BridgeDiscoveryRecord | null> => readBridgeDiscoveryFileSync(discoveryPath);
 
-export const probeBridgeHealth = async (
+type BridgeHealthProbeOutcome = 'healthy' | 'timeout' | 'unhealthy';
+
+const probeBridgeHealthDetailed = async (
   record: BridgeDiscoveryRecord,
   fetchFn: typeof fetch = fetch,
-): Promise<boolean> => {
+  timeoutMs = HEALTH_PROBE_TIMEOUT_MS,
+): Promise<BridgeHealthProbeOutcome> => {
   if (!(record.pid > 0 && isProcessAlive(record.pid))) {
-    return false;
+    return 'unhealthy';
   }
   const host = formatUrlHost(record.host || '127.0.0.1');
   const url = `http://${host}:${record.port}/health`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response | null = null;
   try {
     response = await fetchFn(url, {
@@ -277,7 +282,7 @@ export const probeBridgeHealth = async (
     });
     if (!response.ok) {
       await drainAndDiscardResponseBody(response);
-      return false;
+      return 'unhealthy';
     }
     const rawText = await readResponseTextBounded(response, 64 * 1024);
     const body = JSON.parse(rawText) as {
@@ -286,21 +291,53 @@ export const probeBridgeHealth = async (
       protocolVersion?: unknown;
       pid?: unknown;
     } | null;
-    return Boolean(
-      body
+    return body
       && typeof body === 'object'
       && body.ok === true
       && body.status === 'ok'
       && typeof body.protocolVersion === 'string'
       && body.protocolVersion.trim().length > 0
-      && body.pid === record.pid,
-    );
-  } catch {
+      && body.pid === record.pid
+      ? 'healthy'
+      : 'unhealthy';
+  } catch (error) {
     await drainAndDiscardResponseBody(response);
-    return false;
+    if (isAbortError(error) && isProcessAlive(record.pid)) {
+      return 'timeout';
+    }
+    return 'unhealthy';
   } finally {
     clearTimeout(timer);
   }
+};
+
+export const probeBridgeHealth = async (
+  record: BridgeDiscoveryRecord,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> => (await probeBridgeHealthDetailed(record, fetchFn)) === 'healthy';
+
+const probeExistingBridgeWithAliveRetry = async (
+  record: BridgeDiscoveryRecord,
+  fetchFn: typeof fetch,
+  sleepFn: (ms: number) => Promise<void>,
+): Promise<'healthy' | 'alive_busy' | 'dead_or_invalid'> => {
+  for (let attempt = 0; attempt <= HEALTH_PROBE_ALIVE_RETRIES; attempt += 1) {
+    const outcome = await probeBridgeHealthDetailed(
+      record,
+      fetchFn,
+      HEALTH_PROBE_TIMEOUT_MS + attempt * 1_000,
+    );
+    if (outcome === 'healthy') {
+      return 'healthy';
+    }
+    if (outcome === 'unhealthy' || !isProcessAlive(record.pid)) {
+      return 'dead_or_invalid';
+    }
+    if (attempt < HEALTH_PROBE_ALIVE_RETRIES) {
+      await sleepFn(HEALTH_PROBE_RETRY_DELAY_MS * (attempt + 1));
+    }
+  }
+  return isProcessAlive(record.pid) ? 'alive_busy' : 'dead_or_invalid';
 };
 
 interface LaunchLockPayload {
@@ -634,9 +671,15 @@ export const ensureBridgeOnline = async (
 
   const existing = await readBridgeDiscoveryFile(discoveryPath);
   if (existing) {
-    if (await probeBridgeHealth(existing, fetchFn)) {
+    const existingStatus = await probeExistingBridgeWithAliveRetry(existing, fetchFn, sleepFn);
+    if (existingStatus === 'healthy') {
       await clearCooldown(cooldownPath);
       return existing;
+    }
+    if (existingStatus === 'alive_busy') {
+      throw new Error(
+        `LifeManager 桌面端进程（PID ${existing.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
+      );
     }
     removeBridgeDiscoveryFile(discoveryPath, existing.pid);
   }
@@ -701,9 +744,15 @@ export const ensureBridgeOnline = async (
     // 抢锁后再探测一次，避免锁交接窗口内重复拉起
     const rechecked = await readBridgeDiscoveryFile(discoveryPath);
     if (rechecked) {
-      if (await probeBridgeHealth(rechecked, fetchFn)) {
+      const recheckedStatus = await probeExistingBridgeWithAliveRetry(rechecked, fetchFn, sleepFn);
+      if (recheckedStatus === 'healthy') {
         await clearCooldown(cooldownPath);
         return rechecked;
+      }
+      if (recheckedStatus === 'alive_busy') {
+        throw new Error(
+          `LifeManager 桌面端进程（PID ${rechecked.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
+        );
       }
       removeBridgeDiscoveryFile(discoveryPath, rechecked.pid);
     }
@@ -1175,23 +1224,47 @@ export const runMcpStdioProxy = async (
         if (!response.ok) {
           throw err;
         }
-        writeLine(bodyText.trim().replace(/\r?\n/g, ' '));
+        const snippet = bodyText.trim().replace(/\r?\n/g, ' ').slice(0, 160);
+        errorStream.write(
+          `[lm mcp-stdio] 收到非 JSON 的 HTTP 200 响应${snippet ? `: ${snippet}` : ''}\n`,
+        );
+        throw new Error('收到非 JSON 的 HTTP 200 响应（详情已写入 stderr）');
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       errorStream.write(`[lm mcp-stdio] 转发请求失败: ${message}\n`);
-      const reqId =
-        parsed && typeof parsed === 'object' && 'id' in parsed
-          ? (parsed as { id: string | number | null }).id
-          : null;
-      if (reqId !== null && reqId !== undefined) {
-        writeLine(
-          JSON.stringify({
+      if (Array.isArray(parsed)) {
+        const batchErrors = parsed
+          .filter((item): item is { id: string | number } =>
+            Boolean(item)
+            && typeof item === 'object'
+            && !Array.isArray(item)
+            && 'id' in item
+            && (typeof (item as { id?: unknown }).id === 'string'
+              || (typeof (item as { id?: unknown }).id === 'number' && Number.isFinite((item as { id: number }).id))),
+          )
+          .map((item) => ({
             jsonrpc: '2.0',
-            id: reqId,
+            id: item.id,
             error: { code: -32603, message: `本地桥接通信失败: ${message}` },
-          }),
-        );
+          }));
+        if (batchErrors.length > 0) {
+          writeLine(JSON.stringify(batchErrors));
+        }
+      } else {
+        const reqId =
+          parsed && typeof parsed === 'object' && 'id' in parsed
+            ? (parsed as { id: unknown }).id
+            : null;
+        if (typeof reqId === 'string' || (typeof reqId === 'number' && Number.isFinite(reqId))) {
+          writeLine(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: reqId,
+              error: { code: -32603, message: `本地桥接通信失败: ${message}` },
+            }),
+          );
+        }
       }
     }
   };

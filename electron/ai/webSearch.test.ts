@@ -4,6 +4,7 @@ import {
   AI_WEB_SEARCH_DEFAULT_ENDPOINT,
   buildAIWebSearchAnswerForTest,
   createAIWebSearchService,
+  migrateLegacyWebSearchConfig,
   normalizeAIWebSearchConfigForTest,
   normalizeWebSearchEndpoint,
   setupAIWebSearch,
@@ -458,5 +459,65 @@ describe('AI web search service', () => {
     expect(() => readHandler!({ sender: auxSender, senderFrame: { parent: null } })).toThrow('未授权');
     expect(() => saveHandler!({ sender: mainSender, senderFrame: { parent: {} } }, { enabled: false, provider: 'tavily' })).toThrow('子框架');
     resetIpcSenderRegistryForTests();
+  });
+
+  it('EXT-04 & EXT-05: exposes decryptFailed error, removes false ByteString key blame, surfaces invalidEndpoint, and migrates native config', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', {
+      enabled: true,
+      provider: 'native',
+      endpoint: 'http://127.0.0.1:9999/search',
+    });
+    const serviceWithBadRaw = createAIWebSearchService({ configStore });
+    const readRaw = serviceWithBadRaw.readConfig();
+    expect(readRaw.endpoint).toBeUndefined();
+    expect(readRaw.invalidEndpoint).toBe('http://127.0.0.1:9999/search');
+    expect(readRaw.invalidEndpointError).toContain('HTTPS');
+    expect(readRaw.legacyProviderNotice).toContain('暂不支持直接联网搜索');
+
+    expect(migrateLegacyWebSearchConfig({ enabled: true, provider: 'native' })).toEqual({
+      config: { enabled: true, provider: 'tavily', endpoint: undefined },
+      migratedFromNative: true,
+    });
+    expect(migrateLegacyWebSearchConfig({ enabled: true, provider: 'tavily' })).toEqual({
+      config: { enabled: true, provider: 'tavily', endpoint: undefined },
+      migratedFromNative: false,
+    });
+
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+    const decryptFailedStore = createSecretStoreMock(null);
+    vi.mocked(decryptFailedStore.readSearchApiKeySnapshot).mockReturnValue({
+      apiKey: null,
+      status: {
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+        decryptFailed: true,
+      },
+    });
+    const decryptFailedService = createAIWebSearchService({
+      configStore,
+      secretStore: decryptFailedStore,
+      fetchImpl: vi.fn() as typeof fetch,
+    });
+    const decryptRes = await decryptFailedService.runSearch('天气');
+    expect(decryptRes.ok).toBe(false);
+    expect(decryptRes.status).toBe('unavailable');
+    expect(decryptRes.message).toContain('无法解密');
+    expect(decryptRes.message).not.toContain('尚未填写');
+
+    const byteStringService = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-valid-key'),
+      fetchImpl: vi.fn(async () => {
+        throw new TypeError('Cannot convert argument to a ByteString');
+      }) as typeof fetch,
+    });
+    const byteStringRes = await byteStringService.runSearch('测试');
+    expect(byteStringRes.ok).toBe(false);
+    expect(byteStringRes.error?.code).toBe('network');
+    expect(byteStringRes.error?.retryable).toBe(true);
+    expect(byteStringRes.message).not.toContain('联网搜索密钥包含非英文');
   });
 });

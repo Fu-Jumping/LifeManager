@@ -39,10 +39,12 @@ import {
   type ResolvedHostAddress,
 } from './networkSafety';
 import {
+  DEFAULT_REDIRECT_BLOCK_MESSAGE,
   INVALID_API_KEY_CHARS_MESSAGE,
   createLinkedAbortSignal,
   isByteStringHeaderError,
   joinEndpointPath,
+  postJson as transportPostJson,
 } from './providers/httpTransport';
 
 const MAX_VALIDATION_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -50,9 +52,12 @@ const MAX_VALIDATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 const { ipcMain } = electron;
 
 const VALIDATION_TIMEOUT_MS = 10_000;
-const CHAT_PRIMARY_PARSE_PROBE_TIMEOUT_MS = 20_000;
+const CHAT_PRIMARY_PARSE_PROBE_TIMEOUT_MS = 15_000;
+const VALIDATION_STREAM_PROBE_DEADLINE_MS = 12_000;
+const VALIDATION_TOTAL_BUDGET_MS = 35_000;
 const GATEWAY_RESTRICTION_WARNING =
   '当前属于网关/兼容渠道，只有已验证的能力建议直接依赖，其余能力按受限处理。';
+const AZURE_CLASSIC_FALLBACK_STATUS_CODES = new Set([400, 403, 404, 405, 422, 500, 501, 502, 503]);
 
 type ProbedOfficialCapabilityKey =
   | 'toolCalling'
@@ -63,6 +68,18 @@ type OfficialCapabilityProbeChecks = Record<
   ProbedOfficialCapabilityKey,
   AIProviderCapabilityCheck
 >;
+
+const isAzureClassicDeploymentUrl = (baseUrl: string): boolean => {
+  try {
+    const parsed = new URL(baseUrl);
+    return /\/deployments\/[^/]+/i.test(parsed.pathname);
+  } catch {
+    return /\/deployments\/[^/]+/i.test(baseUrl);
+  }
+};
+
+const remainingBudgetMs = (deadlineAt: number, capMs: number): number =>
+  Math.max(1, Math.min(capMs, deadlineAt - Date.now()));
 
 const normalizeOptionalString = (value: unknown): string => {
   if (typeof value !== 'string') {
@@ -153,81 +170,29 @@ const postJson = async (
   headers: Record<string, string>,
   body: Record<string, unknown>,
   timeoutMs: number,
+  surface: AIConnectionValidationResult['surface'],
   options?: { externalSignal?: AbortSignal; lookupHost?: HostLookupFn },
 ): Promise<Response> => {
-  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
-  let pinnedAddresses: readonly ResolvedHostAddress[] = [];
-  if (shouldCheckDns) {
-    try {
-      pinnedAddresses = await resolveAndAssertSafeUrl(url, {
-        mode: 'ai-provider',
-        lookupHost: options?.lookupHost,
-      });
-    } catch (dnsError) {
-      throw new ProviderValidationHttpError(
-        403,
-        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
-        'responses',
-      );
-    }
-  }
-
   const linked = createLinkedAbortSignal(
     createAbortSignal(timeoutMs),
     options?.externalSignal,
   );
-  const serializedBody = JSON.stringify(body);
-  const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
   try {
-    if (options?.externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    const requestHeaders: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...headers,
-    };
-    const response = usePinnedFetch
-      ? await fetchWithPinnedDns(
-          url,
-          {
-            method: 'POST',
-            headers: requestHeaders,
-            body: serializedBody,
-            signal: linked.signal,
-          },
-          pinnedAddresses,
-        )
-      : await fetchImpl(url, {
-          method: 'POST',
-          redirect: 'manual',
-          headers: requestHeaders,
-          body: serializedBody,
-          signal: linked.signal,
-        });
-    if (isRedirectStatus(response.status)) {
-      void response.body?.cancel?.().catch(() => undefined);
-      throw new ProviderValidationHttpError(
-        response.status,
-        'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
-        'responses',
-      );
-    }
-    return response;
-  } catch (error) {
-    if (error instanceof ProviderValidationHttpError) {
-      throw error;
-    }
-    if (error instanceof ProviderRunCancelledError || options?.externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (isByteStringHeaderError(error)) {
-      throw new ProviderValidationHttpError(400, INVALID_API_KEY_CHARS_MESSAGE, 'responses');
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-
-    throw new Error('network:responses');
+    return await transportPostJson(
+      fetchImpl,
+      url,
+      headers,
+      body,
+      timeoutMs,
+      surface,
+      linked.signal,
+      options?.externalSignal,
+      DEFAULT_REDIRECT_BLOCK_MESSAGE,
+      {
+        lookupHost: options?.lookupHost,
+        maxRetries: 1,
+      },
+    );
   } finally {
     linked.dispose();
   }
@@ -264,7 +229,7 @@ const getParseProbeTimeoutMs = (
     return CHAT_PRIMARY_PARSE_PROBE_TIMEOUT_MS;
   }
 
-  return VALIDATION_TIMEOUT_MS;
+  return VALIDATION_STREAM_PROBE_DEADLINE_MS;
 };
 
 const buildUnsupportedProbeCheck = (
@@ -310,12 +275,19 @@ const probeStreamingCapability = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    deadlineAt: number;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
-    const result = await adapter.parseInput({
-      ...request,
-      timeoutMs: VALIDATION_TIMEOUT_MS,
+    const budgetMs = remainingBudgetMs(request.deadlineAt, VALIDATION_STREAM_PROBE_DEADLINE_MS);
+    const parseReq = {
+      providerPreset: request.providerPreset,
+      baseUrl: request.baseUrl,
+      model: request.model,
+      apiKey: request.apiKey,
+      signal: request.signal,
+      timeoutMs: Math.min(VALIDATION_TIMEOUT_MS, budgetMs),
+      totalDeadlineTimeoutMs: budgetMs,
       enableStreaming: true,
       systemPrompt: 'Return JSON that strictly matches the provided schema.',
       userPrompt: 'Return {"mode":"streaming-ok"}.',
@@ -330,10 +302,11 @@ const probeStreamingCapability = async (
         },
         required: ['mode'],
       },
-    });
+    };
+    const result = await adapter.parseInput(parseReq);
     const rawResult = toRecord(result.rawResult);
 
-    return rawResult?.mode === 'streaming-ok'
+    return rawResult?.mode === 'streaming-ok' && Object.keys(rawResult).length === 1
       ? createCapabilityCheck(true, 'verified', '已通过最小流式响应探测')
       : buildUnsupportedProbeCheck('流式输出', '返回内容不符合预期');
   } catch (error) {
@@ -349,12 +322,18 @@ const probeChineseStableCapability = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    deadlineAt: number;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
+    const budgetMs = remainingBudgetMs(request.deadlineAt, VALIDATION_STREAM_PROBE_DEADLINE_MS);
     const result = await adapter.parseInput({
-      ...request,
-      timeoutMs: VALIDATION_TIMEOUT_MS,
+      providerPreset: request.providerPreset,
+      baseUrl: request.baseUrl,
+      model: request.model,
+      apiKey: request.apiKey,
+      signal: request.signal,
+      timeoutMs: Math.min(VALIDATION_TIMEOUT_MS, budgetMs),
       enableStreaming: false,
       systemPrompt: '请严格返回符合 schema 的 JSON，不要添加额外字段。',
       userPrompt: '请只返回一个 JSON 对象，其中 text 字段用简体中文写一个短语，表达“中文稳定”。',
@@ -381,7 +360,7 @@ const probeChineseStableCapability = async (
   }
 };
 
-const probeToolCallingCapability = async (
+const probeResponsesToolCalling = async (
   fetchImpl: typeof fetch,
   request: {
     providerPreset: AIConnectionValidationInput['providerPreset'];
@@ -391,32 +370,86 @@ const probeToolCallingCapability = async (
     apiKey: string;
     signal?: AbortSignal;
     lookupHost?: HostLookupFn;
+    deadlineAt: number;
   },
-): Promise<AIProviderCapabilityCheck> => {
-  try {
-    const profile = resolveAgentModelToolProfile(
-      request.providerPreset,
-      request.model,
-      request.baseUrl,
-    );
-    const response = await postJson(
-      fetchImpl,
-      joinEndpointPath(request.baseUrl, '/responses'),
-      buildAuthHeaders(request.providerKind, request.apiKey),
-      {
-        model: request.model,
-        input: 'Call the validation_probe_tool function with {"ok":true}.',
-        max_output_tokens: profile.supportsReasoningEffort ? 512 : 64,
-        tool_choice: {
+  maxOutputTokens: number,
+): Promise<Response> =>
+  postJson(
+    fetchImpl,
+    joinEndpointPath(request.baseUrl, '/responses'),
+    buildAuthHeaders(request.providerKind, request.apiKey),
+    {
+      model: request.model,
+      input: 'Call the validation_probe_tool function with {"ok":true}.',
+      max_output_tokens: maxOutputTokens,
+      tool_choice: {
+        type: 'function',
+        name: 'validation_probe_tool',
+      },
+      tools: [
+        {
           type: 'function',
           name: 'validation_probe_tool',
+          description: 'Validation probe tool.',
+          strict: true,
+          parameters: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ok: {
+                type: 'boolean',
+              },
+            },
+            required: ['ok'],
+          },
         },
-        tools: [
-          {
+      ],
+    },
+    remainingBudgetMs(request.deadlineAt, VALIDATION_TIMEOUT_MS),
+    'responses',
+    { externalSignal: request.signal, lookupHost: request.lookupHost },
+  );
+
+const probeChatCompletionsToolCalling = async (
+  fetchImpl: typeof fetch,
+  request: {
+    providerPreset: AIConnectionValidationInput['providerPreset'];
+    providerKind: AIConnectionValidationResult['providerKind'];
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+    signal?: AbortSignal;
+    lookupHost?: HostLookupFn;
+    deadlineAt: number;
+  },
+  maxTokens: number,
+  forbidRequiredToolChoice: boolean,
+): Promise<Response> =>
+  postJson(
+    fetchImpl,
+    joinEndpointPath(request.baseUrl, '/chat/completions'),
+    buildAuthHeaders(request.providerKind, request.apiKey),
+    {
+      model: request.model,
+      messages: [
+        {
+          role: 'user',
+          content: 'Call the validation_probe_tool function with {"ok":true}.',
+        },
+      ],
+      max_tokens: maxTokens,
+      tool_choice: forbidRequiredToolChoice
+        ? 'auto'
+        : {
             type: 'function',
+            function: { name: 'validation_probe_tool' },
+          },
+      tools: [
+        {
+          type: 'function',
+          function: {
             name: 'validation_probe_tool',
             description: 'Validation probe tool.',
-            strict: true,
             parameters: {
               type: 'object',
               additionalProperties: false,
@@ -428,30 +461,113 @@ const probeToolCallingCapability = async (
               required: ['ok'],
             },
           },
-        ],
-      },
-      VALIDATION_TIMEOUT_MS,
-      { externalSignal: request.signal, lookupHost: request.lookupHost },
+        },
+      ],
+    },
+    remainingBudgetMs(request.deadlineAt, VALIDATION_TIMEOUT_MS),
+    'chat-completions',
+    { externalSignal: request.signal, lookupHost: request.lookupHost },
+  );
+
+const readToolProbeMatchedOnSurface = async (
+  response: Response,
+  surface: AIConnectionValidationResult['surface'],
+): Promise<boolean> => {
+  if (surface === 'responses') {
+    const data = await readBoundedJson(response, MAX_VALIDATION_RESPONSE_BYTES) as {
+      output?: unknown[];
+    };
+    const output = Array.isArray(data.output) ? data.output : [];
+    return output.some((item) => {
+      const record = toRecord(item);
+      return record?.type === 'function_call'
+        && record.name === 'validation_probe_tool';
+    });
+  }
+
+  const data = await readBoundedJson(response, MAX_VALIDATION_RESPONSE_BYTES) as {
+    choices?: Array<{
+      message?: {
+        tool_calls?: Array<{
+          type?: unknown;
+          function?: { name?: unknown };
+        }>;
+      };
+    }>;
+  };
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  return choices.some((choice) => {
+    const toolCalls = Array.isArray(choice?.message?.tool_calls)
+      ? choice.message.tool_calls
+      : [];
+    return toolCalls.some((call) => call?.function?.name === 'validation_probe_tool');
+  });
+};
+
+const probeToolCallingCapability = async (
+  fetchImpl: typeof fetch,
+  request: {
+    providerPreset: AIConnectionValidationInput['providerPreset'];
+    providerKind: AIConnectionValidationResult['providerKind'];
+    surface: AIConnectionValidationResult['surface'];
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+    signal?: AbortSignal;
+    lookupHost?: HostLookupFn;
+    deadlineAt: number;
+  },
+): Promise<AIProviderCapabilityCheck> => {
+  try {
+    const profile = resolveAgentModelToolProfile(
+      request.providerPreset,
+      request.model,
+      request.baseUrl,
     );
+    const maxTokens = profile.supportsReasoningEffort ? 512 : 64;
+    const preferChatFirst =
+      request.surface === 'chat-completions'
+      || (request.providerKind === 'azure-openai' && isAzureClassicDeploymentUrl(request.baseUrl));
+
+    const targetSurface: AIConnectionValidationResult['surface'] = preferChatFirst
+      ? 'chat-completions'
+      : 'responses';
+    let response = targetSurface === 'responses'
+      ? await probeResponsesToolCalling(fetchImpl, request, maxTokens)
+      : await probeChatCompletionsToolCalling(
+          fetchImpl,
+          request,
+          maxTokens,
+          Boolean(profile.forbidToolChoiceRequiredWhenThinking),
+        );
+    let actualSurface = targetSurface;
+
+    // Azure 经典部署或尚未启用 Responses API 的资源在工具探测时回退 /chat/completions。
+    if (
+      !response.ok
+      && targetSurface === 'responses'
+      && request.providerKind === 'azure-openai'
+      && AZURE_CLASSIC_FALLBACK_STATUS_CODES.has(response.status)
+    ) {
+      void response.body?.cancel?.().catch(() => undefined);
+      response = await probeChatCompletionsToolCalling(
+        fetchImpl,
+        request,
+        maxTokens,
+        Boolean(profile.forbidToolChoiceRequiredWhenThinking),
+      );
+      actualSurface = 'chat-completions';
+    }
 
     if (!response.ok) {
       throw new ProviderValidationHttpError(
         response.status,
         await parseErrorMessage(response, request.apiKey),
-        'responses',
+        actualSurface,
       );
     }
 
-    const data = await readBoundedJson(response, MAX_VALIDATION_RESPONSE_BYTES) as {
-      output?: unknown[];
-    };
-    const output = Array.isArray(data.output) ? data.output : [];
-    const hasFunctionCall = output.some((item) => {
-      const record = toRecord(item);
-      return record?.type === 'function_call'
-        && record.name === 'validation_probe_tool';
-    });
-
+    const hasFunctionCall = await readToolProbeMatchedOnSurface(response, actualSurface);
     return hasFunctionCall
       ? createCapabilityCheck(true, 'verified', '已通过最小工具调用探测')
       : buildUnsupportedProbeCheck('工具调用', '响应里没有返回预期的函数调用');
@@ -465,12 +581,14 @@ const runOfficialCapabilityProbes = async (
   request: {
     providerPreset: AIConnectionValidationInput['providerPreset'];
     providerKind: AIConnectionValidationResult['providerKind'];
+    surface: AIConnectionValidationResult['surface'];
     baseUrl: string;
     model: string;
     apiKey: string;
     fetchImpl: typeof fetch;
     signal?: AbortSignal;
     lookupHost?: HostLookupFn;
+    deadlineAt: number;
   },
 ): Promise<OfficialCapabilityProbeChecks> => ({
   toolCalling: await probeToolCallingCapability(request.fetchImpl, request),
@@ -484,51 +602,50 @@ const buildCapabilityChecks = (
   surface: AIConnectionValidationResult['surface'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
   officialProbeChecks?: OfficialCapabilityProbeChecks,
+  structuredOutputsCheckOverride?: AIProviderCapabilityCheck,
 ): AIProviderCapabilityChecks => {
-  const officialResponsesSurface =
-    supportsResponsesTooling(providerPreset)
-    && surface === 'responses'
-    && endpointTier === 'official';
+  const isOfficial = endpointTier === 'official';
 
   return {
-    structuredOutputs: capabilities.structuredOutputs
-      ? createCapabilityCheck(
-        true,
-        surface === 'responses' ? 'verified' : 'preset',
-        endpointTier === 'official'
-          ? (
-            surface === 'responses'
-              ? '已通过最小结构化解析探测'
-              : '当前 provider 在官方渠道上使用 chat completions 主链'
-          )
-          : (
-            surface === 'responses'
-              ? '已通过最小结构化解析探测，但当前仍属于网关/兼容渠道'
-              : GATEWAY_RESTRICTION_WARNING
-          ),
-      )
-      : createCapabilityCheck(false, 'limited', '当前 provider 不具备结构化输出保证'),
-    toolCalling: officialResponsesSurface && officialProbeChecks
+    structuredOutputs: structuredOutputsCheckOverride
+      ?? (capabilities.structuredOutputs
+        ? createCapabilityCheck(
+          true,
+          'verified',
+          isOfficial
+            ? '已通过最小结构化解析探测'
+            : '已通过最小结构化解析探测，但当前仍属于网关/兼容渠道',
+        )
+        : createCapabilityCheck(
+          false,
+          isOfficial ? 'unsupported' : 'limited',
+          isOfficial
+            ? '结构化解析探测未通过，请确认模型是否支持 JSON 输出'
+            : GATEWAY_RESTRICTION_WARNING,
+        )),
+    toolCalling: isOfficial && officialProbeChecks
       ? officialProbeChecks.toolCalling
       : createCapabilityCheck(
-        false,
-        supportsResponsesTooling(providerPreset) ? 'limited' : 'unsupported',
+        capabilities.toolCalling,
         supportsResponsesTooling(providerPreset)
+          ? (isOfficial ? 'preset' : 'limited')
+          : (isOfficial ? (capabilities.toolCalling ? 'preset' : 'unsupported') : 'limited'),
+        isOfficial
           ? (
-            endpointTier === 'official'
-              ? '当前使用兼容回退链路，工具调用按受限处理'
-              : GATEWAY_RESTRICTION_WARNING
+            surface === 'responses' || !supportsResponsesTooling(providerPreset)
+              ? '当前按服务商默认能力处理，尚未完成工具调用探测'
+              : '当前使用兼容回退链路，工具调用按受限处理'
           )
-          : '当前 provider 在这条接入链路上不支持 Responses 工具调用探测',
+          : GATEWAY_RESTRICTION_WARNING,
       ),
-    streaming: officialResponsesSurface && officialProbeChecks
+    streaming: isOfficial && officialProbeChecks
       ? officialProbeChecks.streaming
       : capabilities.streaming
         ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独拉起流式响应')
         : createCapabilityCheck(
           false,
-          endpointTier === 'official' ? 'unsupported' : 'limited',
-          endpointTier === 'official'
+          isOfficial ? 'unsupported' : 'limited',
+          isOfficial
             ? '当前 provider preset 不宣称支持流式输出'
             : GATEWAY_RESTRICTION_WARNING,
         ),
@@ -536,19 +653,19 @@ const buildCapabilityChecks = (
       ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力展示，不参与运行时 gate')
       : createCapabilityCheck(
         false,
-        endpointTier === 'official' ? 'unsupported' : 'limited',
-        endpointTier === 'official'
+        isOfficial ? 'unsupported' : 'limited',
+        isOfficial
           ? '当前 provider preset 不宣称支持多轮上下文'
           : GATEWAY_RESTRICTION_WARNING,
       ),
-    chineseStable: officialResponsesSurface && officialProbeChecks
+    chineseStable: isOfficial && officialProbeChecks
       ? officialProbeChecks.chineseStable
       : createCapabilityCheck(
         capabilities.chineseStable,
-        capabilities.chineseStable ? 'preset' : endpointTier === 'official' ? 'unsupported' : 'limited',
+        capabilities.chineseStable ? 'preset' : isOfficial ? 'unsupported' : 'limited',
         capabilities.chineseStable
           ? '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性'
-          : endpointTier === 'official'
+          : isOfficial
             ? '当前 provider preset 不宣称支持中文稳定性'
             : GATEWAY_RESTRICTION_WARNING,
       ),
@@ -556,20 +673,16 @@ const buildCapabilityChecks = (
 };
 
 const buildEffectiveCapabilities = (
-  providerPreset: AIConnectionValidationInput['providerPreset'],
+  _providerPreset: AIConnectionValidationInput['providerPreset'],
   presetCapabilities: AIProviderCapabilities,
   surface: AIConnectionValidationResult['surface'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
+  structuredOutputsPassed: boolean,
   officialProbeChecks?: OfficialCapabilityProbeChecks,
 ): AIProviderCapabilities => {
-  if (
-    supportsResponsesTooling(providerPreset)
-    && surface === 'responses'
-    && endpointTier === 'official'
-    && officialProbeChecks
-  ) {
+  if (endpointTier === 'official' && officialProbeChecks) {
     return {
-      structuredOutputs: true,
+      structuredOutputs: structuredOutputsPassed,
       toolCalling: officialProbeChecks.toolCalling.available,
       streaming: officialProbeChecks.streaming.available,
       multiTurn: presetCapabilities.multiTurn,
@@ -579,7 +692,7 @@ const buildEffectiveCapabilities = (
 
   if (endpointTier !== 'official') {
     return {
-      structuredOutputs: surface === 'responses',
+      structuredOutputs: structuredOutputsPassed && surface === 'responses',
       toolCalling: false,
       streaming: false,
       multiTurn: false,
@@ -588,10 +701,8 @@ const buildEffectiveCapabilities = (
   }
 
   return {
-    structuredOutputs: presetCapabilities.structuredOutputs,
-    toolCalling: supportsResponsesTooling(providerPreset) && surface === 'responses'
-      ? presetCapabilities.toolCalling
-      : false,
+    structuredOutputs: structuredOutputsPassed && presetCapabilities.structuredOutputs,
+    toolCalling: presetCapabilities.toolCalling,
     streaming: presetCapabilities.streaming,
     multiTurn: presetCapabilities.multiTurn,
     chineseStable: presetCapabilities.chineseStable,
@@ -653,7 +764,7 @@ const appendAzureEndpointHintIfNeeded = (
 const mapStatusCodeToErrorCode = (
   statusCode: number,
 ): AIConnectionValidationErrorCode => {
-  if (statusCode === 400) {
+  if (statusCode === 400 || statusCode === 405 || statusCode === 422) {
     return 'bad-request';
   }
   if (statusCode === 401) {
@@ -664,6 +775,9 @@ const mapStatusCodeToErrorCode = (
   }
   if (statusCode === 404) {
     return 'not-found';
+  }
+  if (statusCode === 408) {
+    return 'timeout';
   }
   if (statusCode === 429) {
     return 'rate-limit';
@@ -686,6 +800,7 @@ const buildFailureResult = (
     input.providerPreset,
     input.baseUrl,
   );
+  const defaultSurface = overrides.surface ?? getProviderPrimarySurface(input.providerPreset);
 
   return {
     ok: false,
@@ -695,7 +810,7 @@ const buildFailureResult = (
     normalizedBaseUrl: normalizeBaseUrl(input.baseUrl),
     normalizedModel: normalizeOptionalString(input.model),
     secretVersion: normalizeSecretVersion(overrides.secretVersion),
-    surface: overrides.surface ?? 'responses',
+    surface: defaultSurface,
     readiness: overrides.readiness ?? 'red',
     capabilities: cloneCapabilities(
       overrides.capabilities
@@ -726,7 +841,7 @@ const buildFailureResult = (
     warnings: overrides.warnings ?? buildValidationWarnings(
       input.providerPreset,
       overrides.endpointTier ?? endpointProfile.endpointTier,
-      overrides.surface ?? 'responses',
+      defaultSurface,
       endpointProfile.warnings,
     ),
     error: overrides.error,
@@ -781,7 +896,7 @@ const normalizeThrownError = (
       error: {
         code,
         statusCode: error.statusCode,
-        retryable: code === 'rate-limit' || code === 'server-error',
+        retryable: code === 'rate-limit' || code === 'timeout' || (code === 'server-error' && error.statusCode !== 501),
         message: formatSafeErrorSnippet(error.message, [apiKey]),
       },
     });
@@ -911,28 +1026,39 @@ export const validateAIConnection = async (
   const fetchImpl = deps.fetchImpl ?? fetch;
   const adapter = registry.get(preset.kind);
   const startedAt = Date.now();
+  const deadlineAt = startedAt + VALIDATION_TOTAL_BUDGET_MS;
+  const budgetSignal = createAbortSignal(VALIDATION_TOTAL_BUDGET_MS);
+  const linkedBudget = createLinkedAbortSignal(budgetSignal, deps.signal);
 
   try {
+    if (deps.signal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
     const providerResult = await adapter.validateConnection({
       providerPreset: input.providerPreset,
       baseUrl: validatedBaseUrl,
       model: normalizedModel,
       apiKey,
-      timeoutMs: VALIDATION_TIMEOUT_MS,
-      signal: deps.signal,
+      timeoutMs: remainingBudgetMs(deadlineAt, VALIDATION_TIMEOUT_MS),
+      signal: linkedBudget.signal,
     });
 
     let parseSurface = providerResult.surface;
+    let structuredOutputsPassed = false;
+    let structuredOutputsCheckOverride: AIProviderCapabilityCheck;
 
     try {
+      const parseCapMs = getParseProbeTimeoutMs(input.providerPreset);
+      const parseBudgetMs = remainingBudgetMs(deadlineAt, parseCapMs);
       const parseProbe = await adapter.parseInput({
         providerPreset: input.providerPreset,
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
         apiKey,
-        timeoutMs: getParseProbeTimeoutMs(input.providerPreset),
+        timeoutMs: parseBudgetMs,
+        totalDeadlineTimeoutMs: parseBudgetMs,
         enableStreaming: false,
-        signal: deps.signal,
+        signal: linkedBudget.signal,
         systemPrompt: 'Return JSON that strictly matches the provided schema.',
         userPrompt: 'Return {"ok":true}.',
         schemaName: 'validation_probe',
@@ -946,10 +1072,36 @@ export const validateAIConnection = async (
           },
           required: ['ok'],
         },
-      });
+      } as Parameters<AIProviderAdapter['parseInput']>[0]);
 
       parseSurface = parseProbe.surface;
+      const rawParseRecord = toRecord(parseProbe.rawResult);
+      if (rawParseRecord && rawParseRecord.ok === true && Object.keys(rawParseRecord).length === 1) {
+        structuredOutputsPassed = true;
+        structuredOutputsCheckOverride = createCapabilityCheck(
+          true,
+          'verified',
+          endpointProfile.endpointTier === 'official'
+            ? '已通过最小结构化解析探测'
+            : '已通过最小结构化解析探测，但当前仍属于网关/兼容渠道',
+        );
+      } else if (typeof parseProbe.rawResult === 'string') {
+        structuredOutputsPassed = false;
+        structuredOutputsCheckOverride = buildUnverifiedProbeCheck(
+          '结构化输出',
+          '返回内容不是纯 JSON 对象（可能夹带多余说明文本）',
+        );
+      } else {
+        structuredOutputsPassed = false;
+        structuredOutputsCheckOverride = buildUnsupportedProbeCheck(
+          '结构化输出',
+          '返回结果未严格匹配 {"ok":true}',
+        );
+      }
     } catch (error) {
+      if (deps.signal?.aborted || error instanceof ProviderRunCancelledError) {
+        throw new ProviderRunCancelledError();
+      }
       const probeFailure = normalizeThrownError(
         error,
         {
@@ -995,31 +1147,39 @@ export const validateAIConnection = async (
       input.providerPreset,
       parseSurface,
     );
-    const officialProbeChecks =
-      supportsResponsesTooling(input.providerPreset)
-      && parseSurface === 'responses'
-      && endpointProfile.endpointTier === 'official'
-        ? await runOfficialCapabilityProbes(adapter, {
-          providerPreset: input.providerPreset,
-          providerKind: preset.kind,
-          baseUrl: normalizedBaseUrl,
-          model: normalizedModel,
-          apiKey,
-          fetchImpl,
-          signal: deps.signal,
-          lookupHost: deps.lookupHost,
-        })
-        : undefined;
+    const shouldRunOfficialProbes =
+      endpointProfile.endpointTier === 'official'
+      && (parseSurface === 'responses' || parseSurface === 'chat-completions')
+      && !isFallbackSurface
+      && Date.now() < deadlineAt;
+    const officialProbeChecks = shouldRunOfficialProbes
+      ? await runOfficialCapabilityProbes(adapter, {
+        providerPreset: input.providerPreset,
+        providerKind: preset.kind,
+        surface: parseSurface,
+        baseUrl: normalizedBaseUrl,
+        model: normalizedModel,
+        apiKey,
+        fetchImpl,
+        signal: linkedBudget.signal,
+        lookupHost: deps.lookupHost,
+        deadlineAt,
+      })
+      : undefined;
     const capabilities = buildEffectiveCapabilities(
       input.providerPreset,
       cloneCapabilities(preset.capabilities),
       parseSurface,
       endpointProfile.endpointTier,
+      structuredOutputsPassed,
       officialProbeChecks,
     );
-    const hasOfficialProbeGaps = officialProbeChecks
-      ? Object.values(officialProbeChecks).some((check) => !check.available)
-      : false;
+    const hasOfficialProbeGaps =
+      !structuredOutputsPassed
+      || Boolean(
+        officialProbeChecks
+        && Object.values(officialProbeChecks).some((check) => !check.available),
+      );
 
     const readiness = isFallbackSurface || endpointProfile.endpointTier !== 'official'
       || hasOfficialProbeGaps
@@ -1036,14 +1196,19 @@ export const validateAIConnection = async (
     );
 
     if (hasOfficialProbeGaps) {
-      warnings.push('当前运行时只会依赖最近一次真实探测通过的能力，其余能力请按待验证或不支持处理。');
+      warnings.push('本次探测有部分能力未通过验证，对话时将按默认兼容策略和实际报错结果自动切换或降级处理。');
     }
 
-    clearModelNativeToolCapabilityCache({
-      providerPreset: input.providerPreset,
-      model: normalizedModel,
-      baseUrl: validatedBaseUrl,
-    });
+    const shouldClearToolCache = officialProbeChecks
+      ? officialProbeChecks.toolCalling.available
+      : capabilities.toolCalling;
+    if (shouldClearToolCache) {
+      clearModelNativeToolCapabilityCache({
+        providerPreset: input.providerPreset,
+        model: normalizedModel,
+        baseUrl: validatedBaseUrl,
+      });
+    }
 
     return {
       ok: true,
@@ -1062,6 +1227,7 @@ export const validateAIConnection = async (
         parseSurface,
         endpointProfile.endpointTier,
         officialProbeChecks,
+        structuredOutputsCheckOverride,
       ),
       testedAt,
       latencyMs: Date.now() - startedAt,
@@ -1074,6 +1240,20 @@ export const validateAIConnection = async (
       error: null,
     };
   } catch (error) {
+    if (deps.signal?.aborted) {
+      return normalizeThrownError(
+        new ProviderRunCancelledError(),
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+        },
+        testedAt,
+        Date.now() - startedAt,
+        secretVersion,
+        apiKey,
+      );
+    }
     return normalizeThrownError(
       error,
       {
@@ -1086,6 +1266,8 @@ export const validateAIConnection = async (
       secretVersion,
       apiKey,
     );
+  } finally {
+    linkedBudget.dispose();
   }
 };
 
@@ -1106,6 +1288,8 @@ const isValidValidationInput = (value: unknown): value is AIConnectionValidation
   return true;
 };
 
+const activeValidationControllers = new Map<number, AbortController>();
+
 export const setupAIProviderValidation = (): void => {
   ipcMain.removeHandler('ai:validate-connection');
 
@@ -1114,14 +1298,31 @@ export const setupAIProviderValidation = (): void => {
     async (event, input: AIConnectionValidationInput) => {
       assertMainWindowSender(event, 'ai:validate-connection');
       if (!isValidValidationInput(input)) {
-        throw new Error('连接校验参数无效');
+        return buildPreflightError(
+          { providerPreset: 'openai' },
+          'bad-request',
+          '连接校验参数无效',
+          new Date().toISOString(),
+          0,
+        );
       }
-      const secretStore = getAiSecretStore();
-      const apiKey = secretStore.readApiKey();
-      return validateAIConnection(input, {
-        apiKey,
-        secretVersion: secretStore.getStatus().secretVersion,
-      });
+      const senderId = event.sender?.id ?? 0;
+      activeValidationControllers.get(senderId)?.abort();
+      const controller = new AbortController();
+      activeValidationControllers.set(senderId, controller);
+      try {
+        const secretStore = getAiSecretStore();
+        const apiKey = secretStore.readApiKey(input.providerPreset);
+        return await validateAIConnection(input, {
+          apiKey,
+          secretVersion: secretStore.getStatus(input.providerPreset).secretVersion,
+          signal: controller.signal,
+        });
+      } finally {
+        if (activeValidationControllers.get(senderId) === controller) {
+          activeValidationControllers.delete(senderId);
+        }
+      }
     },
   );
 };

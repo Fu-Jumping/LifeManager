@@ -5,6 +5,7 @@
     <link rel="icon" href="/logo.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <!-- 生产 CSP 静态兜底：与 electron/main.ts buildDocumentCspPolicy 主窗生产策略保持一致，开发态由 vite.config.ts 动态放宽热更新连接。 -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; img-src 'self' file: lifemanager-file: data: blob: https: http:; media-src 'self' file: lifemanager-file: data: blob:; connect-src 'self' file: lifemanager-file: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;">
     <style>
       html, body {

@@ -2,6 +2,7 @@ import React from 'react';
 import { DSButton, FigmaIcon } from '../components/design-system';
 import type { FocusLockSnapshot } from '../shared/focusLockTypes';
 import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
+import type { FocusLockOverlayElectronAPI } from '../types/electronApi';
 import './FocusLockOverlayApp.css';
 
 const getOverlayKind = (): 'secondary' | 'nudge' => {
@@ -16,7 +17,7 @@ const FocusLockOverlayApp: React.FC = () => {
   const [lockSnap, setLockSnap] = React.useState<FocusLockSnapshot | null>(null);
 
   React.useEffect(() => {
-    const api = window.electronAPI;
+    const api = window.electronAPI as unknown as Partial<FocusLockOverlayElectronAPI> | undefined;
     let cancelled = false;
     let receivedLiveFocus = false;
     let receivedLiveLock = false;

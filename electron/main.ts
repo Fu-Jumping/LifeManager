@@ -4,6 +4,7 @@ import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 import type { DBData } from '../src/types';
 import dayjs from 'dayjs';
 import { autoUpdater } from 'electron-updater';
+import { execFileSync } from 'node:child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAiSecretStore, setupAiSecretStore } from './ai/secretStore';
@@ -15,7 +16,15 @@ import {
 } from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
+import { normalizeWebSearchConfig } from './ai/webSearchConfig';
 import { generateReflectionLetterWithAI } from './ai/reflection';
+import type { AIReflectionLetterInput } from '../src/types/aiReflection';
+import type {
+  CheckForUpdatesResult,
+  ElectronUpdateInfo,
+  QuitAndInstallResult,
+  UpdateCheckErrorCode,
+} from '../src/types/electronApi';
 import {
   getSharedAIAgentService,
   setExternalWriteLeaseGuard as setAIAgentExternalWriteLeaseGuard,
@@ -115,7 +124,9 @@ import {
   assertTrustedMainOrFloatingSender,
   assertTrustedMainOrFocusAuxiliarySender,
   registerMainWindowSender,
+  resolveWindowSenderRole,
   unregisterMainWindowSender,
+  type RendererWindowRole,
 } from './ipcSenderGuard';
 import { getSharedConfigStore } from './safeStore';
 import { createMcpHttpHandler, type McpHttpHandler } from './external/mcpServer';
@@ -170,6 +181,7 @@ import {
 import { filePathToCanonicalLifeManagerUrl } from '../src/utils/urlUtils';
 import {
   APP_BRAND_NAME,
+  APP_GITHUB_REPO_URL,
   APP_PERSISTED_USER_DATA_DIR_NAME,
   APP_USER_MODEL_ID,
   buildBackupExportBaseName,
@@ -470,9 +482,82 @@ const store = acquiredSingleInstanceLock
   : (null as unknown as ReturnType<typeof getSharedConfigStore>);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const APP_GITHUB_RELEASES_URL = `${APP_GITHUB_REPO_URL}/releases/latest`;
+let cachedMacUnsignedRuntime: boolean | null = null;
+let updateDownloaded = false;
+let lastAvailableUpdateInfo: ElectronUpdateInfo | null = null;
+
+const isMacUnsignedAutoUpdateRuntime = (): boolean => {
+  if (process.platform !== 'darwin') {
+    return false;
+  }
+  if (process.env.LM_MAC_SIGNED_UPDATES === 'true') {
+    return false;
+  }
+  if (cachedMacUnsignedRuntime !== null) {
+    return cachedMacUnsignedRuntime;
+  }
+  if (app.isPackaged !== true) {
+    return true;
+  }
+  try {
+    const exePath = typeof app.getPath === 'function' ? app.getPath('exe') : process.execPath;
+    const bundlePath = path.resolve(exePath, '..', '..', '..');
+    const output = execFileSync('/usr/bin/codesign', ['-dv', '--verbose=2', bundlePath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 2000,
+    });
+    const combined = String(output ?? '');
+    cachedMacUnsignedRuntime = /Signature=adhoc/i.test(combined) || !/Authority=/i.test(combined);
+    return cachedMacUnsignedRuntime;
+  } catch (error) {
+    const errObj = error as { stdout?: unknown; stderr?: unknown } | null;
+    const combined = `${String(errObj?.stdout ?? '')}\n${String(errObj?.stderr ?? '')}`;
+    if (/Authority=/i.test(combined) && !/Signature=adhoc/i.test(combined)) {
+      cachedMacUnsignedRuntime = false;
+      return false;
+    }
+    cachedMacUnsignedRuntime = true;
+    return true;
+  }
+};
+
+const normalizeVersionForCompare = (version: unknown): string =>
+  typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
+
+const classifyUpdateError = (error: unknown): { errorCode: UpdateCheckErrorCode; message: string } => {
+  const message = sanitizeErrorTextForRenderer(error, '检查更新失败，请稍后重试');
+  const lower = message.toLowerCase();
+  if (/403|rate[\s-]?limit|quota|too many requests/.test(lower)) {
+    return { errorCode: 'rate-limit', message };
+  }
+  if (/404|latest(?:-mac)?\.yml|enoent|no published versions/.test(lower)) {
+    return { errorCode: 'not-found', message };
+  }
+  if (/signature|codesign|checksum|sha512|certificate|not signed|squirrel/.test(lower)) {
+    return { errorCode: 'signature', message };
+  }
+  if (/timeout|etimedout|econnaborted/.test(lower)) {
+    return { errorCode: 'timeout', message };
+  }
+  if (/500|502|503|504|bad gateway|service unavailable/.test(lower)) {
+    return { errorCode: 'server', message };
+  }
+  if (/enotfound|econnrefused|econnreset|ehostunreach|err_internet|err_network|offline|network/.test(lower)) {
+    return { errorCode: 'network', message };
+  }
+  if (/invalid url|not configured/.test(lower)) {
+    return { errorCode: 'config', message };
+  }
+  return { errorCode: 'unknown', message };
+};
+
 if (UPDATES_ENABLED) {
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  const disableAutoInstallOnMac =
+    process.platform === 'darwin' && process.env.LM_MAC_SIGNED_UPDATES !== 'true';
+  autoUpdater.autoDownload = !disableAutoInstallOnMac;
+  autoUpdater.autoInstallOnAppQuit = !disableAutoInstallOnMac;
 }
 let activeBackupOpPromise: Promise<unknown> | null = null;
 let activeBackupOpKind: 'export' | 'restore' | 'inspect' | null = null;
@@ -581,27 +666,43 @@ const handlePowerResume = () => {
     });
   }
   notificationManager?.tickDailySummaryReminder();
-  sendToAllRendererWindows('power:resume');
+  sendToRendererRoles(['main', 'focus-floating'], 'power:resume');
 };
 
-const sendToAllRendererWindows = (channel: string, ...args: unknown[]) => {
+const sendToRendererRoles = (
+  allowedRoles: ReadonlyArray<RendererWindowRole>,
+  channel: string,
+  ...args: unknown[]
+) => {
+  const allowedSet = new Set<RendererWindowRole>(allowedRoles);
   for (const win of BrowserWindow.getAllWindows()) {
+    if (!win || win.isDestroyed() || win.webContents?.isDestroyed?.()) {
+      continue;
+    }
+    const role = resolveWindowSenderRole(win.webContents);
+    if (!allowedSet.has(role)) {
+      continue;
+    }
     safeWebContentsSend(win, channel, ...args);
   }
 };
 
+const sendToMainRendererWindows = (channel: string, ...args: unknown[]) => {
+  sendToRendererRoles(['main'], channel, ...args);
+};
+
 const broadcastNotesChanged = () => {
-  sendToAllRendererWindows('notes:changed');
+  sendToMainRendererWindows('notes:changed');
 };
 
 const broadcastJournalLibraryChanged = () => {
-  sendToAllRendererWindows('journal-library:changed');
+  sendToMainRendererWindows('journal-library:changed');
 };
 
 const broadcastJournalMirrorConflicts = (conflicts: unknown[] | undefined) => {
   if (!Array.isArray(conflicts) || conflicts.length === 0) return;
   console.warn(`[journal-library] reconcile detected ${conflicts.length} mirror conflict(s) backed up to .conflicts.`);
-  sendToAllRendererWindows('journal-library:mirror-conflicts', conflicts);
+  sendToMainRendererWindows('journal-library:mirror-conflicts', conflicts);
 };
 
 const broadcastAllRefresh = async () => {
@@ -626,12 +727,12 @@ const buildExternalAgentTrayNotice = (state: ExternalAgentLeaseState): string | 
 };
 
 const broadcastExternalAgentLeaseChanged = (state: ExternalAgentLeaseState) => {
-  sendToAllRendererWindows('external-agent:lease-changed', state);
+  sendToMainRendererWindows('external-agent:lease-changed', state);
   trayManager?.setExternalAgentNotice(buildExternalAgentTrayNotice(state));
 };
 
 const emitExternalAgentHubUpdated = () => {
-  sendToAllRendererWindows('external-agent:hub-updated');
+  sendToMainRendererWindows('external-agent:hub-updated');
 };
 
 type RestoreMainWindowResult = {
@@ -1855,7 +1956,7 @@ const isSameTempColorModeOverride = (
 );
 
 const broadcastTempColorModeOverride = (override: TempColorModeOverridePayload) => {
-  sendToAllRendererWindows('appearance:temp-override-changed', override);
+  sendToRendererRoles(['main', 'focus-floating'], 'appearance:temp-override-changed', override);
 };
 
 const getStartupThemeSnapshot = (): StartupThemeSnapshot => {
@@ -2433,18 +2534,33 @@ function createWindow () {
   const autoUpdaterHandlers: Array<[string, (...args: unknown[]) => void]> = [];
   if (UPDATES_ENABLED) {
     const onUpdateAvailable = (info: unknown) => {
-      safeWebContentsSend(win, 'update-available', info);
+      updateDownloaded = false;
+      const baseInfo = info && typeof info === 'object' ? (info as ElectronUpdateInfo) : {};
+      lastAvailableUpdateInfo = baseInfo;
+      const payload: ElectronUpdateInfo = isMacUnsignedAutoUpdateRuntime()
+        ? {
+            ...baseInfo,
+            manualDownloadRequired: true,
+            downloadUrl: APP_GITHUB_RELEASES_URL,
+          }
+        : baseInfo;
+      safeWebContentsSend(win, 'update-available', payload);
     };
     const onUpdateNotAvailable = (info: unknown) => {
+      updateDownloaded = false;
+      lastAvailableUpdateInfo = null;
       safeWebContentsSend(win, 'update-not-available', info);
     };
     const onUpdateError = (err: unknown) => {
-      safeWebContentsSend(win, 'update-error', sanitizeErrorTextForRenderer(err));
+      updateDownloaded = false;
+      const { message } = classifyUpdateError(err);
+      safeWebContentsSend(win, 'update-error', message);
     };
     const onDownloadProgress = (progressObj: unknown) => {
       safeWebContentsSend(win, 'download-progress', progressObj);
     };
     const onUpdateDownloaded = (info: unknown) => {
+      updateDownloaded = true;
       safeWebContentsSend(win, 'update-downloaded', info);
     };
     autoUpdaterHandlers.push(
@@ -2579,7 +2695,20 @@ const buildAIAgentService = (): AIAgentService | null => {
       });
       broadcastJournalLibraryChanged();
     },
-    generateReflectionLetter: async ({ weekStart, weekEnd, userRequest, excludedDomains, signal, runId }) => {
+    generateReflectionLetter: async (input) => {
+      const {
+        weekStart,
+        weekEnd,
+        userRequest,
+        excludedDomains,
+        signal,
+        runId,
+        reasoningEffort,
+        enableStreaming,
+      } = input as typeof input & {
+        reasoningEffort?: AIReflectionLetterInput['reasoningEffort'];
+        enableStreaming?: boolean;
+      };
       if (signal?.aborted) {
         throw new Error('已手动停止生成。');
       }
@@ -2606,7 +2735,7 @@ const buildAIAgentService = (): AIAgentService | null => {
         excludedDomains: effectiveExcludedDomains,
       });
       const aiSettings = snapshot.settings?.ai;
-      const apiKey = getAiSecretStore().readApiKey();
+      const apiKey = getAiSecretStore().readApiKey(aiSettings?.providerPreset ?? 'openai');
       const trimmedRunId = typeof runId === 'string' && runId.trim().length > 0 ? runId.trim() : '';
       const usesSyntheticRunId = Boolean(signal && !trimmedRunId);
       const effectiveRunId = trimmedRunId || (signal ? `reflection-${randomUUID()}` : undefined);
@@ -2624,6 +2753,8 @@ const buildAIAgentService = (): AIAgentService | null => {
             providerPreset: aiSettings?.providerPreset ?? 'openai',
             baseUrl: aiSettings?.baseUrl,
             model: aiSettings?.model,
+            ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+            ...(enableStreaming !== undefined ? { enableStreaming } : {}),
             currentDate,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
             weekPack,
@@ -3678,6 +3809,8 @@ if (acquiredSingleInstanceLock) {
   const addGrants = (grants: Parameters<typeof addAuthorizedMediaGrants>[1]) =>
     addAuthorizedMediaGrants(mediaRootsPath, grants);
 
+  // 运行时主文档响应头 CSP 唯一权威来源；index.html 仅保留生产主窗静态兜底（由 scripts/verify-startup-build.mjs 校验），
+  // vite.config.ts 仅在开发服务器下为 HMR 动态放宽 script-src / ws connect-src。
   const buildDocumentCspPolicy = (requestUrl: string): string | null => {
     let parsed: URL;
     try {
@@ -3727,10 +3860,12 @@ if (acquiredSingleInstanceLock) {
     }
 
     if (isNotesExport) {
+      // 保留 img-src https: http: 以兼容笔记 Markdown 外链图片；生产导出页收紧 connect-src 'none' 阻断脚本网络请求外带。
+      const exportConnectSrc = isDevServerDocument ? `connect-src 'self'${wsConnect}` : "connect-src 'none'";
       return (
         `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
         + `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file: https: http:; font-src 'self' data:; `
-        + `connect-src 'self' lifemanager-file:${wsConnect}`
+        + exportConnectSrc
       );
     }
 
@@ -3895,6 +4030,26 @@ if (acquiredSingleInstanceLock) {
     return trimmed;
   };
 
+  const MAX_DIALOG_TITLE_LENGTH = 120;
+  const sanitizeOptionalDialogTitle = (rawTitle: unknown): string | undefined => {
+    if (rawTitle === undefined || rawTitle === null) {
+      return undefined;
+    }
+    if (typeof rawTitle !== 'string') {
+      throw new Error('对话框标题参数无效');
+    }
+    if (rawTitle.length > MAX_DIALOG_TITLE_LENGTH) {
+      throw new Error('对话框标题长度超出限制');
+    }
+    if (Array.from(rawTitle).some((char) => {
+      const code = char.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })) {
+      throw new Error('对话框标题包含非法控制字符');
+    }
+    return rawTitle.length > 0 ? rawTitle : undefined;
+  };
+
   ipcMain.handle('dialog:select-directory', async (event, opts?: { defaultPath?: string; title?: string }) => {
     const isMainFrame = Boolean(event.senderFrame && !event.senderFrame.parent);
     if (!isMainFrame) {
@@ -3913,7 +4068,7 @@ if (acquiredSingleInstanceLock) {
     assertExternalDialogAllowed();
 
     const defaultPath = sanitizeOptionalDialogDefaultPath(opts?.defaultPath);
-    const title = typeof opts?.title === 'string' && opts.title.length > 0 ? opts.title : undefined;
+    const title = sanitizeOptionalDialogTitle(opts?.title);
     const res = await runExclusiveDialog(
       event.sender,
       (parent) =>
@@ -4012,7 +4167,12 @@ if (acquiredSingleInstanceLock) {
 
   ipcMain.handle('media:revoke-grant', (event, targetPath: unknown) => {
     assertMainWindowSender(event, 'media:revoke-grant');
-    if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
+    if (
+      typeof targetPath !== 'string'
+      || targetPath.trim().length === 0
+      || targetPath.length > MAX_MEDIA_PATH_LENGTH
+      || targetPath.includes('\0')
+    ) {
       throw new Error('无效的媒体授权路径');
     }
     revokeSessionAuthorizedMediaPath(targetPath);
@@ -4118,7 +4278,7 @@ if (acquiredSingleInstanceLock) {
         throw new Error('不允许从受保护或系统敏感目录导入图片');
       }
       if (!isSupportedMediaFilePath(normalizedSource, 'background')) {
-        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP 格式图片');
+        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP/AVIF 格式图片');
       }
 
       let lstat: fs.Stats;
@@ -4146,7 +4306,7 @@ if (acquiredSingleInstanceLock) {
         throw new Error('图片体积无效或超过 20 MB 上限');
       }
       if (!isSupportedMediaFilePath(realSource, 'background')) {
-        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP 格式图片');
+        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP/AVIF 格式图片');
       }
       if (isSensitiveMediaPath(realSource, { userDataDir })) {
         throw new Error('不允许从受保护或系统敏感目录导入图片');
@@ -4357,7 +4517,7 @@ if (acquiredSingleInstanceLock) {
       return result;
     } catch (error) {
       console.error('Failed to save image:', error);
-      throw error;
+      throw new Error(sanitizeErrorTextForRenderer(error, '保存图片失败，请稍后重试'));
     }
   });
 
@@ -4389,26 +4549,100 @@ if (acquiredSingleInstanceLock) {
   );
 
   // Auto Update IPC
-  let updateCheckInFlight: Promise<unknown> | null = null;
+  let updateCheckInFlight: Promise<CheckForUpdatesResult> | null = null;
   let quitAndInstallInFlight = false;
 
-  ipcMain.handle('update:check', async (event) => {
+  ipcMain.handle('update:check', async (event): Promise<CheckForUpdatesResult> => {
     assertMainWindowSender(event, 'update:check');
-    if (!UPDATES_ENABLED) return { ok: false, disabled: true };
+    if (!UPDATES_ENABLED) {
+      return {
+        ok: false,
+        disabled: true,
+        errorCode: 'disabled',
+        error: '当前版本未开启在线更新',
+      };
+    }
+    const macUnsigned = isMacUnsignedAutoUpdateRuntime();
+    if (macUnsigned) {
+      autoUpdater.autoDownload = false;
+      autoUpdater.autoInstallOnAppQuit = false;
+    }
     if (!updateCheckInFlight) {
-      updateCheckInFlight = Promise.resolve(autoUpdater.checkForUpdates()).finally(() => {
+      updateCheckInFlight = (async (): Promise<CheckForUpdatesResult> => {
+        try {
+          const rawResult = await Promise.resolve(autoUpdater.checkForUpdates());
+          const rawUpdateInfo = rawResult && typeof rawResult === 'object' && 'updateInfo' in rawResult
+            ? (rawResult as unknown as { updateInfo?: ElectronUpdateInfo | null }).updateInfo ?? null
+            : null;
+          const resolvedUpdateInfo = rawUpdateInfo ?? lastAvailableUpdateInfo;
+          const remoteVersion = normalizeVersionForCompare(resolvedUpdateInfo?.version);
+          const currentVersion = normalizeVersionForCompare(app.getVersion());
+          const hasNewerVersion = Boolean(
+            lastAvailableUpdateInfo
+            || (remoteVersion && currentVersion && remoteVersion !== currentVersion),
+          );
+          if (macUnsigned && hasNewerVersion) {
+            return {
+              ok: true,
+              manualDownloadRequired: true,
+              downloadUrl: APP_GITHUB_RELEASES_URL,
+              updateInfo: resolvedUpdateInfo,
+            };
+          }
+          return {
+            ok: true,
+            updateInfo: rawUpdateInfo,
+          };
+        } catch (error) {
+          const { errorCode, message } = classifyUpdateError(error);
+          return {
+            ok: false,
+            errorCode,
+            error: message,
+          };
+        }
+      })().finally(() => {
         updateCheckInFlight = null;
       });
     }
     return updateCheckInFlight;
   });
 
-  ipcMain.handle('update:quit-and-install', async (event) => {
+  ipcMain.handle('update:quit-and-install', async (event): Promise<QuitAndInstallResult> => {
     assertMainWindowSender(event, 'update:quit-and-install');
-    if (!UPDATES_ENABLED) return { ok: false, disabled: true };
+    if (!UPDATES_ENABLED) {
+      return {
+        ok: false,
+        disabled: true,
+        reason: 'disabled',
+        error: '当前版本未开启在线更新',
+      };
+    }
+    if (isMacUnsignedAutoUpdateRuntime()) {
+      return {
+        ok: false,
+        manualDownloadRequired: true,
+        reason: 'manualDownloadRequired',
+        downloadUrl: APP_GITHUB_RELEASES_URL,
+        error: '当前 macOS 版本未配置代码签名，请前往 Releases 页面手动下载安装。',
+      };
+    }
     const lockUpdateDecision = focusLockCoordinator?.getGateDecision('update-install');
     if (lockUpdateDecision && !lockUpdateDecision.allowed) {
-      return { ok: false, blockedByFocusLock: true, error: lockUpdateDecision.reason };
+      return {
+        ok: false,
+        blockedByFocusLock: true,
+        reason: 'blockedByFocusLock',
+        error: lockUpdateDecision.reason || '当前处于专注锁定中，请先解锁后再安装更新',
+      };
+    }
+    if (!updateDownloaded) {
+      return {
+        ok: false,
+        notDownloaded: true,
+        reason: 'notDownloaded',
+        error: '更新包尚未下载完成，请等待下载完成后再重启安装。',
+      };
     }
     if (quitAndInstallInFlight) return { ok: true, pending: true };
     quitAndInstallInFlight = true;
@@ -4440,7 +4674,12 @@ if (acquiredSingleInstanceLock) {
             message: '正在执行备份或恢复，请等待完成后再安装更新。',
             noLink: true,
           }).catch(() => undefined);
-          return { ok: false, blockedByBackup: true };
+          return {
+            ok: false,
+            blockedByBackup: true,
+            reason: 'blockedByBackup',
+            error: '正在执行备份或恢复，请等待完成后再安装更新。',
+          };
         }
         backupShutdownDrained = true;
       }
@@ -4515,7 +4754,11 @@ if (acquiredSingleInstanceLock) {
       quitAndInstallInFlight = false;
       isQuitPipelineInFlight = false;
       trayManager?.cancelQuit();
-      throw error;
+      return {
+        ok: false,
+        reason: 'error',
+        error: sanitizeErrorTextForRenderer(error, '重启更新失败，请稍后重试'),
+      };
     }
   });
 
@@ -4548,6 +4791,34 @@ if (acquiredSingleInstanceLock) {
     backupIpcRegistered = true;
 
     const WEB_SEARCH_CONFIG_KEY = 'ai.webSearch.config';
+    let pendingBackupRestoreWarnings: string[] = [];
+
+    const sanitizeWebSearchConfigForStore = (
+      rawValue: unknown,
+      collectWarning: boolean,
+    ): unknown => {
+      if (rawValue === undefined) {
+        return undefined;
+      }
+      const rawEndpoint =
+        rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+          ? (rawValue as { endpoint?: unknown }).endpoint
+          : undefined;
+      const hadRawEndpoint = typeof rawEndpoint === 'string' && rawEndpoint.trim().length > 0;
+      const normalized = normalizeWebSearchConfig(rawValue);
+      if (collectWarning && hadRawEndpoint && !normalized.endpoint) {
+        const warningText = '备份中的自定义联网搜索接口地址不符合安全要求，已自动重置为默认地址。';
+        console.warn('[Backup]', warningText);
+        if (!pendingBackupRestoreWarnings.includes(warningText)) {
+          pendingBackupRestoreWarnings.push(warningText);
+        }
+      }
+      return {
+        enabled: normalized.enabled,
+        provider: normalized.provider,
+        ...(normalized.endpoint ? { endpoint: normalized.endpoint } : {}),
+      };
+    };
 
     const formatBackupTimestamp = (date: Date = new Date()): string => {
       const pad = (value: number) => String(value).padStart(2, '0');
@@ -4610,12 +4881,18 @@ if (acquiredSingleInstanceLock) {
           }
         };
         try {
-          applyStoreKey(WEB_SEARCH_CONFIG_KEY, prefs.aiWebSearchConfig);
+          applyStoreKey(
+            WEB_SEARCH_CONFIG_KEY,
+            sanitizeWebSearchConfigForStore(prefs.aiWebSearchConfig, true),
+          );
           applyStoreKey(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prefs.focusFloatingWindowDisplay);
           focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
         } catch (error) {
           try {
-            applyStoreKey(WEB_SEARCH_CONFIG_KEY, prevWebSearch);
+            applyStoreKey(
+              WEB_SEARCH_CONFIG_KEY,
+              sanitizeWebSearchConfigForStore(prevWebSearch, false),
+            );
             applyStoreKey(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prevFloatingDisplay);
             focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
           } catch (rollbackError) {
@@ -4947,12 +5224,23 @@ if (acquiredSingleInstanceLock) {
           if (typeof drainJournalMirrorQueue === 'function') {
             await drainJournalMirrorQueue();
           }
+          pendingBackupRestoreWarnings = [];
           const result = await backupService.restoreBackupFile(
             filePath,
             payload?.rendererPrefs !== undefined
               ? { rendererPrefs: payload.rendererPrefs }
               : undefined,
           );
+          if (pendingBackupRestoreWarnings.length > 0) {
+            const existing = Array.isArray(result.warnings) ? result.warnings : [];
+            for (const warning of pendingBackupRestoreWarnings) {
+              if (!existing.includes(warning)) {
+                existing.push(warning);
+              }
+            }
+            result.warnings = existing;
+            pendingBackupRestoreWarnings = [];
+          }
           if (typeof store?.delete === 'function') {
             store.delete(FOCUS_SESSION_RECOVERY_DRAFT_KEY);
             store.delete(FOCUS_LOCK_EARLY_EXIT_STORE_KEY);

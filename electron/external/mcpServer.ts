@@ -22,6 +22,10 @@ import {
   resolveInternalToolName,
   toExternalMcpToolName,
 } from './toolNaming';
+import {
+  intersectAllowedGroups,
+  normalizeKnownClientId,
+} from './bridgeAuth';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
 
@@ -135,62 +139,29 @@ const BRIDGE_SCOPE_RANK: Record<BridgeScope, number> = {
 const intersectBridgeScope = (left: BridgeScope, right: BridgeScope): BridgeScope =>
   BRIDGE_SCOPE_RANK[left] <= BRIDGE_SCOPE_RANK[right] ? left : right;
 
-const intersectAllowedGroups = (
-  left?: readonly McpToolDomainGroup[],
-  right?: readonly McpToolDomainGroup[],
-): readonly McpToolDomainGroup[] | undefined => {
-  if (left === undefined || left.includes('all')) {
-    return right;
-  }
-  if (right === undefined || right.includes('all')) {
-    return left;
-  }
-  const rightSet = new Set(right);
-  return left.filter((group) => rightSet.has(group));
-};
-
 const normalizeScope = (raw: unknown, fallback: BridgeScope): BridgeScope => {
-  if (typeof raw === 'string' && VALID_SCOPES.has(raw.trim() as BridgeScope)) {
-    return raw.trim() as BridgeScope;
+  if (raw === undefined || raw === null) {
+    return fallback;
   }
-  return fallback;
-};
-
-const CLIENT_ID_ALIAS_MAP: Readonly<Record<string, ExternalClientId>> = {
-  antigravity: 'antigravity',
-  'google antigravity': 'antigravity',
-  'google-antigravity': 'antigravity',
-  'antigravity-ide': 'antigravity',
-  codex: 'codex',
-  'openai-codex': 'codex',
-  'openai codex': 'codex',
-  'codex-cli': 'codex',
-  'codex desktop': 'codex',
-  'my-codex-app': 'codex',
-  claude: 'claude',
-  'claude-code': 'claude',
-  'claude code': 'claude',
-  'claude desktop': 'claude',
-  'claude cowork': 'claude',
-  'claude-ai': 'claude',
-  workbuddy: 'workbuddy',
-  'tencent workbuddy': 'workbuddy',
-  'tencent-workbuddy': 'workbuddy',
-  zcode: 'zcode',
-  'z-code': 'zcode',
-  'z code': 'zcode',
-  'zcode-cli': 'zcode',
+  if (typeof raw !== 'string') {
+    return 'read';
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) {
+    return fallback;
+  }
+  return VALID_SCOPES.has(trimmed as BridgeScope) ? (trimmed as BridgeScope) : 'read';
 };
 
 const normalizeClientId = (raw: unknown, fallback: ExternalClientId | string): string => {
   if (typeof raw === 'string' && raw.trim()) {
-    const trimmed = raw.trim();
-    const normalizedKey = trimmed.toLowerCase().replace(/\s+/g, ' ');
-    const mapped = CLIENT_ID_ALIAS_MAP[normalizedKey];
-    return mapped ?? trimmed;
+    return normalizeKnownClientId(raw);
   }
   return fallback;
 };
+
+const isValidRpcId = (value: unknown): value is string | number =>
+  typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
 
 const getHeaderString = (req: IncomingMessage, name: string): string | undefined => {
   const val = req.headers[name.toLowerCase()];
@@ -201,6 +172,7 @@ const getHeaderString = (req: IncomingMessage, name: string): string | undefined
 };
 
 const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
+const MCP_BODY_READ_TIMEOUT_MS = 15_000;
 
 class McpRequestBodyTooLargeError extends Error {
   constructor() {
@@ -209,14 +181,29 @@ class McpRequestBodyTooLargeError extends Error {
   }
 }
 
+class McpRequestBodyTimeoutError extends Error {
+  constructor() {
+    super('MCP 请求体读取超时');
+    this.name = 'McpRequestBodyTimeoutError';
+  }
+}
+
 const readRequestBody = async (req: IncomingMessage): Promise<string> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let settled = false;
+    const bodyTimer = setTimeout(() => {
+      if (settled) return;
+      finishError(new McpRequestBodyTimeoutError());
+      req.destroy();
+    }, MCP_BODY_READ_TIMEOUT_MS);
+    bodyTimer.unref?.();
+
     const finishError = (error: Error) => {
       if (settled) return;
       settled = true;
+      clearTimeout(bodyTimer);
       chunks.length = 0;
       reject(error);
     };
@@ -225,7 +212,7 @@ const readRequestBody = async (req: IncomingMessage): Promise<string> =>
       const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       totalBytes += buf.length;
       if (totalBytes > MAX_MCP_BODY_BYTES) {
-        req.resume();
+        req.pause();
         finishError(new McpRequestBodyTooLargeError());
         return;
       }
@@ -234,6 +221,7 @@ const readRequestBody = async (req: IncomingMessage): Promise<string> =>
     req.on('end', () => {
       if (settled) return;
       settled = true;
+      clearTimeout(bodyTimer);
       resolve(Buffer.concat(chunks).toString('utf8'));
     });
     req.on('aborted', () => {
@@ -618,17 +606,34 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       }
       return { allowed: true };
     };
-    const hasId = msg.id !== undefined && msg.id !== null;
-    const rpcId = hasId ? (msg.id as string | number) : null;
+    const hasIdProperty = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined;
+    if (hasIdProperty && msg.id !== null && !isValidRpcId(msg.id)) {
+      return {
+        response: jsonRpcError(null, -32600, '无效的 JSON-RPC 2.0 请求 id'),
+      };
+    }
+    const rpcId: string | number | null = isValidRpcId(msg.id) ? msg.id : null;
+    const hasId = rpcId !== null;
 
     if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' || !msg.method.trim()) {
       return {
-        response: hasId ? jsonRpcError(rpcId, -32600, '无效的 JSON-RPC 2.0 请求') : null,
+        response: jsonRpcError(rpcId, -32600, '无效的 JSON-RPC 2.0 请求'),
+      };
+    }
+
+    if (msg.id === null) {
+      return {
+        response: jsonRpcError(null, -32600, 'JSON-RPC 2.0 请求 id 不能为 null'),
       };
     }
 
     const method = msg.method.trim();
-    const params = isPlainRecord(msg.params) ? msg.params : {};
+    if (msg.params !== undefined && !isPlainRecord(msg.params)) {
+      return {
+        response: hasId ? jsonRpcError(rpcId, -32602, 'JSON-RPC params 必须是对象') : null,
+      };
+    }
+    const params = msg.params ?? {};
 
     if (method === 'notifications/initialized' || method === 'initialized') {
       if (context.session) {
@@ -1030,7 +1035,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             mcpToolName: toExternalMcpToolName(toolName),
             riskLevel,
             undoAvailable: false,
-            errorCode: 'SCOPE_DENIED',
+            errorCode: isReadDryRunWrite ? 'SCOPE_INSUFFICIENT' : 'SCOPE_DENIED',
             errorMessage: isReadDryRunWrite
               ? `当前作用域「${activeScope}」不允许对 ${riskLevel} 写工具「${toolName}」执行预演`
               : `当前作用域「${activeScope}」不允许执行 ${riskLevel} 工具「${toolName}」`,
@@ -1432,7 +1437,12 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           };
         }
         const promptName = typeof params.name === 'string' ? params.name.trim() : '';
-        const promptArgs = isPlainRecord(params.arguments) ? params.arguments : {};
+        if (params.arguments !== undefined && !isPlainRecord(params.arguments)) {
+          return {
+            response: jsonRpcError(rpcId, -32602, 'prompts/get.arguments 必须是对象'),
+          };
+        }
+        const promptArgs = params.arguments ?? {};
         const payload = buildPromptPayload(promptName, promptArgs);
         if (!payload) {
           return {
@@ -1454,7 +1464,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     res: ServerResponse,
     overrides: McpRequestOverrides = {},
   ): Promise<void> => {
-    const reqUrl = new URL(req.url ?? '/mcp', 'http://127.0.0.1');
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url ?? '/mcp', 'http://127.0.0.1');
+    } catch {
+      sendJsonResponse(res, 400, jsonRpcError(null, -32600, '请求 URL 格式无效'));
+      return;
+    }
     const rawQueryGroup = reqUrl.searchParams.get('group');
     const hasExplicitQueryGroup = Boolean(overrides.group || (rawQueryGroup && rawQueryGroup.trim()));
     const queryGroup = normalizeGroup(
@@ -1574,8 +1590,17 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     try {
       rawBody = await readRequestBody(req);
     } catch (error) {
-      if (error instanceof McpRequestBodyTooLargeError) {
-        sendJsonResponse(res, 413, jsonRpcError(null, -32600, error.message));
+      if (error instanceof McpRequestBodyTooLargeError || error instanceof McpRequestBodyTimeoutError) {
+        const statusCode = error instanceof McpRequestBodyTooLargeError ? 413 : 408;
+        res.once('finish', () => {
+          req.destroy();
+        });
+        res.once('close', () => {
+          req.destroy();
+        });
+        sendJsonResponse(res, statusCode, jsonRpcError(null, -32600, error.message), {
+          Connection: 'close',
+        });
         return;
       }
       sendJsonResponse(res, 400, jsonRpcError(null, -32700, '读取请求体失败'));
@@ -1620,9 +1645,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     let rejectedInitMessage: string | null = null;
 
     for (const item of messages) {
-      const parsedItem = isPlainRecord(item) ? (item as JsonRpcRequest) : {};
+      if (!isPlainRecord(item)) {
+        responses.push(jsonRpcError(null, -32600, '无效的 JSON-RPC 2.0 请求'));
+        continue;
+      }
+      const parsedItem = item as JsonRpcRequest;
       if (rejectedInitMessage && !activeSession) {
-        const hasId = parsedItem.id !== undefined && parsedItem.id !== null;
+        const hasId = isValidRpcId(parsedItem.id);
         if (hasId) {
           responses.push(
             jsonRpcError(parsedItem.id as string | number, -32003, rejectedInitMessage),

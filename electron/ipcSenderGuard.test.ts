@@ -2,13 +2,16 @@
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  AUXILIARY_WINDOW_QUERY_KEYS,
   assertMainWindowSender,
   assertTrustedMainOrFloatingSender,
   assertTrustedMainOrFocusAuxiliarySender,
   assertTrustedMainOrNotesExportSender,
+  isAuxiliaryWindowUrl,
   registerAuxiliaryWindowSender,
   registerMainWindowSender,
   resetIpcSenderRegistryForTests,
+  resolveWindowSenderRole,
   setIpcSenderGuardBypassForTests,
   unregisterAuxiliaryWindowSender,
   unregisterMainWindowSender,
@@ -264,5 +267,30 @@ describe('AUD-020 ipcSenderGuard fail-closed contract', () => {
     expect(() =>
       assertTrustedMainOrNotesExportSender({ sender: floatingSender, senderFrame: { parent: null } }, 'notes:read-file'),
     ).toThrow(/未授权/);
+  });
+
+  it('IPC-07 & IPC-09: exports shared AUXILIARY_WINDOW_QUERY_KEYS and resolves sender window roles accurately', () => {
+    expect(AUXILIARY_WINDOW_QUERY_KEYS).toEqual(['notes-export', 'focusFloating', 'focusLockOverlay']);
+    expect(isAuxiliaryWindowUrl('http://localhost:5173/')).toBe(false);
+    expect(isAuxiliaryWindowUrl('http://localhost:5173/?focusFloating=1')).toBe(true);
+    expect(isAuxiliaryWindowUrl('http://localhost:5173/?focusLockOverlay=1')).toBe(true);
+    expect(isAuxiliaryWindowUrl('http://localhost:5173/?notes-export=1')).toBe(true);
+
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const floatingSender = { getURL: () => 'http://localhost:5173/?focusFloating=1', isDestroyed: () => false };
+    const overlaySender = { getURL: () => 'http://localhost:5173/?focusLockOverlay=1', isDestroyed: () => false };
+    const exportSender = { getURL: () => 'http://localhost:5173/?notes-export=1&filePath=a.md', isDestroyed: () => false };
+    const evilSender = { getURL: () => 'https://evil.example/', isDestroyed: () => false };
+
+    registerMainWindowSender(mainSender);
+    registerAuxiliaryWindowSender(floatingSender, 'focus-floating');
+    registerAuxiliaryWindowSender(overlaySender, 'focus-lock-overlay');
+    registerAuxiliaryWindowSender(exportSender, 'notes-export');
+
+    expect(resolveWindowSenderRole(mainSender)).toBe('main');
+    expect(resolveWindowSenderRole(floatingSender)).toBe('focus-floating');
+    expect(resolveWindowSenderRole(overlaySender)).toBe('focus-lock-overlay');
+    expect(resolveWindowSenderRole(exportSender)).toBe('notes-export');
+    expect(resolveWindowSenderRole(evilSender)).toBe('unknown');
   });
 });

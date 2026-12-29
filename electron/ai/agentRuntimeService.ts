@@ -387,6 +387,23 @@ const createEphemeralPendingRunRepository = (
   };
 };
 
+const isEffectiveWebSearchEnabled = (
+  aiSettings: NonNullable<DBData['settings']>['ai'] | undefined,
+  webSearchService: AIWebSearchService | null | undefined,
+  inputFlag?: boolean,
+): boolean => {
+  if (aiSettings?.outboundPolicy === 'local-only') {
+    return false;
+  }
+  if (inputFlag === false) {
+    return false;
+  }
+  if (typeof aiSettings?.enableWebSearch === 'boolean') {
+    return aiSettings.enableWebSearch;
+  }
+  return Boolean(webSearchService?.readConfig().enabled);
+};
+
 /**
  * 装配主进程 AI Agent 统一运行时服务：
  * - 通过 `AgentToolContext` 传递 `expectedVersions` 与 `idempotencyKey`，废除旧版 7 个闭包共享可变 Map；
@@ -396,6 +413,7 @@ const createEphemeralPendingRunRepository = (
 export const wrapToolWithPermissionPolicy = (
   tool: AgentRegisteredTool,
   getSnapshot: () => DBData,
+  getWebSearchService?: () => AIWebSearchService | null | undefined,
 ): AgentRegisteredTool => ({
   ...tool,
   execute: async (args, ctx) => {
@@ -430,7 +448,10 @@ export const wrapToolWithPermissionPolicy = (
           recoverable: false,
         };
       }
-      if (aiSettings?.enableWebSearch === false) {
+      const webSearchBlockedByToggle = getWebSearchService
+        ? !isEffectiveWebSearchEnabled(aiSettings, getWebSearchService())
+        : aiSettings?.enableWebSearch === false;
+      if (webSearchBlockedByToggle) {
         return {
           kind: 'blocked',
           code: 'permission_denied',
@@ -711,7 +732,7 @@ export const createAIAgentService = (
             }
       ));
 
-    const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
+    const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot, () => webSearchService));
     const wrappedSignatureTools = signatureTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
     const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools).map((tool) =>
       wrapToolWithPermissionPolicy(tool, getSnapshot),
@@ -1057,12 +1078,11 @@ export const createAIAgentService = (
       const sanitizedAttachedRefs = isAttachedRefsBlockedByPermissions(runAiSettings)
         ? undefined
         : input.attachedRefs;
-      const effectiveWebSearchEnabled =
-        runAiSettings?.outboundPolicy === 'local-only'
-        || runAiSettings?.enableWebSearch === false
-        || input.webSearchEnabled === false
-          ? false
-          : Boolean(bundle.webSearchService?.readConfig().enabled);
+      const effectiveWebSearchEnabled = isEffectiveWebSearchEnabled(
+        runAiSettings,
+        bundle.webSearchService,
+        input.webSearchEnabled,
+      );
 
       const result = await runAgentLoop(
         {
@@ -1077,7 +1097,7 @@ export const createAIAgentService = (
           nowIso: resolvedNowIso,
         },
         {
-          apiKey: getApiKey(),
+          apiKey: deps.getApiKey ? getApiKey() : getAiSecretStore().readApiKey(input.providerPreset),
           registry: deps.registry,
           toolBus: bundle.toolBus,
           pendingRunRepo: isIncognito ? null : bundle.pendingRunRepo,
@@ -1191,17 +1211,16 @@ export const createAIAgentService = (
       activeRunBySessionId.set(pendingSessionLockKey, normalizedRunId);
 
       const resumeAiSettings = getSnapshot().settings?.ai;
-      const effectiveWebSearchEnabled =
-        resumeAiSettings?.outboundPolicy === 'local-only'
-        || resumeAiSettings?.enableWebSearch === false
-        || input.webSearchEnabled === false
-          ? false
-          : Boolean(bundle.webSearchService?.readConfig().enabled);
+      const effectiveWebSearchEnabled = isEffectiveWebSearchEnabled(
+        resumeAiSettings,
+        bundle.webSearchService,
+        input.webSearchEnabled,
+      );
 
       return await resumeAgentLoop(
         { ...input, runId: normalizedRunId, webSearchEnabled: effectiveWebSearchEnabled },
         {
-          apiKey: getApiKey(),
+          apiKey: deps.getApiKey ? getApiKey() : getAiSecretStore().readApiKey(input.providerPreset),
           registry: deps.registry,
           toolBus: bundle.toolBus,
           pendingRunRepo: pendingRepo,

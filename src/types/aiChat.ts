@@ -412,6 +412,7 @@ export type AIAssistantParseErrorCode =
   | 'missing-input'
   | 'invalid-json'
   | 'invalid-schema'
+  | 'busy'
   | 'cancelled';
 
 export interface AIAssistantParseError {

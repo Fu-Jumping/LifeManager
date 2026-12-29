@@ -232,4 +232,14 @@ describe('userFacingCopy', () => {
     expect(formatToolDisplayName('tasks.hard_delete')).toBe('彻底删除待办任务');
     expect(formatToolCompletedStep('tasks.hard_delete', 'succeeded')).toBe('已拦截高风险彻底删除待办操作');
   });
+
+  it('UV-19: does not misclassify millisecond timings as HTTP status codes and redacts Basic and vendor prefixes', () => {
+    expect(toUserFriendlyErrorMessage('请求处理耗时 429 ms', '默认错误')).toBe('请求处理耗时 429 ms');
+    expect(toUserFriendlyErrorMessage('HTTP 429 Too Many Requests', '默认错误')).toContain('频率限制');
+    expect(redactSensitiveText('Authorization: Basic dXNlcjpwYXNzd29yZA==')).toBe('Authorization: Basic [已隐藏凭据]');
+    expect(redactSensitiveText('key=nvapi-1234567890abcdef')).not.toContain('nvapi-1234567890abcdef');
+    expect(redactSensitiveText('gsk_1234567890abcdef xai-1234567890abcdef hf_1234567890abcdef pplx-1234567890abcdef')).toBe(
+      '[已隐藏凭据] [已隐藏凭据] [已隐藏凭据] [已隐藏凭据]',
+    );
+  });
 });

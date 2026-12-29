@@ -98,6 +98,7 @@ export interface JournalWriteOptions {
 type JournalLibraryErrorCode =
   | 'INVALID_DATE'
   | 'INVALID_PATH'
+  | 'FILE_TOO_LARGE'
   | 'ENTRY_NOT_FOUND'
   | 'JOURNAL_CONFLICT'
   | 'FOCUS_LOCK_BLOCKED'
@@ -512,19 +513,44 @@ const readDiskTextIfExists = async (filePath: string): Promise<string | null> =>
   }
 };
 
+const MAX_CONFLICT_BACKUP_BYTES = 20 * 1024 * 1024;
+const MAX_CONFLICT_BACKUP_LABEL_LENGTH = 48;
+
+const isControlChar = (char: string): boolean => {
+  const code = char.charCodeAt(0);
+  return code <= 0x1f || code === 0x7f;
+};
+
+const sanitizeConflictBackupLabel = (rawLabel: unknown): string => {
+  if (typeof rawLabel !== 'string') {
+    return '';
+  }
+  const withoutControl = Array.from(rawLabel.trim(), (char) => (isControlChar(char) ? '-' : char)).join('');
+  const cleaned = withoutControl
+    .replace(/[<>:"/\\|?*.]+/g, '-')
+    .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, MAX_CONFLICT_BACKUP_LABEL_LENGTH);
+  return cleaned;
+};
+
 const createConflictBackup = async (
   rootPath: string,
   sourceFilePath: string,
   content: string,
+  label?: string,
 ): Promise<string> => {
   const conflictsDir = path.join(rootPath, JOURNAL_CONFLICTS_DIR);
   const rawExt = path.extname(sourceFilePath);
   const stem = path.basename(sourceFilePath, rawExt) || 'journal';
+  const safeLabel = sanitizeConflictBackupLabel(label);
+  const labelledStem = safeLabel ? `${stem}.${safeLabel}` : stem;
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const suffix = attempt === 0 ? '' : `-${attempt}`;
-    const candidate = path.join(conflictsDir, `${stem}.conflict-${timestamp}${suffix}.md`);
+    const candidate = path.join(conflictsDir, `${labelledStem}.conflict-${timestamp}${suffix}.md`);
     const existing = await readDiskTextIfExists(candidate);
     if (existing === null) {
       await atomicWriteFileSafe(candidate, content);
@@ -534,7 +560,7 @@ const createConflictBackup = async (
 
   const fallback = path.join(
     conflictsDir,
-    `${stem}.conflict-${timestamp}-${crypto.randomBytes(3).toString('hex')}.md`,
+    `${labelledStem}.conflict-${timestamp}-${crypto.randomBytes(3).toString('hex')}.md`,
   );
   await atomicWriteFileSafe(fallback, content);
   return fallback;
@@ -1532,15 +1558,22 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
     async (event, payload: { date?: string; content?: string; label?: string }) => {
       try {
         assertMainWindowSender(event, 'journal-library:save-conflict-backup');
+        assertNoExternalWriteLease('journal-library:save-conflict-backup');
+        assertNoBackupInFlight();
         const date = resolveTargetJournalDate(payload?.date);
         if (typeof payload?.content !== 'string') {
           throw createJournalLibraryError('INVALID_PATH', 'Invalid conflict backup content');
         }
+        if (Buffer.byteLength(payload.content, 'utf8') > MAX_CONFLICT_BACKUP_BYTES) {
+          throw createJournalLibraryError('FILE_TOO_LARGE', '冲突备份内容超过 20 MB 上限，无法保存');
+        }
+        const safeLabel = sanitizeConflictBackupLabel(payload?.label);
         const root = getJournalRoot();
         const backupPath = await createConflictBackup(
           root,
           getJournalMirrorPath(root, date),
           payload.content,
+          safeLabel || undefined,
         );
         return { success: true, backupPath };
       } catch (error) {

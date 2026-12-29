@@ -349,7 +349,7 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     expect(guides.length).toBeGreaterThanOrEqual(5);
     const deepseekBtn = guides.find((el) => el.dataset.providerId === 'deepseek');
     expect(deepseekBtn).toBeDefined();
-    expect(deepseekBtn).toHaveTextContent('未配置');
+    expect(deepseekBtn).toHaveTextContent('去配置');
     fireEvent.click(deepseekBtn!);
     expect(onOpenProviderSettings).toHaveBeenCalledWith('deepseek');
   });

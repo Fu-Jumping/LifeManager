@@ -10,6 +10,12 @@ import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { getElectronAPIWithAIStream, type AIWebSearchSettingsConfig } from '../../types/aiStream';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 
+export interface AIWebSearchSettingsDisplayConfig extends AIWebSearchSettingsConfig {
+  invalidEndpoint?: string;
+  invalidEndpointError?: string;
+  legacyProviderNotice?: string;
+}
+
 export type SettingsSaveStatus =
   | 'saved'
   | 'saving'
@@ -142,7 +148,7 @@ interface UseSettingsAutosaveOptions {
 
 export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}) => {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [webSearchConfig, setWebSearchConfig] = useState<AIWebSearchSettingsConfig>(
+  const [webSearchConfig, setWebSearchConfig] = useState<AIWebSearchSettingsDisplayConfig>(
     DEFAULT_WEB_SEARCH_CONFIG,
   );
   const [saveStatus, setSaveStatus] = useState<SettingsSaveStatus>('saved');
@@ -151,12 +157,12 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
   const settingsRef = useRef<AppSettings | null>(null);
   const lastCommittedSettingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   const inFlightSettingsPatchRef = useRef<AppSettingsPatch | null>(null);
-  const webSearchRef = useRef<AIWebSearchSettingsConfig>(DEFAULT_WEB_SEARCH_CONFIG);
-  const lastCommittedWebSearchRef = useRef<AIWebSearchSettingsConfig>(DEFAULT_WEB_SEARCH_CONFIG);
-  const inFlightWebSearchPatchRef = useRef<Partial<AIWebSearchSettingsConfig> | null>(null);
+  const webSearchRef = useRef<AIWebSearchSettingsDisplayConfig>(DEFAULT_WEB_SEARCH_CONFIG);
+  const lastCommittedWebSearchRef = useRef<AIWebSearchSettingsDisplayConfig>(DEFAULT_WEB_SEARCH_CONFIG);
+  const inFlightWebSearchPatchRef = useRef<Partial<AIWebSearchSettingsDisplayConfig> | null>(null);
   const queuedSettingsPatchRef = useRef<AppSettingsPatch | null>(null);
   const pendingErrorCallbacksRef = useRef<Array<(revertedSettings: AppSettings) => void>>([]);
-  const queuedWebSearchPatchRef = useRef<Partial<AIWebSearchSettingsConfig> | null>(null);
+  const queuedWebSearchPatchRef = useRef<Partial<AIWebSearchSettingsDisplayConfig> | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const statusResetTimerRef = useRef<number | null>(null);
   const writeQueueRef = useRef<Promise<boolean> | null>(null);
@@ -193,11 +199,14 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
   }, []);
 
   const buildDisplayedWebSearch = useCallback(
-    (committed: AIWebSearchSettingsConfig): AIWebSearchSettingsConfig => ({
-      ...committed,
-      ...(inFlightWebSearchPatchRef.current ?? {}),
-      ...(queuedWebSearchPatchRef.current ?? {}),
-    }),
+    (committed: AIWebSearchSettingsDisplayConfig): AIWebSearchSettingsDisplayConfig => {
+      const merged: AIWebSearchSettingsDisplayConfig = {
+        ...committed,
+        ...(inFlightWebSearchPatchRef.current ?? {}),
+        ...(queuedWebSearchPatchRef.current ?? {}),
+      };
+      return merged;
+    },
     [],
   );
 
@@ -267,11 +276,24 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     return replayed;
   }, [buildDisplayedSettings]);
 
-  const hydrateWebSearchConfig = useCallback((config?: Partial<AIWebSearchSettingsConfig> | null) => {
-    const next: AIWebSearchSettingsConfig = {
+  const hydrateWebSearchConfig = useCallback((config?: Partial<AIWebSearchSettingsDisplayConfig> | null) => {
+    const rawEndpoint = typeof config?.endpoint === 'string' ? config.endpoint : '';
+    const invalidEndpoint = typeof config?.invalidEndpoint === 'string' && config.invalidEndpoint.trim()
+      ? config.invalidEndpoint.trim()
+      : undefined;
+    const invalidEndpointError = typeof config?.invalidEndpointError === 'string' && config.invalidEndpointError.trim()
+      ? config.invalidEndpointError.trim()
+      : undefined;
+    const legacyProviderNotice = typeof config?.legacyProviderNotice === 'string' && config.legacyProviderNotice.trim()
+      ? config.legacyProviderNotice.trim()
+      : undefined;
+    const next: AIWebSearchSettingsDisplayConfig = {
       enabled: config?.enabled ?? false,
       provider: config?.provider === 'native' ? 'native' : 'tavily',
-      endpoint: typeof config?.endpoint === 'string' ? config.endpoint : '',
+      endpoint: rawEndpoint || invalidEndpoint || '',
+      ...(invalidEndpoint ? { invalidEndpoint } : {}),
+      ...(invalidEndpointError ? { invalidEndpointError } : {}),
+      ...(legacyProviderNotice ? { legacyProviderNotice } : {}),
     };
     lastCommittedWebSearchRef.current = next;
     const replayed = buildDisplayedWebSearch(next);
@@ -380,7 +402,7 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
             if (epoch !== sessionEpochRef.current) {
               return !hasUnrevertedFailure;
             }
-            const committedWebSearch: AIWebSearchSettingsConfig = {
+            const committedWebSearch: AIWebSearchSettingsDisplayConfig = {
               enabled: targetWebSearch.enabled === true,
               provider: targetWebSearch.provider === 'native' ? 'native' : 'tavily',
               endpoint: typeof targetWebSearch.endpoint === 'string'
@@ -402,11 +424,27 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
             if (!isExternalWriteLeaseError(error)) {
               hasUnrevertedFailure = true;
             }
-            latestErrorMessage = '联网搜索配置保存失败';
-            const revertedWebSearch = buildDisplayedWebSearch(lastCommittedWebSearchRef.current);
-            webSearchRef.current = revertedWebSearch;
-            if (mountedRef.current) {
-              setWebSearchConfig(revertedWebSearch);
+            const realErrorMessage = toAppUserFriendlyError(error, '联网搜索配置保存失败');
+            latestErrorMessage = realErrorMessage;
+            const isLeaseError = isExternalWriteLeaseError(error);
+            const hasEndpointEdit = Object.prototype.hasOwnProperty.call(batchWebSearchPatch, 'endpoint');
+            if (isLeaseError || !hasEndpointEdit) {
+              const revertedWebSearch = buildDisplayedWebSearch(lastCommittedWebSearchRef.current);
+              webSearchRef.current = revertedWebSearch;
+              if (mountedRef.current) {
+                setWebSearchConfig(revertedWebSearch);
+              }
+            } else {
+              // 保留用户刚输入的接口地址，避免校验失败时防抖保存把内容静默清空。
+              const keptDisplay: AIWebSearchSettingsDisplayConfig = {
+                ...buildDisplayedWebSearch(lastCommittedWebSearchRef.current),
+                endpoint: typeof targetWebSearch.endpoint === 'string' ? targetWebSearch.endpoint : '',
+                invalidEndpointError: realErrorMessage,
+              };
+              webSearchRef.current = keptDisplay;
+              if (mountedRef.current) {
+                setWebSearchConfig(keptDisplay);
+              }
             }
             if (batchPatch?.ai && Object.prototype.hasOwnProperty.call(batchPatch.ai, 'enableWebSearch')) {
               const { enableWebSearch: _ignored, ...restAi } = batchPatch.ai;
@@ -423,10 +461,9 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
                 setSettings(revertedSettings);
               }
             }
-            if (!isExternalWriteLeaseError(error) && mountedRef.current) {
-              onErrorRef.current?.(latestErrorMessage);
+            if (!isLeaseError && mountedRef.current) {
+              onErrorRef.current?.(realErrorMessage);
             }
-            void error;
           }
         }
 

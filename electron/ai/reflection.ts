@@ -465,12 +465,15 @@ export const generateReflectionLetterWithAI = async (
         if (signal?.aborted) {
           throw new ProviderRunCancelledError();
         }
-        const reflectionRequest: ProviderParseRequestWithStream = {
+        const reflectionRequest: ProviderParseRequestWithStream & {
+          totalDeadlineTimeoutMs?: number;
+        } = {
           providerPreset: input.providerPreset,
           baseUrl: validatedBaseUrl,
           model: normalizedModel,
           apiKey,
           timeoutMs: DEFAULT_REFLECTION_TIMEOUT_MS,
+          totalDeadlineTimeoutMs: DEFAULT_REFLECTION_TIMEOUT_MS,
           // 流式是为增量上屏服务的：未开启流式或没有 runId 时强制走整段路径。
           enableStreaming: shouldStream,
           reasoningEffort: input.reasoningEffort,
@@ -570,10 +573,14 @@ export const generateReflectionLetterWithAI = async (
   );
 
   if ('busy' in locked) {
+    const busyMessage = '正在生成回顾信，请稍候再试。';
+    if (shouldStream && deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'error', payload: busyMessage });
+    }
     return buildFailureResult(input, generatedAt, 0, {
-      code: 'unknown',
+      code: 'busy' as AIReflectionLetterErrorCode,
       retryable: true,
-      message: '正在生成回顾信，请稍候再试。',
+      message: busyMessage,
     });
   }
   return locked;

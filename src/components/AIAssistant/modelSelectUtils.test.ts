@@ -100,4 +100,12 @@ describe('filterAIModelOptions', () => {
   it('returns the full list for blank keywords', () => {
     expect(filterAIModelOptions(options, '   ')).toHaveLength(2);
   });
+
+  it('UV-20: matches display label in addition to id', () => {
+    const labeled = [
+      { id: 'vendor/m1', label: '通义旗舰模型', isCurrent: false },
+      { id: 'vendor/m2', label: '轻量快速模型', isCurrent: false },
+    ];
+    expect(filterAIModelOptions(labeled, '旗舰')).toEqual([labeled[0]]);
+  });
 });

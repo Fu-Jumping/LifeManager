@@ -21,6 +21,7 @@ vi.mock('electron', () => ({
       {
         isDestroyed: () => false,
         webContents: {
+          getURL: () => pathToFileURL(path.resolve('dist/index.html')).href,
           send: mockSend,
         },
       },

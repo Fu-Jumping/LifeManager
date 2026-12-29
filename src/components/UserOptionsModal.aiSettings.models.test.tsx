@@ -13,7 +13,6 @@ import {
 import {
   expectAiModelFieldNotToContain,
   expectAiModelFieldToContain,
-  flushAiKeyAutosave,
   openAiProviderDropdown,
   renderAiSettingsModal,
 } from '../test/userOptionsAiSettingsHarness';
@@ -74,7 +73,7 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
     fireEvent.change(apiKeyInput, {
       target: { value: ' sk-test-key ' },
     });
-    await flushAiKeyAutosave();
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({
@@ -306,7 +305,7 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
     fireEvent.change(apiKeyInput, {
       target: { value: 'sk-fallback-key' },
     });
-    await flushAiKeyAutosave();
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({

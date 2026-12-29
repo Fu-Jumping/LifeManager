@@ -544,6 +544,64 @@ describe('electron db IPC handlers', () => {
     });
   });
 
+  it('IPC-07: trims db:read and db:updated by window role (focusFloating gets settings only; overlay/notes-export receive no db:updated)', async () => {
+    const senderGuard = await import('./ipcSenderGuard');
+    const mainWindow = new BrowserWindowMock();
+    const floatingWindow = new BrowserWindowMock();
+    floatingWindow.webContents.getURL.mockReturnValue('http://localhost:5173/?focusFloating=1');
+    const overlayWindow = new BrowserWindowMock();
+    overlayWindow.webContents.getURL.mockReturnValue('http://localhost:5173/?focusLockOverlay=1');
+    const exportWindow = new BrowserWindowMock();
+    exportWindow.webContents.getURL.mockReturnValue('http://localhost:5173/?notes-export=1&filePath=a.md');
+
+    senderGuard.registerMainWindowSender(mainWindow.webContents);
+    senderGuard.registerAuxiliaryWindowSender(floatingWindow.webContents, 'focus-floating');
+    senderGuard.registerAuxiliaryWindowSender(overlayWindow.webContents, 'focus-lock-overlay');
+    senderGuard.registerAuxiliaryWindowSender(exportWindow.webContents, 'notes-export');
+
+    const mod = await import('./db');
+    await mod.setupDB();
+    fakeStore.data.journals = { '2026-06-05': { date: '2026-06-05', lifeLog: '私密日记' } };
+    fakeStore.data.aiChatMessages = [{ id: 'm1', content: '私密对话' }];
+    fakeStore.data.reflectionLetters = [{ id: 'r1', title: '私密回顾' }];
+
+    const readHandler = handlers.get('db:read')!;
+    const floatingSnapshot = await readHandler({
+      sender: floatingWindow.webContents,
+      senderFrame: { parent: null },
+    });
+    expect(Object.keys(floatingSnapshot)).toEqual(['settings']);
+    expect(floatingSnapshot).not.toHaveProperty('journals');
+    expect(floatingSnapshot).not.toHaveProperty('aiChatMessages');
+    expect(floatingSnapshot).not.toHaveProperty('reflectionLetters');
+
+    const mainSnapshot = await readHandler({
+      sender: mainWindow.webContents,
+      senderFrame: { parent: null },
+    });
+    expect(mainSnapshot).toHaveProperty('journals');
+
+    mainWindow.webContents.send.mockClear();
+    floatingWindow.webContents.send.mockClear();
+    overlayWindow.webContents.send.mockClear();
+    exportWindow.webContents.send.mockClear();
+
+    mod.broadcastDBUpdated(null, 'journals', fakeStore.data.journals);
+    expect(mainWindow.webContents.send).toHaveBeenCalledTimes(1);
+    expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
+    expect(overlayWindow.webContents.send).not.toHaveBeenCalled();
+    expect(exportWindow.webContents.send).not.toHaveBeenCalled();
+
+    mod.broadcastDBUpdated(null, 'settings', fakeStore.data.settings);
+    expect(mainWindow.webContents.send).toHaveBeenCalledTimes(2);
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'settings',
+      value: fakeStore.data.settings,
+    });
+    expect(overlayWindow.webContents.send).not.toHaveBeenCalled();
+    expect(exportWindow.webContents.send).not.toHaveBeenCalled();
+  });
+
   it('passes dayStartHour logical today to project migration/sync so pre-boundary hours do not activate next-day projects (TASK-04)', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-11T01:30:00'));
@@ -861,11 +919,13 @@ describe('electron db IPC handlers', () => {
     try {
       senderGuard.resetIpcSenderRegistryForTests();
       const mainWindow = new BrowserWindowMock();
+      const secondMainWindow = new BrowserWindowMock();
       const floatingWindow = new BrowserWindowMock();
       const mainSender = Object.assign(mainWindow.webContents, {
         getURL: () => 'http://localhost:5173/',
         isDestroyed: () => false,
       });
+      secondMainWindow.webContents.getURL.mockReturnValue('http://localhost:5173/');
       const auxSender = Object.assign(floatingWindow.webContents, {
         getURL: () => 'http://localhost:5173/?focusFloating=1',
         isDestroyed: () => false,
@@ -909,8 +969,9 @@ describe('electron db IPC handlers', () => {
         writeHandler({ sender: mainSender, senderFrame: { parent: null } }, null as any),
       ).rejects.toThrow(/Invalid DB payload/);
 
-      // Authorized main window db:write succeeds and broadcasts db:updated to other windows (excluding sender)
+      // Authorized main window db:write succeeds and broadcasts db:updated to other main-role windows only (not sender or focusFloating)
       mainWindow.webContents.send.mockClear();
+      secondMainWindow.webContents.send.mockClear();
       floatingWindow.webContents.send.mockClear();
       const iso = '2026-12-24T09:00:00.000Z';
       const written = await writeHandler(
@@ -933,11 +994,12 @@ describe('electron db IPC handlers', () => {
 
       expect(written.tasks.map((t: { id: string }) => t.id)).toEqual(['task-written-1']);
       expect(mainWindow.webContents.send).not.toHaveBeenCalledWith('db:updated', expect.anything());
-      expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      expect(floatingWindow.webContents.send).not.toHaveBeenCalledWith('db:updated', expect.anything());
+      expect(secondMainWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
         key: 'tasks',
         value: expect.arrayContaining([expect.objectContaining({ id: 'task-written-1' })]),
       });
-      expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      expect(secondMainWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
         key: 'courses',
         value: [],
       });

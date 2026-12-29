@@ -3099,8 +3099,18 @@ describe('main window bootstrap', () => {
         | ((e: { preventDefault: () => void }, input: Record<string, unknown>) => void)
         | undefined;
       const quitAndInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
-        | ((e: unknown) => Promise<{ ok: boolean }>)
+        | ((e: unknown) => Promise<{ ok: boolean; reason?: string; notDownloaded?: boolean }>)
         | undefined;
+      const updateDownloadedListener = vi.mocked(updaterMod.autoUpdater.on).mock.calls.find(
+        ([eventName]) => eventName === 'update-downloaded',
+      )?.[1] as ((info: unknown) => void) | undefined;
+
+      // IPC-02: reject before update-downloaded fires
+      const notReadyRes = await quitAndInstallHandler!(mainEvent(mainWin));
+      expect(notReadyRes).toMatchObject({ ok: false, notDownloaded: true, reason: 'notDownloaded' });
+      expect(updaterMod.autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+
+      updateDownloadedListener?.({ version: '2.9.0' });
 
       subListener!(mainEvent(mainWin), true);
       await startHandler!(mainEvent(mainWin), {
@@ -3944,8 +3954,13 @@ describe('main window bootstrap', () => {
         | ((event: { sender: unknown }, opts?: unknown) => Promise<unknown>)
         | undefined;
       const updateInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
-        | ((event: { sender: unknown }) => Promise<{ ok: boolean; blockedByBackup?: boolean }>)
+        | ((event: { sender: unknown }) => Promise<{ ok: boolean; blockedByBackup?: boolean; reason?: string; error?: string }>)
         | undefined;
+      const updaterMod3 = await import('electron-updater');
+      const updateDownloadedListener3 = vi.mocked(updaterMod3.autoUpdater.on).mock.calls.find(
+        ([eventName]) => eventName === 'update-downloaded',
+      )?.[1] as ((info: unknown) => void) | undefined;
+      updateDownloadedListener3?.({ version: '2.9.0' });
 
       let releaseBackup!: () => void;
       runWithLockMock.mockImplementationOnce(async (task) => {
@@ -3966,7 +3981,8 @@ describe('main window bootstrap', () => {
       const installPromise = updateInstallHandler!(mainEvent(win3));
       await vi.advanceTimersByTimeAsync(31_000);
       const installRes = await installPromise;
-      expect(installRes).toEqual({ ok: false, blockedByBackup: true });
+      expect(installRes).toMatchObject({ ok: false, blockedByBackup: true, reason: 'blockedByBackup' });
+      expect(installRes.error).toBeTruthy();
       expect(trayManagerInstance.cancelQuit).toHaveBeenCalled();
 
       // before-quit times out -> prompts user; choosing '继续等待' (0) cancels quit cleanly
@@ -4390,5 +4406,77 @@ describe('main window bootstrap', () => {
       ['userData', 'C:\\Temp\\iso-lm'],
       ['documents', path.join('C:\\Temp\\iso-lm', 'Documents')],
     ]);
+  });
+
+  it('IPC-04, IPC-05 & IPC-12: handles unsigned macOS manual download, classified sanitized update:check errors, media AVIF/path limits, and dialog title validation', async () => {
+    vi.doMock('./features', () => ({ UPDATES_ENABLED: true }));
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    try {
+      const updaterMod = await import('electron-updater');
+      vi.mocked(updaterMod.autoUpdater.checkForUpdates).mockRejectedValueOnce(
+        new Error('HTTP 403 API rate limit exceeded at C:\\secret\\token.txt'),
+      );
+
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const mainEv = mainEvent(mainWin);
+
+      // Unsigned macOS disables autoDownload/autoInstallOnAppQuit
+      expect(updaterMod.autoUpdater.autoDownload).toBe(false);
+      expect(updaterMod.autoUpdater.autoInstallOnAppQuit).toBe(false);
+
+      const checkHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:check')?.[1] as
+        | ((e: unknown) => Promise<{ ok: boolean; errorCode?: string; error?: string; manualDownloadRequired?: boolean }>)
+        | undefined;
+      const quitHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
+        | ((e: unknown) => Promise<{ ok: boolean; manualDownloadRequired?: boolean; reason?: string; downloadUrl?: string }>)
+        | undefined;
+
+      const safeLogMod = await import('./safeMainProcessLogging');
+      const rateLimitRes = await checkHandler!(mainEv);
+      expect(rateLimitRes.ok).toBe(false);
+      expect(rateLimitRes.errorCode).toBe('rate-limit');
+      expect(safeLogMod.sanitizeErrorTextForRenderer).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'HTTP 403 API rate limit exceeded at C:\\secret\\token.txt' }),
+        expect.any(String),
+      );
+
+      vi.mocked(updaterMod.autoUpdater.checkForUpdates).mockResolvedValueOnce({
+        updateInfo: { version: '9.9.9' },
+      } as never);
+      const macUpdateRes = await checkHandler!(mainEv);
+      expect(macUpdateRes).toMatchObject({
+        ok: true,
+        manualDownloadRequired: true,
+      });
+
+      const macQuitRes = await quitHandler!(mainEv);
+      expect(macQuitRes).toMatchObject({
+        ok: false,
+        manualDownloadRequired: true,
+        reason: 'manualDownloadRequired',
+      });
+      expect(macQuitRes.downloadUrl).toContain('/releases/latest');
+
+      // IPC-12: media:revoke-grant enforces MAX_MEDIA_PATH_LENGTH
+      const revokeHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:revoke-grant')?.[1] as
+        | ((e: unknown, targetPath: string) => unknown)
+        | undefined;
+      expect(() => revokeHandler!(mainEv, 'a'.repeat(5000))).toThrow(/无效的媒体授权路径/);
+
+      // IPC-12: dialog:select-directory validates opts.title control chars and length
+      const selectDirHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'dialog:select-directory')?.[1] as
+        | ((e: unknown, opts?: { title?: string }) => Promise<unknown>)
+        | undefined;
+      await expect(selectDirHandler!(mainEv, { title: 'bad\ntitle' })).rejects.toThrow(/控制字符/);
+      await expect(selectDirHandler!(mainEv, { title: 't'.repeat(121) })).rejects.toThrow(/超出限制/);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+      vi.doMock('./features', () => ({ UPDATES_ENABLED: false }));
+    }
   });
 });

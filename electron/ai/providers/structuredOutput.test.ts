@@ -859,4 +859,76 @@ describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & Response
       google: { thought_signature: 'sig-1' },
     });
   });
+
+  it('LLM-14 / LLM-15 / LLM-16 / LLM-26: handles nested response.failed errors, reasoning part filtering, plain-text errors, [DONE] whitespace, usage merge, and object arguments', () => {
+    // LLM-14: nested response.error.message + preserved reasoning + non-200 status
+    let caughtError: (ProviderValidationHttpError & { reasoning?: string }) | null = null;
+    try {
+      parseResponsesAgentStep([
+        'event: response.reasoning_summary_text.delta',
+        'data: {"delta":"已有思考"}',
+        '',
+        'event: response.failed',
+        'data: {"response":{"error":{"message":"upstream overloaded","status":503}}}',
+        '',
+      ].join('\n'));
+    } catch (error) {
+      caughtError = error as ProviderValidationHttpError & { reasoning?: string };
+    }
+    expect(caughtError).toBeInstanceOf(ProviderValidationHttpError);
+    expect(caughtError?.statusCode).toBe(503);
+    expect(caughtError?.message).toContain('upstream overloaded');
+    expect(caughtError?.reasoning).toBe('已有思考');
+
+    // LLM-15: array content filters reasoning parts out of visible text
+    const chatArray = extractChatPlainText(JSON.stringify({
+      choices: [{
+        message: {
+          content: [
+            { type: 'thinking', text: '不要混入正文' },
+            { type: 'text', text: '你好' },
+          ],
+        },
+      }],
+    }));
+    expect(chatArray).toBe('你好');
+
+    // LLM-16: [DONE] with trailing spaces + plain-text event: error
+    const doneWithSpaces = extractChatPlainText([
+      'data: {"choices":[{"delta":{"content":" ok"}}]}',
+      '',
+      'data: [DONE]   ',
+      '',
+    ].join('\n'));
+    expect(doneWithSpaces).toBe(' ok');
+
+    expect(() => parseChatCompletionsAgentStep('event: error\ndata: gateway timeout plain text\n\n')).toThrow(
+      'gateway timeout plain text',
+    );
+
+    // LLM-26: merges usage across chunks, deduplicates output_item.added args, and accepts object tool arguments
+    const mergedUsageStep = parseChatCompletionsAgentStep([
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"ping","arguments":{"a":1}}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100}}',
+      '',
+      'data: {"choices":[],"usage":{"completion_tokens":20}}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n'));
+    expect(mergedUsageStep.usage).toEqual({ promptTokens: 100, completionTokens: 20 });
+    expect(mergedUsageStep.toolCalls[0]?.argumentsParsed).toEqual({ a: 1 });
+
+    const dedupRespStep = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc1","call_id":"call_1","type":"function_call","name":"ping","arguments":"{\\"a\\":1}"}}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"item_id":"fc1","output_index":0,"delta":"{\\"a\\":1}"}',
+      '',
+      'event: response.completed',
+      'data: {"response":{"status":"completed"}}',
+      '',
+    ].join('\n'));
+    expect(dedupRespStep.toolCalls[0]?.argumentsRaw).toBe('{"a":1}');
+  });
 });

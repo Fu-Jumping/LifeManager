@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage, AgentToolDefinition } from './agentToolTypes';
 import {
+  adaptToolDefinitionForProvider,
   buildToolWireNameCodec,
   canonicalizeJsonValue,
   freezeToolDefinitions,
@@ -294,5 +295,34 @@ describe('toolSchemaFreeze', () => {
     expect((strippedMissingPreset[0] as Extract<AgentMessage, { role: 'assistant' }>).providerMeta).toBeUndefined();
     expect((strippedMissingPreset[0] as Extract<AgentMessage, { role: 'assistant' }>).toolCalls?.[0].extraContent).toBeUndefined();
     expect((strippedMissingPreset[1] as Extract<AgentMessage, { role: 'assistant' }>).providerMeta).toBeUndefined();
+  });
+
+  it('LLM-21: adapts tool schemas for strict providers without mutating frozen definitions', () => {
+    const tool: AgentToolDefinition = {
+      name: 'task.update',
+      description: 'Update task',
+      strict: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          tags: { type: 'array', minItems: 2, items: { type: 'string' } },
+          count: { type: 'number', minimum: 1, maximum: 10 },
+          endDate: { type: ['string', 'null'] },
+          recurringRule: { type: 'object', description: 'free-form rule object' },
+        },
+      },
+    };
+    const adaptedStrict = adaptToolDefinitionForProvider(tool, {
+      allowStrictToolSchema: true,
+      allowNullableUnion: false,
+    });
+    expect(adaptedStrict.strict).toBeUndefined();
+    const props = adaptedStrict.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(props.tags.minItems).toBeUndefined();
+    expect(props.count.minimum).toBeUndefined();
+    expect(props.count.maximum).toBeUndefined();
+    expect(props.endDate).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] });
+    // Source tool parameters stay untouched
+    expect((tool.parameters.properties as Record<string, Record<string, unknown>>).tags.minItems).toBe(2);
   });
 });

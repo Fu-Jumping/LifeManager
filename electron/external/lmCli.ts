@@ -17,6 +17,7 @@ import { resolveCliEntryPath } from './cliPaths';
 import {
   ensureBridgeOnline,
   formatUrlHost,
+  readResponseTextBounded,
   runMcpStdioProxy,
   type BridgeConnectionOptions,
   type McpStdioProxyOptions,
@@ -403,10 +404,7 @@ const callBridgeJson = async <T>(
       signal: controller.signal,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });
-    text = await response.text();
-    if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) {
-      throw new Error('本地桥接响应超过 16 MB 上限');
-    }
+    text = await readResponseTextBounded(response, 16 * 1024 * 1024);
   } finally {
     clearTimeout(timer);
   }
@@ -663,10 +661,9 @@ export const runCli = async (
       });
       return CLI_EXIT_CODES.SUCCESS;
     } catch (error) {
-      return emitError(
-        error instanceof Error ? error.message : String(error),
-        CLI_EXIT_CODES.RUNTIME_ERROR,
-      );
+      // mcp-stdio 的 stdout 是 MCP 协议通道，即使传入 --json 启动失败也必须只写 stderr。
+      stderr(`${error instanceof Error ? error.message : String(error)}\n`);
+      return CLI_EXIT_CODES.RUNTIME_ERROR;
     }
   }
 

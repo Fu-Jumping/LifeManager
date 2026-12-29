@@ -168,7 +168,7 @@ const readInitialTempColorModeOverride = (): TempColorModeOverridePayload => {
 
 const readInitialResolvedColorMode = (): ResolvedColorMode => {
   try {
-    const snapshot = window.electronAPI?.getStartupSnapshot?.();
+    const snapshot = window.electronAPI?.getStartupThemeSnapshot?.();
     if (snapshot?.colorMode === 'dark' || snapshot?.colorScheme === 'dark') {
       return 'dark';
     }

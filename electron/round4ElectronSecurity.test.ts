@@ -617,6 +617,12 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
         transport: 'http',
         bridgeUrl: 'https://evil.example/mcp',
         bearerToken: 'secret-token',
+      })).toThrow(/http:\/\/.*回环/);
+      expect(() => generateClientConfig({
+        clientId: 'codex',
+        transport: 'http',
+        bridgeUrl: 'http://evil.example/mcp',
+        bearerToken: 'secret-token',
       })).toThrow(/回环/);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
@@ -668,7 +674,7 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     }
   });
 
-  it('T01-08 & T02-07: auxiliary preload branches expose trimmed typed bridges and focusFloating exposes theme-only getStartupSnapshot', async () => {
+  it('T01-08 & T02-07: auxiliary preload branches expose trimmed typed bridges and focusFloating exposes theme-only getStartupThemeSnapshot', async () => {
     const exposedByKey = new Map<string, Record<string, unknown>>();
     const sendSyncMock = vi.fn((channel: string) => {
       if (channel === 'app:get-startup-theme-snapshot') {
@@ -712,19 +718,20 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     };
 
     try {
-      // 1) focusFloating=1 branch: exposes trimmed FocusFloatingElectronAPI + readonly theme-only getStartupSnapshot
+      // 1) focusFloating=1 branch: exposes trimmed FocusFloatingElectronAPI + readonly theme-only getStartupThemeSnapshot
       await loadPreloadWithSearch('?focusFloating=1');
       expect(exposedByKey.has('notesAPI')).toBe(false);
       expect(exposedByKey.has('journalLibraryAPI')).toBe(false);
       const floatApi = exposedByKey.get('electronAPI')!;
       expect(floatApi).toBeTruthy();
-      expect(typeof floatApi.getStartupSnapshot).toBe('function');
+      expect(typeof floatApi.getStartupThemeSnapshot).toBe('function');
+      expect(floatApi).not.toHaveProperty('getStartupSnapshot');
       expect(floatApi).not.toHaveProperty('dbWrite');
       expect(floatApi).not.toHaveProperty('dbUpdate');
       expect(floatApi).not.toHaveProperty('aiSecretRead');
       expect(floatApi).not.toHaveProperty('backupExportPackage');
 
-      const snap = (floatApi.getStartupSnapshot as () => Record<string, unknown>)();
+      const snap = (floatApi.getStartupThemeSnapshot as () => Record<string, unknown>)();
       expect(sendSyncMock).toHaveBeenCalledWith('app:get-startup-theme-snapshot');
       expect(snap).toEqual({
         userTheme: 'soil',

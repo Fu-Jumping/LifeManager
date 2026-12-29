@@ -12,6 +12,8 @@ export interface AgentModelToolProfile {
   allowStrictToolSchema: boolean;
   supportsDashscopeEnableThinking: boolean;
   supportsReasoningEffort: boolean;
+  /** 是否支持通过 thinking/enable_thinking 开关显式切换思考模式（如 Kimi/Zhipu/SiliconFlow）。 */
+  supportsThinkingToggle: boolean;
   /** 模型上下文窗口大小（token），用于精确估算压缩阈值与预算。 */
   contextWindowTokens: number;
   /** Chat Completions 流式请求是否支持 `stream_options: { include_usage: true }` 以回传准确用量与缓存命中指标。 */
@@ -130,6 +132,7 @@ const createBaseProfile = (
   allowStrictToolSchema: false,
   supportsDashscopeEnableThinking: false,
   supportsReasoningEffort: false,
+  supportsThinkingToggle: false,
   contextWindowTokens: 64_000,
   supportsStreamIncludeUsage: false,
   supportsToolChoiceNone: true,
@@ -212,6 +215,7 @@ const resolveDefaultToolProfile = (
         opaqueToolCallId: true,
         encodeDotToolNames: true,
         preserveReasoningContentInToolLoop: true,
+        supportsThinkingToggle: true,
         contextWindowTokens,
         supportsStreamIncludeUsage: true,
         supportsToolChoiceNone: true,
@@ -223,6 +227,7 @@ const resolveDefaultToolProfile = (
       return createBaseProfile({
         nativeToolsMode: isKnownSupported ? 'supported' : 'probe',
         preserveReasoningContentInToolLoop: true,
+        supportsThinkingToggle: true,
         contextWindowTokens,
         supportsStreamIncludeUsage: false,
         supportsToolChoiceNone: true,
@@ -238,6 +243,9 @@ const resolveDefaultToolProfile = (
         preserveReasoningContentInToolLoop: true,
         opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
         forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
+        supportsThinkingToggle: /(?:qwen3|glm[-_/. ]?(?:4\.[567]|5|z1)|kimi|deepseek|r1|reasoner|qwq|thinking)/.test(
+          normalizedModel,
+        ),
         contextWindowTokens,
         supportsStreamIncludeUsage: true,
         supportsToolChoiceNone: true,

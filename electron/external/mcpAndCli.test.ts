@@ -2583,7 +2583,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       };
       expect(dryRunJson.result.isError).toBe(true);
       expect(dryRunJson.result.structuredContent?.ok).toBe(false);
-      expect(dryRunJson.result.structuredContent?.errorCode).toBe('SCOPE_DENIED');
+      expect(dryRunJson.result.structuredContent?.errorCode).toBe('SCOPE_INSUFFICIENT');
 
       // 4. EXT-9: disable `claude` -> resources/list, resources/read, prompts/list, prompts/get MUST all reject (-32003)
       claudeEnabled = false;
@@ -2842,5 +2842,234 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     const callJson = (await callRes.json()) as { result: { isError?: boolean } };
     expect(callJson.result.isError).not.toBe(true);
     expect(commitBatch).toHaveBeenCalledWith('b-auto-1', { clientId: 'codex' });
+  });
+
+  it('EXT-07: preserves bridge-discovery.json and avoids duplicate spawn when alive PID health probe times out', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext07-busy-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    const record: BridgeDiscoveryRecord = {
+      pid: process.pid,
+      port: 47831,
+      host: '127.0.0.1',
+      mode: 'gui',
+      token: 'alive-token',
+      protocolVersion: '2025-11-25',
+      startedAt: NOW_ISO,
+      userDataDir: tmpDir,
+    };
+    await fs.writeFile(discoveryPath, JSON.stringify(record), 'utf8');
+
+    const spawnSpy = vi.fn();
+    const timeoutFetch = vi.fn(async () => {
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      throw err;
+    });
+
+    await expect(
+      ensureBridgeOnline({
+        discoveryPath,
+        userDataDir: tmpDir,
+        fetchFn: timeoutFetch as unknown as typeof fetch,
+        spawnFn: spawnSpy as unknown as SpawnFn,
+        sleepFn: async () => {},
+      }),
+    ).rejects.toThrow(/已保留发现文件/);
+
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(timeoutFetch).toHaveBeenCalledTimes(3);
+    const stillThere = await fs.readFile(discoveryPath, 'utf8');
+    expect(JSON.parse(stillThere).pid).toBe(process.pid);
+  });
+
+  it('EXT-08 & EXT-12: returns -32600 for invalid elements/ids, -32602 for invalid params, 413 with Connection: close, 400 on bad URL, and fails closed on invalid scope', async () => {
+    const harness = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+      defaultClientId: 'codex',
+      defaultScope: 'write_r2_trusted_snapshot',
+    });
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    // 非法批处理元素 / id: null / 非法 id -> -32600（绝不回 202）
+    const batchRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([
+        123,
+        { jsonrpc: '2.0', id: null, method: 'ping' },
+        { jsonrpc: '2.0', id: true, method: 'ping' },
+        { jsonrpc: '2.0', id: 10, method: 'ping', params: 'not-object' },
+      ]),
+    });
+    expect(batchRes.status).toBe(200);
+    const batchJson = (await batchRes.json()) as Array<{ id: unknown; error?: { code: number } }>;
+    expect(batchJson).toHaveLength(4);
+    expect(batchJson[0]?.error?.code).toBe(-32600);
+    expect(batchJson[1]?.error?.code).toBe(-32600);
+    expect(batchJson[2]?.error?.code).toBe(-32600);
+    expect(batchJson[3]?.error?.code).toBe(-32602);
+
+    // 超 2MiB 请求返回 413 且带 Connection: close
+    const oversized = JSON.stringify({ pad: 'a'.repeat(2 * 1024 * 1024 + 2048) });
+    const tooLargeRes = await new Promise<{ status: number; connection: string }>((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          method: 'POST',
+          path: '/mcp',
+          headers: { 'Content-Type': 'application/json' },
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => {
+            resolve({
+              status: res.statusCode ?? 0,
+              connection: String(res.headers.connection ?? '').toLowerCase(),
+            });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.write(oversized);
+      req.end();
+    });
+    expect(tooLargeRes.status).toBe(413);
+    expect(tooLargeRes.connection).toBe('close');
+
+    // 畸形 URL 回 400
+    const badUrlRes = await new Promise<{ status: number }>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port, method: 'POST', path: 'http://[::1' },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve({ status: res.statusCode ?? 0 }));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(badUrlRes.status).toBe(400);
+
+    // 非法 X-LM-Scope 必须收窄为 read，不得回退到宽默认权限
+    const badScopeRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-LM-Scope': 'superadmin',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: { name: 'task_create', arguments: { title: 'blocked' } },
+      }),
+    });
+    const badScopeJson = (await badScopeRes.json()) as {
+      result: { isError?: boolean; structuredContent?: { errorCode?: string } };
+    };
+    expect(badScopeJson.result.isError).toBe(true);
+    expect(badScopeJson.result.structuredContent?.errorCode).toBe('SCOPE_DENIED');
+
+    mcpHandler.close();
+  });
+
+  it('EXT-09 & EXT-12: returns -32603 per batch item on failure, keeps non-JSON HTTP 200 off stdout, and sends mcp-stdio --json startup error to stderr', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext09-stdio-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(
+      discoveryPath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 47832,
+        host: '127.0.0.1',
+        mode: 'headless',
+        token: 'tok-ext09',
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+      }),
+      'utf8',
+    );
+
+    let mcpStep = 0;
+    const fakeFetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: 'ok',
+            protocolVersion: '2025-11-25',
+            pid: process.pid,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      mcpStep += 1;
+      if (mcpStep === 1) {
+        // 第 1 条批处理请求返回 HTTP 500 -> 数组内带 id 项逐条回 -32603
+        return new Response('Internal Boom', { status: 500, headers: { 'Content-Type': 'text/plain' } });
+      }
+      // 第 2 条返回 HTTP 200 但非 SSE 非 JSON -> 写 stderr 且 stdout 只回 JSON-RPC -32603
+      return new Response('<html>oops</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let outText = '';
+    let errText = '';
+    stdout.on('data', (c) => { outText += c.toString('utf8'); });
+    stderr.on('data', (c) => { errText += c.toString('utf8'); });
+
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      fetchFn: fakeFetch as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: stderr,
+    });
+
+    stdin.write(`${JSON.stringify([
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 'two', method: 'tools/list' },
+    ])}\n`);
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' })}\n`);
+    stdin.end();
+    await proxyPromise;
+
+    const outLines = outText.trim().split('\n').map((l) => JSON.parse(l));
+    expect(outLines).toHaveLength(2);
+    expect(outLines[0]).toHaveLength(2);
+    expect(outLines[0][0]).toMatchObject({ jsonrpc: '2.0', id: 1, error: { code: -32603 } });
+    expect(outLines[0][1]).toMatchObject({ jsonrpc: '2.0', id: 'two', error: { code: -32603 } });
+    expect(outLines[1]).toMatchObject({ jsonrpc: '2.0', id: 3, error: { code: -32603 } });
+    expect(outText).not.toContain('<html>');
+    expect(errText).toContain('<html>oops</html>');
+
+    // EXT-12: lm mcp-stdio --json 启动失败只写 stderr，stdout 保持空白
+    let cliOut = '';
+    let cliErr = '';
+    const exitCode = await runCli(['mcp-stdio', '--json'], {
+      runStdioProxy: async () => {
+        throw new Error('startup boom');
+      },
+      stdout: (s) => { cliOut += s; },
+      stderr: (s) => { cliErr += s; },
+    });
+    expect(exitCode).toBe(CLI_EXIT_CODES.RUNTIME_ERROR);
+    expect(cliOut).toBe('');
+    expect(cliErr).toContain('startup boom');
   });
 });

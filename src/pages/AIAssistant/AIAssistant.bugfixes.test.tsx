@@ -1872,6 +1872,10 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     await act(async () => {
       fireEvent.click(stopBtn);
     });
+    // UV-10: 释放第一次已取消的后台 resume 让锁收敛后再切会话，随后验证 180ms 定时器不串台
+    await act(async () => {
+      rejectPendingResumes.shift()?.(new Error('cancelled 1'));
+    });
 
     const sidebarItems = await screen.findAllByTestId('ai-chat-sidebar-item');
     const sessionBBtn = sidebarItems.find((item) => item.dataset.sessionId === sessionB.id);
@@ -1891,10 +1895,6 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     ).toBe(false);
 
     // 2. 切回会话 A，再次「确认执行」->「停止生成」-> 立刻切入无痕模式：会话 A 审批卡绝不泄漏进无痕模式
-    // AI-034: 释放第一次已取消的后台 resume，让 runLockToken 正常归还后再测试第二次。
-    await act(async () => {
-      rejectPendingResumes.shift()?.(new Error('cancelled 1'));
-    });
     const sessionABtn = (await screen.findAllByTestId('ai-chat-sidebar-item')).find(
       (item) => item.dataset.sessionId === sessionA.id,
     );
@@ -1913,6 +1913,10 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     await act(async () => {
       fireEvent.click(stopBtn2);
     });
+    // UV-10: 释放第二次已取消的后台 resume 让锁收敛后再切无痕，并校验 180ms 定时器不泄漏
+    await act(async () => {
+      rejectPendingResumes.shift()?.(new Error('cancelled 2'));
+    });
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-composer-incognito-toggle'));
@@ -1924,10 +1928,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     expect(screen.queryByText('会话A专属审批卡')).not.toBeInTheDocument();
     expect(listPendingMock).not.toHaveBeenCalled();
 
-    // 3. 释放第二次已取消的后台 resume，退出无痕回到会话 A，再次「确认执行」->「停止生成」-> 立刻卸载页面：定时器必须被清理
-    await act(async () => {
-      rejectPendingResumes.shift()?.(new Error('cancelled 2'));
-    });
+    // 3. 退出无痕回到会话 A，再次「确认执行」->「停止生成」-> 立刻卸载页面：定时器必须被清理
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-composer-flag-incognito'));
     });

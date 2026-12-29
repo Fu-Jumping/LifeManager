@@ -447,16 +447,268 @@ export const readBoundedJson = async (
 export const isRedirectStatus = (status: number): boolean =>
   status >= 300 && status < 400;
 
+const isMulticastIp = (ip: string): boolean => {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const octets = parseIpv4Octets(ip);
+    return octets !== null && octets[0] >= 224;
+  }
+  if (version === 6) {
+    const groups = expandIpv6Groups(ip);
+    return groups !== null && (groups[0]! & 0xff00) === 0xff00;
+  }
+  return false;
+};
+
+/**
+ * 明确标识本机 / 局域网 / Tailscale 的主机名（仅 `ai-provider` 模式允许解析到私网/loopback/CGNAT）：
+ * - 调用前必须先通过 `isCloudMetadataOrLinkLocalHost` 校验，因此 `metadata.google.internal` 等云元数据域名一律先被拦截。
+ */
+export const isExplicitLocalOrLanHostname = (hostname: string): boolean => {
+  const host = normalizeHostCandidate(hostname);
+  if (!host || net.isIP(host) !== 0) {
+    return false;
+  }
+  if (isCloudMetadataOrLinkLocalHost(host) || isDeprecatedOrBlockedTransitionIpv6Host(host)) {
+    return false;
+  }
+  if (
+    host === 'localhost'
+    || host.endsWith('.localhost')
+    || host.endsWith('.local')
+    || host.endsWith('.lan')
+    || host.endsWith('.internal')
+    || host.endsWith('.home.arpa')
+    || host.endsWith('.ts.net')
+  ) {
+    return true;
+  }
+  return !host.includes('.');
+};
+
+const createAbortError = (message = 'DNS lookup aborted'): Error => {
+  const error = new Error(message);
+  error.name = 'AbortError';
+  return error;
+};
+
+const createTimeoutError = (message = 'DNS lookup timed out'): Error => {
+  const error = new Error(message);
+  error.name = 'TimeoutError';
+  return error;
+};
+
+const racePromiseWithTimeoutAndSignal = <T>(
+  promise: Promise<T>,
+  options: { timeoutMs?: number; signal?: AbortSignal; label?: string },
+): Promise<T> => {
+  const { timeoutMs, signal, label = 'operation' } = options;
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(`${label} aborted`));
+  }
+  const hasTimeout = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  if (!hasTimeout && !signal) {
+    return promise;
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createAbortError(`${label} aborted`));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    if (hasTimeout) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(createTimeoutError(`${label} timed out`));
+      }, timeoutMs);
+    }
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+};
+
+const DEFAULT_PROXY_RESOLVE_TIMEOUT_MS = 500;
+
+export const shouldBypassProxyForHost = (
+  url: URL,
+  noProxyValue?: string,
+): boolean => {
+  if (!noProxyValue || !noProxyValue.trim()) {
+    return false;
+  }
+  const hostname = normalizeHostCandidate(url.hostname);
+  if (!hostname) {
+    return false;
+  }
+  const effectivePort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const entries = noProxyValue
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const rawEntry of entries) {
+    if (rawEntry === '*') {
+      return true;
+    }
+    let entryHost = rawEntry;
+    let entryPort = '';
+    if (rawEntry.startsWith('[')) {
+      const closing = rawEntry.indexOf(']');
+      if (closing !== -1) {
+        entryHost = rawEntry.slice(1, closing);
+        const rest = rawEntry.slice(closing + 1);
+        if (rest.startsWith(':')) {
+          entryPort = rest.slice(1);
+        }
+      }
+    } else {
+      const colonIdx = rawEntry.lastIndexOf(':');
+      if (colonIdx !== -1 && /^\d+$/.test(rawEntry.slice(colonIdx + 1))) {
+        entryHost = rawEntry.slice(0, colonIdx);
+        entryPort = rawEntry.slice(colonIdx + 1);
+      }
+    }
+    if (entryPort && entryPort !== effectivePort) {
+      continue;
+    }
+    const normalizedEntry = entryHost.replace(/^\*?\./, '').replace(/\.+$/, '');
+    if (!normalizedEntry) {
+      continue;
+    }
+    if (hostname === normalizedEntry || hostname.endsWith(`.${normalizedEntry}`)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const hasEnvironmentProxyForUrl = (
+  rawUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean => {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  const noProxy = env.NO_PROXY ?? env.no_proxy ?? '';
+  if (shouldBypassProxyForHost(parsed, noProxy)) {
+    return false;
+  }
+  const protocolProxy = parsed.protocol === 'https:'
+    ? (env.HTTPS_PROXY ?? env.https_proxy)
+    : (env.HTTP_PROXY ?? env.http_proxy);
+  const allProxy = env.ALL_PROXY ?? env.all_proxy;
+  return Boolean((protocolProxy && protocolProxy.trim()) || (allProxy && allProxy.trim()));
+};
+
+const isNonDirectPacProxy = (pacResult: string): boolean => {
+  const directives = pacResult
+    .split(';')
+    .map((part) => part.trim().toUpperCase())
+    .filter(Boolean);
+  return directives.some((part) => part !== 'DIRECT' && !part.startsWith('DIRECT '));
+};
+
+export interface ProxyResolutionResult {
+  useProxy: boolean;
+  netFetch?: typeof fetch;
+}
+
+export const resolveProxyConfigForUrl = async (
+  rawUrl: string,
+  options: {
+    env?: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+    electronResolveProxy?: (url: string) => Promise<string>;
+    electronNetFetch?: typeof fetch;
+  } = {},
+): Promise<ProxyResolutionResult> => {
+  const envHasProxy = hasEnvironmentProxyForUrl(rawUrl, options.env);
+
+  if (options.electronResolveProxy) {
+    try {
+      const pac = await racePromiseWithTimeoutAndSignal(
+        options.electronResolveProxy(rawUrl),
+        { timeoutMs: DEFAULT_PROXY_RESOLVE_TIMEOUT_MS, signal: options.signal, label: 'proxy resolve' },
+      );
+      if (typeof pac === 'string' && isNonDirectPacProxy(pac)) {
+        return { useProxy: true, ...(options.electronNetFetch ? { netFetch: options.electronNetFetch } : {}) };
+      }
+      return { useProxy: envHasProxy, ...(envHasProxy && options.electronNetFetch ? { netFetch: options.electronNetFetch } : {}) };
+    } catch {
+      return { useProxy: envHasProxy, ...(envHasProxy && options.electronNetFetch ? { netFetch: options.electronNetFetch } : {}) };
+    }
+  }
+
+  if (typeof process !== 'undefined' && typeof process.versions?.electron === 'string') {
+    try {
+      const electronModule = await import('electron');
+      const resolveProxyFn = electronModule.session?.defaultSession?.resolveProxy;
+      const netFetchFn = typeof electronModule.net?.fetch === 'function'
+        ? electronModule.net.fetch.bind(electronModule.net) as typeof fetch
+        : undefined;
+      if (typeof resolveProxyFn === 'function') {
+        const pac = await racePromiseWithTimeoutAndSignal(
+          resolveProxyFn.call(electronModule.session.defaultSession, rawUrl),
+          { timeoutMs: DEFAULT_PROXY_RESOLVE_TIMEOUT_MS, signal: options.signal, label: 'proxy resolve' },
+        );
+        if (typeof pac === 'string' && isNonDirectPacProxy(pac)) {
+          return { useProxy: true, ...(netFetchFn ? { netFetch: netFetchFn } : {}) };
+        }
+      }
+      return { useProxy: envHasProxy, ...(envHasProxy && netFetchFn ? { netFetch: netFetchFn } : {}) };
+    } catch {
+      return { useProxy: envHasProxy };
+    }
+  }
+
+  return { useProxy: envHasProxy };
+};
+
 /**
  * 异步 DNS 解析防 SSRF / DNS rebinding 校验：
  * - 字面量 IP 与 `localhost`（仅 `ai-provider` 模式允许）跳过 DNS 查询；
- * - 其他域名解析全部 A/AAAA 记录，若任一记录落入回环、内网、链路本地、云元数据或受限 IPv6 过渡段则一律拦截。
+ * - 其他域名解析全部 A/AAAA 记录（支持超时与取消信号竞速）；
+ * - 云元数据 / 链路本地 / 未指定 IP / 受限过渡 IPv6 无论模式与域名后缀一律拦截；
+ * - `ai-provider` 模式下允许明确本机/LAN/Tailscale 域名后缀解析到私有/loopback/Tailscale IP；公网域名与 `web-search` 仍防私网/DNS 重绑定。
  */
 export const resolveAndAssertSafeUrl = async (
   rawUrl: string,
   options: {
     mode: 'ai-provider' | 'web-search';
     lookupHost?: HostLookupFn;
+    timeoutMs?: number;
+    signal?: AbortSignal;
   },
 ): Promise<readonly ResolvedHostAddress[]> => {
   const parsed = new URL(rawUrl);
@@ -489,7 +741,14 @@ export const resolveAndAssertSafeUrl = async (
   }
 
   const lookup = options.lookupHost ?? defaultLookupHost;
-  const records = await lookup(host);
+  const records = await racePromiseWithTimeoutAndSignal(
+    lookup(host),
+    {
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+      label: 'DNS lookup',
+    },
+  );
   if (!Array.isArray(records) || records.length === 0) {
     throw new Error(
       options.mode === 'web-search'
@@ -498,9 +757,24 @@ export const resolveAndAssertSafeUrl = async (
     );
   }
 
+  const allowLocalOrLanIps =
+    options.mode === 'ai-provider' && isExplicitLocalOrLanHostname(host);
+
   for (const record of records) {
     const address = typeof record?.address === 'string' ? record.address : '';
-    if (!address || isPrivateOrRestrictedHost(address)) {
+    if (
+      !address
+      || isCloudMetadataOrLinkLocalHost(address)
+      || isDeprecatedOrBlockedTransitionIpv6Host(address)
+      || isMulticastIp(address)
+    ) {
+      throw new Error(
+        options.mode === 'web-search'
+          ? '联网搜索域名解析到了链路本地、云元数据或受限 IP，已拦截请求。'
+          : 'AI 服务域名解析到了链路本地、云元数据或受限 IP，已拦截请求。',
+      );
+    }
+    if (!allowLocalOrLanIps && isPrivateOrRestrictedHost(address)) {
       throw new Error(
         options.mode === 'web-search'
           ? '联网搜索域名解析到了本机、内网或受限 IP，已拦截请求。'
@@ -562,68 +836,98 @@ export const fetchWithPinnedDns = (
       }
     }
 
-    const lookup = (
-      _hostname: string,
-      opts: { all?: boolean; family?: number },
-      cb: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void,
-    ): void => {
-      const requestedFamily = opts?.family === 4 || opts?.family === 6 ? opts.family : 0;
-      const filtered = requestedFamily
-        ? safeRecords.filter((item) => item.family === requestedFamily)
-        : safeRecords;
-      const chosen = filtered.length > 0 ? filtered : safeRecords;
-      if (opts?.all) {
-        cb(null, chosen);
-        return;
-      }
-      const first = chosen[0]!;
-      cb(null, first.address, first.family);
+    const ipv4FallbackRecords = safeRecords.filter((item) => item.family === 4);
+    const hasIpv6Primary = safeRecords[0]?.family === 6 && ipv4FallbackRecords.length > 0;
+    const isConnectFallbackCode = (err: unknown): boolean => {
+      const code = (err as { code?: unknown } | null)?.code;
+      return typeof code === 'string'
+        && (code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH' || code === 'ETIMEDOUT');
     };
 
-    let req: http.ClientRequest;
-    try {
-      req = transport.request(
-        {
-          protocol: parsed.protocol,
-          hostname: rawHost,
-          port: parsed.port ? Number(parsed.port) : isHttps ? 443 : 80,
-          path: `${parsed.pathname}${parsed.search}`,
-          method: init.method,
-          headers: requestHeaders,
-          lookup: lookup as unknown as http.RequestOptions['lookup'],
-          ...(isHttps && net.isIP(rawHost) === 0 ? { servername: rawHost } : {}),
-          ...(init.signal ? { signal: init.signal } : {}),
-        },
-        (res) => {
-          const responseHeaders = new Headers();
-          for (const [key, value] of Object.entries(res.headers)) {
-            if (Array.isArray(value)) {
-              for (const item of value) {
-                responseHeaders.append(key, item);
-              }
-            } else if (typeof value === 'string') {
-              responseHeaders.set(key, value);
-            }
-          }
-          const status = res.statusCode ?? 500;
-          const statusText = res.statusMessage ?? '';
-          if (status === 204 || status === 205 || status === 304 || isRedirectStatus(status)) {
-            res.resume();
-            resolve(new Response(null, { status, statusText, headers: responseHeaders }));
-            return;
-          }
-          const webStream = Readable.toWeb(res) as ReadableStream<Uint8Array>;
-          resolve(new Response(webStream, { status, statusText, headers: responseHeaders }));
-        },
-      );
-    } catch (syncError) {
-      reject(syncError);
-      return;
-    }
+    const runAttempt = (candidateRecords: readonly dns.LookupAddress[], allowIpv4Fallback: boolean): void => {
+      const lookup = (
+        _hostname: string,
+        opts: { all?: boolean; family?: number },
+        cb: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void,
+      ): void => {
+        const requestedFamily = opts?.family === 4 || opts?.family === 6 ? opts.family : 0;
+        const filtered = requestedFamily
+          ? candidateRecords.filter((item) => item.family === requestedFamily)
+          : candidateRecords;
+        if (filtered.length === 0) {
+          const notFound = Object.assign(
+            new Error(`No validated IPv${requestedFamily} address available for pinned request`),
+            { code: 'ENOTFOUND' },
+          ) as NodeJS.ErrnoException;
+          cb(notFound, []);
+          return;
+        }
+        if (opts?.all) {
+          cb(null, [...filtered]);
+          return;
+        }
+        const first = filtered[0]!;
+        cb(null, first.address, first.family);
+      };
 
-    req.on('error', reject);
-    if (init.body !== undefined) {
-      req.write(init.body);
-    }
-    req.end();
+      let req: http.ClientRequest;
+      try {
+        req = transport.request(
+          {
+            protocol: parsed.protocol,
+            hostname: rawHost,
+            port: parsed.port ? Number(parsed.port) : isHttps ? 443 : 80,
+            path: `${parsed.pathname}${parsed.search}`,
+            method: init.method,
+            headers: requestHeaders,
+            lookup: lookup as unknown as http.RequestOptions['lookup'],
+            ...(isHttps && net.isIP(rawHost) === 0 ? { servername: rawHost } : {}),
+            ...(init.signal ? { signal: init.signal } : {}),
+          },
+          (res) => {
+            const responseHeaders = new Headers();
+            for (const [key, value] of Object.entries(res.headers)) {
+              if (Array.isArray(value)) {
+                for (const item of value) {
+                  responseHeaders.append(key, item);
+                }
+              } else if (typeof value === 'string') {
+                responseHeaders.set(key, value);
+              }
+            }
+            const status = res.statusCode ?? 500;
+            const statusText = res.statusMessage ?? '';
+            if (isRedirectStatus(status)) {
+              res.destroy();
+              resolve(new Response(null, { status, statusText, headers: responseHeaders }));
+              return;
+            }
+            if (status === 204 || status === 205 || status === 304) {
+              res.resume();
+              resolve(new Response(null, { status, statusText, headers: responseHeaders }));
+              return;
+            }
+            const webStream = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+            resolve(new Response(webStream, { status, statusText, headers: responseHeaders }));
+          },
+        );
+      } catch (syncError) {
+        reject(syncError);
+        return;
+      }
+
+      req.on('error', (error) => {
+        if (allowIpv4Fallback && !init.signal?.aborted && isConnectFallbackCode(error)) {
+          runAttempt(ipv4FallbackRecords, false);
+          return;
+        }
+        reject(error);
+      });
+      if (init.body !== undefined) {
+        req.write(init.body);
+      }
+      req.end();
+    };
+
+    runAttempt(safeRecords, hasIpv6Primary);
   });

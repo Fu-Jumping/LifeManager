@@ -92,10 +92,10 @@ const APP_ERROR_RULES: readonly ErrorRule[] = [
   { pattern: /模型列表响应格式无效/i, message: '服务返回的可选模型列表格式有误，请手动填写模型名称。' },
   { pattern: /结构化解析探测失败/i, message: '当前模型连接通了，但整理结果不稳定，建议换用推荐模型。' },
   { pattern: /^network(?::|$)|ECONNREFUSED|ENOTFOUND|ECONNRESET|ERR_NETWORK|Failed to fetch|fetch failed/i, message: '网络连接失败，请检查网络或 Base URL 后重试。' },
-  { pattern: /Incorrect API key|invalid[_ ]api[_ ]key|\b401\b|unauthorized/i, message: 'API Key 无效或已过期，请核对后重试。' },
-  { pattern: /\b403\b|forbidden/i, message: '当前配置没有访问权限，请检查服务商账号或余额。' },
-  { pattern: /rate[_ ]limit|too many requests|\b429\b/i, message: '请求太频繁，请稍等片刻再试。' },
-  { pattern: /\b50[0234]\b|internal server error|bad gateway|service unavailable/i, message: '外部 AI 服务暂时繁忙或不可用，请稍后重试。' },
+  { pattern: /Incorrect API key|invalid[_ ]api[_ ]key|(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)401\b(?!\s*ms\b)|unauthorized/i, message: 'API Key 无效或已过期，请核对后重试。' },
+  { pattern: /(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)403\b(?!\s*ms\b)|forbidden/i, message: '当前配置没有访问权限，请检查服务商账号或余额。' },
+  { pattern: /rate[_ ]limit|too many requests|(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)429\b(?!\s*ms\b)/i, message: '请求太频繁，请稍等片刻再试。' },
+  { pattern: /(?:^|\b(?:http|status|code|error)\s*[:=]?\s*)50[0234]\b(?!\s*ms\b)|internal server error|bad gateway|service unavailable/i, message: '外部 AI 服务暂时繁忙或不可用，请稍后重试。' },
   { pattern: /连接成功，但当前 endpoint 使用兼容回退链路/i, message: '连接成功，当前线路采用兼容模式，复杂功能可能略有受限。' },
   { pattern: /^Failed to load data$/i, message: '加载数据失败，请稍后重试。' },
 
@@ -135,8 +135,8 @@ const SETTINGS_WARNING_RULES: readonly ErrorRule[] = [
     message: '当前线路处于兼容模式，复杂卡片生成和自动操作能力会有所限制。',
   },
   {
-    pattern: /只会依赖最近一次真实探测通过的能力/,
-    message: '实际使用时会按照最近一次测试确认可用的功能来运行。',
+    pattern: /只会依赖最近一次真实探测通过的能力|本次探测有部分能力未通过验证/,
+    message: '本次测试有部分能力未通过验证，对话时会按默认兼容策略和实际返回结果自动调整。',
   },
 ];
 

@@ -109,7 +109,8 @@ const parseSingleSseBlock = (block: string): ParsedSseEvent | null => {
     }
 
     if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5).trimStart());
+      const rawValue = line.slice(5);
+      dataLines.push(rawValue.startsWith(' ') ? rawValue.slice(1) : rawValue);
     }
   }
 
@@ -136,12 +137,114 @@ const extractStreamErrorMessage = (payload: unknown): string | null => {
     return payload.error.message.trim();
   }
 
+  if (typeof payload.error === 'string' && payload.error.trim()) {
+    return payload.error.trim();
+  }
+
+  if (isPlainObject(payload.response)) {
+    if (
+      isPlainObject(payload.response.error)
+      && typeof payload.response.error.message === 'string'
+      && payload.response.error.message.trim()
+    ) {
+      return payload.response.error.message.trim();
+    }
+    if (typeof payload.response.error === 'string' && payload.response.error.trim()) {
+      return payload.response.error.trim();
+    }
+  }
+
   if (typeof payload.message === 'string' && payload.message.trim()) {
     return payload.message.trim();
   }
 
   return null;
 };
+
+const extractStreamErrorStatusCode = (payload: unknown): number => {
+  if (!isPlainObject(payload)) {
+    return 502;
+  }
+  const candidates = [
+    isPlainObject(payload.error) ? payload.error.status ?? payload.error.status_code ?? payload.error.code : undefined,
+    isPlainObject(payload.response) && isPlainObject(payload.response.error)
+      ? payload.response.error.status ?? payload.response.error.status_code ?? payload.response.error.code
+      : undefined,
+    payload.status,
+    payload.statusCode,
+  ];
+  for (const candidate of candidates) {
+    const num = typeof candidate === 'number'
+      ? candidate
+      : (typeof candidate === 'string' && /^\d{3}$/.test(candidate.trim()) ? Number(candidate.trim()) : NaN);
+    if (Number.isInteger(num) && num >= 400 && num <= 599) {
+      return num;
+    }
+  }
+  return 502;
+};
+
+const REASONING_CONTENT_PART_TYPES = new Set(['thinking', 'reasoning', 'reasoning_content']);
+const TEXT_CONTENT_PART_TYPES = new Set(['text', 'output_text']);
+
+const extractChatContentPartText = (part: unknown): string => {
+  if (!isPlainObject(part)) {
+    return '';
+  }
+  if (typeof part.type === 'string' && !TEXT_CONTENT_PART_TYPES.has(part.type)) {
+    return '';
+  }
+  if (typeof part.text === 'string') {
+    return part.text;
+  }
+  if (isPlainObject(part.text) && typeof part.text.value === 'string') {
+    return part.text.value;
+  }
+  return '';
+};
+
+const extractChatContentPartReasoning = (part: unknown): string => {
+  if (!isPlainObject(part)) {
+    return '';
+  }
+  if (typeof part.type !== 'string' || !REASONING_CONTENT_PART_TYPES.has(part.type)) {
+    return '';
+  }
+  if (typeof part.text === 'string') {
+    return part.text;
+  }
+  if (typeof part.thinking === 'string') {
+    return part.thinking;
+  }
+  if (isPlainObject(part.text) && typeof part.text.value === 'string') {
+    return part.text.value;
+  }
+  return '';
+};
+
+const mergeReasoningPair = (primary: unknown, secondary: unknown): string => {
+  const a = readNonEmptyString(primary);
+  const b = readNonEmptyString(secondary);
+  if (a && b) {
+    return a === b ? a : `${a}\n${b}`;
+  }
+  return a || b;
+};
+
+const extractChatContentReasoningArray = (content: unknown): string => {
+  if (!Array.isArray(content)) {
+    return '';
+  }
+  return content.map(extractChatContentPartReasoning).filter(Boolean).join('');
+};
+
+const mergeUsageMetrics = (
+  current: AgentPromptCacheMetrics | undefined,
+  incoming: AgentPromptCacheMetrics,
+): AgentPromptCacheMetrics => ({
+  ...(current ?? {}),
+  ...incoming,
+});
 
 const extractResponsesDeltaText = (payload: unknown): string => {
   if (!isPlainObject(payload)) {
@@ -170,23 +273,7 @@ const extractChatDeltaText = (payload: unknown): string => {
     return '';
   }
 
-  return content
-    .map((part) => {
-      if (!isPlainObject(part)) {
-        return '';
-      }
-
-      if (typeof part.text === 'string') {
-        return part.text;
-      }
-
-      if (isPlainObject(part.text) && typeof part.text.value === 'string') {
-        return part.text.value;
-      }
-
-      return '';
-    })
-    .join('');
+  return content.map(extractChatContentPartText).join('');
 };
 
 /* ---------- 思考内容提取（推理模型的 reasoning 输出，正文之外并行累积） ---------- */
@@ -201,8 +288,12 @@ const getChatDeltaReasoning = (payload: unknown): string => {
     return '';
   }
 
-  return readNonEmptyString(firstChoice.delta.reasoning_content)
-    || readNonEmptyString(firstChoice.delta.reasoning);
+  const fromFields = mergeReasoningPair(
+    firstChoice.delta.reasoning_content,
+    firstChoice.delta.reasoning,
+  );
+  const fromContentParts = extractChatContentReasoningArray(firstChoice.delta.content);
+  return mergeReasoningPair(fromFields, fromContentParts);
 };
 
 const getChatMessageReasoning = (payload: unknown): string => {
@@ -215,8 +306,12 @@ const getChatMessageReasoning = (payload: unknown): string => {
     return '';
   }
 
-  return readNonEmptyString(firstChoice.message.reasoning_content)
-    || readNonEmptyString(firstChoice.message.reasoning);
+  const fromFields = mergeReasoningPair(
+    firstChoice.message.reasoning_content,
+    firstChoice.message.reasoning,
+  );
+  const fromContentParts = extractChatContentReasoningArray(firstChoice.message.content);
+  return mergeReasoningPair(fromFields, fromContentParts);
 };
 
 const getResponsesOutputReasoning = (payload: unknown): string => {
@@ -321,21 +416,7 @@ export const extractChatCompletionText = (payload: unknown): string | null => {
   }
 
   return content
-    .map((part) => {
-      if (!isPlainObject(part)) {
-        return '';
-      }
-
-      if (typeof part.text === 'string') {
-        return part.text;
-      }
-
-      if (isPlainObject(part.text) && typeof part.text.value === 'string') {
-        return part.text.value;
-      }
-
-      return '';
-    })
+    .map(extractChatContentPartText)
     .join('')
     .trim() || null;
 };
@@ -499,6 +580,7 @@ interface MutableToolCallSlot {
   name: string;
   argumentsRaw: string;
   argumentsFromPlaceholder?: boolean;
+  argumentsFromItemAdded?: boolean;
   hasReceivedArgumentDelta?: boolean;
   extraContent?: Record<string, unknown>;
 }
@@ -639,7 +721,7 @@ const createChatToolCallAccumulator = () => {
 
         const incomingArguments = typeof item.function.arguments === 'string'
           ? item.function.arguments
-          : '';
+          : (isPlainObject(item.function.arguments) ? JSON.stringify(item.function.arguments) : '');
         if (incomingArguments) {
           slot.argumentsRaw += incomingArguments;
           argumentsDelta = incomingArguments;
@@ -685,20 +767,7 @@ const readChatMessageRawText = (payload: unknown): string => {
     return '';
   }
 
-  return content
-    .map((part) => {
-      if (!isPlainObject(part)) {
-        return '';
-      }
-      if (typeof part.text === 'string') {
-        return part.text;
-      }
-      if (isPlainObject(part.text) && typeof part.text.value === 'string') {
-        return part.text.value;
-      }
-      return '';
-    })
-    .join('');
+  return content.map(extractChatContentPartText).join('');
 };
 
 const extractChatUsage = (payload: unknown): AgentPromptCacheMetrics | undefined => {
@@ -835,6 +904,7 @@ const createResponsesToolCallTracker = () => {
       if (!slot.argumentsRaw) {
         slot.argumentsRaw = incomingArgs;
         slot.argumentsFromPlaceholder = isItemAdded && incomingArgs.trim() === '{}';
+        slot.argumentsFromItemAdded = isItemAdded && !slot.argumentsFromPlaceholder;
         if (!slot.argumentsFromPlaceholder) {
           argumentsDelta = incomingArgs;
         }
@@ -889,6 +959,14 @@ const createResponsesToolCallTracker = () => {
         if (!slot.hasReceivedArgumentDelta && slot.argumentsFromPlaceholder) {
           slot.argumentsRaw = delta;
           slot.argumentsFromPlaceholder = false;
+        } else if (slot.argumentsFromItemAdded && !slot.hasReceivedArgumentDelta) {
+          // 网关在 output_item.added 已给出完整 arguments 时，防止后续重复 delta 双份拼接。
+          if (slot.argumentsRaw === delta || slot.argumentsRaw.startsWith(delta)) {
+            slot.hasReceivedArgumentDelta = true;
+            return true;
+          }
+          slot.argumentsRaw += delta;
+          slot.argumentsFromItemAdded = false;
         } else {
           slot.argumentsRaw += delta;
         }
@@ -1320,7 +1398,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     if (!event.data) {
       return;
     }
-    if (event.data === '[DONE]') {
+    if (event.data.trim() === '[DONE]') {
       this.sawStreamTerminator = true;
       return;
     }
@@ -1329,6 +1407,16 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     try {
       payload = parseJsonPayload(event.data, 'chat-completions');
     } catch (error) {
+      if (event.event === 'error') {
+        throw attachReasoningToError(
+          new ProviderValidationHttpError(
+            502,
+            formatSafeErrorSnippet(event.data.trim() || 'Provider returned an error event'),
+            'chat-completions',
+          ),
+          this.reasoningText,
+        );
+      }
       if (event.trailingRemainder && !this.sawStreamTerminator) {
         throw attachReasoningToError(
           new ProviderStreamTruncatedError('chat-completions'),
@@ -1341,16 +1429,19 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       event.event === 'error'
       || (isPlainObject(payload) && isPlainObject(payload.error) && !Array.isArray(payload.choices))
     ) {
-      throw new ProviderValidationHttpError(
-        200,
-        formatSafeErrorSnippet(extractStreamErrorMessage(payload) ?? 'Provider returned an error event'),
-        'chat-completions',
+      throw attachReasoningToError(
+        new ProviderValidationHttpError(
+          extractStreamErrorStatusCode(payload),
+          formatSafeErrorSnippet(extractStreamErrorMessage(payload) ?? 'Provider returned an error event'),
+          'chat-completions',
+        ),
+        this.reasoningText,
       );
     }
 
     const chunkUsage = extractChatUsage(payload);
     if (chunkUsage) {
-      this.usage = chunkUsage;
+      this.usage = mergeUsageMetrics(this.usage, chunkUsage);
     }
 
     const reasoningDelta = getChatDeltaReasoning(payload);
@@ -1427,8 +1518,10 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       this.accumulatedText = this.lastMessageFallback.content;
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = readNonEmptyString(this.lastMessageFallback.reasoning_content)
-        || readNonEmptyString(this.lastMessageFallback.reasoning);
+      this.reasoningText = mergeReasoningPair(
+        this.lastMessageFallback.reasoning_content,
+        this.lastMessageFallback.reasoning,
+      );
     }
 
     const toolCalls = this.toolCallAccumulator.finalize();
@@ -1446,6 +1539,20 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     return this.finalizeAgentStep();
   }
 
+  private readLastMessageFallbackText(): string {
+    if (!this.lastMessageFallback) {
+      return '';
+    }
+    const { content } = this.lastMessageFallback;
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content.map(extractChatContentPartText).join('');
+    }
+    return '';
+  }
+
   finalizePlainText(): PlainTextWithReasoning {
     this.end();
     const nonSsePayload = this.decoder.getNonSsePayload();
@@ -1454,6 +1561,16 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     }
 
     this.assertStreamTerminated();
+
+    if (!this.accumulatedText.trim() && this.lastMessageFallback) {
+      this.accumulatedText = this.readLastMessageFallbackText();
+    }
+    if (!this.reasoningText && this.lastMessageFallback) {
+      this.reasoningText = mergeReasoningPair(
+        this.lastMessageFallback.reasoning_content,
+        this.lastMessageFallback.reasoning,
+      );
+    }
 
     try {
       if (!this.accumulatedText.trim()) {
@@ -1482,6 +1599,16 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
 
     if (options?.requireStreamTerminator !== false) {
       this.assertStreamTerminated();
+    }
+
+    if (!this.accumulatedText.trim() && this.lastMessageFallback) {
+      this.accumulatedText = this.readLastMessageFallbackText();
+    }
+    if (!this.reasoningText && this.lastMessageFallback) {
+      this.reasoningText = mergeReasoningPair(
+        this.lastMessageFallback.reasoning_content,
+        this.lastMessageFallback.reasoning,
+      );
     }
 
     try {
@@ -1610,7 +1737,7 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
   }
 
   private handleEvent(event: ParsedSseEvent): void {
-    if (!event.data || event.data === '[DONE]') {
+    if (!event.data || event.data.trim() === '[DONE]') {
       return;
     }
 
@@ -1618,6 +1745,16 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
     try {
       payload = parseJsonPayload(event.data, 'responses');
     } catch (error) {
+      if (event.event === 'error' || event.event === 'response.failed') {
+        throw attachReasoningToError(
+          new ProviderValidationHttpError(
+            502,
+            formatSafeErrorSnippet(event.data.trim() || 'Provider returned an error event'),
+            'responses',
+          ),
+          this.reasoningText,
+        );
+      }
       if (event.trailingRemainder && !this.sawStreamTerminator) {
         throw attachReasoningToError(
           new ProviderStreamTruncatedError('responses'),
@@ -1633,16 +1770,19 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
       || effectiveEventName === 'response.failed'
       || (isPlainObject(payload) && isPlainObject(payload.error) && (!effectiveEventName || effectiveEventName === 'message'))
     ) {
-      throw new ProviderValidationHttpError(
-        200,
-        formatSafeErrorSnippet(extractStreamErrorMessage(payload) ?? 'Provider returned an error event'),
-        'responses',
+      throw attachReasoningToError(
+        new ProviderValidationHttpError(
+          extractStreamErrorStatusCode(payload),
+          formatSafeErrorSnippet(extractStreamErrorMessage(payload) ?? 'Provider returned an error event'),
+          'responses',
+        ),
+        this.reasoningText,
       );
     }
 
     const eventUsage = extractResponsesUsage(payload);
     if (eventUsage) {
-      this.usage = eventUsage;
+      this.usage = mergeUsageMetrics(this.usage, eventUsage);
     }
 
     if (effectiveEventName === 'response.completed' || effectiveEventName === 'response.incomplete') {

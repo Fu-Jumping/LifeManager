@@ -179,7 +179,7 @@ describe('provider runAgentStep', () => {
     });
   });
 
-  it('handles Azure OpenAI Responses API with api-key auth and XML ReAct fallback on 400', async () => {
+  it('handles Azure OpenAI Responses API with api-key auth, chat-completions fallback, and XML ReAct fallback on 400', async () => {
     const fetchMock = vi
       .fn()
       .mockImplementationOnce(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -188,6 +188,15 @@ describe('provider runAgentStep', () => {
         const body = JSON.parse(String(init?.body));
         expect(body.tools).toHaveLength(2);
         expect(body.reasoning).toBeUndefined();
+        return createJsonResponse(400, {
+          error: { message: 'Tools are not supported on this deployment' },
+        });
+      })
+      .mockImplementationOnce(async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(input)).toBe('https://res.openai.azure.com/openai/v1/chat/completions');
+        expect(init?.headers).toMatchObject({ 'api-key': 'az-key' });
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toHaveLength(2);
         return createJsonResponse(400, {
           error: { message: 'Tools are not supported on this deployment' },
         });
@@ -215,7 +224,7 @@ describe('provider runAgentStep', () => {
       messages: [{ role: 'user', content: '查任务' }],
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(isModelNativeToolUnsupported('azure-openai', 'legacy-gpt-deployment')).toBe(true);
     expect(result.usedXmlFallback).toBe(true);
     expect(result.text).toBe('先查一下');
@@ -780,7 +789,7 @@ describe('provider runAgentStep', () => {
       tools: SAMPLE_TOOLS,
       messages: [{ role: 'user', content: '仔细想' }],
     });
-    expect(capturedBodies[3].enable_thinking).toBeUndefined();
+    expect(capturedBodies[3].enable_thinking).toBe(true);
     expect(capturedBodies[3].reasoning_effort).toBeUndefined();
 
     // Zhipu GLM-5 uses thinking: { type: 'disabled' }

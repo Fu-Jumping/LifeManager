@@ -204,7 +204,7 @@ describe('AI provider validation', () => {
       },
     );
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(result).toMatchObject({
       ok: true,
       providerPreset: 'custom-openai-compatible',
@@ -401,10 +401,34 @@ describe('AI provider validation', () => {
       expect(String(input)).toBe('https://api.deepseek.com/chat/completions');
       const body = JSON.parse(String(init?.body));
 
-      if (Array.isArray(body.messages) && body.messages.length === 1) {
+      if (Array.isArray(body.messages) && body.messages.length === 1 && !body.tools) {
         return createJsonResponse(200, {
           id: 'chatcmpl_deepseek_ping',
           choices: [],
+        });
+      }
+
+      if (Array.isArray(body.tools) && body.tools.length > 0) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_tool_probe',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    id: 'call_validation_probe',
+                    type: 'function',
+                    function: {
+                      name: 'validation_probe_tool',
+                      arguments: '{"ok":true}',
+                    },
+                  },
+                ],
+              },
+            },
+          ],
         });
       }
 
@@ -481,14 +505,18 @@ describe('AI provider validation', () => {
     expect(result.warnings).toEqual([]);
     expect(result.capabilities).toMatchObject({
       structuredOutputs: true,
-      toolCalling: false,
+      toolCalling: true,
       streaming: true,
       multiTurn: true,
       chineseStable: true,
     });
     expect(result.capabilityChecks?.structuredOutputs).toMatchObject({
       available: true,
-      level: 'preset',
+      level: 'verified',
+    });
+    expect(result.capabilityChecks?.toolCalling).toMatchObject({
+      available: true,
+      level: 'verified',
     });
   });
 
@@ -526,7 +554,8 @@ describe('AI provider validation', () => {
     expect(result.ok).toBe(true);
     expect(validateConnectionMock).toHaveBeenCalled();
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      timeoutMs: 20_000,
+      timeoutMs: 15_000,
+      totalDeadlineTimeoutMs: 15_000,
     }));
   });
 
@@ -626,8 +655,20 @@ describe('AI provider validation', () => {
     await expect(handler!({ sender: mainSender, senderFrame: { parent: {} } }, { providerPreset: 'openai' })).rejects.toThrow('子框架');
 
     setIpcSenderGuardBypassForTests(true);
-    await expect(handler!({ sender: null }, null)).rejects.toThrow('连接校验参数无效');
-    await expect(handler!({ sender: null }, { providerPreset: 'openai', baseUrl: 123 })).rejects.toThrow('连接校验参数无效');
+    await expect(handler!({ sender: null }, null)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: 'bad-request',
+        message: '连接校验参数无效',
+      },
+    });
+    await expect(handler!({ sender: null }, { providerPreset: 'openai', baseUrl: 123 })).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: 'bad-request',
+        message: '连接校验参数无效',
+      },
+    });
     resetIpcSenderRegistryForTests();
   });
 
@@ -672,7 +713,8 @@ describe('AI provider validation', () => {
     expect(capturedToolProbeMaxTokens).toBe(512);
     expect(result.capabilityChecks?.toolCalling.detail).not.toContain(secretKey);
     expect(result.capabilityChecks?.toolCalling.detail).toContain('[REDACTED]');
-    expect(isModelNativeToolUnsupported('openai', 'o4-mini', 'https://api.openai.com/v1')).toBe(false);
+    // UV-17(5): 工具探测失败时不得清空 30 分钟不支持缓存。
+    expect(isModelNativeToolUnsupported('openai', 'o4-mini', 'https://api.openai.com/v1')).toBe(true);
 
     const azureHintRes = await validateAIConnection(
       {
@@ -769,5 +811,72 @@ describe('AI provider validation', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('UV-02 & UV-04: rejects loose non-matching parseProbe payloads and falls back Azure /deployments/ tool probe to /chat/completions', async () => {
+    const looseResult = await validateAIConnection(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+      },
+      {
+        apiKey: 'sk-loose',
+        registry: {
+          get: () => ({
+            kind: 'openai-compatible',
+            listModels: vi.fn(),
+            validateConnection: vi.fn(async () => ({ surface: 'responses' as const, message: '连接成功' })),
+            parseInput: vi.fn(async () => ({
+              surface: 'responses' as const,
+              message: '解析完成',
+              rawResult: { ok: false, extra: 'ignored' },
+            })),
+            runChat: vi.fn(),
+          }),
+        },
+        fetchImpl: vi.fn(async () => createJsonResponse(200, { output: [] })) as typeof fetch,
+      },
+    );
+    expect(looseResult.ok).toBe(true);
+    expect(looseResult.readiness).toBe('yellow');
+    expect(looseResult.capabilities.structuredOutputs).toBe(false);
+    expect(looseResult.capabilityChecks?.structuredOutputs.level).toBe('unsupported');
+
+    const requestedUrls: string[] = [];
+    const azureFallbackRes = await validateAIConnection(
+      {
+        providerPreset: 'azure-openai',
+        baseUrl: 'https://example-resource.openai.azure.com/openai/deployments/gpt4?api-version=2025-01-01-preview',
+        model: 'gpt4',
+      },
+      {
+        apiKey: 'az-key',
+        fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          requestedUrls.push(url);
+          const body = JSON.parse(String(init?.body));
+          if (url.includes('/responses')) {
+            return createJsonResponse(404, { error: { message: 'Not Found' } });
+          }
+          if (Array.isArray(body.tools)) {
+            return createJsonResponse(200, {
+              choices: [{
+                message: {
+                  tool_calls: [{ id: 'c1', type: 'function', function: { name: 'validation_probe_tool', arguments: '{"ok":true}' } }],
+                },
+              }],
+            });
+          }
+          if (Array.isArray(body.messages) && body.messages.length === 1) {
+            return createJsonResponse(200, { choices: [] });
+          }
+          return createJsonResponse(200, { choices: [{ message: { content: '{"ok":true}' } }] });
+        }) as typeof fetch,
+      },
+    );
+    expect(azureFallbackRes.ok).toBe(true);
+    expect(azureFallbackRes.surface).toBe('chat-completions');
+    expect(requestedUrls.some((url) => url.includes('/chat/completions?api-version=2025-01-01-preview'))).toBe(true);
   });
 });

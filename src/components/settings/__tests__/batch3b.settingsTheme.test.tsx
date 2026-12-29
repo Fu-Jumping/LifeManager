@@ -43,10 +43,16 @@ vi.mock('../../../services/aiSecretStore', () => ({
   aiSecretStore: mockSecretStore,
 }));
 
-vi.mock('../../../services/aiConnectionValidation', () => ({
-  aiConnectionValidationService: { validate: vi.fn() },
-  doesAIValidationMatchConfig: () => false,
-}));
+vi.mock('../../../services/aiConnectionValidation', async () => {
+  const actual = await vi.importActual<typeof import('../../../services/aiConnectionValidation')>(
+    '../../../services/aiConnectionValidation',
+  );
+  return {
+    ...actual,
+    aiConnectionValidationService: { validate: vi.fn() },
+    doesAIValidationMatchConfig: () => false,
+  };
+});
 
 vi.mock('../../../services/aiModelDiscovery', () => ({
   aiModelDiscoveryService: { listModels: vi.fn().mockResolvedValue({ ok: true, models: [], warnings: [] }) },
@@ -126,7 +132,12 @@ describe('Batch 3B AUD-219, AUD-257, AUD-270, AUD-281, AUD-298 (settings): Setti
       ...((Reflect.get(window, 'electronAPI') as object | undefined) ?? {}),
       getAppVersion: vi.fn().mockResolvedValue('2.3.0'),
       saveSettings: vi.fn().mockResolvedValue({ success: true }),
-      aiSecretRead: vi.fn().mockResolvedValue({ hasKey: true }),
+      aiSecretReadStatus: vi.fn().mockResolvedValue({
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      }),
       aiWebSearchReadConfig: vi.fn().mockResolvedValue({
         enabled: true,
         provider: 'tavily',
