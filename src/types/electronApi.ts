@@ -11,9 +11,14 @@ import type {
   FocusFloatingWindowResizeDelta,
   FocusLog,
   ResolvedColorMode,
+  ResolvedThemeMode,
   StartupSnapshot,
   StartupThemeSnapshot,
 } from './index';
+import type {
+  SummaryExportPayload,
+  SummaryExportTemplate,
+} from '../shared/summaryAggregation';
 
 export type TempColorModeOverridePayload = {
   colorMode: ResolvedColorMode;
@@ -273,9 +278,41 @@ export interface ExternalAgentClientConfigOptions {
   clientId: ExternalClientId;
   transport?: 'stdio' | 'http';
   scopePreset?: BridgeScope;
+  allowExport?: boolean;
   group?: McpToolDomainGroup;
   bridgeUrl?: string;
   bearerToken?: string;
+}
+
+export interface ExportArtifactActionResult {
+  ok: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface SummaryExportRenderJob {
+  jobId: string;
+  template: SummaryExportTemplate;
+  payload: SummaryExportPayload;
+  theme: ResolvedThemeMode;
+  colorMode: ResolvedColorMode;
+  localOnly: boolean;
+}
+
+export interface SummaryExportInternalAPI {
+  getJobPayload: (jobId: string) => Promise<SummaryExportRenderJob>;
+  submitResult: (payload: {
+    jobId: string;
+    dataUrl: string;
+    width: number;
+    height: number;
+    thumbnailDataUrl?: string;
+  }) => void;
+  submitError: (payload: {
+    jobId: string;
+    errorCode: string;
+    errorMessage: string;
+  }) => void;
 }
 
 export interface ExternalAgentForceAbortResult {
@@ -563,6 +600,8 @@ export interface ElectronAPI {
     options?: AgentListPendingOptions,
   ) => Promise<AgentPendingRunSummary[]>;
   aiAgentUndo?: (input: AgentUndoInput) => Promise<AgentUndoResult>;
+  aiOpenExportArtifact?: (artifactId: string) => Promise<ExportArtifactActionResult>;
+  aiRevealExportArtifact?: (artifactId: string) => Promise<ExportArtifactActionResult>;
   aiMemoryGetSnapshot?: (query?: MemorySnapshotQueryInput) => Promise<AgentMemoryCenterSnapshot>;
   aiProfileUpsert?: (req: ProfileFieldUpsertRequest) => Promise<ProfileFieldMutationResult>;
   aiProfileSetLock?: (req: ProfileSetLockRequest) => Promise<ProfileFieldMutationResult>;
@@ -612,7 +651,21 @@ export interface ElectronAPI {
     data: string,
     fileName: string,
     defaultPath?: string,
-  ) => Promise<{ canceled: boolean; filePath?: string; error?: string; normalizedDir?: string }>;
+  ) => Promise<{
+    canceled: boolean;
+    success?: boolean;
+    filePath?: string;
+    error?: string;
+    errorCode?: string;
+    errorMessage?: string;
+    normalizedDir?: string;
+  }>;
+  validateExportDir?: (dirPath: string) => Promise<{
+    valid: boolean;
+    normalizedPath?: string;
+    errorCode?: string;
+    errorMessage?: string;
+  }>;
   getPathForFile: (file: File) => string;
 
   // 窗口控制
@@ -708,14 +761,14 @@ export interface ElectronAPI {
   ) => Promise<ExternalAgentBatchOperationResult>;
   externalAgentUpdateClientPolicy?: (
     clientId: ExternalClientId,
-    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>>,
   ) => Promise<BridgeClientPolicy>;
   externalAgentRevokeClientToken?: (
     clientIdOrTokenId: ExternalClientId | string,
   ) => Promise<boolean>;
   externalAgentRotateClientToken?: (
     clientId: ExternalClientId,
-    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    options?: { scope?: BridgeScope; allowExport?: boolean; allowedGroups?: McpToolDomainGroup[] },
   ) => Promise<ExternalAgentRotateClientTokenResult>;
   externalAgentFlushFocusTray?: () => Promise<ExternalAgentFlushFocusTrayResult>;
   externalAgentSubscribeLeaseState?: (

@@ -202,4 +202,39 @@ describe('projectCollections', () => {
       'stage-paused',
     ]);
   });
+
+  it('DC-05: filters future and ended-before-range projects when range bounds are provided', () => {
+    const janActive = makeProject({
+      id: 'jan-active',
+      startDate: '2026-01-05',
+    });
+    const aprilFuture = makeProject({
+      id: 'april-future',
+      startDate: '2026-04-01',
+      createdAt: '2026-04-01T08:00:00.000Z',
+    });
+    const endedDec = makeProject({
+      id: 'ended-dec',
+      startDate: '2025-11-01',
+      status: 'completed',
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        completedAt: '2025-12-20',
+        completionSource: 'manual',
+      },
+    });
+
+    const filteredMonth = getProjectTasksForMonthExport(
+      [janActive, aprilFuture, endedDec],
+      { startDate: '2026-01-01', endDate: '2026-01-31' },
+    );
+    expect(filteredMonth.map((t) => t.id)).toEqual(['jan-active']);
+
+    const filteredRange = getProjectTasksForStats(
+      [janActive, aprilFuture, endedDec],
+      { rangeStart: '2026-01-01', rangeEnd: '2026-01-31' },
+    );
+    expect(filteredRange.map((t) => t.id)).toEqual(['jan-active']);
+  });
 });

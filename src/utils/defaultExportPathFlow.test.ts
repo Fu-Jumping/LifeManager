@@ -322,5 +322,184 @@ describe('runExportWithDefaultPath', () => {
     expect(notify2).toHaveBeenCalledWith('error', '导出路径没有写入权限，请重新设置后重试');
     expect(confirm2).toHaveBeenCalledTimes(1);
   });
+
+  it('RC-02: afterClose triggered by HookModal.destroy() does not prematurely resolve awaitConfirm before saveImage finishes', async () => {
+    let capturedCfg: any;
+    const confirm = vi.fn((cfg: any) => {
+      capturedCfg = cfg;
+      return {
+        destroy: vi.fn(() => {
+          // Simulate AntD v6 HookModal.destroy() triggering afterClose while saveImage is still pending
+          cfg.afterClose?.();
+        }),
+      };
+    });
+
+    let resolveSave!: (val: any) => void;
+    const saveImage = vi.fn(
+      () =>
+        new Promise<any>((res) => {
+          resolveSave = res;
+        }),
+    );
+    const notify = vi.fn();
+
+    let flowResolved = false;
+    const flowPromise = runExportWithDefaultPath({
+      exportPath: undefined,
+      confirm,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+      awaitConfirm: true,
+    }).then(() => {
+      flowResolved = true;
+    });
+
+    // Click 本次仅导出 -> destroy() fires afterClose() immediately, but saveImage is still open!
+    const clickPromise = capturedCfg.cancelButtonProps.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(saveImage).toHaveBeenCalledTimes(1);
+    expect(flowResolved).toBe(false);
+
+    resolveSave({ canceled: false, filePath: 'C:\\Temp\\x.png' });
+    await clickPromise;
+    await flowPromise;
+    expect(flowResolved).toBe(true);
+    expect(notify).toHaveBeenCalledWith('success', '导出成功！');
+
+    // Same guarantee for onOk (设置路径): destroy() fires afterClose() before saveImage & persist finish
+    let resolveOkSave!: (val: any) => void;
+    const okSaveImage = vi.fn(
+      () =>
+        new Promise<any>((res) => {
+          resolveOkSave = res;
+        }),
+    );
+    const persist = vi.fn(async () => {});
+    let okFlowResolved = false;
+    const okFlowPromise = runExportWithDefaultPath({
+      exportPath: undefined,
+      confirm,
+      selectFolder: vi.fn(async () => ({ canceled: false, baseDir: 'D:\\Exports', filePaths: [] })),
+      persistExportPath: persist,
+      saveImage: okSaveImage,
+      notify: vi.fn(),
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'y.png',
+      awaitConfirm: true,
+    }).then(() => {
+      okFlowResolved = true;
+    });
+
+    const okClickPromise = capturedCfg.onOk();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(okSaveImage).toHaveBeenCalledTimes(1);
+    expect(okFlowResolved).toBe(false);
+
+    resolveOkSave({ canceled: false, filePath: 'D:\\Exports\\y.png' });
+    await okClickPromise;
+    await okFlowPromise;
+    expect(okFlowResolved).toBe(true);
+    expect(persist).toHaveBeenCalledWith('D:\\Exports');
+  });
+
+  it('RC-07: prompts recovery for EIO/EBUSY/UNKNOWN/EINVAL/ENODEV/ENXIO and never prompts for PAYLOAD_TOO_LARGE, FOCUS_LOCKED, or unknown thrown errors', async () => {
+    for (const code of ['EIO', 'EBUSY', 'UNKNOWN', 'EINVAL', 'ENODEV', 'ENXIO']) {
+      const confirm = vi.fn(() => ({ destroy: vi.fn() }));
+      const notify = vi.fn();
+      await runExportWithDefaultPath({
+        exportPath: 'E:\\USBDrive\\Exports',
+        confirm,
+        selectFolder: vi.fn(),
+        persistExportPath: vi.fn(async () => {}),
+        saveImage: vi.fn(async () => ({
+          canceled: true,
+          success: false,
+          errorCode: code,
+          errorMessage: `磁盘异常 (${code})`,
+        })),
+        notify,
+        dataUrl: 'data:image/png;base64,AAAA',
+        fileName: 'x.png',
+      });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith('error', `磁盘异常 (${code})`);
+    }
+
+    for (const nonPathCode of ['PAYLOAD_TOO_LARGE', 'FOCUS_LOCKED']) {
+      const confirm = vi.fn(() => ({ destroy: vi.fn() }));
+      const notify = vi.fn();
+      await runExportWithDefaultPath({
+        exportPath: 'C:\\Exports',
+        confirm,
+        selectFolder: vi.fn(),
+        persistExportPath: vi.fn(async () => {}),
+        saveImage: vi.fn(async () => ({
+          canceled: true,
+          success: false,
+          errorCode: nonPathCode,
+          errorMessage: `非路径限制 (${nonPathCode})`,
+        })),
+        notify,
+        dataUrl: 'data:image/png;base64,AAAA',
+        fileName: 'x.png',
+      });
+      expect(confirm).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledWith('error', `非路径限制 (${nonPathCode})`);
+    }
+
+    // Unknown thrown exception must NOT mistakenly trigger directory reset modal
+    const confirmUnknown = vi.fn(() => ({ destroy: vi.fn() }));
+    const notifyUnknown = vi.fn();
+    await runExportWithDefaultPath({
+      exportPath: 'C:\\Exports',
+      confirm: confirmUnknown,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage: vi.fn(async () => {
+        throw new Error('unexpected IPC transport failure');
+      }),
+      notify: notifyUnknown,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+    expect(confirmUnknown).not.toHaveBeenCalled();
+    expect(notifyUnknown).toHaveBeenCalledWith('error', expect.any(String));
+  });
+
+  it('RC-05: supports abortSignal and onConfirmRef cleanup to destroy open confirm modal on unmount', async () => {
+    const destroy = vi.fn();
+    const confirm = vi.fn(() => ({ destroy }));
+    const refEvents: Array<(() => void) | null> = [];
+    const controller = new AbortController();
+
+    const flowPromise = runExportWithDefaultPath({
+      exportPath: undefined,
+      confirm,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage: vi.fn(),
+      notify: vi.fn(),
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+      awaitConfirm: true,
+      abortSignal: controller.signal,
+      onConfirmRef: (fn) => refEvents.push(fn),
+    });
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(typeof refEvents[0]).toBe('function');
+
+    controller.abort();
+    await expect(flowPromise).resolves.toBeUndefined();
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(refEvents[refEvents.length - 1]).toBeNull();
+  });
 });
 

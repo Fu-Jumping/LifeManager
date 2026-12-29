@@ -613,7 +613,18 @@ export const captureElementToPngDataUrl = (
     ? dynamicHeight
     : Math.max(Number(html2canvasOptions.height) || 0, dynamicHeight);
   const requestedScale = Number(html2canvasOptions.scale) || 2;
-  const safeScale = resolveExportScale(captureWidth, captureHeight, requestedScale);
+  let safeScale = requestedScale;
+  let preStripExceededLimit = false;
+  try {
+    safeScale = resolveExportScale(captureWidth, captureHeight, requestedScale);
+  } catch (error) {
+    if (error instanceof ExportTooLargeError && isAutoHeight && failedImages.size > 0) {
+      preStripExceededLimit = true;
+      safeScale = 1;
+    } else {
+      throw error;
+    }
+  }
 
   let captureId: string | null = null;
   const markedFailedImages: HTMLImageElement[] = [];
@@ -631,14 +642,24 @@ export const captureElementToPngDataUrl = (
     ...(html2canvasOptions.scale !== undefined || safeScale !== requestedScale ? { scale: safeScale } : {}),
   };
   const hasSvg = element.tagName.toLowerCase() === 'svg' || Boolean(element.querySelector('svg'));
+  const hasExplicitWindowHeight =
+    !autoMeasuredHtml2CanvasOptions.has(html2canvasOptions)
+    && html2canvasOptions.windowHeight !== undefined;
 
   const buildCaptureOptions = (stripMode: ImageStripMode, scaleOverride: number): Html2CanvasOptions => {
+    const shouldRecalcAutoHeightInClone = isAutoHeight && (stripMode !== 'none' || failedImages.size > 0);
     const scaledOptions: Html2CanvasOptions = {
       ...baseHtml2canvasOptions,
       ...(html2canvasOptions.scale !== undefined || scaleOverride !== requestedScale
         ? { scale: scaleOverride }
         : {}),
     };
+    if (shouldRecalcAutoHeightInClone) {
+      delete scaledOptions.height;
+      if (!hasExplicitWindowHeight) {
+        delete scaledOptions.windowHeight;
+      }
+    }
     const needsOnclone = Boolean(
       exportHost
       || userOnclone
@@ -651,7 +672,7 @@ export const captureElementToPngDataUrl = (
       return scaledOptions;
     }
 
-    return {
+    const captureOptions: Html2CanvasOptions = {
       ...scaledOptions,
       onclone: async (clonedDocument, clonedElement) => {
         const targetElement =
@@ -710,8 +731,38 @@ export const captureElementToPngDataUrl = (
         }
 
         await userOnclone?.(clonedDocument, clonedElement);
+
+        if (shouldRecalcAutoHeightInClone) {
+          const cloneRect = targetElement?.getBoundingClientRect?.();
+          const postStripWidth = Math.ceil(
+            captureWidth
+            || cloneRect?.width
+            || targetElement?.scrollWidth
+            || 0,
+          );
+          const postStripHeight = Math.ceil(
+            targetElement?.scrollHeight
+            || cloneRect?.height
+            || 0,
+          );
+          if (postStripHeight > 0) {
+            const candidateScale = preStripExceededLimit ? requestedScale : scaleOverride;
+            const verifiedScale = resolveExportScale(postStripWidth, postStripHeight, candidateScale);
+            if (
+              verifiedScale !== scaleOverride
+              || html2canvasOptions.scale !== undefined
+              || verifiedScale !== requestedScale
+            ) {
+              captureOptions.scale = verifiedScale;
+            }
+          } else if (preStripExceededLimit) {
+            throw new ExportTooLargeError();
+          }
+        }
       },
     };
+
+    return captureOptions;
   };
 
   const restoreDocumentBackground = freezeDocumentBackground();
@@ -733,8 +784,30 @@ export const captureElementToPngDataUrl = (
 
     const { default: html2canvas } = await import('html2canvas');
     const renderCanvasToPng = async (stripMode: ImageStripMode, scaleOverride = safeScale): Promise<string> => {
-      const canvas = await html2canvas(element, buildCaptureOptions(stripMode, scaleOverride));
+      const captureOptions = buildCaptureOptions(stripMode, scaleOverride);
+      const canvas = await html2canvas(element, captureOptions);
       if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+        throw new ExportTooLargeError();
+      }
+      const effectiveScale = Number(captureOptions.scale) || scaleOverride;
+      if (
+        typeof canvas.width === 'number'
+        && typeof canvas.height === 'number'
+        && (
+          canvas.width > MAX_EXPORT_DIMENSION
+          || canvas.height > MAX_EXPORT_DIMENSION
+          || canvas.width * canvas.height > MAX_EXPORT_PIXELS
+        )
+      ) {
+        try {
+          canvas.width = 0;
+          canvas.height = 0;
+        } catch {
+          // 兼容只读或简化的测试桩对象
+        }
+        if (effectiveScale > 1) {
+          return renderCanvasToPng(stripMode, 1);
+        }
         throw new ExportTooLargeError();
       }
       let dataUrl = '';
@@ -752,7 +825,7 @@ export const captureElementToPngDataUrl = (
         throw new ExportTooLargeError();
       }
       if (dataUrl.length > MAX_EXPORT_BASE64_LENGTH) {
-        if (scaleOverride > 1) {
+        if (effectiveScale > 1) {
           return renderCanvasToPng(stripMode, 1);
         }
         throw new ExportTooLargeError('导出图片体积过大，请精简内容或分段导出后重试');

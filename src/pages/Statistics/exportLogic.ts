@@ -2,8 +2,14 @@ import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import type { ProgressRecord } from '../../types';
 import { resolveLogicalDate } from '../../utils/logicalDate';
+import {
+  MAX_RANGE_DAILY_ENUM_DAYS,
+  resolveSummaryExportWindow,
+} from '../../shared/summaryAggregation/windowRules';
 
 dayjs.extend(isoWeek);
+
+export const MAX_TREND_DAYS = MAX_RANGE_DAILY_ENUM_DAYS;
 
 export type StatisticsRangeType = 'today' | 'week' | 'month' | 'year' | 'custom';
 export type StatisticsExportTemplate = 'daily' | 'weekly' | 'monthly' | 'range';
@@ -41,42 +47,48 @@ export const buildCountProgressTrend = ({
   taskId: string;
   rangeStart: dayjs.Dayjs;
   rangeEnd: dayjs.Dayjs;
-  records: ProgressRecord[];
+  records: readonly ProgressRecord[];
   unitType?: ProgressRecord['unitType'];
   effectiveEndStr?: string;
 }): number[] => {
-  const valuesByDate: Record<string, number> = {};
+  if (!rangeStart?.isValid() || !rangeEnd?.isValid()) {
+    return [];
+  }
 
-  records.forEach((record) => {
-    if (record.deletedAt || record.taskId !== taskId || !Number.isFinite(record.delta)) {
-      return;
+  const valuesByDate = new Map<string, number>();
+
+  for (const record of records) {
+    if (!record || record.deletedAt || record.taskId !== taskId || !Number.isFinite(record.delta)) {
+      continue;
     }
     if (unitType && record.unitType && record.unitType !== unitType) {
-      return;
+      continue;
     }
 
-    valuesByDate[record.date] = (valuesByDate[record.date] || 0) + record.delta;
-  });
+    valuesByDate.set(record.date, (valuesByDate.get(record.date) ?? 0) + record.delta);
+  }
 
   const trend: number[] = [];
-  let current = rangeStart.clone();
-  while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
+  let current = rangeStart.startOf('day');
+  const normalizedEnd = rangeEnd.startOf('day');
+  let guard = 0;
+
+  while (
+    (current.isBefore(normalizedEnd, 'day') || current.isSame(normalizedEnd, 'day'))
+    && guard < MAX_TREND_DAYS
+  ) {
     const currentDateStr = current.format('YYYY-MM-DD');
     if (effectiveEndStr && currentDateStr > effectiveEndStr) {
       trend.push(0);
     } else {
-      trend.push(valuesByDate[currentDateStr] || 0);
+      trend.push(valuesByDate.get(currentDateStr) ?? 0);
     }
     current = current.add(1, 'day');
+    guard += 1;
   }
 
   return trend;
 };
-
-const toDayRange = (value: dayjs.Dayjs): StatisticsRange => ({
-  start: value.startOf('day'),
-  end: value.endOf('day'),
-});
 
 const formatRangeToken = (range: StatisticsRange) => {
   return `${range.start.format('YYYY-MM-DD')}_${range.end.format('YYYY-MM-DD')}`;
@@ -120,92 +132,105 @@ export const resolveStatisticsExportTarget = ({
   dayStartHour = 0,
 }: ResolveStatisticsExportTargetOptions): StatisticsExportTarget => {
   const logicalNow = resolveLogicalDate(now, dayStartHour);
+  const logicalTodayStr = logicalNow.format('YYYY-MM-DD');
 
   if (rangeType === 'today') {
-    const effectiveRange = toDayRange(logicalNow);
-
+    const window = resolveSummaryExportWindow({
+      template: 'daily',
+      date: logicalTodayStr,
+      logicalToday: logicalTodayStr,
+      dayStartHour,
+      startOfWeek,
+    });
     return {
-      effectiveRange,
+      effectiveRange: {
+        start: dayjs(window.startDate).startOf('day'),
+        end: dayjs(window.endDate).endOf('day'),
+      },
+      warningMessage: window.warningMessage,
+      noticeMessage: window.noticeMessage,
+      restrictionHint: window.restrictionHint,
       exportTemplate: 'daily',
-      fileNameToken: logicalNow.format('YYYY-MM-DD'),
+      fileNameToken: window.fileNameToken,
     };
   }
 
   if (rangeType === 'custom') {
-    const effectiveRange = normalizeRange(dateRange);
+    const normalized = normalizeRange(dateRange);
+    const window = resolveSummaryExportWindow({
+      template: 'range',
+      startDate: normalized.start.format('YYYY-MM-DD'),
+      endDate: normalized.end.format('YYYY-MM-DD'),
+      logicalToday: logicalTodayStr,
+      dayStartHour,
+      startOfWeek,
+    });
 
     return {
-      effectiveRange,
+      effectiveRange: window.startDate && window.endDate
+        ? {
+            start: dayjs(window.startDate).startOf('day'),
+            end: dayjs(window.endDate).endOf('day'),
+          }
+        : normalized,
+      warningMessage: window.warningMessage,
+      noticeMessage: window.noticeMessage,
+      restrictionHint: window.restrictionHint,
       exportTemplate: 'range',
-      fileNameToken: formatRangeToken(effectiveRange),
+      fileNameToken: window.fileNameToken || formatRangeToken(normalized),
     };
   }
 
   if (rangeType === 'year') {
-    // 决策 S-2：本年区间取所选年份的 1 月 1 日至 12 月 31 日，复用自定义区间模板与文件名口径。
+    // 决策 S-2：本年区间取所选年份的 1 月 1 日至 12 月 31 日，复用自定义区间模板与文件名口径；DC-08 拦截未来年份。
     const year = dateRange.start.year();
     const effectiveRange = normalizeRange({
       start: dayjs(`${year}-01-01`),
       end: dayjs(`${year}-12-31`),
     });
+    const token = formatRangeToken(effectiveRange);
+
+    if (year > logicalNow.year()) {
+      return {
+        effectiveRange,
+        warningMessage: '未来年份不可导出',
+        restrictionHint: '请选择今年或已结束的历史年份进行导出。',
+        exportTemplate: 'range',
+        fileNameToken: token,
+      };
+    }
 
     return {
       effectiveRange,
+      warningMessage: undefined,
       exportTemplate: 'range',
-      fileNameToken: formatRangeToken(effectiveRange),
+      fileNameToken: token,
     };
   }
 
   if (rangeType === 'week') {
     const selectedRange = resolveWeekBounds(dateRange.start, startOfWeek);
-    const currentRange = resolveWeekBounds(logicalNow, startOfWeek);
-
-    if (selectedRange.start.isAfter(currentRange.start, 'day')) {
-      return {
-        effectiveRange: selectedRange,
-        warningMessage: '未来周不可导出',
-        restrictionHint: '请选择已结束的历史周，或点击顶栏日历按钮使用自定义区间导出。',
-        exportTemplate: 'weekly',
-        fileNameToken: formatRangeToken(selectedRange),
-      };
-    }
-
-    if (selectedRange.start.isBefore(currentRange.start, 'day')) {
-      return {
-        effectiveRange: selectedRange,
-        warningMessage: undefined,
-        exportTemplate: 'weekly',
-        fileNameToken: formatRangeToken(selectedRange),
-      };
-    }
-
-    if (logicalNow.isSame(currentRange.start, 'day')) {
-      const previousWeek = resolveWeekBounds(currentRange.start.subtract(1, 'day'), startOfWeek);
-
-      return {
-        effectiveRange: previousWeek,
-        warningMessage: undefined,
-        noticeMessage: '当前为本周第一天，将导出上周完整周期数据',
-        exportTemplate: 'weekly',
-        fileNameToken: formatRangeToken(previousWeek),
-      };
-    }
-
-    if (!logicalNow.isSame(currentRange.end, 'day')) {
-      return {
-        effectiveRange: selectedRange,
-        warningMessage: '当前周仅可在本周最后一天导出',
-        restrictionHint: '可点击顶栏日历按钮选择自定义区间导出已过日期。',
-        exportTemplate: 'weekly',
-        fileNameToken: formatRangeToken(selectedRange),
-      };
-    }
+    const window = resolveSummaryExportWindow({
+      template: 'weekly',
+      startDate: selectedRange.start.format('YYYY-MM-DD'),
+      endDate: selectedRange.end.format('YYYY-MM-DD'),
+      logicalToday: logicalTodayStr,
+      dayStartHour,
+      startOfWeek,
+    });
 
     return {
-      effectiveRange: selectedRange,
-      warningMessage: undefined,
+      effectiveRange: window.startDate && window.endDate
+        ? {
+            start: dayjs(window.startDate).startOf('day'),
+            end: dayjs(window.endDate).endOf('day'),
+          }
+        : selectedRange,
+      warningMessage: window.warningMessage,
+      noticeMessage: window.noticeMessage,
+      restrictionHint: window.restrictionHint,
       exportTemplate: 'weekly',
-      fileNameToken: formatRangeToken(selectedRange),
+      fileNameToken: window.fileNameToken || formatRangeToken(selectedRange),
     };
   }
 
@@ -213,60 +238,26 @@ export const resolveStatisticsExportTarget = ({
     start: dateRange.start.startOf('month'),
     end: dateRange.start.endOf('month'),
   };
-  const currentMonthStart = logicalNow.startOf('month');
-
-  if (selectedMonth.start.isAfter(currentMonthStart, 'month')) {
-    return {
-      effectiveRange: selectedMonth,
-      warningMessage: '未来月不可导出',
-      restrictionHint: '请选择已结束的历史月份，或点击顶栏日历按钮使用自定义区间导出。',
-      exportTemplate: 'monthly',
-      fileNameToken: formatRangeToken(selectedMonth),
-    };
-  }
-
-  if (selectedMonth.start.isBefore(currentMonthStart, 'month')) {
-    return {
-      effectiveRange: selectedMonth,
-      warningMessage: undefined,
-      exportTemplate: 'monthly',
-      fileNameToken: formatRangeToken(selectedMonth),
-    };
-  }
-
-  if (logicalNow.date() === 1) {
-    const previousMonthStart = currentMonthStart.subtract(1, 'month');
-    const previousMonth = {
-      start: previousMonthStart.startOf('month'),
-      end: previousMonthStart.endOf('month'),
-    };
-
-    return {
-      effectiveRange: previousMonth,
-      warningMessage: undefined,
-      noticeMessage: '当前为本月 1 日，将导出上月完整周期数据',
-      exportTemplate: 'monthly',
-      fileNameToken: formatRangeToken(previousMonth),
-    };
-  }
-
-  const monthEnd = currentMonthStart.endOf('month');
-  const exportStartDay = monthEnd.date() - 2;
-
-  if (logicalNow.date() < exportStartDay) {
-    return {
-      effectiveRange: selectedMonth,
-      warningMessage: '当前月仅可在月末最后 3 天或次月 1 日导出',
-      restrictionHint: '可点击顶栏日历按钮选择自定义区间导出已过日期。',
-      exportTemplate: 'monthly',
-      fileNameToken: formatRangeToken(selectedMonth),
-    };
-  }
+  const window = resolveSummaryExportWindow({
+    template: 'monthly',
+    startDate: selectedMonth.start.format('YYYY-MM-DD'),
+    endDate: selectedMonth.end.format('YYYY-MM-DD'),
+    logicalToday: logicalTodayStr,
+    dayStartHour,
+    startOfWeek,
+  });
 
   return {
-    effectiveRange: selectedMonth,
-    warningMessage: undefined,
+    effectiveRange: window.startDate && window.endDate
+      ? {
+          start: dayjs(window.startDate).startOf('day'),
+          end: dayjs(window.endDate).endOf('day'),
+        }
+      : selectedMonth,
+    warningMessage: window.warningMessage,
+    noticeMessage: window.noticeMessage,
+    restrictionHint: window.restrictionHint,
     exportTemplate: 'monthly',
-    fileNameToken: formatRangeToken(selectedMonth),
+    fileNameToken: window.fileNameToken || formatRangeToken(selectedMonth),
   };
 };

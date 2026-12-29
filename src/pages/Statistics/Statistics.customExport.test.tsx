@@ -255,7 +255,8 @@ describe('Statistics custom export', () => {
         expect(capturedWeeklyProps.at(-1)).toEqual(
           expect.objectContaining({
             reviewContent: '本周深度复盘内容',
-            nextWeekPlan: '下周核心计划',
+            // DC-13：本周导出统一复用 buildWeeklySummaryPayload -> buildNextWeekPlanDocument 合成格式
+            nextWeekPlan: '补充说明：\n下周核心计划',
           }),
         );
       });
@@ -685,10 +686,10 @@ describe('Statistics custom export', () => {
         expect(lastRangeProps.stats.completionRate).toBe('100%');
         // Duplicate water on 2026-06-20 deduplicated to 2400
         expect(lastRangeProps.dietStats.totalWater).toBe(2400);
-        // Both paused and not_started projects are retained for range export, and logicalToday is forwarded
-        expect(lastRangeProps.progressTasks.map((t: { id: string }) => t.id)).toEqual(
-          expect.arrayContaining(['proj-paused', 'proj-not-started']),
-        );
+        // DC-05：保留区间内已开始的搁置项目，剔除 startDate > effectiveEndStr(2026-06-21) 且无推进记录的未来项目
+        const exportedProjectIds = lastRangeProps.progressTasks.map((t: { id: string }) => t.id);
+        expect(exportedProjectIds).toContain('proj-paused');
+        expect(exportedProjectIds).not.toContain('proj-not-started');
         expect(lastRangeProps.logicalToday).toBe('2026-06-21');
       } finally {
         getDbSpy.mockRestore();
@@ -850,6 +851,9 @@ describe('Statistics custom export', () => {
           action: '保持上午深度专注块',
           actionAccepted: true,
           encouragement: '下周继续保持节奏。',
+          windowStart: '2026-04-06',
+          windowEnd: '2026-04-12',
+          isExactMatch: true,
         });
       } finally {
         getDbSpy.mockRestore();

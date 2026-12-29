@@ -192,6 +192,18 @@ describe('睡眠派生', () => {
     ]);
   });
 
+  it('DC-11: merges sleep factor aliases (酒精/饮酒/alcohol) and avoids prototype key pollution', () => {
+    const rows = buildSleepTagFrequency([
+      makeSleep('2026-06-20', '23:00', 3, ['酒精', 'alcohol']),
+      makeSleep('2026-06-19', '23:00', 3, ['饮酒']),
+      makeSleep('2026-06-18', '23:00', 4, ['toString']),
+    ]);
+    expect(rows).toEqual([
+      { name: '饮酒', count: 2 },
+      { name: 'toString', count: 1 },
+    ]);
+  });
+
   it('labels sleep regularity from bed time standard deviation', () => {
     expect(buildSleepRegularity([makeSleep('2026-06-20', '23:00', 4)]).label).toBe('样本不足');
 

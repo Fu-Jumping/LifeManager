@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
-import { formatLogicalDate } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import {
@@ -33,6 +33,8 @@ import {
   type ExportColorMode,
 } from './summary-export/exportThemeTokens';
 
+export type WeeklyHabitDayState = 'done' | 'missed' | 'not_due';
+
 export interface WeeklyAiReflectionSummary {
   observations: Array<{
     dimension: string;
@@ -43,6 +45,9 @@ export interface WeeklyAiReflectionSummary {
   action?: string;
   actionAccepted?: boolean;
   encouragement?: string;
+  windowStart?: string;
+  windowEnd?: string;
+  isExactMatch?: boolean;
 }
 
 export interface WeeklySummaryExportProps {
@@ -66,10 +71,12 @@ export interface WeeklySummaryExportProps {
     unit: string;
     color?: string;
     dailyChecks?: boolean[];
+    dailyStates?: WeeklyHabitDayState[];
+    dayStates?: WeeklyHabitDayState[];
   }[];
   sleepStats?: {
     avgDuration: number;
-    avgQuality: number;
+    avgQuality: number | null;
     totalRecords: number;
     influence?: {
       positive: { name: string; impact: number }[];
@@ -85,8 +92,9 @@ export interface WeeklySummaryExportProps {
   };
   reviewContent: string;
   nextWeekPlan: string;
-  progressTasks?: (Task & { trend?: number[] })[];
+  progressTasks?: (Task & { trend?: number[]; metricsScope?: 'as_of' | 'current' })[];
   aiReflection?: WeeklyAiReflectionSummary;
+  usedSnapshotFallback?: boolean;
   theme?: ThemeMode;
   colorMode?: ExportColorMode;
   username?: string;
@@ -108,6 +116,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   nextWeekPlan,
   progressTasks,
   aiReflection,
+  usedSnapshotFallback = false,
   theme,
   colorMode,
   username: _username = '用户',
@@ -136,11 +145,18 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays >= 0 && stats.elapsedDays < dayCount
     ? stats.elapsedDays
     : undefined;
-  const hasDailyMatrix = habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
+  const hasDailyMatrix = habits.some(
+    (h) =>
+      (Array.isArray(h.dailyStates) && h.dailyStates.length > 0)
+      || (Array.isArray(h.dayStates) && h.dayStates.length > 0)
+      || (Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0),
+  );
   const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
   const effectiveProgressDate = useMemo(() => {
-    const resolvedToday = logicalToday ?? formatLogicalDate(new Date(), dayStartHour);
+    const resolvedToday = logicalToday && isValidCalendarDate(logicalToday)
+      ? logicalToday
+      : formatLogicalDate(new Date(), dayStartHour);
     return endDate > resolvedToday ? resolvedToday : endDate;
   }, [dayStartHour, endDate, logicalToday]);
 
@@ -149,14 +165,47 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
       (progressTasks || [])
         .map((task) => ({
           task,
+          status: getProjectStatus(task, effectiveProgressDate, dayStartHour),
           metrics: resolveTaskProgressMetrics(task, effectiveProgressDate, dayStartHour),
         }))
         .filter(
-          (item): item is { task: Task & { trend?: number[] }; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } =>
-            item.metrics !== null,
+          (item): item is {
+            task: Task & { trend?: number[]; metricsScope?: 'as_of' | 'current' };
+            status: ReturnType<typeof getProjectStatus>;
+            metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>>;
+          } => item.metrics !== null,
         ),
     [dayStartHour, effectiveProgressDate, progressTasks],
   );
+
+  const activeProjectCount = resolvedProjects.filter(({ status }) => status === 'in_progress').length;
+  const projectSectionMeta = activeProjectCount === resolvedProjects.length
+    ? `${resolvedProjects.length} 个进行中项目`
+    : activeProjectCount > 0
+      ? `共 ${resolvedProjects.length} 个项目 · ${activeProjectCount} 个进行中`
+      : `共 ${resolvedProjects.length} 个项目`;
+
+  const hasRatedSleepQuality = Boolean(
+    sleepStats
+    && sleepStats.totalRecords > 0
+    && typeof sleepStats.avgQuality === 'number'
+    && Number.isFinite(sleepStats.avgQuality)
+    && sleepStats.avgQuality > 0,
+  );
+  const hasDailyFocusData = dailyFocus.some((d) => Number.isFinite(d.value) && d.value > 0);
+  const showSnapshotFallbackHint = Boolean(usedSnapshotFallback && !hasDailyFocusData);
+  const aiReflectionIsNonExact = Boolean(
+    aiReflection?.windowStart
+    && aiReflection?.windowEnd
+    && (
+      aiReflection.isExactMatch === false
+      || aiReflection.windowStart !== startDate
+      || aiReflection.windowEnd !== endDate
+    ),
+  );
+  const aiReflectionMeta = aiReflectionIsNonExact && aiReflection?.windowStart && aiReflection?.windowEnd
+    ? `基于 ${aiReflection.windowStart} ~ ${aiReflection.windowEnd} 周期记录整理`
+    : '由 AI 助手基于本周真实记录整理';
 
   const hasHealthSummary = Boolean(
     dietStats
@@ -231,7 +280,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             </span>
             <span className="lm-export-kpi-cell__sub">
               {sleepStats && sleepStats.totalRecords > 0
-                ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                ? (hasRatedSleepQuality && typeof sleepStats.avgQuality === 'number'
+                    ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                    : '暂无评分')
                 : '暂无睡眠样本'}
             </span>
           </div>
@@ -246,14 +297,24 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               虚线为日均 {formatExportDurationPlain(stats.avgFocus)}
             </span>
           </div>
-          <DailyBarTrendChart days={dailyFocus} avgMinutes={stats.avgFocus} palette={palette} />
+          {showSnapshotFallbackHint ? (
+            <div className="lm-export-empty" data-testid="weekly-export-snapshot-fallback-hint">
+              历史汇总快照，无逐日明细
+            </div>
+          ) : (
+            <DailyBarTrendChart days={dailyFocus} avgMinutes={stats.avgFocus} palette={palette} />
+          )}
         </div>
         <div className="lm-export-tint-block">
           <div className="lm-export-tint-block__head">
             <span className="lm-export-tint-block__title">专注分布</span>
             <span className="lm-export-tint-block__meta">{sortedTags.length} 个标签</span>
           </div>
-          <FocusDonutChart items={sortedTags} totalMinutes={stats.totalFocus} palette={palette} />
+          {usedSnapshotFallback && sortedTags.length === 0 ? (
+            <div className="lm-export-empty">历史汇总快照，无逐日明细</div>
+          ) : (
+            <FocusDonutChart items={sortedTags} totalMinutes={stats.totalFocus} palette={palette} />
+          )}
         </div>
       </section>
 
@@ -281,8 +342,19 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               </thead>
               <tbody>
                 {habits.map((h) => {
-                  const checks = dailyFocus.map((_, idx) => Boolean(h.dailyChecks?.[idx]));
-                  const doneCount = checks.filter(Boolean).length;
+                  const explicitStates = Array.isArray(h.dailyStates) && h.dailyStates.length > 0
+                    ? h.dailyStates
+                    : (Array.isArray(h.dayStates) && h.dayStates.length > 0 ? h.dayStates : null);
+                  const states: WeeklyHabitDayState[] = dailyFocus.map((_, idx) => {
+                    if (explicitStates) {
+                      const state = explicitStates[idx];
+                      if (state === 'done' || state === 'missed' || state === 'not_due') {
+                        return state;
+                      }
+                    }
+                    return h.dailyChecks?.[idx] ? 'done' : 'missed';
+                  });
+                  const doneCount = states.filter((state) => state === 'done').length;
                   return (
                     <tr key={h.id}>
                       <td>
@@ -291,10 +363,18 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                           目标 {h.goal}{h.unit}
                         </span>
                       </td>
-                      {checks.map((ok, idx) => (
+                      {states.map((state, idx) => (
                         <td key={idx}>
-                          <span className={`lm-export-matrix-cell${ok ? ' is-done' : ''}`}>
-                            {ok ? <ExportCheckmarkSvg color={palette.onAccent} size={14} strokeWidth={3.2} /> : null}
+                          <span
+                            className={`lm-export-matrix-cell${state === 'done' ? ' is-done' : state === 'not_due' ? ' is-not-due' : ' is-missed'}`}
+                            data-habit-state={state}
+                            aria-label={state === 'done' ? '已打卡' : state === 'not_due' ? '未到期' : '未打卡'}
+                          >
+                            {state === 'done' ? (
+                              <ExportCheckmarkSvg color={palette.onAccent} size={14} strokeWidth={3.2} />
+                            ) : state === 'not_due' ? (
+                              <span className="lm-export-matrix-cell__not-due-dot" aria-hidden="true" />
+                            ) : null}
                           </span>
                         </td>
                       ))}
@@ -340,18 +420,20 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               <ExportSectionIcon kind="project" color={palette.accent} />
               <h2 className="lm-export-sec-head__title">项目推进</h2>
             </div>
-            <span className="lm-export-sec-head__meta">{resolvedProjects.length} 个活跃项目</span>
+            <span className="lm-export-sec-head__meta">{projectSectionMeta}</span>
           </div>
           <div className="lm-export-projects-grid">
-            {resolvedProjects.map(({ task, metrics }) => {
+            {resolvedProjects.map(({ task, status, metrics }) => {
               const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
-              const status = getProjectStatus(task, effectiveProgressDate, dayStartHour);
+              const isCompleted = status === 'completed';
               const dateSummary = getProjectDateSummary(task, effectiveProgressDate, dayStartHour);
               return (
                 <div className="lm-export-project-card" key={task.id} data-project-status={status}>
                   <div className="lm-export-project-card__top">
                     <div>
-                      <div className="lm-export-project-card__title">{task.title}</div>
+                      <div className={`lm-export-project-card__title${isCompleted ? ' is-done' : ''}`}>
+                        {task.title}
+                      </div>
                       {dateSummary ? (
                         <div className="lm-export-project-card__date">{dateSummary}</div>
                       ) : null}
@@ -382,7 +464,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             <span className="lm-export-sec-head__meta">客观汇总</span>
           </div>
           <ExportHealthSummaryGrid
-            sleepStats={sleepStats}
+            sleepStats={sleepStats ? { ...sleepStats, avgQuality: sleepStats.avgQuality ?? 0 } : undefined}
             dietStats={dietStats}
             periodDays={elapsedDays ?? dayCount}
           />
@@ -426,7 +508,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               <ExportSectionIcon kind="spark" color={palette.accent} />
               <h2 className="lm-export-sec-head__title">AI 周复盘摘要</h2>
             </div>
-            <span className="lm-export-sec-head__meta">由 AI 助手基于本周真实记录整理</span>
+            <span className="lm-export-sec-head__meta">{aiReflectionMeta}</span>
           </div>
           <div className="lm-export-ai-obs-grid">
             {aiReflection.observations.map((obs, idx) => (

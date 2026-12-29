@@ -144,4 +144,54 @@ describe('MonthlySummaryExport', () => {
     expect(screen.getByText('4 / 4 天 · 100%')).toBeInTheDocument();
     expect(screen.getByText('无到期日')).toBeInTheDocument();
   });
+
+  it('DC-05 & DC-12: shows 暂无评分 for unrated sleep and accurate project count without hard-coding 活跃项目', () => {
+    render(
+      <MonthlySummaryExport
+        startDate="2026-03-01"
+        endDate="2026-03-31"
+        logicalToday="2026-03-31"
+        stats={{ totalFocus: 120, avgFocus: 4, completionRate: '50%' }}
+        dailyFocus={[{ date: '2026-03-01', value: 120, label: '03-01' }]}
+        tagDistribution={[]}
+        habits={[]}
+        sleepStats={{ avgDuration: 460, avgQuality: 0, totalRecords: 5 }}
+        progressTasks={[
+          {
+            id: 'm-done',
+            title: '已完成月度项目',
+            status: 'completed',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-03-01',
+            endDate: '2026-03-20',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-20T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 10 },
+            projectMeta: { kind: 'stage', status: 'completed', completedAt: '2026-03-20' },
+          },
+          {
+            id: 'm-paused',
+            title: '搁置中项目',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-03-01',
+            endDate: '2026-03-31',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-10T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+            projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('暂无评分')).toBeInTheDocument();
+    expect(screen.queryByText(/0\.0 分/)).not.toBeInTheDocument();
+    expect(screen.getByText('共 2 个项目')).toBeInTheDocument();
+    expect(screen.queryByText(/活跃项目/)).not.toBeInTheDocument();
+  });
 });

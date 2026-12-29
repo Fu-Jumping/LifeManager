@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTaskProgressMetrics } from './taskProgressMetrics';
-import type { Task } from '../types';
+import { resolveTaskProgressMetrics, resolveTaskProgressMetricsAsOf } from './taskProgressMetrics';
+import type { FocusLog, ProgressRecord, Task } from '../types';
 
 const buildProgressTask = (overrides: Partial<Task> = {}): Task => ({
   id: 'project-1',
@@ -82,5 +82,56 @@ describe('resolveTaskProgressMetrics', () => {
       progressConfig: { type: 'time', total: 10, unit: '小时', currentCount: 0 },
     });
     expect(resolveTaskProgressMetrics(timeTask, '2026-03-11')?.percent).toBe(99);
+  });
+
+  it('DC-05: resolveTaskProgressMetricsAsOf reconstructs historical cumulative values for count and time projects', () => {
+    const countProject = buildProgressTask({
+      id: 'proj-count',
+      startDate: '2026-01-01',
+      progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 10 },
+    });
+    const countRecords: ProgressRecord[] = [
+      { id: 'r1', taskId: 'proj-count', date: '2026-01-10', unitType: 'count', delta: 3, createdAt: '2026-01-10T08:00:00Z' },
+      { id: 'r2', taskId: 'proj-count', date: '2026-04-05', unitType: 'count', delta: 7, createdAt: '2026-04-05T08:00:00Z' },
+    ];
+    expect(
+      resolveTaskProgressMetricsAsOf(countProject, countRecords, [], '2026-01-31', 0, { isHistoricalPeriod: true }),
+    ).toMatchObject({
+      currentBase: 3,
+      currentDisplay: 3,
+      percent: 30,
+      metricsScope: 'as_of',
+    });
+
+    const timeProject = buildProgressTask({
+      id: 'proj-time',
+      startDate: '2026-01-01',
+      timeSpent: 240,
+      progressConfig: { type: 'time', total: 4, unit: '小时', currentCount: 240 },
+    });
+    const timeRecords: ProgressRecord[] = [
+      { id: 't1', taskId: 'proj-time', date: '2026-01-12', unitType: 'minute', delta: 30, source: 'manual', createdAt: '2026-01-12T08:00:00Z' },
+      { id: 't-focus-dup', taskId: 'proj-time', date: '2026-01-12', unitType: 'minute', delta: 60, source: 'focus', createdAt: '2026-01-12T09:00:00Z' },
+      { id: 't2', taskId: 'proj-time', date: '2026-04-02', unitType: 'minute', delta: 150, source: 'manual', createdAt: '2026-04-02T08:00:00Z' },
+    ];
+    const focusLogs: FocusLog[] = [
+      { id: 'f1', taskId: 'proj-time', date: '2026-01-12', startTime: '09:00', endTime: '10:00', duration: 60, tag: '项目' },
+    ];
+    expect(
+      resolveTaskProgressMetricsAsOf(timeProject, timeRecords, focusLogs, '2026-01-31', 0, { isHistoricalPeriod: true }),
+    ).toMatchObject({
+      currentBase: 90,
+      currentDisplay: 1.5,
+      percent: 38,
+      metricsScope: 'as_of',
+    });
+
+    // Without detail records, falls back to current value with metricsScope = 'current'
+    expect(
+      resolveTaskProgressMetricsAsOf(countProject, [], [], '2026-01-31', 0, { isHistoricalPeriod: true }),
+    ).toMatchObject({
+      currentBase: 10,
+      metricsScope: 'current',
+    });
   });
 });

@@ -107,20 +107,22 @@ describe('local media url helpers', () => {
     ).toBeNull();
   });
 
-  it('AUD-091: strips \\\\?\\ extended-length prefix for local drive paths without misclassifying as __unc__', () => {
+  it('AUD-091 & RC-03: strips \\\\?\\ extended-length prefix for local drive paths while rejecting UNC network paths, null bytes, and >4096-char paths', () => {
     expect(resolveLocalMediaDisplayUrl('\\\\?\\C:\\Users\\sky\\Photos\\shot.png')).toBe(
       'lifemanager-file://C/Users/sky/Photos/shot.png',
     );
     expect(localMediaSourceToFilePath('\\\\?\\C:\\Users\\sky\\Photos\\shot.png')).toBe(
       'C:/Users/sky/Photos/shot.png',
     );
-    // Extended UNC share \\?\UNC\server\share\shot.png still resolves as UNC
-    expect(resolveLocalMediaDisplayUrl('\\\\?\\UNC\\server\\share\\shot.png')).toBe(
-      'lifemanager-file://__unc__/server/share/shot.png',
-    );
-    expect(resolveLocalMediaDisplayUrl('\\\\server\\share\\shot.png')).toBe(
-      'lifemanager-file://__unc__/server/share/shot.png',
-    );
+    // RC-03: UNC network paths, remote file:// hosts, null bytes, and >4096-char paths are filtered out up front
+    expect(localMediaSourceToFilePath('\\\\?\\UNC\\server\\share\\shot.png')).toBeNull();
+    expect(localMediaSourceToFilePath('\\\\server\\share\\shot.png')).toBeNull();
+    expect(localMediaSourceToFilePath('//server/share/shot.png')).toBeNull();
+    expect(localMediaSourceToFilePath('file://server/share/shot.png')).toBeNull();
+    expect(localMediaSourceToFilePath('lifemanager-file://__unc__/server/share/shot.png')).toBeNull();
+    expect(localMediaSourceToFilePath(`C:\\Users\\sky\\${'a'.repeat(4100)}.png`)).toBeNull();
+    expect(localMediaSourceToFilePath('C:\\Users\\sky\\bad\0name.png')).toBeNull();
+    expect(resolveLocalMediaDisplayUrl('\\\\server\\share\\shot.png')).toBe('\\\\server\\share\\shot.png');
   });
 
   it('LM-087 & LM-092: enforces rootDir boundary on absolute/file URLs when requireRootDir=true and caps oversized data:image URLs', () => {

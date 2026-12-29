@@ -28,14 +28,43 @@ describe('taskDateVisibility', () => {
     expect(isRegularTaskVisibleOnDate(inverted, '2026-05-16')).toBe(false);
   });
 
-  it('prefers planDate over stale startDate for single-day tasks', () => {
-    const moved = makeTask({
+  it('DC-07: delegates to resolveTaskDateBounds (startDate precedes stale planDate, planDate+endDate ranges, invalid date fallback)', () => {
+    // 1. Single-day task aligns with resolveTaskDateBounds (startDate takes precedence over stale planDate, ignores residual endDate)
+    const singleWithBoth = makeTask({
       dateMode: 'single',
       startDate: '2026-05-10',
       planDate: '2026-05-11',
+      endDate: '2026-05-20',
     });
+    expect(isRegularTaskVisibleOnDate(singleWithBoth, '2026-05-10')).toBe(true);
+    expect(isRegularTaskVisibleOnDate(singleWithBoth, '2026-05-11')).toBe(false);
+    expect(isRegularTaskVisibleOnDate(singleWithBoth, '2026-05-20')).toBe(false);
 
-    expect(isRegularTaskVisibleOnDate(moved, '2026-05-11')).toBe(true);
-    expect(isRegularTaskVisibleOnDate(moved, '2026-05-10')).toBe(false);
+    // 2. Cross-day range task with only planDate + endDate (no startDate)
+    const planEndRange = makeTask({
+      dateMode: 'range',
+      planDate: '2026-05-10',
+      endDate: '2026-05-12',
+    });
+    expect(isRegularTaskVisibleOnDate(planEndRange, '2026-05-10')).toBe(true);
+    expect(isRegularTaskVisibleOnDate(planEndRange, '2026-05-11')).toBe(true);
+    expect(isRegularTaskVisibleOnDate(planEndRange, '2026-05-12')).toBe(true);
+    expect(isRegularTaskVisibleOnDate(planEndRange, '2026-05-13')).toBe(false);
+
+    // Implicit range when dateMode is omitted and planDate !== endDate
+    const implicitPlanEndRange = makeTask({
+      planDate: '2026-05-10',
+      endDate: '2026-05-12',
+    });
+    expect(isRegularTaskVisibleOnDate(implicitPlanEndRange, '2026-05-11')).toBe(true);
+
+    // 3. Invalid planDate falls back to valid startDate, and invalid targetDate returns false
+    const invalidPlan = makeTask({
+      dateMode: 'single',
+      planDate: '2026-02-30',
+      startDate: '2026-05-10',
+    });
+    expect(isRegularTaskVisibleOnDate(invalidPlan, '2026-05-10')).toBe(true);
+    expect(isRegularTaskVisibleOnDate(invalidPlan, '2026-02-30')).toBe(false);
   });
 });

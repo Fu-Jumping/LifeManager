@@ -293,4 +293,46 @@ describe('statistics export logic', () => {
     expect(midWeekBlocked.warningMessage).toBe('当前周仅可在本周最后一天导出');
     expect(midWeekBlocked.restrictionHint).toContain('自定义区间');
   });
+
+  it('DC-08: blocks future custom ranges and future years', () => {
+    const futureCustom = resolveStatisticsExportTarget({
+      rangeType: 'custom',
+      dateRange: {
+        start: dayjs('2026-05-01'),
+        end: dayjs('2026-05-10'),
+      },
+      now: dayjs('2026-04-14T10:00:00'),
+      startOfWeek: 1,
+    });
+    expect(futureCustom.warningMessage).toBe('未来区间不可导出');
+
+    const futureYear = resolveStatisticsExportTarget({
+      rangeType: 'year',
+      dateRange: {
+        start: dayjs('2027-01-01'),
+        end: dayjs('2027-12-31'),
+      },
+      now: dayjs('2026-04-14T10:00:00'),
+      startOfWeek: 1,
+    });
+    expect(futureYear.warningMessage).toBe('未来年份不可导出');
+  });
+
+  it('DC-16#3: guards buildCountProgressTrend against extreme date spans and invalid dates', () => {
+    const hugeTrend = buildCountProgressTrend({
+      taskId: 'p1',
+      rangeStart: dayjs('2020-01-01'),
+      rangeEnd: dayjs('2030-01-01'),
+      records: [],
+    });
+    expect(hugeTrend.length).toBeLessThanOrEqual(1100);
+
+    const invalidTrend = buildCountProgressTrend({
+      taskId: 'p1',
+      rangeStart: dayjs('invalid'),
+      rangeEnd: dayjs('2026-04-10'),
+      records: [],
+    });
+    expect(invalidTrend).toEqual([]);
+  });
 });

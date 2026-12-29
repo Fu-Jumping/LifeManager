@@ -365,18 +365,37 @@ const isResolvedFilePathWithinRoot = (resolvedPath: string, rootDir: string): bo
   return true;
 };
 
+const MAX_LOCAL_MEDIA_PATH_LENGTH = 4096;
+
+const isUnsafeLocalMediaFilePath = (candidate: string): boolean => {
+  if (!candidate || candidate.includes('\0') || candidate.length > MAX_LOCAL_MEDIA_PATH_LENGTH) {
+    return true;
+  }
+  const normalized = stripWindowsExtendedPathPrefix(normalizeSlashes(candidate));
+  if (!normalized || normalized.includes('\0') || normalized.length > MAX_LOCAL_MEDIA_PATH_LENGTH) {
+    return true;
+  }
+  // Reject Windows UNC network shares (`\\server\share`, `//server/share`, `\\?\UNC\...`)
+  // and device paths (`\\.\...`, `\\?\...` without a local drive).
+  if (normalized.startsWith('//')) {
+    return true;
+  }
+  return false;
+};
+
 export const localMediaSourceToFilePath = (
   source?: string | null,
   options?: LocalMediaResolveOptions,
 ): string | null => {
   const value = String(source || '').trim();
-  if (!value) return null;
+  if (!value || value.includes('\0') || value.length > MAX_LOCAL_MEDIA_PATH_LENGTH) return null;
   if (isBundledAppAssetUrl(value)) return null;
 
   const requireRootDir = options?.requireRootDir === true;
   const rootDir = options?.rootDir?.trim();
   const guardRoot = (candidate: string | null): string | null => {
     if (!candidate) return null;
+    if (isUnsafeLocalMediaFilePath(candidate)) return null;
     if (!requireRootDir) return candidate;
     if (!rootDir) return null;
     return isResolvedFilePathWithinRoot(candidate, rootDir) ? candidate : null;
@@ -394,7 +413,7 @@ export const localMediaSourceToFilePath = (
     return guardRoot(decoded ? stripWindowsExtendedPathPrefix(normalizeSlashes(decoded)) : null);
   }
 
-  return resolveRelativeLocalMediaPath(value, options);
+  return guardRoot(resolveRelativeLocalMediaPath(value, options));
 };
 
 export const resolveLocalMediaDisplayUrl = (

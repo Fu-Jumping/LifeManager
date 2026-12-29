@@ -9,6 +9,7 @@ import type {
   DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  ExportArtifactActionResult,
   ExternalAgentApproveDeferredWriteResult,
   ExternalAgentBatchOperationResult,
   ExternalAgentClientConfigOptions,
@@ -42,6 +43,8 @@ import type {
   QuitAndInstallResult,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  SummaryExportInternalAPI,
+  SummaryExportRenderJob,
   UpdateCheckErrorCode,
 } from './types/electronApi';
 
@@ -53,6 +56,7 @@ export type {
   DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  ExportArtifactActionResult,
   ExternalAgentApproveDeferredWriteResult,
   ExternalAgentBatchOperationResult,
   ExternalAgentClientConfigOptions,
@@ -86,6 +90,8 @@ export type {
   QuitAndInstallResult,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  SummaryExportInternalAPI,
+  SummaryExportRenderJob,
   UpdateCheckErrorCode,
 };
 
@@ -128,6 +134,7 @@ declare global {
       notifyReady: () => void;
       notifyError?: (message?: string) => void;
     };
+    summaryExportInternal?: SummaryExportInternalAPI;
     __lmRawDbSnapshotPromise?: Promise<DBData>;
     __LM_STARTUP_TRACE__?: boolean;
   }

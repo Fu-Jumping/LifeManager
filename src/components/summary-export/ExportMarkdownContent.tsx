@@ -1109,27 +1109,18 @@ const renderParsedList = (
   );
 };
 
-export const ExportMarkdownContent: React.FC<{
-  markdown: string;
-  palette: ExportPalette;
-  className?: string;
-  baseDir?: string;
-  compact?: boolean;
-  useInlinePaletteVars?: boolean;
-}> = ({
-  markdown,
-  palette,
-  className,
-  baseDir,
-  compact = false,
-  useInlinePaletteVars = false,
-}) => {
-  const blocks = React.useMemo(() => parseExportBlocks(markdown), [markdown]);
+const MAX_BLOCK_RECURSION_DEPTH = 6;
 
-  const elements = blocks.map((block): React.ReactNode => {
+const renderExportBlocks = (
+  blocks: ParsedBlock[],
+  palette: ExportPalette,
+  baseDir?: string,
+  depth = 0,
+): React.ReactNode[] =>
+  blocks.map((block): React.ReactNode => {
     switch (block.kind) {
       case 'spacer':
-        return <div className="lm-export-md__spacer" key={block.key} />;
+        return depth > 0 ? null : <div className="lm-export-md__spacer" key={block.key} />;
       case 'hr':
         return <hr className="lm-export-md__hr" key={block.key} />;
       case 'code':
@@ -1152,47 +1143,28 @@ export const ExportMarkdownContent: React.FC<{
         return <h6 key={block.key}>{content}</h6>;
       }
       case 'blockquote': {
+        if (depth >= MAX_BLOCK_RECURSION_DEPTH) {
+          return (
+            <blockquote key={block.key}>
+              <p>{renderParagraphLines(block.rawLines, `${block.key}-deep`, baseDir)}</p>
+            </blockquote>
+          );
+        }
         const innerBlocks = parseExportBlocks(block.rawLines.join('\n'), `${block.key}-bq`);
         return (
           <blockquote key={block.key}>
-            {innerBlocks.map((inner) => {
-              if (inner.kind === 'spacer') {
-                return null;
-              }
-              if (inner.kind === 'paragraph') {
-                return (
-                  <p key={inner.key}>
-                    {renderParagraphLines(inner.lines, inner.key, baseDir)}
-                  </p>
-                );
-              }
-              if (inner.kind === 'list') {
-                return renderParsedList(inner.list, palette, baseDir);
-              }
-              if (inner.kind === 'code') {
-                return (
-                  <pre className="lm-export-md__pre" key={inner.key}>
-                    <code>{inner.code}</code>
-                  </pre>
-                );
-              }
-              return (
-                <ExportMarkdownContent
-                  key={inner.key}
-                  markdown={inner.kind === 'heading' ? inner.text : ''}
-                  palette={palette}
-                  baseDir={baseDir}
-                  compact
-                />
-              );
-            })}
+            {renderExportBlocks(innerBlocks, palette, baseDir, depth + 1)}
           </blockquote>
         );
       }
-      case 'table':
+      case 'table': {
+        const colCount = block.headers.length;
+        const tableClass = colCount >= 4
+          ? 'lm-export-md__table lm-export-md__table--dense'
+          : 'lm-export-md__table';
         return (
-          <div className="lm-export-md__table-wrap" key={block.key}>
-            <table className="lm-export-md__table">
+          <div className="lm-export-md__table-wrap" key={block.key} data-col-count={colCount}>
+            <table className={tableClass} data-col-count={colCount}>
               <thead>
                 <tr>
                   {block.headers.map((header, colIdx) => (
@@ -1227,6 +1199,7 @@ export const ExportMarkdownContent: React.FC<{
             </table>
           </div>
         );
+      }
       case 'image': {
         const resolvedSrc = resolveExportImageSrc(block.src, baseDir);
         if (!resolvedSrc) return null;
@@ -1249,6 +1222,24 @@ export const ExportMarkdownContent: React.FC<{
         );
     }
   });
+
+export const ExportMarkdownContent: React.FC<{
+  markdown: string;
+  palette: ExportPalette;
+  className?: string;
+  baseDir?: string;
+  compact?: boolean;
+  useInlinePaletteVars?: boolean;
+}> = ({
+  markdown,
+  palette,
+  className,
+  baseDir,
+  compact = false,
+  useInlinePaletteVars = false,
+}) => {
+  const blocks = React.useMemo(() => parseExportBlocks(markdown), [markdown]);
+  const elements = renderExportBlocks(blocks, palette, baseDir, 0);
 
   const classes = [
     'lm-export-md',

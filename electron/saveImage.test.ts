@@ -11,6 +11,7 @@ import {
   sanitizeExportFileName,
   saveImageToDefaultPath,
   saveImageToDialogPath,
+  validateExportDirectory,
 } from './saveImage';
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -270,12 +271,14 @@ describe('saveImageToDefaultPath', () => {
     );
   });
 
-  it('T04-10 / AUD-093: normalizeImageExportDir normalizes bare Windows drive D: to D:\\, preserves .png directories with treatAsDirectory, and rejects relative paths', async () => {
+  it('T04-10 / RC-11: normalizeImageExportDir rejects bare drive roots (D:, D:\\) consistently, preserves .png directories with treatAsDirectory, and rejects relative paths', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-t0410-'));
     tempDirs.push(tempDir);
 
-    expect(normalizeImageExportDir('D:')).toBe('D:\\');
-    expect(normalizeImageExportDir('d:')).toBe('d:\\');
+    expect(normalizeImageExportDir('D:')).toBe('');
+    expect(normalizeImageExportDir('d:')).toBe('');
+    expect(normalizeImageExportDir('D:\\')).toBe('');
+    expect(normalizeImageExportDir('/')).toBe('');
     expect(normalizeImageExportDir('relative\\dir')).toBe('');
 
     const dotPngDir = path.join(tempDir, 'shots.png');
@@ -289,6 +292,85 @@ describe('saveImageToDefaultPath', () => {
 
     const trailingSlashDir = `${nonexistentDotPngDir}${path.sep}`;
     expect(normalizeImageExportDir(trailingSlashDir)).toBe(nonexistentDotPngDir);
+  });
+
+  it('RC-08: normalizeSavedImageExtension only strips recognized image extensions and preserves dotted dates/versions', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-rc08-'));
+    tempDirs.push(tempDir);
+
+    expect(normalizeSavedImageExtension(path.join(tempDir, '2026.12.25'))).toBe(
+      path.join(tempDir, '2026.12.25.png'),
+    );
+    expect(normalizeSavedImageExtension(path.join(tempDir, 'v1.2'))).toBe(
+      path.join(tempDir, 'v1.2.png'),
+    );
+    expect(normalizeSavedImageExtension(path.join(tempDir, 'report.webp'))).toBe(
+      path.join(tempDir, 'report.png'),
+    );
+  });
+
+  it('RC-09: writes atomically via temp file + hard link and falls back cleanly to wx when hard links are unsupported', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-rc09-'));
+    tempDirs.push(tempDir);
+
+    const linkSpy = vi.spyOn(fs.promises, 'link');
+    try {
+      const normalBytes = makePngBytes('atomic-link-ok');
+      const res1 = await saveImageToDefaultPath({
+        data: `data:image/png;base64,${normalBytes.toString('base64')}`,
+        fileName: 'atomic.png',
+        defaultPath: tempDir,
+      });
+      expect(res1.canceled).toBe(false);
+      expect(linkSpy).toHaveBeenCalled();
+      expect((await fs.promises.readFile(res1.filePath!)).equals(normalBytes)).toBe(true);
+      expect(fs.readdirSync(tempDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+      // Simulate filesystem without hard-link support (e.g. FAT32/exFAT/EXDEV/ENOTSUP)
+      linkSpy.mockRejectedValueOnce(Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' }));
+      const fallbackBytes = makePngBytes('wx-fallback-ok');
+      const res2 = await saveImageToDefaultPath({
+        data: `data:image/png;base64,${fallbackBytes.toString('base64')}`,
+        fileName: 'atomic.png',
+        defaultPath: tempDir,
+      });
+      expect(res2.canceled).toBe(false);
+      expect(path.basename(res2.filePath!)).toBe('atomic (2).png');
+      expect((await fs.promises.readFile(res2.filePath!)).equals(fallbackBytes)).toBe(true);
+      expect(fs.readdirSync(tempDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      linkSpy.mockRestore();
+    }
+  });
+
+  it('RC-11: validateExportDirectory rejects drive roots with clear Chinese reason, UNC/system/userData dirs, and accepts writable dirs', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-rc11-'));
+    tempDirs.push(tempDir);
+    const userDataDir = path.join(tempDir, 'userdata');
+    const exportsDir = path.join(tempDir, 'exports');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(exportsDir, { recursive: true });
+
+    for (const rootCandidate of ['D:', 'D:\\', 'C:\\', '/']) {
+      const rootRes = await validateExportDirectory(rootCandidate, { userDataDir });
+      expect(rootRes).toMatchObject({
+        ok: false,
+        errorCode: 'INVALID_EXPORT_DIR',
+        errorMessage: expect.stringContaining('磁盘根目录'),
+      });
+    }
+
+    const uncRes = await validateExportDirectory('\\\\server\\share\\exports', { userDataDir });
+    expect(uncRes).toMatchObject({ ok: false, errorCode: 'INVALID_EXPORT_DIR' });
+
+    const userDataRes = await validateExportDirectory(userDataDir, { userDataDir });
+    expect(userDataRes).toMatchObject({ ok: false, errorCode: 'INVALID_EXPORT_DIR' });
+
+    const okRes = await validateExportDirectory(exportsDir, { userDataDir, checkWritable: true });
+    expect(okRes).toEqual({
+      ok: true,
+      normalizedDir: path.resolve(exportsDir),
+    });
   });
 
   it('AUD-091 & AUD-093: saveImageToDialogPath serializes writes, normalizes extension, and reports long-path errors cleanly', async () => {

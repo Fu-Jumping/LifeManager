@@ -56,7 +56,7 @@ export interface MonthlySummaryExportProps {
   }[];
   sleepStats?: {
     avgDuration: number;
-    avgQuality: number;
+    avgQuality: number | null;
     totalRecords: number;
     influence?: {
       positive: { name: string; impact: number }[];
@@ -70,7 +70,7 @@ export interface MonthlySummaryExportProps {
     takeoutRate: number;
     totalCost: number;
   };
-  progressTasks?: (Task & { trend?: number[] })[];
+  progressTasks?: (Task & { trend?: number[]; metricsScope?: 'as_of' | 'current' })[];
   theme?: ThemeMode;
   colorMode?: ExportColorMode;
   username?: string;
@@ -131,13 +131,32 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
       (progressTasks || [])
         .map((task) => ({
           task,
+          status: getProjectStatus(task, effectiveToday, dayStartHour),
           metrics: resolveTaskProgressMetrics(task, effectiveToday, dayStartHour),
         }))
         .filter(
-          (item): item is { task: Task & { trend?: number[] }; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } =>
-            item.metrics !== null,
+          (item): item is {
+            task: Task & { trend?: number[]; metricsScope?: 'as_of' | 'current' };
+            status: ReturnType<typeof getProjectStatus>;
+            metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>>;
+          } => item.metrics !== null,
         ),
     [dayStartHour, effectiveToday, progressTasks],
+  );
+
+  const activeProjectCount = resolvedProjects.filter(({ status }) => status === 'in_progress').length;
+  const projectSectionMeta = activeProjectCount === resolvedProjects.length
+    ? `${resolvedProjects.length} 个进行中项目`
+    : activeProjectCount > 0
+      ? `共 ${resolvedProjects.length} 个项目 · ${activeProjectCount} 个进行中`
+      : `共 ${resolvedProjects.length} 个项目`;
+
+  const hasRatedSleepQuality = Boolean(
+    sleepStats
+    && sleepStats.totalRecords > 0
+    && typeof sleepStats.avgQuality === 'number'
+    && Number.isFinite(sleepStats.avgQuality)
+    && sleepStats.avgQuality > 0,
   );
 
   const hasHealthSummary = Boolean(
@@ -213,7 +232,9 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
             </span>
             <span className="lm-export-kpi-cell__sub">
               {sleepStats && sleepStats.totalRecords > 0
-                ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                ? (hasRatedSleepQuality && typeof sleepStats.avgQuality === 'number'
+                    ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                    : '暂无评分')
                 : '暂无睡眠样本'}
             </span>
           </div>
@@ -291,18 +312,20 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
               <ExportSectionIcon kind="project" color={palette.accent} />
               <h2 className="lm-export-sec-head__title">项目推进</h2>
             </div>
-            <span className="lm-export-sec-head__meta">{resolvedProjects.length} 个活跃项目</span>
+            <span className="lm-export-sec-head__meta">{projectSectionMeta}</span>
           </div>
           <div className="lm-export-projects-grid">
-            {resolvedProjects.map(({ task, metrics }) => {
+            {resolvedProjects.map(({ task, status, metrics }) => {
               const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
-              const status = getProjectStatus(task, effectiveToday, dayStartHour);
+              const isCompleted = status === 'completed';
               const dateSummary = getProjectDateSummary(task, effectiveToday, dayStartHour);
               return (
                 <div className="lm-export-project-card" key={task.id} data-project-status={status}>
                   <div className="lm-export-project-card__top">
                     <div>
-                      <div className="lm-export-project-card__title">{task.title}</div>
+                      <div className={`lm-export-project-card__title${isCompleted ? ' is-done' : ''}`}>
+                        {task.title}
+                      </div>
                       {dateSummary ? (
                         <div className="lm-export-project-card__date">{dateSummary}</div>
                       ) : null}
@@ -333,7 +356,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
             <span className="lm-export-sec-head__meta">客观汇总</span>
           </div>
           <ExportHealthSummaryGrid
-            sleepStats={sleepStats}
+            sleepStats={sleepStats ? { ...sleepStats, avgQuality: sleepStats.avgQuality ?? 0 } : undefined}
             dietStats={dietStats}
             periodDays={elapsedDays ?? dayCount}
           />

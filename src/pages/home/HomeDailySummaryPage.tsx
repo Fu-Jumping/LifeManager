@@ -19,6 +19,7 @@ import HomeSleepCard from './HomeSleepCard';
 import HomeSummaryScene from './HomeSummaryScene';
 import { buildHomeSummaryModel } from './homeModel';
 import type { JournalTemplateItem } from '../../services/dailyJournalTemplates';
+import { countMarkdownVisibleChars } from '../../utils/markdownPlainText';
 
 const HOME_MODAL_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -146,7 +147,10 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   const modalJournalValue = modalTargetDate === currentDate
     ? model.journal.value
     : (data.journals[modalTargetDate]?.lifeLog ?? '');
-  const modalJournalChars = modalJournalValue.length;
+  const modalJournalChars = useMemo(
+    () => countMarkdownVisibleChars(modalJournalValue),
+    [modalJournalValue],
+  );
 
   const habitsRef = useRef(model.habits);
   habitsRef.current = model.habits;

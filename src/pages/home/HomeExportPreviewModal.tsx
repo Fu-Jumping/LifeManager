@@ -2,7 +2,6 @@ import React from 'react';
 
 import { DSButton, DSTag } from '../../components/design-system';
 import { PaperModal } from '../../components/paper';
-import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import type { DailySummarySections } from '../../types';
 
 export interface HomeExportPreviewSummary {
@@ -26,7 +25,7 @@ type HomeExportPreviewModalProps = {
 };
 
 const formatPreviewSnippet = (raw: string): string => {
-  const plain = stripMarkdownToPlainText(raw);
+  const plain = String(raw ?? '').trim();
   if (!plain) return '';
   const codePoints = Array.from(plain);
   if (codePoints.length > 140) {
@@ -62,7 +61,11 @@ const HomeExportPreviewModal: React.FC<HomeExportPreviewModalProps> = ({
     width={540}
     fixedFooter
     closeDisabled={exporting}
-    onClose={onCancel}
+    onClose={() => {
+      if (!exporting) {
+        onCancel();
+      }
+    }}
     closeLabel="关闭导出预览"
     dataTestId="home-export-dialog"
     footer={(
@@ -71,7 +74,11 @@ const HomeExportPreviewModal: React.FC<HomeExportPreviewModalProps> = ({
           intent="solid"
           mode="outlined"
           disabled={exporting}
-          onClick={onCancel}
+          onClick={() => {
+            if (!exporting) {
+              onCancel();
+            }
+          }}
         >
           取消
         </DSButton>
@@ -80,10 +87,16 @@ const HomeExportPreviewModal: React.FC<HomeExportPreviewModalProps> = ({
           mode="primary"
           icon="download"
           loading={exporting}
+          disabled={exporting}
+          data-exporting={exporting ? 'true' : 'false'}
           data-testid="home-export-confirm-save"
-          onClick={onConfirmSave}
+          onClick={() => {
+            if (!exporting) {
+              onConfirmSave();
+            }
+          }}
         >
-          保存 PNG 图片
+          {exporting ? '正在生成图片…' : '保存 PNG 图片'}
         </DSButton>
       </div>
     )}

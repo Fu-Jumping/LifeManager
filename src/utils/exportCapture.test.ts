@@ -562,4 +562,149 @@ describe('captureElementToPngDataUrl', () => {
     await expect(captureElementToPngDataUrl(detached)).rejects.toBeInstanceOf(ExportCancelledError);
     expect(html2canvasMock).not.toHaveBeenCalled();
   });
+
+  it('RC-01: does not lock pre-strip height when failed images are hidden in auto-height mode and re-validates limits in onclone', async () => {
+    window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+      callback(16);
+      return 1;
+    });
+
+    const element = document.createElement('div');
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, value: 1500 });
+    element.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1080,
+      bottom: 1500,
+      width: 1080,
+      height: 1500,
+      toJSON: () => ({}),
+    });
+    const figure = document.createElement('figure');
+    figure.className = 'lm-export-md__image';
+    const brokenImg = document.createElement('img');
+    brokenImg.src = 'lifemanager-file://C/broken.png';
+    Object.defineProperty(brokenImg, 'complete', { configurable: true, get: () => false });
+    (brokenImg as HTMLImageElement & { decode: () => Promise<void> }).decode = vi.fn(
+      () => Promise.reject(new Error('decode failed')),
+    );
+    figure.appendChild(brokenImg);
+    element.appendChild(figure);
+    document.body.appendChild(element);
+
+    setTimeout(() => brokenImg.dispatchEvent(new Event('error')), 0);
+
+    const autoOpts = buildExportHtml2CanvasOptions(element);
+    expect(autoOpts.height).toBe(1500);
+
+    let receivedOpts: Record<string, unknown> | undefined;
+    html2canvasMock.mockImplementation(async (_el: HTMLElement, opts?: Record<string, unknown>) => {
+      receivedOpts = opts;
+      const clonedDocument = document.implementation.createHTMLDocument('clone');
+      clonedDocument.body.innerHTML = element.outerHTML;
+      const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+      Object.defineProperty(clonedEl, 'scrollHeight', { configurable: true, value: 900 });
+      await (opts?.onclone as ((doc: Document, el: HTMLElement) => Promise<void>) | undefined)?.(clonedDocument, clonedEl);
+      expect((clonedEl.querySelector('.lm-export-md__image') as HTMLElement).style.display).toBe('none');
+      return { width: 2160, height: 1800, toDataURL: () => 'data:image/png;base64,shrunk-ok' };
+    });
+
+    await expect(captureElementToPngDataUrl(element, { frameCount: 1, html2canvas: autoOpts })).resolves.toBe(
+      'data:image/png;base64,shrunk-ok',
+    );
+    expect(receivedOpts?.height).toBeUndefined();
+    expect(receivedOpts?.windowHeight).toBeUndefined();
+    expect(receivedOpts?.scale).toBe(2);
+  });
+
+  it('RC-01: drops pre-strip height on strip-remote retry and enforces 16384px limit on post-strip clone height', async () => {
+    window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+      callback(16);
+      return 1;
+    });
+
+    const element = document.createElement('div');
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, value: 1800 });
+    element.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1080,
+      bottom: 1800,
+      width: 1080,
+      height: 1800,
+      toJSON: () => ({}),
+    });
+    const remoteImg = document.createElement('img');
+    remoteImg.setAttribute('src', 'https://cdn.example.com/no-cors.png');
+    Object.defineProperty(remoteImg, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(remoteImg, 'naturalWidth', { configurable: true, get: () => 500 });
+    (remoteImg as HTMLImageElement & { decode: () => Promise<void> }).decode = vi.fn(() => Promise.resolve());
+    element.appendChild(remoteImg);
+    document.body.appendChild(element);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const autoOpts = buildExportHtml2CanvasOptions(element);
+      const passedHeights: Array<unknown> = [];
+      html2canvasMock
+        .mockImplementationOnce(async (_el: HTMLElement, opts?: Record<string, unknown>) => {
+          passedHeights.push(opts?.height);
+          return {
+            width: 2160,
+            height: 3600,
+            toDataURL: () => {
+              const err = new Error('Tainted canvases may not be exported.');
+              err.name = 'SecurityError';
+              throw err;
+            },
+          };
+        })
+        .mockImplementationOnce(async (_el: HTMLElement, opts?: Record<string, unknown>) => {
+          passedHeights.push(opts?.height);
+          const clonedDocument = document.implementation.createHTMLDocument('clone');
+          clonedDocument.body.innerHTML = element.outerHTML;
+          const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+          Object.defineProperty(clonedEl, 'scrollHeight', { configurable: true, value: 10000 });
+          await (opts?.onclone as ((doc: Document, el: HTMLElement) => Promise<void>) | undefined)?.(clonedDocument, clonedEl);
+          // Re-measured clone height 10000px at width 1080px must step scale down to 1
+          expect(opts?.scale).toBe(1);
+          return { width: 1080, height: 10000, toDataURL: () => 'data:image/png;base64,remote-stripped' };
+        });
+
+      await expect(captureElementToPngDataUrl(element, { frameCount: 1, html2canvas: autoOpts })).resolves.toBe(
+        'data:image/png;base64,remote-stripped',
+      );
+      expect(passedHeights).toEqual([1800, undefined]);
+
+      // Post-strip height > 16384px in onclone rejects with ExportTooLargeError
+      html2canvasMock
+        .mockImplementationOnce(async () => ({
+          width: 2160,
+          height: 3600,
+          toDataURL: () => {
+            const err = new Error('Tainted canvases may not be exported.');
+            err.name = 'SecurityError';
+            throw err;
+          },
+        }))
+        .mockImplementationOnce(async (_el: HTMLElement, opts?: Record<string, unknown>) => {
+          const clonedDocument = document.implementation.createHTMLDocument('clone');
+          clonedDocument.body.innerHTML = element.outerHTML;
+          const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+          Object.defineProperty(clonedEl, 'scrollHeight', { configurable: true, value: 17000 });
+          await (opts?.onclone as ((doc: Document, el: HTMLElement) => Promise<void>) | undefined)?.(clonedDocument, clonedEl);
+          return { width: 1080, height: 17000, toDataURL: () => 'data:image/png;base64,too-tall' };
+        });
+
+      await expect(
+        captureElementToPngDataUrl(element, { frameCount: 1, html2canvas: buildExportHtml2CanvasOptions(element) }),
+      ).rejects.toThrow('导出内容过长');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

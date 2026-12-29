@@ -1,31 +1,19 @@
 import { useMemo, useCallback, useState, useEffect } from 'react';
-import aphorismsData from '../assets/data/aphorisms.json';
-import { CORE_SPIRIT } from '../shared/coreSpirit';
-import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
-
-// Define the shape of the data
-interface AphorismData {
-  core: string;
-  categories: Record<string, string[]>;
-}
-
-const data = aphorismsData as AphorismData;
+import {
+  getAphorismCategories,
+  getCoreSpirit,
+  getDailyQuoteForSeed,
+  parseDailyQuoteSeed,
+} from '../shared/summaryAggregation/dailyQuote';
+import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 
 export const useCoreSpirit = () => {
-  return data.core || CORE_SPIRIT;
-};
-
-const parseDateSeed = (targetDate?: string): number | null => {
-  if (typeof targetDate !== 'string') return null;
-  const trimmed = targetDate.trim();
-  if (!isValidCalendarDate(trimmed)) return null;
-  const [year, month, day] = trimmed.split('-').map(Number);
-  return year * 10000 + month * 100 + day;
+  return getCoreSpirit();
 };
 
 const getCurrentLogicalSeed = (dayStartHour: number): number => {
   const logicalDate = formatLogicalDate(undefined, dayStartHour);
-  const parsed = parseDateSeed(logicalDate);
+  const parsed = parseDailyQuoteSeed(logicalDate);
   if (parsed !== null) {
     return parsed;
   }
@@ -35,7 +23,7 @@ const getCurrentLogicalSeed = (dayStartHour: number): number => {
 
 export const useDailyQuote = (targetDate?: string, dayStartHour = 0) => {
   const normalizedHour = normalizeDayStartHour(dayStartHour);
-  const targetSeed = parseDateSeed(targetDate);
+  const targetSeed = parseDailyQuoteSeed(targetDate);
   const [todaySeed, setTodaySeed] = useState(() => getCurrentLogicalSeed(normalizedHour));
 
   useEffect(() => {
@@ -75,52 +63,33 @@ export const useDailyQuote = (targetDate?: string, dayStartHour = 0) => {
 
   const dateSeed = targetSeed ?? todaySeed;
 
-  const quote = useMemo(() => {
-    // Categories suitable for daily quote
-    const dailyCategories = ['action', 'time', 'short', 'wisdom', 'minimalism', 'learning'];
-    
-    // Flatten all quotes from these categories
-    let allQuotes: string[] = [];
-    dailyCategories.forEach(cat => {
-      if (data.categories[cat]) {
-        allQuotes = [...allQuotes, ...data.categories[cat]];
-      }
-    });
-
-    if (allQuotes.length === 0) return data.core;
-
-    // Use dateSeed directly
-    const seed = dateSeed;
-    
-    // Simple PRNG based on date
-    const index = seed % allQuotes.length;
-    return allQuotes[index];
-  }, [dateSeed]);
-
-  return quote;
+  return useMemo(() => getDailyQuoteForSeed(dateSeed), [dateSeed]);
 };
 
 export const useRandomQuote = (categories?: string[]) => {
   const getRandomQuote = useCallback(() => {
+    const allCategories = getAphorismCategories();
     let targetCategories = categories;
     if (!targetCategories || targetCategories.length === 0) {
-      targetCategories = Object.keys(data.categories);
+      targetCategories = Object.keys(allCategories);
     }
 
-    let candidateQuotes: string[] = [];
-    targetCategories.forEach(cat => {
-      if (data.categories[cat]) {
-        candidateQuotes = [...candidateQuotes, ...data.categories[cat]];
+    const candidateQuotes: string[] = [];
+    targetCategories.forEach((cat) => {
+      const list = Object.prototype.hasOwnProperty.call(allCategories, cat)
+        ? allCategories[cat]
+        : undefined;
+      if (Array.isArray(list)) {
+        candidateQuotes.push(...list);
       }
     });
 
-    if (candidateQuotes.length === 0) return data.core;
+    if (candidateQuotes.length === 0) return getCoreSpirit();
 
     const index = Math.floor(Math.random() * candidateQuotes.length);
-    return candidateQuotes[index];
+    return candidateQuotes[index] ?? getCoreSpirit();
   }, [categories]);
 
-  // Initial state
   const [quote, setQuote] = useState<string>(getRandomQuote());
 
   const refresh = useCallback(() => {

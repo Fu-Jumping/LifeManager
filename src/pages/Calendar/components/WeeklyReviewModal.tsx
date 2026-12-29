@@ -4,6 +4,7 @@ import { Typography, Space, Row, Col, Tabs, Divider, Tooltip, Popconfirm, App } 
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import { getDB, DB_UPDATED_EVENT } from '../../../services/db';
+import { invalidateRawDbSnapshot } from '../../../services/dbSnapshot';
 import {
     clearRendererDirty,
     markRendererDirty,
@@ -14,18 +15,29 @@ import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import { findOverlappingWeeklyReviews, saveWeeklyReview } from '../../../commands/weeklyReviews';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import { APP_BRAND_NAME, buildWeeklyReviewExportFileName } from '../../../shared/brand';
+import {
+    buildNextWeekPlanDocument,
+    buildWeeklySummaryPayload,
+    NEXT_WEEK_PLAN_NOTES_HEADER,
+    parseNextWeekPlanNotes,
+    parseNextWeekPlanTaskDrafts,
+    resolveNextWeekTasksForWindow,
+    resolveSummaryExportWindow,
+    resolveWeeklySnapshotFallback,
+    type WeeklySummaryExportPayload,
+} from '../../../shared/summaryAggregation';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { DBData, WeeklyReview, Task } from '../../../types';
-import { getWeeklyProjectCollections } from '../../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META, resolveProjectStartDate } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
-import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../../services/recurringTaskRangeSummary';
+import { buildNonProjectTaskRangeSummary } from '../../../services/recurringTaskRangeSummary';
 import MarkdownEditor from '../../../components/MarkdownEditor';
 import { PaperModal } from '../../../components/paper/Paper';
 import { DSButton, DSCheckbox, DSGhostButton, DSTag, DSTextarea, FigmaIcon } from '../../../components/design-system';
 import { ExportMarkdownContent } from '../../../components/summary-export/ExportMarkdownContent';
 import { getExportPalette } from '../../../components/summary-export/exportThemeTokens';
-import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
+import { formatDuration } from '../../../utils/timeUtils';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { getWeekRange } from '../utils';
 import { useTheme } from '../../../context/ThemeContext';
@@ -37,27 +49,38 @@ import {
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { authorizeLocalMarkdownMedia } from '../../../services/mediaAuthorization';
-import {
-    calculateSleepTrendMetricsFromRecords,
-    dedupeSleepRecordsByDate,
-    dedupeWaterRecordsByDate,
-    hasMainNightSleepRecord,
-    isNapOnlySleepRecord,
-    resolveNetSleepDurationMinutes,
-} from '../../../services/wellnessTrends';
-import { buildActiveHabitRecordMap, buildHabitRangeStats } from '../../Statistics/statisticsMetrics';
-import { isHabitDueOnDate } from '../../../utils/habitSchedule';
-import {
-    computeTaskCompletionStats,
-    sumSafeNonNegative,
-    sumSafePositive,
-    toSafeFiniteNonNegative,
-    toSafePositiveNumber,
-} from '../../../utils/numberSanitize';
-import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
-import { resolveWeeklyReflectionExportSummary } from '../../../utils/weeklyReflectionExport';
+import { computeTaskCompletionStats } from '../../../utils/numberSanitize';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
+
+const WEEKLY_REVIEW_RELEVANT_DB_KEYS = new Set<keyof DBData | 'all'>([
+    'tasks',
+    'taskOccurrences',
+    'habits',
+    'habitRecords',
+    'focusLogs',
+    'sleepRecords',
+    'dietRecords',
+    'waterRecords',
+    'progressRecords',
+    'reflectionLetters',
+    'weeklyReviews',
+    'settings',
+    'all',
+]);
+
+const WEEKLY_REVIEW_ARRAY_DB_KEYS = new Set<keyof DBData>([
+    'tasks',
+    'taskOccurrences',
+    'habits',
+    'habitRecords',
+    'focusLogs',
+    'sleepRecords',
+    'dietRecords',
+    'waterRecords',
+    'progressRecords',
+    'reflectionLetters',
+]);
 
 const TaskEditModal = lazy(() => import('../../../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../../../components/TaskInfoModal'));
@@ -83,152 +106,7 @@ const findActiveWeeklyReview = (
     endDate: string,
 ) => reviews?.find(review => !review.deletedAt && review.startDate === startDate && review.endDate === endDate);
 
-const resolveWeeklySnapshotFallback = (params: {
-    allowSnapshot: boolean;
-    snapshot: WeeklyReview['statsSnapshot'] | undefined;
-    liveFocusMinutes: number;
-    hasLiveFocus: boolean;
-    completedTasks: number;
-    activeTaskTotal: number;
-    completionRate: number;
-}) => {
-    const {
-        allowSnapshot,
-        snapshot,
-        liveFocusMinutes,
-        hasLiveFocus,
-        completedTasks,
-        activeTaskTotal,
-        completionRate,
-    } = params;
-    const effectiveSnapshot = allowSnapshot ? snapshot : undefined;
-    const hasLiveTasks = activeTaskTotal > 0;
-    const isUsingFocusSnapshot = Boolean(
-        effectiveSnapshot && !hasLiveFocus && effectiveSnapshot.totalFocusMinutes > 0,
-    );
-    const isUsingTaskSnapshot = Boolean(
-        effectiveSnapshot
-        && !hasLiveTasks
-        && (effectiveSnapshot.completedTasks > 0 || effectiveSnapshot.completionRate > 0),
-    );
-    const resolvedFocusTime = isUsingFocusSnapshot
-        ? effectiveSnapshot!.totalFocusMinutes
-        : liveFocusMinutes;
-    const resolvedCompletedTasks = isUsingTaskSnapshot
-        ? effectiveSnapshot!.completedTasks
-        : completedTasks;
-    const resolvedCompletionRate = isUsingTaskSnapshot
-        ? effectiveSnapshot!.completionRate
-        : completionRate;
-    const completionDetail = isUsingTaskSnapshot
-        ? (resolvedCompletedTasks > 0 ? `完成 ${resolvedCompletedTasks} 项（历史快照）` : '来自历史快照')
-        : `${resolvedCompletedTasks}/${activeTaskTotal} 项`;
-    return {
-        resolvedFocusTime,
-        resolvedCompletedTasks,
-        resolvedCompletionRate,
-        completionDetail,
-        isUsingSnapshot: isUsingFocusSnapshot || isUsingTaskSnapshot,
-    };
-};
-
-const NEXT_WEEK_PLAN_NOTES_HEADER = '补充说明：';
-const NEXT_WEEK_NOTES_HEADER_LINE_REGEX = /^补充说明：[ \t]*(?:\r?\n|$)/m;
-const NEXT_WEEK_TASK_LINE_REGEX = /^-\s\[(?:\d{2}-\d{2}|待定)\]\s+/;
 const NEXT_WEEK_TASK_LINE_CAPTURE_REGEX = /^-\s\[(\d{2}-\d{2}|待定)\]\s+(.+)$/;
-
-const findNotesHeaderRange = (raw: string): { start: number; end: number } | null => {
-    const match = NEXT_WEEK_NOTES_HEADER_LINE_REGEX.exec(raw);
-    if (!match || match.index === undefined) {
-        return null;
-    }
-    return { start: match.index, end: match.index + match[0].length };
-};
-
-interface SavedNextWeekTaskDraft {
-    key: string;
-    dateLabel: string;
-    title: string;
-}
-
-const buildNextWeekTaskDraft = (tasks: Task[]): string =>
-    tasks
-        .map((task) => {
-            const taskDate = task.startDate || task.planDate;
-            const parsed = taskDate ? dayjs(taskDate) : dayjs(NaN);
-            const label = parsed.isValid() ? parsed.format('MM-DD') : '待定';
-            return `- [${label}] ${task.title}`;
-        })
-        .join('\n');
-
-const parseNextWeekPlanNotes = (value?: string): string => {
-    const raw = value?.trim() ?? '';
-    if (!raw) {
-        return '';
-    }
-
-    const headerRange = findNotesHeaderRange(raw);
-    if (headerRange) {
-        return raw.slice(headerRange.end).trim();
-    }
-
-    const lines = raw.split(/\r?\n/);
-    const hasTaskLines = lines.some((line) => NEXT_WEEK_TASK_LINE_REGEX.test(line.trim()));
-    if (!hasTaskLines) {
-        return raw;
-    }
-
-    return lines
-        .filter((line) => !NEXT_WEEK_TASK_LINE_REGEX.test(line.trim()))
-        .join('\n')
-        .trim();
-};
-
-const buildNextWeekPlanDocument = (tasks: Task[], notes: string): string => {
-    const taskDraft = buildNextWeekTaskDraft(tasks);
-    const trimmedNotes = notes.trim();
-
-    if (taskDraft && trimmedNotes) {
-        return `${taskDraft}\n\n${NEXT_WEEK_PLAN_NOTES_HEADER}\n${trimmedNotes}`;
-    }
-
-    if (taskDraft) {
-        return taskDraft;
-    }
-
-    if (trimmedNotes) {
-        return `${NEXT_WEEK_PLAN_NOTES_HEADER}\n${trimmedNotes}`;
-    }
-
-    return '';
-};
-
-const parseNextWeekPlanTaskDrafts = (value?: string): SavedNextWeekTaskDraft[] => {
-    const raw = value?.trim() ?? '';
-    if (!raw) {
-        return [];
-    }
-
-    const headerRange = findNotesHeaderRange(raw);
-    const taskSection = headerRange ? raw.slice(0, headerRange.start) : raw;
-
-    return taskSection
-        .split(/\r?\n/)
-        .map((line, index) => {
-            const match = line.trim().match(NEXT_WEEK_TASK_LINE_CAPTURE_REGEX);
-            if (!match) {
-                return null;
-            }
-
-            const title = match[2].trim();
-            return {
-                key: `${index}-${match[1]}-${title}`,
-                dateLabel: match[1],
-                title,
-            } satisfies SavedNextWeekTaskDraft;
-        })
-        .filter((item): item is SavedNextWeekTaskDraft => !!item);
-};
 
 const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     visible,
@@ -253,9 +131,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const [saving, setSaving] = useState(false);
     const exportRef = useRef<HTMLDivElement>(null);
     const weeklySummaryExportComponentRef = useRef<WeeklySummaryExportComponentType | null>(null);
-    const [activeExportMode, setActiveExportMode] = useState<'current' | 'last-week' | null>(null);
+    const [activeExportPayload, setActiveExportPayload] = useState<WeeklySummaryExportPayload | null>(null);
     const [exporting, setExporting] = useState(false);
     const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(() => new Set());
+    const mountedRef = useRef(true);
+    const exportAbortControllerRef = useRef<AbortController | null>(null);
+    const exportConfirmDestroyRef = useRef<(() => void) | null>(null);
+    const exportLoadingCloseRef = useRef<(() => void) | null>(null);
     const contentRef = useRef('');
     const reviewIdRef = useRef<string | null>(null);
     const initialContentRef = useRef('');
@@ -301,15 +183,29 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         startDate.isBefore(realCurrentWeekStart, 'day') ? startDate : realCurrentWeekStart,
         'day',
     );
+    const isHistoricalViewWeek = currentViewStart.isBefore(realCurrentWeekStart, 'day');
     const isCurrentWeek = currentViewStart.isSame(realCurrentWeekStart, 'day');
+    const isFutureWeek = currentViewStart.isAfter(realCurrentWeekStart, 'day');
     const isEndOfWeek = logicalToday.isSame(realCurrentWeekEnd, 'day');
     const canNavigateForward =
         currentViewStart.isBefore(realCurrentWeekStart, 'day')
         || currentViewStart.isBefore(startDate, 'day');
-    const weeklyProjects = useMemo(
-        () => (data ? getWeeklyProjectCollections(data.tasks || [], startStr, endStr, resolvedDayStartHour) : []),
-        [data, endStr, resolvedDayStartHour, startStr],
+    const futureWeekExportWindow = useMemo(
+        () => (
+            isFutureWeek
+                ? resolveSummaryExportWindow({
+                    template: 'weekly',
+                    startDate: startStr,
+                    endDate: endStr,
+                    logicalToday: logicalTodayStr,
+                    dayStartHour: resolvedDayStartHour,
+                    startOfWeek: resolvedStartOfWeek,
+                })
+                : null
+        ),
+        [endStr, isFutureWeek, logicalTodayStr, resolvedDayStartHour, resolvedStartOfWeek, startStr],
     );
+    const futureWeekExportWarning = futureWeekExportWindow?.warningMessage ?? '未来周不可导出';
     const currentViewReview = useMemo(
         () => findActiveWeeklyReview(data?.weeklyReviews, startStr, endStr) ?? null,
         [data?.weeklyReviews, endStr, startStr],
@@ -360,18 +256,31 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         }
     }, [visible, startStr]); // Reload when view changes
 
-    useEffect(() => () => {
-        loadSeqRef.current += 1;
-        dirtyConfirmRef.current?.destroy();
-        dirtyConfirmRef.current = null;
-        dirtyConfirmOpenRef.current = false;
-        clearRendererDirty('weekly-review');
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            loadSeqRef.current += 1;
+            exportAbortControllerRef.current?.abort();
+            exportAbortControllerRef.current = null;
+            exportConfirmDestroyRef.current?.();
+            exportConfirmDestroyRef.current = null;
+            exportLoadingCloseRef.current?.();
+            exportLoadingCloseRef.current = null;
+            dirtyConfirmRef.current?.destroy();
+            dirtyConfirmRef.current = null;
+            dirtyConfirmOpenRef.current = false;
+            clearRendererDirty('weekly-review');
+        };
     }, []);
 
     useEffect(() => {
         const handleDbUpdated = (event: Event) => {
             const detail = (event as CustomEvent<{ key?: keyof DBData | 'all'; value?: unknown }>).detail;
-            if (!visible || savingRef.current || (detail?.key && detail.key !== 'weeklyReviews' && detail.key !== 'all')) {
+            if (!visible || savingRef.current) {
+                return;
+            }
+            if (detail?.key && !WEEKLY_REVIEW_RELEVANT_DB_KEYS.has(detail.key)) {
                 return;
             }
             if (detail?.key === 'weeklyReviews' && Array.isArray(detail.value)) {
@@ -402,6 +311,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     }
                 }
                 return;
+            }
+            if (detail?.key && detail.key !== 'all') {
+                if (detail.key === 'settings' && detail.value && typeof detail.value === 'object') {
+                    const nextSettings = detail.value as DBData['settings'];
+                    setData((prev) => (prev ? { ...prev, settings: nextSettings } : prev));
+                    return;
+                }
+                if (WEEKLY_REVIEW_ARRAY_DB_KEYS.has(detail.key) && Array.isArray(detail.value)) {
+                    const key = detail.key;
+                    const nextCollection = detail.value;
+                    setData((prev) => (prev ? { ...prev, [key]: nextCollection } : prev));
+                    return;
+                }
             }
             void loadDataRef.current({ preserveDraft: true });
         };
@@ -481,225 +403,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     };
     loadDataRef.current = loadData;
 
-    const stats = useMemo(() => {
-        if (!data) return { 
-            focusTime: 0, 
-            completedTasks: 0, 
-            completionRate: 0,
-            completionDetail: '0/0 项',
-            habitCount: 0,
-            totalTasks: 0,
-            avgFocus: 0,
-            elapsedDays: undefined as number | undefined,
-            dailyFocus: [],
-            tagDistribution: [],
-            habits: [],
-            isUsingSnapshot: false,
-        };
-
-        // Q6（LM-022）：未结束周剔除未来日期，日均除以截至今天的已过天数（不再硬除以 7）
-        const logicalTodayStr = logicalToday.format('YYYY-MM-DD');
-        const effectiveEndStr = endStr > logicalTodayStr ? logicalTodayStr : endStr;
-        const hasElapsedDates = effectiveEndStr >= startStr;
-
-        // 1. Focus Time
-        const weekLogs = hasElapsedDates
-            ? data.focusLogs.filter(
-                (l) => l.date >= startStr && l.date <= effectiveEndStr && isActiveFocusLog(l) && toSafePositiveNumber(l.duration) > 0,
-            )
-            : [];
-        const focusTime = sumSafePositive(weekLogs.map((l) => l.duration));
-
-        // Daily Focus Breakdown
-        const dailyFocus = [];
-        const elapsedDates: string[] = [];
-        let curr = currentViewStart.clone();
-        const viewEnd = currentViewStart.add(6, 'day');
-        while (curr.isBefore(viewEnd) || curr.isSame(viewEnd, 'day')) {
-            const dateStr = curr.format('YYYY-MM-DD');
-            if (hasElapsedDates && dateStr <= effectiveEndStr) {
-                elapsedDates.push(dateStr);
-            }
-            const dayLogs = dateStr <= effectiveEndStr ? weekLogs.filter(l => l.date === dateStr) : [];
-            const duration = sumSafePositive(dayLogs.map((l) => l.duration));
-            dailyFocus.push({
-                date: dateStr,
-                value: duration,
-                label: formatWeekday(curr) // Using util to get Mon/Tue/etc.
-            });
-            curr = curr.add(1, 'day');
-        }
-        const elapsedDaysCount = elapsedDates.length;
-        const partialElapsedDays = elapsedDaysCount < 7 ? elapsedDaysCount : undefined;
-
-        // Tag Distribution
-        const tagMap = new Map<string, number>();
-        weekLogs.forEach(log => {
-            const tag = log.tag || '无标签';
-            tagMap.set(tag, (tagMap.get(tag) || 0) + toSafePositiveNumber(log.duration));
-        });
-        const tagDistribution = Array.from(tagMap.entries())
-            .map(([name, value]) => ({ name, value }))
-            .sort((a, b) => b.value - a.value);
-
-        // 2. Tasks
-        const weekTaskSummary = hasElapsedDates
-            ? buildNonProjectTaskRangeSummary(data, {
-                startDate: startStr,
-                endDate: effectiveEndStr,
-                startOfWeek: resolvedStartOfWeek,
-            })
-            : { tasks: [], total: 0, completed: 0, skipped: 0 };
-        const taskStats = computeTaskCompletionStats(weekTaskSummary);
-        const completedTasks = taskStats.completed;
-        const totalTasks = taskStats.activeTotal;
-        const completionRate = taskStats.completionRate;
-
-        // 3. Habits
-        const activeHabits = data.habits.filter(isActiveHabit);
-        const activeHabitRecords = data.habitRecords.filter(isActiveHabitRecord);
-        const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
-        const weekDates = dailyFocus.map((d) => d.date);
-        const habitRangeStats = buildHabitRangeStats(
-            activeHabits,
-            activeHabitRecords,
-            elapsedDates,
-            resolvedDayStartHour,
-        );
-        const habitCount = habitRangeStats.checkinCount;
-
-        // 4. Sleep Stats
-        const dedupedSleepRecords = hasElapsedDates
-            ? dedupeSleepRecordsByDate(
-                (data.sleepRecords || []).filter(
-                    (r) => r.date >= startStr && r.date <= effectiveEndStr && isActiveSyncEntity(r),
-                ),
-            )
-            : [];
-        const mainNightSleepRecords = dedupedSleepRecords.filter(
-            (r) => !isNapOnlySleepRecord(r) && hasMainNightSleepRecord(r) && resolveNetSleepDurationMinutes(r) > 0,
-        );
-        const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
-        const totalSleepRecords = sleepMetrics.recordedNights;
-        const avgDuration = sleepMetrics.averageDurationMinutes !== null
-            ? Math.round(sleepMetrics.averageDurationMinutes)
-            : 0;
-        const avgQuality = sleepMetrics.averageQuality ?? 0;
-
-        // Detailed Habit Stats
-        const activeHabitById = new Map(activeHabits.map((h) => [h.id, h]));
-        const habits = habitRangeStats.perHabit
-            .map((stat) => {
-                const h = activeHabitById.get(stat.habitId)!;
-                return {
-                    id: h.id,
-                    title: h.title,
-                    completedDays: stat.completedDays,
-                    dueDays: stat.dueDays,
-                    goal: h.goal,
-                    unit: h.unit,
-                    color: h.color,
-                    dailyChecks: weekDates.map((d) => {
-                        const hasRecord = Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`));
-                        return (
-                            d <= effectiveEndStr
-                            && isHabitDueOnDate(h, d, resolvedDayStartHour, { respectCreatedAt: true, hasRecord })
-                            && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
-                        );
-                    }),
-                };
-            })
-            .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
-
-        // 5. Diet Stats
-        const weekMeals = hasElapsedDates
-            ? (data.dietRecords || []).filter(
-                (r) => r.date >= startStr && r.date <= effectiveEndStr && isActiveSyncEntity(r),
-            )
-            : [];
-        const weekWater = hasElapsedDates
-            ? dedupeWaterRecordsByDate(
-                (data.waterRecords || []).filter(
-                    (r) => r.date >= startStr && r.date <= effectiveEndStr && isActiveSyncEntity(r),
-                ),
-            )
-            : [];
-        const totalWater = sumSafeNonNegative(weekWater.map((r) => r.amount));
-        const totalCost = Math.round(weekMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100) / 100;
-        const validBaseMeals = weekMeals.filter((r) =>
-            r.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)),
-        );
-        const takeoutCount = validBaseMeals.filter((r) => r.tags?.includes('takeout')).length;
-        const dietStats = weekMeals.length > 0 || totalWater > 0
-            ? {
-                totalWater,
-                avgWater: elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0,
-                totalMeals: weekMeals.length,
-                takeoutRate: validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0,
-                totalCost,
-            }
-            : undefined;
-
-        const snapshotResolved = resolveWeeklySnapshotFallback({
-            allowSnapshot: isReadOnly,
-            snapshot: currentViewReview?.statsSnapshot,
-            liveFocusMinutes: focusTime,
-            hasLiveFocus: weekLogs.length > 0,
-            completedTasks,
-            activeTaskTotal: totalTasks,
-            completionRate,
-        });
-
-        return { 
-            focusTime: snapshotResolved.resolvedFocusTime, 
-            completedTasks: snapshotResolved.resolvedCompletedTasks, 
-            completionRate: snapshotResolved.resolvedCompletionRate,
-            completionDetail: snapshotResolved.completionDetail,
-            habitCount, 
-            totalTasks,
-            avgFocus: elapsedDaysCount > 0 ? Math.round(snapshotResolved.resolvedFocusTime / elapsedDaysCount) : 0,
-            elapsedDays: partialElapsedDays,
-            dailyFocus,
-            tagDistribution,
-            habits,
-            isUsingSnapshot: snapshotResolved.isUsingSnapshot,
-            sleepStats: {
-                avgDuration,
-                avgQuality,
-                totalRecords: totalSleepRecords
-            },
-            dietStats,
-        };
-    }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, logicalToday, resolvedDayStartHour, resolvedStartOfWeek, startStr]);
-
     // Next Week Tasks Logic
     const nextWeekStart = currentViewStart.add(1, 'week'); // Following week Monday
     const nextWeekEnd = nextWeekStart.add(6, 'day'); // Following week Sunday
 
     const nextWeekTasks = useMemo(() => {
-        if (!data?.tasks) return [];
-        const nextStartStr = nextWeekStart.format('YYYY-MM-DD');
-        const nextEndStr = nextWeekEnd.format('YYYY-MM-DD');
-        return getTaskDateRangeViews(data, {
-            startDate: nextStartStr,
-            endDate: nextEndStr,
-            startOfWeek: resolvedStartOfWeek,
-        }).filter((task) => {
-            if (task.deletedAt) return false;
-            if (isProjectTask(task)) {
-                const status = getProjectStatus(task, nextEndStr, resolvedDayStartHour);
-                if (status === 'paused') return false;
-            }
-            return true;
-        }).sort((a, b) => {
-            const dateA = a.startDate || a.planDate || '';
-            const dateB = b.startDate || b.planDate || '';
-            if (dateA !== dateB) return dateA.localeCompare(dateB);
-            const completedA = a.status === 'completed' ? 1 : 0;
-            const completedB = b.status === 'completed' ? 1 : 0;
-            return completedA - completedB;
-        });
-    }, [data, nextWeekEnd, nextWeekStart, resolvedDayStartHour, resolvedStartOfWeek]);
+        if (!data) return [];
+        return resolveNextWeekTasksForWindow(data, startStr, resolvedStartOfWeek, resolvedDayStartHour);
+    }, [data, resolvedDayStartHour, resolvedStartOfWeek, startStr]);
 
     const nextWeekPlanDocument = useMemo(
         () => buildNextWeekPlanDocument(nextWeekTasks, nextWeekPlanNotes),
@@ -716,6 +427,95 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
         return nextWeekPlanDocument;
     }, [currentViewReview?.nextWeekPlan, isReadOnly, nextWeekPlanDocument]);
+
+    const currentWeekPayload = useMemo(() => {
+        if (!data) return null;
+        return buildWeeklySummaryPayload(data, startStr, endStr, {
+            logicalToday: logicalTodayStr,
+            dayStartHour: resolvedDayStartHour,
+            startOfWeek: resolvedStartOfWeek,
+            overrides: {
+                reviewContent: content,
+                nextWeekPlan: previewNextWeekPlanDocument,
+                allowSnapshotFallback: isReadOnly || isHistoricalViewWeek,
+            },
+        });
+    }, [
+        content,
+        data,
+        endStr,
+        isHistoricalViewWeek,
+        isReadOnly,
+        logicalTodayStr,
+        previewNextWeekPlanDocument,
+        resolvedDayStartHour,
+        resolvedStartOfWeek,
+        startStr,
+    ]);
+
+    const weeklyProjects = useMemo(
+        () => currentWeekPayload?.progressTasks ?? [],
+        [currentWeekPayload],
+    );
+
+    const stats = useMemo(() => {
+        if (!data || !currentWeekPayload) return {
+            focusTime: 0,
+            completedTasks: 0,
+            completionRate: 0,
+            habitCount: 0,
+            totalTasks: 0,
+            elapsedDays: undefined as number | undefined,
+            isUsingSnapshot: false,
+        };
+
+        const effectiveEndStr = endStr > logicalTodayStr ? logicalTodayStr : endStr;
+        const hasElapsedDates = effectiveEndStr >= startStr;
+        const weekTaskSummary = hasElapsedDates
+            ? buildNonProjectTaskRangeSummary(data, {
+                startDate: startStr,
+                endDate: effectiveEndStr,
+                startOfWeek: resolvedStartOfWeek,
+                dayStartHour: resolvedDayStartHour,
+            })
+            : { tasks: [], total: 0, completed: 0, skipped: 0 };
+        const taskStats = computeTaskCompletionStats(weekTaskSummary);
+        const snapshotResolved = resolveWeeklySnapshotFallback({
+            allowSnapshot: isReadOnly || isHistoricalViewWeek,
+            snapshot: currentViewReview?.statsSnapshot,
+            liveFocusMinutes: currentWeekPayload.stats.totalFocus,
+            hasLiveFocus: currentWeekPayload.dailyFocus.some((day) => day.value > 0),
+            completedTasks: taskStats.completed,
+            activeTaskTotal: taskStats.activeTotal,
+            completionRate: taskStats.completionRate,
+        });
+        const habitCount = currentWeekPayload.habits.reduce((sum, item) => sum + item.completedDays, 0);
+        const partialElapsedDays =
+            currentWeekPayload.stats.elapsedDays !== undefined && currentWeekPayload.stats.elapsedDays < 7
+                ? currentWeekPayload.stats.elapsedDays
+                : undefined;
+
+        return {
+            focusTime: currentWeekPayload.stats.totalFocus,
+            completedTasks: snapshotResolved.resolvedCompletedTasks,
+            completionRate: snapshotResolved.resolvedCompletionRate,
+            habitCount,
+            totalTasks: taskStats.activeTotal,
+            elapsedDays: partialElapsedDays,
+            isUsingSnapshot: currentWeekPayload.usedSnapshotFallback,
+        };
+    }, [
+        currentViewReview,
+        currentWeekPayload,
+        data,
+        endStr,
+        isHistoricalViewWeek,
+        isReadOnly,
+        logicalTodayStr,
+        resolvedDayStartHour,
+        resolvedStartOfWeek,
+        startStr,
+    ]);
 
     const handleTaskDelete = async (taskId: string) => {
         if (!data || pendingTaskIdsRef.current.has(taskId)) return;
@@ -1015,183 +815,18 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         return true;
     };
 
-    // Last Week Data for Export (only relevant when viewing system current week before end of week)
-    const lastWeekExportData = useMemo(() => {
-        if (!data || !isCurrentWeek) return null;
-        
-        const lastWeekStart = currentViewStart.subtract(1, 'week');
-        const lastWeekEnd = lastWeekStart.add(6, 'day');
-        const lastWeekStartStr = lastWeekStart.format('YYYY-MM-DD');
-        const lastWeekEndStr = lastWeekEnd.format('YYYY-MM-DD');
-        
-        // 1. Focus Stats
-        const logs = data.focusLogs.filter(
-            (l) => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr && isActiveFocusLog(l) && toSafePositiveNumber(l.duration) > 0,
-        );
-        const focusTime = sumSafePositive(logs.map((l) => l.duration));
-        
-        // Daily Focus
-        const dailyFocus = [];
-        let curr = lastWeekStart.clone();
-        while (curr.isBefore(lastWeekEnd) || curr.isSame(lastWeekEnd, 'day')) {
-            const dStr = curr.format('YYYY-MM-DD');
-            const dLogs = logs.filter(l => l.date === dStr);
-            const val = sumSafePositive(dLogs.map((l) => l.duration));
-            dailyFocus.push({ date: dStr, value: val, label: formatWeekday(curr) });
-            curr = curr.add(1, 'day');
-        }
-        
-        // Tag Distribution
-        const tagMap = new Map<string, number>();
-        logs.forEach(log => {
-            const tag = log.tag || '无标签';
-            tagMap.set(tag, (tagMap.get(tag) || 0) + toSafePositiveNumber(log.duration));
-        });
-        const tagDistribution = Array.from(tagMap.entries())
-            .map(([name, value]) => ({ name, value }))
-            .sort((a, b) => b.value - a.value);
-            
-        // Tasks
-        const taskSummary = buildNonProjectTaskRangeSummary(data, {
-            startDate: lastWeekStartStr,
-            endDate: lastWeekEndStr,
-            startOfWeek: resolvedStartOfWeek,
-        });
-        const taskStats = computeTaskCompletionStats(taskSummary);
-        const completedTasks = taskStats.completed;
-        const activeTaskTotal = taskStats.activeTotal;
-        const completionRate = taskStats.completionRate;
-        
-        // Habits
-        const activeHabits = data.habits.filter(isActiveHabit);
-        const activeHabitRecords = data.habitRecords.filter(isActiveHabitRecord);
-        const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
-        const lastWeekDates = dailyFocus.map((d) => d.date);
-        const habitRangeStats = buildHabitRangeStats(
-            activeHabits,
-            activeHabitRecords,
-            lastWeekDates,
-            resolvedDayStartHour,
-        );
-        const activeHabitById = new Map(activeHabits.map((h) => [h.id, h]));
-        const habits = habitRangeStats.perHabit.map((stat) => {
-            const h = activeHabitById.get(stat.habitId)!;
-            return {
-                id: h.id,
-                title: h.title,
-                completedDays: stat.completedDays,
-                dueDays: stat.dueDays,
-                goal: h.goal,
-                unit: h.unit,
-                color: h.color,
-                dailyChecks: lastWeekDates.map((d) => {
-                    const hasRecord = Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`));
-                    return (
-                        isHabitDueOnDate(h, d, resolvedDayStartHour, { respectCreatedAt: true, hasRecord })
-                        && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
-                    );
-                }),
-            };
-        }).sort((a, b) => b.completedDays - a.completedDays);
-
-        // Sleep (deduped by date, main-night net sleep only)
-        const sleepRecords = dedupeSleepRecordsByDate(
-            (data.sleepRecords || []).filter(
-                (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
-            ),
-        );
-        const mainNightSleepRecords = sleepRecords.filter(
-            (r) => !isNapOnlySleepRecord(r) && hasMainNightSleepRecord(r) && resolveNetSleepDurationMinutes(r) > 0,
-        );
-        const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
-        const avgSleepDuration = sleepMetrics.averageDurationMinutes !== null
-            ? Math.round(sleepMetrics.averageDurationMinutes)
-            : 0;
-        const avgSleepQuality = sleepMetrics.averageQuality ?? 0;
-        const totalSleepRecords = sleepMetrics.recordedNights;
-
-        // Diet
-        const lastWeekMeals = (data.dietRecords || []).filter(
-            (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
-        );
-        const lastWeekWater = dedupeWaterRecordsByDate(
-            (data.waterRecords || []).filter(
-                (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
-            ),
-        );
-        const totalWater = sumSafeNonNegative(lastWeekWater.map((r) => r.amount));
-        const totalCost = Math.round(lastWeekMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100) / 100;
-        const validBaseMeals = lastWeekMeals.filter((r) =>
-            r.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)),
-        );
-        const takeoutCount = validBaseMeals.filter((r) => r.tags?.includes('takeout')).length;
-        const dietStats = lastWeekMeals.length > 0 || totalWater > 0
-            ? {
-                totalWater,
-                avgWater: Math.round(totalWater / 7),
-                totalMeals: lastWeekMeals.length,
-                takeoutRate: validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0,
-                totalCost,
-            }
-            : undefined;
-            
-        // Content
-        const review = findActiveWeeklyReview(data.weeklyReviews, lastWeekStartStr, lastWeekEndStr);
-        const reviewContent = review?.content || '';
-        const nextWeekPlanStr = review?.nextWeekPlan || ''; // Or regenerate? Usually use saved one.
-        // LM-021: 与 stats 共用只读快照回退条件与 completionDetail，消除“80% 配 0/0 项”
-        const isLastWeekReadOnly = lastWeekEnd.isBefore(
-            startDate.isBefore(realCurrentWeekStart, 'day') ? startDate : realCurrentWeekStart,
-            'day',
-        );
-        const lastWeekSnapshot = resolveWeeklySnapshotFallback({
-            allowSnapshot: isLastWeekReadOnly,
-            snapshot: review?.statsSnapshot,
-            liveFocusMinutes: focusTime,
-            hasLiveFocus: logs.length > 0,
-            completedTasks,
-            activeTaskTotal,
-            completionRate,
-        });
-        
-        return {
-            startDate: lastWeekStartStr,
-            endDate: lastWeekEndStr,
-            stats: {
-                totalFocus: lastWeekSnapshot.resolvedFocusTime,
-                avgFocus: Math.round(lastWeekSnapshot.resolvedFocusTime / 7),
-                completionRate: `${lastWeekSnapshot.resolvedCompletionRate}%`,
-                completionDetail: lastWeekSnapshot.completionDetail,
-            },
-            dailyFocus,
-            tagDistribution,
-            habits,
-            sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: totalSleepRecords },
-            dietStats,
-            reviewContent,
-            nextWeekPlan: nextWeekPlanStr,
-            aiReflection: resolveWeeklyReflectionExportSummary(
-                data.reflectionLetters,
-                lastWeekStartStr,
-                lastWeekEndStr,
-            ),
-            progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr, resolvedDayStartHour)
-        };
-    }, [data, currentViewStart, isCurrentWeek, realCurrentWeekStart, resolvedDayStartHour, resolvedStartOfWeek, startDate]);
-
-    const currentWeekAiReflection = useMemo(
-        () => resolveWeeklyReflectionExportSummary(data?.reflectionLetters, startStr, endStr),
-        [data?.reflectionLetters, endStr, startStr],
-    );
-
-    const ensureExportTargetReady = React.useCallback(async (mode: 'current' | 'last-week') => {
+    const ensureExportTargetReady = React.useCallback(async (payload: WeeklySummaryExportPayload) => {
         if (!weeklySummaryExportComponentRef.current) {
             const module = await import('../../../components/WeeklySummaryExport');
             weeklySummaryExportComponentRef.current = module.default;
         }
 
+        if (!mountedRef.current) {
+            return null;
+        }
+
         flushSync(() => {
-            setActiveExportMode(mode);
+            setActiveExportPayload(payload);
         });
 
         return waitForExportContainerReady(exportRef, { selector: '#weekly-summary-export, [data-testid="weekly-summary-export"]' });
@@ -1199,56 +834,152 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
     const handleExport = async () => {
         if (exportingRef.current || loading) return;
-        let filenameDate = `${startStr}_${endStr}`;
-        let targetMode: 'current' | 'last-week' = 'current';
-
-        if (isCurrentWeek && !isEndOfWeek) {
-            // "Export Last Week" mode
-            if (!lastWeekExportData) {
-                message.warning('无法导出上周数据');
-                return;
-            }
-            targetMode = 'last-week';
-            filenameDate = `${lastWeekExportData.startDate}_${lastWeekExportData.endDate}`;
+        if (isFutureWeek) {
+            message.warning(futureWeekExportWarning);
+            return;
         }
 
+        const targetMode: 'current' | 'last-week' = isCurrentWeek && !isEndOfWeek ? 'last-week' : 'current';
+        const abortController = new AbortController();
+        exportAbortControllerRef.current = abortController;
         exportingRef.current = true;
         setExporting(true);
-        let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+        const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+        exportLoadingCloseRef.current = loadingClose;
+
+        const closeLoadingToast = () => {
+            exportLoadingCloseRef.current?.();
+            exportLoadingCloseRef.current = null;
+        };
 
         try {
-            const markdownToAuthorize = targetMode === 'last-week' && lastWeekExportData
-                ? `${lastWeekExportData.reviewContent}\n${lastWeekExportData.nextWeekPlan}`
-                : `${content}\n${previewNextWeekPlanDocument}`;
-            await authorizeLocalMarkdownMedia(markdownToAuthorize);
-            const exportElement = await ensureExportTargetReady(targetMode);
+            // XV-01：导出前强刷主进程权威 DB 快照，并保留未保存的手写周回顾/下周计划草稿
+            invalidateRawDbSnapshot();
+            const freshDb = await getDB();
+            if (!mountedRef.current || abortController.signal.aborted) {
+                return;
+            }
+
+            loadSeqRef.current += 1;
+            setData(freshDb);
+
+            const contentDirty = contentRef.current !== initialContentRef.current;
+            const notesDirty = nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current;
+            const freshMatchingViewReview = findActiveWeeklyReview(freshDb.weeklyReviews, startStr, endStr);
+            if (!contentDirty && !notesDirty) {
+                const nextReviewId = freshMatchingViewReview?.id ?? null;
+                reviewIdRef.current = nextReviewId;
+                setReviewId(nextReviewId);
+                const nextContent = freshMatchingViewReview?.content ?? '';
+                const nextNotes = parseNextWeekPlanNotes(freshMatchingViewReview?.nextWeekPlan);
+                setContent(nextContent);
+                initialContentRef.current = nextContent;
+                setNextWeekPlanNotes(nextNotes);
+                initialNextWeekPlanNotesRef.current = nextNotes;
+            }
+
+            const freshDayStartHour = dayStartHour ?? freshDb.settings?.schedule?.dayStartHour;
+            const freshStartOfWeek = (startOfWeek ?? freshDb.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+            const freshLogicalTodayStr = formatLogicalDate(undefined, freshDayStartHour);
+            const freshRealCurrentWeekStart = getWeekRange(dayjs(freshLogicalTodayStr), freshStartOfWeek).start;
+
+            let exportPayload: WeeklySummaryExportPayload;
+            let filenameDate: string;
+
+            if (targetMode === 'last-week') {
+                const lastWeekStart = currentViewStart.subtract(1, 'week');
+                const lastWeekEnd = lastWeekStart.add(6, 'day');
+                const lastWeekStartStr = lastWeekStart.format('YYYY-MM-DD');
+                const lastWeekEndStr = lastWeekEnd.format('YYYY-MM-DD');
+                // DC-13：上周只读快照锚点统一使用 realCurrentWeekStart
+                const isLastWeekReadOnly = lastWeekEnd.isBefore(freshRealCurrentWeekStart, 'day');
+                filenameDate = `${lastWeekStartStr}_${lastWeekEndStr}`;
+                exportPayload = buildWeeklySummaryPayload(freshDb, lastWeekStartStr, lastWeekEndStr, {
+                    logicalToday: freshLogicalTodayStr,
+                    dayStartHour: freshDayStartHour,
+                    startOfWeek: freshStartOfWeek,
+                    overrides: {
+                        allowSnapshotFallback: isLastWeekReadOnly,
+                    },
+                });
+            } else {
+                filenameDate = `${startStr}_${endStr}`;
+                const isFreshHistoricalWeek = currentViewStart.isBefore(freshRealCurrentWeekStart, 'day');
+                const overrides: NonNullable<Parameters<typeof buildWeeklySummaryPayload>[3]>['overrides'] = {
+                    allowSnapshotFallback: isReadOnly || isFreshHistoricalWeek,
+                };
+                if (contentDirty) {
+                    overrides.reviewContent = contentRef.current;
+                }
+                if (notesDirty && !isReadOnly) {
+                    const freshNextWeekTasks = resolveNextWeekTasksForWindow(
+                        freshDb,
+                        startStr,
+                        freshStartOfWeek,
+                        freshDayStartHour,
+                    );
+                    overrides.nextWeekPlan = buildNextWeekPlanDocument(
+                        freshNextWeekTasks,
+                        nextWeekPlanNotesRef.current,
+                    );
+                }
+                exportPayload = buildWeeklySummaryPayload(freshDb, startStr, endStr, {
+                    logicalToday: freshLogicalTodayStr,
+                    dayStartHour: freshDayStartHour,
+                    startOfWeek: freshStartOfWeek,
+                    overrides,
+                });
+            }
+
+            await authorizeLocalMarkdownMedia(
+                `${exportPayload.reviewContent}\n${exportPayload.nextWeekPlan}`,
+            ).catch(() => undefined);
+            if (!mountedRef.current || abortController.signal.aborted) {
+                return;
+            }
+
+            const exportElement = await ensureExportTargetReady(exportPayload);
+            if (!exportElement || !mountedRef.current || abortController.signal.aborted) {
+                return;
+            }
+
             const url = await captureElementToPngDataUrl(exportElement, {
                 html2canvas: buildExportHtml2CanvasOptions(exportElement)
             });
-            loadingClose?.();
-            loadingClose = null;
+            if (!mountedRef.current || abortController.signal.aborted) {
+                return;
+            }
+
+            closeLoadingToast();
             flushSync(() => {
-                setActiveExportMode(null);
+                setActiveExportPayload(null);
             });
-            
+
             if (
                 window.electronAPI?.saveImage
                 && (
                     window.electronAPI?.selectDirectory
                     || window.electronAPI?.selectMedia
-                    || data?.settings?.general?.exportPath?.trim()
+                    || freshDb.settings?.general?.exportPath?.trim()
                 )
             ) {
                 const persistExportPath = async (dir: string) => {
                     const settingsResult = await updateDeviceSettings({
                         general: { exportPath: dir }
                     });
-                    setData(prev => prev ? { ...prev, settings: settingsResult.settings } : prev);
+                    if (mountedRef.current) {
+                        setData(prev => prev ? { ...prev, settings: settingsResult.settings } : prev);
+                    }
                 };
 
                 await runExportWithDefaultPath({
-                    exportPath: data?.settings?.general?.exportPath,
+                    exportPath: freshDb.settings?.general?.exportPath,
                     awaitConfirm: true,
+                    abortSignal: abortController.signal,
+                    isCancelled: () => !mountedRef.current || abortController.signal.aborted,
+                    onConfirmRef: (destroy) => {
+                        exportConfirmDestroyRef.current = destroy;
+                    },
                     confirm: (config) => modal.confirm(config),
                     selectFolder: () => (
                         window.electronAPI?.selectDirectory
@@ -1260,6 +991,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     persistExportPath,
                     saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
                     notify: (type, msg) => {
+                        if (!mountedRef.current || abortController.signal.aborted) return;
                         if (type === 'success') message.success(msg);
                         if (type === 'error') message.error(msg);
                         if (type === 'info') message.info(msg);
@@ -1268,6 +1000,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     fileName: buildWeeklyReviewExportFileName(filenameDate),
                 });
             } else {
+                if (!mountedRef.current || abortController.signal.aborted) {
+                    return;
+                }
                 const link = document.createElement('a');
                 link.download = buildWeeklyReviewExportFileName(filenameDate);
                 link.href = url;
@@ -1275,6 +1010,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 message.success('导出成功');
             }
         } catch (error) {
+            if (!mountedRef.current || abortController.signal.aborted) {
+                return;
+            }
             const errorName = error !== null && typeof error === 'object' && 'name' in error ? (error as { name?: unknown }).name : undefined;
             if (errorName === 'ExportCancelledError') {
                 return;
@@ -1283,16 +1021,21 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             if (errorName === 'ExportTooLargeError') {
                 message.error((error instanceof Error ? error.message : '') || '导出内容过长，请精简内容或分段导出后重试');
             } else {
-                message.error('导出失败');
+                message.error(toAppUserFriendlyError(error, '导出失败，请稍后重试'));
             }
         } finally {
-            loadingClose?.();
-            loadingClose = null;
+            closeLoadingToast();
+            exportConfirmDestroyRef.current = null;
+            if (exportAbortControllerRef.current === abortController) {
+                exportAbortControllerRef.current = null;
+            }
             exportingRef.current = false;
-            setExporting(false);
-            flushSync(() => {
-                setActiveExportMode(null);
-            });
+            if (mountedRef.current) {
+                setExporting(false);
+                flushSync(() => {
+                    setActiveExportPayload(null);
+                });
+            }
         }
     };
 
@@ -1335,8 +1078,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     };
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
+    const activeExportComponentProps = useMemo(() => {
+        if (!activeExportPayload) return null;
+        const {
+            mediaPaths: _mediaPaths,
+            effectiveEndDate: _effectiveEndDate,
+            activeProjectCount: _activeProjectCount,
+            ...exportProps
+        } = activeExportPayload;
+        return exportProps;
+    }, [activeExportPayload]);
 
     return (
+        <>
         <PaperModal
             open={visible}
             onBeforeClose={handleBeforeClose}
@@ -1385,9 +1139,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 保存
                             </DSButton>
                         )}
-                        <Tooltip title={exportButtonText} classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}>
+                        <Tooltip
+                            title={isFutureWeek ? futureWeekExportWarning : exportButtonText}
+                            classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
+                        >
                             <span>
-                                <DSButton intent="solid" mode="outlined" data-testid="weekly-review-export-button" icon="download" loading={exporting} disabled={exporting || saving || loading} onClick={handleExport}>
+                                <DSButton
+                                    intent="solid"
+                                    mode="outlined"
+                                    data-testid="weekly-review-export-button"
+                                    icon="download"
+                                    loading={exporting}
+                                    disabled={exporting || saving || loading || isFutureWeek}
+                                    onClick={handleExport}
+                                >
                                     {exportButtonText}
                                 </DSButton>
                             </span>
@@ -1802,54 +1567,6 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 </div>
             </div>
 
-            {activeExportMode && WeeklySummaryExportComponent && (
-                <div
-                    data-export-capture-host="true"
-                    style={{ position: 'absolute', top: -9999, left: -9999, width: 1080 }}
-                >
-                    <div ref={exportRef}>
-                        {activeExportMode === 'last-week' && lastWeekExportData ? (
-                            <WeeklySummaryExportComponent
-                                {...lastWeekExportData}
-                                theme={currentTheme}
-                                colorMode={resolvedColorMode}
-                                username={data?.settings?.general?.username || '用户'}
-                                dayStartHour={resolvedDayStartHour}
-                                startOfWeek={resolvedStartOfWeek}
-                                logicalToday={logicalToday.format('YYYY-MM-DD')}
-                            />
-                        ) : (
-                            <WeeklySummaryExportComponent
-                                startDate={startStr}
-                                endDate={endStr}
-                                stats={{
-                                    totalFocus: stats.focusTime,
-                                    avgFocus: stats.avgFocus,
-                                    completionRate: `${stats.completionRate}%`,
-                                    completionDetail: stats.completionDetail,
-                                    ...(stats.elapsedDays !== undefined ? { elapsedDays: stats.elapsedDays } : {}),
-                                }}
-                                dailyFocus={stats.dailyFocus}
-                                tagDistribution={stats.tagDistribution}
-                                habits={stats.habits}
-                                sleepStats={stats.sleepStats}
-                                dietStats={stats.dietStats}
-                                reviewContent={content}
-                                nextWeekPlan={previewNextWeekPlanDocument}
-                                aiReflection={currentWeekAiReflection}
-                                progressTasks={weeklyProjects}
-                                theme={currentTheme}
-                                colorMode={resolvedColorMode}
-                                username={data?.settings?.general?.username || '用户'}
-                                dayStartHour={resolvedDayStartHour}
-                                startOfWeek={resolvedStartOfWeek}
-                                logicalToday={logicalToday.format('YYYY-MM-DD')}
-                            />
-                        )}
-                    </div>
-                </div>
-            )}
-            
             {isTaskModalVisible ? (
                 <Suspense fallback={dialogFallback}>
                     <TaskEditModal
@@ -1908,6 +1625,22 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 )
             ) : null}
         </PaperModal>
+
+        {activeExportComponentProps && WeeklySummaryExportComponent && (
+            <div
+                data-export-capture-host="true"
+                style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 1080 }}
+            >
+                <div ref={exportRef}>
+                    <WeeklySummaryExportComponent
+                        {...activeExportComponentProps}
+                        theme={currentTheme}
+                        colorMode={resolvedColorMode}
+                    />
+                </div>
+            </div>
+        )}
+        </>
     );
 };
 

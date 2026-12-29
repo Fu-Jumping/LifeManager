@@ -33,13 +33,154 @@ const stripFrontmatter = (input: string): string => (
   input.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
 );
 
+const replaceMarkdownImages = (input: string): string => {
+  if (!input.includes('![')) {
+    return input;
+  }
+
+  let result = '';
+  let cursor = 0;
+
+  while (cursor < input.length) {
+    const bangIdx = input.indexOf('![', cursor);
+    if (bangIdx < 0) {
+      result += input.slice(cursor);
+      break;
+    }
+
+    result += input.slice(cursor, bangIdx);
+
+    // 找到匹配的 `]`（跳过转义字符与嵌套方括号）
+    let altEnd = -1;
+    let bracketDepth = 0;
+    for (let i = bangIdx + 1; i < input.length; i += 1) {
+      const ch = input[i]!;
+      if (ch === '\\' && i + 1 < input.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '[') {
+        bracketDepth += 1;
+      } else if (ch === ']') {
+        bracketDepth -= 1;
+        if (bracketDepth === 0) {
+          altEnd = i;
+          break;
+        }
+      }
+    }
+
+    if (altEnd < 0 || input[altEnd + 1] !== '(') {
+      result += '![';
+      cursor = bangIdx + 2;
+      continue;
+    }
+
+    const alt = input.slice(bangIdx + 2, altEnd);
+    let pos = altEnd + 2;
+    while (pos < input.length && (input[pos] === ' ' || input[pos] === '\t')) {
+      pos += 1;
+    }
+
+    let closeParen = -1;
+    if (input[pos] === '<') {
+      // 尖括号目标：![alt](<photo (1).png> "title")
+      let angleEnd = -1;
+      for (let i = pos + 1; i < input.length; i += 1) {
+        const ch = input[i]!;
+        if (ch === '\\' && i + 1 < input.length) {
+          i += 1;
+          continue;
+        }
+        if (ch === '>') {
+          angleEnd = i;
+          break;
+        }
+        if (ch === '\n' || ch === '\r') {
+          break;
+        }
+      }
+      if (angleEnd > pos) {
+        let afterAngle = angleEnd + 1;
+        while (afterAngle < input.length && (input[afterAngle] === ' ' || input[afterAngle] === '\t')) {
+          afterAngle += 1;
+        }
+        if (input[afterAngle] === ')') {
+          closeParen = afterAngle;
+        } else if (input[afterAngle] === '"' || input[afterAngle] === "'") {
+          const quoteChar = input[afterAngle]!;
+          let q = afterAngle + 1;
+          while (q < input.length) {
+            if (input[q] === '\\' && q + 1 < input.length) {
+              q += 2;
+              continue;
+            }
+            if (input[q] === quoteChar) {
+              q += 1;
+              break;
+            }
+            q += 1;
+          }
+          while (q < input.length && (input[q] === ' ' || input[q] === '\t')) {
+            q += 1;
+          }
+          if (input[q] === ')') {
+            closeParen = q;
+          }
+        }
+      }
+    } else {
+      // 普通目标：平衡圆括号与引号标题，兼容 `photo (1).png` / `dir (2)/photo (1).png "title (a)"`
+      let parenDepth = 0;
+      let activeQuote: '"' | "'" | null = null;
+      for (let i = pos; i < input.length; i += 1) {
+        const ch = input[i]!;
+        if (ch === '\\' && i + 1 < input.length) {
+          i += 1;
+          continue;
+        }
+        if (activeQuote) {
+          if (ch === activeQuote) {
+            activeQuote = null;
+          }
+          continue;
+        }
+        if ((ch === '"' || ch === "'") && i > pos && /\s/.test(input[i - 1]!)) {
+          activeQuote = ch;
+          continue;
+        }
+        if (ch === '(') {
+          parenDepth += 1;
+          continue;
+        }
+        if (ch === ')') {
+          if (parenDepth === 0) {
+            closeParen = i;
+            break;
+          }
+          parenDepth -= 1;
+        }
+      }
+    }
+
+    if (closeParen < 0) {
+      result += '![';
+      cursor = bangIdx + 2;
+      continue;
+    }
+
+    const cleanAlt = alt.trim();
+    result += cleanAlt ? `[图片：${cleanAlt}]` : '[图片]';
+    cursor = closeParen + 1;
+  }
+
+  return result;
+};
+
 const stripInlineMarkdownSyntax = (input: string): string => {
   let text = input;
-  // 图片：保留 alt 文本，空 alt 显示可读占位
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => {
-    const cleanAlt = alt.trim();
-    return cleanAlt ? `[图片：${cleanAlt}]` : '[图片]';
-  });
+  // 图片：保留 alt 文本，空 alt 显示可读占位（支持含括号文件名，如 photo (1).png）
+  text = replaceMarkdownImages(text);
   // 行内链接：保留显示文本
   text = text.replace(/\[([^\]]+)\]\((?:[^()\\]|\\.|(?:\([^)]*\)))*\)/g, '$1');
   // 双向链接：[[目标|别名]] 或 [[目标]]

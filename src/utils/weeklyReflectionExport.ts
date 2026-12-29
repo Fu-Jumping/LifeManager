@@ -1,8 +1,13 @@
 // src/utils/weeklyReflectionExport.ts
-// 共享周复盘导出摘要纯函数：严格对齐 WeeklySummaryExport.tsx 的 aiReflection 字段定义。
+// 共享周复盘导出摘要纯函数：严格对齐 WeeklySummaryExport.tsx 与共享聚合层的 WeeklyAiReflectionSummary 定义。
 
 import type { ReflectionLetter, ReflectionLetterDimension } from '../types';
-import type { WeeklyAiReflectionSummary } from '../components/WeeklySummaryExport';
+import type { WeeklyAiReflectionSummary } from '../shared/summaryAggregation/types';
+import { diffCalendarDaysUtc, isValidCalendarDate } from './logicalDate';
+
+export type { WeeklyAiReflectionSummary };
+
+const MIN_REFLECTION_OVERLAP_DAYS = 4;
 
 const DIMENSION_LABELS: Record<ReflectionLetterDimension, string> = {
   task: '任务',
@@ -30,9 +35,44 @@ const parseLetterTimestamp = (letter: ReflectionLetter): number => {
   return 0;
 };
 
+const computeInclusiveOverlapDays = (
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string,
+): number => {
+  const overlapStart = aStart > bStart ? aStart : bStart;
+  const overlapEnd = aEnd < bEnd ? aEnd : bEnd;
+  if (overlapStart > overlapEnd) {
+    return 0;
+  }
+  const diff = diffCalendarDaysUtc(overlapStart, overlapEnd);
+  return diff === null ? 0 : diff + 1;
+};
+
+const hasNonEmptyObservation = (letter: ReflectionLetter): boolean => {
+  if (!Array.isArray(letter.observations) || letter.observations.length === 0) {
+    return false;
+  }
+  return letter.observations.some(
+    (obs) => Boolean(obs && typeof obs.text === 'string' && obs.text.trim().length > 0),
+  );
+};
+
+interface MatchedReflectionCandidate {
+  letter: ReflectionLetter;
+  windowStart: string;
+  windowEnd: string;
+  isExactMatch: boolean;
+  overlapDays: number;
+  timestamp: number;
+}
+
 /**
- * 从 `reflectionLetters` 中筛选与指定周次 `[weekStart, weekEnd]` 匹配或重叠的最新未删除周复盘信，
- * 转为 `WeeklySummaryExport` 可直接消费的 `WeeklyAiReflectionSummary`。
+ * DC-06：从 `reflectionLetters` 中筛选与指定周次 `[weekStart, weekEnd]` 匹配的最新未删除周复盘信：
+ * - 严格校验 `weekStart` / `weekEnd` 合法日期，并要求至少 1 条非空 `obs.text.trim()`；
+ * - 精确匹配优先；非精确匹配要求重叠天数 ≥ 4 天（防止滚动 7 天仅 1 天跨界串周）；
+ * - 按「精确匹配 > 重叠天数 > 时间戳」排序，并显式返回 `windowStart` / `windowEnd` / `isExactMatch`。
  */
 export const resolveWeeklyReflectionExportSummary = (
   reflectionLetters: readonly ReflectionLetter[] | null | undefined,
@@ -42,33 +82,53 @@ export const resolveWeeklyReflectionExportSummary = (
   if (!Array.isArray(reflectionLetters) || reflectionLetters.length === 0) {
     return undefined;
   }
-  const start = weekStart.trim();
-  const end = weekEnd.trim();
-  if (!start || !end) {
+  const start = typeof weekStart === 'string' ? weekStart.trim() : '';
+  const end = typeof weekEnd === 'string' ? weekEnd.trim() : '';
+  if (!isValidCalendarDate(start) || !isValidCalendarDate(end) || start > end) {
     return undefined;
   }
 
-  const matched = reflectionLetters.filter((letter) => {
-    if (!letter || letter.deletedAt) return false;
-    if (!letter.weekStart || !letter.weekEnd) return false;
-    if (!Array.isArray(letter.observations) || letter.observations.length === 0) return false;
-    return letter.weekStart <= end && letter.weekEnd >= start;
-  });
+  const matched: MatchedReflectionCandidate[] = [];
+  for (const letter of reflectionLetters) {
+    if (!letter || letter.deletedAt) continue;
+    if (typeof letter.weekStart !== 'string' || typeof letter.weekEnd !== 'string') continue;
+    const lStart = letter.weekStart.trim();
+    const lEnd = letter.weekEnd.trim();
+    if (!isValidCalendarDate(lStart) || !isValidCalendarDate(lEnd) || lStart > lEnd) continue;
+    if (!hasNonEmptyObservation(letter)) continue;
+
+    const isExactMatch = lStart === start && lEnd === end;
+    const overlapDays = computeInclusiveOverlapDays(lStart, lEnd, start, end);
+    if (!isExactMatch && overlapDays < MIN_REFLECTION_OVERLAP_DAYS) {
+      continue;
+    }
+
+    matched.push({
+      letter,
+      windowStart: lStart,
+      windowEnd: lEnd,
+      isExactMatch,
+      overlapDays,
+      timestamp: parseLetterTimestamp(letter),
+    });
+  }
 
   if (matched.length === 0) {
     return undefined;
   }
 
   matched.sort((left, right) => {
-    const leftExact = left.weekStart === start && left.weekEnd === end ? 1 : 0;
-    const rightExact = right.weekStart === start && right.weekEnd === end ? 1 : 0;
-    if (leftExact !== rightExact) {
-      return rightExact - leftExact;
+    if (left.isExactMatch !== right.isExactMatch) {
+      return right.isExactMatch ? 1 : -1;
     }
-    return parseLetterTimestamp(right) - parseLetterTimestamp(left);
+    if (left.overlapDays !== right.overlapDays) {
+      return right.overlapDays - left.overlapDays;
+    }
+    return right.timestamp - left.timestamp;
   });
 
-  const latest = matched[0]!;
+  const best = matched[0]!;
+  const latest = best.letter;
   const rawObservations: readonly ReflectionLetter['observations'][number][] = latest.observations;
   const observations = rawObservations
     .filter((obs) => Boolean(obs && typeof obs.text === 'string' && obs.text.trim()))
@@ -79,9 +139,15 @@ export const resolveWeeklyReflectionExportSummary = (
             .filter(Boolean)
             .join('；')
         : '';
+      const dimensionLabel = Object.prototype.hasOwnProperty.call(DIMENSION_LABELS, obs.dimension)
+        ? DIMENSION_LABELS[obs.dimension]
+        : String(obs.dimension);
+      const statusLabel = Object.prototype.hasOwnProperty.call(DATA_STATUS_LABELS, obs.dataStatus)
+        ? DATA_STATUS_LABELS[obs.dataStatus]
+        : String(obs.dataStatus);
       return {
-        dimension: DIMENSION_LABELS[obs.dimension] ?? String(obs.dimension),
-        status: DATA_STATUS_LABELS[obs.dataStatus] ?? String(obs.dataStatus),
+        dimension: dimensionLabel,
+        status: statusLabel,
         text: obs.text.trim(),
         ...(evidenceText ? { evidence: evidenceText } : {}),
       };
@@ -118,5 +184,8 @@ export const resolveWeeklyReflectionExportSummary = (
     observations,
     ...(includeAction ? { action: rawActionTitle, actionAccepted } : {}),
     ...(encouragement ? { encouragement } : {}),
+    windowStart: best.windowStart,
+    windowEnd: best.windowEnd,
+    isExactMatch: best.isExactMatch,
   };
 };

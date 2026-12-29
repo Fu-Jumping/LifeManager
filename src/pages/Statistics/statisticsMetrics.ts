@@ -19,7 +19,7 @@ import {
 import { normalizeFavoriteNameKey } from '../../commands/wellness';
 import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
-import { SLEEP_FACTOR_LABELS } from '../../constants/sleepFactors';
+import { getSleepFactorMeta } from '../../constants/sleepFactors';
 import {
   compareIsoTimestamps,
   isActiveFocusLog,
@@ -625,7 +625,10 @@ export const buildFocusTagDistribution = (logs: FocusLog[]): DistributionPoint[]
   buildWeightedDistribution(
     logs
       .filter((log) => isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0)
-      .map((log) => ({ name: log.tag || '无标签', value: toSafePositiveNumber(log.duration) })),
+      .map((log) => ({
+        name: typeof log.tag === 'string' && log.tag.trim() ? log.tag.trim() : '无标签',
+        value: toSafePositiveNumber(log.duration),
+      })),
   );
 
 export const accumulateFocusMinutesWithMeta = (
@@ -834,13 +837,24 @@ export const buildBedTimeDistribution = (records: SleepRecord[]): Array<{ label:
 export const buildSleepTagFrequency = (records: SleepRecord[]): Array<{ name: string; count: number }> => {
   const byTag = new Map<string, number>();
   records.filter(isActiveSyncEntity).forEach((record) => {
-    new Set(record.tags || []).forEach((tag) => {
-      byTag.set(tag, (byTag.get(tag) ?? 0) + 1);
+    const normalizedTags = new Set<string>();
+    (record.tags || []).forEach((rawTag) => {
+      if (typeof rawTag !== 'string') return;
+      const trimmed = rawTag.trim();
+      if (!trimmed) return;
+      const canonicalId = getSleepFactorMeta(trimmed)?.id ?? trimmed;
+      normalizedTags.add(canonicalId);
+    });
+    normalizedTags.forEach((canonicalId) => {
+      byTag.set(canonicalId, (byTag.get(canonicalId) ?? 0) + 1);
     });
   });
 
   return Array.from(byTag.entries())
-    .map(([tag, count]) => ({ name: SLEEP_FACTOR_LABELS[tag] || tag, count }))
+    .map(([canonicalId, count]) => ({
+      name: getSleepFactorMeta(canonicalId)?.label ?? canonicalId,
+      count,
+    }))
     .sort((a, b) => b.count - a.count);
 };
 
@@ -1535,10 +1549,18 @@ export const buildStatisticsViewModel = ({
     }),
   );
   const foodSourceDistribution = buildDistribution(
-    activeDietRecords.flatMap((record) => (record.tags || []).map((tag) => TAG_LABELS[tag] || tag)),
+    activeDietRecords.flatMap((record) =>
+      (record.tags || []).map((tag) => (
+        Object.prototype.hasOwnProperty.call(TAG_LABELS, tag) ? TAG_LABELS[tag] : tag
+      )),
+    ),
   );
   const feelingDistribution = buildDistribution(
-    activeDietRecords.flatMap((record) => (record.feeling ? [FEELING_LABELS[record.feeling] || record.feeling] : [])),
+    activeDietRecords.flatMap((record) => (
+      record.feeling
+        ? [Object.prototype.hasOwnProperty.call(FEELING_LABELS, record.feeling) ? FEELING_LABELS[record.feeling] : record.feeling]
+        : []
+    )),
   );
 
   const focusDistribution = buildFocusTagDistribution(activeFocusLogs);

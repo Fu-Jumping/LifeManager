@@ -202,4 +202,70 @@ describe('UserOptionsModal export path settings', () => {
     const dangerGroup = dangerTitle.closest('.set-group') as HTMLElement;
     expect(dangerGroup.querySelector('.set-card--danger')).not.toBeNull();
   }, LAZY_TAB_TIMEOUT_MS);
+
+  it('RC-11: calls validateExportDir before saving, rejects invalid/root dirs with error message, and saves normalizedPath when valid', async () => {
+    const validateExportDir = vi
+      .fn()
+      .mockResolvedValueOnce({
+        valid: false,
+        errorCode: 'INVALID_EXPORT_DIR',
+        errorMessage: '不能直接将磁盘根目录（如 D:\\）设为默认导出路径，请新建或选择一个子文件夹',
+      })
+      .mockResolvedValueOnce({
+        valid: true,
+        normalizedPath: 'D:\\Qingzhu\\Exports',
+      });
+    const selectDirectory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        canceled: false,
+        dirPath: 'D:\\',
+        baseDir: 'D:\\',
+        filePaths: [],
+      })
+      .mockResolvedValueOnce({
+        canceled: false,
+        dirPath: 'D:\\Qingzhu\\Exports\\',
+        baseDir: 'D:\\Qingzhu\\Exports\\',
+        filePaths: [],
+      });
+
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      selectDirectory,
+      validateExportDir,
+      getAppVersion: vi.fn(async () => '2.3.0'),
+    };
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="data" />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('tab', { name: /数据与备份/ }));
+    await screen.findByTestId('export-path-display', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
+
+    // 1. Invalid root directory is rejected and NOT saved
+    fireEvent.click(screen.getByRole('button', { name: /选择目录/ }));
+    await waitFor(() => {
+      expect(validateExportDir).toHaveBeenCalledWith('D:\\');
+    });
+    expect(saveSettingsMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('export-path-display')).toHaveTextContent('C:\\Exports');
+    expect(
+      await screen.findByText('不能直接将磁盘根目录（如 D:\\）设为默认导出路径，请新建或选择一个子文件夹'),
+    ).toBeInTheDocument();
+
+    // 2. Valid subdirectory is accepted and saved with normalizedPath
+    fireEvent.click(screen.getByRole('button', { name: /选择目录/ }));
+    await waitFor(() => {
+      expect(validateExportDir).toHaveBeenCalledWith('D:\\Qingzhu\\Exports');
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          general: expect.objectContaining({ exportPath: 'D:\\Qingzhu\\Exports' }),
+        }),
+      );
+      expect(screen.getByTestId('export-path-display')).toHaveTextContent('D:\\Qingzhu\\Exports');
+    });
+  }, LAZY_TAB_TIMEOUT_MS);
 });

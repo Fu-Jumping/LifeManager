@@ -250,9 +250,10 @@ describe('Batch 4B electron regression checks', () => {
     expect(notificationShow).toHaveBeenCalledTimes(2);
   });
 
-  it('LM-169: normalizeImageExportDir rejects NUL/UNC while keeping D:->D:\\ and saveImageToDefaultPath blocks userDataDir', async () => {
-    expect(normalizeImageExportDir('D:')).toBe('D:\\');
-    expect(normalizeImageExportDir('d:')).toBe('d:\\');
+  it('LM-169 / RC-11: normalizeImageExportDir rejects NUL/UNC/drive roots consistently and saveImageToDefaultPath blocks userDataDir', async () => {
+    expect(normalizeImageExportDir('D:')).toBe('');
+    expect(normalizeImageExportDir('d:')).toBe('');
+    expect(normalizeImageExportDir('D:\\')).toBe('');
     expect(normalizeImageExportDir('\\\\server\\share\\dir')).toBe('');
     expect(normalizeImageExportDir('C:\\safe\0bad')).toBe('');
 

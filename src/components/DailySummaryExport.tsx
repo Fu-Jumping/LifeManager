@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import homeV1Assets from '../assets/home-v1/homeV1AssetManifest';
+import { DEFAULT_WATER_GOAL_ML } from '../commands/waterModel';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
@@ -79,6 +80,7 @@ interface DailySummaryExportProps {
   habitStreaks?: Record<string, number>;
   sectionVisibility?: DailySummarySections;
   dayStartHour?: number;
+  dailyQuote?: string;
 }
 
 export type DailySummaryExportPropsForTest = DailySummaryExportProps;
@@ -121,6 +123,23 @@ const estimateLeftWeight = (
   return weight;
 };
 
+const hasMarkdownTable = (markdown: string): boolean => {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const header = lines[i]!.trim();
+    const separator = lines[i + 1]!.trim();
+    if (!header || !header.includes('|') || !separator || !separator.includes('|')) {
+      continue;
+    }
+    const sepBody = separator.replace(/^\|/, '').replace(/\|$/, '');
+    const cells = sepBody.split('|').map((cell) => cell.trim());
+    if (cells.length >= 2 && cells.every((cell) => /^:?-{1,}:?$/.test(cell))) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const estimateJournalWeight = (markdown: string): number => {
   const trimmed = markdown.trim();
   if (!trimmed) return 0;
@@ -133,7 +152,8 @@ const estimateJournalWeight = (markdown: string): number => {
     const boost = block.type === 'h1' ? 1.5 : block.type === 'h2' || block.type === 'h3' ? 1.2 : 1;
     return total + lines * boost;
   }, 0);
-  return 2.0 + Math.min(40, units) * 0.65;
+  const tableBoost = hasMarkdownTable(trimmed) ? 14 : 0;
+  return 2.0 + Math.min(40, units) * 0.65 + tableBoost;
 };
 
 const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
@@ -155,6 +175,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   habitStreaks,
   sectionVisibility,
   dayStartHour = 0,
+  dailyQuote,
 }) => {
   const themeCtx = useTheme();
   const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
@@ -164,7 +185,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     [resolvedTheme, resolvedColorMode],
   );
 
-  const quote = useDailyQuote(date);
+  const hookQuote = useDailyQuote(date);
+  const quote = dailyQuote ?? hookQuote;
   const visibleSections = {
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...sectionVisibility,
@@ -279,6 +301,12 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
         placement: showTomorrowSection ? 'bottom' : 'none',
       };
     }
+    if (hasMarkdownTable(journal)) {
+      return {
+        layout: 'stacked-long-journal',
+        placement: showTomorrowSection ? 'bottom' : 'none',
+      };
+    }
     const leftW = estimateLeftWeight(
       showTasksSection ? displayRegularTasks.length : 0,
       showHabitsSection ? dueHabits.length : 0,
@@ -318,6 +346,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const leftColRef = useRef<HTMLDivElement>(null);
   const rightColRef = useRef<HTMLDivElement>(null);
   const didMeasureRef = useRef(false);
+  const imageWaitTimedOutRef = useRef(false);
   const [imgMeasureTick, setImgMeasureTick] = useState(0);
 
   // 数据变化时重置到初始基准，允许在真实浏览器里重新测量
@@ -337,6 +366,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   useLayoutEffect(() => {
     didMeasureRef.current = false;
+    imageWaitTimedOutRef.current = false;
     setAdaptiveState(initialAdaptiveState);
   }, [initialAdaptiveState, layoutSignature]);
 
@@ -353,26 +383,31 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     const R = rightEl.offsetHeight;
     if (L === 0 && R === 0) return; // jsdom 无真实排版高度
 
-    const pendingImages = [
-      ...Array.from(leftEl.querySelectorAll('img')),
-      ...Array.from(rightEl.querySelectorAll('img')),
-    ].filter((img) => Boolean(img.getAttribute('src')) && !img.complete);
+    const pendingImages = imageWaitTimedOutRef.current
+      ? []
+      : [
+          ...Array.from(leftEl.querySelectorAll('img')),
+          ...Array.from(rightEl.querySelectorAll('img')),
+        ].filter((img) => Boolean(img.getAttribute('src')) && !img.complete);
 
     if (pendingImages.length > 0) {
       let settled = false;
       let remaining = pendingImages.length;
-      const triggerRemeasure = () => {
+      const triggerRemeasure = (timedOut: boolean) => {
         if (settled) return;
         settled = true;
+        if (timedOut) {
+          imageWaitTimedOutRef.current = true;
+        }
         setImgMeasureTick((tick) => tick + 1);
       };
       const onSettle = () => {
         remaining -= 1;
         if (remaining <= 0) {
-          triggerRemeasure();
+          triggerRemeasure(false);
         }
       };
-      const timer = window.setTimeout(triggerRemeasure, 2000);
+      const timer = window.setTimeout(() => triggerRemeasure(true), 2000);
       pendingImages.forEach((img) => {
         img.addEventListener('load', onSettle, { once: true });
         img.addEventListener('error', onSettle, { once: true });
@@ -486,7 +521,13 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 : resolveSleepQualityLabel(sleep.quality)}
             </span>
           </div>
-          {(sleep.tags ?? []).map((tag) => {
+          {Array.from(
+            new Set(
+              (sleep.tags ?? [])
+                .map((tag) => (typeof tag === 'string' ? tag.trim() : ''))
+                .filter(Boolean),
+            ),
+          ).map((tag) => {
             const tagDef = SLEEP_TAGS.find((item) => item.value === tag);
             return (
               <span className="lm-export-sq-tag lm-export-sq-tag--accent" key={tag}>
@@ -501,9 +542,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderDietBand = () => {
     if (!visibleSections.diet) return null;
-    const safeWaterGoal = toSafePositiveNumber(waterRecord?.goal);
+    const rawWaterGoal = toSafePositiveNumber(waterRecord?.goal);
     const safeWaterAmount = toSafeFiniteNonNegative(waterRecord?.amount);
-    const hasWater = Boolean(waterRecord && safeWaterGoal > 0);
+    const hasWater = Boolean(waterRecord && (rawWaterGoal > 0 || safeWaterAmount > 0));
+    const safeWaterGoal = rawWaterGoal > 0 ? rawWaterGoal : DEFAULT_WATER_GOAL_ML;
     const waterPct = hasWater
       ? Math.round((safeWaterAmount / safeWaterGoal) * 100)
       : 0;
@@ -601,9 +643,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       );
     }
 
-    const sessionMeta = activeFocusLogs.length === mergedSessions.length
-      ? `共 ${mergedSessions.length} 个时段`
-      : `共 ${activeFocusLogs.length} 次专注 · 归并为 ${mergedSessions.length} 个连续时段`;
+    const sessionMeta = mergedSessions.length === 0
+      ? `共 ${activeFocusLogs.length} 次专注`
+      : activeFocusLogs.length === mergedSessions.length
+        ? `共 ${mergedSessions.length} 个时段`
+        : `共 ${activeFocusLogs.length} 次专注 · 归并为 ${mergedSessions.length} 个连续时段`;
 
     return (
       <section className="lm-export-section" data-section-id="focus">
@@ -941,7 +985,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     );
   };
 
-  // 第 3 格 KPI 动态联动：习惯开启时展示「习惯打卡」，关闭时切换为「明日计划」避免空 0/0
+  // 第 3 格 KPI 动态联动：习惯开启时展示「习惯打卡」，关闭但明日计划开启时切换为「明日计划」，两者均关闭时隐藏并自适应 3 列
   const thirdKpi = visibleSections.habits
     ? {
         icon: homeV1Assets.cardHabits,
@@ -953,16 +997,18 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           </>
         ),
       }
-    : {
-        icon: homeV1Assets.metricPlans,
-        label: '明日计划',
-        value: (
-          <>
-            {stats.tomorrow}
-            <span className="lm-export-unit">项</span>
-          </>
-        ),
-      };
+    : visibleSections.tomorrowTasks
+      ? {
+          icon: homeV1Assets.metricPlans,
+          label: '明日计划',
+          value: (
+            <>
+              {stats.tomorrow}
+              <span className="lm-export-unit">项</span>
+            </>
+          ),
+        }
+      : null;
 
   const sleepBand = renderSleepBand();
   const dietBand = renderDietBand();
@@ -1002,7 +1048,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
         </div>
       </header>
 
-      <section className="lm-export-kpi-strip" aria-label="今日核心指标">
+      <section
+        className={`lm-export-kpi-strip${thirdKpi ? '' : ' lm-export-kpi-strip--three-col'}`}
+        aria-label="今日核心指标"
+      >
         <div className="lm-export-kpi-cell">
           <img className="lm-export-kpi-cell__icon" src={homeV1Assets.metricFocus} alt="" crossOrigin="anonymous" />
           <div className="lm-export-kpi-cell__copy">
@@ -1022,13 +1071,15 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             </span>
           </div>
         </div>
-        <div className="lm-export-kpi-cell">
-          <img className="lm-export-kpi-cell__icon" src={thirdKpi.icon} alt="" crossOrigin="anonymous" />
-          <div className="lm-export-kpi-cell__copy">
-            <span className="lm-export-kpi-cell__label">{thirdKpi.label}</span>
-            <span className="lm-export-kpi-cell__value">{thirdKpi.value}</span>
+        {thirdKpi ? (
+          <div className="lm-export-kpi-cell">
+            <img className="lm-export-kpi-cell__icon" src={thirdKpi.icon} alt="" crossOrigin="anonymous" />
+            <div className="lm-export-kpi-cell__copy">
+              <span className="lm-export-kpi-cell__label">{thirdKpi.label}</span>
+              <span className="lm-export-kpi-cell__value">{thirdKpi.value}</span>
+            </div>
           </div>
-        </div>
+        ) : null}
         <div className="lm-export-kpi-cell">
           <img className="lm-export-kpi-cell__icon" src={homeV1Assets.metricJournal} alt="" crossOrigin="anonymous" />
           <div className="lm-export-kpi-cell__copy">

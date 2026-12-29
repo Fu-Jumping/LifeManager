@@ -260,9 +260,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData | 'all'; value?: unknown } | undefined;
       if (!detail?.key) return;
       if (!hasLoadedOnceRef.current) return;
+      if (detail.key === 'all') {
+        void fetchDataRef.current();
+        return;
+      }
       if (detail.key === 'settings') {
         fetchSeqRef.current += 1;
         const nextSettings = (
@@ -1150,9 +1154,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     const viewedWeekRange = getWeekRange(currentDate, configuredStartOfWeek);
     const isFirstDayOfWeek = logicalNow.day() === configuredStartOfWeek;
     const isViewingCurrentWeek = viewedWeekRange.start.isSame(currentWeekRange.start, 'day');
-    const targetDate = (isFirstDayOfWeek && isViewingCurrentWeek)
-      ? logicalNow.subtract(1, 'week')
-      : currentDate;
+    const isViewingFutureWeek = viewedWeekRange.start.isAfter(currentWeekRange.start, 'day');
+    const targetDate = isViewingFutureWeek
+      ? (isFirstDayOfWeek ? logicalNow.subtract(1, 'week') : logicalNow)
+      : (isFirstDayOfWeek && isViewingCurrentWeek)
+        ? logicalNow.subtract(1, 'week')
+        : currentDate;
     setWeeklyReviewDate(targetDate);
     setIsReflectionLauncherVisible(true);
   };

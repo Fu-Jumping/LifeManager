@@ -15,7 +15,26 @@ export type SaveImageResult = {
   normalizedDir?: string;
 };
 
+export type ValidateExportDirectoryResult =
+  | { ok: true; normalizedDir: string }
+  | { ok: false; errorCode: string; errorMessage: string; normalizedDir?: string };
+
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+const DRIVE_ROOT_FORBIDDEN_MESSAGE =
+  '不能直接将磁盘根目录（如 D:\\）设为默认导出路径，请新建或选择一个子文件夹';
+
+const isDriveOrFilesystemRoot = (targetPath: string): boolean => {
+  const trimmed = targetPath.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^[a-zA-Z]:[\\/]*$/.test(trimmed) || /^[\\/]+$/.test(trimmed)) {
+    return true;
+  }
+  const resolved = path.resolve(trimmed);
+  const parsed = path.parse(resolved);
+  return parsed.root.toLowerCase() === resolved.toLowerCase();
+};
 
 // ~52MB decoded image; guards the renderer -> main IPC payload size.
 export const MAX_SAVE_IMAGE_BASE64_LENGTH = 70 * 1024 * 1024;
@@ -25,7 +44,8 @@ export const normalizeSavedImageExtension = (filePath: string) => {
   if (parsed.ext && parsed.ext.toLowerCase() === '.png') {
     return filePath;
   }
-  const stem = parsed.ext ? parsed.name : parsed.base;
+  const hasRecognizedImageExt = Boolean(parsed.ext) && IMAGE_EXTENSIONS.has(parsed.ext.toLowerCase());
+  const stem = hasRecognizedImageExt ? parsed.name : parsed.base;
   const baseCandidate = path.join(parsed.dir, `${stem}.png`);
   if (!fs.existsSync(baseCandidate)) {
     return baseCandidate;
@@ -50,14 +70,17 @@ export const normalizeImageExportDir = (
   if (trimmed.includes('\0') || isUncOrNetworkPath(trimmed)) {
     return '';
   }
-  if (/^[a-zA-Z]:$/.test(trimmed)) {
-    return `${trimmed}\\`;
+  if (/^[a-zA-Z]:[\\/]*$/.test(trimmed)) {
+    return '';
   }
   if (!path.isAbsolute(trimmed)) {
     return '';
   }
   const hasTrailingSeparator = /[\\/]+$/.test(trimmed);
   let dir = path.resolve(trimmed);
+  if (isDriveOrFilesystemRoot(dir)) {
+    return '';
+  }
   if (options?.treatAsDirectory || hasTrailingSeparator) {
     return dir;
   }
@@ -71,6 +94,9 @@ export const normalizeImageExportDir = (
   const ext = path.extname(dir).toLowerCase();
   if (ext && IMAGE_EXTENSIONS.has(ext)) {
     dir = path.dirname(dir);
+    if (isDriveOrFilesystemRoot(dir)) {
+      return '';
+    }
   }
   return dir;
 };
@@ -224,18 +250,26 @@ const mapSaveImageWriteError = (
   };
 };
 
-const writeAvailablePngImageExclusive = async (
-  dir: string,
-  fileName: string,
-  buffer: Buffer,
-  maxAttempts = MAX_IMAGE_COLLISION_ATTEMPTS,
-): Promise<string> => {
-  const parsed = sanitizeExportFileName(fileName);
-  const outputExt = '.png';
+const HARDLINK_UNSUPPORTED_ERROR_CODES = new Set([
+  'EXDEV',
+  'EPERM',
+  'ENOSYS',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+  'EROFS',
+  'EINVAL',
+]);
 
-  for (let index = 1; index <= maxAttempts; index += 1) {
+const writeAvailablePngImageWithWxFallback = async (
+  dir: string,
+  parsedName: string,
+  buffer: Buffer,
+  startIndex: number,
+  maxAttempts: number,
+): Promise<string> => {
+  for (let index = startIndex; index <= maxAttempts; index += 1) {
     const suffix = index === 1 ? '' : ` (${index})`;
-    const candidate = path.join(dir, `${parsed.name}${suffix}${outputExt}`);
+    const candidate = path.join(dir, `${parsedName}${suffix}.png`);
 
     let handle: fs.promises.FileHandle;
     try {
@@ -265,6 +299,68 @@ const writeAvailablePngImageExclusive = async (
   }
 
   throw new Error('目标目录同名导出图片过多，请清理目录或更换文件名后重试');
+};
+
+const writeAvailablePngImageExclusive = async (
+  dir: string,
+  fileName: string,
+  buffer: Buffer,
+  maxAttempts = MAX_IMAGE_COLLISION_ATTEMPTS,
+): Promise<string> => {
+  const parsed = sanitizeExportFileName(fileName);
+  const tmpPath = path.join(dir, `.lm-${randomBytes(6).toString('hex')}.tmp`);
+
+  let tmpHandle: fs.promises.FileHandle;
+  try {
+    tmpHandle = await fs.promises.open(tmpPath, 'wx');
+  } catch (openError) {
+    throw Object.assign(openError instanceof Error ? openError : new Error(String(openError)), {
+      targetFilePath: tmpPath,
+    });
+  }
+
+  let tmpClosed = false;
+  try {
+    await tmpHandle.writeFile(buffer);
+    await tmpHandle.datasync?.().catch(() => undefined);
+    await tmpHandle.close();
+    tmpClosed = true;
+
+    for (let index = 1; index <= maxAttempts; index += 1) {
+      const suffix = index === 1 ? '' : ` (${index})`;
+      const candidate = path.join(dir, `${parsed.name}${suffix}.png`);
+
+      try {
+        await fs.promises.link(tmpPath, candidate);
+        return candidate;
+      } catch (linkError) {
+        const code = (linkError as NodeJS.ErrnoException | null)?.code;
+        if (code === 'EEXIST') {
+          continue;
+        }
+        if (code && HARDLINK_UNSUPPORTED_ERROR_CODES.has(code)) {
+          await fs.promises.unlink(tmpPath).catch(() => undefined);
+          return await writeAvailablePngImageWithWxFallback(
+            dir,
+            parsed.name,
+            buffer,
+            index,
+            maxAttempts,
+          );
+        }
+        throw Object.assign(linkError instanceof Error ? linkError : new Error(String(linkError)), {
+          targetFilePath: candidate,
+        });
+      }
+    }
+
+    throw new Error('目标目录同名导出图片过多，请清理目录或更换文件名后重试');
+  } finally {
+    if (!tmpClosed) {
+      await tmpHandle.close().catch(() => undefined);
+    }
+    await fs.promises.unlink(tmpPath).catch(() => undefined);
+  }
 };
 
 let saveImageQueue: Promise<unknown> = Promise.resolve();
@@ -298,27 +394,51 @@ const isBlockedExportDirectory = (
   });
 };
 
-export const saveImageToDefaultPath = ({
-  data,
-  fileName,
-  defaultPath,
-  userDataDir,
-}: {
-  data: string;
-  fileName: string;
-  defaultPath: string;
-  userDataDir?: string;
-}): Promise<SaveImageResult> => enqueueSaveImage(async () => {
-  const dir = normalizeImageExportDir(defaultPath, { treatAsDirectory: true });
-  if (!dir || isBlockedExportDirectory(dir, userDataDir)) {
-    const errorMessage = '导出路径必须是有效的绝对文件夹路径，且不能指向系统或应用内部目录，请重新设置后重试';
+export const validateExportDirectory = async (
+  dirPath: string,
+  options?: { userDataDir?: string; checkWritable?: boolean },
+): Promise<ValidateExportDirectoryResult> => {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) {
     return {
-      canceled: true,
-      success: false,
-      error: errorMessage,
+      ok: false,
       errorCode: 'INVALID_EXPORT_DIR',
-      errorMessage,
-      normalizedDir: dir && !isBlockedExportDirectory(dir, userDataDir) ? dir : '',
+      errorMessage: '导出路径必须是有效的绝对文件夹路径，且不能指向系统或应用内部目录，请重新设置后重试',
+      normalizedDir: '',
+    };
+  }
+  const trimmed = dirPath.trim();
+  if (trimmed.includes('\0') || isUncOrNetworkPath(trimmed)) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_EXPORT_DIR',
+      errorMessage: '不支持将网络共享路径或包含非法字符的路径设为默认导出路径，请选择本地文件夹',
+      normalizedDir: '',
+    };
+  }
+  if (/^[a-zA-Z]:[\\/]*$/.test(trimmed) || /^[\\/]+$/.test(trimmed)) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_EXPORT_DIR',
+      errorMessage: DRIVE_ROOT_FORBIDDEN_MESSAGE,
+      normalizedDir: '',
+    };
+  }
+  if (path.isAbsolute(trimmed) && isDriveOrFilesystemRoot(trimmed)) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_EXPORT_DIR',
+      errorMessage: DRIVE_ROOT_FORBIDDEN_MESSAGE,
+      normalizedDir: '',
+    };
+  }
+
+  const dir = normalizeImageExportDir(trimmed, { treatAsDirectory: true });
+  if (!dir || isBlockedExportDirectory(dir, options?.userDataDir)) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_EXPORT_DIR',
+      errorMessage: '导出路径必须是有效的绝对文件夹路径，且不能指向系统或应用内部目录，请重新设置后重试',
+      normalizedDir: dir && !isBlockedExportDirectory(dir, options?.userDataDir) ? dir : '',
     };
   }
 
@@ -335,9 +455,7 @@ export const saveImageToDefaultPath = ({
           ? '导出路径不存在，请重新设置后重试'
           : '导出路径不可访问，请重新设置后重试';
     return {
-      canceled: true,
-      success: false,
-      error: errorMessage,
+      ok: false,
       errorCode,
       errorMessage,
       normalizedDir: dir,
@@ -345,69 +463,98 @@ export const saveImageToDefaultPath = ({
   }
 
   if (!stat.isDirectory()) {
-    const errorMessage = '导出路径必须是文件夹，请重新设置后重试';
     return {
-      canceled: true,
-      success: false,
-      error: errorMessage,
+      ok: false,
       errorCode: 'ENOTDIR',
-      errorMessage,
+      errorMessage: '导出路径必须是文件夹，请重新设置后重试',
       normalizedDir: dir,
     };
   }
 
   try {
     const realDir = await fs.promises.realpath(dir);
-    if (isBlockedExportDirectory(realDir, userDataDir)) {
-      const errorMessage = '导出路径指向系统或应用内部目录，已拒绝写入';
+    if (isDriveOrFilesystemRoot(realDir)) {
       return {
-        canceled: true,
-        success: false,
-        error: errorMessage,
+        ok: false,
         errorCode: 'INVALID_EXPORT_DIR',
-        errorMessage,
+        errorMessage: DRIVE_ROOT_FORBIDDEN_MESSAGE,
+        normalizedDir: '',
+      };
+    }
+    if (isBlockedExportDirectory(realDir, options?.userDataDir)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_EXPORT_DIR',
+        errorMessage: '导出路径指向系统或应用内部目录，已拒绝写入',
         normalizedDir: '',
       };
     }
   } catch {
-    const errorMessage = '导出路径不可访问，请重新设置后重试';
     return {
-      canceled: true,
-      success: false,
-      error: errorMessage,
+      ok: false,
       errorCode: 'STAT_FAILED',
-      errorMessage,
+      errorMessage: '导出路径不可访问，请重新设置后重试',
       normalizedDir: dir,
     };
   }
 
-  const probePath = path.join(
-    dir,
-    `.lm-p-${randomBytes(4).toString('hex')}.tmp`,
-  );
-  try {
-    const probeHandle = await fs.promises.open(probePath, 'wx');
+  if (options?.checkWritable !== false) {
+    const probePath = path.join(
+      dir,
+      `.lm-p-${randomBytes(4).toString('hex')}.tmp`,
+    );
     try {
-      await probeHandle.close();
-    } finally {
-      await fs.promises.unlink(probePath).catch(() => undefined);
+      const probeHandle = await fs.promises.open(probePath, 'wx');
+      try {
+        await probeHandle.close();
+      } finally {
+        await fs.promises.unlink(probePath).catch(() => undefined);
+      }
+    } catch (error) {
+      const mapped = mapSaveImageWriteError(error, probePath);
+      const errorMessage =
+        mapped.errorCode === 'EACCES' || mapped.errorCode === 'EPERM' || mapped.errorCode === 'EROFS'
+          ? '导出路径不可写，请重新设置后重试'
+          : mapped.errorMessage;
+      return {
+        ok: false,
+        errorCode: mapped.errorCode,
+        errorMessage,
+        normalizedDir: dir,
+      };
     }
-  } catch (error) {
-    const mapped = mapSaveImageWriteError(error, probePath);
-    const errorMessage =
-      mapped.errorCode === 'EACCES' || mapped.errorCode === 'EPERM' || mapped.errorCode === 'EROFS'
-        ? '导出路径不可写，请重新设置后重试'
-        : mapped.errorMessage;
+  }
+
+  return { ok: true, normalizedDir: dir };
+};
+
+export const saveImageToDefaultPath = ({
+  data,
+  fileName,
+  defaultPath,
+  userDataDir,
+}: {
+  data: string;
+  fileName: string;
+  defaultPath: string;
+  userDataDir?: string;
+}): Promise<SaveImageResult> => enqueueSaveImage(async () => {
+  const validation = await validateExportDirectory(defaultPath, {
+    userDataDir,
+    checkWritable: true,
+  });
+  if (!validation.ok) {
     return {
       canceled: true,
       success: false,
-      error: errorMessage,
-      errorCode: mapped.errorCode,
-      errorMessage,
-      normalizedDir: dir,
+      error: validation.errorMessage,
+      errorCode: validation.errorCode,
+      errorMessage: validation.errorMessage,
+      normalizedDir: validation.normalizedDir ?? '',
     };
   }
 
+  const dir = validation.normalizedDir;
   try {
     const buffer = decodeValidatedPngDataUrl(data);
     const filePath = await writeAvailablePngImageExclusive(dir, fileName, buffer);
