@@ -164,6 +164,7 @@ export interface UseAIChatSessionStoreOptions {
   defaultInspectorOpen?: boolean;
   bridgeCallbacksRef?: { current: SessionStoreBridgeCallbacks | null };
   narrowOverlayRef?: { current: boolean };
+  sidebarOverlayRef?: { current: boolean };
   onWriteFeedback?: (feedback: { type: 'success' | 'error'; text: string } | null) => void;
 }
 
@@ -2315,6 +2316,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     writeAIChatSidebarCollapsed(false);
   }, []);
 
+  const setSidebarWideOpen = useCallback((nextOpen: boolean) => {
+    if (nextOpen && latestRef.current.options.narrowOverlayRef?.current) {
+      dispatch({ type: 'CLOSE_INSPECTOR' });
+    }
+    dispatch({ type: 'SET_SIDEBAR_OPEN', open: nextOpen });
+    writeAIChatSidebarCollapsed(!nextOpen);
+  }, []);
+
   const closeSidebarTransient = useCallback(() => {
     dispatch({ type: 'SET_SIDEBAR_OPEN', open: false });
   }, []);
@@ -3614,14 +3623,20 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   }, [emitSurfaceSync, persistSessionPatch]);
 
   const openInspector = useCallback((selection: AIInspectorSelection) => {
-    if (latestRef.current.options.narrowOverlayRef?.current) {
+    if (
+      latestRef.current.options.narrowOverlayRef?.current
+      && !latestRef.current.options.sidebarOverlayRef?.current
+    ) {
       dispatch({ type: 'SET_SIDEBAR_OPEN', open: false });
     }
     dispatch({ type: 'OPEN_INSPECTOR', selection });
   }, []);
 
   const selectInspectorTab = useCallback((tab: AIInspectorTab) => {
-    if (latestRef.current.options.narrowOverlayRef?.current) {
+    if (
+      latestRef.current.options.narrowOverlayRef?.current
+      && !latestRef.current.options.sidebarOverlayRef?.current
+    ) {
       dispatch({ type: 'SET_SIDEBAR_OPEN', open: false });
     }
     dispatch({ type: 'SELECT_INSPECTOR_TAB', tab });
@@ -3721,6 +3736,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     handleEditUserMessage,
     handleToggleSidebar,
     openSidebar,
+    setSidebarWideOpen,
     closeSidebarTransient,
     handleSelectConversation,
     handleNewConversation,

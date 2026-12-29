@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App, Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { DSButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
@@ -31,6 +31,7 @@ import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/ou
 import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath, normalizePathKey } from '../Notes/utils/path';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { copyTextSafely } from '../../utils/clipboard';
@@ -198,21 +199,44 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [isMissingTodayModalOpen, setIsMissingTodayModalOpen] = useState(false);
   const [isCreatingTodayJournal, setIsCreatingTodayJournal] = useState(false);
   const [isTodayActionPending, setIsTodayActionPending] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSharedSidebarCollapsed());
-  const [isOutlineOpen, setIsOutlineOpen] = useState(() => readSharedOutlineOpen());
+  const [isNarrowStage, setIsNarrowStage] = useState(false);
+  const handleWideSidebarOpenChange = useCallback((nextOpen: boolean) => {
+    writeSharedSidebarCollapsed(!nextOpen);
+  }, []);
+  const handleWideOutlineOpenChange = useCallback((nextOpen: boolean) => {
+    writeSharedOutlineOpen(nextOpen);
+  }, []);
+  const sidebarRail = useResponsiveRailState({
+    isNarrow: isNarrowStage,
+    defaultWideOpen: () => !readSharedSidebarCollapsed(),
+    onWideOpenChange: handleWideSidebarOpenChange,
+  });
+  const outlineRail = useResponsiveRailState({
+    isNarrow: isNarrowStage,
+    defaultWideOpen: () => readSharedOutlineOpen(),
+    onWideOpenChange: handleWideOutlineOpenChange,
+  });
+  const {
+    open: sidebarRailOpen,
+    setOpen: setSidebarRailOpen,
+    closeNarrow: closeSidebarNarrow,
+  } = sidebarRail;
+  const {
+    open: isOutlineOpen,
+    setOpen: setOutlineRailOpen,
+    closeNarrow: closeOutlineNarrow,
+  } = outlineRail;
+  const isSidebarCollapsed = !sidebarRailOpen;
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeMoodFilter, setActiveMoodFilter] = useState<'all' | JournalMood>('all');
   const [sidebarWidth, setSidebarWidth] = useState(() => readSharedSidebarWidth());
   const [stageWidth, setStageWidth] = useState(0);
-  const [isNarrowStage, setIsNarrowStage] = useState(false);
   const [fontFamily, setFontFamily] = useState<WorkspaceFontFamily>(() => readSharedFontFamily());
   const [fontSize, setFontSize] = useState<WorkspaceFontSize>(() => readSharedFontSize());
   const [editorDisplayMode, setEditorDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageWidthRef = useRef(0);
   const showOutlineRailRef = useRef(false);
-  const wasNarrowRef = useRef<boolean | null>(null);
-  const skipNextCollapsedPersistRef = useRef(false);
   const emptyBodyNoticeShownForRef = useRef<string | null>(null);
   const sidebarWidthRef = useRef(sidebarWidth);
   const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
@@ -256,18 +280,6 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   }, [sidebarWidth]);
 
   useEffect(() => {
-    if (skipNextCollapsedPersistRef.current) {
-      skipNextCollapsedPersistRef.current = false;
-      return;
-    }
-    writeSharedSidebarCollapsed(isSidebarCollapsed);
-  }, [isSidebarCollapsed]);
-
-  useEffect(() => {
-    writeSharedOutlineOpen(isOutlineOpen);
-  }, [isOutlineOpen]);
-
-  useEffect(() => {
     writeSharedFontFamily(fontFamily);
   }, [fontFamily]);
 
@@ -275,25 +287,23 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     writeSharedFontSize(fontSize);
   }, [fontSize]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
+    const readShellWidth = () => {
+      const rectWidth = shell.getBoundingClientRect().width;
+      return rectWidth > 0 ? rectWidth : shell.clientWidth;
+    };
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
       stageWidthRef.current = width;
       setStageWidth((prev) => (prev === width ? prev : width));
-      const narrow = width < 1060;
-      setIsNarrowStage(narrow);
-      if (narrow && wasNarrowRef.current !== true) {
-        skipNextCollapsedPersistRef.current = true;
-        setIsSidebarCollapsed(true);
-      }
-      wasNarrowRef.current = narrow;
+      setIsNarrowStage(width < 1060);
     };
-    syncNarrow(shell.clientWidth);
+    syncNarrow(readShellWidth());
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect?.width ?? shell.clientWidth;
+      const width = entries[0]?.contentRect?.width ?? readShellWidth();
       syncNarrow(width);
     });
     observer.observe(shell);
@@ -302,9 +312,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   const setSidebarCollapsed = (nextCollapsed: boolean) => {
     if (!nextCollapsed && isNarrowStage) {
-      setIsOutlineOpen(false);
+      closeOutlineNarrow();
     }
-    setIsSidebarCollapsed(nextCollapsed);
+    setSidebarRailOpen(!nextCollapsed);
   };
 
   useEffect(() => {
@@ -316,13 +326,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         if (hasVisibleAntdOverlay()) return;
         event.preventDefault();
         event.stopPropagation();
-        setIsSidebarCollapsed(true);
-        setIsOutlineOpen(false);
+        closeSidebarNarrow();
+        closeOutlineNarrow();
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [activeFile, isNarrowStage, isOutlineOpen, isSidebarCollapsed]);
+  }, [activeFile, closeOutlineNarrow, closeSidebarNarrow, isNarrowStage, isOutlineOpen, isSidebarCollapsed]);
 
   useEffect(() => {
     const handleQuickSearch = (event: KeyboardEvent) => {
@@ -330,14 +340,14 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       if (event.defaultPrevented || event.repeat || hasVisibleAntdOverlay()) return;
       event.preventDefault();
       if (isNarrowStage) {
-        setIsOutlineOpen(false);
+        closeOutlineNarrow();
       }
-      setIsSidebarCollapsed(false);
+      setSidebarRailOpen(true);
       setIsSearchOpen(true);
     };
     window.addEventListener('keydown', handleQuickSearch);
     return () => window.removeEventListener('keydown', handleQuickSearch);
-  }, [isNarrowStage]);
+  }, [closeOutlineNarrow, isNarrowStage, setSidebarRailOpen]);
 
   useEffect(() => {
     const handleDisplayModeChanged = (event: Event) => {
@@ -917,9 +927,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       if (!activeFile) return;
       const nextOutline = !isOutlineOpen;
       if (nextOutline && isNarrowStage) {
-        setSidebarCollapsed(true);
+        closeSidebarNarrow();
       }
-      setIsOutlineOpen(nextOutline);
+      setOutlineRailOpen(nextOutline);
       return;
     }
     if (key === 'font-sans') {
@@ -1194,10 +1204,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           aria-label={showOutlineRail ? '收起日记大纲或目录' : '收起日记目录'}
           hidden={!showNarrowBackdrop}
           onClick={() => {
-            setSidebarCollapsed(true);
-            if (isNarrowStage) {
-              setIsOutlineOpen(false);
-            }
+            closeSidebarNarrow();
+            closeOutlineNarrow();
           }}
         />
         <aside
@@ -1641,7 +1649,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             documentKey={activeFile}
             markdown={fileContent}
             onSelectHeading={handleOutlineSelect}
-            onClose={() => setIsOutlineOpen(false)}
+            onClose={() => setOutlineRailOpen(false)}
             updatedText={formatJournalUpdatedAt(activeMeta?.updatedAt, dbSnapshot?.settings)
               ?? (saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '未保存' : '已更新到每日总结')}
           />

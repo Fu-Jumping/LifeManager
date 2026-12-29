@@ -135,6 +135,7 @@ export const useFocusZenAndShortcuts = (
   const manualExpandDuringRunRef = React.useRef(false);
   const preferredWideOpenRef = React.useRef(true);
   const isNarrowRef = React.useRef(initialNarrow);
+  const hasMeasuredShellRef = React.useRef(false);
   const runStateRef = React.useRef({ hasStarted, isActive });
   const stateRef = React.useRef({ leftOpen: !initialNarrow, railWake: false, zenAuto: false, immersive });
 
@@ -175,11 +176,13 @@ export const useFocusZenAndShortcuts = (
     const applyResponsiveRail = () => {
       const nextNarrow = readShellWidth(shellEl?.current ?? null) < NARROW_COLLAPSE_VIEWPORT;
       const wasNarrow = isNarrowRef.current;
+      const isFirstMeasurement = !hasMeasuredShellRef.current;
+      hasMeasuredShellRef.current = true;
       isNarrowRef.current = nextNarrow;
       setIsNarrow((prev) => (prev === nextNarrow ? prev : nextNarrow));
 
-      if (nextNarrow && (!wasNarrow || stateRef.current.leftOpen)) {
-        if (!wasNarrow && !stateRef.current.zenAuto) {
+      if (nextNarrow && (!wasNarrow || isFirstMeasurement)) {
+        if (!wasNarrow && !isFirstMeasurement && !stateRef.current.zenAuto) {
           preferredWideOpenRef.current = stateRef.current.leftOpen;
         }
         stateRef.current = {

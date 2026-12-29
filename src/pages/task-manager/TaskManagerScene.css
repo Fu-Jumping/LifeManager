@@ -152,12 +152,8 @@
   position: absolute;
   inset: 0;
   z-index: 15;
-  background: rgba(43, 37, 30, 0.16);
+  background: var(--lm-rail-backdrop);
   cursor: pointer;
-}
-
-html[data-color-mode='dark'] .task-manager-rail-backdrop {
-  background: rgba(0, 0, 0, 0.32);
 }
 
 .task-manager-left-rail__drawer-head {
@@ -3322,12 +3318,8 @@ html[data-color-mode='dark'] .task-manager-rail-backdrop {
     position: absolute;
     inset: 0;
     z-index: 17;
-    background: rgba(43, 37, 30, 0.14);
+    background: var(--lm-rail-backdrop);
     cursor: pointer;
-  }
-
-  html[data-color-mode='dark'] .task-manager-inspector-backdrop {
-    background: rgba(0, 0, 0, 0.28);
   }
 
   .task-manager-right-inspector {

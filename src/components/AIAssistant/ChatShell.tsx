@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   CSSProperties,
   KeyboardEvent as ReactKeyboardEvent,
@@ -44,6 +44,8 @@ export interface ChatShellProps {
   onTransientCloseSidebar?: () => void;
   /** 通知父层当前是否处于左右栏互斥的窄工作台态（< 960px）。 */
   onNarrowOverlayChange?: (isNarrowMutex: boolean) => void;
+  /** 通知父层当前是否处于左会话栏覆盖抽屉态（<= 760px）。 */
+  onSidebarOverlayChange?: (isSidebarOverlay: boolean) => void;
   /** 输入区弹层打开状态：开启时给弹层计算避让澄清坞的安全距离。 */
   composerPopoverOpen?: boolean;
   /** 顶栏下方反馈/撤销/跨日提示条插槽。 */
@@ -115,6 +117,7 @@ export const ChatShell = ({
   onCloseInspector,
   onTransientCloseSidebar,
   onNarrowOverlayChange,
+  onSidebarOverlayChange,
   composerPopoverOpen = false,
   notices,
   stream,
@@ -156,6 +159,9 @@ export const ChatShell = ({
   const isNarrowMutex =
     surfaceMode !== 'drawer'
     && (bodyWidth > 0 ? bodyWidth < INSPECTOR_OVERLAY_MAX_WIDTH : isNarrowOverlay || isInspectorOverlayMedia);
+  const isSidebarOverlay =
+    surfaceMode !== 'drawer'
+    && (bodyWidth > 0 ? bodyWidth <= BOTH_OVERLAY_MAX_WIDTH : isNarrowOverlay);
 
   const overlayMode: 'none' | 'inspector' | 'both' =
     surfaceMode === 'drawer'
@@ -172,9 +178,13 @@ export const ChatShell = ({
             ? 'inspector'
             : 'none';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onNarrowOverlayChange?.(isNarrowMutex);
   }, [isNarrowMutex, onNarrowOverlayChange]);
+
+  useLayoutEffect(() => {
+    onSidebarOverlayChange?.(isSidebarOverlay);
+  }, [isSidebarOverlay, onSidebarOverlayChange]);
 
   useEffect(() => {
     if (bodyWidth <= 0 || !isNarrowMutex || !isLeftVisible || !inspectorOpen) {
@@ -240,7 +250,7 @@ export const ChatShell = ({
     return undefined;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const bodyEl = bodyRef.current;
     if (!bodyEl) {
       return;

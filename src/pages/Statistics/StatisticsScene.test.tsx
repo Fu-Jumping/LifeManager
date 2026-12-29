@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -1077,6 +1077,85 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     expect(statCss).toMatch(/\.stat-habit-cell\s*\{[^}]*max-inline-size:\s*28px;/s);
     expect(statCss).toMatch(/\.stat-habit-cell\s*\{[^}]*justify-self:\s*center;/s);
     expect(statCss).toMatch(/\.stat-shell \.stat-heat-footer\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  });
+
+  it('preserves wide-screen left rail preference across narrow (<1100px) resize round-trip', () => {
+    const observers: Array<{ callback: ResizeObserverCallback }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    let currentWidth = 1280;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockStatRect() {
+      if (this.getAttribute?.('data-testid') === 'stat-shell') {
+        return {
+          x: 0, y: 0, top: 0, bottom: 800, left: 0, right: currentWidth, width: currentWidth, height: 800, toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+    globalThis.ResizeObserver = class {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push({ callback });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      renderScene({
+        data: createDb(),
+        rangeType: 'week',
+        dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      });
+      const toggle = screen.getByRole('button', { name: '切换统计维度栏' });
+      const backdrop = screen.getByTestId('stat-rail-backdrop');
+
+      // 宽屏默认展开 -> 缩窄 -> 自动折叠；拉回宽屏 -> 自动恢复展开
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      currentWidth = 960;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 960 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(backdrop).toHaveAttribute('hidden');
+
+      currentWidth = 1280;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 1280 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+      // 宽屏主动收起 -> 缩窄 -> 窄屏手动打开抽屉 -> 拉回宽屏 -> 必须保持收起
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      currentWidth = 960;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 960 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(backdrop).not.toHaveAttribute('hidden');
+
+      currentWidth = 1280;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 1280 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(backdrop).toHaveAttribute('hidden');
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+    }
   });
 });
 

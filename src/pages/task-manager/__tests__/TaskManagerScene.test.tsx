@@ -1377,4 +1377,86 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(onShowCompletedChange).toHaveBeenCalledWith(false);
     expect(onProjectStatusFilterChange).toHaveBeenCalledWith(null);
   });
+
+  it('auto-collapses inspector when shrinking below 1340px, lets user reopen the same task, and restores on widen', () => {
+    const observers: Array<{ callback: ResizeObserverCallback }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    let currentWidth = 1440;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockTmRect() {
+      if (this.getAttribute?.('data-testid') === 'task-manager-stage') {
+        return {
+          x: 0, y: 0, top: 0, bottom: 900, left: 0, right: currentWidth, width: currentWidth, height: 900, toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+    globalThis.ResizeObserver = class {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push({ callback });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const task = buildTask({ id: 'inspect-narrow-1', title: '窄窗自动收起任务', planDate: '2026-06-20' });
+      const onViewTask = vi.fn();
+      const { container } = renderSceneWithProps(
+        {
+          selectedTask: task,
+          onViewTask,
+          onCloseInspector: vi.fn(),
+        },
+        [task],
+      );
+      const panel = container.querySelector('.task-manager-view-panel');
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      expect(screen.getByTestId('task-manager-inspector-backdrop')).toBeInTheDocument();
+
+      // 宽屏 (1440) -> 窄屏 (1200 < 1340)：自动折叠右栏并隐藏遮罩
+      currentWidth = 1200;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(panel).toHaveAttribute('data-inspector-open', 'false');
+      expect(screen.queryByTestId('task-manager-inspector-backdrop')).not.toBeInTheDocument();
+
+      // 窄屏再次点击同一任务，应当解除抑制并重新以浮层打开
+      fireEvent.click(screen.getByText('窄窗自动收起任务'));
+      expect(onViewTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'inspect-narrow-1' }));
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      expect(screen.getByTestId('task-manager-inspector-backdrop')).toBeInTheDocument();
+
+      // 再次宽->窄后直接拉回 1440px，自动恢复右栏展开
+      currentWidth = 1440;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 1440 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      currentWidth = 1200;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(panel).toHaveAttribute('data-inspector-open', 'false');
+      currentWidth = 1440;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 1440 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+    }
+  });
 });

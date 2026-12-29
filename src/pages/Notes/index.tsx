@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Suspense } from 'react';
 import { useCallback } from 'react';
 import { App, Dropdown, Form, Modal, message } from 'antd';
@@ -22,6 +22,7 @@ import NotesOutlineRail from './components/Outline/NotesOutlineRail';
 import { scrollToOutlineHeading, type NotesOutlineItem } from './utils/outline';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { copyTextSafely } from '../../utils/clipboard';
 import { safeLocalStorageSetItem } from '../../utils/storage';
 import { useFileSystem } from './hooks/useFileSystem';
@@ -349,10 +350,36 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [browsingExpandedKeys, setBrowsingExpandedKeys] = useState<React.Key[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(() => readSharedSidebarWidth());
   const [stageWidth, setStageWidth] = useState(0);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSharedSidebarCollapsed());
+  const [isNarrowStage, setIsNarrowStage] = useState(false);
+  const handleWideSidebarOpenChange = useCallback((nextOpen: boolean) => {
+    writeSharedSidebarCollapsed(!nextOpen);
+  }, []);
+  const handleWideOutlineOpenChange = useCallback((nextOpen: boolean) => {
+    writeSharedOutlineOpen(nextOpen);
+  }, []);
+  const sidebarRail = useResponsiveRailState({
+    isNarrow: isNarrowStage,
+    defaultWideOpen: () => !readSharedSidebarCollapsed(),
+    onWideOpenChange: handleWideSidebarOpenChange,
+  });
+  const outlineRail = useResponsiveRailState({
+    isNarrow: isNarrowStage,
+    defaultWideOpen: () => readSharedOutlineOpen(),
+    onWideOpenChange: handleWideOutlineOpenChange,
+  });
+  const {
+    open: sidebarRailOpen,
+    setOpen: setSidebarRailOpen,
+    closeNarrow: closeSidebarNarrow,
+  } = sidebarRail;
+  const {
+    open: isOutlineOpen,
+    setOpen: setOutlineRailOpen,
+    closeNarrow: closeOutlineNarrow,
+  } = outlineRail;
+  const isSidebarCollapsed = !sidebarRailOpen;
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
   const [workspacePanelStyle, setWorkspacePanelStyle] = useState<React.CSSProperties | null>(null);
-  const [isOutlineOpen, setIsOutlineOpen] = useState(() => readSharedOutlineOpen());
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [sortBy, setSortBy] = useState<'time' | 'name'>('time');
   const [starredOnly, setStarredOnly] = useState(false);
@@ -375,15 +402,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [tagInput, setTagInput] = useState('');
   const [isCreatingFolderInline, setIsCreatingFolderInline] = useState(false);
   const [inlineFolderName, setInlineFolderName] = useState('');
-  const [isNarrowStage, setIsNarrowStage] = useState(false);
   const [isTreeRootDropOver, setIsTreeRootDropOver] = useState(false);
   const treeScrollbar = useTransientScrollbar();
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageWidthRef = useRef(0);
   const showOutlineRailRef = useRef(false);
-  const wasNarrowRef = useRef<boolean | null>(null);
-  const skipNextCollapsedPersistRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspacePanelRef = useRef<HTMLDivElement | null>(null);
@@ -766,18 +790,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [sidebarWidth]);
 
   useEffect(() => {
-    if (skipNextCollapsedPersistRef.current) {
-      skipNextCollapsedPersistRef.current = false;
-      return;
-    }
-    writeSharedSidebarCollapsed(isSidebarCollapsed);
-  }, [isSidebarCollapsed]);
-
-  useEffect(() => {
-    writeSharedOutlineOpen(isOutlineOpen);
-  }, [isOutlineOpen]);
-
-  useEffect(() => {
     writeSharedFontFamily(fontFamily);
   }, [fontFamily]);
 
@@ -978,12 +990,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (event.defaultPrevented || event.repeat || hasVisibleAntdOverlay()) return;
       event.preventDefault();
       setIsWorkspacePanelOpen(false);
-      setIsSidebarCollapsed(false);
+      if (isNarrowStage) {
+        closeOutlineNarrow();
+      }
+      setSidebarRailOpen(true);
       setIsSearchOpen(true);
     };
     window.addEventListener('keydown', handleQuickSearch);
     return () => window.removeEventListener('keydown', handleQuickSearch);
-  }, []);
+  }, [closeOutlineNarrow, isNarrowStage, setSidebarRailOpen]);
 
   const updateWorkspacePanelPosition = useCallback(() => {
     const anchor = workspaceMenuRef.current;
@@ -1061,25 +1076,23 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     };
   }, [isWorkspacePanelOpen, updateWorkspacePanelPosition]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
+    const readShellWidth = () => {
+      const rectWidth = shell.getBoundingClientRect().width;
+      return rectWidth > 0 ? rectWidth : shell.clientWidth;
+    };
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
       stageWidthRef.current = width;
       setStageWidth((prev) => (prev === width ? prev : width));
-      const narrow = width < 1060;
-      setIsNarrowStage(narrow);
-      if (narrow && wasNarrowRef.current !== true) {
-        skipNextCollapsedPersistRef.current = true;
-        setIsSidebarCollapsed(true);
-      }
-      wasNarrowRef.current = narrow;
+      setIsNarrowStage(width < 1060);
     };
-    syncNarrow(shell.clientWidth);
+    syncNarrow(readShellWidth());
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect?.width ?? shell.clientWidth;
+      const width = entries[0]?.contentRect?.width ?? readShellWidth();
       syncNarrow(width);
     });
     observer.observe(shell);
@@ -1095,13 +1108,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         if (hasVisibleAntdOverlay()) return;
         event.preventDefault();
         event.stopPropagation();
-        setIsSidebarCollapsed(true);
-        setIsOutlineOpen(false);
+        setIsWorkspacePanelOpen(false);
+        closeSidebarNarrow();
+        closeOutlineNarrow();
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [activeFile, isNarrowStage, isOutlineOpen, isSidebarCollapsed]);
+  }, [activeFile, closeOutlineNarrow, closeSidebarNarrow, isNarrowStage, isOutlineOpen, isSidebarCollapsed]);
 
   useEffect(() => {
     if (prevRootPathForSearchRef.current !== rootPath) {
@@ -1812,9 +1826,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (!activeFile) return;
       const nextOutline = !isOutlineOpen;
       if (nextOutline && isNarrowStage) {
-        setSidebarCollapsed(true);
+        setIsWorkspacePanelOpen(false);
+        closeSidebarNarrow();
       }
-      setIsOutlineOpen(nextOutline);
+      setOutlineRailOpen(nextOutline);
       return;
     }
 
@@ -2099,9 +2114,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (nextCollapsed) {
       setIsWorkspacePanelOpen(false);
     } else if (isNarrowStage) {
-      setIsOutlineOpen(false);
+      closeOutlineNarrow();
     }
-    setIsSidebarCollapsed(nextCollapsed);
+    setSidebarRailOpen(!nextCollapsed);
   };
 
   const handleSearchChange = (nextValue: string) => {
@@ -2485,10 +2500,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           aria-label={showOutlineRail ? '收起文档大纲或目录' : '收起文档目录'}
           hidden={!showNarrowBackdrop}
           onClick={() => {
-            setSidebarCollapsed(true);
-            if (isNarrowStage) {
-              setIsOutlineOpen(false);
-            }
+            setIsWorkspacePanelOpen(false);
+            closeSidebarNarrow();
+            closeOutlineNarrow();
           }}
         />
         <aside
@@ -3135,7 +3149,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             markdown={draftContent}
             documentKey={editorSessionKey}
             onSelectHeading={handleOutlineSelect}
-            onClose={() => setIsOutlineOpen(false)}
+            onClose={() => setOutlineRailOpen(false)}
             updatedText={activeUpdatedText}
           />
         ) : null}

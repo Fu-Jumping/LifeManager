@@ -9,6 +9,7 @@ import { hasVisibleAntdOverlay, isOverlayElementVisible } from '../../utils/over
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
 import { DSButton, DSGhostButton, DSSegmented, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { toSafeFiniteNonNegative } from '../../utils/numberSanitize';
 import { buildStatisticsViewModel } from './statisticsMetrics';
@@ -1493,8 +1494,13 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 }) => {
   const { message } = App.useApp();
   const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>(initialCategoryKey ?? 'all');
-  const [leftOpen, setLeftOpen] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
+  const leftRail = useResponsiveRailState({ isNarrow, defaultWideOpen: true });
+  const {
+    open: leftOpen,
+    toggle: toggleLeftRail,
+    closeNarrow: closeLeftNarrow,
+  } = leftRail;
   const [heatWindow, setHeatWindow] = useState<StatHeatWindow>('60');
   const [selectedHeatDate, setSelectedHeatDate] = useState<string | null>(null);
   const [rangePickerOpen, setRangePickerOpen] = useState(false);
@@ -1508,7 +1514,6 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const tooltipRef = useRef<HTMLDivElement>(null);
   const customRangeBtnRef = useRef<HTMLButtonElement>(null);
   const suppressNextToggleClickRef = useRef(false);
-  const prevNarrowRef = useRef<boolean | null>(null);
   const wasNarrowDrawerOpenRef = useRef(false);
   const drawerReturnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -1643,12 +1648,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         setIsNarrow(false);
         return;
       }
-      const nowNarrow = width < STAT_NARROW_SHELL_WIDTH;
-      setIsNarrow(nowNarrow);
-      if (prevNarrowRef.current !== nowNarrow) {
-        prevNarrowRef.current = nowNarrow;
-        setLeftOpen(!nowNarrow);
-      }
+      setIsNarrow(width < STAT_NARROW_SHELL_WIDTH);
     };
     const readShellWidth = () => {
       const rectWidth = shell.getBoundingClientRect().width;
@@ -1758,12 +1758,12 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       if (narrowDrawerOpen) {
         event.preventDefault();
         event.stopPropagation();
-        setLeftOpen(false);
+        closeLeftNarrow();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasExternalBlockingOverlay, narrowDrawerOpen]);
+  }, [closeLeftNarrow, hasExternalBlockingOverlay, narrowDrawerOpen]);
 
   // 切维度 / 区间 / 热力窗口 / 数据更新 / 侧栏显隐：隐藏气泡；切维度滚动归顶（原型 resetScroll）
   useEffect(() => {
@@ -1803,8 +1803,8 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 
   const switchCategory = useCallback((categoryKey: StatisticsCategoryKey) => {
     setActiveCategoryKey(categoryKey);
-    if (isNarrow) setLeftOpen(false);
-  }, [isNarrow]);
+    if (isNarrow) closeLeftNarrow();
+  }, [closeLeftNarrow, isNarrow]);
 
   const handleCustomRange = (value: [dayjs.Dayjs | null, dayjs.Dayjs | null] | null) => {
     if (value?.[0] && value?.[1]) {
@@ -1926,7 +1926,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               aria-controls="stat-left-rail"
               aria-label="切换统计维度栏"
               title="切换统计维度栏"
-              onClick={() => setLeftOpen((open) => !open)}
+              onClick={toggleLeftRail}
             />
 
             <div className="tm-tablist" role="group" aria-label="统计时间范围" ref={tablistRef} data-testid="stat-range-tabs">
@@ -2004,7 +2004,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             data-testid="stat-rail-backdrop"
             aria-label="收起统计维度栏"
             hidden={!narrowDrawerOpen}
-            onClick={() => setLeftOpen(false)}
+            onClick={closeLeftNarrow}
           />
           <aside
             ref={railRef}

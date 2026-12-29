@@ -786,16 +786,19 @@ const AppInner: React.FC = () => {
   const [manualNarrowExpand, setManualNarrowExpand] = useState(false);
   const prevCollapsedBeforeAIRef = useRef<boolean | null>(null);
   const isNarrowShell = viewportWidth < NARROW_SHELL_SIDEBAR_BREAKPOINT;
+  const prevNarrowShellRef = useRef(isNarrowShell);
   const isCompactAIDrawer = viewportWidth < COMPACT_AI_DRAWER_BREAKPOINT;
-  const effectiveCollapsed = collapsed || (isNarrowShell && !manualNarrowExpand);
+  const effectiveCollapsed = isNarrowShell ? !manualNarrowExpand : collapsed;
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleViewportResize = () => {
       const nextWidth = window.innerWidth;
       if (Number.isFinite(nextWidth)) {
+        const nextNarrow = nextWidth < NARROW_SHELL_SIDEBAR_BREAKPOINT;
         setViewportWidth(nextWidth);
-        if (nextWidth >= NARROW_SHELL_SIDEBAR_BREAKPOINT) {
+        if (prevNarrowShellRef.current !== nextNarrow) {
+          prevNarrowShellRef.current = nextNarrow;
           setManualNarrowExpand(false);
         }
       }

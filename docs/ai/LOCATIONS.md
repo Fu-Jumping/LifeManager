@@ -597,6 +597,7 @@
 - `src/utils/logicalDate.ts`（全站 `dayStartHour` 逻辑今天、本地时间与日历校验统一工具：`resolveLogicalDate`、`formatLogicalDate`、`isLogicalToday`、`isValidCalendarDate`、`parseHourMinute`、`formatLocalDateFromIso`、`formatLocalClockTime`、`resolveLogicalDateTime`、`toLogicalDayMinutes`、`computeCircularMeanMinutes`、`computeCircularStdDevMinutes`）
 - `src/utils/habitSchedule.ts`（全站唯一习惯排期与连胜工具：`isHabitDueOnDate`、`calculateHabitStreak`，支持月末吸附与逻辑日归零）
 - `src/hooks/useLogicalToday.ts`（跨 `dayStartHour` 换日边界自动刷新的共享 Hook）
+- `src/hooks/useResponsiveRailState.ts`（全站侧边栏宽屏偏好与窄屏临时抽屉双层状态 Hook，窄屏自动折叠且不污染持久化偏好；遮罩视觉令牌契约测试见 `src/styles/railBackdropContract.test.ts`）
 - `src/utils/commandQueue.ts`（按集合 key 串行化读-改-写队列 `enqueueCollectionOp`）
 - `src/types/backup.ts`
 

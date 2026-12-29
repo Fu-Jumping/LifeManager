@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { truncateUtf16Safe } from '../../shared/textTruncate';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
 import { clearChatMarkdownCaches } from '../../components/AIAssistant/chatMarkdown';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
@@ -491,6 +492,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   });
 
   const narrowOverlayRef = useRef(false);
+  const sidebarOverlayRef = useRef(false);
+  const [isSidebarOverlay, setIsSidebarOverlay] = useState<boolean>(() => (
+    surfaceMode !== 'drawer'
+    && typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 760px)').matches
+  ));
+  const [isInspectorOverlay, setIsInspectorOverlay] = useState<boolean>(() => (
+    surfaceMode !== 'drawer'
+    && typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 959px)').matches
+  ));
 
   // Store 1: 会话 / 消息 / 唯一输入文本 / 草稿 / 双表面同步 / 无痕干净退出
   const sessionStore = useAIChatSessionStore({
@@ -508,8 +522,130 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     defaultInspectorOpen: false,
     bridgeCallbacksRef: storeBridgeRef,
     narrowOverlayRef,
+    sidebarOverlayRef,
     onWriteFeedback: handleWriteFeedback,
   });
+
+  const {
+    closeSidebarTransient: storeCloseSidebarTransient,
+    closeInspector: storeCloseInspector,
+    openInspector: storeOpenInspector,
+    setSidebarWideOpen: storeSetSidebarWideOpen,
+  } = sessionStore;
+
+  const isSidebarNarrow = !isDrawerSurface && isSidebarOverlay;
+  const isInspectorNarrow = !isDrawerSurface && isInspectorOverlay;
+
+  const sidebarRail = useResponsiveRailState({
+    isNarrow: isSidebarNarrow,
+    wideOpen: sessionStore.sidebarOpen,
+    onWideOpenChange: storeSetSidebarWideOpen,
+  });
+  const {
+    open: sidebarRailOpen,
+    narrowOpen: sidebarRailNarrowOpen,
+    setOpen: setSidebarRailOpen,
+    closeNarrow: closeSidebarNarrow,
+  } = sidebarRail;
+  const effectiveSidebarOpen = !isDrawerSurface && sidebarRailOpen;
+
+  useLayoutEffect(() => {
+    sidebarOverlayRef.current = isSidebarNarrow;
+  }, [isSidebarNarrow]);
+
+  const prevInspectorOverlayRef = useRef<boolean | null>(null);
+  const restoreInspectorOnWideRef = useRef(false);
+  const prevChatSessionIdRef = useRef(sessionStore.chatSession.id);
+
+  useLayoutEffect(() => {
+    if (prevChatSessionIdRef.current !== sessionStore.chatSession.id) {
+      prevChatSessionIdRef.current = sessionStore.chatSession.id;
+      restoreInspectorOnWideRef.current = false;
+    }
+  }, [sessionStore.chatSession.id]);
+
+  useLayoutEffect(() => {
+    if (isDrawerSurface) {
+      prevInspectorOverlayRef.current = false;
+      restoreInspectorOnWideRef.current = false;
+      return;
+    }
+    const prev = prevInspectorOverlayRef.current;
+    prevInspectorOverlayRef.current = isInspectorNarrow;
+
+    if (isInspectorNarrow && prev !== true) {
+      if (sessionStore.inspectorOpen) {
+        restoreInspectorOnWideRef.current = prev === false;
+        storeCloseInspector();
+      }
+    } else if (!isInspectorNarrow && prev === true) {
+      if (restoreInspectorOnWideRef.current && !sessionStore.inspectorOpen) {
+        restoreInspectorOnWideRef.current = false;
+        if (sessionStore.inspectorSelection) {
+          storeOpenInspector(sessionStore.inspectorSelection);
+        }
+      } else {
+        restoreInspectorOnWideRef.current = false;
+      }
+    }
+  }, [
+    isDrawerSurface,
+    isInspectorNarrow,
+    sessionStore.inspectorOpen,
+    sessionStore.inspectorSelection,
+    storeCloseInspector,
+    storeOpenInspector,
+  ]);
+
+  useLayoutEffect(() => {
+    if (isSidebarNarrow && sessionStore.inspectorOpen && sidebarRailNarrowOpen) {
+      closeSidebarNarrow();
+    }
+  }, [closeSidebarNarrow, isSidebarNarrow, sessionStore.inspectorOpen, sidebarRailNarrowOpen]);
+
+  const handleNarrowOverlayChange = useCallback((active: boolean) => {
+    narrowOverlayRef.current = active;
+    setIsInspectorOverlay(active);
+  }, []);
+
+  const handleSidebarOverlayChange = useCallback((active: boolean) => {
+    sidebarOverlayRef.current = active;
+    setIsSidebarOverlay(active);
+  }, []);
+
+  const handleCloseInspector = useCallback(() => {
+    restoreInspectorOnWideRef.current = false;
+    storeCloseInspector();
+  }, [storeCloseInspector]);
+
+  const handleToggleSidebar = useCallback(() => {
+    const nextOpen = !sidebarRailOpen;
+    if (nextOpen && narrowOverlayRef.current) {
+      restoreInspectorOnWideRef.current = false;
+      storeCloseInspector();
+    }
+    setSidebarRailOpen(nextOpen);
+  }, [setSidebarRailOpen, sidebarRailOpen, storeCloseInspector]);
+
+  const handleCloseSidebar = useCallback(() => {
+    setSidebarRailOpen(false);
+  }, [setSidebarRailOpen]);
+
+  const handleOpenSidebar = useCallback(() => {
+    if (narrowOverlayRef.current) {
+      restoreInspectorOnWideRef.current = false;
+      storeCloseInspector();
+    }
+    setSidebarRailOpen(true);
+  }, [setSidebarRailOpen, storeCloseInspector]);
+
+  const handleTransientCloseSidebar = useCallback(() => {
+    if (sidebarOverlayRef.current) {
+      closeSidebarNarrow();
+      return;
+    }
+    storeCloseSidebarTransient();
+  }, [closeSidebarNarrow, storeCloseSidebarTransient]);
 
   const findExecutionById = useCallback((executionId: string) => {
     const snap = sessionStore.getSnapshot();
@@ -643,9 +779,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     pendingAgentRunCount: approvalStore.pendingRuns.length,
     chatInspectorOpen: sessionStore.inspectorOpen,
     chatInspectorSelection: sessionStore.inspectorSelection,
-    chatCloseInspector: sessionStore.closeInspector,
+    chatCloseInspector: handleCloseInspector,
     handleInspectorTabSelect: sessionStore.selectInspectorTab,
-    onBeforeOpenInspector: sessionStore.closeSidebarTransient,
+    onBeforeOpenInspector: handleTransientCloseSidebar,
     onUndoExecution: handleUndoExecutionForInspector,
   });
 
@@ -828,7 +964,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   ]);
 
   const handleNewConversation = sessionStore.handleNewConversation;
-  const openSidebar = sessionStore.openSidebar;
   useEffect(() => {
     if (!isSurfaceActive || isDrawerSurface) {
       return undefined;
@@ -895,7 +1030,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       }
       event.preventDefault();
       dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
-      openSidebar();
+      handleOpenSidebar();
       dispatchChrome({ type: 'FOCUS_SIDEBAR_SEARCH' });
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -907,9 +1042,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chrome.memoryModalOpen,
     chrome.pendingDeleteSession,
     handleNewConversation,
+    handleOpenSidebar,
     isDrawerSurface,
     isSurfaceActive,
-    openSidebar,
     turnRunner.chatBusy,
   ]);
 
@@ -1205,17 +1340,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   return (
     <div
       className="aiwb-root"
-      data-sidebar-open={isDrawerSurface ? undefined : sessionStore.sidebarOpen}
+      data-sidebar-open={isDrawerSurface ? undefined : effectiveSidebarOpen}
     >
       <ChatShell
         surfaceMode={surfaceMode}
-        sidebarOpen={!isDrawerSurface && sessionStore.sidebarOpen}
-        onCloseSidebar={sessionStore.handleToggleSidebar}
-        onCloseInspector={sessionStore.closeInspector}
-        onTransientCloseSidebar={sessionStore.closeSidebarTransient}
-        onNarrowOverlayChange={(active) => {
-          narrowOverlayRef.current = active;
-        }}
+        sidebarOpen={effectiveSidebarOpen}
+        onCloseSidebar={handleCloseSidebar}
+        onCloseInspector={handleCloseInspector}
+        onTransientCloseSidebar={handleTransientCloseSidebar}
+        onNarrowOverlayChange={handleNarrowOverlayChange}
+        onSidebarOverlayChange={handleSidebarOverlayChange}
         composerPopoverOpen={chrome.composerPopoverOpen}
         inspectorOpen={sessionStore.inspectorOpen}
         isEmpty={sessionStore.messages.length === 0 && !sessionStore.incognitoPinStreamLayout}
@@ -1223,7 +1357,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         latestUserMessageId={latestUserMessageId}
         sidebar={!isDrawerSurface ? (
           <ConversationSidebar
-            open={sessionStore.sidebarOpen}
+            open={effectiveSidebarOpen}
             sessions={sessionStore.sessions}
             activeSessionId={sessionStore.activeSession?.id ?? null}
             busy={localSurfaceBusy}
@@ -1235,12 +1369,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 session,
                 flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
               );
+              if (isSidebarNarrow) {
+                closeSidebarNarrow();
+              }
             }}
             onNewConversation={() => {
               const flushed = composerHandleRef.current?.flushDraft();
               sessionStore.handleNewConversation(
                 flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
               );
+              if (isSidebarNarrow) {
+                closeSidebarNarrow();
+              }
             }}
             onRenameSession={sessionStore.incognito ? undefined : (session, nextTitle) => {
               if (turnRunner.isAnySurfaceBusyForSession(session.id)) {
@@ -1292,11 +1432,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   type="button"
                   className="aiwb-sidebar-toggle"
                   data-testid="ai-chat-sidebar-toggle"
-                  aria-label={sessionStore.sidebarOpen ? '收起会话侧边栏' : '展开会话侧边栏'}
-                  aria-expanded={sessionStore.sidebarOpen}
-                  onClick={sessionStore.handleToggleSidebar}
+                  aria-label={effectiveSidebarOpen ? '收起会话侧边栏' : '展开会话侧边栏'}
+                  aria-expanded={effectiveSidebarOpen}
+                  onClick={handleToggleSidebar}
                 >
-                  <PanelLeftIcon size={16} strokeWidth={2} active={sessionStore.sidebarOpen} />
+                  <PanelLeftIcon size={16} strokeWidth={2} active={effectiveSidebarOpen} />
                 </button>
               ) : null}
               {!isDrawerSurface && sessionStore.activeEntryContext && onReturnToSource ? (

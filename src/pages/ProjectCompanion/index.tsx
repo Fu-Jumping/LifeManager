@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { PaperPage, DSButton } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import type { ProjectCompanionSectionKey } from './components/ProjectCompanionSections';
 import { PROJECT_COMPANION_SECTIONS } from './components/ProjectCompanionSections';
 import ProjectCompanionSceneHeader from './components/ProjectCompanionSceneHeader';
@@ -45,7 +46,12 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const [activeSection, setActiveSection] = useState<ProjectCompanionSectionKey>(initialSection);
   const [transitionDirection, setTransitionDirection] = useState<'from-left' | 'from-right'>('from-right');
   const [isNarrow, setIsNarrow] = useState<boolean>(getInitialNarrow);
-  const [leftOpen, setLeftOpen] = useState<boolean>(() => !getInitialNarrow());
+  const leftRail = useResponsiveRailState({ isNarrow, defaultWideOpen: true });
+  const {
+    open: leftOpen,
+    toggle: handleToggleLeft,
+    closeNarrow: closeLeftNarrow,
+  } = leftRail;
   const [railNode, setRailNode] = useState<HTMLElement | null>(null);
   const [toastText, setToastText] = useState('');
   const [toastAction, setToastAction] = useState<{ label: string; onAction: () => void | Promise<void> } | null>(null);
@@ -53,7 +59,6 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const [toastVisible, setToastVisible] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const lastNarrowRef = useRef<boolean>(isNarrow);
   const toastHideTimerRef = useRef<number | null>(null);
   const toastClearTimerRef = useRef<number | null>(null);
   const toastSeqRef = useRef(0);
@@ -152,10 +157,6 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     }
   }, [activeSection]);
 
-  const handleToggleLeft = useCallback(() => {
-    setLeftOpen((open) => !open);
-  }, []);
-
   const handleCreate = useCallback(() => {
     window.dispatchEvent(new CustomEvent(PROJECT_COMPANION_CREATE_EVENT, { detail: { section: activeSection } }));
   }, [activeSection]);
@@ -164,12 +165,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   useLayoutEffect(() => {
     const node = shellRef.current;
     const applyWidth = (width: number) => {
-      const nowNarrow = width < NARROW_CONTAINER_BREAKPOINT;
-      setIsNarrow(nowNarrow);
-      if (nowNarrow !== lastNarrowRef.current) {
-        lastNarrowRef.current = nowNarrow;
-        setLeftOpen(!nowNarrow);
-      }
+      setIsNarrow(width < NARROW_CONTAINER_BREAKPOINT);
     };
 
     const initialWidth = readContainerWidth(node);
@@ -211,12 +207,12 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
       if (event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
         if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
-        setLeftOpen(false);
+        closeLeftNarrow();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [narrow]);
+  }, [closeLeftNarrow, narrow]);
 
   const attachRail = useCallback((node: HTMLElement | null) => {
     setRailNode(node);
@@ -249,7 +245,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
               id="pc-rail-backdrop"
               data-testid="project-companion-rail-backdrop"
               hidden={!narrow}
-              onClick={() => setLeftOpen(false)}
+              onClick={closeLeftNarrow}
             />
             <aside
               className={`pc-rail scroll-hint-y ${railScrollbar.scrollbarClassName}`}
@@ -262,7 +258,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
                 if (!narrow) return;
                 const target = event.target as HTMLElement;
                 if (target.closest('.pc-rail__item, .pc-feed-row')) {
-                  setLeftOpen(false);
+                  closeLeftNarrow();
                 }
               }}
               ref={attachRail}

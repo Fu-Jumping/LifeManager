@@ -60,7 +60,7 @@
   --lm-paper-ink-strong: rgba(27, 28, 26, 0.28);
   --lm-ink-faint: rgba(27, 28, 26, 0.035);
   --lm-dialog-backdrop: rgba(27, 28, 26, 0.28);
-  --lm-rail-backdrop: rgba(27, 28, 26, 0.16);
+  --lm-rail-backdrop: rgba(27, 28, 26, 0.12);
   --lm-toast-bg: rgba(24, 28, 25, 0.94);
   --lm-toast-text: #ffffff;
   --lm-toast-border: rgba(27, 28, 26, 0.16);
@@ -194,7 +194,7 @@ body[data-color-mode='dark'] {
   --lm-paper-ink-strong: rgba(244, 240, 234, 0.34);
   --lm-ink-faint: rgba(244, 240, 234, 0.04);
   --lm-dialog-backdrop: rgba(6, 5, 4, 0.64);
-  --lm-rail-backdrop: rgba(6, 5, 4, 0.56);
+  --lm-rail-backdrop: rgba(6, 5, 4, 0.28);
   --lm-toast-bg: #2f2c27;
   --lm-toast-text: #ede9e2;
   --lm-toast-border: rgba(244, 240, 234, 0.18);

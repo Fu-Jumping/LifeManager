@@ -1,5 +1,5 @@
 // src/pages/Calendar/index.tsx
-import React, { Suspense, lazy, useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useLayoutEffect, useState, useEffect, useMemo, useRef } from 'react';
 import { App } from 'antd';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
@@ -50,6 +50,7 @@ import { resolveSemesterForWeek } from '../../shared/courseVisibility';
 import { mergeSettings } from '../../shared/settings';
 import { safeLocalStorageSetItem } from '../../utils/storage';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import PageLoadingState from '../../components/PageLoadingState';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { PaperModal } from '../../components/paper';
@@ -136,7 +137,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const [now, setNow] = useState(() => dayjs());
   const [currentDate, setCurrentDate] = useState(() => dayjs(initialRestoredDate));
   const [weeklyReviewDate, setWeeklyReviewDate] = useState(() => dayjs(initialRestoredDate));
-  const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(false);
   const [selection, setSelection] = useState<CalendarInspectorSelection>({ type: 'summary' });
   const [miniMonth, setMiniMonth] = useState(() => dayjs(initialRestoredDate).startOf('month'));
@@ -170,7 +170,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     left: false,
     right: false,
   });
-  const wasNarrowRef = useRef<boolean | null>(null);
+  const leftRail = useResponsiveRailState({ isNarrow: isNarrowStage, defaultWideOpen: true });
+  const {
+    open: leftOpen,
+    setOpen: setLeftRailOpen,
+    closeNarrow: closeLeftNarrow,
+  } = leftRail;
   const toastTimerRef = useRef<number | null>(null);
   const hasInitialDateAlignedRef = useRef(Boolean(initialRestoredDate));
   const hasUserNavigatedRef = useRef(false);
@@ -296,22 +301,21 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
+    const readShellWidth = () => {
+      const rectWidth = shell.getBoundingClientRect().width;
+      return rectWidth > 0 ? rectWidth : shell.clientWidth;
+    };
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
-      const narrow = width < 980;
-      setIsNarrowStage(narrow);
-      if (narrow && wasNarrowRef.current !== true) {
-        setLeftOpen(false);
-      }
-      wasNarrowRef.current = narrow;
+      setIsNarrowStage(width < 980);
     };
-    syncNarrow(shell.clientWidth);
+    syncNarrow(readShellWidth());
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect?.width ?? shell.clientWidth;
+      const width = entries[0]?.contentRect?.width ?? readShellWidth();
       syncNarrow(width);
     });
     observer.observe(shell);
@@ -363,12 +367,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         return;
       }
       if (isNarrowStage && leftOpen) {
-        setLeftOpen(false);
+        closeLeftNarrow();
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [hasOpenModal, isNarrowStage, leftOpen, rightOpen]);
+  }, [closeLeftNarrow, hasOpenModal, isNarrowStage, leftOpen, rightOpen]);
 
   useEffect(() => {
     const syncNow = () => setNow(dayjs());
@@ -462,7 +466,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const openInspector = (nextSelection: CalendarInspectorSelection) => {
     if (isNarrowStage) {
-      setLeftOpen(false);
+      closeLeftNarrow();
     }
     setSelection(nextSelection);
     setRightOpen(true);
@@ -476,7 +480,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     setCurrentDate(next);
     setMiniMonthForDate(next);
     if (isNarrowStage) {
-      setLeftOpen(false);
+      closeLeftNarrow();
     }
   };
 
@@ -1439,13 +1443,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             title="切换侧边日期与待排栏"
             icon={<FigmaIcon name={getSidebarToggleIconName(leftOpen)} size={16} className="i" />}
             onClick={() => {
-              setLeftOpen((open) => {
-                const next = !open;
-                if (next && isNarrowStage) {
-                  setRightOpen(false);
-                }
-                return next;
-              });
+              const next = !leftOpen;
+              if (next && isNarrowStage) {
+                setRightOpen(false);
+              }
+              setLeftRailOpen(next);
             }}
           />
 
@@ -1531,7 +1533,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           className="cal-rail-backdrop"
           id="cal-rail-backdrop"
           hidden={!(isNarrowStage && leftOpen)}
-          onClick={() => setLeftOpen(false)}
+          onClick={closeLeftNarrow}
         />
         <CalendarLeftRail
           open={leftOpen}

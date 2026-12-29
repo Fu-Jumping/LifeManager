@@ -2673,3 +2673,13 @@
      - `electron/storage/ftsIndexRepository.ts`（`TM-39`）：FTS5 虚表不可 `ALTER TABLE`，通过伴随表 `fts_record_ranges` 维护周复盘/复盘信结束日期区间索引（`db.migration.test.ts` 核心表断言排除该伴随表）。
 - 关联提交：`d6a811da`（Wave 1，29 项）、`c432ac0e`（Wave 2，40 项）、`a18786b6`（Wave 3，15 项）；核验档案见 `artifacts/audit-time-logic/`。
 - 关联模块：`electron/focusSessionRuntime.ts` / `electron/focusLockdown/*` / `extensions/focus-guard-chromium/*` / `src/utils/logicalDate.ts` / `src/hooks/useLogicalToday.ts` / `src/shared/courseScheduleProjection.ts` / `src/shared/taskDateAnchor.ts` / `src/services/recurringTasks.ts` / `src/components/Sleep/*` / `src/pages/{DailySummary,Calendar,Statistics,TaskManager,HealthRecord,HabitTracker,JournalLibrary,AIAssistant}/*` / `electron/ai/*` / `electron/storage/{agentMemoryRepository,ftsIndexRepository}.ts` / `src/shared/ai/{dateKeyedLock,quickTaskModes}.ts`
+
+- 日期：2026-12-29（全站窄窗口侧边栏自动折叠、宽屏偏好恢复与浅色无虚化遮罩统一，拍板 `111`）
+- 对话类型：关键偏好 / 关键约束 / 关键修改
+- 对话摘要：用户反馈非全屏窄窗口下多个页面的侧边栏会覆盖主界面并把其他部分变成虚化深色，确立原则「优先窄窗口可操作，宽度降到一定程度时界面内自动折叠」，并拍板 `111`：① 全站补齐 AI 助手左右双栏、笔记/日记库右侧大纲栏、任务管理右侧详情栏自动折叠缺口，顺手修专注时钟窄窗微调误关左栏与 App 主导航栏默认折叠下窄窗无法展开；② 窄窗手动展开保留浮层覆盖，统一去掉虚化模糊并调浅暗色遮罩；③ 全站统一记住宽屏偏好，拉宽按原习惯恢复。
+- 落地动作与当前权威规范：
+  1. **共享双层状态 Hook**：新增 `src/hooks/useResponsiveRailState.ts`（宽屏偏好 `wideOpen` 与窄屏临时抽屉 `narrowOpen` 严格隔离，支持受控/非受控；跨断点自动折叠并重置 `narrowOpen`；窄屏操作、Esc、点遮罩与选列表项收起绝不触发 `onWideOpenChange` 污染宽屏持久化偏好）。
+  2. **统一浅色无虚化遮罩令牌**：`src/styles/paper.css` 的 `--lm-rail-backdrop` 调为浅色 `rgba(27, 28, 26, 0.12)` / 深色 `rgba(6, 5, 4, 0.28)`（`--lm-dialog-backdrop` 保持不变专供模态弹窗/灯箱）；7 个带侧栏页面（AI 助手、笔记/日记库、任务管理左右栏、周历左右栏、项目陪跑、数据统计、专注时钟）统一引用 `var(--lm-rail-backdrop)` 且禁止 `backdrop-filter`，由 `src/styles/railBackdropContract.test.ts` 守卫。
+  3. **各页面收口要点**：AI 助手 `<= 760px` 左栏与 `< 960px` 右栏自动折叠（选会话/新建对话自动收起左抽屉；未切会话拉宽恢复右栏）；笔记与日记库 `< 1060px` 左右双栏同步自动折叠且不写入 `localStorage`；任务管理 `< 1340px` 右栏从宽拖窄自动抑制并在拉宽或窄窗再次点击任务时恢复；专注时钟用 `hasMeasuredShellRef` 修复窄屏微调误关；项目陪跑/数据统计/周历统一接入 `useResponsiveRailState`；`App.tsx` 主导航栏修正 `effectiveCollapsed = isNarrowShell ? !manualNarrowExpand : collapsed`。
+- 关联文档：`docs/plans/2026-12-29-narrow-window-auto-collapse-and-backdrop-unification-plan.md`
+- 关联模块：`src/hooks/useResponsiveRailState.ts` / `src/styles/paper.css` / `src/styles/railBackdropContract.test.ts` / `src/App.tsx` / `src/components/AIAssistant/ChatShell.tsx` / `src/pages/AIAssistant/{index.tsx,index.css,stores/useAIChatSessionStore.ts}` / `src/pages/Notes/{index.tsx,notes-prototype.css}` / `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx` / `src/pages/task-manager/{TaskManagerScene.tsx,TaskManagerScene.css}` / `src/pages/focus-timer/useFocusZenAndShortcuts.ts` / `src/pages/ProjectCompanion/index.tsx` / `src/pages/Statistics/StatisticsScene.tsx` / `src/pages/Calendar/index.tsx`

@@ -1145,4 +1145,34 @@ describe('App shell bug fixes', () => {
     const timerCountAfterReject = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 5_000).length;
     expect(timerCountAfterReject).toBe(timerCountBeforeUnmount);
   });
+
+  it('allows manually expanding the main app sidebar in narrow viewport (<920px) even when wide preference is collapsed', async () => {
+    const originalWidth = window.innerWidth;
+    localStorage.setItem('sidebarCollapsed', 'true');
+    Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true, writable: true });
+
+    try {
+      render(<App />);
+      await screen.findByTestId('daily-summary-page');
+      const toggle = screen.getByTestId('sidebar-collapse-toggle');
+
+      // 窄视口初始收起
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      // 窄视口点击展开：即便宽屏默认 collapsed=true 也应能临时展开，且不污染 localStorage
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(localStorage.getItem('sidebarCollapsed')).toBe('true');
+
+      // 拉回宽屏 (>= 920px)：重置窄屏临时展开，恢复原本宽屏收起偏好
+      Object.defineProperty(window, 'innerWidth', { value: 1200, configurable: true, writable: true });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(localStorage.getItem('sidebarCollapsed')).toBe('true');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true, writable: true });
+    }
+  });
 });

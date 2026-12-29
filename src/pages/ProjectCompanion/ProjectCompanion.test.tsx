@@ -236,6 +236,32 @@ describe('ProjectCompanion', () => {
       });
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(backdrop).toHaveAttribute('hidden');
+
+      // 宽屏手动收起 -> 缩窄 -> 窄屏手动打开 -> 再拉回宽屏：必须尊重宽屏原本收起偏好
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback(
+            [{ contentRect: { width: 900 } } as ResizeObserverEntry],
+            {} as ResizeObserver,
+          );
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(backdrop).not.toHaveAttribute('hidden');
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback(
+            [{ contentRect: { width: 1080 } } as ResizeObserverEntry],
+            {} as ResizeObserver,
+          );
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(backdrop).toHaveAttribute('hidden');
     } finally {
       globalThis.ResizeObserver = OriginalResizeObserver;
       Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true, writable: true });

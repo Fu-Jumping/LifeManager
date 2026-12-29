@@ -418,4 +418,49 @@ describe('useFocusZenAndShortcuts', () => {
     });
     expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
   });
+
+  it('keeps manually opened narrow rail open when resizing within < 900px', () => {
+    const observers: Array<{ callback: ResizeObserverCallback }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push({ callback });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      window.innerWidth = 800;
+      const { container } = render(<Harness narrowViewport />);
+      const shellNode = container.firstElementChild as HTMLElement;
+      expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+      fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+      expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+
+      // 在窄屏区间内微调宽度（800 -> 760，仍在 < 900px）：不得误关手动展开的左栏
+      shellNode.setAttribute('data-shell-width', '760');
+      window.innerWidth = 760;
+      act(() => {
+        observers.forEach(({ callback }) => callback([], {} as ResizeObserver));
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+
+      // 拉回宽屏：按原本宽屏偏好（true）恢复展开
+      shellNode.setAttribute('data-shell-width', '1200');
+      window.innerWidth = 1200;
+      act(() => {
+        observers.forEach(({ callback }) => callback([], {} as ResizeObserver));
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+    }
+  });
 });

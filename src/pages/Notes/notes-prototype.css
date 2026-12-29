@@ -418,7 +418,6 @@
   border: 0;
   padding: 0;
   background: var(--lm-rail-backdrop);
-  backdrop-filter: blur(1px);
   cursor: pointer;
 }
 

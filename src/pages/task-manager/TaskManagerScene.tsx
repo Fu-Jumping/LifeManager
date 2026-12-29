@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../types';
 import { TASK_SCENES } from '../../utils/constants';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
+import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { PaperPage } from '../../components/paper';
 import {
   countTaskManagerScopes,
@@ -95,45 +96,83 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   const timeScopeFilter = viewState.timeScopeFilter ?? 'all';
   const leftRailOpen = viewState.leftRailOpen ?? true;
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const wasNarrowRef = useRef<boolean | null>(null);
   const [isNarrowStage, setIsNarrowStage] = useState(false);
-  const [narrowRailOpen, setNarrowRailOpen] = useState(false);
-  const effectiveLeftRailOpen = isNarrowStage ? narrowRailOpen : leftRailOpen;
+  const [inspectorSuppressedByNarrow, setInspectorSuppressedByNarrow] = useState(false);
+  const prevInspectorNarrowRef = useRef<boolean | null>(null);
+  const selectedTaskRef = useRef<Task | null>(selectedTask);
+  const prevSelectedTaskIdRef = useRef<string | null>(selectedTask?.id ?? null);
 
-  useEffect(() => {
+  const handleWideLeftRailChange = useCallback((nextOpen: boolean) => {
+    if (viewState.toggleLeftRail && nextOpen !== leftRailOpen) {
+      viewState.toggleLeftRail();
+    } else if (viewState.setLeftRailOpen) {
+      viewState.setLeftRailOpen(nextOpen);
+    }
+  }, [leftRailOpen, viewState]);
+
+  const leftRail = useResponsiveRailState({
+    isNarrow: isNarrowStage,
+    wideOpen: leftRailOpen,
+    onWideOpenChange: handleWideLeftRailChange,
+  });
+  const {
+    open: effectiveLeftRailOpen,
+    narrowOpen: narrowRailOpen,
+    setOpen: setLeftRailOpenState,
+    closeNarrow: closeNarrowRail,
+  } = leftRail;
+
+  useLayoutEffect(() => {
+    selectedTaskRef.current = selectedTask;
+    const nextId = selectedTask?.id ?? null;
+    if (prevSelectedTaskIdRef.current !== nextId) {
+      prevSelectedTaskIdRef.current = nextId;
+      setInspectorSuppressedByNarrow(false);
+    }
+  }, [selectedTask]);
+
+  useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
+    const readStageWidth = () => {
+      const rectWidth = stage.getBoundingClientRect().width;
+      return rectWidth > 0 ? rectWidth : stage.clientWidth;
+    };
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
       const narrow = width < 980;
+      const narrowInspector = width < 1340;
       setIsNarrowStage(narrow);
-      if (narrow && wasNarrowRef.current !== true) {
-        setNarrowRailOpen(false);
-      } else if (!narrow && wasNarrowRef.current === true) {
-        setNarrowRailOpen(false);
+      if (narrowInspector && prevInspectorNarrowRef.current === false && selectedTaskRef.current) {
+        setInspectorSuppressedByNarrow(true);
+      } else if (!narrowInspector && prevInspectorNarrowRef.current === true) {
+        setInspectorSuppressedByNarrow(false);
       }
-      wasNarrowRef.current = narrow;
+      prevInspectorNarrowRef.current = narrowInspector;
     };
-    syncNarrow(stage.clientWidth);
+    syncNarrow(readStageWidth());
     if (typeof ResizeObserver === 'undefined') {
-      const onResize = () => syncNarrow(stage.clientWidth);
+      const onResize = () => syncNarrow(readStageWidth());
       window.addEventListener('resize', onResize);
       return () => window.removeEventListener('resize', onResize);
     }
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      const width = entry?.contentRect?.width ?? stage.clientWidth;
+      const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+      const width = typeof entryWidth === 'number' && entryWidth > 0 ? entryWidth : readStageWidth();
       syncNarrow(width);
     });
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
 
+  const visibleInspectorTask = inspectorSuppressedByNarrow ? null : selectedTask;
+
   useEffect(() => {
-    if (isNarrowStage && selectedTask && narrowRailOpen) {
-      setNarrowRailOpen(false);
+    if (isNarrowStage && visibleInspectorTask && narrowRailOpen) {
+      closeNarrowRail();
     }
-  }, [isNarrowStage, narrowRailOpen, selectedTask]);
+  }, [closeNarrowRail, isNarrowStage, narrowRailOpen, visibleInspectorTask]);
 
   useEffect(() => {
     if (!isNarrowStage || !narrowRailOpen) return undefined;
@@ -141,11 +180,11 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isImeComposingEvent(event)) return;
       if (hasVisibleAntdOverlay()) return;
       event.preventDefault();
-      setNarrowRailOpen(false);
+      closeNarrowRail();
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [isNarrowStage, narrowRailOpen]);
+  }, [closeNarrowRail, isNarrowStage, narrowRailOpen]);
 
   const resolvedScopeCounts = useMemo(() => (
     scopeCounts ?? countTaskManagerScopes(activeTasks, {
@@ -266,22 +305,17 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     viewState.showCompleted,
     viewState.timeScopeFilter,
   ]);
+  const handleViewTask = useCallback((task: Task) => {
+    setInspectorSuppressedByNarrow(false);
+    onViewTask(task);
+  }, [onViewTask]);
+
   const handleToggleLeftRail = () => {
-    if (isNarrowStage) {
-      setNarrowRailOpen((prev) => {
-        const next = !prev;
-        if (next && selectedTask) {
-          onCloseInspector?.();
-        }
-        return next;
-      });
-      return;
+    const next = !effectiveLeftRailOpen;
+    if (isNarrowStage && next && visibleInspectorTask) {
+      onCloseInspector?.();
     }
-    if (viewState.toggleLeftRail) {
-      viewState.toggleLeftRail();
-    } else if (viewState.setLeftRailOpen) {
-      viewState.setLeftRailOpen(!leftRailOpen);
-    }
+    setLeftRailOpenState(next);
   };
 
   const renderActiveView = () => {
@@ -300,11 +334,11 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           settings={settings}
           logicalDate={viewState.logicalDate}
           dayStartHour={settings?.schedule?.dayStartHour}
-          selectedTaskId={selectedTask?.id ?? null}
+          selectedTaskId={visibleInspectorTask?.id ?? null}
           recentlyCreatedTaskId={recentlyCreatedTaskId}
           externalDateSortDirection={dateSortDirection}
           onEdit={onEditTask}
-          onView={onViewTask}
+          onView={handleViewTask}
           onTaskUpdate={onTaskUpdate}
           onPostpone={onPostponeTask}
           onStartFocus={onStartFocusTask}
@@ -323,9 +357,9 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           groupBy={viewState.kanbanGroupBy}
           logicalDate={viewState.logicalDate}
           dayStartHour={settings?.schedule?.dayStartHour}
-          selectedTaskId={selectedTask?.id ?? null}
+          selectedTaskId={visibleInspectorTask?.id ?? null}
           onEdit={onEditTask}
-          onView={onViewTask}
+          onView={handleViewTask}
           onDragEnd={onKanbanDragEnd}
           onTaskUpdate={onTaskUpdate}
           onDelete={onDeleteTask}
@@ -340,9 +374,9 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           tasks={filteredTasks}
           logicalDate={viewState.logicalDate}
           dayStartHour={settings?.schedule?.dayStartHour}
-          selectedTaskId={selectedTask?.id ?? null}
+          selectedTaskId={visibleInspectorTask?.id ?? null}
           onEdit={onEditTask}
-          onView={onViewTask}
+          onView={handleViewTask}
           onDragEnd={onQuadrantDragEnd}
           onTaskUpdate={onTaskUpdate}
           onDelete={onDeleteTask}
@@ -359,12 +393,12 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           logicalDate={viewState.logicalDate}
           panelDate={viewState.calendarPanelDate ?? viewState.logicalDate}
           panelMode={viewState.calendarPanelMode ?? 'month'}
-          selectedTaskId={selectedTask?.id ?? null}
+          selectedTaskId={visibleInspectorTask?.id ?? null}
           onPanelChange={(nextDate, nextMode) => {
             viewState.setCalendarPanelDate?.(nextDate);
             viewState.setCalendarPanelMode?.(nextMode);
           }}
-          onView={onViewTask}
+          onView={handleViewTask}
           onAddTask={onAddTask}
         />
       );
@@ -381,8 +415,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           settings={settings}
           logicalDate={viewState.logicalDate}
           dayStartHour={settings?.schedule?.dayStartHour}
-          selectedTaskId={selectedTask?.id ?? null}
-          onView={onViewTask}
+          selectedTaskId={visibleInspectorTask?.id ?? null}
+          onView={handleViewTask}
           onTaskUpdate={onTaskUpdate}
           onDelete={onDeleteTask}
           onAddTask={onAddTask}
@@ -396,8 +430,9 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         settings={settings}
         logicalDate={viewState.logicalDate}
         dayStartHour={settings?.schedule?.dayStartHour}
+        selectedTaskId={visibleInspectorTask?.id ?? null}
         onEdit={onEditTask}
-        onView={onViewTask}
+        onView={handleViewTask}
         onTaskUpdate={onTaskUpdate}
         onDelete={onDeleteTask}
         onAddTask={onAddTask}
@@ -459,31 +494,31 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
             data-testid="task-manager-view-panel"
             data-material="paper"
             data-rail-open={effectiveLeftRailOpen ? 'true' : 'false'}
-            data-inspector-open={selectedTask ? 'true' : 'false'}
+            data-inspector-open={visibleInspectorTask ? 'true' : 'false'}
           >
             {isNarrowStage && narrowRailOpen ? (
               <div
                 className="task-manager-rail-backdrop"
                 data-testid="task-manager-rail-backdrop"
                 aria-hidden="true"
-                onClick={() => setNarrowRailOpen(false)}
+                onClick={closeNarrowRail}
               />
             ) : null}
             <TaskManagerLeftRail
               open={effectiveLeftRailOpen}
               isDrawer={isNarrowStage}
-              onClose={() => setNarrowRailOpen(false)}
+              onClose={closeNarrowRail}
               activeView={activeView}
               kanbanGroupBy={viewState.kanbanGroupBy}
               timeScopeFilter={timeScopeFilter}
               onTimeScopeChange={(scope) => {
                 viewState.setTimeScopeFilter?.(scope);
-                if (isNarrowStage) setNarrowRailOpen(false);
+                if (isNarrowStage) closeNarrowRail();
               }}
               sceneFilter={viewState.sceneFilter}
               onSceneFilterChange={(scene) => {
                 viewState.setSceneFilter(scene);
-                if (isNarrowStage) setNarrowRailOpen(false);
+                if (isNarrowStage) closeNarrowRail();
               }}
               showCompleted={viewState.showCompleted}
               onShowCompletedChange={viewState.setShowCompleted}
@@ -557,7 +592,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
                 {renderActiveView()}
               </div>
             </div>
-            {selectedTask ? (
+            {visibleInspectorTask ? (
               <div
                 className="task-manager-inspector-backdrop"
                 data-testid="task-manager-inspector-backdrop"
@@ -566,7 +601,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
               />
             ) : null}
             <TaskManagerInspectorPanel
-              task={selectedTask}
+              task={visibleInspectorTask}
               logicalDate={viewState.logicalDate}
               dayStartHour={settings?.schedule?.dayStartHour}
               onClose={() => onCloseInspector?.()}
