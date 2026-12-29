@@ -725,3 +725,10 @@
 - **70 项接口全量修复（`408a4af1`）**：覆盖大模型服务商、传输、Schema/XML、连接校验、模型发现、密钥安全、反思信、联网搜索、外部桥接/MCP/CLI、专注伴侣插件与桌面 IPC/自动更新。核心能力变化包括：写-only 密钥移除 `ai-secret:read` 与按服务商隔离密钥槽、Azure `/deployments/` 回退 `/chat/completions`、代理避让直连与 DNS 超时取消、周反思信 `strict: true` Schema 修复、打包态 `app.asar.unpacked` CLI 路径、插件导出白名单保护用户个人文件、按窗口角色裁剪 `db:read`/`db:updated`、macOS 未签名包手动下载引导与 Release CI 补全。
 - **66 项小宽度视口改造（`a5804e0c`）**：主外壳 `< 920px` 临时自动收起侧栏且不覆盖大屏偏好，AI 抽屉改为 `min(560px, calc(100dvw - 32px))` 响应式宽度；共用顶栏、设置弹窗、任务编辑、模板工作室及各业务页面统一迁为 `@container` 容器查询；专注（`< 900px`）、任务（`< 980px`）、AI 工作台（`< 960px`）窄屏自动收起侧栏或强制左右两栏互斥并配遮罩关闭按钮；任务列表窄宽切换紧凑操作列（常显完成+更多+删除，零溢穿裁切）；笔记/日记库补齐可滚工具栏、星标与心情微标防碰撞、三栏宽度动态钳制及大纲栏底部 `76px` 安全留白避让 AI 悬浮球（深浅两态净距 `25px`）。
 - **验证与实机复测**：`tsc -b`、`tsc -p tsconfig.test.json --noEmit`、`npm run lint`（149/149 图标防裁切）、Electron 138/138（1,594 项）、Renderer 484/484 全绿、扩展 2/2（15 项）、构建与启动产物检查全过；真实 Electron 隔离复测覆盖 5 种窄视口与有数据笔记/日记库三栏（0 控制台错误、0 页面错误、0 请求失败、0 重叠、0 弹窗越界）。报告见 `artifacts/audit-api-and-narrow-ui/`。
+
+## 19. 2026-12-29 Agent 运行报错全面排查与修复（提交 `2b5e1b79` / `13ca5914`）
+
+- **全量覆盖 69 项核实缺陷（`P0×1 / P1×25 / P2×31 / P3×12`；`A-SV-03` 并入 `A-LP-07`，纯误报 0 条）**：
+  - **主进程修复（`2b5e1b79`，47 项）**：根除笔记强制撤销先删后校丢数据风险（`A-TL-01` P0）；保护已提交写入不丢 `undoToken` 与禁自动重试；上下文 400/413 深度压缩重试、审批恢复异常回退与二次暂停断点更新（`allowFromResumed`）、流式提前 EOF 准确归类可重试网络错误；技能损坏单条隔离与批量任务母子冲突防护；拦截空 `runId` 杜绝 `__empty_session__` 锁泄漏；运行/写/撤销 IPC 备份互斥锁与写前租约复核；FTS/记忆仓按需懒初始化隔离单表损坏；轮内记忆单事务与控制标签防护；离线整固共享锁、畸形字段防护与恢复抑制。
+  - **前端与脱敏修复（`13ca5914`，22 项）**：统一 `stripIpcErrorPrefix`、`SQLITE_*`/文件系统中文映射、UNC 与常见系统/相对路径拦截以及批流共享密钥前缀清单；修复已提交写入后误留审批卡、`syncPendingRunsAfterResumeCancel` 死代码、`invalid_input`/`concurrent_resume` 误分类与 `isCancelling` 禁用态 + 180s/15s 看门狗；尾随失败原位重试去重、撤销发起作用域防切无痕丢落盘、`allExecutionsLoaded` 与水合失败重试条；收敛流式错误边界 `resetKey` 杜绝反复重崩，补齐局部错误边界、脱敏展示与防连点守卫。
+- **验证门禁**：`tsc -b`、`tsc -p tsconfig.test.json --noEmit`、`npm run lint`（0 错 0 警 + 149/149 图标）、Electron 139/139（1,626 项）、Renderer 483/484（3,716/3,717；唯一 `htmlSanitize.test.ts:593` 并发计时波动单跑 16/16 通过）、离线 `eval:l1` 全过（19/19 红线 + 9/9 能力 + 13/13 空库 + 50 写工具执行/撤销压测）、`build:cli` / `build:extension` / `vite build` / `verify-startup-build.mjs --skip-unpacked` 全过。报告见 `artifacts/audit-agent-errors/`。
