@@ -720,6 +720,46 @@ describe('WeekView native drag contracts', () => {
     });
 
     const switchGhost = container.querySelector('.cal-ghost.is-drop');
-    expect(switchGhost?.textContent).toContain('次日');
+    expect(switchGhost?.textContent).toContain('跨换日点');
+    expect(switchGhost?.textContent).not.toContain('次日');
+  });
+
+  it('TM-75: preserves endTime 24:00 when resizing the top edge instead of clamping to 23:59', () => {
+    const onTaskResize = vi.fn();
+    const data = buildData();
+    data.tasks = [
+      {
+        ...data.tasks[0],
+        id: 'midnight-end-task',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '22:00',
+        endTime: '24:00',
+        estimatedTime: 120,
+      },
+    ];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={0}
+        endHour={24}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const block = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"] .cal-event-block');
+    expect(block).not.toBeNull();
+    const topHandle = block!.querySelector<HTMLElement>('.cal-ev__resize[data-resize="top"]')!;
+    fireEvent.pointerDown(topHandle, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 87 }); // -15min -> 21:45
+    fireEvent.pointerUp(window, { clientY: 87 });
+
+    expect(onTaskResize).toHaveBeenCalledExactlyOnceWith('midnight-end-task', '21:45', '24:00');
   });
 });

@@ -8,6 +8,8 @@ import type { AppSettings, Task, TaskStatus } from '../../../types';
 import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { getProjectStatus, isProjectTask, PROJECT_STATUS_META, resolveProjectStartDate } from '../../../services/projectRules';
 import { MAX_TASK_TITLE_LENGTH, sanitizeTaskTitle } from '../../../shared/taskTitle';
+import { resolveTaskDateBounds } from '../../../shared/taskDateAnchor';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
@@ -354,7 +356,9 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
     : task.status === 'completed';
   const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
   const isRecurringOccurrence = task.occurrenceMeta?.source === 'resolved-recurring-occurrence';
-  const rawDateStr = task.occurrenceMeta?.effectiveDate || task.occurrenceMeta?.occurrenceDate || task.startDate || task.planDate || '';
+  const rawDateStr = task.occurrenceMeta?.effectiveDate
+    || task.occurrenceMeta?.occurrenceDate
+    || (!isProject && task.dateMode !== 'range' ? (resolveTaskDateBounds(task).singleDate || '') : (task.startDate || task.planDate || ''));
   const tomorrowStr = dayjs(effectiveDate).add(1, 'day').format('YYYY-MM-DD');
   const canPostpone = Boolean(
     onPostpone
@@ -638,8 +642,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   onTaskRefresh,
 }) => {
   const { message } = App.useApp();
-  const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
   const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour ?? 0;
+  const effectiveDate = logicalDate || formatLogicalDate(undefined, resolvedDayStartHour);
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({
     key: 'time',

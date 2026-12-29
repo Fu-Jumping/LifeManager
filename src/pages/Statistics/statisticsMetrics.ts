@@ -6,6 +6,7 @@ import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { getProjectTasksForStats } from '../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../services/projectRules';
 import { getQuadrantLabel } from '../../utils/constants';
+import { resolveTaskDateBounds } from '../../shared/taskDateAnchor';
 import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import {
   calculateSleepTrendMetricsFromRecords,
@@ -233,15 +234,14 @@ const formatDuration = (minutes: number): string => {
 };
 
 const normalizeTaskEffectiveDates = (task: Task): { startDate: string; endDate: string } => {
-  const rawStart = task.startDate || task.planDate || '';
-  const rawEnd = task.endDate || '';
-  if (rawStart && rawEnd) {
-    return rawStart <= rawEnd
-      ? { startDate: rawStart, endDate: rawEnd }
-      : { startDate: rawEnd, endDate: rawStart };
+  const bounds = resolveTaskDateBounds(task);
+  if (bounds.mode === 'single') {
+    const anchor = bounds.singleDate ?? bounds.startDate ?? '';
+    return { startDate: anchor, endDate: anchor };
   }
-  const single = rawStart || rawEnd;
-  return { startDate: single, endDate: single };
+  const startDate = bounds.startDate ?? bounds.endDate ?? '';
+  const endDate = bounds.endDate ?? bounds.startDate ?? '';
+  return { startDate, endDate };
 };
 
 const inRange = (date: string, startStr: string, endStr: string): boolean => date >= startStr && date <= endStr;
@@ -768,7 +768,8 @@ const shiftRangeForCompare = (
     fullPrevEnd = normEnd.subtract(1, 'year');
   } else {
     const days = resolveRangeDaysCount([normStart, normEnd]);
-    return [normStart.subtract(days, 'day'), normEnd.subtract(days, 'day')];
+    prevStart = normStart.subtract(days, 'day');
+    fullPrevEnd = normEnd.subtract(days, 'day');
   }
 
   if (today) {

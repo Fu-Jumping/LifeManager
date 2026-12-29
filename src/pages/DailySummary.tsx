@@ -430,8 +430,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     onBeforeDateChange: () => {
       // NOTES-10: 跨逻辑日（含 dayStartHour 切换及休眠唤醒）前先冲洗待保存的日记草稿，再推进逻辑日期。
       if (pendingJournalSaveRef.current.size > 0 || journalSaveQueueRef.current.size > 0) {
-        void flushJournalSaveRef.current().catch(() => undefined);
+        return flushJournalSaveRef.current().catch(() => undefined);
       }
+      return undefined;
     },
   });
   const quote = useDailyQuote(logicalToday);
@@ -1115,6 +1116,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     if (
       !data
       || viewMode !== 'today'
+      || logicalToday !== formatLogicalDate(undefined, dayStartHour)
       || !sectionVisibility.journal
       || data.journals[currentDate]
       || isExternalAgentWriteBlocked()
@@ -1211,7 +1213,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [
     currentDate,
     data,
+    dayStartHour,
     externalLeaseBlocked,
+    logicalToday,
     mergeJournalsPreservingPending,
     nowMs,
     patchData,
@@ -2004,7 +2008,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       currentDate,
       todayTaskTotal: displayRegularTasks.length,
       todayTaskCompleted: displayRegularTasks.filter((task) => task.status === 'completed').length,
-      tomorrowTaskCount: getTomorrowPlanTasks(data, logicalToday).length,
+      tomorrowTaskCount: getTomorrowPlanTasks(data, currentDate).length,
       sleepSummary,
       dietSummary,
       waterSummary,
@@ -2013,7 +2017,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       projectProgressSummary,
       lifeLogText: data.journals[currentDate]?.lifeLog ?? '',
     });
-  }, [currentDate, data, dayStartHour, displayRegularTasks, logicalToday, todayFocusLogs, totalFocusTime]);
+  }, [currentDate, data, dayStartHour, displayRegularTasks, todayFocusLogs, totalFocusTime]);
 
   const hasAIContextListener = Boolean(onAIContextStateChange);
 
@@ -2129,18 +2133,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     [data, effectiveTemplateTargetDate, nowMs],
   );
 
-  const journalUndoBanner = useMemo(() => (
-    journalUndoState && journalUndoState.date === currentDate
+  const journalUndoBannerForDate = useCallback((targetDate: string) => (
+    journalUndoState && journalUndoState.date === targetDate
       ? {
           message: journalUndoState.message,
           onUndo: handleUndoJournalChange,
           onDismiss: handleDismissJournalUndo,
         }
       : null
-  ), [currentDate, handleDismissJournalUndo, handleUndoJournalChange, journalUndoState]);
+  ), [handleDismissJournalUndo, handleUndoJournalChange, journalUndoState]);
 
-  const journalConflictBanner = useMemo(() => (
-    journalWriteConflict && journalWriteConflict.date === currentDate
+  const journalConflictBannerForDate = useCallback((targetDate: string) => (
+    journalWriteConflict && journalWriteConflict.date === targetDate
       ? {
           message: journalWriteConflict.conflict.backupPath
             ? '今日记录已在其他位置被修改，外部新版已自动备份，请选择处理方式。'
@@ -2149,7 +2153,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onOverwriteLocal: () => { void handleResolveJournalConflict('overwrite-local'); },
         }
       : null
-  ), [currentDate, handleResolveJournalConflict, journalWriteConflict]);
+  ), [handleResolveJournalConflict, journalWriteConflict]);
+
+  const journalUndoBanner = useMemo(
+    () => journalUndoBannerForDate(currentDate),
+    [currentDate, journalUndoBannerForDate],
+  );
+
+  const journalConflictBanner = useMemo(
+    () => journalConflictBannerForDate(currentDate),
+    [currentDate, journalConflictBannerForDate],
+  );
 
   const exportPreviewSummary = useMemo<HomeExportPreviewSummary | null>(() => {
     if (!exportPreviewOpen || !data) return null;
@@ -2280,6 +2294,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onCancelClearJournal={handleCancelClearContent}
           journalUndoBanner={journalUndoBanner}
           journalConflictBanner={journalConflictBanner}
+          journalUndoBannerForDate={journalUndoBannerForDate}
+          journalConflictBannerForDate={journalConflictBannerForDate}
           templateMenuItems={templateMenuItems}
           onQuickApplyTemplate={handleQuickApplyTemplate}
           onOpenJournalTemplate={handleOpenTemplateModal}

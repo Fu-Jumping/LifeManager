@@ -8,6 +8,7 @@ import {
   formatExportDurationPlain,
   formatShortDayTick,
 } from './exportFormatters';
+import { normalizeDayStartHour } from '../../utils/logicalDate';
 import {
   buildNormalizedFocusSegments,
   computeCroppedFocusAxis,
@@ -178,10 +179,12 @@ export const MealPeriodIcon: React.FC<{ kind: MealIconKind; color: string }> = (
 export const FocusRibbonChart: React.FC<{
   logs: FocusLog[];
   palette: ExportPalette;
-}> = ({ logs, palette }) => {
+  dayStartHour?: number;
+}> = ({ logs, palette, dayStartHour = 0 }) => {
   const rawClipId = React.useId();
   const clipPathId = `lm-export-ribbon-clip-${rawClipId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const { segments } = buildNormalizedFocusSegments(logs);
+  const morningStartHour = normalizeDayStartHour(dayStartHour);
+  const { segments } = buildNormalizedFocusSegments(logs, morningStartHour);
   if (!segments.length) {
     return (
       <div className="lm-export-tint-block" data-testid="daily-summary-export-focus-ribbon">
@@ -193,8 +196,8 @@ export const FocusRibbonChart: React.FC<{
     );
   }
 
-  const axis = computeCroppedFocusAxis(segments);
-  const periods = computeDayPeriodTotals(segments);
+  const axis = computeCroppedFocusAxis(segments, morningStartHour);
+  const periods = computeDayPeriodTotals(segments, morningStartHour);
   const spanLabel = `${formatExportClockHHMM(axis.axisStart)} — ${formatExportClockHHMM(axis.axisEnd)}`;
 
   const W = 520;
@@ -209,10 +212,13 @@ export const FocusRibbonChart: React.FC<{
     padL + ((Math.min(axis.axisEnd, Math.max(axis.axisStart, mins)) - axis.axisStart) / span) * plotW;
 
   const periodRanges = [
-    { label: '上午', start: 0, end: 720 },
+    ...(morningStartHour < 12 ? [{ label: '上午', start: morningStartHour * 60, end: 720 }] : []),
     { label: '下午', start: 720, end: 1080 },
     { label: '晚间', start: 1080, end: 1440 },
   ];
+  const morningCellLabel = morningStartHour > 0 && morningStartHour < 12
+    ? `上午 ${String(morningStartHour).padStart(2, '0')}–12`
+    : '上午 00–12';
 
   const startHr = Math.round(axis.axisStart / 60);
   const endHr = Math.round(axis.axisEnd / 60);
@@ -323,7 +329,7 @@ export const FocusRibbonChart: React.FC<{
       </svg>
       <div className="lm-export-period-strip">
         <div className="lm-export-period-cell">
-          <span className="lm-export-period-cell__label">上午 00–12</span>
+          <span className="lm-export-period-cell__label">{morningCellLabel}</span>
           <span className="lm-export-period-cell__val">
             {periods.morning.mins > 0 ? (
               <>
@@ -824,10 +830,11 @@ export const CalendarHeatmap: React.FC<{
     if (start.isValid() && end.isValid() && !start.isAfter(end)) {
       let cur = start.startOf('month');
       const lastMonth = end.startOf('month');
+      const isCrossYear = start.year() !== end.year();
       let guard = 0;
       while ((cur.isBefore(lastMonth) || cur.isSame(lastMonth, 'month')) && guard < 1200) {
         const key = cur.format('YYYY-MM');
-        monthTotals.set(key, { label: cur.format('M月'), value: 0 });
+        monthTotals.set(key, { label: isCrossYear ? cur.format('YY.MM') : cur.format('M月'), value: 0 });
         cur = cur.add(1, 'month');
         guard += 1;
       }

@@ -31,9 +31,13 @@ const {
   softDeleteTaskMock: vi.fn(async () => undefined),
 }));
 
-vi.mock('../../../commands/weeklyReviews', () => ({
-  saveWeeklyReview: saveWeeklyReviewMock,
-}));
+vi.mock('../../../commands/weeklyReviews', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../commands/weeklyReviews')>();
+  return {
+    ...actual,
+    saveWeeklyReview: saveWeeklyReviewMock,
+  };
+});
 
 vi.mock('../../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,

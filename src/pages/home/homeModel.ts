@@ -18,7 +18,7 @@ import {
 } from '../../services/wellnessTrends';
 import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
-import { formatLogicalDate, isLogicalToday, isValidCalendarDate, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { formatLogicalDate, isLogicalToday, isValidCalendarDate, parseHourMinute, resolveYearWeekNumber, toLogicalDayMinutes } from '../../utils/logicalDate';
 import { sumSafePositive } from '../../utils/numberSanitize';
 import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
 import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
@@ -639,18 +639,9 @@ const buildTomorrowCount = (data: DBData, currentDate: string): number => (
 
 const HOME_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
-const resolveWeekNumber = (date: dayjs.Dayjs, startOfWeek: 0 | 1): number => {
-  if (startOfWeek === 1) {
-    return date.isoWeek();
-  }
-  const year = date.year();
-  const jan1Utc = Date.UTC(year, 0, 1);
-  const jan1Dow = new Date(jan1Utc).getUTCDay();
-  const firstWeekStartUtc = jan1Utc - jan1Dow * 86_400_000;
-  const currentUtc = Date.UTC(year, date.month(), date.date());
-  const currentWeekStartUtc = currentUtc - date.day() * 86_400_000;
-  return Math.floor((currentWeekStartUtc - firstWeekStartUtc) / (7 * 86_400_000)) + 1;
-};
+const resolveWeekNumber = (date: dayjs.Dayjs, startOfWeek: 0 | 1): number => (
+  resolveYearWeekNumber(date, startOfWeek).week
+);
 
 const buildHomeProjects = (
   data: DBData,

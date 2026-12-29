@@ -11,7 +11,7 @@ import {
   Divider,
 } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
-import { hasOverlappingNapSessions } from '../../services/wellnessTrends';
+import { dedupeSleepRecordsByDate, hasOverlappingNapSessions, isNapOnlySleepRecord } from '../../services/wellnessTrends';
 import { v4 as uuidv4 } from 'uuid';
 import type { SleepNapSession, SleepRecord } from '../../types';
 import {
@@ -19,9 +19,7 @@ import {
   softDeleteSleepRecord,
 } from '../../commands/wellness';
 import { getDB } from '../../services/db';
-import { isNapOnlySleepRecord } from '../../services/wellnessTrends';
 import { SLEEP_TAGS, QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS } from './constants';
-import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 import { PaperModal, paperFloatingPanelClassNames } from '../paper';
@@ -299,8 +297,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           return;
         }
 
-        const record = db.sleepRecords?.find((item) => (
-          item.date === currentDate && isActiveSyncEntity(item)
+        const record = dedupeSleepRecordsByDate(db.sleepRecords ?? []).find((item) => (
+          item.date === currentDate
         ));
 
         if (record) {
@@ -657,7 +655,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       <Form form={form} component={false} />
       <PaperModal
         title={existingRecord ? '编辑睡眠' : '记录睡眠'}
-        subtitle={currentDate}
+        subtitle={`${currentDate}（醒来日期）`}
         open={visible}
         onBeforeClose={handleBeforeClose}
         onClose={onCancel}

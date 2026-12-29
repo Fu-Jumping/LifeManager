@@ -171,9 +171,9 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   }, [activeSection]);
 
   const handleSelectedDateChange = useCallback((nextDate: Dayjs) => {
-    hasCustomDateRef.current = true;
+    hasCustomDateRef.current = nextDate.format('YYYY-MM-DD') !== todayText;
     setSelectedDate(nextDate);
-  }, []);
+  }, [todayText]);
 
   const handleTodayClick = useCallback(() => {
     hasCustomDateRef.current = false;

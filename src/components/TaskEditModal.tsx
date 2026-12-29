@@ -19,6 +19,7 @@ import { applyManualProjectStatus, isProjectTask, syncProjectTask } from '../ser
 import { getUnitTypeForTask } from '../services/progressRecords';
 import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
 import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour, parseHourMinute } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from './paper';
@@ -133,6 +134,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const resolvedDayStartHourRef = useRef(resolvedDayStartHour);
   resolvedDayStartHourRef.current = resolvedDayStartHour;
   const isRecurringOccurrence = Boolean(task?.occurrenceMeta?.source === 'resolved-recurring-occurrence');
+  const logicalTodayForNewTask = useLogicalToday(resolvedDayStartHour, {
+    enabled: visible && !task && !initialDate,
+  });
 
   useEffect(() => {
     if (!visible || dayStartHour !== undefined) {
@@ -274,7 +278,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     if (visible && !task && !initialDate && !hasUserChangedDateRef.current) {
       const currentDateConfig = form.getFieldValue('dateConfig');
       if (currentDateConfig?.dateMode === 'single') {
-        const nextStartDate = formatLogicalDate(undefined, resolvedDayStartHour);
+        const nextStartDate = logicalTodayForNewTask;
         if (currentDateConfig.startDate !== nextStartDate) {
           form.setFieldValue('dateConfig', {
             ...currentDateConfig,
@@ -283,7 +287,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         }
       }
     }
-  }, [form, initialDate, resolvedDayStartHour, task, visible]);
+  }, [form, initialDate, logicalTodayForNewTask, task, visible]);
 
   useEffect(() => {
     if (visible && !task && !hasUserChangedColorRef.current) {
@@ -981,6 +985,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                       <RangePicker
                         picker="time"
                         format="HH:mm"
+                        order={false}
                         onChange={() => {
                           timeRangeDirtyRef.current = true;
                           setEndIs24Hour(false);

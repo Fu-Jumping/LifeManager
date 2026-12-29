@@ -76,22 +76,27 @@ export const inferMealTypeByHour = (hour: number): MealType => {
 
 interface UseDietFavoritesOptions {
   quickLogDate: string;
+  dayStartHour?: number;
+  todayText?: string;
   onApplyFavorite?: (favorite: DietFavorite) => void;
   showToast: (message: string, action?: HealthToastAction) => void;
 }
 
 export const useDietFavorites = ({
   quickLogDate,
+  dayStartHour: dayStartHourProp,
+  todayText: todayTextProp,
   onApplyFavorite,
   showToast,
 }: UseDietFavoritesOptions) => {
   const { message } = App.useApp();
   const [favorites, setFavorites] = useState<DietFavorite[]>([]);
+  const [activeDietRecords, setActiveDietRecords] = useState<DietRecord[]>([]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renaming, setRenaming] = useState(false);
-  const [latestMealTypes, setLatestMealTypes] = useState<Map<string, MealType>>(new Map());
-  const [dayStartHour, setDayStartHour] = useState(0);
+  const [dbDayStartHour, setDbDayStartHour] = useState(0);
+  const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
   const fetchSeqRef = useRef(0);
   const addingRef = useRef(false);
   const renamingRef = useRef(false);
@@ -108,18 +113,19 @@ export const useDietFavorites = ({
       const nextDayStartHour = db.settings?.schedule?.dayStartHour ?? 0;
       const activeFavorites = (db.dietFavorites ?? []).filter(isActiveSyncEntity);
       setFavorites(sortDietFavorites(activeFavorites));
-      setLatestMealTypes(buildLatestMealTypeMap(
-        activeFavorites,
-        (db.dietRecords ?? []).filter(isActiveSyncEntity),
-        nextDayStartHour,
-      ));
-      setDayStartHour(nextDayStartHour);
+      setActiveDietRecords((db.dietRecords ?? []).filter(isActiveSyncEntity));
+      setDbDayStartHour(nextDayStartHour);
     } catch (error) {
       if (fetchSeqRef.current === requestId) {
         console.error('Failed to fetch diet favorites:', error);
       }
     }
   }, []);
+
+  const latestMealTypes = useMemo(
+    () => buildLatestMealTypeMap(favorites, activeDietRecords, effectiveDayStartHour),
+    [activeDietRecords, effectiveDayStartHour, favorites],
+  );
 
   useEffect(() => {
     void fetchFavorites();
@@ -313,7 +319,9 @@ export const useDietFavorites = ({
       return;
     }
     quickLoggingIdsRef.current.add(favorite.id);
-    const isToday = isLogicalToday(quickLogDate, dayStartHour);
+    const isToday = todayTextProp !== undefined
+      ? quickLogDate === todayTextProp
+      : isLogicalToday(quickLogDate, effectiveDayStartHour);
     const mealType = (
       latestMealTypes.get(normalizeFavoriteNameKey(favorite.name))
       ?? latestMealTypes.get(favorite.name)
@@ -349,7 +357,7 @@ export const useDietFavorites = ({
     } finally {
       quickLoggingIdsRef.current.delete(favorite.id);
     }
-  }, [dayStartHour, latestMealTypes, message, quickLogDate, showToast]);
+  }, [effectiveDayStartHour, latestMealTypes, message, quickLogDate, showToast, todayTextProp]);
 
   return useMemo(() => ({
     favorites,
@@ -367,7 +375,7 @@ export const useDietFavorites = ({
     quickLogFavorite,
     isDuplicateName,
     latestMealTypes,
-    dayStartHour,
+    dayStartHour: effectiveDayStartHour,
   }), [
     favorites,
     favoriteCount,
@@ -383,7 +391,7 @@ export const useDietFavorites = ({
     quickLogFavorite,
     isDuplicateName,
     latestMealTypes,
-    dayStartHour,
+    effectiveDayStartHour,
   ]);
 };
 

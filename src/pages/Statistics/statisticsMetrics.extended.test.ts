@@ -1432,4 +1432,53 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     expect(model.sleepAvgDurationMinutes).toBe(480);
     expect(model.dietRecordCount).toBe(1);
   });
+
+  it('TM-41: ignores stale endDate on dateMode === single tasks in statistics overdue and bucketing', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          {
+            id: 't-single-stale',
+            title: '单日残留结束日任务',
+            status: 'todo',
+            dateMode: 'single',
+            planDate: '2026-06-15',
+            startDate: '2026-06-15',
+            endDate: '2026-06-25',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-06-15T00:00:00.000Z',
+            updatedAt: '2026-06-15T00:00:00.000Z',
+          },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-18'),
+    });
+
+    expect(model.taskOverdueCount).toBe(1);
+    expect(model.taskOverdueItems).toEqual([
+      expect.objectContaining({ title: '单日残留结束日任务', meta: '已逾期 3 天' }),
+    ]);
+  });
+
+  it('TM-52: aligns previous custom comparison range end to elapsedDays when range extends into future', () => {
+    const prev = buildPrevRangeFocusMinutes({
+      data: {
+        focusLogs: [
+          { id: 'prev-in', date: '2026-05-05', startTime: '09:00', endTime: '10:00', duration: 60, tag: '学习', createdAt: '', updatedAt: '' },
+          { id: 'prev-after', date: '2026-05-20', startTime: '09:00', endTime: '12:00', duration: 180, tag: '学习', createdAt: '', updatedAt: '' },
+        ],
+      },
+      rangeType: 'custom',
+      dateRange: [dayjs('2026-06-01'), dayjs('2026-06-30')],
+      today: dayjs('2026-06-10'),
+    });
+
+    expect(prev.range[0].format('YYYY-MM-DD')).toBe('2026-05-02');
+    expect(prev.range[1].format('YYYY-MM-DD')).toBe('2026-05-11');
+    expect(prev.focusMinutes).toBe(60);
+  });
 });

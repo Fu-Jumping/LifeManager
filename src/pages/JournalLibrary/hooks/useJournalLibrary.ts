@@ -19,7 +19,8 @@ import {
   markRendererDirty,
   trackInflightRendererFlush,
 } from '../../../services/externalAgentLeaseState';
-import { formatLogicalDate } from '../../../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { getBasename, isSamePath, normalizePathKey } from '../../Notes/utils/path';
 import {
   findMatchingLeafPath,
@@ -53,8 +54,8 @@ type PendingSave = {
 };
 
 type OpenTodayResult =
-  | { status: 'opened' }
-  | { status: 'missing_today' }
+  | { status: 'opened'; todayDate?: string }
+  | { status: 'missing_today'; todayDate?: string }
   | { status: 'error' };
 
 const SAVE_DEBOUNCE_MS = 320;
@@ -1083,11 +1084,11 @@ export const useJournalLibrary = () => {
       const currentTodayDate = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
       const target = getTodayJournalPath(latestTree, currentTodayDate);
       if (!target) {
-        return { status: 'missing_today' };
+        return { status: 'missing_today', todayDate: currentTodayDate };
       }
 
       const opened = await openFileRef.current(target);
-      return opened ? { status: 'opened' } : { status: 'error' };
+      return opened ? { status: 'opened', todayDate: currentTodayDate } : { status: 'error' };
     })().finally(() => {
       openTodayLockRef.current = null;
     });
@@ -1097,13 +1098,16 @@ export const useJournalLibrary = () => {
   }, [ensureDayStartHour, syncTreeState]);
 
   const createTodayJournal = useCallback(
-    async (seedContent: string): Promise<boolean> => {
+    async (seedContent: string, targetDateOverride?: string): Promise<boolean> => {
       if (createTodayLockRef.current) {
         return createTodayLockRef.current;
       }
 
       const task = (async (): Promise<boolean> => {
-        const targetTodayDate = await resolveCurrentTodayDate();
+        const targetTodayDate =
+          targetDateOverride && isValidCalendarDate(targetDateOverride)
+            ? targetDateOverride
+            : await resolveCurrentTodayDate();
         const result = await api.upsertEntry({
           date: targetTodayDate,
           lifeLog: seedContent,
@@ -1556,35 +1560,34 @@ export const useJournalLibrary = () => {
     [api, syncMetaByDate],
   );
 
-  useEffect(() => {
-    const checkLogicalDayRollover = () => {
+  const syncTreeStateRef = useRef(syncTreeState);
+  syncTreeStateRef.current = syncTreeState;
+
+  const logicalToday = useLogicalToday(dayStartHour, {
+    onBeforeDateChange: (_prev, nextLogicalDay) => {
       if (!dayStartHourLoadedRef.current) return;
-      const nextLogicalDay = formatLogicalDate(new Date(), dayStartHourRef.current);
       if (lastLogicalDayRef.current && lastLogicalDayRef.current !== nextLogicalDay) {
         lastLogicalDayRef.current = nextLogicalDay;
         serverTodayDateRef.current = null;
         setServerTodayDate(null);
-        void syncTreeState();
+        void syncTreeStateRef.current();
       } else if (!lastLogicalDayRef.current) {
         lastLogicalDayRef.current = nextLogicalDay;
       }
-    };
+    },
+  });
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        checkLogicalDayRollover();
-      }
-    };
-
-    window.addEventListener('focus', checkLogicalDayRollover);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    const timer = window.setInterval(checkLogicalDayRollover, 60_000);
-    return () => {
-      window.removeEventListener('focus', checkLogicalDayRollover);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.clearInterval(timer);
-    };
-  }, [syncTreeState]);
+  useEffect(() => {
+    if (!dayStartHourLoadedRef.current) return;
+    if (lastLogicalDayRef.current && lastLogicalDayRef.current !== logicalToday) {
+      lastLogicalDayRef.current = logicalToday;
+      serverTodayDateRef.current = null;
+      setServerTodayDate(null);
+      void syncTreeState();
+    } else if (!lastLogicalDayRef.current) {
+      lastLogicalDayRef.current = logicalToday;
+    }
+  }, [logicalToday, syncTreeState]);
 
   useEffect(() => {
     const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {
@@ -1648,7 +1651,7 @@ export const useJournalLibrary = () => {
     [api, recordMirrorConflict],
   );
 
-  const todayDate = serverTodayDate ?? formatLogicalDate(new Date(), dayStartHour);
+  const todayDate = serverTodayDate ?? logicalToday;
 
   return {
     rootPath,
@@ -1673,6 +1676,7 @@ export const useJournalLibrary = () => {
     search,
     openToday,
     createTodayJournal,
+    resolveCurrentTodayDate,
     canBack,
     canForward,
     back,

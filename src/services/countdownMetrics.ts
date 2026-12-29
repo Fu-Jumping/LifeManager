@@ -349,6 +349,7 @@ export const getCountdownMetrics = (
   if (isAllDay) {
     const targetDay = target.startOf('day');
     const nowDay = effectiveNowDay;
+    const logicalDayStart = nowDay.add(normalizedHour, 'hour');
     const calendarDayDiff = diffCalendarDaysUtc(
       nowDay.format('YYYY-MM-DD'),
       targetDay.format('YYYY-MM-DD'),
@@ -358,7 +359,7 @@ export const getCountdownMetrics = (
     }
 
     if (calendarDayDiff === 0) {
-      const diffMs = Math.max(0, now.diff(targetDay));
+      const diffMs = Math.max(0, now.diff(logicalDayStart));
       return {
         ...splitDuration(diffMs),
         days: 0,
@@ -387,8 +388,8 @@ export const getCountdownMetrics = (
       };
     }
 
-    const diffMs = Math.max(0, now.diff(targetDay));
-    const timeOfDay = splitDuration(Math.max(0, now.diff(nowDay)));
+    const diffMs = Math.max(0, now.diff(targetDay.add(normalizedHour, 'hour')));
+    const timeOfDay = splitDuration(Math.max(0, now.diff(logicalDayStart)));
     return {
       days: Math.abs(calendarDayDiff),
       hours: timeOfDay.hours,

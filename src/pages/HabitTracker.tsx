@@ -271,10 +271,13 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
   );
 
   const isHabitDueForStats = useCallback(
-    (habit: Habit, date: Dayjs) => isHabitDueOnDate(habit, date, dayStartHour, {
-      respectCreatedAt: true,
-      hasRecord: Boolean(findActiveHabitRecord(records, habit.id, date.format('YYYY-MM-DD'))),
-    }),
+    (habit: Habit, date: Dayjs) => {
+      const activeRecord = findActiveHabitRecord(records, habit.id, date.format('YYYY-MM-DD'));
+      return isHabitDueOnDate(habit, date, dayStartHour, {
+        respectCreatedAt: true,
+        hasRecord: Boolean(activeRecord && (activeRecord.completed || activeRecord.value > 0)),
+      });
+    },
     [dayStartHour, records],
   );
 
@@ -378,8 +381,17 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
   const handleSaveHabit = async (habitData: Partial<Habit> & { id?: string }) => {
     const nowIso = new Date().toISOString();
     const existingHabit = habitData.id ? habits.find((habit) => habit.id === habitData.id) : undefined;
+    const resolvedStartDate = habitData.startDate
+      ?? existingHabit?.startDate
+      ?? (habitData.frequency?.type === 'custom' ? logicalTodayStr : undefined);
     const nextHabit: Habit = existingHabit
-      ? { ...existingHabit, ...habitData, updatedAt: nowIso, deletedAt: existingHabit.deletedAt ?? null }
+      ? {
+          ...existingHabit,
+          ...habitData,
+          ...(resolvedStartDate ? { startDate: resolvedStartDate } : {}),
+          updatedAt: nowIso,
+          deletedAt: existingHabit.deletedAt ?? null,
+        }
       : {
           ...(habitData as Habit),
           id: uuidv4(),
@@ -480,6 +492,8 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         onCancel={() => { setIsFormVisible(false); setEditingHabit(null); }}
         onSave={handleSaveHabit}
         initialValues={editingHabit}
+        logicalTodayStr={logicalTodayStr}
+        dayStartHour={dayStartHour}
       />
 
       {selectedStatsHabit ? (() => {

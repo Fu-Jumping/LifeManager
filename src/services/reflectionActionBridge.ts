@@ -1,7 +1,6 @@
-import dayjs from 'dayjs';
 import type { ReflectionLetter } from '../types';
 import type { AIActionExecution, AIActionProposal } from '../types/ai';
-import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
+import { resolveReflectionActionPlanDate } from './reflectionWindow';
 import {
   listActiveReflectionLetters,
   updateReflectionLetterAction,
@@ -37,11 +36,7 @@ export const parseReflectionLetterId = (proposalId: string): string | undefined 
 export const getReflectionActionPlanDate = (
   letter: ReflectionLetter,
   dayStartHour?: number,
-): string => {
-  const parsed = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
-  const base = parsed.isValid() ? parsed : dayjs(formatLogicalDate(undefined, dayStartHour));
-  return base.add(1, 'day').format('YYYY-MM-DD');
-};
+): string => resolveReflectionActionPlanDate(letter.weekEnd, dayStartHour);
 
 export interface ReflectionProposalBuildContext {
   sessionId: string;

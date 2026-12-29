@@ -160,8 +160,8 @@ describe('CalendarPage weekly reflection launcher', () => {
     await openWeeklyReflection();
 
     const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
-    // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
-    expect(launcher.textContent).toContain('2026-03-10 至 2026-03-16');
+    // 周首日（周一 03-16）查看本周时，与手写周回顾统一对齐上一自然周 03-09 ~ 03-15。
+    expect(launcher.textContent).toContain('2026-03-09 至 2026-03-15');
     await waitFor(() => {
       expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
     });
@@ -545,6 +545,23 @@ describe('CalendarPage weekly reflection launcher', () => {
   });
 
   it('AI-138: warns on overlapping rolling-window letter and keeps actionBusy locked while conflict modal is open', async () => {
+    class TuesdayDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          super('2026-03-17T10:00:00.000Z');
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
+        }
+      }
+
+      static now() {
+        return new RealDate('2026-03-17T10:00:00.000Z').getTime();
+      }
+    }
+    globalThis.Date = TuesdayDate as unknown as DateConstructor;
+
     const overlappingLetter = createLetter({
       id: 'letter-overlap',
       weekStart: '2026-03-09',

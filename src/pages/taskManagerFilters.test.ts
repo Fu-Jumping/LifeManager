@@ -493,4 +493,65 @@ describe('filterTaskManagerTasks', () => {
       'rec-tpl:2026-05-10',
     ]);
   });
+
+  it('TM-17, TM-41 & TM-42: counts rescheduled overdue occurrences, ignores stale single endDate, matches endDate-only single tasks, and excludes paused continuous projects', () => {
+    const recTpl = makeTask({
+      id: 'rec-overdue',
+      title: '逾期重复',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+    const rescheduledOverdue = [
+      {
+        id: 'rec-overdue:2026-05-05',
+        taskId: 'rec-overdue',
+        occurrenceDate: '2026-05-05',
+        effectiveDate: '2026-05-08',
+        createdAt: '2026-05-05T00:00:00.000Z',
+        updatedAt: '2026-05-05T00:00:00.000Z',
+      },
+    ];
+    const singleWithStaleEnd = makeTask({
+      id: 'single-stale',
+      dateMode: 'single',
+      startDate: '2026-05-08',
+      planDate: '2026-05-08',
+      endDate: '2026-05-15',
+    });
+    const endDateOnlySingle = makeTask({
+      id: 'single-end-only',
+      endDate: '2026-05-10',
+    });
+    const pausedContinuous = makeProject({
+      id: 'cont-paused',
+      startDate: '2026-05-01',
+      projectMeta: { kind: 'continuous', status: 'paused', manualStatus: 'paused' },
+    });
+    const notStartedContinuous = makeProject({
+      id: 'cont-not-started',
+      startDate: '2026-05-01',
+      projectMeta: { kind: 'continuous', status: 'not_started', manualStatus: 'not_started' },
+    });
+
+    const counts = countTaskManagerScopes(
+      [recTpl, singleWithStaleEnd, endDateOnlySingle, pausedContinuous, notStartedContinuous],
+      {
+        activeTab: 'table',
+        kanbanGroupBy: 'status',
+        showCompleted: false,
+        currentDate: '2026-05-10',
+        taskOccurrences: rescheduledOverdue,
+      },
+    );
+    expect(counts.timeScopes.overdue).toBe(2); // single-stale + rec-overdue:2026-05-05
+    expect(counts.timeScopes.today).toBe(2); // rec-overdue + single-end-only
+    expect(matchesTaskTimeScope(singleWithStaleEnd, 'today', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(endDateOnlySingle, 'today', '2026-05-10')).toBe(true);
+    expect(matchesTaskTimeScope(endDateOnlySingle, 'tomorrow', '2026-05-09')).toBe(true);
+    expect(matchesTaskTimeScope(pausedContinuous, 'today', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(pausedContinuous, 'week', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(notStartedContinuous, 'today', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(notStartedContinuous, 'tomorrow', '2026-05-10')).toBe(false);
+  });
 });

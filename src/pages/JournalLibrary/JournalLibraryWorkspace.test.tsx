@@ -8,6 +8,7 @@ import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 import * as dbSnapshot from '../../services/dbSnapshot';
 import * as settingsSnapshot from '../../services/settingsSnapshot';
 import { DEFAULT_SETTINGS, mergeSettings } from '../../shared/settings';
+import { formatClockTimeByHourCycle, formatDate } from '../../utils/dateFormatting';
 
 const readDirMock = vi.fn();
 const readFileMock = vi.fn();
@@ -737,13 +738,8 @@ describe('JournalLibraryWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
     fireEvent.click(await screen.findByText('显示目录大纲'));
 
-    const expectedFormatted = new Date(savedAt).toLocaleString('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const savedDate = new Date(savedAt);
+    const expectedFormatted = `${formatDate(savedDate, DEFAULT_SETTINGS)} ${formatClockTimeByHourCycle(savedDate, '24h')}`;
     const outline = await screen.findByTestId('notes-outline-rail');
     expect(within(outline).getByText(expectedFormatted)).toBeInTheDocument();
   });

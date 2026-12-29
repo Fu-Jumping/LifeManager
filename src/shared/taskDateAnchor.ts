@@ -24,7 +24,7 @@ const sortDatePair = (first: string, second: string): [string, string] => (
 
 /**
  * 任务日期锚点单一真源（甘特、日历、筛选、周期摘要与统计页共用）：
- * - dateMode === 'single' 时严格忽略残留 endDate，仅取 planDate || startDate || endDate 作为单日锚点；
+ * - dateMode === 'single' 时严格忽略残留 endDate，仅取 startDate || planDate || endDate 作为单日锚点；
  * - range 或未指定 dateMode 但同时具备有效双端时按 [min, max] 排序返回。
  */
 export const resolveTaskDateBounds = (
@@ -35,7 +35,7 @@ export const resolveTaskDateBounds = (
   const end = pickValidDate(task.endDate);
 
   if (task.dateMode === 'single') {
-    const anchor = plan ?? start ?? end;
+    const anchor = start ?? plan ?? end;
     if (!anchor) {
       return { mode: 'none' };
     }
@@ -122,7 +122,7 @@ export const resolveTaskDateBounds = (
     };
   }
 
-  const only = plan ?? start ?? end;
+  const only = start ?? plan ?? end;
   if (!only) {
     return { mode: 'none' };
   }

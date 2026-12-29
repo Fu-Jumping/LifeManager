@@ -313,4 +313,30 @@ describe('countdown commands', () => {
     });
     expect(updated.countdown.repeatYearly).toBeUndefined();
   });
+
+  it('TM-16: overwrites stale isAllDay when switching targetDate format without explicit isAllDay', async () => {
+    const timedExisting = buildCountdown({
+      id: 'cd-switch-allday',
+      targetDate: '2026-08-10 09:00:00',
+      isAllDay: false,
+    });
+    const { repository } = createFakeRepository([timedExisting]);
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const toAllDay = await commands.saveCountdown({
+      id: timedExisting.id,
+      title: timedExisting.title,
+      targetDate: '2026-08-10',
+      category: timedExisting.category,
+    });
+    expect(toAllDay.countdown.isAllDay).toBe(true);
+
+    const backToTimed = await commands.saveCountdown({
+      id: timedExisting.id,
+      title: timedExisting.title,
+      targetDate: '2026-08-10 15:30:00',
+      category: timedExisting.category,
+    });
+    expect(backToTimed.countdown.isAllDay).toBe(false);
+  });
 });

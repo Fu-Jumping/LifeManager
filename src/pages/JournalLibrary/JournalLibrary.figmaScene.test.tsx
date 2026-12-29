@@ -3,6 +3,7 @@ import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryWorkspace from './JournalLibraryWorkspace';
+import { formatClockTimeByHourCycle, formatDate } from '../../utils/dateFormatting';
 
 const hookState = {
   rootPath: 'G:\\LifeManager\\Journals',
@@ -256,13 +257,8 @@ describe('JournalLibrary prototype workbench scene', () => {
     expect(screen.getByText(/衬线字体/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '大号字' })).toBeInTheDocument();
     fireEvent.click(screen.getByText('显示目录大纲'));
-    const expectedLocalTime = new Date('2026-12-04T08:00:00.000Z').toLocaleString('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const savedDate = new Date('2026-12-04T08:00:00.000Z');
+    const expectedLocalTime = `${formatDate(savedDate)} ${formatClockTimeByHourCycle(savedDate, '24h')}`;
     expect(await screen.findByText(expectedLocalTime)).toBeInTheDocument();
 
     // 无 mood 时显示「心情」占位而不假冒「平静」

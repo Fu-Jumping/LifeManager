@@ -4,7 +4,14 @@ import type { DBData, Task } from '../../../types';
 import { getProjectEffectiveRange, getProjectKind, getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTasksForDate, resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { buildTaskManagerAIContextSummary } from '../../../shared/ai/entryContextSummary';
-import { countTaskManagerScopes, filterTaskManagerTasks, matchesTaskTimeScope } from '../../taskManagerFilters';
+import {
+  countTaskManagerScopes,
+  filterTaskManagerTasks,
+  matchesTaskTimeScope,
+  resolveOverdueRecurringOccurrences,
+} from '../../taskManagerFilters';
+import { compareTasksByTime } from '../taskManagerTableColumns';
+import { parseStrictDateInput, resolveLogicalDate } from '../../../utils/logicalDate';
 import { TASK_MANAGER_VIEW_LABELS, type TaskManagerViewKey } from '../taskManagerViewMeta';
 import type { useTaskManagerViewState } from './useTaskManagerViewState';
 
@@ -72,27 +79,29 @@ export function useTaskManagerDerivedData({
       viewState.timeScopeFilter === 'today'
       || viewState.timeScopeFilter === 'tomorrow'
       || viewState.timeScopeFilter === 'week'
+      || viewState.timeScopeFilter === 'overdue'
     )
     && viewState.activeTab !== 'calendar'
     && viewState.activeTab !== 'gantt'
     && viewState.activeTab !== 'progress'
   );
 
+  const overdueRecurringOccurrences = useMemo(() => {
+    if (recurringTemplates.length === 0 || !taskOccurrences.length) {
+      return [];
+    }
+    return resolveOverdueRecurringOccurrences(
+      recurringTemplates,
+      taskOccurrences,
+      viewState.logicalDate,
+      startOfWeek,
+    );
+  }, [recurringTemplates, startOfWeek, taskOccurrences, viewState.logicalDate]);
+
   const filteredTasks = useMemo(() => {
     const sortByPlanDate = (list: Task[]) => {
-      const dir = (viewState.dateSortDirection ?? 'ascend') === 'descend' ? -1 : 1;
-      return [...list].sort((a, b) => {
-        const dateA = a.occurrenceMeta?.effectiveDate || a.occurrenceMeta?.occurrenceDate || a.startDate || a.planDate || '';
-        const dateB = b.occurrenceMeta?.effectiveDate || b.occurrenceMeta?.occurrenceDate || b.startDate || b.planDate || '';
-        if (!dateA && !dateB) {
-          return (a.startTime || '99:99').localeCompare(b.startTime || '99:99') || a.id.localeCompare(b.id);
-        }
-        if (!dateA) return 1;
-        if (!dateB) return -1;
-        const dateCmp = dateA.localeCompare(dateB) * dir;
-        if (dateCmp !== 0) return dateCmp;
-        return (a.startTime || '99:99').localeCompare(b.startTime || '99:99') || a.id.localeCompare(b.id);
-      });
+      const dir = viewState.dateSortDirection ?? 'ascend';
+      return [...list].sort((a, b) => compareTasksByTime(a, b, dir, dayStartHour ?? 0));
     };
 
     if (
@@ -104,30 +113,36 @@ export function useTaskManagerDerivedData({
       return sortByPlanDate(rawFilteredTasks);
     }
 
-    const resolvedOccurrences = viewState.timeScopeFilter === 'week'
-      ? resolveTasksForDateRange(
-          { tasks: recurringTemplates, taskOccurrences },
-          {
-            startDate: viewState.logicalDate,
-            endDate: dayjs(viewState.logicalDate).add(6, 'day').format('YYYY-MM-DD'),
-            startOfWeek,
-          },
-        )
-      : resolveTasksForDate(
-          { tasks: recurringTemplates, taskOccurrences },
-          viewState.timeScopeFilter === 'today'
-            ? viewState.logicalDate
-            : dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD'),
-          { startOfWeek },
-        );
+    const resolvedOccurrences = viewState.timeScopeFilter === 'overdue'
+      ? overdueRecurringOccurrences
+      : viewState.timeScopeFilter === 'week'
+        ? resolveTasksForDateRange(
+            { tasks: recurringTemplates, taskOccurrences },
+            {
+              startDate: viewState.logicalDate,
+              endDate: dayjs(viewState.logicalDate).add(6, 'day').format('YYYY-MM-DD'),
+              startOfWeek,
+            },
+          )
+        : resolveTasksForDate(
+            { tasks: recurringTemplates, taskOccurrences },
+            viewState.timeScopeFilter === 'today'
+              ? viewState.logicalDate
+              : dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD'),
+            { startOfWeek },
+          );
     const filteredOccurrences = filterTaskManagerTasks(resolvedOccurrences, filterOptions);
     const nonRecurring = rawFilteredTasks.filter(
       (task) => task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta),
     );
-    return sortByPlanDate([...nonRecurring, ...filteredOccurrences]);
+    const seenIds = new Set(nonRecurring.map((task) => task.id));
+    const uniqueOccurrences = filteredOccurrences.filter((task) => !seenIds.has(task.id));
+    return sortByPlanDate([...nonRecurring, ...uniqueOccurrences]);
   }, [
+    dayStartHour,
     filterOptions,
     isDayScopedListOrBoard,
+    overdueRecurringOccurrences,
     rawFilteredTasks,
     recurringTemplates,
     startOfWeek,
@@ -158,9 +173,6 @@ export function useTaskManagerDerivedData({
       recurringTemplates.length === 0
       || viewState.objectTypeFilter === 'project'
       || viewState.objectTypeFilter === 'task'
-      || viewState.activeTab === 'calendar'
-      || viewState.activeTab === 'gantt'
-      || viewState.activeTab === 'progress'
     ) {
       return baseCounts;
     }
@@ -173,24 +185,29 @@ export function useTaskManagerDerivedData({
         sceneFilter: null,
       },
     );
+    const existingIds = new Set(baseNonRecurring.map((task) => task.id));
     const todayDate = viewState.logicalDate;
     const tomorrowDate = dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
     const weekEndDate = dayjs(viewState.logicalDate).add(6, 'day').format('YYYY-MM-DD');
     const todayRecurringCount = filterTaskManagerTasks(
       resolveTasksForDate({ tasks: recurringTemplates, taskOccurrences }, todayDate, { startOfWeek }),
       { ...filterOptions, timeScopeFilter: 'today', sceneFilter: null },
-    ).length;
+    ).filter((task) => !existingIds.has(task.id)).length;
     const tomorrowRecurringCount = filterTaskManagerTasks(
       resolveTasksForDate({ tasks: recurringTemplates, taskOccurrences }, tomorrowDate, { startOfWeek }),
       { ...filterOptions, timeScopeFilter: 'tomorrow', sceneFilter: null },
-    ).length;
+    ).filter((task) => !existingIds.has(task.id)).length;
     const weekRecurringCount = filterTaskManagerTasks(
       resolveTasksForDateRange(
         { tasks: recurringTemplates, taskOccurrences },
         { startDate: todayDate, endDate: weekEndDate, startOfWeek },
       ),
       { ...filterOptions, timeScopeFilter: 'week', sceneFilter: null },
-    ).length;
+    ).filter((task) => !existingIds.has(task.id)).length;
+    const overdueRecurringCount = filterTaskManagerTasks(
+      overdueRecurringOccurrences,
+      { ...filterOptions, timeScopeFilter: 'overdue', sceneFilter: null },
+    ).filter((task) => !existingIds.has(task.id)).length;
 
     return {
       ...baseCounts,
@@ -205,12 +222,16 @@ export function useTaskManagerDerivedData({
         week:
           baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'week', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
           + weekRecurringCount,
+        overdue:
+          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'overdue', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
+          + overdueRecurringCount,
       },
     };
   }, [
     activeTasks,
     dayStartHour,
     filterOptions,
+    overdueRecurringOccurrences,
     recurringTemplates,
     startOfWeek,
     taskOccurrences,
@@ -238,10 +259,13 @@ export function useTaskManagerDerivedData({
   const taskManagerAIContextSummary = useMemo(() => {
     const visibleOpenTasks = filteredTasks.filter(isTaskOpenForAI);
     const openTaskCount = activeTasks.filter(isTaskOpenForAI).length;
-    const overdueTaskCount = activeTasks.filter((task) => (
-      isTaskOpenForAI(task)
-      && matchesTaskTimeScope(task, 'overdue', viewState.logicalDate, dayStartHour, taskOccurrences, startOfWeek)
-    )).length;
+    const activeIds = new Set(activeTasks.map((task) => task.id));
+    const overdueTaskCount =
+      activeTasks.filter((task) => (
+        isTaskOpenForAI(task)
+        && matchesTaskTimeScope(task, 'overdue', viewState.logicalDate, dayStartHour, taskOccurrences, startOfWeek)
+      )).length
+      + overdueRecurringOccurrences.filter((task) => !activeIds.has(task.id) && isTaskOpenForAI(task)).length;
     const studyTasks = activeTasks.filter((task) => task.scene === 'study' && isTaskOpenForAI(task));
     const resolveStudyDeadline = (task: Task): string | undefined => {
       if (task.dateMode === 'range' || (task.dateMode === 'progress' && getProjectKind(task) === 'stage')) {
@@ -272,6 +296,7 @@ export function useTaskManagerDerivedData({
     dayStartHour,
     filteredTasks,
     isTaskOpenForAI,
+    overdueRecurringOccurrences,
     startOfWeek,
     taskOccurrences,
     viewState.activeTab,
@@ -290,8 +315,8 @@ export function useTaskManagerDerivedData({
       return Boolean(task.startDate || task.planDate || task.endDate);
     });
 
-    const anchorPanelDate = dayjs(viewState.calendarPanelDate || viewState.logicalDate);
-    const resolvedPanelDate = anchorPanelDate.isValid() ? anchorPanelDate : dayjs();
+    const anchorPanelDate = parseStrictDateInput(viewState.calendarPanelDate || viewState.logicalDate);
+    const resolvedPanelDate = anchorPanelDate ?? parseStrictDateInput(viewState.logicalDate) ?? resolveLogicalDate(undefined, dayStartHour);
     const panelMode = viewState.calendarPanelMode ?? 'month';
     const rangeStart = (
       panelMode === 'year'

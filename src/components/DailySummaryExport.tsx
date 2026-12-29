@@ -184,8 +184,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     [activeFocusLogs],
   );
   const mergedSessions = useMemo(
-    () => mergeConsecutiveFocusLogs(activeFocusLogs, 15),
-    [activeFocusLogs],
+    () => mergeConsecutiveFocusLogs(activeFocusLogs, 15, dayStartHour),
+    [activeFocusLogs, dayStartHour],
   );
   const pieData = useMemo(() => {
     const map = new Map<string, number>();
@@ -206,8 +206,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     [habitRecords],
   );
   const dueHabits = useMemo(
-    () => activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour)),
-    [activeHabits, date, dayStartHour],
+    () => activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour, {
+      respectCreatedAt: true,
+      hasRecord: Boolean(findActiveHabitRecord(activeHabitRecords, habit.id, date)),
+    })),
+    [activeHabitRecords, activeHabits, date, dayStartHour],
   );
   const doneHabitCount = useMemo(
     () => dueHabits.filter((habit) => findActiveHabitRecord(activeHabitRecords, habit.id, date)?.completed).length,
@@ -617,7 +620,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           data-focus-chart-layout="timeline-left-distribution-right"
         >
           <div data-section-id="timeline">
-            <FocusRibbonChart logs={activeFocusLogs} palette={palette} />
+            <FocusRibbonChart logs={activeFocusLogs} palette={palette} dayStartHour={dayStartHour} />
           </div>
           <div className="lm-export-tint-block" data-section-id="focus-distribution">
             <div className="lm-export-tint-block__head">

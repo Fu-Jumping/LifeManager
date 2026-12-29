@@ -38,7 +38,7 @@ export interface HomeTemplateStudioModalProps {
   contextKind?: 'daily' | 'journal-library';
   initialActiveTemplateId?: string | null;
   onSaveStore: (nextStore: JournalTemplateStore) => boolean | Promise<boolean>;
-  onApplyTemplate: (template: { name: string; content: string }) => void;
+  onApplyTemplate: (template: { name: string; content: string; alreadyResolved?: boolean }) => void;
   onClose: () => void;
 }
 
@@ -596,6 +596,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     onApplyTemplate({
       name: finalName,
       content: previewResolvedText,
+      alreadyResolved: true,
     });
   };
 

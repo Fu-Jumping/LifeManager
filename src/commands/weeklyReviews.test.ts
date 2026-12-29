@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WeeklyReview } from '../types';
-import { createWeeklyReviewCommands } from './weeklyReviews';
+import { createWeeklyReviewCommands, findOverlappingWeeklyReviews } from './weeklyReviews';
 
 describe('weekly review commands', () => {
   it('saves a full weekly review record when no active review exists for the week', async () => {
@@ -274,5 +274,49 @@ describe('weekly review commands', () => {
     expect(saved.created).toBe(true);
     expect(saved.review.id).toBe('review-new-week');
     expect(saved.review.deletedAt).toBeNull();
+  });
+
+  it('TM-49: finds overlapping active weekly reviews after switching startOfWeek while excluding exact matches and deleted items', () => {
+    const reviews: WeeklyReview[] = [
+      {
+        id: 'exact',
+        startDate: '2026-03-09',
+        endDate: '2026-03-15',
+        content: 'exact',
+        createdAt: '2026-03-15T08:00:00.000Z',
+        updatedAt: '2026-03-15T09:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'overlap-sunday-start',
+        startDate: '2026-03-08',
+        endDate: '2026-03-14',
+        content: 'old sunday-start week',
+        createdAt: '2026-03-14T08:00:00.000Z',
+        updatedAt: '2026-03-14T10:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'overlap-deleted',
+        startDate: '2026-03-08',
+        endDate: '2026-03-14',
+        content: 'deleted',
+        createdAt: '2026-03-14T08:00:00.000Z',
+        updatedAt: '2026-03-14T11:00:00.000Z',
+        deletedAt: '2026-03-14T12:00:00.000Z',
+      },
+      {
+        id: 'disjoint',
+        startDate: '2026-03-01',
+        endDate: '2026-03-07',
+        content: 'previous week',
+        createdAt: '2026-03-07T08:00:00.000Z',
+        updatedAt: '2026-03-07T10:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const overlaps = findOverlappingWeeklyReviews(reviews, '2026-03-09', '2026-03-15');
+    expect(overlaps.map((item) => item.id)).toEqual(['overlap-sunday-start']);
   });
 });

@@ -11,7 +11,7 @@ import {
 import { updateDeviceSettings } from '../../../commands/settings';
 import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
-import { saveWeeklyReview } from '../../../commands/weeklyReviews';
+import { findOverlappingWeeklyReviews, saveWeeklyReview } from '../../../commands/weeklyReviews';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import { APP_BRAND_NAME, buildWeeklyReviewExportFileName } from '../../../shared/brand';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
@@ -26,7 +26,7 @@ import { DSButton, DSCheckbox, DSGhostButton, DSTag, DSTextarea, FigmaIcon } fro
 import { ExportMarkdownContent } from '../../../components/summary-export/ExportMarkdownContent';
 import { getExportPalette } from '../../../components/summary-export/exportThemeTokens';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
-import { resolveLogicalDate } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { getWeekRange } from '../utils';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo-128.webp';
@@ -292,7 +292,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     dataRef.current = data;
     const resolvedDayStartHour = dayStartHour ?? data?.settings?.schedule?.dayStartHour;
     const resolvedStartOfWeek = (startOfWeek ?? data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
-    const logicalToday = resolveLogicalDate(undefined, resolvedDayStartHour);
+    const logicalTodayStr = useLogicalToday(resolvedDayStartHour, { enabled: visible });
+    const logicalToday = useMemo(() => dayjs(logicalTodayStr), [logicalTodayStr]);
     const realCurrentWeekRange = getWeekRange(logicalToday, resolvedStartOfWeek);
     const realCurrentWeekStart = realCurrentWeekRange.start;
     const realCurrentWeekEnd = realCurrentWeekRange.end;
@@ -311,6 +312,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     );
     const currentViewReview = useMemo(
         () => findActiveWeeklyReview(data?.weeklyReviews, startStr, endStr) ?? null,
+        [data?.weeklyReviews, endStr, startStr],
+    );
+    const overlappingReviews = useMemo(
+        () => findOverlappingWeeklyReviews(data?.weeklyReviews, startStr, endStr),
         [data?.weeklyReviews, endStr, startStr],
     );
 
@@ -1413,6 +1418,25 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                             </DSButton>
                         ) : null}
                     </div>
+                    {overlappingReviews.length > 0 ? (
+                        <div
+                            data-testid="weekly-review-overlap-notice"
+                            role="status"
+                            style={{
+                                marginBottom: 16,
+                                padding: '8px 12px',
+                                borderRadius: 8,
+                                border: '1px solid var(--lm-ds-border-separator)',
+                                color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))',
+                                fontSize: 12,
+                                lineHeight: 1.5,
+                            }}
+                        >
+                            检测到与本周重叠的其他周期周回顾（
+                            {overlappingReviews.map((review) => `${review.startDate} 至 ${review.endDate}`).join('、')}
+                            ），可能由切换每周起始日产生；当前仍按 {startStr} 至 {endStr} 独立查看与保存。
+                        </div>
+                    ) : null}
 
                     <Tabs
                         animated={false}

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { App, Form, InputNumber, Select } from 'antd';
+import { App, DatePicker, Form, InputNumber, Select } from 'antd';
+import type dayjs from 'dayjs';
 import type { Habit } from '../types';
+import { formatLogicalDate, parseStrictDateInput } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import PcColorSwatchField from './PcDialogControls';
 
@@ -12,6 +14,8 @@ interface HabitFormProps {
     onCancel: () => void;
     onSave: (habit: Omit<Habit, 'id' | 'createdAt' | 'archived'> & { id?: string }) => void | Promise<void>;
     initialValues?: Habit | null;
+    logicalTodayStr?: string;
+    dayStartHour?: number;
 }
 
 const { Option } = Select;
@@ -58,11 +62,15 @@ const serializeHabitFormValues = (values: Record<string, unknown>) => JSON.strin
     frequencyType: values.frequencyType ?? 'daily',
     frequencyDays: Array.isArray(values.frequencyDays) ? values.frequencyDays : [],
     frequencyInterval: values.frequencyInterval ?? null,
+    startDate:
+        values.startDate && typeof (values.startDate as dayjs.Dayjs).format === 'function'
+            ? (values.startDate as dayjs.Dayjs).format('YYYY-MM-DD')
+            : (typeof values.startDate === 'string' ? values.startDate : ''),
     timeOfDay: values.timeOfDay ?? 'any',
     color: values.color ?? '#10b981',
 });
 
-const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues }) => {
+const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues, logicalTodayStr, dayStartHour = 0 }) => {
     const { modal } = App.useApp();
     const [form] = Form.useForm();
     const [submitting, setSubmitting] = useState(false);
@@ -72,6 +80,8 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
     const discardConfirmOpenRef = useRef(false);
     const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
+    const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+    const resolvedLogicalToday = logicalTodayStr || formatLogicalDate(undefined, dayStartHour);
     const displayHabit = visible ? (initialValues ?? null) : snapshotHabit;
     const isEditing = Boolean(displayHabit);
 
@@ -82,6 +92,11 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             discardConfirmOpenRef.current = false;
             setSnapshotHabit(initialValues ?? null);
             form.resetFields();
+            const parsedStartDate = initialValues?.startDate
+                ? parseStrictDateInput(initialValues.startDate)
+                : (initialValues?.frequency?.type === 'custom'
+                    ? parseStrictDateInput(resolvedLogicalToday)
+                    : null);
             const nextValues = initialValues
                 ? {
                     ...initialValues,
@@ -90,6 +105,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     frequencyType: initialValues.frequency?.type ?? 'daily',
                     frequencyDays: initialValues.frequency?.days,
                     frequencyInterval: initialValues.frequency?.interval,
+                    startDate: parsedStartDate ?? undefined,
                 }
                 : {
                     title: '',
@@ -99,13 +115,14 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     frequencyType: 'daily',
                     frequencyDays: undefined,
                     frequencyInterval: undefined,
+                    startDate: undefined,
                     timeOfDay: 'any',
                     color: '#10b981',
                 };
             form.setFieldsValue(nextValues);
             initialSnapshotRef.current = serializeHabitFormValues(nextValues);
         }
-    }, [visible, initialValues, form]);
+    }, [visible, initialValues, form, resolvedLogicalToday]);
 
     const handleOk = async () => {
         if (!visible || submittingRef.current) return;
@@ -119,6 +136,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             frequencyType: Habit['frequency']['type'];
             frequencyDays?: number[];
             frequencyInterval?: number;
+            startDate?: dayjs.Dayjs;
             timeOfDay?: Habit['timeOfDay'];
             color?: string | { toHexString?: () => string };
         };
@@ -133,6 +151,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
         try {
             const frequencyType = values.frequencyType as Habit['frequency']['type'];
             const targetHabit = initialValues ?? snapshotHabit;
+            const resolvedStartDate = frequencyType === 'custom'
+                ? (values.startDate?.format('YYYY-MM-DD') || targetHabit?.startDate || resolvedLogicalToday)
+                : targetHabit?.startDate;
             const habitData = {
                 title: typeof values.title === 'string' ? values.title.trim() : '',
                 type: values.type,
@@ -143,6 +164,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     days: frequencyType === 'weekly' || frequencyType === 'monthly' ? values.frequencyDays : undefined,
                     interval: frequencyType === 'custom' ? values.frequencyInterval : undefined,
                 },
+                ...(resolvedStartDate ? { startDate: resolvedStartDate } : {}),
                 timeOfDay: values.timeOfDay,
                 color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.() ?? '#10b981',
                 icon: targetHabit?.icon,
@@ -339,10 +361,18 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                             <Form.Item name="frequencyType">
                                 <Select
                                     classNames={selectClassNames}
-                                    onChange={() => {
+                                    onChange={(nextType) => {
+                                        const currentStartDate = form.getFieldValue('startDate');
+                                        const defaultCustomStart =
+                                            nextType === 'custom'
+                                                ? (currentStartDate ?? (parseStrictDateInput(resolvedLogicalToday) ?? undefined))
+                                                : undefined;
                                         form.setFields([
                                             { name: 'frequencyDays', value: undefined, errors: [] },
                                             { name: 'frequencyInterval', value: undefined, errors: [] },
+                                            ...(nextType === 'custom' && !currentStartDate
+                                                ? [{ name: 'startDate', value: defaultCustomStart, errors: [] }]
+                                                : []),
                                         ]);
                                     }}
                                 >
@@ -402,30 +432,44 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     }
                                     if (type === 'custom') {
                                         return (
-                                            <Form.Item
-                                                key="custom-interval"
-                                                name="frequencyInterval"
-                                                label="每隔几天"
-                                                validateFirst
-                                                rules={[
-                                                    { required: true, message: '请输入间隔天数' },
-                                                    {
-                                                        validator: async (_, val) => {
-                                                            if (typeof val !== 'number' || !Number.isFinite(val) || !Number.isInteger(val)) {
-                                                                throw new Error('间隔天数必须为整数');
-                                                            }
-                                                            if (val < 1) {
-                                                                throw new Error('间隔天数必须大于等于 1');
-                                                            }
-                                                            if (val > 3650) {
-                                                                throw new Error('间隔天数不能超过 3650 天');
-                                                            }
+                                            <div key="custom-fields" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                                <Form.Item
+                                                    key="custom-interval"
+                                                    name="frequencyInterval"
+                                                    label="每隔几天"
+                                                    validateFirst
+                                                    rules={[
+                                                        { required: true, message: '请输入间隔天数' },
+                                                        {
+                                                            validator: async (_, val) => {
+                                                                if (typeof val !== 'number' || !Number.isFinite(val) || !Number.isInteger(val)) {
+                                                                    throw new Error('间隔天数必须为整数');
+                                                                }
+                                                                if (val < 1) {
+                                                                    throw new Error('间隔天数必须大于等于 1');
+                                                                }
+                                                                if (val > 3650) {
+                                                                    throw new Error('间隔天数不能超过 3650 天');
+                                                                }
+                                                            },
                                                         },
-                                                    },
-                                                ]}
-                                            >
-                                                <InputNumber precision={0} changeOnBlur={false} suffix="天" style={{ width: '100%' }} />
-                                            </Form.Item>
+                                                    ]}
+                                                >
+                                                    <InputNumber precision={0} changeOnBlur={false} suffix="天" style={{ width: '100%' }} />
+                                                </Form.Item>
+                                                <Form.Item
+                                                    key="custom-start-date"
+                                                    name="startDate"
+                                                    label="起始日期"
+                                                    rules={[{ required: true, message: '请选择起始日期' }]}
+                                                >
+                                                    <DatePicker
+                                                        allowClear={false}
+                                                        style={{ width: '100%' }}
+                                                        classNames={datePickerClassNames}
+                                                    />
+                                                </Form.Item>
+                                            </div>
                                         );
                                     }
                                     return null;

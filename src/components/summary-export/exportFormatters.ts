@@ -1,11 +1,8 @@
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
-import isoWeek from 'dayjs/plugin/isoWeek';
 import type { FocusLog } from '../../types';
-import { parseHourMinute } from '../../utils/logicalDate';
+import { parseHourMinute, resolveYearWeekNumber } from '../../utils/logicalDate';
 import { QUALITY_OPTIONS } from '../Sleep/constants';
-
-dayjs.extend(isoWeek);
 
 export interface DurationParts {
   hours: number;
@@ -113,19 +110,21 @@ export const formatExportIsoWeekBadge = (
     ? { endDate: endDateOrOptions }
     : endDateOrOptions;
   const endDate = options?.endDate;
-  const startOfWeek = options?.startOfWeek;
+  const end = endDate ? dayjs(endDate) : null;
+  const effectiveStartOfWeek: 0 | 1 = options?.startOfWeek === 0
+    ? 0
+    : options?.startOfWeek === 1
+      ? 1
+      : (end?.isValid() && start.day() === 0 && end.diff(start, 'day') === 6 ? 0 : 1);
 
-  let anchor = start;
-  if (startOfWeek === 0) {
-    anchor = start.add(3, 'day');
-  } else if (startOfWeek === undefined && endDate) {
-    const end = dayjs(endDate);
-    if (end.isValid() && start.day() === 0 && end.diff(start, 'day') === 6) {
-      anchor = start.add(3, 'day');
-    }
+  const anchor = effectiveStartOfWeek === 0 && start.day() === 0
+    ? start.add(4, 'day')
+    : start;
+  const { year, week } = resolveYearWeekNumber(anchor, effectiveStartOfWeek);
+  if (!Number.isFinite(year) || !Number.isFinite(week)) {
+    return '周总结';
   }
-
-  return `${anchor.isoWeekYear()} 年 第 ${anchor.isoWeek()} 周`;
+  return `${year} 年 第 ${week} 周`;
 };
 
 export const formatExportClockHHMM = (minutes: number): string => {

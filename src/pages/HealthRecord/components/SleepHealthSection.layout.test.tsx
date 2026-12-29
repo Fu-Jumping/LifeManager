@@ -122,7 +122,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     await screen.findByTestId('sleep-quick-track');
     expect(screen.getByTestId('sleep-save-state')).toHaveTextContent('✓ 已自动保存');
     expect(screen.getByTestId('sleep-full-edit-button')).toBeInTheDocument();
-    expect(screen.getByText('当晚睡眠')).toBeInTheDocument();
+    expect(screen.getByText('昨夜睡眠')).toBeInTheDocument();
     expect(screen.getByText('主观感受与归因')).toBeInTheDocument();
     expect(screen.getByText('修改后自动保存')).toBeInTheDocument();
 
@@ -541,7 +541,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     const empty = await screen.findByTestId('sleep-empty');
     expect(empty.textContent).toContain('12/22 还没有睡眠记录');
     expect(screen.getByTestId('sleep-empty-overnight-hint')).toHaveTextContent(
-      '昨晚跨午夜入睡的睡眠记录已归档在前一天（12/21）',
+      '睡眠记录默认按醒来日期归属；前一天（12/21）有一条夜间睡眠记录，如需查看可跳转前一天',
     );
     const viewPrevBtn = screen.getByTestId('sleep-empty-view-previous');
     expect(viewPrevBtn).toHaveTextContent('查看 12/21 记录');
@@ -552,16 +552,38 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     expect(onSelectDate.mock.calls[0][0].format('YYYY-MM-DD')).toBe(previousDateText);
   });
 
-  it('D-05: omits overnight hint when previous day sleep did not cross midnight', async () => {
+  it('TM-23: shows previous-day hint for early-morning bedtime (<06:00) and omits it for nap-only previous record', async () => {
     const anchorDate = dayjs('2026-12-22');
-    getDBMock.mockResolvedValue({
+    getDBMock.mockResolvedValueOnce({
       sleepRecords: [
         createSleepRecord({
-          id: 'sleep-prev-same-day',
+          id: 'sleep-prev-early-morning',
           date: '2026-12-21',
-          bedTime: '00:30',
-          wakeTime: '07:30',
-          duration: 420,
+          bedTime: '01:30',
+          wakeTime: '09:00',
+          duration: 450,
+        }),
+      ],
+    });
+
+    const view = renderSection({ selectedDate: anchorDate });
+
+    await screen.findByTestId('sleep-empty');
+    expect(screen.getByTestId('sleep-empty-overnight-hint')).toHaveTextContent(
+      '睡眠记录默认按醒来日期归属；前一天（12/21）有一条夜间睡眠记录，如需查看可跳转前一天',
+    );
+    expect(screen.getByTestId('sleep-empty-view-previous')).toBeInTheDocument();
+    view.unmount();
+
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        createSleepRecord({
+          id: 'sleep-prev-nap-only',
+          date: '2026-12-21',
+          bedTime: '00:00',
+          wakeTime: '00:00',
+          duration: 0,
+          naps: [{ id: 'nap-1', startTime: '13:00', endTime: '13:30', duration: 30 }],
         }),
       ],
     });

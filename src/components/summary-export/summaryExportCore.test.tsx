@@ -12,10 +12,12 @@ import {
 import {
   buildHourlyFocusBuckets,
   computeInclusiveDayCount,
+  formatExportIsoWeekBadge,
   formatExportYearHeader,
   formatMealMeta,
   resolveRangeLayoutMode,
 } from './exportFormatters';
+import { resolveYearWeekNumber } from '../../utils/logicalDate';
 import {
   AreaTrendChart,
   CalendarHeatmap,
@@ -26,6 +28,7 @@ import {
 import {
   buildNormalizedFocusSegments,
   computeCroppedFocusAxis,
+  computeDayPeriodTotals,
   mergeConsecutiveFocusLogs,
 } from './exportFocusMath';
 import { ExportMarkdownContent } from './ExportMarkdownContent';
@@ -188,5 +191,63 @@ describe('summary-export core', () => {
     expect(imgs[0]).toHaveAttribute('src', 'https://example.com/my pic.png');
     expect(imgs[0]).toHaveAttribute('crossorigin', 'anonymous');
     expect(imgs[1]).toHaveAttribute('src', 'https://example.com/with-title.png');
+  });
+
+  it('TM-20: shifts early-morning segments by dayStartHour for merge, axis, and period totals', () => {
+    const logs = [
+      { id: 'n1', date: '2026-12-25', startTime: '23:30', endTime: '00:30', duration: 60, tag: '写代码' },
+      { id: 'n2', date: '2026-12-25', startTime: '00:35', endTime: '02:30', duration: 115, tag: '写代码' },
+    ];
+    const { segments } = buildNormalizedFocusSegments(logs, 4);
+    expect(segments[0]).toMatchObject({ start: 1410, end: 1470 });
+    expect(segments[1]).toMatchObject({ start: 1475, end: 1590 });
+
+    const merged = mergeConsecutiveFocusLogs(logs, 15, 4);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].totalDuration).toBe(175);
+
+    const totals = computeDayPeriodTotals(segments, 4);
+    expect(totals.morning.mins).toBe(0);
+    expect(totals.evening.mins).toBe(175);
+    expect(totals.evening.overnightMins).toBe(145);
+
+    const axis = computeCroppedFocusAxis(segments, 4);
+    expect(axis.axisStart).toBe(1380);
+    expect(axis.axisEnd).toBeGreaterThanOrEqual(1620);
+
+    const palette = getExportPalette('emerald', 'light');
+    render(<FocusRibbonChart logs={logs} palette={palette} dayStartHour={4} />);
+    expect(screen.getByText('上午 04–12')).toBeInTheDocument();
+  });
+
+  it('TM-49: aligns Sunday-start week badge with resolveYearWeekNumber for 2027', () => {
+    const expected = resolveYearWeekNumber('2027-01-03', 0);
+    expect(expected).toEqual({ year: 2027, week: 2 });
+    expect(formatExportIsoWeekBadge('2027-01-03', { endDate: '2027-01-09', startOfWeek: 0 })).toBe(
+      `${expected.year} 年 第 ${expected.week} 周`,
+    );
+    expect(formatExportIsoWeekBadge('2024-12-30')).toBe('2025 年 第 1 周');
+    expect(formatExportIsoWeekBadge('2026-12-27', { endDate: '2027-01-02', startOfWeek: 0 })).toBe('2026 年 第 53 周');
+    expect(formatExportIsoWeekBadge('2025-12-28', { endDate: '2026-01-03', startOfWeek: 0 })).toBe('2026 年 第 1 周');
+  });
+
+  it('TM-54: prefixes month heatmap labels with YY.MM when custom range >42d crosses years', () => {
+    const palette = getExportPalette('emerald', 'light');
+    render(
+      <CalendarHeatmap
+        startDate="2025-05-01"
+        endDate="2026-05-15"
+        dailyFocus={[
+          { date: '2025-05-05', value: 120, label: '05/05' },
+          { date: '2026-05-05', value: 180, label: '05/05' },
+        ]}
+        palette={palette}
+      />,
+    );
+
+    const heatmap = screen.getByTestId('export-monthly-heatmap');
+    expect(heatmap).toHaveTextContent('25.05');
+    expect(heatmap).toHaveTextContent('26.05');
+    expect(heatmap).not.toHaveTextContent('5月');
   });
 });

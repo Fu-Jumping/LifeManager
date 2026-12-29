@@ -13,7 +13,7 @@ import {
 } from '../services/projectRules';
 import { matchesRecurringTaskOnDate } from '../services/recurringTasks';
 import { resolveFocusTaskTargetId } from './focus';
-import { clampDaysCount } from '../utils/dayCountProgress';
+import { maxDaysInclusive } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { diffCalendarDaysUtc, formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE, isSafeProgressValue, toMinutes } from '../utils/progressTime';
@@ -142,7 +142,7 @@ type TaskProgressSnapshot = {
 const getTaskProgressSnapshot = (
   task: Task,
   date: string,
-  dayStartHour = 0,
+  _dayStartHour = 0,
 ): TaskProgressSnapshot | null => {
   const config = task.progressConfig;
   if (!config) {
@@ -160,9 +160,8 @@ const getTaskProgressSnapshot = (
       : Math.round(task.timeSpent || 0)
     : Math.round(config.currentCount || 0);
   const rawCurrentBase = Number.isFinite(rawCurrentBaseCandidate) ? rawCurrentBaseCandidate : 0;
-  const currentBase = isDayProgress
-    ? clampDaysCount(Math.max(0, rawCurrentBase), resolveProjectStartDate(task, dayStartHour), date)
-    : Math.max(0, rawCurrentBase);
+  // TM-15：以真实持久化值作为基准，避免调大 dayStartHour / 逻辑日回退时破坏性截断历史进度
+  const currentBase = Math.max(0, rawCurrentBase);
   const convertedTotalBase = isTime && !isDayProgress ? toMinutes(totalBase, config.unit) : totalBase;
 
   return {
@@ -533,6 +532,28 @@ export const createTaskProgressCommands = (
               && !matchesRecurringTaskOnDate(normalizedTask, record.occurrenceDate, { startOfWeek })
             ) {
               taskOccurrencesChanged = true;
+              if (record.statusOverride === 'completed') {
+                return {
+                  ...record,
+                  effectiveDate: record.occurrenceDate,
+                  updatedAt: nowIso,
+                };
+              }
+              return {
+                ...record,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+            }
+            if (
+              record.effectiveDate
+              && normalizedTask.recurringRule?.until
+              && isValidCalendarDate(normalizedTask.recurringRule.until)
+              && record.effectiveDate > normalizedTask.recurringRule.until
+              && record.statusOverride !== 'completed'
+              && record.effectiveDate >= logicalToday
+            ) {
+              taskOccurrencesChanged = true;
               return {
                 ...record,
                 updatedAt: nowIso,
@@ -885,6 +906,19 @@ export const createTaskProgressCommands = (
       }
 
       const startDate = resolveProjectStartDate(task, dayStartHour);
+      if (startDate && isValidCalendarDate(startDate)) {
+        const recordBeforeStart = diffCalendarDaysUtc(startDate, recordDate);
+        if (recordBeforeStart !== null && recordBeforeStart < 0) {
+          return {
+            changed: false,
+            task,
+            tasks,
+            progressRecords,
+            reopened: false,
+          };
+        }
+      }
+
       const startDiff = startDate ? diffCalendarDaysUtc(clampDate, startDate) : null;
       const isBeforeStart = startDiff !== null
         ? startDiff > 0
@@ -899,8 +933,13 @@ export const createTaskProgressCommands = (
         };
       }
 
+      const maxAllowedDays = snapshot.isDayProgress ? maxDaysInclusive(startDate, clampDate) : Infinity;
       const nextBase = snapshot.isDayProgress
-        ? clampDaysCount(Math.max(0, rawNextBase), startDate, clampDate)
+        ? (
+            rawNextBase > snapshot.currentBase
+              ? Math.min(rawNextBase, Math.max(snapshot.currentBase, maxAllowedDays))
+              : Math.max(0, rawNextBase)
+          )
         : Math.max(0, rawNextBase);
       const delta = nextBase - snapshot.currentBase;
       if (!isSafeProgressValue(nextBase) || !isSafeProgressValue(delta)) {

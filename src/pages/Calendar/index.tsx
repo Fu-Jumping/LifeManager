@@ -453,7 +453,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     setMiniMonthForDate(next);
   };
   const goToday = () => {
-    hasUserNavigatedRef.current = true;
+    hasUserNavigatedRef.current = false;
     const today = resolveLogicalDate(undefined, dayStartHour);
     clearCourseSessionDateOnWeekChange(today);
     setCurrentDate(today);
@@ -1192,7 +1192,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     if (!onOpenAIAssistant || !data || !calendarAIContextState) return;
     onOpenAIAssistant(buildAIAssistantLaunchRequest('calendar', {
       initialIntent: 'coach',
-      activeDate: weekStart.format('YYYY-MM-DD'),
+      activeDate: logicalTodayStr,
       suggestedInput: '请结合本周课程、任务和周回顾，帮我分析安排、找风险并给后续建议：\n\n',
       contextSummary: calendarAIContextState.contextSummary,
       sourceState: { viewedDate: currentDate.format('YYYY-MM-DD') },
@@ -1542,6 +1542,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           weekNum={weekNum}
           weekDays={weekDays}
           courses={activeCourses}
+          allCourses={data.courses}
           weekTasks={weekTasks}
           backlogTasks={backlogTasks}
           allTasks={data.tasks}
@@ -1777,6 +1778,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             course={editingCourse}
             courseExceptions={data.courseExceptions || []}
             semesters={data.semesters}
+            defaultSemester={currentSemester}
             onExceptionChanged={fetchData}
             timeFormat={timeFormat}
             onCancel={() => {
@@ -1861,8 +1863,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           <WeeklyReflectionLauncherModal
             visible={isReflectionLauncherVisible}
             onClose={() => setIsReflectionLauncherVisible(false)}
-            viewedWeekStart={weekStartStr}
-            viewedWeekEnd={weekEndStr}
+            viewedWeekStart={weeklyReviewRange.start.format('YYYY-MM-DD')}
+            viewedWeekEnd={weeklyReviewRange.end.format('YYYY-MM-DD')}
             viewedDate={currentDate.format('YYYY-MM-DD')}
             dayStartHour={dayStartHour}
             onOpenAIAssistant={onOpenAIAssistant}

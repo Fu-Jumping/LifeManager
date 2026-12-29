@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Select } from 'antd';
 import { DSSegmented } from '../../../components/design-system';
 import { PaperPopover } from '../../../components/paper';
-import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { getProjectEffectiveRange, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
+import { resolveTaskDateBounds } from '../../../shared/taskDateAnchor';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
 import { parseStrictDateInput, resolveLogicalDate } from '../../../utils/logicalDate';
@@ -69,8 +69,8 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
 
   const currentPanelDate = useMemo(() => {
     const parsed = parseStrictDateInput(panelDate ?? internalPanelDate);
-    return parsed ?? dayjs();
-  }, [internalPanelDate, panelDate]);
+    return parsed ?? resolvedLogicalToday;
+  }, [internalPanelDate, panelDate, resolvedLogicalToday]);
   const currentPanelMode = panelMode ?? internalPanelMode;
 
   useEffect(() => {
@@ -143,12 +143,12 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         return;
       }
 
-      const isRangeTask = task.dateMode === 'range';
+      const resolvedBounds = resolveTaskDateBounds(task);
+      const isRangeTask = resolvedBounds.mode === 'range' && Boolean(resolvedBounds.startDate && resolvedBounds.endDate);
 
       if (isRangeTask) {
-        const startRaw = task.startDate || task.planDate || task.endDate;
-        const endRaw = task.endDate || task.startDate || task.planDate;
-        if (!startRaw || !endRaw) return;
+        const startRaw = resolvedBounds.startDate!;
+        const endRaw = resolvedBounds.endDate!;
 
         const parsedStart = parseStrictDateInput(startRaw)?.startOf('day') ?? null;
         const parsedEnd = parseStrictDateInput(endRaw)?.startOf('day') ?? null;
@@ -169,7 +169,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         return;
       }
 
-      const singleDate = task.planDate || task.startDate || task.endDate;
+      const singleDate = resolvedBounds.singleDate ?? resolvedBounds.startDate ?? resolvedBounds.endDate;
       if (singleDate) {
         addTaskToDateMap(map, singleDate, task);
       }
@@ -228,12 +228,12 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         return;
       }
 
-      const isRangeTask = task.dateMode === 'range';
+      const resolvedBounds = resolveTaskDateBounds(task);
+      const isRangeTask = resolvedBounds.mode === 'range' && Boolean(resolvedBounds.startDate && resolvedBounds.endDate);
 
       if (isRangeTask) {
-        const startRaw = task.startDate || task.planDate || task.endDate;
-        const endRaw = task.endDate || task.startDate || task.planDate;
-        if (!startRaw || !endRaw) return;
+        const startRaw = resolvedBounds.startDate!;
+        const endRaw = resolvedBounds.endDate!;
         const parsedStart = parseStrictDateInput(startRaw)?.startOf('day') ?? null;
         const parsedEnd = parseStrictDateInput(endRaw)?.startOf('day') ?? null;
         if (!parsedStart || !parsedEnd) return;
@@ -249,7 +249,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         return;
       }
 
-      const singleDate = task.planDate || task.startDate || task.endDate;
+      const singleDate = resolvedBounds.singleDate ?? resolvedBounds.startDate ?? resolvedBounds.endDate;
       if (singleDate) {
         const parsed = parseStrictDateInput(singleDate);
         if (parsed && parsed.year() === currentPanelDate.year()) {

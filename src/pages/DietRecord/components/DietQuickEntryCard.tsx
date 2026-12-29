@@ -78,6 +78,8 @@ const resolveTimeValue = (value?: string) => {
 
 interface DietQuickEntryCardProps {
   date: string;
+  dayStartHour?: number;
+  todayText?: string;
   editingRecord?: DietRecord | null;
   activeFavorite?: DietFavorite | null;
   onSaved?: (record: DietRecord) => void;
@@ -143,6 +145,8 @@ const FeelingChipsField: React.FC<{
 
 const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   date,
+  dayStartHour: dayStartHourProp,
+  todayText: todayTextProp,
   editingRecord,
   activeFavorite,
   onSaved,
@@ -215,6 +219,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   const favoritesApi = useDietFavorites({
     quickLogDate: date,
+    dayStartHour: dayStartHourProp,
+    todayText: todayTextProp,
     onApplyFavorite: (favorite) => {
       entrySessionGenRef.current += 1;
       setFavPopoverOpen(false);
@@ -598,7 +604,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     }
 
     const now = dayjs();
-    const isToday = isLogicalToday(date, favoritesApi.dayStartHour, now);
+    const isToday = todayTextProp !== undefined
+      ? date === todayTextProp
+      : isLogicalToday(date, favoritesApi.dayStartHour, now);
     const useLiveClock =
       !editingRecord
       && isToday

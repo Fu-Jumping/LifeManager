@@ -10,7 +10,7 @@ import type {
   SleepRecord,
   SleepRecordSource,
 } from '../types';
-import { formatLogicalDate, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
+import { buildLocalDate, formatLogicalDate, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
 import { isSoftDeleted } from '../utils/syncFilters';
 import { compareSleepRecordPriority, hasMainNightSleepRecord } from './wellnessTrends';
 
@@ -383,6 +383,112 @@ const normalizeDateParts = (year: number, month: number, day: number): string | 
   return isValidCalendarDate(ymd) ? ymd : null;
 };
 
+interface ParsedDateTimeInstant {
+  ms: number;
+  date: string;
+  time: string;
+}
+
+const parseTimeWithOptionalSeconds = (timeText: string): { hour: number; minute: number; second: number } | null => {
+  const trimmed = timeText.trim();
+  const parsed = parseHourMinute(trimmed, { allow24: true });
+  if (!parsed) {
+    return null;
+  }
+  const secondMatch = /^\d{1,2}:\d{2}:(\d{2})$/.exec(trimmed);
+  const second = secondMatch ? Number(secondMatch[1]) : 0;
+  return { hour: parsed.hour, minute: parsed.minute, second };
+};
+
+const parseDateTimeInstant = (value?: string): ParsedDateTimeInstant | null => {
+  if (!value) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const unixDate = parseUnixTimestampToLocalDate(trimmed);
+  if (unixDate) {
+    return {
+      ms: unixDate.getTime(),
+      date: formatLocalDate(unixDate),
+      time: formatLocalTime(unixDate),
+    };
+  }
+
+  const isoDate = parseIsoWithOffset(trimmed);
+  if (isoDate) {
+    return {
+      ms: isoDate.getTime(),
+      date: formatLocalDate(isoDate),
+      time: formatLocalTime(isoDate),
+    };
+  }
+
+  const sepDateTimeMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?$/.exec(trimmed);
+  if (sepDateTimeMatch) {
+    const normalizedYmd = normalizeDateParts(
+      Number(sepDateTimeMatch[1]),
+      Number(sepDateTimeMatch[2]),
+      Number(sepDateTimeMatch[3]),
+    );
+    if (!normalizedYmd) {
+      return null;
+    }
+    const timeParts = parseTimeWithOptionalSeconds(sepDateTimeMatch[4]);
+    if (!timeParts) {
+      return null;
+    }
+    const localDate = buildLocalDate(
+      Number(sepDateTimeMatch[1]),
+      Number(sepDateTimeMatch[2]) - 1,
+      Number(sepDateTimeMatch[3]),
+      timeParts.hour,
+      timeParts.minute,
+      timeParts.second,
+    );
+    return {
+      ms: localDate.getTime(),
+      date: formatLocalDate(localDate),
+      time: formatLocalTime(localDate),
+    };
+  }
+
+  const cnDateTimeMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?$/.exec(trimmed);
+  if (cnDateTimeMatch) {
+    const normalizedYmd = normalizeDateParts(
+      Number(cnDateTimeMatch[1]),
+      Number(cnDateTimeMatch[2]),
+      Number(cnDateTimeMatch[3]),
+    );
+    if (!normalizedYmd) {
+      return null;
+    }
+    const timeParts = parseTimeWithOptionalSeconds(cnDateTimeMatch[4]);
+    if (!timeParts) {
+      return null;
+    }
+    const localDate = buildLocalDate(
+      Number(cnDateTimeMatch[1]),
+      Number(cnDateTimeMatch[2]) - 1,
+      Number(cnDateTimeMatch[3]),
+      timeParts.hour,
+      timeParts.minute,
+      timeParts.second,
+    );
+    return {
+      ms: localDate.getTime(),
+      date: formatLocalDate(localDate),
+      time: formatLocalTime(localDate),
+    };
+  }
+
+  return null;
+};
+
 const normalizeDate = (value?: string): string | null => {
   if (!value) {
     return null;
@@ -413,8 +519,22 @@ const normalizeDate = (value?: string): string | null => {
     if (!normalized) {
       return null;
     }
-    if (sepDateTimeMatch[4] && !parseHourMinute(sepDateTimeMatch[4], { allow24: false })) {
-      return null;
+    if (sepDateTimeMatch[4]) {
+      const timeParts = parseTimeWithOptionalSeconds(sepDateTimeMatch[4]);
+      if (!timeParts) {
+        return null;
+      }
+      if (timeParts.hour === 24) {
+        const rolled = buildLocalDate(
+          Number(sepDateTimeMatch[1]),
+          Number(sepDateTimeMatch[2]) - 1,
+          Number(sepDateTimeMatch[3]),
+          24,
+          0,
+          0,
+        );
+        return formatLocalDate(rolled);
+      }
     }
     return normalized;
   }
@@ -429,8 +549,22 @@ const normalizeDate = (value?: string): string | null => {
     if (!normalized) {
       return null;
     }
-    if (cnDateTimeMatch[4] && !parseHourMinute(cnDateTimeMatch[4], { allow24: false })) {
-      return null;
+    if (cnDateTimeMatch[4]) {
+      const timeParts = parseTimeWithOptionalSeconds(cnDateTimeMatch[4]);
+      if (!timeParts) {
+        return null;
+      }
+      if (timeParts.hour === 24) {
+        const rolled = buildLocalDate(
+          Number(cnDateTimeMatch[1]),
+          Number(cnDateTimeMatch[2]) - 1,
+          Number(cnDateTimeMatch[3]),
+          24,
+          0,
+          0,
+        );
+        return formatLocalDate(rolled);
+      }
     }
     return normalized;
   }
@@ -448,36 +582,13 @@ const normalizeTime = (value?: string): string | null => {
     return null;
   }
 
-  const unixDate = parseUnixTimestampToLocalDate(trimmed);
-  if (unixDate) {
-    return formatLocalTime(unixDate);
+  const instant = parseDateTimeInstant(trimmed);
+  if (instant) {
+    return instant.time;
   }
 
-  const isoDate = parseIsoWithOffset(trimmed);
-  if (isoDate) {
-    return formatLocalTime(isoDate);
-  }
-
-  const dateTimeSepMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?$/.exec(trimmed);
-  if (dateTimeSepMatch) {
-    if (!normalizeDateParts(Number(dateTimeSepMatch[1]), Number(dateTimeSepMatch[2]), Number(dateTimeSepMatch[3]))) {
-      return null;
-    }
-    const parsed = parseHourMinute(dateTimeSepMatch[4], { allow24: false });
-    return parsed ? `${pad2(parsed.hour)}:${pad2(parsed.minute)}` : null;
-  }
-
-  const dateTimeCnMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?$/.exec(trimmed);
-  if (dateTimeCnMatch) {
-    if (!normalizeDateParts(Number(dateTimeCnMatch[1]), Number(dateTimeCnMatch[2]), Number(dateTimeCnMatch[3]))) {
-      return null;
-    }
-    const parsed = parseHourMinute(dateTimeCnMatch[4], { allow24: false });
-    return parsed ? `${pad2(parsed.hour)}:${pad2(parsed.minute)}` : null;
-  }
-
-  const parsed = parseHourMinute(trimmed, { allow24: false });
-  return parsed ? `${pad2(parsed.hour)}:${pad2(parsed.minute)}` : null;
+  const parsed = parseHourMinute(trimmed, { allow24: true });
+  return parsed ? `${pad2(parsed.hour % 24)}:${pad2(parsed.minute)}` : null;
 };
 
 const parseOptionalNumber = (value?: string): number | undefined => {
@@ -521,16 +632,18 @@ export const isDaytimeNapDraft = (draft: SleepImportRowDraft, durationMinutes: n
   if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes >= 240) {
     return false;
   }
-  const bedParsed = parseHourMinute(draft.bedTime, { allow24: false });
-  const wakeParsed = parseHourMinute(draft.wakeTime, { allow24: false });
+  const bedParsed = parseHourMinute(draft.bedTime, { allow24: true });
+  const wakeParsed = parseHourMinute(draft.wakeTime, { allow24: true });
   if (!bedParsed || !wakeParsed) {
     return false;
   }
+  const bedMinutes = bedParsed.totalMinutes % 1440;
+  const wakeMinutes = wakeParsed.totalMinutes % 1440;
   return (
-    bedParsed.totalMinutes >= 9 * 60
-    && bedParsed.totalMinutes <= 20 * 60
-    && wakeParsed.totalMinutes > bedParsed.totalMinutes
-    && wakeParsed.totalMinutes <= 21 * 60
+    bedMinutes >= 9 * 60
+    && bedMinutes <= 20 * 60
+    && wakeMinutes > bedMinutes
+    && wakeMinutes <= 21 * 60
   );
 };
 
@@ -548,13 +661,13 @@ const sanitizeSleepLatency = (
 };
 
 const resolveDurationMinutes = (bedTime: string, wakeTime: string): number => {
-  const bedParsed = parseHourMinute(bedTime, { allow24: false });
-  const wakeParsed = parseHourMinute(wakeTime, { allow24: false });
+  const bedParsed = parseHourMinute(bedTime, { allow24: true });
+  const wakeParsed = parseHourMinute(wakeTime, { allow24: true });
   if (!bedParsed || !wakeParsed) {
     return Number.NaN;
   }
-  const bedTotal = bedParsed.hour * 60 + bedParsed.minute;
-  const wakeTotal = wakeParsed.hour * 60 + wakeParsed.minute;
+  const bedTotal = bedParsed.totalMinutes % 1440;
+  const wakeTotal = wakeParsed.totalMinutes % 1440;
   const rawDiff = wakeTotal - bedTotal;
   return rawDiff < 0 ? rawDiff + 24 * 60 : rawDiff;
 };
@@ -621,9 +734,13 @@ const parseDraftRowsWithStats = (
 
   rows.forEach((row, index) => {
     const rowNumber = index + 2;
-    const date = normalizeDate(row[mapping.date]);
-    const bedTime = normalizeTime(row[mapping.bedTime]);
-    const wakeTime = normalizeTime(row[mapping.wakeTime]);
+    const rawDateValue = mapping.date ? row[mapping.date] : undefined;
+    const hasRawDateText = Boolean(rawDateValue && rawDateValue.trim());
+    const bedInstant = parseDateTimeInstant(row[mapping.bedTime]);
+    const wakeInstant = parseDateTimeInstant(row[mapping.wakeTime]);
+    const date = hasRawDateText ? normalizeDate(rawDateValue) : (wakeInstant?.date ?? null);
+    const bedTime = bedInstant ? bedInstant.time : normalizeTime(row[mapping.bedTime]);
+    const wakeTime = wakeInstant ? wakeInstant.time : normalizeTime(row[mapping.wakeTime]);
     if (!date || !bedTime || !wakeTime || date < MIN_SLEEP_IMPORT_DATE) {
       invalidRowCount += 1;
       skippedRowNumbers.push(rowNumber);
@@ -633,6 +750,19 @@ const parseDraftRowsWithStats = (
       futureRowCount += 1;
       skippedRowNumbers.push(rowNumber);
       return;
+    }
+    if (bedInstant && wakeInstant) {
+      const diffMs = wakeInstant.ms - bedInstant.ms;
+      if (!Number.isFinite(diffMs) || diffMs < 0 || diffMs > 1440 * 60_000) {
+        invalidRowCount += 1;
+        skippedRowNumbers.push(rowNumber);
+        return;
+      }
+      if (diffMs === 0) {
+        zeroDurationCount += 1;
+        skippedRowNumbers.push(rowNumber);
+        return;
+      }
     }
     const durationMinutes = resolveDurationMinutes(bedTime, wakeTime);
     if (!Number.isFinite(durationMinutes) || bedTime === wakeTime || durationMinutes <= 0) {
@@ -701,8 +831,14 @@ export const parseVendorSleepCsvWithStats = (
     wakeEnergy: findColumn(table.headers, mappingConfig.wakeEnergy) ?? undefined,
   };
 
-  if (!mapping.date || !mapping.bedTime || !mapping.wakeTime) {
+  if (!mapping.bedTime || !mapping.wakeTime) {
     return null;
+  }
+  if (!mapping.date) {
+    const hasWakeDate = table.rows.some((row) => parseDateTimeInstant(row[mapping.wakeTime]) !== null);
+    if (!hasWakeDate) {
+      return null;
+    }
   }
 
   const source = vendor === 'huawei' ? 'import-huawei' : 'import-xiaomi';
@@ -857,10 +993,12 @@ export const applySleepImportBatch = (
       skipped += 1;
       return;
     }
-    const draftDuration = resolveDurationMinutes(rawDraft.bedTime, rawDraft.wakeTime);
+    const normalizedBedTime = normalizeTime(rawDraft.bedTime) ?? rawDraft.bedTime;
+    const normalizedWakeTime = normalizeTime(rawDraft.wakeTime) ?? rawDraft.wakeTime;
+    const draftDuration = resolveDurationMinutes(normalizedBedTime, normalizedWakeTime);
     if (
       !Number.isFinite(draftDuration)
-      || rawDraft.bedTime === rawDraft.wakeTime
+      || normalizedBedTime === normalizedWakeTime
       || draftDuration <= 0
     ) {
       skipped += 1;
@@ -869,6 +1007,8 @@ export const applySleepImportBatch = (
 
     const draft: SleepImportRowDraft = {
       ...rawDraft,
+      bedTime: normalizedBedTime,
+      wakeTime: normalizedWakeTime,
       memo: sanitizeSleepMemo(rawDraft.memo),
       quality: sanitizeScaleValue(rawDraft.quality) as SleepQuality | undefined,
       sleepLatencyMinutes: sanitizeSleepLatency(rawDraft.sleepLatencyMinutes, draftDuration),

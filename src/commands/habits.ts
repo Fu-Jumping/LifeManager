@@ -5,7 +5,7 @@ import { habitRepository, type HabitRepository } from '../repositories/habitRepo
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
 import { enqueueCollectionOp, enqueueCollectionsOp } from '../utils/commandQueue';
-import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
 
@@ -122,6 +122,14 @@ export const createHabitCommands = (
         if (input.value > MAX_SAFE_PROGRESS_VALUE) {
           throw new Error('习惯记录数值超出允许范围');
         }
+        if (!isValidCalendarDate(input.date)) {
+          throw new Error('打卡日期格式无效');
+        }
+        const dayStartHour = await readDayStartHour();
+        const logicalToday = formatLogicalDate(nowIso, dayStartHour);
+        if (input.date > logicalToday) {
+          throw new Error('未来日期不可打卡');
+        }
         const safeValue = normalizeHabitNumericValue(Math.max(0, input.value));
         const [habits, records] = await Promise.all([
           repository.readHabits(),
@@ -198,6 +206,14 @@ export const createHabitCommands = (
         }
         if (Math.abs(input.delta) > MAX_SAFE_PROGRESS_VALUE) {
           throw new Error('习惯增量数值超出允许范围');
+        }
+        if (!isValidCalendarDate(input.date)) {
+          throw new Error('打卡日期格式无效');
+        }
+        const dayStartHour = await readDayStartHour();
+        const logicalToday = formatLogicalDate(nowIso, dayStartHour);
+        if (input.date > logicalToday) {
+          throw new Error('未来日期不可打卡');
         }
         const [habits, records] = await Promise.all([
           repository.readHabits(),

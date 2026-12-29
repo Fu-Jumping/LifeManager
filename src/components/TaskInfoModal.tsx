@@ -10,6 +10,8 @@ import dayjs from 'dayjs';
 import { patchTask, softDeleteTask } from '../commands/tasks';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES, type TaskQuadrant, type TaskScene } from '../utils/constants';
+import { formatLogicalDate } from '../utils/logicalDate';
+import { resolveTaskDateBounds } from '../shared/taskDateAnchor';
 import {
   getTaskQuadrantDSTagColor,
   getTaskQuadrantTextColor,
@@ -81,6 +83,7 @@ type Props = {
   onClose: () => void;
   onEdit: (task: Task) => void;
   todayDate?: string;
+  dayStartHour?: number;
   onChanged?: () => void;
   readonly?: boolean;
   stackLevel?: 1 | 2;
@@ -92,6 +95,7 @@ const TaskInfoModal: React.FC<Props> = ({
   onClose,
   onEdit,
   todayDate,
+  dayStartHour = 0,
   onChanged,
   readonly = false,
   stackLevel = 1,
@@ -101,7 +105,7 @@ const TaskInfoModal: React.FC<Props> = ({
   const [isActing, setIsActing] = useState(false);
   const actingRef = useRef(false);
 
-  const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
+  const effectiveToday = todayDate || formatLogicalDate(undefined, dayStartHour);
 
   useEffect(() => {
     setCurrentTask(task);
@@ -109,6 +113,13 @@ const TaskInfoModal: React.FC<Props> = ({
 
   const primaryDate = useMemo(() => {
     if (!currentTask) return undefined;
+    if (currentTask.occurrenceMeta) {
+      return currentTask.occurrenceMeta.effectiveDate || currentTask.occurrenceMeta.occurrenceDate || currentTask.planDate || currentTask.startDate;
+    }
+    const mode = currentTask.dateMode || 'single';
+    if (mode === 'single') {
+      return resolveTaskDateBounds(currentTask).singleDate;
+    }
     return currentTask.startDate || currentTask.planDate;
   }, [currentTask]);
 
@@ -117,8 +128,7 @@ const TaskInfoModal: React.FC<Props> = ({
     if (currentTask.status === 'completed') return false;
     const mode = currentTask.dateMode || 'single';
     if (mode !== 'single') return false;
-    if (!primaryDate) return false;
-    return primaryDate === effectiveToday;
+    return !primaryDate || primaryDate <= effectiveToday;
   }, [currentTask, effectiveToday, primaryDate]);
 
   const dateText = useMemo(() => {
@@ -208,6 +218,7 @@ const TaskInfoModal: React.FC<Props> = ({
         dateMode: 'single',
         startDate: tomorrow,
         planDate: tomorrow,
+        endDate: undefined,
       }));
       if (result.task) {
         setCurrentTask(result.task);

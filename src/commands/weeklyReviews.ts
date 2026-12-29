@@ -53,6 +53,29 @@ const isSameWeekRange = (
 
 const isActiveReview = (review: WeeklyReview): boolean => !review.deletedAt;
 
+/**
+ * 查找与目标周期存在日期重叠、但起止边界不同的有效周回顾（常见于切换 startOfWeek 后）。
+ */
+export const findOverlappingWeeklyReviews = (
+  reviews: readonly WeeklyReview[] | undefined,
+  startDate: string,
+  endDate: string,
+): WeeklyReview[] => {
+  if (!reviews?.length || !isValidCalendarDate(startDate) || !isValidCalendarDate(endDate)) {
+    return [];
+  }
+  return reviews
+    .filter((review) => (
+      isActiveReview(review)
+      && isValidCalendarDate(review.startDate)
+      && isValidCalendarDate(review.endDate)
+      && !(review.startDate === startDate && review.endDate === endDate)
+      && review.endDate >= startDate
+      && review.startDate <= endDate
+    ))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+};
+
 const resolveTargetReview = (
   reviews: WeeklyReview[],
   input: SaveWeeklyReviewInput,

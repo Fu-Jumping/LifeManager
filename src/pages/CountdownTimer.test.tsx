@@ -223,9 +223,9 @@ describe('CountdownTimer', () => {
     );
 
     rows = screen.getAllByTestId(/^countdown-record-/);
-    // 2026-08-09 (1 day ago) 排在 2026-08-04 (5 days ago) 前，两者均已过期显示「天前」。
-    expect(rows[0].textContent).toContain('1天前');
-    expect(rows[1].textContent).toContain('5天前');
+    // 2026-08-09 (1 day ago) 排在 2026-08-04 10:00 (5 days 14 hours ago) 前；TM-40 定时节点保留小时数。
+    expect(rows[0].textContent).toContain('1天');
+    expect(rows[1].textContent).toContain('5天14小时前');
   });
 
   it('auto-switches filter to All when a newly created countdown does not match active category', async () => {

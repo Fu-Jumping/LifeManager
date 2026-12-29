@@ -7,6 +7,7 @@ import CalendarInspector from './components/CalendarInspector';
 import CalendarLeftRail from './components/CalendarLeftRail';
 import {
   DEFAULT_CALENDAR_TASK_MINUTES,
+  classifyCrossDayClockRange,
   findFirstAvailableSlot,
   isCrossDayClockRange,
   resolveCourseSessionAnchorForWeek,
@@ -1046,5 +1047,34 @@ describe('CalendarInspector', () => {
       overnightTask,
       expect.objectContaining({ startTime: '23:30', endTime: '00:30' }),
     );
+  });
+
+  it('TM-50: distinguishes same-day logical boundary crossing (跨换日点) from overnight (次日)', () => {
+    expect(classifyCrossDayClockRange('23:00', '01:00', 4)).toEqual({
+      isOvernight: true,
+      crossesLogicalDayBoundary: false,
+    });
+    expect(classifyCrossDayClockRange('03:00', '05:00', 4)).toEqual({
+      isOvernight: false,
+      crossesLogicalDayBoundary: true,
+    });
+
+    const logicalCrossingTask = {
+      ...task,
+      id: 'task-logical-crossing',
+      startTime: '03:00',
+      endTime: '05:00',
+    };
+
+    renderInspector({
+      selected: { type: 'task', id: 'task-logical-crossing' },
+      weekTasks: [logicalCrossingTask],
+      allTasks: [logicalCrossingTask],
+      dayStartHour: 4,
+      onTaskDateTimeUpdate: vi.fn(async () => true),
+    });
+
+    fireEvent.click(screen.getByTestId('cal-insp-time-btn'));
+    expect(screen.getByTestId('cal-insp-cross-day-badge')).toHaveTextContent('跨换日点');
   });
 });

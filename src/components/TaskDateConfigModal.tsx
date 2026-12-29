@@ -1190,7 +1190,19 @@ const TaskDateConfigModal: React.FC<Props> = ({
                             const startStr = progressStart ? progressStart.format('YYYY-MM-DD') : undefined;
                             const todayStr = todayDayjsRef.current.format('YYYY-MM-DD');
                             const elapsedMax = maxDaysInclusive(startStr, todayStr);
-                            if (Number.isFinite(elapsedMax) && currentValue > elapsedMax) {
+                            const existingDayCount =
+                              value?.dateMode === 'progress'
+                              && value.progressConfig?.unit === DAY_UNIT
+                              && typeof value.progressConfig.currentCount === 'number'
+                              && Number.isFinite(value.progressConfig.currentCount)
+                                ? value.progressConfig.currentCount
+                                : undefined;
+                            // TM-15：调大 dayStartHour 或逻辑日回退时，放行未调高且未改晚开始日的既有历史天数
+                            const isUntouchedLegacyCount =
+                              existingDayCount !== undefined
+                              && startStr === value?.startDate
+                              && currentValue <= existingDayCount;
+                            if (!isUntouchedLegacyCount && Number.isFinite(elapsedMax) && currentValue > elapsedMax) {
                               if (elapsedMax === 0) {
                                 return Promise.reject(new Error('项目尚未开始，当前进度只能为 0 天'));
                               }

@@ -10,12 +10,12 @@ import { resolveSemesterForWeek } from '../../../shared/courseVisibility';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
   DEFAULT_CALENDAR_TASK_MINUTES,
+  classifyCrossDayClockRange,
   findFirstAvailableSlot,
   formatCalendarTime,
   getSemesterWeek,
   isCourseScheduleActiveInSemesterWeek,
   isOvernightTimeRange,
-  isCrossDayClockRange,
   normalizeSemesterTotalWeeks,
   parseTimeToMinutes,
   parseTimeToMinutesStrict,
@@ -1035,21 +1035,27 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                     setTimeEditError(null);
                   }}
                 />
-                {isCrossDayClockRange(startTimeDraft, endTimeDraft, dayStartHour ?? 0) ? (
-                  <span
-                    data-testid="cal-insp-cross-day-badge"
-                    style={{
-                      fontSize: 11,
-                      padding: '1px 5px',
-                      borderRadius: 4,
-                      background: 'var(--lm-paper-accent-soft)',
-                      color: 'var(--lm-paper-accent)',
-                      flexShrink: 0,
-                    }}
-                  >
-                    次日
-                  </span>
-                ) : null}
+                {(() => {
+                  const clockRangeInfo = classifyCrossDayClockRange(startTimeDraft, endTimeDraft, dayStartHour ?? 0);
+                  if (!clockRangeInfo.isOvernight && !clockRangeInfo.crossesLogicalDayBoundary) {
+                    return null;
+                  }
+                  return (
+                    <span
+                      data-testid="cal-insp-cross-day-badge"
+                      style={{
+                        fontSize: 11,
+                        padding: '1px 5px',
+                        borderRadius: 4,
+                        background: 'var(--lm-paper-accent-soft)',
+                        color: 'var(--lm-paper-accent)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {clockRangeInfo.isOvernight ? '次日' : '跨换日点'}
+                    </span>
+                  );
+                })()}
               </div>
               <button
                 type="button"

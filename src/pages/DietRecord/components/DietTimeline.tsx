@@ -6,7 +6,8 @@ import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
 import type { DietRecord, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
-import { isLogicalToday, toLogicalDayMinutes } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
+import { toLogicalDayMinutes } from '../../../utils/logicalDate';
 import { toLifeManagerThumbnailUrl } from '../../../utils/urlUtils';
 import {
   DEFAULT_MEAL_TIMES,
@@ -28,6 +29,8 @@ import { MealPeriodIcon } from '../../HealthRecord/components/healthPrototypeIco
 
 interface DietTimelineProps {
   date: string; // YYYY-MM-DD
+  todayText?: string;
+  dayStartHour?: number;
   onEditRecord?: (record: DietRecord) => void;
   onFavoriteRecord?: (record: DietRecord) => void;
   onFillSlot?: (mealType: MealType, time: string) => void;
@@ -38,15 +41,19 @@ const DIET_TIMELINE_PAGE_SIZE = 40;
 
 const DietTimeline: React.FC<DietTimelineProps> = ({
   date,
+  todayText: todayTextProp,
+  dayStartHour: dayStartHourProp,
   onEditRecord,
   onFavoriteRecord,
   onFillSlot,
   showSkeletons = false,
 }) => {
   const [records, setRecords] = useState<DietRecord[]>([]);
-  const [dayStartHour, setDayStartHour] = useState(0);
+  const [dbDayStartHour, setDbDayStartHour] = useState(0);
   const [visibleLimit, setVisibleLimit] = useState(DIET_TIMELINE_PAGE_SIZE);
-  const dayStartHourRef = useRef(0);
+  const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
+  const hookTodayText = useLogicalToday(effectiveDayStartHour, { enabled: todayTextProp === undefined });
+  const resolvedTodayText = todayTextProp ?? hookTodayText;
   const { message, modal } = App.useApp();
   const latestFetchSeqRef = useRef(0);
   const activeDateRef = useRef(date);
@@ -65,18 +72,8 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
   const applyRecords = useCallback((
     nextRecords: DietRecord[],
     targetDate = activeDateRef.current,
-    effectiveDayStartHour = dayStartHourRef.current,
   ) => {
-    const dayRecords = nextRecords
-      .filter((record) => record.date === targetDate && !record.deletedAt)
-      .sort((left, right) => {
-        const leftMin = toLogicalDayMinutes(left.time, effectiveDayStartHour);
-        const rightMin = toLogicalDayMinutes(right.time, effectiveDayStartHour);
-        if (leftMin === rightMin) return 0;
-        if (!Number.isFinite(leftMin)) return 1;
-        if (!Number.isFinite(rightMin)) return -1;
-        return leftMin - rightMin;
-      });
+    const dayRecords = nextRecords.filter((record) => record.date === targetDate && !record.deletedAt);
     setRecords(dayRecords);
   }, []);
 
@@ -96,9 +93,8 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           return;
         }
         const nextDayStartHour = db.settings?.schedule?.dayStartHour ?? 0;
-        dayStartHourRef.current = nextDayStartHour;
-        setDayStartHour(nextDayStartHour);
-        applyRecords(db.dietRecords || [], targetDate, nextDayStartHour);
+        setDbDayStartHour(nextDayStartHour);
+        applyRecords(db.dietRecords || [], targetDate);
       } catch (error) {
         if (!cancelled && latestFetchSeqRef.current === requestId && activeDateRef.current === targetDate) {
           console.error('Failed to fetch diet records:', error);
@@ -144,14 +140,14 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
     return [
       ...records.map((record) => ({
         kind: 'meal' as const,
-        sortMinutes: toLogicalDayMinutes(record.time, dayStartHour),
+        sortMinutes: toLogicalDayMinutes(record.time, effectiveDayStartHour),
         record,
       })),
       ...missingCore.map((type) => {
         const time = DEFAULT_MEAL_TIMES[type] ?? '12:30';
         return {
           kind: 'skeleton' as const,
-          sortMinutes: toLogicalDayMinutes(time, dayStartHour),
+          sortMinutes: toLogicalDayMinutes(time, effectiveDayStartHour),
           mealType: type,
           time,
         };
@@ -162,7 +158,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
       if (!Number.isFinite(right.sortMinutes)) return -1;
       return left.sortMinutes - right.sortMinutes;
     });
-  }, [dayStartHour, records, showSkeletons]);
+  }, [effectiveDayStartHour, records, showSkeletons]);
 
   const visibleItems = useMemo(
     () => timelineItems.slice(0, visibleLimit),
@@ -214,7 +210,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
     });
   };
 
-  const isToday = isLogicalToday(date, dayStartHour);
+  const isToday = date === resolvedTodayText;
 
   if (records.length === 0 && !showSkeletons) {
     return (

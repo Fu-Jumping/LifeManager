@@ -12,6 +12,18 @@ describe('resolveTaskDateBounds', () => {
       }),
     ).toEqual({
       mode: 'single',
+      singleDate: '2026-04-08',
+      startDate: '2026-04-08',
+    });
+
+    expect(
+      resolveTaskDateBounds({
+        dateMode: 'single',
+        planDate: '2026-04-10',
+        endDate: '2026-04-20',
+      }),
+    ).toEqual({
+      mode: 'single',
       singleDate: '2026-04-10',
       startDate: '2026-04-10',
     });

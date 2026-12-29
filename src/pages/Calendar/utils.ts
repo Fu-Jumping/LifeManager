@@ -4,13 +4,37 @@ import type { AppSettings, Course, CourseException, CourseSchedule, Semester, Ta
 import { formatTime } from '../../utils/dateFormatting';
 import {
     DEFAULT_SEMESTER_TOTAL_WEEKS,
+    courseExceptionMatchesSlot,
+    getIsoWeekdayFromDateStr,
+    isCourseActiveInWeek,
+    isCourseScheduleActiveInSemesterWeek,
     isCourseVisibleInSemester,
-    resolveSemesterForWeek,
-} from '../../shared/courseVisibility';
+    normalizeSemesterTotalWeeks,
+    resolveCourseExceptionsForDate,
+    resolveCourseSessionsForWeek,
+    weekdayMatchesSchedule,
+    type ResolvedCourseExceptions,
+    type ResolvedCourseSession as SharedResolvedCourseSession,
+} from '../../shared/courseScheduleProjection';
+import { resolveSemesterForWeek } from '../../shared/courseVisibility';
 import { isValidCalendarDate, parseHourMinute } from '../../utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../../utils/semesterWeek';
 
-export { DEFAULT_SEMESTER_TOTAL_WEEKS, isCourseVisibleInSemester };
+export {
+    DEFAULT_SEMESTER_TOTAL_WEEKS,
+    courseExceptionMatchesSlot,
+    isCourseActiveInWeek,
+    isCourseScheduleActiveInSemesterWeek,
+    isCourseVisibleInSemester,
+    normalizeSemesterTotalWeeks,
+    resolveCourseExceptionsForDate,
+};
+export type { ResolvedCourseExceptions };
+export interface ResolvedCourseSession extends Omit<SharedResolvedCourseSession, 'originalDate' | 'isRescheduledIn' | 'cancelled'> {
+    originalDate?: string;
+    isRescheduledIn?: boolean;
+    cancelled?: boolean;
+}
 
 export const DEFAULT_START_HOUR = 7;
 export const DEFAULT_END_HOUR = 23;
@@ -30,18 +54,35 @@ export const parseTimeToMinutes = (value?: string): number => (
     parseTimeToMinutesStrict(value) ?? 0
 );
 
+export interface CrossDayClockRangeInfo {
+    isOvernight: boolean;
+    crossesLogicalDayBoundary: boolean;
+}
+
+export const classifyCrossDayClockRange = (
+    startTime?: string,
+    endTime?: string,
+    dayStartHour = 0,
+): CrossDayClockRangeInfo => {
+    const start = parseTimeToMinutesStrict(startTime);
+    const end = parseTimeToMinutesStrict(endTime);
+    if (start === null || end === null) {
+        return { isOvernight: false, crossesLogicalDayBoundary: false };
+    }
+    const isOvernight = end < start;
+    const switchHour = Number.isFinite(dayStartHour) ? Math.max(0, Math.min(23, Math.floor(dayStartHour))) : 0;
+    const switchMinutes = switchHour * 60;
+    const crossesLogicalDayBoundary = !isOvernight && switchMinutes > 0 && start < switchMinutes && end > switchMinutes;
+    return { isOvernight, crossesLogicalDayBoundary };
+};
+
 export const isCrossDayClockRange = (
     startTime?: string,
     endTime?: string,
     dayStartHour = 0,
 ): boolean => {
-    const start = parseTimeToMinutesStrict(startTime);
-    const end = parseTimeToMinutesStrict(endTime);
-    if (start === null || end === null) return false;
-    if (end < start) return true;
-    const switchHour = Number.isFinite(dayStartHour) ? Math.max(0, Math.min(23, Math.floor(dayStartHour))) : 0;
-    const switchMinutes = switchHour * 60;
-    return switchMinutes > 0 && start < switchMinutes && end > switchMinutes;
+    const info = classifyCrossDayClockRange(startTime, endTime, dayStartHour);
+    return info.isOvernight || info.crossesLogicalDayBoundary;
 };
 
 export const formatMinutesToHHMM = (value: number): string => {
@@ -52,6 +93,17 @@ export const formatMinutesToHHMM = (value: number): string => {
     const hour = Math.floor(safe / 60);
     const minute = safe % 60;
     return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+};
+
+export const formatEdgeMinutes = (value: number): string => {
+    if (!Number.isFinite(value)) {
+        return '00:00';
+    }
+    const safe = Math.max(0, Math.min(MINUTES_PER_DAY, Math.round(value)));
+    if (safe === MINUTES_PER_DAY) {
+        return '24:00';
+    }
+    return formatMinutesToHHMM(safe);
 };
 
 export const formatCalendarTime = (
@@ -174,13 +226,6 @@ export const computeWrappedEndTime = (startTime: string, durationMinutes: number
     return formatMinutesToHHMM(endTotal);
 };
 
-export const normalizeSemesterTotalWeeks = (totalWeeks?: number | null): number => {
-    if (typeof totalWeeks !== 'number' || !Number.isFinite(totalWeeks) || totalWeeks <= 0) {
-        return DEFAULT_SEMESTER_TOTAL_WEEKS;
-    }
-    return Math.min(52, Math.max(1, Math.floor(totalWeeks)));
-};
-
 export const sortSemestersNewestFirst = (semesters: readonly Semester[]): Semester[] =>
     [...semesters].sort((left, right) => {
         const leftValid = isValidCalendarDate(left.startDate);
@@ -257,134 +302,6 @@ export const getSemesterWeek = (
     return week;
 };
 
-export const isCourseActiveInWeek = (
-    schedule: CourseSchedule,
-    currentWeek: number,
-): boolean => {
-    if (!Number.isFinite(currentWeek) || !Number.isInteger(currentWeek)) return false;
-    if (currentWeek < schedule.startWeek || currentWeek > schedule.endWeek) return false;
-
-    if (schedule.weekType === 'odd' && currentWeek % 2 === 0) return false;
-    if (schedule.weekType === 'even' && currentWeek % 2 !== 0) return false;
-
-    return true;
-};
-
-export const isCourseScheduleActiveInSemesterWeek = (
-    schedule: CourseSchedule,
-    weekNum: number,
-    semester?: Semester | null,
-): boolean => {
-    if (!semester) {
-        return true;
-    }
-    if (!Number.isFinite(weekNum) || !Number.isInteger(weekNum)) {
-        return false;
-    }
-    const effectiveTotalWeeks = normalizeSemesterTotalWeeks(semester.totalWeeks);
-    if (weekNum < 1 || weekNum > effectiveTotalWeeks) {
-        return false;
-    }
-    return isCourseActiveInWeek(schedule, weekNum);
-};
-
-export interface ResolvedCourseExceptions {
-    primary?: CourseException;
-    cancel?: CourseException;
-    modify?: CourseException;
-    note?: CourseException;
-}
-
-const getIsoWeekdayFromDayjs = (day: dayjs.Dayjs): number => {
-    const dow = day.day();
-    return dow === 0 ? 7 : dow;
-};
-
-const getIsoWeekdayFromDateStr = (dateStr: string): number | null => {
-    if (!isValidCalendarDate(dateStr)) return null;
-    const [year, month, day] = dateStr.split('-').map(Number);
-    const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-    return dow === 0 ? 7 : dow;
-};
-
-const weekdayMatchesSchedule = (scheduleDayOfWeek: number, isoWeekday: number): boolean => (
-    scheduleDayOfWeek === isoWeekday || (isoWeekday === 7 && scheduleDayOfWeek === 0)
-);
-
-export const courseExceptionMatchesSlot = (
-    exception: Pick<CourseException, 'originalStartTime'>,
-    slotStartTime?: string,
-): boolean => {
-    const origStart = typeof exception.originalStartTime === 'string'
-        ? exception.originalStartTime.trim()
-        : '';
-    const targetStart = typeof slotStartTime === 'string' ? slotStartTime.trim() : '';
-    if (!origStart || !targetStart) {
-        return true;
-    }
-    return origStart === targetStart;
-};
-
-export const resolveCourseExceptionsForDate = (
-    courseExceptions: CourseException[],
-    courseId: string,
-    dateStr: string,
-    slotStartTime?: string,
-): ResolvedCourseExceptions => {
-    const targetStart = typeof slotStartTime === 'string' ? slotStartTime.trim() : '';
-    let exactCancel: CourseException | undefined;
-    let fallbackCancel: CourseException | undefined;
-    let exactModify: CourseException | undefined;
-    let fallbackModify: CourseException | undefined;
-    let exactNote: CourseException | undefined;
-    let fallbackNote: CourseException | undefined;
-
-    for (const item of courseExceptions) {
-        if (item.deletedAt || item.courseId !== courseId || item.originalDate !== dateStr) {
-            continue;
-        }
-        const origStart = typeof item.originalStartTime === 'string' ? item.originalStartTime.trim() : '';
-        if (targetStart && origStart && origStart !== targetStart) {
-            continue;
-        }
-        const isExact = Boolean(targetStart && origStart === targetStart);
-        if (item.type === 'cancel') {
-            if (isExact) exactCancel = item;
-            else fallbackCancel = item;
-        } else if (item.type === 'modify') {
-            if (isExact) exactModify = item;
-            else fallbackModify = item;
-        } else if (item.type === 'note') {
-            if (isExact) exactNote = item;
-            else fallbackNote = item;
-        }
-    }
-
-    const cancel = exactCancel ?? fallbackCancel;
-    const modify = exactModify ?? fallbackModify;
-    const note = exactNote ?? fallbackNote;
-
-    return {
-        primary: cancel ?? modify ?? note,
-        cancel,
-        modify,
-        note,
-    };
-};
-
-export interface ResolvedCourseSession {
-    course: Course;
-    schedule: CourseSchedule;
-    dateStr: string;
-    originalDate?: string;
-    startTime: string;
-    endTime: string;
-    location: string;
-    modifyException?: CourseException;
-    noteException?: CourseException;
-    isRescheduledIn?: boolean;
-}
-
 export const resolveActiveCourseSessionsForWeek = (
     courses: Course[],
     weekDays: dayjs.Dayjs[],
@@ -393,159 +310,15 @@ export const resolveActiveCourseSessionsForWeek = (
     semester?: Semester | null,
     semesters?: Semester[] | null,
     startOfWeek: 0 | 1 = 1,
-): ResolvedCourseSession[] => {
-    const sessions: ResolvedCourseSession[] = [];
-    const weekDateSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
-    const activeCourses = courses.filter((course) => isCourseVisibleInSemester(course, semester, semesters));
-    const activeCourseById = new Map(activeCourses.map((course) => [course.id, course] as const));
-    const activeExceptions = courseExceptions.filter((item) => !item.deletedAt);
-
-    activeCourses.forEach((course) => {
-        course.schedule.forEach((schedule) => {
-            if (!isCourseScheduleActiveInSemesterWeek(schedule, weekNum, semester)) return;
-            weekDays.forEach((day) => {
-                if (!weekdayMatchesSchedule(schedule.dayOfWeek, getIsoWeekdayFromDayjs(day))) return;
-                const dateStr = day.format('YYYY-MM-DD');
-                const resolved = resolveCourseExceptionsForDate(
-                    activeExceptions,
-                    course.id,
-                    dateStr,
-                    schedule.startTime,
-                );
-                if (resolved.cancel) return;
-                const modify = resolved.modify;
-                if (modify?.newDate && isValidCalendarDate(modify.newDate) && modify.newDate !== dateStr) {
-                    return;
-                }
-                const note = resolved.note;
-                sessions.push({
-                    course,
-                    schedule,
-                    dateStr,
-                    originalDate: dateStr,
-                    startTime: modify?.newStartTime || schedule.startTime,
-                    endTime: modify?.newEndTime || schedule.endTime,
-                    location: modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '',
-                    modifyException: modify,
-                    noteException: note,
-                    isRescheduledIn: false,
-                });
-            });
-        });
-    });
-
-    // 补齐从其他日期通过 modify(newDate) 调入本周（含学期外补课周）的课程时段，语义与 sharedCourseSchedule.ts 保持一致。
-    const emittedMovedKeys = new Set<string>();
-    activeExceptions.forEach((ex) => {
-        if (
-            ex.type !== 'modify'
-            || !ex.newDate
-            || !isValidCalendarDate(ex.newDate)
-            || !weekDateSet.has(ex.newDate)
-            || ex.originalDate === ex.newDate
-        ) {
-            return;
-        }
-        const course = activeCourseById.get(ex.courseId);
-        if (!course) return;
-
-        const origWeekday = getIsoWeekdayFromDateStr(ex.originalDate);
-        if ((course.schedule ?? []).length === 0) {
-            const resolvedFallback = resolveCourseExceptionsForDate(
-                activeExceptions,
-                course.id,
-                ex.originalDate,
-                ex.originalStartTime,
-            );
-            if (resolvedFallback.cancel || resolvedFallback.modify?.id !== ex.id) {
-                return;
-            }
-            const dedupeKey = `${course.id}::${ex.originalDate}::fallback::${ex.id}`;
-            if (emittedMovedKeys.has(dedupeKey)) return;
-            emittedMovedKeys.add(dedupeKey);
-            const targetWeekday = getIsoWeekdayFromDateStr(ex.newDate) ?? 1;
-            const syntheticSchedule: CourseSchedule = {
-                id: `exception-slot-${ex.id}`,
-                dayOfWeek: targetWeekday,
-                startTime: ex.originalStartTime || ex.newStartTime || '08:00',
-                endTime: ex.newEndTime || '09:30',
-                location: ex.newLocation || course.defaultLocation || '',
-                weekType: 'all',
-                startWeek: 1,
-                endWeek: normalizeSemesterTotalWeeks(semester?.totalWeeks),
-            };
-            sessions.push({
-                course,
-                schedule: syntheticSchedule,
-                dateStr: ex.newDate,
-                originalDate: ex.originalDate,
-                startTime: ex.newStartTime || syntheticSchedule.startTime,
-                endTime: ex.newEndTime || syntheticSchedule.endTime,
-                location: ex.newLocation || resolvedFallback.note?.newLocation || course.defaultLocation || '',
-                modifyException: ex,
-                noteException: resolvedFallback.note,
-                isRescheduledIn: true,
-            });
-            return;
-        }
-
-        if (origWeekday === null) {
-            return;
-        }
-        const origDaySlots = (course.schedule ?? []).filter((slot) => {
-            if (!weekdayMatchesSchedule(slot.dayOfWeek, origWeekday)) {
-                return false;
-            }
-            return courseExceptionMatchesSlot(ex, slot.startTime);
-        });
-        const origSemester = semesters && isValidCalendarDate(ex.originalDate)
-            ? resolveSemesterForWeek(semesters, ex.originalDate, startOfWeek)
-            : semester;
-        const origWeekNum = origSemester && isValidCalendarDate(ex.originalDate)
-            ? getSemesterWeek(dayjs(ex.originalDate), origSemester, startOfWeek)
-            : 0;
-        const matchedOriginSlots = origSemester
-            ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, origSemester))
-            : origDaySlots;
-
-        if (matchedOriginSlots.length === 0) {
-            return;
-        }
-
-        matchedOriginSlots.forEach((matchedSlot) => {
-            const resolvedSlot = resolveCourseExceptionsForDate(
-                activeExceptions,
-                course.id,
-                ex.originalDate,
-                matchedSlot.startTime,
-            );
-            if (resolvedSlot.cancel || resolvedSlot.modify?.id !== ex.id) {
-                return;
-            }
-            const slotKey = matchedSlot.id || `${matchedSlot.dayOfWeek}-${matchedSlot.startTime}`;
-            const hasOriginalStartTime = typeof ex.originalStartTime === 'string' && ex.originalStartTime.trim().length > 0;
-            const dedupeKey = !hasOriginalStartTime && ex.newStartTime && matchedOriginSlots.length > 1
-                ? `${course.id}::${ex.originalDate}::${ex.newDate}::${ex.newStartTime}`
-                : `${course.id}::${ex.originalDate}::${slotKey}::${ex.newDate}`;
-            if (emittedMovedKeys.has(dedupeKey)) return;
-            emittedMovedKeys.add(dedupeKey);
-            sessions.push({
-                course,
-                schedule: matchedSlot,
-                dateStr: ex.newDate!,
-                originalDate: ex.originalDate,
-                startTime: ex.newStartTime || matchedSlot.startTime,
-                endTime: ex.newEndTime || matchedSlot.endTime,
-                location: ex.newLocation || resolvedSlot.note?.newLocation || matchedSlot.location || course.defaultLocation || '',
-                modifyException: ex,
-                noteException: resolvedSlot.note,
-                isRescheduledIn: true,
-            });
-        });
-    });
-
-    return sessions;
-};
+): ResolvedCourseSession[] => resolveCourseSessionsForWeek({
+    courses,
+    weekDates: weekDays.map((day) => day.format('YYYY-MM-DD')),
+    courseExceptions,
+    semester: semester ?? null,
+    weekNum,
+    semesters,
+    startOfWeek,
+});
 
 export const resolveCourseSessionAnchorForWeek = (params: {
     course: Course;
@@ -1064,8 +837,8 @@ export const findFirstAvailableSlot = (params: {
         const slotStart = alignedStart + durationMinutes <= gapEnd ? alignedStart : gapStart;
         return {
             date: dateStr,
-            start: formatMinutesToHHMM(slotStart),
-            end: formatMinutesToHHMM(slotStart + durationMinutes),
+            start: formatEdgeMinutes(slotStart),
+            end: formatEdgeMinutes(slotStart + durationMinutes),
         };
     }
 

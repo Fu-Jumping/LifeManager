@@ -353,6 +353,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         <div className="diet-flow">
           <DietQuickEntryCard
             date={selectedDateText}
+            todayText={resolvedTodayText}
+            dayStartHour={effectiveDayStartHour}
             editingRecord={editingRecord}
             activeFavorite={activeFavorite}
             prefilledSlot={prefilledSlot}
@@ -431,6 +433,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                 <div className="diet-timeline__list" data-testid="health-diet-timeline-group-list">
                   <DietTimeline
                     date={selectedDateText}
+                    todayText={resolvedTodayText}
+                    dayStartHour={effectiveDayStartHour}
                     onEditRecord={handleEditTimelineRecord}
                     onFavoriteRecord={(record) => {
                       void handleFavoriteRecord(record);
@@ -444,6 +448,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                       <h4>{dateText}</h4>
                       <DietTimeline
                         date={dateText}
+                        todayText={resolvedTodayText}
+                        dayStartHour={effectiveDayStartHour}
                         onEditRecord={handleEditTimelineRecord}
                         onFavoriteRecord={(record) => {
                           void handleFavoriteRecord(record);
@@ -456,6 +462,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             ) : (
               <DietTimeline
                 date={selectedDateText}
+                todayText={resolvedTodayText}
+                dayStartHour={effectiveDayStartHour}
                 showSkeletons
                 onEditRecord={handleEditTimelineRecord}
                 onFavoriteRecord={(record) => {

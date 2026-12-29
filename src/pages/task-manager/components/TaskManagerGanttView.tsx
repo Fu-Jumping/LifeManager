@@ -5,6 +5,7 @@ import { paperFloatingPanelClassNames } from '../../../components/paper';
 import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
 import { getProjectEffectiveRange, getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { resolveTaskDateBounds } from '../../../shared/taskDateAnchor';
 import { buildTaskOccurrenceRecordId, resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
 import {
@@ -78,8 +79,9 @@ const getTaskDateBounds = (task: Task, contextDate: string, dayStartHour?: numbe
       : { start, end };
   }
 
-  const startValue = task.startDate || task.planDate || task.endDate;
-  const endValue = task.endDate || task.startDate || task.planDate;
+  const resolvedBounds = resolveTaskDateBounds(task);
+  const startValue = resolvedBounds.startDate ?? resolvedBounds.singleDate;
+  const endValue = resolvedBounds.endDate ?? resolvedBounds.singleDate ?? startValue;
   if (!startValue || !endValue) return null;
 
   const start = parseStrictDateInput(startValue)?.startOf('day') ?? null;
@@ -997,7 +999,10 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           mode="outlined"
           intent="solid"
           aria-label="今天"
-          onClick={() => setUserStartDate(getDefaultGanttStartDate(todayDate))}
+          onClick={() => {
+            hasUserChangedRangeRef.current = false;
+            setStartDate(getDefaultGanttStartDate(todayDate));
+          }}
         >
           今天
         </DSButton>

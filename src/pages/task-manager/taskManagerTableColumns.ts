@@ -1,6 +1,6 @@
 import type { AppSettings, Task } from '../../types';
 import { formatMonthDay, formatTime } from '../../utils/dateFormatting';
-import { diffCalendarDaysUtc, formatLogicalDate, parseStrictDateInput } from '../../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLogicalDate, parseStrictDateInput, toLogicalDayMinutes } from '../../utils/logicalDate';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../utils/constants';
@@ -54,10 +54,45 @@ const STATUS_SORT_ORDER: Record<string, number> = {
   completed: 4,
 };
 
-export const getTaskTimeValue = (task: Task) => {
-  const date = task.startDate || task.planDate;
-  if (!date) return '9999-12-31T23:59:59';
-  return `${date}T${task.startTime || '00:00'}`;
+export const getTaskTimeValue = (task: Task, dayStartHour = 0) => {
+  const date = task.occurrenceMeta?.effectiveDate || task.occurrenceMeta?.occurrenceDate || task.startDate || task.planDate || task.endDate;
+  if (!date) return '9999-12-31T99:99';
+  const mins = task.startTime ? toLogicalDayMinutes(task.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
+  const minsKey = Number.isFinite(mins) ? String(mins).padStart(4, '0') : '9999';
+  return `${date}T${minsKey}`;
+};
+
+export const compareTasksByTime = (
+  left: Task,
+  right: Task,
+  direction: 'ascend' | 'descend' = 'ascend',
+  dayStartHour = 0,
+): number => {
+  const multiplier = direction === 'ascend' ? 1 : -1;
+  const leftDate = left.occurrenceMeta?.effectiveDate || left.occurrenceMeta?.occurrenceDate || left.startDate || left.planDate || left.endDate || '';
+  const rightDate = right.occurrenceMeta?.effectiveDate || right.occurrenceMeta?.occurrenceDate || right.startDate || right.planDate || right.endDate || '';
+  if (!leftDate && !rightDate) {
+    const leftMins = left.startTime ? toLogicalDayMinutes(left.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
+    const rightMins = right.startTime ? toLogicalDayMinutes(right.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
+    if (leftMins !== rightMins) {
+      if (!Number.isFinite(leftMins)) return 1;
+      if (!Number.isFinite(rightMins)) return -1;
+      return (leftMins - rightMins) * multiplier;
+    }
+    return left.id.localeCompare(right.id);
+  }
+  if (!leftDate) return 1;
+  if (!rightDate) return -1;
+  const dateCmp = leftDate.localeCompare(rightDate);
+  if (dateCmp !== 0) return dateCmp * multiplier;
+  const leftMins = left.startTime ? toLogicalDayMinutes(left.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
+  const rightMins = right.startTime ? toLogicalDayMinutes(right.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
+  if (leftMins !== rightMins) {
+    if (!Number.isFinite(leftMins)) return 1;
+    if (!Number.isFinite(rightMins)) return -1;
+    return (leftMins - rightMins) * multiplier;
+  }
+  return left.id.localeCompare(right.id);
 };
 
 export const getTaskProgressSortValue = (task: Task, logicalDate?: string, dayStartHour = 0) => {
@@ -78,17 +113,10 @@ export const sortTaskManagerTableTasks = (
   return [...tasks].sort((left, right) => {
     let result = 0;
 
-    if (sortKey === 'task') {
+    if (sortKey === 'time') {
+      return compareTasksByTime(left, right, direction, dayStartHour);
+    } else if (sortKey === 'task') {
       result = left.title.localeCompare(right.title, 'zh-CN');
-    } else if (sortKey === 'time') {
-      const leftDate = left.occurrenceMeta?.effectiveDate || left.occurrenceMeta?.occurrenceDate || left.startDate || left.planDate || '';
-      const rightDate = right.occurrenceMeta?.effectiveDate || right.occurrenceMeta?.occurrenceDate || right.startDate || right.planDate || '';
-      if (!leftDate && !rightDate) {
-        return (left.startTime || '99:99').localeCompare(right.startTime || '99:99') || left.id.localeCompare(right.id);
-      }
-      if (!leftDate) return 1;
-      if (!rightDate) return -1;
-      result = getTaskTimeValue(left).localeCompare(getTaskTimeValue(right));
     } else if (sortKey === 'progress') {
       result = getTaskProgressSortValue(left, resolvedDate, dayStartHour) - getTaskProgressSortValue(right, resolvedDate, dayStartHour);
     } else if (sortKey === 'scene') {
@@ -188,8 +216,82 @@ export const formatRelativeTaskDate = (
     };
   }
 
+  if (isProjectTask(task) && getProjectKind(task) === 'continuous') {
+    const status = getProjectStatus(task, logicalDate, dayStartHour);
+    const parsedStart = startStr ? parseStrictDateInput(startStr)?.startOf('day') ?? null : null;
+    const startLabel = parsedStart ? formatMonthDay(parsedStart, settings || undefined) : '';
+    if (status === 'completed') {
+      const completedAt = task.projectMeta?.completedAt;
+      const parsedCompleted = completedAt ? parseStrictDateInput(completedAt)?.startOf('day') ?? null : null;
+      const completedLabel = parsedCompleted ? formatMonthDay(parsedCompleted, settings || undefined) : '';
+      const dateLabel = startLabel && completedLabel
+        ? `${startLabel} ~ ${completedLabel}`
+        : (startLabel || completedLabel || '已完成');
+      return {
+        date: dateLabel,
+        time: timeText,
+        title: timeText ? `${dateLabel} ${timeText}` : dateLabel,
+        tone: 'plain',
+      };
+    }
+    if (!startLabel) {
+      return { date: '持续进行', time: timeText, title: '持续型项目', tone: 'plain' };
+    }
+    const isFuture = Boolean(startStr && startStr > logicalDate);
+    const dateLabel = isFuture ? `${startLabel} 开始` : `${startLabel} ~ 至今`;
+    return {
+      date: dateLabel,
+      time: timeText,
+      title: timeText ? `${dateLabel} ${timeText}` : dateLabel,
+      tone: status === 'in_progress' && !isFuture ? 'today' : 'plain',
+    };
+  }
+
   const endStr = task.endDate;
-  const isRangeLike = task.dateMode === 'range' || (isProjectTask(task) && getProjectKind(task) === 'stage');
+  const isStageProject = isProjectTask(task) && getProjectKind(task) === 'stage';
+  const isRangeLike = task.dateMode === 'range' || isStageProject;
+
+  if (isStageProject && (!startStr || !endStr || endStr === startStr)) {
+    const stageTargetStr = endStr || startStr;
+    if (!stageTargetStr) {
+      return { date: '未排期', time: '', title: '未排期', tone: 'none' };
+    }
+    const parsedTarget = parseStrictDateInput(stageTargetStr)?.startOf('day') ?? null;
+    const parsedToday = parseStrictDateInput(logicalDate)?.startOf('day') ?? null;
+    if (!parsedTarget || !parsedToday) {
+      const fallback = formatTaskDateTime(task, settings);
+      return { date: fallback.date, time: fallback.time, title: fallback.date, tone: 'plain' };
+    }
+    const diffDays = diffCalendarDaysUtc(parsedToday.format('YYYY-MM-DD'), parsedTarget.format('YYYY-MM-DD'));
+    if (diffDays === null) {
+      const fallback = formatTaskDateTime(task, settings);
+      return { date: fallback.date, time: fallback.time, title: fallback.date, tone: 'plain' };
+    }
+    const completed = getProjectStatus(task, logicalDate, dayStartHour) === 'completed';
+    const absoluteDate = formatMonthDay(parsedTarget, settings || undefined);
+    let dateLabel = absoluteDate;
+    let tone: RelativeTaskDateTone = 'plain';
+    if (diffDays === 0) {
+      dateLabel = '今天';
+      tone = 'today';
+    } else if (diffDays === -1) {
+      dateLabel = '昨天';
+      tone = completed ? 'plain' : 'overdue';
+    } else if (diffDays === 1) {
+      dateLabel = '明天';
+      tone = 'tomorrow';
+    } else if (diffDays < -1) {
+      tone = completed ? 'plain' : 'overdue';
+    } else if (diffDays <= 7) {
+      tone = 'soon';
+    }
+    return {
+      date: dateLabel,
+      time: timeText,
+      title: timeText ? `${stageTargetStr} ${timeText}` : stageTargetStr,
+      tone,
+    };
+  }
 
   if (isRangeLike && startStr && endStr && endStr !== startStr) {
     const start = parseStrictDateInput(startStr);

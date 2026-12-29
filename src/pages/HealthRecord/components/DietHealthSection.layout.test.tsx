@@ -62,12 +62,16 @@ vi.mock('../../DietRecord/components/WaterTracker', () => ({
 vi.mock('../../DietRecord/components/DietQuickEntryCard', () => ({
   default: ({
     date,
+    todayText,
+    dayStartHour,
     editingRecord,
     activeFavorite,
     prefilledSlot,
     onApplyFavorite,
   }: {
     date: string;
+    todayText?: string;
+    dayStartHour?: number;
     editingRecord?: DietRecord | null;
     activeFavorite?: DietFavorite | null;
     prefilledSlot?: { mealType: string; time: string; nonce: number } | null;
@@ -76,6 +80,8 @@ vi.mock('../../DietRecord/components/DietQuickEntryCard', () => ({
     <div
       data-testid="diet-quick-entry-card"
       data-date={date}
+      data-today-text={todayText ?? ''}
+      data-day-start-hour={dayStartHour ?? ''}
       data-editing-id={editingRecord?.id ?? ''}
       data-active-fav-id={activeFavorite?.id ?? ''}
       data-active-fav-name={activeFavorite?.name ?? ''}
@@ -109,16 +115,24 @@ vi.mock('../../DietRecord/components/DietFavoritesPanel', () => ({
 vi.mock('../../DietRecord/components/DietTimeline', () => ({
   default: ({
     date,
+    todayText,
+    dayStartHour,
     onEditRecord,
     onFavoriteRecord,
     onFillSlot,
   }: {
     date: string;
+    todayText?: string;
+    dayStartHour?: number;
     onEditRecord?: (record: DietRecord) => void;
     onFavoriteRecord?: (record: DietRecord) => void;
     onFillSlot?: (mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack', time: string) => void;
   }) => (
-    <div data-testid="diet-timeline">
+    <div
+      data-testid="diet-timeline"
+      data-today-text={todayText ?? ''}
+      data-day-start-hour={dayStartHour ?? ''}
+    >
       <span>{date}</span>
       <button
         type="button"
@@ -593,6 +607,10 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     expect(strip.textContent).toContain('今日餐次');
     expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-today-text', '2026-05-11');
     expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-day-start-hour', '4');
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-today-text', '2026-05-11');
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-day-start-hour', '4');
+    expect(screen.getByTestId('diet-timeline')).toHaveAttribute('data-today-text', '2026-05-11');
+    expect(screen.getByTestId('diet-timeline')).toHaveAttribute('data-day-start-hour', '4');
   });
 
   it('LM-074: preserves existing favorite icons, tags, and feeling when timeline record lacks them', async () => {

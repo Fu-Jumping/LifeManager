@@ -269,7 +269,7 @@ describe('CalendarPage weekly review entry', () => {
       source: 'calendar',
       currentPage: 'calendar',
       initialIntent: 'coach',
-      activeDate: '2026-04-20',
+      activeDate: '2026-03-16',
       suggestedInput: expect.stringContaining('本周课程、任务和周回顾'),
       contextSummary: expect.stringContaining('当前周：2026-04-20 至 2026-04-26'),
       sourceState: {

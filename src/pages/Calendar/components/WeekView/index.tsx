@@ -6,15 +6,16 @@ import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../../utils/logicalDate';
 import { isImeComposingEvent } from '../../../../utils/interactionGuards';
 import {
+  classifyCrossDayClockRange,
   computeTimeRangeDurationMinutes,
   computeWrappedEndTime,
   DEFAULT_CALENDAR_TASK_MINUTES,
   formatCalendarHourTick,
   formatCalendarTime,
+  formatEdgeMinutes,
   formatMinutesToHHMM,
   getSemesterWeek,
   getWeekRange,
-  isCrossDayClockRange,
   isOvernightTimeRange,
   resolveActiveCourseSessionsForWeek,
   resolveEffectiveTimeRange,
@@ -109,7 +110,6 @@ type BlockItem = {
 };
 
 const formatMinutes = formatMinutesToHHMM;
-const formatEdgeMinutes = (value: number): string => (value === 24 * 60 ? '24:00' : formatMinutes(value));
 
 const snapMinutes = (value: number): number => Math.round(value / SNAP_MINUTES) * SNAP_MINUTES;
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
@@ -181,7 +181,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     start: number;
     end: number;
     endLabel?: string;
-    isCrossDay?: boolean;
+    crossesLogicalDayBoundary?: boolean;
     isOvernight?: boolean;
     title: string;
   } | null>(null);
@@ -632,9 +632,10 @@ const WeekView: React.FC<WeekViewProps> = ({
     const start = clamp(anchor, displayStartHour * 60, maxStart);
     const ghostEnd = Math.min(displayEndHour * 60, start + duration);
     const endLabel = computeWrappedEndTime(formatMinutes(start), duration);
-    const isOvernight = start + duration > 24 * 60;
-    const isCrossDay = isOvernight || isCrossDayClockRange(formatMinutes(start), endLabel, dayStartHour ?? 0);
-    setDropGhost({ date: dateStr, start, end: ghostEnd, endLabel, isCrossDay, isOvernight, title });
+    const clockRangeInfo = classifyCrossDayClockRange(formatMinutes(start), endLabel, dayStartHour ?? 0);
+    const isOvernight = start + duration > 24 * 60 || clockRangeInfo.isOvernight;
+    const crossesLogicalDayBoundary = !isOvernight && clockRangeInfo.crossesLogicalDayBoundary;
+    setDropGhost({ date: dateStr, start, end: ghostEnd, endLabel, crossesLogicalDayBoundary, isOvernight, title });
   };
 
   const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>, dateStr: string) => {
@@ -781,8 +782,8 @@ const WeekView: React.FC<WeekViewProps> = ({
     const effectiveEndForSnap = end0 >= END_OF_DAY_MINUTES ? 24 * 60 : end0;
     const topMax = Math.max(minBound, Math.min(end0, Math.max(start0, effectiveEndForSnap - SNAP_MINUTES)));
     const bottomMin = Math.min(maxBound, start0 + SNAP_MINUTES);
-    const origStartStr = formatMinutes(start0);
-    const origEndStr = formatMinutes(end0);
+    const origStartStr = formatEdgeMinutes(start0);
+    const origEndStr = formatEdgeMinutes(end0);
     let nextStart = start0;
     let nextEnd = end0;
     let finished = false;
@@ -844,8 +845,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       if (finished) return;
       finished = true;
       cleanup();
-      const nextStartStr = formatMinutes(nextStart);
-      const nextEndStr = formatMinutes(nextEnd);
+      const nextStartStr = formatEdgeMinutes(nextStart);
+      const nextEndStr = formatEdgeMinutes(nextEnd);
       if (nextStartStr !== origStartStr || nextEndStr !== origEndStr) {
         onTaskResize(task.id, nextStartStr, nextEndStr);
       }
@@ -1474,9 +1475,9 @@ const WeekView: React.FC<WeekViewProps> = ({
                     <span className="cal-ghost__time">
                       {formatCalendarTime(formatMinutes(dropGhost.start), timeFormat)}
                       {' – '}
-                      {dropGhost.isCrossDay ? '次日 ' : ''}
+                      {dropGhost.isOvernight ? '次日 ' : ''}
                       {formatCalendarTime(dropGhost.endLabel ?? formatMinutes(dropGhost.end), timeFormat)}
-                      {dropGhost.isOvernight ? '（跨夜）' : ''}
+                      {dropGhost.isOvernight ? '（跨夜）' : dropGhost.crossesLogicalDayBoundary ? '（跨换日点）' : ''}
                     </span>
                   </div>
                 ) : null}

@@ -64,6 +64,9 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   const savingRef = useRef(false);
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const initialSnapshotRef = useRef<string>('');
+  const initializedKeyRef = useRef<string | null>(null);
+  const dayStartHourRef = useRef(dayStartHour);
+  dayStartHourRef.current = dayStartHour;
   const [snapshotCountdown, setSnapshotCountdown] = useState<Countdown | null>(countdown ?? null);
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
@@ -75,8 +78,15 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
       initialSnapshotRef.current = '';
+      initializedKeyRef.current = null;
       return;
     }
+
+    const initKey = countdown?.id ?? 'new';
+    if (initializedKeyRef.current === initKey) {
+      return;
+    }
+    initializedKeyRef.current = initKey;
 
     savingRef.current = false;
     setSaving(false);
@@ -85,7 +95,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
     if (countdown) {
       const parsedTarget = parseCountdownTarget(countdown.targetDate, countdown.isAllDay);
-      const fallbackTarget = resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day');
+      const fallbackTarget = resolveLogicalDate(undefined, dayStartHourRef.current).add(1, 'day').startOf('day');
       const target = parsedTarget.isValid() ? parsedTarget : fallbackTarget;
       const nextIsAllDay = parsedTarget.isValid()
         ? isCountdownAllDay(countdown.targetDate, countdown.isAllDay)
@@ -114,7 +124,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
     const nextValues = {
       title: '',
-      date: resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day'),
+      date: resolveLogicalDate(undefined, dayStartHourRef.current).add(1, 'day').startOf('day'),
       time: dayjs().hour(9).minute(0).second(0).millisecond(0),
       isAllDay: true,
       repeatYearly: false,
@@ -125,7 +135,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
     setIsAllDay(true);
     form.setFieldsValue(nextValues);
     initialSnapshotRef.current = serializeCountdownFormValues(nextValues);
-  }, [countdown, dayStartHour, form, open]);
+  }, [countdown, form, open]);
 
   const handleSave = async () => {
     if (!open || savingRef.current) return;

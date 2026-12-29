@@ -242,4 +242,14 @@ describe('countdown metrics', () => {
     const leapClamp = getCountdownMetrics('2024-02-29', dayjs('2026-02-28 10:00:00'), true, 0, true);
     expect(leapClamp).toMatchObject({ days: 0, isToday: true, isPast: false });
   });
+
+  it('TM-40: anchors all-day diffMs and hours to logical day start before dayStartHour without overflow', () => {
+    const todayEarlyAm = getCountdownMetrics('2026-05-10', dayjs('2026-05-11 01:00:00'), true, 4);
+    expect(todayEarlyAm).toMatchObject({ days: 0, hours: 21, minutes: 0, isToday: true, isPast: false });
+    expect(todayEarlyAm.diffMs).toBe(21 * 3_600_000);
+
+    const pastEarlyAm = getCountdownMetrics('2026-05-09', dayjs('2026-05-11 01:00:00'), true, 4);
+    expect(pastEarlyAm).toMatchObject({ days: 1, hours: 21, minutes: 0, isToday: false, isPast: true });
+    expect(pastEarlyAm.diffMs).toBe(45 * 3_600_000);
+  });
 });

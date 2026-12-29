@@ -109,7 +109,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   );
 
   const dayCount = computeInclusiveDayCount(startDate, endDate);
-  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays > 0 && stats.elapsedDays < dayCount
+  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays >= 0 && stats.elapsedDays < dayCount
     ? stats.elapsedDays
     : undefined;
   const layoutMode = resolveRangeLayoutMode(startDate, endDate);
@@ -307,7 +307,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
               </h2>
             </div>
             <span className="lm-export-sec-head__meta">
-              {hasDailyMatrix ? '逐日完成情况' : `统计天数 ${dayCount} 天`}
+              {hasDailyMatrix ? '逐日完成情况' : `统计天数 ${elapsedDays ?? dayCount} 天`}
             </span>
           </div>
           {hasDailyMatrix ? (
@@ -359,7 +359,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           ) : (
             <div className="lm-export-monthly-habits-grid">
               {habits.map((h) => {
-                const denominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? dayCount);
+                const denominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? elapsedDays ?? dayCount);
                 const hasDueDays = denominator > 0;
                 const pct = hasDueDays
                   ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
@@ -431,7 +431,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           <ExportHealthSummaryGrid
             sleepStats={sleepStats}
             dietStats={dietStats}
-            periodDays={dayCount}
+            periodDays={elapsedDays ?? dayCount}
           />
         </section>
       ) : null}

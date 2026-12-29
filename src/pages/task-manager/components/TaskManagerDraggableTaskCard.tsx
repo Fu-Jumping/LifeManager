@@ -2,12 +2,12 @@ import React from 'react';
 import { Popconfirm } from 'antd';
 import { DSGhostButton, DSTag } from '../../../components/design-system';
 import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
-import dayjs from 'dayjs';
 import type {
   DraggableProvidedDragHandleProps,
   DraggableProvidedDraggableProps,
 } from '@hello-pangea/dnd';
 import type { Task } from '../../../types';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
@@ -66,7 +66,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   onTaskUpdate,
   onDelete,
 }, ref) => {
-  const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
+  const effectiveDate = logicalDate || formatLogicalDate(undefined, dayStartHour);
   const project = isProjectTask(task);
   const statusMeta = project
     ? null

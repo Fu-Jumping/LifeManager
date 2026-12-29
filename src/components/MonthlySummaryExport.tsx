@@ -105,7 +105,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   );
 
   const dayCount = computeInclusiveDayCount(startDate, endDate);
-  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays > 0 && stats.elapsedDays < dayCount
+  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays >= 0 && stats.elapsedDays < dayCount
     ? stats.elapsedDays
     : undefined;
   const effectiveToday = useMemo(() => {
@@ -259,11 +259,11 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
               <ExportSectionIcon kind="habit" color={palette.accent} />
               <h2 className="lm-export-sec-head__title">习惯月度坚持度</h2>
             </div>
-            <span className="lm-export-sec-head__meta">统计天数 {dayCount} 天</span>
+            <span className="lm-export-sec-head__meta">统计天数 {elapsedDays ?? dayCount} 天</span>
           </div>
           <div className="lm-export-monthly-habits-grid">
             {habits.map((h) => {
-              const denominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? dayCount);
+              const denominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? elapsedDays ?? dayCount);
               const hasDueDays = denominator > 0;
               const pct = hasDueDays
                 ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
@@ -335,7 +335,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
           <ExportHealthSummaryGrid
             sleepStats={sleepStats}
             dietStats={dietStats}
-            periodDays={dayCount}
+            periodDays={elapsedDays ?? dayCount}
           />
         </section>
       ) : null}

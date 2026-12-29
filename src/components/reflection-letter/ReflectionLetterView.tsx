@@ -4,8 +4,9 @@ import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
+import { resolveReflectionActionPlanDate } from '../../services/reflectionWindow';
 import type { ReflectionLetter } from '../../types';
-import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
+import { isValidCalendarDate } from '../../utils/logicalDate';
 import { ReflectionLetterBody } from './ReflectionLetterBody';
 
 dayjs.extend(isoWeek);
@@ -65,14 +66,13 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
   }, [dayStartHour]);
 
   const effectiveDayStartHour = dayStartHour ?? settingsDayStartHour ?? 0;
-  const parsedWeekEnd = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
-  const actionPlanDate = parsedWeekEnd.isValid()
-    ? parsedWeekEnd.add(1, 'day').format('YYYY-MM-DD')
-    : (dayStartHour === undefined && settingsDayStartHour === null)
-      ? null
-      : dayjs(formatLogicalDate(undefined, effectiveDayStartHour))
-        .add(1, 'day')
-        .format('YYYY-MM-DD');
+  const actionPlanDate = (
+    isValidCalendarDate(letter.weekEnd)
+    || dayStartHour !== undefined
+    || settingsDayStartHour !== null
+  )
+    ? resolveReflectionActionPlanDate(letter.weekEnd, effectiveDayStartHour)
+    : null;
   const parsedGeneratedAt = dayjs(letter.generatedAt);
   const generatedDateLabel = parsedGeneratedAt.isValid()
     ? parsedGeneratedAt.format('YYYY-MM-DD')

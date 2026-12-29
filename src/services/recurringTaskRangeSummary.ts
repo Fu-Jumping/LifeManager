@@ -6,6 +6,7 @@ import {
   matchesRecurringTaskOnDate,
   resolveTasksForDateRange,
 } from './recurringTasks';
+import { resolveTaskDateBounds } from '../shared/taskDateAnchor';
 import { getProjectEffectiveRange, isProjectTask } from './projectRules';
 
 type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'> & {
@@ -54,16 +55,12 @@ const isTaskInRange = (
     return Boolean(projectAnchor && projectAnchor >= options.startDate && projectAnchor <= options.endDate);
   }
 
-  const startAnchor = task.startDate || task.planDate;
-  const endAnchor = task.endDate;
-  if (startAnchor && endAnchor) {
-    const [start, end] = startAnchor <= endAnchor
-      ? [startAnchor, endAnchor]
-      : [endAnchor, startAnchor];
-    return end >= options.startDate && start <= options.endDate;
+  const bounds = resolveTaskDateBounds(task);
+  if (bounds.startDate && bounds.endDate) {
+    return bounds.endDate >= options.startDate && bounds.startDate <= options.endDate;
   }
 
-  const taskDate = startAnchor || endAnchor;
+  const taskDate = bounds.singleDate || bounds.startDate || bounds.endDate;
   if (!taskDate) {
     return false;
   }

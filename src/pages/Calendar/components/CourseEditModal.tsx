@@ -44,6 +44,7 @@ interface CourseEditModalProps {
   course?: Course | null;
   courseExceptions?: CourseException[];
   semesters?: Semester[];
+  defaultSemester?: Semester;
   onExceptionChanged?: () => void;
   timeFormat?: '12h' | '24h';
 }
@@ -121,6 +122,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   course,
   courseExceptions: courseExceptionsProp,
   semesters: semestersProp,
+  defaultSemester,
   onExceptionChanged,
   timeFormat,
 }) => {
@@ -184,12 +186,14 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
 
   const messageRef = useRef(message);
   const semestersPropRef = useRef(semestersProp);
+  const defaultSemesterPropRef = useRef(defaultSemester);
   const courseExceptionsPropRef = useRef(courseExceptionsProp);
   useEffect(() => {
     messageRef.current = message;
     semestersPropRef.current = semestersProp;
+    defaultSemesterPropRef.current = defaultSemester;
     courseExceptionsPropRef.current = courseExceptionsProp;
-  }, [courseExceptionsProp, message, semestersProp]);
+  }, [courseExceptionsProp, defaultSemester, message, semestersProp]);
 
   useEffect(() => {
     let alive = true;
@@ -207,11 +211,16 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       setActiveCourseExceptions([]);
 
       const latestSemestersProp = semestersPropRef.current;
+      const latestDefaultSemester = defaultSemesterPropRef.current && !defaultSemesterPropRef.current.deletedAt
+        ? defaultSemesterPropRef.current
+        : undefined;
       const matchedCourseSemester = course?.semesterId && Array.isArray(latestSemestersProp)
         ? latestSemestersProp.find((item) => !item.deletedAt && item.id === course.semesterId)
         : undefined;
 
-      let currentSemester: Awaited<ReturnType<typeof getCurrentSemester>> = matchedCourseSemester;
+      let currentSemester: Awaited<ReturnType<typeof getCurrentSemester>> = course
+        ? matchedCourseSemester
+        : latestDefaultSemester;
       if (!currentSemester) {
         try {
           currentSemester = await getCurrentSemester();

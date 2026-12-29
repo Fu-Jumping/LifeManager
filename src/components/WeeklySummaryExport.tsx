@@ -133,7 +133,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   );
 
   const dayCount = Math.max(1, dailyFocus.length || 7);
-  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays > 0 && stats.elapsedDays < dayCount
+  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays >= 0 && stats.elapsedDays < dayCount
     ? stats.elapsedDays
     : undefined;
   const hasDailyMatrix = habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
@@ -265,7 +265,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               <h2 className="lm-export-sec-head__title">习惯打卡节奏</h2>
             </div>
             <span className="lm-export-sec-head__meta">
-              {hasDailyMatrix ? '逐日完成情况' : `统计周期 ${dayCount} 天`}
+              {hasDailyMatrix ? '逐日完成情况' : `统计周期 ${elapsedDays ?? dayCount} 天`}
             </span>
           </div>
           {hasDailyMatrix ? (
@@ -311,7 +311,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           ) : (
             <div className="lm-export-monthly-habits-grid">
               {habits.map((h) => {
-                const denominator = typeof h.dueDays === 'number' ? h.dueDays : dayCount;
+                const denominator = typeof h.dueDays === 'number' ? h.dueDays : (elapsedDays ?? dayCount);
                 const hasDueDays = denominator > 0;
                 const pct = hasDueDays
                   ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
@@ -384,7 +384,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           <ExportHealthSummaryGrid
             sleepStats={sleepStats}
             dietStats={dietStats}
-            periodDays={dayCount}
+            periodDays={elapsedDays ?? dayCount}
           />
         </section>
       ) : null}

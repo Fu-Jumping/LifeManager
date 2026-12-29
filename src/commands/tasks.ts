@@ -13,8 +13,7 @@ import { sanitizeTaskTitle } from '../shared/taskTitle';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
 import { computeNonFocusProgressDeltaWhileDeleted } from '../services/progressRecords';
-import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
-import { clampDaysCount } from '../utils/dayCountProgress';
+import { syncProjectTask } from '../services/projectRules';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import { isActiveFocusLog } from '../utils/syncFilters';
@@ -244,14 +243,17 @@ export const createTaskCommands = (
     const templateById = new Map(
       relevantTemplates.map(({ normalizedTask }) => [normalizedTask.id, normalizedTask] as const),
     );
-    const needsStartOfWeek = relevantTemplates.some(
+    const needsScheduleContext = relevantTemplates.some(
       ({ normalizedTask }) => normalizedTask.dateMode === 'recurring',
     );
     let startOfWeek: 0 | 1 = 1;
-    if (needsStartOfWeek && typeof appRepo.readSnapshot === 'function') {
+    let dayStartHour = 0;
+    if (needsScheduleContext && typeof appRepo.readSnapshot === 'function') {
       const snapshot = await appRepo.readSnapshot().catch(() => undefined);
       startOfWeek = snapshot?.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
     }
+    const logicalToday = formatLogicalDate(nowIso, dayStartHour);
 
     let occurrencesChanged = false;
     const nextOccurrences = existingOccurrences.map((record) => {
@@ -275,6 +277,29 @@ export const createTaskCommands = (
       if (
         !record.effectiveDate
         && !matchesRecurringTaskOnDate(nextTemplate, record.occurrenceDate, { startOfWeek })
+      ) {
+        occurrencesChanged = true;
+        if (record.statusOverride === 'completed') {
+          return {
+            ...record,
+            effectiveDate: record.occurrenceDate,
+            updatedAt: nowIso,
+          };
+        }
+        return {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+
+      if (
+        record.effectiveDate
+        && nextTemplate.recurringRule?.until
+        && isValidCalendarDate(nextTemplate.recurringRule.until)
+        && record.effectiveDate > nextTemplate.recurringRule.until
+        && record.statusOverride !== 'completed'
+        && record.effectiveDate >= logicalToday
       ) {
         occurrencesChanged = true;
         return {
@@ -461,6 +486,9 @@ export const createTaskCommands = (
       }
     } else if (!normalizedTask.occurrenceMeta) {
       normalizedTask.recurringRule = undefined;
+      if (normalizedTask.dateMode === 'single') {
+        normalizedTask.endDate = undefined;
+      }
       if (normalizedTask.dateMode !== 'progress') {
         normalizedTask.projectMeta = undefined;
         normalizedTask.progressConfig = undefined;
@@ -882,7 +910,7 @@ export const createTaskCommands = (
       quadrant: hasQuadrantPatch ? (patch.quadrant ?? undefined) : existingTask.quadrant,
       status: nextStatus,
       ...(hasPlanDatePatch && (existingTask.dateMode === undefined || existingTask.dateMode === 'single')
-        ? { startDate: nextPlanDate }
+        ? { startDate: nextPlanDate, endDate: undefined }
         : {}),
     };
 
@@ -898,6 +926,7 @@ export const createTaskCommands = (
       || nextTask.quadrant !== existingTask.quadrant
       || nextTask.status !== existingTask.status
       || nextTask.startDate !== existingTask.startDate
+      || nextTask.endDate !== existingTask.endDate
     );
 
     return { nextTask, changed };
@@ -1070,8 +1099,9 @@ export const createTaskCommands = (
 
       const isSingleDayTask = task.dateMode === undefined || task.dateMode === 'single';
       const shouldSyncStartDate = isSingleDayTask && task.startDate !== planDate;
+      const shouldClearEndDate = isSingleDayTask && task.endDate !== undefined;
 
-      const needsUpdate = task.planDate !== planDate || shouldSyncStartDate;
+      const needsUpdate = task.planDate !== planDate || shouldSyncStartDate || shouldClearEndDate;
       if (!needsUpdate) {
         updatedTask = task;
         return task;
@@ -1081,7 +1111,7 @@ export const createTaskCommands = (
       updatedTask = {
         ...task,
         planDate,
-        ...(isSingleDayTask ? { startDate: planDate } : {}),
+        ...(isSingleDayTask ? { startDate: planDate, endDate: undefined } : {}),
         updatedAt: nowIso,
       };
       return updatedTask;
@@ -1274,11 +1304,7 @@ export const createTaskCommands = (
             MAX_SAFE_PROGRESS_VALUE,
             Math.max(0, manualBaseline + newFocusDayCount + nonFocusDayDeltaWhileDeleted),
           );
-          const nextCount = clampDaysCount(
-            reconciledDays,
-            resolveProjectStartDate(candidate, dayStartHour),
-            logicalToday,
-          );
+          const nextCount = reconciledDays;
 
           if (hasTaskFocusLogs && reconciledNonTimeProjectMinutes !== Number(candidate.timeSpent || 0)) {
             candidate = { ...candidate, timeSpent: reconciledNonTimeProjectMinutes };

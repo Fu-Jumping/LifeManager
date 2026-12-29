@@ -960,4 +960,58 @@ describe('SleepRecordModal command wiring', () => {
     expect(await screen.findByText('存在时间重叠的午睡分段，请调整起止时间后再保存')).toBeInTheDocument();
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
   });
+
+  it('TM-23 & TM-53: labels modal date as 醒来日期 and loads highest-priority record via dedupeSleepRecordsByDate', async () => {
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-stale',
+          date: '2026-03-01',
+          bedTime: '01:00',
+          wakeTime: '06:00',
+          duration: 300,
+          quality: 2,
+          tags: [],
+          source: 'import-xiaomi',
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T06:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'sleep-primary-manual',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 5,
+          tags: [],
+          source: 'manual',
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal();
+    await screen.findByText('8h 0m');
+    expect(screen.getByTestId('sleep-record-paper-modal').textContent).toContain('2026-03-01（醒来日期）');
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitForSystemValues();
+    await clickWithAct(saveButton);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sleep-primary-manual',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+  });
 });

@@ -165,10 +165,95 @@ describe('task progress commands', () => {
         }),
       }),
     ]);
-    expect(writeProgressRecords).not.toHaveBeenCalled();
+    // TM-15：从已存 10 天显式改为 1 天必须记录真实 -9 流水，禁止无流水静默截断
+    expect(writeProgressRecords).toHaveBeenCalledTimes(1);
     expect(result.changed).toBe(true);
-    expect(result.record).toBeUndefined();
-    expect(result.progressRecords).toEqual([existingRecord]);
+    expect(result.record).toEqual(expect.objectContaining({
+      taskId: 'task-2',
+      date: '2026-04-17',
+      unitType: 'day',
+      delta: -9,
+      note: '修改累计',
+    }));
+    expect(result.progressRecords).toHaveLength(2);
+  });
+
+  it('TM-15: preserves day progress ahead of logical day during dayStartHour rollback and rejects recordDate before startDate (TM-74)', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'day-rollback',
+        title: '换日点回退天数项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-04-01',
+        createdAt: '2026-04-01T00:00:00.000Z',
+        updatedAt: '2026-04-02T01:00:00.000Z',
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '天',
+          currentCount: 2,
+        },
+        projectMeta: {
+          kind: 'continuous',
+          status: 'in_progress',
+        },
+      },
+    ];
+    let records: ProgressRecord[] = [];
+    const commands = createTaskProgressCommands({
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          progressRecords: records,
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 4 } },
+        }),
+        writeCollections: async (patch: { tasks?: Task[]; progressRecords?: ProgressRecord[] }) => {
+          if (patch.tasks) tasks = patch.tasks;
+          if (patch.progressRecords) records = patch.progressRecords;
+          return { tasks, progressRecords: records };
+        },
+      } as any,
+    });
+
+    // 本地 2026-04-02 01:30 在 dayStartHour=4 下属逻辑日 2026-04-01（上限 1 天），已存 2 天
+    const earlyAm = new Date(2026, 3, 2, 1, 30, 0).toISOString();
+
+    const sameAbs = await commands.applyTaskProgress(
+      { taskId: 'day-rollback', date: '2026-04-01', mode: 'absolute', value: 2, source: 'detail' },
+      earlyAm,
+    );
+    expect(sameAbs.changed).toBe(false);
+    expect(tasks[0].progressConfig?.currentCount).toBe(2);
+
+    const plusOne = await commands.applyTaskProgress(
+      { taskId: 'day-rollback', date: '2026-04-01', mode: 'delta', value: 1, source: 'detail' },
+      earlyAm,
+    );
+    expect(plusOne.changed).toBe(false);
+    expect(tasks[0].progressConfig?.currentCount).toBe(2);
+
+    const minusOne = await commands.applyTaskProgress(
+      { taskId: 'day-rollback', date: '2026-04-01', mode: 'delta', value: -1, source: 'detail' },
+      earlyAm,
+    );
+    expect(minusOne.changed).toBe(true);
+    expect(tasks[0].progressConfig?.currentCount).toBe(1);
+    expect(minusOne.record?.delta).toBe(-1);
+
+    const undone = await commands.softDeleteProgressRecord(minusOne.record!.id, earlyAm);
+    expect(undone.changed).toBe(true);
+    expect(tasks[0].progressConfig?.currentCount).toBe(2);
+
+    // TM-74：拒绝早于 startDate 的 recordDate
+    const beforeStart = await commands.applyTaskProgress(
+      { taskId: 'day-rollback', date: '2026-03-31', mode: 'delta', value: -1, source: 'detail' },
+      earlyAm,
+    );
+    expect(beforeStart.changed).toBe(false);
+    expect(tasks[0].progressConfig?.currentCount).toBe(2);
   });
 
   it('updates manual project status through the dedicated command seam', async () => {

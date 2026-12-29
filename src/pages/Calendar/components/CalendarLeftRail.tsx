@@ -23,6 +23,7 @@ type CalendarLeftRailProps = {
   weekNum: number;
   weekDays: dayjs.Dayjs[];
   courses: Course[];
+  allCourses?: Course[];
   weekTasks: Task[];
   backlogTasks: Task[];
   allTasks?: Task[];
@@ -60,6 +61,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   weekNum,
   weekDays,
   courses,
+  allCourses,
   weekTasks,
   backlogTasks,
   allTasks,
@@ -128,6 +130,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
 
   const miniCourseDates = useMemo(() => {
     const dates = new Set<string>();
+    const sourceCourses = allCourses ?? courses;
     rows.forEach((row) => {
       const rowStartStr = row[0]?.format('YYYY-MM-DD');
       const rowSemester = semesters && rowStartStr
@@ -135,7 +138,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
         : activeSemester;
       const rowWeekNum = rowSemester ? getSemesterWeek(row[0], rowSemester, startOfWeek) : 0;
       resolveActiveCourseSessionsForWeek(
-        courses,
+        sourceCourses,
         row,
         rowWeekNum,
         courseExceptions,
@@ -147,7 +150,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
       });
     });
     return dates;
-  }, [activeSemester, courseExceptions, courses, rows, semesters, startOfWeek]);
+  }, [activeSemester, allCourses, courseExceptions, courses, rows, semesters, startOfWeek]);
 
   const layerCounts = useMemo(() => {
     const counts: Record<CalendarLayerKey, number> = {

@@ -38,6 +38,7 @@ const sortDeletedTasks = (tasks: Task[]) =>
 
 const RECYCLE_RETENTION_DAYS = 7;
 const MS_PER_DAY = 86_400_000;
+const MS_PER_HOUR = 3_600_000;
 
 const getTaskTypeLabel = (task: Task): string => {
   if (isProjectTask(task)) return '项目';
@@ -45,14 +46,17 @@ const getTaskTypeLabel = (task: Task): string => {
   return '普通任务';
 };
 
-const getRemainingDaysLabel = (deletedAt?: string, now = dayjs()): string => {
+const getRemainingDaysLabel = (deletedAt?: string, nowMs = Date.now()): string => {
   if (!deletedAt) return `${RECYCLE_RETENTION_DAYS} 天后过期`;
-  const deletedAtTime = dayjs(deletedAt);
-  if (!deletedAtTime.isValid()) return `${RECYCLE_RETENTION_DAYS} 天后过期`;
-  const expiresAt = deletedAtTime.add(RECYCLE_RETENTION_DAYS, 'day');
-  if (now.isAfter(expiresAt)) return '已过期';
-  const diffMs = expiresAt.diff(now, 'millisecond');
-  if (diffMs < MS_PER_DAY) return '今日过期';
+  const deletedAtMs = Date.parse(deletedAt);
+  if (!Number.isFinite(deletedAtMs)) return `${RECYCLE_RETENTION_DAYS} 天后过期`;
+  const expiresAtMs = deletedAtMs + RECYCLE_RETENTION_DAYS * MS_PER_DAY;
+  const diffMs = expiresAtMs - nowMs;
+  if (diffMs < 0) return '已过期';
+  if (diffMs < MS_PER_DAY) {
+    const remainingHours = Math.max(1, Math.ceil(diffMs / MS_PER_HOUR));
+    return `剩余 ${remainingHours} 小时`;
+  }
   return `剩余 ${Math.ceil(diffMs / MS_PER_DAY)} 天`;
 };
 
@@ -404,6 +408,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
             stackLevel={2}
             task={previewTask}
             todayDate={logicalToday}
+            dayStartHour={resolvedDayStartHour}
             onClose={() => setPreviewTask(null)}
             onEdit={() => undefined}
             onChanged={() => {

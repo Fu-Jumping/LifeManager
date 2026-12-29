@@ -121,4 +121,48 @@ describe('DailySummary dayStartHour 逻辑今天与跨换日点刷新', () => {
       expect(screen.getByTestId('home-summary-date-button')).toHaveTextContent('2026 年 3 月 8 日');
     });
   });
+
+  it('TM-03: 无 2026-03-08 初始日记且开启自动套用模板时，凌晨 01:30 绝不生成明天幽灵日记', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 2, 8, 1, 30, 0));
+
+    (getDB as any).mockResolvedValue({
+      ...buildEmptyDb(4),
+      settings: {
+        ...buildEmptyDb(4).settings,
+        dailySummary: {
+          journalTemplates: {
+            autoApplyOnNewDay: true,
+            defaultTemplateId: 'tpl-default',
+            customTemplates: [
+              {
+                id: 'tpl-default',
+                name: '默认晨间模板',
+                content: '## {{date}} 复盘',
+                updatedAt: '2026-03-01T00:00:00.000Z',
+              },
+            ],
+          },
+        },
+      },
+      journals: {},
+    });
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const dateButton = await screen.findByTestId('home-summary-date-button');
+    expect(dateButton).toHaveTextContent('2026 年 3 月 7 日');
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalled();
+    });
+
+    const createdDates = upsertEntryMock.mock.calls.map((call) => call[0]?.date);
+    expect(createdDates).not.toContain('2026-03-08');
+    expect(createdDates).toContain('2026-03-07');
+  });
 });

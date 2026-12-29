@@ -2026,4 +2026,116 @@ describe('task commands', () => {
     })).toBe(false);
     expect(Array.from(saved.task.title).length).toBe(200);
   });
+
+  it('TM-12, TM-15 & TM-41: anchors completed history on rule change, clears stale single endDate, and keeps day count on restore', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'rec-history',
+        title: '每周复习',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        startDate: '2026-06-01',
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 3] },
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+      {
+        id: 'day-deleted',
+        title: '已删除天数项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-04-01',
+        progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 2 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+        createdAt: '2026-04-01T00:00:00.000Z',
+        updatedAt: '2026-04-02T01:00:00.000Z',
+        deletedAt: '2026-04-02T01:05:00.000Z',
+      },
+      {
+        id: 'single-stale-end',
+        title: '单日残留结束日',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single',
+        startDate: '2026-06-10',
+        planDate: '2026-06-10',
+        endDate: '2026-06-15',
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+    ];
+    let occurrences: any[] = [
+      {
+        id: 'rec-history:2026-06-03',
+        taskId: 'rec-history',
+        occurrenceDate: '2026-06-03',
+        statusOverride: 'completed',
+        createdAt: '2026-06-03T09:00:00.000Z',
+        updatedAt: '2026-06-03T09:00:00.000Z',
+      },
+      {
+        id: 'rec-history:2026-06-10',
+        taskId: 'rec-history',
+        occurrenceDate: '2026-06-10',
+        effectiveDate: '2026-06-20',
+        statusOverride: 'todo',
+        createdAt: '2026-06-10T09:00:00.000Z',
+        updatedAt: '2026-06-10T09:00:00.000Z',
+      },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          focusLogs: [],
+          progressRecords: [],
+          courses: [],
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 4 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          return { tasks, taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    await commands.saveTask(
+      {
+        ...tasks[0],
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1], until: '2026-06-15' },
+      },
+      '2026-06-11T10:00:00.000Z',
+    );
+    expect(occurrences.find((o) => o.id === 'rec-history:2026-06-03')?.deletedAt).toBeUndefined();
+    expect(occurrences.find((o) => o.id === 'rec-history:2026-06-03')?.effectiveDate).toBe('2026-06-03');
+    expect(occurrences.find((o) => o.id === 'rec-history:2026-06-10')?.deletedAt).toBe('2026-06-11T10:00:00.000Z');
+
+    const earlyAm = new Date(2026, 3, 2, 1, 30, 0).toISOString();
+    const restored = await commands.restoreDeletedTask('day-deleted', earlyAm);
+    expect(restored.task?.progressConfig?.currentCount).toBe(2);
+
+    const savedSingle = await commands.saveTask(tasks[2], '2026-06-11T10:00:00.000Z');
+    expect(savedSingle.task.endDate).toBeUndefined();
+    tasks[2] = { ...tasks[2], endDate: '2026-06-18' };
+    const patchedSingle = await commands.setTaskPlanDate('single-stale-end', '2026-06-12', '2026-06-11T10:01:00.000Z');
+    expect(patchedSingle.task?.endDate).toBeUndefined();
+    tasks[2] = { ...tasks[2], endDate: '2026-06-19' };
+    const updatedSingle = await commands.updateTaskFields('single-stale-end', { planDate: '2026-06-13' }, '2026-06-11T10:02:00.000Z');
+    expect(updatedSingle.task?.endDate).toBeUndefined();
+  });
 });

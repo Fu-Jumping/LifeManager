@@ -387,6 +387,15 @@ export const resolveTasksForDateRange = (
       return;
     }
 
+    if (
+      status !== 'completed'
+      && task.recurringRule?.until
+      && isValidCalendarDate(task.recurringRule.until)
+      && occurrence.effectiveDate > task.recurringRule.until
+    ) {
+      return;
+    }
+
     const occurrenceId = buildTaskOccurrenceRecordId(task.id, occurrence.occurrenceDate);
     if (emittedIds.has(occurrenceId)) {
       return;

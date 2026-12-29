@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import type { DBData, Task } from '../../../types';
-import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { getProjectStatus, isProjectTask, shouldShowProjectInDailySummary } from '../../../services/projectRules';
 import { resolveTasksForDate } from '../../../services/recurringTasks';
 import { matchesTaskTimeScope } from '../../taskManagerFilters';
 
@@ -32,9 +32,15 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
   const { completed, total, recurringTodayCount } = useMemo(() => {
     const activeTasks = tasks.filter((task) => !task.deletedAt);
     const regularTodayTasks = activeTasks.filter(
-      (task) =>
-        (task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta))
-        && matchesTaskTimeScope(task, 'today', logicalDate, dayStartHour, taskOccurrences, startOfWeek),
+      (task) => {
+        if (task.dateMode === 'recurring' && !task.occurrenceMeta) {
+          return false;
+        }
+        if (isProjectTask(task)) {
+          return shouldShowProjectInDailySummary(task, logicalDate, dayStartHour);
+        }
+        return matchesTaskTimeScope(task, 'today', logicalDate, dayStartHour, taskOccurrences, startOfWeek);
+      },
     );
     const recurringTemplates = activeTasks.filter(
       (task) => task.dateMode === 'recurring' && !task.occurrenceMeta,

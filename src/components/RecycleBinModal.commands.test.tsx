@@ -228,7 +228,7 @@ describe('RecycleBinModal command wiring', () => {
     expect(screen.getAllByText('普通任务')).toHaveLength(2);
     expect(screen.getByText('项目')).toBeInTheDocument();
     expect(screen.getByText('剩余 7 天')).toBeInTheDocument();
-    expect(screen.getByText('今日过期')).toBeInTheDocument();
+    expect(screen.getByText('剩余 12 小时')).toBeInTheDocument();
     expect(screen.getByText('已过期')).toBeInTheDocument();
   });
 

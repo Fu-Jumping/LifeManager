@@ -286,4 +286,62 @@ describe('DailySummaryExport v2 paper poster contracts', () => {
     expect(columns[0].querySelector('[data-section-id="tasks"]')).toBeTruthy();
     expect(columns[1].querySelector('[data-section-id="journal"]')).toBeTruthy();
   });
+
+  it('TM-20: merges cross-midnight focus sessions and shifts early-morning hours when dayStartHour > 0', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        dayStartHour={4}
+        focusLogs={[
+          { id: 'f-late-1', date: '2023-10-25', startTime: '23:30', endTime: '00:30', duration: 60, tag: '夜读' },
+          { id: 'f-late-2', date: '2023-10-25', startTime: '00:35', endTime: '01:35', duration: 60, tag: '夜读' },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('共 2 次专注 · 归并为 1 个连续时段')).toBeInTheDocument();
+    expect(screen.getByText('上午 04–12')).toBeInTheDocument();
+    expect(screen.getByText(/含跨零点 1h 30m/)).toBeInTheDocument();
+  });
+
+  it('TM-21: excludes habits created after the exported historical date unless a record exists', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        date="2023-10-25"
+        habits={[
+          { ...dailyHabit('h-old', '历史习惯'), createdAt: '2023-10-01T00:00:00.000Z' },
+          { ...dailyHabit('h-future', '未来新建习惯'), createdAt: '2023-11-01T00:00:00.000Z' },
+          { ...dailyHabit('h-backfilled', '补录习惯'), createdAt: '2023-11-01T00:00:00.000Z' },
+        ]}
+        habitRecords={[
+          {
+            id: 'hr-old',
+            habitId: 'h-old',
+            date: '2023-10-25',
+            value: 1,
+            completed: true,
+            createdAt: '2023-10-25T08:00:00.000Z',
+            updatedAt: '2023-10-25T08:00:00.000Z',
+          },
+          {
+            id: 'hr-backfilled',
+            habitId: 'h-backfilled',
+            date: '2023-10-25',
+            value: 1,
+            completed: true,
+            createdAt: '2023-11-01T08:00:00.000Z',
+            updatedAt: '2023-11-01T08:00:00.000Z',
+          },
+        ]}
+      />,
+    );
+
+    const habitSection = document.querySelector('[data-section-id="habits"]') as HTMLElement;
+    expect(habitSection).toBeTruthy();
+    expect(within(habitSection).getByText('历史习惯')).toBeInTheDocument();
+    expect(within(habitSection).getByText('补录习惯')).toBeInTheDocument();
+    expect(within(habitSection).queryByText('未来新建习惯')).not.toBeInTheDocument();
+    expect(within(habitSection).getByText('2 / 2 已达成')).toBeInTheDocument();
+  });
 });

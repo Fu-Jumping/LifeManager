@@ -14,6 +14,7 @@ import { QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS, SLEEP_TAGS } from '../../../compo
 import SleepRecordModal from '../../../components/Sleep/SleepRecordModal';
 import type { SleepRecord } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { parseHourMinute } from '../../../utils/logicalDate';
 import {
   computeSleepKpis,
   fmtDur,
@@ -42,7 +43,7 @@ import {
 } from '../../../services/externalAgentLeaseState';
 
 /* 睡眠作息主舞台（原型 .health-kpi-strip + .sleep-core + .sleep-chart + .sleep-empty，
-   32601-33194）。KPI 4 格 + 当晚睡眠快速调节（决策 H-1 双通道之一，另一通道为完整编辑弹窗）
+   32601-33194）。KPI 4 格 + 昨夜睡眠快速调节（决策 H-1 双通道之一，另一通道为完整编辑弹窗）
    + 主观感受（五档滑块 / 全量 20 项归因 / 一句话备注）+ 节律图（7/14 天 + tooltip + 点选切日）
    + 空态两套文案。全部写真实 saveSleepRecord。 */
 
@@ -460,7 +461,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       return null;
     }
     const prevWin = resolveSleepWindow(previousRecord);
-    return prevWin.inBed > 0 && prevWin.wake >= 1440 ? previousRecord : null;
+    if (prevWin.isNapOnly || prevWin.inBed <= 0) {
+      return null;
+    }
+    const bedParsed = parseHourMinute(previousRecord.bedTime, { allow24: true });
+    const bedMin = bedParsed ? bedParsed.totalMinutes % 1440 : null;
+    return prevWin.wake >= 1440 || (bedMin !== null && bedMin < 360) ? previousRecord : null;
   }, [previousRecord]);
   const previousOvernightMmDd = previousOvernightRecord
     ? previousOvernightRecord.date.slice(5).replace('-', '/')
@@ -636,11 +642,11 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
 
       {record ? (
         <div className="sleep-core" data-testid="health-sleep-workspace">
-          <section className="sleep-pane-left" aria-label="当晚睡眠时间与直接调节">
+          <section className="sleep-pane-left" aria-label="昨夜睡眠时间与直接调节">
             <header className="section-head">
               <div className="section-head__title">
                 <img className="board-glyph" src={boardSleepAsset} alt="" />
-                <h3>{recordIsNapOnly ? '当日午睡' : '当晚睡眠'}</h3>
+                <h3>{recordIsNapOnly ? '当日午睡' : '昨夜睡眠'}</h3>
               </div>
               <div className="section-head__meta sleep-head-tools">
                 <button
@@ -811,7 +817,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <div className="factor-block">
               <div className="factor-block__head">
                 <span>影响归因</span>
-                <span>点选当晚发生的情况</span>
+                <span>点选昨夜发生的情况</span>
               </div>
               <div className="factor-chips" data-testid="sleep-factor-chips">
                 {(() => {
@@ -918,7 +924,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           <h3>{selectedDateText.slice(5).replace('-', '/')} 还没有睡眠记录</h3>
           {previousOvernightRecord && previousOvernightMmDd ? (
             <p data-testid="sleep-empty-overnight-hint">
-              昨晚跨午夜入睡的睡眠记录已归档在前一天（{previousOvernightMmDd}）
+              睡眠记录默认按醒来日期归属；前一天（{previousOvernightMmDd}）有一条夜间睡眠记录，如需查看可跳转前一天
             </p>
           ) : null}
           <p>

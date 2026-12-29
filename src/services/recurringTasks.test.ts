@@ -563,4 +563,40 @@ describe('recurringTasks', () => {
       }),
     ).toEqual([]);
   });
+
+  it('TM-12: suppresses uncompleted rescheduled occurrences past until while preserving completed history', () => {
+    const bounded = createTask({
+      id: 'bounded-rec',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-05-10' },
+    });
+    const resolved = resolveTasksForDateRange(
+      {
+        tasks: [bounded],
+        taskOccurrences: [
+          {
+            id: 'bounded-rec:2026-05-09',
+            taskId: 'bounded-rec',
+            occurrenceDate: '2026-05-09',
+            effectiveDate: '2026-05-12',
+            statusOverride: 'todo',
+            createdAt: '2026-05-09T08:00:00.000Z',
+            updatedAt: '2026-05-09T08:00:00.000Z',
+          },
+          {
+            id: 'bounded-rec:2026-05-08',
+            taskId: 'bounded-rec',
+            occurrenceDate: '2026-05-08',
+            effectiveDate: '2026-05-13',
+            statusOverride: 'completed',
+            createdAt: '2026-05-08T08:00:00.000Z',
+            updatedAt: '2026-05-08T08:00:00.000Z',
+          },
+        ],
+      },
+      { startDate: '2026-05-11', endDate: '2026-05-15' },
+    );
+    expect(resolved.map((item) => item.id)).toEqual(['bounded-rec:2026-05-08']);
+  });
 });

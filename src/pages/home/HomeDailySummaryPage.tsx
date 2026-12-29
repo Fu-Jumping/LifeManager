@@ -65,6 +65,8 @@ type HomeDailySummaryPageProps = {
   onCancelClearJournal?: () => void;
   journalUndoBanner?: HomeJournalUndoBanner | null;
   journalConflictBanner?: HomeJournalConflictBanner | null;
+  journalUndoBannerForDate?: (targetDate: string) => HomeJournalUndoBanner | null;
+  journalConflictBannerForDate?: (targetDate: string) => HomeJournalConflictBanner | null;
   templateMenuItems?: JournalTemplateItem[];
   onQuickApplyTemplate?: (template: JournalTemplateItem, targetDate?: string) => void;
   onOpenJournalTemplate: (targetDate?: string) => void;
@@ -111,6 +113,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onCancelClearJournal,
   journalUndoBanner = null,
   journalConflictBanner = null,
+  journalUndoBannerForDate,
+  journalConflictBannerForDate,
   templateMenuItems = [],
   onQuickApplyTemplate,
   onOpenJournalTemplate,
@@ -243,6 +247,19 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     void handleJournalClose();
   }, [handleJournalClose]);
 
+  const mainJournalUndoBanner = journalUndoBannerForDate
+    ? journalUndoBannerForDate(currentDate)
+    : journalUndoBanner;
+  const mainJournalConflictBanner = journalConflictBannerForDate
+    ? journalConflictBannerForDate(currentDate)
+    : journalConflictBanner;
+  const modalJournalUndoBanner = journalUndoBannerForDate
+    ? journalUndoBannerForDate(modalTargetDate)
+    : (modalTargetDate === currentDate ? journalUndoBanner : null);
+  const modalJournalConflictBanner = journalConflictBannerForDate
+    ? journalConflictBannerForDate(modalTargetDate)
+    : (modalTargetDate === currentDate ? journalConflictBanner : null);
+
   return (
     <>
       <HomeSummaryScene
@@ -327,8 +344,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               targetDate={currentDate}
               templateMenuItems={templateMenuItems}
               clearConfirmOpen={clearConfirmOpen}
-              undoBanner={journalUndoBanner}
-              conflictBanner={journalConflictBanner}
+              undoBanner={mainJournalUndoBanner}
+              conflictBanner={mainJournalConflictBanner}
               onChange={handleJournalChange}
               onExpand={handleJournalExpand}
               onExport={onExportJournal}
@@ -351,8 +368,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         chars={modalJournalChars}
         saving={journalSaving}
         readOnly={journalReadOnly}
-        undoBanner={modalTargetDate === currentDate ? journalUndoBanner : null}
-        conflictBanner={modalTargetDate === currentDate ? journalConflictBanner : null}
+        undoBanner={modalJournalUndoBanner}
+        conflictBanner={modalJournalConflictBanner}
         templateMenuItems={templateMenuItems}
         onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyModal : undefined}
         onOpenTemplateStudio={handleOpenTemplateModal}

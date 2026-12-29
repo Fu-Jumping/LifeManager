@@ -166,4 +166,44 @@ describe('HealthRecordPage dayStartHour logical today', () => {
       expect(dietSection).toHaveAttribute('data-today-text', '2026-05-10');
     });
   });
+
+  it('TM-80: resets custom-date lock when stepping back to logical today via next-day button', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 55, 0)); // 逻辑今天 2026-05-09
+
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [],
+      settings: {
+        diet: { dailyWaterGoal: 2000 },
+        schedule: { dayStartHour: 4 },
+      },
+    });
+
+    render(
+      <App>
+        <HealthRecordPage />
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-09');
+    });
+
+    fireEvent.click(screen.getByTestId('health-prev-day-btn'));
+    expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-08');
+
+    fireEvent.click(screen.getByTestId('health-next-day-btn'));
+    expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-09');
+
+    act(() => {
+      vi.setSystemTime(new Date(2026, 4, 10, 4, 5, 0));
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-10');
+    });
+  });
 });

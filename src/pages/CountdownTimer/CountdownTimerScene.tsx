@@ -100,7 +100,12 @@ const formatRailFeedValue = (metrics: CountdownMetrics): string => {
   if (!metrics.isValid) return '日期无效';
   if (metrics.isAllDay && metrics.isToday && !metrics.isPast) return '今天';
   if (metrics.isPast) {
-    if (metrics.days >= 1) return `已过 ${metrics.days} 天`;
+    if (metrics.days >= 1) {
+      if (!metrics.isAllDay && metrics.hours > 0) {
+        return `已过 ${metrics.days} 天 ${metrics.hours} 小时`;
+      }
+      return `已过 ${metrics.days} 天`;
+    }
     if (metrics.hours > 0) return `已过 ${metrics.hours} 小时 ${metrics.minutes} 分`;
     if (metrics.minutes > 0) return `已过 ${metrics.minutes} 分`;
     if (metrics.seconds > 0) return `已过 ${metrics.seconds} 秒`;
@@ -111,6 +116,9 @@ const formatRailFeedValue = (metrics: CountdownMetrics): string => {
     if (metrics.minutes > 0) return `${metrics.minutes} 分钟`;
     if (metrics.seconds > 0) return `${metrics.seconds} 秒`;
     return '即将开始';
+  }
+  if (!metrics.isAllDay && metrics.hours > 0) {
+    return `${metrics.days} 天 ${metrics.hours} 小时`;
   }
   return `${metrics.days} 天`;
 };
@@ -151,6 +159,16 @@ const renderFocusMetric = (metrics: CountdownMetrics): React.ReactNode => {
     }
     return <strong data-testid="countdown-feature-days">{metrics.isPast ? '刚刚' : '即将开始'}</strong>;
   }
+  if (!metrics.isAllDay && metrics.hours > 0) {
+    return (
+      <>
+        <strong data-testid="countdown-feature-days">{metrics.days}</strong>
+        <span>天 </span>
+        <strong>{metrics.hours}</strong>
+        <span>小时</span>
+      </>
+    );
+  }
   return (
     <>
       <strong data-testid="countdown-feature-days">{metrics.days}</strong>
@@ -173,6 +191,16 @@ const renderRowCountdown = (metrics: CountdownMetrics): React.ReactNode => {
   }
   if (metrics.isPast) {
     if (metrics.days >= 1) {
+      if (!metrics.isAllDay && metrics.hours > 0) {
+        return (
+          <>
+            <strong>{metrics.days}</strong>
+            <span>天</span>
+            <strong>{metrics.hours}</strong>
+            <span>小时前</span>
+          </>
+        );
+      }
       return (
         <>
           <strong>{metrics.days}</strong>
@@ -236,6 +264,16 @@ const renderRowCountdown = (metrics: CountdownMetrics): React.ReactNode => {
       );
     }
     return <strong>即将开始</strong>;
+  }
+  if (!metrics.isAllDay && metrics.hours > 0) {
+    return (
+      <>
+        <strong>{metrics.days}</strong>
+        <span>天</span>
+        <strong>{metrics.hours}</strong>
+        <span>小时后</span>
+      </>
+    );
   }
   return (
     <>

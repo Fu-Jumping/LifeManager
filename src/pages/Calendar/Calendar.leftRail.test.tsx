@@ -345,4 +345,70 @@ describe('CalendarLeftRail', () => {
     const payload = JSON.parse(store.get('application/x-lifemanager-task') || '{}');
     expect(payload.duration).toBe(45);
   });
+
+  it('TM-48: shows course dots for non-current semester months when allCourses is provided', () => {
+    const springSemester: Semester = {
+      id: 'sem-spring',
+      name: '2026 春',
+      startDate: '2026-03-02',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+    };
+    const autumnSemester: Semester = {
+      id: 'sem-autumn',
+      name: '2026 秋',
+      startDate: '2026-09-07',
+      totalWeeks: 16,
+      isCurrent: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+    };
+    const springCourse: Course = {
+      id: 'course-spring',
+      name: '高等数学',
+      color: '#4E79A7',
+      semesterId: 'sem-spring',
+      schedule: [{
+        id: 'sch-spring',
+        dayOfWeek: 1,
+        startTime: '08:00',
+        endTime: '09:40',
+        weekType: 'all',
+        startWeek: 1,
+        endWeek: 16,
+      }],
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+    };
+    const autumnCourse: Course = {
+      id: 'course-autumn',
+      name: '计算机网络',
+      color: '#59A14F',
+      semesterId: 'sem-autumn',
+      schedule: [{
+        id: 'sch-autumn',
+        dayOfWeek: 1,
+        startTime: '10:00',
+        endTime: '11:40',
+        weekType: 'all',
+        startWeek: 1,
+        endWeek: 16,
+      }],
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+    };
+
+    renderRail({
+      month: dayjs('2026-09-01'),
+      courses: [springCourse],
+      allCourses: [springCourse, autumnCourse],
+      currentSemester: springSemester,
+      semesters: [springSemester, autumnSemester],
+    });
+
+    const targetCell = screen.getByTestId('calendar-mini-day-2026-09-07');
+    expect(targetCell).toHaveClass('is-has-item');
+  });
 });

@@ -476,4 +476,58 @@ describe('sleepImport', () => {
     expect(reimported.records[0].naps?.some((n) => n.startTime === '16:00' && n.endTime === '16:25')).toBe(true);
     expect(reimported.records[0].naps?.some((n) => n.id === 'xiaomi-old-nap')).toBe(false);
   });
+
+  it('TM-22: rejects inverted or >24h full-timestamp rows, normalizes 24:00 to 00:00, and extracts wake-up date when date column is blank', () => {
+    const csv = [
+      'date,bedTime,wakeTime',
+      '2026-05-08,2026-05-08 14:00:00,2026-05-08 13:30:00',
+      '2026-05-08,2026-05-08 23:00:00,2026-05-10 07:00:00',
+      '2026-05-08,2026-05-07 23:00:00,2026-05-08 07:00:00',
+      '2026-05-09,24:00,07:00',
+      '2026-05-10,23:00,24:00',
+      ',2026-05-10 23:30:00,2026-05-11 07:15:00',
+    ].join('\n');
+
+    const table = parseCsvTable(csv);
+    const parsed = parseMappedSleepCsvWithStats(table, {
+      date: 'date',
+      bedTime: 'bedTime',
+      wakeTime: 'wakeTime',
+    });
+
+    expect(parsed.invalidRowCount).toBe(2);
+    expect(parsed.skippedRowNumbers).toEqual([2, 3]);
+    expect(parsed.drafts).toEqual([
+      expect.objectContaining({ date: '2026-05-08', bedTime: '23:00', wakeTime: '07:00' }),
+      expect.objectContaining({ date: '2026-05-09', bedTime: '00:00', wakeTime: '07:00' }),
+      expect.objectContaining({ date: '2026-05-10', bedTime: '23:00', wakeTime: '00:00' }),
+      expect.objectContaining({ date: '2026-05-11', bedTime: '23:30', wakeTime: '07:15' }),
+    ]);
+
+    const batch = mergeSleepImportBatch([], parsed.drafts, '2026-05-12T00:00:00.000Z');
+    const may8 = batch.records.find((r) => r.date === '2026-05-08');
+    expect(may8).toMatchObject({ bedTime: '23:00', wakeTime: '07:00', duration: 480 });
+    expect(batch.records.find((r) => r.date === '2026-05-11')).toMatchObject({
+      bedTime: '23:30',
+      wakeTime: '07:15',
+      duration: 465,
+    });
+  });
+
+  it('TM-22: parses vendor CSV without a date column when wakeTime contains full timestamps', () => {
+    const csv = [
+      '入睡时间,起床时间',
+      '2026-05-10 23:20:00,2026-05-11 07:00:00',
+    ].join('\n');
+    const table = parseCsvTable(csv);
+    const parsed = parseVendorSleepCsvWithStats('huawei', table);
+    expect(parsed?.drafts).toEqual([
+      expect.objectContaining({
+        date: '2026-05-11',
+        bedTime: '23:20',
+        wakeTime: '07:00',
+        source: 'import-huawei',
+      }),
+    ]);
+  });
 });

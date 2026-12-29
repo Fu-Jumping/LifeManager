@@ -7,6 +7,8 @@ import { isCourseVisibleInSemester } from '../../shared/courseVisibility';
 import { buildCalendarAIContextSummary } from '../../shared/ai/entryContextSummary';
 import {
   computeWrappedEndTime,
+  findFirstAvailableSlot,
+  formatEdgeMinutes,
   formatMinutesToHHMM,
   getSemesterWeek,
   isCourseScheduleActiveInSemesterWeek,
@@ -80,6 +82,17 @@ describe('Round 4 Slice C — Calendar & Countdown Integrity', () => {
     expect(formatMinutesToHHMM(Number.POSITIVE_INFINITY)).toBe('00:00');
     expect(computeWrappedEndTime('09:00', 10000)).toBe('08:59');
     expect(computeWrappedEndTime('23:00', 60)).toBe('23:59');
+    expect(formatEdgeMinutes(1440)).toBe('24:00');
+    expect(
+      findFirstAvailableSlot({
+        dateStr: '2026-05-04',
+        durationMinutes: 60,
+        startHour: 23,
+        endHour: 24,
+        courseSessions: [],
+        tasks: [],
+      }),
+    ).toEqual({ date: '2026-05-04', start: '23:00', end: '24:00' });
   });
 
   it('C-11/C-12: parseCountdownTarget rejects impossible calendar dates, future progress with bad span is 0, and dayStartHour shifts today', () => {

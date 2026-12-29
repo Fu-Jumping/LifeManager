@@ -92,7 +92,7 @@ export const createCountdownCommands = (
     const normalizedInput: CountdownSaveInput = {
       ...input,
       targetDate: normalizedTargetDate,
-      ...(typeof input.isAllDay === 'boolean' ? { isAllDay: input.isAllDay } : {}),
+      isAllDay: resolvedIsAllDay,
       ...(resolvedRepeatYearly ? { repeatYearly: true } : { repeatYearly: undefined }),
       title: trimmedTitle,
       category: trimmedCategory,

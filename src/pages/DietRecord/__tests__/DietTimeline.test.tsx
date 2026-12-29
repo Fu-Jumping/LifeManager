@@ -402,4 +402,64 @@ describe('DietTimeline（行式时间线）', () => {
       'late-snack',
     ]);
   });
+
+  it('TM-82: uses dayStartHour and todayText props immediately without waiting for settings lookup', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      dietRecords: [
+        {
+          id: 'late-snack',
+          date,
+          time: '01:30',
+          type: 'snack',
+          name: '凌晨夜宵',
+          icons: [],
+          tags: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'breakfast',
+          date,
+          time: '08:00',
+          type: 'breakfast',
+          name: '早餐',
+          icons: [],
+          tags: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      settings: { schedule: { dayStartHour: 0 } },
+    });
+
+    const { rerender } = render(
+      <App>
+        <DietTimeline date={date} dayStartHour={4} todayText={date} />
+      </App>,
+    );
+
+    const rows = await screen.findAllByTestId('diet-timeline-row');
+    expect(rows.map((el) => el.getAttribute('data-meal-id'))).toEqual([
+      'breakfast',
+      'late-snack',
+    ]);
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      dietRecords: [],
+      settings: { schedule: { dayStartHour: 4 } },
+    });
+    rerender(
+      <App>
+        <DietTimeline date="2026-03-02" dayStartHour={4} todayText="2026-03-02" />
+      </App>,
+    );
+    expect(await screen.findByText('今天还没有记录哦，快去吃点好吃的吧！')).toBeInTheDocument();
+
+    rerender(
+      <App>
+        <DietTimeline date="2026-03-02" dayStartHour={4} todayText="2026-03-03" />
+      </App>,
+    );
+    expect(await screen.findByText('当天还没有记录哦')).toBeInTheDocument();
+  });
 });

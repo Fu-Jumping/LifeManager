@@ -17,7 +17,7 @@ import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { useLogicalToday } from '../hooks/useLogicalToday';
-import { parseStrictDateInput } from '../utils/logicalDate';
+import { normalizeDayStartHour, parseHourMinute, parseStrictDateInput } from '../utils/logicalDate';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { patchTask, saveTask, setTaskPlanDate } from '../commands/tasks';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
@@ -107,6 +107,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const isAddTaskOpenRef = useRef(isAddTaskModalVisible);
   isAddTaskOpenRef.current = isAddTaskModalVisible;
   const [addTaskForm] = Form.useForm();
+  const watchedAddTaskTimeRange = Form.useWatch('timeRange', addTaskForm) as [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined;
   const titleInputRef = useRef<HTMLInputElement>(null);
   const poolScrollbar = useTransientScrollbar();
   const tomorrowScrollbar = useTransientScrollbar();
@@ -1088,13 +1089,33 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                                 if (!value[0] || !value[1]) {
                                     return Promise.reject(new Error('请同时选择开始时间和结束时间'));
                                 }
+                                if (value[0].format('HH:mm') === value[1].format('HH:mm')) {
+                                    return Promise.reject(new Error('结束时间不能与开始时间相同'));
+                                }
                                 return Promise.resolve();
                             },
                         },
                     ]}
                 >
-                    <RangePicker picker="time" format="HH:mm" allowEmpty={[true, true]} needConfirm={false} style={{ width: '100%' }} classNames={datePickerClassNames} />
+                    <RangePicker picker="time" format="HH:mm" order={false} allowEmpty={[true, true]} needConfirm={false} style={{ width: '100%' }} classNames={datePickerClassNames} />
                 </Form.Item>
+                {(() => {
+                    const startStr = watchedAddTaskTimeRange?.[0]?.format('HH:mm');
+                    const endStr = watchedAddTaskTimeRange?.[1]?.format('HH:mm');
+                    if (!startStr || !endStr) return null;
+                    const startParsed = parseHourMinute(startStr, { allow24: false });
+                    const endParsed = parseHourMinute(endStr, { allow24: true });
+                    if (!startParsed || !endParsed) return null;
+                    const switchMinutes = normalizeDayStartHour(dayStartHour) * 60;
+                    const isCrossDay =
+                        endParsed.totalMinutes < startParsed.totalMinutes
+                        || (switchMinutes > 0 && startParsed.totalMinutes < switchMinutes && endParsed.totalMinutes > switchMinutes);
+                    return isCrossDay ? (
+                        <div style={{ marginTop: -12, marginBottom: 12 }}>
+                            <DSTag data-testid="tomorrow-plan-cross-day-badge">次日</DSTag>
+                        </div>
+                    ) : null;
+                })()}
                 <Form.Item name="description" label="任务描述">
                     <DSTextarea rows={4} placeholder="请输入任务描述" />
                 </Form.Item>

@@ -1,9 +1,10 @@
 import dayjs from 'dayjs';
 import type { ProjectKind, ProjectStatus, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene, TaskStatus } from '../types';
 import { getProjectEffectiveRange, getProjectKind, getProjectStatus, isProjectTask } from '../services/projectRules';
-import { resolveTasksForDate, resolveTasksForDateRange } from '../services/recurringTasks';
+import { resolveTasksForDate, resolveTasksForDateRange, resolveRecurringOccurrenceTask } from '../services/recurringTasks';
+import { resolveTaskDateBounds } from '../shared/taskDateAnchor';
 import { TASK_SCENES } from '../utils/constants';
-import { formatLogicalDate } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 
 export type TaskManagerActiveTab = 'table' | 'kanban' | 'quadrant' | 'calendar' | 'gantt' | 'progress';
 export type TaskManagerObjectFilter = 'all' | 'task' | 'project' | 'recurring';
@@ -20,13 +21,48 @@ const resolveCurrentDate = (currentDate?: string, dayStartHour?: number): string
   currentDate ?? formatLogicalDate(undefined, dayStartHour)
 );
 
-const getNormalizedDateBounds = (task: Task): { start?: string; end?: string } => {
-  const start = task.startDate || task.planDate;
-  const end = task.endDate;
-  if (start && end) {
-    return start <= end ? { start, end } : { start: end, end: start };
+export const resolveOverdueRecurringOccurrences = (
+  recurringTemplates: Task[],
+  taskOccurrences: TaskOccurrenceRecord[] | undefined,
+  logicalDate: string,
+  startOfWeek?: 0 | 1,
+): Task[] => {
+  if (!taskOccurrences?.length || recurringTemplates.length === 0 || !isValidCalendarDate(logicalDate)) {
+    return [];
   }
-  return { start, end };
+  const activeTemplateIds = new Set(
+    recurringTemplates
+      .filter((task) => !task.deletedAt && !task.archived && task.dateMode === 'recurring' && Boolean(task.recurringRule))
+      .map((task) => task.id),
+  );
+  if (activeTemplateIds.size === 0) {
+    return [];
+  }
+  const emitted = new Map<string, Task>();
+  for (const record of taskOccurrences) {
+    if (
+      record.deletedAt
+      || !activeTemplateIds.has(record.taskId)
+      || record.statusOverride === 'skipped'
+      || record.statusOverride === 'completed'
+      || !record.effectiveDate
+      || !isValidCalendarDate(record.effectiveDate)
+      || record.effectiveDate >= logicalDate
+      || !isValidCalendarDate(record.occurrenceDate)
+    ) {
+      continue;
+    }
+    const resolved = resolveRecurringOccurrenceTask(
+      { tasks: recurringTemplates, taskOccurrences },
+      record.taskId,
+      record.occurrenceDate,
+      { startOfWeek },
+    );
+    if (resolved && resolved.status !== 'completed') {
+      emitted.set(resolved.id, resolved);
+    }
+  }
+  return Array.from(emitted.values());
 };
 
 const isTaskScheduledOnDay = (
@@ -46,6 +82,10 @@ const isTaskScheduledOnDay = (
   }
 
   if (isProjectTask(task)) {
+    const status = getProjectStatus(task, targetDate, dayStartHour);
+    if (getProjectKind(task) === 'continuous' && (status === 'paused' || status === 'not_started')) {
+      return false;
+    }
     const range = getProjectEffectiveRange(task, targetDate, dayStartHour);
     if (range.startDate && range.endDate) {
       const [start, end] = range.startDate <= range.endDate
@@ -57,19 +97,12 @@ const isTaskScheduledOnDay = (
     return Boolean(singleAnchor && singleAnchor === targetDate);
   }
 
-  if (task.dateMode === 'range') {
-    const { start, end } = getNormalizedDateBounds(task);
-    if (start && end) {
-      return targetDate >= start && targetDate <= end;
-    }
-    return (start || end) === targetDate;
+  const bounds = resolveTaskDateBounds(task);
+  if (bounds.mode === 'range' && bounds.startDate && bounds.endDate) {
+    return targetDate >= bounds.startDate && targetDate <= bounds.endDate;
   }
-
-  if (task.planDate === targetDate || task.startDate === targetDate) {
-    return true;
-  }
-
-  return false;
+  const singleAnchor = bounds.singleDate ?? bounds.startDate ?? bounds.endDate;
+  return Boolean(singleAnchor && singleAnchor === targetDate);
 };
 
 export function matchesTaskTimeScope(
@@ -124,6 +157,10 @@ export function matchesTaskTimeScope(
     }
 
     if (isProjectTask(task)) {
+      const status = getProjectStatus(task, weekEnd, dayStartHour);
+      if (getProjectKind(task) === 'continuous' && (status === 'paused' || status === 'not_started')) {
+        return false;
+      }
       const range = getProjectEffectiveRange(task, weekEnd, dayStartHour);
       if (range.startDate && range.endDate) {
         const [start, end] = range.startDate <= range.endDate
@@ -135,17 +172,12 @@ export function matchesTaskTimeScope(
       return Boolean(singleAnchor && singleAnchor >= resolvedDate && singleAnchor <= weekEnd);
     }
 
-    if (task.dateMode === 'range') {
-      const { start, end } = getNormalizedDateBounds(task);
-      if (start && end) {
-        return end >= resolvedDate && start <= weekEnd;
-      }
-      const singleAnchor = start || end;
-      return Boolean(singleAnchor && singleAnchor >= resolvedDate && singleAnchor <= weekEnd);
+    const bounds = resolveTaskDateBounds(task);
+    if (bounds.mode === 'range' && bounds.startDate && bounds.endDate) {
+      return bounds.endDate >= resolvedDate && bounds.startDate <= weekEnd;
     }
-
-    const anchorDate = task.planDate || task.startDate || task.endDate;
-    return Boolean(anchorDate && anchorDate >= resolvedDate && anchorDate <= weekEnd);
+    const singleAnchor = bounds.singleDate ?? bounds.startDate ?? bounds.endDate;
+    return Boolean(singleAnchor && singleAnchor >= resolvedDate && singleAnchor <= weekEnd);
   }
 
   // 'overdue'
@@ -169,17 +201,17 @@ export function matchesTaskTimeScope(
     if (getProjectKind(task) === 'continuous') {
       return false;
     }
-    const { end } = getNormalizedDateBounds(task);
-    return Boolean(end && end < resolvedDate);
+    const { endDate } = resolveTaskDateBounds(task);
+    return Boolean(endDate && endDate < resolvedDate);
   }
 
-  if (task.dateMode === 'range') {
-    const { start, end } = getNormalizedDateBounds(task);
-    const deadlineDate = end || task.planDate || start;
+  const bounds = resolveTaskDateBounds(task);
+  if (bounds.mode === 'range') {
+    const deadlineDate = bounds.endDate || task.planDate || bounds.startDate;
     return Boolean(deadlineDate && deadlineDate < resolvedDate);
   }
 
-  const deadlineDate = task.planDate || task.startDate || task.endDate;
+  const deadlineDate = bounds.singleDate ?? bounds.startDate ?? bounds.endDate;
   return Boolean(deadlineDate && deadlineDate < resolvedDate);
 }
 
@@ -298,6 +330,25 @@ export function countTaskManagerScopes(
       scenes[task.scene] += 1;
     }
   });
+
+  if (options.taskOccurrences?.length) {
+    const existingIds = new Set(baseTasks.map((task) => task.id));
+    const recurringTemplates = baseTasks.filter((task) => task.dateMode === 'recurring' && !task.occurrenceMeta);
+    const overdueOccurrences = resolveOverdueRecurringOccurrences(
+      recurringTemplates,
+      options.taskOccurrences,
+      resolvedDate,
+      options.startOfWeek,
+    ).filter((occurrence) => !existingIds.has(occurrence.id));
+    if (overdueOccurrences.length > 0) {
+      timeScopes.overdue += filterTaskManagerTasks(overdueOccurrences, {
+        ...options,
+        currentDate: resolvedDate,
+        timeScopeFilter: 'overdue',
+        sceneFilter: null,
+      }).length;
+    }
+  }
 
   return { timeScopes, scenes };
 }

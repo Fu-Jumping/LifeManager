@@ -47,6 +47,19 @@ export const resolveCalendarReflectionAnchor = (
 const isActiveLetter = (letter: ReflectionLetter): boolean => !letter.deletedAt;
 
 /**
+ * 复盘行动默认计划日期 = 复盘窗口结束日 + 1 天；
+ * 供弹窗展示、渲染桥接与主进程 AI `reflectionLetter.act` 共用单一口径。
+ */
+export const resolveReflectionActionPlanDate = (
+  weekEnd: string,
+  dayStartHour?: number,
+): string => {
+  const parsed = isValidCalendarDate(weekEnd) ? dayjs(weekEnd) : dayjs(NaN);
+  const base = parsed.isValid() ? parsed : dayjs(formatLogicalDate(undefined, dayStartHour));
+  return base.add(1, 'day').format(DATE_FORMAT);
+};
+
+/**
  * 上一份复盘 = 最近一封 active 信且其窗口终点严格早于当前窗口起点（窗口不重叠）。
  * 对自然周存量信与旧的 weekStart 比较等价；滚动窗口下可排除与本次窗口重叠的近期信。
  */

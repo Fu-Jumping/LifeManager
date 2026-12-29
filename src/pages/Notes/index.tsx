@@ -6,6 +6,10 @@ import type { MenuProps } from 'antd';
 import { createPortal } from 'react-dom';
 import { DSButton, DSInput, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import type { FileNode, NoteMetaEntry, NoteSearchResult } from '../../global';
+import type { AppSettings } from '../../types';
+import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import { readSettingsSnapshot } from '../../services/settingsSnapshot';
+import { formatClockTimeByHourCycle, formatDate } from '../../utils/dateFormatting';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
 import PrototypeFileTree from './components/FileSidebar/PrototypeFileTree';
@@ -310,6 +314,32 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   } = useFileSystem();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [scheduleSettings, setScheduleSettings] = useState<AppSettings | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const syncSettings = () => {
+      void readSettingsSnapshot()
+        .then((settings) => {
+          if (alive) {
+            setScheduleSettings(settings);
+          }
+        })
+        .catch(() => undefined);
+    };
+    syncSettings();
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string } | undefined>).detail;
+      if (!detail?.key || detail.key === 'settings' || detail.key === 'all') {
+        syncSettings();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    return () => {
+      alive = false;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    };
+  }, []);
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -2327,13 +2357,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       : saveState === 'error'
         ? '保存失败'
         : activeUpdatedTimestamp
-          ? new Date(activeUpdatedTimestamp).toLocaleString('zh-CN', {
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-              hour: '2-digit',
-              minute: '2-digit',
-            })
+          ? (() => {
+              const parsed = new Date(activeUpdatedTimestamp);
+              if (Number.isNaN(parsed.getTime())) return '已自动保存';
+              const hourCycle = scheduleSettings?.schedule?.timeFormat === '12h' ? '12h' : '24h';
+              const datePart = formatDate(parsed, scheduleSettings ?? undefined);
+              const timePart = formatClockTimeByHourCycle(parsed, hourCycle);
+              return datePart && timePart ? `${datePart} ${timePart}` : '已自动保存';
+            })()
           : '已自动保存';
   const showMissingTargetBanner = Boolean(
     missingTarget && activeFile && isSamePath(missingTarget.path, activeFile),

@@ -21,6 +21,7 @@ import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetric
 import { maxDaysInclusive } from '../../../utils/dayCountProgress';
 import { toMinutes } from '../../../utils/progressTime';
 import { MAX_TASK_TITLE_LENGTH, sanitizeTaskTitle } from '../../../shared/taskTitle';
+import { resolveTaskDateBounds } from '../../../shared/taskDateAnchor';
 import {
   PROJECT_PROGRESS_FULL_BLOCK_MESSAGE,
   hasProjectReachedTarget,
@@ -198,7 +199,9 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const isCompleted = projectTask
     ? projectStatus === 'completed'
     : task.status === 'completed';
-  const currentDateValue = task.planDate || task.startDate || '';
+  const currentDateValue = task.occurrenceMeta?.effectiveDate
+    || task.occurrenceMeta?.occurrenceDate
+    || (!projectTask && task.dateMode !== 'range' ? (resolveTaskDateBounds(task).singleDate || '') : (task.planDate || task.startDate || ''));
   const isFutureSingleTask = Boolean(
     !isRecurringTemplate
     && !projectTask
@@ -531,18 +534,16 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
 
   const projectStartDate = projectTask ? resolveProjectStartDate(task, dayStartHour) : undefined;
   const isBeforeProjectStart = Boolean(
-    progressMetrics?.isDayProgress && projectStartDate && projectStartDate > logicalDate,
+    projectTask && projectStartDate && projectStartDate > logicalDate,
   );
   const maxProjectDays = progressMetrics?.isDayProgress
     ? maxDaysInclusive(projectStartDate, logicalDate)
     : Infinity;
-  const plusOneBlockedReason = progressMetrics?.isDayProgress
-    ? isBeforeProjectStart
-      ? '项目尚未开始，暂不能打卡'
-      : progressMetrics.currentBase >= maxProjectDays
-        ? '今日天数已记录，明天可继续打卡'
-        : undefined
-    : undefined;
+  const plusOneBlockedReason = isBeforeProjectStart
+    ? '项目尚未开始，暂不能打卡'
+    : progressMetrics?.isDayProgress && progressMetrics.currentBase >= maxProjectDays
+      ? '今日天数已记录，明天可继续打卡'
+      : undefined;
   const minusOneBlockedReason = progressMetrics
     ? progressMetrics.currentBase <= 0
       ? '当前进度已为 0'

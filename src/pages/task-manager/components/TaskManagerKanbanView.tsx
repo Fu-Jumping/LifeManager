@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
-import dayjs from 'dayjs';
 import type { Task, TaskScene, TaskStatus } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DSButton, FigmaIcon } from '../../../components/design-system';
@@ -208,7 +208,7 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
   onDelete,
   onAddTask,
 }) => {
-  const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
+  const effectiveDate = logicalDate || formatLogicalDate(undefined, dayStartHour);
   const boardScrollbar = useTransientScrollbar();
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [scrollCue, setScrollCue] = useState<{ left: boolean; right: boolean }>({

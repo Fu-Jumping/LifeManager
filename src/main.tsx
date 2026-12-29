@@ -1,11 +1,15 @@
 import { StrictMode, Suspense, lazy, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import dayjs from 'dayjs'
+import customParseFormat from 'dayjs/plugin/customParseFormat'
 import './index.css'
 import { ErrorBoundary, ErrorFallbackView } from './components/ErrorBoundary';
 import { toAppUserFriendlyError } from './shared/userFacingErrors';
 import { markStartupTrace } from './services/startupTrace';
 import { releaseBootSplash } from './startup/bootSplashBridge';
 import { registerPendingStartupReadiness } from './startup/startupReadiness';
+
+dayjs.extend(customParseFormat);
 
 markStartupTrace('lm:renderer:entry-start');
 

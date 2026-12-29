@@ -1,6 +1,5 @@
 import type { DBData, ProgressRecord, ProgressUnitType, Task } from '../types';
-import { clampDaysCount } from '../utils/dayCountProgress';
-import { resolveProjectStartDate, syncProjectTask } from './projectRules';
+import { syncProjectTask } from './projectRules';
 
 export function getUnitTypeForTask(task: Task): ProgressUnitType {
   const cfg = task.progressConfig;
@@ -142,14 +141,9 @@ export function computeRevertedProjectTaskForDeletedProgressRecord(params: {
       updatedAt: nowIso,
     };
   } else if (ownerUnitType === 'day') {
-    const startDate = resolveProjectStartDate(owner, dayStartHour);
     const rawCurrentDays = Math.round(owner.progressConfig.currentCount || 0);
     const currentDays = Number.isFinite(rawCurrentDays) ? Math.max(0, rawCurrentDays) : 0;
-    const revertedDays = clampDaysCount(
-      Math.min(maxSafeProgressValue, Math.max(0, currentDays - delta)),
-      startDate,
-      effectiveDate,
-    );
+    const revertedDays = Math.min(maxSafeProgressValue, Math.max(0, currentDays - delta));
     nextOwner = {
       ...owner,
       progressConfig: {

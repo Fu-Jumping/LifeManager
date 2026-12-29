@@ -645,4 +645,42 @@ describe('habit commands', () => {
     );
     expect(upserted.record.completed).toBe(false);
   });
+
+  it('TM-74: rejects invalid calendar date and future date respecting dayStartHour', async () => {
+    const habit: Habit = {
+      id: 'h-date-guard',
+      title: '早起',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-05-01T00:00:00.000Z',
+    };
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => [habit],
+        writeHabits: async (next) => next,
+        readHabitRecords: async () => [],
+        writeHabitRecords: async (next) => next,
+      },
+      appRepo: {
+        readSnapshot: async () => ({ settings: { schedule: { dayStartHour: 4 } } }),
+      } as any,
+    });
+
+    const earlyAmMay10 = new Date(2026, 4, 10, 2, 0, 0).toISOString(); // logical today = 2026-05-09
+    await expect(
+      commands.upsertHabitRecord({ habitId: habit.id, date: '2026-02-30', value: 1 }, earlyAmMay10),
+    ).rejects.toThrow('打卡日期格式无效');
+    await expect(
+      commands.upsertHabitRecord({ habitId: habit.id, date: '2026-05-10', value: 1 }, earlyAmMay10),
+    ).rejects.toThrow('未来日期不可打卡');
+    await expect(
+      commands.incrementHabitRecord({ habitId: habit.id, date: '2026-05-10', delta: 1 }, earlyAmMay10),
+    ).rejects.toThrow('未来日期不可打卡');
+
+    const valid = await commands.upsertHabitRecord({ habitId: habit.id, date: '2026-05-09', value: 1 }, earlyAmMay10);
+    expect(valid.record.date).toBe('2026-05-09');
+  });
 });

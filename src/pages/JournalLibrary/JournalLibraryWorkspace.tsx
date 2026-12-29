@@ -3,10 +3,11 @@ import { App, Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { DSButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
-import type { DBData } from '../../types';
+import type { AppSettings, DBData } from '../../types';
 import CustomLoading from '../../components/CustomLoading';
 import { PaperModal, paperFloatingPanelClassNames } from '../../components/paper';
-import { getDB } from '../../services/db';
+import { DB_UPDATED_EVENT, getDB } from '../../services/db';
+import { formatClockTimeByHourCycle, formatDate } from '../../utils/dateFormatting';
 import { useDailyJournalTemplates } from '../../hooks/useDailyJournalTemplates';
 import {
   buildJournalTemplateContextFromData,
@@ -119,17 +120,17 @@ const getRelativePath = (fullPath: string | null, rootPath: string): string | nu
   return normalizedFullPath.slice(normalizedRoot.length + 1);
 };
 
-const formatJournalUpdatedAt = (updatedAt?: string): string | null => {
+const formatJournalUpdatedAt = (
+  updatedAt?: string,
+  settings?: AppSettings | null,
+): string | null => {
   if (!updatedAt) return null;
   const parsed = new Date(updatedAt);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const hourCycle = settings?.schedule?.timeFormat === '12h' ? '12h' : '24h';
+  const datePart = formatDate(parsed, settings ?? undefined);
+  const timePart = formatClockTimeByHourCycle(parsed, hourCycle);
+  return datePart && timePart ? `${datePart} ${timePart}` : null;
 };
 
 const formatJournalHeaderPath = (relativePath: string | null): string => {
@@ -184,6 +185,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     search,
     openToday,
     createTodayJournal,
+    resolveCurrentTodayDate,
     loadTree,
     openRoot,
     openPath = async () => ({ success: true }),
@@ -229,6 +231,17 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   useEffect(() => {
     void refreshDbSnapshot();
+  }, [refreshDbSnapshot]);
+
+  useEffect(() => {
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string } | undefined>).detail;
+      if (!detail?.key || detail.key === 'settings' || detail.key === 'all') {
+        void refreshDbSnapshot();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
   }, [refreshDbSnapshot]);
 
   useEffect(() => {
@@ -523,15 +536,17 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   };
 
   const resolveTemplateForDate = useCallback(
-    async (rawContent: string, targetDate: string): Promise<string> => {
-      const freshDb = dbSnapshot ?? (await refreshDbSnapshot());
+    async (rawContent: string, targetDate: string, options?: { forceFreshDb?: boolean }): Promise<string> => {
+      const freshDb = options?.forceFreshDb
+        ? ((await refreshDbSnapshot()) ?? dbSnapshot)
+        : (dbSnapshot ?? (await refreshDbSnapshot()));
       const ctx = buildJournalTemplateContextFromData(freshDb, targetDate);
       return resolveJournalTemplateVariables(rawContent, ctx);
     },
     [dbSnapshot, refreshDbSnapshot],
   );
 
-  const resolveAutoApplyTodayTemplate = useCallback(async (): Promise<string> => {
+  const resolveAutoApplyTodayTemplate = useCallback(async (targetDate?: string): Promise<string> => {
     if (!templateStore.autoApplyOnNewDay || !templateStore.defaultTemplateId) {
       return '';
     }
@@ -539,7 +554,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (!defaultTpl || !defaultTpl.content.trim()) {
       return '';
     }
-    return resolveTemplateForDate(defaultTpl.content, resolvedTodayDate);
+    return resolveTemplateForDate(defaultTpl.content, targetDate ?? resolvedTodayDate, { forceFreshDb: true });
   }, [resolveTemplateForDate, resolvedTodayDate, templateStore]);
 
   const handleOpenToday = async () => {
@@ -558,8 +573,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           setSidebarCollapsed(true);
         }
       } else if (result.status === 'missing_today') {
-        const template = await resolveAutoApplyTodayTemplate();
-        const created = await createTodayJournal(template);
+        const targetTodayDate = result.todayDate ?? await (resolveCurrentTodayDate?.() ?? Promise.resolve(resolvedTodayDate));
+        const template = await resolveAutoApplyTodayTemplate(targetTodayDate);
+        const created = await createTodayJournal(template, targetTodayDate);
         if (created) {
           messageApi.success('已创建今日日记');
           if (isNarrowStage) {
@@ -633,7 +649,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     async (
       targetFile: string,
       targetContent: string,
-      templateSpec?: { name: string; content: string },
+      templateSpec?: { name: string; content: string; alreadyResolved?: boolean },
     ) => {
       const targetDate = getBasename(targetFile).replace(/\.md$/i, '') || resolvedTodayDate;
       const chosenTemplate = templateSpec
@@ -650,7 +666,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         return;
       }
 
-      const resolvedContent = await resolveTemplateForDate(chosenTemplate.content, targetDate);
+      const resolvedContent = (
+        'alreadyResolved' in chosenTemplate && chosenTemplate.alreadyResolved
+      )
+        ? chosenTemplate.content
+        : await resolveTemplateForDate(chosenTemplate.content, targetDate);
       if (targetContent.trim().length === 0) {
         executeApplyJournalTemplate(targetFile, targetContent, resolvedContent, 'replace');
         return;
@@ -807,8 +827,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     setIsCreatingTodayJournal(true);
 
     try {
-      const template = await resolveAutoApplyTodayTemplate();
-      const created = await createTodayJournal(template);
+      const targetTodayDate = await (resolveCurrentTodayDate?.() ?? Promise.resolve(resolvedTodayDate));
+      const template = await resolveAutoApplyTodayTemplate(targetTodayDate);
+      const created = await createTodayJournal(template, targetTodayDate);
       if (created) {
         setIsMissingTodayModalOpen(false);
         if (isNarrowStage) {
@@ -1621,7 +1642,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             markdown={fileContent}
             onSelectHeading={handleOutlineSelect}
             onClose={() => setIsOutlineOpen(false)}
-            updatedText={formatJournalUpdatedAt(activeMeta?.updatedAt)
+            updatedText={formatJournalUpdatedAt(activeMeta?.updatedAt, dbSnapshot?.settings)
               ?? (saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '未保存' : '已更新到每日总结')}
           />
         ) : null}
