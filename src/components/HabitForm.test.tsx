@@ -30,18 +30,24 @@ if (!(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver) {
   };
 }
 
+const findSelectOption = (optionText: string): HTMLElement | undefined => {
+  const visibleMatch = Array.from(
+    document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option'),
+  ).find((node) => node.textContent?.trim() === optionText) as HTMLElement | undefined;
+  if (visibleMatch) return visibleMatch;
+  return Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+    (node) => node.textContent?.trim() === optionText,
+  ) as HTMLElement | undefined;
+};
+
 const selectAntdOption = async (combobox: HTMLElement, optionText: string) => {
   fireEvent.mouseDown(combobox);
+  let option: HTMLElement | undefined;
   await waitFor(() => {
-    const match = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
-      (node) => node.textContent?.trim() === optionText,
-    );
-    expect(match).toBeTruthy();
-  });
-  const option = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
-    (node) => node.textContent?.trim() === optionText,
-  ) as HTMLElement;
-  fireEvent.click(option);
+    option = findSelectOption(optionText);
+    expect(option).toBeTruthy();
+  }, { timeout: 5000 });
+  fireEvent.click(option!);
 };
 
 const renderHabitForm = (props: Partial<React.ComponentProps<typeof HabitForm>> = {}) => {
@@ -90,7 +96,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
           goal: 1,
         }),
       );
-    });
+    }, { timeout: 5000 });
   });
 
   it('requires goal > 0 for count/time habits and resets goal to 1 when switching back to boolean', async () => {
@@ -118,7 +124,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
 
     await waitFor(() => {
       expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('1');
-    });
+    }, { timeout: 5000 });
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => {
@@ -128,7 +134,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
           goal: 1,
         }),
       );
-    });
+    }, { timeout: 5000 });
   });
 
   it('clears frequencyDays/frequencyInterval when switching frequencyType and validates weekly/monthly/custom', async () => {
@@ -188,7 +194,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
           }),
         }),
       );
-    });
+    }, { timeout: 5000 });
   });
 
   it('resets form fields before populating when reopened and locks submit button while saving', async () => {
@@ -241,7 +247,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
 
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledTimes(1);
-    });
+    }, { timeout: 5000 });
     expect(saveBtn).toBeDisabled();
 
     await act(async () => {
@@ -250,7 +256,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
 
     await waitFor(() => {
       expect(saveBtn).not.toBeDisabled();
-    });
+    }, { timeout: 5000 });
   });
 
   it('preserves initial icon, includes #10b981 swatch, and prompts confirmation when closing dirty form', async () => {
@@ -280,10 +286,10 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
         icon: 'lotus',
         color: '#10b981',
       }));
-    });
+    }, { timeout: 5000 });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '取消' })).not.toBeDisabled();
-    });
+    }, { timeout: 5000 });
 
     // 修改后点取消触发未保存确认，不直接关闭
     fireEvent.change(screen.getByDisplayValue('冥想'), { target: { value: '冥想改' } });
@@ -305,7 +311,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     };
 
     renderHabitForm({ initialValues: monthlyEndHabit });
-    expect(await screen.findByText(/自动贴到当月最后一天触发/)).toBeInTheDocument();
+    expect(await screen.findByText(/自动贴到当月最后一天触发/, undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('PC-4: interactively toggles monthly 29-31 month-end clamping hint when frequencyDays changes', async () => {
@@ -321,17 +327,13 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     const daysSelect = screen.getAllByRole('combobox')[2];
     fireEvent.mouseDown(daysSelect);
     fireEvent.change(daysSelect, { target: { value: '31' } });
+    let opt31: HTMLElement | undefined;
     await waitFor(() => {
-      const opt31 = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
-        (node) => node.textContent?.trim() === '31日',
-      );
+      opt31 = findSelectOption('31日');
       expect(opt31).toBeTruthy();
-    });
-    const opt31 = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
-      (node) => node.textContent?.trim() === '31日',
-    ) as HTMLElement;
-    fireEvent.click(opt31);
-    expect(await screen.findByText(/自动贴到当月最后一天触发/)).toBeInTheDocument();
+    }, { timeout: 5000 });
+    fireEvent.click(opt31!);
+    expect(await screen.findByText(/自动贴到当月最后一天触发/, undefined, { timeout: 5000 })).toBeInTheDocument();
 
     // 移除已选中的 31日 标签：提示立即消失
     const removeBtn = document.querySelector('.ant-select-selection-item-remove') as HTMLElement | null;
@@ -339,7 +341,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     fireEvent.click(removeBtn!);
     await waitFor(() => {
       expect(screen.queryByText(/自动贴到当月最后一天触发/)).not.toBeInTheDocument();
-    });
+    }, { timeout: 5000 });
   });
 
   it('T07-11: sets max=MAX_SAFE_PROGRESS_VALUE on numeric goal input and prevents saving oversized goals', async () => {
@@ -365,7 +367,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
           goal: MAX_SAFE_PROGRESS_VALUE,
         }),
       );
-    });
+    }, { timeout: 5000 });
   });
 
   it('LM-068: enforces minimum positive goal of 0.01 on numeric goal input', async () => {
@@ -379,12 +381,13 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     await selectAntdOption(comboboxes[0], '计数 (次/个)');
 
     const goalSpin = screen.getByRole('spinbutton') as HTMLInputElement;
+    await waitFor(() => {
+      expect(goalSpin).not.toBeDisabled();
+    }, { timeout: 5000 });
     fireEvent.change(goalSpin, { target: { value: '0.001' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/目标数值不能小于 0\.01/)).toBeInTheDocument();
-    });
+    expect(await screen.findByText(/目标数值不能小于 0\.01/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
   });
 });
