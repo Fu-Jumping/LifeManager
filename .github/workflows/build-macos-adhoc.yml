@@ -19,6 +19,7 @@ jobs:
     runs-on: macos-latest
     env:
       VITE_UPDATES_ENABLED: 'false'
+      NODE_OPTIONS: '--max-old-space-size=4096'
 
     steps:
       - name: Checkout code
