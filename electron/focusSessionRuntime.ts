@@ -22,6 +22,8 @@ type TimerId = ReturnType<typeof setInterval>;
 
 export type FocusSessionPersistInput = Omit<FocusLog, 'id'> & {
   segments?: FocusActiveSegment[];
+  startAtMs?: number;
+  endAtMs?: number;
 };
 
 export interface FocusStopMutationReceipt {
@@ -338,6 +340,7 @@ export const createFocusSessionRuntime = ({
   let monoSleepOffsetMs = 0;
   let suspendedAtWallMs: number | null = null;
   let suspendedAtMonoMs: number | null = null;
+  let pausedByPowerSuspend = false;
   let lastTickWallMs: number | null = null;
   let lastTickRawMonoMs: number | null = null;
   const monoNow = () => rawMonoNow() + monoSleepOffsetMs;
@@ -532,8 +535,17 @@ export const createFocusSessionRuntime = ({
     const effectiveCumulativeFocusMs = !snapshot.cycle || snapshot.cycle.phase === 'focus'
       ? cumulativeFocusMs + elapsedMs
       : cumulativeFocusMs;
+    const estimatedEndAtMs = snapshot.status === 'running'
+      && snapshot.mode !== 'stopwatch'
+      && snapshot.initialTimeSeconds > 0
+      ? (
+        activeSegmentStartWallMs !== null && Number.isFinite(activeSegmentRemainingMs)
+          ? activeSegmentStartWallMs + activeSegmentRemainingMs
+          : wallNow() + Math.max(0, snapshot.initialTimeSeconds * 1000 - elapsedMs)
+      )
+      : undefined;
 
-    return {
+    const nextSnapshot: FocusSessionSnapshot = {
       ...snapshot,
       hasStarted: true,
       isActive: snapshot.status === 'running',
@@ -545,7 +557,12 @@ export const createFocusSessionRuntime = ({
       progressPercent,
       lastEvent,
       cumulativeFocusMs: effectiveCumulativeFocusMs,
+      ...(estimatedEndAtMs !== undefined ? { estimatedEndAtMs } : {}),
     };
+    if (estimatedEndAtMs === undefined) {
+      delete nextSnapshot.estimatedEndAtMs;
+    }
+    return nextSnapshot;
   };
 
   const publish = (
@@ -584,6 +601,7 @@ export const createFocusSessionRuntime = ({
     lastTickRawMonoMs = null;
     suspendedAtWallMs = null;
     suspendedAtMonoMs = null;
+    pausedByPowerSuspend = false;
     resetActiveSegments();
     clearTimer();
     snapshot = {
@@ -718,6 +736,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       tag: snapshot.selection.label.trim() || '专注',
       taskId: snapshot.selection.type === 'task' ? snapshot.selection.taskId : undefined,
       habitId: snapshot.selection.type === 'habit' ? snapshot.selection.habitId : undefined,
+      // TM-07: 始终透传毫秒边界，避免夏令时回拨或跨换日点连续单段丢失精度
+      startAtMs: firstStartMs,
+      endAtMs: effectiveLastEndMs,
       ...(attachSegments && compactedSegments.length > 0 ? { segments: compactedSegments } : {}),
     };
   };
@@ -737,6 +758,19 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       return null;
     }
     const cloned = structuredClone(item) as FocusSessionPersistInput;
+    if (
+      typeof cloned.startAtMs === 'number'
+      && Number.isFinite(cloned.startAtMs)
+      && typeof cloned.endAtMs === 'number'
+      && Number.isFinite(cloned.endAtMs)
+      && cloned.endAtMs >= cloned.startAtMs
+    ) {
+      cloned.startAtMs = item.startAtMs;
+      cloned.endAtMs = item.endAtMs;
+    } else {
+      delete cloned.startAtMs;
+      delete cloned.endAtMs;
+    }
     if (Array.isArray(cloned.segments)) {
       const safeSegments = cloned.segments.filter(
         (seg): seg is FocusActiveSegment =>
@@ -934,7 +968,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       elapsedMs: currentElapsedMs,
       cumulativeFocusMs,
       cycle: snapshot.cycle ? structuredClone(snapshot.cycle) : null,
-      segments: segmentsToSave,
+      segments: compactSegmentsForPersist(segmentsToSave),
       ...(pendingPersistFailures.length > 0
         ? { pendingPersistFailures: pendingPersistFailures.map((item) => structuredClone(item)) }
         : {}),
@@ -1007,6 +1041,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     const startTime = segments.length > 0 ? dayjs(firstStartMs).format('HH:mm') : draft.startedTime;
     const endTime = dayjs(effectiveLastEndMs).format('HH:mm');
 
+    const compactedSegments = attachSegments ? compactSegmentsForPersist(segments) : [];
+
     return {
       date,
       startTime,
@@ -1015,7 +1051,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       tag: draft.selection.label.trim() || '专注',
       taskId: draft.selection.type === 'task' ? draft.selection.taskId : undefined,
       habitId: draft.selection.type === 'habit' ? draft.selection.habitId : undefined,
-      ...(attachSegments ? { segments: segments.map((seg) => ({ ...seg })) } : {}),
+      startAtMs: firstStartMs,
+      endAtMs: effectiveLastEndMs,
+      ...(attachSegments && compactedSegments.length > 0 ? { segments: compactedSegments } : {}),
     };
   };
 
@@ -1140,6 +1178,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = autoStart ? phaseStartedMonoMs : null;
     lastTickWallMs = autoStart ? phaseStartedWallMs : null;
     lastTickRawMonoMs = autoStart ? phaseStartedRawMonoMs : null;
+    pausedByPowerSuspend = false;
     didComplete = false;
     resetActiveSegments();
     clearTimer();
@@ -1166,6 +1205,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       completedAtMs: null,
       lastEvent: 'phase-changed',
       cumulativeFocusMs,
+      ...(autoStart && seconds > 0 ? { estimatedEndAtMs: phaseStartedWallMs + seconds * 1000 } : {}),
     };
 
     if (autoStart) {
@@ -1426,10 +1466,25 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     if (lastTickWallMs !== null && lastTickRawMonoMs !== null) {
       const wallDelta = currentWallMs - lastTickWallMs;
       const monoDelta = currentRawMonoMs - lastTickRawMonoMs;
+      const preJumpMonoMs = lastTickRawMonoMs + monoSleepOffsetMs;
+      // TM-01: 独立检测单调时钟在非休眠事件路径下的异常大跨度（如 Windows 现代待机未派发 suspend）
+      if (monoDelta >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS) {
+        if (snapshot.mode === 'stopwatch') {
+          pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, monoDelta);
+          return;
+        }
+        const remainingBeforeGapMs = snapshot.initialTimeSeconds > 0
+          ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preJumpMonoMs))
+          : Number.POSITIVE_INFINITY;
+        if (monoDelta >= remainingBeforeGapMs || monoDelta > MAX_WALL_JUMP_COMPENSATION_MS) {
+          pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, monoDelta);
+          return;
+        }
+      }
       const jumpGapMs = wallDelta - monoDelta;
       if (jumpGapMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
-        const preJumpMonoMs = lastTickRawMonoMs + monoSleepOffsetMs;
         if (snapshot.mode !== 'stopwatch') {
+          // TM-02: 未收到电源休眠事件时，倒计时不再补偿 10s~119s 墙钟前跳，仅信任单调时钟；>=2m 或 >24h 仍暂停
           if (
             jumpGapMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
             || jumpGapMs > MAX_WALL_JUMP_COMPENSATION_MS
@@ -1437,7 +1492,6 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
             pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, jumpGapMs);
             return;
           }
-          monoSleepOffsetMs += jumpGapMs;
         } else {
           // LM-135: 正计时 10s–119s 与长跳变统一走 pauseForClockJumpOrSleep，写入 pendingClockJumpGapMs 供主窗与悬浮窗提示。
           pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, jumpGapMs);
@@ -1575,6 +1629,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
           cumulativeFocusMs: 0,
         };
         delete completedSnapshot.pendingClockJumpGapMs;
+        delete completedSnapshot.estimatedEndAtMs;
+        pausedByPowerSuspend = false;
         resetActiveSegments();
         cycleConfig = null;
         focusSecondsForCycle = 0;
@@ -1653,6 +1709,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = startedMonoMs;
     lastTickWallMs = startedWallMs;
     lastTickRawMonoMs = startedRawMonoMs;
+    pausedByPowerSuspend = false;
     elapsedMsSnapshot = 0;
     didComplete = false;
     snapshot = {
@@ -1677,6 +1734,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       completedAtMs: null,
       lastEvent: 'started',
       cumulativeFocusMs: 0,
+      ...(input.mode !== 'stopwatch' && initialTimeSeconds > 0
+        ? { estimatedEndAtMs: startedWallMs + initialTimeSeconds * 1000 }
+        : {}),
     };
     openActiveSegment(startedWallMs, startedMonoMs);
     ensureTimer();
@@ -1779,6 +1839,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       runningSinceMonoMs = null;
       lastTickWallMs = null;
       lastTickRawMonoMs = null;
+      pausedByPowerSuspend = false;
       clearTimer();
       snapshot = {
         ...snapshot,
@@ -1808,6 +1869,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       runningSinceMonoMs = resumedMonoMs;
       lastTickWallMs = resumedWallMs;
       lastTickRawMonoMs = resumedRawMonoMs;
+      pausedByPowerSuspend = false;
       const nextRunningSnapshot: FocusSessionSnapshot = {
         ...snapshot,
         status: 'running',
@@ -2094,6 +2156,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
           closeActiveSegment(suspendedAtWallMs, monoNow());
           elapsedMsSnapshot = getElapsedMsAt(monoNow());
           runningSinceMonoMs = null;
+          pausedByPowerSuspend = true;
           clearTimer();
           snapshot = {
             ...snapshot,
@@ -2115,17 +2178,31 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         const wallDelta = Math.max(0, currentWallMs - preSuspendWallMs);
         const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
         const jumpGapMs = wallDelta - monoDelta;
+        const sleepDurationMs = Math.max(wallDelta, monoDelta);
         suspendedAtWallMs = null;
         suspendedAtMonoMs = null;
+        // TM-64: 正计时由 onPowerSuspend 自动暂停后，唤醒时补写休眠提示标记
+        if (pausedByPowerSuspend) {
+          pausedByPowerSuspend = false;
+          if (snapshot.status === 'paused' && sleepDurationMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
+            snapshot = {
+              ...snapshot,
+              pendingClockJumpGapMs: sleepDurationMs,
+            };
+            publishComputed('paused');
+            writeRecoveryDraftNow();
+          }
+        }
+        // TM-01: 以实际经过时长 Math.max(wallDelta, monoDelta) 判断长休眠暂停，覆盖 Windows 单调时钟跨休眠递增场景
         if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch') {
           const remainingBeforeSleepMs = snapshot.initialTimeSeconds > 0
             ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preSuspendMonoMs))
             : Number.POSITIVE_INFINITY;
           if (
-            jumpGapMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
-            && (jumpGapMs >= remainingBeforeSleepMs || jumpGapMs > MAX_WALL_JUMP_COMPENSATION_MS)
+            sleepDurationMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
+            && (sleepDurationMs >= remainingBeforeSleepMs || sleepDurationMs > MAX_WALL_JUMP_COMPENSATION_MS)
           ) {
-            pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, jumpGapMs);
+            pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, sleepDurationMs);
             return;
           }
           if (jumpGapMs > 0 && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
@@ -2136,6 +2213,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
           lastTickWallMs = currentWallMs;
           lastTickRawMonoMs = currentRawMonoMs;
         }
+      } else if (pausedByPowerSuspend) {
+        pausedByPowerSuspend = false;
       }
       if (snapshot.status === 'running') {
         tick();
@@ -2146,6 +2225,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;
+      pausedByPowerSuspend = false;
       lastTickWallMs = null;
       lastTickRawMonoMs = null;
       pendingPersistFailures = [];

@@ -788,7 +788,7 @@ describe('memoryGuards', () => {
     expect(tail).not.toContain('[已加载技能规程');
     expect(tail).not.toContain('[技能路由提示]');
     expect(tail).not.toContain('[可用技能目录]');
-    expect(repo.getMemoryItem('mem-daystart')?.lastAccessedAt).toBe(nowIso);
+    expect(repo.getMemoryItem('mem-daystart')?.lastAccessedAt).toBe(new Date(nowIso).toISOString());
     expect(repo.getMemoryItem('mem-dropped-by-budget')?.lastAccessedAt).toBeNull();
 
     store.close();

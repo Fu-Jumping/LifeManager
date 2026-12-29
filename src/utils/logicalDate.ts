@@ -187,15 +187,32 @@ export function parseStrictDateInput(input: dayjs.ConfigType): dayjs.Dayjs | nul
         return dayjs(buildLocalDate(year, month - 1, day));
       }
 
-      const localDateTimeMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
-      if (localDateTimeMatch) {
-        const hour = Number(localDateTimeMatch[4]);
-        const minute = Number(localDateTimeMatch[5]);
-        const second = localDateTimeMatch[6] !== undefined ? Number(localDateTimeMatch[6]) : 0;
+      const dateTimeMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T\s](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:([Zz])|([+-])(\d{2})(?::?(\d{2}))?)?$/.exec(trimmed);
+      if (dateTimeMatch) {
+        const hour = Number(dateTimeMatch[4]);
+        const minute = Number(dateTimeMatch[5]);
+        const second = dateTimeMatch[6] !== undefined ? Number(dateTimeMatch[6]) : 0;
         if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
           return null;
         }
-        return dayjs(buildLocalDate(year, month - 1, day, hour, minute, second));
+        const hasTzOffset = dateTimeMatch[9] !== undefined;
+        if (hasTzOffset) {
+          const offsetHour = Number(dateTimeMatch[10]);
+          const offsetMinute = dateTimeMatch[11] !== undefined ? Number(dateTimeMatch[11]) : 0;
+          if (offsetHour > 23 || offsetMinute > 59) {
+            return null;
+          }
+        }
+        const hasTimeZone = dateTimeMatch[8] !== undefined || hasTzOffset;
+        if (!hasTimeZone) {
+          const rawFraction = dateTimeMatch[7] ?? '';
+          const ms = rawFraction
+            ? Number(rawFraction.slice(0, 3).padEnd(3, '0'))
+            : 0;
+          return dayjs(buildLocalDate(year, month - 1, day, hour, minute, second, ms));
+        }
+      } else if (/[T\s]/.test(trimmed)) {
+        return null;
       }
     }
 
@@ -390,4 +407,43 @@ export function isLogicalToday(
   }
 
   return dateStr === formatLogicalDate(now, dayStartHour);
+}
+
+/**
+ * 纯 UTC 日历算术计算年度周次（零夏令时误差，无需 dayjs isoWeek 插件）：
+ * - startOfWeek === 1：标准 ISO-8601 周（包含周四的年份为周所属年份；1 月 4 日所在周一为第 1 周）；
+ * - startOfWeek === 0：包含 1 月 1 日的周日~周六为第 1 周（与首页 homeModel.ts 口径严格对齐）。
+ */
+export function resolveYearWeekNumber(
+  input: dayjs.ConfigType,
+  startOfWeek: 0 | 1,
+): { year: number; week: number } {
+  const parsed = parseStrictDateInput(input);
+  if (!parsed) {
+    return { year: Number.NaN, week: Number.NaN };
+  }
+
+  const year = parsed.year();
+  const monthZeroBased = parsed.month();
+  const day = parsed.date();
+  const currentUtcMs = toUtcDayMs(year, monthZeroBased, day);
+
+  if (startOfWeek === 1) {
+    const isoDay = new Date(currentUtcMs).getUTCDay() || 7;
+    const thursdayMs = currentUtcMs + (4 - isoDay) * MS_PER_DAY;
+    const weekYear = new Date(thursdayMs).getUTCFullYear();
+    const jan4Ms = toUtcDayMs(weekYear, 0, 4);
+    const jan4IsoDay = new Date(jan4Ms).getUTCDay() || 7;
+    const week1MondayMs = jan4Ms - (jan4IsoDay - 1) * MS_PER_DAY;
+    const week = Math.floor((thursdayMs - week1MondayMs) / (7 * MS_PER_DAY)) + 1;
+    return { year: weekYear, week };
+  }
+
+  const jan1Ms = toUtcDayMs(year, 0, 1);
+  const jan1Dow = new Date(jan1Ms).getUTCDay();
+  const firstWeekStartMs = jan1Ms - jan1Dow * MS_PER_DAY;
+  const currentDow = new Date(currentUtcMs).getUTCDay();
+  const currentWeekStartMs = currentUtcMs - currentDow * MS_PER_DAY;
+  const week = Math.floor((currentWeekStartMs - firstWeekStartMs) / (7 * MS_PER_DAY)) + 1;
+  return { year, week };
 }

@@ -360,4 +360,43 @@ describe('notification manager', () => {
     });
     expect(notificationShow).toHaveBeenCalledTimes(2);
   });
+
+  it('uses dayStartHour for daily summary target/catch-up window and persists deduplication key (TM-09)', async () => {
+    const { createNotificationManager } = await import('./notifications');
+    let persistedKey: string | null = null;
+    let current = new Date('2026-03-23T09:00:00');
+    let targetTime = '01:00';
+
+    const makeManager = () => createNotificationManager({
+      getSettings: () => ({
+        schedule: { dayStartHour: 4 },
+        notifications: {
+          dailySummary: { enabled: true, time: targetTime },
+        },
+      }),
+      openPage: vi.fn(),
+      now: () => current,
+      getPersistedDailySummaryKey: () => persistedKey,
+      setPersistedDailySummaryKey: (key) => {
+        persistedKey = key;
+      },
+    });
+
+    // dayStartHour=4, target 01:00 belongs to 2026-03-24 01:00, so 2026-03-23 09:00 must NOT fire
+    const morningManager = makeManager();
+    morningManager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(0);
+
+    // Sleep at 2026-03-22 20:50, wake at 2026-03-23 00:30 with target 21:00 -> still logical day 2026-03-22, must catch up!
+    targetTime = '21:00';
+    current = new Date('2026-03-23T00:30:00');
+    morningManager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+    expect(persistedKey).toBe('2026-03-22:21:00');
+
+    // Simulating restart on the same logical evening must not re-fire
+    const restartedManager = makeManager();
+    restartedManager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+  });
 });

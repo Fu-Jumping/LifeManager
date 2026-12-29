@@ -29,7 +29,7 @@ export const buildFocusIdleClockSub = (
 export interface BuildFocusClockSubInput {
   state: Pick<
     FocusTimerControllerState,
-    'mode' | 'status' | 'hasStarted' | 'isActive' | 'timeSeconds' | 'initialTimeSeconds' | 'elapsedMs' | 'cycle'
+    'mode' | 'status' | 'hasStarted' | 'isActive' | 'timeSeconds' | 'initialTimeSeconds' | 'elapsedMs' | 'cycle' | 'estimatedEndAtMs'
   >;
   clockMode: FocusClockDisplayMode;
   clockText: string;
@@ -93,7 +93,14 @@ export const buildFocusClockSub = ({
     return `休息中 · ${formatClockMMSS(state.timeSeconds)} 后进入第 ${nextRound} 轮`;
   }
 
-  const finish = dayjs(now.getTime() + Math.max(0, state.timeSeconds) * 1000);
+  // TM-31: 倒计时运行态优先使用主进程单调锚定的 estimatedEndAtMs，避免与渲染层时钟相位差导致分钟闪跳
+  const finish = (
+    state.isActive
+    && typeof state.estimatedEndAtMs === 'number'
+    && Number.isFinite(state.estimatedEndAtMs)
+  )
+    ? dayjs(state.estimatedEndAtMs)
+    : dayjs(now.getTime() + Math.max(0, state.timeSeconds) * 1000);
   const finishText = formatClockTimeByHourCycle(finish, clockHourCycle, false);
   const verb = state.isActive ? '专注中' : '已暂停';
   return state.mode === 'pomodoro'

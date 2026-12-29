@@ -67,6 +67,8 @@ export interface FocusLockBridgeStatePayload {
   enforcing: boolean;
   phase: FocusLockSnapshot['phase'];
   mode: FocusLockMode;
+  focusMode?: FocusSessionSnapshot['mode'];
+  focusStatus?: FocusSessionSnapshot['status'];
   focusLabel: string;
   displayTime: string;
   remainingSeconds: number;
@@ -666,11 +668,21 @@ export const createFocusLockCoordinator = (
     activeChallenge = null;
 
     const focusSnap = deps.getFocusSnapshot?.() ?? null;
-    const focusedSeconds = focusSnap
-      ? Math.max(0, Math.floor((focusSnap.elapsedMs ?? 0) / 1000))
+    // TM-30: 提前解锁日志优先取跨轮累计专注时长，回退 elapsedMs 时排除休息段
+    const isBreakPhase = Boolean(
+      focusSnap?.cycle
+      && (focusSnap.cycle.phase === 'shortBreak' || focusSnap.cycle.phase === 'longBreak'),
+    );
+    const focusedMs = focusSnap
+      ? (
+        typeof focusSnap.cumulativeFocusMs === 'number' && Number.isFinite(focusSnap.cumulativeFocusMs)
+          ? Math.max(0, focusSnap.cumulativeFocusMs)
+          : (isBreakPhase ? 0 : Math.max(0, focusSnap.elapsedMs ?? 0))
+      )
       : startedAtMs !== null
-        ? Math.max(0, Math.floor((currentNow - startedAtMs) / 1000))
+        ? Math.max(0, currentNow - startedAtMs)
         : 0;
+    const focusedSeconds = Math.max(0, Math.floor(focusedMs / 1000));
 
     const entry: FocusLockEarlyExitEntry = {
       id: randomUUID(),
@@ -785,6 +797,8 @@ export const createFocusLockCoordinator = (
       enforcing,
       phase,
       mode,
+      focusMode: focusSnap?.mode ?? 'stopwatch',
+      focusStatus: focusSnap?.status ?? 'idle',
       focusLabel: truncateFocusLockLabel(focusSnap?.selection?.label) || '专注进行中',
       displayTime: focusSnap?.displayTime ?? '00:00',
       remainingSeconds: focusSnap?.timeSeconds ?? 0,

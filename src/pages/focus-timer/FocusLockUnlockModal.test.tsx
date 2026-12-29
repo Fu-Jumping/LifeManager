@@ -349,4 +349,59 @@ describe('FocusLockUnlockModal', () => {
       dateNowSpy.mockRestore();
     }
   });
+
+  it('TM-08: anchors hold mode to beginUnlockChallenge IPC resolution instead of pointerdown time', async () => {
+    let resolveChallenge!: (value: FocusLockUnlockChallenge) => void;
+    const onBeginUnlockChallenge = vi.fn(
+      () => new Promise<FocusLockUnlockChallenge>((resolve) => {
+        resolveChallenge = resolve;
+      }),
+    );
+    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 5 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+        onBeginUnlockChallenge={onBeginUnlockChallenge}
+      />,
+    );
+
+    const holdBtn = screen.getByTestId('focus-unlock-hold-btn');
+    await act(async () => {
+      fireEvent.pointerDown(holdBtn, { button: 0 });
+      // IPC 延迟 1 秒才返回
+      vi.advanceTimersByTime(1_000);
+      resolveChallenge({
+        challengeId: 'ch-delayed',
+        method: 'hold_5s',
+        issuedAtMs: Date.now(),
+        requiredDurationMs: 5_000,
+        minReasonLength: 0,
+      });
+      await Promise.resolve();
+    });
+
+    // 再过 4.5 秒（距 pointerDown 已 5.5s，但距 IPC 返回仅 4.5s）-> 不得提前提交
+    await act(async () => {
+      vi.advanceTimersByTime(4_500);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).not.toHaveBeenCalled();
+
+    // 再过 0.6 秒（距 IPC 返回 5.1s）-> 正常提交
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'hold_5s',
+      challengeId: 'ch-delayed',
+    }));
+  });
 });

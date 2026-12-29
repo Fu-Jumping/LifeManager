@@ -96,6 +96,11 @@ vi.mock('./services/weeklyReflectionSchedule', () => ({
   hasCoveringReflectionLetter: () => false,
   isWeeklyReflectionDue: (...args: unknown[]) => isWeeklyReflectionDueMock(...args),
   markWeeklyReflectionPrompted: (...args: unknown[]) => markWeeklyReflectionPromptedMock(...args),
+  weekdayToDayOfWeek: (weekday: string | number) => {
+    if (typeof weekday === 'number') return weekday;
+    const map: Record<string, number> = { sunday: 0, monday: 1, friday: 5, saturday: 6 };
+    return map[weekday] ?? -1;
+  },
 }));
 vi.mock('./services/db', () => ({
   getDB: vi.fn(async () => ({

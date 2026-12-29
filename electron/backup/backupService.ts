@@ -469,7 +469,7 @@ const collectNotesEntries = async (
     }
   };
 
-  const pushBufferEntry = (entryName: string, data: Buffer): void => {
+  const pushBufferEntry = (entryName: string, data: Buffer, mtime?: Date): void => {
     assertWithinBudgetAndUnique(entryName, data.length);
     seenLowerNames.set(entryName.toLowerCase(), entryName);
     usedEntries += 1;
@@ -483,6 +483,7 @@ const collectNotesEntries = async (
       name: entryName,
       data,
       compress: resolveBackupEntryCompressOption(entryName),
+      ...(mtime ? { mtime } : {}),
     });
   };
 
@@ -491,6 +492,7 @@ const collectNotesEntries = async (
     filePath: string,
     fileSize: number,
     sha256: string,
+    mtime?: Date,
   ): void => {
     assertWithinBudgetAndUnique(entryName, fileSize);
     seenLowerNames.set(entryName.toLowerCase(), entryName);
@@ -506,6 +508,7 @@ const collectNotesEntries = async (
       filePath,
       size: fileSize,
       compress: resolveBackupEntryCompressOption(entryName),
+      ...(mtime ? { mtime } : {}),
     });
   };
 
@@ -545,7 +548,7 @@ const collectNotesEntries = async (
             } catch {
               continue;
             }
-            pushBufferEntry(metaEntryName, Buffer.from(normalizedMeta, 'utf-8'));
+            pushBufferEntry(metaEntryName, Buffer.from(normalizedMeta, 'utf-8'), metaStat.mtime);
           }
           continue;
         }
@@ -576,7 +579,7 @@ const collectNotesEntries = async (
         }
         assertWithinBudgetAndUnique(entryName, stat.size);
         const sha256 = await streamSha256File(fullPath);
-        pushFileEntry(entryName, fullPath, stat.size, sha256);
+        pushFileEntry(entryName, fullPath, stat.size, sha256, stat.mtime);
         notesFiles += 1;
       }
     }
@@ -704,6 +707,7 @@ const collectMediaEntries = async (
           filePath: fullPath,
           size: stat.size,
           compress: resolveBackupEntryCompressOption(entryName),
+          mtime: stat.mtime,
         });
       }
     }
@@ -3120,6 +3124,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               });
               const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
               await atomicWriteFileSafe(destPath, transformedMeta);
+              if (typeof meta.mtimeMs === 'number' && Number.isFinite(meta.mtimeMs) && meta.mtimeMs >= 0) {
+                const mtimeDate = new Date(meta.mtimeMs);
+                await fs.utimes(destPath, mtimeDate, mtimeDate).catch(() => undefined);
+              }
             } else {
               await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
             }

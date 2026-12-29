@@ -166,7 +166,7 @@ describe('focus-guard-chromium background', () => {
     }
   });
 
-  it('死人开关在第 1~2 次失联时保留规则并报告 retrying，满 3 次或超 15 秒才清空规则并置为 disconnected', async () => {
+  it('死人开关在第 1~2 次失联时保留规则并报告 retrying，满 3 次或超 45 秒才清空规则并置为 disconnected', async () => {
     let currentTime = 100_000;
     let bridgeAlive = true;
     const mock = createMockChrome({
@@ -205,7 +205,7 @@ describe('focus-guard-chromium background', () => {
     expect(mock.localData.guardStatus.state).toBe('retrying');
     expect(mock.localData.guardStatus.enforcing).toBe(true);
     expect(mock.localData.guardStatus.activeRuleCount).toBe(activeRuleCountBeforeDrop);
-    expect(mock.localData.guardStatus.lastError).toBe('主程序暂时失联，正在重试（超过 15 秒将自动解除拦截）');
+    expect(mock.localData.guardStatus.lastError).toBe('主程序暂时失联，正在重试（超过 45 秒将自动解除拦截）');
     expect(mock.getCurrentRules().length).toBe(activeRuleCountBeforeDrop);
 
     // 第 2 次失败（+10s）-> 仍为 retrying，规则不清空
@@ -470,7 +470,7 @@ describe('focus-guard-chromium background', () => {
     });
   });
 
-  it('alarms 使用 0.5 分钟最小周期且不重置已有闹钟；休眠超 15 秒后导航事件立即触发检活放行', async () => {
+  it('alarms 使用 0.5 分钟最小周期且不重置已有闹钟；休眠超 45 秒后导航事件立即触发检活放行', async () => {
     let currentTime = 600_000;
     let bridgeAlive = true;
     const mock = createMockChrome({
@@ -506,12 +506,12 @@ describe('focus-guard-chromium background', () => {
     await bg.ensureKeepAliveAlarm();
     expect(mock.spies.alarmsCreate).toHaveBeenCalledTimes(1);
 
-    // 连接锁定后，主程序退出并经过 20 秒，用户导航打开网页 -> 立即触发心跳并清规则放行
+    // 连接锁定后，主程序退出并经过 50 秒，用户导航打开网页 -> 立即触发心跳并清规则放行
     await bg.pollOnce();
     expect(mock.getCurrentRules().length).toBeGreaterThan(0);
 
     bridgeAlive = false;
-    currentTime += 20_000;
+    currentTime += 50_000;
     for (const listener of mock.listeners.onBeforeNavigate) {
       listener({ frameId: 0, tabId: 9, url: 'https://www.bilibili.com/' });
     }
@@ -585,5 +585,65 @@ describe('focus-guard-chromium background', () => {
     const expectedRuleCount = mock.getCurrentRules().length;
     expect(expectedRuleCount).toBeGreaterThan(0);
     expect(reportedCounts).toEqual([0, expectedRuleCount]);
+  });
+
+  it('TM-04 & TM-05: 透传 focusMode/focusStatus 并在 SW 存活期内免疫墙钟跳变与回拨', async () => {
+    let wallNowMs = 900_000;
+    let monoNowMs = 1_000;
+    let bridgeAlive = true;
+    const tabs = [{ id: 10, url: 'https://www.bilibili.com/' }];
+    const mock = createMockChrome({
+      localStore: { pairingToken: 'lmfg_tm04_tm05_token' },
+      tabs,
+    });
+
+    const fetchImpl = vi.fn(async (url) => {
+      if (bridgeAlive && String(url).includes(':47831/')) {
+        return makeJsonResponse(
+          200,
+          {
+            ok: true,
+            state: makeEnforcingState({
+              focusMode: 'stopwatch',
+              focusStatus: 'paused',
+              remainingSeconds: 95,
+              displayTime: '01:35',
+            }),
+          },
+          { 'X-LifeManager-Bridge': 'focus-lock' },
+        );
+      }
+      throw new Error('ECONNREFUSED');
+    });
+
+    const bg = createFocusGuardBackground({
+      chromeApi: mock.chromeApi,
+      fetchImpl,
+      now: () => wallNowMs,
+      monoNow: () => monoNowMs,
+    });
+    cleanups.push(() => bg.stop());
+
+    await bg.pollOnce();
+    expect(mock.localData.guardStatus.focusMode).toBe('stopwatch');
+    expect(mock.localData.guardStatus.focusStatus).toBe('paused');
+    const redirectedUrl = new URL(mock.spies.tabsUpdate.mock.calls[0][1].url);
+    expect(redirectedUrl.searchParams.get('focusMode')).toBe('stopwatch');
+    expect(redirectedUrl.searchParams.get('focusStatus')).toBe('paused');
+
+    // 墙钟前跳 120s 但单调时钟仅推进 5s：第 1 次失败不得因墙钟跳变立即清空规则
+    bridgeAlive = false;
+    wallNowMs += 120_000;
+    monoNowMs += 5_000;
+    await bg.pollOnce();
+    expect(mock.localData.guardStatus.state).toBe('retrying');
+    expect(mock.getCurrentRules().length).toBeGreaterThan(0);
+
+    // 墙钟回拨 600s 但单调时钟累计推进 46s：必须按单调时钟及时解除规则
+    wallNowMs -= 600_000;
+    monoNowMs += 41_000;
+    await bg.pollOnce();
+    expect(mock.localData.guardStatus.state).toBe('disconnected');
+    expect(mock.getCurrentRules()).toEqual([]);
   });
 });

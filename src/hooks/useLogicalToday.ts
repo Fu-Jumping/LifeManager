@@ -39,18 +39,39 @@ export function useLogicalToday(
     onBeforeDateChangeRef.current = options?.onBeforeDateChange;
   }, [options?.onBeforeDateChange]);
 
-  const [logicalToday, setLogicalToday] = useState<string>(() =>
-    formatLogicalDate(undefined, normalizedHour),
-  );
-  const logicalTodayRef = useRef<string>(logicalToday);
+  const [state, setState] = useState<{ hour: number; date: string }>(() => ({
+    hour: normalizedHour,
+    date: formatLogicalDate(undefined, normalizedHour),
+  }));
+  const logicalToday = state.date;
+  const lastHourRef = useRef<number>(normalizedHour);
+  const committedDateRef = useRef<string>(logicalToday);
+  const inFlightTargetRef = useRef<string | null>(null);
+  const inFlightTokenRef = useRef<number>(0);
+
+  // 换日时间口径变更时在渲染期同步派生当天日期，避免滞后一帧导致首载误建幽灵日记。
+  const hourChanged = state.hour !== normalizedHour;
+  const derivedToday = hourChanged
+    ? formatLogicalDate(undefined, normalizedHour)
+    : logicalToday;
 
   useEffect(() => {
+    if (lastHourRef.current !== normalizedHour) {
+      lastHourRef.current = normalizedHour;
+      const next = formatLogicalDate(undefined, normalizedHour);
+      inFlightTokenRef.current += 1;
+      inFlightTargetRef.current = null;
+      committedDateRef.current = next;
+      setState((prev) => (prev.hour === normalizedHour && prev.date === next ? prev : { hour: normalizedHour, date: next }));
+    }
+
     if (!enabled) {
       return undefined;
     }
 
     let disposed = false;
     let timerId: ReturnType<typeof setTimeout> | undefined;
+    let effectActiveToken: number | null = null;
 
     const clearScheduled = () => {
       if (timerId !== undefined) {
@@ -59,19 +80,36 @@ export function useLogicalToday(
       }
     };
 
+    const commitNextDate = (next: string) => {
+      inFlightTargetRef.current = null;
+      committedDateRef.current = next;
+      setState((prev) => (prev.hour === normalizedHour && prev.date === next ? prev : { hour: normalizedHour, date: next }));
+    };
+
     const syncLogicalToday = (): boolean => {
       const next = formatLogicalDate(undefined, normalizedHour);
-      const prev = logicalTodayRef.current;
+      const prev = committedDateRef.current;
       if (prev === next) {
+        inFlightTargetRef.current = null;
         return false;
       }
-      logicalTodayRef.current = next;
+      if (inFlightTargetRef.current === next) {
+        return false;
+      }
+      const token = inFlightTokenRef.current + 1;
+      inFlightTokenRef.current = token;
+      effectActiveToken = token;
+      inFlightTargetRef.current = next;
+      const hourAtStart = normalizedHour;
+
       let maybePromise: void | Promise<void>;
       try {
         maybePromise = onBeforeDateChangeRef.current?.(prev, next);
       } catch (error) {
         console.error('useLogicalToday onBeforeDateChange failed:', error);
-        setLogicalToday(next);
+        if (!disposed && inFlightTokenRef.current === token && hourAtStart === lastHourRef.current) {
+          commitNextDate(next);
+        }
         return true;
       }
       if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
@@ -80,12 +118,17 @@ export function useLogicalToday(
             console.error('useLogicalToday onBeforeDateChange failed:', error);
           })
           .finally(() => {
-            if (!disposed && logicalTodayRef.current === next) {
-              setLogicalToday(next);
+            if (
+              !disposed
+              && inFlightTokenRef.current === token
+              && hourAtStart === lastHourRef.current
+              && inFlightTargetRef.current === next
+            ) {
+              commitNextDate(next);
             }
           });
       } else {
-        setLogicalToday(next);
+        commitNextDate(next);
       }
       return true;
     };
@@ -136,6 +179,9 @@ export function useLogicalToday(
 
     return () => {
       disposed = true;
+      if (effectActiveToken !== null && inFlightTokenRef.current === effectActiveToken) {
+        inFlightTargetRef.current = null;
+      }
       clearScheduled();
       clearInterval(driftIntervalId);
       unsubscribePowerResume?.();
@@ -148,5 +194,5 @@ export function useLogicalToday(
     };
   }, [normalizedHour, enabled]);
 
-  return logicalToday;
+  return derivedToday;
 }

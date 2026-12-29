@@ -299,13 +299,16 @@ describe('ftsIndexRepository', () => {
     expect(rankedNotes.map((n) => n.notePath)).toEqual(['high-rank.md', 'low-rank.md']);
     expect(rankedNotes[0]!.score).toBeGreaterThan(rankedNotes[1]!.score);
 
-    // 日期区间筛选：只查 2026-10-13 ~ 2026-10-18 之间的「睡眠」
+    // 日期区间筛选：只查 2026-10-13 ~ 2026-10-18 之间的「睡眠」（TM-39：涵盖重叠的周复盘 2026-10-12 ~ 2026-10-18）
     const rangeFiltered = repo.searchRecords({
       query: '睡眠',
       startDate: '2026-10-13',
       endDate: '2026-10-18',
     });
-    expect(rangeFiltered.map((r) => r.recordKey)).toEqual(['journal:2026-10-15']);
+    expect(rangeFiltered.map((r) => r.recordKey)).toEqual([
+      'journal:2026-10-15',
+      'weeklyReview:wr-1',
+    ]);
 
     // 来源筛选：只查 reflectionLetter 中的「失眠」
     const sourceFiltered = repo.searchRecords({
@@ -1163,5 +1166,84 @@ describe('ftsIndexRepository', () => {
     expect(listHits.map((h) => h.notePath)).toEqual(['notes/beyond-500.md']);
     errSpy.mockRestore();
     db.close();
+  });
+
+  it('matches weeklyReview and reflectionLetter by overlapping date range in FTS and source-table fallback (TM-39)', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      const review = {
+        id: 'wr-range-1',
+        startDate: '2026-04-06',
+        endDate: '2026-04-12',
+        content: '本周深度复盘区间检索测试',
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+      const letter = {
+        id: 'rl-range-1',
+        weekStart: '2026-04-06',
+        weekEnd: '2026-04-12',
+        encouragement: '本周回顾信区间检索测试',
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+
+      repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        weeklyReviews: [review as any],
+        reflectionLetters: [letter as any],
+      });
+
+      // Querying only the tail end of the week (2026-04-10 ~ 2026-04-12) must still hit both records
+      const overlapHits = repo.searchRecords({
+        query: '区间检索测试',
+        startDate: '2026-04-10',
+        endDate: '2026-04-12',
+      });
+      expect(overlapHits.map((h) => h.recordKey)).toEqual(
+        expect.arrayContaining(['weeklyReview:wr-range-1', 'reflectionLetter:rl-range-1']),
+      );
+
+      // Non-overlapping later or earlier ranges must NOT match
+      expect(
+        repo.searchRecords({ query: '区间检索测试', startDate: '2026-04-13', endDate: '2026-04-19' }),
+      ).toEqual([]);
+      expect(
+        repo.searchRecords({ query: '区间检索测试', startDate: '2026-04-01', endDate: '2026-04-05' }),
+      ).toEqual([]);
+
+      // Also verify source-table fallback when FTS MATCH fails
+      db.prepare('INSERT INTO "weeklyReviews" (seq, payload) VALUES (?, ?)').run(1, JSON.stringify(review));
+      db.prepare('INSERT INTO "reflectionLetters" (seq, payload) VALUES (?, ?)').run(1, JSON.stringify(letter));
+      const origPrepare = db.prepare.bind(db);
+      const failSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+        if (/\bfts_records\s+MATCH\b/i.test(sql)) {
+          return {
+            all: () => {
+              throw new Error('SQLITE_CORRUPT_VTAB');
+            },
+          } as unknown as ReturnType<Database.Database['prepare']>;
+        }
+        return origPrepare(sql);
+      });
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const fallbackHits = repo.searchRecords({
+          query: '区间检索测试',
+          startDate: '2026-04-11',
+          endDate: '2026-04-15',
+        });
+        expect(fallbackHits.map((h) => h.recordKey)).toEqual(
+          expect.arrayContaining(['weeklyReview:wr-range-1', 'reflectionLetter:rl-range-1']),
+        );
+      } finally {
+        failSpy.mockRestore();
+        errSpy.mockRestore();
+      }
+    } finally {
+      db.close();
+    }
   });
 });

@@ -641,8 +641,8 @@ describe('setupDB backend 选择', () => {
       .all() as Array<{ name: string }>;
     const logicalTables = tables
       .map((table) => table.name)
-      .filter((name) => !V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix)));
-    // 36 张逻辑表 = 26 个集合表 + meta + 6 张 v2 常规表 + 3 张 v2 FTS5 虚拟表
+      .filter((name) => !V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix)) && name !== 'fts_record_ranges');
+    // 36 张核心逻辑表 = 26 个集合表 + meta + 6 张 v2 常规表 + 3 张 v2 FTS5 虚拟表（另有按需伴生区间表 fts_record_ranges）
     expect(logicalTables).toHaveLength(36);
     expect(new Set(logicalTables)).toEqual(
       new Set([

@@ -14,6 +14,8 @@ import {
   parsePureCalendarDateParts,
   resolveLogicalDate,
   resolveLogicalDateTime,
+  resolveYearWeekNumber,
+  parseStrictDateInput,
   toLogicalDayMinutes,
 } from './logicalDate';
 
@@ -146,5 +148,48 @@ describe('logicalDate', () => {
     // Invalid dates return null
     expect(diffCalendarDaysUtc('2026-02-30', '2026-03-01')).toBeNull();
     expect(diffCalendarDaysUtc('2026-03-01', 'bad')).toBeNull();
+  });
+
+  it('rejects out-of-range times in ISO T-separated, fractional-second, and timezone-offset strings (TM-34)', () => {
+    expect(parseStrictDateInput('2026-03-08T25:00:00')).toBeNull();
+    expect(parseStrictDateInput('2026-03-08T02:99:00')).toBeNull();
+    expect(parseStrictDateInput('2026-03-08 25:30:45.123')).toBeNull();
+    expect(parseStrictDateInput('2026-03-08T12:00:60.000Z')).toBeNull();
+    expect(parseStrictDateInput('2026-03-08T12:00:00+25:00')).toBeNull();
+    expect(parseStrictDateInput('2026-03-08T12:00:00-05:99')).toBeNull();
+    expect(parseStrictDateInput('2026-03-08Tabc')).toBeNull();
+
+    const validLocalMs = parseStrictDateInput('2026-03-08 02:30:45.123');
+    expect(validLocalMs?.isValid()).toBe(true);
+    expect(validLocalMs?.format('YYYY-MM-DD HH:mm:ss.SSS')).toBe('2026-03-08 02:30:45.123');
+
+    const validIsoZ = parseStrictDateInput('2026-03-08T02:30:45.500Z');
+    expect(validIsoZ?.isValid()).toBe(true);
+    const validIsoOffset = parseStrictDateInput('2026-03-08T23:59:59+08:00');
+    expect(validIsoOffset?.isValid()).toBe(true);
+  });
+
+  it('computes year week numbers consistently for ISO Monday-start and Sunday-start weeks', () => {
+    // ISO Monday-start (startOfWeek = 1)
+    expect(resolveYearWeekNumber('2025-12-28', 1)).toEqual({ year: 2025, week: 52 });
+    expect(resolveYearWeekNumber('2025-12-29', 1)).toEqual({ year: 2026, week: 1 });
+    expect(resolveYearWeekNumber('2026-01-01', 1)).toEqual({ year: 2026, week: 1 });
+    expect(resolveYearWeekNumber('2027-01-01', 1)).toEqual({ year: 2026, week: 53 });
+    expect(resolveYearWeekNumber('2027-01-03', 1)).toEqual({ year: 2026, week: 53 });
+    expect(resolveYearWeekNumber('2027-01-04', 1)).toEqual({ year: 2027, week: 1 });
+
+    // Sunday-start (startOfWeek = 0): week containing Jan 1 is week 1
+    expect(resolveYearWeekNumber('2025-12-28', 0)).toEqual({ year: 2025, week: 53 });
+    expect(resolveYearWeekNumber('2026-01-01', 0)).toEqual({ year: 2026, week: 1 });
+    expect(resolveYearWeekNumber('2026-01-04', 0)).toEqual({ year: 2026, week: 2 });
+    expect(resolveYearWeekNumber('2027-01-01', 0)).toEqual({ year: 2027, week: 1 }); // Jan 1 Friday
+    expect(resolveYearWeekNumber('2027-01-02', 0)).toEqual({ year: 2027, week: 1 }); // Saturday
+    expect(resolveYearWeekNumber('2027-01-03', 0)).toEqual({ year: 2027, week: 2 }); // Sunday
+    expect(resolveYearWeekNumber('2023-01-01', 0)).toEqual({ year: 2023, week: 1 }); // Jan 1 Sunday
+    expect(resolveYearWeekNumber('2023-01-08', 0)).toEqual({ year: 2023, week: 2 });
+    expect(resolveYearWeekNumber('2028-01-01', 0)).toEqual({ year: 2028, week: 1 }); // Jan 1 Saturday
+    expect(resolveYearWeekNumber('2028-01-02', 0)).toEqual({ year: 2028, week: 2 });
+
+    expect(Number.isNaN(resolveYearWeekNumber('invalid', 1).week)).toBe(true);
   });
 });

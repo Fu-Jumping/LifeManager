@@ -50,6 +50,7 @@ import {
   isBackupOperationInFlight,
   mutateMainDB,
   normalizeImportedDBSnapshot,
+  purgeExpiredDeletedTasksInMainDB,
   replaceAllDBData,
   runWithMainDBWriteLock,
   setBackupOperationInFlight,
@@ -350,6 +351,8 @@ const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const EXTERNAL_SCOPED_TOKENS_STORE_KEY = 'externalAgent.scopedTokens';
 const FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY = 'focusLock.extensionToken';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
+const LAST_DAILY_SUMMARY_REMINDER_KEY = 'notifications.lastDailySummaryReminderKey';
+const RECYCLE_BIN_PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const PENDING_UI_ZOOM_FACTOR_STORE_KEY = 'interface.pendingUiZoomFactor';
 const BRIDGE_STARTING_FILENAME = 'bridge-starting.json';
 const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
@@ -589,6 +592,8 @@ let lastFocusCompletionNotificationKey: string | null = null;
 let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
 let memoryConsolidationTimer: ReturnType<typeof setTimeout> | null = null;
+let scheduleMemoryConsolidationRef: ((delayMs: number) => void) | null = null;
+let lastRecycleBinPurgeAtMs = Date.now();
 let startupFocusTrayRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let dietMediaCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 let dietMediaCleanupInFlight: Promise<void> | null = null;
@@ -666,6 +671,20 @@ const handlePowerResume = () => {
     });
   }
   notificationManager?.tickDailySummaryReminder();
+  if (!process.env.VITEST && !isHeadlessBridgeMode && scheduleMemoryConsolidationRef) {
+    try {
+      const snapshot = getMainDB().data;
+      const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+      const logicalToday = formatLogicalDate(new Date(), dayStartHour);
+      const lastDate = store?.get?.(LAST_MEMORY_CONSOLIDATED_DATE_KEY);
+      const purgeDue = Date.now() - lastRecycleBinPurgeAtMs >= RECYCLE_BIN_PURGE_INTERVAL_MS;
+      if ((typeof lastDate !== 'string' || lastDate !== logicalToday) || purgeDue) {
+        scheduleMemoryConsolidationRef(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
+      }
+    } catch {
+      // 唤醒检查失败不阻断其他恢复动作。
+    }
+  }
   sendToRendererRoles(['main', 'focus-floating'], 'power:resume');
 };
 
@@ -2824,6 +2843,13 @@ const ensureGuiShellInitialized = () => {
     notificationManager = createNotificationManager({
       getSettings: () => getMainDB().data.settings,
       openPage: revealPageInMainWindow,
+      getPersistedDailySummaryKey: () => {
+        const value = store?.get?.(LAST_DAILY_SUMMARY_REMINDER_KEY);
+        return typeof value === 'string' && value.length > 0 ? value : null;
+      },
+      setPersistedDailySummaryKey: (key: string) => {
+        store?.set?.(LAST_DAILY_SUMMARY_REMINDER_KEY, key);
+      },
     });
     notificationManager.startDailySummaryScheduler();
   }
@@ -3378,6 +3404,7 @@ const setupExternalAgentRuntime = () => {
       if (changedKeys.includes('settings')) {
         reconcileTempColorModeOverride({ broadcastIfCleared: true });
         syncAppearanceBackgroundColors();
+        notificationManager?.tickDailySummaryReminder?.();
       }
     },
     onSqliteSwapped: () => {
@@ -3615,6 +3642,8 @@ const setupExternalAgentRuntime = () => {
           focusLabel: '专注进行中',
           displayTime: '00:00',
           remainingSeconds: 0,
+          focusMode: 'pomodoro',
+          focusStatus: 'idle',
           siteListMode: 'blacklist',
           siteRules: [],
           siteAllowExceptions: [],
@@ -3956,14 +3985,16 @@ if (acquiredSingleInstanceLock) {
             if (activeOutcome === 'none') {
               return;
             }
-            const totalMs = Math.max(
+            const clampedElapsedMs = outcome.draft.mode !== 'stopwatch' && outcome.draft.initialTimeSeconds > 0
+              ? Math.min(outcome.draft.elapsedMs, outcome.draft.initialTimeSeconds * 1000)
+              : outcome.draft.elapsedMs;
+            const elapsedSeconds = Math.max(
               0,
-              Number.isFinite(outcome.draft.cumulativeFocusMs) ? outcome.draft.cumulativeFocusMs : 0,
-              Number.isFinite(outcome.draft.elapsedMs) ? outcome.draft.elapsedMs : 0,
+              Math.floor(Math.max(0, Number.isFinite(clampedElapsedMs) ? clampedElapsedMs : 0) / 1000),
             );
             const focusedMinutes = activeOutcome === 'below-threshold'
               ? 0
-              : Math.max(0, Math.round(totalMs / 60_000));
+              : Math.max(0, Math.floor(elapsedSeconds / 60));
             const status = activeOutcome === 'failed'
               ? 'failed'
               : activeOutcome === 'deferred'
@@ -5635,7 +5666,25 @@ if (acquiredSingleInstanceLock) {
           return;
         }
         let busyOrAborted = false;
-        void runWithMainDBWriteLock(async () => {
+        const maybePurgeExpiredTasks = async () => {
+          if (Date.now() - lastRecycleBinPurgeAtMs < RECYCLE_BIN_PURGE_INTERVAL_MS) {
+            return;
+          }
+          if (typeof purgeExpiredDeletedTasksInMainDB !== 'function') {
+            return;
+          }
+          try {
+            const purgedCount = await purgeExpiredDeletedTasksInMainDB();
+            lastRecycleBinPurgeAtMs = Date.now();
+            if (purgedCount > 0) {
+              console.log(`[RecycleBin] Purged ${purgedCount} expired deleted task(s).`);
+            }
+          } catch (err) {
+            console.warn('[RecycleBin] Periodic purge skipped:', err);
+          }
+        };
+        void maybePurgeExpiredTasks()
+          .then(() => runWithMainDBWriteLock(async () => {
           if (
             isAppQuitting
             || isBackupInFlightSafe()
@@ -5683,7 +5732,7 @@ if (acquiredSingleInstanceLock) {
           } else {
             busyOrAborted = true;
           }
-        })
+        }))
           .catch((err) => {
             busyOrAborted = true;
             console.warn('[MemoryConsolidation] Idle daily consolidation skipped:', err);
@@ -5700,6 +5749,7 @@ if (acquiredSingleInstanceLock) {
       }, delayMs);
       memoryConsolidationTimer.unref?.();
     };
+    scheduleMemoryConsolidationRef = scheduleMemoryConsolidation;
     scheduleMemoryConsolidation(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
   }
 
@@ -6053,6 +6103,7 @@ if (acquiredSingleInstanceLock) {
       pendingRendererFlushResolvers.delete(reqId);
       pending.resolve();
     }
+    scheduleMemoryConsolidationRef = null;
     if (memoryConsolidationTimer) {
       clearTimeout(memoryConsolidationTimer);
       memoryConsolidationTimer = null;

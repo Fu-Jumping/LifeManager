@@ -1,0 +1,275 @@
+import { describe, expect, it } from 'vitest';
+import type { Course, CourseException, CourseSchedule, Semester } from '../types';
+import {
+  courseExceptionMatchesSlot,
+  getIsoWeekdayFromDateStr,
+  isCourseScheduleActiveInSemesterWeek,
+  normalizeSemesterTotalWeeks,
+  resolveCourseExceptionsForDate,
+  resolveCourseSessionsForDate,
+  resolveCourseSessionsForWeek,
+  resolveSemesterForDate,
+  weekdayMatchesSchedule,
+} from './courseScheduleProjection';
+
+const makeSemester = (overrides: Partial<Semester> & Pick<Semester, 'id' | 'startDate'>): Semester => ({
+  name: overrides.id,
+  totalWeeks: 16,
+  isCurrent: false,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const makeSchedule = (overrides: Partial<CourseSchedule> & Pick<CourseSchedule, 'id' | 'dayOfWeek'>): CourseSchedule => ({
+  startTime: '08:00',
+  endTime: '09:30',
+  location: 'A101',
+  weekType: 'all',
+  startWeek: 1,
+  endWeek: 16,
+  ...overrides,
+});
+
+const makeCourse = (overrides: Partial<Course> & Pick<Course, 'id' | 'name'>): Course => ({
+  color: '#1677ff',
+  defaultLocation: '默认教室',
+  schedule: [],
+  semesterId: 'default',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const makeException = (
+  overrides: Partial<CourseException> & Pick<CourseException, 'id' | 'courseId' | 'originalDate' | 'type'>,
+): CourseException => ({
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+describe('courseScheduleProjection', () => {
+  it('normalizes semester totalWeeks and handles Sunday 0/7 weekday matching', () => {
+    expect(normalizeSemesterTotalWeeks(undefined)).toBe(16);
+    expect(normalizeSemesterTotalWeeks(0)).toBe(16);
+    expect(normalizeSemesterTotalWeeks(99)).toBe(52);
+    expect(normalizeSemesterTotalWeeks(12.8)).toBe(12);
+
+    expect(getIsoWeekdayFromDateStr('2026-04-12')).toBe(7); // Sunday
+    expect(getIsoWeekdayFromDateStr('2026-04-13')).toBe(1); // Monday
+    expect(getIsoWeekdayFromDateStr('2026-02-30')).toBeNull();
+
+    expect(weekdayMatchesSchedule(0, 7)).toBe(true);
+    expect(weekdayMatchesSchedule(7, 7)).toBe(true);
+    expect(weekdayMatchesSchedule(1, 7)).toBe(false);
+  });
+
+  it('matches semesters by target date and prioritizes isCurrent then newest startDate on overlap', () => {
+    const spring = makeSemester({
+      id: 'spring-2026',
+      startDate: '2026-02-23',
+      totalWeeks: 16,
+      isCurrent: false,
+    });
+    const summer = makeSemester({
+      id: 'summer-2026',
+      startDate: '2026-06-01',
+      totalWeeks: 6,
+      isCurrent: true,
+    });
+    const autumn = makeSemester({
+      id: 'autumn-2026',
+      startDate: '2026-06-01',
+      totalWeeks: 16,
+      isCurrent: false,
+      updatedAt: '2026-06-02T00:00:00.000Z',
+    });
+
+    expect(resolveSemesterForDate([spring, summer], '2026-03-10', 1)?.id).toBe('spring-2026');
+    expect(resolveSemesterForDate([spring, summer, autumn], '2026-06-10', 1)?.id).toBe('summer-2026');
+    expect(resolveSemesterForDate([autumn, spring], '2026-06-10', 1)?.id).toBe('autumn-2026');
+    expect(resolveSemesterForDate([], '2026-03-10', 1)).toBeUndefined();
+  });
+
+  it('does not hide odd/even courses when no semester is configured', () => {
+    const oddSlot = makeSchedule({ id: 'odd', dayOfWeek: 1, weekType: 'odd', startWeek: 1, endWeek: 16 });
+    const evenSlot = makeSchedule({ id: 'even', dayOfWeek: 1, weekType: 'even', startWeek: 1, endWeek: 16 });
+    expect(isCourseScheduleActiveInSemesterWeek(oddSlot, 0, null)).toBe(true);
+    expect(isCourseScheduleActiveInSemesterWeek(evenSlot, 0, undefined)).toBe(true);
+
+    const sem = makeSemester({ id: 'sem-1', startDate: '2026-03-02', totalWeeks: 16, isCurrent: true });
+    expect(isCourseScheduleActiveInSemesterWeek(oddSlot, 1, sem)).toBe(true);
+    expect(isCourseScheduleActiveInSemesterWeek(oddSlot, 2, sem)).toBe(false);
+    expect(isCourseScheduleActiveInSemesterWeek(evenSlot, 2, sem)).toBe(true);
+    expect(isCourseScheduleActiveInSemesterWeek(evenSlot, 17, sem)).toBe(false);
+
+    const oddCourse = makeCourse({ id: 'c-odd', name: '单周实验', schedule: [oddSlot] });
+    const sessions = resolveCourseSessionsForDate({
+      courses: [oddCourse],
+      dateStr: '2026-03-02',
+      semesters: [],
+    });
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.course.id).toBe('c-odd');
+  });
+
+  it('prefers exact originalStartTime exceptions over whole-day fallback and merges note.newLocation', () => {
+    const course = makeCourse({
+      id: 'c-multi',
+      name: '高数',
+      schedule: [
+        makeSchedule({ id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:30', location: '101' }),
+        makeSchedule({ id: 's2', dayOfWeek: 1, startTime: '14:00', endTime: '15:30', location: '102' }),
+      ],
+    });
+    const exceptions: CourseException[] = [
+      makeException({
+        id: 'ex-exact-note',
+        courseId: 'c-multi',
+        originalDate: '2026-03-02',
+        originalStartTime: '08:00',
+        type: 'note',
+        newLocation: '新实验楼 201',
+        note: '换教室',
+      }),
+      makeException({
+        id: 'ex-fallback-cancel',
+        courseId: 'c-multi',
+        originalDate: '2026-03-02',
+        type: 'cancel',
+      }),
+      makeException({
+        id: 'ex-exact-modify',
+        courseId: 'c-multi',
+        originalDate: '2026-03-02',
+        originalStartTime: '08:00',
+        type: 'modify',
+        newStartTime: '',
+        newEndTime: '',
+        newLocation: '',
+      }),
+    ];
+
+    expect(courseExceptionMatchesSlot(exceptions[0]!, '08:00')).toBe(true);
+    expect(courseExceptionMatchesSlot(exceptions[0]!, '14:00')).toBe(false);
+    expect(courseExceptionMatchesSlot(exceptions[1]!, '14:00')).toBe(true);
+
+    const resolved08 = resolveCourseExceptionsForDate(exceptions, 'c-multi', '2026-03-02', '08:00');
+    expect(resolved08.modify?.id).toBe('ex-exact-modify');
+    expect(resolved08.note?.id).toBe('ex-exact-note');
+    expect(resolved08.cancel?.id).toBe('ex-fallback-cancel');
+
+    // Empty-string modify fields fall back to note.newLocation / schedule times
+    const weekSessions = resolveCourseSessionsForDate({
+      courses: [course],
+      dateStr: '2026-03-02',
+      courseExceptions: [exceptions[0]!, exceptions[2]!],
+      semesters: [],
+    });
+    const morning = weekSessions.find((s) => s.schedule.id === 's1');
+    expect(morning?.startTime).toBe('08:00');
+    expect(morning?.endTime).toBe('09:30');
+    expect(morning?.location).toBe('新实验楼 201');
+  });
+
+  it('prevents ghost 08:00-09:30 rescheduled courses and avoids duplicate emission for overridden modify', () => {
+    const sem = makeSemester({ id: 'sem-1', startDate: '2026-03-02', totalWeeks: 16, isCurrent: true });
+    const course = makeCourse({
+      id: 'c-algo',
+      name: '算法',
+      semesterId: 'sem-1',
+      schedule: [
+        makeSchedule({ id: 'mon', dayOfWeek: 1, startTime: '10:00', endTime: '11:30', weekType: 'odd' }),
+      ],
+    });
+
+    const ghostEx = makeException({
+      id: 'ex-ghost',
+      courseId: 'c-algo',
+      originalDate: '2026-03-04', // Wednesday — no matching Monday slot
+      type: 'modify',
+      newDate: '2026-03-05',
+      newStartTime: '15:00',
+      newEndTime: '16:30',
+    });
+    const inactiveWeekEx = makeException({
+      id: 'ex-even-week',
+      courseId: 'c-algo',
+      originalDate: '2026-03-09', // Week 2 (even), odd-only slot is inactive
+      type: 'modify',
+      newDate: '2026-03-05',
+    });
+    const staleModify = makeException({
+      id: 'ex-stale',
+      courseId: 'c-algo',
+      originalDate: '2026-03-02',
+      originalStartTime: '10:00',
+      type: 'modify',
+      newDate: '2026-03-06',
+    });
+    const latestModify = makeException({
+      id: 'ex-latest',
+      courseId: 'c-algo',
+      originalDate: '2026-03-02',
+      originalStartTime: '10:00',
+      type: 'modify',
+      newDate: '2026-03-06',
+      newStartTime: '14:00',
+      newEndTime: '15:30',
+    });
+
+    const sessions = resolveCourseSessionsForWeek({
+      courses: [course],
+      weekDates: ['2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06'],
+      courseExceptions: [ghostEx, inactiveWeekEx, staleModify, latestModify],
+      semesters: [sem],
+    });
+
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.dateStr).toBe('2026-03-06');
+    expect(sessions[0]?.startTime).toBe('14:00');
+    expect(sessions[0]?.modifyException?.id).toBe('ex-latest');
+    expect(sessions[0]?.isRescheduledIn).toBe(true);
+  });
+
+  it('supports synthetic rescheduled-in session only when course schedule is empty, and respects Sunday 0/7', () => {
+    const emptyScheduleCourse = makeCourse({
+      id: 'c-empty',
+      name: '临时讲座',
+      schedule: [],
+    });
+    const sundayCourse = makeCourse({
+      id: 'c-sun',
+      name: '周日研讨',
+      schedule: [makeSchedule({ id: 'sun-slot', dayOfWeek: 0, startTime: '19:00', endTime: '20:30' })],
+    });
+    const moveEx = makeException({
+      id: 'ex-empty-move',
+      courseId: 'c-empty',
+      originalDate: '2026-03-02',
+      type: 'modify',
+      newDate: '2026-03-08',
+      newStartTime: '10:00',
+      newEndTime: '11:00',
+      newLocation: '报告厅',
+    });
+
+    const sundaySessions = resolveCourseSessionsForDate({
+      courses: [emptyScheduleCourse, sundayCourse],
+      dateStr: '2026-03-08',
+      courseExceptions: [moveEx],
+      semesters: [],
+    });
+
+    expect(sundaySessions).toHaveLength(2);
+    expect(sundaySessions[0]?.course.id).toBe('c-empty');
+    expect(sundaySessions[0]?.location).toBe('报告厅');
+    expect(sundaySessions[0]?.isRescheduledIn).toBe(true);
+    expect(sundaySessions[1]?.course.id).toBe('c-sun');
+    expect(sundaySessions[1]?.startTime).toBe('19:00');
+  });
+});

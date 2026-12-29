@@ -36,6 +36,8 @@ import type { FocusStopMutationReceipt } from './focusSessionRuntime';
 
 export type MainProcessFocusPersistInput = Omit<FocusLog, 'id'> & {
   segments?: FocusActiveSegment[];
+  startAtMs?: number;
+  endAtMs?: number;
 };
 
 export interface MainProcessFocusSessionCommands extends Omit<FocusCommands, 'addFocusSession'> {
@@ -677,7 +679,12 @@ export const createMainProcessFocusSessionCommands = (
         return;
       }
 
-      const { segments, ...baseLog } = log;
+      const {
+        segments,
+        startAtMs: payloadStartAtMs,
+        endAtMs: payloadEndAtMs,
+        ...baseLog
+      } = log;
       const validSegments = Array.isArray(segments)
         ? segments.filter(
             (seg) =>
@@ -705,8 +712,20 @@ export const createMainProcessFocusSessionCommands = (
 
         if (!shouldSplitSegments) {
           const singleSeg = sortedSegments.length === 1 ? sortedSegments[0] : undefined;
-          const startAtMs = singleSeg ? singleSeg.startMs : writeOptions?.startAtMs;
-          const endAtMs = singleSeg ? singleSeg.endMs : writeOptions?.endAtMs;
+          const hasValidPayloadMsPair = (
+            typeof payloadStartAtMs === 'number'
+            && Number.isFinite(payloadStartAtMs)
+            && typeof payloadEndAtMs === 'number'
+            && Number.isFinite(payloadEndAtMs)
+            && payloadEndAtMs >= payloadStartAtMs
+          );
+          // TM-07: 单段连续专注优先复用 segments 或 payload 透传的毫秒边界，向后兼容旧调用方 writeOptions
+          const startAtMs = singleSeg
+            ? singleSeg.startMs
+            : (hasValidPayloadMsPair ? payloadStartAtMs : writeOptions?.startAtMs);
+          const endAtMs = singleSeg
+            ? singleSeg.endMs
+            : (hasValidPayloadMsPair ? payloadEndAtMs : writeOptions?.endAtMs);
           logsToInsert.push(
             ...materializeFocusLogs(
               baseLog,
@@ -927,6 +946,20 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   }
   if (raw.content !== undefined && typeof raw.content !== 'string') {
     throw new Error('专注笔记内容格式无效');
+  }
+  if (raw.startAtMs !== undefined && (typeof raw.startAtMs !== 'number' || !Number.isFinite(raw.startAtMs))) {
+    throw new Error('专注开始时间戳无效');
+  }
+  if (raw.endAtMs !== undefined && (typeof raw.endAtMs !== 'number' || !Number.isFinite(raw.endAtMs))) {
+    throw new Error('专注结束时间戳无效');
+  }
+  if (typeof raw.startAtMs === 'number' && typeof raw.endAtMs === 'number') {
+    if (raw.endAtMs < raw.startAtMs) {
+      throw new Error('专注结束时间戳不能早于开始时间戳');
+    }
+    if (raw.endAtMs - raw.startAtMs > MAX_FOCUS_SPAN_MS) {
+      throw new Error('单次专注时间跨度不能超过 7 天');
+    }
   }
   if (raw.segments !== undefined) {
     if (!Array.isArray(raw.segments)) {

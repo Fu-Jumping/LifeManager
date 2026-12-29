@@ -124,4 +124,71 @@ describe('useLogicalToday', () => {
     expect(onBeforeDateChange).toHaveBeenCalledTimes(1);
     expect(onBeforeDateChange).toHaveBeenCalledWith('2026-04-10', '2026-04-11');
   });
+
+  it('derives new logical date synchronously on dayStartHour change without invoking onBeforeDateChange (TM-03)', () => {
+    vi.setSystemTime(new Date(2026, 2, 8, 1, 30, 0, 0));
+    const onBeforeDateChange = vi.fn();
+    const seen: string[] = [];
+
+    const { result, rerender } = renderHook(
+      ({ hour }: { hour: number }) => {
+        const today = useLogicalToday(hour, { onBeforeDateChange });
+        seen.push(today);
+        return today;
+      },
+      { initialProps: { hour: 0 } },
+    );
+
+    expect(result.current).toBe('2026-03-08');
+    seen.length = 0;
+
+    rerender({ hour: 4 });
+
+    expect(seen[0]).toBe('2026-03-07');
+    expect(result.current).toBe('2026-03-07');
+    expect(onBeforeDateChange).not.toHaveBeenCalled();
+  });
+
+  it('recovers when effect restarts while async onBeforeDateChange is pending (TM-32)', async () => {
+    vi.setSystemTime(new Date(2026, 3, 11, 3, 59, 55, 0));
+    const resolvers: Array<() => void> = [];
+    const onBeforeDateChange = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) =>
+        useLogicalToday(4, { enabled, onBeforeDateChange }),
+      { initialProps: { enabled: true } },
+    );
+
+    expect(result.current).toBe('2026-04-10');
+
+    act(() => {
+      vi.advanceTimersByTime(6_000);
+    });
+    expect(onBeforeDateChange).toHaveBeenCalledTimes(1);
+    expect(result.current).toBe('2026-04-10');
+
+    // Effect restarts before first async promise resolves
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    expect(onBeforeDateChange).toHaveBeenCalledTimes(2);
+
+    // Resolve stale first promise: must not lock or prematurely finish
+    await act(async () => {
+      resolvers[0]?.();
+      await Promise.resolve();
+    });
+    expect(result.current).toBe('2026-04-10');
+
+    // Resolve latest promise: commits new logical date cleanly
+    await act(async () => {
+      resolvers[1]?.();
+      await Promise.resolve();
+    });
+    expect(result.current).toBe('2026-04-11');
+  });
 });

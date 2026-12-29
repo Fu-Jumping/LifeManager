@@ -491,4 +491,74 @@ describe('ThemeProvider startup theme bootstrap', () => {
       resetExternalAgentLeaseStateForTests();
     }
   });
+
+  it('resets startOfWeek when settings DB update payload is cleared and refreshes schedule override on power resume (TM-36)', async () => {
+    const { act, fireEvent } = await import('@testing-library/react');
+    const dayjs = (await import('dayjs')).default;
+    const { dispatchDBUpdated } = await import('../services/dbEvents');
+    let powerResumeHandler: (() => void) | undefined;
+    vi.useFakeTimers();
+
+    try {
+      vi.setSystemTime(new Date('2026-04-23T12:00:00'));
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
+        ...window.electronAPI!,
+        onPowerResume: vi.fn((cb: () => void) => {
+          powerResumeHandler = cb;
+          return () => undefined;
+        }),
+        getStartupSnapshot: vi.fn(() => ({
+          userTheme: 'emerald',
+          theme: 'emerald',
+          backgroundColor: '#FBF9F6',
+          colorScheme: 'light',
+          colorMode: 'light',
+          colorModePref: 'schedule',
+          themePref: 'manual',
+          showSplashScreen: true,
+        })),
+      };
+
+      const view = render(
+        <ThemeProvider>
+          <ThemeProbe />
+        </ThemeProvider>,
+      );
+
+      act(() => {
+        dispatchDBUpdated('settings', {
+          schedule: { startOfWeek: 0 },
+          interface: { colorModePref: 'schedule' },
+          general: { theme: 'emerald' },
+        } as unknown as import('../types').AppSettings);
+      });
+      expect((dayjs.Ls['zh-cn'] as { weekStart?: number }).weekStart).toBe(0);
+
+      // Simulate dbClearAll({ keepSettings: false }) emitting settings with undefined value
+      act(() => {
+        dispatchDBUpdated('settings', undefined);
+      });
+      expect((dayjs.Ls['zh-cn'] as { weekStart?: number }).weekStart).toBe(1);
+
+      // Switch to schedule mode temporary override, then wake on next day via power:resume
+      act(() => {
+        dispatchDBUpdated('settings', {
+          schedule: { startOfWeek: 1 },
+          interface: { colorModePref: 'schedule' },
+          general: { theme: 'emerald' },
+        } as unknown as import('../types').AppSettings);
+      });
+      expect(view.getByTestId('color-pref-probe')).toHaveTextContent('schedule');
+      fireEvent.click(view.getByTestId('temp-toggle-btn'));
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+
+      vi.setSystemTime(new Date('2026-04-24T12:00:00'));
+      act(() => {
+        powerResumeHandler?.();
+      });
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

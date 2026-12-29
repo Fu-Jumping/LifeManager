@@ -19,11 +19,13 @@ export interface ZipEntryInput {
   name: string;
   data: Buffer;
   compress?: boolean;
+  mtime?: Date;
 }
 
 export type ZipFileEntrySource = {
   name: string;
   compress?: boolean;
+  mtime?: Date;
 } & ({ data: Buffer } | { filePath: string; size?: number });
 
 export interface ZipLimits {
@@ -43,6 +45,7 @@ export interface ZipArchiveEntryMeta {
   compressedSize: number;
   uncompressedSize: number;
   dataOffset: number;
+  mtimeMs?: number;
 }
 
 export interface ZipArchiveIndex {
@@ -247,6 +250,9 @@ export const normalizeAndValidateZipEntryName = (rawName: string): string => {
   return normalized;
 };
 
+const EXTENDED_TIMESTAMP_EXTRA_ID = 0x5455;
+const EXTENDED_TIMESTAMP_EXTRA_LEN = 9;
+
 const toDosDateTime = (date: Date): { dosTime: number; dosDate: number } => {
   const year = Math.max(1980, Math.min(2107, date.getFullYear()));
   const month = date.getMonth() + 1;
@@ -260,8 +266,54 @@ const toDosDateTime = (date: Date): { dosTime: number; dosDate: number } => {
   return { dosTime, dosDate };
 };
 
+const fromDosDateTime = (dosDate: number, dosTime: number): Date => {
+  const year = ((dosDate >> 9) & 0x7f) + 1980;
+  const month = (dosDate >> 5) & 0x0f;
+  const day = dosDate & 0x1f;
+  const hours = (dosTime >> 11) & 0x1f;
+  const minutes = (dosTime >> 5) & 0x3f;
+  const seconds = (dosTime & 0x1f) * 2;
+  return new Date(year, Math.max(0, month - 1), Math.max(1, day), hours, minutes, seconds, 0);
+};
+
+const resolveEntryMtime = (mtime?: Date | null): Date => (
+  mtime instanceof Date && Number.isFinite(mtime.getTime()) ? mtime : new Date()
+);
+
+const buildExtendedTimestampExtra = (date: Date): Buffer => {
+  const buf = Buffer.allocUnsafe(EXTENDED_TIMESTAMP_EXTRA_LEN);
+  buf.writeUInt16LE(EXTENDED_TIMESTAMP_EXTRA_ID, 0);
+  buf.writeUInt16LE(5, 2);
+  buf.writeUInt8(0x01, 4);
+  const unixSeconds = Math.max(0, Math.min(0xffffffff, Math.floor(date.getTime() / 1000)));
+  buf.writeUInt32LE(unixSeconds >>> 0, 5);
+  return buf;
+};
+
+const parseExtendedTimestampExtra = (extraBuf: Buffer): number | undefined => {
+  let offset = 0;
+  while (offset + 4 <= extraBuf.length) {
+    const headerId = extraBuf.readUInt16LE(offset);
+    const dataSize = extraBuf.readUInt16LE(offset + 2);
+    const dataStart = offset + 4;
+    const dataEnd = dataStart + dataSize;
+    if (dataEnd > extraBuf.length) {
+      break;
+    }
+    if (headerId === EXTENDED_TIMESTAMP_EXTRA_ID && dataSize >= 5) {
+      const flags = extraBuf.readUInt8(dataStart);
+      if ((flags & 0x01) !== 0) {
+        return extraBuf.readUInt32LE(dataStart + 1) * 1000;
+      }
+    }
+    offset = dataEnd;
+  }
+  return undefined;
+};
+
 interface PreparedZipRecord {
   nameBuf: Buffer;
+  extraBuf: Buffer;
   method: number;
   crc32: number;
   compressedData: Buffer;
@@ -298,6 +350,7 @@ export const createZipBuffer = (
     nameBuf: Buffer;
     rawData: Buffer;
     compress?: boolean;
+    mtime: Date;
   }> = [];
   let totalUncompressedBytes = 0;
 
@@ -344,15 +397,17 @@ export const createZipBuffer = (
       nameBuf,
       rawData,
       compress: entry.compress,
+      mtime: resolveEntryMtime(entry.mtime),
     });
   }
 
-  const { dosTime, dosDate } = toDosDateTime(new Date());
   const records: PreparedZipRecord[] = [];
   let currentOffset = 0;
 
   for (const entry of validatedEntries) {
-    const { normalizedName, nameBuf, rawData } = entry;
+    const { normalizedName, nameBuf, rawData, mtime } = entry;
+    const { dosTime, dosDate } = toDosDateTime(mtime);
+    const extraBuf = buildExtendedTimestampExtra(mtime);
     const crc = zlib.crc32(rawData) >>> 0;
 
     let method = METHOD_STORED;
@@ -375,6 +430,7 @@ export const createZipBuffer = (
 
     records.push({
       nameBuf,
+      extraBuf,
       method,
       crc32: crc,
       compressedData,
@@ -385,13 +441,13 @@ export const createZipBuffer = (
       localHeaderOffset: currentOffset,
     });
 
-    currentOffset += 30 + nameBuf.length + compressedData.length;
+    currentOffset += 30 + nameBuf.length + extraBuf.length + compressedData.length;
   }
 
   const centralDirOffset = currentOffset;
   let centralDirSize = 0;
   for (const rec of records) {
-    centralDirSize += 46 + rec.nameBuf.length;
+    centralDirSize += 46 + rec.nameBuf.length + rec.extraBuf.length;
   }
 
   if (centralDirOffset > MAX_PKZIP20_UINT32 || centralDirSize > MAX_PKZIP20_UINT32) {
@@ -422,10 +478,11 @@ export const createZipBuffer = (
     output.writeUInt32LE(rec.compressedData.length, pos + 18);
     output.writeUInt32LE(rec.uncompressedSize, pos + 22);
     output.writeUInt16LE(rec.nameBuf.length, pos + 26);
-    output.writeUInt16LE(0, pos + 28); // extra length
+    output.writeUInt16LE(rec.extraBuf.length, pos + 28);
     rec.nameBuf.copy(output, pos + 30);
-    rec.compressedData.copy(output, pos + 30 + rec.nameBuf.length);
-    pos += 30 + rec.nameBuf.length + rec.compressedData.length;
+    rec.extraBuf.copy(output, pos + 30 + rec.nameBuf.length);
+    rec.compressedData.copy(output, pos + 30 + rec.nameBuf.length + rec.extraBuf.length);
+    pos += 30 + rec.nameBuf.length + rec.extraBuf.length + rec.compressedData.length;
   }
 
   for (const rec of records) {
@@ -440,14 +497,15 @@ export const createZipBuffer = (
     output.writeUInt32LE(rec.compressedData.length, pos + 20);
     output.writeUInt32LE(rec.uncompressedSize, pos + 24);
     output.writeUInt16LE(rec.nameBuf.length, pos + 28);
-    output.writeUInt16LE(0, pos + 30); // extra length
+    output.writeUInt16LE(rec.extraBuf.length, pos + 30);
     output.writeUInt16LE(0, pos + 32); // comment length
     output.writeUInt16LE(0, pos + 34); // disk number start
     output.writeUInt16LE(0, pos + 36); // internal file attributes
     output.writeUInt32LE(0, pos + 38); // external file attributes
     output.writeUInt32LE(rec.localHeaderOffset, pos + 42);
     rec.nameBuf.copy(output, pos + 46);
-    pos += 46 + rec.nameBuf.length;
+    rec.extraBuf.copy(output, pos + 46 + rec.nameBuf.length);
+    pos += 46 + rec.nameBuf.length + rec.extraBuf.length;
   }
 
   output.writeUInt32LE(EOCD_SIG, pos);
@@ -764,6 +822,7 @@ const readExactFromHandle = async (
 
 interface StreamingZipRecord {
   nameBuf: Buffer;
+  extraBuf: Buffer;
   method: number;
   crc32: number;
   compressedSize: number;
@@ -783,6 +842,7 @@ const buildLocalHeaderBuffer = (
   compressedSize: number,
   uncompressedSize: number,
   nameLen: number,
+  extraLen: number,
 ): Buffer => {
   const header = Buffer.allocUnsafe(30);
   header.writeUInt32LE(LOCAL_FILE_HEADER_SIG, 0);
@@ -795,12 +855,12 @@ const buildLocalHeaderBuffer = (
   header.writeUInt32LE(compressedSize, 18);
   header.writeUInt32LE(uncompressedSize, 22);
   header.writeUInt16LE(nameLen, 26);
-  header.writeUInt16LE(0, 28);
+  header.writeUInt16LE(extraLen, 28);
   return header;
 };
 
 const buildCentralDirRecordBuffer = (rec: StreamingZipRecord): Buffer => {
-  const buf = Buffer.allocUnsafe(46 + rec.nameBuf.length);
+  const buf = Buffer.allocUnsafe(46 + rec.nameBuf.length + rec.extraBuf.length);
   buf.writeUInt32LE(CENTRAL_DIR_HEADER_SIG, 0);
   buf.writeUInt16LE(VERSION_MADE_BY_UNIX_20, 4);
   buf.writeUInt16LE(VERSION_NEEDED_PKZIP_20, 6);
@@ -812,13 +872,14 @@ const buildCentralDirRecordBuffer = (rec: StreamingZipRecord): Buffer => {
   buf.writeUInt32LE(rec.compressedSize, 20);
   buf.writeUInt32LE(rec.uncompressedSize, 24);
   buf.writeUInt16LE(rec.nameBuf.length, 28);
-  buf.writeUInt16LE(0, 30);
+  buf.writeUInt16LE(rec.extraBuf.length, 30);
   buf.writeUInt16LE(0, 32);
   buf.writeUInt16LE(0, 34);
   buf.writeUInt16LE(0, 36);
   buf.writeUInt32LE(0, 38);
   buf.writeUInt32LE(rec.localHeaderOffset, 42);
   rec.nameBuf.copy(buf, 46);
+  rec.extraBuf.copy(buf, 46 + rec.nameBuf.length);
   return buf;
 };
 
@@ -981,6 +1042,7 @@ export const writeZipFileFromEntries = async (
       nameBuf: Buffer;
       rawData: Buffer;
       compress?: boolean;
+      mtime: Date;
     }
     | {
       kind: 'file';
@@ -989,6 +1051,7 @@ export const writeZipFileFromEntries = async (
       filePath: string;
       declaredSize: number;
       compress?: boolean;
+      mtime: Date;
     }
   > = [];
   let totalUncompressedBytes = 0;
@@ -1037,6 +1100,7 @@ export const writeZipFileFromEntries = async (
         nameBuf,
         rawData,
         compress: entry.compress,
+        mtime: resolveEntryMtime(entry.mtime),
       });
     } else {
       const resolvedEntryFile = path.resolve(entry.filePath);
@@ -1065,6 +1129,9 @@ export const writeZipFileFromEntries = async (
         filePath: resolvedEntryFile,
         declaredSize: entrySize,
         compress: entry.compress,
+        mtime: entry.mtime instanceof Date && Number.isFinite(entry.mtime.getTime())
+          ? entry.mtime
+          : stat.mtime,
       });
     }
   }
@@ -1076,7 +1143,6 @@ export const writeZipFileFromEntries = async (
   let archiveHandle: fs.FileHandle | null = await fs.open(tempZipPath, 'w');
 
   try {
-    const { dosTime, dosDate } = toDosDateTime(new Date());
     const records: StreamingZipRecord[] = [];
     let currentOffset = 0;
     let streamedTotalUncompressed = 0;
@@ -1090,6 +1156,8 @@ export const writeZipFileFromEntries = async (
       }
 
       const localHeaderOffset = currentOffset;
+      const { dosTime, dosDate } = toDosDateTime(entry.mtime);
+      const extraBuf = buildExtendedTimestampExtra(entry.mtime);
 
       if (entry.kind === 'buffer') {
         const { rawData, nameBuf, normalizedName } = entry;
@@ -1105,7 +1173,7 @@ export const writeZipFileFromEntries = async (
           }
         }
 
-        if (payload.length > MAX_PKZIP20_UINT32 || localHeaderOffset + 30 + nameBuf.length + payload.length > MAX_PKZIP20_UINT32) {
+        if (payload.length > MAX_PKZIP20_UINT32 || localHeaderOffset + 30 + nameBuf.length + extraBuf.length + payload.length > MAX_PKZIP20_UINT32) {
           throw new ZipLimitError(
             'pkzip20Bounds',
             `备份压缩包体积超过 PKZIP 2.0 格式上限，无法打包条目：${normalizedName}`,
@@ -1121,15 +1189,18 @@ export const writeZipFileFromEntries = async (
           payload.length,
           rawData.length,
           nameBuf.length,
+          extraBuf.length,
         );
         await writeAllToHandle(archiveHandle, header, localHeaderOffset);
         await writeAllToHandle(archiveHandle, nameBuf, localHeaderOffset + 30);
+        await writeAllToHandle(archiveHandle, extraBuf, localHeaderOffset + 30 + nameBuf.length);
         if (payload.length > 0) {
-          await writeAllToHandle(archiveHandle, payload, localHeaderOffset + 30 + nameBuf.length);
+          await writeAllToHandle(archiveHandle, payload, localHeaderOffset + 30 + nameBuf.length + extraBuf.length);
         }
 
         records.push({
           nameBuf,
+          extraBuf,
           method,
           crc32: crc,
           compressedSize: payload.length,
@@ -1140,7 +1211,7 @@ export const writeZipFileFromEntries = async (
           localHeaderOffset,
         });
         streamedTotalUncompressed += rawData.length;
-        currentOffset = localHeaderOffset + 30 + nameBuf.length + payload.length;
+        currentOffset = localHeaderOffset + 30 + nameBuf.length + extraBuf.length + payload.length;
         continue;
       }
 
@@ -1155,11 +1226,13 @@ export const writeZipFileFromEntries = async (
           0,
           0,
           nameBuf.length,
+          extraBuf.length,
         );
         await writeAllToHandle(archiveHandle, placeholder, localHeaderOffset);
         await writeAllToHandle(archiveHandle, nameBuf, localHeaderOffset + 30);
+        await writeAllToHandle(archiveHandle, extraBuf, localHeaderOffset + 30 + nameBuf.length);
 
-        const payloadOffset = localHeaderOffset + 30 + nameBuf.length;
+        const payloadOffset = localHeaderOffset + 30 + nameBuf.length + extraBuf.length;
         const { bytes: actualSize, crc32 } = await streamFileIntoArchiveHandle(
           filePath,
           archiveHandle,
@@ -1189,11 +1262,13 @@ export const writeZipFileFromEntries = async (
           actualSize,
           actualSize,
           nameBuf.length,
+          extraBuf.length,
         );
         await writeAllToHandle(archiveHandle, finalHeader, localHeaderOffset);
 
         records.push({
           nameBuf,
+          extraBuf,
           method: METHOD_STORED,
           crc32,
           compressedSize: actualSize,
@@ -1231,7 +1306,7 @@ export const writeZipFileFromEntries = async (
         const useStored = entry.compress === undefined && deflatedResult.compressedSize >= actualSize;
         const finalMethod = useStored ? METHOD_STORED : METHOD_DEFLATE;
         const finalCompressedSize = useStored ? actualSize : deflatedResult.compressedSize;
-        const payloadOffset = localHeaderOffset + 30 + nameBuf.length;
+        const payloadOffset = localHeaderOffset + 30 + nameBuf.length + extraBuf.length;
 
         if (finalCompressedSize > MAX_PKZIP20_UINT32 || payloadOffset + finalCompressedSize > MAX_PKZIP20_UINT32) {
           throw new ZipLimitError(
@@ -1249,9 +1324,11 @@ export const writeZipFileFromEntries = async (
           finalCompressedSize,
           actualSize,
           nameBuf.length,
+          extraBuf.length,
         );
         await writeAllToHandle(archiveHandle, header, localHeaderOffset);
         await writeAllToHandle(archiveHandle, nameBuf, localHeaderOffset + 30);
+        await writeAllToHandle(archiveHandle, extraBuf, localHeaderOffset + 30 + nameBuf.length);
 
         if (useStored) {
           const copied = await streamFileIntoArchiveHandle(filePath, archiveHandle, payloadOffset, false);
@@ -1275,6 +1352,7 @@ export const writeZipFileFromEntries = async (
 
         records.push({
           nameBuf,
+          extraBuf,
           method: finalMethod,
           crc32: deflatedResult.crc32,
           compressedSize: finalCompressedSize,
@@ -1296,7 +1374,7 @@ export const writeZipFileFromEntries = async (
     const centralDirOffset = currentOffset;
     let centralDirSize = 0;
     for (const rec of records) {
-      centralDirSize += 46 + rec.nameBuf.length;
+      centralDirSize += 46 + rec.nameBuf.length + rec.extraBuf.length;
     }
 
     if (centralDirOffset > MAX_PKZIP20_UINT32 || centralDirSize > MAX_PKZIP20_UINT32) {
@@ -1412,6 +1490,8 @@ export const readZipIndexFromFile = async (
 
       const flags = cdBuf.readUInt16LE(cdPos + 8);
       const method = cdBuf.readUInt16LE(cdPos + 10);
+      const dosTime = cdBuf.readUInt16LE(cdPos + 12);
+      const dosDate = cdBuf.readUInt16LE(cdPos + 14);
       const expectedCrc32 = cdBuf.readUInt32LE(cdPos + 16);
       const compressedSize = cdBuf.readUInt32LE(cdPos + 20);
       const uncompressedSize = cdBuf.readUInt32LE(cdPos + 24);
@@ -1537,6 +1617,11 @@ export const readZipIndexFromFile = async (
         insertAndCheckPayloadRange(payloadRanges, dataOffset, dataEnd, normalizedName);
       }
 
+      const extraStart = cdPos + 46 + nameLen;
+      const cdExtraBuf = extraLen > 0 ? cdBuf.subarray(extraStart, extraStart + extraLen) : null;
+      const mtimeMs = (cdExtraBuf ? parseExtendedTimestampExtra(cdExtraBuf) : undefined)
+        ?? fromDosDateTime(dosDate, dosTime).getTime();
+
       entries.set(normalizedName, {
         name: normalizedName,
         method,
@@ -1544,6 +1629,7 @@ export const readZipIndexFromFile = async (
         compressedSize,
         uncompressedSize,
         dataOffset,
+        mtimeMs,
       });
       seenLowerNames.set(lowerKey, normalizedName);
       totalUncompressedBytes += uncompressedSize;
@@ -1719,6 +1805,10 @@ export const extractZipEntryToFile = async (
     await handle.close();
     handle = null;
     await renameFileWithRetry(tempPath, resolvedDest);
+    if (typeof meta.mtimeMs === 'number' && Number.isFinite(meta.mtimeMs) && meta.mtimeMs >= 0) {
+      const mtimeDate = new Date(meta.mtimeMs);
+      await fs.utimes(resolvedDest, mtimeDate, mtimeDate).catch(() => undefined);
+    }
   } catch (error) {
     if (handle) {
       await handle.close().catch(() => undefined);

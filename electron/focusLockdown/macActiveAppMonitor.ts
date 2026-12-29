@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
 import type { ForegroundAppInfo, NativeForegroundProbe } from './winActiveAppMonitor';
 
 const OSASCRIPT_TIMEOUT_MS = 1500;
@@ -13,6 +14,7 @@ export type OsascriptRunner = (args: readonly string[]) => Promise<string>;
 export interface MacActiveAppProbeDeps {
   runOsascript?: OsascriptRunner;
   now?: () => number;
+  monotonicNow?: () => number;
   platform?: NodeJS.Platform;
   onError?: (error: unknown) => void;
   backoffInitialMs?: number;
@@ -154,7 +156,9 @@ export const parseMacFrontmostOutput = (raw: string): ForegroundAppInfo | null =
 
 export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeForegroundProbe => {
   const runOsascript = deps?.runOsascript ?? defaultRunOsascript;
-  const now = deps?.now ?? (() => Date.now());
+  const wallNow = deps?.now ?? (() => Date.now());
+  // TM-29: 权限指数退避截止时间使用单调时钟，避免系统时钟回拨锁死探测
+  const monotonicNow = deps?.monotonicNow ?? (deps?.now ? wallNow : () => performance.now());
   const platform = deps?.platform ?? process.platform;
   const backoffInitialMs = Math.max(500, deps?.backoffInitialMs ?? PERMISSION_BACKOFF_INITIAL_MS);
   const backoffMaxMs = Math.max(backoffInitialMs, deps?.backoffMaxMs ?? PERMISSION_BACKOFF_MAX_MS);
@@ -175,7 +179,7 @@ export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeFor
       backoffMaxMs,
       backoffInitialMs * (2 ** (consecutivePermissionFailures - 1)),
     );
-    nextAllowedAttemptAtMs = now() + delayMs;
+    nextAllowedAttemptAtMs = monotonicNow() + delayMs;
 
     if (!permissionHintReported) {
       permissionHintReported = true;
@@ -191,7 +195,7 @@ export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeFor
   return {
     getForegroundApp: async () => {
       if (platform !== 'darwin') return null;
-      if (nextAllowedAttemptAtMs > 0 && now() < nextAllowedAttemptAtMs) {
+      if (nextAllowedAttemptAtMs > 0 && monotonicNow() < nextAllowedAttemptAtMs) {
         return null;
       }
       try {
@@ -209,7 +213,7 @@ export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeFor
 
     minimizeOrHideApp: async (app) => {
       if (platform !== 'darwin') return false;
-      if (nextAllowedAttemptAtMs > 0 && now() < nextAllowedAttemptAtMs) {
+      if (nextAllowedAttemptAtMs > 0 && monotonicNow() < nextAllowedAttemptAtMs) {
         return false;
       }
       const args = buildMacHideOsascriptArgs(app);

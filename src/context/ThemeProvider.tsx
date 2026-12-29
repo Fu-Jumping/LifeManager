@@ -35,6 +35,7 @@ import {
   resolveThemeAccentByTime,
 } from '../shared/startupTheme';
 import { formatLogicalDate } from '../utils/logicalDate';
+import { mergeSettings } from '../shared/settings';
 import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
@@ -56,7 +57,12 @@ export const syncDayjsStartOfWeek = (startOfWeek: 0 | 1): 0 | 1 => {
 const buildAntdLocale = (_startOfWeek: 0 | 1): Locale => ({
   ...zhCN,
   DatePicker: zhCN.DatePicker ? { ...zhCN.DatePicker } : undefined,
-  Calendar: zhCN.Calendar ? { ...zhCN.Calendar } : undefined,
+  Calendar: zhCN.Calendar
+    ? {
+        ...zhCN.Calendar,
+        ...(zhCN.Calendar.lang ? { lang: { ...zhCN.Calendar.lang } } : {}),
+      }
+    : undefined,
 });
 
 type InternalTempColorModeOverride = TempColorModeOverride & {
@@ -522,14 +528,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const handleDbUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail as { key?: string; value?: AppSettings } | undefined;
-      if (detail?.key === 'settings' && detail.value) {
-        const nextStartOfWeek = syncDayjsStartOfWeek(detail.value.schedule?.startOfWeek === 0 ? 0 : 1);
-        setStartOfWeek(nextStartOfWeek);
-        if (appearancePersistTimerRef.current !== null || appearancePersistInFlightRef.current) {
-          return;
-        }
-        syncFromSettings(detail.value);
+      if (detail?.key !== 'settings') {
+        return;
       }
+      const nextSettings = detail.value ?? mergeSettings();
+      const nextStartOfWeek = syncDayjsStartOfWeek(nextSettings.schedule?.startOfWeek === 0 ? 0 : 1);
+      setStartOfWeek(nextStartOfWeek);
+      if (appearancePersistTimerRef.current !== null || appearancePersistInFlightRef.current) {
+        return;
+      }
+      syncFromSettings(nextSettings);
     };
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
 
@@ -592,11 +600,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const timer = window.setInterval(syncClockAndScheduleOverride, CLOCK_POLL_INTERVAL_MS);
     window.addEventListener('focus', syncClockAndScheduleOverride);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    const unsubscribePowerResume = window.electronAPI?.onPowerResume?.(() => {
+      syncClockAndScheduleOverride();
+    });
 
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', syncClockAndScheduleOverride);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribePowerResume?.();
     };
   }, [colorModePref, themeTimeAuto, tempColorOverride, triggerThemeTransition, syncTempOverrideToMain]);
 

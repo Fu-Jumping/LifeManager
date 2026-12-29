@@ -925,4 +925,56 @@ describe('focus session command adapter', () => {
       log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', content: 123 as any },
     })).toThrow(/笔记内容/);
   });
+
+  it('TM-07: preserves exact startAtMs/endAtMs on single continuous session across dayStartHour and DST fall-back', async () => {
+    dbMock.data = {
+      ...createDbData(),
+      settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+    };
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    let idSeq = 0;
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `ms-${++idSeq}`,
+      now: () => '2026-12-28T05:00:00.000Z',
+    });
+
+    // 03:59:55 -> 04:01:10（实际前日 5 秒、当日 70 秒，共 1 分钟）应归属新逻辑日 2026-12-27
+    const startMs = new Date(2026, 11, 27, 3, 59, 55).getTime();
+    const endMs = new Date(2026, 11, 27, 4, 1, 10).getTime();
+    await commands.addFocusSession({
+      date: '2026-12-27',
+      startTime: '03:59',
+      endTime: '04:01',
+      duration: 1,
+      tag: '跨换日点精确归属',
+      startAtMs: startMs,
+      endAtMs: endMs,
+    });
+
+    expect(dbMock.data.focusLogs).toHaveLength(1);
+    expect(dbMock.data.focusLogs[0]).toMatchObject({
+      date: '2026-12-27',
+      duration: 1,
+    });
+    expect((dbMock.data.focusLogs[0] as unknown as Record<string, unknown>).startAtMs).toBeUndefined();
+    expect((dbMock.data.focusLogs[0] as unknown as Record<string, unknown>).endAtMs).toBeUndefined();
+
+    // 夏令时回拨模拟：startTime 01:30、endTime 01:20，但毫秒差为真实 50 分钟，不拆出次日假记录
+    dbMock.data.focusLogs = [];
+    const fallBackStart = new Date(2026, 10, 1, 1, 30, 0).getTime();
+    const fallBackEnd = fallBackStart + 50 * 60_000;
+    await commands.addFocusSession({
+      date: '2026-11-01',
+      startTime: '01:30',
+      endTime: '01:20',
+      duration: 50,
+      tag: '回拨连续专注',
+      startAtMs: fallBackStart,
+      endAtMs: fallBackEnd,
+    });
+    expect(dbMock.data.focusLogs).toHaveLength(1);
+    expect(dbMock.data.focusLogs[0]).toMatchObject({
+      duration: 50,
+    });
+  });
 });

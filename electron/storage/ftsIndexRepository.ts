@@ -81,6 +81,7 @@ interface RecordDocCandidate {
   recordKey: string;
   sourceType: FtsRecordSourceType;
   recordDate: string;
+  recordEndDate: string;
   title: string;
   rawText: string;
   contentHash: string;
@@ -279,6 +280,7 @@ const collectRecordCandidates = (
         recordKey: `journal:${recordDate}`,
         sourceType: 'journal',
         recordDate,
+        recordEndDate: recordDate,
         title,
         rawText,
         contentHash: sha256(['journal', recordDate, title, rawText]),
@@ -297,6 +299,7 @@ const collectRecordCandidates = (
         recordKey: `task:${task.id}`,
         sourceType: 'task',
         recordDate,
+        recordEndDate: recordDate,
         title,
         rawText,
         contentHash: sha256(['task', recordDate, title, rawText]),
@@ -310,14 +313,16 @@ const collectRecordCandidates = (
       const rawText = extractWeeklyReviewRawText(review);
       if (rawText.length === 0) continue;
       const recordDate = review.startDate ?? '';
+      const recordEndDate = review.endDate || recordDate;
       const title = `周复盘 ${review.startDate} ~ ${review.endDate}`;
       docs.push({
         recordKey: `weeklyReview:${review.id}`,
         sourceType: 'weeklyReview',
         recordDate,
+        recordEndDate,
         title,
         rawText,
-        contentHash: sha256(['weeklyReview', recordDate, title, rawText]),
+        contentHash: sha256(['weeklyReview', recordDate, recordEndDate, title, rawText]),
       });
     }
   }
@@ -328,14 +333,16 @@ const collectRecordCandidates = (
       const rawText = extractReflectionLetterRawText(letter);
       if (rawText.length === 0) continue;
       const recordDate = letter.weekStart ?? '';
+      const recordEndDate = letter.weekEnd || recordDate;
       const title = `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`;
       docs.push({
         recordKey: `reflectionLetter:${letter.id}`,
         sourceType: 'reflectionLetter',
         recordDate,
+        recordEndDate,
         title,
         rawText,
-        contentHash: sha256(['reflectionLetter', recordDate, title, rawText]),
+        contentHash: sha256(['reflectionLetter', recordDate, recordEndDate, title, rawText]),
       });
     }
   }
@@ -584,6 +591,101 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     return notesHasTagsJsonCache === true;
   };
 
+  let recordRangesAvailableCache: boolean | null = null;
+  let upsertRecordRangeStmtCache: Database.Statement | null = null;
+  let deleteRecordRangeStmtCache: Database.Statement | null = null;
+
+  const ensureRecordRangesTable = (): boolean => {
+    if (recordRangesAvailableCache === true) {
+      return true;
+    }
+    try {
+      const exists = Boolean(
+        db
+          .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fts_record_ranges' LIMIT 1`)
+          .get(),
+      );
+      if (exists) {
+        recordRangesAvailableCache = true;
+        return true;
+      }
+      if (db.readonly) {
+        recordRangesAvailableCache = false;
+        return false;
+      }
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS "fts_record_ranges" (
+          record_key TEXT PRIMARY KEY,
+          source_type TEXT NOT NULL,
+          record_date TEXT NOT NULL,
+          record_end_date TEXT NOT NULL
+        )
+      `).run();
+      const upsertStmt = db.prepare(`
+        INSERT OR REPLACE INTO "fts_record_ranges" (
+          record_key, source_type, record_date, record_end_date
+        ) VALUES (?, ?, ?, ?)
+      `);
+      // 平滑回填既有老库中周复盘与回顾信的区间终点，避免未再次 sync 前后半周漏查。
+      const backfill = db.transaction(() => {
+        if (tableExists('weeklyReviews')) {
+          const rows = db.prepare('SELECT payload FROM "weeklyReviews"').all() as Array<{ payload: string }>;
+          for (const row of rows) {
+            try {
+              const review = JSON.parse(row.payload) as WeeklyReview;
+              if (!review || review.deletedAt || !review.id) continue;
+              const startDate = review.startDate ?? '';
+              const endDate = review.endDate || startDate;
+              upsertStmt.run(`weeklyReview:${review.id}`, 'weeklyReview', startDate, endDate);
+            } catch {
+              // ignore malformed payload during backfill
+            }
+          }
+        }
+        if (tableExists('reflectionLetters')) {
+          const rows = db.prepare('SELECT payload FROM "reflectionLetters"').all() as Array<{ payload: string }>;
+          for (const row of rows) {
+            try {
+              const letter = JSON.parse(row.payload) as ReflectionLetter;
+              if (!letter || letter.deletedAt || !letter.id) continue;
+              const startDate = letter.weekStart ?? '';
+              const endDate = letter.weekEnd || startDate;
+              upsertStmt.run(`reflectionLetter:${letter.id}`, 'reflectionLetter', startDate, endDate);
+            } catch {
+              // ignore malformed payload during backfill
+            }
+          }
+        }
+      });
+      backfill();
+      recordRangesAvailableCache = true;
+      return true;
+    } catch {
+      recordRangesAvailableCache = false;
+      return false;
+    }
+  };
+
+  const getUpsertRecordRangeStmt = (): Database.Statement => {
+    if (!upsertRecordRangeStmtCache) {
+      upsertRecordRangeStmtCache = db.prepare(`
+        INSERT OR REPLACE INTO "fts_record_ranges" (
+          record_key, source_type, record_date, record_end_date
+        ) VALUES (?, ?, ?, ?)
+      `);
+    }
+    return upsertRecordRangeStmtCache;
+  };
+
+  const getDeleteRecordRangeStmt = (): Database.Statement => {
+    if (!deleteRecordRangeStmtCache) {
+      deleteRecordRangeStmtCache = db.prepare(
+        'DELETE FROM "fts_record_ranges" WHERE record_key = ?',
+      );
+    }
+    return deleteRecordRangeStmtCache;
+  };
+
   let selectExistingRecordsStmtCache: Database.Statement | null = null;
   let deleteRecordByRowIdStmtCache: Database.Statement | null = null;
   let insertRecordStmtCache: Database.Statement | null = null;
@@ -815,6 +917,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       let updated = 0;
       let skipped = 0;
       let deleted = 0;
+      const hasRangesTable = ensureRecordRangesTable();
 
       for (const candidate of candidates) {
         setLruCacheEntry(recordRawCache, candidate.recordKey, candidate.rawText);
@@ -823,6 +926,14 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         if (existingList && existingList.length > 0) {
           existingByKey.delete(candidate.recordKey);
           if (existingList.length === 1 && existingList[0]!.content_hash === candidate.contentHash) {
+            if (hasRangesTable && !db.readonly) {
+              getUpsertRecordRangeStmt().run(
+                candidate.recordKey,
+                candidate.sourceType,
+                candidate.recordDate,
+                candidate.recordEndDate,
+              );
+            }
             skipped += 1;
             continue;
           }
@@ -830,9 +941,25 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             getDeleteRecordByRowIdStmt().run(existingRow.rowid);
           }
           runInsertRecord(finalizeRecordDoc(candidate));
+          if (hasRangesTable && !db.readonly) {
+            getUpsertRecordRangeStmt().run(
+              candidate.recordKey,
+              candidate.sourceType,
+              candidate.recordDate,
+              candidate.recordEndDate,
+            );
+          }
           updated += 1;
         } else {
           runInsertRecord(finalizeRecordDoc(candidate));
+          if (hasRangesTable && !db.readonly) {
+            getUpsertRecordRangeStmt().run(
+              candidate.recordKey,
+              candidate.sourceType,
+              candidate.recordDate,
+              candidate.recordEndDate,
+            );
+          }
           inserted += 1;
         }
       }
@@ -841,6 +968,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         for (const staleRow of staleRows) {
           getDeleteRecordByRowIdStmt().run(staleRow.rowid);
           deleted += 1;
+        }
+        if (hasRangesTable && !db.readonly) {
+          getDeleteRecordRangeStmt().run(staleKey);
         }
         recordRawCache.delete(staleKey);
       }
@@ -1023,8 +1153,14 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       params.push(...options.sourceTypes);
     }
 
+    const hasRangesTable = ensureRecordRangesTable();
     if (typeof options.startDate === 'string' && options.startDate.trim().length > 0) {
-      clauses.push(`record_date != '' AND record_date >= ?`);
+      if (hasRangesTable) {
+        const endExpr = `COALESCE((SELECT r.record_end_date FROM "fts_record_ranges" AS r WHERE r.record_key = fts_records.record_key AND r.record_end_date != ''), fts_records.record_date)`;
+        clauses.push(`${endExpr} != '' AND ${endExpr} >= ?`);
+      } else {
+        clauses.push(`record_date != '' AND record_date >= ?`);
+      }
       params.push(options.startDate.trim());
     }
 
@@ -1101,8 +1237,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         ? options.endDate.trim()
         : null;
 
-    const matchesDateFilter = (recordDate: string): boolean => {
-      if (startDate && (!recordDate || recordDate < startDate)) return false;
+    const matchesDateFilter = (recordDate: string, recordEndDate = recordDate): boolean => {
+      const effectiveEnd = recordEndDate || recordDate;
+      if (startDate && (!effectiveEnd || effectiveEnd < startDate)) return false;
       if (endDate && (!recordDate || recordDate > endDate)) return false;
       return true;
     };
@@ -1116,9 +1253,10 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       recordDate: string,
       title: string,
       rawText: string,
+      recordEndDate = recordDate,
     ): void => {
       if (localSeen.has(recordKey)) return;
-      if (!matchesDateFilter(recordDate)) return;
+      if (!matchesDateFilter(recordDate, recordEndDate)) return;
       if (!matchesFallbackTerms(`${title}\n${rawText}`, requireAllTerms, fallbackTerms, likeChunkGroups)) {
         return;
       }
@@ -1207,8 +1345,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             const rawText = extractWeeklyReviewRawText(review);
             if (rawText.length === 0) continue;
             const recordDate = review.startDate ?? '';
+            const recordEndDate = review.endDate || recordDate;
             const title = `周复盘 ${review.startDate} ~ ${review.endDate}`;
-            pushCandidate(`weeklyReview:${review.id}`, 'weeklyReview', recordDate, title, rawText);
+            pushCandidate(`weeklyReview:${review.id}`, 'weeklyReview', recordDate, title, rawText, recordEndDate);
           } catch {
             // Skip malformed row payload.
           }
@@ -1230,6 +1369,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             const rawText = extractReflectionLetterRawText(letter);
             if (rawText.length === 0) continue;
             const recordDate = letter.weekStart ?? '';
+            const recordEndDate = letter.weekEnd || recordDate;
             const title = `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`;
             pushCandidate(
               `reflectionLetter:${letter.id}`,
@@ -1237,6 +1377,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
               recordDate,
               title,
               rawText,
+              recordEndDate,
             );
           } catch {
             // Skip malformed row payload.

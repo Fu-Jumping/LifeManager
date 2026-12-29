@@ -1348,6 +1348,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
               open={!!selectedTaskForDetail}
               task={selectedTaskForDetail}
               todayDate={currentDate}
+              dayStartHour={appSettings?.schedule?.dayStartHour}
               onClose={() => setSelectedTaskForDetail(null)}
               onEdit={(task) => {
                 setSelectedTaskForDetail(null);

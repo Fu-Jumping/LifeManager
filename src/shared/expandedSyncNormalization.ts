@@ -1,5 +1,5 @@
 import { mergeWaterRecords, normalizeDailyWaterRecord } from '../commands/waterModel';
-import { isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
+import { buildLocalDate, isValidCalendarDate, resolveLogicalDateTime } from '../utils/logicalDate';
 import {
   sanitizeSleepDurationMinutes,
   sanitizeSleepLatencyForDuration,
@@ -120,19 +120,22 @@ const toDateTimeIso = (
   date: string | undefined,
   time: string | undefined,
   fallback: string,
+  dayStartHour = 0,
 ): string => {
   if (!isNonEmptyString(date) || !isValidCalendarDate(date.trim())) {
     return fallback;
   }
 
-  const parsedTime = isNonEmptyString(time)
-    ? parseHourMinute(time.trim(), { allow24: false })
-    : null;
-  const hour = parsedTime?.hour ?? 0;
-  const minute = parsedTime?.minute ?? 0;
-  const [year, month, day] = date.trim().split('-').map(Number);
+  const trimmedDate = date.trim();
+  if (isNonEmptyString(time)) {
+    const resolved = resolveLogicalDateTime(trimmedDate, time.trim(), dayStartHour, 'logical');
+    if (resolved.isValid()) {
+      return resolved.toDate().toISOString();
+    }
+  }
+  const [year, month, day] = trimmedDate.split('-').map(Number);
 
-  return new Date(year, month - 1, day, hour, minute, 0, 0).toISOString();
+  return buildLocalDate(year, month - 1, day, 0, 0, 0, 0).toISOString();
 };
 
 const normalizeCourse = (course: Partial<Course>): Course => {
@@ -290,10 +293,10 @@ export const normalizeDietCost = (value: unknown): number | undefined => {
   return Math.min(MAX_DIET_COST, Math.round(value * 100) / 100);
 };
 
-const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
+const normalizeDietRecord = (record: Partial<DietRecord>, dayStartHour = 0): DietRecord => {
   const createdAt =
     record.createdAt ??
-    toDateTimeIso(record.date, record.time, toDayStartIso(record.date));
+    toDateTimeIso(record.date, record.time, toDayStartIso(record.date), dayStartHour);
   return omitUndefinedFields({
     id: normalizeEntityId(record.id) ?? '',
     date: record.date ?? '1970-01-01',
@@ -344,7 +347,9 @@ const normalizeDietFavorite = (
 export const normalizeExpandedSyncCollections = (
   snapshot: Partial<DBData>,
   defaultWaterGoal = 2000,
+  dayStartHour?: number,
 ): Pick<DBData, ExpandedSyncCollectionKey> => {
+  const effectiveDayStartHour = dayStartHour ?? snapshot.settings?.schedule?.dayStartHour ?? 0;
   const normalizedWaterRaw = Array.isArray(snapshot.waterRecords)
     ? snapshot.waterRecords
         .filter(isPlainRecord)
@@ -398,7 +403,7 @@ export const normalizeExpandedSyncCollections = (
     dietRecords: deduplicateIds(
       'diet',
       Array.isArray(snapshot.dietRecords)
-        ? snapshot.dietRecords.filter(isPlainRecord).map((record) => normalizeDietRecord(record as Partial<DietRecord>))
+        ? snapshot.dietRecords.filter(isPlainRecord).map((record) => normalizeDietRecord(record as Partial<DietRecord>, effectiveDayStartHour))
         : [],
     ),
     dietFavorites: deduplicateIds(

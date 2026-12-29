@@ -4,17 +4,26 @@ const rule = params.get('rule') || '';
 const label = params.get('label') || '专注进行中';
 const rawRemainingParam = params.get('remainingSeconds');
 const rawDisplayTimeParam = params.get('displayTime') || '';
+const rawFocusModeParam = params.get('focusMode') || '';
+const rawFocusStatusParam = params.get('focusStatus') || '';
 
 const focusLabelEl = document.getElementById('focus-label');
 const reasonTextEl = document.getElementById('reason-text');
 const ruleRowEl = document.getElementById('rule-row');
 const ruleValueEl = document.getElementById('rule-value');
 const countdownBoxEl = document.getElementById('countdown-box');
+const countdownLabelEl = document.getElementById('countdown-label');
 const countdownValueEl = document.getElementById('countdown-value');
 
-const formatCountdown = (totalSeconds) => {
+const getMonotonicMs = () => (
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+);
+
+const formatDuration = (totalSeconds, isStopwatch = false) => {
   const safe = Math.max(0, Math.floor(totalSeconds));
-  if (safe <= 0) {
+  if (!isStopwatch && safe <= 0) {
     return '本轮即将完成';
   }
   const hours = Math.floor(safe / 3600);
@@ -42,7 +51,7 @@ const parseDisplayTimeSeconds = (displayTime) => {
   return null;
 };
 
-const parseInitialRemainingSeconds = () => {
+const parseInitialTimerSeconds = () => {
   if (rawRemainingParam !== null && rawRemainingParam.trim() !== '') {
     const parsed = Number(rawRemainingParam);
     if (Number.isFinite(parsed) && parsed >= 0) {
@@ -52,7 +61,7 @@ const parseInitialRemainingSeconds = () => {
   return parseDisplayTimeSeconds(rawDisplayTimeParam);
 };
 
-let countdownTargetEndMs = null;
+let activeTimer = null;
 let countdownTimerId = null;
 
 const stopCountdownTimer = () => {
@@ -62,34 +71,80 @@ const stopCountdownTimer = () => {
   }
 };
 
-const renderCountdownTick = () => {
-  if (!countdownBoxEl || !countdownValueEl || countdownTargetEndMs === null) {
+const renderTimerTick = () => {
+  if (!countdownBoxEl || !countdownValueEl || !activeTimer) {
     return;
   }
-  const remaining = Math.max(0, Math.ceil((countdownTargetEndMs - Date.now()) / 1000));
+  const isStopwatch = activeTimer.focusMode === 'stopwatch';
+  const isPaused = activeTimer.focusStatus === 'paused';
+  const elapsedSec = isPaused
+    ? 0
+    : Math.max(0, Math.floor((getMonotonicMs() - activeTimer.anchorMonoMs) / 1000));
+
   countdownBoxEl.hidden = false;
-  countdownValueEl.textContent = formatCountdown(remaining);
+  if (isPaused) {
+    if (countdownLabelEl) {
+      countdownLabelEl.textContent = '专注已暂停';
+    }
+    countdownValueEl.textContent = `${formatDuration(activeTimer.baseSeconds, true)}（已暂停）`;
+    stopCountdownTimer();
+    return;
+  }
+
+  if (isStopwatch) {
+    if (countdownLabelEl) {
+      countdownLabelEl.textContent = '本轮已专注时间';
+    }
+    countdownValueEl.textContent = formatDuration(activeTimer.baseSeconds + elapsedSec, true);
+    return;
+  }
+
+  if (countdownLabelEl) {
+    countdownLabelEl.textContent = '本轮剩余专注时间';
+  }
+  const remaining = Math.max(0, activeTimer.baseSeconds - elapsedSec);
+  countdownValueEl.textContent = formatDuration(remaining, false);
   if (remaining <= 0) {
     stopCountdownTimer();
   }
 };
 
-const startCountdownFromSeconds = (seconds) => {
+const startTimerDisplay = (seconds, focusMode, focusStatus) => {
   if (!countdownBoxEl || !countdownValueEl) return;
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return;
-  countdownTargetEndMs = Date.now() + Math.floor(seconds) * 1000;
-  renderCountdownTick();
+  activeTimer = {
+    baseSeconds: Math.floor(seconds),
+    anchorMonoMs: getMonotonicMs(),
+    focusMode: focusMode || '',
+    focusStatus: focusStatus || 'running',
+  };
+  renderTimerTick();
   stopCountdownTimer();
-  if (Math.floor(seconds) > 0) {
-    countdownTimerId = window.setInterval(renderCountdownTick, 1000);
+  const shouldTick = activeTimer.focusStatus !== 'paused'
+    && (activeTimer.focusMode === 'stopwatch' || activeTimer.baseSeconds > 0);
+  if (shouldTick) {
+    countdownTimerId = window.setInterval(renderTimerTick, 1000);
+  }
+};
+
+const renderFallbackFromUrlParams = () => {
+  const initialSeconds = parseInitialTimerSeconds();
+  if (initialSeconds !== null) {
+    startTimerDisplay(initialSeconds, rawFocusModeParam, rawFocusStatusParam || 'running');
+  } else if (rawDisplayTimeParam.trim() && countdownBoxEl && countdownValueEl) {
+    countdownBoxEl.hidden = false;
+    if (countdownLabelEl) {
+      countdownLabelEl.textContent = rawFocusModeParam === 'stopwatch' ? '本轮已专注时间' : '本轮剩余专注时间';
+    }
+    countdownValueEl.textContent = rawDisplayTimeParam.trim();
   }
 };
 
 const applyLiveGuardStatus = (status) => {
-  if (!status || typeof status !== 'object') return;
+  if (!status || typeof status !== 'object') return false;
   if (status.enforcing === false) {
     stopCountdownTimer();
-    countdownTargetEndMs = null;
+    activeTimer = null;
     if (focusLabelEl) {
       focusLabelEl.textContent = '专注锁定已解除';
     }
@@ -98,25 +153,35 @@ const applyLiveGuardStatus = (status) => {
     }
     if (countdownBoxEl && countdownValueEl) {
       countdownBoxEl.hidden = false;
+      if (countdownLabelEl) {
+        countdownLabelEl.textContent = '专注状态';
+      }
       countdownValueEl.textContent = '已解除';
     }
-    return;
+    return true;
   }
   if (typeof status.focusLabel === 'string' && status.focusLabel.trim() && focusLabelEl) {
     focusLabelEl.textContent = status.focusLabel.trim();
   }
-  if (!status.enforcing) return;
+  if (!status.enforcing) return false;
   let baseSeconds = null;
   if (typeof status.remainingSeconds === 'number' && Number.isFinite(status.remainingSeconds) && status.remainingSeconds >= 0) {
     baseSeconds = status.remainingSeconds;
   } else if (typeof status.displayTime === 'string') {
     baseSeconds = parseDisplayTimeSeconds(status.displayTime);
   }
-  if (baseSeconds === null) return;
-  const elapsedSec = typeof status.updatedAtMs === 'number' && Number.isFinite(status.updatedAtMs)
+  if (baseSeconds === null) return false;
+
+  const focusMode = typeof status.focusMode === 'string' ? status.focusMode : '';
+  const focusStatus = typeof status.focusStatus === 'string' ? status.focusStatus : 'running';
+  const elapsedSec = focusStatus !== 'paused' && typeof status.updatedAtMs === 'number' && Number.isFinite(status.updatedAtMs)
     ? Math.max(0, Math.floor((Date.now() - status.updatedAtMs) / 1000))
     : 0;
-  startCountdownFromSeconds(Math.max(0, baseSeconds - elapsedSec));
+  const adjustedSeconds = focusMode === 'stopwatch'
+    ? Math.max(0, Math.floor(baseSeconds) + elapsedSec)
+    : Math.max(0, Math.floor(baseSeconds) - elapsedSec);
+  startTimerDisplay(adjustedSeconds, focusMode, focusStatus);
+  return true;
 };
 
 if (focusLabelEl) {
@@ -138,28 +203,38 @@ if (mode === 'whitelist') {
   ruleRowEl.style.display = 'none';
 }
 
-const initialRemaining = parseInitialRemainingSeconds();
-if (initialRemaining !== null) {
-  startCountdownFromSeconds(initialRemaining);
-} else if (rawDisplayTimeParam.trim() && countdownBoxEl && countdownValueEl) {
-  countdownBoxEl.hidden = false;
-  countdownValueEl.textContent = rawDisplayTimeParam.trim();
-}
-
-// 同步扩展最新倒计时（修正 DNR 缓存重定向 URL 中较早写入的倒计时）
+// TM-66: 优先异步读取最新 guardStatus 后渲染首帧，仅在无扩展环境或存储为空时回退 URL 参数，避免闪跳陈旧值
+let hasLiveStatusApplied = false;
 if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
   try {
     void Promise.resolve(chrome.storage.local.get(['guardStatus']))
-      .then((res) => applyLiveGuardStatus(res?.guardStatus))
-      .catch(() => undefined);
+      .then((res) => {
+        if (!hasLiveStatusApplied) {
+          const applied = applyLiveGuardStatus(res?.guardStatus);
+          if (applied) {
+            hasLiveStatusApplied = true;
+          } else {
+            renderFallbackFromUrlParams();
+          }
+        }
+      })
+      .catch(() => {
+        if (!hasLiveStatusApplied) {
+          renderFallbackFromUrlParams();
+        }
+      });
     chrome.storage.onChanged?.addListener?.((changes, areaName) => {
       if (areaName === 'local' && changes.guardStatus?.newValue) {
-        applyLiveGuardStatus(changes.guardStatus.newValue);
+        if (applyLiveGuardStatus(changes.guardStatus.newValue)) {
+          hasLiveStatusApplied = true;
+        }
       }
     });
   } catch {
-    // 非扩展环境或受限上下文下退回纯 URL 参数本地倒计时
+    renderFallbackFromUrlParams();
   }
+} else {
+  renderFallbackFromUrlParams();
 }
 
 document.getElementById('btn-back')?.addEventListener('click', () => {

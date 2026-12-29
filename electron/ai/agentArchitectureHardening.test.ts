@@ -801,7 +801,8 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
       );
       expect(commitRes.kind).toBe('ok');
       const commits = memoryRepo.searchMemories({ memoryTypes: ['procedural'], domain: 'commitment', limit: 10 });
-      expect(commits[0]?.validTo).toContain('23:59:59.999');
+      // TM-38: validTo 已由 agentMemoryRepository 归一化为 UTC ISO（2026-12-28 23:59:59.999+08:00 === 2026-12-28T15:59:59.999Z）
+      expect(commits[0]?.validTo).toBe(new Date('2026-12-28T23:59:59.999').toISOString());
 
       memoryRepo.upsertProfileField({
         fieldKey: 'secret_custom_key',

@@ -314,4 +314,92 @@ describe('focusLogForm', () => {
       duration: 270,
     });
   });
+
+  it('TM-06: respects allowCrossMidnight and advances 00:00 under dayStartHour=0 when only endTime is provided', () => {
+    const crossMidnightEndOnly = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-01',
+        endTime: '00:30',
+        duration: 60,
+        tag: '跨午夜结束补录',
+        allowCrossMidnight: true,
+      },
+      { dayStartHour: 0, dateKind: 'logical' },
+    );
+    expect(crossMidnightEndOnly).toMatchObject({
+      date: '2026-04-01',
+      startTime: '23:30',
+      endTime: '00:30',
+      duration: 60,
+    });
+
+    const zeroBoundaryEndOnly = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-01',
+        endTime: '00:00',
+        duration: 60,
+        tag: '零点结束补录',
+      },
+      { dayStartHour: 0, dateKind: 'logical' },
+    );
+    expect(zeroBoundaryEndOnly).toMatchObject({
+      date: '2026-04-01',
+      startTime: '23:00',
+      endTime: '00:00',
+      duration: 60,
+    });
+  });
+
+  it('TM-33: treats 24-hour full-day slices (startTime === endTime) as +1 day for conflicts and future checks', () => {
+    const fullDaySlice = {
+      id: 'slice-24h',
+      date: '2026-04-10',
+      startTime: '04:00',
+      endTime: '04:00',
+      duration: 1440,
+      tag: '全天切片',
+    };
+    const draft = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-10',
+        startTime: '10:00',
+        endTime: '11:00',
+        duration: 60,
+        tag: '重叠测试',
+      },
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+    expect(findFocusLogConflicts(draft, [fullDaySlice], { dayStartHour: 4 }).map((item) => item.id)).toEqual([
+      'slice-24h',
+    ]);
+    expect(
+      isFocusLogDraftInFuture(fullDaySlice, dayjs('2026-04-10T12:00:00'), { dayStartHour: 4, dateKind: 'logical' }),
+    ).toBe(true);
+    expect(
+      isFocusLogDraftInFuture(fullDaySlice, dayjs('2026-04-11T05:00:00'), { dayStartHour: 4, dateKind: 'logical' }),
+    ).toBe(false);
+  });
+
+  it('TM-10: validates DST gap on the final resolved calendar date after cross-midnight/boundary shift', () => {
+    // 非 DST 缺口时区仍需验证 23:00 -> 24:00 及跨日顺序不误判
+    const to24 = resolveFocusFormTimeRange({
+      date: '2026-03-08',
+      startTime: '23:00',
+      endTime: '24:00',
+      allowCrossMidnight: false,
+      dayStartHour: 0,
+      dateKind: 'logical',
+    });
+    expect(to24).toMatchObject({ ok: true, durationMinutes: 60 });
+
+    const crossNextDay = resolveFocusFormTimeRange({
+      date: '2026-03-08',
+      startTime: '23:00',
+      endTime: '02:00',
+      allowCrossMidnight: true,
+      dayStartHour: 0,
+      dateKind: 'logical',
+    });
+    expect(crossNextDay).toMatchObject({ ok: true, durationMinutes: 180 });
+  });
 });

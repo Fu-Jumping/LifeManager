@@ -164,7 +164,7 @@ export interface FocusLockExtensionExportResult {
 }
 
 export const FOCUS_LOCK_PREFERRED_BRIDGE_PORTS = [47831, 47832, 47833, 47834, 47835] as const;
-export const FOCUS_LOCK_EXTENSION_HEARTBEAT_TIMEOUT_MS = 15_000;
+export const FOCUS_LOCK_EXTENSION_HEARTBEAT_TIMEOUT_MS = 45_000;
 export const FOCUS_LOCK_MAX_RULES = 200;
 export const FOCUS_LOCK_MAX_EARLY_EXIT_LOGS = 50;
 

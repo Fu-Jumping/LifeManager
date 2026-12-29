@@ -390,6 +390,54 @@ export const purgeExpiredDeletedTasks = (
   return purgedCount > 0 ? { tasks: kept, purgedCount } : { tasks, purgedCount: 0 };
 };
 
+export const purgeExpiredDeletedTasksInMainDB = async (
+  nowMs = Date.now(),
+  retentionMs = RECYCLE_BIN_RETENTION_MS,
+): Promise<number> => {
+  if (!db) {
+    return 0;
+  }
+  return mutateMainDB(
+    (draft) => {
+      const purged = purgeExpiredDeletedTasks(draft.tasks, nowMs, retentionMs);
+      if (purged.purgedCount === 0) {
+        return { changedKeys: [], result: 0 };
+      }
+      const cleanedDependents = cleanupOrphanedTaskDependentsInCollections({
+        remainingTaskIds: new Set(purged.tasks.map((task) => task.id)),
+        progressRecords: draft.progressRecords ?? [],
+        taskOccurrences: draft.taskOccurrences ?? [],
+        courses: draft.courses ?? [],
+        focusLogs: draft.focusLogs ?? [],
+        tasks: purged.tasks,
+      });
+      const changedKeys: Array<keyof DBData> = ['tasks'];
+      draft.tasks = cleanedDependents.tasksChanged ? cleanedDependents.tasks : purged.tasks;
+      if (cleanedDependents.progressRecordsChanged) {
+        draft.progressRecords = cleanedDependents.progressRecords;
+        changedKeys.push('progressRecords');
+      }
+      if (cleanedDependents.taskOccurrencesChanged) {
+        draft.taskOccurrences = cleanedDependents.taskOccurrences;
+        changedKeys.push('taskOccurrences');
+      }
+      if (cleanedDependents.coursesChanged) {
+        draft.courses = cleanedDependents.courses;
+        changedKeys.push('courses');
+      }
+      if (cleanedDependents.focusLogsChanged) {
+        draft.focusLogs = cleanedDependents.focusLogs;
+        changedKeys.push('focusLogs');
+      }
+      return { changedKeys, result: purged.purgedCount };
+    },
+    {
+      channel: 'db:purge-expired-deleted-tasks',
+      bypassExternalWriteLeaseGuard: true,
+    },
+  );
+};
+
 const sanitizeTaskProgressConfig = (
   progressConfig: Task['progressConfig'],
 ): { progressConfig: Task['progressConfig']; changed: boolean } => {

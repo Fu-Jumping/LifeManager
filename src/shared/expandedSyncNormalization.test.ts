@@ -285,4 +285,38 @@ describe('expandedSyncNormalization optional field stability', () => {
     expect(normalized.dietRecords[2]).not.toHaveProperty('calories');
     expect(normalized.dietRecords[3]).not.toHaveProperty('calories');
   });
+
+  it('respects dayStartHour and avoids 1900 year offset when backfilling missing diet createdAt (TM-69)', () => {
+    const earlyMorning = normalizeExpandedSyncCollections(
+      {
+        settings: { schedule: { dayStartHour: 4 } } as any,
+        dietRecords: [
+          {
+            id: 'diet-late-snack',
+            date: '2026-04-10',
+            time: '01:30',
+            type: 'snack',
+            name: '夜宵',
+            tags: [],
+          },
+          {
+            id: 'diet-low-year',
+            date: '0050-05-01',
+            time: '08:00',
+            type: 'breakfast',
+            name: '历史边界',
+            tags: [],
+          },
+        ],
+      } as any,
+    );
+
+    expect(earlyMorning.dietRecords[0]?.createdAt).toBe(
+      new Date(2026, 3, 11, 1, 30, 0, 0).toISOString(),
+    );
+    const lowYearDate = new Date(0);
+    lowYearDate.setFullYear(50, 4, 1);
+    lowYearDate.setHours(8, 0, 0, 0);
+    expect(earlyMorning.dietRecords[1]?.createdAt).toBe(lowYearDate.toISOString());
+  });
 });

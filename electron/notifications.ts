@@ -1,5 +1,11 @@
 import * as electron from 'electron';
 import type { FocusCycleState } from '../src/shared/focusSessionTypes';
+import {
+  formatLogicalDate,
+  normalizeDayStartHour,
+  parseHourMinute as parseClockHourMinute,
+  resolveLogicalDateTime,
+} from '../src/utils/logicalDate';
 
 const { Notification } = electron;
 
@@ -18,6 +24,9 @@ type NotificationSettings = {
 
 type SettingsShape = {
   notifications?: NotificationSettings;
+  schedule?: {
+    dayStartHour?: number;
+  };
 };
 
 type FocusSessionReminderPayload = {
@@ -45,6 +54,8 @@ type NotificationManagerOptions = {
   now?: () => Date;
   setIntervalFn?: typeof setInterval;
   clearIntervalFn?: typeof clearInterval;
+  getPersistedDailySummaryKey?: () => string | null | undefined;
+  setPersistedDailySummaryKey?: (key: string) => void;
 };
 
 type NotificationPayload = {
@@ -56,28 +67,16 @@ type NotificationPayload = {
 const DAILY_TICK_MS = 30 * 1000;
 const DEFAULT_FOCUS_REMINDER_INTERVAL_MINUTES = 120;
 
-const toDateKey = (date: Date): string => {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const HH_MM_RE = /^(\d{1,2}):(\d{2})$/;
-
-const parseHourMinute = (raw?: string): { hour: number; minute: number; normalized: string } | null => {
+const parseNotificationHourMinute = (raw?: string): { hour: number; minute: number; normalized: string } | null => {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  const match = HH_MM_RE.exec(trimmed);
-  if (!match) return null;
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  if (!/^\d{1,2}:\d{2}$/.test(trimmed)) return null;
+  const parsed = parseClockHourMinute(trimmed, { allow24: false });
+  if (!parsed) return null;
   return {
-    hour,
-    minute,
-    normalized: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+    hour: parsed.hour,
+    minute: parsed.minute,
+    normalized: `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`,
   };
 };
 
@@ -86,7 +85,10 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   const setIntervalFn = options.setIntervalFn ?? setInterval;
   const clearIntervalFn = options.clearIntervalFn ?? clearInterval;
 
-  let lastDailySummaryKey: string | null = null;
+  let lastDailySummaryKey: string | null = (() => {
+    const persisted = options.getPersistedDailySummaryKey?.();
+    return typeof persisted === 'string' && persisted.length > 0 ? persisted : null;
+  })();
   let dailyTimer: ReturnType<typeof setInterval> | null = null;
   let lastFocusReminderKey: string | null = null;
   let lastCycleReminderIndex = 0;
@@ -141,26 +143,36 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     const targetTime = settings?.notifications?.dailySummary?.time ?? '21:00';
     if (!enabled) return;
 
-    const parsedTarget = parseHourMinute(targetTime);
+    const parsedTarget = parseNotificationHourMinute(targetTime);
     if (!parsedTarget) return;
 
+    const dayStartHour = normalizeDayStartHour(settings?.schedule?.dayStartHour);
     const current = now();
-    const targetAt = new Date(
-      current.getFullYear(),
-      current.getMonth(),
-      current.getDate(),
-      parsedTarget.hour,
-      parsedTarget.minute,
-      0,
-      0,
-    );
-    // FOC-07: 当日补发窗口（targetAt <= current < 次日 00:00），且去重键包含目标 HH:mm。
-    if (current.getTime() < targetAt.getTime()) return;
+    const logicalToday = formatLogicalDate(current, dayStartHour);
+    if (!logicalToday) return;
 
-    const reminderKey = `${toDateKey(current)}:${parsedTarget.normalized}`;
-    if (lastDailySummaryKey === reminderKey) return;
+    const targetAt = resolveLogicalDateTime(
+      logicalToday,
+      parsedTarget.normalized,
+      dayStartHour,
+      'logical',
+    );
+    // FOC-07: 按逻辑日计算目标时刻与补发窗口（targetAt <= current < 次日逻辑换日点），且去重键持久化并包含目标 HH:mm。
+    if (!targetAt.isValid() || current.getTime() < targetAt.valueOf()) return;
+
+    const reminderKey = `${logicalToday}:${parsedTarget.normalized}`;
+    const persistedKey = options.getPersistedDailySummaryKey?.();
+    if (lastDailySummaryKey === reminderKey || persistedKey === reminderKey) {
+      lastDailySummaryKey = reminderKey;
+      return;
+    }
 
     lastDailySummaryKey = reminderKey;
+    try {
+      options.setPersistedDailySummaryKey?.(reminderKey);
+    } catch (error) {
+      console.error('[notifications] Failed to persist daily summary reminder key:', error);
+    }
     showNotification({
       title: '每日总结时间到了',
       body: '今天也辛苦了，花几分钟回顾一下吧。',

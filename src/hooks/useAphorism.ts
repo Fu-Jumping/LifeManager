@@ -1,7 +1,7 @@
 import { useMemo, useCallback, useState, useEffect } from 'react';
 import aphorismsData from '../assets/data/aphorisms.json';
 import { CORE_SPIRIT } from '../shared/coreSpirit';
-import { isValidCalendarDate } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 
 // Define the shape of the data
 interface AphorismData {
@@ -23,22 +23,55 @@ const parseDateSeed = (targetDate?: string): number | null => {
   return year * 10000 + month * 100 + day;
 };
 
-export const useDailyQuote = (targetDate?: string) => {
+const getCurrentLogicalSeed = (dayStartHour: number): number => {
+  const logicalDate = formatLogicalDate(undefined, dayStartHour);
+  const parsed = parseDateSeed(logicalDate);
+  if (parsed !== null) {
+    return parsed;
+  }
+  const today = new Date();
+  return today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+};
+
+export const useDailyQuote = (targetDate?: string, dayStartHour = 0) => {
+  const normalizedHour = normalizeDayStartHour(dayStartHour);
   const targetSeed = parseDateSeed(targetDate);
-  const [todaySeed, setTodaySeed] = useState(() => {
-    const today = new Date();
-    return today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
-  });
+  const [todaySeed, setTodaySeed] = useState(() => getCurrentLogicalSeed(normalizedHour));
 
   useEffect(() => {
     if (targetSeed !== null) return undefined;
-    const timer = setInterval(() => {
-      const today = new Date();
-      const currentSeed = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+    const syncSeed = () => {
+      const currentSeed = getCurrentLogicalSeed(normalizedHour);
       setTodaySeed((prev) => (prev === currentSeed ? prev : currentSeed));
-    }, 60000); // Check every minute
-    return () => clearInterval(timer);
-  }, [targetSeed]);
+    };
+    syncSeed();
+    const timer = setInterval(syncSeed, 60000); // Check every minute
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        syncSeed();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', syncSeed);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    const unsubscribePowerResume =
+      typeof window !== 'undefined'
+        ? window.electronAPI?.onPowerResume?.(syncSeed)
+        : undefined;
+    return () => {
+      clearInterval(timer);
+      unsubscribePowerResume?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', syncSeed);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
+  }, [targetSeed, normalizedHour]);
 
   const dateSeed = targetSeed ?? todaySeed;
 

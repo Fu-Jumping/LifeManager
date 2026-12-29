@@ -81,6 +81,8 @@ export interface FocusSessionSnapshot {
   seq?: number;
   /** 因系统时间跳变或长时间休眠自动暂停时记录的跳变量（毫秒），供界面提示确认；恢复计时后清除。 */
   pendingClockJumpGapMs?: number;
+  /** 主进程在倒计时运行态下基于锚定时间计算的预计结束时间戳（毫秒），消除渲染层双时钟相位差闪跳。 */
+  estimatedEndAtMs?: number;
 }
 
 export interface FocusSessionStopOptions {

@@ -138,9 +138,12 @@ describe('Round 4 Slice D — Focus Runtime, Floating Window, Notifications & Co
       soundsEnabled: false,
       cycle: { enabled: true, rounds: 2, shortBreakMinutes: 5, longBreakMinutes: 0, sets: 1, autoStartNext: true },
     });
-    wall += 1500_000;
-    mono += 1500_000;
-    tickHolder.fn?.();
+    // 按 60s 步进完成 25 分钟倒计时（避免触发 TM-01 的 >=2m 未休眠大跨度保护）
+    for (let minute = 0; minute < 25; minute += 1) {
+      wall += 60_000;
+      mono += 60_000;
+      tickHolder.fn?.();
+    }
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(onPhaseChanged).toHaveBeenCalledTimes(1);
     expect(runtime.getSnapshot().cycle?.phase).toBe('shortBreak');

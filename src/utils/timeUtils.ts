@@ -740,6 +740,13 @@ export const calculateDuration = (startTime: string, endTime: string): number =>
     return end - start;
 };
 
+const intervalsOverlap = (
+    startA: number,
+    endA: number,
+    startB: number,
+    endB: number,
+): boolean => startA < endB && endA > startB;
+
 export const checkTimeConflict = <T extends { startTime: string; endTime: string }>(
     startTime: string,
     endTime: string,
@@ -750,12 +757,13 @@ export const checkTimeConflict = <T extends { startTime: string; endTime: string
     if (!parsedStart || !parsedEnd) {
         return [];
     }
+    const MINUTES_PER_DAY = 24 * 60;
     const start = parsedStart.totalMinutes;
     let end = parsedEnd.totalMinutes;
     if (end === start) {
         return [];
     }
-    if (end < start) end += 24 * 60;
+    if (end < start) end += MINUTES_PER_DAY;
 
     return existingLogs.filter((log) => {
         const parsedLogStart = parseHourMinute(log.startTime, { allow24: false });
@@ -768,8 +776,12 @@ export const checkTimeConflict = <T extends { startTime: string; endTime: string
         if (le === ls) {
             return false;
         }
-        if (le < ls) le += 24 * 60;
-        return start < le && end > ls;
+        if (le < ls) le += MINUTES_PER_DAY;
+        return (
+            intervalsOverlap(start, end, ls, le)
+            || intervalsOverlap(start, end, ls + MINUTES_PER_DAY, le + MINUTES_PER_DAY)
+            || intervalsOverlap(start + MINUTES_PER_DAY, end + MINUTES_PER_DAY, ls, le)
+        );
     });
 };
 

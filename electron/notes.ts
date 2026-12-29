@@ -1373,7 +1373,7 @@ const toRealOrResolvedPath = (filePath: string): string => {
 };
 
 const markSelfNoteWrite = (absFilePath: string): void => {
-  const now = Date.now();
+  const now = performance.now();
   if (selfWriteIgnoreUntil.size > 100) {
     for (const [key, expiresAt] of selfWriteIgnoreUntil.entries()) {
       if (expiresAt <= now) {
@@ -1407,7 +1407,7 @@ const shouldIgnoreWatchedFilename = (root: string, filename: string | Buffer | n
   const key = normalizePathForCompare(fullPath);
   const expiresAt = selfWriteIgnoreUntil.get(key);
   if (expiresAt !== undefined) {
-    if (expiresAt > Date.now()) {
+    if (expiresAt > performance.now()) {
       return true;
     }
     selfWriteIgnoreUntil.delete(key);

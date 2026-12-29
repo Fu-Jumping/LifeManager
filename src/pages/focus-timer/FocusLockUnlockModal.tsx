@@ -23,6 +23,13 @@ export interface FocusLockUnlockModalProps {
 }
 
 const HOLD_TICK_MS = 50;
+const COOLDOWN_TICK_MS = 100;
+
+const getMonotonicMs = () => (
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+);
 
 export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   open,
@@ -55,8 +62,13 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   const holdStartRef = React.useRef<number | null>(null);
   const holdTimerRef = React.useRef<number | null>(null);
   const holdTriggeredRef = React.useRef(false);
+  const holdAttemptSeqRef = React.useRef(0);
   const holdButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const activePointerIdRef = React.useRef<number | null>(null);
+
+  const cooldownStartMonoRef = React.useRef<number | null>(null);
+  const cooldownTimerRef = React.useRef<number | null>(null);
+  const cooldownCycleSeqRef = React.useRef(0);
 
   const challengeSeqRef = React.useRef(0);
   const activeChallengeIdRef = React.useRef<string | null>(null);
@@ -83,7 +95,10 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     }
   }, [resolveCancelChallenge]);
 
-  const startChallenge = React.useCallback((method: 'grace' | FocusLockEmergencyUnlockMode) => {
+  const startChallenge = React.useCallback((
+    method: 'grace' | FocusLockEmergencyUnlockMode,
+    onSettled?: (challenge: FocusLockUnlockChallenge | null) => void,
+  ) => {
     cancelActiveChallenge();
     const beginFn = resolveBeginChallenge();
     if (!beginFn) {
@@ -101,10 +116,17 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
           }
           return null;
         }
-        activeChallengeIdRef.current = challenge?.challengeId ?? null;
-        return challenge ?? null;
+        const resolved = challenge ?? null;
+        activeChallengeIdRef.current = resolved?.challengeId ?? null;
+        onSettled?.(resolved);
+        return resolved;
       })
-      .catch(() => null);
+      .catch(() => {
+        if (seq === challengeSeqRef.current) {
+          onSettled?.(null);
+        }
+        return null;
+      });
     pendingChallengePromiseRef.current = promise;
     return promise;
   }, [cancelActiveChallenge, resolveBeginChallenge, resolveCancelChallenge]);
@@ -125,6 +147,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   }, []);
 
   const clearHoldTimer = React.useCallback(() => {
+    holdAttemptSeqRef.current += 1;
     if (holdTimerRef.current !== null) {
       window.clearInterval(holdTimerRef.current);
       holdTimerRef.current = null;
@@ -133,6 +156,15 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     releaseHoldPointerCapture();
     setHolding(false);
   }, [releaseHoldPointerCapture]);
+
+  const clearCooldownTimer = React.useCallback(() => {
+    cooldownCycleSeqRef.current += 1;
+    if (cooldownTimerRef.current !== null) {
+      window.clearInterval(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
+    cooldownStartMonoRef.current = null;
+  }, []);
 
   // 仅在弹窗打开（false -> true）时重置全部表单状态，避免关闭淡出动画期间内容闪跳（P2-4）
   React.useEffect(() => {
@@ -152,29 +184,55 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     }
     if (!open && wasOpen) {
       clearHoldTimer();
+      clearCooldownTimer();
       cancelActiveChallenge();
       holdTriggeredRef.current = false;
     }
-  }, [cancelActiveChallenge, clearHoldTimer, open]);
+  }, [cancelActiveChallenge, clearCooldownTimer, clearHoldTimer, open]);
 
-  // 严格冷静模式：向主进程申请挑战会话 + 切窗/失焦即重置倒计时并重新签发挑战（P0-3）
+  // TM-08: 严格冷静模式以 beginUnlockChallenge IPC 返回时刻作为本地单调时钟基准，失焦重置时彻底销毁旧定时并刷新基准
   React.useEffect(() => {
     if (!open || isGracePhase || unlockMode !== 'cooldown_reason') {
       return undefined;
     }
 
-    setWaitedSeconds(0);
-    startChallenge('cooldown_reason');
+    const launchCooldownCycle = () => {
+      clearCooldownTimer();
+      const cycleSeq = cooldownCycleSeqRef.current;
+      setWaitedSeconds(0);
 
-    const timer = window.setInterval(() => {
-      setWaitedSeconds((prev) => (prev < cooldownSeconds ? prev + 1 : prev));
-    }, 1000);
+      const startTickingFromAnchor = () => {
+        if (cycleSeq !== cooldownCycleSeqRef.current) return;
+        cooldownStartMonoRef.current = getMonotonicMs();
+        if (cooldownTimerRef.current !== null) {
+          window.clearInterval(cooldownTimerRef.current);
+        }
+        cooldownTimerRef.current = window.setInterval(() => {
+          if (cooldownStartMonoRef.current === null) return;
+          const elapsedSec = Math.floor((getMonotonicMs() - cooldownStartMonoRef.current) / 1000);
+          const next = Math.max(0, Math.min(cooldownSeconds, elapsedSec));
+          setWaitedSeconds((prev) => (prev === next ? prev : next));
+          if (next >= cooldownSeconds && cooldownTimerRef.current !== null) {
+            window.clearInterval(cooldownTimerRef.current);
+            cooldownTimerRef.current = null;
+          }
+        }, COOLDOWN_TICK_MS);
+      };
+
+      const challengePromise = startChallenge('cooldown_reason', () => {
+        startTickingFromAnchor();
+      });
+      if (!challengePromise) {
+        startTickingFromAnchor();
+      }
+    };
+
+    launchCooldownCycle();
 
     const resetCooldownOnFocusLoss = () => {
       if (submittingRef.current) return;
-      setWaitedSeconds(0);
       setNoticeMessage('检测到切换窗口，冷静倒计时已重置');
-      startChallenge('cooldown_reason');
+      launchCooldownCycle();
     };
 
     const handleWindowBlur = () => {
@@ -191,17 +249,18 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      window.clearInterval(timer);
+      clearCooldownTimer();
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       cancelActiveChallenge();
     };
-  }, [cancelActiveChallenge, cooldownSeconds, isGracePhase, open, startChallenge, unlockMode]);
+  }, [cancelActiveChallenge, clearCooldownTimer, cooldownSeconds, isGracePhase, open, startChallenge, unlockMode]);
 
   React.useEffect(() => () => {
     clearHoldTimer();
+    clearCooldownTimer();
     cancelActiveChallenge();
-  }, [cancelActiveChallenge, clearHoldTimer]);
+  }, [cancelActiveChallenge, clearCooldownTimer, clearHoldTimer]);
 
   const executeUnlock = React.useCallback(async (request: FocusLockUnlockRequest) => {
     if (submittingRef.current) return;
@@ -293,20 +352,24 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     };
   }, [cancelHold, holding]);
 
-  const getMonotonicMs = () => (
-    typeof performance !== 'undefined' && typeof performance.now === 'function'
-      ? performance.now()
-      : Date.now()
-  );
-
   const beginHoldSequence = React.useCallback(() => {
     if (submittingRef.current || holdTriggeredRef.current) return;
     clearHoldTimer();
-    const challengePromise = startChallenge('hold_5s');
-    holdStartRef.current = getMonotonicMs();
+    const attemptSeq = holdAttemptSeqRef.current;
+    holdStartRef.current = null;
+    setHeldMs(0);
     setHolding(true);
     setErrorMessage(null);
     setNoticeMessage(null);
+
+    // TM-08: 长按模式以 beginUnlockChallenge IPC 返回时刻作为单调时钟基准，避免异步延迟引发提前提交被拒
+    const challengePromise = startChallenge('hold_5s', () => {
+      if (attemptSeq !== holdAttemptSeqRef.current || holdTriggeredRef.current) return;
+      holdStartRef.current = getMonotonicMs();
+    });
+    if (!challengePromise) {
+      holdStartRef.current = getMonotonicMs();
+    }
 
     holdTimerRef.current = window.setInterval(() => {
       if (holdStartRef.current === null) return;

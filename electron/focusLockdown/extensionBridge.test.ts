@@ -197,8 +197,8 @@ describe('Focus lock extension HTTP bridge isolation & heartbeat', () => {
     });
     expect(methodNotAllowedHeartbeat.status).toBe(405);
 
-    // 5. 超过 15 秒无新心跳 -> 自动判定断开（配合插件侧死人开关）
-    nowMs += 16_000;
+    // 5. 超过 45 秒无新心跳 -> 自动判定断开（配合插件侧死人开关）
+    nowMs += 46_000;
     expect(coordinator.getExtensionStatus().connected).toBe(false);
 
     // 6. 权限严格隔离：伴侣插件配对码绝不可调用 /v1/tools/call、/v1/status、/mcp

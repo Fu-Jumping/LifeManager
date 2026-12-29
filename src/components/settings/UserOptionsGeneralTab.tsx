@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { UploadProps } from 'antd';
 import { DEFAULT_AVATAR } from '../../constants/assets';
 import { formatDate } from '../../utils/dateFormatting';
+import { resolveLogicalDate } from '../../utils/logicalDate';
 import { clampAudioVolume } from '../../utils/audioVolume';
 import { resolveAppAssetUrl } from '../../utils/urlUtils';
 import type { AppSettings, AppSettingsPatch } from '../../types';
@@ -148,7 +149,7 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
     usernameForGreeting,
   ]);
 
-  const previewNow = new Date();
+  const previewNow = resolveLogicalDate(new Date(), dayStartHourForGreeting).toDate();
   const previewDateText = `${formatDate(previewNow, settings)} · ${WEEKDAY_NAMES[previewNow.getDay()]}`;
   const buttonSfxEnabled = settings.interface.buttonSfxEnabled ?? true;
   const focusSfxEnabled = settings.focus.sounds.enabled ?? true;

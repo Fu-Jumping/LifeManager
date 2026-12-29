@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import {
   isSystemExemptProcess,
   normalizeProcessIdentifier,
@@ -24,6 +25,7 @@ export interface ActiveAppMonitorDeps {
   pollIntervalMs?: number;
   debounceMs?: number;
   now?: () => number;
+  monotonicNow?: () => number;
   setInterval?: typeof setInterval;
   clearInterval?: typeof clearInterval;
   onError?: (error: unknown) => void;
@@ -69,7 +71,9 @@ export const createActiveAppMonitor = (deps: ActiveAppMonitorDeps): ActiveAppMon
   );
   const pollIntervalMs = Math.max(250, deps.pollIntervalMs ?? 500);
   const debounceMs = Math.max(500, deps.debounceMs ?? 2500);
-  const now = deps.now ?? (() => Date.now());
+  const wallNow = deps.now ?? (() => Date.now());
+  // TM-29: 防抖窗口严格使用单调时钟，墙钟仅用于 detectedAtMs 展示字段
+  const monotonicNow = deps.monotonicNow ?? (deps.now ? wallNow : () => performance.now());
   const scheduleInterval = deps.setInterval ?? setInterval;
   const cancelInterval = deps.clearInterval ?? clearInterval;
 
@@ -172,8 +176,8 @@ export const createActiveAppMonitor = (deps: ActiveAppMonitorDeps): ActiveAppMon
         return null;
       }
 
-      const ts = now();
-      pruneExpiredDebounces(ts);
+      const monoTs = monotonicNow();
+      pruneExpiredDebounces(monoTs);
 
       // 瞬时 null（锁屏/切窗间隙）、自身进程树（含遮罩窗抢焦）与系统外壳/输入法均不清空防抖记录，
       // 防止劝退遮罩自身抢焦击穿防抖导致高频重触发。
@@ -190,7 +194,7 @@ export const createActiveAppMonitor = (deps: ActiveAppMonitorDeps): ActiveAppMon
 
       const key = `${app.pid}:${app.processName.toLowerCase()}`;
       const lastRecordedAt = recentBlockedAtMs.get(key);
-      if (lastRecordedAt !== undefined && ts - lastRecordedAt < debounceMs) {
+      if (lastRecordedAt !== undefined && monoTs - lastRecordedAt < debounceMs) {
         return null;
       }
 
@@ -209,8 +213,9 @@ export const createActiveAppMonitor = (deps: ActiveAppMonitorDeps): ActiveAppMon
         return null;
       }
 
-      const eventTs = now();
-      recentBlockedAtMs.set(key, eventTs);
+      const eventMonoTs = monotonicNow();
+      const eventWallTs = wallNow();
+      recentBlockedAtMs.set(key, eventMonoTs);
 
       const matchedRule = findMatchedRule(app, settings);
 
@@ -218,7 +223,7 @@ export const createActiveAppMonitor = (deps: ActiveAppMonitorDeps): ActiveAppMon
         appName: matchedRule?.label || app.appName || app.processName,
         processName: app.processName,
         ...(app.windowTitle ? { windowTitle: app.windowTitle } : {}),
-        detectedAtMs: eventTs,
+        detectedAtMs: eventWallTs,
         minimized,
       };
       deps.onBlockedAppDetected(event);

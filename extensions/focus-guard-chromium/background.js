@@ -8,7 +8,7 @@ export const PREFERRED_PORTS = [47831, 47832, 47833, 47834, 47835];
 export const POLL_INTERVAL_MS = 5000;
 export const REQUEST_TIMEOUT_MS = 2500;
 export const DEAD_MAN_MAX_FAILURES = 3;
-export const DEAD_MAN_TIMEOUT_MS = 15000;
+export const DEAD_MAN_TIMEOUT_MS = 45000;
 export const KEEPALIVE_ALARM_NAME = 'lifemanager-focus-guard-keepalive';
 export const KEEPALIVE_ALARM_PERIOD_MINUTES = 0.5;
 export const NAV_HEARTBEAT_MIN_GAP_MS = 2000;
@@ -16,8 +16,9 @@ export const SESSION_STATE_KEY = 'guardSessionState';
 
 const BRIDGE_HEADER_NAME = 'x-lifemanager-bridge';
 const BRIDGE_HEADER_VALUE = 'focus-lock';
-const RETRYING_ERROR_TEXT = '主程序暂时失联，正在重试（超过 15 秒将自动解除拦截）';
+const RETRYING_ERROR_TEXT = '主程序暂时失联，正在重试（超过 45 秒将自动解除拦截）';
 const DISCONNECTED_ERROR_TEXT = '未检测到 青竹 运行，网站拦截已自动解除';
+const MAX_RESTART_WALL_JUMP_MS = 24 * 60 * 60 * 1000;
 
 const parseValidPort = (raw) => {
   if (typeof raw === 'number') {
@@ -73,12 +74,19 @@ export const computeRulesSignature = (rules) => {
 export const createFocusGuardBackground = ({
   chromeApi = globalThis.chrome,
   fetchImpl = globalThis.fetch,
-  now = () => Date.now(),
+  now,
+  monoNow,
   setIntervalFn = globalThis.setInterval,
   clearIntervalFn = globalThis.clearInterval,
   setTimeoutFn = globalThis.setTimeout,
   clearTimeoutFn = globalThis.clearTimeout,
 } = {}) => {
+  const wallNow = now ?? (() => Date.now());
+  const monotonicNow = monoNow ?? (now
+    ? wallNow
+    : () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now()));
   const sessionState = {
     consecutiveFailures: 0,
     lastSuccessAtMs: 0,
@@ -92,7 +100,8 @@ export const createFocusGuardBackground = ({
   let intervalId = null;
   let inFlightPoll = null;
   let queuedPoll = null;
-  let lastNavHeartbeatAtMs = -Infinity;
+  let lastSuccessMonoMs = 0;
+  let lastNavHeartbeatMonoMs = -Infinity;
   let listenersRegistered = false;
   const recentRedirects = new Map();
 
@@ -210,7 +219,7 @@ export const createFocusGuardBackground = ({
   const saveStatus = async (patch) => {
     await chromeApi.storage.local.set({
       guardStatus: {
-        updatedAtMs: now(),
+        updatedAtMs: wallNow(),
         ...patch,
       },
     });
@@ -247,6 +256,12 @@ export const createFocusGuardBackground = ({
     if (typeof lockState.displayTime === 'string' && lockState.displayTime.trim()) {
       params.displayTime = lockState.displayTime.trim();
     }
+    if (typeof lockState.focusMode === 'string' && lockState.focusMode.trim()) {
+      params.focusMode = lockState.focusMode.trim();
+    }
+    if (typeof lockState.focusStatus === 'string' && lockState.focusStatus.trim()) {
+      params.focusStatus = lockState.focusStatus.trim();
+    }
     return buildBlockedPageUrl(blockedPageUrl, params);
   };
 
@@ -272,16 +287,16 @@ export const createFocusGuardBackground = ({
       return false;
     }
 
-    const currentNow = now();
+    const currentMono = monotonicNow();
     const dedupKey = `${tabId}:${rawUrl}`;
     const lastRedirectMs = recentRedirects.get(dedupKey);
-    if (typeof lastRedirectMs === 'number' && currentNow - lastRedirectMs < 500) {
+    if (typeof lastRedirectMs === 'number' && currentMono - lastRedirectMs < 500) {
       return false;
     }
-    recentRedirects.set(dedupKey, currentNow);
+    recentRedirects.set(dedupKey, currentMono);
     if (recentRedirects.size > 64) {
       for (const [key, ts] of recentRedirects.entries()) {
-        if (currentNow - ts >= 1000) {
+        if (currentMono - ts >= 1000) {
           recentRedirects.delete(key);
         }
       }
@@ -391,6 +406,7 @@ export const createFocusGuardBackground = ({
     if (!token) {
       sessionState.consecutiveFailures = 0;
       sessionState.lastSuccessAtMs = 0;
+      lastSuccessMonoMs = 0;
       sessionState.lastLockState = null;
       await clearAllSessionRules();
       await saveStatus({
@@ -399,6 +415,8 @@ export const createFocusGuardBackground = ({
         enforcing: false,
         mode: 'off',
         phase: 'inactive',
+        focusMode: '',
+        focusStatus: '',
         focusLabel: '',
         displayTime: '',
         remainingSeconds: 0,
@@ -412,6 +430,7 @@ export const createFocusGuardBackground = ({
     if (!/^[!-~]+$/.test(token)) {
       sessionState.consecutiveFailures = DEAD_MAN_MAX_FAILURES;
       sessionState.lastSuccessAtMs = 0;
+      lastSuccessMonoMs = 0;
       sessionState.lastLockState = null;
       await clearAllSessionRules();
       await saveStatus({
@@ -420,6 +439,8 @@ export const createFocusGuardBackground = ({
         enforcing: false,
         mode: 'off',
         phase: 'inactive',
+        focusMode: '',
+        focusStatus: '',
         focusLabel: '',
         displayTime: '',
         remainingSeconds: 0,
@@ -455,7 +476,8 @@ export const createFocusGuardBackground = ({
       const wasEnforcing = Boolean(sessionState.lastLockState?.enforcing);
       const lockState = result.data.state;
       sessionState.consecutiveFailures = 0;
-      sessionState.lastSuccessAtMs = now();
+      sessionState.lastSuccessAtMs = wallNow();
+      lastSuccessMonoMs = monotonicNow();
       sessionState.lastLockState = lockState;
       await persistSessionState();
 
@@ -481,6 +503,8 @@ export const createFocusGuardBackground = ({
         enforcing: Boolean(lockState.enforcing),
         mode: lockState.mode || 'off',
         phase: lockState.phase || 'inactive',
+        focusMode: lockState.focusMode || '',
+        focusStatus: lockState.focusStatus || '',
         focusLabel: lockState.focusLabel || '',
         displayTime: lockState.displayTime || '',
         remainingSeconds:
@@ -528,6 +552,7 @@ export const createFocusGuardBackground = ({
     if (confirmedAuthFailed) {
       sessionState.consecutiveFailures = DEAD_MAN_MAX_FAILURES;
       sessionState.lastSuccessAtMs = 0;
+      lastSuccessMonoMs = 0;
       sessionState.lastLockState = null;
       await clearAllSessionRules();
       await saveStatus({
@@ -536,6 +561,8 @@ export const createFocusGuardBackground = ({
         enforcing: false,
         mode: 'off',
         phase: 'inactive',
+        focusMode: '',
+        focusStatus: '',
         focusLabel: '',
         displayTime: '',
         remainingSeconds: 0,
@@ -546,16 +573,23 @@ export const createFocusGuardBackground = ({
       return;
     }
 
-    // 死人开关（Dead Man's Switch）：第 1~2 次失败保留规则并报告 retrying；
-    // 满 3 次或距上次成功超过 15 秒时立刻清空全部规则并置为 disconnected。
+    // TM-05: 死人开关（Dead Man's Switch）：第 1~2 次失败保留规则并报告 retrying；
+    // SW 存活期优先使用单调时钟，跨 SW 重启结合失败次数与墙钟回拨/超大跳变防护；
+    // 满 3 次或距上次成功超过 45 秒时立刻清空全部规则并置为 disconnected。
     const hadActiveProtection = sessionState.activeRuleCount > 0 || sessionState.lastSuccessAtMs > 0;
     sessionState.consecutiveFailures += 1;
-    const elapsedSinceSuccess = sessionState.lastSuccessAtMs > 0
-      ? Math.max(0, now() - sessionState.lastSuccessAtMs)
-      : 0;
+    let elapsedSinceSuccess = 0;
+    if (lastSuccessMonoMs > 0) {
+      elapsedSinceSuccess = Math.max(0, monotonicNow() - lastSuccessMonoMs);
+    } else if (sessionState.lastSuccessAtMs > 0) {
+      const wallDelta = wallNow() - sessionState.lastSuccessAtMs;
+      if (wallDelta >= 0 && wallDelta <= MAX_RESTART_WALL_JUMP_MS) {
+        elapsedSinceSuccess = wallDelta;
+      }
+    }
     const shouldClearRules = !hadActiveProtection
       || sessionState.consecutiveFailures >= DEAD_MAN_MAX_FAILURES
-      || (sessionState.lastSuccessAtMs > 0 && elapsedSinceSuccess >= DEAD_MAN_TIMEOUT_MS);
+      || ((lastSuccessMonoMs > 0 || sessionState.lastSuccessAtMs > 0) && elapsedSinceSuccess >= DEAD_MAN_TIMEOUT_MS);
 
     if (!shouldClearRules) {
       await persistSessionState();
@@ -565,6 +599,8 @@ export const createFocusGuardBackground = ({
         enforcing: Boolean(sessionState.lastLockState?.enforcing && sessionState.activeRuleCount > 0),
         mode: sessionState.lastLockState?.mode || 'off',
         phase: sessionState.lastLockState?.phase || 'inactive',
+        focusMode: sessionState.lastLockState?.focusMode || '',
+        focusStatus: sessionState.lastLockState?.focusStatus || '',
         focusLabel: sessionState.lastLockState?.focusLabel || '',
         displayTime: sessionState.lastLockState?.displayTime || '',
         remainingSeconds:
@@ -581,6 +617,7 @@ export const createFocusGuardBackground = ({
 
     sessionState.lastLockState = null;
     sessionState.lastSuccessAtMs = 0;
+    lastSuccessMonoMs = 0;
     await clearAllSessionRules();
     await saveStatus({
       state: 'disconnected',
@@ -588,6 +625,8 @@ export const createFocusGuardBackground = ({
       enforcing: false,
       mode: 'off',
       phase: 'inactive',
+      focusMode: '',
+      focusStatus: '',
       focusLabel: '',
       displayTime: '',
       remainingSeconds: 0,
@@ -632,14 +671,14 @@ export const createFocusGuardBackground = ({
     if (url !== undefined && !isHttpUrl(url)) {
       return;
     }
-    const currentNow = now();
-    if (currentNow - lastNavHeartbeatAtMs < NAV_HEARTBEAT_MIN_GAP_MS) {
+    const currentMono = monotonicNow();
+    if (currentMono - lastNavHeartbeatMonoMs < NAV_HEARTBEAT_MIN_GAP_MS) {
       return;
     }
-    if (sessionState.lastSuccessAtMs > 0 && currentNow - sessionState.lastSuccessAtMs < NAV_HEARTBEAT_MIN_GAP_MS) {
+    if (lastSuccessMonoMs > 0 && currentMono - lastSuccessMonoMs < NAV_HEARTBEAT_MIN_GAP_MS) {
       return;
     }
-    lastNavHeartbeatAtMs = currentNow;
+    lastNavHeartbeatMonoMs = currentMono;
     void schedulePoll({ forceNew: false });
   };
 

@@ -265,7 +265,7 @@ describe('focus session runtime', () => {
       clearInterval: global.clearInterval,
     });
 
-    // 场景 A：10:00 开始 25 分钟倒计时，休眠至 13:00 醒来，应封顶结算在 10:25
+    // 场景 A：10:00 开始 25 分钟倒计时，未经休眠事件直接跳 3 小时（TM-01）应自动暂停且不落库
     await runtime.start({
       mode: 'custom',
       customMinutes: 25,
@@ -276,14 +276,27 @@ describe('focus session runtime', () => {
     wallMs += 3 * 60 * 60_000;
     vi.advanceTimersByTime(1_000);
     await Promise.resolve();
+    expect(runtime.getSnapshot().status).toBe('paused');
+    expect(runtime.getSnapshot().elapsedMs).toBe(0);
+    expect(runtime.getSnapshot().pendingClockJumpGapMs).toBe(3 * 60 * 60_000);
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    // 恢复后按正常 60s 步进完成 25 分钟倒计时，理论结束时刻封顶在 13:25
+    runtime.resume();
+    for (let minute = 0; minute < 25; minute += 1) {
+      wallMs += 60_000;
+      vi.advanceTimersByTime(1_000);
+    }
+    await Promise.resolve();
     expect(addFocusSession).toHaveBeenLastCalledWith(expect.objectContaining({
       date: '2026-06-05',
-      startTime: '10:00',
-      endTime: '10:25',
+      startTime: '13:00',
+      endTime: '13:25',
       duration: 25,
     }));
 
-    // 场景 B：13:00 开始 25 分钟，13:20 暂停，18:00 点停止保存，endTime 应为 13:20 而非 18:00
+    // 场景 B：13:00 开始 25 分钟，13:20 暂停，18:20 点停止保存，endTime 应为 13:20 而非 18:20
+    wallMs = new Date('2026-06-05T13:00:00').getTime();
     addFocusSession.mockClear();
     const rt2 = createFocusSessionRuntime({
       addFocusSession,
@@ -950,7 +963,7 @@ describe('focus session runtime', () => {
     runtime2.dispose();
   });
 
-  it('T08-05: compensates countdown elapsed time on wall-clock standby jump in tick() without powerMonitor suspend and rejects >24h clock jumps', async () => {
+  it('T08-05: ignores un-suspended small wall jumps (TM-02), pauses on Windows sleep where mono advances with wall (TM-01), and compensates short macOS/Linux sleep', async () => {
     let wallMs = new Date('2026-06-05T09:00:00').getTime();
     let monoMs = 1_000;
     const addFocusSession = vi.fn(async () => {});
@@ -966,7 +979,7 @@ describe('focus session runtime', () => {
       mode: 'custom',
       customMinutes: 25,
       initialTimeSeconds: 25 * 60,
-      selection: { type: 'custom', label: '现代待机补偿' },
+      selection: { type: 'custom', label: '现代待机保护' },
       soundsEnabled: false,
     });
 
@@ -976,27 +989,34 @@ describe('focus session runtime', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(runtime.getSnapshot().elapsedMs).toBe(1_000);
 
-    // Modern Standby for 60s (< 2m un-suspended jump threshold) without onPowerSuspend: wall advances 60s, mono advances 1s
+    // TM-02: Un-suspended 60s wall-clock forward jump must NOT advance countdown
     wallMs += 60_000;
     monoMs += 1_000;
     await vi.advanceTimersByTimeAsync(1_000);
     expect(runtime.getSnapshot().status).toBe('running');
-    expect(runtime.getSnapshot().elapsedMs).toBe(61_000);
-    expect(runtime.getSnapshot().timeSeconds).toBe(25 * 60 - 61);
+    expect(runtime.getSnapshot().elapsedMs).toBe(2_000);
+    expect(runtime.getSnapshot().timeSeconds).toBe(25 * 60 - 2);
 
-    // Real suspend + resume completes remaining 23m59s accurately at theoretical end time
+    // Short sleep (< remainingBeforeSleepMs) on macOS/Linux compensates cleanly
     runtime.onPowerSuspend();
-    wallMs += 24 * 60_000 - 1_000;
+    wallMs += 10 * 60_000;
     monoMs += 1_000;
     runtime.onPowerResume();
     await vi.advanceTimersByTimeAsync(0);
-    expect(runtime.getSnapshot().status).toBe('completed');
-    expect(addFocusSession).toHaveBeenCalledTimes(1);
-    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
-      startTime: '09:00',
-      endTime: '09:25',
-      duration: 25,
-    }));
+    expect(runtime.getSnapshot().status).toBe('running');
+    expect(runtime.getSnapshot().elapsedMs).toBe(2_000 + 10 * 60_000);
+
+    // TM-01: Windows sleep where wallDelta === monoDelta === 30m (>= remaining) pauses without auto-completing
+    runtime.onPowerSuspend();
+    const elapsedBeforeWinSleep = runtime.getSnapshot().elapsedMs;
+    wallMs += 30 * 60_000;
+    monoMs += 30 * 60_000;
+    runtime.onPowerResume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.getSnapshot().status).toBe('paused');
+    expect(runtime.getSnapshot().elapsedMs).toBe(elapsedBeforeWinSleep);
+    expect(runtime.getSnapshot().pendingClockJumpGapMs).toBe(30 * 60_000);
+    expect(addFocusSession).not.toHaveBeenCalled();
     runtime.dispose();
 
     // Absurd >24h NTP/clock jump during suspend pauses cleanly without auto-completing or writing FocusLog
@@ -1023,7 +1043,7 @@ describe('focus session runtime', () => {
     jumpRuntime.onPowerResume();
     await Promise.resolve();
     expect(jumpRuntime.getSnapshot().status).toBe('paused');
-    expect(jumpRuntime.getSnapshot().pendingClockJumpGapMs).toBe(48 * 60 * 60_000 - 5_000);
+    expect(jumpRuntime.getSnapshot().pendingClockJumpGapMs).toBe(48 * 60 * 60_000);
     expect(jumpAdd).not.toHaveBeenCalled();
     jumpRuntime.dispose();
   });
@@ -1048,9 +1068,12 @@ describe('focus session runtime', () => {
       soundsEnabled: false,
     });
 
-    wallMs += 5 * 60_000;
-    monoMs += 5 * 60_000;
-    await vi.advanceTimersByTimeAsync(1_000);
+    // Step 5 minutes in 60s chunks (normal active ticks < 2m standby threshold)
+    for (let minute = 0; minute < 5; minute += 1) {
+      wallMs += 60_000;
+      monoMs += 60_000;
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
     expect(runtime.getSnapshot().elapsedMs).toBe(5 * 60_000);
 
     // Standby for 30 minutes without onPowerSuspend: stopwatch pauses at 5 minutes, does NOT add 30 minutes
@@ -1484,5 +1507,137 @@ describe('focus session runtime', () => {
     expect(resolvedPayload.segments).toBeDefined();
     expect(resolvedPayload.segments!.length).toBeGreaterThanOrEqual(3);
     runtime.dispose();
+  });
+
+  it('TM-01/TM-07/TM-31/TM-63/TM-64: verifies monoDelta tick pause, ms bounds, estimatedEndAtMs, recovery segment compaction, and stopwatch suspend notice', async () => {
+    // 1. TM-07 + TM-31: single continuous countdown exposes stable estimatedEndAtMs and persists startAtMs/endAtMs without segments
+    let wallMs = new Date(2026, 5, 10, 10, 0, 0).getTime();
+    let monoMs = 10_000;
+    const addFocusSession = vi.fn(async (_log: unknown) => {});
+    const rt = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    const started = await rt.start({
+      mode: 'custom',
+      customMinutes: 5,
+      initialTimeSeconds: 300,
+      selection: { type: 'custom', label: '锚定结束' },
+      soundsEnabled: false,
+    });
+    expect(started.estimatedEndAtMs).toBe(wallMs + 300_000);
+
+    wallMs += 60_000;
+    monoMs += 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rt.getSnapshot().estimatedEndAtMs).toBe(started.estimatedEndAtMs);
+
+    const paused = rt.pause();
+    expect(paused.estimatedEndAtMs).toBeUndefined();
+    rt.resume();
+    wallMs += 60_000;
+    monoMs += 60_000;
+    await rt.stop({ save: true });
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      startAtMs: expect.any(Number),
+      endAtMs: expect.any(Number),
+      duration: 2,
+    }));
+    rt.dispose();
+
+    // 2. TM-01: un-suspended tick() monoDelta >= remaining pauses countdown without auto-completing
+    let w2 = new Date(2026, 5, 10, 11, 0, 0).getTime();
+    let m2 = 10_000;
+    const add2 = vi.fn(async () => {});
+    const rt2 = createFocusSessionRuntime({
+      addFocusSession: add2,
+      now: () => w2,
+      monotonicNow: () => m2,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rt2.start({
+      mode: 'custom',
+      customMinutes: 5,
+      initialTimeSeconds: 300,
+      selection: { type: 'custom', label: '单调跃迁保护' },
+      soundsEnabled: false,
+    });
+    w2 += 10 * 60_000;
+    m2 += 10 * 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rt2.getSnapshot().status).toBe('paused');
+    expect(rt2.getSnapshot().elapsedMs).toBe(0);
+    expect(rt2.getSnapshot().pendingClockJumpGapMs).toBe(10 * 60_000);
+    expect(add2).not.toHaveBeenCalled();
+    rt2.dispose();
+
+    // 3. TM-64: stopwatch paused by onPowerSuspend attaches pendingClockJumpGapMs on resume
+    let w3 = new Date(2026, 5, 10, 12, 0, 0).getTime();
+    let m3 = 10_000;
+    const rt3 = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => w3,
+      monotonicNow: () => m3,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rt3.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '正计时休眠提示' },
+      soundsEnabled: false,
+    });
+    w3 += 60_000;
+    m3 += 60_000;
+    rt3.onPowerSuspend();
+    expect(rt3.getSnapshot().status).toBe('paused');
+    expect(rt3.getSnapshot().pendingClockJumpGapMs).toBeUndefined();
+    w3 += 20_000;
+    m3 += 20_000;
+    rt3.onPowerResume();
+    expect(rt3.getSnapshot().status).toBe('paused');
+    expect(rt3.getSnapshot().pendingClockJumpGapMs).toBe(20_000);
+    rt3.dispose();
+
+    // 4. TM-63: recovery draft compacts >500 segments cleanly
+    let w4 = new Date(2026, 5, 10, 13, 0, 0).getTime();
+    let m4 = 10_000;
+    const draftStore = createStoreBackedRecoveryDraftStore({
+      get: () => undefined,
+      set: () => {},
+      delete: () => {},
+    });
+    const rt4 = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      recoveryDraftStore: draftStore,
+      now: () => w4,
+      monotonicNow: () => m4,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rt4.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '草稿分段压缩' },
+      soundsEnabled: false,
+    });
+    for (let i = 0; i < 505; i += 1) {
+      w4 += 1_000;
+      m4 += 1_000;
+      rt4.pause();
+      w4 += 1_000;
+      m4 += 1_000;
+      rt4.resume();
+    }
+    const draft = rt4.getRecoveryDraft();
+    expect(draft).not.toBeNull();
+    expect(draft!.segments.length).toBeLessThanOrEqual(500);
+    rt4.dispose();
   });
 });

@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import type {
   BrowserWindow as ElectronBrowserWindow,
   BrowserWindowConstructorOptions,
@@ -419,7 +420,7 @@ export const createFocusFloatingWindowManager = ({
 
   const getActiveProgrammaticResize = () => {
     if (!pendingProgrammaticResize) return null;
-    if (pendingProgrammaticResize.expiresAtMs <= Date.now()) {
+    if (pendingProgrammaticResize.expiresAtMs <= performance.now()) {
       pendingProgrammaticResize = null;
       return null;
     }
@@ -429,7 +430,7 @@ export const createFocusFloatingWindowManager = ({
   const armProgrammaticResizeGuard = (bounds: Bounds) => {
     pendingProgrammaticResize = {
       bounds,
-      expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+      expiresAtMs: performance.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
     };
   };
 
@@ -605,7 +606,7 @@ export const createFocusFloatingWindowManager = ({
 
   const getActiveReconstrainGuard = () => {
     if (!pendingReconstrainGuard) return null;
-    if (pendingReconstrainGuard.expiresAtMs <= Date.now()) {
+    if (pendingReconstrainGuard.expiresAtMs <= performance.now()) {
       pendingReconstrainGuard = null;
       return null;
     }
@@ -965,7 +966,7 @@ export const createFocusFloatingWindowManager = ({
         }
         pendingReconstrainGuard = {
           size: getCurrentSize(),
-          expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+          expiresAtMs: performance.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
         };
         applyWindowSizeAndBounds({ guardProgrammaticResize: false });
         return win;
@@ -1006,7 +1007,7 @@ export const createFocusFloatingWindowManager = ({
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     pendingReconstrainGuard = {
       size: getCurrentSize(),
-      expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+      expiresAtMs: performance.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
     };
     applyWindowSizeAndBounds({ guardProgrammaticResize: false });
   };
@@ -1111,7 +1112,7 @@ export const createFocusFloatingWindowManager = ({
       );
       pendingReconstrainGuard = {
         size: getCurrentSize(),
-        expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+        expiresAtMs: performance.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
       };
       notifyDisplaySettingsChanged();
       applyWindowSizeAndBounds({ guardProgrammaticResize: false });

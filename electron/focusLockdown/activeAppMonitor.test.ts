@@ -780,4 +780,61 @@ describe('macActiveAppMonitor', () => {
     expect(runSpy).toHaveBeenCalledTimes(8);
     expect(errorSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('TM-29: uses monotonicNow for debounce and macOS permission backoff so wall-clock rollback never freezes protection', async () => {
+    let wallMs = 500_000;
+    let monoMs = 1_000;
+    const currentApp: ForegroundAppInfo | null = { pid: 9001, processName: 'WeChat.exe', appName: 'WeChat' };
+    const detectedSpy = vi.fn();
+
+    const monitor = createActiveAppMonitor({
+      probe: {
+        getForegroundApp: async () => currentApp,
+        minimizeOrHideApp: async () => true,
+      },
+      ownPid: 1001,
+      debounceMs: 2_500,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      getSettings: () => makeSettings({
+        appListMode: 'blacklist',
+        appRules: [{ id: 'app:wechat', name: 'WeChat.exe', label: '微信', enabled: true }],
+      }),
+      onBlockedAppDetected: detectedSpy,
+    });
+
+    const firstHit = await monitor.pollOnce();
+    expect(firstHit?.detectedAtMs).toBe(500_000);
+    // 墙钟回拨 1 小时，单调时钟只过 1 秒 -> 仍在防抖内
+    wallMs -= 3_600_000;
+    monoMs += 1_000;
+    expect(await monitor.pollOnce()).toBeNull();
+    // 单调时钟再过 1.6 秒（墙钟仍比初次早近 1 小时）-> 正常解除防抖
+    monoMs += 1_600;
+    const secondHit = await monitor.pollOnce();
+    expect(secondHit?.detectedAtMs).toBe(wallMs);
+    expect(detectedSpy).toHaveBeenCalledTimes(2);
+
+    // macOS 权限退避同理不受墙钟回拨影响
+    let macWallMs = 500_000;
+    let macMonoMs = 2_000;
+    const runSpy = vi.fn(async () => {
+      throw new Error('Not authorized (-1743)');
+    });
+    const probe = createMacActiveAppProbe({
+      platform: 'darwin',
+      runOsascript: runSpy,
+      now: () => macWallMs,
+      monotonicNow: () => macMonoMs,
+      onError: vi.fn(),
+      backoffInitialMs: 2_000,
+      backoffMaxMs: 30_000,
+    });
+    expect(await probe.getForegroundApp()).toBeNull();
+    expect(runSpy).toHaveBeenCalledTimes(1);
+    macWallMs -= 3_600_000;
+    macMonoMs += 2_001;
+    expect(await probe.getForegroundApp()).toBeNull();
+    expect(runSpy).toHaveBeenCalledTimes(2);
+  });
 });

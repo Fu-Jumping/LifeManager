@@ -1031,4 +1031,78 @@ describe('agentMemoryRepository', () => {
       db.close();
     }
   });
+
+  it('normalizes offset ISO timestamps to UTC ISO while preserving pure YYYY-MM-DD and filters expired/future validity (TM-38, TM-27)', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createAgentMemoryRepository(db);
+
+      const pureDateMem = repo.addMemoryItem({
+        id: 'mem-pure-valid',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '纯日期软承诺有效',
+        content: '本周复习线性代数矩阵分解',
+        validFrom: '2026-04-01',
+        validTo: '2026-04-10',
+        createdAt: '2026-04-01T08:00:00+08:00',
+        lastConfirmedAt: '2026-04-01T08:00:00+08:00',
+      });
+      expect(pureDateMem.validFrom).toBe('2026-04-01');
+      expect(pureDateMem.validTo).toBe('2026-04-10');
+      expect(pureDateMem.createdAt).toBe('2026-04-01T00:00:00.000Z');
+      expect(pureDateMem.lastConfirmedAt).toBe('2026-04-01T00:00:00.000Z');
+
+      repo.addMemoryItem({
+        id: 'mem-iso-expired',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '已过期 ISO 承诺',
+        content: '线性代数旧约定',
+        validFrom: '2026-04-01T00:00:00+08:00',
+        validTo: '2026-04-10T10:00:00+08:00', // 02:00:00.000Z
+        createdAt: '2026-04-01T00:00:00+08:00',
+      });
+
+      repo.addMemoryItem({
+        id: 'mem-future',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '未来生效约定',
+        content: '线性代数下周计划',
+        validFrom: '2026-04-12',
+        createdAt: '2026-04-01T00:00:00.000Z',
+      });
+
+      // On 2026-04-10 03:00Z (11:00+08), pureDate validTo='2026-04-10' is active, ISO validTo=02:00Z is expired, future validFrom='2026-04-12' is inactive
+      const activeHits = repo.searchMemories({
+        query: '线性代数',
+        nowIso: '2026-04-10T03:00:00.000Z',
+        dayStartHour: 0,
+        includeExpired: false,
+      });
+      expect(activeHits.map((m) => m.id)).toEqual(['mem-pure-valid']);
+
+      // includeExpired: true returns all
+      const allHits = repo.searchMemories({
+        query: '线性代数',
+        nowIso: '2026-04-10T03:00:00.000Z',
+        includeExpired: true,
+      });
+      expect(allHits.map((m) => m.id)).toEqual(
+        expect.arrayContaining(['mem-pure-valid', 'mem-iso-expired', 'mem-future']),
+      );
+
+      // listAuditLogs normalizes offset sinceIso properly
+      const auditHits = repo.listAuditLogs({
+        targetTable: 'memory_items',
+        targetId: 'mem-pure-valid',
+        sinceIso: '2026-04-01T08:00:00+08:00',
+      });
+      expect(auditHits).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
 });

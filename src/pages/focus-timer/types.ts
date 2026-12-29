@@ -30,6 +30,7 @@ export interface FocusTimerControllerState {
   selection: FocusSelection;
   canStart: boolean;
   cycle: FocusCycleState | null;
+  estimatedEndAtMs?: number;
 }
 
 export interface UseFocusTimerControllerOptions {

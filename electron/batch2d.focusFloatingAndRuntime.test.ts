@@ -647,10 +647,12 @@ describe('Wave 2 Batch 2D - Electron Floating Window & Focus Runtime', () => {
         },
       });
 
-      // 推进完整 25 分钟并触发 runtime tick 完成第 1 轮（非终轮），此时落库失败
-      nowMs += 25 * 60 * 1000;
-      monoMs += 25 * 60 * 1000;
-      await vi.advanceTimersByTimeAsync(1_000);
+      // 推进完整 25 分钟（按 60s 步进避免触发 TM-01 的 >=2m 未休眠单调时钟大跨度暂停）并触发 runtime tick 完成第 1 轮（非终轮），此时落库失败
+      for (let minute = 0; minute < 25; minute += 1) {
+        nowMs += 60 * 1000;
+        monoMs += 60 * 1000;
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
       const snapAfterRound1 = runtime1.getSnapshot();
       expect(snapAfterRound1.cycle?.phase).toBe('shortBreak');
       expect(snapAfterRound1.status).toBe('paused');

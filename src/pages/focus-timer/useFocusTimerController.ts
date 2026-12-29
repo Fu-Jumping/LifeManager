@@ -532,6 +532,9 @@ export const useFocusTimerController = (
         selection: snapshot.selection,
         canStart: canStartFocus(snapshot.selection),
         cycle: snapshot.cycle ?? null,
+        ...(typeof snapshot.estimatedEndAtMs === 'number' && Number.isFinite(snapshot.estimatedEndAtMs)
+          ? { estimatedEndAtMs: snapshot.estimatedEndAtMs }
+          : {}),
       }
     : {
         status: 'idle' as const,

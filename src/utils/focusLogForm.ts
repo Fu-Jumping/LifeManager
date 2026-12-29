@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import type { FocusLog } from '../types';
 import {
+  buildLocalDate,
   formatLogicalDate,
   isValidCalendarDate,
   normalizeDayStartHour,
@@ -83,23 +84,47 @@ export function resolveFocusFormTimeRange(params: {
   const dayStartHour = normalizeDayStartHour(params.dayStartHour);
   const dateKind = params.dateKind ?? 'logical';
   const startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind, { rejectDstGap: true });
-  let endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind, { rejectDstGap: true });
-  if (!startAt.isValid() || !endAt.isValid()) {
+  if (!startAt.isValid()) {
     return { ok: false, reason: 'invalid', message: '所选时间因夏令时跳变不存在，请重新选择' };
   }
 
+  // TM-10: 先按逻辑/物理分钟顺序确定结束时刻的实际日历日（含逻辑终界与跨午夜 +1 天），再对该目标日执行 DST 缺口校验
   const isEndBoundary =
     parsedStart.totalMinutes !== parsedEnd.totalMinutes
     && isLogicalDayEndBoundary(endTime, dayStartHour, dateKind);
-  if (isEndBoundary) {
-    endAt = endAt.add(1, 'day');
-  }
 
-  if (endAt.isSame(startAt)) {
+  const normalizedEndHour = parsedEnd.hour === 24 ? 0 : parsedEnd.hour;
+  const sameClock =
+    parsedStart.hour === normalizedEndHour
+    && parsedStart.minute === parsedEnd.minute;
+  if (sameClock && !isEndBoundary) {
     return { ok: false, reason: 'same', message: '开始时间与结束时间不能相同' };
   }
 
-  if (endAt.isBefore(startAt)) {
+  const rawStartOrderMin = dateKind === 'logical'
+    ? toLogicalMinutes(startTime, dayStartHour, false)!
+    : parsedStart.totalMinutes;
+  const rawEndOrderMin = dateKind === 'logical'
+    ? (
+      isEndBoundary || (dayStartHour === 0 && parsedEnd.hour === 24 && parsedEnd.minute === 0)
+        ? 1440
+        : toLogicalMinutes(endTime, dayStartHour, false)!
+    )
+    : parsedEnd.totalMinutes;
+
+  if (rawStartOrderMin === rawEndOrderMin && !isEndBoundary) {
+    return { ok: false, reason: 'same', message: '开始时间与结束时间不能相同' };
+  }
+
+  const [year, month, day] = date.split('-').map(Number);
+  let endDate = dayjs(buildLocalDate(year, month - 1, day));
+  if (dateKind === 'logical' && parsedEnd.totalMinutes < dayStartHour * 60) {
+    endDate = endDate.add(1, 'day');
+  }
+  if (isEndBoundary) {
+    endDate = endDate.add(1, 'day');
+  }
+  if (rawEndOrderMin < rawStartOrderMin) {
     if (!allowCrossMidnight) {
       return {
         ok: false,
@@ -107,7 +132,18 @@ export function resolveFocusFormTimeRange(params: {
         message: '结束时间不能早于开始时间；如跨零点请勾选“跨午夜”',
       };
     }
-    endAt = endAt.add(1, 'day');
+    endDate = endDate.add(1, 'day');
+  }
+
+  const endAt = resolveLogicalDateTime(
+    endDate.format('YYYY-MM-DD'),
+    endTime,
+    dayStartHour,
+    'physical',
+    { rejectDstGap: true },
+  );
+  if (!endAt.isValid()) {
+    return { ok: false, reason: 'invalid', message: '所选时间因夏令时跳变不存在，请重新选择' };
   }
 
   const expectedEndHour = parsedEnd.hour === 24 ? 0 : parsedEnd.hour;
@@ -121,7 +157,7 @@ export function resolveFocusFormTimeRange(params: {
     || endAt.valueOf() === startAt.valueOf()
     || (
       durationMinutes >= 1440
-      && (parsedEnd.hour === 24 ? 0 : parsedEnd.hour) === parsedStart.hour
+      && expectedEndHour === parsedStart.hour
       && parsedEnd.minute === parsedStart.minute
     )
   ) {
@@ -171,7 +207,7 @@ export function isFocusLogCrossMidnight(
 }
 
 export function resolveFocusLogAbsoluteInterval(
-  log: Pick<FocusLog, 'date' | 'startTime' | 'endTime'>,
+  log: Pick<FocusLog, 'date' | 'startTime' | 'endTime'> & { duration?: number },
   opts?: FocusLogDateOptions,
 ): FocusLogAbsoluteInterval | null {
   if (!isValidCalendarDate(log.date)) {
@@ -195,7 +231,14 @@ export function resolveFocusLogAbsoluteInterval(
     return null;
   }
 
-  if (endAt.isBefore(startAt)) {
+  // TM-33: 24 小时整日切片（startTime === endTime 且 duration > 0 或落在换日边界）向后推移 1 天
+  const isFullLogicalDaySlice =
+    log.startTime === log.endTime
+    && (
+      (typeof log.duration === 'number' && Number.isFinite(log.duration) && log.duration > 0)
+      || (parsedStart.hour === dayStartHour && parsedStart.minute === 0)
+    );
+  if (endAt.isBefore(startAt) || (endAt.isSame(startAt) && isFullLogicalDaySlice)) {
     endAt = endAt.add(1, 'day');
   }
 
@@ -290,12 +333,31 @@ export function buildFocusLogDraftFromForm(
     if (!isDurationValid) {
       throw new Error('专注时长须在 1 到 1439 分钟之间');
     }
-    endAt = resolveLogicalDateTime(date, endTime!, dayStartHour, dateKind, { rejectDstGap: true });
+    // TM-06 / TM-10: 仅填结束时间时支持跨午夜勾选与零点换日 00:00 结束，并先定实际目标日再做 DST 缺口校验
+    const isZeroDayEndMidnight =
+      dayStartHour === 0 && parsedEnd.hour === 0 && parsedEnd.minute === 0;
+    const isEndNextDayBoundary =
+      isLogicalDayEndBoundary(endTime, dayStartHour, dateKind) || isZeroDayEndMidnight;
+    const shouldAdvanceEndDay =
+      (parsedEnd.hour !== 24) && (Boolean(input.allowCrossMidnight) || isEndNextDayBoundary);
+
+    const [year, month, day] = date.split('-').map(Number);
+    let endDate = dayjs(buildLocalDate(year, month - 1, day));
+    if (dateKind === 'logical' && parsedEnd.totalMinutes < dayStartHour * 60) {
+      endDate = endDate.add(1, 'day');
+    }
+    if (shouldAdvanceEndDay) {
+      endDate = endDate.add(1, 'day');
+    }
+    endAt = resolveLogicalDateTime(
+      endDate.format('YYYY-MM-DD'),
+      endTime!,
+      dayStartHour,
+      'physical',
+      { rejectDstGap: true },
+    );
     if (!endAt.isValid()) {
       throw new Error('所选时间因夏令时跳变不存在，请重新选择');
-    }
-    if (isLogicalDayEndBoundary(endTime, dayStartHour, dateKind)) {
-      endAt = endAt.add(1, 'day');
     }
     startAt = endAt.subtract(duration, 'minute');
     if (endAt.isSame(startAt)) {

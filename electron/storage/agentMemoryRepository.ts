@@ -17,6 +17,9 @@ import {
   segmentForFtsIndex,
 } from './zhSegmenter';
 import { formatProfileFieldLabel } from '../../src/shared/ai/userFacingCopy';
+import { formatLogicalDate, normalizeDayStartHour } from '../../src/utils/logicalDate';
+
+const PURE_CALENDAR_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type ProfileAuthority = 'user_locked' | 'user_edited' | 'ai_inferred';
 export type MemoryAuthority = 'user_explicit' | 'user_edited' | 'ai_inferred' | 'log_derived';
@@ -282,6 +285,10 @@ export interface SearchMemoriesOptions {
   includeExcluded?: boolean;
   includeLocalOnly?: boolean;
   includeDeleted?: boolean;
+  /** 是否包含已过 valid_to 或尚未到达 valid_from 的条目（显式传 false 时过滤过期与未生效记忆）。 */
+  includeExpired?: boolean;
+  /** 逻辑日换日点（0..12），用于纯 YYYY-MM-DD 有效期判定（默认 0）。 */
+  dayStartHour?: number;
   limit?: number;
   nowIso?: string;
   /** 是否将命中的活跃记忆批量刷新 last_accessed_at（默认 false，纯读无写库副作用）。 */
@@ -788,6 +795,24 @@ export const createAgentMemoryRepository = (
     return Number.isFinite(ms) ? new Date(ms).toISOString() : input;
   };
 
+  /**
+   * 归一化时间戳字段：纯 YYYY-MM-DD 业务日期原样保留（防跨时区转 UTC 零点倒退一天），
+   * 完整 ISO / 带偏移时间戳统一转为 UTC ISO 字符串。
+   */
+  const normalizeOptionalUtcIsoOrDate = (input: string | null | undefined): string | null => {
+    if (input === null || input === undefined) {
+      return null;
+    }
+    const trimmed = input.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (PURE_CALENDAR_DATE_RE.test(trimmed)) {
+      return trimmed;
+    }
+    return normalizeUtcIso(trimmed);
+  };
+
   const proposeProfileRevision = (
     input: ProposeProfileRevisionInput,
   ): ProposeProfileRevisionResult => {
@@ -1076,10 +1101,12 @@ export const createAgentMemoryRepository = (
   };
 
   const addMemoryItem = (input: AddMemoryItemInput): MemoryItemWithProvenance => {
-    const nowIso = input.createdAt ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(input.createdAt ?? new Date().toISOString());
     const id = input.id ?? `mem_${randomUUID()}`;
-    const validFrom = input.validFrom ?? nowIso;
-    const lastConfirmedAt = input.lastConfirmedAt ?? nowIso;
+    const validFrom = normalizeOptionalUtcIsoOrDate(input.validFrom) ?? nowIso;
+    const validTo = normalizeOptionalUtcIsoOrDate(input.validTo);
+    const lastConfirmedAt = normalizeUtcIso(input.lastConfirmedAt ?? nowIso);
+    const lastAccessedAt = input.lastAccessedAt != null ? normalizeUtcIso(input.lastAccessedAt) : null;
     const tags = [...(input.tags ?? [])].map((tag) => tag.trim()).filter((tag) => tag.length > 0);
     const segmentedText = segmentForFtsIndex(`${input.title}\n${input.content}`);
     const tagsText = segmentForFtsIndex(tags.join(' '));
@@ -1108,13 +1135,13 @@ export const createAgentMemoryRepository = (
         segmentedText,
         JSON.stringify(tags),
         validFrom,
-        input.validTo ?? null,
+        validTo,
         nowIso,
         input.status ?? 'active',
         clampImportance(input.importance),
         clamp01(input.confidence, 0.7),
         evidenceCount,
-        input.lastAccessedAt ?? null,
+        lastAccessedAt,
         lastConfirmedAt,
         input.pinned ? 1 : 0,
         input.authority ?? 'ai_inferred',
@@ -1133,7 +1160,7 @@ export const createAgentMemoryRepository = (
           prov.sourceId,
           prov.sourceDate,
           prov.sourceExcerpt ?? null,
-          prov.createdAt ?? nowIso,
+          prov.createdAt ? normalizeUtcIso(prov.createdAt) : nowIso,
         );
       }
 
@@ -1163,7 +1190,7 @@ export const createAgentMemoryRepository = (
     id: string,
     patch: UpdateMemoryItemPatch,
   ): MemoryItemWithProvenance | null => {
-    const nowIso = patch.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(patch.nowIso ?? new Date().toISOString());
 
     const execute = db.transaction((): MemoryItemWithProvenance | null => {
       const existing = getMemoryItem(id);
@@ -1217,8 +1244,12 @@ export const createAgentMemoryRepository = (
         nextContent,
         nextSegmented,
         JSON.stringify(nextTags),
-        patch.validFrom ?? existing.validFrom,
-        patch.validTo !== undefined ? patch.validTo : existing.validTo,
+        patch.validFrom !== undefined
+          ? (normalizeOptionalUtcIsoOrDate(patch.validFrom) ?? existing.validFrom)
+          : existing.validFrom,
+        patch.validTo !== undefined
+          ? normalizeOptionalUtcIsoOrDate(patch.validTo)
+          : existing.validTo,
         nextInvalidAt,
         nextSupersededBy,
         nextStatus,
@@ -1231,8 +1262,12 @@ export const createAgentMemoryRepository = (
         patch.evidenceCount !== undefined
           ? Math.max(1, patch.evidenceCount)
           : existing.evidenceCount,
-        patch.lastAccessedAt !== undefined ? patch.lastAccessedAt : existing.lastAccessedAt,
-        patch.lastConfirmedAt ?? existing.lastConfirmedAt,
+        patch.lastAccessedAt !== undefined
+          ? (patch.lastAccessedAt != null ? normalizeUtcIso(patch.lastAccessedAt) : null)
+          : existing.lastAccessedAt,
+        patch.lastConfirmedAt !== undefined
+          ? normalizeUtcIso(patch.lastConfirmedAt)
+          : existing.lastConfirmedAt,
         (patch.pinned ?? existing.pinned) ? 1 : 0,
         patch.authority ?? existing.authority,
         patch.privacyLevel ?? existing.privacyLevel,
@@ -1268,7 +1303,7 @@ export const createAgentMemoryRepository = (
     id: string,
     options?: InvalidateMemoryItemOptions,
   ): MemoryItemWithProvenance | null => {
-    const invalidAt = options?.invalidAt ?? new Date().toISOString();
+    const invalidAt = normalizeUtcIso(options?.invalidAt ?? new Date().toISOString());
 
     const execute = db.transaction((): MemoryItemWithProvenance | null => {
       const existing = getMemoryItem(id);
@@ -1351,7 +1386,7 @@ export const createAgentMemoryRepository = (
       typeof reasonOrOptions === 'string'
         ? { reason: reasonOrOptions }
         : reasonOrOptions ?? {};
-    const nowIso = resolvedOptions.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(resolvedOptions.nowIso ?? new Date().toISOString());
 
     const execute = db.transaction((): boolean => {
       const existing = getMemoryItem(id, { includeDeleted: true });
@@ -1392,7 +1427,7 @@ export const createAgentMemoryRepository = (
       typeof reasonOrOptions === 'string'
         ? { reason: reasonOrOptions }
         : reasonOrOptions ?? {};
-    const nowIso = resolvedOptions.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(resolvedOptions.nowIso ?? new Date().toISOString());
 
     const execute = db.transaction((): SoftForgetMemoryResult => {
       const existing = getMemoryItem(id);
@@ -1439,7 +1474,7 @@ export const createAgentMemoryRepository = (
     id: string,
     options?: RestoreForgottenMemoryOptions,
   ): RestoreForgottenMemoryResult => {
-    const nowIso = options?.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(options?.nowIso ?? new Date().toISOString());
 
     const execute = db.transaction((): RestoreForgottenMemoryResult => {
       const existing = getMemoryItem(id, { includeDeleted: true });
@@ -1518,6 +1553,7 @@ export const createAgentMemoryRepository = (
     if (ids.length === 0 || db.readonly) {
       return;
     }
+    const normalizedNowIso = normalizeUtcIso(nowIso);
     const uniqueIds = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.length > 0)));
     if (uniqueIds.length === 0) {
       return;
@@ -1529,7 +1565,7 @@ export const createAgentMemoryRepository = (
         const placeholders = chunk.map(() => '?').join(', ');
         db.prepare(
           `UPDATE "memory_items" SET last_accessed_at = ? WHERE id IN (${placeholders})`,
-        ).run(nowIso, ...chunk);
+        ).run(normalizedNowIso, ...chunk);
       }
     });
     execute();
@@ -1537,9 +1573,10 @@ export const createAgentMemoryRepository = (
 
   const searchMemories = (options?: SearchMemoriesOptions): MemorySearchResult[] => {
     const limit = clampSafeLimit(options?.limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
-    const nowIso = options?.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(options?.nowIso ?? new Date().toISOString());
     const parsedNowMs = Date.parse(nowIso);
     const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+    const logicalToday = formatLogicalDate(new Date(nowMs), normalizeDayStartHour(options?.dayStartHour));
 
     const filterClauses: string[] = [];
     const filterParams: unknown[] = [];
@@ -1558,6 +1595,28 @@ export const createAgentMemoryRepository = (
     }
     if (!options?.includeLocalOnly) {
       filterClauses.push(`m.privacy_level != 'local_only'`);
+    }
+    if (options?.includeExpired === false) {
+      filterClauses.push(`(
+        m.valid_to IS NULL OR m.valid_to = '' OR (
+          CASE
+            WHEN length(m.valid_to) = 10 AND m.valid_to GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+              THEN m.valid_to >= ?
+            ELSE (julianday(m.valid_to) IS NULL OR julianday(m.valid_to) >= julianday(?))
+          END
+        )
+      )`);
+      filterParams.push(logicalToday, nowIso);
+      filterClauses.push(`(
+        m.valid_from IS NULL OR m.valid_from = '' OR (
+          CASE
+            WHEN length(m.valid_from) = 10 AND m.valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+              THEN m.valid_from <= ?
+            ELSE (julianday(m.valid_from) IS NULL OR julianday(m.valid_from) <= julianday(?))
+          END
+        )
+      )`);
+      filterParams.push(logicalToday, nowIso);
     }
     if (Array.isArray(options?.domains) && options.domains.length > 0) {
       const placeholders = options.domains.map(() => '?').join(', ');
@@ -1841,7 +1900,7 @@ export const createAgentMemoryRepository = (
     }
     if (typeof options?.sinceIso === 'string' && options.sinceIso.trim().length > 0) {
       clauses.push('created_at >= ?');
-      params.push(options.sinceIso.trim());
+      params.push(normalizeUtcIso(options.sinceIso.trim()));
     }
     // Q3（LM-109）：审计查询默认隐藏已删/脱敏历史；仅内部防复抽等调用方显式传 excludeRedactedHistory: false 时返回。
     if (options?.excludeRedactedHistory !== false) {

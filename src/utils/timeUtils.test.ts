@@ -98,16 +98,18 @@ describe('timeUtils', () => {
         expect(conflicts1).toHaveLength(1);
         expect(conflicts1[0].id).toBe('3');
 
-        // Case 2: 00:15 - 00:45 (Today early morning)
-        // Since we assume existingLogs are "Today's logs", Log 3 started Today at 23:00.
-        // A new log at 00:15 Today is ~23 hours BEFORE Log 3.
-        // So it should NOT overlap.
+        // Case 2: 00:15 - 00:45 overlaps cross-midnight Log 3 (23:00 - 01:00) via modulo-1440 projection (TM-70)
         const conflicts2 = checkTimeConflict('00:15', '00:45', existingLogs);
-        expect(conflicts2).toHaveLength(0);
-        
-        // If we wanted to test "Tomorrow 00:15", we can't express that with just HH:mm
-        // unless we assume it's relative to the other time. 
-        // But checkTimeConflict assumes absolute time on a standard day (2000-01-01).
+        expect(conflicts2).toHaveLength(1);
+        expect(conflicts2[0].id).toBe('3');
+
+        // Case 3: reverse direction — new cross-midnight range overlapping existing early-morning log
+        const conflicts3 = checkTimeConflict('23:00', '01:00', [{ startTime: '00:30', endTime: '01:30', id: 'early' }]);
+        expect(conflicts3.map((item) => item.id)).toEqual(['early']);
+
+        // Case 4: adjacent midnight boundary (23:00-00:00 vs 00:00-01:00) must not overlap
+        const conflicts4 = checkTimeConflict('23:00', '00:00', [{ startTime: '00:00', endTime: '01:00', id: 'adj' }]);
+        expect(conflicts4).toHaveLength(0);
     });
 
     it('skips invalid time strings safely instead of producing NaN', () => {

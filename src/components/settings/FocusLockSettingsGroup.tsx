@@ -588,7 +588,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
       <div className="focus-lock-rules-block" hidden={!search.matchesItem('focus-lock-sites')}>
         <SettingsRow
           name="网站拦截规则（配套浏览器小插件）"
-          description="主软件退出或失联超过 15 秒后小插件自动恢复上网"
+          description="主软件退出或失联超过 45 秒后小插件自动恢复上网"
           stackNarrow
           control={(
             <SettingsSegmentedRadio

@@ -1,12 +1,18 @@
 // @vitest-environment node
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   createZipBuffer,
   DEFAULT_MAX_ZIP_ENTRIES,
+  extractZipEntryToFile,
   MAX_PKZIP20_ENTRIES,
   normalizeAndValidateZipEntryName,
   readZipBuffer,
+  readZipIndexFromFile,
+  writeZipFileFromEntries,
   ZipLimitError,
 } from './zipArchive';
 
@@ -170,9 +176,10 @@ describe('zipArchive', () => {
     const storedZip = createZipBuffer([
       { name: 'stored.txt', data: Buffer.from('hello world'), compress: false },
     ]);
-    // Flip a byte inside the local data payload
+    // Flip a byte inside the local data payload (skipping name and optional extra field)
     const storedCorrupted = Buffer.from(storedZip);
-    const payloadOffset = 30 + 'stored.txt'.length;
+    const localExtraLen = storedCorrupted.readUInt16LE(28);
+    const payloadOffset = 30 + 'stored.txt'.length + localExtraLen;
     storedCorrupted[payloadOffset] ^= 0xff;
     expect(() => readZipBuffer(storedCorrupted)).toThrow(/CRC32 mismatch/i);
 
@@ -408,5 +415,39 @@ describe('zipArchive', () => {
     );
     const extractedUtf8 = readZipBuffer(utf8NoFlagZip);
     expect([...extractedUtf8.keys()]).toEqual(['notes/总结.md']);
+  });
+
+  it('preserves file and buffer entry mtime across streaming archive creation and extraction (TM-37)', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-zip-mtime-'));
+    try {
+      const sourceFile = path.join(dir, 'note.md');
+      const zipPath = path.join(dir, 'archive.zip');
+      const extractedFile = path.join(dir, 'restored.md');
+      const extractedBufFile = path.join(dir, 'restored-buf.md');
+
+      const fileMtime = new Date('2024-07-19T14:25:33.000Z');
+      const bufMtime = new Date('2023-11-05T03:09:47.000Z');
+      await fs.writeFile(sourceFile, 'hello mtime', 'utf8');
+      await fs.utimes(sourceFile, fileMtime, fileMtime);
+
+      await writeZipFileFromEntries(zipPath, [
+        { name: 'notes/note.md', filePath: sourceFile },
+        { name: 'notes/buf.md', data: Buffer.from('buffer mtime', 'utf8'), mtime: bufMtime },
+      ]);
+
+      const index = await readZipIndexFromFile(zipPath);
+      expect(index.entries.get('notes/note.md')?.mtimeMs).toBe(fileMtime.getTime());
+      expect(index.entries.get('notes/buf.md')?.mtimeMs).toBe(bufMtime.getTime());
+
+      await extractZipEntryToFile(zipPath, index.entries.get('notes/note.md')!, extractedFile);
+      await extractZipEntryToFile(zipPath, index.entries.get('notes/buf.md')!, extractedBufFile);
+
+      const restoredStat = await fs.stat(extractedFile);
+      const restoredBufStat = await fs.stat(extractedBufFile);
+      expect(Math.abs(restoredStat.mtimeMs - fileMtime.getTime())).toBeLessThanOrEqual(2000);
+      expect(Math.abs(restoredBufStat.mtimeMs - bufMtime.getTime())).toBeLessThanOrEqual(2000);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

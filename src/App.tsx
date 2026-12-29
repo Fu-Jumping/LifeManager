@@ -40,6 +40,7 @@ import { readSettingsSnapshot } from './services/settingsSnapshot';
 import {
   hasCoveringReflectionLetter,
   isWeeklyReflectionDue,
+  weekdayToDayOfWeek,
 } from './services/weeklyReflectionSchedule';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from './services/reflectionWindow';
 import { markStartupTrace } from './services/startupTrace';
@@ -2076,7 +2077,7 @@ const AppInner: React.FC = () => {
         ?? activeDate;
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('calendar', {
         initialIntent: 'coach',
-        activeDate: calendarAIContextState?.weekStart ?? viewedDate,
+        activeDate,
         contextSummary: calendarAIContextState?.contextSummary
           ?? '已了解你当前在「周历」页面（本周统计尚在加载中）。',
         sourceState: {
@@ -2218,6 +2219,14 @@ const AppInner: React.FC = () => {
         }
         const today = formatLogicalDate(new Date(), settings.schedule?.dayStartHour ?? 0);
         const schedule = settings.ai.weeklyReflectionSchedule;
+        const [todayYear, todayMonth, todayDay] = today.split('-').map(Number);
+        const todayWeekdayMatches = Boolean(
+          schedule
+          && Number.isFinite(todayYear)
+          && Number.isFinite(todayMonth)
+          && Number.isFinite(todayDay)
+          && weekdayToDayOfWeek(schedule.weekday) === new Date(Date.UTC(todayYear, todayMonth - 1, todayDay)).getUTCDay(),
+        );
         if (
           !schedule?.enabled
           || promptedInMemoryDateRef.current === today
@@ -2226,6 +2235,7 @@ const AppInner: React.FC = () => {
           const isSameDayPrompted = (
             weeklyReflectionDueDateRef.current === today
             && Boolean(schedule?.enabled)
+            && todayWeekdayMatches
             && (
               promptedInMemoryDateRef.current === today
               || Boolean(schedule?.lastPromptedDate && schedule.lastPromptedDate >= today)
@@ -2290,6 +2300,16 @@ const AppInner: React.FC = () => {
     flushPendingPromptedDateRef.current = () => {
       void flushPendingPromptedDate();
     };
+    const handleDbUpdatedForReflection = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string }>).detail;
+      if (detail?.key === 'settings' || detail?.key === 'reflectionLetters') {
+        void checkWeeklyReflectionDue();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdatedForReflection);
+    const unsubscribePowerResumeForReflection = window.electronAPI?.onPowerResume?.(() => {
+      void checkWeeklyReflectionDue();
+    });
     const initialTimer = window.setTimeout(() => {
       void checkWeeklyReflectionDue();
     }, 5_000);
@@ -2299,6 +2319,8 @@ const AppInner: React.FC = () => {
     return () => {
       cancelled = true;
       flushPendingPromptedDateRef.current = null;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdatedForReflection);
+      unsubscribePowerResumeForReflection?.();
       window.clearTimeout(initialTimer);
       window.clearInterval(timer);
     };

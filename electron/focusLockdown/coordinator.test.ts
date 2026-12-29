@@ -381,7 +381,7 @@ describe('FocusLockCoordinator', () => {
     coordinator.dispose();
   });
 
-  it('proactively broadcasts extension heartbeat changes, 15s expiry timeout, and resetExtensionHeartbeat()', () => {
+  it('proactively broadcasts extension heartbeat changes, 45s expiry timeout, and resetExtensionHeartbeat()', () => {
     vi.useFakeTimers();
     let nowMs = 5_000_000;
     let monoMs = 1_000;
@@ -421,10 +421,10 @@ describe('FocusLockCoordinator', () => {
     expect(snapshots).toHaveLength(2);
     expect(snapshots[1]).toEqual({ connected: true, incognitoAllowed: true, activeRuleCount: 3, version: '1.0.1' });
 
-    // 15 秒无新心跳 -> 定时器自动触发断开广播
-    monoMs += 15_001;
-    nowMs += 15_001;
-    vi.advanceTimersByTime(15_001);
+    // 45 秒无新心跳 -> 定时器自动触发断开广播
+    monoMs += 45_001;
+    nowMs += 45_001;
+    vi.advanceTimersByTime(45_001);
     expect(coordinator.getExtensionStatus().connected).toBe(false);
     expect(snapshots).toHaveLength(3);
     expect(snapshots[2]?.connected).toBe(false);
@@ -442,9 +442,62 @@ describe('FocusLockCoordinator', () => {
     coordinator.armLock('work-focus');
     const payload = coordinator.getBridgeStatePayload();
     expect(payload.enforcing).toBe(true);
+    expect(payload.focusMode).toBe('pomodoro');
+    expect(payload.focusStatus).toBe('running');
     expect(payload.siteRules).toHaveLength(1);
     expect(payload.focusLabel).toBe('期末复习');
 
+    coordinator.dispose();
+  });
+
+  it('TM-30: requestEmergencyUnlock prefers cumulativeFocusMs and excludes break elapsedMs', async () => {
+    const entries: FocusLockEarlyExitEntry[] = [];
+    let focusSnap = makeFocusSnap({
+      elapsedMs: 120_000,
+      cumulativeFocusMs: 1_620_000,
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    });
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({ ...DEFAULT_FOCUS_LOCK_SETTINGS, gracePeriodSeconds: 60 }),
+      getFocusSnapshot: () => focusSnap,
+      earlyExitStore: {
+        read: () => entries,
+        write: (next) => { entries.splice(0, entries.length, ...next); },
+      },
+      now: () => 10_000,
+      monotonicNow: () => 10_000,
+    });
+    coordinator.armLock('offscreen');
+    const res1 = await coordinator.requestEmergencyUnlock({ method: 'grace' });
+    expect(res1.ok).toBe(true);
+    expect(entries[0]?.focusedSeconds).toBe(1620);
+
+    // 无 cumulativeFocusMs 且处于休息段 -> focusedSeconds 为 0（不计入休息耗时）
+    focusSnap = makeFocusSnap({
+      elapsedMs: 180_000,
+      cumulativeFocusMs: undefined,
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    });
+    coordinator.armLock('offscreen');
+    const res2 = await coordinator.requestEmergencyUnlock({ method: 'grace' });
+    expect(res2.ok).toBe(true);
+    expect(entries[0]?.focusedSeconds).toBe(0);
     coordinator.dispose();
   });
 
