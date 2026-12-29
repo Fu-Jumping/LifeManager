@@ -1,0 +1,81 @@
+name: Build macOS Ad-hoc DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: 'Target macOS architecture'
+        required: true
+        type: choice
+        default: arm64
+        options:
+          - arm64
+          - x64
+          - all
+
+jobs:
+  build-macos-adhoc:
+    name: Build macOS DMG (${{ inputs.arch }})
+    runs-on: macos-latest
+    env:
+      VITE_UPDATES_ENABLED: 'false'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript
+        run: npx tsc -b
+
+      - name: Build Vite (renderer)
+        run: npx vite build
+
+      - name: Build CLI bundle
+        run: npm run build:cli
+
+      - name: Build Focus Guard extension
+        run: npm run build:extension
+
+      - name: Verify startup build (pre-package)
+        run: node scripts/verify-startup-build.mjs --skip-unpacked
+
+      - name: Build Electron app (macOS DMG)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          TARGET_ARCH: ${{ inputs.arch }}
+        run: |
+          case "$TARGET_ARCH" in
+            arm64)
+              npx electron-builder --mac dmg --arm64 --publish never
+              ;;
+            x64)
+              npx electron-builder --mac dmg --x64 --publish never
+              ;;
+            all)
+              npx electron-builder --mac dmg --arm64 --x64 --publish never
+              ;;
+            *)
+              echo "Unsupported arch: $TARGET_ARCH"
+              exit 1
+              ;;
+          esac
+
+      - name: Verify startup build (packaged)
+        run: node scripts/verify-startup-build.mjs --require-unpacked
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingzhu-macos-${{ inputs.arch }}
+          path: release/*/*.dmg
+          retention-days: 7
+          if-no-files-found: error
