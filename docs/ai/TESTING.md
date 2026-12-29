@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-29
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -351,6 +351,30 @@ node scripts/visual-qa/paper-modal-height-regression.mjs --phase=after --expect=
 - 960 宽趟次注意：960 像素窗口配合全站默认 110% 缩放，有效宽度约 873 像素；专注页既有设计是有效宽度小于 900 像素时按 Esc 收起左栏——脚本量完每张弹窗后补按的 Esc 若落到专注页，会把左栏收起导致记录行点不到（13 号「专注记录详情」960 宽趟一度打不开即此原因；真实用户按真实操作走一遍可正常打开，不受影响）。脚本已改为点记录前先确认左栏处于展开状态，修正后 13 号 960 宽趟单独重跑通过。
 - 25 号「今天还没有日记」弹窗现通过主进程 `ipcMain` 临时 stub 让 `journal-library:upsert-entry` 返回 `{ success: false, error: 'QA simulated failure' }`（仅在该形态期间生效、不落库且清理阶段恢复），三趟均可稳定触发并自动化验收（不再依赖占住 `lifemanager.db` 或替换日记目录）。
 - 自动把关标准（`--phase=after --expect=fixed`）：标题区不超过 84 像素、按钮区没有或不超过 72 像素、内容下方空白带小于 8 像素；上一轮已单独修过的形态与修复前基准相差不超过 2 像素。
+
+### 3.4.4 总结图导出全链路回归、视觉 QA 补盲与打包态冒烟验收（2026-12-29 新增）
+
+总结图导出 39 项全量修复（`AI-01..09` / `XV-01..02` / `DC-01..16` / `RC-01..15`）与内外部 AI 导图能力的定向测试与视觉 QA 入口：
+
+- **共享聚合层与三端跨入口对拍 / 生命周期回归（Renderer + 纯 Node）**：
+  ```powershell
+  npx vitest run src/shared/summaryAggregation src/utils/exportCapture.test.ts src/utils/defaultExportPathFlow.test.ts src/components/summary-export src/pages/Statistics/exportLogic.test.ts src/utils/taskDateVisibility.test.ts src/utils/weeklyReflectionExport.test.ts src/pages/SummaryExport/SummaryExportApp.test.tsx src/components/AIAssistant/ExportArtifactCard.test.tsx --reporter=verbose
+  npx vitest run --environment node src/shared/summaryAggregation/__tests__/summaryAggregation.test.ts --reporter=verbose
+  ```
+- **主进程导图引擎、白名单仓库、AI 导图工具、外部 `allowExport` 与真接线不自锁（Electron）**：
+  ```powershell
+  npx vitest run --config vitest.electron.config.ts electron/export/exportArtifactRegistry.test.ts electron/export/summaryExportService.test.ts electron/ai/tools/summaryTools.test.ts electron/ai/tools/toolCatalogTiers.test.ts electron/ai/tools/riskPolicy.test.ts electron/ai/agent/responseGuards.test.ts electron/external/externalWriteWiring.integration.test.ts electron/external/riskEngine.test.ts electron/external/mcpAndCli.test.ts electron/saveImage.test.ts --reporter=verbose
+  ```
+- **4 套总结长图全场景视觉 QA（`RC-15` 补盲，固定锚定 `ANCHOR_DATE = '2026-12-25'` 星期五）**：
+  ```powershell
+  node scripts/visual-qa/summary-export-v2-check.mjs
+  ```
+  覆盖全部 6 套主题 × 浅/深双态（12 组合）及 5 类补盲场景共 28 场景（餐食缩略图、嵌套二级引用/表/分割线/代码块、6 列宽表、6 张破图克隆重测高度收缩、凌晨 4 点跨零点 `次日2:00` 刻度、`≥100h` 紧凑环图 + `>6` 标签合并「其他」、三态周习惯矩阵 `done`/`missed`/`not_due`、奇数小时 `3h` → `1.5h` 面积图刻度、12 天紧凑矩阵、单点与全零态、`long=2` 降采样 `scale=1`），硬性断言：① `scrollWidth <= 1080`；② 实际 PNG 像素底边非空白内容区比例 ≥ 0.80 且超出页脚底距的纯色空白拖尾 ≤ 48px；③ 全部 SVG `<text>` 不越出所属 `viewBox`；④ `ChillJinshuSong Compact` 字体加载成功；⑤ 报告写入固定锚定日期 `2026-12-25`（输出至 `artifacts/visual-qa/summary-export-v2/report.json`）。
+- **Electron 打包态隔离实机冒烟（固定锚定 `ANCHOR_DATE = '2026-12-25'`，严格隔离 `LM_USER_DATA_DIR` / `LM_JOURNAL_ROOT` 并校验本机 `%APPDATA%\lifemanager` MD5 零变动）**：
+  ```powershell
+  node scripts/visual-qa/summary-export-electron-smoke.mjs
+  ```
+  需先生成 `dist/index.html` 与 `dist-electron/main.js`（`npm run build` 或 `npx vite build`）。实机验证：① 打包态 `file://` 加载 `dist/index.html` 且 `lifemanager-file://` 对 `Origin: file://` 返回正确 `Access-Control-Allow-Origin: file://` + `Vary: Origin`、真实 `file://` 渲染窗发起 CORS `fetch` 通过校验、拒绝第三方非法 Origin 且渲染进程 `<canvas>` 读回零污染；② 外部客户端默认关闭 `allowExport` 被拒（403），开启后通过 `summary-export=1` 独立隐藏窗真实渲染并原子落盘 PNG（校验 PNG 魔数、非全黑非全白、宽度 1080/2160、缩略图有效且 ≤ 48 KiB）；③ 二次同参数导出自动递增 `(2)` 且不覆盖首次 PNG，导出后隐藏窗彻底销毁零泄漏（输出至 `artifacts/visual-qa/summary-export-electron-smoke/report.json`）。
 
 ### 3.5 FocusTimer / 专注悬浮窗
 

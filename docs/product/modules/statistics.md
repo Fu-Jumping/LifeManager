@@ -1,6 +1,6 @@
 # 数据统计
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-29
 
 ## 产品定位
 
@@ -45,6 +45,7 @@
 - 2026-12-25 起，全部 4 种导出长图（`今日` / `本周` / `本月` / `本年` 及自定义区间）均统一升级为 `1080px` 宽新版纸面长图，自动跟随软件当前浅色/深色模式与 6 套主题强调色，高度随内容自然伸展。
 - `今日` 导出复用每日总结长图；`本周` 展示 7 日柱状节奏、习惯逐日打卡矩阵、双栏复盘/下周计划与可选 AI 摘要；`本月` 展示日历热力图、面积趋势与习惯月度坚持度；`本年` 与自定义区间走区间长图，在 14 天及以内自动切换为周版式、超过 14 天切换为月版式（全年自动切为 12 个月紧凑热力网格），文件名包含起止日期。
 - 全部导出均为独立长图排版，不截取当前页面，也不出现横向分页页码。
+- 2026-12-29 升级：数据统计导出与每日总结、周回顾弹窗及内外部 AI 助手统一消费共享汇总层（`src/shared/summaryAggregation/*`），点击导出前即时同步最新数据库快照；未来周、未来自定义区间与未来年份会被明确拦截提示；周期内无饮食/饮水记录时自动隐藏空饮食卡片，无睡眠主观评分时展示「暂无评分」，周与 14 天内区间习惯矩阵支持「已打卡 / 未打卡 / 未到期」三态区分，超 6 个专注标签自动合并为「其他」并同步计入环形图。
 
 ## 当前实现映射
 
@@ -54,8 +55,11 @@
 - `src/pages/Statistics/statisticsMetrics.ts`
 - `src/pages/Statistics/statisticsPageModel.ts`
 - `src/pages/Statistics/statisticsRange.ts`
+- `src/shared/summaryAggregation/`（总结图共享聚合层）
 - `src/pages/Statistics/exportLogic.ts`
 - `src/pages/Statistics/components/StatExportModal.tsx`
 - `src/pages/Statistics/statisticsScrollContracts.ts`
 - `scripts/visual-qa/statistics-decarding-electron-check.mjs`（隔离桌面验收）
 - `scripts/visual-qa/decarding-batch-c-electron-check.mjs`（四页批量实机验收）
+- `scripts/visual-qa/summary-export-v2-check.mjs`（4 套长图 28 场景视觉 QA）
+- `scripts/visual-qa/summary-export-electron-smoke.mjs`（打包态隔离实机导出冒烟）

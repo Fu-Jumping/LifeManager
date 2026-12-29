@@ -114,8 +114,8 @@ flowchart LR
 
 - 本周复盘内容
 - 下周计划
-- 专注、任务、习惯等统计摘要
-- 导出图片
+- 专注、任务、习惯、项目趋势与睡眠关联因素等统计摘要
+- 导出图片（2026-12-29 起与数据统计页周导出及 AI 助手共用同一底层共享汇总层，包含完整项目趋势与睡眠影响因素，导出前实时同步最新数据且保留未保存手写草稿；未来周自动禁用导出并给出提示；历史仅含汇总快照的周期会注明「历史汇总快照，无逐日明细」；AI 复盘信与导出周窗口非精确重合时会显式标明实际统计周期）
 
 它不是简单文本框，而是本周总结工作台。
 
@@ -172,3 +172,4 @@ flowchart LR
 - `src/pages/Calendar/components/CourseEditModal.tsx`
 - `src/pages/Calendar/components/SemesterConfigModal.tsx`
 - `src/pages/Calendar/components/WeeklyReviewModal.tsx`
+- `src/shared/summaryAggregation/`（周回顾与统计页同源汇总层）

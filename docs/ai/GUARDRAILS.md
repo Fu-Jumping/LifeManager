@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-12-28
+最后更新时间：2026-12-29
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -302,6 +302,14 @@
 ## 7. 基线条目（已知坑位与偏好）
 
 ## 7.1 误改踩坑台账（初始）
+
+- 日期：2026-12-29（`AI-03` / `XV-01` / `AI-06` 总结图导出与内外部 AI 协同三类系统性坑位）
+- 错误现象：① 外部桌面 AI 客户端通过桥接调用 `task.create` / `journal.appendDailySummary` / `memory.save_fact` 等写工具时，先拿到了外部写租约，随后内部复用同一套 `toolBus` 写库却被 `humanEditGuard`（外部写租约守卫）当成人工写入直接拦截自锁；② 主进程 `broadcastAllDBCollections` 恢复/外部整批提交后逐集合发 `db:updated`，而前端 `DailySummary` 漏听 `progressRecords`、`Statistics` 漏听 `weeklyReviews` / `dietFavorites`、`WeeklyReviewModal` 只响应 `'all'` 或提前 `return`，导致页面与导出长图残存幽灵旧数据；③ 后台隐藏导出窗若照搬 `notes-export=1` 设 `parent: mainWindow` 或忽略 `window-all-closed` / `headlessLifecycle.isBusy` / 缩放与外链隔离，会在托盘态/无头态失效、误退应用、被 1.1× 缩放裁切或在 `local-only` 模式下外泄网络图片请求。
+- 错误方向：① 外部写工具直接复用未透传 `ctx.externalBatchId` 的默认 `mutateDB` / `checkCanWrite`，且集成测试 mock 掉 `executeToolCall` 掩盖了真实生产接线自锁；② 广播发送端与各页面监听白名单各自维护，导出前又直接消费 250ms 防抖后的旧 React 状态；③ 把后台导图耦合进主窗口生命周期或借用主窗口事件桥接，而非独立沙箱隐藏窗与受管目录防线。
+- 正确做法：① `toolMiddleware.ts` / `memoryTools.ts` / `agentRuntimeService.ts` 全链路透传 `ctx.externalBatchId`，仅当 `leaseManager.isActiveExternalBatch(batchId)` 核验通过时豁免外部写租约守卫（伪造批次与观战期人工写仍强拦截），并保留不 mock `executeToolCall` 的真 SQLite 接线集成测试 `electron/external/externalWriteWiring.integration.test.ts`；② `electron/db.ts` 在逐集合广播后同步补发 `{ key: 'all', value: null }`，`leaseManager.commitBatchInternal` 提交后统一广播，三大页面补齐集合监听并在点击导出前强刷 `getDB()` 快照（保留未保存手写草稿）；③ `electron/export/summaryExportService.ts` 的 `summary-export=1` 隐藏窗严禁设 `parent`、`window-all-closed` 排除活跃导出窗与托盘/无头态、`before-quit` 强制 `cleanupAllExportWindows()`、`headlessLifecycle.isBusy` 纳入 `hasActiveJob()`、强锁 `setZoomFactor(1)`、独立 `preload` 仅暴露 `window.summaryExportInternal` 且不接收 `db:updated`、`local-only` 采用载荷剥离 + 渲染剥离 + `webRequest.onBeforeRequest` 三道防线，所有写盘严禁接受任意 `outputPath` 并经 `exportArtifactRegistry` 白名单与专注锁屏门禁保护。
+- 触发条件：修改 `toolMiddleware.ts`、`memoryTools.ts`、`agentRuntimeService.ts`、`electron/external/leaseManager.ts`、`electron/db.ts` 广播机制、页面 `DB_UPDATED_EVENT` 监听，或修改 `electron/export/*`、`summary-export=1` 隐藏窗与 `local-only` 隐私策略时。
+- 防复犯检查项：`electron/external/externalWriteWiring.integration.test.ts`、`electron/export/summaryExportService.test.ts`、`electron/export/exportArtifactRegistry.test.ts`、`src/pages/Statistics/Statistics.refreshAndExport.test.tsx`、`src/pages/DailySummary.exportLifecycle.test.tsx` 与 `scripts/visual-qa/summary-export-electron-smoke.mjs` 必须持续覆盖外部真接线不自锁、双轨广播与导出前强刷、隐藏窗无 `parent` / 防误退 / `local-only` 断外链及原子递增防覆盖写盘。
+- 关联模块：electron/external/* / electron/ai/tools/* / electron/db.ts / electron/export/* / src/pages/SummaryExport/SummaryExportApp.tsx / DailySummary / Statistics / WeeklyReviewModal
 
 - 日期：2026-12-25
 - 错误现象：① 用户口述当日已发生事件（全家吃黑椒肠/墨鱼蛋 + 给电动车充电 + 早八上分布式系统 + 吐槽旁边同学吵），助手只共情并记了有专属入口的饮食，漏收充电与早八也未询问；② `diet.create` 因非法标签枚举返回参数校验错误后，助手谎称“系统现在拦住了记录饮食和记住偏好这类操作”并许诺“等限制放开后再帮你补上”，用户要求重试删掉非法标签即成功。

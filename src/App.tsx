@@ -485,10 +485,16 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
       const fixtureMode = longParam === '2' ? 'ultra' : longParam === '1';
       const spanParam = Number(params.get('span'));
       const rangeSpan = spanParam === 365 ? 365 : spanParam === 20 ? 20 : 8;
+      const variantParam = params.get('variant') ?? 'default';
 
       if (kind === 'weekly-summary-export') {
         const { default: WeeklySummaryExport } = await import('./components/WeeklySummaryExport');
-        const props = fixtures.buildVisualWeeklyExportProps();
+        const weeklyVariant = (
+          variantParam === 'heavy-tags-100h' || variantParam === 'snapshot-zero'
+            ? variantParam
+            : 'default'
+        );
+        const props = fixtures.buildVisualWeeklyExportVariantProps(weeklyVariant);
         if (!cancelled) {
           setPreviewNode(<WeeklySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
         }
@@ -497,7 +503,8 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
 
       if (kind === 'monthly-summary-export') {
         const { default: MonthlySummaryExport } = await import('./components/MonthlySummaryExport');
-        const props = fixtures.buildVisualMonthlyExportProps();
+        const monthlyVariant = variantParam === 'odd-peak' ? 'odd-peak' : 'default';
+        const props = fixtures.buildVisualMonthlyExportVariantProps(monthlyVariant);
         if (!cancelled) {
           setPreviewNode(<MonthlySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
         }
@@ -506,7 +513,14 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
 
       if (kind === 'range-summary-export') {
         const { default: RangeSummaryExport } = await import('./components/RangeSummaryExport');
-        const props = fixtures.buildVisualRangeExportProps(rangeSpan);
+        const rangeVariant = (
+          variantParam === 'compact-12d'
+          || variantParam === 'single-point'
+          || variantParam === 'zero'
+            ? variantParam
+            : 'default'
+        );
+        const props = fixtures.buildVisualRangeExportVariantProps(rangeVariant, rangeSpan);
         if (!cancelled) {
           setPreviewNode(<RangeSummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
         }
@@ -514,7 +528,15 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
       }
 
       const { default: DailySummaryExport } = await import('./components/DailySummaryExport');
-      const props = fixtures.buildVisualExportProps(fixtureMode);
+      const dailyVariant = (
+        variantParam === 'rich-media'
+        || variantParam === 'broken-images'
+        || variantParam === 'cross-midnight'
+        || variantParam === 'zero'
+          ? variantParam
+          : 'default'
+      );
+      const props = fixtures.buildVisualDailyExportVariantProps(dailyVariant, fixtureMode);
       if (!cancelled) {
         setPreviewNode(<DailySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
       }
