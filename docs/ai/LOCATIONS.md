@@ -766,3 +766,15 @@
   - 共享脱敏规则：`src/shared/ai/userFacingCopy.ts`、`src/shared/userFacingErrors.ts`、`electron/ai/agent/replyStylePolish.ts`。
   - AI 工作台前端：`src/services/aiAgentBridge.ts`、`src/pages/AIAssistant/{index.tsx,stores/useAgentTurnRunner.ts,stores/useAgentApprovalAndUndo.ts,stores/useAIChatSessionStore.ts}`、`src/components/AIAssistant/{streamDeltaPump.ts,ChatMessageList.tsx,AgentPendingApprovalCard.tsx,chatCards.tsx,ChatMiniChartBlock.tsx,ComposerBar.tsx}`。
 - **核验总账与双版本报告**：`artifacts/audit-agent-errors/{agent-errors-verified-ledger.md,remediation-plan.md,Agent运行报错全面排查与修复报告.md,index.html,report.css,report.js,report-data.json}`。
+
+## 23. 2026-12-29 时间逻辑全面排查与修复（提交 `d6a811da` / `c432ac0e` / `a18786b6`）
+
+- **新增共享时间真相源**：
+  - `src/shared/courseScheduleProjection.ts`（+ `.test.ts`，`TM-18`）：UI 与 AI 共享课表投影唯一实现。
+  - `src/shared/taskDateAnchor.ts`（+ `.test.ts`，`TM-41`）：任务日期区间锚点（`dateMode === 'single'` 优先级 `startDate ?? planDate ?? endDate`）。
+  - `src/utils/logicalDate.ts`：`resolveYearWeekNumber` 纯 UTC 年周次计算（`TM-49`）与严格 `parseStrictDateInput`（`TM-34`）。
+- **三批修复范围**：
+  - **Wave 1（`d6a811da`，29 项）**：`electron/focusSessionRuntime.ts`、`electron/focusLockdown/*`、`extensions/focus-guard-chromium/*`、`src/hooks/useLogicalToday.ts`、`electron/notifications.ts`、`electron/backup/zipArchive.ts`、`electron/storage/ftsIndexRepository.ts`（伴随表 `fts_record_ranges`）、`electron/notes.ts`、`electron/db.ts`、`src/context/ThemeProvider.tsx`。
+  - **Wave 2（`c432ac0e`，40 项，含 `TM-23` 醒来日归属）**：`src/services/{recurringTasks,recurringTaskRangeSummary,countdownMetrics,projectRules}.ts`、`src/commands/{tasks,taskProgress,habits}.ts`、`src/pages/task-manager/*`、`src/pages/{Calendar,DailySummary,JournalLibrary,HealthRecord,Statistics,HabitTracker}/*`、`src/components/{Sleep/*,RecycleBinModal,summary-export/*}`、`src/utils/sleepImport.ts`。
+  - **Wave 3（`a18786b6`，15 项）**：`electron/storage/agentMemoryRepository.ts`、`electron/ai/agent/{checkpointLifecycle,checkpointState,tier0Perception}.ts`、`electron/ai/{agentRuntimeService,agentIpc}.ts`、`electron/ai/memory/*`、`electron/ai/tools/{sharedCourseSchedule,readTools,signatureTools,memoryTools}.ts`、`electron/ai/tools/domains/{taskBatch,journals,habits,sleep}.ts`、`src/shared/ai/{dateKeyedLock,quickTaskModes}.ts`、`src/pages/AIAssistant/*`、`src/components/AIAssistant/{AgentPendingApprovalCard,ProfileAndMemoryPanel,MemoryCenterModal}.tsx`、`src/components/AppMemoryCenterHost.tsx`。
+- **双版本报告与实施计划**：`artifacts/audit-time-logic/{remediation-plan.md,时间逻辑全面排查报告.md,index.html,report.css,report.js,report-data.json}`。

@@ -2654,3 +2654,22 @@
   3. **品牌图标全站统一红线**：`src/assets/home-v1/homeV1AssetManifest.ts` 的 `appLogo` 已从 `imgFrame11.png` 切换为 `../logo-128.webp`（与任务栏 `build/icon.ico`、`public/logo-128.webp` 同源），由 `src/shared/brand.test.ts` 守卫，后续禁止回退为 `imgFrame11.png`。
   4. **设置页「关于」入口**：标题展示「青竹」，页脚并列保留 `官方网站`（`https://qingzhuapp.cn`，`data-testid="about-official-website-link"`）与 `GitHub 仓库`（`data-testid="about-github-repo-link"`）。
 - 关联模块：`src/shared/brand.ts` / `vite.config.ts` / `package.json` / `electron/main.ts` / `electron/notes.ts` / `electron/journalLibrary.ts` / `src/assets/home-v1/homeV1AssetManifest.ts` / `src/App.tsx` / `src/components/settings/UserOptionsAboutTab.tsx` / `src/components/summary-export/ExportPosterShell.tsx` / `extensions/focus-guard-chromium/*` / `docs/plans/2026-12-28-qingzhu-brand-rename-plan.md`
+
+- 日期：2026-12-29
+- 对话类型：关键约束 / 关键修改 / 用户拍板（全仓 84 项时间逻辑全面排查与修复，`TM-01..TM-84`）
+- 对话摘要：6 路专项排查核实 84 项真实时间逻辑缺陷（`P0×3 / P1×25 / P2×34 / P3×22`），用户拍板 `11，直接一口气全都修完`：① `TM-23` 睡眠记录归属日全站统一按「醒来那一天」；② 一次性按 Wave 1–3 完成全部 84 项修复与文档/报告收口。
+- 落地动作与当前权威规范：
+  1. **`SleepRecord.date` 全站统一按「醒来那一天」（`TM-23`）**：昨晚 `23:30`（5 月 1 日）入睡至今日 `07:15`（5 月 2 日）醒来记在 `5 月 2 日`；首页与健康睡眠卡标题统一为「昨夜睡眠」，`previousOvernightRecord` 兼容跨夜与凌晨入睡记录，`SleepRecordModal` 字段标「醒来日期」，CSV 导入缺 `date` 列时取醒来日并校验完整时间戳 `0 < wakeMs - bedMs <= 24h`（保留 `L4-09` 兼容的 `sleep-empty-overnight-hint`、`sleep-empty-view-previous` 与「前一天」文案）。
+  2. **三份共享时间真相源**：
+     - `src/shared/courseScheduleProjection.ts`（`TM-18`）：UI 与 AI 工具共用唯一课表投影逻辑；
+     - `src/shared/taskDateAnchor.ts`（`TM-41`）：统一任务日期区间锚点，`dateMode === 'single'` 严格按 **`startDate ?? planDate ?? endDate`**（对齐 `CAL-22` 与 `recurringTaskRangeSummary.ts`）；
+     - `src/utils/logicalDate.ts:resolveYearWeekNumber`（`TM-49`）：纯 UTC 年周次计算，周日首日跨年锚点与 `exportFormatters.ts` 统一。
+  3. **关键防复犯护栏**：
+     - `electron/focusSessionRuntime.ts`（`TM-01`、`TM-02`、`TM-07`）：`onPowerResume` 按 `Math.max(wallDelta, monoDelta)` 判定休眠超时并独立检测 `tick()` 单调时钟跳变；移除非休眠态 `monoSleepOffsetMs` 墙钟补偿；落库始终透传 `startAtMs` / `endAtMs`。
+     - `src/hooks/useLogicalToday.ts`（`TM-03`、`TM-32`）：`dayStartHour` 变化同步派生日期并拆分已提交 ref 与目标 ref，避免凌晨首载生成幽灵日记及异步 `onBeforeDateChange` 竞态卡死。
+     - `src/services/recurringTasks.ts`（`TM-12`）：模板缩短 `until` 后，未完成且 `effectiveDate > until` 的改期实例不再展示；保留已完成历史记录与 `until` 范围内的跳过计数。
+     - `electron/storage/agentMemoryRepository.ts`（`TM-27`、`TM-38`）：`searchMemories` 支持显式传入 `includeExpired: false` 过滤已过期 `valid_to`（不过滤 `valid_from` 以免误伤测试与墙钟默认生效日）；时间戳统一 UTC ISO 归一化，软承诺纯日期按逻辑日比较。
+     - `src/shared/ai/dateKeyedLock.ts`（`TM-28`）：`habitRecords`、`habitRecord.soft_delete` 与 `habit.checkIn` 纳入日期主键锁，防止审批卡改日期绕过 OCC 校验。
+     - `electron/storage/ftsIndexRepository.ts`（`TM-39`）：FTS5 虚表不可 `ALTER TABLE`，通过伴随表 `fts_record_ranges` 维护周复盘/复盘信结束日期区间索引（`db.migration.test.ts` 核心表断言排除该伴随表）。
+- 关联提交：`d6a811da`（Wave 1，29 项）、`c432ac0e`（Wave 2，40 项）、`a18786b6`（Wave 3，15 项）；核验档案见 `artifacts/audit-time-logic/`。
+- 关联模块：`electron/focusSessionRuntime.ts` / `electron/focusLockdown/*` / `extensions/focus-guard-chromium/*` / `src/utils/logicalDate.ts` / `src/hooks/useLogicalToday.ts` / `src/shared/courseScheduleProjection.ts` / `src/shared/taskDateAnchor.ts` / `src/services/recurringTasks.ts` / `src/components/Sleep/*` / `src/pages/{DailySummary,Calendar,Statistics,TaskManager,HealthRecord,HabitTracker,JournalLibrary,AIAssistant}/*` / `electron/ai/*` / `electron/storage/{agentMemoryRepository,ftsIndexRepository}.ts` / `src/shared/ai/{dateKeyedLock,quickTaskModes}.ts`
