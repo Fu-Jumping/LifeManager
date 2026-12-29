@@ -35,6 +35,8 @@ export interface FocusLeftRailProps {
   currentDate: string;
   onRailClick?: () => void;
   onPopoverOpenChange?: (open: boolean) => void;
+  showCloseButton?: boolean;
+  onClose?: () => void;
 }
 
 /**
@@ -57,6 +59,8 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
   currentDate,
   onRailClick,
   onPopoverOpenChange,
+  showCloseButton = false,
+  onClose,
 }) => {
   const menuPopEl = React.useRef<HTMLDivElement | null>(null);
   const menuPopover = useFocusPopover(menuPopEl);
@@ -197,19 +201,34 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
           <img className="board-glyph focus-board-glyph" src={railGlyph} alt="" />
           <span>今日专注</span>
         </span>
-        <DSGhostButton
-          size="sm"
-          iconOnly
-          icon={<FigmaIcon name="more" size={15} className="i" aria-hidden={true} />}
-          className="focus-rail-more"
-          id="focus-rail-more-btn"
-          data-testid="focus-rail-more"
-          aria-label="任务列表选项"
-          title="任务列表选项"
-          aria-haspopup="menu"
-          aria-expanded={menuPopover.open}
-          onClick={menuPopover.toggle}
-        />
+        <div className="focus-rail-head__actions">
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon={<FigmaIcon name="more" size={15} className="i" aria-hidden={true} />}
+            className="focus-rail-more"
+            id="focus-rail-more-btn"
+            data-testid="focus-rail-more"
+            aria-label="任务列表选项"
+            title="任务列表选项"
+            aria-haspopup="menu"
+            aria-expanded={menuPopover.open}
+            onClick={menuPopover.toggle}
+          />
+          {showCloseButton ? (
+            <DSGhostButton
+              size="sm"
+              iconOnly
+              icon={<FigmaIcon name="close" size={14} className="i" aria-hidden={true} />}
+              className="focus-rail-close"
+              id="focus-rail-close-btn"
+              data-testid="focus-rail-close"
+              aria-label="收起左侧栏"
+              title="收起左侧栏"
+              onClick={onClose}
+            />
+          ) : null}
+        </div>
       </div>
 
       <div

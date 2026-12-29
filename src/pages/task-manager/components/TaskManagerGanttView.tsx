@@ -38,6 +38,15 @@ type TaskManagerGanttViewProps = {
 const DEFAULT_GANTT_LABEL_COLUMN_WIDTH = 200;
 const MIN_GANTT_LABEL_COLUMN_WIDTH = 160;
 const MAX_GANTT_LABEL_COLUMN_WIDTH = 480;
+const GANTT_MIN_TIMELINE_WIDTH = 160;
+const getMaxGanttLabelWidth = (containerWidth: number) => (
+  containerWidth > 0
+    ? Math.min(MAX_GANTT_LABEL_COLUMN_WIDTH, Math.max(MIN_GANTT_LABEL_COLUMN_WIDTH, containerWidth - GANTT_MIN_TIMELINE_WIDTH))
+    : MAX_GANTT_LABEL_COLUMN_WIDTH
+);
+const clampGanttLabelWidth = (width: number, containerWidth: number) => (
+  Math.max(MIN_GANTT_LABEL_COLUMN_WIDTH, Math.min(getMaxGanttLabelWidth(containerWidth), width))
+);
 const GANTT_DAYS_BEFORE_TODAY = 1;
 const GANTT_DAYS_AFTER_TODAY = 30;
 const GANTT_VISIBLE_DAY_OFFSETS = GANTT_DAYS_BEFORE_TODAY + GANTT_DAYS_AFTER_TODAY;
@@ -548,6 +557,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const [scrollTop, setScrollTop] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
+  const effectiveLabelColumnWidth = clampGanttLabelWidth(labelColumnWidth, viewportWidth);
   const [isResizing, setIsResizing] = useState(false);
   const hasUserChangedRangeRef = useRef(false);
   const prevFilterFocusKeyRef = useRef(filterFocusKey);
@@ -770,7 +780,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       ));
   }, [baseRowHeight, cellWidth, effectiveRecurringTemplates, filterRecurringOccurrences, resolvedDayStartHour, rowPaddingY, segmentGap, segmentHeight, startDate, startOfWeek, taskOccurrences, tasks, todayKey, viewEnd]);
 
-  const gridWidth = labelColumnWidth + allDates.length * cellWidth;
+  const gridWidth = effectiveLabelColumnWidth + allDates.length * cellWidth;
   const { rowTops, rowsHeight } = useMemo(() => {
     const tops: number[] = [];
     let currentTop = 0;
@@ -856,7 +866,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       };
     }
 
-    const visibleDateWidth = Math.max(0, viewportWidth - labelColumnWidth);
+    const visibleDateWidth = Math.max(0, viewportWidth - effectiveLabelColumnWidth);
     const maxDateScroll = Math.max(0, total * cellWidth - visibleDateWidth);
     const effectiveScrollLeft = Math.min(Math.max(0, scrollLeft), maxDateScroll);
     const firstVisible = Math.floor(effectiveScrollLeft / cellWidth);
@@ -872,7 +882,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       leftSpacerWidth: startIndex * cellWidth,
       rightSpacerWidth: Math.max(0, (total - endIndex) * cellWidth),
     };
-  }, [allDates, cellWidth, labelColumnWidth, scrollLeft, viewportWidth]);
+  }, [allDates, cellWidth, effectiveLabelColumnWidth, scrollLeft, viewportWidth]);
 
   const handleGanttScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
     ganttScrollbar.handleScroll(event);
@@ -895,7 +905,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   ) => {
     resizeCleanupRef.current?.();
 
-    const startWidth = labelColumnWidth;
+    const startWidth = effectiveLabelColumnWidth;
     setIsResizing(true);
 
     if (typeof pointerId === 'number') {
@@ -907,10 +917,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     }
 
     const updateWidth = (clientX: number) => {
-      const nextWidth = Math.max(
-        MIN_GANTT_LABEL_COLUMN_WIDTH,
-        Math.min(MAX_GANTT_LABEL_COLUMN_WIDTH, startWidth + (clientX - startX)),
-      );
+      const nextWidth = clampGanttLabelWidth(startWidth + (clientX - startX), viewportWidth);
       setLabelColumnWidth(nextWidth);
     };
 
@@ -974,7 +981,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   return (
     <section
       className="task-manager-gantt"
-      style={{ '--task-manager-gantt-label-width': `${labelColumnWidth}px` } as React.CSSProperties}
+      style={{ '--task-manager-gantt-label-width': `${effectiveLabelColumnWidth}px` } as React.CSSProperties}
     >
       <div className="task-manager-gantt__controls">
         <DSButton
@@ -1030,7 +1037,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           >
             <div
               className="task-manager-gantt__label-bg task-manager-gantt__material"
-              style={{ width: labelColumnWidth }}
+              style={{ width: effectiveLabelColumnWidth }}
             />
             {columnWindow.leftSpacerWidth > 0 ? (
               <div
@@ -1068,7 +1075,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
             <div
               data-testid="task-gantt-header-label"
               className={`task-manager-gantt__header-label task-manager-gantt__material${isResizing ? ' task-manager-gantt__header-label--resizing' : ''}`}
-              style={{ width: labelColumnWidth }}
+              style={{ width: effectiveLabelColumnWidth }}
             >
               任务
               <div
@@ -1152,7 +1159,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                   <div
                     data-testid={`task-gantt-row-label-${row.task.id}`}
                     className="task-manager-gantt__row-label task-manager-gantt__material"
-                    style={{ width: labelColumnWidth }}
+                    style={{ width: effectiveLabelColumnWidth }}
                   >
                     <div className="task-manager-gantt__row-copy">
                       <span style={{ backgroundColor: row.task.color || 'var(--lm-paper-accent)' }} />

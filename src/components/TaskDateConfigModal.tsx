@@ -85,7 +85,7 @@ const DEFAULT_COUNT_UNIT = '次';
 const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
 const PROJECT_FUTURE_START_STATUS_CONFLICT_MESSAGE = '开始日期晚于今天时，项目状态不能设为进行中';
 const PROJECT_CURRENT_EXCEEDS_TOTAL_MESSAGE = '当前进度不能高于总目标';
-const NESTED_POPUP_Z_INDEX = 1200;
+const NESTED_POPUP_Z_INDEX = 1300;
 const DATE_PICKER_POPUP_CLASS_NAMES = {
   popup: { root: paperFloatingPanelClassNames.datePicker },
 } as const;
@@ -600,7 +600,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
       onClose={onCancel}
       kind="form"
       size="compact"
-      width={720}
+      width="min(720px, calc(100dvw - 32px))"
       fixedFooter
       footer={(
         <div className="task-date-config-paper__footer-actions">

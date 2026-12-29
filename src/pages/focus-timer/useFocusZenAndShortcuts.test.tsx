@@ -382,4 +382,40 @@ describe('useFocusZenAndShortcuts', () => {
     rerender(<Harness hasStarted isActive />);
     expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
   });
+
+  it('FHS-01: auto-collapses rail under 900px, disables edge wake while narrow, and restores wide preference', () => {
+    window.innerWidth = 768;
+    const { container } = render(<Harness />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    // Edge wake does not auto-open overlay in narrow mode
+    const shellNode = container.firstElementChild as HTMLElement;
+    act(() => {
+      shellNode.dispatchEvent(new MouseEvent('pointermove', { clientX: 4, clientY: 200, bubbles: true }));
+    });
+    expect(screen.getByTestId('wake')).toHaveTextContent('false');
+
+    // Widen back to desktop: restores preferred open state
+    window.innerWidth = 1200;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+
+    // User collapses on wide screen, resizes narrow, then wide again: respects collapsed preference
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    window.innerWidth = 800;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    window.innerWidth = 1200;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+  });
 });

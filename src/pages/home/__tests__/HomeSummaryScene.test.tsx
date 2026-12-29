@@ -35,8 +35,9 @@ describe('HomeSummaryScene layout', () => {
     expect(resolveHomeColumnCount(960)).toBe(3);
     expect(resolveHomeColumnCount(945)).toBe(3);
     expect(resolveHomeColumnCount(920)).toBe(2);
-    expect(resolveHomeColumnCount(905)).toBe(2);
-    expect(resolveHomeColumnCount(625)).toBe(2);
+    expect(resolveHomeColumnCount(720)).toBe(2);
+    expect(resolveHomeColumnCount(719)).toBe(1);
+    expect(resolveHomeColumnCount(625)).toBe(1);
     expect(resolveHomeColumnCount(585)).toBe(1);
   });
 
@@ -346,7 +347,10 @@ describe('HomeSummaryScene layout', () => {
 
     expect(sceneCss).toContain('container-type: inline-size');
     expect(sceneCss).toContain('container-name: home-summary');
+    expect(sceneCss).toContain('container-name: home-column');
     expect(sceneCss).toContain('@container home-summary (inline-size < 940px)');
+    expect(sceneCss).toContain('@container home-summary (inline-size < 720px)');
     expect(sceneCss).toContain('@container home-summary (inline-size < 620px)');
+    expect(sceneCss).toContain('@container home-column (inline-size < 280px)');
   });
 });

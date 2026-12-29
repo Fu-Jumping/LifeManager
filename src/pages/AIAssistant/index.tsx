@@ -489,6 +489,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     onError: handleMemoryCenterError,
   });
 
+  const narrowOverlayRef = useRef(false);
+
   // Store 1: 会话 / 消息 / 唯一输入文本 / 草稿 / 双表面同步 / 无痕干净退出
   const sessionStore = useAIChatSessionStore({
     ownerId: surfaceOwnerIdRef.current,
@@ -504,6 +506,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     logicalToday,
     defaultInspectorOpen: false,
     bridgeCallbacksRef: storeBridgeRef,
+    narrowOverlayRef,
     onWriteFeedback: handleWriteFeedback,
   });
 
@@ -628,6 +631,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatInspectorSelection: sessionStore.inspectorSelection,
     chatCloseInspector: sessionStore.closeInspector,
     handleInspectorTabSelect: sessionStore.selectInspectorTab,
+    onBeforeOpenInspector: sessionStore.closeSidebarTransient,
     onUndoExecution: handleUndoExecutionForInspector,
   });
 
@@ -1172,6 +1176,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         sidebarOpen={!isDrawerSurface && sessionStore.sidebarOpen}
         onCloseSidebar={sessionStore.handleToggleSidebar}
         onCloseInspector={sessionStore.closeInspector}
+        onTransientCloseSidebar={sessionStore.closeSidebarTransient}
+        onNarrowOverlayChange={(active) => {
+          narrowOverlayRef.current = active;
+        }}
         composerPopoverOpen={chrome.composerPopoverOpen}
         inspectorOpen={sessionStore.inspectorOpen}
         isEmpty={sessionStore.messages.length === 0 && !sessionStore.incognitoPinStreamLayout}
@@ -1261,6 +1269,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   className="aiwb-top-link"
                   data-testid="ai-topbar-return-source-btn"
                   aria-label="返回原页面"
+                  title="返回原页面"
                   onClick={() => onReturnToSource(sessionStore.activeEntryContext)}
                 >
                   <FigmaIcon name="arrow-left" size={14} />

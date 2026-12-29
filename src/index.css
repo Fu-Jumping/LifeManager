@@ -78,77 +78,6 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
   z-index: 6000 !important;
 }
 
-.task-manager-filters .ant-radio-button-wrapper {
-  background: var(--lm-paper-surface-elevated) !important;
-  border-color: var(--lm-paper-line) !important;
-  color: var(--lm-paper-text) !important;
-}
-
-.task-manager-filters .ant-radio-button-wrapper:not(.ant-radio-button-wrapper-checked):hover {
-  color: var(--lm-paper-text) !important;
-  background: var(--lm-paper-surface-hover) !important;
-}
-
-.task-manager-filters .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
-  background: var(--lm-paper-accent) !important;
-  border-color: var(--lm-paper-accent) !important;
-  color: var(--lm-paper-text-inverse) !important;
-}
-
-.task-manager-filters .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
-  background: var(--lm-paper-accent-hover) !important;
-  border-color: var(--lm-paper-accent-hover) !important;
-  color: var(--lm-paper-text-inverse) !important;
-}
-
-.task-manager-filters .ant-segmented {
-  background: var(--lm-paper-surface-elevated) !important;
-  border: 1px solid var(--lm-paper-line) !important;
-  border-radius: 999px !important;
-  --ant-segmented-item-selected-bg: var(--lm-paper-accent) !important;
-  --ant-segmented-item-selected-color: var(--lm-paper-text-inverse) !important;
-}
-
-.task-manager-filters .ant-segmented-group {
-  border-radius: 999px !important;
-}
-
-.task-manager-filters .ant-segmented-item {
-  color: var(--lm-paper-text) !important;
-  border-radius: 999px !important;
-  transition: color 0.3s cubic-bezier(0.645, 0.045, 0.355, 1) !important;
-}
-
-.task-manager-filters .ant-segmented-item:hover {
-  background: var(--lm-paper-surface-hover) !important;
-  color: var(--lm-paper-text) !important;
-}
-
-.task-manager-filters .ant-segmented-item-selected {
-  background: var(--lm-paper-accent) !important;
-  color: var(--lm-paper-text-inverse) !important;
-  border-radius: 999px !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
-}
-
-.task-manager-filters .ant-segmented-thumb {
-  background: var(--lm-paper-accent) !important;
-  border-radius: 999px !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
-}
-
-.task-manager-filters .ant-btn:not(.ant-btn-primary) {
-  background: var(--lm-paper-surface-elevated) !important;
-  border-color: var(--lm-paper-line) !important;
-  color: var(--lm-paper-text) !important;
-}
-
-.task-manager-filters .ant-btn:not(.ant-btn-primary):hover {
-  background: var(--lm-paper-surface-hover) !important;
-  border-color: var(--lm-paper-line) !important;
-  color: var(--lm-paper-text) !important;
-}
-
 .project-detail-status-btn.ant-btn {
   height: 34px;
   min-width: 112px;
@@ -229,11 +158,6 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
 
 .task-manager-tabs .ant-tabs-nav::before {
   border-bottom: 1px solid var(--lm-paper-line) !important;
-}
-
-.task-manager-filters {
-  column-gap: 6px !important;
-  flex-wrap: nowrap !important;
 }
 
 .page-loading-state {
@@ -341,34 +265,6 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
     animation: none;
     opacity: 0.85;
   }
-}
-
-.user-options-tabs {
-  height: 100%;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
-
-.user-options-tabs .ant-tabs-content-holder {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.user-options-tabs .ant-tabs-content {
-  height: 100%;
-}
-
-.user-options-tabs .ant-tabs-tabpane {
-  height: 100%;
-  min-height: 0;
-}
-
-.user-options-tabs .ant-tabs-tabpane-active {
-  display: flex;
-  min-height: 0;
 }
 
 /* Recharts Focus Outline Fix */

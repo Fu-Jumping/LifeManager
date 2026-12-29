@@ -925,6 +925,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     activeMutationObserverRef.current = mutationObserver;
 
     observeBodyContents();
+    observeElement(document.documentElement);
     if (bodyRef.current) {
       mutationObserver.observe(bodyRef.current, {
         childList: true,
@@ -933,7 +934,9 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         attributeFilter: ['class', 'style', 'hidden', 'open'],
       });
     }
+    const visualViewport = window.visualViewport;
     window.addEventListener('resize', scheduleMeasure);
+    visualViewport?.addEventListener('resize', scheduleMeasure);
     clearHeightTransitionReadyTimer();
     setIsHeightTransitionReady(false);
     heightTransitionReadyTimerRef.current = setTimeout(() => {
@@ -944,6 +947,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
     return () => {
       window.removeEventListener('resize', scheduleMeasure);
+      visualViewport?.removeEventListener('resize', scheduleMeasure);
       mutationObserver.disconnect();
       if (activeMutationObserverRef.current === mutationObserver) {
         activeMutationObserverRef.current = null;

@@ -71,7 +71,7 @@
   height: 100%;
   flex-direction: column;
   align-items: safe center;
-  justify-content: center;
+  justify-content: safe center;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 28px 32px 96px;
@@ -303,6 +303,34 @@
 @keyframes focusFullscreenContentExit {
   from { opacity: 1; transform: translateY(0); }
   to { opacity: 0; transform: translateY(-8px); }
+}
+
+@media (max-height: 580px) {
+  .focus-fullscreen-scene__stage {
+    padding: 16px 24px 72px;
+  }
+  .focus-fullscreen-scene__inner {
+    gap: 14px;
+  }
+  .focus-fullscreen-scene progress.focus-progress-ring {
+    --size: clamp(200px, 40dvh, 268px);
+  }
+  .focus-fullscreen-scene .focus-digits {
+    font-size: clamp(42px, 7.2dvh, 62px);
+  }
+  .focus-fullscreen-scene .focus-digits[data-size="compact"] {
+    font-size: clamp(34px, 5.8dvh, 50px);
+  }
+  .focus-fullscreen-scene .focus-digits[data-size="large"] {
+    font-size: clamp(48px, 8.2dvh, 72px);
+  }
+  .focus-fullscreen-scene .focus-dock {
+    inset-block-end: 12px;
+  }
+  .focus-fullscreen-scene .focus-immersive-hint {
+    inset-block-start: 12px;
+    inset-inline-end: 16px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

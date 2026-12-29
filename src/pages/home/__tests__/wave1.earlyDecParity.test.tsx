@@ -62,7 +62,7 @@ describe('Wave 1 early-Dec prototype parity (home & BUG-01)', () => {
     expect(css).toMatch(/\.lm-home-habits__list\s*\{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?margin-inline:\s*-8px;/);
     expect(css).toMatch(/\.lm-home-projects__list\s*\{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?margin-inline:\s*-8px;/);
     expect(css).toMatch(/\.lm-home-summary\[data-column-count='1'\] \.lm-home-stage\s*\{[\s\S]*?overflow-x:\s*hidden;/);
-    expect(css).toMatch(/@media \(max-height: 580px\)\s*\{\s*\.lm-home-stage\s*\{[\s\S]*?overflow-x:\s*hidden;/);
+    expect(css).toMatch(/@media \(max-height: 660px\)\s*\{[\s\S]*?\.lm-home-stage\s*\{[\s\S]*?overflow-x:\s*hidden;/);
     expect(css).toMatch(/\.lm-home-task\s*\{[\s\S]*?margin-inline:\s*-8px;/);
   });
 

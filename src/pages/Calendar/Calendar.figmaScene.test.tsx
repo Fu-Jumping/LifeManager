@@ -281,7 +281,8 @@ describe('CalendarPage prototype workbench', () => {
     expect(protoCss).toContain('#page-calendar .cal-allday-label');
     expect(protoCss).toContain(':focus-visible');
     expect(paperCss).toContain('padding-inline-end: 40px');
-    expect(paperCss).toContain('@media (max-width: 820px)');
+    expect(paperCss).toContain('@media (max-width: 920px)');
+    expect(paperCss).toContain('@container review-modal (inline-size < 860px)');
   });
 
   it('T09-02 & T09-07: matches viewed past semester week numbers/courses and includes Sun->Mon overnight tasks in left rail counts', async () => {

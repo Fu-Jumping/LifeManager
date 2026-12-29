@@ -165,6 +165,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const { message } = App.useApp();
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const [gridScrollCue, setGridScrollCue] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
   const wasNarrowRef = useRef<boolean | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const hasInitialDateAlignedRef = useRef(Boolean(initialRestoredDate));
@@ -312,6 +317,31 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     observer.observe(shell);
     return () => observer.disconnect();
   }, [loading]);
+
+  const syncGridScrollCue = useCallback(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    const canScrollLeft = el.scrollLeft > 4;
+    const canScrollRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setGridScrollCue((prev) => (
+      prev.left === canScrollLeft && prev.right === canScrollRight
+        ? prev
+        : { left: canScrollLeft, right: canScrollRight }
+    ));
+  }, []);
+
+  useEffect(() => {
+    const el = gridScrollRef.current;
+    if (!el) return undefined;
+    syncGridScrollCue();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', syncGridScrollCue);
+      return () => window.removeEventListener('resize', syncGridScrollCue);
+    }
+    const observer = new ResizeObserver(syncGridScrollCue);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, syncGridScrollCue, leftOpen, rightOpen]);
 
   const hasOpenModal = isTaskEditModalVisible
     || Boolean(viewingTask)
@@ -1543,7 +1573,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         />
 
         <div className="cal-canvas" id="cal-canvas" data-testid="calendar-paper-week-board">
-          <div className="cal-grid-scroll scroll-hint-y" id="cal-grid-scroll">
+          <div
+            ref={gridScrollRef}
+            className="cal-grid-scroll scroll-hint-y"
+            id="cal-grid-scroll"
+            data-can-scroll-left={gridScrollCue.left ? 'true' : 'false'}
+            data-can-scroll-right={gridScrollCue.right ? 'true' : 'false'}
+            onScroll={syncGridScrollCue}
+          >
             <WeekView
               date={currentDate}
               data={data}

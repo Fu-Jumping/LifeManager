@@ -37,8 +37,8 @@ import { formatLogicalDate } from '../../utils/logicalDate';
 import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
-  WORKSPACE_SIDEBAR_MAX_WIDTH,
   WORKSPACE_SIDEBAR_MIN_WIDTH,
+  computeEffectiveWorkspaceSidebarMaxWidth,
   readSharedFontFamily,
   readSharedFontSize,
   readSharedOutlineOpen,
@@ -201,11 +201,14 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeMoodFilter, setActiveMoodFilter] = useState<'all' | JournalMood>('all');
   const [sidebarWidth, setSidebarWidth] = useState(() => readSharedSidebarWidth());
+  const [stageWidth, setStageWidth] = useState(0);
   const [isNarrowStage, setIsNarrowStage] = useState(false);
   const [fontFamily, setFontFamily] = useState<WorkspaceFontFamily>(() => readSharedFontFamily());
   const [fontSize, setFontSize] = useState<WorkspaceFontSize>(() => readSharedFontSize());
   const [editorDisplayMode, setEditorDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const stageWidthRef = useRef(0);
+  const showOutlineRailRef = useRef(false);
   const wasNarrowRef = useRef<boolean | null>(null);
   const skipNextCollapsedPersistRef = useRef(false);
   const emptyBodyNoticeShownForRef = useRef<string | null>(null);
@@ -264,6 +267,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (!shell) return;
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
+      stageWidthRef.current = width;
+      setStageWidth((prev) => (prev === width ? prev : width));
       const narrow = width < 1060;
       setIsNarrowStage(narrow);
       if (narrow && wasNarrowRef.current !== true) {
@@ -443,7 +448,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     event.preventDefault();
     sidebarResizeCleanupRef.current?.();
     const startX = event.clientX;
-    const startWidth = sidebarWidthRef.current;
+    const maxAllowed = computeEffectiveWorkspaceSidebarMaxWidth(
+      stageWidthRef.current,
+      showOutlineRailRef.current,
+    );
+    const startWidth = Math.min(sidebarWidthRef.current, maxAllowed);
 
     const cleanup = () => {
       window.removeEventListener('mousemove', handleMouseMove);
@@ -459,8 +468,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         cleanup();
         return;
       }
+      const dynamicMax = computeEffectiveWorkspaceSidebarMaxWidth(
+        stageWidthRef.current,
+        showOutlineRailRef.current,
+      );
       const nextWidth = Math.min(
-        WORKSPACE_SIDEBAR_MAX_WIDTH,
+        dynamicMax,
         Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
       );
       setSidebarWidth(nextWidth);
@@ -477,16 +490,21 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   };
 
   const handleSidebarResizeKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    const dynamicMax = computeEffectiveWorkspaceSidebarMaxWidth(
+      stageWidthRef.current,
+      showOutlineRailRef.current,
+    );
+    const currentEffective = Math.min(sidebarWidthRef.current, dynamicMax);
     let nextWidth: number | null = null;
 
     if (event.key === 'ArrowLeft') {
-      nextWidth = sidebarWidthRef.current - WORKSPACE_SIDEBAR_KEYBOARD_STEP;
+      nextWidth = currentEffective - WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'ArrowRight') {
-      nextWidth = sidebarWidthRef.current + WORKSPACE_SIDEBAR_KEYBOARD_STEP;
+      nextWidth = currentEffective + WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'Home') {
       nextWidth = WORKSPACE_SIDEBAR_MIN_WIDTH;
     } else if (event.key === 'End') {
-      nextWidth = WORKSPACE_SIDEBAR_MAX_WIDTH;
+      nextWidth = dynamicMax;
     }
 
     if (nextWidth === null) {
@@ -495,7 +513,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
     event.preventDefault();
     setSidebarWidth(
-      Math.min(WORKSPACE_SIDEBAR_MAX_WIDTH, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, nextWidth)),
+      Math.min(dynamicMax, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, nextWidth)),
     );
   };
 
@@ -953,6 +971,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       data-testid="journal-write-conflict-banner"
       style={{
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
@@ -964,12 +983,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         flexShrink: 0,
       }}
     >
-      <span>
+      <span style={{ minWidth: 0, flex: '1 1 220px', overflowWrap: 'anywhere' }}>
         {writeConflict.conflict.backupPath
           ? `当前日期的日记已在其他位置被修改，外部新版已备份为 ${getBasename(writeConflict.conflict.backupPath)}，请选择处理方式。`
           : '当前日期的日记已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿。'}
       </span>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flexShrink: 0 }}>
         <DSButton
           htmlType="button"
           mode="secondary"
@@ -1008,6 +1027,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       data-testid="journal-mirror-conflict-banner"
       style={{
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
@@ -1019,12 +1039,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         flexShrink: 0,
       }}
     >
-      <span>
+      <span style={{ minWidth: 0, flex: '1 1 220px', overflowWrap: 'anywhere' }}>
         {lastMirrorConflict?.kind === 'external-modified'
           ? `检测到外部修改了本地日记镜像文件，已备份为 ${lastMirrorConflict.backupPath ? getBasename(lastMirrorConflict.backupPath) : '冲突副本'}，当前仍以应用内记录为准。`
           : `检测到日记镜像文件夹中有 ${mirrorConflicts.length} 个未受管 .md 文件，已保持原样未删除（应用仅以内置记录为准）。`}
       </span>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flexShrink: 0 }}>
         <DSButton
           htmlType="button"
           mode="secondary"
@@ -1132,6 +1152,10 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     { key: 'delete-journal', label: '删除', disabled: !activeFile },
   ];
 
+  showOutlineRailRef.current = showOutlineRail;
+  const maxSidebarWidth = computeEffectiveWorkspaceSidebarMaxWidth(stageWidth, showOutlineRail);
+  const effectiveSidebarWidth = Math.min(sidebarWidth, maxSidebarWidth);
+
   return (
     <div
       ref={shellRef}
@@ -1160,7 +1184,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           id="notes-left-rail"
           aria-label="笔记文件夹与日记归档"
           hidden={isSidebarCollapsed}
-          style={isNarrowStage ? undefined : { width: sidebarWidth }}
+          style={isNarrowStage ? undefined : { width: effectiveSidebarWidth }}
         >
           <div className="notes-rail-top">
             <div className="tm-tablist notes-lib-tabs" role="group" aria-label="文档库切换">
@@ -1320,8 +1344,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             aria-label="调整侧栏宽度"
             aria-orientation="vertical"
             aria-valuemin={WORKSPACE_SIDEBAR_MIN_WIDTH}
-            aria-valuemax={WORKSPACE_SIDEBAR_MAX_WIDTH}
-            aria-valuenow={sidebarWidth}
+            aria-valuemax={maxSidebarWidth}
+            aria-valuenow={effectiveSidebarWidth}
             tabIndex={0}
             onMouseDown={handleSidebarResizeStart}
             onKeyDown={handleSidebarResizeKeyDown}

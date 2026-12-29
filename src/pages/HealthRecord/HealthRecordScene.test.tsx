@@ -285,4 +285,35 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     fireEvent.click(pickerBtn);
     expect(pickerBtn).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('FHS-08..12: uses responsive modal width, container queries in modal grids, and wide-to-narrow container cascade', () => {
+    const sleepModalSource = readWorkspaceText('src/components/Sleep/SleepRecordModal.tsx');
+    expect(sleepModalSource).toContain('width="min(760px, calc(100vw - 32px))"');
+    expect(healthRecordSceneCss).toContain('container: sleep-csv-mapping / inline-size;');
+    expect(healthRecordSceneCss).toContain('container: sleep-record-modal / inline-size;');
+    expect(healthRecordSceneCss).not.toContain('@media (max-width: 720px)');
+    expect(healthRecordSceneCss).not.toContain('@media (max-width: 640px)');
+
+    const idx1100 = healthPrototypeCss.indexOf('@container health-stage (inline-size < 1100px)');
+    const idx1040 = healthPrototypeCss.indexOf('@container health-stage (inline-size < 1040px)');
+    const idx860 = healthPrototypeCss.indexOf('@container health-stage (inline-size < 860px)');
+    const idx720 = healthPrototypeCss.indexOf('@container health-stage (inline-size < 720px)');
+    const idx640 = healthPrototypeCss.indexOf('@container health-stage (inline-size < 640px)');
+    const idx560 = healthPrototypeCss.indexOf('@container health-stage (inline-size < 560px)');
+    expect(idx1100).toBeGreaterThan(-1);
+    expect(idx1100).toBeLessThan(idx1040);
+    expect(idx1040).toBeLessThan(idx860);
+    expect(idx860).toBeLessThan(idx720);
+    expect(idx720).toBeLessThan(idx640);
+    expect(idx640).toBeLessThan(idx560);
+
+    const block720 = healthPrototypeCss.slice(idx720, idx640);
+    expect(block720).toContain('.health-csv-btn__text');
+    expect(block720).toContain('.chart-body.is-dense .chart-col:nth-child(odd) .chart-x b');
+    expect(block720).toContain('gap: 3px;');
+
+    const block640 = healthPrototypeCss.slice(idx640, idx560);
+    expect(block640).toContain('.health-rail__range');
+    expect(block640).toContain('flex: 1 0 100%;');
+  });
 });

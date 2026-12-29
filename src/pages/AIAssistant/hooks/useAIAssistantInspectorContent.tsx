@@ -42,6 +42,7 @@ export interface UseAIAssistantInspectorContentOptions {
   chatInspectorSelection: AIInspectorSelection | null;
   chatCloseInspector: () => void;
   handleInspectorTabSelect: (tab: AIInspectorTab) => void;
+  onBeforeOpenInspector?: () => void;
   onUndoExecution: (executionId: string) => Promise<void>;
 }
 
@@ -57,6 +58,7 @@ export function useAIAssistantInspectorContent({
   chatInspectorSelection,
   chatCloseInspector,
   handleInspectorTabSelect,
+  onBeforeOpenInspector,
   onUndoExecution,
 }: UseAIAssistantInspectorContentOptions) {
   const [evidenceSearch, setEvidenceSearch] = useState<{
@@ -311,12 +313,14 @@ export function useAIAssistantInspectorContent({
       : chatInspectorSelection?.tab;
     const targetTab = normalizedTab
       ?? (pendingAgentRunCount > 0 ? 'actions' : 'history');
+    onBeforeOpenInspector?.();
     handleInspectorTabSelect(targetTab);
   }, [
     chatCloseInspector,
     chatInspectorOpen,
     chatInspectorSelection?.tab,
     handleInspectorTabSelect,
+    onBeforeOpenInspector,
     pendingAgentRunCount,
   ]);
 

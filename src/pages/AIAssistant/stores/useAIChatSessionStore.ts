@@ -149,6 +149,7 @@ export interface UseAIChatSessionStoreOptions {
   logicalToday: string;
   defaultInspectorOpen?: boolean;
   bridgeCallbacksRef?: { current: SessionStoreBridgeCallbacks | null };
+  narrowOverlayRef?: { current: boolean };
   onWriteFeedback?: (feedback: { type: 'success' | 'error'; text: string } | null) => void;
 }
 
@@ -2238,13 +2239,23 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const handleToggleSidebar = useCallback(() => {
     const nextOpen = !latestRef.current.state.sidebarOpen;
+    if (nextOpen && latestRef.current.options.narrowOverlayRef?.current) {
+      dispatch({ type: 'CLOSE_INSPECTOR' });
+    }
     dispatch({ type: 'TOGGLE_SIDEBAR' });
     writeAIChatSidebarCollapsed(!nextOpen);
   }, []);
 
   const openSidebar = useCallback(() => {
+    if (latestRef.current.options.narrowOverlayRef?.current) {
+      dispatch({ type: 'CLOSE_INSPECTOR' });
+    }
     dispatch({ type: 'SET_SIDEBAR_OPEN', open: true });
     writeAIChatSidebarCollapsed(false);
+  }, []);
+
+  const closeSidebarTransient = useCallback(() => {
+    dispatch({ type: 'SET_SIDEBAR_OPEN', open: false });
   }, []);
 
   const handleSelectConversation = useCallback(async (
@@ -3502,10 +3513,16 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   }, [emitSurfaceSync, persistSessionPatch]);
 
   const openInspector = useCallback((selection: AIInspectorSelection) => {
+    if (latestRef.current.options.narrowOverlayRef?.current) {
+      dispatch({ type: 'SET_SIDEBAR_OPEN', open: false });
+    }
     dispatch({ type: 'OPEN_INSPECTOR', selection });
   }, []);
 
   const selectInspectorTab = useCallback((tab: AIInspectorTab) => {
+    if (latestRef.current.options.narrowOverlayRef?.current) {
+      dispatch({ type: 'SET_SIDEBAR_OPEN', open: false });
+    }
     dispatch({ type: 'SELECT_INSPECTOR_TAB', tab });
   }, []);
 
@@ -3596,6 +3613,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     handleEditUserMessage,
     handleToggleSidebar,
     openSidebar,
+    closeSidebarTransient,
     handleSelectConversation,
     handleNewConversation,
     handleRenameConversation,

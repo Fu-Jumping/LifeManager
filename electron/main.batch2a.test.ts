@@ -601,7 +601,7 @@ describe('main process M4 Wave 2 Batch 2A hardening', () => {
     expect(screenMock.on).toHaveBeenCalledWith('display-removed', expect.any(Function));
     expect(screenMock.on).toHaveBeenCalledWith('display-metrics-changed', expect.any(Function));
 
-    // Narrow window width (800px) + zoom 1.5 -> effective width 533 < 680 -> viewportCompressed: true
+    // Narrow window width (800px) + zoom 1.5 -> effective width 533 < 780 -> viewportCompressed: true
     mainWin.bounds = { x: 100, y: 100, width: 800, height: 700 };
     const setZoomHandler = getIpcHandler('app:set-zoom-factor')!;
     mainWin.webContents.send.mockClear();
@@ -613,6 +613,19 @@ describe('main process M4 Wave 2 Batch 2A hardening', () => {
       expect.objectContaining({
         factor: 1.5,
         percent: 150,
+        viewportCompressed: true,
+      }),
+    );
+
+    // 960px minimum window + zoom 1.25 -> effective width 768 < 780 -> viewportCompressed: true
+    mainWin.bounds = { x: 100, y: 100, width: 960, height: 680 };
+    mainWin.webContents.send.mockClear();
+    await setZoomHandler(mainEvent(mainWin), 1.25, { silent: false });
+    expect(mainWin.webContents.send).toHaveBeenCalledWith(
+      'lifemanager:zoom-changed',
+      expect.objectContaining({
+        factor: 1.25,
+        percent: 125,
         viewportCompressed: true,
       }),
     );

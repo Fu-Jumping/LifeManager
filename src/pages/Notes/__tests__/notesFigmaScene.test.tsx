@@ -199,7 +199,7 @@ describe('Notes prototype workbench scene', () => {
     expect(css).toContain('#page-notes .notes-left-rail');
     expect(css).toContain('#page-notes .notes-stage-head');
     expect(css).toMatch(/#page-notes \.notes-stage-head\s*\{[\s\S]*?padding:\s*10px 14px;/);
-    expect(css).toMatch(/#page-notes \.notes-right-rail\s*\{[\s\S]*?padding:\s*14px 12px 18px;/);
+    expect(css).toMatch(/#page-notes \.notes-right-rail\s*\{[\s\S]*?padding:\s*14px 12px 76px;/);
     expect(css).not.toContain('134px');
     expect(css).not.toContain('254px');
     expect(css).toContain('#page-notes .notes-center-stage');

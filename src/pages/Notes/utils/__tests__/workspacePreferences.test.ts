@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   SHARED_WORKSPACE_KEYS,
+  WORKSPACE_CENTER_MIN_WIDTH,
+  WORKSPACE_OUTLINE_WIDTH,
   WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
   WORKSPACE_SIDEBAR_MAX_WIDTH,
   WORKSPACE_SIDEBAR_MIN_WIDTH,
+  computeEffectiveWorkspaceSidebarMaxWidth,
   findMatchingLeafPath,
   readLastActiveFile,
   readSharedFontFamily,
@@ -86,5 +89,15 @@ describe('workspacePreferences', () => {
     writeLastActiveFile('notes', null);
     expect(readLastActiveFile('notes')).toBeNull();
     expect(readLastActiveFile('journals')).toBe('C:\\vault\\journal\\2026-12-05.md');
+  });
+
+  it('dynamically clamps sidebar max width to protect the center editor in 3-column mode', () => {
+    expect(computeEffectiveWorkspaceSidebarMaxWidth(0, true)).toBe(WORKSPACE_SIDEBAR_MAX_WIDTH);
+    expect(computeEffectiveWorkspaceSidebarMaxWidth(1060, true)).toBe(
+      1060 - WORKSPACE_OUTLINE_WIDTH - WORKSPACE_CENTER_MIN_WIDTH,
+    );
+    expect(computeEffectiveWorkspaceSidebarMaxWidth(1060, false)).toBe(WORKSPACE_SIDEBAR_MAX_WIDTH);
+    expect(computeEffectiveWorkspaceSidebarMaxWidth(880, true)).toBe(WORKSPACE_SIDEBAR_MIN_WIDTH);
+    expect(computeEffectiveWorkspaceSidebarMaxWidth(1600, true)).toBe(WORKSPACE_SIDEBAR_MAX_WIDTH);
   });
 });

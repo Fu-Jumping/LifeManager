@@ -261,6 +261,7 @@ const BarChartSection: React.FC<{
   const targetLinePx = targetRatio !== null ? Math.round(targetRatio * 102) : null;
   const highlightIdx = safeVals.reduce((best, value, idx, arr) => (value >= arr[best] ? idx : best), 0);
   const isDense = safeVals.length > 8;
+  const isVeryDense = safeVals.length >= 20;
   const rightMeta = safeTarget !== null && targetLabel
     ? (
       <span>
@@ -274,7 +275,8 @@ const BarChartSection: React.FC<{
     <ChartSection title={title} note={rightMeta} wide={wide}>
       <div className="stat-bars-wrap">
         <div
-          className={`stat-bars${isDense ? ' stat-bars--dense' : ''}`}
+          className={`stat-bars${isDense ? ' stat-bars--dense' : ''}${isVeryDense ? ' stat-bars--very-dense' : ''}`}
+          data-very-dense={isVeryDense ? 'true' : undefined}
           style={{ ['--cols' as string]: String(safeVals.length) }}
         >
           {targetLinePx !== null ? (
@@ -293,13 +295,23 @@ const BarChartSection: React.FC<{
                 barPx = rawPx;
               }
             }
+            const isPeak = index === highlightIdx;
+            const keepLabel = !isVeryDense
+              || index === 0
+              || index === safeVals.length - 1
+              || ((index + 1) % 5 === 0 && index < safeVals.length - 2);
+            const skipDenseLabel = isDense
+              && !isVeryDense
+              && index > 0
+              && index < safeVals.length - 1
+              && index % 2 === 1;
             const displayValue = isDense ? formatDenseBarValue(value, unit) : `${value}${unit}`;
             const tipBody = safeTarget !== null
               ? `数值：${value}${unit}（${value >= safeTarget ? '已达目标' : `距目标差 ${(safeTarget - value).toFixed(unit === 'h' ? 1 : 0)}${unit}`}）`
               : `数值：${value}${unit}`;
             return (
               <div
-                className="stat-bar-col"
+                className={`stat-bar-col${isPeak ? ' is-peak' : ''}${keepLabel ? ' is-label-keep' : ''}${skipDenseLabel ? ' is-dense-label-skip' : ''}`}
                 key={`${title}-${label}-${index}`}
                 tabIndex={0}
                 aria-label={`${title} ${label} ${value}${unit}`}
@@ -311,7 +323,7 @@ const BarChartSection: React.FC<{
                 <div className="stat-bar-track">
                   {displayValue ? <span className="stat-bar-val">{displayValue}</span> : null}
                   <div
-                    className={`stat-bar-fill${index === highlightIdx ? '' : ' is-muted'}${value <= 0 ? ' is-zero' : ''}`}
+                    className={`stat-bar-fill${isPeak ? '' : ' is-muted'}${value <= 0 ? ' is-zero' : ''}`}
                     style={{ blockSize: barPx } as React.CSSProperties}
                   />
                 </div>

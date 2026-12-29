@@ -332,8 +332,15 @@ describe('FocusTimer settings buttons', () => {
       </AntdApp>,
     );
 
-    // Narrow viewport: open canvas timer popover, Esc closes popover without collapsing left rail
+    // FHS-01: Narrow viewport auto-collapses the left rail; manually opening it shows backdrop & close button.
     const shell = await screen.findByTestId('focus-paper-scene');
+    expect(shell).toHaveClass('is-rail-hidden', 'is-rail-narrow');
+    fireEvent.click(screen.getByTestId('focus-toggle-left'));
+    expect(shell).not.toHaveClass('is-rail-hidden');
+    expect(screen.getByTestId('focus-rail-backdrop')).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('focus-rail-close')).toBeInTheDocument();
+
+    // Open canvas timer popover, Esc closes popover without collapsing the manually opened narrow rail
     fireEvent.click(screen.getByTestId('focus-dock-timer'));
     expect(screen.getByTestId('focus-timer-pop')).toHaveAttribute('data-open', 'true');
 

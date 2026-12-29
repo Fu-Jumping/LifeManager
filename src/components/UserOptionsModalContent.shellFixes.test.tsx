@@ -142,10 +142,13 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     const apiKeyInput = await screen.findByLabelText('API Key');
 
     fireEvent.change(apiKeyInput, { target: { value: 'sk-first' } });
-    fireEvent.blur(apiKeyInput);
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
 
     await waitFor(() => {
-      expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-first');
+      expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-first', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
     });
 
     fireEvent.change(apiKeyInput, { target: { value: 'sk-second' } });
@@ -338,7 +341,7 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
   });
 
   it('D-02: protects async validation hydration while aiSecretStatus is still loading', async () => {
-    let resolveSecretRead: ((value: import('../shared/ai/providerTypes').AISecretValueSnapshot) => void) | null = null;
+    let resolveSecretStatus: ((value: import('../shared/ai/providerTypes').AISecretStatus) => void) | null = null;
     const baseDbData = await getDBMock();
     getDBMock.mockResolvedValueOnce({
       ...baseDbData,
@@ -373,9 +376,9 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
         },
       },
     });
-    userOptionsAiSettingsMocks.aiSecretRead.mockImplementationOnce(
-      () => new Promise<import('../shared/ai/providerTypes').AISecretValueSnapshot>((resolve) => {
-        resolveSecretRead = resolve;
+    userOptionsAiSettingsMocks.aiSecretReadStatus.mockImplementationOnce(
+      () => new Promise<import('../shared/ai/providerTypes').AISecretStatus>((resolve) => {
+        resolveSecretStatus = resolve;
       }),
     );
 
@@ -390,14 +393,11 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     expect(screen.getByText('已验证连接正常')).toBeInTheDocument();
 
     await act(async () => {
-      resolveSecretRead?.({
-        apiKey: 'sk-valid-key',
-        status: {
-          hasKey: true,
-          storageMode: 'safe-storage',
-          canPersist: true,
-          secretVersion: 3,
-        },
+      resolveSecretStatus?.({
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 3,
       });
     });
 

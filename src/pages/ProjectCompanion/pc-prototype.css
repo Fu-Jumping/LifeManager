@@ -1693,6 +1693,76 @@
   }
 }
 
+@container pc-stage (inline-size < 640px) {
+  .pc-shell .pc-topbar {
+    gap: 8px 10px;
+    padding: 9px var(--lm-win-controls-inset) 9px 12px;
+  }
+
+  .pc-shell .pc-topbar .wb-topbar__left {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    gap: 8px;
+  }
+
+  .pc-shell .pc-topbar .wb-topbar__left > .tm-tablist {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-x: auto;
+  }
+
+  .pc-shell .pc-topbar .tm-tablist .tm-tab {
+    padding: 5px 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .pc-shell .pc-topbar .tm-tablist .tm-tab .lm-ds-icon {
+    display: none;
+  }
+
+  .pc-shell .pc-topbar #pc-new-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+}
+
+@container pc-stage (inline-size < 560px) {
+  .pc-shell .pc-topbar {
+    gap: 8px;
+    padding: 8px var(--lm-win-controls-inset) 8px 10px;
+  }
+
+  .pc-shell .pc-topbar .wb-topbar__left {
+    flex: 1 1 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .pc-shell .pc-topbar .wb-topbar__left > .tm-tablist {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-x: auto;
+  }
+
+  .pc-shell .pc-topbar .tm-tablist .tm-tab {
+    padding: 4px 7px;
+    font-size: 11.5px;
+  }
+
+  .pc-shell .pc-topbar .wb-topbar__right {
+    margin-inline-start: auto;
+  }
+
+  .pc-shell .pc-stage {
+    padding: 14px 12px 88px;
+  }
+}
+
 /* ==================== 桥接段：保留功能的次级区块（打卡月历 / 本周概览 / 习惯管理行），
    样式语言与原型 pc 体系一致（token 化、无卡片框），不来自原型单一行号 ==================== */
 .pc-shell .pc-habit-toolbar {

@@ -28,6 +28,7 @@ import {
   setActiveTaskDragPayload,
 } from '../../utils/taskDragState';
 import { DSGhostButton, FigmaIcon } from '../../../../components/design-system';
+import { PaperPopover } from '../../../../components/paper';
 
 dayjs.extend(isoWeek);
 
@@ -1139,7 +1140,41 @@ const WeekView: React.FC<WeekViewProps> = ({
                   <div className="cal-now-ghost" style={{ top: nowTop }} />
                 ) : null}
 
-                {layoutItems(visibleItems).map((item) => {
+                {(() => {
+                  const laidOut = layoutItems(visibleItems);
+                  const crowdedItems = laidOut.filter((entry) => entry.colCount >= 3);
+                  const crowdedClusters: Array<{ key: string; top: number; items: typeof laidOut }> = [];
+                  if (crowdedItems.length > 0) {
+                    const sorted = [...crowdedItems].sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+                    let group: typeof laidOut = [];
+                    let groupEnd = -1;
+                    sorted.forEach((entry) => {
+                      if (group.length === 0 || entry.startMin < groupEnd) {
+                        group.push(entry);
+                        groupEnd = Math.max(groupEnd, entry.endMin);
+                      } else {
+                        if (group.length >= 3) {
+                          crowdedClusters.push({
+                            key: `${day.dateStr}-${group[0].startMin}`,
+                            top: Math.max(2, ((group[0].startMin - (displayStartHour * 60)) / 60) * HOUR_HEIGHT - 4),
+                            items: group,
+                          });
+                        }
+                        group = [entry];
+                        groupEnd = entry.endMin;
+                      }
+                    });
+                    if (group.length >= 3) {
+                      crowdedClusters.push({
+                        key: `${day.dateStr}-${group[0].startMin}`,
+                        top: Math.max(2, ((group[0].startMin - (displayStartHour * 60)) / 60) * HOUR_HEIGHT - 4),
+                        items: group,
+                      });
+                    }
+                  }
+                  return (
+                    <>
+                      {laidOut.map((item) => {
                   const height = Math.max(20, ((item.endMin - item.startMin) / 60) * HOUR_HEIGHT);
                   const width = 100 / item.colCount;
                   const left = width * item.col;
@@ -1321,6 +1356,58 @@ const WeekView: React.FC<WeekViewProps> = ({
                     </div>
                   );
                 })}
+                      {crowdedClusters.map((cluster) => (
+                        <PaperPopover
+                          key={cluster.key}
+                          trigger="click"
+                          placement="bottomRight"
+                          content={(
+                            <div className="cal-overlap-popover" data-testid="calendar-overlap-popover">
+                              {cluster.items.map((entry) => (
+                                <button
+                                  key={entry.id}
+                                  type="button"
+                                  className="cal-overlap-popover__item"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (entry.kind === 'course' && entry.course && entry.schedule) {
+                                      onCourseClick(entry.course, entry.schedule, entry.sessionDate ?? day.dateStr);
+                                    } else if (entry.task) {
+                                      onTaskClick(entry.task);
+                                    }
+                                  }}
+                                >
+                                  <span
+                                    className="cal-overlap-popover__dot"
+                                    style={{ backgroundColor: entry.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="cal-overlap-popover__copy">
+                                    <strong>{entry.title}</strong>
+                                    <span>{entry.displayTimeText}</span>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        >
+                          <button
+                            type="button"
+                            className="cal-overlap-trigger"
+                            style={{ top: cluster.top, right: 3 }}
+                            data-testid="calendar-overlap-trigger"
+                            aria-label={`查看同时间段 ${cluster.items.length} 项重叠日程`}
+                            title={`同时间段 ${cluster.items.length} 项重叠，点击展开列表`}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            +{cluster.items.length}
+                          </button>
+                        </PaperPopover>
+                      ))}
+                    </>
+                  );
+                })()}
 
                 {composer?.kind === 'timed' && composer.date === day.dateStr ? (() => {
                   const gridHeight = (displayEndHour - displayStartHour) * HOUR_HEIGHT;

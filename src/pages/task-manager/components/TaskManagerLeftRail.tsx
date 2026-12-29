@@ -12,6 +12,8 @@ import {
 
 type TaskManagerLeftRailProps = {
   open: boolean;
+  isDrawer?: boolean;
+  onClose?: () => void;
   activeView: TaskManagerVisibleViewKey;
   kanbanGroupBy: 'status' | 'scene';
   timeScopeFilter: TaskManagerTimeScopeFilter;
@@ -25,6 +27,8 @@ type TaskManagerLeftRailProps = {
 
 const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
   open,
+  isDrawer = false,
+  onClose,
   activeView,
   kanbanGroupBy,
   timeScopeFilter,
@@ -49,12 +53,27 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
 
   return (
     <aside
-      className={`task-manager-left-rail ${railScrollbar.scrollbarClassName}`}
+      className={`task-manager-left-rail${isDrawer ? ' task-manager-left-rail--drawer' : ''} ${railScrollbar.scrollbarClassName}`}
       data-testid="task-manager-left-rail"
       aria-label="任务范围筛选"
       hidden={!open}
       onScroll={railScrollbar.handleScroll}
     >
+      {isDrawer && onClose ? (
+        <div className="task-manager-left-rail__drawer-head">
+          <span>范围筛选</span>
+          <button
+            type="button"
+            className="task-manager-left-rail__close-btn"
+            data-testid="task-manager-left-rail-close"
+            aria-label="关闭范围栏"
+            title="关闭范围栏"
+            onClick={onClose}
+          >
+            <FigmaIcon name="close" size={14} />
+          </button>
+        </div>
+      ) : null}
       <div className="task-manager-left-rail__group">
         <div className="task-manager-left-rail__heading">时间聚焦</div>
         {TASK_MANAGER_TIME_SCOPE_META.map((item) => {

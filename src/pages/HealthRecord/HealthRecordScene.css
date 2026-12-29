@@ -161,6 +161,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
+  container: sleep-csv-mapping / inline-size;
 }
 
 .sleep-csv-mapping .sleep-csv-mapping-grid {
@@ -173,7 +174,13 @@
   gap: 8px;
 }
 
-@media (max-width: 720px) {
+@container sleep-csv-mapping (inline-size < 520px) {
+  .sleep-csv-mapping-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container sleep-csv-mapping (inline-size < 360px) {
   .sleep-csv-mapping-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -227,6 +234,7 @@
   max-height: min(58vh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  container: sleep-record-modal / inline-size;
 }
 
 .sleep-record-paper-scroll::after {
@@ -334,7 +342,7 @@
   inline-size: 100%;
 }
 
-@media (max-width: 640px) {
+@container sleep-record-modal (inline-size < 560px) {
   .sleep-record-paper-form__metric-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -404,9 +412,15 @@
   align-items: end;
 }
 
-@media (max-width: 640px) {
+@container sleep-record-modal (inline-size < 580px) {
   .sleep-record-paper-form__nap-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container sleep-record-modal (inline-size < 420px) {
+  .sleep-record-paper-form__quality-grid {
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
   }
 }
 

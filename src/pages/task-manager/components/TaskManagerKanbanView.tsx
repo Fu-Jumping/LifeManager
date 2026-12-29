@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import dayjs from 'dayjs';
 import type { Task, TaskScene, TaskStatus } from '../../../types';
@@ -210,6 +210,36 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
 }) => {
   const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
   const boardScrollbar = useTransientScrollbar();
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const [scrollCue, setScrollCue] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
+
+  const syncScrollCue = useCallback(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    const canScrollLeft = el.scrollLeft > 4;
+    const canScrollRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setScrollCue((prev) => (
+      prev.left === canScrollLeft && prev.right === canScrollRight
+        ? prev
+        : { left: canScrollLeft, right: canScrollRight }
+    ));
+  }, []);
+
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el) return undefined;
+    syncScrollCue();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', syncScrollCue);
+      return () => window.removeEventListener('resize', syncScrollCue);
+    }
+    const observer = new ResizeObserver(syncScrollCue);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [groupBy, syncScrollCue, tasks.length]);
   const columns = useMemo(() => {
     if (groupBy === 'status') {
       const orderedStatusKeys: TaskStatus[] = ['todo', 'completed', 'blocked', 'in_review'];
@@ -264,9 +294,15 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
     <DragDropContext onDragEnd={onDragEnd}>
       <div className="task-manager-kanban-shell">
         <div
+          ref={boardRef}
           data-testid="task-manager-kanban-board-scroll"
+          data-can-scroll-left={scrollCue.left ? 'true' : 'false'}
+          data-can-scroll-right={scrollCue.right ? 'true' : 'false'}
           className={`task-manager-kanban ${boardScrollbar.scrollbarClassName}`}
-          onScroll={boardScrollbar.handleScroll}
+          onScroll={(event) => {
+            boardScrollbar.handleScroll(event);
+            syncScrollCue();
+          }}
         >
           {columns.map((col) => (
             <TaskManagerKanbanColumn

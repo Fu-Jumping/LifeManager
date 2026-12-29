@@ -657,7 +657,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         </div>
 
         <div className="progress-task-paper__content">
-          <Descriptions column={2} size="small">
+          <Descriptions column={{ xs: 1, sm: 1, md: 2, lg: 2, xl: 2, xxl: 2 }} size="small">
             <Descriptions.Item
               label={<span className="project-detail-status-label">{TEXT.projectStatus}</span>}
               classNames={{

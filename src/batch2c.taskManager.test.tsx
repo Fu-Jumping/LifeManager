@@ -311,9 +311,9 @@ describe('Batch 2C TaskManager (AUD-134, AUD-135, AUD-192, AUD-193, AUD-194)', (
       path.resolve(process.cwd(), 'src/pages/task-manager/TaskManagerScene.css'),
       'utf8',
     );
-    const media1240Match = cssText.match(/@media\s*\(max-width:\s*1240px\)\s*\{[\s\S]*?\.task-manager-quadrant\s*\{([^}]*)\}/);
-    expect(media1240Match).not.toBeNull();
-    expect(media1240Match![1]).not.toMatch(/scrollbar-width\s*:\s*none/);
+    const container1240Match = cssText.match(/@container\s+tm-stage\s*\(inline-size\s*<\s*1240px\)\s*\{[\s\S]*?\.task-manager-quadrant\s*\{([^}]*)\}/);
+    expect(container1240Match).not.toBeNull();
+    expect(container1240Match![1]).not.toMatch(/scrollbar-width\s*:\s*none/);
   });
 
   it('AUD-193: enforces filter mutual exclusivity, resets timeScopeFilter on clear all, auto-clears stale project filters, and expands recurring occurrences in week scope', async () => {

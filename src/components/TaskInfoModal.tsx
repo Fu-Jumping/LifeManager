@@ -366,7 +366,7 @@ const TaskInfoModal: React.FC<Props> = ({
 
           <div className="task-info-paper__content">
             <Descriptions
-              column={2}
+              column={{ xs: 1, sm: 1, md: 2, lg: 2, xl: 2, xxl: 2 }}
               size="small"
               styles={{
                 label: { color: 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))' },

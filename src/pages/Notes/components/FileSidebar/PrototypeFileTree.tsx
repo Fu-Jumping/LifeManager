@@ -961,22 +961,26 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
             >
               <FigmaIcon name="file-text" size={15} className="notes-doc-icon" />
               <span className="notes-doc-item__title">{node.title.replace(/\.md$/i, '')}</span>
-              {nodeMood ? (
-                <span
-                  className="notes-journal-mood-inline"
-                  title={`心情：${nodeMood}`}
-                  aria-label={`心情：${nodeMood}`}
-                >
-                  <i
-                    className="notes-mood-dot"
-                    data-mood={nodeMood}
-                    style={{ background: getJournalMoodColor(nodeMood) }}
-                    aria-hidden="true"
-                  />
-                  <span>{nodeMood}</span>
+              {nodeMood || isStarred ? (
+                <span className="notes-doc-trailing-meta">
+                  {nodeMood ? (
+                    <span
+                      className="notes-journal-mood-inline"
+                      title={`心情：${nodeMood}`}
+                      aria-label={`心情：${nodeMood}`}
+                    >
+                      <i
+                        className="notes-mood-dot"
+                        data-mood={nodeMood}
+                        style={{ background: getJournalMoodColor(nodeMood) }}
+                        aria-hidden="true"
+                      />
+                      <span>{nodeMood}</span>
+                    </span>
+                  ) : null}
+                  {isStarred ? <span className="notes-doc-star-dot" aria-label="已收藏">★</span> : null}
                 </span>
               ) : null}
-              {isStarred ? <span className="notes-doc-star-dot" aria-label="已收藏">★</span> : null}
             </button>
           )}
           {!readOnly || hasJournalSafeMenu ? (

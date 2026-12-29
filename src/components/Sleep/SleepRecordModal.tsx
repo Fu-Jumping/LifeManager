@@ -664,7 +664,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         closeDisabled={loading}
         kind="form"
         size="standard"
-        width={760}
+        width="min(760px, calc(100vw - 32px))"
         fixedFooter
         closeLabel="关闭睡眠记录"
         dataTestId="sleep-record-paper-modal"

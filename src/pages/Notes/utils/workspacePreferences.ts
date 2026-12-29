@@ -6,6 +6,8 @@ export const WORKSPACE_SIDEBAR_MIN_WIDTH = 248;
 export const WORKSPACE_SIDEBAR_MAX_WIDTH = 420;
 export const WORKSPACE_SIDEBAR_DEFAULT_WIDTH = 248;
 export const WORKSPACE_SIDEBAR_KEYBOARD_STEP = 20;
+export const WORKSPACE_OUTLINE_WIDTH = 220;
+export const WORKSPACE_CENTER_MIN_WIDTH = 520;
 
 export const SHARED_WORKSPACE_KEYS = {
   sidebarWidth: 'notesWorkspaceSidebarWidth',
@@ -32,6 +34,20 @@ export type WorkspaceDocumentScope = 'notes' | 'journals';
 export const clampWorkspaceSidebarWidth = (value: number): number => {
   if (!Number.isFinite(value)) return WORKSPACE_SIDEBAR_DEFAULT_WIDTH;
   return Math.min(WORKSPACE_SIDEBAR_MAX_WIDTH, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, value));
+};
+
+export const computeEffectiveWorkspaceSidebarMaxWidth = (
+  shellWidth: number,
+  outlineOpen: boolean,
+): number => {
+  if (!Number.isFinite(shellWidth) || shellWidth <= 0) {
+    return WORKSPACE_SIDEBAR_MAX_WIDTH;
+  }
+  const reservedOutline = outlineOpen ? WORKSPACE_OUTLINE_WIDTH : 0;
+  return Math.min(
+    WORKSPACE_SIDEBAR_MAX_WIDTH,
+    Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, Math.floor(shellWidth - reservedOutline - WORKSPACE_CENTER_MIN_WIDTH)),
+  );
 };
 
 const readWithMigration = (

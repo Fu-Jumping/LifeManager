@@ -344,19 +344,18 @@ export const buildFocusFloatingResponsiveMetrics = (
   const cappedBasePrimaryFontSize = compactBarDualClock
     ? Math.min(basePrimaryFontSize, 16)
     : basePrimaryFontSize;
+  const ringInnerDiameter = Math.max(36, Math.round(ringSize * (74 / 86) - 4));
   const maxReadableTimeWidth = responsiveLayout === 'bar'
-    ? roundedLerp(78, 90, box.scale)
+    ? Math.min(roundedLerp(78, 90, box.scale), ringInnerDiameter)
     : responsiveLayout === 'stack'
-      ? Math.min(width - box.paddingInline * 2, Math.max(78, ringSize + 4))
-      : Math.min(width - ringSize - box.paddingInline * 2 - 22, Math.max(86, ringSize + 8));
+      ? Math.min(width - box.paddingInline * 2, ringInnerDiameter)
+      : Math.min(width - ringSize - box.paddingInline * 2 - 22, ringInnerDiameter);
   const rawPrimaryMaxWidth = Math.max(
-    40,
-    Math.round(Math.min(width - box.paddingInline * 2, Math.max(ringSize - 12, maxReadableTimeWidth))),
+    36,
+    Math.round(Math.min(width - box.paddingInline * 2, ringInnerDiameter, maxReadableTimeWidth)),
   );
-  const longClockTightRing = ringSize <= 60 && estimatedCharacterCount >= 9;
-  const primaryMaxWidth = longClockTightRing
-    ? Math.min(rawPrimaryMaxWidth, Math.max(48, ringSize + 8))
-    : rawPrimaryMaxWidth;
+  const longClockTightRing = ringSize <= 68 && estimatedCharacterCount >= 8;
+  const primaryMaxWidth = Math.min(rawPrimaryMaxWidth, ringInnerDiameter);
   const minPrimaryFontSize = longClockTightRing ? 10 : 12;
   const fittedFontSize = primaryMaxWidth / (estimatedCharacterCount * 0.58);
   const primaryFontSize = Math.max(minPrimaryFontSize, Math.floor(clamp(

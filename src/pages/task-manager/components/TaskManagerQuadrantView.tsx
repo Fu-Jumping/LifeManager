@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant } from '../../../types';
 import { TASK_QUADRANTS } from '../../../utils/constants';
@@ -134,6 +134,31 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
 
 const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) => {
   const gridScrollbar = useTransientScrollbar();
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const [compactMode, setCompactMode] = useState(false);
+  const [activeQuadrant, setActiveQuadrant] = useState<TaskQuadrant>('q1');
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return undefined;
+    const syncCompact = (width: number) => {
+      if (width > 0) {
+        setCompactMode(width < 680);
+      }
+    };
+    syncCompact(shell.clientWidth);
+    if (typeof ResizeObserver === 'undefined') {
+      const onResize = () => syncCompact(shell.clientWidth);
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    const observer = new ResizeObserver((entries) => {
+      syncCompact(entries[0]?.contentRect?.width ?? shell.clientWidth);
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
+
   const tasksByQuadrant = useMemo(() => {
     const map: Record<TaskQuadrant, Task[]> = {
       q1: [],
@@ -155,15 +180,43 @@ const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) 
     return map;
   }, [props.tasks]);
 
+  const visibleQuadrants = compactMode ? [activeQuadrant] : orderedQuadrants;
+
   return (
     <DragDropContext onDragEnd={props.onDragEnd}>
-      <div className="task-manager-quadrant-shell">
+      <div
+        ref={shellRef}
+        className={`task-manager-quadrant-shell${compactMode ? ' task-manager-quadrant-shell--compact' : ''}`}
+      >
+        {compactMode ? (
+          <div className="task-manager-quadrant__tabs" role="tablist" aria-label="切换象限">
+            {orderedQuadrants.map((quadrant) => {
+              const info = TASK_QUADRANTS[quadrant];
+              const isActive = activeQuadrant === quadrant;
+              return (
+                <button
+                  key={quadrant}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  data-testid={`task-manager-quadrant-tab-${quadrant}`}
+                  className={`task-manager-quadrant__tab${isActive ? ' is-active' : ''}`}
+                  style={{ '--quadrant-accent': info.color } as React.CSSProperties}
+                  onClick={() => setActiveQuadrant(quadrant)}
+                >
+                  <span className="task-manager-quadrant__tab-label">{info.label}</span>
+                  <span className="task-manager-quadrant__tab-count">{tasksByQuadrant[quadrant].length}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <div
           data-testid="task-manager-quadrant-grid-scroll"
-          className={`task-manager-quadrant ${gridScrollbar.scrollbarClassName}`}
+          className={`task-manager-quadrant${compactMode ? ' task-manager-quadrant--single' : ''} ${gridScrollbar.scrollbarClassName}`}
           onScroll={gridScrollbar.handleScroll}
         >
-          {orderedQuadrants.map((quadrant) => (
+          {visibleQuadrants.map((quadrant) => (
             <QuadrantColumn
               key={quadrant}
               {...props}

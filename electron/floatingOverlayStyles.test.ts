@@ -47,17 +47,23 @@ describe('global floating overlay styles', () => {
     expect(paperOverlaysCss).toMatch(
       /--lm-floating-panel-outline-shadow:\s*inset 0 0 0 1px var\(--lm-paper-line\)\s*;/,
     );
-    expect(paperOverlaysCss).toMatch(
-      /\.ant-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*display:\s*none\s*!important\s*;/,
+    expect(paperOverlaysCss).not.toMatch(
+      /\.ant-tooltip\s+\.ant-tooltip-arrow\s*\{[^}]*display:\s*none/,
     );
     expect(paperOverlaysCss).toMatch(
-      /\.ant-tooltip::after\s*\{[\s\S]*background:\s*var\(--lm-paper-surface\)\s*;/,
+      /\.ant-tooltip\s+\.ant-tooltip-arrow::before\s*\{[\s\S]*background:\s*var\(--lm-paper-surface\)\s*!important\s*;[\s\S]*box-shadow:\s*none\s*!important\s*;/,
+    );
+    expect(paperOverlaysCss).toMatch(
+      /\.ant-tooltip\s+\.ant-tooltip-arrow::after\s*\{[\s\S]*box-shadow:\s*none\s*!important\s*;/,
+    );
+    expect(paperOverlaysCss).toMatch(
+      /html\[data-color-mode='dark'\]\s+\.ant-tooltip\s*\{[\s\S]*--antd-arrow-background-color:\s*var\(--lm-paper-surface-elevated\)\s*!important\s*;/,
     );
     expect(paperOverlaysCss).toMatch(
       /\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::before,\s*\.ant-popconfirm\s+\.ant-popover-arrow::before\s*\{[\s\S]*background:\s*var\(--lm-paper-surface\)\s*!important\s*;/,
     );
     expect(paperOverlaysCss).toMatch(
-      /html\[data-color-mode='dark'\]\s+\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::before,\s*html\[data-color-mode='dark'\]\s+\.ant-popconfirm\s+\.ant-popover-arrow::before,\s*html\[data-color-mode='dark'\]\s+\.ant-tooltip::after\s*\{[\s\S]*background:\s*var\(--lm-paper-surface-elevated\)\s*!important\s*;/,
+      /html\[data-color-mode='dark'\]\s+\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::before,\s*html\[data-color-mode='dark'\]\s+\.ant-popconfirm\s+\.ant-popover-arrow::before,\s*html\[data-color-mode='dark'\]\s+\.ant-tooltip\s+\.ant-tooltip-arrow::before\s*\{[\s\S]*background:\s*var\(--lm-paper-surface-elevated\)\s*!important\s*;/,
     );
     expect(notesCss).toMatch(
       /\.notes-toolbar-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*filter:\s*none\s*!important\s*;/,

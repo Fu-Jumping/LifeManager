@@ -316,7 +316,7 @@ describe('FocusFloatingWindowApp', () => {
       '--focus-floating-setting-width': '320px',
       '--focus-floating-setting-height': '72px',
       '--focus-floating-ring-size': '56px',
-      '--focus-floating-time-primary-size': '20px',
+      '--focus-floating-time-primary-size': '15px',
       '--focus-floating-action-size': '26px',
     });
   });
@@ -906,6 +906,45 @@ describe('FocusFloatingWindowApp', () => {
     expect(barNoticeMatch).not.toBeNull();
     const block = barNoticeMatch![1];
     expect(block).toContain('right: 32px');
+    expect(block).toContain('top: 3px');
+    expect(block).toContain('bottom: auto');
     expect(block).toContain('z-index: 10');
+    expect(css).toContain('focus-floating-window__actions > button:nth-child(3)');
+  });
+
+  it('FHS-03: allows dismissing completion and clock-jump notices via the close button', async () => {
+    const { focusSession, unmount } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '写计划' },
+      hasStarted: true,
+      isActive: true,
+    }));
+    await flushEffects();
+
+    await act(async () => {
+      focusSession.emitCompleted(createFocusSessionSnapshot({
+        status: 'completed',
+        selection: { type: 'custom', label: '写计划' },
+        hasStarted: false,
+        isActive: false,
+        lastEvent: 'completed',
+      }));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('本次专注已完成');
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    unmount();
+
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'paused',
+      hasStarted: true,
+      isActive: false,
+      pendingClockJumpGapMs: 120_000,
+    }));
+    await flushEffects();
+    expect(screen.getByTestId('focus-floating-clock-jump-notice')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
+    expect(screen.queryByTestId('focus-floating-clock-jump-notice')).not.toBeInTheDocument();
   });
 });

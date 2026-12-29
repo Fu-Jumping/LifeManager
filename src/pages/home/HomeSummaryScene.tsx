@@ -12,8 +12,8 @@ type HomeSummarySceneProps = {
 };
 
 const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const columnCount = useHomeColumnCount(stageRef);
+  const sceneRef = useRef<HTMLDivElement>(null);
+  const columnCount = useHomeColumnCount(sceneRef);
   const visibleKeys = HOME_CARD_ORDER.filter((key) => Boolean(cards[key]));
   const columns = buildHomeCardColumns(visibleKeys, columnCount);
   const hasLeadJournal = (
@@ -24,6 +24,7 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
 
   return (
     <div
+      ref={sceneRef}
       className="lm-home-summary"
       data-testid="home-summary-page"
       data-column-count={columnCount}
@@ -41,7 +42,7 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
       />
       <div className="lm-home-hero-slot">{hero}</div>
 
-      <div className="lm-home-stage" ref={stageRef} data-testid="home-summary-stage">
+      <div className="lm-home-stage" data-testid="home-summary-stage">
         {visibleKeys.length > 0 ? (
           <div
             className="lm-home-columns"

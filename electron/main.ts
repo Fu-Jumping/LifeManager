@@ -2144,7 +2144,7 @@ const applyMainWindowZoomFactor = (
           : null;
       const effectiveCssWidth = windowWidth !== null ? windowWidth / normalized : null;
       const viewportCompressed =
-        effectiveCssWidth !== null && effectiveCssWidth < 680 && normalized > DEFAULT_ZOOM_FACTOR;
+        effectiveCssWidth !== null && effectiveCssWidth < 780 && normalized > DEFAULT_ZOOM_FACTOR;
       targetWindow.webContents.send('lifemanager:zoom-changed', {
         factor: normalized,
         percent: Math.round(normalized * 100),

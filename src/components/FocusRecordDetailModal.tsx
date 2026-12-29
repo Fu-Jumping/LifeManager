@@ -407,7 +407,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         deleteScopeConfirmRef.current = null;
       },
       footer: (
-        <Space>
+        <Space wrap>
           <DSButton
             intent="solid"
             mode="secondary"

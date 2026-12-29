@@ -52,13 +52,21 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding: 4px;
   border: 1px solid var(--lm-paper-line);
   border-radius: 999px;
-  background: var(--lm-paper-fill);
+  background:
+    linear-gradient(to right, var(--lm-paper-fill) 30%, transparent) left center / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--lm-paper-fill) 30%, transparent) right center / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--lm-paper-line-strong), transparent) left center / 10px 75% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--lm-paper-line-strong), transparent) right center / 10px 75% no-repeat scroll,
+    var(--lm-paper-fill);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  scroll-padding-inline: 12px;
 }
 .tm-tablist > .seg-thumb {
   position: absolute;
@@ -122,27 +130,27 @@
 }
 @container wb-topbar (inline-size < 980px) {
   .wb-topbar__left {
+    flex: 1 1 auto;
     flex-wrap: nowrap;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
   .wb-topbar__left > .tm-tablist {
-    max-inline-size: calc(100cqi - 160px);
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
     overflow-x: auto;
   }
 }
-@media (max-width: 980px) {
-  .focus-topbar__left,
-  .tm-topbar > div:first-child {
-    flex-wrap: nowrap;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
-  .focus-topbar__left > .tm-tablist,
-  .tm-topbar .tm-tablist {
-    max-inline-size: calc(100dvw - 160px);
-    overflow-x: auto;
-  }
+.focus-topbar__left {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.focus-topbar__left > .tm-tablist {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
 }
 
 /* ===== 3D 贴图小标（原型 7061-7068） ===== */

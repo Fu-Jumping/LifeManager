@@ -19,6 +19,8 @@
   min-height: 0;
   padding: 0;
   overflow: hidden;
+  container-type: inline-size;
+  container-name: settings-shell;
   color: var(--lm-paper-text);
   font-family: var(--lm-paper-font);
   background: var(--lm-paper-bg);
@@ -155,14 +157,30 @@ html[data-color-mode='dark'] .settings-nav__item[aria-selected='true'] {
 .save-status {
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   gap: 6px;
   font-size: 12px;
   font-weight: 500;
   color: var(--lm-paper-text-secondary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.save-status > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-utility-bar .paper-modal__header-action {
+  flex-shrink: 0;
 }
 
 .save-status__dot {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -352,6 +370,7 @@ html[data-color-mode='dark'] .settings-nav__item[aria-selected='true'] {
 }
 
 .set-row__control--inline-pair {
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -364,6 +383,7 @@ html[data-color-mode='dark'] .settings-nav__item[aria-selected='true'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 11px 16px 12px 26px;
   background: transparent;
@@ -1256,6 +1276,7 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
 .status-banner {
   display: flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 0 16px 14px;
   padding: 10px 12px;
@@ -1293,8 +1314,11 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
 .status-banner__copy {
   display: flex;
   flex-direction: column;
+  flex: 1 1 200px;
+  min-width: 0;
   gap: 2px;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .status-banner__copy span {
@@ -1417,6 +1441,7 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
 .about-brand {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 14px;
 }
 
@@ -1537,11 +1562,12 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
 .focus-lock-add-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .focus-lock-add-row > .lm-ds-input-wrap {
-  flex: 1 1 auto;
+  flex: 1 1 180px;
   min-width: 0;
 }
 
@@ -1682,6 +1708,7 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
 .focus-lock-token-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -1693,7 +1720,7 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
 }
 
 .focus-lock-token-row > .lm-ds-input-wrap {
-  flex: 1 1 auto;
+  flex: 1 1 180px;
   min-width: 0;
 }
 
@@ -1964,8 +1991,23 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
   box-shadow: 0 0 0 2px var(--lm-paper-accent-soft) !important;
 }
 
-/* 窄屏响应：横向可滚胶囊导航 + 渐变遮罩 */
-@media (max-width: 752px) {
+/* 中等弹窗宽度收窄边距，给右侧表单留出空间 */
+@container settings-shell (inline-size < 920px) {
+  .settings-sidebar {
+    flex: 0 0 196px;
+  }
+
+  .settings-utility-bar {
+    padding: 0 16px 0 24px;
+  }
+
+  .settings-scroll {
+    padding: 0 24px 40px;
+  }
+}
+
+/* 窄屏响应：横向可滚胶囊导航 + 左右滚动阴影线索 */
+@container settings-shell (inline-size < 780px) {
   .user-options-paper__layout {
     flex-direction: column;
   }
@@ -1988,6 +2030,12 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
     gap: 6px;
     padding: 2px 18px 2px 0;
     scrollbar-width: none;
+    scroll-padding-inline: 16px;
+    background:
+      linear-gradient(to right, var(--lm-paper-surface-subtle) 30%, transparent) left center / 24px 100% no-repeat local,
+      linear-gradient(to left, var(--lm-paper-surface-subtle) 30%, transparent) right center / 24px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--lm-paper-line-strong), transparent) left center / 10px 75% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--lm-paper-line-strong), transparent) right center / 10px 75% no-repeat scroll;
     -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
     mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
   }

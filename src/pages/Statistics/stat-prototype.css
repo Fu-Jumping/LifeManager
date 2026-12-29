@@ -761,7 +761,9 @@
 .stat-habit-cell {
   aspect-ratio: 1;
   inline-size: 100%;
+  max-inline-size: 28px;
   max-block-size: 28px;
+  justify-self: center;
   border: 0;
   padding: 0;
   border-radius: 4px;
@@ -1131,9 +1133,96 @@
     grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
   }
 }
-@container stat-stage (inline-size < 520px) {
+@container stat-stage (inline-size < 760px) {
+  .stat-shell .stat-bars.stat-bars--very-dense {
+    gap: 2px;
+  }
+  .stat-shell .stat-bars.stat-bars--very-dense .stat-bar-label {
+    visibility: hidden;
+  }
+  .stat-shell .stat-bars.stat-bars--very-dense .stat-bar-col.is-label-keep .stat-bar-label {
+    visibility: visible;
+    overflow: visible;
+    position: relative;
+    z-index: 2;
+  }
+  .stat-shell .stat-bars.stat-bars--very-dense .stat-bar-col:not(.is-peak):not(:hover):not(:focus-visible) .stat-bar-val {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .stat-shell .stat-bars.stat-bars--very-dense .stat-bar-col.is-peak .stat-bar-val,
+  .stat-shell .stat-bars.stat-bars--very-dense .stat-bar-col:hover .stat-bar-val,
+  .stat-shell .stat-bars.stat-bars--very-dense .stat-bar-col:focus-visible .stat-bar-val {
+    overflow: visible;
+    z-index: 5;
+  }
+}
+@container stat-stage (inline-size < 720px) {
+  .stat-shell .wb-center-stage {
+    padding: 14px 14px calc(var(--stat-fab-clearance, 96px) + env(safe-area-inset-bottom, 0px));
+    gap: 14px;
+  }
+  .stat-shell .stat-chart-section {
+    padding: 14px 14px 16px;
+  }
+  .stat-shell .stat-heatmap-grid {
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .stat-shell .stat-heat-footer {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+}
+@container stat-stage (inline-size < 640px) {
+  .stat-shell .wb-topbar {
+    gap: 8px;
+    padding: 9px var(--lm-win-controls-inset) 8px 12px;
+  }
   .stat-shell .wb-topbar .wb-topbar__left {
     flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .stat-shell .wb-topbar .wb-topbar__left > .tm-tablist {
+    max-inline-size: 100%;
+    overflow-x: auto;
+  }
+}
+@container stat-stage (inline-size < 600px) {
+  .stat-shell .wb-center-stage {
+    padding: 12px 12px calc(var(--stat-fab-clearance, 96px) + env(safe-area-inset-bottom, 0px));
+  }
+  .stat-shell .stat-chart-section {
+    padding: 12px 12px 14px;
+  }
+  .stat-shell .stat-heatmap-grid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .stat-shell .stat-bars.stat-bars--dense .stat-bar-col:not(.is-peak):not(:hover):not(:focus-visible) .stat-bar-val {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .stat-shell .stat-bars.stat-bars--dense .stat-bar-col.is-peak .stat-bar-val {
+    overflow: visible;
+    z-index: 5;
+  }
+  .stat-shell .stat-bars.stat-bars--dense:not(.stat-bars--very-dense) .stat-bar-col.is-dense-label-skip .stat-bar-label {
+    visibility: hidden;
+  }
+  .stat-shell .stat-bars.stat-bars--dense:not(.stat-bars--very-dense) .stat-bar-col:not(.is-dense-label-skip) .stat-bar-label {
+    overflow: visible;
+    position: relative;
+    z-index: 2;
+  }
+}
+@container stat-stage (inline-size < 440px) {
+  .stat-shell .stat-heatmap-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .stat-shell .stat-kpi-strip {
+    gap: 10px 14px;
   }
 }
 

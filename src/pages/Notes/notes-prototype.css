@@ -1036,6 +1036,21 @@ html[data-color-mode='dark'] #page-notes .notes-doc-row.is-selected .notes-doc-i
   color: var(--n-accent-strong);
 }
 
+#page-notes .notes-doc-trailing-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  margin-inline-end: -20px;
+  transition: opacity 120ms ease;
+}
+
+#page-notes .notes-doc-row:hover .notes-doc-trailing-meta,
+#page-notes .notes-doc-row.is-menu-open .notes-doc-trailing-meta,
+#page-notes .notes-doc-row:focus-within .notes-doc-trailing-meta {
+  opacity: 0;
+}
+
 #page-notes .notes-doc-star-dot {
   display: inline-grid;
   place-items: center;
@@ -1045,14 +1060,6 @@ html[data-color-mode='dark'] #page-notes .notes-doc-row.is-selected .notes-doc-i
   font-size: 11px;
   color: #d99126;
   flex: none;
-  margin-inline-end: -18px;
-  transition: opacity 120ms ease;
-}
-
-#page-notes .notes-doc-row:hover .notes-doc-star-dot,
-#page-notes .notes-doc-row.is-menu-open .notes-doc-star-dot,
-#page-notes .notes-doc-row:focus-within .notes-doc-star-dot {
-  opacity: 0;
 }
 
 #page-notes .notes-doc-item__title {
@@ -1073,28 +1080,20 @@ html[data-color-mode='dark'] #page-notes .notes-doc-row.is-selected .notes-doc-i
   font-weight: 600;
 }
 
-/* 日记单行右侧极克制心情微标（悬停让位给 ⋯ 按钮，互不碰撞） */
+/* 日记单行右侧极克制心情微标（与星标共处同一容器，悬停让位给 ⋯ 按钮，互不碰撞） */
 #page-notes .notes-journal-mood-inline {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex: none;
-  margin-inline-end: -20px;
   font-size: 11px;
   color: var(--n-text-3);
   white-space: nowrap;
-  transition: opacity 120ms ease;
 }
 
 #page-notes .notes-doc-row.is-selected .notes-journal-mood-inline {
   color: var(--n-accent-strong);
   opacity: 0.85;
-}
-
-#page-notes .notes-doc-row:hover .notes-journal-mood-inline,
-#page-notes .notes-doc-row.is-menu-open .notes-journal-mood-inline,
-#page-notes .notes-doc-row:focus-within .notes-journal-mood-inline {
-  opacity: 0;
 }
 
 /* 条目右侧更多操作按钮（重命名 / 移动 / 删除） */
@@ -1143,8 +1142,7 @@ html[data-color-mode='dark'] #page-notes .notes-doc-row.is-selected .notes-doc-i
   pointer-events: auto;
 }
 
-#page-notes .notes-doc-row.is-ctx-open .notes-journal-mood-inline,
-#page-notes .notes-doc-row.is-ctx-open .notes-doc-star-dot {
+#page-notes .notes-doc-row.is-ctx-open .notes-doc-trailing-meta {
   opacity: 0;
 }
 
@@ -1152,15 +1150,12 @@ html[data-color-mode='dark'] #page-notes .notes-doc-row.is-selected .notes-doc-i
   padding-inline-end: 10px;
 }
 
-#page-notes .notes-doc-row:not(:has(.notes-doc-more)) .notes-journal-mood-inline,
-#page-notes .notes-doc-row:not(:has(.notes-doc-more)) .notes-doc-star-dot {
+#page-notes .notes-doc-row:not(:has(.notes-doc-more)) .notes-doc-trailing-meta {
   margin-inline-end: 0;
 }
 
-#page-notes .notes-doc-row:not(:has(.notes-doc-more)):hover .notes-journal-mood-inline,
-#page-notes .notes-doc-row:not(:has(.notes-doc-more)):focus-within .notes-journal-mood-inline,
-#page-notes .notes-doc-row:not(:has(.notes-doc-more)):hover .notes-doc-star-dot,
-#page-notes .notes-doc-row:not(:has(.notes-doc-more)):focus-within .notes-doc-star-dot {
+#page-notes .notes-doc-row:not(:has(.notes-doc-more)):hover .notes-doc-trailing-meta,
+#page-notes .notes-doc-row:not(:has(.notes-doc-more)):focus-within .notes-doc-trailing-meta {
   opacity: 1;
 }
 
@@ -1193,6 +1188,7 @@ html[data-color-mode='dark'] #page-notes .notes-doc-row.is-selected .notes-doc-i
 
 #page-notes .notes-folder-row.is-renaming .notes-folder-actions,
 #page-notes .notes-doc-row.is-renaming .notes-doc-more,
+#page-notes .notes-doc-row.is-renaming .notes-doc-trailing-meta,
 #page-notes .notes-doc-row.is-renaming .notes-doc-star-dot {
   display: none;
 }
@@ -1396,6 +1392,7 @@ dialog.paper-dialog.notes-del-folder-dialog,
   overflow: hidden;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
+  container: notes-center / inline-size;
 }
 
 #page-notes .notes-center-stage.is-source {
@@ -1454,7 +1451,8 @@ dialog.paper-dialog.notes-del-folder-dialog,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
 }
 
 #page-notes .notes-head-sep {
@@ -1465,7 +1463,7 @@ dialog.paper-dialog.notes-del-folder-dialog,
 
 #page-notes .notes-head-title-input {
   flex: 1 1 auto;
-  min-inline-size: 80px;
+  min-inline-size: 48px;
   border: 0 !important;
   padding: 2px 4px;
   border-radius: 5px;
@@ -1484,6 +1482,8 @@ dialog.paper-dialog.notes-del-folder-dialog,
 }
 
 #page-notes .notes-head-journal-title {
+  flex: 1 1 auto;
+  min-inline-size: 56px;
   font-size: 14.5px;
   font-weight: 650;
   color: var(--n-text);
@@ -2546,7 +2546,7 @@ dialog.paper-dialog.notes-del-folder-dialog,
 #page-notes .notes-right-rail {
   inline-size: 220px;
   min-block-size: 0;
-  padding: 14px 12px 18px;
+  padding: 14px 12px 76px;
   background: var(--n-subtle);
   display: flex;
   flex-direction: column;
@@ -2749,14 +2749,47 @@ dialog.paper-dialog.notes-del-folder-dialog,
   }
 }
 
-@container notes-stage (inline-size < 780px) {
-  #page-notes .notes-topbar {
-    padding: 10px 14px;
-    gap: 8px;
+@container notes-center (inline-size < 580px) {
+  #page-notes .notes-stage-head {
+    padding: 8px 10px;
+    gap: 6px;
   }
 
-  #page-notes .notes-search-box {
-    min-inline-size: 118px;
+  #page-notes .notes-stage-head__left {
+    gap: 5px;
+  }
+
+  #page-notes .notes-stage-head__right {
+    gap: 4px;
+  }
+
+  #page-notes .notes-head-path {
+    max-inline-size: 112px;
+  }
+
+  #page-notes .notes-head-path.notes-workspace-trigger {
+    max-inline-size: min(32cqi, 140px);
+  }
+
+  #page-notes .notes-doc-action-btn {
+    padding: 2px 7px;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+}
+
+@container notes-center (inline-size < 460px) {
+  #page-notes .notes-head-path,
+  #page-notes .notes-head-sep {
+    display: none;
+  }
+
+  #page-notes .notes-statusbar {
+    padding: 5px 10px;
+  }
+
+  #page-notes .notes-statusbar-left {
+    gap: 4px 8px;
   }
 }
 
@@ -2857,6 +2890,8 @@ dialog.paper-dialog.notes-del-folder-dialog,
 #page-notes .notes-mdxeditor .mdxeditor-toolbar,
 #page-notes .notes-mdxeditor [class*='toolbarRoot'] {
   box-sizing: border-box;
+  position: relative;
+  flex: 0 0 auto;
   min-block-size: 41px;
   block-size: 41px;
   padding: 6px 10px;
@@ -2874,17 +2909,73 @@ dialog.paper-dialog.notes-del-folder-dialog,
   scrollbar-width: none;
 }
 
+#page-notes .notes-mdxeditor .mdxeditor-toolbar:has(.notes-toolbar-scroll-wrap),
+#page-notes .notes-mdxeditor [class*='toolbarRoot']:has(.notes-toolbar-scroll-wrap) {
+  overflow-x: hidden;
+  padding-inline: 6px;
+}
+
+#page-notes .notes-mdxeditor .notes-toolbar-scroll-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: 28px;
+}
+
+#page-notes .notes-mdxeditor .notes-toolbar-scroll-btn {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 26px;
+  min-inline-size: 22px;
+  min-block-size: 26px;
+  padding: 0;
+  border: 1px solid var(--n-line);
+  border-radius: 6px !important;
+  background: var(--n-subtle);
+  color: var(--n-text-2);
+  font-size: 14px;
+  line-height: 1;
+  flex: 0 0 auto;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+#page-notes .notes-mdxeditor .notes-toolbar-scroll-btn:hover {
+  border-color: var(--n-accent-line);
+  background: var(--n-accent-soft);
+  color: var(--n-accent-strong);
+}
+
 #page-notes .notes-mdxeditor .notes-toolbar-row {
   display: inline-flex;
   align-items: center;
   gap: 1px;
+  flex: 1 1 auto;
   flex-wrap: nowrap;
+  min-inline-size: 0;
   min-block-size: 28px;
   max-inline-size: 100%;
   padding-inline-end: 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+
+#page-notes .notes-mdxeditor .notes-toolbar-row[data-can-scroll-right='true']:not([data-can-scroll-left='true']) {
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent 100%);
+}
+
+#page-notes .notes-mdxeditor .notes-toolbar-row[data-can-scroll-left='true']:not([data-can-scroll-right='true']) {
+  mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent 100%);
+}
+
+#page-notes .notes-mdxeditor .notes-toolbar-row[data-can-scroll-left='true'][data-can-scroll-right='true'] {
+  mask-image: linear-gradient(to right, transparent 0%, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
 
 #page-notes .notes-mdxeditor .notes-toolbar-sep {
@@ -3040,8 +3131,10 @@ dialog.paper-dialog.notes-del-folder-dialog,
 
 #page-notes .notes-statusbar {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
   min-height: 34px;
-  padding: 4px 16px;
+  padding: 5px 14px;
   border-top: 1px solid var(--n-line);
   background: var(--n-bg);
   color: var(--n-text-3);
@@ -3053,6 +3146,15 @@ dialog.paper-dialog.notes-del-folder-dialog,
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-inline-size: 0;
+}
+
+#page-notes .notes-statusbar-left {
+  flex-wrap: wrap;
+}
+
+#page-notes .notes-statusbar-right {
+  margin-inline-start: auto;
 }
 
 #page-notes .notes-statusbtn.ant-btn {
@@ -3232,7 +3334,9 @@ dialog.paper-dialog.notes-del-folder-dialog,
   color: inherit;
   font: inherit;
   cursor: pointer;
-  max-inline-size: min(38vw, 360px);
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: min(42cqi, 360px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3385,7 +3489,7 @@ dialog.paper-dialog.notes-del-folder-dialog,
 }
 
 #page-notes .notes-right-rail {
-  padding-block-end: 18px;
+  padding-block-end: 76px;
 }
 
 #page-notes .notes-doc-stats {

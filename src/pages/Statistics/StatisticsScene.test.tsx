@@ -1033,6 +1033,51 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
 
     expect(weekStart.isBefore(weekEnd)).toBe(true);
   });
+
+  it('FHS-06 / FHS-07 / FHS-14: marks peak on dense bars, ships very-dense & narrow breakpoints, and caps habit cells', () => {
+    const db = createDb();
+    const rangeStart = dayjs('2026-06-01');
+    const rangeEnd = dayjs('2026-06-14');
+    db.focusLogs = Array.from({ length: 14 }, (_, idx) => ({
+      id: `m-${idx}`,
+      date: rangeStart.add(idx, 'day').format('YYYY-MM-DD'),
+      startTime: '09:00',
+      endTime: '10:00',
+      duration: idx === 10 ? 120 : 30,
+      tag: '学习',
+      createdAt: '',
+      updatedAt: '',
+    }));
+
+    renderScene({
+      data: db,
+      rangeType: 'custom',
+      dateRange: [rangeStart, rangeEnd],
+    });
+
+    const denseBars = document.querySelector('.stat-bars--dense');
+    expect(denseBars).toBeInTheDocument();
+    const cols = Array.from(denseBars!.querySelectorAll('.stat-bar-col'));
+    expect(cols).toHaveLength(14);
+    expect(cols[10]).toHaveClass('is-peak');
+    expect(cols[0]).toHaveClass('is-label-keep');
+    expect(cols[13]).toHaveClass('is-label-keep');
+
+    // statisticsMetrics groups month/15..90d by week and >90d by month; guard very-dense branch >= 20 too
+    expect(statisticsSource).toContain('const isVeryDense = safeVals.length >= 20;');
+    expect(statisticsSource).toContain('((index + 1) % 5 === 0 && index < safeVals.length - 2)');
+    expect(statCss).toContain('.stat-bars.stat-bars--very-dense .stat-bar-col:not(.is-peak):not(:hover):not(:focus-visible) .stat-bar-val');
+    expect(statCss).toContain('.stat-bars.stat-bars--very-dense .stat-bar-col.is-label-keep .stat-bar-label');
+    expect(statCss).toContain('@container stat-stage (inline-size < 760px)');
+    expect(statCss).toContain('@container stat-stage (inline-size < 720px)');
+    expect(statCss).toContain('@container stat-stage (inline-size < 640px)');
+    expect(statCss).toContain('@container stat-stage (inline-size < 600px)');
+    expect(statCss).toContain('grid-template-columns: repeat(15, minmax(0, 1fr));');
+    expect(statCss).toContain('grid-template-columns: repeat(12, minmax(0, 1fr));');
+    expect(statCss).toMatch(/\.stat-habit-cell\s*\{[^}]*max-inline-size:\s*28px;/s);
+    expect(statCss).toMatch(/\.stat-habit-cell\s*\{[^}]*justify-self:\s*center;/s);
+    expect(statCss).toMatch(/\.stat-shell \.stat-heat-footer\s*\{[^}]*flex-wrap:\s*wrap;/s);
+  });
 });
 
 function getCssBlock(cssText: string, selectorPattern: RegExp) {

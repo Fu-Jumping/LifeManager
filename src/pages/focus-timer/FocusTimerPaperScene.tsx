@@ -155,7 +155,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
       data-testid="focus-paper-scene"
       data-surface="paper"
       data-background-source="none"
-      className={`focus-shell${zen.leftOpen ? '' : ' is-rail-hidden'}${zen.railWake ? ' is-rail-wake' : ''}`}
+      className={`focus-shell${zen.leftOpen ? '' : ' is-rail-hidden'}${zen.railWake ? ' is-rail-wake' : ''}${zen.isNarrow ? ' is-rail-narrow' : ''}`}
       ref={shellEl}
       onPointerMove={zen.handleShellPointerMove}
       onPointerLeave={zen.handleShellPointerLeave}
@@ -176,6 +176,16 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
         currentDate={currentDate}
         onRailClick={zen.handleRailClick}
         onPopoverOpenChange={setRailPopoverOpen}
+        showCloseButton={zen.isNarrow}
+        onClose={zen.collapseLeftRail}
+      />
+      <button
+        type="button"
+        className="focus-rail-backdrop"
+        data-testid="focus-rail-backdrop"
+        aria-label="收起左侧栏"
+        hidden={!(zen.isNarrow && zen.leftOpen)}
+        onClick={zen.collapseLeftRail}
       />
       <FocusCanvas
         state={controller.state}

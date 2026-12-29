@@ -321,7 +321,7 @@ describe('TaskManagerScene paper workbench contract', () => {
       sceneCss,
       /\.task-manager-calendar__task span:not\(\.task-manager-calendar__status-dot\)\s*\{([\s\S]*?)\n\}/,
     );
-    const narrowSection = getCssSectionAfter(sceneCss, '.task-manager-calendar__date-cell {', '@media (max-width: 1300px)', '@media (max-width: 980px)');
+    const narrowSection = getCssSectionAfter(sceneCss, '.task-manager-calendar__date-cell {', '@container tm-stage (inline-size < 1300px)', '@container tm-stage (inline-size < 1240px)');
 
     expect(taskListBlock).toContain('grid-template-columns: minmax(0, 1fr)');
     expect(sceneCss).toMatch(/\.task-manager-calendar__task-list > li\s*\{[\s\S]*?min-width: 0;/);
@@ -437,7 +437,7 @@ describe('TaskManagerScene paper workbench contract', () => {
     );
     const narrowSection = getCssSection(
       sceneCss,
-      '@media (max-width: 1300px) {',
+      '@container tm-stage (inline-size < 1300px) {',
       '@media (prefers-reduced-motion: reduce)',
     );
 
@@ -445,7 +445,11 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(topBandBlock).toContain('box-sizing: border-box;');
     expect(viewPanelBlock).toContain('min-width: 0;');
     expect(viewPanelBlock).toContain('box-sizing: border-box;');
-    expect(narrowSection).toContain('@media (max-width: 1300px)');
+    expect(sceneCss).toContain('container: tm-stage / inline-size;');
+    expect(narrowSection).toContain('@container tm-stage (inline-size < 1300px)');
+    expect(narrowSection.indexOf('@container tm-stage (inline-size < 1300px)')).toBeLessThan(
+      narrowSection.indexOf('@container tm-stage (inline-size < 1180px)'),
+    );
     expect(narrowSection).toContain('grid-template-columns: minmax(0, 1fr) auto;');
     expect(narrowSection).toContain('.task-manager-toolbar__views');
     expect(narrowSection).toContain('grid-column: 1 / -1;');

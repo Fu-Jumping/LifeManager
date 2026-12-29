@@ -58,6 +58,84 @@ import { getDirname } from '../../utils/path';
 import { NotesBlockTypeControls } from './NotesBlockTypeControls';
 import { notesCodeMirrorExtensions } from './notesCodeMirrorExtensions';
 import type { NotesEditorDisplayMode } from './notesEditorDisplayMode';
+
+const TOOLBAR_SCROLL_STEP = 160;
+
+const NotesScrollableToolbarRow: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const syncScrollState = useMemo(() => () => {
+    const el = rowRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(maxScroll - el.scrollLeft > 2);
+  }, []);
+
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el) return;
+    syncScrollState();
+    el.addEventListener('scroll', syncScrollState, { passive: true });
+    window.addEventListener('resize', syncScrollState);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        el.removeEventListener('scroll', syncScrollState);
+        window.removeEventListener('resize', syncScrollState);
+      };
+    }
+    const observer = new ResizeObserver(syncScrollState);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('scroll', syncScrollState);
+      window.removeEventListener('resize', syncScrollState);
+    };
+  }, [syncScrollState]);
+
+  const scrollByStep = (direction: -1 | 1) => {
+    const el = rowRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * TOOLBAR_SCROLL_STEP, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="notes-toolbar-scroll-wrap">
+      {canScrollLeft ? (
+        <button
+          type="button"
+          className="notes-toolbar-scroll-btn"
+          aria-label="向左滚动工具栏"
+          title="向左滚动工具栏"
+          onClick={() => scrollByStep(-1)}
+        >
+          ‹
+        </button>
+      ) : null}
+      <div
+        ref={rowRef}
+        className="notes-toolbar-row"
+        data-can-scroll-left={canScrollLeft ? 'true' : 'false'}
+        data-can-scroll-right={canScrollRight ? 'true' : 'false'}
+      >
+        {children}
+      </div>
+      {canScrollRight ? (
+        <button
+          type="button"
+          className="notes-toolbar-scroll-btn"
+          aria-label="向右滚动工具栏"
+          title="向右滚动工具栏"
+          onClick={() => scrollByStep(1)}
+        >
+          ›
+        </button>
+      ) : null}
+    </div>
+  );
+};
 import { notesEditorTranslation } from './notesEditorTranslation';
 import { NotesUndoRedo } from './NotesUndoRedo';
 import { NotesHistoryStateProvider } from './NotesUndoRedoContext';
@@ -901,7 +979,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                   {
                     when: (editor) => editor?.editorType === 'codeblock',
                     contents: () => (
-                      <div className="notes-toolbar-row">
+                      <NotesScrollableToolbarRow>
                         <div className="notes-toolbar-select">
                           <ChangeCodeMirrorLanguage />
                         </div>
@@ -909,12 +987,12 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                         <div className="notes-toolbar-button">
                           <NotesUndoRedo />
                         </div>
-                      </div>
+                      </NotesScrollableToolbarRow>
                     ),
                   },
                   {
                     fallback: () => (
-                      <div className="notes-toolbar-row">
+                      <NotesScrollableToolbarRow>
                         <div className="notes-toolbar-button">
                           <BoldItalicUnderlineToggles />
                         </div>
@@ -958,7 +1036,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                         <div className="notes-toolbar-button">
                           <NotesUndoRedo />
                         </div>
-                      </div>
+                      </NotesScrollableToolbarRow>
                     ),
                   },
                 ]}

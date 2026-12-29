@@ -897,6 +897,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           <SettingsRow
             name="个人画像与记忆中心"
             description="查看、管理或清理 AI 记住的偏好与对话记忆"
+            stackNarrow
             hidden={!search.matchesItem('ai-memory-center')}
             control={(
               <DSButton

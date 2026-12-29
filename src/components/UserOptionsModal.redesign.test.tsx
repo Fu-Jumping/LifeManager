@@ -500,16 +500,32 @@ describe('UserOptionsModal redesign behaviors', () => {
     saveSettingsMock.mockClear();
     const apiKeyInput = screen.getByLabelText('API Key');
     fireEvent.change(apiKeyInput, { target: { value: 'sk-close-test' } });
+    // 关闭弹窗时未点「保存密钥」不得自动覆盖落盘，须弹未保存确认
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    const keepEditingBtn = await screen.findByRole('button', { name: '继续编辑' });
+    expect(screen.getAllByText('密钥有未保存更改，是否直接关闭？').length).toBeGreaterThan(0);
+    expect(aiSecretSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(keepEditingBtn);
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
 
     await waitFor(() => {
-      expect(aiSecretSave).toHaveBeenCalledWith('sk-close-test');
+      expect(aiSecretSave).toHaveBeenCalledWith('sk-close-test', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
+      expect(apiKeyInput).toHaveValue('');
       expect(saveSettingsMock).toHaveBeenCalledWith({
         ai: {
           lastValidatedAt: null,
           lastValidation: null,
         },
       });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
@@ -722,23 +738,31 @@ describe('UserOptionsModal redesign behaviors', () => {
     });
     expect(aiValidateConnection).not.toHaveBeenCalled();
 
-    // Now make save resolve asynchronously and double-click Close; onClose must only fire once.
+    // Now start an async explicit save, resolve it, and double-click Close; onClose must only fire once.
     let resolveSave: ((v: unknown) => void) | null = null;
     aiSecretSave.mockImplementationOnce(
       () => new Promise((resolve) => { resolveSave = resolve; }),
     );
     fireEvent.change(apiKeyInput, { target: { value: 'sk-ok-key' } });
-    const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
-    fireEvent.click(closeBtn);
-    fireEvent.click(closeBtn);
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
 
     await waitFor(() => {
-      expect(aiSecretSave).toHaveBeenCalledWith('sk-ok-key');
+      expect(aiSecretSave).toHaveBeenCalledWith('sk-ok-key', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
     });
     await act(async () => {
       resolveSave?.({ hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 2 });
       await Promise.resolve();
     });
+    await waitFor(() => {
+      expect(apiKeyInput).toHaveValue('');
+    });
+
+    const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
+    fireEvent.click(closeBtn);
+    fireEvent.click(closeBtn);
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
@@ -1099,18 +1123,19 @@ describe('UserOptionsModal redesign behaviors', () => {
     expect(aboutTab).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('T14-09: clears transient aiKeyDraft immediately in memory when closing the modal', async () => {
+  it('T14-09: never backfills plaintext API key and clears transient aiKeyDraft immediately in memory when closing the modal', async () => {
+    const aiSecretRead = vi.fn(async () => ({
+      apiKey: 'sk-transient-secret',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      },
+    }));
     (window as { electronAPI?: unknown }).electronAPI = {
       getAppVersion: vi.fn(async () => '2.3.0'),
-      aiSecretRead: vi.fn(async () => ({
-        apiKey: 'sk-transient-secret',
-        status: {
-          hasKey: true,
-          storageMode: 'safe-storage',
-          canPersist: true,
-          secretVersion: 1,
-        },
-      })),
+      aiSecretRead,
       aiSecretReadStatus: vi.fn(async () => ({
         hasKey: true,
         storageMode: 'safe-storage',
@@ -1126,6 +1151,10 @@ describe('UserOptionsModal redesign behaviors', () => {
     );
 
     const apiKeyInput = await screen.findByLabelText('API Key');
+    expect(apiKeyInput).toHaveValue('');
+    expect(aiSecretRead).not.toHaveBeenCalled();
+
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-transient-secret' } });
     expect(apiKeyInput).toHaveValue('sk-transient-secret');
 
     rerender(

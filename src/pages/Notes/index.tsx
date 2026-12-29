@@ -42,8 +42,8 @@ import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
-  WORKSPACE_SIDEBAR_MAX_WIDTH,
   WORKSPACE_SIDEBAR_MIN_WIDTH,
+  computeEffectiveWorkspaceSidebarMaxWidth,
   readSharedFontFamily,
   readSharedFontSize,
   readSharedOutlineOpen,
@@ -318,6 +318,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [createParentPath, setCreateParentPath] = useState<string | null>(null);
   const [browsingExpandedKeys, setBrowsingExpandedKeys] = useState<React.Key[]>([]);
   const [sidebarWidth, setSidebarWidth] = useState(() => readSharedSidebarWidth());
+  const [stageWidth, setStageWidth] = useState(0);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSharedSidebarCollapsed());
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
   const [workspacePanelStyle, setWorkspacePanelStyle] = useState<React.CSSProperties | null>(null);
@@ -349,6 +350,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const treeScrollbar = useTransientScrollbar();
 
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const stageWidthRef = useRef(0);
+  const showOutlineRailRef = useRef(false);
   const wasNarrowRef = useRef<boolean | null>(null);
   const skipNextCollapsedPersistRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -1033,6 +1036,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (!shell) return;
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
+      stageWidthRef.current = width;
+      setStageWidth((prev) => (prev === width ? prev : width));
       const narrow = width < 1060;
       setIsNarrowStage(narrow);
       if (narrow && wasNarrowRef.current !== true) {
@@ -2244,7 +2249,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     event.preventDefault();
     sidebarResizeCleanupRef.current?.();
     const startX = event.clientX;
-    const startWidth = sidebarWidthRef.current;
+    const maxAllowed = computeEffectiveWorkspaceSidebarMaxWidth(
+      stageWidthRef.current,
+      showOutlineRailRef.current,
+    );
+    const startWidth = Math.min(sidebarWidthRef.current, maxAllowed);
 
     const cleanup = () => {
       window.removeEventListener('mousemove', handleMouseMove);
@@ -2260,8 +2269,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         cleanup();
         return;
       }
+      const dynamicMax = computeEffectiveWorkspaceSidebarMaxWidth(
+        stageWidthRef.current,
+        showOutlineRailRef.current,
+      );
       const nextWidth = Math.min(
-        WORKSPACE_SIDEBAR_MAX_WIDTH,
+        dynamicMax,
         Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
       );
       setSidebarWidth(nextWidth);
@@ -2278,16 +2291,21 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const handleSidebarResizeKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    const dynamicMax = computeEffectiveWorkspaceSidebarMaxWidth(
+      stageWidthRef.current,
+      showOutlineRailRef.current,
+    );
+    const currentEffective = Math.min(sidebarWidthRef.current, dynamicMax);
     let nextWidth: number | null = null;
 
     if (event.key === 'ArrowLeft') {
-      nextWidth = sidebarWidthRef.current - WORKSPACE_SIDEBAR_KEYBOARD_STEP;
+      nextWidth = currentEffective - WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'ArrowRight') {
-      nextWidth = sidebarWidthRef.current + WORKSPACE_SIDEBAR_KEYBOARD_STEP;
+      nextWidth = currentEffective + WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'Home') {
       nextWidth = WORKSPACE_SIDEBAR_MIN_WIDTH;
     } else if (event.key === 'End') {
-      nextWidth = WORKSPACE_SIDEBAR_MAX_WIDTH;
+      nextWidth = dynamicMax;
     }
 
     if (nextWidth === null) {
@@ -2296,7 +2314,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     event.preventDefault();
     setSidebarWidth(
-      Math.min(WORKSPACE_SIDEBAR_MAX_WIDTH, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, nextWidth)),
+      Math.min(dynamicMax, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, nextWidth)),
     );
   };
 
@@ -2414,6 +2432,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const showOutlineRail = Boolean(activeFile && isOutlineOpen);
+  showOutlineRailRef.current = showOutlineRail;
+  const maxSidebarWidth = computeEffectiveWorkspaceSidebarMaxWidth(stageWidth, showOutlineRail);
+  const effectiveSidebarWidth = Math.min(sidebarWidth, maxSidebarWidth);
   const showNarrowBackdrop = isNarrowStage && (!isSidebarCollapsed || showOutlineRail);
 
   return (
@@ -2444,7 +2465,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           id="notes-left-rail"
           aria-label="笔记文件夹与日记归档"
           hidden={isSidebarCollapsed}
-          style={isNarrowStage ? undefined : { width: sidebarWidth }}
+          style={isNarrowStage ? undefined : { width: effectiveSidebarWidth }}
           onDrop={handleImportDrop}
           onDragOver={handleImportDragOver}
         >
@@ -2706,8 +2727,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             aria-label="调整侧栏宽度"
             aria-orientation="vertical"
             aria-valuemin={WORKSPACE_SIDEBAR_MIN_WIDTH}
-            aria-valuemax={WORKSPACE_SIDEBAR_MAX_WIDTH}
-            aria-valuenow={sidebarWidth}
+            aria-valuemax={maxSidebarWidth}
+            aria-valuenow={effectiveSidebarWidth}
             tabIndex={0}
             onMouseDown={handleSidebarResizeStart}
             onKeyDown={handleSidebarResizeKeyDown}
@@ -2819,6 +2840,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   data-testid="notes-missing-target-banner"
                   style={{
                     display: 'flex',
+                    flexWrap: 'wrap',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 12,
@@ -2830,8 +2852,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     flexShrink: 0,
                   }}
                 >
-                  <span>当前笔记文件已在外部被删除或移动，未保存内容暂留在编辑器中。</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <span style={{ minWidth: 0, flex: '1 1 220px', overflowWrap: 'anywhere' }}>当前笔记文件已在外部被删除或移动，未保存内容暂留在编辑器中。</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <DSButton
                       htmlType="button"
                       mode="primary"
@@ -2860,6 +2882,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   data-testid="notes-write-conflict-banner"
                   style={{
                     display: 'flex',
+                    flexWrap: 'wrap',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 12,
@@ -2871,12 +2894,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     flexShrink: 0,
                   }}
                 >
-                  <span>
+                  <span style={{ minWidth: 0, flex: '1 1 220px', overflowWrap: 'anywhere' }}>
                     {writeConflict.conflict.backupPath
                       ? `当前笔记在外部已被修改，已将外部版本备份为 ${getBasename(writeConflict.conflict.backupPath)}，请选择处理方式。`
                       : '当前笔记在外部已被修改，请选择保留外部版本或用当前草稿覆盖。'}
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <DSButton
                       htmlType="button"
                       mode="secondary"

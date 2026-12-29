@@ -40,6 +40,10 @@ export interface ChatShellProps {
   onCloseSidebar?: () => void;
   /** 抽屉/窄窗遮罩点击关闭右侧详情栏。 */
   onCloseInspector?: () => void;
+  /** 窄窗互斥自动收起左侧栏（不覆盖宽屏持久化偏好）。 */
+  onTransientCloseSidebar?: () => void;
+  /** 通知父层当前是否处于左右栏互斥的窄工作台态（< 960px）。 */
+  onNarrowOverlayChange?: (isNarrowMutex: boolean) => void;
   /** 输入区弹层打开状态：开启时给弹层计算避让澄清坞的安全距离。 */
   composerPopoverOpen?: boolean;
   /** 顶栏下方反馈/撤销/跨日提示条插槽。 */
@@ -109,6 +113,8 @@ export const ChatShell = ({
   sidebarOpen = true,
   onCloseSidebar,
   onCloseInspector,
+  onTransientCloseSidebar,
+  onNarrowOverlayChange,
   composerPopoverOpen = false,
   notices,
   stream,
@@ -147,6 +153,9 @@ export const ChatShell = ({
   const [isInspectorOverlayMedia, setIsInspectorOverlayMedia] = useState<boolean>(readInspectorOverlayMatches);
 
   const isLeftVisible = Boolean(sidebar) && sidebarOpen;
+  const isNarrowMutex =
+    surfaceMode !== 'drawer'
+    && (bodyWidth > 0 ? bodyWidth < INSPECTOR_OVERLAY_MAX_WIDTH : isNarrowOverlay || isInspectorOverlayMedia);
 
   const overlayMode: 'none' | 'inspector' | 'both' =
     surfaceMode === 'drawer'
@@ -154,7 +163,7 @@ export const ChatShell = ({
       : bodyWidth > 0
         ? bodyWidth <= BOTH_OVERLAY_MAX_WIDTH
           ? 'both'
-          : bodyWidth < INSPECTOR_OVERLAY_MAX_WIDTH && isLeftVisible && inspectorOpen
+          : bodyWidth < INSPECTOR_OVERLAY_MAX_WIDTH && inspectorOpen
             ? 'inspector'
             : 'none'
         : isNarrowOverlay
@@ -162,6 +171,17 @@ export const ChatShell = ({
           : isInspectorOverlayMedia && isLeftVisible && inspectorOpen
             ? 'inspector'
             : 'none';
+
+  useEffect(() => {
+    onNarrowOverlayChange?.(isNarrowMutex);
+  }, [isNarrowMutex, onNarrowOverlayChange]);
+
+  useEffect(() => {
+    if (bodyWidth <= 0 || !isNarrowMutex || !isLeftVisible || !inspectorOpen) {
+      return;
+    }
+    onTransientCloseSidebar?.();
+  }, [bodyWidth, inspectorOpen, isLeftVisible, isNarrowMutex, onTransientCloseSidebar]);
 
   const effectivePaneWidths =
     surfaceMode === 'drawer' || overlayMode === 'both'

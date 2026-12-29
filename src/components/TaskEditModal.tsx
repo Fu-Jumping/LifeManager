@@ -756,7 +756,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         onClose={onCancel}
         kind="form"
         size="wide"
-        width={880}
+        width="min(880px, calc(100dvw - 32px))"
         fixedFooter
         closeLabel="关闭任务编辑"
         dataTestId="task-edit-paper-modal"

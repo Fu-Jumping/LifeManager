@@ -309,6 +309,7 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
   const titleId = useId();
   const canvasRef = useRef<HTMLDivElement>(null);
   const [canRenderChart, setCanRenderChart] = useState(true);
+  const [isNarrowChart, setIsNarrowChart] = useState(false);
 
   const safeSeries = Array.isArray(spec.series) ? spec.series : [];
   const safeData = Array.isArray(spec.data) ? spec.data : [];
@@ -369,6 +370,7 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
       syncAncestorObserver(null);
       const rect = element.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
+        setIsNarrowChart(rect.width < 360);
         setCanRenderChart(true);
         return;
       }
@@ -395,6 +397,9 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
         }
         syncAncestorObserver(null);
         const { width, height } = entry.contentRect;
+        if (width > 0) {
+          setIsNarrowChart(width < 360);
+        }
         setCanRenderChart(width > 0 && height > 0);
       });
       resizeObserver.observe(element);
@@ -437,7 +442,7 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
         tick={AXIS_TICK_STYLE}
         axisLine={false}
         tickLine={false}
-        width={40}
+        width={isNarrowChart ? 32 : 40}
       />
       <Tooltip
         contentStyle={TOOLTIP_CONTENT_STYLE}
@@ -496,7 +501,7 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
               {spec.kind === 'line' ? (
                 <LineChart
                   data={safeData}
-                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                  margin={{ top: 8, right: isNarrowChart ? 6 : 12, left: isNarrowChart ? -8 : 0, bottom: 0 }}
                 >
                   {sharedChildren}
                   {safeSeries.map((seriesItem, index) => {
@@ -530,7 +535,7 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
               ) : (
                 <BarChart
                   data={safeData}
-                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                  margin={{ top: 8, right: isNarrowChart ? 6 : 12, left: isNarrowChart ? -8 : 0, bottom: 0 }}
                 >
                   {sharedChildren}
                   {safeSeries.map((seriesItem, index) => {

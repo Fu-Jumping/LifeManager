@@ -387,6 +387,7 @@ const FocusFloatingWindowApp: React.FC = () => {
     );
   const [currentTime, setCurrentTime] = React.useState(() => dayjs());
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
+  const [dismissedClockJumpGapMs, setDismissedClockJumpGapMs] = React.useState<number | null>(null);
   const [colorModePref, setColorModePref] = React.useState<ColorModePreference>('light');
   const [themeTimeAuto, setThemeTimeAuto] = React.useState(false);
   const [tempColorModeOverride, setTempColorModeOverride] =
@@ -713,6 +714,31 @@ const FocusFloatingWindowApp: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
+    if (
+      snapshot.status !== 'paused'
+      || typeof snapshot.pendingClockJumpGapMs !== 'number'
+      || snapshot.pendingClockJumpGapMs <= 0
+    ) {
+      setDismissedClockJumpGapMs(null);
+    }
+  }, [snapshot.pendingClockJumpGapMs, snapshot.status]);
+
+  const dismissCompletionNotice = React.useCallback(() => {
+    if (completionNoticeTimerRef.current !== null) {
+      window.clearTimeout(completionNoticeTimerRef.current);
+      completionNoticeTimerRef.current = null;
+    }
+    setCompletionNoticeVisible(false);
+  }, []);
+
+  const showClockJumpNotice = (
+    snapshot.status === 'paused'
+    && typeof snapshot.pendingClockJumpGapMs === 'number'
+    && snapshot.pendingClockJumpGapMs > 0
+    && dismissedClockJumpGapMs !== snapshot.pendingClockJumpGapMs
+  );
+
+  React.useEffect(() => {
     const api = window.electronAPI;
     let cancelled = false;
     let receivedLive = false;
@@ -788,19 +814,41 @@ const FocusFloatingWindowApp: React.FC = () => {
       aria-label="专注悬浮窗"
     >
       {completionNoticeVisible ? (
-        <div className="focus-floating-window__notice" role="status" aria-live="polite">
-          本次专注已完成
+        <div
+          className="focus-floating-window__notice"
+          role="status"
+          aria-live="polite"
+          title="本次专注已完成"
+        >
+          <span className="focus-floating-window__notice-text">本次专注已完成</span>
+          <button
+            type="button"
+            className="focus-floating-window__notice-close"
+            aria-label="关闭提示"
+            title="关闭提示"
+            onClick={dismissCompletionNotice}
+          >
+            <FocusFloatingIcon name="close" aria-hidden={true} size={10} />
+          </button>
         </div>
-      ) : snapshot.status === 'paused'
-        && typeof snapshot.pendingClockJumpGapMs === 'number'
-        && snapshot.pendingClockJumpGapMs > 0 ? (
+      ) : showClockJumpNotice ? (
         <div
           className="focus-floating-window__notice"
           data-testid="focus-floating-clock-jump-notice"
           role="status"
           aria-live="polite"
+          title="检测到休眠或时间跳变，已自动暂停"
         >
-          检测到休眠或时间跳变，已自动暂停
+          <span className="focus-floating-window__notice-text">检测到休眠或时间跳变，已自动暂停</span>
+          <button
+            type="button"
+            className="focus-floating-window__notice-close"
+            aria-label="关闭提示"
+            title="关闭提示"
+            onClick={() => setDismissedClockJumpGapMs(snapshot.pendingClockJumpGapMs ?? null)}
+          >
+            <FocusFloatingIcon name="close" aria-hidden={true} size={10} />
+          </button>
         </div>
       ) : null}
 

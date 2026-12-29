@@ -370,7 +370,7 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
       /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*nowrap/s,
     );
     expect(aiAssistantCss).toMatch(
-      /\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100dvw - 88px\)\)/,
+      /\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100cqi - 48px\)\)/,
     );
     expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
 
@@ -1054,6 +1054,84 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
         expect(observed.some((el) => el.getAttribute('data-testid') === 'stream-child-2')).toBe(true);
         expect(unobserved.some((el) => el.getAttribute('data-testid') === 'stream-child-1')).toBe(true);
       });
+    } finally {
+      globalThis.ResizeObserver = originalRO;
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('NJA-04: enforces mutual exclusion between sidebar and inspector in narrow overlay modes (<= 959px)', () => {
+    const onNarrowOverlayChange = vi.fn();
+    const onTransientCloseSidebar = vi.fn();
+    const onCloseSidebar = vi.fn();
+    const originalRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class MockRO {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    let currentWidth = 789;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const w = this.classList.contains('aiwb-workbench-body') ? currentWidth : 300;
+        return {
+          width: w,
+          height: 600,
+          top: 0,
+          left: 0,
+          right: w,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    try {
+      const { container, rerender } = render(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen
+          onCloseSidebar={onCloseSidebar}
+          onTransientCloseSidebar={onTransientCloseSidebar}
+          onNarrowOverlayChange={onNarrowOverlayChange}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          stream={<div>Stream</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+
+      expect(container.querySelector('.aiwb-workspace')).toHaveAttribute('data-overlay-mode', 'inspector');
+      expect(onNarrowOverlayChange).toHaveBeenCalledWith(true);
+      expect(onTransientCloseSidebar).toHaveBeenCalledTimes(1);
+      expect(onCloseSidebar).not.toHaveBeenCalled();
+
+      currentWidth = 684;
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen={false}
+          onCloseSidebar={onCloseSidebar}
+          onTransientCloseSidebar={onTransientCloseSidebar}
+          onNarrowOverlayChange={onNarrowOverlayChange}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          stream={<div>Stream</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(container.querySelector('.aiwb-workspace')).toHaveAttribute('data-overlay-mode', 'both');
+      expect(aiAssistantCss).toMatch(
+        /\.aiwb-workspace\[data-overlay-mode="inspector"\]\[data-inspector-open="true"\]\s*\.aiwb-sidebar,\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\[data-inspector-open="true"\]\s*\.aiwb-sidebar\s*\{[^}]*width:\s*0/,
+      );
     } finally {
       globalThis.ResizeObserver = originalRO;
       rectSpy.mockRestore();

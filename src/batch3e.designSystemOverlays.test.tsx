@@ -284,6 +284,7 @@ describe('Batch 3E Design System & Overlays Regressions (AUD-245, AUD-275, AUD-2
       expect(overlaysCss).toContain('.ant-tooltip');
       expect(overlaysCss).toContain('.ant-tooltip-arrow');
       expect(overlaysCss).toContain('.ant-tooltip-placement-');
+      expect(overlaysCss).not.toMatch(/\.ant-tooltip\s+\.ant-tooltip-arrow\s*\{[^}]*display:\s*none/);
     });
 
     it('does not apply overflow: hidden to .ant-popover-container while keeping dropdown clipping', () => {

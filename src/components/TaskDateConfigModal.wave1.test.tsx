@@ -253,7 +253,7 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
     await waitFor(() => {
       const dropdown = document.querySelector('.ant-select-dropdown.paper-floating-panel') as HTMLElement | null;
       expect(dropdown).toBeInTheDocument();
-      expect(dropdown?.style.zIndex).toBe('1200');
+      expect(dropdown?.style.zIndex).toBe('1300');
     });
 
     fireEvent.click(screen.getByTestId('task-date-config-save'));

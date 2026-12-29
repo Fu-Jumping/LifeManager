@@ -627,9 +627,10 @@
 .notes-statusbar {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
   width: 100%;
   box-sizing: border-box;
   padding: 8px 18px 12px;
@@ -643,11 +644,19 @@
 .notes-statusbar-right {
   display: flex;
   align-items: center;
+  min-inline-size: 0;
+}
+
+.notes-statusbar-left {
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .notes-statusbar-right {
   justify-content: flex-end;
   gap: 8px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 
 .notes-statusbtn.ant-btn {
@@ -1156,14 +1165,14 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   background-color: var(--notes-editor-bg);
   border-bottom: 1px solid var(--lm-paper-line);
   padding: 8px 14px;
-  position: sticky;
-  top: 0;
+  position: relative;
+  flex: 0 0 auto;
   z-index: 10;
   color: var(--lm-paper-text-secondary);
   display: flex;
   align-items: center;
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: hidden;
 }
 
 .notes-mdxeditor .mdxeditor-toolbar > *,
@@ -3053,59 +3062,6 @@ html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEd
 .notes-statusbar-width-hint {
   font-size: 11px;
   color: var(--lm-paper-text-tertiary);
-}
-
-@media (max-width: 1280px) {
-  .notes-outline-rail {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    z-index: 20;
-    width: 240px;
-    max-width: min(240px, calc(100% - 32px));
-    box-shadow: var(--lm-paper-shadow-float);
-  }
-
-  .notes-shell {
-    position: relative;
-  }
-
-  .notes-shell[data-outline-open='true'] .notes-topbar {
-    padding-inline-end: 14px;
-  }
-}
-
-@container (max-width: 760px) {
-  .notes-paper-scene .notes-topbar {
-    flex-wrap: wrap;
-  }
-
-  .notes-paper-scene .notes-topbar-center {
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .notes-paper-scene .notes-topbar-search.ant-input-affix-wrapper {
-    min-width: min(100%, 280px);
-    width: 100%;
-  }
-}
-
-/* 窄窗：工具带换行但不裁切，树与编辑器仍各自内部滚动 */
-@media (max-width: 960px) {
-  .notes-paper-scene .notes-topbar {
-    flex-wrap: wrap;
-  }
-
-  .notes-paper-scene .notes-topbar-center {
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .notes-paper-scene .notes-topbar-search.ant-input-affix-wrapper {
-    min-width: min(100%, 280px);
-    width: 100%;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

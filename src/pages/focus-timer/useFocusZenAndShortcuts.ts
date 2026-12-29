@@ -31,6 +31,7 @@ export interface UseFocusZenAndShortcutsResult {
   leftOpen: boolean;
   railWake: boolean;
   zenAuto: boolean;
+  isNarrow: boolean;
   toggleLeftRail: () => void;
   collapseLeftRail: () => void;
   expandRail: () => void;
@@ -43,6 +44,17 @@ const CUSTOM_MINUTES_MIN = 5;
 const CUSTOM_MINUTES_MAX = 180;
 const RAIL_WAKE_EDGE_PX = 16;
 const NARROW_COLLAPSE_VIEWPORT = 900;
+
+const readShellWidth = (shell: HTMLElement | null): number => {
+  const clientWidth = shell?.clientWidth ?? 0;
+  if (clientWidth > 0) return clientWidth;
+  const rectWidth = shell?.getBoundingClientRect?.().width ?? 0;
+  if (rectWidth > 0) return rectWidth;
+  if (typeof window !== 'undefined' && window.innerWidth > 0) {
+    return window.innerWidth;
+  }
+  return 1200;
+};
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
@@ -109,15 +121,22 @@ export const useFocusZenAndShortcuts = (
     onToast,
   } = options;
 
-  const [leftOpen, setLeftOpen] = React.useState(true);
+  const initialNarrow =
+    typeof window !== 'undefined'
+    && window.innerWidth > 0
+    && window.innerWidth < NARROW_COLLAPSE_VIEWPORT;
+  const [leftOpen, setLeftOpen] = React.useState(!initialNarrow);
   const [railWake, setRailWake] = React.useState(false);
   const [zenAuto, setZenAuto] = React.useState(false);
+  const [isNarrow, setIsNarrow] = React.useState(initialNarrow);
   const shellEl = options.shellEl ?? null;
   const railEl = options.railEl ?? null;
   const previousRef = React.useRef({ hasStarted: false, isActive: false });
   const manualExpandDuringRunRef = React.useRef(false);
+  const preferredWideOpenRef = React.useRef(true);
+  const isNarrowRef = React.useRef(initialNarrow);
   const runStateRef = React.useRef({ hasStarted, isActive });
-  const stateRef = React.useRef({ leftOpen, railWake, zenAuto, immersive });
+  const stateRef = React.useRef({ leftOpen: !initialNarrow, railWake: false, zenAuto: false, immersive });
 
   React.useEffect(() => {
     runStateRef.current = { hasStarted, isActive };
@@ -127,7 +146,14 @@ export const useFocusZenAndShortcuts = (
     stateRef.current = { leftOpen, railWake, zenAuto, immersive };
   }, [leftOpen, railWake, zenAuto, immersive]);
 
+  React.useEffect(() => {
+    isNarrowRef.current = isNarrow;
+  }, [isNarrow]);
+
   const syncCollapse = React.useCallback((nextLeftOpen: boolean, nextWake: boolean) => {
+    if (!isNarrowRef.current) {
+      preferredWideOpenRef.current = nextLeftOpen;
+    }
     if (runStateRef.current.hasStarted && runStateRef.current.isActive) {
       manualExpandDuringRunRef.current = nextLeftOpen;
     } else if (!nextLeftOpen) {
@@ -144,6 +170,59 @@ export const useFocusZenAndShortcuts = (
     setZenAuto(false);
   }, []);
 
+  /* 舞台宽度 < 900px 时自动收起左栏且改为带遮罩抽屉，保留宽屏偏好；缩放回宽屏时按偏好还原。 */
+  React.useLayoutEffect(() => {
+    const applyResponsiveRail = () => {
+      const nextNarrow = readShellWidth(shellEl?.current ?? null) < NARROW_COLLAPSE_VIEWPORT;
+      const wasNarrow = isNarrowRef.current;
+      isNarrowRef.current = nextNarrow;
+      setIsNarrow((prev) => (prev === nextNarrow ? prev : nextNarrow));
+
+      if (nextNarrow && (!wasNarrow || stateRef.current.leftOpen)) {
+        if (!wasNarrow && !stateRef.current.zenAuto) {
+          preferredWideOpenRef.current = stateRef.current.leftOpen;
+        }
+        stateRef.current = {
+          ...stateRef.current,
+          leftOpen: false,
+          railWake: false,
+          zenAuto: false,
+        };
+        setLeftOpen(false);
+        setRailWake(false);
+        setZenAuto(false);
+      } else if (!nextNarrow && wasNarrow) {
+        const running = runStateRef.current.hasStarted && runStateRef.current.isActive;
+        const shouldRestore = preferredWideOpenRef.current
+          && (!running || manualExpandDuringRunRef.current);
+        stateRef.current = {
+          ...stateRef.current,
+          leftOpen: shouldRestore,
+          railWake: false,
+          zenAuto: running && preferredWideOpenRef.current && !manualExpandDuringRunRef.current,
+        };
+        setLeftOpen(shouldRestore);
+        setRailWake(false);
+        setZenAuto(running && preferredWideOpenRef.current && !manualExpandDuringRunRef.current);
+      }
+    };
+
+    applyResponsiveRail();
+
+    const shell = shellEl?.current;
+    const observer = shell && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(applyResponsiveRail)
+      : null;
+    if (observer && shell) {
+      observer.observe(shell);
+    }
+    window.addEventListener('resize', applyResponsiveRail);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', applyResponsiveRail);
+    };
+  }, [shellEl]);
+
   /* 开始专注或从暂停恢复时自动收栏；暂停 / 结束还原（原型 30204-30217；若用户已在当前运行段手动展开则尊重选择） */
   React.useEffect(() => {
     const previous = previousRef.current;
@@ -154,13 +233,15 @@ export const useFocusZenAndShortcuts = (
     if (becameRunning && stateRef.current.leftOpen && !manualExpandDuringRunRef.current) {
       setLeftOpen(false);
       setRailWake(false);
-      setZenAuto(true);
+      setZenAuto(!isNarrowRef.current);
     }
     if (becamePaused || becameEnded) {
       manualExpandDuringRunRef.current = false;
       if (stateRef.current.zenAuto) {
         setZenAuto(false);
-        setLeftOpen(true);
+        if (!isNarrowRef.current) {
+          setLeftOpen(true);
+        }
         setRailWake(false);
       }
     }
@@ -184,7 +265,7 @@ export const useFocusZenAndShortcuts = (
      唤醒保持依赖 rail 矩形（原型 31544-31548）；生产未注入 railEl 时按左栏 id 现场查找。 */
   const handleShellPointerMove = React.useCallback((event: React.PointerEvent) => {
     const current = stateRef.current;
-    if (current.leftOpen || current.immersive) return;
+    if (isNarrowRef.current || current.leftOpen || current.immersive) return;
     const shell = shellEl?.current;
     if (!shell) return;
     const rect = shell.getBoundingClientRect();
@@ -240,7 +321,7 @@ export const useFocusZenAndShortcuts = (
           onToggleImmersive();
           return;
         }
-        if (stateRef.current.leftOpen && (shellEl?.current?.clientWidth || window.innerWidth) < NARROW_COLLAPSE_VIEWPORT) {
+        if (stateRef.current.leftOpen && readShellWidth(shellEl?.current ?? null) < NARROW_COLLAPSE_VIEWPORT) {
           syncCollapse(false, false);
         }
         return;
@@ -319,6 +400,7 @@ export const useFocusZenAndShortcuts = (
     leftOpen,
     railWake,
     zenAuto,
+    isNarrow,
     toggleLeftRail,
     collapseLeftRail,
     expandRail,

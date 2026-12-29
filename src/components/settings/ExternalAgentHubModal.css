@@ -121,6 +121,12 @@
   flex-wrap: wrap;
 }
 
+.external-agent-hub__toolbar .lm-ds-segmented,
+.external-agent-hub__client-actions .lm-ds-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .external-agent-hub__status-strip {
   display: flex;
   align-items: center;
@@ -326,6 +332,8 @@
 .external-agent-hub__footer-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
 }

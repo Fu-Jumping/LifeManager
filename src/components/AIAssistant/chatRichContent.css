@@ -16,15 +16,20 @@
 
 .aiwb-codeblock__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 5px 10px;
   border-bottom: 1px solid var(--awb-border, var(--lm-paper-line, rgba(27, 28, 26, 0.1)));
   background: var(--awb-surface-soft, var(--lm-paper-surface-subtle, #f6f3ee));
 }
 
 .aiwb-codeblock__lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: Consolas, "Courier New", monospace;
   font-size: 12px;
   line-height: 16px;
@@ -265,9 +270,10 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
 
 .aiwb-mermaid__modal-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--awb-border, var(--lm-paper-line, rgba(27, 28, 26, 0.1)));
   background: var(--awb-surface-soft, var(--lm-paper-surface-subtle, #f6f3ee));
@@ -276,6 +282,10 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
 .aiwb-mermaid__modal-title,
 h2.aiwb-mermaid__modal-title {
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
@@ -647,14 +657,16 @@ h2.aiwb-mermaid__modal-title {
 
 .aiwb-minichart__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
   margin-bottom: 12px;
 }
 
 .aiwb-minichart__heading {
   display: flex;
+  flex: 1 1 140px;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -662,6 +674,8 @@ h2.aiwb-mermaid__modal-title {
 
 .aiwb-minichart__title {
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
@@ -713,6 +727,12 @@ html[data-color-mode='dark'] .aiwb-mermaid__modal {
 
 html[data-color-mode='dark'] .aiwb-md__table tbody tr:hover td {
   background: var(--awb-surface-hover, var(--lm-paper-surface-hover, #2e2b27));
+}
+
+@container (max-width: 400px) {
+  .aiwb-minichart {
+    padding: 10px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

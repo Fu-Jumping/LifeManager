@@ -815,6 +815,10 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   padding: 3px;
   background: var(--lm-ds-fill-1, rgba(48, 49, 47, 0.05));
   border: 1px solid var(--lm-ds-border-separator, rgba(27, 28, 26, 0.09));

@@ -70,10 +70,15 @@ type ColumnResizeState = {
 };
 
 const TABLE_HORIZONTAL_PADDING = 48;
+const TABLE_COMPACT_HORIZONTAL_PADDING = 24;
 const TABLE_ROW_HEIGHT = 74;
 const LARGE_LIST_THRESHOLD = 200;
 const VIRTUAL_OVERSCAN = 8;
 const FALLBACK_CHUNK_SIZE = 60;
+const TABLE_HIDE_PROGRESS_SCENE_WIDTH = 760;
+const TABLE_HIDE_QUADRANT_WIDTH = 580;
+const TABLE_COMPACT_PADDING_WIDTH = 680;
+const TABLE_COMPACT_ACTIONS_THRESHOLD = 158;
 
 const clampColumnWidth = (
   width: number,
@@ -91,23 +96,89 @@ const DEFAULT_TABLE_MIN_WIDTH = TASK_MANAGER_TABLE_COLUMNS.reduce(
   TABLE_HORIZONTAL_PADDING,
 );
 
-const computeAutoFitColumnWidths = (availableWidth: number): ColumnWidthState => {
-  const scale = availableWidth < DEFAULT_TABLE_MIN_WIDTH
-    ? Math.max(
-        0.55,
-        (availableWidth - TABLE_HORIZONTAL_PADDING) / Math.max(1, DEFAULT_TABLE_MIN_WIDTH - TABLE_HORIZONTAL_PADDING),
-      )
-    : 1;
-  return Object.fromEntries(
-    TASK_MANAGER_TABLE_COLUMNS.map((column) => {
-      const fittedWidth = scale === 1
-        ? DEFAULT_COLUMN_WIDTHS[column.key]
-        : column.key === 'actions'
-          ? Math.max(100, Math.round(DEFAULT_COLUMN_WIDTHS[column.key] * scale))
-          : Math.max(44, Math.round(DEFAULT_COLUMN_WIDTHS[column.key] * scale));
-      return [column.key, fittedWidth];
-    }),
-  ) as ColumnWidthState;
+const getTableHorizontalPadding = (frameWidth: number): number => (
+  frameWidth > 0 && frameWidth < TABLE_COMPACT_PADDING_WIDTH
+    ? TABLE_COMPACT_HORIZONTAL_PADDING
+    : TABLE_HORIZONTAL_PADDING
+);
+
+const getVisibleTableColumns = (frameWidth: number) => {
+  if (frameWidth > 0 && frameWidth < TABLE_HIDE_QUADRANT_WIDTH) {
+    return TASK_MANAGER_TABLE_COLUMNS.filter(
+      (column) => column.key !== 'progress' && column.key !== 'scene' && column.key !== 'quadrant',
+    );
+  }
+  if (frameWidth > 0 && frameWidth < TABLE_HIDE_PROGRESS_SCENE_WIDTH) {
+    return TASK_MANAGER_TABLE_COLUMNS.filter(
+      (column) => column.key !== 'progress' && column.key !== 'scene',
+    );
+  }
+  return TASK_MANAGER_TABLE_COLUMNS;
+};
+
+const getNarrowColumnFloor = (key: TaskManagerTableColumnKey): number => {
+  switch (key) {
+    case 'task':
+      return 120;
+    case 'time':
+      return 86;
+    case 'status':
+      return 88;
+    case 'actions':
+      return 96;
+    case 'quadrant':
+      return 84;
+    case 'scene':
+      return 74;
+    case 'progress':
+      return 64;
+    default:
+      return 64;
+  }
+};
+
+const computeAutoFitColumnWidths = (
+  availableWidth: number,
+  visibleColumns: (typeof TASK_MANAGER_TABLE_COLUMNS) = TASK_MANAGER_TABLE_COLUMNS,
+  horizontalPadding: number = TABLE_HORIZONTAL_PADDING,
+): ColumnWidthState => {
+  const innerBudget = Math.max(0, availableWidth - horizontalPadding);
+  const visibleDefaultTotal = visibleColumns.reduce(
+    (total, column) => total + DEFAULT_COLUMN_WIDTHS[column.key],
+    0,
+  );
+  const result = { ...DEFAULT_COLUMN_WIDTHS };
+
+  if (innerBudget >= visibleDefaultTotal || availableWidth <= 0) {
+    if (visibleColumns.length < TASK_MANAGER_TABLE_COLUMNS.length && innerBudget > visibleDefaultTotal) {
+      result.task = Math.min(
+        TASK_MANAGER_TABLE_COLUMNS[0].maxWidth,
+        DEFAULT_COLUMN_WIDTHS.task + (innerBudget - visibleDefaultTotal),
+      );
+    }
+    return result;
+  }
+
+  const scale = innerBudget / Math.max(1, visibleDefaultTotal);
+  let usedWidth = 0;
+  visibleColumns.forEach((column) => {
+    const fitted = Math.max(
+      getNarrowColumnFloor(column.key),
+      Math.round(DEFAULT_COLUMN_WIDTHS[column.key] * scale),
+    );
+    result[column.key] = fitted;
+    usedWidth += fitted;
+  });
+
+  // Surplus space goes to task column; if floors slightly exceed budget, keep non-task readable
+  const diff = innerBudget - usedWidth;
+  if (diff > 0) {
+    result.task = result.task + diff;
+  } else if (diff < 0) {
+    const taskFloor = getNarrowColumnFloor('task');
+    result.task = Math.max(taskFloor, result.task + diff);
+  }
+  return result;
 };
 
 type TaskManagerTaskTableRowProps = {
@@ -116,6 +187,8 @@ type TaskManagerTaskTableRowProps = {
   effectiveDate: string;
   resolvedDayStartHour: number;
   columnTemplate: string;
+  visibleColumnKeys: Set<TaskManagerTableColumnKey>;
+  compactActions: boolean;
   isSelected: boolean;
   isNew: boolean;
   onEdit: (task: Task) => void;
@@ -258,6 +331,8 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
   effectiveDate,
   resolvedDayStartHour,
   columnTemplate,
+  visibleColumnKeys,
+  compactActions,
   isSelected,
   isNew,
   onEdit,
@@ -290,6 +365,37 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
     && (!rawDateStr || rawDateStr < tomorrowStr),
   );
   const canStartFocus = Boolean(onStartFocus && !isRecurringTemplate && !isCompleted);
+  const moreMenuItems: MenuProps['items'] = [
+    {
+      key: 'focus',
+      icon: <FigmaIcon name="play" size={14} />,
+      label: '开始专注',
+      disabled: !canStartFocus,
+      onClick: (info) => {
+        info.domEvent.stopPropagation();
+        onStartFocus?.(task);
+      },
+    },
+    {
+      key: 'postpone',
+      icon: <FigmaIcon name="calendar-day" size={14} />,
+      label: '改期到明天',
+      disabled: !canPostpone,
+      onClick: (info) => {
+        info.domEvent.stopPropagation();
+        void onPostpone?.(task);
+      },
+    },
+    {
+      key: 'edit',
+      icon: <FigmaIcon name="edit" size={14} />,
+      label: '编辑',
+      onClick: (info) => {
+        info.domEvent.stopPropagation();
+        onEdit(task);
+      },
+    },
+  ];
 
   return (
     <article
@@ -347,34 +453,43 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
           </span>
         </span>
       </div>
-      <div className="task-manager-table-row__cell" data-column-key="progress">
-        {renderProgressContent(task, effectiveDate, resolvedDayStartHour)}
-      </div>
-      <div className="task-manager-table-row__cell" data-column-key="scene">
-        <span
-          className="task-manager-table-row__pill task-manager-table-row__pill--plain"
-          style={{ '--pill-color': sceneColor } as React.CSSProperties}
-          title={sceneLabel}
-        >
-          <FigmaIcon name="appstore" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-          <span className="task-manager-table-row__pill-text">{sceneLabel}</span>
-        </span>
-      </div>
-      <div className="task-manager-table-row__cell" data-column-key="quadrant">
-        <span
-          className="task-manager-table-row__pill task-manager-table-row__pill--plain"
-          style={{ '--pill-color': quadrantColor } as React.CSSProperties}
-          title={quadrantLabel}
-        >
-          <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-          <span className="task-manager-table-row__pill-text">{quadrantLabel}</span>
-        </span>
-      </div>
+      {visibleColumnKeys.has('progress') ? (
+        <div className="task-manager-table-row__cell" data-column-key="progress">
+          {renderProgressContent(task, effectiveDate, resolvedDayStartHour)}
+        </div>
+      ) : null}
+      {visibleColumnKeys.has('scene') ? (
+        <div className="task-manager-table-row__cell" data-column-key="scene">
+          <span
+            className="task-manager-table-row__pill task-manager-table-row__pill--plain"
+            style={{ '--pill-color': sceneColor } as React.CSSProperties}
+            title={sceneLabel}
+          >
+            <FigmaIcon name="appstore" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
+            <span className="task-manager-table-row__pill-text">{sceneLabel}</span>
+          </span>
+        </div>
+      ) : null}
+      {visibleColumnKeys.has('quadrant') ? (
+        <div className="task-manager-table-row__cell" data-column-key="quadrant">
+          <span
+            className="task-manager-table-row__pill task-manager-table-row__pill--plain"
+            style={{ '--pill-color': quadrantColor } as React.CSSProperties}
+            title={quadrantLabel}
+          >
+            <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
+            <span className="task-manager-table-row__pill-text">{quadrantLabel}</span>
+          </span>
+        </div>
+      ) : null}
       <div className="task-manager-table-row__cell" data-column-key="status">
         {renderStatusContent(task, effectiveDate, resolvedDayStartHour, onTaskUpdate, onProjectStatusChange)}
       </div>
-      <div data-column-key="actions">
-        <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
+      <div className="task-manager-table-row__actions-cell" data-column-key="actions">
+        <div
+          className={`task-manager-table-row__actions${compactActions ? ' task-manager-table-row__actions--compact' : ''}`}
+          onClick={(event) => event.stopPropagation()}
+        >
           {!isRecurringTemplate ? (
             <DSGhostButton
               size="sm"
@@ -390,40 +505,60 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
               }}
             />
           ) : null}
-          <DSGhostButton
-            size="sm"
-            iconOnly
-            icon="play"
-            className="task-manager-table-row__quick-action"
-            disabled={!canStartFocus}
-            aria-label="开始专注"
-            title={isCompleted ? '已完成任务不可专注' : isRecurringTemplate ? '请在具体日期条目发起专注' : '开始专注'}
-            onClick={() => onStartFocus?.(task)}
-          />
-          <DSGhostButton
-            size="sm"
-            iconOnly
-            icon="calendar-day"
-            className="task-manager-table-row__quick-action"
-            disabled={!canPostpone}
-            aria-label="改期到明天"
-            title={
-              canPostpone
-                ? '改期到明天'
-                : (rawDateStr && rawDateStr >= tomorrowStr ? '已在明天或更晚' : '当前任务不支持快捷改期')
-            }
-            onClick={() => {
-              void onPostpone?.(task);
-            }}
-          />
-          <DSGhostButton
-            size="sm"
-            iconOnly
-            icon="edit"
-            aria-label="编辑"
-            title="编辑"
-            onClick={() => onEdit(task)}
-          />
+          {compactActions ? (
+            <Dropdown
+              trigger={['click']}
+              menu={{ items: moreMenuItems }}
+              placement="bottomRight"
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+            >
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                icon="more"
+                data-testid="task-manager-table-more-actions"
+                aria-label="更多操作"
+                title="更多操作"
+              />
+            </Dropdown>
+          ) : (
+            <>
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                icon="play"
+                className="task-manager-table-row__quick-action"
+                disabled={!canStartFocus}
+                aria-label="开始专注"
+                title={isCompleted ? '已完成任务不可专注' : isRecurringTemplate ? '请在具体日期条目发起专注' : '开始专注'}
+                onClick={() => onStartFocus?.(task)}
+              />
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                icon="calendar-day"
+                className="task-manager-table-row__quick-action"
+                disabled={!canPostpone}
+                aria-label="改期到明天"
+                title={
+                  canPostpone
+                    ? '改期到明天'
+                    : (rawDateStr && rawDateStr >= tomorrowStr ? '已在明天或更晚' : '当前任务不支持快捷改期')
+                }
+                onClick={() => {
+                  void onPostpone?.(task);
+                }}
+              />
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                icon="edit"
+                aria-label="编辑"
+                title="编辑"
+                onClick={() => onEdit(task)}
+              />
+            </>
+          )}
           <Popconfirm
             title={
               isRecurringOccurrence
@@ -670,9 +805,19 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     }
   }, [sort, sortedTasks.length, viewportHeight]);
 
+  const visibleColumns = useMemo(
+    () => getVisibleTableColumns(frameWidth),
+    [frameWidth],
+  );
+  const visibleColumnKeys = useMemo(
+    () => new Set<TaskManagerTableColumnKey>(visibleColumns.map((column) => column.key)),
+    [visibleColumns],
+  );
+  const horizontalPadding = getTableHorizontalPadding(frameWidth);
+
   const fittedTable = useMemo(() => {
     const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
-    const autoWidths = computeAutoFitColumnWidths(available);
+    const autoWidths = computeAutoFitColumnWidths(available, visibleColumns, horizontalPadding);
 
     let widthMap: ColumnWidthState;
     if (!manualResize) {
@@ -700,13 +845,14 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       ) as ColumnWidthState;
     }
 
-    const widths = TASK_MANAGER_TABLE_COLUMNS.map((column) => widthMap[column.key]);
+    const widths = visibleColumns.map((column) => widthMap[column.key]);
     return {
       widthMap,
+      compactActions: widthMap.actions < TABLE_COMPACT_ACTIONS_THRESHOLD,
       template: widths.map((width) => `${width}px`).join(' '),
-      minWidth: widths.reduce((total, width) => total + width, TABLE_HORIZONTAL_PADDING),
+      minWidth: widths.reduce((total, width) => total + width, horizontalPadding),
     };
-  }, [frameWidth, manualResize]);
+  }, [frameWidth, horizontalPadding, manualResize, visibleColumns]);
 
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -792,7 +938,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 
     const activeWidths = fittedTable.widthMap;
     const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
-    const autoAtAvailable = computeAutoFitColumnWidths(available);
+    const autoAtAvailable = computeAutoFitColumnWidths(available, visibleColumns, horizontalPadding);
 
     setManualResize((current) => {
       if (!current) {
@@ -845,7 +991,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
         return null;
       }
       const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
-      const autoAtAvailable = computeAutoFitColumnWidths(available);
+      const autoAtAvailable = computeAutoFitColumnWidths(available, visibleColumns, horizontalPadding);
       return {
         ...current,
         widths: { ...current.widths, [column.key]: autoAtAvailable[column.key] },
@@ -983,7 +1129,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
             data-testid="task-manager-table-header"
             data-column-template={fittedTable.template}
           >
-            {TASK_MANAGER_TABLE_COLUMNS.map((column) => {
+            {visibleColumns.map((column) => {
               const isSorted = column.sortable && sort.key === column.key;
               const ariaSortValue = column.sortable
                 ? (isSorted ? (sort.direction === 'ascend' ? 'ascending' : 'descending') : 'none')
@@ -1042,6 +1188,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                       effectiveDate={effectiveDate}
                       resolvedDayStartHour={resolvedDayStartHour}
                       columnTemplate={fittedTable.template}
+                      visibleColumnKeys={visibleColumnKeys}
+                      compactActions={fittedTable.compactActions}
                       isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
                       isNew={Boolean(recentlyCreatedTaskId && recentlyCreatedTaskId === task.id)}
                       onEdit={onEdit}

@@ -636,7 +636,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       subtitle={modalSubtitle}
       kind="form"
       size="wide"
-      width={940}
+      width="min(940px, calc(100dvw - 32px))"
       stackLevel={2}
       fixedFooter
       onBeforeClose={handleBeforeClose}

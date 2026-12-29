@@ -76,6 +76,25 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const addTaskDiscardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const addTaskDirtyRef = useRef(false);
   const [showTaskPool, setShowTaskPool] = useState(false);
+  const [isNarrowLayout, setIsNarrowLayout] = useState(() => (
+    typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth < 820 : false
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncLayout = () => {
+      if (Number.isFinite(window.innerWidth)) {
+        setIsNarrowLayout(window.innerWidth < 820);
+      }
+    };
+    const visualViewport = window.visualViewport;
+    window.addEventListener('resize', syncLayout);
+    visualViewport?.addEventListener('resize', syncLayout);
+    syncLayout();
+    return () => {
+      window.removeEventListener('resize', syncLayout);
+      visualViewport?.removeEventListener('resize', syncLayout);
+    };
+  }, []);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
   const [isSavingTask, setIsSavingTask] = useState(false);
   const [isCarryingOver, setIsCarryingOver] = useState(false);
@@ -736,17 +755,28 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         >
         <div
           style={{
-            height: '60vh',
+            height: 'min(60dvh, calc(100dvh - 200px))',
             overflow: 'hidden',
             border: '1px solid var(--lm-paper-line, var(--lm-ds-border-separator))',
             borderRadius: 10,
           }}
         >
         <DragDropContext onDragEnd={handleDragEnd}>
-            <div style={{ display: 'flex', height: '100%' }}>
+            <div style={{ display: 'flex', flexDirection: showTaskPool && isNarrowLayout ? 'column' : 'row', height: '100%' }}>
                 {/* Left Column: Task Pool */}
                 {showTaskPool && (
-                    <div style={{ flex: 1, minWidth: 0, borderRight: '1px solid var(--lm-ds-border-separator)', display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-tertiary)' }}>
+                    <div
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        minHeight: 0,
+                        borderRight: isNarrowLayout ? 'none' : '1px solid var(--lm-ds-border-separator)',
+                        borderBottom: isNarrowLayout ? '1px solid var(--lm-ds-border-separator)' : 'none',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        background: 'var(--lm-ds-bg-tertiary)',
+                      }}
+                    >
                         <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <span style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary)', fontVariantNumeric: 'tabular-nums' }}>任务池 ({poolTasks.length})</span>
                             <DSGhostButton size="sm" onClick={() => setShowTaskPool(false)}>收起</DSGhostButton>
@@ -790,7 +820,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 )}
 
                 {/* Right Column: Tomorrow Plan */}
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-secondary)' }}>
+                <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-secondary)' }}>
                     <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontWeight: 600, color: 'var(--lm-ds-theme-on-bg)', fontVariantNumeric: 'tabular-nums' }}>
                           {isWaitingForSettings ? '明日计划' : `明日计划 (${tomorrowCount})`}
@@ -974,7 +1004,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             <Form form={addTaskForm} layout="vertical" className="paper-form-stack tomorrow-add-task-paper-form" onValuesChange={() => { addTaskDirtyRef.current = true; }} initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
                 <section className="paper-section-card">
                 <div className="paper-form-row">
-                    <Form.Item name="title" label="任务名称" rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
+                    <Form.Item name="title" label="任务名称" rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]} style={{ flex: '1 1 180px', minWidth: 0 }}>
                         <DSInput
                           ref={titleInputRef}
                           placeholder="请输入任务名称"
@@ -986,7 +1016,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                           }}
                         />
                     </Form.Item>
-                    <Form.Item name="color" label="颜色">
+                    <Form.Item name="color" label="颜色" style={{ flex: '0 0 120px' }}>
                         <Select style={{ width: 120 }} popupMatchSelectWidth={false} classNames={selectClassNames}>
                             {PRESET_COLORS.map(({ color, name }) => (
                                 <Option key={color} value={color}>

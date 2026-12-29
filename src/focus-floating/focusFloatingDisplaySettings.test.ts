@@ -292,9 +292,41 @@ describe('focus floating display settings', () => {
     });
 
     expect(metrics.primaryMaxWidth).toBeGreaterThan(0);
-    expect(metrics.primaryFontSize).toBeLessThan(20);
-    expect(metrics.primaryFontSize * '12:59:59 PM'.length * 0.58)
-      .toBeLessThanOrEqual(metrics.primaryMaxWidth + 1);
+    expect(metrics.primaryMaxWidth).toBeLessThanOrEqual(Math.round(metrics.ringSize * (74 / 86)));
+    expect(metrics.primaryFontSize).toBe(10);
+  });
+
+  it('FHS-02: clamps primaryMaxWidth to ring inner diameter and shrinks 8-char and large 5-char clocks in bar layout', () => {
+    const eightChar = buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 220,
+      height: 72,
+    }, {
+      primaryText: '01:25:00',
+      timeSize: 'normal',
+      hasSecondaryText: false,
+      showTargetName: true,
+    });
+    expect(eightChar.ringSize).toBe(56);
+    expect(eightChar.primaryMaxWidth).toBeLessThanOrEqual(44);
+    expect(eightChar.primaryFontSize).toBe(10);
+
+    const largeFiveChar = buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 320,
+      height: 72,
+    }, {
+      primaryText: '25:00',
+      timeSize: 'large',
+      hasSecondaryText: false,
+      showTargetName: true,
+    });
+    expect(largeFiveChar.primaryMaxWidth).toBeLessThanOrEqual(44);
+    expect(largeFiveChar.primaryFontSize).toBeLessThanOrEqual(15);
+    expect(largeFiveChar.primaryFontSize * '25:00'.length * 0.58)
+      .toBeLessThanOrEqual(largeFiveChar.primaryMaxWidth + 1);
   });
 
   it('keeps long real-clock text within the primary time width at larger sizes', () => {

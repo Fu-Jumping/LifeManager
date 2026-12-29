@@ -364,7 +364,9 @@ const isVisibleSidebarKey = (key: string) => sidebarItems.some((item) => item.ke
 const pageLoadingFallback = <PageLoadingState size={48} />;
 const scenicPageLoadingFallback = <PageLoadingState size={48} />;
 
-const AI_DRAWER_WIDTH = 560;
+const AI_DRAWER_WIDTH = 'min(560px, calc(100dvw - 32px))';
+const NARROW_SHELL_SIDEBAR_BREAKPOINT = 920;
+const COMPACT_AI_DRAWER_BREAKPOINT = 680;
 const VISUAL_PREVIEW_FIXTURE_DATE = '2026-05-10';
 const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = {
   activeView: 'table',
@@ -773,11 +775,39 @@ const AppInner: React.FC = () => {
   });
 
   const [isFocusFullscreen, setIsFocusFullscreen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() => (
+    typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1200
+  ));
   const [collapsed, setCollapsed] = useState(() => {
     const saved = safeLocalStorageGetItem('sidebarCollapsed');
     return saved === null ? true : saved === 'true'; // Default to true (collapsed)
   });
+  const [manualNarrowExpand, setManualNarrowExpand] = useState(false);
   const prevCollapsedBeforeAIRef = useRef<boolean | null>(null);
+  const isNarrowShell = viewportWidth < NARROW_SHELL_SIDEBAR_BREAKPOINT;
+  const isCompactAIDrawer = viewportWidth < COMPACT_AI_DRAWER_BREAKPOINT;
+  const effectiveCollapsed = collapsed || (isNarrowShell && !manualNarrowExpand);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleViewportResize = () => {
+      const nextWidth = window.innerWidth;
+      if (Number.isFinite(nextWidth)) {
+        setViewportWidth(nextWidth);
+        if (nextWidth >= NARROW_SHELL_SIDEBAR_BREAKPOINT) {
+          setManualNarrowExpand(false);
+        }
+      }
+    };
+    const visualViewport = window.visualViewport;
+    window.addEventListener('resize', handleViewportResize);
+    visualViewport?.addEventListener('resize', handleViewportResize);
+    handleViewportResize();
+    return () => {
+      window.removeEventListener('resize', handleViewportResize);
+      visualViewport?.removeEventListener('resize', handleViewportResize);
+    };
+  }, []);
 
   const [isFocusActive, setIsFocusActive] = useState(false);
   const isFocusActiveRef = useRef(isFocusActive);
@@ -1652,6 +1682,12 @@ const AppInner: React.FC = () => {
 
   const handleCollapse = (value: boolean) => {
       prevCollapsedBeforeAIRef.current = null;
+      if (isNarrowShell) {
+        // 窄视口临时展开/收起不覆盖大屏侧栏偏好
+        setManualNarrowExpand(!value);
+        return;
+      }
+      setManualNarrowExpand(false);
       setCollapsed(value);
       safeLocalStorageSetItem('sidebarCollapsed', String(value));
   };
@@ -2556,7 +2592,7 @@ const AppInner: React.FC = () => {
     <SidebarMenuStatic
       items={menuItems}
       currentKey={currentKey}
-      collapsed={collapsed}
+      collapsed={effectiveCollapsed}
       onNavigate={handleNavigate}
     />
   );
@@ -2639,7 +2675,7 @@ const AppInner: React.FC = () => {
           </SectionErrorBoundary>
         ) : null}
         <Layout
-          className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
+          className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (effectiveCollapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
           data-testid="lm-app-shell"
           style={{
             height: '100dvh',
@@ -2722,7 +2758,7 @@ const AppInner: React.FC = () => {
                 className="lm-app-sidebar"
                 data-testid="lm-app-sidebar"
                 collapsible
-                collapsed={collapsed}
+                collapsed={effectiveCollapsed}
                 onCollapse={handleCollapse}
                 trigger={null}
                 width={232}
@@ -2768,7 +2804,7 @@ const AppInner: React.FC = () => {
                           <SidebarMenuDnd
                             items={menuItems}
                             currentKey={currentKey}
-                            collapsed={collapsed}
+                            collapsed={effectiveCollapsed}
                             onNavigate={handleNavigate}
                             onDragEnd={onDragEnd}
                           />
@@ -2793,7 +2829,7 @@ const AppInner: React.FC = () => {
                         onClick={() => openUserOptions()}
                       >
                         <div
-                          className={`lm-sidebar-user-entry ${collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
+                          className={`lm-sidebar-user-entry ${effectiveCollapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
                           style={{
                             WebkitAppRegion: 'no-drag',
                           } as React.CSSProperties}
@@ -2881,14 +2917,14 @@ const AppInner: React.FC = () => {
                     type="button"
                     className="lm-sidebar-collapse-button"
                     data-testid="sidebar-collapse-toggle"
-                    aria-expanded={!collapsed}
-                    aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-                    title={collapsed ? '展开侧边栏' : '收起侧边栏'}
-                    onClick={() => handleCollapse(!collapsed)}
+                    aria-expanded={!effectiveCollapsed}
+                    aria-label={effectiveCollapsed ? '展开侧边栏' : '收起侧边栏'}
+                    title={effectiveCollapsed ? '展开侧边栏' : '收起侧边栏'}
+                    onClick={() => handleCollapse(!effectiveCollapsed)}
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
                     <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
-                      <FigmaIcon name={collapsed ? 'sidebar-left' : 'sidebar-left-filled'} size={15} />
+                      <FigmaIcon name={effectiveCollapsed ? 'sidebar-left' : 'sidebar-left-filled'} size={15} />
                     </span>
                   </button>
                 </div>
@@ -3089,6 +3125,7 @@ const AppInner: React.FC = () => {
           bottom: 24,
           right: 24,
           width: 360,
+          maxWidth: 'calc(100dvw - 32px)',
           zIndex: 1300,
         }}
         onError={(error) => {
@@ -3119,6 +3156,7 @@ const AppInner: React.FC = () => {
             bottom: 24,
             right: 24,
             width: 360,
+            maxWidth: 'calc(100dvw - 32px)',
             zIndex: 1300,
           }}
           onError={(error) => {
@@ -3172,9 +3210,42 @@ const AppInner: React.FC = () => {
           },
           body: {
             padding: 0,
+            display: 'flex',
+            flexDirection: 'column',
           },
         }}
       >
+        {isCompactAIDrawer ? (
+          <div
+            data-testid="ai-drawer-compact-hint"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+              padding: '8px 12px',
+              borderBottom: '1px solid var(--lm-paper-line)',
+              background: 'var(--lm-paper-surface-subtle)',
+              fontSize: 12,
+              color: 'var(--lm-paper-text-secondary)',
+            }}
+          >
+            <span>当前窗口较窄，可切换全幅工作台获得更大对话空间。</span>
+            <DSButton
+              size="sm"
+              intent="themed"
+              mode="outlined"
+              icon="external-link"
+              onClick={() => {
+                handleCloseAIDrawer();
+                handleNavigate('11');
+              }}
+            >
+              前往 AI 工作台
+            </DSButton>
+          </div>
+        ) : null}
         <SectionErrorBoundary
           resetKeys={[isAIDrawerOpen, aiDrawerEntry?.requestId]}
           onReset={resetLazyRetries}

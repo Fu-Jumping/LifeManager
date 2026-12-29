@@ -345,6 +345,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           name="每日总结提醒"
           description="到点发送系统通知，提示回顾当天记录"
           htmlFor="settings-sw-notify-summary"
+          stackNarrow
           hidden={!search.matchesItem('notify-daily-summary')}
           controlClassName="set-row__control--inline-pair"
           control={(
@@ -466,6 +467,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           name="每周复盘提醒"
           description="到设定日期时在页面顶部提醒发起本周复盘"
           htmlFor="settings-sw-notify-weekly"
+          stackNarrow
           hidden={!search.matchesItem('notify-weekly-reflection')}
           controlClassName="set-row__control--inline-pair"
           control={(

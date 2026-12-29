@@ -1,7 +1,9 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../types';
 import { TASK_SCENES } from '../../utils/constants';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
 import { PaperPage } from '../../components/paper';
 import {
   countTaskManagerScopes,
@@ -92,6 +94,58 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   const activeView = normalizeTaskManagerVisibleView(viewState.activeTab);
   const timeScopeFilter = viewState.timeScopeFilter ?? 'all';
   const leftRailOpen = viewState.leftRailOpen ?? true;
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const wasNarrowRef = useRef<boolean | null>(null);
+  const [isNarrowStage, setIsNarrowStage] = useState(false);
+  const [narrowRailOpen, setNarrowRailOpen] = useState(false);
+  const effectiveLeftRailOpen = isNarrowStage ? narrowRailOpen : leftRailOpen;
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const syncNarrow = (width: number) => {
+      if (width <= 0) return;
+      const narrow = width < 980;
+      setIsNarrowStage(narrow);
+      if (narrow && wasNarrowRef.current !== true) {
+        setNarrowRailOpen(false);
+      } else if (!narrow && wasNarrowRef.current === true) {
+        setNarrowRailOpen(false);
+      }
+      wasNarrowRef.current = narrow;
+    };
+    syncNarrow(stage.clientWidth);
+    if (typeof ResizeObserver === 'undefined') {
+      const onResize = () => syncNarrow(stage.clientWidth);
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const width = entry?.contentRect?.width ?? stage.clientWidth;
+      syncNarrow(width);
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (isNarrowStage && selectedTask && narrowRailOpen) {
+      setNarrowRailOpen(false);
+    }
+  }, [isNarrowStage, narrowRailOpen, selectedTask]);
+
+  useEffect(() => {
+    if (!isNarrowStage || !narrowRailOpen) return undefined;
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isImeComposingEvent(event)) return;
+      if (hasVisibleAntdOverlay()) return;
+      event.preventDefault();
+      setNarrowRailOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isNarrowStage, narrowRailOpen]);
 
   const resolvedScopeCounts = useMemo(() => (
     scopeCounts ?? countTaskManagerScopes(activeTasks, {
@@ -213,6 +267,16 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     viewState.timeScopeFilter,
   ]);
   const handleToggleLeftRail = () => {
+    if (isNarrowStage) {
+      setNarrowRailOpen((prev) => {
+        const next = !prev;
+        if (next && selectedTask) {
+          onCloseInspector?.();
+        }
+        return next;
+      });
+      return;
+    }
     if (viewState.toggleLeftRail) {
       viewState.toggleLeftRail();
     } else if (viewState.setLeftRailOpen) {
@@ -350,13 +414,13 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       data-material="paper"
       data-ai-context-summary={aiContextSummary}
     >
-      <div className="task-manager-figma-scene__stage" data-testid="task-manager-stage">
+      <div ref={stageRef} className="task-manager-figma-scene__stage" data-testid="task-manager-stage">
         <div className="task-manager-figma-scene__workspace" data-testid="task-manager-workspace-shell">
           <header className="task-manager-figma-scene__top-band" data-testid="task-manager-top-band" data-material="paper">
             <TaskManagerToolbar
               activeView={viewState.activeTab}
               onViewChange={(view: TaskManagerViewKey) => viewState.setActiveTab(view)}
-              leftRailOpen={leftRailOpen}
+              leftRailOpen={effectiveLeftRailOpen}
               onToggleLeftRail={handleToggleLeftRail}
               showCompleted={viewState.showCompleted}
               onShowCompletedChange={viewState.setShowCompleted}
@@ -394,17 +458,33 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
             className="task-manager-view-panel"
             data-testid="task-manager-view-panel"
             data-material="paper"
-            data-rail-open={leftRailOpen ? 'true' : 'false'}
+            data-rail-open={effectiveLeftRailOpen ? 'true' : 'false'}
             data-inspector-open={selectedTask ? 'true' : 'false'}
           >
+            {isNarrowStage && narrowRailOpen ? (
+              <div
+                className="task-manager-rail-backdrop"
+                data-testid="task-manager-rail-backdrop"
+                aria-hidden="true"
+                onClick={() => setNarrowRailOpen(false)}
+              />
+            ) : null}
             <TaskManagerLeftRail
-              open={leftRailOpen}
+              open={effectiveLeftRailOpen}
+              isDrawer={isNarrowStage}
+              onClose={() => setNarrowRailOpen(false)}
               activeView={activeView}
               kanbanGroupBy={viewState.kanbanGroupBy}
               timeScopeFilter={timeScopeFilter}
-              onTimeScopeChange={(scope) => viewState.setTimeScopeFilter?.(scope)}
+              onTimeScopeChange={(scope) => {
+                viewState.setTimeScopeFilter?.(scope);
+                if (isNarrowStage) setNarrowRailOpen(false);
+              }}
               sceneFilter={viewState.sceneFilter}
-              onSceneFilterChange={viewState.setSceneFilter}
+              onSceneFilterChange={(scene) => {
+                viewState.setSceneFilter(scene);
+                if (isNarrowStage) setNarrowRailOpen(false);
+              }}
               showCompleted={viewState.showCompleted}
               onShowCompletedChange={viewState.setShowCompleted}
               scopeCounts={resolvedScopeCounts}

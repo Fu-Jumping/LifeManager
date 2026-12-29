@@ -145,5 +145,10 @@ describe('ProjectCompanion paper migration contract', () => {
       expect(css).not.toContain('radial-gradient');
       expect(css).toContain('var(--lm-paper-surface)');
     }
+    const pcProto = read('src/pages/ProjectCompanion/pc-prototype.css');
+    expect(pcProto).toContain('@container pc-stage (inline-size < 640px)');
+    expect(pcProto).toContain('@container pc-stage (inline-size < 560px)');
+    expect(pcProto).toContain('.pc-shell .pc-topbar .wb-topbar__left > .tm-tablist');
+    expect(pcProto).toMatch(/@container pc-stage \(inline-size < 640px\)[\s\S]*?\.lm-ds-icon\s*\{\s*display:\s*none;/);
   });
 });

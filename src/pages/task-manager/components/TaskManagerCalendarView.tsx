@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Select } from 'antd';
 import { DSSegmented } from '../../../components/design-system';
 import { PaperPopover } from '../../../components/paper';
@@ -48,6 +48,8 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   onAddTask,
 }) => {
   const calendarScrollbar = useTransientScrollbar();
+  const calendarRootRef = useRef<HTMLElement | null>(null);
+  const [compactCalendar, setCompactCalendar] = useState(false);
   const [popupDate, setPopupDate] = useState<string | null>(null);
   const resolvedLogicalToday = useMemo(() => {
     const parsed = logicalDate ? parseStrictDateInput(logicalDate) : null;
@@ -75,6 +77,27 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     const updateLimit = () => setVisibleLimit(window.innerHeight < 900 ? 2 : 3);
     window.addEventListener('resize', updateLimit);
     return () => window.removeEventListener('resize', updateLimit);
+  }, []);
+
+  useEffect(() => {
+    const root = calendarRootRef.current;
+    if (!root) return undefined;
+    const syncCompact = (width: number) => {
+      if (width > 0) {
+        setCompactCalendar(width < 660);
+      }
+    };
+    syncCompact(root.clientWidth);
+    if (typeof ResizeObserver === 'undefined') {
+      const onResize = () => syncCompact(root.clientWidth);
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    const observer = new ResizeObserver((entries) => {
+      syncCompact(entries[0]?.contentRect?.width ?? root.clientWidth);
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
   }, []);
 
   const tasksByDate = useMemo(() => {
@@ -258,10 +281,10 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   useEffect(() => {
     if (!popupDate) return;
     const count = tasksByDate.get(popupDate)?.length ?? 0;
-    if (count <= visibleLimit) {
+    if (compactCalendar ? count === 0 : count <= visibleLimit) {
       setPopupDate(null);
     }
-  }, [popupDate, tasksByDate, visibleLimit]);
+  }, [compactCalendar, popupDate, tasksByDate, visibleLimit]);
 
   useEffect(() => {
     if (!popupDate) return undefined;
@@ -292,6 +315,66 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
       .sort((a, b) => (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title));
     const visibleTasks = dayTasks.slice(0, visibleLimit);
     const hiddenCount = Math.max(dayTasks.length - visibleTasks.length, 0);
+
+    if (compactCalendar && dayTasks.length > 0) {
+      const completedCount = dayTasks.filter((task) => {
+        const projectStatus = isProjectTask(task)
+          ? getProjectStatus(task, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour)
+          : null;
+        return projectStatus ? projectStatus === 'completed' : task.status === 'completed';
+      }).length;
+      return (
+        <div className="task-manager-calendar__date-cell task-manager-calendar__date-cell--compact">
+          <PaperPopover
+            open={popupDate === date}
+            onOpenChange={(nextOpen) => setPopupDate(nextOpen ? date : null)}
+            trigger="click"
+            placement="bottomLeft"
+            overlayClassName="task-manager-paper-popover task-manager-date-popup-popover"
+            destroyOnHidden
+            fresh
+            content={popupDate === date ? (
+              <TaskManagerDateTaskPopup
+                dateLabel={value.format('M月D日')}
+                dateKey={date}
+                logicalDate={resolvedLogicalTodayKey}
+                tasks={dayTasks}
+                settings={settings}
+                onClose={() => setPopupDate(null)}
+                onTaskClick={(task) => {
+                  setPopupDate(null);
+                  onView(task);
+                }}
+              />
+            ) : <span aria-hidden="true" />}
+          >
+            <button
+              type="button"
+              className="task-manager-calendar__compact-summary"
+              aria-label={`${value.format('M月D日')} 共 ${dayTasks.length} 项任务，已完成 ${completedCount} 项`}
+              title={dayTasks.map((t) => t.title).join('、')}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span className="task-manager-calendar__compact-dots" aria-hidden="true">
+                {dayTasks.slice(0, 3).map((task) => {
+                  const isDone = isProjectTask(task)
+                    ? getProjectStatus(task, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour) === 'completed'
+                    : task.status === 'completed';
+                  return (
+                    <span
+                      key={task.id}
+                      className="task-manager-calendar__status-dot"
+                      data-status={isDone ? 'completed' : 'pending'}
+                    />
+                  );
+                })}
+              </span>
+              <span className="task-manager-calendar__compact-count">{dayTasks.length}项</span>
+            </button>
+          </PaperPopover>
+        </div>
+      );
+    }
 
     return (
       <div className="task-manager-calendar__date-cell">
@@ -387,7 +470,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   };
 
   return (
-    <section className="task-manager-calendar">
+    <section ref={calendarRootRef} className="task-manager-calendar">
       <div
         data-testid="task-manager-calendar-scroll"
         className={`task-manager-calendar__scroll ${calendarScrollbar.scrollbarClassName}`}

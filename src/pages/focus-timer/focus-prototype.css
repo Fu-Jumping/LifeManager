@@ -102,6 +102,13 @@
   flex: none;
 }
 
+.focus-rail-head__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
 .focus-rail-more {
   inline-size: 30px;
   block-size: 30px;
@@ -115,6 +122,35 @@
   color: var(--lm-paper-text);
 }
 .focus-rail-more .i { inline-size: 15px; block-size: 15px; }
+
+.focus-rail-close {
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 7px;
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text-secondary);
+}
+.focus-rail-close:hover {
+  border-color: var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface-hover);
+  color: var(--lm-paper-text);
+}
+.focus-rail-close .i { inline-size: 14px; block-size: 14px; }
+
+.focus-rail-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  border: 0;
+  padding: 0;
+  background: var(--lm-rail-backdrop);
+  cursor: pointer;
+}
+.focus-rail-backdrop[hidden] {
+  display: none !important;
+}
 
 .focus-quick-input {
   padding-inline-end: 12px;
@@ -583,7 +619,7 @@
   display: flex;
   flex-direction: column;
   align-items: safe center;
-  justify-content: center;
+  justify-content: safe center;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 24px 72px;
@@ -1882,10 +1918,57 @@ progress.focus-progress-ring::-moz-progress-bar {
   .focus-canvas,
   .focus-shell.is-rail-hidden .focus-canvas { margin: 0; }
   .focus-left-rail {
+    z-index: 8;
+    max-inline-size: min(var(--focus-rail-w), calc(100% - 40px));
     background: var(--focus-rail-bg);
     box-shadow: var(--lm-shadow-float);
   }
   .focus-stage__inner { gap: 16px; }
+  .focus-pop {
+    max-inline-size: min(340px, calc(100cqi - 24px), calc(100dvw - 24px));
+  }
+  @supports (position-area: block-start) {
+    #focus-timer-pop.is-ring-anchored {
+      position-anchor: --focus-dock-timer;
+      position-area: block-start;
+      justify-self: anchor-center;
+      align-self: end;
+      inline-size: min(280px, calc(100cqi - 24px), calc(100dvw - 24px));
+      margin-inline-start: 0;
+      margin-block-end: 10px;
+    }
+  }
+}
+
+.focus-shell.is-rail-narrow .focus-left-rail {
+  z-index: 8;
+  max-inline-size: min(var(--focus-rail-w), calc(100% - 40px));
+  background: var(--focus-rail-bg);
+  box-shadow: var(--lm-shadow-float);
+}
+
+@media (max-height: 580px) {
+  .focus-stage {
+    padding: 8px 20px 64px;
+  }
+  .focus-stage__inner {
+    gap: 12px;
+  }
+  .focus-shell progress.focus-progress-ring {
+    --size: clamp(168px, 34dvh, 220px);
+  }
+  .focus-shell .focus-digits {
+    font-size: clamp(34px, 6.5dvh, 48px);
+  }
+  .focus-shell .focus-digits[data-size="compact"] {
+    font-size: clamp(28px, 5.4dvh, 40px);
+  }
+  .focus-shell .focus-digits[data-size="large"] {
+    font-size: clamp(40px, 7.6dvh, 56px);
+  }
+  .focus-dock {
+    inset-block-end: 10px;
+  }
 }
 
 @container focus-stage (inline-size < 840px) {

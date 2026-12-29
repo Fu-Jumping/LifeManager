@@ -2477,30 +2477,7 @@ select.chip:focus {
   }
 }
 
-/* ===== 容器自适应（原型 15477-15633） ===== */
-@container health-stage (inline-size < 1040px) {
-  .sleep-core {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 18px 18px 20px;
-    gap: 24px;
-  }
-
-  .sleep-pane-left {
-    padding-inline-end: 0;
-    padding-block-end: 0;
-  }
-}
-
-@container health-stage (inline-size < 860px) {
-  .diet-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "kpi"
-      "flow"
-      "side";
-  }
-}
-
+/* ===== 容器自适应（原型 15477-15633；严格按宽到窄排序：1100 → 1040 → 860 → 720 → 640 → 560） ===== */
 /* 容器分界 1100px：原型分界 880px 是在它自己的宽导航栏（约 298px）之外量的；应用左侧是
    窄图标栏（约 74px），同一窗口下健康区比原型宽约 220px。分界同步上移到 1100px
    （与数据统计页 stat-prototype.css 的校准一致），保证 1180 宽窗口和原型同尺寸截图
@@ -2635,9 +2612,45 @@ select.chip:focus {
   }
 }
 
+@container health-stage (inline-size < 1040px) {
+  .sleep-core {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 18px 18px 20px;
+    gap: 24px;
+  }
+
+  .sleep-pane-left {
+    padding-inline-end: 0;
+    padding-block-end: 0;
+  }
+}
+
+@container health-stage (inline-size < 860px) {
+  .diet-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "kpi"
+      "flow"
+      "side";
+  }
+}
+
 @container health-stage (inline-size < 720px) {
   .health-topbar {
-    padding: 10px var(--lm-win-controls-inset) 9px 14px;
+    gap: 8px 10px;
+    padding: 9px var(--lm-win-controls-inset) 9px 12px;
+  }
+
+  .health-topbar .wb-topbar__right {
+    gap: 6px;
+  }
+
+  .health-topbar .health-daynav__label {
+    padding-inline: 6px;
+  }
+
+  .health-csv-btn__text {
+    display: none;
   }
 
   .health-stage {
@@ -2663,6 +2676,41 @@ select.chip:focus {
     grid-row: 2;
     justify-self: end;
   }
+
+  .chart-cols {
+    gap: 3px;
+  }
+
+  .chart-body.is-dense .chart-col:nth-child(odd) .chart-x b {
+    display: none;
+  }
+}
+
+@container health-stage (inline-size < 640px) {
+  .health-rail {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .health-rail__range {
+    flex: 1 0 100%;
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  .health-rail .health-record-range-switch {
+    margin-inline: 0;
+    min-inline-size: 136px;
+  }
+
+  .health-rail__list-wrap {
+    flex: 1 0 100%;
+  }
+
+  .health-side-row {
+    flex: 0 0 160px;
+  }
 }
 
 @container health-stage (inline-size < 560px) {
@@ -2682,10 +2730,6 @@ select.chip:focus {
 
   .health-topbar .health-daynav {
     margin-inline-start: auto;
-  }
-
-  .health-csv-btn__text {
-    display: none;
   }
 
   .health-kpi-cell {
@@ -2724,14 +2768,6 @@ select.chip:focus {
   .chart-body {
     --slot-h: 168px;
     --yaxis: 32px;
-  }
-
-  .chart-cols {
-    gap: 3px;
-  }
-
-  .chart-body.is-dense .chart-col:nth-child(odd) .chart-x b {
-    display: none;
   }
 }
 
