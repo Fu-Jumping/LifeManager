@@ -195,7 +195,12 @@ export const hasForbiddenIdentityArgModification = (
 
   try {
     for (const [key, nextVal] of Object.entries(modifiedArgs)) {
-      const isDateIdentity = isDateKeyedArgLocked(draft.toolName, key, draft.expectedVersions);
+      const isDateIdentity =
+        isDateKeyedArgLocked(draft.toolName, key, draft.expectedVersions)
+        || (
+          (draft.toolName === 'habitRecord.soft_delete' || draft.toolName === 'habit.checkIn')
+          && key === 'date'
+        );
       if (PROTECTED_IDENTITY_ARG_KEYS.has(key) || isDateIdentity) {
         if (JSON.stringify(canonicalizeJsonValue(orig[key])) !== JSON.stringify(canonicalizeJsonValue(nextVal))) {
           return true;

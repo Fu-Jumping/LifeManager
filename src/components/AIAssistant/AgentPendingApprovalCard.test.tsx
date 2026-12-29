@@ -688,10 +688,10 @@ describe('AgentPendingApprovalCard', () => {
       const group = screen.getByRole('group', { name: '调整跨日与时段' });
       const approveBtn = screen.getByRole('button', { name: '确认执行' });
 
-      // 同日结束时间 <= 开始时间 -> 报错
+      // 任务域同日开始与结束时间完全相同 -> 报错（跨午夜与 24:00 允许）
       fireEvent.change(within(group).getByLabelText('结束时间'), { target: { value: '14:00' } });
       expect(screen.getByTestId('ai-agent-field-error-tc-range-1-endTime')).toHaveTextContent(
-        '结束时间必须晚于开始时间',
+        '结束时间不能与开始时间相同',
       );
       expect(approveBtn).toBeDisabled();
 
@@ -1089,6 +1089,145 @@ describe('AgentPendingApprovalCard', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('TM-26: allows cross-midnight and 24:00 endTime for task.*, tasks.*, and taskOccurrence.* while still rejecting equal times or non-task 24:00', () => {
+      const onApprove = vi.fn();
+      const taskTimeRun = makePendingRun({
+        runId: 'run-tm-26',
+        pendingActions: [
+          {
+            toolCallId: 'tc-tm26-create',
+            toolName: 'task.create',
+            riskTier: 'tier_b',
+            label: '新建跨午夜任务',
+            summary: '23:00 到 01:00',
+            args: { title: '跨午夜复盘', startTime: '23:00', endTime: '01:00' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-tm26-1',
+          },
+          {
+            toolCallId: 'tc-tm26-batch',
+            toolName: 'tasks.batch_update',
+            riskTier: 'tier_b',
+            label: '批量改至24点',
+            summary: '22:00 到 24:00',
+            args: { title: '晚间冲刺', startTime: '22:00', endTime: '24:00' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-tm26-2',
+          },
+          {
+            toolCallId: 'tc-tm26-occ',
+            toolName: 'taskOccurrence.upsert',
+            riskTier: 'tier_b',
+            label: '周期任务跨午夜',
+            summary: '23:30 到 00:30',
+            args: { date: '2026-12-20', startTime: '23:30', endTime: '00:30' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-tm26-3',
+          },
+        ],
+      });
+
+      const { rerender } = render(
+        <AgentPendingApprovalCard
+          pendingRun={taskTimeRun}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const approveBtn = screen.getByRole('button', { name: '确认执行' });
+      expect(approveBtn).toBeEnabled();
+
+      // task.create startTime === '24:00' 仍然拒绝
+      const createGroup = screen.getByRole('group', { name: '新建跨午夜任务' });
+      fireEvent.change(within(createGroup).getByLabelText('开始时间'), { target: { value: '24:00' } });
+      expect(approveBtn).toBeDisabled();
+      fireEvent.change(within(createGroup).getByLabelText('开始时间'), { target: { value: '23:00' } });
+      expect(approveBtn).toBeEnabled();
+
+      // task.create startTime === endTime 仍然拒绝
+      fireEvent.change(within(createGroup).getByLabelText('结束时间'), { target: { value: '23:00' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-tm26-create-endTime')).toHaveTextContent(
+        '结束时间不能与开始时间相同',
+      );
+      expect(approveBtn).toBeDisabled();
+
+      // 非任务工具仍拒绝 24:00 与无标记倒挂
+      rerender(
+        <AgentPendingApprovalCard
+          pendingRun={makePendingRun({
+            runId: 'run-tm-26-nontask',
+            pendingActions: [
+              {
+                toolCallId: 'tc-course-24',
+                toolName: 'course.upsert',
+                riskTier: 'tier_b',
+                label: '非任务课程',
+                summary: '禁止 24:00',
+                args: { name: '晚课', startTime: '20:00', endTime: '24:00' },
+                expectedVersions: [],
+                idempotencyKey: 'idem-course-24',
+              },
+            ],
+          })}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    });
+
+    it('TM-28: locks date field for habitRecord.soft_delete, habit.checkIn, and habitRecords expectedVersions', () => {
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={makePendingRun({
+            runId: 'run-tm-28',
+            pendingActions: [
+              {
+                toolCallId: 'tc-habit-del',
+                toolName: 'habitRecord.soft_delete',
+                riskTier: 'tier_b',
+                label: '撤销打卡',
+                summary: '撤销 2026-12-20 打卡',
+                args: { habitId: 'h-1', date: '2026-12-20' },
+                expectedVersions: [],
+                idempotencyKey: 'idem-h-del',
+              },
+              {
+                toolCallId: 'tc-habit-checkin',
+                toolName: 'habit.checkIn',
+                riskTier: 'tier_b',
+                label: '补打卡',
+                summary: '补打卡 2026-12-21',
+                args: { habitId: 'h-1', date: '2026-12-21' },
+                expectedVersions: [],
+                idempotencyKey: 'idem-h-ci',
+              },
+              {
+                toolCallId: 'tc-habit-ver',
+                toolName: 'custom.habit_patch',
+                riskTier: 'tier_b',
+                label: '集合锁打卡',
+                summary: 'habitRecords 版本保护',
+                args: { date: '2026-12-22' },
+                expectedVersions: [{ collection: 'habitRecords', entityId: 'hr-1' }],
+                idempotencyKey: 'idem-h-ver',
+              },
+            ],
+          })}
+          presentation="full"
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+        />,
+      );
+
+      expect(within(screen.getByRole('group', { name: '撤销打卡' })).getByLabelText('日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '补打卡' })).getByLabelText('日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '集合锁打卡' })).getByLabelText('日期（不可更改）')).toBeDisabled();
     });
   });
 });

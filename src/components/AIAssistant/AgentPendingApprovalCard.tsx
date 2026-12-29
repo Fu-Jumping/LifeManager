@@ -285,13 +285,21 @@ const isValidIsoDateTime = (value: string): boolean => {
   return isValidStrictIsoDate(match[1]);
 };
 
-const isValidStrictTime = (value: string): boolean => {
+const isTaskDomainTool = (toolName: string): boolean =>
+  toolName.startsWith('task.')
+  || toolName.startsWith('tasks.')
+  || toolName.startsWith('taskOccurrence.');
+
+const isValidStrictTime = (value: string, allow24 = false): boolean => {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   if (!match) {
     return false;
   }
   const hour = Number(match[1]);
   const minute = Number(match[2]);
+  if (allow24 && hour === 24 && minute === 0) {
+    return true;
+  }
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
 };
 
@@ -389,8 +397,11 @@ const validateEditedFieldValue = (
     if (!trimmed && !spec.initialValue.trim()) {
       return null;
     }
-    if (!isValidStrictTime(trimmed)) {
-      return `${spec.label}必须为有效时间（HH:mm，00:00-23:59）`;
+    const allow24 = spec.field === 'endTime' && isTaskDomainTool(toolName);
+    if (!isValidStrictTime(trimmed, allow24)) {
+      return allow24
+        ? `${spec.label}必须为有效时间（HH:mm，00:00-24:00）`
+        : `${spec.label}必须为有效时间（HH:mm，00:00-23:59）`;
     }
     return null;
   }
@@ -472,17 +483,25 @@ const validateFields = (
   ) {
     const startTime = (valueByField.get('startTime') ?? '').trim();
     const endTime = (valueByField.get('endTime') ?? '').trim();
+    const isTaskTool = isTaskDomainTool(toolName);
     if (
       !errors.has('startTime')
       && !errors.has('endTime')
       && startTime
       && endTime
       && isValidStrictTime(startTime)
-      && isValidStrictTime(endTime)
+      && isValidStrictTime(endTime, isTaskTool)
     ) {
       const supportsCrossMidnight =
         toolName.startsWith('focusLog.') || draftArgs.allowCrossMidnight === true;
-      if (supportsCrossMidnight) {
+      if (isTaskTool) {
+        // 与 sharedToolUtils.ts / tasks.ts 任务域校验对齐：允许 endTime === '24:00' 与跨午夜时段，仅禁止起止完全相同。
+        if (endTime === startTime) {
+          errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间不能与开始时间相同');
+        } else {
+          spanMinutes = computeClockDurationMinutes(startTime, endTime);
+        }
+      } else if (supportsCrossMidnight) {
         if (endTime === startTime) {
           errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间不能与开始时间相同');
         } else if (

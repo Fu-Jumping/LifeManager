@@ -552,4 +552,111 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
       expect(hook.result.current.activeChatModel).toBe('');
     });
   });
+
+  it('TM-24: unfreezes stale entry activeDate when logicalToday rolls forward and on handleNewConversation', async () => {
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    const entryContext: AIAssistantEntryContext = {
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+      sourceLabel: '每日总结',
+      description: '从每日总结进入',
+      activeDate: '2026-12-22',
+      sourceState: { activeDate: '2026-12-22' },
+      requestId: 'req-rollover-1',
+    };
+
+    const hook = renderHook(
+      (props: { logicalToday: string; entryContext: AIAssistantEntryContext | null }) => useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: props.entryContext,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: props.logicalToday,
+      }),
+      { initialProps: { logicalToday: '2026-12-22', entryContext } },
+    );
+
+    expect(hook.result.current.effectiveActiveDate).toBe('2026-12-22');
+    expect(hook.result.current.activeEntryContext?.activeDate).toBe('2026-12-22');
+
+    // 跨午夜推进到新逻辑日 -> 自动解除旧 activeDate 冻结
+    hook.rerender({ logicalToday: '2026-12-23', entryContext });
+    await waitFor(() => {
+      expect(hook.result.current.effectiveActiveDate).toBe('2026-12-23');
+    });
+    expect(hook.result.current.activeEntryContext?.activeDate).toBeUndefined();
+
+    // 若从历史日期进入并已有消息，点击新对话时同样清理过期的 workingEntryContext.activeDate
+    const historicalEntry: AIAssistantEntryContext = {
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+      sourceLabel: '每日总结',
+      description: '查看历史总结',
+      activeDate: '2026-12-10',
+      sourceState: { activeDate: '2026-12-10' },
+      requestId: 'req-hist-1',
+    };
+    hook.rerender({ logicalToday: '2026-12-23', entryContext: historicalEntry });
+    await waitFor(() => {
+      expect(hook.result.current.effectiveActiveDate).toBe('2026-12-10');
+    });
+    act(() => {
+      hook.result.current.updateMessages(() => [makeMessage('user', 'complete', 'u-hist')]);
+    });
+    act(() => {
+      hook.result.current.handleNewConversation();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.effectiveActiveDate).toBe('2026-12-23');
+    });
+    expect(hook.result.current.activeEntryContext?.activeDate).toBeUndefined();
+    expect(hook.result.current.activeSession?.activeDate).toBe('2026-12-23');
+  });
+
+  it('TM-24: does not clear explicit entry activeDate when dayStartHour loads and shifts logicalToday backward', async () => {
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    const entryContext: AIAssistantEntryContext = {
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+      sourceLabel: '每日总结',
+      description: '凌晨进入',
+      activeDate: '2026-12-22',
+      sourceState: { activeDate: '2026-12-22' },
+      requestId: 'req-backward-1',
+    };
+
+    const hook = renderHook(
+      (props: { logicalToday: string }) => useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 4,
+        logicalToday: props.logicalToday,
+      }),
+      { initialProps: { logicalToday: '2026-12-23' } },
+    );
+
+    hook.rerender({ logicalToday: '2026-12-22' });
+    await Promise.resolve();
+    expect(hook.result.current.activeEntryContext?.activeDate).toBe('2026-12-22');
+    expect(hook.result.current.effectiveActiveDate).toBe('2026-12-22');
+  });
 });

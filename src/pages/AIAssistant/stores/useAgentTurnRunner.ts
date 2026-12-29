@@ -62,6 +62,7 @@ import type {
   AgentRunResult,
   AgentToolTraceItem,
 } from '../../../types/aiAgent';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import {
   buildChatHistoryEntries,
   createChatMessageId,
@@ -87,6 +88,11 @@ import {
 import type { AgentApprovalAndUndoStore } from './useAgentApprovalAndUndo';
 
 const DESKTOP_REQUIRED_NOTICE = 'AI 助手需要在 青竹 桌面客户端中运行';
+const SINGLE_DAY_VIEW_ENTRY_SOURCES = new Set<string>([
+  'daily-summary',
+  'health-record',
+  'diet-record',
+]);
 export const CANCEL_WATCHDOG_TIMEOUT_MS = 15_000;
 export const RUN_HANG_WATCHDOG_TIMEOUT_MS = 180_000;
 let nextTurnRunnerOwnerSeq = 1;
@@ -1885,6 +1891,23 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           }
         : undefined;
 
+      const entryContext = snap.activeEntryContext;
+      const entryDate = entryContext?.activeDate?.trim();
+      const currentLogicalToday = formatLogicalDate(new Date(), snap.options?.dayStartHour);
+      const isEntryRolledOver = Boolean(
+        snap.options?.logicalToday
+        && currentLogicalToday
+        && currentLogicalToday > snap.options.logicalToday
+        && snap.effectiveActiveDate === snap.options.logicalToday,
+      );
+      const shouldForwardSelectedDate = Boolean(
+        entryContext
+        && entryDate
+        && SINGLE_DAY_VIEW_ENTRY_SOURCES.has(entryContext.source)
+        && snap.effectiveActiveDate === entryDate
+        && !isEntryRolledOver,
+      );
+
       let bridgeOut: Awaited<ReturnType<typeof runAgentTurnThroughBridge>>;
       try {
         bridgeOut = await runAgentTurnThroughBridge({
@@ -1903,7 +1926,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
             replyLength: snap.chatRuntimeSettings.replyLength ?? 'detailed',
             activeViewContext: {
               route: activePage,
-              ...(snap.activeEntryContext?.activeDate ? { selectedDate: snap.effectiveActiveDate } : {}),
+              ...(shouldForwardSelectedDate ? { selectedDate: snap.effectiveActiveDate } : {}),
             },
             ...(isIncognitoTurn ? { incognito: true } : {}),
             ...(isWeeklyReflectionTurn ? { complexMode: true } : {}),

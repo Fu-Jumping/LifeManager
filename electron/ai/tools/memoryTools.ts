@@ -15,7 +15,7 @@ import {
   containsControlTagBreakout,
   containsSensitiveCredential,
 } from '../memory/memoryGuards';
-import { isValidCalendarDate } from '../../../src/utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate } from '../../../src/utils/logicalDate';
 import {
   consolidateOfflineMemories,
   DEFAULT_DECAY_AFTER_DAYS,
@@ -611,6 +611,8 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             return { ok: false, outcome: blockedOutcome('validation_error', importanceRes.error, true) };
           }
 
+          const dayStartHour = deps.getSnapshot?.().settings?.schedule?.dayStartHour;
+          const logicalToday = formatLogicalDate(ctx.nowIso, dayStartHour) || formatLogicalDate(undefined, dayStartHour);
           const nowMs = Date.parse(ctx.nowIso);
           const rawActive = deps.memoryRepo!.searchMemories({
             domains: [SOFT_COMMITMENT_DOMAIN],
@@ -618,17 +620,21 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             includeInvalidated: false,
             includeExcluded: true,
             includeLocalOnly: true,
+            includeExpired: false,
             touchLastAccessed: false,
             limit: 10,
             nowIso: ctx.nowIso,
+            dayStartHour,
           });
-          // 排除已过期约定，防止过期条目占死 3 条名额导致无法新建新约定（纯日期按本地当日 23:59:59.999 截止）。
+          // 排除已过期约定，防止过期条目占死 3 条名额导致无法新建新约定（纯日期按逻辑日比较）。
           const existingActive = rawActive.filter((item) => {
             if (!item.validTo) return true;
             const trimmedValidTo = item.validTo.trim();
-            const endMs = /^\d{4}-\d{2}-\d{2}$/.test(trimmedValidTo)
-              ? Date.parse(`${trimmedValidTo}T23:59:59.999`)
-              : Date.parse(trimmedValidTo);
+            if (!trimmedValidTo) return true;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(trimmedValidTo)) {
+              return logicalToday <= trimmedValidTo;
+            }
+            const endMs = Date.parse(trimmedValidTo);
             if (Number.isFinite(endMs) && Number.isFinite(nowMs)) {
               return endMs >= nowMs;
             }
@@ -653,9 +659,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
-                const normalizedValidTo = validToRes.value && /^\d{4}-\d{2}-\d{2}$/.test(validToRes.value)
-                  ? `${validToRes.value}T23:59:59.999`
-                  : (validToRes.value ?? null);
+                const normalizedValidTo = validToRes.value ?? null;
                 const saved = deps.memoryRepo!.addMemoryItem({
                   memoryType: 'procedural',
                   domain: SOFT_COMMITMENT_DOMAIN,

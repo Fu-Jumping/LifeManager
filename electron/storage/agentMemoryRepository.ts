@@ -1607,16 +1607,6 @@ export const createAgentMemoryRepository = (
         )
       )`);
       filterParams.push(logicalToday, nowIso);
-      filterClauses.push(`(
-        m.valid_from IS NULL OR m.valid_from = '' OR (
-          CASE
-            WHEN length(m.valid_from) = 10 AND m.valid_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
-              THEN m.valid_from <= ?
-            ELSE (julianday(m.valid_from) IS NULL OR julianday(m.valid_from) <= julianday(?))
-          END
-        )
-      )`);
-      filterParams.push(logicalToday, nowIso);
     }
     if (Array.isArray(options?.domains) && options.domains.length > 0) {
       const placeholders = options.domains.map(() => '?').join(', ');

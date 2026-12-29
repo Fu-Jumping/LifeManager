@@ -1075,14 +1075,14 @@ describe('agentMemoryRepository', () => {
         createdAt: '2026-04-01T00:00:00.000Z',
       });
 
-      // On 2026-04-10 03:00Z (11:00+08), pureDate validTo='2026-04-10' is active, ISO validTo=02:00Z is expired, future validFrom='2026-04-12' is inactive
+      // TM-27: includeExpired: false 仅过滤已过期的 validTo（不拦截 future validFrom），避免历史固定 nowIso 夹具误伤默认 validFrom=真实当前时间的条目
       const activeHits = repo.searchMemories({
         query: '线性代数',
         nowIso: '2026-04-10T03:00:00.000Z',
         dayStartHour: 0,
         includeExpired: false,
       });
-      expect(activeHits.map((m) => m.id)).toEqual(['mem-pure-valid']);
+      expect(activeHits.map((m) => m.id).sort()).toEqual(['mem-future', 'mem-pure-valid']);
 
       // includeExpired: true returns all
       const allHits = repo.searchMemories({

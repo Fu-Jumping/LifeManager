@@ -19,6 +19,7 @@ export interface ExtractInlineMemoriesInput {
   messageId?: string;
   incognito?: boolean;
   nowIso?: string;
+  dayStartHour?: number;
 }
 
 export interface ExtractInlineMemoriesResult {
@@ -1227,7 +1228,7 @@ export const extractAndPersistInlineMemories = async (
   const invalidatedIdSet = new Set<string>();
   const proposedFieldKeys: string[] = [];
   const sourceId = input.messageId ?? input.sessionId;
-  const sourceDate = formatLocalDateFromIso(nowIso) || nowIso.slice(0, 10);
+  const sourceDate = formatLocalDateFromIso(nowIso, input.dayStartHour) || nowIso.slice(0, 10);
   const runAtomic = <T>(fn: () => T): T =>
     typeof input.memoryRepo.runInTransaction === 'function'
       ? input.memoryRepo.runInTransaction(fn)

@@ -6,6 +6,7 @@ import {
   filterQuickTaskModes,
   getQuickTaskModeById,
   getQuickTaskModeByLabel,
+  getTimeAwareWelcomeConfig,
   toChatMessageQuickMode,
 } from './quickTaskModes';
 
@@ -63,5 +64,37 @@ describe('quickTaskModes', () => {
     expect(getQuickTaskModeById('daily-checkin')?.skillName).toBe('capture-and-triage');
     expect(getQuickTaskModeById('notes-curator')?.skillName).toBe('notes-knowledge-curator');
     expect(getQuickTaskModeById('long-text-capture')?.skillName).toBe('capture-and-triage');
+  });
+
+  it('TM-84: computes weekend welcome modes using logical day (dayStartHour)', () => {
+    // 2026-12-26 是周六凌晨 02:00：按 dayStartHour=4 仍属周五（工作日），按默认 0 则为周六（周末）
+    const satEarlyMorning = new Date(2026, 11, 26, 2, 0, 0);
+    expect(getTimeAwareWelcomeConfig(satEarlyMorning, 0).modes.map((m) => m.id)).toEqual([
+      'weekly-reflection',
+      'daily-checkin',
+      'quick-capture',
+      'local-recall',
+    ]);
+    expect(getTimeAwareWelcomeConfig(satEarlyMorning, 4).modes.map((m) => m.id)).toEqual([
+      'daily-checkin',
+      'weekly-reflection',
+      'local-recall',
+      'quick-capture',
+    ]);
+
+    // 2026-12-28 是周一凌晨 02:00：按 dayStartHour=4 仍属周日（周末）
+    const monEarlyMorning = new Date(2026, 11, 28, 2, 0, 0);
+    expect(getTimeAwareWelcomeConfig(monEarlyMorning, 4).modes.map((m) => m.id)).toEqual([
+      'weekly-reflection',
+      'daily-checkin',
+      'quick-capture',
+      'local-recall',
+    ]);
+    expect(getTimeAwareWelcomeConfig(monEarlyMorning).modes.map((m) => m.id)).toEqual([
+      'daily-checkin',
+      'weekly-reflection',
+      'local-recall',
+      'quick-capture',
+    ]);
   });
 });

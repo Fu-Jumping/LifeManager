@@ -2195,6 +2195,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, maxSteps: 0 })).error?.code).toBe('invalid_input');
       expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, maxSteps: 31 })).error?.code).toBe('invalid_input');
       expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, dayStartHour: 24 })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, dayStartHour: 13 })).error?.code).toBe('invalid_input');
       expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, attachedRefs: [{ bad: true }] })).error?.code).toBe('invalid_input');
       expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, history: [{ role: 'system', content: 'x' }] })).error?.code).toBe('invalid_input');
       expect((await handlers.get(AI_AGENT_IPC_CHANNELS.reject)!({}, { runId: '   ' })).ok).toBe(false);

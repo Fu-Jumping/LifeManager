@@ -106,11 +106,11 @@ describe('sleepTimeConsolidator', () => {
       nowIso: consolidateTime,
     });
 
-    // 1. 23:00 入睡（10-02, 10-05, 10-14 三个不同日期）-> validFrom 取最早业务日 2026-10-02T00:00:00.000Z
+    // 1. 23:00 入睡（10-02, 10-05, 10-14 三个不同日期）-> validFrom 取最早业务日纯日期 2026-10-02
     const sleepMem = semantics.find((m) => m.domain === 'sleep' && m.content.includes('23:00'));
     expect(sleepMem).toBeDefined();
     expect(sleepMem?.authority).toBe('log_derived');
-    expect(sleepMem?.validFrom).toBe('2026-10-02T00:00:00.000Z');
+    expect(sleepMem?.validFrom).toBe('2026-10-02');
     expect(sleepMem?.createdAt).toBe(consolidateTime);
     expect(sleepMem?.validFrom).not.toBe(sleepMem?.createdAt);
     expect(sleepMem?.provenance.length).toBe(3);
@@ -119,13 +119,13 @@ describe('sleepTimeConsolidator', () => {
     const mathMem = semantics.find((m) => m.domain === 'study' && m.content.includes('高数'));
     expect(mathMem).toBeDefined();
     expect(mathMem?.authority).toBe('log_derived');
-    expect(mathMem?.validFrom).toBe('2026-10-02T00:00:00.000Z');
+    expect(mathMem?.validFrom).toBe('2026-10-02');
 
     // 3. 通用具象习惯（散步 30 分钟：10-03, 10-05, 10-09）
     const walkMem = semantics.find((m) => m.content.includes('散步'));
     expect(walkMem).toBeDefined();
     expect(walkMem?.authority).toBe('log_derived');
-    expect(walkMem?.validFrom).toBe('2026-10-03T00:00:00.000Z');
+    expect(walkMem?.validFrom).toBe('2026-10-03');
 
     // 仅 1 天出现的 6:30 起床不得被提升
     expect(semantics.some((m) => m.content.includes('06:30'))).toBe(false);

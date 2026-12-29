@@ -702,4 +702,39 @@ describe('ProfileAndMemoryPanel', () => {
       status: 'active',
     });
   });
+
+  it('TM-59: formats early-morning memory validFrom and provenance sourceDate using dayStartHour', () => {
+    const earlyMorningIso = new Date(2026, 11, 23, 2, 30, 0).toISOString();
+    const snapshot = createMockSnapshot({
+      memories: [
+        {
+          ...createMockSnapshot().memories[0]!,
+          id: 'mem-early',
+          title: '凌晨复盘记忆',
+          validFrom: earlyMorningIso,
+          provenance: [
+            {
+              id: 901,
+              memoryId: 'mem-early',
+              sourceType: 'chat',
+              sourceId: 'msg-early',
+              sourceDate: earlyMorningIso,
+              sourceExcerpt: '凌晨两点半记录的想法',
+              createdAt: earlyMorningIso,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { rerender } = render(<ProfileAndMemoryPanel snapshot={snapshot} dayStartHour={4} />);
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
+    const row = screen.getByTestId('ai-memory-item-mem-early');
+    expect(row).toHaveTextContent('2026-12-22');
+    expect(row).toHaveTextContent('出处（2026-12-22）');
+
+    rerender(<ProfileAndMemoryPanel snapshot={snapshot} dayStartHour={0} />);
+    expect(screen.getByTestId('ai-memory-item-mem-early')).toHaveTextContent('2026-12-23');
+    expect(screen.getByTestId('ai-memory-item-mem-early')).toHaveTextContent('出处（2026-12-23）');
+  });
 });

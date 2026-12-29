@@ -29,6 +29,8 @@ export interface ProfileAndMemoryPanelProps {
   snapshot: AgentMemoryCenterSnapshot | null;
   loading?: boolean;
   incognito?: boolean;
+  /** 一天开始时刻（0-12），用于按逻辑日换算凌晨记忆与出处日期。 */
+  dayStartHour?: number;
   onRefresh?: () => void | Promise<void>;
   onConsolidate?: () => void | Promise<void>;
   consolidating?: boolean;
@@ -140,9 +142,9 @@ const MEMORY_FILTER_OPTIONS: ReadonlyArray<{ value: MemoryStatusFilter; label: s
 
 const MEMORIES_PAGE_SIZE = 40;
 
-const formatDisplayDate = (isoOrDate: string): string => {
+const formatDisplayDate = (isoOrDate: string, dayStartHour?: number): string => {
   const trimmed = isoOrDate.trim();
-  const localDate = formatLocalDateFromIso(trimmed);
+  const localDate = formatLocalDateFromIso(trimmed, dayStartHour);
   if (localDate) {
     return localDate;
   }
@@ -248,6 +250,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
   snapshot,
   loading = false,
   incognito = false,
+  dayStartHour,
   onRefresh,
   onConsolidate,
   consolidating = false,
@@ -1178,7 +1181,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           </span>
                           <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
                           <span className="aiwb-mem-date">
-                            {formatDisplayDate(memory.validFrom)}
+                            {formatDisplayDate(memory.validFrom, dayStartHour)}
                           </span>
                         </div>
                       </div>
@@ -1269,7 +1272,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         <div className="aiwb-mem-provenance">
                           {provenanceExcerpts.map((prov) => (
                             <p key={prov.id} className="aiwb-mem-provenance__line">
-                              {`出处${prov.sourceDate ? `（${formatDisplayDate(prov.sourceDate)}）` : ''}：${stripMarkdownToPlainText(prov.sourceExcerpt) || prov.sourceExcerpt}`}
+                              {`出处${prov.sourceDate ? `（${formatDisplayDate(prov.sourceDate, dayStartHour)}）` : ''}：${stripMarkdownToPlainText(prov.sourceExcerpt) || prov.sourceExcerpt}`}
                             </p>
                           ))}
                         </div>

@@ -28,7 +28,7 @@ import {
   PENDING_RUN_STATUS_LABELS,
   toUserFriendlyErrorMessage,
 } from '../../../src/shared/ai/userFacingCopy';
-import { getCircadianWindow } from './tier0Perception';
+import { buildDynamicTailContext, getCircadianWindow } from './tier0Perception';
 import {
   buildCancelledRunResult,
   buildErrorRunResult,
@@ -181,7 +181,7 @@ const validatePendingRunLifecycle = (
  */
 export const resumeAgentLoop = async (
   input: AgentResumeInput,
-  deps: AgentLoopDeps,
+  deps: AgentLoopDeps & { dayStartHour?: number; startOfWeek?: 0 | 1 },
 ): Promise<AgentRunResult> => {
   const startedAtMs = Date.now();
   const runId = normalizeOptionalString(input.runId);
@@ -245,7 +245,7 @@ export const resumeAgentLoop = async (
   const assistantMessageId = checkpoint?.inputContext.assistantMessageId ?? existingRun.assistantMessageId;
   const route = checkpoint?.inputContext.route ?? 'agent_loop';
   const emotionLevel = checkpoint?.inputContext.emotionLevel ?? 'neutral';
-  const circadianWindow = checkpoint?.inputContext.circadianWindow ?? fallbackCircadian;
+  const circadianWindow = fallbackCircadian;
 
   if (!checkpoint) {
     tryExpireCorruptedPendingRun(deps.pendingRunRepo, runId, nowIso);
@@ -549,11 +549,19 @@ export const resumeAgentLoop = async (
         ?? formatFailedToolMessage(toolCall.id, toolCall.name, 'missing_tool_result', '未能获取该工具的执行结果')
       ));
 
+      const resumeDynamicTailContext = buildDynamicTailContext({
+        nowIso,
+        circadianWindow: fallbackCircadian,
+        emotionLevel,
+        activeViewContext: checkpoint.inputContext.activeViewContext,
+        dayStartHour: deps.dayStartHour,
+        startOfWeek: deps.startOfWeek,
+      });
       const approvalResolutionNotice: AgentMessage[] = draftExec.approvalOutcomeLines.length > 0
         ? [{
             role: 'user',
             content:
-              `[系统审批状态] 以上待确认操作卡片已由用户在界面完成审批并处理完毕：\n${draftExec.approvalOutcomeLines.join('\n')}\n[当前最新时间] ${nowIso}（若与前序对话日期不同，请以当前最新时间为准）\n请直接基于上述真实工具结果如实向用户汇报最终完成或取消情况，严禁再声称“已放进待确认操作卡片”或“需要点击确认才会生效”。`,
+              `[系统审批状态] 以上待确认操作卡片已由用户在界面完成审批并处理完毕：\n${draftExec.approvalOutcomeLines.join('\n')}\n${resumeDynamicTailContext}\n请直接基于上述最新时间上下文与真实工具结果如实向用户汇报最终完成或取消情况（若与前序对话日期不同，请以当前最新时间为准），严禁再声称“已放进待确认操作卡片”或“需要点击确认才会生效”。`,
           }]
         : [];
 

@@ -1,5 +1,6 @@
-import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
+import { formatLocalDateFromIso, formatLogicalDate } from '../../../src/utils/logicalDate';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
+import { DYNAMIC_CONTEXT_FIELD_LABELS } from '../agent/tier0Perception';
 import type {
   AgentMemoryRepository,
   MemorySearchResult,
@@ -67,7 +68,10 @@ const CONTINUATION_ENDING_REGEX = /[,，、:：]$/u;
 const SENTENCE_TERMINATOR_REGEX = /[。！？.!?]$/u;
 const INDENTED_OR_LIST_LINE_REGEX = /^(?:\s{2,}|\t|\s*(?:[-*•]|\d+[.)、])\s+)/u;
 const DYNAMIC_CONTEXT_HEADER_REGEX = /^\s*\[动态运行上下文\]\s*$/u;
-const DYNAMIC_CONTEXT_BULLET_REGEX = /^\s*-\s*(?:当前时间|昼夜时段|情绪状态|当前视图路由|选中日期|选中任务ID|选中笔记路径|选中日期范围|视图附加状态)\s*[:：]/u;
+const DYNAMIC_CONTEXT_BULLET_REGEX = new RegExp(
+  `^\\s*-\\s*(?:${DYNAMIC_CONTEXT_FIELD_LABELS.join('|')})\\s*[:：]`,
+  'u',
+);
 
 const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX =
   /(?:(?<![A-Za-z0-9_-])(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9_-]{12,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|ds-[A-Za-z0-9_-]{12,}|tvly-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[po]_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]{12,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/-]{16,}={0,2}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
@@ -483,11 +487,43 @@ const formatMemoryLine = (item: MemorySearchResult, dayStartHour?: number): stri
   return `- [${item.memoryType}/${item.domain} | ${datePart}${pinnedPart}] ${escapeMemoryPromptControlTags(item.title.trim())}: ${escapeMemoryPromptControlTags(item.content.trim())}`;
 };
 
-const isEligibleMemoryForContext = (item: MemorySearchResult): boolean => {
+const isMemoryValidToActive = (
+  validTo: string | null | undefined,
+  nowIso?: string,
+  dayStartHour?: number,
+): boolean => {
+  if (!validTo) {
+    return true;
+  }
+  const trimmed = validTo.trim();
+  if (!trimmed) {
+    return true;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const logicalToday = formatLogicalDate(nowIso, dayStartHour) || formatLogicalDate(undefined, dayStartHour);
+    return logicalToday <= trimmed;
+  }
+  const endMs = Date.parse(trimmed);
+  if (!Number.isFinite(endMs)) {
+    return true;
+  }
+  const parsedNowMs = nowIso ? Date.parse(nowIso) : Number.NaN;
+  const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+  return endMs >= nowMs;
+};
+
+const isEligibleMemoryForContext = (
+  item: MemorySearchResult,
+  nowIso?: string,
+  dayStartHour?: number,
+): boolean => {
   if (item.privacyLevel !== 'standard') {
     return false;
   }
   if (item.status !== 'active' || item.invalidAt !== null) {
+    return false;
+  }
+  if (!isMemoryValidToActive(item.validTo, nowIso, dayStartHour)) {
     return false;
   }
   if (isBarnumOrVagueStatement(item.content)) {
@@ -535,12 +571,14 @@ const buildMemoriesSection = (
     includeInvalidated: false,
     includeExcluded: false,
     includeLocalOnly: false,
+    includeExpired: false,
     touchLastAccessed: false,
     limit: 15,
     nowIso,
+    dayStartHour,
   });
 
-  const eligible = results.filter(isEligibleMemoryForContext);
+  const eligible = results.filter((item) => isEligibleMemoryForContext(item, nowIso, dayStartHour));
   if (eligible.length === 0) {
     return { section: '', lines: [] };
   }

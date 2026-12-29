@@ -411,5 +411,22 @@ describe('tier0Perception', () => {
         }),
       ).not.toThrow();
     });
+
+    it('TM-62: appends 下周日历 and Sunday-start disambiguation hint when startOfWeek=0 and today is Sunday', () => {
+      const mondayTail = buildDynamicTailContext({
+        nowIso: '2026-12-11T09:15:00+08:00',
+        startOfWeek: 1,
+      });
+      expect(mondayTail).toContain('- 下周日历: 周一 12-14 · 周二 12-15 · 周三 12-16 · 周四 12-17 · 周五 12-18 · 周六 12-19 · 周日 12-20');
+      expect(mondayTail).not.toContain('口语「下周一」常指明日');
+
+      const sundayStartTail = buildDynamicTailContext({
+        nowIso: '2026-12-20T09:15:00+08:00',
+        startOfWeek: 0,
+      });
+      expect(sundayStartTail).toContain('- 本周日历: 周日 12-20(今) · 周一 12-21');
+      expect(sundayStartTail).toContain('- 下周日历: 周日 12-27 · 周一 12-28');
+      expect(sundayStartTail).toContain('口语「下周一」常指明日 2026-12-21');
+    });
   });
 });

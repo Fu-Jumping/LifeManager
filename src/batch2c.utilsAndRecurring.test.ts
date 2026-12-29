@@ -403,7 +403,7 @@ describe('Batch 2C AUD-140 & AUD-147: Sync filters, archived visibility, and res
     expect(summary.total).toBe(1);
   });
 
-  it('AUD-147: counts rescheduled recurring occurrence after template until is shortened and occurrence is skipped', () => {
+  it('AUD-147 / TM-12: suppresses uncompleted rescheduled occurrence after template until while preserving completed history and skipped count within until', () => {
     const recurringTask = makeTask({
       id: 'rec-1',
       title: 'Weekly Sync',
@@ -425,21 +425,57 @@ describe('Batch 2C AUD-140 & AUD-147: Sync filters, archived visibility, and res
       updatedAt: '2026-12-02T08:00:00.000Z',
     };
 
-    const beforeSkip = buildTaskRangeSummary(
+    const suppressedAfterUntil = buildTaskRangeSummary(
       { tasks: [recurringTask], taskOccurrences: [rescheduledOpen] },
       { startDate: '2026-12-14', endDate: '2026-12-16' },
+    );
+    expect(suppressedAfterUntil.tasks).toHaveLength(0);
+    expect(suppressedAfterUntil.total).toBe(0);
+    expect(suppressedAfterUntil.skipped).toBe(0);
+
+    const rescheduledCompleted: TaskOccurrenceRecord = {
+      ...rescheduledOpen,
+      statusOverride: 'completed',
+    };
+    const retainedCompleted = buildTaskRangeSummary(
+      { tasks: [recurringTask], taskOccurrences: [rescheduledCompleted] },
+      { startDate: '2026-12-14', endDate: '2026-12-16' },
+    );
+    expect(retainedCompleted.tasks).toHaveLength(1);
+    expect(retainedCompleted.total).toBe(1);
+    expect(retainedCompleted.completed).toBe(1);
+
+    const activeRecurringTask = makeTask({
+      ...recurringTask,
+      id: 'rec-2',
+      recurringRule: {
+        frequency: 'weekly',
+        interval: 1,
+        until: '2026-12-20',
+      },
+    });
+    const activeRescheduledOpen: TaskOccurrenceRecord = {
+      ...rescheduledOpen,
+      id: 'rec-2:2026-12-08',
+      taskId: 'rec-2',
+      occurrenceDate: '2026-12-08',
+      effectiveDate: '2026-12-16',
+    };
+    const beforeSkip = buildTaskRangeSummary(
+      { tasks: [activeRecurringTask], taskOccurrences: [activeRescheduledOpen] },
+      { startDate: '2026-12-16', endDate: '2026-12-16' },
     );
     expect(beforeSkip.tasks).toHaveLength(1);
     expect(beforeSkip.total).toBe(1);
     expect(beforeSkip.skipped).toBe(0);
 
     const rescheduledSkipped: TaskOccurrenceRecord = {
-      ...rescheduledOpen,
+      ...activeRescheduledOpen,
       statusOverride: 'skipped',
     };
     const afterSkip = buildTaskRangeSummary(
-      { tasks: [recurringTask], taskOccurrences: [rescheduledSkipped] },
-      { startDate: '2026-12-14', endDate: '2026-12-16' },
+      { tasks: [activeRecurringTask], taskOccurrences: [rescheduledSkipped] },
+      { startDate: '2026-12-16', endDate: '2026-12-16' },
     );
     expect(afterSkip.tasks).toHaveLength(0);
     expect(afterSkip.skipped).toBe(1);

@@ -552,12 +552,26 @@ const inspectDbDataForCommitment = (
   return { recentlyMetHint: null, dueSoonFromTask };
 };
 
-const isCommitmentStillValid = (item: MemoryItemWithProvenance, nowMs: number): boolean => {
+const isCommitmentStillValid = (
+  item: MemoryItemWithProvenance,
+  nowMs: number,
+  logicalToday: string,
+): boolean => {
   if (!item.validTo) {
     return true;
   }
-  const validToMs = parseIsoMs(item.validTo);
-  return validToMs === null ? true : validToMs >= nowMs;
+  const trimmed = item.validTo.trim();
+  if (!trimmed) {
+    return true;
+  }
+  if (ISO_DATE_PATTERN.test(trimmed)) {
+    if (!isValidCalendarDate(trimmed)) {
+      return true;
+    }
+    return logicalToday <= trimmed;
+  }
+  const validToMs = Date.parse(trimmed);
+  return Number.isFinite(validToMs) ? validToMs >= nowMs : true;
 };
 
 const getRecencySortKey = (item: MemoryItemWithProvenance): string =>
@@ -566,10 +580,11 @@ const getRecencySortKey = (item: MemoryItemWithProvenance): string =>
 const sortCommitmentsByRecencyAndValidity = (
   items: readonly MemoryItemWithProvenance[],
   nowMs: number,
+  logicalToday: string,
 ): MemoryItemWithProvenance[] =>
   [...items].sort((left, right) => {
-    const leftValid = isCommitmentStillValid(left, nowMs);
-    const rightValid = isCommitmentStillValid(right, nowMs);
+    const leftValid = isCommitmentStillValid(left, nowMs, logicalToday);
+    const rightValid = isCommitmentStillValid(right, nowMs, logicalToday);
     if (leftValid !== rightValid) {
       return rightValid ? 1 : -1;
     }
@@ -654,17 +669,19 @@ export const listSoftCommitmentSummaries = (input: {
     includeArchived: false,
     includeInvalidated: false,
     includeExcluded: false,
+    includeExpired: input.includeExpired === true,
     ...(input.includeLocalOnly !== undefined ? { includeLocalOnly: input.includeLocalOnly } : {}),
     touchLastAccessed: false,
     limit: SEARCH_POOL_LIMIT,
     nowIso: input.nowIso,
+    dayStartHour,
   });
 
   const filteredCandidates = input.includeExpired === true
     ? candidates
-    : candidates.filter((item) => isCommitmentStillValid(item, nowMs));
+    : candidates.filter((item) => isCommitmentStillValid(item, nowMs, todayDate));
 
-  const sorted = sortCommitmentsByRecencyAndValidity(filteredCandidates, nowMs)
+  const sorted = sortCommitmentsByRecencyAndValidity(filteredCandidates, nowMs, todayDate)
     .slice(0, MAX_ACTIVE_SOFT_COMMITMENTS);
 
   return sorted.map((item) => {

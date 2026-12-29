@@ -65,4 +65,46 @@ describe('MemoryCenterModal', () => {
     expect(screen.getByText('传统记忆内容')).toBeInTheDocument();
     expect(screen.queryByTestId('ai-profile-memory-panel')).toBeNull();
   });
+
+  it('TM-59: forwards dayStartHour to ProfileAndMemoryPanel for logical date formatting', () => {
+    const earlyMorningIso = new Date(2026, 11, 23, 2, 15, 0).toISOString();
+    render(
+      <MemoryCenterModal
+        open
+        onClose={vi.fn()}
+        dayStartHour={4}
+        memorySnapshot={{
+          ...sampleSnapshot,
+          memories: [
+            {
+              id: 'mem-modal-early',
+              memoryType: 'semantic',
+              domain: 'general',
+              title: '凌晨记忆',
+              content: '内容',
+              segmentedText: '凌晨',
+              tags: [],
+              validFrom: earlyMorningIso,
+              validTo: null,
+              createdAt: earlyMorningIso,
+              invalidAt: null,
+              supersededBy: null,
+              status: 'active',
+              importance: 5,
+              confidence: 0.9,
+              evidenceCount: 1,
+              lastAccessedAt: null,
+              lastConfirmedAt: earlyMorningIso,
+              pinned: false,
+              authority: 'user_explicit',
+              privacyLevel: 'standard',
+              provenance: [],
+            },
+          ],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
+    expect(screen.getByTestId('ai-memory-item-mem-modal-early')).toHaveTextContent('2026-12-22');
+  });
 });

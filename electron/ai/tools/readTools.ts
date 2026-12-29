@@ -15,8 +15,13 @@ import {
   isCourseVisibleInSemester,
   normalizeSemesterTotalWeeks,
   resolveScheduledCoursesForDate,
+  resolveSemesterForDate,
   selectActiveSemesterForRead,
 } from './sharedCourseSchedule';
+import {
+  parseCountdownTarget,
+  resolveCountdownNextTarget,
+} from '../../../src/services/countdownMetrics';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
 import type {
   AppSettings,
@@ -55,6 +60,7 @@ import {
   formatLocalDateFromIso,
   formatLogicalDate,
   normalizeDayStartHour,
+  toLogicalDayMinutes,
 } from '../../../src/utils/logicalDate';
 import {
   resolveTasksForDate,
@@ -189,24 +195,29 @@ const addDays = (isoDate: string, deltaDays: number): string => {
   return new Date(utcMs).toISOString().slice(0, 10);
 };
 
-const normalizeCountdownTargetIsoDate = (rawTargetDate: unknown): string | null => {
+const normalizeCountdownTargetIsoDate = (
+  rawTargetDate: unknown,
+  explicitIsAllDay?: boolean,
+): string | null => {
   if (typeof rawTargetDate !== 'string') {
     return null;
   }
-  const trimmed = rawTargetDate.trim();
-  const pureMatch = /^(\d{4}-\d{2}-\d{2})$/.exec(trimmed);
-  if (pureMatch) {
-    return isValidCalendarDate(pureMatch[1]!) ? pureMatch[1]! : null;
-  }
-  const utcMidnightMatch = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/i.exec(trimmed);
-  if (utcMidnightMatch) {
-    return isValidCalendarDate(utcMidnightMatch[1]!) ? utcMidnightMatch[1]! : null;
-  }
-  const localPrefixMatch = /^(\d{4}-\d{2}-\d{2})[T\s]/.exec(trimmed);
-  if (localPrefixMatch) {
-    return isValidCalendarDate(localPrefixMatch[1]!) ? localPrefixMatch[1]! : null;
-  }
-  return null;
+  const parsed = parseCountdownTarget(rawTargetDate, explicitIsAllDay);
+  return parsed.isValid() ? parsed.format('YYYY-MM-DD') : null;
+};
+
+const resolveCountdownEffectiveIsoDate = (
+  item: Pick<Countdown, 'targetDate' | 'isAllDay' | 'repeatYearly'>,
+  anchorDate: string,
+  dayStartHour?: number,
+): string | null => {
+  const resolved = resolveCountdownNextTarget(item.targetDate, {
+    now: anchorDate,
+    isAllDay: item.isAllDay,
+    dayStartHour,
+    repeatYearly: Boolean(item.repeatYearly),
+  });
+  return resolved.isValid() ? resolved.format('YYYY-MM-DD') : null;
 };
 
 const diffDays = (fromDate: string, toDate: string): number | null => {
@@ -320,6 +331,7 @@ const matchesDateRange = (
   item: Record<string, unknown>,
   range?: { start?: string; end?: string },
   dayStartHour?: number,
+  startOfWeek: 0 | 1 = 1,
 ): boolean => {
   if (!range || (!range.start && !range.end)) {
     return true;
@@ -380,8 +392,13 @@ const matchesDateRange = (
       }
       return inSpan(review.startDate, review.endDate);
     }
-    case 'countdowns':
-      return inSingleDate(normalizeCountdownTargetIsoDate((item as unknown as Countdown).targetDate));
+    case 'countdowns': {
+      const countdown = item as unknown as Countdown;
+      const effectiveTarget = countdown.repeatYearly && start
+        ? resolveCountdownEffectiveIsoDate(countdown, start, dayStartHour)
+        : normalizeCountdownTargetIsoDate(countdown.targetDate, countdown.isAllDay);
+      return inSingleDate(effectiveTarget);
+    }
     case 'courseExceptions': {
       const ex = item as unknown as CourseException;
       return inSingleDate(ex.originalDate) || (Boolean(ex.newDate) && inSingleDate(ex.newDate));
@@ -391,11 +408,12 @@ const matchesDateRange = (
       if (!isValidIsoDate(sem.startDate)) {
         return false;
       }
-      const totalWeeks = Number.isFinite(sem.totalWeeks) && sem.totalWeeks > 0
-        ? Math.trunc(sem.totalWeeks)
-        : DEFAULT_SEMESTER_TOTAL_WEEKS;
-      const semEnd = addDays(sem.startDate, totalWeeks * 7 - 1);
-      return inSpan(sem.startDate, semEnd);
+      const totalWeeks = normalizeSemesterTotalWeeks(sem.totalWeeks);
+      const semStartWeekday = getIsoWeekdayForRead(sem.startDate);
+      const semStartOffset = ((semStartWeekday === 7 ? 0 : semStartWeekday) - startOfWeek + 7) % 7;
+      const week1Start = addDays(sem.startDate, -semStartOffset);
+      const semEnd = addDays(week1Start, totalWeeks * 7 - 1);
+      return inSpan(week1Start, semEnd);
     }
     case 'habits': {
       const createdDate = typeof item.createdAt === 'string'
@@ -435,10 +453,13 @@ const courseMatchesDateSpan = (
     return Boolean(createdDate && inRange(createdDate));
   }
 
+  const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
   const courseSemester = (snapshot.semesters ?? []).find(
     (sem) => isNotDeleted(sem) && sem.id === course.semesterId && isValidIsoDate(sem.startDate),
   );
-  const semesterOverride = courseSemester ?? selectActiveSemesterForRead(snapshot.semesters ?? []);
+  const semesterOverride = courseSemester
+    ?? (rangeStart ? resolveSemesterForDate(snapshot.semesters ?? [], rangeStart, startOfWeek) : undefined)
+    ?? selectActiveSemesterForRead(snapshot.semesters ?? []);
   if (!isCourseVisibleInSemester(course, semesterOverride, snapshot.semesters ?? [])) {
     return false;
   }
@@ -446,7 +467,6 @@ const courseMatchesDateSpan = (
   const activeExceptions = (snapshot.courseExceptions ?? []).filter(
     (ex) => ex && isNotDeleted(ex) && ex.courseId === course.id,
   );
-  const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
 
   // 1) 单独检查通过 modify(newDate) 调入查询区间 [start, end] 的跨日调课例外。
   const movedInDates = new Set<string>();
@@ -462,7 +482,11 @@ const courseMatchesDateSpan = (
     }
   }
   for (const targetDate of movedInDates) {
-    const scheduled = resolveScheduledCoursesForDate(snapshot, targetDate, { semesterOverride });
+    const scheduled = resolveScheduledCoursesForDate(
+      snapshot,
+      targetDate,
+      courseSemester ? { semesterOverride: courseSemester } : undefined,
+    );
     if (scheduled.some((item) => item.courseId === course.id)) {
       return true;
     }
@@ -526,12 +550,11 @@ const courseMatchesDateSpan = (
     return false;
   }
 
-  // 无活动学期：weekType !== 'all' 的时段不生效（与 resolveScheduledCoursesForDate 一致）。
+  // 无活动学期：保留全部单/双周课程（与 courseScheduleProjection.ts / resolveScheduledCoursesForDate 一致）。
   const windowStart = rangeStart ?? addDays(rangeEnd!, -6);
   const windowEnd = rangeEnd ?? addDays(rangeStart!, 6);
   const checkSpanDays = Math.min(14, Math.max(0, diffDays(windowStart, windowEnd) ?? 0) + 1);
   for (const slot of course.schedule) {
-    if (slot.weekType !== 'all') continue;
     for (let offset = 0; offset < checkSpanDays; offset += 1) {
       const checkDate = addDays(windowStart, offset);
       const isoWeekday = getIsoWeekdayForRead(checkDate);
@@ -1266,7 +1289,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
                 .filter((item) => (
                   (item as unknown as Task).dateMode !== 'recurring' || !isNotDeleted(item)
                 ))
-                .filter((item) => matchesDateRange(collection, item, dateRange, dayStartHour)),
+                .filter((item) => matchesDateRange(collection, item, dateRange, dayStartHour, startOfWeek)),
               ...(resolveTasksForDateRange(snapshot, {
                 startDate: effectiveRecurringStart!,
                 endDate: effectiveRecurringEnd!,
@@ -1286,7 +1309,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               .filter((item) => (
                 collection === 'courses'
                   ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
-                  : matchesDateRange(collection, item, dateRange, dayStartHour)
+                  : matchesDateRange(collection, item, dateRange, dayStartHour, startOfWeek)
               ));
       const filtered = baseItems
         .filter((item) => matchesStatusFilter(collection, item, status))
@@ -1720,7 +1743,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const dietRecords = (snapshot.dietRecords ?? [])
         .filter((rec) => isNotDeleted(rec) && rec.date === date)
-        .sort((a, b) => a.time.localeCompare(b.time));
+        .sort(
+          (a, b) =>
+            toLogicalDayMinutes(a.time, dayStartHour) - toLogicalDayMinutes(b.time, dayStartHour)
+            || a.time.localeCompare(b.time),
+        );
       const dietTotalCost = dietRecords.reduce(
         (sum, rec) => sum + (typeof rec.cost === 'number' && Number.isFinite(rec.cost) ? rec.cost : 0),
         0,
@@ -1760,7 +1787,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const focusLogs = (snapshot.focusLogs ?? [])
         .filter((log) => isNotDeleted(log) && log.date === date)
-        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+        .sort(
+          (a, b) =>
+            toLogicalDayMinutes(a.startTime, dayStartHour) - toLogicalDayMinutes(b.startTime, dayStartHour)
+            || a.startTime.localeCompare(b.startTime),
+        );
       const focusTotalMinutes = focusLogs.reduce(
         (sum, log) => sum + (Number.isFinite(log.duration) ? log.duration : 0),
         0,
@@ -1782,22 +1813,25 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const countdownEnd = addDays(date, 30);
       const upcomingCountdowns = (snapshot.countdowns ?? [])
-        .filter((item) => {
-          if (!isNotDeleted(item)) return false;
-          const normalized = normalizeCountdownTargetIsoDate(item.targetDate);
-          return Boolean(normalized && normalized >= date && normalized <= countdownEnd);
-        })
-        .sort((a, b) => (
-          (normalizeCountdownTargetIsoDate(a.targetDate) ?? a.targetDate).localeCompare(
-            normalizeCountdownTargetIsoDate(b.targetDate) ?? b.targetDate,
+        .filter((item) => isNotDeleted(item))
+        .map((item) => ({
+          item,
+          effectiveTargetDate: resolveCountdownEffectiveIsoDate(item, date, dayStartHour),
+        }))
+        .filter((entry): entry is { item: Countdown; effectiveTargetDate: string } => (
+          Boolean(
+            entry.effectiveTargetDate
+            && entry.effectiveTargetDate >= date
+            && entry.effectiveTargetDate <= countdownEnd,
           )
         ))
-        .map((item) => ({
+        .sort((a, b) => a.effectiveTargetDate.localeCompare(b.effectiveTargetDate))
+        .map(({ item, effectiveTargetDate }) => ({
           id: item.id,
           title: item.title,
-          targetDate: item.targetDate,
+          targetDate: effectiveTargetDate,
           category: item.category,
-          daysRemaining: diffDays(date, item.targetDate),
+          daysRemaining: diffDays(date, effectiveTargetDate),
           motto: item.motto ?? null,
         }));
 
@@ -2007,14 +2041,17 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         };
       }
 
+      const dayStartHour = normalizeDayStartHour(deps.getSnapshot?.().settings?.schedule?.dayStartHour);
       const rawItems = deps.memoryRepo.searchMemories({
         query: args.query as string | undefined,
         domains: args.domains as string[] | undefined,
         memoryTypes: args.memoryTypes as MemoryType[] | undefined,
         includeExcluded: false,
         includeLocalOnly: false,
+        includeExpired: false,
         limit: args.limit as number,
         nowIso: ctx.nowIso,
+        dayStartHour,
       });
 
       const items = rawItems.map(({ segmentedText: _segmented, ...rest }) => rest);

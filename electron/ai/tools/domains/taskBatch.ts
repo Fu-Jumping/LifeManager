@@ -103,13 +103,13 @@ export const createTaskBatchWriteTools = (
         if (entry.startTime !== undefined && !startTime) {
           return { ok: false, error: `任务 ${taskId} 的 startTime 格式无效` };
         }
-        const endTime = entry.endTime !== undefined ? normalizeClockTime(entry.endTime) : undefined;
+        const endTime = entry.endTime !== undefined ? normalizeClockTime(entry.endTime, { allow24: true }) : undefined;
         if (entry.endTime !== undefined && !endTime) {
           return { ok: false, error: `任务 ${taskId} 的 endTime 格式无效` };
         }
 
-        if (startTime && endTime && startTime >= endTime) {
-          return { ok: false, error: `任务 ${taskId} 的 startTime 必须早于 endTime` };
+        if (startTime && endTime && startTime === endTime) {
+          return { ok: false, error: `任务 ${taskId} 的 startTime 与 endTime 不能相同` };
         }
 
         normalizedItems.push({
@@ -143,12 +143,12 @@ export const createTaskBatchWriteTools = (
           const mergedOccEnd = item.endTime
             ?? occTarget.existingRecord?.endTimeOverride
             ?? occTarget.baseTask.endTime;
-          if (mergedOccStart && mergedOccEnd && mergedOccStart >= mergedOccEnd) {
+          if (mergedOccStart && mergedOccEnd && mergedOccStart === mergedOccEnd) {
             return {
               ok: false,
               outcome: blockedOutcome(
                 'invalid_args',
-                `周期任务「${occTarget.baseTask.title}」(${occTarget.occurrenceDate}) 的开始时间（${mergedOccStart}）必须早于结束时间（${mergedOccEnd}）`,
+                `周期任务「${occTarget.baseTask.title}」(${occTarget.occurrenceDate}) 的开始时间（${mergedOccStart}）与结束时间（${mergedOccEnd}）不能相同`,
                 true,
               ),
             };
@@ -185,10 +185,10 @@ export const createTaskBatchWriteTools = (
         }
         const mergedStart = item.startTime ?? found.startTime;
         const mergedEnd = item.endTime ?? found.endTime;
-        if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+        if (mergedStart && mergedEnd && mergedStart === mergedEnd) {
           return {
             ok: false,
-            outcome: blockedOutcome('invalid_args', `任务「${found.title}」的开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`, true),
+            outcome: blockedOutcome('invalid_args', `任务「${found.title}」的开始时间（${mergedStart}）与结束时间（${mergedEnd}）不能相同`, true),
           };
         }
         summaryTitles.push(found.title);
@@ -403,12 +403,12 @@ export const createTaskBatchWriteTools = (
           const mergedOccEnd = 'endTime' in item.changes
             ? (item.changes.endTime === null ? undefined : item.changes.endTime as string | undefined)
             : (occTarget.existingRecord?.endTimeOverride ?? occTarget.baseTask.endTime);
-          if (mergedOccStart && mergedOccEnd && mergedOccStart >= mergedOccEnd) {
+          if (mergedOccStart && mergedOccEnd && mergedOccStart === mergedOccEnd) {
             return {
               ok: false,
               outcome: blockedOutcome(
                 'invalid_args',
-                `周期任务「${occTarget.baseTask.title}」(${occTarget.occurrenceDate}) 的开始时间（${mergedOccStart}）必须早于结束时间（${mergedOccEnd}）`,
+                `周期任务「${occTarget.baseTask.title}」(${occTarget.occurrenceDate}) 的开始时间（${mergedOccStart}）与结束时间（${mergedOccEnd}）不能相同`,
                 true,
               ),
             };
@@ -439,12 +439,12 @@ export const createTaskBatchWriteTools = (
         const mergedEnd = 'endTime' in item.changes
           ? (item.changes.endTime === null ? undefined : item.changes.endTime as string | undefined)
           : found.endTime;
-        if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+        if (mergedStart && mergedEnd && mergedStart === mergedEnd) {
           return {
             ok: false,
             outcome: blockedOutcome(
               'invalid_args',
-              `任务「${found.title}」的开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`,
+              `任务「${found.title}」的开始时间（${mergedStart}）与结束时间（${mergedEnd}）不能相同`,
               true,
             ),
           };
@@ -696,13 +696,13 @@ export const createTaskBatchWriteTools = (
         return { ok: false, error: 'startTime 必须为 HH:mm 或 null' };
       }
       const normalizedEnd = args.endTime !== undefined && args.endTime !== null && args.endTime !== ''
-        ? normalizeClockTime(args.endTime)
+        ? normalizeClockTime(args.endTime, { allow24: true })
         : undefined;
       if (args.endTime !== undefined && args.endTime !== null && args.endTime !== '' && !normalizedEnd) {
-        return { ok: false, error: 'endTime 必须为 HH:mm 或 null' };
+        return { ok: false, error: 'endTime 必须为 HH:mm（支持 24:00）或 null' };
       }
-      if (normalizedStart && normalizedEnd && normalizedStart >= normalizedEnd) {
-        return { ok: false, error: 'startTime 必须早于 endTime' };
+      if (normalizedStart && normalizedEnd && normalizedStart === normalizedEnd) {
+        return { ok: false, error: 'startTime 与 endTime 不能相同' };
       }
       if (
         args.estimatedTime !== undefined
@@ -784,10 +784,10 @@ export const createTaskBatchWriteTools = (
       }
       const mergedStart = args.startTime === null ? undefined : (args.startTime as string | undefined) ?? existing?.startTimeOverride ?? baseTask.startTime;
       const mergedEnd = args.endTime === null ? undefined : (args.endTime as string | undefined) ?? existing?.endTimeOverride ?? baseTask.endTime;
-      if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+      if (mergedStart && mergedEnd && mergedStart === mergedEnd) {
         return {
           ok: false,
-          outcome: blockedOutcome('invalid_args', `单日实例开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`, true),
+          outcome: blockedOutcome('invalid_args', `单日实例开始时间（${mergedStart}）与结束时间（${mergedEnd}）不能相同`, true),
         };
       }
 

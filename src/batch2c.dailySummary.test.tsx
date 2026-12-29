@@ -293,14 +293,14 @@ describe('Batch 2C DailySummary & Home (AUD-137, AUD-138, AUD-139, AUD-140, AUD-
         expect(screen.getByTestId('home-hero-tomorrow-plan')).toHaveTextContent('3');
       });
 
-      // Open yesterday task in TaskInfoModal -> must NOT show "推迟到明天" because logicalToday is 2026-12-10
+      // Open yesterday task in TaskInfoModal -> TM-46: overdue single task supports "推迟到明天" uniformly across entry points
       await act(async () => {
         fireEvent.click(screen.getByText('Yesterday Task'));
       });
       await waitFor(() => {
         expect(screen.getByTestId('task-info-paper-modal')).toBeInTheDocument();
       });
-      expect(screen.queryByRole('button', { name: '推迟到明天' })).toBeNull();
+      expect(screen.getByRole('button', { name: '推迟到明天' })).toBeInTheDocument();
 
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: '关闭详情' }));

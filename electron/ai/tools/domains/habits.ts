@@ -1,6 +1,7 @@
 import type { DBData, Habit, HabitRecord } from '../../../../src/types';
 import { MAX_SAFE_PROGRESS_VALUE } from '../../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
+import { resolveLogicalTodayDate } from '../readTools';
 import {
   blockedOutcome,
   buildObjectSchema,
@@ -299,7 +300,11 @@ export const createHabitWriteTools = (
           };
         }
       }
-      const logicalToday = resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const logicalToday = resolveLogicalTodayDate(
+        ctx.nowIso,
+        nowIso,
+        snapshot.settings?.schedule?.dayStartHour,
+      );
       return {
         ok: true,
         plan: {

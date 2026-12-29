@@ -8,6 +8,7 @@ export const DATE_KEYED_ENTITY_COLLECTIONS: ReadonlySet<string> = new Set([
   'waterRecords',
   'sleepRecords',
   'weeklyReviews',
+  'habitRecords',
 ]);
 
 export const DATE_KEYED_TOOL_PREFIXES: readonly string[] = [
@@ -21,6 +22,8 @@ export const DATE_KEYED_TOOL_PREFIXES: readonly string[] = [
 export const DATE_KEYED_EXACT_TOOLS: ReadonlySet<string> = new Set([
   'course.setException',
   'taskOccurrence.upsert',
+  'habitRecord.soft_delete',
+  'habit.checkIn',
 ]);
 
 export const DATE_KEYED_ARG_KEYS: ReadonlySet<string> = new Set([

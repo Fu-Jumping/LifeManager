@@ -1157,6 +1157,7 @@ export const createAIAgentService = (
             userInput: input.input,
             softCommitmentsSection: formatSoftCommitmentsForContext(commitments),
             nowIso: resolvedNowIso,
+            dayStartHour: effectiveDayStartHour,
           });
           if (assembled) tailSections.push(assembled);
         } catch (error) {
@@ -1283,6 +1284,7 @@ export const createAIAgentService = (
               messageId: result.assistantMessageId,
               incognito: false,
               nowIso: resolvedNowIso,
+              dayStartHour: effectiveDayStartHour,
             });
           } catch (error) {
             console.error('[AgentIPC InlineMemory] Failed to extract inline memories:', error);
@@ -1396,7 +1398,9 @@ export const createAIAgentService = (
 
       syncFtsBestEffort(bundle.getFtsRepo(), bundle.sqliteDb);
       const toolBus = bundle.getToolBus();
-      const resumeAiSettings = getSnapshot().settings?.ai;
+      const resumeSnapshot = getSnapshot();
+      const resumeAiSettings = resumeSnapshot.settings?.ai;
+      const resumeScheduleSettings = resumeSnapshot.settings?.schedule;
       const effectiveWebSearchEnabled = isEffectiveWebSearchEnabled(
         resumeAiSettings,
         bundle.webSearchService,
@@ -1410,6 +1414,8 @@ export const createAIAgentService = (
           registry: deps.registry,
           toolBus,
           pendingRunRepo: pendingRepo,
+          dayStartHour: resumeScheduleSettings?.dayStartHour,
+          startOfWeek: resumeScheduleSettings?.startOfWeek === 0 ? 0 : 1,
           ...(isEphemeral
             ? { saveEphemeralPendingRun: (record) => ephemeralPendingRunRepo.savePendingRun(record) }
             : {}),

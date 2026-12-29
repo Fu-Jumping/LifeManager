@@ -913,11 +913,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     turnRunner.chatBusy,
   ]);
 
-  const [welcomeTimeKey, setWelcomeTimeKey] = useState(() => getCircadianWelcomeKey());
+  const [welcomeTimeKey, setWelcomeTimeKey] = useState(() => getCircadianWelcomeKey(new Date(), dayStartHour));
 
   useEffect(() => {
     const syncWelcomeTimeKey = () => {
-      const nextKey = getCircadianWelcomeKey();
+      const nextKey = getCircadianWelcomeKey(new Date(), dayStartHour);
       setWelcomeTimeKey((current) => (current === nextKey ? current : nextKey));
     };
     syncWelcomeTimeKey();
@@ -935,13 +935,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       window.clearInterval(timerId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isSurfaceActive, logicalToday]);
+  }, [dayStartHour, isSurfaceActive, logicalToday]);
 
   const welcomeConfig = useMemo(() => {
     void logicalToday;
     void welcomeTimeKey;
-    return getTimeAwareWelcomeConfig(new Date());
-  }, [logicalToday, welcomeTimeKey]);
+    return getTimeAwareWelcomeConfig(new Date(), dayStartHour);
+  }, [dayStartHour, logicalToday, welcomeTimeKey]);
 
   const latestUserMessageId = useMemo(() => {
     for (let index = sessionStore.messages.length - 1; index >= 0; index -= 1) {
@@ -1534,6 +1534,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       <MemoryCenterModal
         open={chrome.memoryModalOpen}
         onClose={() => dispatchChrome({ type: 'SET_MEMORY_MODAL_OPEN', open: false })}
+        dayStartHour={dayStartHour}
         stackLevel={isDrawerSurface ? 2 : 1}
         memorySnapshot={memoryCenter.memorySnapshot}
         memoryLoading={memoryCenter.memoryLoading}

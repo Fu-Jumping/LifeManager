@@ -793,4 +793,81 @@ describe('memoryGuards', () => {
 
     store.close();
   });
+
+  it('TM-27 & TM-57: strips all new dynamic context lines and filters expired validTo memories', () => {
+    const dirtyUtterance = [
+      '[动态运行上下文]',
+      '- 当前时间: 2026-12-20T01:30:00+08:00',
+      '- 本地时间: 2026-12-20 01:30 周日 (Asia/Shanghai)',
+      '- 逻辑今日: 2026-12-19 (换日点 04:00)',
+      '- 本周区间: 2026-12-14 ~ 2026-12-20 (周起始: 周一)',
+      '- 本周日历: 周一 12-14 · 周六 12-19(今) · 周日 12-20',
+      '- 下周日历: 周一 12-21 · 周日 12-27',
+      '- 昼夜时段: late_night (深夜/凌晨 (23:00-04:59))',
+      '- 情绪状态: neutral',
+      '',
+      '以后早上 8 点喝一杯温水',
+    ].join('\n');
+
+    const sanitized = sanitizeUserUtteranceForMemory(dirtyUtterance);
+    expect(sanitized).toBe('以后早上 8 点喝一杯温水');
+    expect(sanitized).not.toContain('逻辑今日');
+    expect(sanitized).not.toContain('下周日历');
+
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const nowIso = '2026-12-20T01:30:00+08:00';
+
+    repo.addMemoryItem({
+      id: 'mem-expired-pure',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '上周过期承诺',
+      content: '每天早上 8 点背单词 30 分钟',
+      validFrom: '2026-12-01',
+      validTo: '2026-12-18',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+      importance: 6,
+      privacyLevel: 'standard',
+    });
+    repo.addMemoryItem({
+      id: 'mem-logical-today-active',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '逻辑今日有效承诺',
+      content: '每天早上 8 点复习单词 20 分钟',
+      validFrom: '2026-12-01',
+      validTo: '2026-12-19',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+      importance: 6,
+      privacyLevel: 'standard',
+    });
+    repo.addMemoryItem({
+      id: 'mem-expired-iso',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '过期 ISO 记忆',
+      content: '每天 9 点做模考卷',
+      validFrom: '2026-12-01T00:00:00.000Z',
+      validTo: '2026-12-19T12:00:00.000Z',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+      importance: 6,
+      privacyLevel: 'standard',
+    });
+
+    const tail = buildMemoryTailContext({
+      memoryRepo: repo,
+      userInput: '早上',
+      nowIso,
+      dayStartHour: 4,
+    });
+    expect(tail).not.toContain('上周过期承诺');
+    expect(tail).not.toContain('过期 ISO 记忆');
+    expect(tail).toContain('逻辑今日有效承诺');
+
+    store.close();
+  });
 });

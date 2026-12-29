@@ -11,7 +11,11 @@ import type {
   AgentToolValidationResult,
 } from './toolContract';
 import { resolveLogicalTodayDate } from './readTools';
-import { getIsoWeekdayForRead, resolveScheduledCoursesForDate } from './sharedCourseSchedule';
+import {
+  getIsoWeekdayForRead,
+  resolveScheduledCoursesForDate,
+  resolveSemesterForDate,
+} from './sharedCourseSchedule';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import { resolveTasksForDate } from '../../../src/services/recurringTasks';
 import { isProjectTask, shouldShowProjectInDailySummary } from '../../../src/services/projectRules';
@@ -545,14 +549,13 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           modified: boolean;
         }> = [];
 
-        // 复用统一课表解析真源：精确处理多时段 originalStartTime 与跨日 newDate 调课。
+        // 复用统一课表解析真源：多学期按日期自动匹配，精确处理多时段 originalStartTime 与跨日 newDate 调课。
+        const daySemester = resolveSemesterForDate(snapshot.semesters ?? [], date, startOfWeek) ?? activeSemester;
         const isoWeekday = getIsoWeekdayForRead(date);
-        const weekNumber = activeSemester
-          ? resolveSemesterWeekNumber(activeSemester.startDate, date, startOfWeek)
+        const weekNumber = daySemester
+          ? resolveSemesterWeekNumber(daySemester.startDate, date, startOfWeek)
           : null;
-        const resolvedDailyCourses = resolveScheduledCoursesForDate(snapshot, date, {
-          semesterOverride: activeSemester,
-        });
+        const resolvedDailyCourses = resolveScheduledCoursesForDate(snapshot, date);
         for (const item of resolvedDailyCourses) {
           if (item.cancelled) {
             cancelledCourseNamesSet.add(item.name);

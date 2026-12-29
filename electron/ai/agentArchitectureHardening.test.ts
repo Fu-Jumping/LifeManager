@@ -801,8 +801,8 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
       );
       expect(commitRes.kind).toBe('ok');
       const commits = memoryRepo.searchMemories({ memoryTypes: ['procedural'], domain: 'commitment', limit: 10 });
-      // TM-38: validTo 已由 agentMemoryRepository 归一化为 UTC ISO（2026-12-28 23:59:59.999+08:00 === 2026-12-28T15:59:59.999Z）
-      expect(commits[0]?.validTo).toBe(new Date('2026-12-28T23:59:59.999').toISOString());
+      // TM-58: 纯日期 validTo 保留 YYYY-MM-DD 存库，不再拼无时区 T23:59:59.999
+      expect(commits[0]?.validTo).toBe('2026-12-28');
 
       memoryRepo.upsertProfileField({
         fieldKey: 'secret_custom_key',
@@ -1124,11 +1124,21 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
       expect((occList.data as { items: unknown[] }).items).toHaveLength(1);
     }
 
-    // tasks.batch_reschedule rejects merged startTime >= existing endTime
+    // TM-26: tasks.batch_reschedule 仅拦截 startTime === endTime，允许合法跨午夜时段与 endTime: '24:00'
     const badResched = await h.exec('tasks.batch_reschedule', {
-      items: [{ taskId: 't-single', planDate: '2026-12-23', startTime: '11:00' }],
+      items: [{ taskId: 't-single', planDate: '2026-12-23', startTime: '10:00' }],
     }, bypass);
     expect(badResched).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    const crossMidnightResched = await h.exec('tasks.batch_reschedule', {
+      items: [{ taskId: 't-single', planDate: '2026-12-23', startTime: '23:00', endTime: '01:00' }],
+    }, bypass);
+    expect(crossMidnightResched).toMatchObject({ kind: 'ok' });
+
+    const end24Resched = await h.exec('tasks.batch_reschedule', {
+      items: [{ taskId: 't-single', planDate: '2026-12-23', startTime: '22:00', endTime: '24:00' }],
+    }, bypass);
+    expect(end24Resched).toMatchObject({ kind: 'ok' });
 
     // task.restore resyncs non-day time-based progress project (120 min) & taskProgress.soft_delete summary includes title
     const restoreRes = await h.exec('task.restore', { taskId: 't-time-proj' }, bypass);
@@ -1940,5 +1950,456 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
     } finally {
       await fs.rm(notesRoot, { recursive: true, force: true });
     }
+  });
+
+  it('Wave3 TM-18/19/23/25/27/28/49/55/58/59/60/61/83/84 regression checks', async () => {
+    // TM-18: multi-semester auto-match, no-semester odd/even retention, note.newLocation merge
+    const multiSemDb: DBData = normalizeStoredDBSnapshot({
+      settings: { schedule: { startOfWeek: 1, dayStartHour: 4 } } as DBData['settings'],
+      semesters: [
+        {
+          id: 'sem-old',
+          name: '2026春',
+          startDate: '2026-03-02',
+          totalWeeks: 16,
+          isCurrent: false,
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+        {
+          id: 'sem-cur',
+          name: '2026秋',
+          startDate: '2026-09-07',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      courses: [
+        {
+          id: 'c-old',
+          name: '春季数学',
+          semesterId: 'sem-old',
+          defaultLocation: '一教101',
+          schedule: [{ id: 's-old', dayOfWeek: 1, startTime: '08:00', endTime: '09:30', weekType: 'odd', startWeek: 1, endWeek: 16 }],
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+        {
+          id: 'c-cur',
+          name: '秋季英语',
+          semesterId: 'sem-cur',
+          defaultLocation: '二教202',
+          schedule: [{ id: 's-cur', dayOfWeek: 1, startTime: '10:00', endTime: '11:30', weekType: 'all', startWeek: 1, endWeek: 16 }],
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      courseExceptions: [
+        {
+          id: 'ex-note',
+          courseId: 'c-old',
+          originalDate: '2026-03-02',
+          originalStartTime: '08:00',
+          type: 'note',
+          newLocation: '临时阶梯教室',
+          note: '换教室上课',
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+    });
+    const oldSemCourses = resolveScheduledCoursesForDate(multiSemDb, '2026-03-02');
+    expect(oldSemCourses).toHaveLength(1);
+    expect(oldSemCourses[0]?.name).toBe('春季数学');
+    expect(oldSemCourses[0]?.location).toBe('临时阶梯教室');
+
+    const noSemDb: DBData = normalizeStoredDBSnapshot({
+      semesters: [],
+      courses: [
+        {
+          id: 'c-odd',
+          name: '单周实验',
+          schedule: [{ id: 's-odd', dayOfWeek: 2, startTime: '14:00', endTime: '16:00', weekType: 'odd', startWeek: 1, endWeek: 16 }],
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+    });
+    expect(resolveScheduledCoursesForDate(noSemDb, '2026-12-22').map((c) => c.name)).toEqual(['单周实验']);
+
+    // TM-28: checkpointState defense-in-depth locks date on habitRecord.soft_delete and habit.checkIn
+    expect(
+      hasForbiddenIdentityArgModification(
+        {
+          toolCallId: 'tc-hd',
+          toolName: 'habitRecord.soft_delete',
+          riskTier: 'tier_b',
+          summary: '撤销打卡',
+          args: { habitId: 'h1', date: '2026-12-20' },
+          expectedVersions: [{ collection: 'habitRecords', entityId: 'hr1', date: '2026-12-20' }],
+        },
+        { habitId: 'h1', date: '2026-12-21' },
+      ),
+    ).toBe(true);
+    expect(
+      hasForbiddenIdentityArgModification(
+        {
+          toolCallId: 'tc-hc',
+          toolName: 'habit.checkIn',
+          riskTier: 'tier_b',
+          summary: '习惯打卡',
+          args: { habitId: 'h1', date: '2026-12-20', value: 1 },
+          expectedVersions: [{ collection: 'habits', entityId: 'h1' }],
+        },
+        { habitId: 'h1', date: '2026-12-21', value: 1 },
+      ),
+    ).toBe(true);
+
+    // TM-23/19/49/60/61: sleep description, reflectionLetter rolling window, weeklyReview (start,end) + recordId, habit.update logicalToday
+    const harness = makeDbHarness({
+      settings: { schedule: { startOfWeek: 1, dayStartHour: 4 } } as DBData['settings'],
+      habits: [
+        {
+          id: 'h-read',
+          title: '阅读',
+          type: 'count',
+          goal: 10,
+          unit: '页',
+          frequency: { type: 'daily' },
+          timeOfDay: 'any',
+          archived: false,
+          createdAt: '2026-12-01T00:00:00Z',
+          updatedAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      habitRecords: [
+        {
+          id: 'hr-hist',
+          habitId: 'h-read',
+          date: '2026-12-10',
+          value: 15,
+          completed: true,
+          createdAt: '2026-12-10T10:00:00Z',
+          updatedAt: '2026-12-10T10:00:00Z',
+        },
+        {
+          id: 'hr-today',
+          habitId: 'h-read',
+          date: '2026-12-22',
+          value: 15,
+          completed: true,
+          createdAt: '2026-12-22T10:00:00Z',
+          updatedAt: '2026-12-22T10:00:00Z',
+        },
+      ],
+      weeklyReviews: [
+        {
+          id: 'wr-full',
+          startDate: '2026-12-07',
+          endDate: '2026-12-13',
+          content: '完整一周',
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+        {
+          id: 'wr-short',
+          startDate: '2026-12-07',
+          endDate: '2026-12-11',
+          content: '自定义短周',
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+    });
+    const bypass = { bypassHitlWithSnapshot: true };
+    const sleepTool = createWriteTools({
+      getSnapshot: () => harness.getDb(),
+      mutateDB: harness.mutateDB,
+      now: () => NOW,
+      createId: () => 'id-check',
+    }).find((t) => t.definition.name === 'sleep.upsert')!;
+    expect(sleepTool.definition.description).toContain('醒来日期');
+
+    // TM-61: even when selectedDate is 2026-12-10, habit.update recalculates completed for logicalToday (2026-12-22) only
+    const habitUpd = await harness.exec(
+      'habit.update',
+      { habitId: 'h-read', goal: 20 },
+      { ...bypass, activeViewContext: { route: '/habits', selectedDate: '2026-12-10' } },
+    );
+    expect(habitUpd.kind).toBe('ok');
+    expect(harness.getDb().habitRecords.find((r) => r.id === 'hr-hist')?.completed).toBe(true);
+    expect(harness.getDb().habitRecords.find((r) => r.id === 'hr-today')?.completed).toBe(false);
+
+    // TM-49 & TM-60: weeklyReview.replace by recordId with only earlier weekEndDate succeeds, and joint (start,end) match preserves other review
+    const wrById = await harness.exec(
+      'weeklyReview.replace',
+      { recordId: 'wr-short', weekEndDate: '2026-12-12', content: '更新后的短周' },
+      bypass,
+    );
+    expect(wrById.kind).toBe('ok');
+    expect(harness.getDb().weeklyReviews.find((r) => r.id === 'wr-short')?.endDate).toBe('2026-12-12');
+    expect(harness.getDb().weeklyReviews.find((r) => r.id === 'wr-full')?.content).toBe('完整一周');
+
+    const wrAppend = await harness.exec(
+      'weeklyReview.append',
+      { weekEndDate: '2026-12-13', appendText: '追加到完整周' },
+      bypass,
+    );
+    expect(wrAppend.kind).toBe('ok');
+    expect(harness.getDb().weeklyReviews.find((r) => r.id === 'wr-full')?.content).toContain('追加到完整周');
+    expect(harness.getDb().weeklyReviews.find((r) => r.id === 'wr-short')?.content).toBe('更新后的短周');
+
+    // TM-19: reflectionLetter.generate_or_save defaults to rolling 7 days (2026-12-16 ~ 2026-12-22 for anchor 2026-12-22)
+    const rlSave = await harness.exec(
+      'reflectionLetter.generate_or_save',
+      {
+        observations: [{ dimension: 'overall', text: '本周节奏稳定', dataStatus: 'sufficient', evidence: ['ok'] }],
+        suggestedAction: { title: '继续早睡' },
+        encouragement: '做得很好',
+      },
+      bypass,
+    );
+    expect(rlSave.kind).toBe('ok');
+    expect(harness.getDb().reflectionLetters[0]?.weekStart).toBe('2026-12-16');
+    expect(harness.getDb().reflectionLetters[0]?.weekEnd).toBe('2026-12-22');
+
+    // TM-27/58/59: memory.search expired filter, consolidator archives expired soft commitment, inline extractor uses dayStartHour
+    const memDb = new Database(':memory:');
+    try {
+      ensureSchema(memDb);
+      const memRepo = createAgentMemoryRepository(memDb);
+      memRepo.addMemoryItem({
+        id: 'sc-exp',
+        memoryType: 'procedural',
+        domain: 'soft_commitment',
+        title: '过期软承诺',
+        content: '每天早上 8 点跑步',
+        validFrom: '2026-12-01',
+        validTo: '2026-12-18',
+        importance: 6,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+      });
+      memRepo.addMemoryItem({
+        id: 'sc-ok',
+        memoryType: 'procedural',
+        domain: 'soft_commitment',
+        title: '逻辑今日有效软承诺',
+        content: '每天早上 8 点喝温水',
+        validFrom: '2026-12-01',
+        validTo: '2026-12-19',
+        importance: 6,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+      });
+
+      const { createReadTools } = await import('./tools/readTools');
+      const lateNightIso = '2026-12-20T01:30:00+08:00';
+      const readDb: DBData = normalizeStoredDBSnapshot({
+        settings: { schedule: { startOfWeek: 0, dayStartHour: 4 } } as DBData['settings'],
+        semesters: [
+          {
+            id: 'sem-sun',
+            name: '周日起始学期',
+            startDate: '2026-12-08', // Tuesday; week 1 starts Sunday 2026-12-06
+            totalWeeks: 2,
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+        countdowns: [
+          {
+            id: 'cd-yearly',
+            title: '生日提醒',
+            targetDate: '2024-12-25',
+            isAllDay: true,
+            repeatYearly: true,
+            category: 'other',
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+        dietRecords: [
+          { id: 'd-late', date: '2026-12-19', time: '01:00', type: 'snack', name: '夜宵', tags: [], createdAt: NOW, updatedAt: NOW },
+          { id: 'd-day', date: '2026-12-19', time: '12:00', type: 'lunch', name: '午饭', tags: [], createdAt: NOW, updatedAt: NOW },
+        ],
+        focusLogs: [
+          { id: 'f-late', date: '2026-12-19', startTime: '00:30', endTime: '01:00', duration: 30, tag: '熬夜', createdAt: NOW, updatedAt: NOW },
+          { id: 'f-day', date: '2026-12-19', startTime: '09:00', endTime: '09:30', duration: 30, tag: '早晨', createdAt: NOW, updatedAt: NOW },
+        ],
+      });
+      const readTools = createReadTools({ getSnapshot: () => readDb, memoryRepo: memRepo, now: () => lateNightIso });
+
+      // TM-27: memory.search excludes expired validTo respecting dayStartHour=4
+      const memSearch = readTools.find((t) => t.definition.name === 'memory.search')!;
+      const searchRes = await memSearch.execute({ domains: ['soft_commitment'] }, { runId: 'r1', sessionId: 's1', nowIso: lateNightIso });
+      expect(searchRes.kind).toBe('ok');
+      if (searchRes.kind === 'ok') {
+        const ids = (searchRes.data as { items: Array<{ id: string }> }).items.map((i) => i.id);
+        expect(ids).toEqual(['sc-ok']);
+      }
+
+      // TM-55 & TM-84: yearly countdown & logical-day sorting
+      const snapTool = readTools.find((t) => t.definition.name === 'context.get_daily_snapshot')!;
+      const snapRes = await snapTool.execute({ date: '2026-12-19' }, { runId: 'r2', sessionId: 's2', nowIso: lateNightIso });
+      expect(snapRes.kind).toBe('ok');
+      if (snapRes.kind === 'ok') {
+        const payload = snapRes.data as {
+          upcomingCountdowns: Array<{ id: string; targetDate: string; daysRemaining: number }>;
+          diet: { meals: Array<{ id: string }> };
+          focus: { sessions: Array<{ id: string }> };
+        };
+        expect(payload.upcomingCountdowns).toEqual([
+          expect.objectContaining({ id: 'cd-yearly', targetDate: '2026-12-25', daysRemaining: 6 }),
+        ]);
+        expect(payload.diet.meals.map((i) => i.id)).toEqual(['d-day', 'd-late']);
+        expect(payload.focus.sessions.map((i) => i.id)).toEqual(['f-day', 'f-late']);
+      }
+
+      // TM-83: records.query semesters aligns week 1 start to Sunday 2026-12-06
+      const rqTool = readTools.find((t) => t.definition.name === 'records.query')!;
+      const semRes = await rqTool.execute(
+        { collection: 'semesters', dateRange: { start: '2026-12-06', end: '2026-12-06' } },
+        { runId: 'r3', sessionId: 's3', nowIso: lateNightIso },
+      );
+      expect(semRes.kind).toBe('ok');
+      if (semRes.kind === 'ok') {
+        expect((semRes.data as { total: number }).total).toBe(1);
+      }
+
+      // TM-58: softCommitments pure validTo respects dayStartHour=4
+      const { listSoftCommitmentSummaries } = await import('./memory/softCommitments');
+      const activeCommitments = listSoftCommitmentSummaries({
+        memoryRepo: memRepo,
+        dbData: readDb,
+        nowIso: lateNightIso,
+      });
+      expect(activeCommitments.map((c) => c.memoryId)).toEqual(['sc-ok']);
+
+      // TM-27 consolidator: archives expired soft commitment even though importance === 6
+      const { consolidateOfflineMemories } = await import('./memory/sleepTimeConsolidator');
+      const consRes = consolidateOfflineMemories({
+        dbData: readDb,
+        memoryRepo: memRepo,
+        nowIso: lateNightIso,
+      });
+      expect(consRes.archivedByDecay).toBeGreaterThanOrEqual(1);
+      expect(memRepo.getMemoryItem('sc-exp')?.status).toBe('archived');
+      expect(memRepo.getMemoryItem('sc-ok')?.status).toBe('active');
+
+      // TM-59: inlineMemoryExtractor passes dayStartHour to sourceDate
+      const { extractAndPersistInlineMemories } = await import('./memory/inlineMemoryExtractor');
+      const inlineRes = await extractAndPersistInlineMemories({
+        memoryRepo: memRepo,
+        userInput: '以后叫我阿哲，我每天 23:30 睡觉',
+        sessionId: 's-inline',
+        messageId: 'm-inline',
+        nowIso: lateNightIso,
+        dayStartHour: 4,
+      });
+      expect(inlineRes.extractedCount).toBeGreaterThanOrEqual(1);
+      const extracted = memRepo
+        .searchMemories({ includeExpired: true, limit: 20 })
+        .filter((item) => item.provenance.some((prov) => prov.sourceId === 'm-inline'));
+      expect(extracted.length).toBeGreaterThanOrEqual(1);
+      expect(extracted[0]?.provenance[0]?.sourceDate).toBe('2026-12-19');
+    } finally {
+      memDb.close();
+    }
+
+    // TM-25: resumeAgentLoop uses fresh circadianWindow and buildDynamicTailContext in approvalResolutionNotice
+    const { resumeAgentLoop } = await import('./agent/checkpointLifecycle');
+    const capturedMessages: Array<{ role: string; content: string }> = [];
+    let resumeStatus: 'awaiting_approval' | 'resumed' | 'rejected' | 'expired' = 'awaiting_approval';
+    const cpRecord = {
+      runId: 'run-tm25',
+      sessionId: 'sess-tm25',
+      assistantMessageId: 'asst-tm25',
+      status: 'awaiting_approval' as const,
+      expectedVersions: [],
+      idempotencyKey: null,
+      stateJson: JSON.stringify({
+        inputContext: {
+          sessionId: 'sess-tm25',
+          assistantMessageId: 'asst-tm25',
+          input: '删除旧记录',
+          nowIso: '2026-12-19T23:30:00+08:00',
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'late_night',
+        },
+        messagesBeforePausedTools: [{ role: 'user', content: '删除旧记录' }],
+        pausedAssistantMessage: {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'tc-25', name: 'water.softDeleteIntake', argumentsRaw: '{}' }],
+        },
+        alreadyExecutedToolMessages: [],
+        pendingActions: [{
+          toolCallId: 'tc-25',
+          toolName: 'water.softDeleteIntake',
+          riskTier: 'tier_b',
+          summary: '删除饮水',
+          args: {},
+          expectedVersions: [],
+        }],
+        step: 1,
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+      }),
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      createdAt: '2026-12-19T23:30:00+08:00',
+      updatedAt: '2026-12-19T23:30:00+08:00',
+    };
+    const fakeAdapter = {
+      presetKind: 'deepseek' as const,
+      runAgentStep: async (req: { messages: Array<{ role: string; content: string }> }) => {
+        capturedMessages.push(...req.messages);
+        return {
+          text: '已取消。',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { promptTokens: 1, completionTokens: 1, cachedInputTokens: 0 },
+        };
+      },
+    };
+    const fakeRegistry = { get: () => fakeAdapter };
+    const resumed = await resumeAgentLoop(
+      {
+        runId: 'run-tm25',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        approvedToolCallIds: [],
+        nowIso: '2026-12-20T07:30:00+08:00',
+      },
+      {
+        apiKey: 'sk-test-only',
+        registry: fakeRegistry as never,
+        toolBus: createAgentToolRegistry([]),
+        pendingRunRepo: {
+          expireStaleRuns: () => 0,
+          getPendingRun: () => ({ ...cpRecord, status: resumeStatus }),
+          savePendingRun: () => cpRecord,
+          listPendingRuns: () => [],
+          transitionRunStatus: (_id: string, from: string, to: 'awaiting_approval' | 'resumed' | 'rejected' | 'expired') => {
+            if (resumeStatus !== from) return { transitioned: false, reason: 'status_mismatch' as const };
+            resumeStatus = to;
+            return { transitioned: true, run: { ...cpRecord, status: to } };
+          },
+          purgeExpiredRuns: () => 0,
+        } as never,
+        dayStartHour: 4,
+        startOfWeek: 0,
+      },
+    );
+    expect(resumed.circadianWindow).toBe('early_morning');
+    const noticeMsg = capturedMessages.find((m) => m.role === 'user' && m.content.includes('[系统审批状态]'));
+    expect(noticeMsg?.content).toContain('[动态运行上下文]');
+    expect(noticeMsg?.content).toContain('逻辑今日: 2026-12-20');
+    expect(noticeMsg?.content).toContain('下周日历:');
+    expect(noticeMsg?.content).toContain('early_morning');
   });
 });

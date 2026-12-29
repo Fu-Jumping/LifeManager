@@ -148,6 +148,23 @@ const FIRST_TURN_ACK_ONLY_PATTERN =
 const TIMEZONE_SUFFIX_PATTERN = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
+export const DYNAMIC_CONTEXT_FIELD_LABELS = [
+  '当前时间',
+  '本地时间',
+  '逻辑今日',
+  '本周区间',
+  '本周日历',
+  '下周日历',
+  '昼夜时段',
+  '情绪状态',
+  '当前视图路由',
+  '选中日期',
+  '选中任务ID',
+  '选中笔记路径',
+  '选中日期范围',
+  '视图附加状态',
+] as const;
+
 const extractLocalOrIsoHour = (nowIso?: string): number => {
   if (typeof nowIso === 'string' && nowIso.trim().length > 0) {
     const trimmed = nowIso.trim();
@@ -202,6 +219,14 @@ const safeDateToIsoDate = (dt: Date, fallback: string): string => {
   } catch {
     return fallback;
   }
+};
+
+const addCalendarDaysUtc = (isoDate: string, deltaDays: number): string => {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return isoDate;
+  }
+  return safeDateToIsoDate(new Date(Date.UTC(year, month - 1, day + deltaDays)), isoDate);
 };
 
 const computeWeekBounds = (logicalToday: string, startOfWeek: 0 | 1): { start: string; end: string } => {
@@ -478,6 +503,11 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
   const { localDateTime, weekdayLabel, timeZone, dateObj } = formatLocalDateTimeSummary(nowIso);
   const logicalToday = formatLocalDateFromIso(dateObj, dayStartHour);
   const weekBounds = computeWeekBounds(logicalToday, startOfWeek);
+  const nextWeekStart = addCalendarDaysUtc(weekBounds.start, 7);
+  const isSundayStartToday = startOfWeek === 0 && logicalToday === weekBounds.start;
+  const nextWeekHint = isSundayStartToday
+    ? `（本周以周日起始且今日为周日，口语「下周一」常指明日 ${addCalendarDaysUtc(logicalToday, 1)}）`
+    : '';
 
   const lines = [
     '[动态运行上下文]',
@@ -486,6 +516,7 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
     `- 逻辑今日: ${logicalToday} (换日点 ${String(dayStartHour).padStart(2, '0')}:00)`,
     `- 本周区间: ${weekBounds.start} ~ ${weekBounds.end} (周起始: ${startOfWeek === 0 ? '周日' : '周一'})`,
     `- 本周日历: ${formatWeekCalendarStrip(weekBounds.start, logicalToday)}`,
+    `- 下周日历: ${formatWeekCalendarStrip(nextWeekStart, logicalToday)}${nextWeekHint}`,
     `- 昼夜时段: ${circadianWindow} (${CIRCADIAN_WINDOW_LABELS[circadianWindow]})`,
     `- 情绪状态: ${emotionLevel}`,
   ];

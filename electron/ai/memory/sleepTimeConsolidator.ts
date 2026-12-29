@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
+import {
+  buildLocalDate,
+  formatLocalDateFromIso,
+  formatLogicalDate,
+} from '../../../src/utils/logicalDate';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import type { DBData } from '../../../src/types';
 import type { MemoryConsolidationResult } from '../../../src/types/aiMemory';
@@ -1193,8 +1197,9 @@ export const consolidateOfflineMemories = (
       if (isSuppressedByRecentForget(cluster, lastConfirmedDate)) {
         continue;
       }
-      const validFrom = `${sortedDates[0]!}T00:00:00.000Z`;
-      const lastConfirmedAt = `${lastConfirmedDate}T00:00:00.000Z`;
+      const validFrom = sortedDates[0]!;
+      const [lcYear, lcMonth, lcDay] = lastConfirmedDate.split('-').map(Number);
+      const lastConfirmedAt = buildLocalDate(lcYear!, lcMonth! - 1, lcDay!, 12, 0, 0, 0).toISOString();
       const confidence = Math.min(0.95, 0.65 + sortedDates.length * 0.06);
       const provenances = [...cluster.provenances.values()];
 
@@ -1348,9 +1353,65 @@ export const consolidateOfflineMemories = (
     activeMemories = [];
   }
 
+  // 软承诺到期自动归档（防止默认 importance=6 豁免艾宾浩斯衰减而永久滞留）
+  const archivedSoftCommitmentIds = new Set<string>();
+  if (!isAborted()) {
+    const dayStartHour = input.dbData?.settings?.schedule?.dayStartHour;
+    const logicalToday = formatLogicalDate(nowIso, dayStartHour) || formatLogicalDate(undefined, dayStartHour);
+    try {
+      const activeCommitments = input.memoryRepo.searchMemories({
+        domains: ['soft_commitment'],
+        includeArchived: false,
+        includeInvalidated: false,
+        includeExcluded: true,
+        includeLocalOnly: true,
+        includeExpired: true,
+        touchLastAccessed: false,
+        limit: 100,
+        nowIso,
+        dayStartHour,
+      });
+      for (const item of activeCommitments) {
+        if (isAborted()) {
+          break;
+        }
+        if (item.status !== 'active' || item.invalidAt !== null || !item.validTo) {
+          continue;
+        }
+        const trimmedValidTo = item.validTo.trim();
+        if (!trimmedValidTo) {
+          continue;
+        }
+        const isExpired = /^\d{4}-\d{2}-\d{2}$/.test(trimmedValidTo)
+          ? logicalToday > trimmedValidTo
+          : (() => {
+              const endMs = Date.parse(trimmedValidTo);
+              return Number.isFinite(endMs) && endMs < nowMs;
+            })();
+        if (isExpired) {
+          const archived = input.memoryRepo.updateMemoryItem(item.id, {
+            status: 'archived',
+            actor: 'ai',
+            reason: 'Soft commitment validTo expired archival',
+            nowIso,
+          });
+          if (archived) {
+            archivedSoftCommitmentIds.add(item.id);
+            archivedByDecay += 1;
+          }
+        }
+      }
+    } catch (error) {
+      console.error('[MemoryConsolidator] Failed to archive expired soft commitments:', error);
+    }
+  }
+
   for (const item of activeMemories) {
     if (isAborted()) {
       break;
+    }
+    if (archivedSoftCommitmentIds.has(item.id)) {
+      continue;
     }
     if (item.status !== 'active' || item.invalidAt !== null) {
       continue;

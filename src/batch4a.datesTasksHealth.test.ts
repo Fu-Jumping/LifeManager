@@ -29,7 +29,8 @@ describe('Batch 4A regression checks (LM-128..LM-146)', () => {
     expect(checkTimeConflict('10:30', '10:30', existing)).toEqual([]);
     expect(checkTimeConflict('12:00', '13:00', existing)).toEqual([]);
     expect(checkTimeConflict('24:00', '24:00', existing)).toEqual([]);
-    expect(checkTimeConflict('00:15', '00:45', existing)).toEqual([]);
+    // TM-70: 跨午夜记录 23:00–01:00 与次日凌晨 00:15–00:45 正确识别为时间冲突
+    expect(checkTimeConflict('00:15', '00:45', existing).map((x) => x.id)).toEqual(['overnight']);
     expect(checkTimeConflict('10:15', '10:45', existing).map((x) => x.id)).toEqual(['normal']);
   });
 

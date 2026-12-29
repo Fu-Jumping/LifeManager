@@ -655,7 +655,9 @@ describe('L1 Offline Empty-DB Lifecycle & Protocol Gate (13 suites)', () => {
     });
     expect(actRes.kind).toBe('ok');
     expect(h.getDb().tasks[0]?.scene).toBeTruthy();
-    expect(h.getDb().tasks[0]?.startDate).toBe(ANCHOR_DATE);
+    // TM-19: reflectionLetter.act 行动任务 planDate/startDate 对齐 resolveReflectionActionPlanDate(weekEnd) = weekEnd + 1 天
+    expect(h.getDb().tasks[0]?.startDate).toBe('2026-12-28');
+    expect(h.getDb().tasks[0]?.planDate).toBe('2026-12-28');
   });
 
   it('L1-11 Notes filesystem lifecycle: empty dir -> create_dir -> create_note -> meta_set -> soft_delete -> restore + FTS & meta', async () => {

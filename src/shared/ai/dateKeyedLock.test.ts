@@ -52,4 +52,14 @@ describe('dateKeyedLock (AI-118 / AI-054)', () => {
       expect(EXTRA_PROTECTED_IDENTITY_ARG_KEYS.has(key), key).toBe(true);
     }
   });
+
+  it('TM-28: locks habitRecords collection, habitRecord.soft_delete, and habit.checkIn date args', () => {
+    expect(DATE_KEYED_ENTITY_COLLECTIONS.has('habitRecords')).toBe(true);
+    expect(isDateKeyedToolOrCollection('habitRecord.soft_delete')).toBe(true);
+    expect(isDateKeyedToolOrCollection('habit.checkIn')).toBe(true);
+    expect(isDateKeyedArgLocked('habitRecord.soft_delete', 'date')).toBe(true);
+    expect(isDateKeyedArgLocked('habit.checkIn', 'date')).toBe(true);
+    expect(isDateKeyedArgLocked('custom.habit_tool', 'date', [{ collection: 'habitRecords' }])).toBe(true);
+    expect(isDateKeyedArgLocked('habitRecord.soft_delete', 'recordId')).toBe(false);
+  });
 });

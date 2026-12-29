@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { describe, expect, it, vi } from 'vitest';
 import CalendarLeftRail from './components/CalendarLeftRail';
-import type { Course, Task } from '../../types';
+import type { Course, Semester, Task } from '../../types';
 
 const courses = [
   {

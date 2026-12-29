@@ -1,3 +1,5 @@
+import { resolveLogicalDate } from '../../utils/logicalDate';
+
 export type AIQuickTaskModeId =
   | 'weekly-reflection'
   | 'academic-coaching'
@@ -209,9 +211,13 @@ const pickWelcomeModes = (
  * 按当前本地时段与工作日/周末，生成自然单行问候与场景优先的 4 张欢迎卡片。
  * 所有时段均保留「本周复盘」与「快速记录」，其余两项随晨间排期/晚间日结/午后陪跑动态切换。
  */
-export const getTimeAwareWelcomeConfig = (now: Date = new Date()): TimeAwareWelcomeConfig => {
+export const getTimeAwareWelcomeConfig = (
+  now: Date = new Date(),
+  dayStartHour = 0,
+): TimeAwareWelcomeConfig => {
   const hour = now.getHours();
-  const day = now.getDay();
+  const logicalDate = resolveLogicalDate(now, dayStartHour);
+  const day = logicalDate.isValid() ? logicalDate.day() : now.getDay();
   const isWeekend = day === 0 || day === 6;
 
   if (hour >= 5 && hour < 12) {

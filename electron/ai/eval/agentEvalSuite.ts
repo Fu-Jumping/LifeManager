@@ -2477,7 +2477,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       const sleepMem = memories.find((m) => m.title.includes('入睡') || m.content.includes('23:00'));
       check(Boolean(sleepMem), '跨 3 天日记规律未沉淀为 semantic 记忆');
       check(
-        sleepMem?.validFrom === '2026-12-03T00:00:00.000Z',
+        sleepMem?.validFrom === '2026-12-03',
         `补写日记的 validFrom 应锚定最早事件日 2026-12-03，实际: ${sleepMem?.validFrom}`,
       );
       check(

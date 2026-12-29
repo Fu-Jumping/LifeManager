@@ -24,6 +24,7 @@ import type {
   AIModelRuntimeSettings,
 } from '../../../types/ai';
 import { formatIsoDateLocal } from '../../../utils/dateFormatting';
+import { resolveLogicalDate } from '../../../utils/logicalDate';
 
 export { EVIDENCE_SOURCE_TYPE_LABELS };
 
@@ -137,11 +138,16 @@ export const formatDate = (date: Date): string => formatIsoDateLocal(date);
  * 计算动态欢迎页的昼夜时段与工作日/周末缓存键：
  * 精确匹配 `getTimeAwareWelcomeConfig` 的 5 个时段边界（05/12/14/18/22）与周末判定。
  */
-export const getCircadianWelcomeKey = (now: Date = new Date()): string => {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const weekday = now.getDay();
+export const getCircadianWelcomeKey = (
+  now: Date = new Date(),
+  dayStartHour = 0,
+): string => {
+  const logicalDate = resolveLogicalDate(now, dayStartHour);
+  const effectiveDate = logicalDate.isValid() ? logicalDate : null;
+  const year = effectiveDate ? effectiveDate.year() : now.getFullYear();
+  const month = String((effectiveDate ? effectiveDate.month() : now.getMonth()) + 1).padStart(2, '0');
+  const day = String(effectiveDate ? effectiveDate.date() : now.getDate()).padStart(2, '0');
+  const weekday = effectiveDate ? effectiveDate.day() : now.getDay();
   const isWeekend = weekday === 0 || weekday === 6 ? 1 : 0;
   const hour = now.getHours();
   let band: 'morning' | 'midday' | 'afternoon' | 'evening' | 'night';

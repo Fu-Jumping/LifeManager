@@ -127,6 +127,20 @@ const recordDraftScopeMutation = (
 const createIncognitoAIChatSessionId = (): string =>
   `${INCOGNITO_CHAT_SESSION_ID_PREFIX}${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
+const stripEntryActiveDate = (
+  context: AIAssistantEntryContext | null | undefined,
+): AIAssistantEntryContext | null => {
+  if (!context) {
+    return null;
+  }
+  if (!context.activeDate) {
+    return { ...context };
+  }
+  const next: AIAssistantEntryContext = { ...context };
+  delete next.activeDate;
+  return next;
+};
+
 export interface SessionStoreBridgeCallbacks {
   isTurnBusy: () => boolean;
   setPendingRuns: (runs: AgentPendingRunSummary[]) => void;
@@ -613,6 +627,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     prevGlobalModel: options.normalizedModel,
     prevProviderPreset: options.providerPreset,
     prevSettingsLoaded: options.settingsLoaded,
+    lastObservedLogicalToday: options.logicalToday || formatLogicalDate(new Date(), options.dayStartHour),
     surfaceActivationMounted: false,
     hasHydratedScope: null as string | null,
     pendingHydrateAfterTurn: false,
@@ -730,33 +745,49 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     [],
   );
 
-  // 1. 逻辑日期跟踪（无入口日期跟随逻辑今天，有入口日期保持冻结）+ 抽屉自动收起右栏。
+  // 1. 逻辑日期跟踪（跨逻辑日自动解除过期的入口 activeDate 冻结，避免跨午夜/dayStartHour 后仍写入旧日期）+ 抽屉自动收起右栏。
   useEffect(() => {
     if (isDrawerSurface) {
       dispatch({ type: 'CLOSE_INSPECTOR' });
     }
-    const entryDate = activeEntryContext?.activeDate;
-    if (entryDate) {
-      dispatch({
-        type: 'SET_RESOLVED_ACTIVE_DATE',
-        date: resolveWellnessActiveDate(
-          entryDate,
-          formatLogicalDate(new Date(), options.dayStartHour),
-        ),
-      });
-      return undefined;
-    }
+    const lc = lifecycleRef.current;
+    const syncLogicalDay = (nextToday: string) => {
+      if (!nextToday) {
+        return;
+      }
+      const prevToday = lc.lastObservedLogicalToday;
+      lc.lastObservedLogicalToday = nextToday;
+      const currentEntry = latestRef.current.activeEntryContext;
+      const currentEntryDate = currentEntry?.activeDate;
+      // 仅在逻辑日向前推进（跨午夜/dayStartHour）时解除旧入口日期冻结；
+      // 凌晨加载 dayStartHour 导致逻辑日回退一天时，不误删显式入口日期。
+      const rolledForward = Boolean(prevToday && nextToday > prevToday);
+      if (currentEntryDate && rolledForward) {
+        dispatch({
+          type: 'SET_WORKING_ENTRY_CONTEXT',
+          context: stripEntryActiveDate(currentEntry),
+        });
+        dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: nextToday });
+        return;
+      }
+      if (currentEntryDate) {
+        dispatch({
+          type: 'SET_RESOLVED_ACTIVE_DATE',
+          date: resolveWellnessActiveDate(currentEntryDate, nextToday),
+        });
+        return;
+      }
+      dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: nextToday });
+    };
+
+    const initialToday = options.logicalToday || formatLogicalDate(new Date(), options.dayStartHour);
+    syncLogicalDay(initialToday);
     if (options.logicalToday) {
-      dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: options.logicalToday });
       return undefined;
     }
     const syncToToday = () => {
-      dispatch({
-        type: 'SET_RESOLVED_ACTIVE_DATE',
-        date: formatLogicalDate(new Date(), options.dayStartHour),
-      });
+      syncLogicalDay(formatLogicalDate(new Date(), options.dayStartHour));
     };
-    syncToToday();
     const intervalId = window.setInterval(syncToToday, 60_000);
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -2492,6 +2523,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     if (isTurnBusy()) {
       return;
     }
+    const latestLogicalToday = cur.options.logicalToday || formatLogicalDate(new Date(), cur.options.dayStartHour);
+    const workingEntry = cur.activeEntryContext;
+    const hasExpiredEntryDate = Boolean(
+      latestLogicalToday
+      && workingEntry?.activeDate
+      && workingEntry.activeDate < latestLogicalToday,
+    );
+    const nextActiveDate = hasExpiredEntryDate ? latestLogicalToday : cur.effectiveActiveDate;
     if (cur.state.incognito) {
       if (cur.state.messages.length === 0 && !cur.state.incognitoPinStreamLayout) {
         return;
@@ -2500,10 +2539,17 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.sessionLoadSeq += 1;
       cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
+      if (hasExpiredEntryDate && workingEntry) {
+        dispatch({
+          type: 'SET_WORKING_ENTRY_CONTEXT',
+          context: stripEntryActiveDate(workingEntry),
+        });
+        dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: latestLogicalToday });
+      }
       const nextIncognitoSession = createTransientAIChatSession({
         id: createIncognitoAIChatSessionId(),
         topicKey: cur.chatTopicKey,
-        activeDate: cur.effectiveActiveDate,
+        activeDate: nextActiveDate,
         runtimeSettings: {
           ...cur.chatRuntimeSettings,
           ...(cur.options.normalizedModel ? { model: cur.options.normalizedModel } : {}),
@@ -2563,10 +2609,17 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         }
       }
     }
+    if (hasExpiredEntryDate && workingEntry) {
+      dispatch({
+        type: 'SET_WORKING_ENTRY_CONTEXT',
+        context: stripEntryActiveDate(workingEntry),
+      });
+      dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: latestLogicalToday });
+    }
     const nextSession = createTransientAIChatSession({
       id: createEphemeralAIChatSessionId(cur.chatTopicKey),
       topicKey: cur.chatTopicKey,
-      activeDate: cur.effectiveActiveDate,
+      activeDate: nextActiveDate,
       runtimeSettings: {
         ...cur.chatRuntimeSettings,
         ...(cur.options.normalizedModel ? { model: cur.options.normalizedModel } : {}),

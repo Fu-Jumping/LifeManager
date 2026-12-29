@@ -1,10 +1,13 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { MemoryCenterModal } from './AIAssistant/MemoryCenterModal';
 import { useAIMemoryCenter } from '../pages/AIAssistant/hooks/useAIMemoryCenter';
+import { DB_UPDATED_EVENT } from '../services/dbEvents';
+import { readSettingsSnapshot } from '../services/settingsSnapshot';
 
 export interface AppMemoryCenterHostProps {
   open: boolean;
   onClose: () => void;
+  dayStartHour?: number;
   onError?: (message: string) => void;
 }
 
@@ -14,8 +17,45 @@ export interface AppMemoryCenterHostProps {
 const AppMemoryCenterHost: React.FC<AppMemoryCenterHostProps> = ({
   open,
   onClose,
+  dayStartHour,
   onError,
 }) => {
+  const [resolvedDayStartHour, setResolvedDayStartHour] = useState<number>(dayStartHour ?? 0);
+
+  useEffect(() => {
+    if (typeof dayStartHour === 'number') {
+      setResolvedDayStartHour(dayStartHour);
+      return undefined;
+    }
+    if (!open) {
+      return undefined;
+    }
+    let cancelled = false;
+    const syncDayStartHour = () => {
+      void readSettingsSnapshot()
+        .then((settings) => {
+          if (!cancelled) {
+            setResolvedDayStartHour(settings.schedule?.dayStartHour ?? 0);
+          }
+        })
+        .catch(() => {
+          // 设置读取失败时保持当前值（默认 0）
+        });
+    };
+    syncDayStartHour();
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string } | undefined>).detail;
+      if (!detail?.key || detail.key === 'settings' || detail.key === 'all') {
+        syncDayStartHour();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    };
+  }, [dayStartHour, open]);
+
   const handleError = useCallback(
     (msg: string) => {
       onError?.(msg);
@@ -33,6 +73,7 @@ const AppMemoryCenterHost: React.FC<AppMemoryCenterHostProps> = ({
       open={open}
       onClose={onClose}
       stackLevel={1}
+      dayStartHour={dayStartHour ?? resolvedDayStartHour}
       memorySnapshot={memoryCenter.memorySnapshot}
       memoryLoading={memoryCenter.memoryLoading}
       onRefreshMemory={memoryCenter.refreshMemory}

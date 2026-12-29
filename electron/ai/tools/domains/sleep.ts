@@ -40,12 +40,12 @@ export const createSleepWriteTools = (
 
   const sleepUpsertTool = buildWriteTool({
     name: 'sleep.upsert',
-    description: '记录或更新睡眠（新建需明确入睡/起床时刻或非空 naps；quality 1-5 星；更新保留未传字段）',
+    description: '记录或更新睡眠，按醒来日期归属（昨夜睡眠记在今天；新建需明确入睡/起床时刻或非空 naps；quality 1-5 星；更新保留未传字段）',
     label: '记录/更新睡眠',
     defaultRiskTier: 'tier_a',
     acceptedArgAliases: ['bedtime', 'waketime', 'note'],
     parameters: buildObjectSchema([], {
-      date: { type: 'string' },
+      date: { type: 'string', description: '按醒来日期归属（YYYY-MM-DD，昨夜睡眠记在今天）' },
       bedTime: { type: 'string' },
       wakeTime: { type: 'string' },
       quality: { type: 'number', description: '1-5 星制（支持 11-100 百分制自动换算）' },
@@ -536,14 +536,14 @@ export const createSleepWriteTools = (
 
   const sleepBatchUpsertTool = buildWriteTool({
     name: 'sleep.batch_upsert',
-    description: '批量保存多条睡眠记录',
+    description: '批量保存多条睡眠记录（每条按醒来日期归属，昨夜睡眠记在今天）',
     label: '批量保存睡眠记录',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['records'], {
       records: {
         type: 'array',
         items: buildObjectSchema(['date', 'bedTime', 'wakeTime'], {
-          date: { type: 'string' },
+          date: { type: 'string', description: '按醒来日期归属（YYYY-MM-DD，昨夜睡眠记在今天）' },
           bedTime: { type: 'string' },
           wakeTime: { type: 'string' },
           quality: { type: 'number' },

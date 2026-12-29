@@ -19,6 +19,7 @@ export interface MemoryCenterModalProps {
   memorySnapshot?: AgentMemoryCenterSnapshot | null;
   memoryLoading?: boolean;
   incognito?: boolean;
+  dayStartHour?: number;
   legacyMemoryContent?: ReactNode;
   onRefreshMemory?: () => void | Promise<void>;
   onConsolidateMemory?: () => void | Promise<void>;
@@ -39,6 +40,7 @@ export const MemoryCenterModal = ({
   memorySnapshot,
   memoryLoading,
   incognito,
+  dayStartHour,
   legacyMemoryContent,
   onRefreshMemory,
   onConsolidateMemory,
@@ -74,6 +76,7 @@ export const MemoryCenterModal = ({
             snapshot={memorySnapshot ?? null}
             loading={memoryLoading}
             incognito={incognito}
+            dayStartHour={dayStartHour}
             onRefresh={onRefreshMemory}
             onConsolidate={onConsolidateMemory}
             consolidating={consolidatingMemory}

@@ -231,7 +231,7 @@ const isOptionalMaxSteps = (value: unknown): boolean =>
   value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 30);
 
 const isOptionalDayStartHour = (value: unknown): boolean =>
-  value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 23);
+  value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 12);
 
 const isOptionalActiveViewContext = (value: unknown): boolean => {
   if (value === undefined) return true;
