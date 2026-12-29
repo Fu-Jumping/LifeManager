@@ -45,6 +45,7 @@ export const createProviderSafetyTagStreamFilter = (): {
   let emittedVisible = false;
   let activeFenceChar: '`' | '~' | null = null;
   let activeFenceLength = 0;
+  let inlineBacktickLength = 0;
   let atLineStart = true;
 
   const updateLineStart = (text: string): void => {
@@ -142,8 +143,73 @@ export const createProviderSafetyTagStreamFilter = (): {
         break;
       }
 
+      if (inlineBacktickLength > 0) {
+        const tickIdx = buf.indexOf('`');
+        const blankLineIdx = buf.indexOf('\n\n');
+        if (blankLineIdx >= 0 && (tickIdx < 0 || blankLineIdx < tickIdx)) {
+          const safe = buf.slice(0, blankLineIdx + 2);
+          buf = buf.slice(blankLineIdx + 2);
+          inlineBacktickLength = 0;
+          out += emitVisible(safe);
+          continue;
+        }
+        if (tickIdx < 0) {
+          out += emitVisible(buf);
+          buf = '';
+          break;
+        }
+        if (tickIdx > 0) {
+          const beforeTick = buf.slice(0, tickIdx);
+          buf = buf.slice(tickIdx);
+          out += emitVisible(beforeTick);
+          continue;
+        }
+        let runEnd = 0;
+        while (runEnd < buf.length && buf[runEnd] === '`') {
+          runEnd += 1;
+        }
+        if (runEnd === buf.length && !isFlush) {
+          break;
+        }
+        const run = buf.slice(0, runEnd);
+        buf = buf.slice(runEnd);
+        if (runEnd === inlineBacktickLength) {
+          inlineBacktickLength = 0;
+        }
+        out += emitVisible(run);
+        continue;
+      }
+
       const openMatch = DS_SAFETY_OPEN_RE.exec(buf);
       const nlIdx = buf.indexOf('\n');
+      const tickIdx = buf.indexOf('`');
+      const earliestSpecial = Math.min(
+        openMatch ? openMatch.index : Number.POSITIVE_INFINITY,
+        nlIdx >= 0 ? nlIdx : Number.POSITIVE_INFINITY,
+        tickIdx >= 0 ? tickIdx : Number.POSITIVE_INFINITY,
+      );
+
+      if (tickIdx >= 0 && tickIdx === earliestSpecial) {
+        if (tickIdx > 0) {
+          const beforeTick = buf.slice(0, tickIdx);
+          buf = buf.slice(tickIdx);
+          out += emitVisible(beforeTick);
+          continue;
+        }
+        let runEnd = 0;
+        while (runEnd < buf.length && buf[runEnd] === '`') {
+          runEnd += 1;
+        }
+        if (runEnd === buf.length && !isFlush) {
+          break;
+        }
+        const run = buf.slice(0, runEnd);
+        buf = buf.slice(runEnd);
+        inlineBacktickLength = runEnd;
+        out += emitVisible(run);
+        continue;
+      }
+
       if (nlIdx >= 0 && (!openMatch || nlIdx < openMatch.index)) {
         const lineWithNl = buf.slice(0, nlIdx + 1);
         buf = buf.slice(nlIdx + 1);

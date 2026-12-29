@@ -14,6 +14,7 @@ import type {
   AgentUndoInput,
   AgentUndoResult,
 } from '../../src/types/aiAgent';
+import * as dbModule from '../db';
 import {
   getDBGenerationSnapshot,
   getMainDB,
@@ -26,7 +27,10 @@ import {
   hasFtsRecordsRebuildPending,
 } from '../storage/schema';
 import { isAttachedRefsBlockedByPermissions } from '../../src/shared/ai/permissionGuards';
-import { formatSkillDisplayName } from '../../src/shared/ai/userFacingCopy';
+import {
+  formatSkillDisplayName,
+  toUserFriendlyErrorMessage,
+} from '../../src/shared/ai/userFacingCopy';
 import { ensureRootExists, isNotesFtsInitialized } from '../notes';
 import type { FocusFloatingWindowManager } from '../focusFloatingWindow';
 import type { FocusSessionRuntime } from '../focusSessionRuntime';
@@ -145,6 +149,8 @@ export interface CreateAIAgentServiceDeps {
   onJournalMutated?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
   onNotesMutated?: () => void;
   syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
+  /** 可选外部 AI 写租约检查函数，用于在长耗时模型返回后写入前二次复核。 */
+  checkExternalWriteLease?: (channel: string) => void;
   generateReflectionLetter?: (input: {
     weekStart?: string;
     weekEnd?: string;
@@ -215,13 +221,22 @@ interface ActiveRunState {
 
 interface SqliteReposBundle {
   sqliteDb: Database.Database | null;
-  ftsRepo: FtsIndexRepository | null;
-  memoryRepo: AgentMemoryRepository | null;
-  pendingRunRepo: AgentPendingRunRepository | null;
-  idempotencyRepo: AgentIdempotencyRepository;
-  toolBus: AgentToolBus;
+  getFtsRepo: () => FtsIndexRepository | null;
+  getMemoryRepo: () => AgentMemoryRepository | null;
+  getPendingRunRepo: () => AgentPendingRunRepository | null;
+  getIdempotencyRepo: () => AgentIdempotencyRepository;
+  getToolBus: () => AgentToolBus;
   webSearchService: AIWebSearchService | null;
 }
+
+const isBackupOperationInFlightSafe = (): boolean => {
+  try {
+    const fn = dbModule.isBackupOperationInFlight;
+    return typeof fn === 'function' ? Boolean(fn()) : false;
+  } catch {
+    return false;
+  }
+};
 
 const parsePendingActionsFromStateJson = (stateJson: string): AgentPendingActionDraft[] => {
   try {
@@ -507,7 +522,13 @@ export const createAIAgentService = (
   const getApiKey = deps.getApiKey ?? (() => getAiSecretStore().readApiKey());
   const now = deps.now ?? (() => new Date().toISOString());
   const emitDelta = deps.onStreamDelta ?? sendAIStreamDelta;
-  const skillCatalog = loadSkillCatalog(deps.skillsRoot);
+  let skillCatalog: ReturnType<typeof loadSkillCatalog>;
+  try {
+    skillCatalog = loadSkillCatalog(deps.skillsRoot);
+  } catch (error) {
+    console.error('[AgentRuntime] Failed to load skill catalog, falling back to empty catalog:', error);
+    skillCatalog = { rootDir: deps.skillsRoot ?? '', skills: [], byName: new Map() };
+  }
   const level1SkillsIndexPrompt = buildLevel1SkillsIndexPrompt(skillCatalog);
   const defaultSystemPrompt = level1SkillsIndexPrompt
     ? `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n${level1SkillsIndexPrompt}`
@@ -587,213 +608,320 @@ export const createAIAgentService = (
 
   let cachedBundle: SqliteReposBundle | null = null;
 
+  const isWriteBlockedNow = (channel: string): boolean => {
+    if (isBackupOperationInFlightSafe()) {
+      return true;
+    }
+    try {
+      deps.checkExternalWriteLease?.(channel);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
   const ensureReposBundle = (): SqliteReposBundle => {
-    const rawSqliteDb = getSqliteDatabase();
+    let rawSqliteDb: Database.Database | null = null;
+    try {
+      rawSqliteDb = getSqliteDatabase();
+    } catch (error) {
+      console.error('[AgentRuntime] Failed to access SQLite handle:', error);
+      rawSqliteDb = null;
+    }
     const sqliteDb = rawSqliteDb && rawSqliteDb.open !== false ? rawSqliteDb : null;
     if (cachedBundle && cachedBundle.sqliteDb === sqliteDb) {
       return cachedBundle;
     }
 
-    const ftsRepo = sqliteDb ? getSharedFtsIndexRepository(sqliteDb) : null;
-    const memoryRepo = sqliteDb ? createAgentMemoryRepository(sqliteDb) : null;
-    const pendingRunRepo = sqliteDb ? createAgentPendingRunRepository(sqliteDb) : null;
-    const idempotencyRepo = sqliteDb
-      ? createAgentIdempotencyRepository(sqliteDb)
-      : createInMemoryAgentIdempotencyRepository();
-    const webSearchService =
-      deps.webSearch !== undefined ? deps.webSearch : getAIWebSearchService();
-
-    const readTools = createReadTools({
-      getSnapshot,
-      ftsRepo,
-      memoryRepo,
-      webSearch: webSearchService,
-      getLiveFocusSnapshot:
-        deps.getLiveFocusSnapshot
-        ?? (deps.focusRuntime ? () => deps.focusRuntime!.getSnapshot() : undefined),
-      now,
-    });
-
-    const memoryTools = createMemoryTools({
-      memoryRepo,
-      getSnapshot,
-      isBarnumStatement: isBarnumOrVagueStatement,
-    });
-
-    const notesTools = createNotesTools({
-      getNotesRoot: resolveNotesRoot,
-      ftsRepo,
-      isNotesFtsInitialized,
-      now,
-      onNotesMutated: deps.onNotesMutated,
-    });
-
-    const focusControlTools = createFocusControlTools({
-      focusRuntime: deps.focusRuntime,
-      focusFloatingManager: deps.focusFloatingManager,
-      getFocusFloatingManager: deps.getFocusFloatingManager,
-      getSnapshot,
-      checkFocusLockGate: deps.checkFocusLockGate,
-    });
-
-    const signatureTools = createSignatureTools({ getSnapshot, now });
-
-    const skillTools = createSkillTools({
-      catalog: skillCatalog,
-      getRunSkillState: (runId) => ensureActiveRunState(runId).skillState,
-      getEmotionLevel: (runId) => activeRuns.get(runId)?.skillState.emotionLevel,
-      hasExplicitWriteRequest: (runId) => activeRuns.get(runId)?.explicitWrite === true,
-      // 取消跨轮省略 skills.load 正文：历史消息不包含前轮工具返回的技能全文，始终返回完整规程。
-      wasSkillBodyInjectedInSession: () => false,
-      onSkillLoaded: (runId, summary) => {
-        emitDelta(runId, {
-          kind: 'skill-loaded',
-          payload: JSON.stringify({
-            name: summary.name,
-            title: formatSkillDisplayName(summary.name),
-            category: summary.category,
-            composability: summary.composability,
-            references: summary.references,
-          }),
-        });
-      },
-    });
-
-    const writeTools = createWriteTools({
-      getSnapshot,
-      mutateDB: async (mutator) => await mutateDB(mutator),
-      now,
-      createId: deps.createId,
-      hasExecutedIdempotencyKey: (key) =>
-        idempotencyRepo.hasKey(key, now()) || ephemeralIdempotencyRepo.hasKey(key, now()),
-      onJournalMutated: deps.onJournalMutated,
-      generateReflectionLetter: deps.generateReflectionLetter,
-    });
-
-    const isIncognitoContext = (ctx: { runId: string; incognito?: boolean }): boolean =>
-      ctx.incognito === true
-      || activeRuns.get(ctx.runId)?.incognito === true
-      || ephemeralPendingRuns.has(ctx.runId);
-
-    const recordCommittedExecution = (ctx: {
-      runId: string;
-      incognito?: boolean;
-      currentToolCallId?: string;
-      idempotencyKey?: string;
-      approvedToolCallIds?: ReadonlySet<string>;
-      approvedIdempotencyKeys?: ReadonlySet<string>;
-    }): void => {
-      const callId = ctx.currentToolCallId?.trim() ?? '';
-      const explicitKey = ctx.idempotencyKey?.trim() ?? '';
-      const approvedByCallId = Boolean(callId && ctx.approvedToolCallIds?.has(callId));
-      const approvedByKey = Boolean(explicitKey && ctx.approvedIdempotencyKeys?.has(explicitKey));
-      if (!approvedByCallId && !approvedByKey) return;
-      const key =
-        explicitKey
-        || (ctx.approvedIdempotencyKeys?.size === 1 ? [...ctx.approvedIdempotencyKeys][0] : '');
-      if (!key) return;
-      const targetRepo = isIncognitoContext(ctx) ? ephemeralIdempotencyRepo : idempotencyRepo;
-      targetRepo.recordKey({ key, runId: ctx.runId, toolCallId: callId || key, nowIso: now() });
-    };
-
-    const checkExplicitIdempotencyReplay = (ctx: {
-      runId: string;
-      incognito?: boolean;
-      idempotencyKey?: string;
-    }) => {
-      const explicitKey = ctx.idempotencyKey?.trim();
-      if (!explicitKey) return null;
-      const currentNow = now();
-      const targetRepo = isIncognitoContext(ctx) ? ephemeralIdempotencyRepo : idempotencyRepo;
-      if (targetRepo.hasKey(explicitKey, currentNow)) {
-        return {
-          kind: 'blocked' as const,
-          code: 'duplicate_idempotency' as const,
-          message: '这项操作刚刚已经执行过了，已自动防止重复保存。',
-          recoverable: false,
-        };
+    let ftsRepoLoaded = false;
+    let ftsRepoCache: FtsIndexRepository | null = null;
+    const getFtsRepo = (): FtsIndexRepository | null => {
+      if (!sqliteDb) return null;
+      if (ftsRepoLoaded) return ftsRepoCache;
+      ftsRepoLoaded = true;
+      try {
+        ftsRepoCache = getSharedFtsIndexRepository(sqliteDb);
+      } catch (error) {
+        console.error('[AgentRuntime] Failed to initialize FTS repository, degrading to no-index mode:', error);
+        ftsRepoCache = null;
       }
-      return null;
+      return ftsRepoCache;
     };
 
-    const wrapWithPersistentIdempotency = (tools: typeof writeTools) =>
-      tools.map((tool) => (
-        tool.readOnly
-          ? tool
-          : {
-              ...tool,
-              execute: async (args: Record<string, unknown>, ctx: Parameters<typeof tool.execute>[1]) => {
-                const duplicateBlocked = checkExplicitIdempotencyReplay(ctx);
-                if (duplicateBlocked) return duplicateBlocked;
-                const outcome = await tool.execute(args, ctx);
-                if (outcome.kind === 'ok') recordCommittedExecution(ctx);
-                return outcome;
-              },
-            }
-      ));
+    let memoryRepoLoaded = false;
+    let memoryRepoCache: AgentMemoryRepository | null = null;
+    const getMemoryRepo = (): AgentMemoryRepository | null => {
+      if (!sqliteDb) return null;
+      if (memoryRepoLoaded) return memoryRepoCache;
+      memoryRepoLoaded = true;
+      try {
+        memoryRepoCache = createAgentMemoryRepository(sqliteDb);
+      } catch (error) {
+        console.error('[AgentRuntime] Failed to initialize memory repository, degrading cleanly:', error);
+        memoryRepoCache = null;
+      }
+      return memoryRepoCache;
+    };
 
-    const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot, () => webSearchService));
-    const wrappedSignatureTools = signatureTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
-    const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools).map((tool) =>
-      wrapToolWithPermissionPolicy(tool, getSnapshot),
-    );
-    const wrappedNotesTools = wrapWithPersistentIdempotency(notesTools).map((tool) =>
-      wrapToolWithPermissionPolicy(tool, getSnapshot),
-    );
-    const wrappedFocusControlTools = wrapWithPersistentIdempotency(focusControlTools).map((tool) =>
-      wrapToolWithPermissionPolicy(tool, getSnapshot),
-    );
+    let pendingRunRepoLoaded = false;
+    let pendingRunRepoCache: AgentPendingRunRepository | null = null;
+    const getPendingRunRepo = (): AgentPendingRunRepository | null => {
+      if (!sqliteDb) return null;
+      if (pendingRunRepoLoaded) return pendingRunRepoCache;
+      pendingRunRepoLoaded = true;
+      try {
+        pendingRunRepoCache = createAgentPendingRunRepository(sqliteDb);
+      } catch (error) {
+        console.error('[AgentRuntime] Failed to initialize pending run repository:', error);
+        pendingRunRepoCache = null;
+      }
+      return pendingRunRepoCache;
+    };
 
-    const wrappedMemoryTools = memoryTools.map((tool) =>
-      wrapToolWithPermissionPolicy(
-        {
-          ...tool,
-          execute: async (args: Record<string, unknown>, ctx: Parameters<typeof tool.execute>[1]) => {
-            const duplicateBlocked = checkExplicitIdempotencyReplay(ctx);
-            if (duplicateBlocked) return duplicateBlocked;
-            const isIncog =
-              ctx.incognito === true
-              || activeRuns.get(ctx.runId)?.incognito === true
-              || ephemeralPendingRuns.has(ctx.runId);
-            const effectiveCtx = isIncog ? { ...ctx, incognito: true } : ctx;
-            const outcome = await tool.execute(args, effectiveCtx);
-            if (outcome.kind === 'ok') recordCommittedExecution(effectiveCtx);
-            return outcome;
-          },
-        },
-        getSnapshot,
-      ),
-    );
-
-    const toolDiscoveryTools = createToolDiscoveryTools({
-      getToolBus: () => toolBus,
-      onLoadExtraDomains: (activeRunId, domains) => {
-        const runState = ensureActiveRunState(activeRunId);
-        for (const domain of domains) {
-          runState.extraToolDomains.add(domain);
-          recordSessionExtraDomain(runState.sessionId, domain, runState.incognito);
+    let idempotencyRepoCache: AgentIdempotencyRepository | null = null;
+    const getIdempotencyRepo = (): AgentIdempotencyRepository => {
+      if (idempotencyRepoCache) return idempotencyRepoCache;
+      if (sqliteDb) {
+        try {
+          idempotencyRepoCache = createAgentIdempotencyRepository(sqliteDb);
+          return idempotencyRepoCache;
+        } catch (error) {
+          console.error('[AgentRuntime] Failed to initialize idempotency repository, falling back to memory:', error);
         }
-      },
-    });
+      }
+      idempotencyRepoCache = createInMemoryAgentIdempotencyRepository();
+      return idempotencyRepoCache;
+    };
 
-    const toolBus = createAgentToolRegistry([
-      ...wrappedReadTools,
-      ...wrappedNotesTools,
-      ...wrappedFocusControlTools,
-      ...wrappedSignatureTools,
-      ...skillTools,
-      ...toolDiscoveryTools,
-      ...wrappedWriteTools,
-      ...wrappedMemoryTools,
-    ]);
+    const webSearchService = (() => {
+      if (deps.webSearch !== undefined) return deps.webSearch;
+      try {
+        return getAIWebSearchService();
+      } catch (error) {
+        console.error('[AgentRuntime] Failed to initialize web search service:', error);
+        return null;
+      }
+    })();
+
+    let toolBusCache: AgentToolBus | null = null;
+    const getToolBus = (): AgentToolBus => {
+      if (toolBusCache) return toolBusCache;
+      const ftsRepo = getFtsRepo();
+      const memoryRepo = getMemoryRepo();
+      const idempotencyRepo = getIdempotencyRepo();
+
+      const readTools = createReadTools({
+        getSnapshot,
+        ftsRepo,
+        memoryRepo,
+        webSearch: webSearchService,
+        getLiveFocusSnapshot:
+          deps.getLiveFocusSnapshot
+          ?? (deps.focusRuntime ? () => deps.focusRuntime!.getSnapshot() : undefined),
+        now,
+      });
+
+      const memoryTools = createMemoryTools({
+        memoryRepo,
+        getSnapshot,
+        isBarnumStatement: isBarnumOrVagueStatement,
+        checkCanWrite: (toolName) => {
+          deps.checkExternalWriteLease?.(`ai:tool:${toolName}`);
+        },
+        shouldAbort: () => isWriteBlockedNow('ai:tool:memory.consolidate'),
+      });
+
+      const notesTools = createNotesTools({
+        getNotesRoot: resolveNotesRoot,
+        ftsRepo,
+        isNotesFtsInitialized,
+        now,
+        onNotesMutated: deps.onNotesMutated,
+      });
+
+      const focusControlTools = createFocusControlTools({
+        focusRuntime: deps.focusRuntime,
+        focusFloatingManager: deps.focusFloatingManager,
+        getFocusFloatingManager: deps.getFocusFloatingManager,
+        getSnapshot,
+        checkFocusLockGate: deps.checkFocusLockGate,
+      });
+
+      const signatureTools = createSignatureTools({ getSnapshot, now });
+
+      const skillTools = createSkillTools({
+        catalog: skillCatalog,
+        getRunSkillState: (runId) => ensureActiveRunState(runId).skillState,
+        getEmotionLevel: (runId) => activeRuns.get(runId)?.skillState.emotionLevel,
+        hasExplicitWriteRequest: (runId) => activeRuns.get(runId)?.explicitWrite === true,
+        // 取消跨轮省略 skills.load 正文：历史消息不包含前轮工具返回的技能全文，始终返回完整规程。
+        wasSkillBodyInjectedInSession: () => false,
+        onSkillLoaded: (runId, summary) => {
+          emitDelta(runId, {
+            kind: 'skill-loaded',
+            payload: JSON.stringify({
+              name: summary.name,
+              title: formatSkillDisplayName(summary.name),
+              category: summary.category,
+              composability: summary.composability,
+              references: summary.references,
+            }),
+          });
+        },
+      });
+
+      const writeTools = createWriteTools({
+        getSnapshot,
+        mutateDB: async (mutator) => await mutateDB(mutator),
+        now,
+        createId: deps.createId,
+        hasExecutedIdempotencyKey: (key) => {
+          try {
+            if (idempotencyRepo.hasKey(key, now())) return true;
+          } catch (error) {
+            console.error('[AgentRuntime] Failed to check persistent idempotency key:', error);
+          }
+          return ephemeralIdempotencyRepo.hasKey(key, now());
+        },
+        onJournalMutated: deps.onJournalMutated,
+        generateReflectionLetter: deps.generateReflectionLetter,
+      });
+
+      const isIncognitoContext = (ctx: { runId: string; incognito?: boolean }): boolean =>
+        ctx.incognito === true
+        || activeRuns.get(ctx.runId)?.incognito === true
+        || ephemeralPendingRuns.has(ctx.runId);
+
+      const recordCommittedExecution = (ctx: {
+        runId: string;
+        incognito?: boolean;
+        currentToolCallId?: string;
+        idempotencyKey?: string;
+        approvedToolCallIds?: ReadonlySet<string>;
+        approvedIdempotencyKeys?: ReadonlySet<string>;
+      }): void => {
+        const callId = ctx.currentToolCallId?.trim() ?? '';
+        const explicitKey = ctx.idempotencyKey?.trim() ?? '';
+        const approvedByCallId = Boolean(callId && ctx.approvedToolCallIds?.has(callId));
+        const approvedByKey = Boolean(explicitKey && ctx.approvedIdempotencyKeys?.has(explicitKey));
+        if (!approvedByCallId && !approvedByKey) return;
+        const key =
+          explicitKey
+          || (ctx.approvedIdempotencyKeys?.size === 1 ? [...ctx.approvedIdempotencyKeys][0] : '');
+        if (!key) return;
+        const targetRepo = isIncognitoContext(ctx) ? ephemeralIdempotencyRepo : idempotencyRepo;
+        try {
+          targetRepo.recordKey({ key, runId: ctx.runId, toolCallId: callId || key, nowIso: now() });
+        } catch (error) {
+          // A-LP-07 / A-SV-03：工具已提交成功后绝不因幂等键落盘失败覆写成功态或丢失 undoToken。
+          console.error('[AgentRuntime] Failed to record idempotency key after committed execution:', error);
+        }
+      };
+
+      const checkExplicitIdempotencyReplay = (ctx: {
+        runId: string;
+        incognito?: boolean;
+        idempotencyKey?: string;
+      }) => {
+        const explicitKey = ctx.idempotencyKey?.trim();
+        if (!explicitKey) return null;
+        const currentNow = now();
+        const targetRepo = isIncognitoContext(ctx) ? ephemeralIdempotencyRepo : idempotencyRepo;
+        try {
+          if (targetRepo.hasKey(explicitKey, currentNow)) {
+            return {
+              kind: 'blocked' as const,
+              code: 'duplicate_idempotency' as const,
+              message: '这项操作刚刚已经执行过了，已自动防止重复保存。',
+              recoverable: false,
+            };
+          }
+        } catch (error) {
+          console.error('[AgentRuntime] Failed to check explicit idempotency replay:', error);
+        }
+        return null;
+      };
+
+      const wrapWithPersistentIdempotency = (tools: typeof writeTools) =>
+        tools.map((tool) => (
+          tool.readOnly
+            ? tool
+            : {
+                ...tool,
+                execute: async (args: Record<string, unknown>, ctx: Parameters<typeof tool.execute>[1]) => {
+                  const duplicateBlocked = checkExplicitIdempotencyReplay(ctx);
+                  if (duplicateBlocked) return duplicateBlocked;
+                  const outcome = await tool.execute(args, ctx);
+                  if (outcome.kind === 'ok') recordCommittedExecution(ctx);
+                  return outcome;
+                },
+              }
+        ));
+
+      const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot, () => webSearchService));
+      const wrappedSignatureTools = signatureTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
+      const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools).map((tool) =>
+        wrapToolWithPermissionPolicy(tool, getSnapshot),
+      );
+      const wrappedNotesTools = wrapWithPersistentIdempotency(notesTools).map((tool) =>
+        wrapToolWithPermissionPolicy(tool, getSnapshot),
+      );
+      const wrappedFocusControlTools = wrapWithPersistentIdempotency(focusControlTools).map((tool) =>
+        wrapToolWithPermissionPolicy(tool, getSnapshot),
+      );
+
+      const wrappedMemoryTools = memoryTools.map((tool) =>
+        wrapToolWithPermissionPolicy(
+          {
+            ...tool,
+            execute: async (args: Record<string, unknown>, ctx: Parameters<typeof tool.execute>[1]) => {
+              const duplicateBlocked = checkExplicitIdempotencyReplay(ctx);
+              if (duplicateBlocked) return duplicateBlocked;
+              const isIncog =
+                ctx.incognito === true
+                || activeRuns.get(ctx.runId)?.incognito === true
+                || ephemeralPendingRuns.has(ctx.runId);
+              const effectiveCtx = isIncog ? { ...ctx, incognito: true } : ctx;
+              const outcome = await tool.execute(args, effectiveCtx);
+              if (outcome.kind === 'ok') recordCommittedExecution(effectiveCtx);
+              return outcome;
+            },
+          },
+          getSnapshot,
+        ),
+      );
+
+      const toolDiscoveryTools = createToolDiscoveryTools({
+        getToolBus: () => getToolBus(),
+        onLoadExtraDomains: (activeRunId, domains) => {
+          const runState = ensureActiveRunState(activeRunId);
+          for (const domain of domains) {
+            runState.extraToolDomains.add(domain);
+            recordSessionExtraDomain(runState.sessionId, domain, runState.incognito);
+          }
+        },
+      });
+
+      toolBusCache = createAgentToolRegistry([
+        ...wrappedReadTools,
+        ...wrappedNotesTools,
+        ...wrappedFocusControlTools,
+        ...wrappedSignatureTools,
+        ...skillTools,
+        ...toolDiscoveryTools,
+        ...wrappedWriteTools,
+        ...wrappedMemoryTools,
+      ]);
+      return toolBusCache;
+    };
 
     cachedBundle = {
       sqliteDb,
-      ftsRepo,
-      memoryRepo,
-      pendingRunRepo,
-      idempotencyRepo,
-      toolBus,
+      getFtsRepo,
+      getMemoryRepo,
+      getPendingRunRepo,
+      getIdempotencyRepo,
+      getToolBus,
       webSearchService,
     };
     return cachedBundle;
@@ -802,7 +930,7 @@ export const createAIAgentService = (
   const occVersionService = createOccVersionService({
     getSnapshot,
     resolveNotesRoot,
-    getMemoryRepo: () => ensureReposBundle().memoryRepo,
+    getMemoryRepo: () => ensureReposBundle().getMemoryRepo(),
   });
 
   const verifyVersionsForResume = occVersionService.verifyForResume;
@@ -810,7 +938,7 @@ export const createAIAgentService = (
   const refreshCustomOccToken = occVersionService.refreshCustomOccToken;
 
   const syncFtsBestEffort = (ftsRepo: FtsIndexRepository | null, sqliteDb: Database.Database | null) => {
-    if (!ftsRepo) return;
+    if (!ftsRepo || isWriteBlockedNow('ai:agent-fts-sync')) return;
     try {
       const snapshot = getSnapshot();
       const pendingRebuild = sqliteDb !== null && hasFtsRecordsRebuildPending(sqliteDb);
@@ -931,7 +1059,12 @@ export const createAIAgentService = (
     }
 
     const resolvedNowIso = input.nowIso ?? now();
-    const scheduleSettings = getSnapshot().settings?.schedule;
+    let scheduleSettings: NonNullable<DBData['settings']>['schedule'] | undefined;
+    try {
+      scheduleSettings = getSnapshot().settings?.schedule;
+    } catch (error) {
+      console.error('[AgentRuntime] Failed to read schedule settings:', error);
+    }
     const effectiveDayStartHour = input.dayStartHour ?? scheduleSettings?.dayStartHour;
     const effectiveStartOfWeek: 0 | 1 = input.startOfWeek ?? (scheduleSettings?.startOfWeek === 0 ? 0 : 1);
     const hasNormalizedHistory = normalizeInputHistory(input.history).length > 0;
@@ -997,7 +1130,11 @@ export const createAIAgentService = (
 
     try {
       const bundle = ensureReposBundle();
-      syncFtsBestEffort(bundle.ftsRepo, bundle.sqliteDb);
+      const ftsRepo = bundle.getFtsRepo();
+      const memoryRepo = bundle.getMemoryRepo();
+      const toolBus = bundle.getToolBus();
+      const pendingRunRepo = bundle.getPendingRunRepo();
+      syncFtsBestEffort(ftsRepo, bundle.sqliteDb);
 
       const requestedExplicitSkill =
         typeof input.explicitSkill === 'string' ? input.explicitSkill.trim() : '';
@@ -1007,20 +1144,24 @@ export const createAIAgentService = (
           : perception.route;
 
       const tailSections: string[] = [];
-      if (!isIncognito && bundle.memoryRepo) {
-        const commitments = listSoftCommitmentSummaries({
-          memoryRepo: bundle.memoryRepo,
-          dbData: getSnapshot(),
-          nowIso: resolvedNowIso,
-          includeLocalOnly: false,
-        });
-        const assembled = buildMemoryTailContext({
-          memoryRepo: bundle.memoryRepo,
-          userInput: input.input,
-          softCommitmentsSection: formatSoftCommitmentsForContext(commitments),
-          nowIso: resolvedNowIso,
-        });
-        if (assembled) tailSections.push(assembled);
+      if (!isIncognito && memoryRepo) {
+        try {
+          const commitments = listSoftCommitmentSummaries({
+            memoryRepo,
+            dbData: getSnapshot(),
+            nowIso: resolvedNowIso,
+            includeLocalOnly: false,
+          });
+          const assembled = buildMemoryTailContext({
+            memoryRepo,
+            userInput: input.input,
+            softCommitmentsSection: formatSoftCommitmentsForContext(commitments),
+            nowIso: resolvedNowIso,
+          });
+          if (assembled) tailSections.push(assembled);
+        } catch (error) {
+          console.error('[AgentRuntime] Failed to assemble memory context, continuing without it:', error);
+        }
       }
 
       let explicitSkillActivated = false;
@@ -1046,7 +1187,7 @@ export const createAIAgentService = (
             const readOnlyMode =
               Array.isArray(declaredTools)
               && declaredTools.length > 0
-              && declaredTools.every((toolName) => bundle.toolBus.getTool(toolName)?.readOnly === true);
+              && declaredTools.every((toolName) => toolBus.getTool(toolName)?.readOnly === true);
             tailSections.push(
               formatExplicitSkillTailContext({
                 skillName: loaded.summary.name,
@@ -1099,8 +1240,8 @@ export const createAIAgentService = (
         {
           apiKey: deps.getApiKey ? getApiKey() : getAiSecretStore().readApiKey(input.providerPreset),
           registry: deps.registry,
-          toolBus: bundle.toolBus,
-          pendingRunRepo: isIncognito ? null : bundle.pendingRunRepo,
+          toolBus,
+          pendingRunRepo: isIncognito ? null : pendingRunRepo,
           saveEphemeralPendingRun: isIncognito
             ? (record) => ephemeralPendingRunRepo.savePendingRun(record)
             : undefined,
@@ -1125,27 +1266,51 @@ export const createAIAgentService = (
       if (
         !isIncognito
         && !hasMemoryForgetInTurn
-        && bundle.memoryRepo
+        && memoryRepo
         && perception.emotionLevel !== 'crisis'
         && (result.status === 'completed'
           || result.status === 'awaiting_approval'
           || result.status === 'clarify_required')
       ) {
-        try {
-          await extractAndPersistInlineMemories({
-            memoryRepo: bundle.memoryRepo,
-            userInput: input.input,
-            sessionId: input.sessionId,
-            messageId: result.assistantMessageId,
-            incognito: false,
-            nowIso: resolvedNowIso,
-          });
-        } catch (error) {
-          console.error('[AgentIPC InlineMemory] Failed to extract inline memories:', error);
+        if (isWriteBlockedNow('ai:agent-inline-memory')) {
+          console.warn('[AgentIPC InlineMemory] Skipping inline memory extraction due to active backup or external write lease.');
+        } else {
+          try {
+            await extractAndPersistInlineMemories({
+              memoryRepo,
+              userInput: input.input,
+              sessionId: input.sessionId,
+              messageId: result.assistantMessageId,
+              incognito: false,
+              nowIso: resolvedNowIso,
+            });
+          } catch (error) {
+            console.error('[AgentIPC InlineMemory] Failed to extract inline memories:', error);
+          }
         }
       }
 
       return result;
+    } catch (error) {
+      console.error('[AgentRuntime] run failed unexpectedly:', error);
+      return {
+        ok: false,
+        status: 'error',
+        runId,
+        sessionId: sessionKey || input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: perception.route,
+        emotionLevel: perception.emotionLevel,
+        circadianWindow: perception.circadianWindow,
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+        error: {
+          code: 'internal_error',
+          message: toUserFriendlyErrorMessage(error, '对话处理时遇到异常，请稍后重试。'),
+          retryable: false,
+        },
+      };
     } finally {
       if (activeRuns.get(runId) === runState) {
         activeRuns.delete(runId);
@@ -1158,7 +1323,23 @@ export const createAIAgentService = (
 
   const resume = async (input: AgentResumeInput): Promise<AgentRunResult> => {
     const normalizedRunId = typeof input.runId === 'string' ? input.runId.trim() : '';
-    if (normalizedRunId && inFlightPendingRunIds.has(normalizedRunId)) {
+    if (!normalizedRunId) {
+      return {
+        ok: false,
+        status: 'error',
+        runId: '',
+        sessionId: '',
+        assistantMessageId: '',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+        error: { code: 'invalid_input', message: '审批恢复缺少有效的运行编号，请重试。', retryable: false },
+      };
+    }
+    if (inFlightPendingRunIds.has(normalizedRunId)) {
       return {
         ok: false,
         status: 'error',
@@ -1175,41 +1356,46 @@ export const createAIAgentService = (
       };
     }
 
-    if (normalizedRunId) {
-      inFlightPendingRunIds.add(normalizedRunId);
-    }
+    inFlightPendingRunIds.add(normalizedRunId);
     let pendingSessionLockKey = '';
     let ownsActiveRun = false;
     let ownedRunState: ActiveRunState | null = null;
+    let pendingSessionId = '';
+    let pendingAssistantMessageId = '';
 
     try {
       const bundle = ensureReposBundle();
-      syncFtsBestEffort(bundle.ftsRepo, bundle.sqliteDb);
       const isEphemeral = ephemeralPendingRuns.has(normalizedRunId);
       const pendingRepo: AgentPendingRunRepository | null = isEphemeral
         ? ephemeralPendingRunRepo
-        : bundle.pendingRunRepo;
+        : bundle.getPendingRunRepo();
       const pending = pendingRepo?.getPendingRun(normalizedRunId) ?? null;
-      const candidateSessionKey = pending?.sessionId?.trim() || EMPTY_SESSION_LOCK_KEY;
-      if (activeRunBySessionId.has(candidateSessionKey)) {
-        return {
-          ok: false,
-          status: 'error',
-          runId: normalizedRunId,
-          sessionId: pending?.sessionId ?? '',
-          assistantMessageId: pending?.assistantMessageId ?? '',
-          route: 'agent_loop',
-          emotionLevel: 'neutral',
-          circadianWindow: 'morning',
-          replyText: '',
-          toolTrace: [],
-          usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
-          error: { code: 'SESSION_BUSY', message: '当前对话正在执行中，请稍候再处理审批。', retryable: true },
-        };
+      if (pending) {
+        pendingSessionId = pending.sessionId ?? '';
+        pendingAssistantMessageId = pending.assistantMessageId ?? '';
+        const candidateSessionKey = pending.sessionId?.trim() || EMPTY_SESSION_LOCK_KEY;
+        if (activeRunBySessionId.has(candidateSessionKey)) {
+          return {
+            ok: false,
+            status: 'error',
+            runId: normalizedRunId,
+            sessionId: pending.sessionId ?? '',
+            assistantMessageId: pending.assistantMessageId ?? '',
+            route: 'agent_loop',
+            emotionLevel: 'neutral',
+            circadianWindow: 'morning',
+            replyText: '',
+            toolTrace: [],
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+            error: { code: 'SESSION_BUSY', message: '当前对话正在执行中，请稍候再处理审批。', retryable: true },
+          };
+        }
+        pendingSessionLockKey = candidateSessionKey;
+        activeRunBySessionId.set(pendingSessionLockKey, normalizedRunId);
       }
-      pendingSessionLockKey = candidateSessionKey;
-      activeRunBySessionId.set(pendingSessionLockKey, normalizedRunId);
 
+      syncFtsBestEffort(bundle.getFtsRepo(), bundle.sqliteDb);
+      const toolBus = bundle.getToolBus();
       const resumeAiSettings = getSnapshot().settings?.ai;
       const effectiveWebSearchEnabled = isEffectiveWebSearchEnabled(
         resumeAiSettings,
@@ -1222,7 +1408,7 @@ export const createAIAgentService = (
         {
           apiKey: deps.getApiKey ? getApiKey() : getAiSecretStore().readApiKey(input.providerPreset),
           registry: deps.registry,
-          toolBus: bundle.toolBus,
+          toolBus,
           pendingRunRepo: pendingRepo,
           ...(isEphemeral
             ? { saveEphemeralPendingRun: (record) => ephemeralPendingRunRepo.savePendingRun(record) }
@@ -1272,22 +1458,48 @@ export const createAIAgentService = (
           createId: deps.createId,
         },
       );
+    } catch (error) {
+      console.error('[AgentRuntime] resume failed unexpectedly:', error);
+      return {
+        ok: false,
+        status: 'error',
+        runId: normalizedRunId,
+        sessionId: pendingSessionId,
+        assistantMessageId: pendingAssistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+        error: {
+          code: 'internal_error',
+          message: toUserFriendlyErrorMessage(error, '处理审批请求时遇到异常，请稍后重试。'),
+          retryable: false,
+        },
+      };
     } finally {
-      if (normalizedRunId) {
-        inFlightPendingRunIds.delete(normalizedRunId);
-        if (ownsActiveRun && (!ownedRunState || activeRuns.get(normalizedRunId) === ownedRunState)) {
-          activeRuns.delete(normalizedRunId);
-        }
-        if (pendingSessionLockKey && activeRunBySessionId.get(pendingSessionLockKey) === normalizedRunId) {
-          activeRunBySessionId.delete(pendingSessionLockKey);
-        }
+      inFlightPendingRunIds.delete(normalizedRunId);
+      if (ownsActiveRun && (!ownedRunState || activeRuns.get(normalizedRunId) === ownedRunState)) {
+        activeRuns.delete(normalizedRunId);
+      }
+      if (pendingSessionLockKey && activeRunBySessionId.get(pendingSessionLockKey) === normalizedRunId) {
+        activeRunBySessionId.delete(pendingSessionLockKey);
       }
     }
   };
 
   const reject = async (input: AgentRejectInput): Promise<AgentRejectResult> => {
     const normalizedRunId = typeof input.runId === 'string' ? input.runId.trim() : '';
-    if (normalizedRunId && inFlightPendingRunIds.has(normalizedRunId)) {
+    if (!normalizedRunId) {
+      return {
+        ok: false,
+        runId: '',
+        status: 'not_found',
+        message: '拒绝请求缺少有效的运行编号，请重试。',
+      };
+    }
+    if (inFlightPendingRunIds.has(normalizedRunId)) {
       return {
         ok: false,
         runId: normalizedRunId,
@@ -1295,23 +1507,27 @@ export const createAIAgentService = (
         message: '正在处理该待确认操作，请稍候再试。',
       };
     }
-    if (normalizedRunId) {
-      inFlightPendingRunIds.add(normalizedRunId);
-    }
+    inFlightPendingRunIds.add(normalizedRunId);
     try {
       const bundle = ensureReposBundle();
       const isEphemeral = ephemeralPendingRuns.has(normalizedRunId);
       const pendingRepo: AgentPendingRunRepository | null = isEphemeral
         ? ephemeralPendingRunRepo
-        : bundle.pendingRunRepo;
+        : bundle.getPendingRunRepo();
       return await rejectPendingAgentRun(
         { ...input, runId: normalizedRunId },
         { pendingRunRepo: pendingRepo, now },
       );
+    } catch (error) {
+      console.error('[AgentRuntime] reject failed unexpectedly:', error);
+      return {
+        ok: false,
+        runId: normalizedRunId,
+        status: 'status_mismatch',
+        message: toUserFriendlyErrorMessage(error, '取消待确认操作时遇到异常，请稍后重试。'),
+      };
     } finally {
-      if (normalizedRunId) {
-        inFlightPendingRunIds.delete(normalizedRunId);
-      }
+      inFlightPendingRunIds.delete(normalizedRunId);
     }
   };
 
@@ -1319,7 +1535,15 @@ export const createAIAgentService = (
     input: AgentRefreshPendingInput,
   ): Promise<AgentRefreshPendingResult> => {
     const normalizedRunId = typeof input.runId === 'string' ? input.runId.trim() : '';
-    if (normalizedRunId && inFlightPendingRunIds.has(normalizedRunId)) {
+    if (!normalizedRunId) {
+      return {
+        ok: false,
+        runId: '',
+        status: 'error',
+        message: '刷新待确认操作缺少有效的运行编号，请重试。',
+      };
+    }
+    if (inFlightPendingRunIds.has(normalizedRunId)) {
       return {
         ok: false,
         runId: normalizedRunId,
@@ -1327,15 +1551,13 @@ export const createAIAgentService = (
         message: '正在处理审批请求，请稍后再刷新。',
       };
     }
-    if (normalizedRunId) {
-      inFlightPendingRunIds.add(normalizedRunId);
-    }
+    inFlightPendingRunIds.add(normalizedRunId);
     try {
       const bundle = ensureReposBundle();
       const isEphemeral = ephemeralPendingRuns.has(normalizedRunId);
       const pendingRepo: AgentPendingRunRepository | null = isEphemeral
         ? ephemeralPendingRunRepo
-        : bundle.pendingRunRepo;
+        : bundle.getPendingRunRepo();
       return await refreshPendingAgentRun(
         { ...input, runId: normalizedRunId },
         {
@@ -1345,10 +1567,16 @@ export const createAIAgentService = (
           now,
         },
       );
+    } catch (error) {
+      console.error('[AgentRuntime] refreshPending failed unexpectedly:', error);
+      return {
+        ok: false,
+        runId: normalizedRunId,
+        status: 'error',
+        message: toUserFriendlyErrorMessage(error, '刷新待确认操作时遇到异常，请稍后重试。'),
+      };
     } finally {
-      if (normalizedRunId) {
-        inFlightPendingRunIds.delete(normalizedRunId);
-      }
+      inFlightPendingRunIds.delete(normalizedRunId);
     }
   };
 
@@ -1356,59 +1584,73 @@ export const createAIAgentService = (
     sessionId?: string,
     options?: ListPendingRunsOptions,
   ): AgentPendingRunSummary[] => {
-    const bundle = ensureReposBundle();
-    const nowIso = now();
-    ephemeralPendingRunRepo.expireStaleRuns(nowIso);
-    if (bundle.pendingRunRepo) {
-      bundle.pendingRunRepo.expireStaleRuns(nowIso);
-    }
+    try {
+      const bundle = ensureReposBundle();
+      const pendingRunRepo = bundle.getPendingRunRepo();
+      const nowIso = now();
+      try {
+        ephemeralPendingRunRepo.expireStaleRuns(nowIso);
+      } catch (error) {
+        console.error('[AgentRuntime] Failed to expire ephemeral pending runs:', error);
+      }
+      if (pendingRunRepo) {
+        try {
+          pendingRunRepo.expireStaleRuns(nowIso);
+        } catch (error) {
+          console.error('[AgentRuntime] Failed to expire persistent pending runs:', error);
+        }
+      }
 
-    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    const isExactIncognitoSession = isIncognitoSessionId(trimmedSessionId);
-    const mergedById = new Map<string, AgentPendingRun>();
+      const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+      const isExactIncognitoSession = isIncognitoSessionId(trimmedSessionId);
+      const mergedById = new Map<string, AgentPendingRun>();
 
-    if (options?.incognito === true) {
-      // 无痕查询仅允许返回“精确匹配的无痕会话 ID”对应的内存暂存待审批记录，绝不混入持久化会话或全局泄漏。
-      if (isExactIncognitoSession) {
+      if (options?.incognito === true) {
+        // 无痕查询仅允许返回“精确匹配的无痕会话 ID”对应的内存暂存待审批记录，绝不混入持久化会话或全局泄漏。
+        if (isExactIncognitoSession) {
+          for (const row of ephemeralPendingRunRepo.listAwaitingRuns(trimmedSessionId)) {
+            mergedById.set(row.runId, row);
+          }
+        }
+      } else if (options?.incognito === false) {
+        // 显式非无痕查询绝不返回任何无痕待审批记录。
+        if (!isExactIncognitoSession && pendingRunRepo) {
+          for (const row of pendingRunRepo.listAwaitingRuns(trimmedSessionId || undefined)) {
+            if (!isIncognitoSessionId(row.sessionId)) {
+              mergedById.set(row.runId, row);
+            }
+          }
+        }
+      } else if (isExactIncognitoSession) {
+        // 兼容仅传 sessionId 的单参 IPC：只有精确传入 incognito:* 会话 ID 时才返回该无痕会话的内存暂存记录。
         for (const row of ephemeralPendingRunRepo.listAwaitingRuns(trimmedSessionId)) {
           mergedById.set(row.runId, row);
         }
-      }
-    } else if (options?.incognito === false) {
-      // 显式非无痕查询绝不返回任何无痕待审批记录。
-      if (!isExactIncognitoSession && bundle.pendingRunRepo) {
-        for (const row of bundle.pendingRunRepo.listAwaitingRuns(trimmedSessionId || undefined)) {
+      } else if (pendingRunRepo) {
+        // 普通会话查询或全局无参查询（例如抽屉全局拉取）：仅读取持久化库，绝不泄漏任何无痕待审批运行。
+        for (const row of pendingRunRepo.listAwaitingRuns(trimmedSessionId || undefined)) {
           if (!isIncognitoSessionId(row.sessionId)) {
             mergedById.set(row.runId, row);
           }
         }
       }
-    } else if (isExactIncognitoSession) {
-      // 兼容仅传 sessionId 的单参 IPC：只有精确传入 incognito:* 会话 ID 时才返回该无痕会话的内存暂存记录。
-      for (const row of ephemeralPendingRunRepo.listAwaitingRuns(trimmedSessionId)) {
-        mergedById.set(row.runId, row);
-      }
-    } else if (bundle.pendingRunRepo) {
-      // 普通会话查询或全局无参查询（例如抽屉全局拉取）：仅读取持久化库，绝不泄漏任何无痕待审批运行。
-      for (const row of bundle.pendingRunRepo.listAwaitingRuns(trimmedSessionId || undefined)) {
-        if (!isIncognitoSessionId(row.sessionId)) {
-          mergedById.set(row.runId, row);
-        }
-      }
-    }
 
-    return [...mergedById.values()]
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((row) => ({
-        runId: row.runId,
-        sessionId: row.sessionId,
-        assistantMessageId: row.assistantMessageId,
-        status: row.status,
-        pendingActions: parsePendingActionsFromStateJson(row.stateJson),
-        expiresAt: row.expiresAt,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      }));
+      return [...mergedById.values()]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((row) => ({
+          runId: row.runId,
+          sessionId: row.sessionId,
+          assistantMessageId: row.assistantMessageId,
+          status: row.status,
+          pendingActions: parsePendingActionsFromStateJson(row.stateJson),
+          expiresAt: row.expiresAt,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        }));
+    } catch (error) {
+      console.error('[AgentRuntime] listPending failed unexpectedly:', error);
+      return [];
+    }
   };
 
   const undo = async (input: AgentUndoInput): Promise<AgentUndoResult> => {
@@ -1418,12 +1660,18 @@ export const createAIAgentService = (
       return await executeAgentUndoToken(input, {
         mutateDB,
         syncJournalMirror: deps.syncJournalMirror ?? deps.onJournalMutated,
-        memoryRepo: bundle.memoryRepo,
+        memoryRepo: bundle.getMemoryRepo(),
         getNotesRoot: resolveNotesRoot,
-        ftsRepo: bundle.ftsRepo,
+        ftsRepo: bundle.getFtsRepo(),
         onNotesMutated: deps.onNotesMutated,
         now,
       });
+    } catch (error) {
+      console.error('[AgentRuntime] undo failed unexpectedly:', error);
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(error, '撤销操作时遇到异常，请稍后重试。'),
+      };
     } finally {
       activeUndoCount -= 1;
     }
@@ -1451,7 +1699,7 @@ export const createAIAgentService = (
     refreshPending,
     listPending,
     undo,
-    getToolBus: () => ensureReposBundle().toolBus,
+    getToolBus: () => ensureReposBundle().getToolBus(),
     hasActiveRun,
     resetAfterDatabaseChange,
   };

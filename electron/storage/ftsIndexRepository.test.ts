@@ -257,11 +257,15 @@ describe('ftsIndexRepository', () => {
     const reactNotes = repo.searchNotes({ query: 'React 性能' });
     expect(reactNotes[0]?.notePath).toBe('tech/react-perf.md');
 
-    // 特殊字符注入：「高数 (第3章) -OR *」绝不报 FTS5 syntax error
-    const specialRecords = repo.searchRecords({ query: '高数 (第3章) -OR *' });
+    // 特殊字符注入：默认 requireAllTerms=true 时独立大写 OR 与主 FTS 路径一致按字面词 "or" 约束；
+    // requireAllTerms=false 或去掉字面 OR 后均正常命中，绝不报 FTS5 syntax error。
+    expect(repo.searchRecords({ query: '高数 (第3章) -OR *' })).toEqual([]);
+    const specialRecords = repo.searchRecords({ query: '高数 (第3章) -OR *', requireAllTerms: false });
     expect(specialRecords[0]?.recordKey).toBe('task:task-math-1');
-    const specialNotes = repo.searchNotes({ query: '高数 (第3章) -OR *' });
+    const specialNotes = repo.searchNotes({ query: '高数 (第3章) -OR *', requireAllTerms: false });
     expect(specialNotes[0]?.notePath).toBe('study/math.md');
+    expect(repo.searchRecords({ query: '高数 (第3章) *' })[0]?.recordKey).toBe('task:task-math-1');
+    expect(repo.searchNotes({ query: '高数 (第3章) *' })[0]?.notePath).toBe('study/math.md');
 
     // 纯操作符与 SQL LIKE 通配符注入返回空或安全执行
     expect(repo.searchRecords({ query: '() * : " ^ - AND OR NOT NEAR' })).toEqual([]);
@@ -1108,5 +1112,56 @@ describe('ftsIndexRepository', () => {
       errSpy.mockRestore();
       db.close();
     }
+  });
+
+  it('A-SV-04 / A-SV-06 / A-SV-07: lazy-prepares statements on empty DB, aligns uppercase boolean words across FTS/LIKE, and prefers noteListFallback even when ftsFailed=false', () => {
+    // A-SV-04: creating repository on an empty DB without FTS tables must not throw
+    const bareDb = new Database(':memory:');
+    const bareRepo = createFtsIndexRepository(bareDb);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(bareRepo.searchRecords({ query: '高数' })).toEqual([]);
+    expect(
+      bareRepo.searchNotes({
+        query: '远古笔记',
+        noteListFallback: () => [
+          { notePath: 'notes/bare.md', title: '远古笔记', content: '缺失FTS表仍可兜底命中', tags: [] },
+        ],
+      }).map((h) => h.notePath),
+    ).toEqual(['notes/bare.md']);
+    bareDb.close();
+
+    // A-SV-06: uppercase AND/OR/NOT/NEAR treated as literal lowercase words consistently in both FTS and LIKE
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+    repo.syncNotesBatch([
+      { notePath: 'notes/math.md', title: '高数复习', content: '复习高数洛必达法则', tags: [] },
+      { notePath: 'notes/logic.md', title: '逻辑笔记', content: 'fish and chips logic', tags: [] },
+    ]);
+    // Without literal 'and' in math.md, both FTS and LIKE (forced failure) return [] for requireAllTerms=true
+    expect(repo.searchNotes({ query: '高数 AND 洛必达' })).toEqual([]);
+    const origPrepare = db.prepare.bind(db);
+    const ftsFailSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (/\bfts_notes\s+MATCH\b/i.test(sql)) {
+        return {
+          all: () => {
+            throw new Error('SQLITE_CORRUPT_VTAB');
+          },
+        } as unknown as ReturnType<Database.Database['prepare']>;
+      }
+      return origPrepare(sql);
+    });
+    expect(repo.searchNotes({ query: '高数 AND 洛必达' })).toEqual([]);
+    expect(repo.searchNotes({ query: 'fish AND chips' }).map((h) => h.notePath)).toEqual(['notes/logic.md']);
+    ftsFailSpy.mockRestore();
+
+    // A-SV-07: when ftsFailed=false and LIKE returns 0 hits, activeListFallback is still queried
+    repo.setNoteListFallback(() => [
+      { notePath: 'notes/beyond-500.md', title: '超缓存笔记', content: '仅存在于全量枚举回退源', tags: ['回退'] },
+    ]);
+    const listHits = repo.searchNotes({ query: '全量枚举回退源' });
+    expect(listHits.map((h) => h.notePath)).toEqual(['notes/beyond-500.md']);
+    errSpy.mockRestore();
+    db.close();
   });
 });

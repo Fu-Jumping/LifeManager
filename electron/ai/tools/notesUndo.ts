@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
 import type { AgentUndoResult } from '../../../src/types/aiAgent';
 import { atomicWriteFileSafe } from '../../external/atomicFile';
 import {
@@ -18,6 +19,7 @@ import {
   isWithinRealRoot,
 } from './notes/notesSecurity';
 import {
+  classifyNotesFsError,
   collectMarkdownFilesRecursive,
   computeSha256,
   deriveNoteTitle,
@@ -32,9 +34,16 @@ import {
   readMetaEntryForPosixPath,
   readTrashManifests,
   renameCaseOnlyWithTemp,
+  renameWithRetry,
   resolveSafeNotesTarget,
+  resolveValidatedNotesRoot,
+  safeNotifyNotesMutated,
+  safeRemoveNoteIndex,
+  safeUpsertNoteIndex,
+  statPathOrNullIfMissing,
   toPosixMetaDocs,
   toPosixRelativePath,
+  validateNotesTreeLimits,
   type NotesTrashManifest,
 } from './notesTools';
 
@@ -171,10 +180,19 @@ const removeExistingTargetForForce = async (
 ): Promise<void> => {
   const existingFiles = await collectMarkdownFilesRecursive(targetAbs, rootAbs, realRoot);
   for (const file of existingFiles) {
-    ftsRepo?.removeNoteIndex(file.relativePath);
+    safeRemoveNoteIndex(ftsRepo, file.relativePath);
   }
   await cleanupNotesMetaOnDelete(rootAbs, targetAbs);
   await fs.rm(targetAbs, { recursive: true, force: true });
+};
+
+const moveTargetToBackupForForce = async (targetAbs: string): Promise<string> => {
+  const backupPath = path.join(
+    path.dirname(targetAbs),
+    `.~lm-undo-bak-${randomUUID().slice(0, 8)}`,
+  );
+  await renameWithRetry(targetAbs, backupPath);
+  return backupPath;
 };
 
 /**
@@ -185,11 +203,11 @@ export const executeNotesUndoToken = async (
   token: NotesUndoTokenPayload,
   deps: ExecuteNotesUndoDeps,
 ): Promise<AgentUndoResult> => {
-  const rawRoot = await deps.getNotesRoot?.();
-  if (typeof rawRoot !== 'string' || !rawRoot.trim()) {
+  const rootCheck = await resolveValidatedNotesRoot(deps.getNotesRoot);
+  if (!rootCheck.ok) {
     return { ok: false, message: '笔记根目录当前不可用，暂时无法撤销笔记操作。' };
   }
-  const rootPath = path.resolve(rawRoot);
+  const rootPath = rootCheck.rootPath;
   const pathDeps = { getNotesRoot: () => rootPath };
   const force = deps.force === true;
 
@@ -205,12 +223,17 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: resolved.outcome.message };
     }
 
-    let stat;
-    try {
-      stat = await fs.lstat(resolved.resolvedPath);
-    } catch {
+    const statState = await statPathOrNullIfMissing(
+      resolved.resolvedPath,
+      `笔记「${resolved.relativePath}」`,
+    );
+    if (statState.status === 'missing') {
       return { ok: false, message: `笔记「${resolved.relativePath}」已不存在，无需重复撤销。` };
     }
+    if (statState.status === 'error') {
+      return { ok: false, message: statState.outcome.message };
+    }
+    const stat = statState.stat;
     if (stat.isSymbolicLink() || !stat.isFile()) {
       return { ok: false, message: `目标路径不是普通笔记文件：${resolved.relativePath}` };
     }
@@ -231,9 +254,13 @@ export const executeNotesUndoToken = async (
     }
 
     await fs.unlink(resolved.resolvedPath);
-    await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
-    deps.ftsRepo?.removeNoteIndex(resolved.relativePath);
-    await deps.onNotesMutated?.();
+    try {
+      await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
+    } catch {
+      // best-effort metadata cleanup after file removal
+    }
+    safeRemoveNoteIndex(deps.ftsRepo, resolved.relativePath);
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],
@@ -259,15 +286,19 @@ export const executeNotesUndoToken = async (
 
     let fileExists = false;
     let existingSize = 0;
-    try {
-      const stat = await fs.lstat(resolved.resolvedPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
+    const targetState = await statPathOrNullIfMissing(
+      resolved.resolvedPath,
+      `笔记「${resolved.relativePath}」`,
+    );
+    if (targetState.status === 'error') {
+      return { ok: false, message: targetState.outcome.message };
+    }
+    if (targetState.status === 'exists') {
+      if (targetState.stat.isSymbolicLink() || !targetState.stat.isFile()) {
         return { ok: false, message: `目标路径不是普通笔记文件：${resolved.relativePath}` };
       }
       fileExists = true;
-      existingSize = stat.size;
-    } catch {
-      fileExists = false;
+      existingSize = targetState.stat.size;
     }
 
     const expectedHash =
@@ -325,9 +356,14 @@ export const executeNotesUndoToken = async (
     }
 
     await atomicWriteFileSafe(resolved.resolvedPath, previousContent);
-    const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
-    const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
-    deps.ftsRepo?.upsertNoteIndex({
+    let existingTags: string[] = [];
+    try {
+      const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
+    } catch {
+      // best-effort metadata read for FTS indexing
+    }
+    safeUpsertNoteIndex(deps.ftsRepo, {
       notePath: resolved.relativePath,
       title: deriveNoteTitle(resolved.relativePath),
       content: previousContent,
@@ -336,7 +372,7 @@ export const executeNotesUndoToken = async (
     if (sidecarToCleanup) {
       await fs.unlink(sidecarToCleanup).catch(() => undefined);
     }
-    await deps.onNotesMutated?.();
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],
@@ -383,7 +419,7 @@ export const executeNotesUndoToken = async (
       const stat = await fs.lstat(resolved.resolvedPath);
       if (!stat.isSymbolicLink() && stat.isFile() && stat.size <= MAX_NOTE_FILE_BYTES) {
         const content = await fs.readFile(resolved.resolvedPath, 'utf8');
-        deps.ftsRepo?.upsertNoteIndex({
+        safeUpsertNoteIndex(deps.ftsRepo, {
           notePath: resolved.relativePath,
           title: deriveNoteTitle(resolved.relativePath),
           content,
@@ -394,7 +430,7 @@ export const executeNotesUndoToken = async (
       // file may have been removed independently; metadata restore still succeeded
     }
 
-    await deps.onNotesMutated?.();
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],
@@ -414,12 +450,17 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: resolved.outcome.message };
     }
 
-    let stat;
-    try {
-      stat = await fs.lstat(resolved.resolvedPath);
-    } catch {
+    const statState = await statPathOrNullIfMissing(
+      resolved.resolvedPath,
+      `目录「${resolved.relativePath}」`,
+    );
+    if (statState.status === 'missing') {
       return { ok: false, message: `目录「${resolved.relativePath}」已不存在，无需重复撤销。` };
     }
+    if (statState.status === 'error') {
+      return { ok: false, message: statState.outcome.message };
+    }
+    const stat = statState.stat;
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       return { ok: false, message: `目标路径不是普通文件夹：${resolved.relativePath}` };
     }
@@ -442,7 +483,7 @@ export const executeNotesUndoToken = async (
       await fs.rmdir(resolved.resolvedPath);
     }
 
-    await deps.onNotesMutated?.();
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],
@@ -475,14 +516,28 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: sourceSegCheck.outcome.message };
     }
 
-    let targetStat;
-    try {
-      targetStat = await fs.lstat(targetResolved.resolvedPath);
-    } catch {
+    const targetState = await statPathOrNullIfMissing(
+      targetResolved.resolvedPath,
+      `「${targetResolved.relativePath}」`,
+    );
+    if (targetState.status === 'missing') {
       return { ok: false, message: `未找到「${targetResolved.relativePath}」，暂时无法撤回移动或重命名。` };
     }
+    if (targetState.status === 'error') {
+      return { ok: false, message: targetState.outcome.message };
+    }
+    const targetStat = targetState.stat;
     if (targetStat.isSymbolicLink()) {
       return { ok: false, message: '检测到符号链接路径，已拒绝撤回移动。' };
+    }
+
+    const targetLimitCheck = await validateNotesTreeLimits(
+      targetResolved.resolvedPath,
+      targetResolved.rootPath,
+      { skipDotNames: true },
+    );
+    if (!targetLimitCheck.ok) {
+      return { ok: false, message: targetLimitCheck.outcome.message };
     }
 
     const realRoot = await fs.realpath(sourceResolved.rootPath);
@@ -504,9 +559,16 @@ export const executeNotesUndoToken = async (
       targetResolved.resolvedPath,
       sourceResolved.resolvedPath,
     );
-    const sourceOccupied =
-      (await pathExists(sourceResolved.resolvedPath))
-      && !caseOnlySamePath;
+    const sourceState = caseOnlySamePath
+      ? ({ status: 'missing' } as const)
+      : await statPathOrNullIfMissing(
+          sourceResolved.resolvedPath,
+          `原位置「${sourceResolved.relativePath}」`,
+        );
+    if (sourceState.status === 'error') {
+      return { ok: false, message: sourceState.outcome.message };
+    }
+    const sourceOccupied = sourceState.status === 'exists';
     if (sourceOccupied && !force) {
       return conflictResult(
         `原位置「${sourceResolved.relativePath}」已有新文件或目录占用，继续撤销会覆盖原位置内容。`,
@@ -520,15 +582,10 @@ export const executeNotesUndoToken = async (
       );
     }
 
-    if (sourceOccupied && force) {
-      await removeExistingTargetForForce(
-        sourceResolved.resolvedPath,
-        sourceResolved.rootPath,
-        realRoot,
-        deps.ftsRepo,
-      );
+    // 所有前置安全校验必须在触碰现有目标前完成（A-TL-01）。
+    if (sourceOccupied && sourceState.status === 'exists' && sourceState.stat.isSymbolicLink()) {
+      return { ok: false, message: '原位置包含符号链接路径，已拒绝覆盖还原。' };
     }
-
     const parentSafe = await ensureSafeNotesParentDir(
       sourceResolved.rootPath,
       sourceResolved.resolvedPath,
@@ -544,68 +601,138 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: sourceSymlinkCheck.reason };
     }
 
-    if (caseOnlySamePath) {
-      await renameCaseOnlyWithTemp(
-        targetResolved.resolvedPath,
-        sourceResolved.resolvedPath,
-      );
-    } else {
-      await fs.rename(targetResolved.resolvedPath, sourceResolved.resolvedPath);
-    }
-
-    const currentMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
-    const currentPosixDocs = toPosixMetaDocs(currentMeta);
-    const metaPatch: Record<string, NoteMetaEntry | null> = {};
-    for (const key of Object.keys(currentPosixDocs)) {
-      if (
-        key === targetResolved.relativePath
-        || key.startsWith(`${targetResolved.relativePath}/`)
-      ) {
-        metaPatch[key] = null;
+    let existingSourceFiles: Awaited<ReturnType<typeof collectMarkdownFilesRecursive>> = [];
+    let backupPath: string | null = null;
+    if (sourceOccupied && force) {
+      try {
+        existingSourceFiles = await collectMarkdownFilesRecursive(
+          sourceResolved.resolvedPath,
+          sourceResolved.rootPath,
+          realRoot,
+        );
+      } catch {
+        // best-effort list for FTS cleanup after swap succeeds
+      }
+      try {
+        backupPath = await moveTargetToBackupForForce(sourceResolved.resolvedPath);
+      } catch (backupError) {
+        return {
+          ok: false,
+          message: classifyNotesFsError(backupError, `原位置「${sourceResolved.relativePath}」`).message,
+        };
       }
     }
-    if (isPlainRecord(token.previousMetaDocs)) {
-      for (const [rawKey, rawEntry] of Object.entries(token.previousMetaDocs)) {
-        const posixKey = toPosixRelativePath(rawKey);
+
+    try {
+      if (caseOnlySamePath) {
+        await renameCaseOnlyWithTemp(
+          targetResolved.resolvedPath,
+          sourceResolved.resolvedPath,
+        );
+      } else {
+        await renameWithRetry(targetResolved.resolvedPath, sourceResolved.resolvedPath);
+      }
+    } catch (renameError) {
+      let restoreNote = '';
+      if (backupPath) {
+        try {
+          await renameWithRetry(backupPath, sourceResolved.resolvedPath);
+        } catch {
+          restoreNote = '（警告：原位置临时备份自动恢复失败，请检查笔记目录中 .~lm-undo-bak-* 文件）';
+        }
+      }
+      return {
+        ok: false,
+        message: `${toUserFriendlyErrorMessage(renameError, '撤回移动或重命名失败，原文件未改动')}${restoreNote}`,
+      };
+    }
+
+    let nextDocs: Record<string, NoteMetaEntry> = {};
+    try {
+      const currentMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
+      const currentPosixDocs = toPosixMetaDocs(currentMeta);
+      const metaPatch: Record<string, NoteMetaEntry | null> = {};
+      for (const key of Object.keys(currentPosixDocs)) {
         if (
-          posixKey === sourceResolved.relativePath
-          || posixKey.startsWith(`${sourceResolved.relativePath}/`)
+          key === targetResolved.relativePath
+          || key.startsWith(`${targetResolved.relativePath}/`)
         ) {
-          const entry = sanitizeMetaEntry(rawEntry);
-          if (entry.tags.length > 0 || entry.starred) {
-            metaPatch[posixKey] = {
-              tags: entry.tags,
-              ...(entry.starred ? { starred: true } : {}),
-            };
+          metaPatch[key] = null;
+        }
+      }
+      for (const file of existingSourceFiles) {
+        metaPatch[file.relativePath] = null;
+      }
+      if (isPlainRecord(token.previousMetaDocs)) {
+        for (const [rawKey, rawEntry] of Object.entries(token.previousMetaDocs)) {
+          const posixKey = toPosixRelativePath(rawKey);
+          if (
+            posixKey === sourceResolved.relativePath
+            || posixKey.startsWith(`${sourceResolved.relativePath}/`)
+          ) {
+            const entry = sanitizeMetaEntry(rawEntry);
+            if (entry.tags.length > 0 || entry.starred) {
+              metaPatch[posixKey] = {
+                tags: entry.tags,
+                ...(entry.starred ? { starred: true } : {}),
+              };
+            }
           }
         }
       }
-    }
-    const mergedMeta = await writeMergedNotesMetaToRoot(sourceResolved.rootPath, {
-      version: 1,
-      docs: metaPatch,
-    });
-    const nextDocs = toPosixMetaDocs(mergedMeta);
-
-    for (const file of currentFiles) {
-      deps.ftsRepo?.removeNoteIndex(file.relativePath);
-    }
-    const revertedFiles = await collectMarkdownFilesRecursive(
-      sourceResolved.resolvedPath,
-      sourceResolved.rootPath,
-      realRoot,
-    );
-    for (const file of revertedFiles) {
-      const metaEntry = nextDocs[file.relativePath];
-      deps.ftsRepo?.upsertNoteIndex({
-        notePath: file.relativePath,
-        title: deriveNoteTitle(file.relativePath),
-        content: file.content,
-        tags: metaEntry?.tags ?? [],
+      const mergedMeta = await writeMergedNotesMetaToRoot(sourceResolved.rootPath, {
+        version: 1,
+        docs: metaPatch,
       });
+      nextDocs = toPosixMetaDocs(mergedMeta);
+    } catch (metaError) {
+      if (caseOnlySamePath) {
+        await renameCaseOnlyWithTemp(
+          sourceResolved.resolvedPath,
+          targetResolved.resolvedPath,
+        ).catch(() => undefined);
+      } else {
+        await renameWithRetry(sourceResolved.resolvedPath, targetResolved.resolvedPath).catch(() => undefined);
+      }
+      if (backupPath) {
+        await renameWithRetry(backupPath, sourceResolved.resolvedPath).catch(() => undefined);
+      }
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(metaError, '还原笔记元数据失败，已回退本次撤销'),
+      };
     }
 
-    await deps.onNotesMutated?.();
+    if (backupPath) {
+      await fs.rm(backupPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+
+    for (const file of existingSourceFiles) {
+      safeRemoveNoteIndex(deps.ftsRepo, file.relativePath);
+    }
+    for (const file of currentFiles) {
+      safeRemoveNoteIndex(deps.ftsRepo, file.relativePath);
+    }
+    try {
+      const revertedFiles = await collectMarkdownFilesRecursive(
+        sourceResolved.resolvedPath,
+        sourceResolved.rootPath,
+        realRoot,
+      );
+      for (const file of revertedFiles) {
+        const metaEntry = nextDocs[file.relativePath];
+        safeUpsertNoteIndex(deps.ftsRepo, {
+          notePath: file.relativePath,
+          title: deriveNoteTitle(file.relativePath),
+          content: file.content,
+          tags: metaEntry?.tags ?? [],
+        });
+      }
+    } catch {
+      // best-effort FTS refresh after swap committed
+    }
+
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],
@@ -640,21 +767,7 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: segCheck.outcome.message };
     }
 
-    const realRoot = await fs.realpath(targetResolved.rootPath);
-    if (await pathExists(targetResolved.resolvedPath)) {
-      if (!force) {
-        return conflictResult(
-          `原路径「${targetResolved.relativePath}」现在已有新文件占用，继续撤销会覆盖当前内容。`,
-        );
-      }
-      await removeExistingTargetForForce(
-        targetResolved.resolvedPath,
-        targetResolved.rootPath,
-        realRoot,
-        deps.ftsRepo,
-      );
-    }
-
+    // 所有 payload 校验、递归体积校验与目标安全校验必须在动现有目标之前完成（A-TL-01）。
     const payloadSymlinkCheck = await assertNoSymlinkSegments(
       matched.bucketDir,
       matched.payloadPath,
@@ -662,17 +775,48 @@ export const executeNotesUndoToken = async (
     if (!payloadSymlinkCheck.ok) {
       return { ok: false, message: payloadSymlinkCheck.reason };
     }
-    const payloadStat = await fs.lstat(matched.payloadPath).catch(() => null);
-    if (!payloadStat || payloadStat.isSymbolicLink()) {
+    const payloadState = await statPathOrNullIfMissing(
+      matched.payloadPath,
+      '回收记录中的目标文件',
+    );
+    if (payloadState.status === 'missing') {
+      return { ok: false, message: '回收记录中的目标文件已不存在，暂时无法还原。' };
+    }
+    if (payloadState.status === 'error') {
+      return { ok: false, message: payloadState.outcome.message };
+    }
+    if (payloadState.stat.isSymbolicLink()) {
       return { ok: false, message: '回收记录中的目标文件异常或包含符号链接，已拒绝还原。' };
     }
-    if (payloadStat.isFile() && payloadStat.size > MAX_NOTE_FILE_BYTES) {
-      return { ok: false, message: '回收记录中的笔记文件体积超过安全上限，已拒绝还原。' };
+    const payloadLimitCheck = await validateNotesTreeLimits(
+      matched.payloadPath,
+      matched.bucketDir,
+      { skipDotNames: false },
+    );
+    if (!payloadLimitCheck.ok) {
+      return { ok: false, message: payloadLimitCheck.outcome.message };
     }
     const realBucketDir = await fs.realpath(matched.bucketDir);
     const realPayload = await fs.realpath(matched.payloadPath);
     if (!isWithinResolvedRoot(realPayload, realBucketDir)) {
       return { ok: false, message: '回收记录中的目标路径越界，已拒绝还原。' };
+    }
+
+    const targetState = await statPathOrNullIfMissing(
+      targetResolved.resolvedPath,
+      `原路径「${targetResolved.relativePath}」`,
+    );
+    if (targetState.status === 'error') {
+      return { ok: false, message: targetState.outcome.message };
+    }
+    const targetExists = targetState.status === 'exists';
+    if (targetExists && !force) {
+      return conflictResult(
+        `原路径「${targetResolved.relativePath}」现在已有新文件占用，继续撤销会覆盖当前内容。`,
+      );
+    }
+    if (targetExists && targetState.status === 'exists' && targetState.stat.isSymbolicLink()) {
+      return { ok: false, message: '原路径包含符号链接，已拒绝覆盖还原。' };
     }
 
     const parentSafe = await ensureSafeNotesParentDir(
@@ -690,9 +834,50 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: targetSymlinkCheck.reason };
     }
 
-    await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
+    const realRoot = await fs.realpath(targetResolved.rootPath);
+    let existingTargetFiles: Awaited<ReturnType<typeof collectMarkdownFilesRecursive>> = [];
+    let backupPath: string | null = null;
+    if (targetExists && force) {
+      try {
+        existingTargetFiles = await collectMarkdownFilesRecursive(
+          targetResolved.resolvedPath,
+          targetResolved.rootPath,
+          realRoot,
+        );
+      } catch {
+        // best-effort list for FTS cleanup after swap succeeds
+      }
+      try {
+        backupPath = await moveTargetToBackupForForce(targetResolved.resolvedPath);
+      } catch (backupError) {
+        return {
+          ok: false,
+          message: classifyNotesFsError(backupError, `原路径「${targetResolved.relativePath}」`).message,
+        };
+      }
+    }
 
-    const metaPatch: Record<string, NoteMetaEntry> = {};
+    try {
+      await renameWithRetry(matched.payloadPath, targetResolved.resolvedPath);
+    } catch (renameError) {
+      let restoreNote = '';
+      if (backupPath) {
+        try {
+          await renameWithRetry(backupPath, targetResolved.resolvedPath);
+        } catch {
+          restoreNote = '（警告：原路径临时备份自动恢复失败，请检查笔记目录中 .~lm-undo-bak-* 文件）';
+        }
+      }
+      return {
+        ok: false,
+        message: `${toUserFriendlyErrorMessage(renameError, '还原笔记失败，原文件未改动')}${restoreNote}`,
+      };
+    }
+
+    const metaPatch: Record<string, NoteMetaEntry | null> = {};
+    for (const file of existingTargetFiles) {
+      metaPatch[file.relativePath] = null;
+    }
     const origPrefix = matched.manifest.relativePath;
     for (const [oldKey, metaEntry] of Object.entries(matched.manifest.previousMetaDocs ?? {})) {
       const posixOld = toPosixRelativePath(oldKey);
@@ -707,29 +892,52 @@ export const executeNotesUndoToken = async (
         ...(metaEntry.starred ? { starred: true } : {}),
       };
     }
-    const mergedMeta = await writeMergedNotesMetaToRoot(targetResolved.rootPath, {
-      version: 1,
-      docs: metaPatch,
-    });
-    const nextDocs = toPosixMetaDocs(mergedMeta);
-
-    const restoredFiles = await collectMarkdownFilesRecursive(
-      targetResolved.resolvedPath,
-      targetResolved.rootPath,
-      realRoot,
-    );
-    for (const file of restoredFiles) {
-      const metaEntry = nextDocs[file.relativePath];
-      deps.ftsRepo?.upsertNoteIndex({
-        notePath: file.relativePath,
-        title: deriveNoteTitle(file.relativePath),
-        content: file.content,
-        tags: metaEntry?.tags ?? [],
+    let nextDocs: Record<string, NoteMetaEntry> = {};
+    try {
+      const mergedMeta = await writeMergedNotesMetaToRoot(targetResolved.rootPath, {
+        version: 1,
+        docs: metaPatch,
       });
+      nextDocs = toPosixMetaDocs(mergedMeta);
+    } catch (metaError) {
+      await renameWithRetry(targetResolved.resolvedPath, matched.payloadPath).catch(() => undefined);
+      if (backupPath) {
+        await renameWithRetry(backupPath, targetResolved.resolvedPath).catch(() => undefined);
+      }
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(metaError, '还原笔记元数据失败，已退回回收站并保留原文件'),
+      };
+    }
+
+    if (backupPath) {
+      await fs.rm(backupPath, { recursive: true, force: true }).catch(() => undefined);
+    }
+
+    for (const file of existingTargetFiles) {
+      safeRemoveNoteIndex(deps.ftsRepo, file.relativePath);
+    }
+    try {
+      const restoredFiles = await collectMarkdownFilesRecursive(
+        targetResolved.resolvedPath,
+        targetResolved.rootPath,
+        realRoot,
+      );
+      for (const file of restoredFiles) {
+        const metaEntry = nextDocs[file.relativePath];
+        safeUpsertNoteIndex(deps.ftsRepo, {
+          notePath: file.relativePath,
+          title: deriveNoteTitle(file.relativePath),
+          content: file.content,
+          tags: metaEntry?.tags ?? [],
+        });
+      }
+    } catch {
+      // best-effort FTS update after swap committed
     }
 
     await fs.rm(matched.bucketDir, { recursive: true, force: true }).catch(() => undefined);
-    await deps.onNotesMutated?.();
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],
@@ -750,14 +958,28 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: resolved.outcome.message };
     }
 
-    let targetStat;
-    try {
-      targetStat = await fs.lstat(resolved.resolvedPath);
-    } catch {
+    const targetState = await statPathOrNullIfMissing(
+      resolved.resolvedPath,
+      `笔记「${resolved.relativePath}」`,
+    );
+    if (targetState.status === 'missing') {
       return { ok: false, message: `笔记「${resolved.relativePath}」已不存在，无法撤销恢复。` };
     }
+    if (targetState.status === 'error') {
+      return { ok: false, message: targetState.outcome.message };
+    }
+    const targetStat = targetState.stat;
     if (targetStat.isSymbolicLink()) {
       return { ok: false, message: '检测到符号链接路径，已拒绝操作。' };
+    }
+
+    const sizeCheck = await validateNotesTreeLimits(
+      resolved.resolvedPath,
+      resolved.rootPath,
+      { skipDotNames: true },
+    );
+    if (!sizeCheck.ok) {
+      return { ok: false, message: sizeCheck.outcome.message };
     }
 
     const realRoot = await fs.realpath(resolved.rootPath);
@@ -813,7 +1035,7 @@ export const executeNotesUndoToken = async (
     if (!isWithinRealRoot(realTrashParent, realRoot)) {
       return { ok: false, message: '回收目录解析后越出笔记根目录，已拒绝移回回收目录。' };
     }
-    await fs.rename(resolved.resolvedPath, trashPath);
+    await renameWithRetry(resolved.resolvedPath, trashPath);
 
     const manifest: NotesTrashManifest = {
       version: 1,
@@ -824,17 +1046,30 @@ export const executeNotesUndoToken = async (
       deletedNotePaths: currentFiles.map((file) => file.relativePath),
       previousMetaDocs,
     };
-    await atomicWriteFileSafe(
-      path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-    );
+    try {
+      await atomicWriteFileSafe(
+        path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+      );
+    } catch (manifestError) {
+      await renameWithRetry(trashPath, resolved.resolvedPath).catch(() => undefined);
+      await fs.rm(bucketDir, { recursive: true, force: true }).catch(() => undefined);
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(manifestError, '写入回收记录失败，已还原原笔记'),
+      };
+    }
 
-    await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
+    try {
+      await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
+    } catch {
+      // best-effort metadata cleanup after trash move + manifest succeeded
+    }
 
     for (const file of currentFiles) {
-      deps.ftsRepo?.removeNoteIndex(file.relativePath);
+      safeRemoveNoteIndex(deps.ftsRepo, file.relativePath);
     }
-    await deps.onNotesMutated?.();
+    await safeNotifyNotesMutated(deps.onNotesMutated);
     return {
       ok: true,
       changedKeys: ['notes'],

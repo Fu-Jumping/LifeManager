@@ -58,4 +58,56 @@ describe('agentIdempotencyRepository', () => {
     expect(repo.hasKey('k4', '2026-12-23T10:00:06.000Z')).toBe(true);
     expect(repo.hasKey('k5', '2026-12-23T10:00:06.000Z')).toBe(true);
   });
+
+  it('A-LP-07: falls back invalid nowIso to current ISO, isolates purge errors every 64 writes, and tolerates schema exec failures', () => {
+    const db = new Database(':memory:');
+    try {
+      const repo = createAgentIdempotencyRepository(db);
+      repo.recordKey({ key: 'invalid-now-key', nowIso: 'not-a-valid-date', ttlMs: 60_000 });
+      expect(repo.hasKey('invalid-now-key', 'invalid-now')).toBe(true);
+
+      // Force periodic purge (on write #64) to throw and verify recordKey still succeeds
+      const origPrepare = db.prepare.bind(db);
+      let purgeCalls = 0;
+      const wrappedDb = new Proxy(db, {
+        get(target, prop) {
+          if (prop === 'exec') {
+            return () => {
+              throw new Error('readonly schema');
+            };
+          }
+          if (prop === 'prepare') {
+            return (sql: string) => {
+              const stmt = origPrepare(sql);
+              if (sql.includes('DELETE FROM "agent_committed_idempotency"')) {
+                return new Proxy(stmt, {
+                  get(sTarget, sProp) {
+                    if (sProp === 'run') {
+                      return () => {
+                        purgeCalls += 1;
+                        throw new Error('SQLITE_BUSY during purge');
+                      };
+                    }
+                    return Reflect.get(sTarget, sProp);
+                  },
+                });
+              }
+              return stmt;
+            };
+          }
+          const value = Reflect.get(target, prop);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+
+      const resilientRepo = createAgentIdempotencyRepository(wrappedDb);
+      for (let i = 0; i < 64; i += 1) {
+        resilientRepo.recordKey({ key: `batch-${i}`, nowIso: '2026-12-23T10:00:00.000Z', ttlMs: 60_000 });
+      }
+      expect(purgeCalls).toBe(1);
+      expect(resilientRepo.hasKey('batch-63', '2026-12-23T10:00:10.000Z')).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -142,7 +142,6 @@ const LIKE_FALLBACK_SCORE = 0.01;
 const SINGLE_HANZI_REGEX = /^\p{Script=Han}$/u;
 const PURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
-const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
 const MAX_LIKE_CHUNKS = 16;
 export const MAX_FTS_RAW_CACHE_ENTRIES = 500;
 
@@ -413,7 +412,7 @@ const extractLikeChunkTermGroups = (rawQuery: string): string[][] => {
   for (const rawChunk of sanitized.split(/\s+/)) {
     if (groups.length >= MAX_LIKE_CHUNKS) break;
     const chunk = rawChunk.trim();
-    if (!chunk || FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)) {
+    if (!chunk) {
       continue;
     }
 
@@ -554,38 +553,75 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   let noteRawFallbackReader: ((notePath: string) => FtsNoteRawFallback | null) | null = null;
   let noteListFallbackReader: (() => readonly FtsNoteIndexInput[]) | null = null;
 
-  const hasTableColumn = (tableName: string, columnName: string): boolean => {
+  const hasTableColumn = (tableName: string, columnName: string): boolean | null => {
     try {
       const cols = db.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
+      if (cols.length === 0) return null;
       return cols.some((col) => col.name === columnName);
     } catch {
-      return false;
+      return null;
     }
   };
-  const recordsHasSegmentedTitle = hasTableColumn('fts_records', 'segmented_title');
-  const notesHasSegmentedTitle = hasTableColumn('fts_notes', 'segmented_title');
-  const notesHasTagsJson = hasTableColumn('fts_notes', 'tags_json');
+  let recordsHasSegmentedTitleCache: boolean | null = null;
+  let notesHasSegmentedTitleCache: boolean | null = null;
+  let notesHasTagsJsonCache: boolean | null = null;
+  const getRecordsHasSegmentedTitle = (): boolean => {
+    if (recordsHasSegmentedTitleCache === null) {
+      recordsHasSegmentedTitleCache = hasTableColumn('fts_records', 'segmented_title');
+    }
+    return recordsHasSegmentedTitleCache === true;
+  };
+  const getNotesHasSegmentedTitle = (): boolean => {
+    if (notesHasSegmentedTitleCache === null) {
+      notesHasSegmentedTitleCache = hasTableColumn('fts_notes', 'segmented_title');
+    }
+    return notesHasSegmentedTitleCache === true;
+  };
+  const getNotesHasTagsJson = (): boolean => {
+    if (notesHasTagsJsonCache === null) {
+      notesHasTagsJsonCache = hasTableColumn('fts_notes', 'tags_json');
+    }
+    return notesHasTagsJsonCache === true;
+  };
 
-  const selectExistingRecordsStmt = db.prepare(
-    'SELECT rowid, record_key, content_hash FROM "fts_records"',
-  );
-  const deleteRecordByRowIdStmt = db.prepare('DELETE FROM "fts_records" WHERE rowid = ?');
-  const insertRecordStmt = db.prepare(
-    recordsHasSegmentedTitle
-      ? `
+  let selectExistingRecordsStmtCache: Database.Statement | null = null;
+  let deleteRecordByRowIdStmtCache: Database.Statement | null = null;
+  let insertRecordStmtCache: Database.Statement | null = null;
+  let insertRecordStmtWithSegTitle: boolean | null = null;
+  const getSelectExistingRecordsStmt = (): Database.Statement => {
+    if (!selectExistingRecordsStmtCache) {
+      selectExistingRecordsStmtCache = db.prepare(
+        'SELECT rowid, record_key, content_hash FROM "fts_records"',
+      );
+    }
+    return selectExistingRecordsStmtCache;
+  };
+  const getDeleteRecordByRowIdStmt = (): Database.Statement => {
+    if (!deleteRecordByRowIdStmtCache) {
+      deleteRecordByRowIdStmtCache = db.prepare('DELETE FROM "fts_records" WHERE rowid = ?');
+    }
+    return deleteRecordByRowIdStmtCache;
+  };
+  const runInsertRecord = (doc: PreparedRecordDoc) => {
+    const withSegTitle = getRecordsHasSegmentedTitle();
+    if (!insertRecordStmtCache || insertRecordStmtWithSegTitle !== withSegTitle) {
+      insertRecordStmtWithSegTitle = withSegTitle;
+      insertRecordStmtCache = db.prepare(
+        withSegTitle
+          ? `
     INSERT INTO "fts_records" (
       record_key, source_type, record_date, content_hash, title, segmented_title, segmented_text
     ) VALUES (?, ?, ?, ?, ?, ?, ?)
   `
-      : `
+          : `
     INSERT INTO "fts_records" (
       record_key, source_type, record_date, content_hash, title, segmented_text
     ) VALUES (?, ?, ?, ?, ?, ?)
   `,
-  );
-  const runInsertRecord = (doc: PreparedRecordDoc) => {
-    if (recordsHasSegmentedTitle) {
-      insertRecordStmt.run(
+      );
+    }
+    if (withSegTitle) {
+      insertRecordStmtCache.run(
         doc.recordKey,
         doc.sourceType,
         doc.recordDate,
@@ -596,7 +632,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       );
       return;
     }
-    insertRecordStmt.run(
+    insertRecordStmtCache.run(
       doc.recordKey,
       doc.sourceType,
       doc.recordDate,
@@ -606,45 +642,71 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     );
   };
 
-  const selectExistingNotesStmt = db.prepare(
-    'SELECT rowid, note_path, content_hash FROM "fts_notes"',
-  );
-  const selectNoteByPathStmt = db.prepare(
-    'SELECT rowid, content_hash FROM "fts_notes" WHERE note_path = ?',
-  );
-  const deleteNoteByRowIdStmt = db.prepare('DELETE FROM "fts_notes" WHERE rowid = ?');
-  const insertNoteSql = (() => {
-    if (notesHasSegmentedTitle && notesHasTagsJson) {
-      return `
+  let selectExistingNotesStmtCache: Database.Statement | null = null;
+  let selectNoteByPathStmtCache: Database.Statement | null = null;
+  let deleteNoteByRowIdStmtCache: Database.Statement | null = null;
+  let insertNoteStmtCache: Database.Statement | null = null;
+  let insertNoteSchemaKey: string | null = null;
+  const getSelectExistingNotesStmt = (): Database.Statement => {
+    if (!selectExistingNotesStmtCache) {
+      selectExistingNotesStmtCache = db.prepare(
+        'SELECT rowid, note_path, content_hash FROM "fts_notes"',
+      );
+    }
+    return selectExistingNotesStmtCache;
+  };
+  const getSelectNoteByPathStmt = (): Database.Statement => {
+    if (!selectNoteByPathStmtCache) {
+      selectNoteByPathStmtCache = db.prepare(
+        'SELECT rowid, content_hash FROM "fts_notes" WHERE note_path = ?',
+      );
+    }
+    return selectNoteByPathStmtCache;
+  };
+  const getDeleteNoteByRowIdStmt = (): Database.Statement => {
+    if (!deleteNoteByRowIdStmtCache) {
+      deleteNoteByRowIdStmtCache = db.prepare('DELETE FROM "fts_notes" WHERE rowid = ?');
+    }
+    return deleteNoteByRowIdStmtCache;
+  };
+  const runInsertNote = (doc: PreparedNoteDoc) => {
+    const hasSegTitle = getNotesHasSegmentedTitle();
+    const hasTagsJson = getNotesHasTagsJson();
+    const schemaKey = `${hasSegTitle ? 1 : 0}:${hasTagsJson ? 1 : 0}`;
+    if (!insertNoteStmtCache || insertNoteSchemaKey !== schemaKey) {
+      insertNoteSchemaKey = schemaKey;
+      const insertNoteSql = (() => {
+        if (hasSegTitle && hasTagsJson) {
+          return `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_title, segmented_text, tags_text, tags_json
     ) VALUES (?, ?, ?, ?, ?, ?, ?)
   `;
-    }
-    if (notesHasSegmentedTitle) {
-      return `
+        }
+        if (hasSegTitle) {
+          return `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_title, segmented_text, tags_text
     ) VALUES (?, ?, ?, ?, ?, ?)
   `;
-    }
-    if (notesHasTagsJson) {
-      return `
+        }
+        if (hasTagsJson) {
+          return `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_text, tags_text, tags_json
     ) VALUES (?, ?, ?, ?, ?, ?)
   `;
-    }
-    return `
+        }
+        return `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_text, tags_text
     ) VALUES (?, ?, ?, ?, ?)
   `;
-  })();
-  const insertNoteStmt = db.prepare(insertNoteSql);
-  const runInsertNote = (doc: PreparedNoteDoc) => {
-    if (notesHasSegmentedTitle && notesHasTagsJson) {
-      insertNoteStmt.run(
+      })();
+      insertNoteStmtCache = db.prepare(insertNoteSql);
+    }
+    if (hasSegTitle && hasTagsJson) {
+      insertNoteStmtCache.run(
         doc.notePath,
         doc.contentHash,
         doc.title,
@@ -655,8 +717,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       );
       return;
     }
-    if (notesHasSegmentedTitle) {
-      insertNoteStmt.run(
+    if (hasSegTitle) {
+      insertNoteStmtCache.run(
         doc.notePath,
         doc.contentHash,
         doc.title,
@@ -666,8 +728,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       );
       return;
     }
-    if (notesHasTagsJson) {
-      insertNoteStmt.run(
+    if (hasTagsJson) {
+      insertNoteStmtCache.run(
         doc.notePath,
         doc.contentHash,
         doc.title,
@@ -677,7 +739,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       );
       return;
     }
-    insertNoteStmt.run(
+    insertNoteStmtCache.run(
       doc.notePath,
       doc.contentHash,
       doc.title,
@@ -738,7 +800,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
                 .all(...sourceTypes) as Array<ExistingRecordRow & { source_type: FtsRecordSourceType }>
             ).filter((row) => targetSourceTypes.has(row.source_type));
           })()
-        : (selectExistingRecordsStmt.all() as ExistingRecordRow[]);
+        : (getSelectExistingRecordsStmt().all() as ExistingRecordRow[]);
       const existingByKey = new Map<string, ExistingRecordRow[]>();
       for (const row of existingRows) {
         const list = existingByKey.get(row.record_key);
@@ -765,7 +827,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             continue;
           }
           for (const existingRow of existingList) {
-            deleteRecordByRowIdStmt.run(existingRow.rowid);
+            getDeleteRecordByRowIdStmt().run(existingRow.rowid);
           }
           runInsertRecord(finalizeRecordDoc(candidate));
           updated += 1;
@@ -777,7 +839,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
       for (const [staleKey, staleRows] of existingByKey) {
         for (const staleRow of staleRows) {
-          deleteRecordByRowIdStmt.run(staleRow.rowid);
+          getDeleteRecordByRowIdStmt().run(staleRow.rowid);
           deleted += 1;
         }
         recordRawCache.delete(staleKey);
@@ -798,7 +860,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         content: candidate.content,
         tags: candidate.tags,
       });
-      const existing = selectNoteByPathStmt.all(candidate.notePath) as Array<{
+      const existing = getSelectNoteByPathStmt().all(candidate.notePath) as Array<{
         rowid: number;
         content_hash: string;
       }>;
@@ -810,7 +872,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       const doc = finalizeNoteDoc(candidate);
       if (existing.length > 0) {
         for (const row of existing) {
-          deleteNoteByRowIdStmt.run(row.rowid);
+          getDeleteNoteByRowIdStmt().run(row.rowid);
         }
         runInsertNote(doc);
         return { action: 'updated' };
@@ -826,10 +888,10 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   const removeNoteIndex = (notePath: string): boolean => {
     const runDelete = db.transaction((): boolean => {
       noteRawCache.delete(notePath);
-      const existing = selectNoteByPathStmt.all(notePath) as Array<{ rowid: number }>;
+      const existing = getSelectNoteByPathStmt().all(notePath) as Array<{ rowid: number }>;
       if (existing.length === 0) return false;
       for (const row of existing) {
-        deleteNoteByRowIdStmt.run(row.rowid);
+        getDeleteNoteByRowIdStmt().run(row.rowid);
       }
       return true;
     });
@@ -846,7 +908,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const candidates = [...dedupedByPath.values()];
 
     const runBatch = db.transaction((): FtsSyncStats => {
-      const existingRows = selectExistingNotesStmt.all() as ExistingNoteRow[];
+      const existingRows = getSelectExistingNotesStmt().all() as ExistingNoteRow[];
       const existingByPath = new Map<string, ExistingNoteRow[]>();
       for (const row of existingRows) {
         const list = existingByPath.get(row.note_path);
@@ -876,7 +938,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             continue;
           }
           for (const existingRow of existingList) {
-            deleteNoteByRowIdStmt.run(existingRow.rowid);
+            getDeleteNoteByRowIdStmt().run(existingRow.rowid);
           }
           runInsertNote(finalizeNoteDoc(candidate));
           updated += 1;
@@ -888,7 +950,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
       for (const [stalePath, staleRows] of existingByPath) {
         for (const staleRow of staleRows) {
-          deleteNoteByRowIdStmt.run(staleRow.rowid);
+          getDeleteNoteByRowIdStmt().run(staleRow.rowid);
           deleted += 1;
         }
         noteRawCache.delete(stalePath);
@@ -1196,12 +1258,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     likeChunkGroups: readonly (readonly string[])[],
     seenPaths: ReadonlySet<string>,
     limit: number,
-  ): FtsNoteSearchResult[] => {
+  ): FtsNoteSearchResult[] | null => {
     let notes: readonly FtsNoteIndexInput[] = [];
     try {
       notes = reader();
     } catch {
-      return [];
+      return null;
     }
     const matches: FtsNoteSearchResult[] = [];
     const sortedNotes = [...notes].sort((left, right) => left.notePath.localeCompare(right.notePath));
@@ -1292,7 +1354,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     if (ftsQuery !== null) {
       try {
         const whereParts = ['fts_records MATCH ?', ...filterClauses];
-        const bm25Expr = recordsHasSegmentedTitle
+        const bm25Expr = getRecordsHasSegmentedTitle()
           ? 'bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0)'
           : 'bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0)';
         const sql = `
@@ -1429,17 +1491,19 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const seenPaths = new Set<string>();
 
     let ftsFailed = false;
-    const noteTagsJsonSelect = notesHasTagsJson ? ',\n            tags_json' : '';
+    const notesHasSegTitle = getNotesHasSegmentedTitle();
+    const notesHasTagsJsonCol = getNotesHasTagsJson();
+    const noteTagsJsonSelect = notesHasTagsJsonCol ? ',\n            tags_json' : '';
     if (ftsQuery !== null) {
       try {
         const bm25Expr = (() => {
-          if (notesHasSegmentedTitle && notesHasTagsJson) {
+          if (notesHasSegTitle && notesHasTagsJsonCol) {
             return 'bm25(fts_notes, 0.0, 0.0, 0.0, 5.0, 1.0, 3.0, 0.0)';
           }
-          if (notesHasSegmentedTitle) {
+          if (notesHasSegTitle) {
             return 'bm25(fts_notes, 0.0, 0.0, 0.0, 5.0, 1.0, 3.0)';
           }
-          if (notesHasTagsJson) {
+          if (notesHasTagsJsonCol) {
             return 'bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0, 0.0)';
           }
           return 'bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0)';
@@ -1491,30 +1555,36 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       if (remaining > 0) {
         let ranCacheFallback = false;
         const activeListFallback = options.noteListFallback ?? noteListFallbackReader;
-        if (ftsFailed && activeListFallback) {
-          ranCacheFallback = true;
-          const listHits = searchNotesFromListFallback(
-            activeListFallback,
-            requireAllTerms,
-            fallbackTerms,
-            likeChunkGroups,
-            seenPaths,
-            remaining,
-          );
-          for (const item of listHits) {
-            seenPaths.add(item.notePath);
-            results.push(item);
+        const runPreferredFallback = (maxItems: number): FtsNoteSearchResult[] => {
+          if (activeListFallback) {
+            const listHits = searchNotesFromListFallback(
+              activeListFallback,
+              requireAllTerms,
+              fallbackTerms,
+              likeChunkGroups,
+              seenPaths,
+              maxItems,
+            );
+            if (listHits !== null) {
+              return listHits;
+            }
           }
-        } else if (ftsFailed && noteRawCache.size > 0) {
+          if (noteRawCache.size > 0) {
+            return searchNotesFromCacheFallback(
+              requireAllTerms,
+              fallbackTerms,
+              likeChunkGroups,
+              seenPaths,
+              maxItems,
+            );
+          }
+          return [];
+        };
+
+        if (ftsFailed && (activeListFallback || noteRawCache.size > 0)) {
           ranCacheFallback = true;
-          const cacheHits = searchNotesFromCacheFallback(
-            requireAllTerms,
-            fallbackTerms,
-            likeChunkGroups,
-            seenPaths,
-            remaining,
-          );
-          for (const item of cacheHits) {
+          const fallbackHits = runPreferredFallback(remaining);
+          for (const item of fallbackHits) {
             seenPaths.add(item.notePath);
             results.push(item);
           }
@@ -1532,7 +1602,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           if (likeWhere) {
             try {
               const sql = `
-                SELECT note_path, title, segmented_text, tags_text${notesHasTagsJson ? ', tags_json' : ''}
+                SELECT note_path, title, segmented_text, tags_text${notesHasTagsJsonCol ? ', tags_json' : ''}
                 FROM "fts_notes"
                 WHERE ${likeWhere.clause}
                 ORDER BY note_path ASC
@@ -1554,16 +1624,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
                 });
                 if (results.length >= limit) break;
               }
-              if (!ranCacheFallback && results.length === 0 && noteRawCache.size > 0) {
-                results.push(
-                  ...searchNotesFromCacheFallback(
-                    requireAllTerms,
-                    fallbackTerms,
-                    likeChunkGroups,
-                    seenPaths,
-                    remainingAfterCache,
-                  ),
-                );
+              if (!ranCacheFallback && results.length === 0 && (activeListFallback || noteRawCache.size > 0)) {
+                results.push(...runPreferredFallback(remainingAfterCache));
               }
             } catch (likeErr) {
               console.error(
@@ -1571,15 +1633,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
                 likeErr,
               );
               if (!ranCacheFallback) {
-                results.push(
-                  ...searchNotesFromCacheFallback(
-                    requireAllTerms,
-                    fallbackTerms,
-                    likeChunkGroups,
-                    seenPaths,
-                    remainingAfterCache,
-                  ),
-                );
+                results.push(...runPreferredFallback(remainingAfterCache));
               }
             }
           }

@@ -599,4 +599,49 @@ describe('softCommitments', () => {
     const negatedRunSummaries = listSoftCommitmentSummaries({ memoryRepo, dbData: negatedRunDb, nowIso });
     expect(negatedRunSummaries.find((s) => s.memoryId === 'sc-run')?.statusLabel).not.toBe('recently_met');
   });
+
+  it('A-SV-13: handles missing or non-string sleep.bedTime without throwing TypeError', () => {
+    const { store, memoryRepo } = createMemoryTestHarness();
+    const nowIso = '2026-12-10T10:00:00.000Z';
+    memoryRepo.addMemoryItem({
+      id: 'sc-bedtime-guard',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '23:00 前早睡',
+      content: '每天晚上 23:00 前放下手机入睡',
+      validFrom: '2026-12-09T00:00:00.000Z',
+    });
+
+    const dbData: DBData = {
+      ...store.data,
+      sleepRecords: [
+        {
+          id: 'sleep-bad',
+          date: '2026-12-10',
+          bedTime: 2300 as unknown as string,
+          wakeTime: '07:00',
+          duration: 420,
+          quality: 4,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'sleep-missing',
+          date: '2026-12-09',
+          bedTime: undefined as unknown as string,
+          wakeTime: '07:00',
+          duration: 420,
+          quality: 4,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+    };
+
+    const summaries = listSoftCommitmentSummaries({ memoryRepo, dbData, nowIso });
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]?.memoryId).toBe('sc-bedtime-guard');
+    expect(summaries[0]?.statusLabel).not.toBe('recently_met');
+    store.close();
+  });
 });

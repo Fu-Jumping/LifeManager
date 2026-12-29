@@ -14,7 +14,12 @@ import type {
 import type { AIProviderAdapter } from '../providerRegistry';
 import { THINKING_AGENT_STEP_MAX_TOKENS } from '../providers/openaiCompatible';
 import { AI_RUN_CANCELLED_MESSAGE } from '../runCancellation';
-import { compactConversationHistory, pruneToolObservations } from './contextHygiene';
+import { toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
+import {
+  compactConversationHistory,
+  estimateConversationTokens,
+  pruneToolObservations,
+} from './contextHygiene';
 import {
   createAssistantReplyStreamPolisher,
   createSecretRedactionStreamFilter,
@@ -166,6 +171,7 @@ const cancelFromState = (
   step: number,
   surface = state.lastSurface,
   committedMutations = false,
+  usageOverride?: AgentUsageSummary,
 ): AgentRunResult => {
   emitDelta('error', AI_RUN_CANCELLED_MESSAGE, step);
   return {
@@ -180,7 +186,7 @@ const cancelFromState = (
       reasoning: state.lastReasoning,
       reasoningSteps: state.reasoningSteps,
       toolTrace: state.toolTrace,
-      usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
+      usageSummary: finalizeUsageSummary(usageOverride ?? state.usageSummary, state.startedAtMs, state.baseDurationMs),
     }),
     ...(committedMutations ? { committedMutations: true } : {}),
   };
@@ -204,14 +210,16 @@ const errorFromCaughtStep = (
       || normalizedError.code === 'timeout'
       || normalizedError.code === 'rate-limit')
     && !normalizedError.message.includes('未改动任何数据');
-  const displayMessage = shouldReassureNoWrites
-    ? `${normalizedError.message.replace(/[。！!]?$/u, '')}，本次未改动任何数据，可放心重试。`
-    : normalizedError.message;
+  const displayMessage = committedMutations && !normalizedError.message.includes('前序操作已生效')
+    ? `${normalizedError.message.replace(/[。！!]?$/u, '')}，但前序操作已生效（你仍可在历史记录中撤销刚才的操作），请勿直接整轮重试以免重复写入。`
+    : shouldReassureNoWrites
+      ? `${normalizedError.message.replace(/[。！!]?$/u, '')}，本次未改动任何数据，可放心重试。`
+      : normalizedError.message;
   emitDelta('error', displayMessage, step);
   const runError: AgentRunError = {
     code: normalizedError.code,
     message: displayMessage,
-    retryable: normalizedError.retryable,
+    retryable: committedMutations ? false : normalizedError.retryable,
     ...(normalizedError.statusCode !== undefined ? { statusCode: normalizedError.statusCode } : {}),
   };
   return {
@@ -316,6 +324,7 @@ const runSingleModelStep = async (params: {
         stylePolisher = createPolisher();
         if (stepStreamedVisibleText.length > 0) {
           stepStreamedVisibleText = '';
+          stepStreamedText = false;
           emitDelta('replace-final-reply', '', step);
         }
       },
@@ -362,114 +371,149 @@ export const executeFastPathStep = async (params: {
     { systemPrompt: state.systemPrompt },
   ).messages;
   let fastMaxTokensOverride: number | undefined;
+  let fastContextOverflowRetried = false;
   let xmlFallbackSteps = 0;
   let salvagedTextToolCallSteps = 0;
   let lengthTruncatedRetries = 0;
   let lastFinishReason: string | undefined;
 
-  try {
-    for (let fastAttempt = 0; fastAttempt < 2; fastAttempt += 1) {
-      const { stepResult, stepStreamedText, stepStreamedReasoning, stepStreamedVisibleText } =
-        await runSingleModelStep({
-          step: 0,
-          state,
-          messages: activeFastMessages,
-          tools: undefined,
-          toolChoice: undefined,
-          maxTokensOverride: fastMaxTokensOverride,
-          adapter,
-          effectiveSignal,
-          emitDelta,
-        });
-
-      if (effectiveSignal?.aborted) {
-        return { kind: 'completed', result: cancelFromState(state, emitDelta, 0, stepResult.surface) };
+  for (let fastAttempt = 0; fastAttempt < 2; fastAttempt += 1) {
+    let stepOutcome: SingleModelStepOutcome;
+    try {
+      stepOutcome = await runSingleModelStep({
+        step: 0,
+        state,
+        messages: activeFastMessages,
+        tools: undefined,
+        toolChoice: undefined,
+        maxTokensOverride: fastMaxTokensOverride,
+        adapter,
+        effectiveSignal,
+        emitDelta,
+      });
+    } catch (error) {
+      const normalizedErr = normalizeProviderError(error, effectiveSignal);
+      if (
+        !fastContextOverflowRetried
+        && (normalizedErr.code === 'context-length-exceeded' || normalizedErr.code === 'payload-too-large')
+        && !effectiveSignal?.aborted
+      ) {
+        fastContextOverflowRetried = true;
+        const currentTokens = estimateConversationTokens(activeFastMessages);
+        const deepCompacted = compactConversationHistory(
+          pruneToolObservations(activeFastMessages, { keepRecentToolResults: 0, maxToolResultChars: 300 }),
+          {
+            maxTokens: Math.max(256, Math.floor(currentTokens * 0.45)),
+            systemPrompt: state.systemPrompt,
+            triggerRatio: 0.7,
+            targetRatio: 0.45,
+            keepTailTurns: 2,
+            aggressive: true,
+          },
+        );
+        if (deepCompacted.compacted && estimateConversationTokens(deepCompacted.messages) < currentTokens) {
+          activeFastMessages = deepCompacted.messages;
+          emitDelta('reset', '', 0);
+          fastAttempt -= 1;
+          continue;
+        }
       }
+      return { kind: 'completed', result: errorFromCaughtStep(state, error, effectiveSignal, emitDelta, 0, usageSummary) };
+    }
 
-      accumulateStepUsage(usageSummary, stepResult.usage);
-      if (stepResult.usedXmlFallback) xmlFallbackSteps += 1;
-      if (stepResult.salvagedFromTextMarkup) salvagedTextToolCallSteps += 1;
-      if (stepResult.finishReason) lastFinishReason = stepResult.finishReason;
+    const { stepResult, stepStreamedText, stepStreamedReasoning, stepStreamedVisibleText } = stepOutcome;
 
-      const reasoningText = stepResult.reasoning?.trim();
-      const rawSanitized = stripProviderSafetyTags(stepResult.text);
-      const sanitizedFastText = state.emotionLevel === 'crisis'
-        ? redactSensitiveTokensOnly(rawSanitized)
-        : polishAssistantReplyStyle(rawSanitized);
-      const trimmedText = sanitizedFastText.trim();
+    if (effectiveSignal?.aborted) {
+      return {
+        kind: 'completed',
+        result: cancelFromState(state, emitDelta, 0, stepResult.surface, false, usageSummary),
+      };
+    }
 
-      if (state.emotionLevel !== 'crisis' && stepResult.toolCalls.length > 0) {
-        if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
-        return {
-          kind: 'escalate',
-          usageSummary,
+    accumulateStepUsage(usageSummary, stepResult.usage);
+    if (stepResult.usedXmlFallback) xmlFallbackSteps += 1;
+    if (stepResult.salvagedFromTextMarkup) salvagedTextToolCallSteps += 1;
+    if (stepResult.finishReason) lastFinishReason = stepResult.finishReason;
+
+    const reasoningText = stepResult.reasoning?.trim();
+    const rawSanitized = stripProviderSafetyTags(stepResult.text);
+    const sanitizedFastText = state.emotionLevel === 'crisis'
+      ? redactSensitiveTokensOnly(rawSanitized)
+      : polishAssistantReplyStyle(rawSanitized);
+    const trimmedText = sanitizedFastText.trim();
+    const fastLengthTruncated = isLengthTruncatedFinishReason(stepResult.finishReason);
+
+    if (state.emotionLevel !== 'crisis' && stepResult.toolCalls.length > 0) {
+      if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
+      return {
+        kind: 'escalate',
+        usageSummary,
+        xmlFallbackSteps,
+        salvagedTextToolCallSteps,
+        lengthTruncatedRetries,
+        ...(lastFinishReason ? { lastFinishReason } : {}),
+      };
+    }
+
+    if (
+      !trimmedText
+      && stepResult.toolCalls.length === 0
+      && fastLengthTruncated
+      && fastAttempt === 0
+    ) {
+      lengthTruncatedRetries += 1;
+      if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
+      fastMaxTokensOverride = THINKING_AGENT_STEP_MAX_TOKENS;
+      activeFastMessages = [
+        ...activeFastMessages,
+        { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION },
+      ];
+      continue;
+    }
+
+    const finalReplyText = trimmedText
+      ? (fastLengthTruncated
+          ? `${sanitizedFastText.trim()}\n\n（以上回答因达到单次输出长度上限而被截断，你可以回复“继续”让我接着写完。）`
+          : sanitizedFastText)
+      : '我刚刚没有整理出完整回复，你可以换种说法再发一次，我马上继续帮你处理。';
+    const fastFallbackReason = fastLengthTruncated
+      ? 'length_truncated'
+      : trimmedText
+        ? null
+        : 'fast_path_empty_fallback';
+
+    if (!stepStreamedReasoning && reasoningText && !stepStreamedText) {
+      emitDelta('reasoning-delta', reasoningText, 0);
+    }
+    syncStepVisibleText(stepStreamedVisibleText, finalReplyText, 0, emitDelta);
+    emitDelta('done', '', 0);
+
+    return {
+      kind: 'completed',
+      result: {
+        ok: true,
+        status: 'completed',
+        runId: state.runId,
+        sessionId: state.sessionId,
+        assistantMessageId: state.assistantMessageId,
+        route: 'fast_path',
+        emotionLevel: state.emotionLevel,
+        circadianWindow: state.circadianWindow,
+        surface: stepResult.surface,
+        replyText: finalReplyText,
+        ...(reasoningText ? { reasoning: reasoningText, reasoningSteps: [{ step: 0, text: reasoningText }] } : {}),
+        toolTrace: [],
+        usageSummary: finalizeUsageSummary(usageSummary, state.startedAtMs),
+        diagnostics: {
           xmlFallbackSteps,
           salvagedTextToolCallSteps,
           lengthTruncatedRetries,
+          fallbackSummaryReason: fastFallbackReason,
           ...(lastFinishReason ? { lastFinishReason } : {}),
-        };
-      }
-
-      if (
-        !trimmedText
-        && stepResult.toolCalls.length === 0
-        && isLengthTruncatedFinishReason(stepResult.finishReason)
-        && fastAttempt === 0
-      ) {
-        lengthTruncatedRetries += 1;
-        if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
-        fastMaxTokensOverride = THINKING_AGENT_STEP_MAX_TOKENS;
-        activeFastMessages = [
-          ...activeFastMessages,
-          { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION },
-        ];
-        continue;
-      }
-
-      const finalReplyText = trimmedText
-        ? sanitizedFastText
-        : '我刚刚没有整理出完整回复，你可以换种说法再发一次，我马上继续帮你处理。';
-      const fastFallbackReason = trimmedText
-        ? null
-        : isLengthTruncatedFinishReason(stepResult.finishReason)
-          ? 'length_truncated'
-          : 'fast_path_empty_fallback';
-
-      if (!stepStreamedReasoning && reasoningText && !stepStreamedText) {
-        emitDelta('reasoning-delta', reasoningText, 0);
-      }
-      syncStepVisibleText(stepStreamedVisibleText, finalReplyText, 0, emitDelta);
-      emitDelta('done', '', 0);
-
-      return {
-        kind: 'completed',
-        result: {
-          ok: true,
-          status: 'completed',
-          runId: state.runId,
-          sessionId: state.sessionId,
-          assistantMessageId: state.assistantMessageId,
-          route: 'fast_path',
-          emotionLevel: state.emotionLevel,
-          circadianWindow: state.circadianWindow,
-          surface: stepResult.surface,
-          replyText: finalReplyText,
-          ...(reasoningText ? { reasoning: reasoningText, reasoningSteps: [{ step: 0, text: reasoningText }] } : {}),
-          toolTrace: [],
-          usageSummary: finalizeUsageSummary(usageSummary, state.startedAtMs),
-          diagnostics: {
-            xmlFallbackSteps,
-            salvagedTextToolCallSteps,
-            lengthTruncatedRetries,
-            fallbackSummaryReason: fastFallbackReason,
-            ...(lastFinishReason ? { lastFinishReason } : {}),
-          },
-          error: null,
         },
-      };
-    }
-  } catch (error) {
-    return { kind: 'completed', result: errorFromCaughtStep(state, error, effectiveSignal, emitDelta, 0, usageSummary) };
+        error: null,
+      },
+    };
   }
 
   return {
@@ -548,7 +592,10 @@ export const executeAgentSteps = async (
     const elapsedMs = Date.now() - state.startedAtMs;
     // LM-034: 入口无条件校验总预算，覆盖 fast_path 升级等 step === startStep 时已超预算的场景。
     if (state.budgetMs <= 0 || elapsedMs >= state.budgetMs) {
-      const budgetMessage = '本次处理耗时较长，已自动停止，先为你整理目前查到的情况。';
+      const hasCommitted = hasCommittedWriteTool(state.toolTrace, deps.toolBus);
+      const budgetMessage = hasCommitted
+        ? '本次处理耗时较长，已自动停止。前序操作已生效（你仍可在历史记录中撤销刚才的操作），先为你整理目前查到的情况。'
+        : '本次处理耗时较长，已自动停止，先为你整理目前查到的情况。';
       emitDelta('error', budgetMessage, step);
       return {
         ...buildErrorRunResult({
@@ -565,9 +612,9 @@ export const executeAgentSteps = async (
           toolTrace: state.toolTrace,
           usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
           diagnostics: buildRunDiagnostics(state, 'stopped_early'),
-          error: { code: 'budget_exceeded', message: budgetMessage, retryable: true },
+          error: { code: 'budget_exceeded', message: budgetMessage, retryable: !hasCommitted },
         }),
-        ...(hasCommittedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
+        ...(hasCommitted ? { committedMutations: true } : {}),
       };
     }
 
@@ -629,6 +676,39 @@ export const executeAgentSteps = async (
         emitDelta,
       });
     } catch (error) {
+      const normalizedErr = normalizeProviderError(error, effectiveSignal);
+      if (
+        !state.contextOverflowRetried
+        && (normalizedErr.code === 'context-length-exceeded' || normalizedErr.code === 'payload-too-large')
+        && !effectiveSignal?.aborted
+      ) {
+        state.contextOverflowRetried = true;
+        const currentTokens = estimateConversationTokens(state.messages);
+        const deepCompacted = compactConversationHistory(
+          pruneToolObservations(state.messages, {
+            preserveExistingToolOutputs: false,
+            keepRecentToolResults: 1,
+            maxToolResultChars: 400,
+          }),
+          {
+            maxTokens: Math.max(256, Math.floor(currentTokens * 0.45)),
+            systemPrompt: state.systemPrompt,
+            tools: currentStepTools,
+            triggerRatio: 0.7,
+            targetRatio: 0.45,
+            keepTailTurns: 2,
+            aggressive: true,
+          },
+        );
+        if (deepCompacted.compacted && estimateConversationTokens(deepCompacted.messages) < currentTokens) {
+          state.messages = deepCompacted.messages;
+          state.streamedVisibleText = '';
+          removeReasoningStep(state, step);
+          emitDelta('reset', '', step);
+          step -= 1;
+          continue;
+        }
+      }
       return errorFromCaughtStep(
         state,
         error,
@@ -778,8 +858,10 @@ export const executeAgentSteps = async (
         continue;
       }
 
-      const isLengthTruncatedEmpty = !sanitizedStepText.trim() && isLengthTruncatedFinishReason(stepResult.finishReason);
-      if (isLengthTruncatedEmpty && state.lengthTruncationRepairCount < 1) {
+      const isLengthTruncated = isLengthTruncatedFinishReason(stepResult.finishReason);
+      const isLengthTruncatedEmpty = !sanitizedStepText.trim() && isLengthTruncated;
+      const canExpandForLengthRetry = !state.hasExplicitMaxSteps || step + 1 < effectiveMaxSteps;
+      if (isLengthTruncatedEmpty && state.lengthTruncationRepairCount < 1 && canExpandForLengthRetry) {
         state.lengthTruncationRepairCount += 1;
         state.stepMaxTokensOverride = Math.max(state.stepMaxTokensOverride ?? 0, THINKING_AGENT_STEP_MAX_TOKENS);
         state.disableToolsForRepair = true;
@@ -793,6 +875,7 @@ export const executeAgentSteps = async (
         continue;
       }
 
+      const isLengthTruncatedNonEmpty = Boolean(sanitizedStepText.trim()) && isLengthTruncated;
       const fallbackReason: FallbackSummaryReason = isLengthTruncatedEmpty
         ? 'length_truncated'
         : state.forceFinalAnswer
@@ -821,14 +904,22 @@ export const executeAgentSteps = async (
         verificationNotes.length > 0 && sanitizedStepText.trim()
           ? `${sanitizedStepText.trim()}\n\n【核验提示】${verificationNotes.join(' ')}`
           : sanitizedStepText;
-      const replyText = guardedStepText.trim() ? guardedStepText : buildFallbackSummary(state.toolTrace, fallbackReason);
+      const finalVisibleStepText = isLengthTruncatedNonEmpty && guardedStepText.trim()
+        ? `${guardedStepText.trim()}\n\n（以上回答因达到单次输出长度上限而被截断，你可以回复“继续”让我接着写完。）`
+        : guardedStepText;
+      const replyText = finalVisibleStepText.trim() ? finalVisibleStepText : buildFallbackSummary(state.toolTrace, fallbackReason);
+      const finalFallbackReason: FallbackSummaryReason | null = !finalVisibleStepText.trim()
+        ? fallbackReason
+        : isLengthTruncatedNonEmpty
+          ? 'length_truncated'
+          : null;
 
       if (!stepStreamedReasoning && currentStepReasoning && !stepStreamedText) {
         emitDelta('reasoning-delta', currentStepReasoning, step);
       }
       syncStepVisibleText(stepStreamedVisibleText, replyText, step, emitDelta);
       emitDelta('done', '', step);
-      return buildCompletedLoopResult(state, replyText, guardedStepText.trim() ? null : fallbackReason);
+      return buildCompletedLoopResult(state, replyText, finalFallbackReason);
     }
 
     const normalizedToolCalls = normalizeBatchToolCalls(stepResult.toolCalls, state.toolTrace, step);
@@ -873,12 +964,30 @@ export const executeAgentSteps = async (
           assistantMessage,
           alreadyExecutedToolMessages,
           pendingActions: batchResult.pendingActions,
+          allowFromResumed: state.isResumedRun === true,
         });
       } catch (persistError) {
-        const message =
-          persistError instanceof Error && persistError.message.trim()
-            ? persistError.message.trim()
-            : '保存待确认操作断点失败，请重试。';
+        const hasCommitted = hasCommittedWriteTool(state.toolTrace, deps.toolBus);
+        const sanitizedBase = toUserFriendlyErrorMessage(
+          persistError,
+          '保存待确认操作时遇到异常，未能生成确认卡片。',
+        );
+        const message = hasCommitted
+          ? `${sanitizedBase.replace(/[。！!]?$/u, '')}，但前序操作已生效（你仍可在历史记录中撤销），待确认的操作尚未执行。`
+          : `${sanitizedBase.replace(/[。！!]?$/u, '')}，本次未执行待确认的数据改动，请稍后重试。`;
+        const failedAtIso = new Date().toISOString();
+        for (let i = 0; i < state.toolTrace.length; i += 1) {
+          const item = state.toolTrace[i]!;
+          if (item.status === 'awaiting_approval') {
+            state.toolTrace[i] = {
+              ...item,
+              status: 'failed',
+              errorCode: 'checkpoint_persist_failed',
+              errorMessage: '待确认操作未能成功保存，请重试。',
+              finishedAt: failedAtIso,
+            };
+          }
+        }
         emitDelta('error', message, step);
         return {
           ...buildErrorRunResult({
@@ -894,9 +1003,9 @@ export const executeAgentSteps = async (
             toolTrace: state.toolTrace,
             usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
             diagnostics: buildRunDiagnostics(state, null),
-            error: { code: 'checkpoint_persist_failed', message, retryable: true },
+            error: { code: 'checkpoint_persist_failed', message, retryable: !hasCommitted },
           }),
-          ...(hasCommittedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
+          ...(hasCommitted ? { committedMutations: true } : {}),
         };
       }
 
@@ -943,10 +1052,15 @@ export const executeAgentSteps = async (
     if (effectiveMaxSteps === 1) {
       const sanitizedOneStepText = polishAssistantReplyStyle(stripProviderSafetyTags(stepResult.text));
       const oneStepReason: FallbackSummaryReason = state.forceFinalAnswer ? 'stopped_early' : 'step_limit';
-      const fallbackText = sanitizedOneStepText.trim() ? sanitizedOneStepText : buildFallbackSummary(state.toolTrace, oneStepReason);
+      const hasToolTrace = state.toolTrace.length > 0;
+      const fallbackText = hasToolTrace
+        ? buildFallbackSummary(state.toolTrace, oneStepReason)
+        : sanitizedOneStepText.trim()
+          ? sanitizedOneStepText
+          : buildFallbackSummary(state.toolTrace, oneStepReason);
       syncStepVisibleText(stepStreamedVisibleText, fallbackText, step, emitDelta);
       emitDelta('done', '', step);
-      return buildCompletedLoopResult(state, fallbackText, sanitizedOneStepText.trim() ? null : oneStepReason);
+      return buildCompletedLoopResult(state, fallbackText, hasToolTrace || !sanitizedOneStepText.trim() ? oneStepReason : null);
     }
 
     // 若本工具调用步推送过过渡正文，在进入下一步前清空气泡预览，防止与下一步终稿无分隔黏连拼接。

@@ -1605,7 +1605,8 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
 
       const undoOut = await batchUndoManager.undoBatch(batchId, { force: true });
       expect(undoOut.ok).toBe(false);
-      expect(undoOut.errorMessage).toContain('forced DB failure');
+      expect(undoOut.errorMessage).not.toContain('forced DB failure');
+      expect(undoOut.errorMessage).toContain('数据库撤销失败');
       // Because relativePath was backed up from undoToken, trashed.md MUST be restored back to post-restore state!
       expect(await fs.readFile(path.join(notesRoot, 'trashed.md'), 'utf-8')).toBe('# 待删除笔记\n原始正文\n');
     } finally {

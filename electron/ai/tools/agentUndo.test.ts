@@ -1130,4 +1130,46 @@ describe('executeAgentUndoToken', () => {
     expect(undoRes.ok).toBe(true);
     expect(h.getDb().reflectionLetters?.[0]?.deletedAt ?? null).toBeNull();
   });
+
+  it('A-TL-06: sanitizes mutateDB errors and keeps ok: true with warning when syncJournalMirror throws after DB undo', async () => {
+    const h = createHarness();
+    const throwingRes = await executeAgentUndoToken(
+      {
+        undoToken: JSON.stringify({
+          kind: 'create-rollback',
+          domain: 'tasks',
+          entityId: 't-1',
+        }),
+      },
+      {
+        mutateDB: async () => {
+          throw new Error('SQLITE_CORRUPT at C:\\Users\\alice\\lifemanager.db');
+        },
+      },
+    );
+    expect(throwingRes.ok).toBe(false);
+    expect(throwingRes.message).not.toContain('C:\\Users\\alice');
+    expect(throwingRes.message).not.toContain('SQLITE_CORRUPT');
+
+    const jRes = await h.execTool('journal.appendDailySummary', {
+      date: '2026-12-11',
+      appendText: '待撤销内容',
+    });
+    expect(jRes.kind).toBe('ok');
+    if (jRes.kind !== 'ok') throw new Error('expected ok');
+
+    const mirrorFailUndo = await executeAgentUndoToken(
+      { undoToken: jRes.undoToken! },
+      {
+        mutateDB: h.mutateDB,
+        syncJournalMirror: async () => {
+          throw new Error('EBUSY at D:\\Journals\\2026-12-11.md');
+        },
+      },
+    );
+    expect(mirrorFailUndo.ok).toBe(true);
+    expect(mirrorFailUndo.message).toContain('日记镜像目录同步失败');
+    expect(mirrorFailUndo.message).not.toContain('D:\\Journals');
+    expect(h.getDb().journals['2026-12-11']?.lifeLog).toBe('上午整理微积分');
+  });
 });

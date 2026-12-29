@@ -26,6 +26,7 @@ import type {
 import {
   formatVersionConflictMessage,
   PENDING_RUN_STATUS_LABELS,
+  toUserFriendlyErrorMessage,
 } from '../../../src/shared/ai/userFacingCopy';
 import { getCircadianWindow } from './tier0Perception';
 import {
@@ -51,6 +52,7 @@ import {
 } from './toolExecutor';
 import {
   hasForbiddenIdentityArgModification,
+  isPlainJsonSerializable,
   parseCheckpointState,
   type AgentPendingCheckpointState,
 } from './checkpointState';
@@ -58,13 +60,65 @@ import { executeAgentSteps } from './stepRunner';
 
 export { hasForbiddenIdentityArgModification, parseCheckpointState };
 
+const ROLLBACKABLE_RESUME_BLOCK_CODES = new Set<string>([
+  'version_conflict',
+  'error',
+  'tool_error',
+  'sqlite_busy',
+  'unexpected_needs_approval',
+]);
+
+const isExpiresAtExpired = (expiresAt: string, nowIso: string): boolean => {
+  const expiresAtMs = Date.parse(expiresAt);
+  const parsedNowMs = Date.parse(nowIso);
+  const effectiveNowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+  return Number.isFinite(expiresAtMs) ? expiresAtMs <= effectiveNowMs : true;
+};
+
+const tryRestorePendingStatus = (
+  repo: AgentPendingRunRepository | null | undefined,
+  runId: string,
+  nowIso: string,
+): boolean => {
+  if (!repo) {
+    return false;
+  }
+  try {
+    const restored = repo.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
+    if (restored.transitioned) {
+      clearAIRunCancellationTombstone(runId);
+      return true;
+    }
+    return false;
+  } catch (restoreError) {
+    console.error('[checkpointLifecycle] failed to rollback run status to awaiting_approval:', runId, restoreError);
+    return false;
+  }
+};
+
+const tryExpireCorruptedPendingRun = (
+  repo: AgentPendingRunRepository | null | undefined,
+  runId: string,
+  nowIso: string,
+): void => {
+  if (!repo) {
+    return;
+  }
+  try {
+    repo.transitionRunStatus(runId, 'awaiting_approval', 'expired', nowIso);
+  } catch (expireError) {
+    console.warn('[checkpointLifecycle] failed to close corrupted pending run:', runId, expireError);
+  }
+};
+
 type LifecycleValidationResult =
   | { ok: true; existing: AgentPendingRun; checkpoint: AgentPendingCheckpointState | null }
   | {
       ok: false;
-      reason: 'missing_repo' | 'not_found' | 'expired' | 'status_mismatch';
+      reason: 'missing_repo' | 'not_found' | 'expired' | 'status_mismatch' | 'storage_error';
       existing: AgentPendingRun | null;
       checkpoint: AgentPendingCheckpointState | null;
+      error?: unknown;
     };
 
 /**
@@ -79,26 +133,36 @@ const validatePendingRunLifecycle = (
     return { ok: false, reason: 'missing_repo', existing: null, checkpoint: null };
   }
 
-  repo.expireStaleRuns(nowIso);
-  const existing = repo.getPendingRun(runId);
+  try {
+    repo.expireStaleRuns(nowIso);
+  } catch (expireError) {
+    console.warn('[checkpointLifecycle] best-effort expireStaleRuns failed:', expireError);
+  }
+
+  let existing: AgentPendingRun | null;
+  try {
+    existing = repo.getPendingRun(runId);
+  } catch (readError) {
+    return { ok: false, reason: 'storage_error', existing: null, checkpoint: null, error: readError };
+  }
   if (!existing) {
     return { ok: false, reason: 'not_found', existing: null, checkpoint: null };
   }
 
   const checkpoint = parseCheckpointState(existing.stateJson);
-  const expiresAtMs = Date.parse(existing.expiresAt);
   const parsedNowMs = Date.parse(nowIso);
-  const effectiveNowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
   const effectiveNowIso = Number.isFinite(parsedNowMs)
     ? new Date(parsedNowMs).toISOString()
-    : new Date(effectiveNowMs).toISOString();
-  const isRunExpired = Number.isFinite(expiresAtMs)
-    ? expiresAtMs <= effectiveNowMs
-    : false;
+    : new Date().toISOString();
+  const isRunExpired = isExpiresAtExpired(existing.expiresAt, effectiveNowIso);
 
   if (existing.status === 'expired' || (existing.status === 'awaiting_approval' && isRunExpired)) {
     if (existing.status === 'awaiting_approval') {
-      repo.transitionRunStatus(runId, 'awaiting_approval', 'expired', effectiveNowIso);
+      try {
+        repo.transitionRunStatus(runId, 'awaiting_approval', 'expired', effectiveNowIso);
+      } catch (transitionError) {
+        console.warn('[checkpointLifecycle] failed to mark expired pending run:', runId, transitionError);
+      }
     }
     return { ok: false, reason: 'expired', existing, checkpoint };
   }
@@ -140,6 +204,16 @@ export const resumeAgentLoop = async (
         error: { code: 'missing_pending_run_repo', message: '待确认操作存储暂不可用，请重启应用后再试。', retryable: false },
       });
     }
+    if (lifecycle.reason === 'storage_error') {
+      return buildErrorRunResult({
+        runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+        error: {
+          code: 'storage_error',
+          message: toUserFriendlyErrorMessage(lifecycle.error, '读取待确认操作记录失败，请稍后重试。'),
+          retryable: true,
+        },
+      });
+    }
     if (lifecycle.reason === 'not_found') {
       return buildErrorRunResult({
         runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
@@ -174,9 +248,20 @@ export const resumeAgentLoop = async (
   const circadianWindow = checkpoint?.inputContext.circadianWindow ?? fallbackCircadian;
 
   if (!checkpoint) {
+    tryExpireCorruptedPendingRun(deps.pendingRunRepo, runId, nowIso);
     return buildErrorRunResult({
       runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
-      error: { code: 'invalid_checkpoint', message: '这条待确认操作已失效，请重新向助手发起请求。', retryable: false },
+      error: { code: 'invalid_checkpoint', message: '这条待确认操作记录已损坏失效，已自动关闭，请重新向助手发起请求。', retryable: false },
+    });
+  }
+
+  if (existingRun.expectedVersionsCorrupted) {
+    tryExpireCorruptedPendingRun(deps.pendingRunRepo, runId, nowIso);
+    return buildErrorRunResult({
+      runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+      toolTrace: checkpoint.toolTrace,
+      usageSummary: checkpoint.usageSummary,
+      error: { code: 'invalid_checkpoint', message: '这条待确认操作的版本校验信息已损坏，已自动关闭，请重新向助手发起请求。', retryable: false },
     });
   }
 
@@ -208,6 +293,15 @@ export const resumeAgentLoop = async (
     : new Set(approvedToolCallIdsInput.map((id) => id.trim()).filter(Boolean));
   const approvedDrafts = checkpoint.pendingActions.filter((draft) => approvedSet.has(draft.toolCallId));
 
+  if (input.modifiedArgsByToolCallId !== undefined && !isPlainJsonSerializable(input.modifiedArgsByToolCallId)) {
+    return buildErrorRunResult({
+      runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+      toolTrace: checkpoint.toolTrace,
+      usageSummary: checkpoint.usageSummary,
+      error: { code: 'invalid_modified_args', message: '提交的修改参数格式不受支持，请取消后重新发起。', retryable: false },
+    });
+  }
+
   for (const draft of approvedDrafts) {
     if (hasForbiddenIdentityArgModification(draft, input.modifiedArgsByToolCallId?.[draft.toolCallId])) {
       return buildErrorRunResult({
@@ -220,12 +314,26 @@ export const resumeAgentLoop = async (
   }
 
   // 同步原子抢占状态锁，杜绝异步空窗内的并发 resume/reject TOCTOU 竞争。
-  const transition = deps.pendingRunRepo!.transitionRunStatus(
-    runId,
-    'awaiting_approval',
-    'resumed',
-    nowIso,
-  );
+  let transition: ReturnType<AgentPendingRunRepository['transitionRunStatus']>;
+  try {
+    transition = deps.pendingRunRepo!.transitionRunStatus(
+      runId,
+      'awaiting_approval',
+      'resumed',
+      nowIso,
+    );
+  } catch (lockError) {
+    return buildErrorRunResult({
+      runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+      toolTrace: checkpoint.toolTrace,
+      usageSummary: checkpoint.usageSummary,
+      error: {
+        code: 'storage_error',
+        message: toUserFriendlyErrorMessage(lockError, '锁定待确认操作失败，请稍后重试。'),
+        retryable: true,
+      },
+    });
+  }
   if (!transition.transitioned) {
     const code = transition.reason === 'not_found'
       ? 'not_found'
@@ -247,6 +355,7 @@ export const resumeAgentLoop = async (
   }
 
   clearAIStreamSettledRun(runId);
+  clearAIRunCancellationTombstone(runId);
   const emitDelta = createDeltaEmitter(runId, deps.onStreamDelta);
   const priorDurationMs = checkpoint.usageSummary.durationMs ?? 0;
 
@@ -261,13 +370,22 @@ export const resumeAgentLoop = async (
       try {
         versionCheck = await deps.verifyExpectedVersions(versionsToVerify, { runId, sessionId });
       } catch (verifyError) {
-        deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
-        clearAIRunCancellationTombstone(runId);
-        throw verifyError;
+        tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
+        const verifyErrorMessage = toUserFriendlyErrorMessage(
+          verifyError,
+          '核对最新数据版本时出现异常，本次操作尚未执行，请稍后再试。',
+        );
+        emitDelta('error', verifyErrorMessage, checkpoint.step);
+        return buildErrorRunResult({
+          runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+          replyText: verifyErrorMessage,
+          toolTrace: checkpoint.toolTrace,
+          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs, priorDurationMs),
+          error: { code: 'version_check_failed', message: verifyErrorMessage, retryable: true },
+        });
       }
       if (!versionCheck.ok) {
-        deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
-        clearAIRunCancellationTombstone(runId);
+        tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
         const conflictMessage = formatVersionConflictMessage(versionCheck.conflicts);
         emitDelta('error', conflictMessage, checkpoint.step);
         return buildErrorRunResult({
@@ -281,14 +399,29 @@ export const resumeAgentLoop = async (
     }
   }
 
-  deps.onResumeInit?.(runId, {
-    sessionId,
-    incognito: checkpoint.inputContext.incognito === true,
-    userInput: checkpoint.inputContext.input,
-    emotionLevel,
-  });
-  if (checkpoint.activeSkillState !== undefined && deps.restoreRunSkillState) {
-    deps.restoreRunSkillState(runId, checkpoint.activeSkillState);
+  try {
+    deps.onResumeInit?.(runId, {
+      sessionId,
+      incognito: checkpoint.inputContext.incognito === true,
+      userInput: checkpoint.inputContext.input,
+      emotionLevel,
+    });
+    if (checkpoint.activeSkillState !== undefined && deps.restoreRunSkillState) {
+      deps.restoreRunSkillState(runId, checkpoint.activeSkillState);
+    }
+  } catch (initError) {
+    tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
+    const initMessage = toUserFriendlyErrorMessage(
+      initError,
+      '准备恢复执行时遇到异常，本次操作尚未执行，请稍后重试。',
+    );
+    emitDelta('error', initMessage, checkpoint.step);
+    return buildErrorRunResult({
+      runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+      toolTrace: checkpoint.toolTrace,
+      usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs, priorDurationMs),
+      error: { code: 'resume_init_failed', message: initMessage, retryable: true },
+    });
   }
 
   const budgetMs = deps.budgetMs ?? DEFAULT_AGENT_BUDGET_MS;
@@ -296,12 +429,12 @@ export const resumeAgentLoop = async (
 
   return withRunCancellation(runId, async (registrySignal) => {
     const linked = linkAbortSignals(deps.signal, registrySignal);
+    let anyWriteCommitted = false;
     try {
       const effectiveSignal = linked.signal;
       if (effectiveSignal?.aborted) {
         // 尚未执行任何写操作前被取消：安全回退为 awaiting_approval，避免卡片永久报废。
-        deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
-        clearAIRunCancellationTombstone(runId);
+        tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
         emitDelta('error', AI_RUN_CANCELLED_MESSAGE, checkpoint.step);
         return buildCancelledRunResult({
           runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
@@ -353,11 +486,12 @@ export const resumeAgentLoop = async (
         emitDelta,
       });
 
+      anyWriteCommitted = draftExec.anyWriteSucceeded;
+
       if (draftExec.cancelled) {
         const canRestorePending = !draftExec.anyWriteSucceeded && !draftExec.anyApprovedExecuted;
         if (canRestorePending) {
-          deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
-          clearAIRunCancellationTombstone(runId);
+          tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
         }
         emitDelta('error', AI_RUN_CANCELLED_MESSAGE, checkpoint.step);
         return {
@@ -368,6 +502,36 @@ export const resumeAgentLoop = async (
           }),
           ...(draftExec.anyWriteSucceeded ? { committedMutations: true } : {}),
         };
+      }
+
+      if (
+        !draftExec.anyWriteSucceeded
+        && draftExec.approvedOutcomes.length > 0
+        && draftExec.approvedOutcomes.every(
+          (entry) =>
+            entry.kind === 'failed'
+            || (entry.kind === 'blocked' && entry.code !== undefined && ROLLBACKABLE_RESUME_BLOCK_CODES.has(entry.code)),
+        )
+      ) {
+        tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
+        const hasVersionConflict = draftExec.approvedOutcomes.some((entry) => entry.code === 'version_conflict');
+        const firstEntry = draftExec.approvedOutcomes[0]!;
+        const rollbackCode = hasVersionConflict ? 'version_conflict' : (firstEntry.code ?? 'tool_error');
+        const rollbackMessage = hasVersionConflict
+          ? (firstEntry.userFacingError || formatVersionConflictMessage())
+          : (firstEntry.userFacingError || '操作暂时未能完成，本次未改动任何数据，可稍后重试。');
+        emitDelta('error', rollbackMessage, checkpoint.step);
+        return buildErrorRunResult({
+          runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+          replyText: rollbackMessage,
+          toolTrace: checkpoint.toolTrace,
+          usageSummary: finalizeUsageSummary(workingUsage, startedAtMs, priorDurationMs),
+          error: {
+            code: rollbackCode,
+            message: rollbackMessage,
+            retryable: !hasVersionConflict,
+          },
+        });
       }
 
       const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
@@ -484,6 +648,7 @@ export const resumeAgentLoop = async (
           xmlFallbackSteps: checkpoint.xmlFallbackSteps ?? 0,
           salvagedTextToolCallSteps: checkpoint.salvagedTextToolCallSteps ?? 0,
           ...(checkpoint.lastFinishReason ? { lastFinishReason: checkpoint.lastFinishReason } : {}),
+          isResumedRun: true,
           forceFinalAnswer: false,
           lastReasoning: restoredLastReasoning,
           reasoningSteps: restoredReasoningSteps,
@@ -516,6 +681,33 @@ export const resumeAgentLoop = async (
         };
       }
       return resumeLoopResult;
+    } catch (resumeError) {
+      if (!anyWriteCommitted) {
+        tryRestorePendingStatus(deps.pendingRunRepo, runId, nowIso);
+      }
+      const baseMsg = toUserFriendlyErrorMessage(
+        resumeError,
+        anyWriteCommitted
+          ? '已确认的操作已生效，但生成回复摘要时遇到异常（你仍可在历史记录中撤销刚才的操作）。'
+          : '执行待确认操作时遇到异常，本次未改动任何数据，请稍后重试。',
+      );
+      const message = anyWriteCommitted && !baseMsg.includes('已生效')
+        ? `${baseMsg.replace(/[。！!]?$/u, '')}，但前序已确认操作已生效（可在历史记录中撤销）。`
+        : baseMsg;
+      emitDelta('error', message, checkpoint.step);
+      return {
+        ...buildErrorRunResult({
+          runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+          toolTrace: checkpoint.toolTrace,
+          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs, priorDurationMs),
+          error: {
+            code: anyWriteCommitted ? 'resume_summary_failed' : 'resume_init_failed',
+            message,
+            retryable: !anyWriteCommitted,
+          },
+        }),
+        ...(anyWriteCommitted ? { committedMutations: true } : {}),
+      };
     } finally {
       linked.dispose();
     }
@@ -537,6 +729,14 @@ export const rejectPendingAgentRun = async (
     if (lifecycle.reason === 'missing_repo') {
       return { ok: false, runId, status: 'not_found', message: '待确认操作存储暂不可用，请重启应用后再试。' };
     }
+    if (lifecycle.reason === 'storage_error') {
+      return {
+        ok: false,
+        runId,
+        status: 'status_mismatch',
+        message: toUserFriendlyErrorMessage(lifecycle.error, '读取待确认操作记录失败，请稍后再试。'),
+      };
+    }
     if (lifecycle.reason === 'not_found') {
       return { ok: false, runId, status: 'not_found', message: '未找到对应的待确认操作。' };
     }
@@ -551,7 +751,17 @@ export const rejectPendingAgentRun = async (
     };
   }
 
-  const transition = deps.pendingRunRepo!.transitionRunStatus(runId, 'awaiting_approval', 'rejected', nowIso);
+  let transition: ReturnType<AgentPendingRunRepository['transitionRunStatus']>;
+  try {
+    transition = deps.pendingRunRepo!.transitionRunStatus(runId, 'awaiting_approval', 'rejected', nowIso);
+  } catch (rejectError) {
+    return {
+      ok: false,
+      runId,
+      status: 'status_mismatch',
+      message: toUserFriendlyErrorMessage(rejectError, '取消待确认操作失败，请稍后再试。'),
+    };
+  }
   if (!transition.transitioned) {
     if (transition.reason === 'not_found') {
       return { ok: false, runId, status: 'not_found', message: '未找到对应的待审批操作。' };
@@ -587,6 +797,14 @@ export const refreshPendingAgentRun = async (
     if (lifecycle.reason === 'missing_repo') {
       return { ok: false, runId, status: 'not_found', message: '待确认操作存储暂不可用，请重启应用后再试。' };
     }
+    if (lifecycle.reason === 'storage_error') {
+      return {
+        ok: false,
+        runId,
+        status: 'error',
+        message: toUserFriendlyErrorMessage(lifecycle.error, '读取待确认操作记录失败，请稍后重试。'),
+      };
+    }
     if (lifecycle.reason === 'not_found') {
       return { ok: false, runId, status: 'not_found', message: '未找到对应的待确认操作。' };
     }
@@ -602,20 +820,97 @@ export const refreshPendingAgentRun = async (
   }
 
   const { existing, checkpoint } = lifecycle;
-  if (!checkpoint) {
-    return { ok: false, runId, status: 'status_mismatch', message: '这条待确认操作已失效，请重新向助手发起请求。' };
+  if (!checkpoint || existing.expectedVersionsCorrupted) {
+    tryExpireCorruptedPendingRun(deps.pendingRunRepo, runId, nowIso);
+    return {
+      ok: false,
+      runId,
+      status: 'expired',
+      message: '这条待确认操作已损坏失效，已为你关闭，请重新向助手发起请求。',
+    };
   }
 
-  const refreshedPendingActions: AgentPendingActionDraft[] = [];
-  for (const draft of checkpoint.pendingActions) {
-    let nextVersions = Array.isArray(draft.expectedVersions) ? [...draft.expectedVersions] : [];
-    let nextArgs = draft.args;
-    if (deps.refreshExpectedVersions && nextVersions.length > 0) {
-      nextVersions = await deps.refreshExpectedVersions(nextVersions, {
-        runId,
-        sessionId: existing.sessionId,
+  try {
+    const refreshedPendingActions: AgentPendingActionDraft[] = [];
+    for (const draft of checkpoint.pendingActions) {
+      let nextVersions = Array.isArray(draft.expectedVersions) ? [...draft.expectedVersions] : [];
+      let nextArgs = draft.args;
+      if (deps.refreshExpectedVersions && nextVersions.length > 0) {
+        nextVersions = await deps.refreshExpectedVersions(nextVersions, {
+          runId,
+          sessionId: existing.sessionId,
+        });
+        const unrefreshableVersion = nextVersions.find((item) => item.unrefreshableReason);
+        if (unrefreshableVersion?.unrefreshableReason) {
+          return {
+            ok: false,
+            runId,
+            status: 'unrefreshable',
+            message: formatVersionConflictMessage([{
+              collection: unrefreshableVersion.collection,
+              entityId: unrefreshableVersion.entityId,
+              reason: unrefreshableVersion.unrefreshableReason,
+            }]),
+          };
+        }
+        if (typeof draft.args?.expectedContentHash === 'string' && nextVersions.length === 1) {
+          const freshHash = nextVersions[0]?.expectedContentHash;
+          if (typeof freshHash === 'string') {
+            nextArgs = { ...draft.args, expectedContentHash: freshHash };
+          } else {
+            const restArgs = { ...draft.args };
+            delete restArgs.expectedContentHash;
+            nextArgs = restArgs;
+          }
+        }
+      }
+      let nextCustomOccToken = draft.customOccToken;
+      if (deps.refreshCustomOccToken && draft.customOccToken !== undefined) {
+        const recomputedToken = await deps.refreshCustomOccToken({
+          ...draft,
+          args: nextArgs,
+          expectedVersions: nextVersions,
+        });
+        if (recomputedToken === 'invalid') {
+          return {
+            ok: false,
+            runId,
+            status: 'unrefreshable',
+            message: '目标笔记路径无效、存在安全风险或文件已损坏，无法刷新，请重新发起请求。',
+          };
+        }
+        if (recomputedToken === 'trash-missing') {
+          return {
+            ok: false,
+            runId,
+            status: 'unrefreshable',
+            message: '回收目录中的对应笔记已不存在，无法刷新恢复操作，请重新核对。',
+          };
+        }
+        if (typeof recomputedToken === 'string') {
+          nextCustomOccToken = recomputedToken;
+        }
+      }
+      refreshedPendingActions.push({
+        ...draft,
+        args: nextArgs,
+        expectedVersions: nextVersions,
+        ...(nextCustomOccToken !== undefined ? { customOccToken: nextCustomOccToken } : {}),
       });
-      const unrefreshableVersion = nextVersions.find((item) => item.unrefreshableReason);
+    }
+
+    let nextMergedVersions = mergeExpectedVersions(refreshedPendingActions);
+    if (
+      nextMergedVersions.length === 0
+      && deps.refreshExpectedVersions
+      && Array.isArray(existing.expectedVersions)
+      && existing.expectedVersions.length > 0
+    ) {
+      nextMergedVersions = await deps.refreshExpectedVersions(
+        existing.expectedVersions as AgentExpectedVersion[],
+        { runId, sessionId: existing.sessionId },
+      );
+      const unrefreshableVersion = nextMergedVersions.find((item) => item.unrefreshableReason);
       if (unrefreshableVersion?.unrefreshableReason) {
         return {
           ok: false,
@@ -628,151 +923,100 @@ export const refreshPendingAgentRun = async (
           }]),
         };
       }
-      if (typeof draft.args?.expectedContentHash === 'string' && nextVersions.length === 1) {
-        const freshHash = nextVersions[0]?.expectedContentHash;
-        if (typeof freshHash === 'string') {
-          nextArgs = { ...draft.args, expectedContentHash: freshHash };
-        } else {
-          const restArgs = { ...draft.args };
-          delete restArgs.expectedContentHash;
-          nextArgs = restArgs;
+    }
+
+    const latest = deps.pendingRunRepo!.getPendingRun(runId);
+    if (!latest) {
+      return { ok: false, runId, status: 'not_found', message: '未找到对应的待确认操作。' };
+    }
+    const recheckNowIso = normalizeOptionalString(input.nowIso) || (deps.now?.() ?? new Date().toISOString());
+    if (latest.status === 'expired' || (latest.status === 'awaiting_approval' && isExpiresAtExpired(latest.expiresAt, recheckNowIso))) {
+      if (latest.status === 'awaiting_approval') {
+        try {
+          deps.pendingRunRepo!.transitionRunStatus(runId, 'awaiting_approval', 'expired', recheckNowIso);
+        } catch (transitionError) {
+          console.warn('[checkpointLifecycle] failed to expire run after async refresh:', runId, transitionError);
         }
       }
+      return { ok: false, runId, status: 'expired', message: '这项待确认操作已过期，请重新向助手发起。' };
     }
-    let nextCustomOccToken = draft.customOccToken;
-    if (deps.refreshCustomOccToken && draft.customOccToken !== undefined) {
-      const recomputedToken = await deps.refreshCustomOccToken({
-        ...draft,
-        args: nextArgs,
-        expectedVersions: nextVersions,
-      });
-      if (recomputedToken === 'invalid') {
-        return {
-          ok: false,
-          runId,
-          status: 'unrefreshable',
-          message: '目标笔记路径无效、存在安全风险或文件已损坏，无法刷新，请重新发起请求。',
-        };
-      }
-      if (recomputedToken === 'trash-missing') {
-        return {
-          ok: false,
-          runId,
-          status: 'unrefreshable',
-          message: '回收目录中的对应笔记已不存在，无法刷新恢复操作，请重新核对。',
-        };
-      }
-      if (typeof recomputedToken === 'string') {
-        nextCustomOccToken = recomputedToken;
-      }
-    }
-    refreshedPendingActions.push({
-      ...draft,
-      args: nextArgs,
-      expectedVersions: nextVersions,
-      ...(nextCustomOccToken !== undefined ? { customOccToken: nextCustomOccToken } : {}),
-    });
-  }
-
-  let nextMergedVersions = mergeExpectedVersions(refreshedPendingActions);
-  if (
-    nextMergedVersions.length === 0
-    && deps.refreshExpectedVersions
-    && Array.isArray(existing.expectedVersions)
-    && existing.expectedVersions.length > 0
-  ) {
-    nextMergedVersions = await deps.refreshExpectedVersions(
-      existing.expectedVersions as AgentExpectedVersion[],
-      { runId, sessionId: existing.sessionId },
-    );
-    const unrefreshableVersion = nextMergedVersions.find((item) => item.unrefreshableReason);
-    if (unrefreshableVersion?.unrefreshableReason) {
-      return {
-        ok: false,
-        runId,
-        status: 'unrefreshable',
-        message: formatVersionConflictMessage([{
-          collection: unrefreshableVersion.collection,
-          entityId: unrefreshableVersion.entityId,
-          reason: unrefreshableVersion.unrefreshableReason,
-        }]),
-      };
-    }
-  }
-
-  const latest = deps.pendingRunRepo!.getPendingRun(runId);
-  if (!latest) {
-    return { ok: false, runId, status: 'not_found', message: '未找到对应的待确认操作。' };
-  }
-  if (latest.status !== 'awaiting_approval') {
-    return {
-      ok: false,
-      runId,
-      status: latest.status === 'expired' ? 'expired' : 'status_mismatch',
-      message: `这项待确认操作${PENDING_RUN_STATUS_LABELS[latest.status] ?? '已处理'}，无法刷新。`,
-    };
-  }
-
-  const updateInput = {
-    runId: latest.runId,
-    sessionId: latest.sessionId,
-    assistantMessageId: latest.assistantMessageId,
-    stateJson: JSON.stringify({ ...checkpoint, pendingActions: refreshedPendingActions }),
-    expectedVersions: nextMergedVersions,
-    idempotencyKey: latest.idempotencyKey,
-    status: 'awaiting_approval' as const,
-    expiresAt: latest.expiresAt,
-    createdAt: latest.createdAt,
-    updatedAt: nowIso,
-  };
-
-  let saved: AgentPendingRun;
-  if (typeof deps.pendingRunRepo!.compareAndUpdatePendingRun === 'function') {
-    const cas = deps.pendingRunRepo!.compareAndUpdatePendingRun(updateInput, existing.updatedAt);
-    if (!cas.transitioned || !cas.run) {
-      return {
-        ok: false,
-        runId,
-        status: cas.reason === 'not_found'
-          ? 'not_found'
-          : cas.run?.status === 'expired'
-            ? 'expired'
-            : 'status_mismatch',
-        message: '这项待确认操作在刷新期间已发生变化，请以最新展示的操作卡片为准。',
-      };
-    }
-    saved = cas.run;
-  } else {
-    if (latest.updatedAt !== existing.updatedAt) {
+    if (latest.status !== 'awaiting_approval') {
       return {
         ok: false,
         runId,
         status: 'status_mismatch',
-        message: '这项待确认操作在刷新期间已发生变化，请以最新展示的操作卡片为准。',
+        message: `这项待确认操作${PENDING_RUN_STATUS_LABELS[latest.status] ?? '已处理'}，无法刷新。`,
       };
     }
-    saved = deps.pendingRunRepo!.savePendingRun(updateInput);
+
+    const updateInput = {
+      runId: latest.runId,
+      sessionId: latest.sessionId,
+      assistantMessageId: latest.assistantMessageId,
+      stateJson: JSON.stringify({ ...checkpoint, pendingActions: refreshedPendingActions }),
+      expectedVersions: nextMergedVersions,
+      idempotencyKey: latest.idempotencyKey,
+      status: 'awaiting_approval' as const,
+      expiresAt: latest.expiresAt,
+      createdAt: latest.createdAt,
+      updatedAt: recheckNowIso,
+    };
+
+    let saved: AgentPendingRun;
+    if (typeof deps.pendingRunRepo!.compareAndUpdatePendingRun === 'function') {
+      const cas = deps.pendingRunRepo!.compareAndUpdatePendingRun(updateInput, existing.updatedAt);
+      if (!cas.transitioned || !cas.run) {
+        return {
+          ok: false,
+          runId,
+          status: cas.reason === 'not_found'
+            ? 'not_found'
+            : cas.run?.status === 'expired'
+              ? 'expired'
+              : 'status_mismatch',
+          message: '这项待确认操作在刷新期间已发生变化，请以最新展示的操作卡片为准。',
+        };
+      }
+      saved = cas.run;
+    } else {
+      if (latest.updatedAt !== existing.updatedAt) {
+        return {
+          ok: false,
+          runId,
+          status: 'status_mismatch',
+          message: '这项待确认操作在刷新期间已发生变化，请以最新展示的操作卡片为准。',
+        };
+      }
+      saved = deps.pendingRunRepo!.savePendingRun(updateInput);
+    }
+
+    clearAIStreamSettledRun(runId);
+    clearAIRunCancellationTombstone(runId);
+
+    const pendingRun: AgentPendingRunSummary = {
+      runId: saved.runId,
+      sessionId: saved.sessionId,
+      assistantMessageId: saved.assistantMessageId,
+      status: saved.status,
+      pendingActions: refreshedPendingActions,
+      expiresAt: saved.expiresAt,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
+    };
+
+    return {
+      ok: true,
+      runId: saved.runId,
+      status: 'refreshed',
+      message: '已刷新最新数据版本，请核对后重新确认。',
+      pendingRun,
+    };
+  } catch (refreshError) {
+    return {
+      ok: false,
+      runId,
+      status: 'error',
+      message: toUserFriendlyErrorMessage(refreshError, '刷新最新数据版本时遇到异常，请稍后再试。'),
+    };
   }
-
-  clearAIStreamSettledRun(runId);
-  clearAIRunCancellationTombstone(runId);
-
-  const pendingRun: AgentPendingRunSummary = {
-    runId: saved.runId,
-    sessionId: saved.sessionId,
-    assistantMessageId: saved.assistantMessageId,
-    status: saved.status,
-    pendingActions: refreshedPendingActions,
-    expiresAt: saved.expiresAt,
-    createdAt: saved.createdAt,
-    updatedAt: saved.updatedAt,
-  };
-
-  return {
-    ok: true,
-    runId: saved.runId,
-    status: 'refreshed',
-    message: '已刷新最新数据版本，请核对后重新确认。',
-    pendingRun,
-  };
 };

@@ -1456,28 +1456,32 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             }
           }
         }
-        const results = deps.ftsRepo.searchRecords({
-          query,
-          sourceTypes,
-          startDate,
-          endDate,
-          limit,
-        }).map((item) => ({
-          ...item,
-          title: redactSensitiveTokensOnly(item.title),
-          excerpt: redactSensitiveTokensOnly(item.excerpt),
-        }));
-        return {
-          kind: 'ok',
-          data: {
+        try {
+          const results = deps.ftsRepo.searchRecords({
             query,
-            results,
-            total: results.length,
-            usedFts: true,
-            ...(indexMayBeStale ? { indexMayBeStale: true } : {}),
-          },
-          summary: `全文索引检索「${query}」命中 ${results.length} 条记录。${indexMayBeStale ? '（注意：索引同步失败，结果可能不包含最新改动。）' : ''}`,
-        };
+            sourceTypes,
+            startDate,
+            endDate,
+            limit,
+          }).map((item) => ({
+            ...item,
+            title: redactSensitiveTokensOnly(item.title),
+            excerpt: redactSensitiveTokensOnly(item.excerpt),
+          }));
+          return {
+            kind: 'ok',
+            data: {
+              query,
+              results,
+              total: results.length,
+              usedFts: true,
+              ...(indexMayBeStale ? { indexMayBeStale: true } : {}),
+            },
+            summary: `全文索引检索「${query}」命中 ${results.length} 条记录。${indexMayBeStale ? '（注意：索引同步失败，结果可能不包含最新改动。）' : ''}`,
+          };
+        } catch (error) {
+          console.warn('[readTools] FTS searchRecords failed, falling back to snapshot search:', error);
+        }
       }
 
       const snapshot = deps.getSnapshot();

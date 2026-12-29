@@ -456,5 +456,33 @@ describe('contextHygiene', () => {
       expect(firstMsg.content).toContain('[联网状态]');
       expect(firstMsg.content).toContain('[已加载技能规程：capture-and-triage]');
     });
+
+    it('A-LP-02: aggressively trims below 1000-char floor and truncates oversized toolCalls[].argumentsRaw as valid JSON', () => {
+      const hugeArg = JSON.stringify({ content: '超长参数文本'.repeat(400) });
+      const messages: AgentMessage[] = [
+        { role: 'user', content: '处理超长参数' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '超长思考内容'.repeat(200),
+          toolCalls: [{ id: 'c1', name: 'notes.write', argumentsRaw: hugeArg, argumentsParsed: { content: 'x' } }],
+        },
+        { role: 'tool', toolCallId: 'c1', toolName: 'notes.write', content: '工具输出'.repeat(300) },
+      ];
+
+      const beforeTokens = estimateConversationTokens(messages);
+      const result = compactConversationHistory(messages, {
+        maxTokens: 350,
+        triggerRatio: 0.7,
+        aggressive: true,
+      });
+
+      expect(result.compacted).toBe(true);
+      expect(estimateConversationTokens(result.messages)).toBeLessThan(beforeTokens);
+      const assistantMsg = result.messages.find((m) => m.role === 'assistant') as Extract<AgentMessage, { role: 'assistant' }>;
+      expect(assistantMsg.reasoningContent).toBeUndefined();
+      expect(assistantMsg.toolCalls?.[0]?.argumentsRaw.length).toBeLessThan(hugeArg.length);
+      expect(() => JSON.parse(assistantMsg.toolCalls![0]!.argumentsRaw)).not.toThrow();
+    });
   });
 });

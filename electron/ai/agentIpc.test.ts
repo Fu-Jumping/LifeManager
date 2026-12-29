@@ -2124,4 +2124,193 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       store.close();
     }
   });
+
+  it('A-SV-01/02/04/14/16 & A-LP-07/12: guards empty runId lock leak, backup lock, corrupt FTS isolation, idempotency write errors, unexpected exceptions, and IPC bounds', async () => {
+    const { setBackupOperationInFlight } = await import('../db');
+    resetIpcSenderRegistryForTests();
+    setIpcSenderGuardBypassForTests(true);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+
+    try {
+      const service = setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry: createStubRegistry([
+          () => ({
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '回复成功',
+            toolCalls: [],
+            finishReason: 'stop',
+          }),
+        ]).registry,
+        now: () => '2026-12-27T10:00:00.000Z',
+      });
+
+      // A-SV-01: blank/empty runId in resume must be rejected without leaking __empty_session__ lock
+      const emptyResume = await service.resume({
+        runId: '   ',
+        providerPreset: 'deepseek',
+      });
+      expect(emptyResume.ok).toBe(false);
+      expect(emptyResume.error?.code).toBe('invalid_input');
+      expect(service.hasActiveRun()).toBe(false);
+      const missingResume = await service.resume({
+        runId: 'run-does-not-exist',
+        providerPreset: 'deepseek',
+      });
+      expect(missingResume.ok).toBe(false);
+      expect(service.hasActiveRun()).toBe(false);
+
+      // A-SV-02: all 5 mutating/run IPC channels throw during backup while listPending stays open
+      setBackupOperationInFlight(true);
+      try {
+        expect(() => handlers.get(AI_AGENT_IPC_CHANNELS.listPending)!({}, 'sess-1')).not.toThrow();
+        for (const ch of [
+          AI_AGENT_IPC_CHANNELS.run,
+          AI_AGENT_IPC_CHANNELS.resume,
+          AI_AGENT_IPC_CHANNELS.reject,
+          AI_AGENT_IPC_CHANNELS.refreshPending,
+          AI_AGENT_IPC_CHANNELS.undo,
+        ]) {
+          expect(() => handlers.get(ch)!({}, {})).toThrow(/备份或恢复/);
+        }
+      } finally {
+        setBackupOperationInFlight(false);
+      }
+
+      // A-SV-16 & A-LP-12 IPC side: reject blank IDs, out-of-range maxSteps/dayStartHour, malformed attachedRefs/history, and cyclic/BigInt modifiedArgs
+      const validBase = {
+        sessionId: 's-1',
+        assistantMessageId: 'm-1',
+        providerPreset: 'deepseek',
+        input: '你好',
+      };
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, sessionId: '  ' })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, assistantMessageId: '' })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, maxSteps: 0 })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, maxSteps: 31 })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, dayStartHour: 24 })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, attachedRefs: [{ bad: true }] })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, { ...validBase, history: [{ role: 'system', content: 'x' }] })).error?.code).toBe('invalid_input');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.reject)!({}, { runId: '   ' })).ok).toBe(false);
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.refreshPending)!({}, { runId: '' })).status).toBe('error');
+      expect((await handlers.get(AI_AGENT_IPC_CHANNELS.undo)!({}, { undoToken: '  ' })).ok).toBe(false);
+
+      const cyclicArgs: Record<string, unknown> = {};
+      cyclicArgs.self = cyclicArgs;
+      expect(
+        (await handlers.get(AI_AGENT_IPC_CHANNELS.resume)!({}, {
+          runId: 'run-x',
+          providerPreset: 'deepseek',
+          modifiedArgsByToolCallId: { tc1: cyclicArgs },
+        })).error?.code,
+      ).toBe('invalid_input');
+      expect(
+        (await handlers.get(AI_AGENT_IPC_CHANNELS.resume)!({}, {
+          runId: 'run-x',
+          providerPreset: 'deepseek',
+          modifiedArgsByToolCallId: { tc1: { amount: BigInt(10) } },
+        })).error?.code,
+      ).toBe('invalid_input');
+
+      // A-LP-07 / A-SV-03: recordKey throwing SQLITE_BUSY after committed write must NOT drop undoToken or flip ok->blocked
+      const db = store.getDatabase();
+      const origPrepare = db.prepare.bind(db);
+      const idemFailSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+        if (sql.includes('agent_committed_idempotency') && /^\s*INSERT/i.test(sql)) {
+          throw new Error('SQLITE_BUSY: database is locked');
+        }
+        return origPrepare(sql);
+      });
+      try {
+        const updateTool = service.getToolBus().getTool('task.updateFields')!;
+        const outcome = await updateTool.execute(
+          { taskId: 'task-1', changes: { title: '幂等失败不丢撤销令牌' } },
+          {
+            runId: 'run-idem-fail',
+            sessionId: 'sess-idem-fail',
+            nowIso: '2026-12-27T10:05:00.000Z',
+            currentToolCallId: 'call-idem-fail',
+            approvedIdempotencyKeys: new Set(['idem-busy-1']),
+            idempotencyKey: 'idem-busy-1',
+          },
+        );
+        expect(outcome.kind).toBe('ok');
+        if (outcome.kind === 'ok') {
+          expect(outcome.undoToken).toBeTruthy();
+        }
+      } finally {
+        idemFailSpy.mockRestore();
+      }
+
+      // A-SV-04: dropping fts tables must NOT break listPending/reject/run
+      const bareStore = SqliteStore.open(':memory:');
+      try {
+        bareStore.getDatabase().exec('DROP TABLE IF EXISTS "fts_records"; DROP TABLE IF EXISTS "fts_notes";');
+        const isolatedService = createAIAgentService({
+          getSnapshot: () => store.data,
+          mutateDB,
+          getSqliteDatabase: () => bareStore.getDatabase(),
+          getNotesRoot: () => notesRoot,
+          getApiKey: () => 'sk-test-key',
+          registry: createStubRegistry([
+            () => ({
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '无索引也能对话',
+              toolCalls: [],
+              finishReason: 'stop',
+            }),
+          ]).registry,
+          now: () => '2026-12-27T10:10:00.000Z',
+        });
+        expect(isolatedService.listPending()).toEqual([]);
+        const noFtsRun = await isolatedService.run({
+          runId: 'run-no-fts',
+          sessionId: 'sess-no-fts',
+          assistantMessageId: 'msg-no-fts',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com',
+          model: 'deepseek-chat',
+          input: '你好',
+        });
+        expect(noFtsRun.ok).toBe(true);
+      } finally {
+        bareStore.close();
+      }
+
+      // A-SV-14: unexpected exception inside getApiKey returns sanitized AgentRunResult instead of rejecting IPC
+      setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => {
+          throw new Error('SQLITE_CORRUPT: C:\\secret\\db\\lifemanager.db');
+        },
+        registry: createStubRegistry([]).registry,
+        now: () => '2026-12-27T10:15:00.000Z',
+      });
+      const caughtRun = await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, {
+        runId: 'run-caught-exc',
+        sessionId: 'sess-caught-exc',
+        assistantMessageId: 'msg-caught-exc',
+        providerPreset: 'deepseek',
+        input: '帮我规划今天',
+      });
+      expect(caughtRun.ok).toBe(false);
+      expect(caughtRun.status).toBe('error');
+      expect(caughtRun.error?.message).not.toContain('lifemanager.db');
+      expect(caughtRun.error?.message).not.toContain('Error invoking remote method');
+    } finally {
+      errSpy.mockRestore();
+      resetIpcSenderRegistryForTests();
+      store.close();
+    }
+  });
 });

@@ -11,7 +11,8 @@ import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { ensureSchema } from '../../storage/schema';
 import { executeAgentUndoToken } from './agentUndo';
 import { verifyExpectedVersions } from './hitlGate';
-import { createNotesTools } from './notesTools';
+import { classifyNotesFsError, createNotesTools, MAX_NOTE_FILE_BYTES, renameWithRetry } from './notesTools';
+import { executeNotesUndoToken } from './notesUndo';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
 
@@ -1697,5 +1698,272 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     );
     expect(delRes).toMatchObject({ kind: 'blocked', code: 'path_denied' });
     expect(await fs.readFile(path.join(rootDir, 'victim.md'), 'utf8')).toBe('# 不可搬出根目录');
+  });
+
+  it('A-TL-01 (P0): force notes-restore-trash and notes-revert-path preserve existing live notes when payload is oversized, symlinked, or rename fails', async () => {
+    // 1. notes-restore-trash: oversized directory in trash + live occupied directory
+    const liveDir = path.join(rootDir, 'proj');
+    await fs.mkdir(liveDir, { recursive: true });
+    await fs.writeFile(path.join(liveDir, 'live.md'), '# 线上重要笔记', 'utf8');
+
+    const trashId = 'trash-oversize-dir-1';
+    const bucketDir = path.join(rootDir, '.lifemanager', 'trash', trashId);
+    const payloadDir = path.join(bucketDir, 'proj');
+    await fs.mkdir(payloadDir, { recursive: true });
+    await fs.writeFile(path.join(payloadDir, 'huge.md'), Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x61));
+    await fs.writeFile(
+      path.join(bucketDir, 'trash-manifest.json'),
+      JSON.stringify({
+        version: 1,
+        trashId,
+        relativePath: 'proj',
+        targetType: 'directory',
+        deletedAt: '2026-12-29T01:00:00.000Z',
+        deletedNotePaths: ['proj/huge.md'],
+        previousMetaDocs: {},
+      }),
+      'utf8',
+    );
+
+    const restoreOversize = await executeNotesUndoToken(
+      { kind: 'notes-restore-trash', domain: 'notes', trashId, relativePath: 'proj', targetType: 'directory' },
+      { getNotesRoot: () => rootDir, force: true, nowIso: '2026-12-29T02:00:00.000Z' },
+    );
+    expect(restoreOversize.ok).toBe(false);
+    expect(await fs.readFile(path.join(liveDir, 'live.md'), 'utf8')).toBe('# 线上重要笔记');
+
+    // 2. notes-restore-trash: symlink payload must NOT delete existing live file
+    await fs.writeFile(path.join(rootDir, 'keep.md'), '# 必须保留', 'utf8');
+    const outsideSecret = path.join(outsideDir, 'secret.md');
+    await fs.writeFile(outsideSecret, 'secret', 'utf8');
+    const symTrashId = 'trash-sym-1';
+    const symBucket = path.join(rootDir, '.lifemanager', 'trash', symTrashId);
+    await fs.mkdir(symBucket, { recursive: true });
+    await fs.symlink(outsideSecret, path.join(symBucket, 'keep.md'));
+    await fs.writeFile(
+      path.join(symBucket, 'trash-manifest.json'),
+      JSON.stringify({
+        version: 1,
+        trashId: symTrashId,
+        relativePath: 'keep.md',
+        targetType: 'file',
+        deletedAt: '2026-12-29T01:00:00.000Z',
+        deletedNotePaths: ['keep.md'],
+        previousMetaDocs: {},
+      }),
+      'utf8',
+    );
+    const restoreSym = await executeNotesUndoToken(
+      { kind: 'notes-restore-trash', domain: 'notes', trashId: symTrashId, relativePath: 'keep.md', targetType: 'file' },
+      { getNotesRoot: () => rootDir, force: true, nowIso: '2026-12-29T02:00:00.000Z' },
+    );
+    expect(restoreSym.ok).toBe(false);
+    expect(await fs.readFile(path.join(rootDir, 'keep.md'), 'utf8')).toBe('# 必须保留');
+
+    // 3. notes-restore-trash: rename failure after backup restores original note intact
+    const okTrashId = 'trash-ebusy-1';
+    const okBucket = path.join(rootDir, '.lifemanager', 'trash', okTrashId);
+    await fs.mkdir(okBucket, { recursive: true });
+    await fs.writeFile(path.join(okBucket, 'keep.md'), '# 回收站旧版本', 'utf8');
+    await fs.writeFile(
+      path.join(okBucket, 'trash-manifest.json'),
+      JSON.stringify({
+        version: 1,
+        trashId: okTrashId,
+        relativePath: 'keep.md',
+        targetType: 'file',
+        deletedAt: '2026-12-29T01:00:00.000Z',
+        deletedNotePaths: ['keep.md'],
+        previousMetaDocs: {},
+      }),
+      'utf8',
+    );
+    const realRename = fs.rename.bind(fs);
+    const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (oldP, newP) => {
+      if (String(oldP) === path.join(okBucket, 'keep.md')) {
+        const err = new Error('resource busy') as NodeJS.ErrnoException;
+        err.code = 'EXDEV';
+        throw err;
+      }
+      return realRename(oldP, newP);
+    });
+    try {
+      const failedSwap = await executeNotesUndoToken(
+        { kind: 'notes-restore-trash', domain: 'notes', trashId: okTrashId, relativePath: 'keep.md', targetType: 'file' },
+        { getNotesRoot: () => rootDir, force: true, nowIso: '2026-12-29T02:00:00.000Z' },
+      );
+      expect(failedSwap.ok).toBe(false);
+      expect(await fs.readFile(path.join(rootDir, 'keep.md'), 'utf8')).toBe('# 必须保留');
+    } finally {
+      renameSpy.mockRestore();
+    }
+
+    // 4. notes-revert-path: oversized target must NOT delete occupied source
+    await fs.writeFile(path.join(rootDir, 'origin.md'), '# 原位置重要文件', 'utf8');
+    await fs.writeFile(path.join(rootDir, 'moved-big.md'), Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x62));
+    const revertOversize = await executeNotesUndoToken(
+      { kind: 'notes-revert-path', domain: 'notes', sourcePath: 'origin.md', targetPath: 'moved-big.md', movedType: 'file' },
+      { getNotesRoot: () => rootDir, force: true, nowIso: '2026-12-29T02:00:00.000Z' },
+    );
+    expect(revertOversize.ok).toBe(false);
+    expect(await fs.readFile(path.join(rootDir, 'origin.md'), 'utf8')).toBe('# 原位置重要文件');
+
+    // 5. notes-restore-trash: valid force swap succeeds and cleans up temp backup
+    const goodForce = await executeNotesUndoToken(
+      { kind: 'notes-restore-trash', domain: 'notes', trashId: okTrashId, relativePath: 'keep.md', targetType: 'file' },
+      { getNotesRoot: () => rootDir, force: true, nowIso: '2026-12-29T02:00:00.000Z' },
+    );
+    expect(goodForce.ok).toBe(true);
+    expect(await fs.readFile(path.join(rootDir, 'keep.md'), 'utf8')).toBe('# 回收站旧版本');
+    const rootEntries = await fs.readdir(rootDir);
+    expect(rootEntries.some((name) => name.includes('.~lm-undo-bak-'))).toBe(false);
+  });
+
+  it('A-TL-05 / A-TL-07 / A-TL-11 / A-TL-17 / A-TL-18: directory restore size check, manifest rollback, FTS best-effort/fallback, empty root block, and rename retry', async () => {
+    // A-TL-07: empty getNotesRoot is blocked instead of resolving to process.cwd()
+    const emptyRootBus = createAgentToolRegistry(createNotesTools({ getNotesRoot: () => '   ' }));
+    const emptyRootRes = await emptyRootBus.executeToolCall(
+      { id: 'empty-root', name: 'notes.list_tree', args: {} },
+      makeContext(),
+    );
+    expect(emptyRootRes).toMatchObject({ kind: 'blocked', code: 'path_denied' });
+
+    // A-TL-05: FTS failure on create_note preserves kind: 'ok' and undoToken
+    const brokenFts = {
+      upsertNoteIndex: vi.fn(() => {
+        throw new Error('fts write failed');
+      }),
+      removeNoteIndex: vi.fn(() => {
+        throw new Error('fts remove failed');
+      }),
+      searchNotes: vi.fn(() => {
+        throw new Error('fts5: syntax error');
+      }),
+    } as unknown as ReturnType<typeof createFtsIndexRepository>;
+    const bus = createAgentToolRegistry(
+      createNotesTools({ getNotesRoot: () => rootDir, ftsRepo: brokenFts }),
+    );
+    const created = await bus.executeToolCall(
+      { id: 'fts-fail-create', name: 'notes.create_note', args: { relativePath: 'alpha.md', content: '关键词Nebula' } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(created.kind).toBe('ok');
+    if (created.kind === 'ok') {
+      expect(created.undoToken).toBeTruthy();
+    }
+
+    // A-TL-11: notes.search falls back to FS when ftsRepo.searchNotes throws, even if note-meta.json is corrupt
+    await fs.mkdir(path.join(rootDir, '.lifemanager'), { recursive: true });
+    await fs.writeFile(path.join(rootDir, '.lifemanager', 'note-meta.json'), '{not-valid-json', 'utf8');
+    const searchRes = await bus.executeToolCall(
+      { id: 'fts-fallback-search', name: 'notes.search', args: { query: 'Nebula' } },
+      makeContext(),
+    );
+    expect(searchRes).toMatchObject({ kind: 'ok', data: { source: 'fs' } });
+    if (searchRes.kind === 'ok') {
+      expect((searchRes.data as { total: number }).total).toBeGreaterThan(0);
+    }
+
+    // A-TL-05: notes.restore blocks directory containing >5MB file before moving it
+    const bigTrashId = 'trash-dir-big-restore';
+    const bigBucket = path.join(rootDir, '.lifemanager', 'trash', bigTrashId);
+    await fs.mkdir(path.join(bigBucket, 'bigdir'), { recursive: true });
+    await fs.writeFile(path.join(bigBucket, 'bigdir', 'too-big.md'), Buffer.alloc(MAX_NOTE_FILE_BYTES + 10, 0x63));
+    await fs.writeFile(
+      path.join(bigBucket, 'trash-manifest.json'),
+      JSON.stringify({
+        version: 1,
+        trashId: bigTrashId,
+        relativePath: 'bigdir',
+        targetType: 'directory',
+        deletedAt: '2026-12-29T01:00:00.000Z',
+        deletedNotePaths: ['bigdir/too-big.md'],
+        previousMetaDocs: {},
+      }),
+      'utf8',
+    );
+    const restoreBigDir = await bus.executeToolCall(
+      { id: 'restore-big-dir', name: 'notes.restore', args: { trashId: bigTrashId } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(restoreBigDir).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    // A-TL-18: soft_delete prepare catches NoteFileTooLargeError and returns validation_error
+    await fs.writeFile(path.join(rootDir, 'giant.md'), Buffer.alloc(MAX_NOTE_FILE_BYTES + 10, 0x64));
+    const giantDel = await bus.executeToolCall(
+      { id: 'giant-del', name: 'notes.soft_delete', args: { relativePath: 'giant.md' } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(giantDel).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    // A-TL-17: renameWithRetry retries transient EBUSY and succeeds
+    const srcRetry = path.join(rootDir, 'retry-src.md');
+    const dstRetry = path.join(rootDir, 'retry-dst.md');
+    await fs.writeFile(srcRetry, 'retry', 'utf8');
+    const origRename = fs.rename.bind(fs);
+    let attempts = 0;
+    const retrySpy = vi.spyOn(fs, 'rename').mockImplementation(async (oldP, newP) => {
+      if (String(oldP) === srcRetry && attempts === 0) {
+        attempts += 1;
+        const err = new Error('busy') as NodeJS.ErrnoException;
+        err.code = 'EBUSY';
+        throw err;
+      }
+      return origRename(oldP, newP);
+    });
+    try {
+      await renameWithRetry(srcRetry, dstRetry);
+      expect(attempts).toBe(1);
+      expect(await fs.readFile(dstRetry, 'utf8')).toBe('retry');
+    } finally {
+      retrySpy.mockRestore();
+    }
+
+    // A-TL-07: lstat EACCES/EBUSY must NOT be swallowed as not_found
+    const realLstat = fs.lstat.bind(fs);
+    const lstatTarget = path.join(rootDir, 'alpha.md');
+    const lstatSpy = vi.spyOn(fs, 'lstat').mockImplementation(async (p, opts) => {
+      if (String(p) === lstatTarget) {
+        const err = new Error('permission denied') as NodeJS.ErrnoException;
+        err.code = 'EACCES';
+        throw err;
+      }
+      return realLstat(p, opts);
+    });
+    try {
+      const readDenied = await bus.executeToolCall(
+        { id: 'read-eacces', name: 'notes.read', args: { relativePath: 'alpha.md' } },
+        makeContext(),
+      );
+      expect(readDenied.kind).toBe('blocked');
+      if (readDenied.kind === 'blocked') {
+        expect(readDenied.code).not.toBe('not_found');
+      }
+    } finally {
+      lstatSpy.mockRestore();
+    }
+    expect(classifyNotesFsError({ code: 'ENOENT' }, '笔记').code).toBe('not_found');
+    expect(classifyNotesFsError({ code: 'EACCES' }, '笔记').code).toBe('permission_denied');
+    expect(classifyNotesFsError({ code: 'EBUSY' }, '笔记').message).toContain('占用');
+
+    // A-TL-05: soft_delete compensates rename when trash-manifest.json write fails
+    await fs.writeFile(path.join(rootDir, 'safe-del.md'), '# 删除失败须还原', 'utf8');
+    const realManifestRename = fs.rename.bind(fs);
+    const manifestRenameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (oldP, newP) => {
+      if (String(newP).endsWith('trash-manifest.json')) {
+        throw new Error('disk full');
+      }
+      return realManifestRename(oldP, newP);
+    });
+    try {
+      const delFail = await bus.executeToolCall(
+        { id: 'del-manifest-fail', name: 'notes.soft_delete', args: { relativePath: 'safe-del.md' } },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(delFail).toMatchObject({ kind: 'blocked', code: 'error' });
+      expect(await fs.readFile(path.join(rootDir, 'safe-del.md'), 'utf8')).toBe('# 删除失败须还原');
+    } finally {
+      manifestRenameSpy.mockRestore();
+    }
   });
 });

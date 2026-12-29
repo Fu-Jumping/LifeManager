@@ -676,9 +676,7 @@ export const createTaskWriteTools = (
           plan: {
             versionRefs: [
               { collection: 'tasks', entityId: occTarget.baseTask.id },
-              ...(occTarget.existingRecord
-                ? [{ collection: 'taskOccurrences' as const, entityId: occTarget.occurrenceId }]
-                : []),
+              { collection: 'taskOccurrences', entityId: occTarget.occurrenceId },
             ],
             targetCount: 1,
             label: '修改周期任务单日实例',
@@ -888,9 +886,7 @@ export const createTaskWriteTools = (
           plan: {
             versionRefs: [
               { collection: 'tasks', entityId: occTarget.baseTask.id },
-              ...(occTarget.existingRecord
-                ? [{ collection: 'taskOccurrences' as const, entityId: occTarget.occurrenceId }]
-                : []),
+              { collection: 'taskOccurrences', entityId: occTarget.occurrenceId },
             ],
             targetCount: 1,
             label: '更新周期任务单日状态',
@@ -1066,9 +1062,7 @@ export const createTaskWriteTools = (
           plan: {
             versionRefs: [
               { collection: 'tasks', entityId: occTarget.baseTask.id },
-              ...(occTarget.existingRecord
-                ? [{ collection: 'taskOccurrences' as const, entityId: occTarget.occurrenceId }]
-                : []),
+              { collection: 'taskOccurrences', entityId: occTarget.occurrenceId },
             ],
             targetCount: 1,
             label: '跳过周期任务单日实例',

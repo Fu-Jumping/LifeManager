@@ -3861,27 +3861,29 @@ describe('agentLoop', () => {
       expect(pendingRunRepo.getPendingRun('run-occ-refresh')?.status).toBe('awaiting_approval');
       expect(pendingRunRepo.listAwaitingRuns()).toHaveLength(1);
 
-      // 校验器意外抛错时，同样回退到 awaiting_approval，绝不滞留 resumed 死锁
-      await expect(
-        resumeAgentLoop(
-          {
-            runId: 'run-occ-refresh',
-            providerPreset: 'openai',
-            baseUrl: 'https://api.openai.com/v1',
-            model: 'gpt-4.1-mini',
-            nowIso: '2026-12-11T08:06:30.000Z',
+      // 校验器意外抛错时，回退到 awaiting_approval 并返回受控 AgentRunResult（不裸抛）
+      const verifyThrowRes = await resumeAgentLoop(
+        {
+          runId: 'run-occ-refresh',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T08:06:30.000Z',
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          pendingRunRepo,
+          registry,
+          verifyExpectedVersions: async () => {
+            throw new Error('transient note hash io error');
           },
-          {
-            apiKey: 'sk-ok',
-            toolBus,
-            pendingRunRepo,
-            registry,
-            verifyExpectedVersions: async () => {
-              throw new Error('transient note hash io error');
-            },
-          },
-        ),
-      ).rejects.toThrow('transient note hash io error');
+        },
+      );
+      expect(verifyThrowRes.ok).toBe(false);
+      expect(verifyThrowRes.status).toBe('error');
+      expect(verifyThrowRes.error?.code).toBe('version_check_failed');
+      expect(verifyThrowRes.error?.retryable).toBe(true);
       expect(pendingRunRepo.getPendingRun('run-occ-refresh')?.status).toBe('awaiting_approval');
 
       // 刷新最新数据版本：expectedVersions 更新为 v2，状态保持 awaiting_approval
@@ -5007,6 +5009,635 @@ describe('agentLoop', () => {
       );
       expect(events.some((e) => e.kind === 'tool-call-start' && e.payload.includes('dup-3'))).toBe(true);
       expect(events.some((e) => e.kind === 'tool-call-result' && e.payload.includes('loop_stagnation'))).toBe(true);
+    });
+  });
+
+  describe('Wave A reliability & error-handling regressions (A-LP-01..16)', () => {
+    it('A-LP-01: marks mid-loop error as retryable:false and warns committed writes can be undone', async () => {
+      const tierATool: AgentRegisteredTool = {
+        definition: {
+          name: 'water.log',
+          description: '记录饮水',
+          parameters: { type: 'object', properties: { amountMl: { type: 'number' } } },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async () => ({
+          kind: 'ok',
+          summary: '已记录 300ml',
+          undoToken: 'undo-water-1',
+          mutatedCollections: ['waterRecords'],
+        }),
+      };
+
+      let step = 0;
+      const registry = createTestRegistry(async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-w', name: 'water.log', argumentsRaw: '{"amountMl":300}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        throw new ProviderValidationHttpError(503, 'Service unavailable', 'chat-completions');
+      });
+
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp01', input: '帮我记喝水 300ml' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([tierATool]), registry },
+      );
+
+      expect(res.ok).toBe(false);
+      expect(res.committedMutations).toBe(true);
+      expect(res.error?.retryable).toBe(false);
+      expect(res.error?.message).toContain('前序操作已生效');
+      expect(res.error?.message).toContain('撤销');
+      expect(res.toolTrace[0]?.undoToken).toBe('undo-water-1');
+    });
+
+    it('A-LP-02 & A-LP-14: retries once with deep compaction on 400 context overflow, and maps 408/413/402/internal errors accurately', async () => {
+      const { normalizeProviderError } = await import('./runPreflight');
+      const { ProviderStreamTruncatedError } = await import('../providers/structuredOutput');
+
+      expect(normalizeProviderError(new ProviderStreamTruncatedError('chat-completions'))).toMatchObject({
+        code: 'network',
+        retryable: true,
+        surface: 'chat-completions',
+      });
+
+      expect(normalizeProviderError(new ProviderValidationHttpError(408, 'Request timeout', 'chat-completions'))).toMatchObject({
+        code: 'timeout',
+        retryable: true,
+      });
+      expect(normalizeProviderError(new ProviderValidationHttpError(413, 'Payload too large', 'chat-completions'))).toMatchObject({
+        code: 'payload-too-large',
+        retryable: false,
+      });
+      expect(normalizeProviderError(new ProviderValidationHttpError(400, 'maximum context length exceeded', 'chat-completions'))).toMatchObject({
+        code: 'context-length-exceeded',
+        retryable: false,
+      });
+      expect(normalizeProviderError(new ProviderValidationHttpError(402, 'Insufficient balance', 'chat-completions'))).toMatchObject({
+        code: 'insufficient-quota',
+        retryable: false,
+      });
+      expect(normalizeProviderError(new TypeError('Cannot read properties of undefined'))).toMatchObject({
+        code: 'internal-error',
+        retryable: false,
+      });
+      expect(normalizeProviderError(new TypeError('fetch failed'))).toMatchObject({
+        code: 'network',
+        retryable: true,
+      });
+
+      const calls: AgentStepRequest[] = [];
+      const registry = createTestRegistry(async (req) => {
+        calls.push(req);
+        if (calls.length === 1) {
+          throw new ProviderValidationHttpError(400, 'This model maximum context length is 4096 tokens', 'chat-completions');
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'recovered',
+          text: '压缩后已完成回复。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const longHistory = Array.from({ length: 10 }, (_, idx) => ({
+        role: (idx % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: `历史消息${idx}：${'复习记录内容'.repeat(200)}`,
+      }));
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp02-recover', input: '帮我总结一下刚才的记录', history: longHistory }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([]), registry },
+      );
+
+      expect(res.ok).toBe(true);
+      expect(res.replyText).toBe('压缩后已完成回复。');
+      expect(calls).toHaveLength(2);
+      expect(JSON.stringify(calls[1]!.messages).length).toBeLessThan(JSON.stringify(calls[0]!.messages).length);
+
+      const alwaysOverflowRegistry = createTestRegistry(async () => {
+        throw new ProviderValidationHttpError(400, 'maximum context length exceeded', 'chat-completions');
+      });
+      const failRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp02-fail', input: '总结', history: longHistory }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([]), registry: alwaysOverflowRegistry },
+      );
+      expect(failRes.ok).toBe(false);
+      expect(failRes.error?.code).toBe('context-length-exceeded');
+      expect(failRes.error?.message).toContain('对话内容或附件过长');
+      expect(failRes.error?.retryable).toBe(false);
+    });
+
+    it('A-LP-03 & A-LP-10: rolls back awaiting_approval on resume init/tool transient failure and clears cancellation tombstone on resume', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const { cancelAIRun } = await import('../runCancellation');
+      try {
+        let shouldTransientFail = true;
+        const toolBus = createMockToolBus([CREATE_TASK_TOOL], async (call, ctx) => {
+          if (ctx.approvedToolCallIds?.has(call.id) && shouldTransientFail) {
+            return {
+              kind: 'blocked',
+              code: 'version_conflict',
+              message: '数据刚刚被改动',
+              recoverable: false,
+            };
+          }
+          return CREATE_TASK_TOOL.execute(call.args, ctx);
+        });
+        const registry = createTestRegistry(async (req) => {
+          if (req.messages.some((m) => m.role === 'tool')) {
+            return { surface: 'responses', message: 'done', text: '任务已创建。', toolCalls: [], finishReason: 'stop' };
+          }
+          return {
+            surface: 'responses',
+            message: 'pause',
+            text: '',
+            toolCalls: [{ id: 'tc-alp03', name: 'create_task', argumentsRaw: '{"title":"恢复测试"}' }],
+            finishReason: 'tool_calls',
+          };
+        });
+
+        await runAgentLoop(
+          createBaseInput({ runId: 'run-alp03', input: '创建任务' }),
+          { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+        );
+
+        // Simulate cancellation tombstone left from previous stop within 30s (A-LP-10)
+        cancelAIRun('run-alp03');
+
+        // 1. onResumeInit throws -> rollback awaiting_approval & return controlled error
+        const initFail = await resumeAgentLoop(
+          { runId: 'run-alp03', providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', nowIso: '2026-12-11T09:35:00+08:00' },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry,
+            onResumeInit: () => {
+              throw new Error('init boom');
+            },
+          },
+        );
+        expect(initFail.ok).toBe(false);
+        expect(initFail.error?.code).toBe('resume_init_failed');
+        expect(pendingRunRepo.getPendingRun('run-alp03')?.status).toBe('awaiting_approval');
+
+        // 2. Approved draft returns version_conflict with 0 writes -> rollback awaiting_approval
+        const draftConflict = await resumeAgentLoop(
+          { runId: 'run-alp03', providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', nowIso: '2026-12-11T09:36:00+08:00' },
+          { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+        );
+        expect(draftConflict.ok).toBe(false);
+        expect(draftConflict.error?.code).toBe('version_conflict');
+        expect(pendingRunRepo.getPendingRun('run-alp03')?.status).toBe('awaiting_approval');
+
+        // 3. After clearing failure and setting tombstone again, resume succeeds (A-LP-10)
+        cancelAIRun('run-alp03');
+        shouldTransientFail = false;
+        const okRes = await resumeAgentLoop(
+          { runId: 'run-alp03', providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', nowIso: '2026-12-11T09:37:00+08:00' },
+          { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+        );
+        expect(okRes.ok).toBe(true);
+        expect(okRes.status).toBe('completed');
+        expect(pendingRunRepo.getPendingRun('run-alp03')?.status).toBe('resumed');
+      } finally {
+        db.close();
+      }
+    });
+
+    it('A-LP-04 & A-LP-06: handles corrupt state/expiresAt, closes invalid_checkpoint, returns error on refresh throw, and rechecks expiry after async refresh', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      try {
+        // Bad expiresAt is treated as expired (fail-closed)
+        pendingRunRepo.savePendingRun({
+          runId: 'run-bad-exp',
+          sessionId: 's1',
+          assistantMessageId: 'm1',
+          stateJson: '{}',
+          expiresAt: 'not-a-date',
+        });
+        const badExpRes = await refreshPendingAgentRun(
+          { runId: 'run-bad-exp', nowIso: '2026-12-11T10:00:00.000Z' },
+          { pendingRunRepo },
+        );
+        expect(badExpRes.ok).toBe(false);
+        expect(badExpRes.status).toBe('expired');
+        expect(pendingRunRepo.getPendingRun('run-bad-exp')?.status).toBe('expired');
+
+        // Corrupted checkpoint closes the run on resume so card won't stay stuck
+        pendingRunRepo.savePendingRun({
+          runId: 'run-corrupt-cp',
+          sessionId: 's1',
+          assistantMessageId: 'm2',
+          stateJson: JSON.stringify({
+            inputContext: { sessionId: 's1', assistantMessageId: 'm2', input: 'hi' },
+            messagesBeforePausedTools: [],
+            pausedAssistantMessage: { role: 'assistant', content: '' },
+            alreadyExecutedToolMessages: [],
+            pendingActions: [{ bad: true }],
+            step: 0,
+            toolTrace: [],
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+          }),
+          expiresAt: '2026-12-30T10:00:00.000Z',
+        });
+        const corruptResume = await resumeAgentLoop(
+          { runId: 'run-corrupt-cp', providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', nowIso: '2026-12-11T10:00:00.000Z' },
+          { apiKey: 'sk-ok', toolBus: createMockToolBus([]), pendingRunRepo },
+        );
+        expect(corruptResume.ok).toBe(false);
+        expect(corruptResume.error?.code).toBe('invalid_checkpoint');
+        expect(pendingRunRepo.getPendingRun('run-corrupt-cp')?.status).toBe('expired');
+
+        // Valid run whose refresh throws returns status: 'error' instead of throwing
+        pendingRunRepo.savePendingRun({
+          runId: 'run-refresh-err',
+          sessionId: 's1',
+          assistantMessageId: 'm3',
+          stateJson: {
+            inputContext: { sessionId: 's1', assistantMessageId: 'm3', input: 'update', nowIso: '2026-12-11T09:00:00.000Z', route: 'agent_loop', emotionLevel: 'neutral', circadianWindow: 'morning' },
+            messagesBeforePausedTools: [],
+            pausedAssistantMessage: { role: 'assistant', content: '', toolCalls: [] },
+            alreadyExecutedToolMessages: [],
+            pendingActions: [{
+              toolCallId: 'c1',
+              toolName: 'create_task',
+              riskTier: 'tier_b',
+              label: '更新',
+              summary: '更新',
+              args: { title: 'a' },
+              expectedVersions: [{ collection: 'tasks', entityId: 't1', expectedUpdatedAt: 'v1' }],
+              idempotencyKey: 'idem-1',
+            }],
+            step: 0,
+            toolTrace: [],
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 1 },
+          },
+          expiresAt: '2026-12-11T10:05:00.000Z',
+          createdAt: '2026-12-11T09:00:00.000Z',
+        });
+
+        const errRefresh = await refreshPendingAgentRun(
+          { runId: 'run-refresh-err', nowIso: '2026-12-11T10:00:00.000Z' },
+          {
+            pendingRunRepo,
+            refreshExpectedVersions: async () => {
+              throw new Error('SQLITE_BUSY: database is locked');
+            },
+          },
+        );
+        expect(errRefresh.ok).toBe(false);
+        expect(errRefresh.status).toBe('error');
+        expect(errRefresh.message).not.toContain('SQLITE_BUSY');
+
+        // Clock advances past expiresAt during async refresh -> recheck detects expired
+        let clockCall = 0;
+        const expAfterAsync = await refreshPendingAgentRun(
+          { runId: 'run-refresh-err' },
+          {
+            pendingRunRepo,
+            now: () => {
+              clockCall += 1;
+              return clockCall === 1 ? '2026-12-11T10:00:00.000Z' : '2026-12-11T10:10:00.000Z';
+            },
+            refreshExpectedVersions: async (versions) => [...versions],
+          },
+        );
+        expect(expAfterAsync.ok).toBe(false);
+        expect(expAfterAsync.status).toBe('expired');
+        expect(pendingRunRepo.getPendingRun('run-refresh-err')?.status).toBe('expired');
+      } finally {
+        db.close();
+      }
+    });
+
+    it('A-LP-05: sanitizes checkpoint persist failure error and marks pending trace item failed/checkpoint_persist_failed', async () => {
+      const tierATool: AgentRegisteredTool = {
+        definition: { name: 'water.log', description: '水', parameters: { type: 'object', properties: {} } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async () => ({ kind: 'ok', summary: '已记水', undoToken: 'u-1', mutatedCollections: ['waterRecords'] }),
+      };
+      const brokenRepo = {
+        savePendingRun: () => {
+          throw new Error('SQLITE_BUSY: database is locked');
+        },
+        getPendingRun: () => null,
+        listAwaitingRuns: () => [],
+        transitionRunStatus: () => ({ ok: false, transitioned: false, reason: 'not_found' as const, run: null }),
+        expireStaleRuns: () => 0,
+        pruneTerminalRuns: () => 0,
+        hasIdempotencyKey: () => false,
+      };
+      const registry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'pause',
+        text: '',
+        toolCalls: [
+          { id: 'tc-a', name: 'water.log', argumentsRaw: '{}' },
+          { id: 'tc-b', name: 'create_task', argumentsRaw: '{"title":"落盘失败"}' },
+        ],
+        finishReason: 'tool_calls',
+      }));
+
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp05', input: '记水并创建任务' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([tierATool, CREATE_TASK_TOOL]), pendingRunRepo: brokenRepo, registry },
+      );
+
+      expect(res.ok).toBe(false);
+      expect(res.error?.code).toBe('checkpoint_persist_failed');
+      expect(res.error?.message).not.toContain('SQLITE_BUSY');
+      expect(res.error?.message).toContain('前序操作已生效');
+      expect(res.error?.retryable).toBe(false);
+      expect(res.committedMutations).toBe(true);
+      expect(res.toolTrace.find((t) => t.toolCallId === 'tc-b')).toMatchObject({
+        status: 'failed',
+        errorCode: 'checkpoint_persist_failed',
+      });
+    });
+
+    it('A-LP-08: labels non-empty finish_reason=length reply as length_truncated with continuation hint and guards explicit maxSteps on empty truncation', async () => {
+      const nonEmptyTruncRegistry = createTestRegistry(async () => ({
+        surface: 'chat-completions',
+        message: 'partial',
+        text: '这是上半段内容',
+        toolCalls: [],
+        finishReason: 'length',
+      }));
+      const nonEmptyRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp08-nonempty', input: '帮我分析一下本周任务' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([]), registry: nonEmptyTruncRegistry },
+      );
+      expect(nonEmptyRes.ok).toBe(true);
+      expect(nonEmptyRes.replyText).toContain('这是上半段内容');
+      expect(nonEmptyRes.replyText).toContain('继续');
+      expect(nonEmptyRes.diagnostics?.fallbackSummaryReason).toBe('length_truncated');
+
+      let emptyCalls = 0;
+      const emptyTruncRegistry = createTestRegistry(async () => {
+        emptyCalls += 1;
+        return { surface: 'chat-completions', message: 'empty', text: '', toolCalls: [], finishReason: 'length' };
+      });
+      const emptyExplicitRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp08-explicit', input: '分析本周任务', maxSteps: 1 }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([]), registry: emptyTruncRegistry },
+      );
+      expect(emptyCalls).toBe(1);
+      expect(emptyExplicitRes.diagnostics?.fallbackSummaryReason).toBe('length_truncated');
+    });
+
+    it('A-LP-09: redacts credentials/paths and strips stack traces in tool errors sent to model and fallback summaries', async () => {
+      const { buildFallbackSummary } = await import('./toolMessageFormatting');
+      const leakyTool: AgentRegisteredTool = {
+        definition: { name: 'notes.sync', description: '同步', parameters: { type: 'object', properties: {} } },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async () => {
+          throw new Error('Failed with sk-secret123456789 at C:\\Users\\alice\\note.md\n    at doSync (E:\\app\\sync.ts:42:9)');
+        },
+      };
+
+      const seenRequests: AgentStepRequest[] = [];
+      let call = 0;
+      const registry = createTestRegistry(async (req) => {
+        seenRequests.push(req);
+        call += 1;
+        if (call === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'call',
+            text: '',
+            toolCalls: [{ id: 'tc-leak', name: 'notes.sync', argumentsRaw: '{}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return { surface: 'chat-completions', message: 'done', text: '处理完成', toolCalls: [], finishReason: 'stop' };
+      });
+
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-alp09', input: '同步笔记' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([leakyTool]), registry },
+      );
+      const toolMsg = seenRequests[1]!.messages.find((m) => m.role === 'tool') as Extract<AgentMessage, { role: 'tool' }>;
+      expect(toolMsg.content).not.toContain('sk-secret123456789');
+      expect(toolMsg.content).not.toContain('C:\\\\Users\\\\alice');
+      expect(toolMsg.content).not.toContain('doSync');
+
+      const fallback = buildFallbackSummary(
+        [{
+          toolCallId: 't1',
+          toolName: 'notes.read',
+          step: 0,
+          riskTier: 'read',
+          status: 'succeeded',
+          argumentSummary: '{}',
+          resultSummary: '已读取 C:\\Users\\alice\\secret.md 含 Bearer abcdefghijkl1234',
+          durationMs: 1,
+        }],
+        'step_limit',
+      );
+      expect(fallback).not.toContain('C:\\Users\\alice');
+      expect(fallback).not.toContain('abcdefghijkl1234');
+      expect(fallback).toContain('[本地路径]');
+    });
+
+    it('A-LP-11: clears repairAttemptsByTool on success and records unexpected_needs_approval in approvalOutcomeLines', async () => {
+      const { executeApprovedPendingDrafts } = await import('./toolExecutor');
+      let attempt = 0;
+      const flakyTool: AgentRegisteredTool = {
+        definition: { name: 'task.create', description: '创建', parameters: { type: 'object', properties: { title: { type: 'string' } } } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => {
+          attempt += 1;
+          if (attempt % 2 === 1) {
+            return { kind: 'blocked', code: 'invalid_args', message: 'bad title', recoverable: true };
+          }
+          return { kind: 'ok', summary: `created ${String(args.title)}`, mutatedCollections: ['tasks'] };
+        },
+      };
+      // 4 batches: fail -> succeed (reset!) -> fail -> succeed; would have triggered forceFinalAnswer if not cleared
+      let step = 0;
+      const registry = createTestRegistry(async () => {
+        step += 1;
+        if (step <= 4) {
+          return {
+            surface: 'chat-completions',
+            message: `s${step}`,
+            text: '',
+            toolCalls: [{ id: `tc-${step}`, name: 'task.create', argumentsRaw: JSON.stringify({ title: `T${step}` }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return { surface: 'chat-completions', message: 'done', text: '全部完成', toolCalls: [], finishReason: 'stop' };
+      });
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp11', input: '创建两个任务', maxSteps: 8 }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([flakyTool]), registry },
+      );
+      expect(res.ok).toBe(true);
+      expect(res.toolTrace.filter((t) => t.status === 'succeeded')).toHaveLength(2);
+      expect(res.toolTrace.some((t) => t.errorCode === 'loop_stopped')).toBe(false);
+
+      const unexpBus = createMockToolBus([CREATE_TASK_TOOL], async () => ({
+        kind: 'needs_approval',
+        draft: {
+          toolCallId: 'c-unexp',
+          toolName: 'create_task',
+          riskTier: 'tier_b',
+          label: '创建',
+          summary: '创建',
+          args: { title: 'x' },
+          expectedVersions: [],
+          idempotencyKey: 'k-unexp',
+        },
+      }));
+      const draftRes = await executeApprovedPendingDrafts({
+        pendingActions: [{
+          toolCallId: 'c-unexp',
+          toolName: 'create_task',
+          riskTier: 'tier_b',
+          label: '创建',
+          summary: '创建',
+          args: { title: 'x' },
+          expectedVersions: [],
+          idempotencyKey: 'k-unexp',
+        }],
+        approvedSet: new Set(['c-unexp']),
+        modifiedArgsByToolCallId: undefined,
+        step: 0,
+        resumeToolCtx: { runId: 'r', sessionId: 's', nowIso: '2026-12-11T10:00:00.000Z' },
+        workingTrace: [],
+        deps: { apiKey: 'sk-ok', toolBus: unexpBus },
+        effectiveSignal: undefined,
+        emitDelta: () => {},
+      });
+      expect(draftRes.approvalOutcomeLines.some((line) => line.startsWith('- 已批准但被拦截：'))).toBe(true);
+    });
+
+    it('A-LP-12: rejects circular/BigInt modifiedArgs, locks expanded nested identity keys, and safely summarizes circular args', async () => {
+      const { hasForbiddenIdentityArgModification, isPlainJsonSerializable } = await import('./checkpointState');
+      const { summarizeArgsText } = await import('./toolMessageFormatting');
+
+      const circular: Record<string, unknown> = { title: 'ok' };
+      circular.self = circular;
+      expect(isPlainJsonSerializable(circular)).toBe(false);
+      expect(isPlainJsonSerializable({ count: BigInt(10) })).toBe(false);
+      expect(() => summarizeArgsText(circular)).not.toThrow();
+
+      const batchDraft: AgentPendingActionDraft = {
+        toolCallId: 'c-batch',
+        toolName: 'batch.update',
+        riskTier: 'tier_b',
+        label: '批量更新',
+        summary: '批量更新',
+        args: {
+          items: [
+            { habitId: 'h1', courseId: 'c1', exceptionId: 'e1', semesterId: 'sem1', countdownId: 'cd1', letterId: 'l1', memoryId: 'm1', intakeId: 'in1', trashId: 'tr1', fieldKey: 'f1', sourcePath: 'a.md', targetPath: 'b.md', title: '旧' },
+          ],
+        },
+        expectedVersions: [],
+        idempotencyKey: 'k-batch',
+      };
+      expect(hasForbiddenIdentityArgModification(batchDraft, circular)).toBe(true);
+      expect(hasForbiddenIdentityArgModification(batchDraft, { items: [{ ...((batchDraft.args.items as Record<string, unknown>[])[0]), title: '新' }] })).toBe(false);
+      for (const idKey of ['habitId', 'courseId', 'exceptionId', 'semesterId', 'countdownId', 'letterId', 'memoryId', 'intakeId', 'trashId', 'fieldKey', 'sourcePath', 'targetPath']) {
+        const tampered = { ...((batchDraft.args.items as Record<string, unknown>[])[0]), [idKey]: 'tampered' };
+        expect(hasForbiddenIdentityArgModification(batchDraft, { items: [tampered] }), idKey).toBe(true);
+      }
+    });
+
+    it('A-LP-16: preserves inline backtick <ds_safety>, passes fast_path cancel usage, summarizes maxSteps=1 tool trace, and avoids double-executing duplicate failed reads', async () => {
+      const { createProviderSafetyTagStreamFilter } = await import('./responseGuards');
+      const filter = createProviderSafetyTagStreamFilter();
+      const input = '示例 `<code><ds_safety>x</ds_safety></code>` 正文<ds_safety>hidden</ds_safety>完成';
+      let out = '';
+      for (let i = 0; i < input.length; i += 3) {
+        out += filter.push(input.slice(i, i + 3));
+      }
+      out += filter.flush();
+      expect(out).toContain('`<ds_safety>x</ds_safety>`'.replace('<ds_safety>', '<code><ds_safety>').replace('</ds_safety>', '</ds_safety></code>'));
+      expect(out).not.toContain('hidden');
+      expect(out).toContain('完成');
+
+      // Duplicate failing reads in same batch execute only once and do not double-count failures
+      let readCalls = 0;
+      const failRead: AgentRegisteredTool = {
+        definition: { name: 'notes.read', description: '读', parameters: { type: 'object', properties: { p: { type: 'string' } } } },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async () => {
+          readCalls += 1;
+          return { kind: 'blocked', code: 'error', message: '读取失败', recoverable: false };
+        },
+      };
+      const stepRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp16-dup', input: '读取笔记', maxSteps: 1 }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([failRead]),
+          registry: createTestRegistry(async () => ({
+            surface: 'chat-completions',
+            message: 'dup-fail',
+            text: '我先帮你读取一下',
+            toolCalls: [
+              { id: 'r1', name: 'notes.read', argumentsRaw: '{"p":"a.md"}' },
+              { id: 'r2', name: 'notes.read', argumentsRaw: '{"p":"a.md"}' },
+            ],
+            finishReason: 'tool_calls',
+          })),
+        },
+      );
+      expect(readCalls).toBe(1);
+      expect(stepRes.toolTrace).toHaveLength(2);
+      expect(stepRes.replyText).toContain('未能完成项');
+
+      // executeFastPathStep passes local usageSummary when cancelled after retry 1
+      const fastCancelController = new AbortController();
+      let fastCalls = 0;
+      const fastCancelRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-alp16-fast-cancel', input: '你好' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([]),
+          signal: fastCancelController.signal,
+          registry: createTestRegistry(async () => {
+            fastCalls += 1;
+            if (fastCalls === 1) {
+              return {
+                surface: 'chat-completions',
+                message: 'empty-len',
+                text: '',
+                toolCalls: [],
+                finishReason: 'length',
+                usage: { promptTokens: 42, completionTokens: 18 },
+              };
+            }
+            fastCancelController.abort();
+            return {
+              surface: 'chat-completions',
+              message: 'aborted-after-return',
+              text: 'late',
+              toolCalls: [],
+              finishReason: 'stop',
+              usage: { promptTokens: 10, completionTokens: 5 },
+            };
+          }),
+        },
+      );
+      expect(fastCancelRes.status).toBe('cancelled');
+      expect(fastCancelRes.usageSummary.promptTokens).toBe(42);
+      expect(fastCancelRes.usageSummary.completionTokens).toBe(18);
+      expect(fastCancelRes.usageSummary.steps).toBe(1);
     });
   });
 });

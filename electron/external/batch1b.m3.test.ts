@@ -359,7 +359,8 @@ describe('Batch 1B M3 — AUD-024 transactional token-fallback undo & AUD-047 mo
     shouldFailMutate = true;
     const failedUndo = await batchUndoManagerNoGetDb.undoBatch(batchId);
     expect(failedUndo.ok).toBe(false);
-    expect(failedUndo.errorMessage).toContain('simulated mutateDB failure');
+    expect(failedUndo.errorMessage).not.toContain('simulated mutateDB failure');
+    expect(failedUndo.errorMessage).toContain('数据库撤销失败，请稍后重试');
     expect(await fs.readFile(path.join(notesRoot, 'doc.md'), 'utf-8')).toBe('# Doc\n改写\n');
     expect(db.tasks.some((t) => t.title === '兜底任务')).toBe(true);
     shouldFailMutate = false;
@@ -385,7 +386,8 @@ describe('Batch 1B M3 — AUD-024 transactional token-fallback undo & AUD-047 mo
       expect(reconcileWarnRes.ok).toBe(false);
       expect(reconcileWarnRes.errorCode).toBe('JOURNAL_RECONCILE_FAILED');
       expect(reconcileWarnRes.warnings?.length).toBeGreaterThan(0);
-      expect(reconcileWarnRes.warnings?.[0]).toContain('journal disk full');
+      expect(reconcileWarnRes.warnings?.[0]).not.toContain('journal disk full');
+      expect(reconcileWarnRes.warnings?.[0]).toContain('日记镜像目录同步失败（日记镜像同步未完成）');
       expect(reconcileWarnRes.record?.status).toBe('undone');
       expect(reconcileWarnRes.record?.undoAvailable).toBe(false);
       expect(onRestoredSpy).toHaveBeenCalledTimes(1);

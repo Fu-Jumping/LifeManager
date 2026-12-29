@@ -799,4 +799,110 @@ describe('sleepTimeConsolidator', () => {
 
     store.close();
   });
+
+  it('A-SV-10 / A-SV-11 / A-SV-12: skips malformed non-string records, isolates cluster transaction failures, and lifts forget suppression after restore', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fixedNow = '2026-12-12T10:00:00.000Z';
+
+    try {
+      // A-SV-10: non-string review/journal/chat fields must not throw TypeError
+      const malformedDb = createEmptyDBData({
+        journals: {
+          '2026-12-10': { date: 20261210 as unknown as string, lifeLog: 123 as unknown as string },
+          '2026-12-11': { date: '2026-12-11', lifeLog: '晚上 23:00 睡觉。' },
+          '2026-12-12': { date: '2026-12-12', lifeLog: '晚上 23:00 睡觉。' },
+        },
+        weeklyReviews: [
+          {
+            id: 999 as unknown as string,
+            startDate: 123 as unknown as string,
+            endDate: null as unknown as string,
+            content: {} as unknown as string,
+            nextWeekPlan: [] as unknown as string,
+            createdAt: fixedNow,
+            updatedAt: fixedNow,
+          },
+        ],
+        aiChatMessages: [
+          {
+            id: 42 as unknown as string,
+            sessionId: 'sess-1',
+            role: 'user',
+            status: 'complete',
+            text: null as unknown as string,
+            createdAt: 12345 as unknown as string,
+          } as unknown as DBData['aiChatMessages'][number],
+        ],
+      });
+      const malformedRes = consolidateOfflineMemories({
+        dbData: malformedDb,
+        memoryRepo: repo,
+        lookbackDays: 30,
+        nowIso: fixedNow,
+      });
+      expect(malformedRes.scannedJournals).toBeGreaterThanOrEqual(2);
+
+      // A-SV-11: cluster transaction failure rolls back cleanly without aborting remaining clusters
+      const multiDb = createEmptyDBData({
+        journals: {
+          '2026-12-09': { date: '2026-12-09', lifeLog: '晚上 23:00 睡觉。每天早上 7:00 起床。' },
+          '2026-12-10': { date: '2026-12-10', lifeLog: '晚上 23:00 睡觉。每天早上 7:00 起床。' },
+          '2026-12-11': { date: '2026-12-11', lifeLog: '晚上 23:00 睡觉。每天早上 7:00 起床。' },
+        },
+      });
+      let failedOnce = false;
+      const flakyRepo: AgentMemoryRepository = {
+        ...repo,
+        proposeProfileRevision: (args) => {
+          if (!failedOnce) {
+            failedOnce = true;
+            throw new Error('SQLITE_BUSY');
+          }
+          return repo.proposeProfileRevision(args);
+        },
+      };
+      const partialRes = consolidateOfflineMemories({
+        dbData: multiDb,
+        memoryRepo: flakyRepo,
+        lookbackDays: 30,
+        nowIso: fixedNow,
+      });
+      expect(partialRes.promotedSemantic).toBe(1);
+      expect(partialRes.proposedProfileUpdates).toBe(1);
+
+      // A-SV-12: soft forget followed by restore lifts 30-day suppression
+      const existing = repo.searchMemories({ includeExcluded: false, limit: 20 })[0]!;
+      const softForgotten = repo.softForgetMemoryItem!(existing.id, {
+        actor: 'user',
+        reason: '误删',
+        nowIso: '2026-12-11T12:00:00.000Z',
+      });
+      expect(softForgotten.ok).toBe(true);
+      const restored = repo.restoreForgottenMemoryItem!(existing.id, {
+        actor: 'user',
+        reason: '撤销遗忘',
+        expectedDeletedAt: softForgotten.deletedAt,
+        previousStatus: softForgotten.previousStatus,
+        previousInvalidAt: softForgotten.previousInvalidAt,
+        nowIso: '2026-12-11T12:01:00.000Z',
+      });
+      expect(restored.ok).toBe(true);
+      // After removing the restored item row directly to test audit suppression alone,
+      // the restore audit entry after forget means suppression is lifted.
+      store.getDatabase().prepare('DELETE FROM "memory_items" WHERE id = ?').run(existing.id);
+      store.getDatabase().prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(existing.id);
+      const afterRestoreRes = consolidateOfflineMemories({
+        dbData: multiDb,
+        memoryRepo: repo,
+        lookbackDays: 30,
+        nowIso: fixedNow,
+      });
+      expect(afterRestoreRes.promotedSemantic).toBeGreaterThanOrEqual(1);
+    } finally {
+      errSpy.mockRestore();
+      store.close();
+    }
+  });
 });

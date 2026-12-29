@@ -17,7 +17,8 @@ import { createReadTools } from './readTools';
 import { createSignatureTools } from './signatureTools';
 import { createSkillTools } from './skillTools';
 import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
-import { createAgentToolRegistry } from './toolRegistry';
+import { createAgentToolRegistry, findSensitiveCredentialInArgs } from './toolRegistry';
+import { findSensitiveSettingsField } from './riskPolicy';
 import { createWriteTools } from './writeTools';
 
 const makeContext = (overrides: Partial<AgentToolContext> = {}): AgentToolContext => ({
@@ -843,5 +844,38 @@ describe('toolRegistry', () => {
       '2026-10-18',
     );
     expect(converted.progressConfig?.currentCount).toBe(48);
+  });
+
+  it('A-TL-10: catches exceptions thrown during validateArgs and enforces depth + cycle guards on credential/settings scans', async () => {
+    const throwingValidateTool = makeTool('demo.throwing_validate', {
+      readOnly: false,
+      validateArgs: () => {
+        throw new Error('unexpected validator crash');
+      },
+      execute: async () => ({ kind: 'ok', data: {}, summary: 'unreachable' }),
+    });
+    const bus = createAgentToolRegistry([throwingValidateTool]);
+    const res = await bus.executeToolCall(
+      { id: 'tv-1', name: 'demo.throwing_validate', args: { a: 1 } },
+      makeContext(),
+    );
+    expect(res).toMatchObject({ kind: 'blocked', code: 'error', recoverable: true });
+
+    // Deeply nested object (> 12 levels) does not throw and stops at depth limit
+    let deepArgs: Record<string, unknown> = { secret: 'sk-proj-TooDeepToScan1234567890' };
+    for (let i = 0; i < 16; i += 1) {
+      deepArgs = { nested: deepArgs };
+    }
+    expect(findSensitiveCredentialInArgs(deepArgs).matched).toBe(false);
+
+    // Circular reference & deep nesting in findSensitiveSettingsField must not stack overflow
+    const circular: Record<string, unknown> = { theme: 'dark' };
+    circular.self = circular;
+    expect(findSensitiveSettingsField(circular)).toBeNull();
+    let deepSettings: Record<string, unknown> = { apiKey: 'hidden' };
+    for (let i = 0; i < 16; i += 1) {
+      deepSettings = { child: deepSettings };
+    }
+    expect(findSensitiveSettingsField(deepSettings)).toBeNull();
   });
 });

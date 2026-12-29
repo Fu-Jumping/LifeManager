@@ -1,3 +1,4 @@
+import * as dbModule from '../../db';
 import type { DBData } from '../../../src/types';
 import type { AgentExpectedVersion } from '../../../src/types/aiAgent';
 import type { MemoryEvidenceRef, MemoryStatus } from '../../../src/types/aiMemory';
@@ -19,6 +20,8 @@ import {
   consolidateOfflineMemories,
   DEFAULT_DECAY_AFTER_DAYS,
   DEFAULT_LOOKBACK_DAYS,
+  MAX_CONSOLIDATION_DAYS,
+  runWithMemoryConsolidationLock,
   type ConsolidateOfflineMemoriesInput,
 } from '../memory/sleepTimeConsolidator';
 import {
@@ -46,7 +49,38 @@ export interface MemoryToolsDeps {
   isIncognito?: () => boolean;
   isBarnumStatement?: (text: string) => boolean;
   consolidateMemories?: (input: ConsolidateOfflineMemoriesInput) => unknown;
+  /** 可选外部写租约与备份态校验；抛错时中止写操作并返回受控提示。 */
+  checkCanWrite?: (toolName: string) => void;
+  /** 可选外部中止信号（如备份开始或热切库）。 */
+  shouldAbort?: () => boolean;
 }
+
+const isBackupOperationInFlightSafe = (): boolean => {
+  try {
+    const fn = dbModule.isBackupOperationInFlight;
+    return typeof fn === 'function' ? Boolean(fn()) : false;
+  } catch {
+    return false;
+  }
+};
+
+const checkMemoryWriteAllowed = (
+  deps: MemoryToolsDeps,
+  toolName: string,
+): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null => {
+  if (isBackupOperationInFlightSafe()) {
+    return blockedOutcome('conflict', '正在执行备份或恢复操作，请等待完成后再试。', true);
+  }
+  try {
+    deps.checkCanWrite?.(toolName);
+  } catch (error) {
+    const msg = error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : '当前无法写入长期记忆，请稍后再试。';
+    return blockedOutcome('permission_denied', msg, true);
+  }
+  return null;
+};
 
 const VALID_MEMORY_TYPES = new Set<MemoryType>(['episodic', 'semantic', 'procedural']);
 const VALID_MEMORY_STATUSES = new Set<MemoryStatus>(['active', 'archived', 'invalidated']);
@@ -1373,8 +1407,14 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       parameters: {
         type: 'object',
         properties: {
-          lookbackDays: { type: 'number', description: `回溯天数（1..365，默认 ${DEFAULT_LOOKBACK_DAYS}）` },
-          decayAfterDays: { type: 'number', description: `衰减归档天数（1..365，默认 ${DEFAULT_DECAY_AFTER_DAYS}）` },
+          lookbackDays: {
+            type: 'number',
+            description: `回溯天数（1..${MAX_CONSOLIDATION_DAYS}，默认 ${DEFAULT_LOOKBACK_DAYS}）`,
+          },
+          decayAfterDays: {
+            type: 'number',
+            description: `衰减归档天数（1..${MAX_CONSOLIDATION_DAYS}，默认 ${DEFAULT_DECAY_AFTER_DAYS}）`,
+          },
         },
       },
     }),
@@ -1398,7 +1438,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
           }
-          return null;
+          return checkMemoryWriteAllowed(deps, 'memory.consolidate');
         },
         prepare: async () => {
           let lookbackDays: number | undefined;
@@ -1406,7 +1446,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             if (typeof args.lookbackDays !== 'number' || !Number.isFinite(args.lookbackDays)) {
               return { ok: false, outcome: blockedOutcome('validation_error', 'lookbackDays 必须是有效数字', true) };
             }
-            lookbackDays = Math.max(1, Math.min(365, Math.trunc(args.lookbackDays)));
+            lookbackDays = Math.max(1, Math.min(MAX_CONSOLIDATION_DAYS, Math.trunc(args.lookbackDays)));
           }
 
           let decayAfterDays: number | undefined;
@@ -1414,7 +1454,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             if (typeof args.decayAfterDays !== 'number' || !Number.isFinite(args.decayAfterDays)) {
               return { ok: false, outcome: blockedOutcome('validation_error', 'decayAfterDays 必须是有效数字', true) };
             }
-            decayAfterDays = Math.max(1, Math.min(365, Math.trunc(args.decayAfterDays)));
+            decayAfterDays = Math.max(1, Math.min(MAX_CONSOLIDATION_DAYS, Math.trunc(args.decayAfterDays)));
           }
 
           return {
@@ -1425,6 +1465,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.consolidate');
+                if (blockedBeforeWrite) {
+                  return blockedBeforeWrite;
+                }
                 const dbData: DBData = deps.getSnapshot?.() ?? {
                   tasks: [],
                   habits: [],
@@ -1442,17 +1486,34 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                 };
 
                 const consolidateFn = deps.consolidateMemories ?? consolidateOfflineMemories;
-                const result = consolidateFn({
-                  dbData,
-                  memoryRepo: deps.memoryRepo!,
-                  ...(lookbackDays !== undefined ? { lookbackDays } : {}),
-                  ...(decayAfterDays !== undefined ? { decayAfterDays } : {}),
-                  nowIso: ctx.nowIso,
-                });
+                const lockedRun = runWithMemoryConsolidationLock(() =>
+                  consolidateFn({
+                    dbData,
+                    memoryRepo: deps.memoryRepo!,
+                    ...(lookbackDays !== undefined ? { lookbackDays } : {}),
+                    ...(decayAfterDays !== undefined ? { decayAfterDays } : {}),
+                    nowIso: ctx.nowIso,
+                    shouldAbort: () => {
+                      if (ctx.signal?.aborted) return true;
+                      if (isBackupOperationInFlightSafe()) return true;
+                      if (deps.shouldAbort?.()) return true;
+                      try {
+                        deps.checkCanWrite?.('memory.consolidate');
+                      } catch {
+                        return true;
+                      }
+                      return false;
+                    },
+                  }),
+                );
+
+                if (!lockedRun.acquired) {
+                  return blockedOutcome('conflict', '后台正在整理长期记忆，请稍后再试。', true);
+                }
 
                 return {
                   kind: 'ok',
-                  data: { result },
+                  data: { result: lockedRun.value },
                   summary: '已完成近期记忆整理与衰减归档。',
                   mutatedCollections: ['memoryItems'],
                 };

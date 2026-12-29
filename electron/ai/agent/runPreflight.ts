@@ -28,6 +28,7 @@ import {
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from '../providerRegistry';
+import { ProviderStreamTruncatedError } from '../providers/structuredOutput';
 import { validateAiProviderBaseUrl } from '../networkSafety';
 import {
   AI_RUN_CANCELLED_MESSAGE,
@@ -217,6 +218,8 @@ export interface LoopExecutionState {
   lastFinishReason?: string;
   stepMaxTokensOverride?: number;
   disableToolsForRepair?: boolean;
+  contextOverflowRetried?: boolean;
+  isResumedRun?: boolean;
   forceFinalAnswer: boolean;
   lastSurface?: AIValidationSurface;
   lastReasoning: string;
@@ -304,6 +307,38 @@ export const readErrorReasoning = (error: unknown): string => {
   return typeof reasoning === 'string' ? reasoning.trim() : '';
 };
 
+const CONTEXT_LENGTH_ERROR_PATTERN =
+  /context[_ ]?length|maximum context|too many tokens|token limit|prompt is too long|request too large|input exceeds|exceeds the maximum|context window/i;
+
+const NETWORK_ERROR_PATTERN =
+  /\b(?:ECONNREFUSED|ECONNRESET|ECONNABORTED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|ERR_NETWORK|ERR_CONNECTION_|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|network)\b|failed to fetch|fetch failed|socket hang up|connection (?:reset|refused|closed|dropped|lost|error)|\bssl\b|\btls\b/i;
+
+export const isContextLengthErrorMessage = (message: string): boolean =>
+  typeof message === 'string' && CONTEXT_LENGTH_ERROR_PATTERN.test(message);
+
+const isLikelyNetworkError = (error: unknown): boolean => {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== null && current !== undefined; depth += 1) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    if (typeof current === 'string') {
+      if (NETWORK_ERROR_PATTERN.test(current)) return true;
+      break;
+    }
+    if (typeof current !== 'object') break;
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (typeof record.code === 'string' && NETWORK_ERROR_PATTERN.test(record.code)) {
+      return true;
+    }
+    if (typeof record.message === 'string' && NETWORK_ERROR_PATTERN.test(record.message)) {
+      return true;
+    }
+    current = record.cause;
+  }
+  return false;
+};
+
 const mapHttpStatusToErrorCode = (statusCode: number, message: string): string => {
   if (statusCode === 200) {
     const lower = message.toLowerCase();
@@ -311,10 +346,17 @@ const mapHttpStatusToErrorCode = (statusCode: number, message: string): string =
       ? 'invalid-json'
       : 'invalid-schema';
   }
-  if (statusCode === 400) return 'bad-request';
+  if (statusCode === 400) {
+    return isContextLengthErrorMessage(message) ? 'context-length-exceeded' : 'bad-request';
+  }
   if (statusCode === 401) return 'unauthorized';
+  if (statusCode === 402) return 'insufficient-quota';
   if (statusCode === 403) return 'forbidden';
   if (statusCode === 404) return 'not-found';
+  if (statusCode === 408) return 'timeout';
+  if (statusCode === 413) {
+    return isContextLengthErrorMessage(message) ? 'context-length-exceeded' : 'payload-too-large';
+  }
   if (statusCode === 429) return 'rate-limit';
   if (statusCode >= 500) return 'server-error';
   return 'unknown';
@@ -340,18 +382,38 @@ export const normalizeProviderError = (
         ? '访问密钥无效或已过期，请在设置中核对后重试。'
         : code === 'forbidden'
           ? '当前配置暂无访问权限，请检查设置中的服务与密钥。'
-          : toUserFriendlyErrorMessage(
-              error,
-              error.statusCode >= 500
-                ? 'AI 服务暂时繁忙，请稍后重试。'
-                : '模型请求失败，请检查设置或稍后重试。',
-            );
+          : code === 'insufficient-quota'
+            ? '当前模型账户余额或额度不足，请前往服务商控制台检查后重试。'
+            : code === 'timeout'
+              ? '请求超时，请稍后重试。'
+              : code === 'context-length-exceeded'
+                ? '对话内容或附件过长，已超出当前模型的处理上限，请新建对话或删减附件后重试。'
+                : code === 'payload-too-large'
+                  ? '本次发送的对话内容或工具数据过大，请新建对话或精简内容后重试。'
+                  : toUserFriendlyErrorMessage(
+                      error,
+                      error.statusCode >= 500
+                        ? 'AI 服务暂时繁忙，请稍后重试。'
+                        : '模型请求失败，请检查设置或稍后重试。',
+                    );
     return {
       code,
       statusCode: error.statusCode,
       surface: error.surface,
-      retryable: code === 'rate-limit' || code === 'server-error',
+      retryable: code === 'rate-limit' || code === 'server-error' || code === 'timeout',
       message: httpMessage,
+    };
+  }
+
+  if (error instanceof ProviderStreamTruncatedError) {
+    return {
+      code: 'network',
+      surface: error.surface,
+      retryable: true,
+      message: toUserFriendlyErrorMessage(
+        error,
+        '模型回复在传输中途意外中断，内容不完整，请重试。',
+      ),
     };
   }
 
@@ -366,10 +428,26 @@ export const normalizeProviderError = (
     };
   }
 
+  if (error instanceof Error && isContextLengthErrorMessage(error.message)) {
+    return {
+      code: 'context-length-exceeded',
+      message: '对话内容或附件过长，已超出当前模型的处理上限，请新建对话或删减附件后重试。',
+      retryable: false,
+    };
+  }
+
+  if (isLikelyNetworkError(error)) {
+    return {
+      code: 'network',
+      message: toUserFriendlyErrorMessage(error, '网络连接失败，请检查网络或服务地址后重试。'),
+      retryable: true,
+    };
+  }
+
   return {
-    code: 'network',
-    message: toUserFriendlyErrorMessage(error, 'AI 服务调用失败，请检查网络或配置后重试。'),
-    retryable: true,
+    code: 'internal-error',
+    message: toUserFriendlyErrorMessage(error, '处理过程中遇到内部异常，请稍后重试或新建对话。'),
+    retryable: false,
   };
 };
 

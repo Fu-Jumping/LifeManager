@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -23,7 +24,7 @@ import {
   type NoteMetaEntry,
   type NotesLibraryMeta,
 } from '../../shared/notesFsCore';
-import { formatVersionConflictMessage } from '../../../src/shared/ai/userFacingCopy';
+import { formatVersionConflictMessage, toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
 import type { DBData } from '../../../src/types';
 import type { AgentExpectedVersion } from '../../../src/types/aiAgent';
 import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
@@ -78,18 +79,272 @@ export const NOTES_UNDO_SNAPSHOT_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const UNDO_SNAPSHOT_FILE_RE = /^snap_[a-f0-9]+\.md$/;
 /** 单篇笔记读写、OCC 哈希与撤销快照的安全字节上限（5 MiB，与 notesFsCore 检索上限保持一致）。 */
 export const MAX_NOTE_FILE_BYTES = 5 * 1024 * 1024;
+/** 目录移动、删除与恢复时的总字节安全上限（50 MiB）。 */
+export const MAX_NOTE_TREE_TOTAL_BYTES = 50 * 1024 * 1024;
+
+const TRANSIENT_RENAME_ERROR_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN']);
+const RENAME_RETRY_DELAYS_MS = [30, 60, 120];
+
+export const renameWithRetry = async (
+  sourcePath: string,
+  targetPath: string,
+): Promise<void> => {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await fs.rename(sourcePath, targetPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      const code = (error as { code?: unknown } | null)?.code;
+      if (
+        typeof code !== 'string'
+        || !TRANSIENT_RENAME_ERROR_CODES.has(code)
+        || attempt === RENAME_RETRY_DELAYS_MS.length
+      ) {
+        throw error;
+      }
+      const delayMs = RENAME_RETRY_DELAYS_MS[attempt]!;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastError;
+};
 
 export const renameCaseOnlyWithTemp = async (
   sourcePath: string,
   targetPath: string,
 ): Promise<void> => {
   const tempTarget = path.join(path.dirname(targetPath), `.~lm-${randomUUID().slice(0, 8)}`);
-  await fs.rename(sourcePath, tempTarget);
+  await renameWithRetry(sourcePath, tempTarget);
   try {
-    await fs.rename(tempTarget, targetPath);
+    await renameWithRetry(tempTarget, targetPath);
   } catch (renameErr) {
-    await fs.rename(tempTarget, sourcePath).catch(() => undefined);
+    await renameWithRetry(tempTarget, sourcePath).catch(() => undefined);
     throw renameErr;
+  }
+};
+
+export const resolveValidatedNotesRoot = async (
+  getNotesRoot?: () => Promise<string | null> | string | null,
+): Promise<
+  | { ok: true; rootPath: string }
+  | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> }
+> => {
+  if (!getNotesRoot) {
+    return {
+      ok: false,
+      outcome: pathDenied('笔记根目录当前不可用，请先检查设置中的笔记目录配置。'),
+    };
+  }
+  let rawRoot: string | null;
+  try {
+    rawRoot = await getNotesRoot();
+  } catch {
+    return {
+      ok: false,
+      outcome: pathDenied('笔记根目录当前不可用，请先检查设置中的笔记目录配置。'),
+    };
+  }
+  if (typeof rawRoot !== 'string' || rawRoot.trim().length === 0 || rawRoot.includes('\0')) {
+    return {
+      ok: false,
+      outcome: pathDenied('笔记根目录当前不可用，请先检查设置中的笔记目录配置。'),
+    };
+  }
+  return { ok: true, rootPath: path.resolve(rawRoot.trim()) };
+};
+
+export const classifyNotesFsError = (
+  error: unknown,
+  subjectLabel: string,
+): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> => {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'ENOENT' || code === 'ENOTDIR') {
+    return {
+      kind: 'blocked',
+      code: 'not_found',
+      message: `未找到${subjectLabel}`,
+      recoverable: true,
+    };
+  }
+  if (code === 'EACCES' || code === 'EPERM') {
+    return {
+      kind: 'blocked',
+      code: 'permission_denied',
+      message: `没有权限访问${subjectLabel}，请检查目录权限`,
+      recoverable: false,
+    };
+  }
+  if (code === 'EBUSY' || code === 'EAGAIN') {
+    return {
+      kind: 'blocked',
+      code: 'error',
+      message: `${subjectLabel}当前正被其他程序占用，请关闭占用程序后重试`,
+      recoverable: true,
+    };
+  }
+  return {
+    kind: 'blocked',
+    code: 'error',
+    message: toUserFriendlyErrorMessage(error, `访问${subjectLabel}时发生异常，请稍后重试`),
+    recoverable: true,
+  };
+};
+
+export const statPathOrNullIfMissing = async (
+  targetPath: string,
+  subjectLabel: string,
+): Promise<
+  | { status: 'exists'; stat: Stats }
+  | { status: 'missing' }
+  | { status: 'error'; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> }
+> => {
+  try {
+    const stat = await fs.lstat(targetPath);
+    return { status: 'exists', stat };
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { status: 'missing' };
+    }
+    return { status: 'error', outcome: classifyNotesFsError(error, subjectLabel) };
+  }
+};
+
+export const validateNotesTreeLimits = async (
+  targetAbs: string,
+  boundaryRootAbs: string,
+  options?: {
+    skipDotNames?: boolean;
+    maxSingleFileBytes?: number;
+    maxTotalBytes?: number;
+  },
+): Promise<
+  | { ok: true; totalBytes: number }
+  | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> }
+> => {
+  const skipDotNames = options?.skipDotNames ?? false;
+  const maxSingleFileBytes = options?.maxSingleFileBytes ?? MAX_NOTE_FILE_BYTES;
+  const maxTotalBytes = options?.maxTotalBytes ?? MAX_NOTE_TREE_TOTAL_BYTES;
+  let realBoundary: string;
+  try {
+    realBoundary = await fs.realpath(boundaryRootAbs);
+  } catch (error) {
+    return { ok: false, outcome: classifyNotesFsError(error, '笔记目录') };
+  }
+
+  let totalBytes = 0;
+  const walk = async (currentAbs: string): Promise<Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null> => {
+    let stat;
+    try {
+      stat = await fs.lstat(currentAbs);
+    } catch (error) {
+      return classifyNotesFsError(error, '目标笔记或目录');
+    }
+    if (stat.isSymbolicLink()) {
+      return pathDenied('检测到符号链接路径，出于安全边界已拒绝操作');
+    }
+    let realCurrent: string;
+    try {
+      realCurrent = await fs.realpath(currentAbs);
+    } catch (error) {
+      return classifyNotesFsError(error, '目标笔记或目录');
+    }
+    if (!isWithinResolvedRoot(realCurrent, realBoundary)) {
+      return pathDenied('目标路径解析后越界，已拒绝操作');
+    }
+    if (stat.isFile()) {
+      if (stat.size > maxSingleFileBytes) {
+        return noteTooLargeOutcome();
+      }
+      totalBytes += stat.size;
+      if (totalBytes > maxTotalBytes) {
+        return {
+          kind: 'blocked',
+          code: 'validation_error',
+          message: '目标目录总体积过大（超过 50 MB 上限），出于安全限制已拒绝操作。',
+          recoverable: false,
+        };
+      }
+      return null;
+    }
+    if (!stat.isDirectory()) {
+      return pathDenied('目标包含不支持的特殊文件，已拒绝操作');
+    }
+    let entries;
+    try {
+      entries = await fs.readdir(currentAbs, { withFileTypes: true });
+    } catch (error) {
+      return classifyNotesFsError(error, '目标目录');
+    }
+    for (const entry of entries) {
+      if (skipDotNames && entry.name.startsWith('.')) {
+        continue;
+      }
+      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
+        return pathDenied('目录内包含符号链接，出于安全边界已拒绝操作');
+      }
+      const childOutcome = await walk(path.join(currentAbs, entry.name));
+      if (childOutcome) {
+        return childOutcome;
+      }
+    }
+    return null;
+  };
+
+  const errOutcome = await walk(targetAbs);
+  if (errOutcome) {
+    return { ok: false, outcome: errOutcome };
+  }
+  return { ok: true, totalBytes };
+};
+
+export const safeUpsertNoteIndex = (
+  ftsRepo: FtsIndexRepository | null | undefined,
+  payload: { notePath: string; title: string; content: string; tags?: string[] },
+): boolean => {
+  if (!ftsRepo) {
+    return true;
+  }
+  try {
+    ftsRepo.upsertNoteIndex(payload);
+    return true;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn('[notesTools] FTS upsertNoteIndex failed (best-effort):', typeof code === 'string' ? code : 'error');
+    return false;
+  }
+};
+
+export const safeRemoveNoteIndex = (
+  ftsRepo: FtsIndexRepository | null | undefined,
+  notePath: string,
+): boolean => {
+  if (!ftsRepo) {
+    return true;
+  }
+  try {
+    ftsRepo.removeNoteIndex(notePath);
+    return true;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn('[notesTools] FTS removeNoteIndex failed (best-effort):', typeof code === 'string' ? code : 'error');
+    return false;
+  }
+};
+
+export const safeNotifyNotesMutated = async (
+  onNotesMutated?: () => Promise<void> | void,
+): Promise<void> => {
+  if (!onNotesMutated) {
+    return;
+  }
+  try {
+    await onNotesMutated();
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn('[notesTools] onNotesMutated callback failed (best-effort):', typeof code === 'string' ? code : 'error');
   }
 };
 
@@ -429,8 +684,11 @@ export const resolveSafeNotesTarget = async (
     return { ok: false, outcome: pathDenied('禁止访问以点号开头的隐藏目录或隐藏文件') };
   }
 
-  const rawRoot = await deps.getNotesRoot();
-  const resolvedRoot = path.resolve(rawRoot);
+  const rootCheck = await resolveValidatedNotesRoot(deps.getNotesRoot);
+  if (!rootCheck.ok) {
+    return { ok: false, outcome: rootCheck.outcome };
+  }
+  const resolvedRoot = rootCheck.rootPath;
   const resolver = deps.resolvePathInRoot ?? defaultResolvePathInRoot;
 
   let candidatePath: string;
@@ -1044,13 +1302,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       let targetStat;
       try {
         targetStat = await fs.stat(resolved.resolvedPath);
-      } catch {
-        return {
-          kind: 'blocked',
-          code: 'not_found',
-          message: `目录不存在：${resolved.relativePath || subDir}`,
-          recoverable: true,
-        };
+      } catch (error) {
+        return classifyNotesFsError(error, `目录「${resolved.relativePath || subDir}」`);
       }
 
       if (!targetStat.isDirectory()) {
@@ -1129,63 +1382,83 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       const query = args.query as string;
       const limit = args.limit as number;
 
+      const rootCheck = await resolveValidatedNotesRoot(deps.getNotesRoot);
+      if (!rootCheck.ok) {
+        return rootCheck.outcome;
+      }
+      const root = rootCheck.rootPath;
+
       if (deps.ftsRepo && (deps.isNotesFtsInitialized ? deps.isNotesFtsInitialized() : true)) {
-        const rawRoot = await deps.getNotesRoot();
-        const resolvedRoot = path.resolve(rawRoot);
-        const ftsCandidates = deps.ftsRepo
-          .searchNotes({ query, limit })
-          .filter((item) => isSafeRelativeNotePath(item.notePath))
-          .map((item) => ({
-            relativePath: toPosixRelativePath(item.notePath),
-            title: item.title,
-            excerpt: item.excerpt,
-            tags: item.tags,
-            score: item.score,
-            matchSource: item.matchSource,
-          }));
-        const realRoot = await fs.realpath(resolvedRoot).catch(() => null);
-        const ftsHits: typeof ftsCandidates = [];
-        if (realRoot) {
-          for (const hit of ftsCandidates) {
-            const absPath = path.resolve(resolvedRoot, ...hit.relativePath.split('/'));
-            if (!isWithinResolvedRoot(absPath, resolvedRoot)) {
-              continue;
-            }
-            try {
-              const segCheck = await assertNoSymlinkSegments(resolvedRoot, absPath);
-              if (!segCheck.ok) {
+        let ftsCandidates: Array<{
+          relativePath: string;
+          title: string;
+          excerpt: string;
+          tags: string[];
+          score: number;
+          matchSource: string;
+        }> = [];
+        let ftsFailed = false;
+        try {
+          ftsCandidates = deps.ftsRepo
+            .searchNotes({ query, limit })
+            .filter((item) => isSafeRelativeNotePath(item.notePath))
+            .map((item) => ({
+              relativePath: toPosixRelativePath(item.notePath),
+              title: item.title,
+              excerpt: item.excerpt,
+              tags: item.tags,
+              score: item.score,
+              matchSource: item.matchSource,
+            }));
+        } catch (error) {
+          ftsFailed = true;
+          const code = (error as { code?: unknown } | null)?.code;
+          console.warn('[notesTools] FTS searchNotes failed, falling back to FS:', typeof code === 'string' ? code : 'error');
+        }
+        if (!ftsFailed) {
+          const realRoot = await fs.realpath(root).catch(() => null);
+          const ftsHits: typeof ftsCandidates = [];
+          if (realRoot) {
+            for (const hit of ftsCandidates) {
+              const absPath = path.resolve(root, ...hit.relativePath.split('/'));
+              if (!isWithinResolvedRoot(absPath, root)) {
                 continue;
               }
-              const stat = await fs.lstat(absPath);
-              if (stat.isSymbolicLink() || !stat.isFile()) {
-                continue;
+              try {
+                const segCheck = await assertNoSymlinkSegments(root, absPath);
+                if (!segCheck.ok) {
+                  continue;
+                }
+                const stat = await fs.lstat(absPath);
+                if (stat.isSymbolicLink() || !stat.isFile()) {
+                  continue;
+                }
+                const realTarget = await fs.realpath(absPath);
+                const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+                if (!realCheck.ok) {
+                  continue;
+                }
+                ftsHits.push(hit);
+              } catch {
+                // Skip stale, symlink-escaped, or inaccessible FTS entry
               }
-              const realTarget = await fs.realpath(absPath);
-              const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
-              if (!realCheck.ok) {
-                continue;
-              }
-              ftsHits.push(hit);
-            } catch {
-              // Skip stale, symlink-escaped, or inaccessible FTS entry
             }
           }
-        }
-        if (ftsHits.length > 0) {
-          return {
-            kind: 'ok',
-            data: {
-              query,
-              source: 'fts',
-              results: ftsHits,
-              total: ftsHits.length,
-            },
-            summary: `通过笔记全文索引匹配到 ${ftsHits.length} 篇相关笔记。`,
-          };
+          if (ftsHits.length > 0) {
+            return {
+              kind: 'ok',
+              data: {
+                query,
+                source: 'fts',
+                results: ftsHits,
+                total: ftsHits.length,
+              },
+              summary: `通过笔记全文索引匹配到 ${ftsHits.length} 篇相关笔记。`,
+            };
+          }
         }
       }
 
-      const root = path.resolve(await deps.getNotesRoot());
       if (!(await pathExists(root))) {
         return {
           kind: 'ok',
@@ -1200,7 +1473,13 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
 
       const rawHits = await searchNotes(root, query, { limit });
-      const fsMeta = await readNotesMetaFromRoot(root);
+      let fsMeta: NotesLibraryMeta = { version: 1, docs: {} };
+      try {
+        fsMeta = await readNotesMetaFromRoot(root);
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        console.warn('[notesTools] readNotesMetaFromRoot failed during search (best-effort):', typeof code === 'string' ? code : 'error');
+      }
       const fsMetaByPosix: Record<string, NoteMetaEntry> = {};
       for (const [key, entry] of Object.entries(fsMeta.docs)) {
         fsMetaByPosix[toPosixRelativePath(key)] = entry;
@@ -1296,13 +1575,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       let stat;
       try {
         stat = await fs.lstat(resolved.resolvedPath);
-      } catch {
-        return {
-          kind: 'blocked',
-          code: 'not_found',
-          message: `未找到笔记文件：${resolved.relativePath}`,
-          recoverable: true,
-        };
+      } catch (error) {
+        return classifyNotesFsError(error, `笔记文件「${resolved.relativePath}」`);
       }
       if (stat.isSymbolicLink() || !stat.isFile()) {
         return pathDenied(`目标路径不是普通文件：${resolved.relativePath}`);
@@ -1539,12 +1813,12 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   throw error;
                 }
 
-                deps.ftsRepo?.upsertNoteIndex({
+                safeUpsertNoteIndex(deps.ftsRepo, {
                   notePath: resolved.relativePath,
                   title: deriveNoteTitle(resolved.relativePath),
                   content,
                 });
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const contentHash = computeSha256(content);
                 const undoToken = serializeTypedUndoToken({
@@ -1636,15 +1910,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           let stat;
           try {
             stat = await fs.lstat(resolved.resolvedPath);
-          } catch {
+          } catch (error) {
             return {
               ok: false,
-              outcome: {
-                kind: 'blocked',
-                code: 'not_found',
-                message: `未找到要追加的笔记：${resolved.relativePath}`,
-                recoverable: true,
-              },
+              outcome: classifyNotesFsError(error, `笔记「${resolved.relativePath}」`),
             };
           }
           if (stat.isSymbolicLink() || !stat.isFile()) {
@@ -1735,19 +2004,37 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!realCheck.ok) {
                   return pathDenied(realCheck.reason);
                 }
-                await atomicWriteFileSafe(resolved.resolvedPath, nextResult.nextContent);
-                const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
-                const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
-                deps.ftsRepo?.upsertNoteIndex({
+                const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
+                try {
+                  await atomicWriteFileSafe(resolved.resolvedPath, nextResult.nextContent);
+                } catch (writeError) {
+                  if ('previousContentSnapshotId' in snapshotRef) {
+                    const snapFile = path.join(
+                      resolved.rootPath,
+                      NOTES_META_DIR,
+                      NOTES_UNDO_SNAPSHOT_DIR,
+                      `${snapshotRef.previousContentSnapshotId}.md`,
+                    );
+                    await fs.unlink(snapFile).catch(() => undefined);
+                  }
+                  throw writeError;
+                }
+                let existingTags: string[] = [];
+                try {
+                  const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+                  existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
+                } catch {
+                  // best-effort metadata read for FTS indexing
+                }
+                safeUpsertNoteIndex(deps.ftsRepo, {
                   notePath: resolved.relativePath,
                   title: deriveNoteTitle(resolved.relativePath),
                   content: nextResult.nextContent,
                   tags: existingTags,
                 });
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const nextHash = computeSha256(nextResult.nextContent);
-                const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
                 const undoToken = serializeTypedUndoToken({
                   kind: 'notes-restore-content',
                   domain: 'notes',
@@ -1866,15 +2153,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           let stat;
           try {
             stat = await fs.lstat(resolved.resolvedPath);
-          } catch {
+          } catch (error) {
             return {
               ok: false,
-              outcome: {
-                kind: 'blocked',
-                code: 'not_found',
-                message: `未找到要更新的笔记：${resolved.relativePath}`,
-                recoverable: true,
-              },
+              outcome: classifyNotesFsError(error, `笔记「${resolved.relativePath}」`),
             };
           }
           if (stat.isSymbolicLink() || !stat.isFile()) {
@@ -1970,19 +2252,37 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!realCheck.ok) {
                   return pathDenied(realCheck.reason);
                 }
-                await atomicWriteFileSafe(resolved.resolvedPath, nextContent);
-                const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
-                const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
-                deps.ftsRepo?.upsertNoteIndex({
+                const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
+                try {
+                  await atomicWriteFileSafe(resolved.resolvedPath, nextContent);
+                } catch (writeError) {
+                  if ('previousContentSnapshotId' in snapshotRef) {
+                    const snapFile = path.join(
+                      resolved.rootPath,
+                      NOTES_META_DIR,
+                      NOTES_UNDO_SNAPSHOT_DIR,
+                      `${snapshotRef.previousContentSnapshotId}.md`,
+                    );
+                    await fs.unlink(snapFile).catch(() => undefined);
+                  }
+                  throw writeError;
+                }
+                let existingTags: string[] = [];
+                try {
+                  const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+                  existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
+                } catch {
+                  // best-effort metadata read for FTS indexing
+                }
+                safeUpsertNoteIndex(deps.ftsRepo, {
                   notePath: resolved.relativePath,
                   title: deriveNoteTitle(resolved.relativePath),
                   content: nextContent,
                   tags: existingTags,
                 });
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const nextHash = computeSha256(nextContent);
-                const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
                 const undoToken = serializeTypedUndoToken({
                   kind: 'notes-restore-content',
                   domain: 'notes',
@@ -2044,13 +2344,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           if (!stat.isFile()) {
             return pathDenied(`目标路径不是普通文件：${resolved.relativePath}`);
           }
-        } catch {
-          return {
-            kind: 'blocked',
-            code: 'not_found',
-            message: `未找到笔记文件：${resolved.relativePath}`,
-            recoverable: true,
-          };
+        } catch (error) {
+          return classifyNotesFsError(error, `笔记文件「${resolved.relativePath}」`);
         }
         const meta = await readNotesMetaFromRoot(resolved.rootPath);
         const entry = readMetaEntryForPosixPath(meta, resolved.relativePath);
@@ -2065,7 +2360,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
-      const rootPath = path.resolve(await deps.getNotesRoot());
+      const rootCheck = await resolveValidatedNotesRoot(deps.getNotesRoot);
+      if (!rootCheck.ok) {
+        return rootCheck.outcome;
+      }
+      const rootPath = rootCheck.rootPath;
       const meta = await readNotesMetaFromRoot(rootPath);
       const docs = toPosixMetaDocs(meta);
       return {
@@ -2161,15 +2460,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               return { ok: false, outcome: noteTooLargeOutcome() };
             }
             existingContent = await fs.readFile(resolved.resolvedPath, 'utf8');
-          } catch {
+          } catch (error) {
             return {
               ok: false,
-              outcome: {
-                kind: 'blocked',
-                code: 'not_found',
-                message: `未找到笔记文件：${resolved.relativePath}`,
-                recoverable: true,
-              },
+              outcome: classifyNotesFsError(error, `笔记文件「${resolved.relativePath}」`),
             };
           }
 
@@ -2232,13 +2526,13 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   docs: { [resolved.relativePath]: nextEntry },
                 });
 
-                deps.ftsRepo?.upsertNoteIndex({
+                safeUpsertNoteIndex(deps.ftsRepo, {
                   notePath: resolved.relativePath,
                   title: deriveNoteTitle(resolved.relativePath),
                   content: existingContent,
                   tags: nextTags,
                 });
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const undoToken = serializeTypedUndoToken({
                   kind: 'notes-restore-meta',
@@ -2419,7 +2713,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       if (error instanceof NoteFileTooLargeError) {
         throw error;
       }
-      return 'missing';
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return 'missing';
+      }
+      return 'invalid';
     }
   };
 
@@ -2469,15 +2767,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         let sourceStat;
         try {
           sourceStat = await fs.stat(sourceResolved.resolvedPath);
-        } catch {
+        } catch (error) {
           return {
             ok: false,
-            outcome: {
-              kind: 'blocked',
-              code: 'not_found',
-              message: `未找到源笔记或目录：${sourceResolved.relativePath}`,
-              recoverable: true,
-            },
+            outcome: classifyNotesFsError(error, `源笔记或目录「${sourceResolved.relativePath}」`),
           };
         }
 
@@ -2514,6 +2807,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           }
         }
 
+        const sizeCheck = await validateNotesTreeLimits(
+          sourceResolved.resolvedPath,
+          sourceResolved.rootPath,
+          { skipDotNames: true },
+        );
+        if (!sizeCheck.ok) {
+          return { ok: false, outcome: sizeCheck.outcome };
+        }
         const realRoot = await fs.realpath(sourceResolved.rootPath);
         let affectedFiles: CollectedMarkdownFile[];
         try {
@@ -2547,7 +2848,15 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               }]
             : []),
         ];
-        const srcFp = await computePathTreeFingerprint(sourceResolved.resolvedPath, sourceResolved.rootPath);
+        let srcFp: string;
+        try {
+          srcFp = await computePathTreeFingerprint(sourceResolved.resolvedPath, sourceResolved.rootPath);
+        } catch (error) {
+          if (error instanceof NoteFileTooLargeError) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
+          }
+          throw error;
+        }
         const dstExists = caseOnlyRename ? false : await pathExists(targetResolved.resolvedPath);
         const customOccToken = computeSha256(JSON.stringify({ srcFp, dstExists }));
 
@@ -2579,22 +2888,55 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               if (!targetSymlinkCheck.ok) {
                 return pathDenied(targetSymlinkCheck.reason);
               }
+              const preMoveLimitCheck = await validateNotesTreeLimits(
+                sourceResolved.resolvedPath,
+                sourceResolved.rootPath,
+                { skipDotNames: true },
+              );
+              if (!preMoveLimitCheck.ok) {
+                return preMoveLimitCheck.outcome;
+              }
               if (caseOnlyRename) {
                 await renameCaseOnlyWithTemp(
                   sourceResolved.resolvedPath,
                   targetResolved.resolvedPath,
                 );
               } else {
-                await fs.rename(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+                await renameWithRetry(sourceResolved.resolvedPath, targetResolved.resolvedPath);
               }
-              await migrateNotesMetaOnPathChange(
-                sourceResolved.rootPath,
-                sourceResolved.resolvedPath,
-                targetResolved.resolvedPath,
-              );
+              try {
+                await migrateNotesMetaOnPathChange(
+                  sourceResolved.rootPath,
+                  sourceResolved.resolvedPath,
+                  targetResolved.resolvedPath,
+                );
+              } catch (metaError) {
+                if (caseOnlyRename) {
+                  await renameCaseOnlyWithTemp(
+                    targetResolved.resolvedPath,
+                    sourceResolved.resolvedPath,
+                  ).catch(() => undefined);
+                } else {
+                  await renameWithRetry(
+                    targetResolved.resolvedPath,
+                    sourceResolved.resolvedPath,
+                  ).catch(() => undefined);
+                }
+                return {
+                  kind: 'blocked',
+                  code: 'error',
+                  message: toUserFriendlyErrorMessage(metaError, '更新笔记元数据失败，已还原原路径'),
+                  recoverable: true,
+                };
+              }
 
-              const migratedMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
-              const normalizedMigratedDocs = toPosixMetaDocs(migratedMeta);
+              let normalizedMigratedDocs: Record<string, NoteMetaEntry> = {};
+              try {
+                const migratedMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
+                normalizedMigratedDocs = toPosixMetaDocs(migratedMeta);
+              } catch {
+                // best-effort metadata read for FTS indexing
+              }
 
               const movedMappings: Array<{ from: string; to: string }> = [];
               const expectedPostWriteFiles: Array<{ relativePath: string; contentHash: string }> = [];
@@ -2606,16 +2948,16 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 const newRel = `${targetResolved.relativePath}${suffix}`;
                 movedMappings.push({ from: oldRel, to: newRel });
                 expectedPostWriteFiles.push({ relativePath: newRel, contentHash: file.contentHash });
-                deps.ftsRepo?.removeNoteIndex(oldRel);
+                safeRemoveNoteIndex(deps.ftsRepo, oldRel);
                 const metaEntry = normalizedMigratedDocs[newRel];
-                deps.ftsRepo?.upsertNoteIndex({
+                safeUpsertNoteIndex(deps.ftsRepo, {
                   notePath: newRel,
                   title: deriveNoteTitle(newRel),
                   content: file.content,
                   tags: metaEntry?.tags ?? [],
                 });
               }
-              deps.onNotesMutated?.();
+              await safeNotifyNotesMutated(deps.onNotesMutated);
 
               const previousAffectedMetaDocs: Record<string, NoteMetaEntry> = {};
               for (const [key, entry] of Object.entries(previousMetaDocs)) {
@@ -2783,21 +3125,24 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           let targetStat;
           try {
             targetStat = await fs.stat(resolved.resolvedPath);
-          } catch {
+          } catch (error) {
             return {
               ok: false,
-              outcome: {
-                kind: 'blocked',
-                code: 'not_found',
-                message: `未找到要删除的笔记或目录：${resolved.relativePath}`,
-                recoverable: true,
-              },
+              outcome: classifyNotesFsError(error, `笔记或目录「${resolved.relativePath}」`),
             };
           }
           if (targetStat.isFile() && !isMarkdownFileName(resolved.resolvedPath)) {
             return { ok: false, outcome: pathDenied('仅允许软删除 .md 笔记文件或目录') };
           }
 
+          const sizeCheck = await validateNotesTreeLimits(
+            resolved.resolvedPath,
+            resolved.rootPath,
+            { skipDotNames: true },
+          );
+          if (!sizeCheck.ok) {
+            return { ok: false, outcome: sizeCheck.outcome };
+          }
           const realRoot = await fs.realpath(resolved.rootPath);
           let affectedFiles: CollectedMarkdownFile[];
           try {
@@ -2838,7 +3183,15 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   expectedContentHash: null,
                 },
               ];
-          const customOccToken = await computePathTreeFingerprint(resolved.resolvedPath, resolved.rootPath);
+          let customOccToken: string;
+          try {
+            customOccToken = await computePathTreeFingerprint(resolved.resolvedPath, resolved.rootPath);
+          } catch (error) {
+            if (error instanceof NoteFileTooLargeError) {
+              return { ok: false, outcome: noteTooLargeOutcome() };
+            }
+            throw error;
+          }
 
           return {
             ok: true,
@@ -2889,7 +3242,15 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   if (!isWithinRealRoot(realTrashParent, realRoot)) {
                     return pathDenied('回收目录解析后越出笔记根目录，已拒绝移动');
                   }
-                  await fs.rename(resolved.resolvedPath, trashPath);
+                  const preDeleteLimitCheck = await validateNotesTreeLimits(
+                    resolved.resolvedPath,
+                    resolved.rootPath,
+                    { skipDotNames: true },
+                  );
+                  if (!preDeleteLimitCheck.ok) {
+                    return preDeleteLimitCheck.outcome;
+                  }
+                  await renameWithRetry(resolved.resolvedPath, trashPath);
                   const manifest: NotesTrashManifest = {
                     version: 1,
                     trashId,
@@ -2899,18 +3260,34 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                     deletedNotePaths,
                     previousMetaDocs,
                   };
-                  await atomicWriteFileSafe(
-                    path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE),
-                    `${JSON.stringify(manifest, null, 2)}\n`,
-                  );
+                  try {
+                    await atomicWriteFileSafe(
+                      path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE),
+                      `${JSON.stringify(manifest, null, 2)}\n`,
+                    );
+                  } catch (manifestError) {
+                    await renameWithRetry(trashPath, resolved.resolvedPath).catch(() => undefined);
+                    await fs.rm(bucketDir, { recursive: true, force: true }).catch(() => undefined);
+                    return {
+                      kind: 'blocked',
+                      code: 'error',
+                      message: toUserFriendlyErrorMessage(manifestError, '写入回收站记录失败，已还原原笔记'),
+                      recoverable: true,
+                    };
+                  }
                 }
 
-                await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
+                try {
+                  await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
+                } catch (error) {
+                  const code = (error as { code?: unknown } | null)?.code;
+                  console.warn('[notesTools] cleanupNotesMetaOnDelete failed (best-effort):', typeof code === 'string' ? code : 'error');
+                }
 
                 for (const notePath of deletedNotePaths) {
-                  deps.ftsRepo?.removeNoteIndex(notePath);
+                  safeRemoveNoteIndex(deps.ftsRepo, notePath);
                 }
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const undoToken = trashMethod === 'controlled_trash' && trashId
                   ? serializeTypedUndoToken({
@@ -2994,7 +3371,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         ctx,
         verifyResumeOcc: ({ storedExpectedVersions, storedCustomOccToken }) =>
           verifyNotesResumeOcc(storedExpectedVersions, storedCustomOccToken, async () => {
-            const rootPath = path.resolve(await deps.getNotesRoot());
+            const rootCheck = await resolveValidatedNotesRoot(deps.getNotesRoot);
+            if (!rootCheck.ok) return 'invalid';
+            const rootPath = rootCheck.rootPath;
             const manifests = await readTrashManifests(rootPath);
             const trashId = args.trashId as string | undefined;
             const requestedRel = args.relativePath as string | undefined;
@@ -3016,7 +3395,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             }));
           }),
         prepare: async () => {
-          const rootPath = path.resolve(await deps.getNotesRoot());
+          const rootCheck = await resolveValidatedNotesRoot(deps.getNotesRoot);
+          if (!rootCheck.ok) {
+            return { ok: false, outcome: rootCheck.outcome };
+          }
+          const rootPath = rootCheck.rootPath;
           const manifests = await readTrashManifests(rootPath);
           const trashId = args.trashId as string | undefined;
           const requestedRel = args.relativePath as string | undefined;
@@ -3092,17 +3475,13 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!payloadSymlinkCheck.ok) {
                   return pathDenied(payloadSymlinkCheck.reason);
                 }
-                const payloadStat = await fs.lstat(matched.payloadPath).catch(() => null);
-                if (!payloadStat || payloadStat.isSymbolicLink()) {
-                  return pathDenied('回收目录中的目标文件异常或包含符号链接，已拒绝恢复');
-                }
-                if (payloadStat.isFile() && payloadStat.size > MAX_NOTE_FILE_BYTES) {
-                  return noteTooLargeOutcome();
-                }
-                const realBucketDir = await fs.realpath(matched.bucketDir);
-                const realPayload = await fs.realpath(matched.payloadPath);
-                if (!isWithinResolvedRoot(realPayload, realBucketDir)) {
-                  return pathDenied('回收目录中的目标路径越界，已拒绝恢复');
+                const payloadTreeCheck = await validateNotesTreeLimits(
+                  matched.payloadPath,
+                  matched.bucketDir,
+                  { skipDotNames: false },
+                );
+                if (!payloadTreeCheck.ok) {
+                  return payloadTreeCheck.outcome;
                 }
                 const parentSafe = await ensureSafeNotesParentDir(
                   targetResolved.rootPath,
@@ -3118,7 +3497,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!targetSymlinkCheck.ok) {
                   return pathDenied(targetSymlinkCheck.reason);
                 }
-                await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
+                await renameWithRetry(matched.payloadPath, targetResolved.resolvedPath);
 
                 const patchDocs: Record<string, NoteMetaEntry> = {};
                 const origPrefix = matched.manifest.relativePath;
@@ -3135,26 +3514,43 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                     ...(metaEntry.starred ? { starred: true } : {}),
                   };
                 }
-                const mergedMeta = await writeMergedNotesMetaToRoot(targetResolved.rootPath, {
-                  version: 1,
-                  docs: patchDocs,
-                });
-                const nextDocs = toPosixMetaDocs(mergedMeta);
-
-                const realRoot = await fs.realpath(targetResolved.rootPath);
-                const restoredFiles = await collectMarkdownFilesRecursive(
-                  targetResolved.resolvedPath,
-                  targetResolved.rootPath,
-                  realRoot,
-                );
-                for (const file of restoredFiles) {
-                  const metaEntry = nextDocs[file.relativePath];
-                  deps.ftsRepo?.upsertNoteIndex({
-                    notePath: file.relativePath,
-                    title: deriveNoteTitle(file.relativePath),
-                    content: file.content,
-                    tags: metaEntry?.tags ?? [],
+                let nextDocs: Record<string, NoteMetaEntry> = {};
+                try {
+                  const mergedMeta = await writeMergedNotesMetaToRoot(targetResolved.rootPath, {
+                    version: 1,
+                    docs: patchDocs,
                   });
+                  nextDocs = toPosixMetaDocs(mergedMeta);
+                } catch (metaError) {
+                  await renameWithRetry(targetResolved.resolvedPath, matched.payloadPath).catch(() => undefined);
+                  return {
+                    kind: 'blocked',
+                    code: 'error',
+                    message: toUserFriendlyErrorMessage(metaError, '还原笔记元数据失败，已退回回收站'),
+                    recoverable: true,
+                  };
+                }
+
+                let restoredFiles: CollectedMarkdownFile[] = [];
+                try {
+                  const realRoot = await fs.realpath(targetResolved.rootPath);
+                  restoredFiles = await collectMarkdownFilesRecursive(
+                    targetResolved.resolvedPath,
+                    targetResolved.rootPath,
+                    realRoot,
+                  );
+                  for (const file of restoredFiles) {
+                    const metaEntry = nextDocs[file.relativePath];
+                    safeUpsertNoteIndex(deps.ftsRepo, {
+                      notePath: file.relativePath,
+                      title: deriveNoteTitle(file.relativePath),
+                      content: file.content,
+                      tags: metaEntry?.tags ?? [],
+                    });
+                  }
+                } catch (error) {
+                  const code = (error as { code?: unknown } | null)?.code;
+                  console.warn('[notesTools] post-restore FTS scan failed (best-effort):', typeof code === 'string' ? code : 'error');
                 }
 
                 try {
@@ -3162,7 +3558,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 } catch {
                   // best-effort cleanup of empty trash bucket
                 }
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const undoToken = serializeTypedUndoToken({
                   kind: 'notes-redelete-restored',

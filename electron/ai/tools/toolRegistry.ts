@@ -69,10 +69,16 @@ const isValidExpectedVersionsArg = (value: unknown): boolean => {
   });
 };
 
+const MAX_CREDENTIAL_SCAN_DEPTH = 12;
+
 export const findSensitiveCredentialInArgs = (
   value: unknown,
   seen: Set<object> = new Set(),
+  depth = 0,
 ): { matched: boolean; reason?: string } => {
+  if (depth > MAX_CREDENTIAL_SCAN_DEPTH) {
+    return { matched: false };
+  }
   if (typeof value === 'string') {
     return containsSensitiveCredential(value);
   }
@@ -82,7 +88,7 @@ export const findSensitiveCredentialInArgs = (
     }
     seen.add(value);
     for (const item of value) {
-      const hit = findSensitiveCredentialInArgs(item, seen);
+      const hit = findSensitiveCredentialInArgs(item, seen, depth + 1);
       if (hit.matched) {
         return hit;
       }
@@ -98,7 +104,7 @@ export const findSensitiveCredentialInArgs = (
       if (CREDENTIAL_GUARD_EXEMPT_ARG_KEYS.has(key)) {
         continue;
       }
-      const hit = findSensitiveCredentialInArgs(entryValue, seen);
+      const hit = findSensitiveCredentialInArgs(entryValue, seen, depth + 1);
       if (hit.matched) {
         return hit;
       }
@@ -262,38 +268,53 @@ export const createAgentToolRegistry = (
       };
     }
 
-    const rawArgs = call.args ?? {};
-    if (classifyWriteRisk({ toolName: call.name, args: rawArgs }) === 'tier_c') {
-      return {
-        kind: 'blocked',
-        code: 'tier_c_forbidden',
-        message: '出于数据与隐私安全考虑，助手不允许执行这项高风险操作',
-        recoverable: false,
-      };
-    }
+    try {
+      const rawArgs = call.args ?? {};
+      if (classifyWriteRisk({ toolName: call.name, args: rawArgs }) === 'tier_c') {
+        return {
+          kind: 'blocked',
+          code: 'tier_c_forbidden',
+          message: '出于数据与隐私安全考虑，助手不允许执行这项高风险操作',
+          recoverable: false,
+        };
+      }
 
-    if (rawArgs.expectedVersions !== undefined && !isValidExpectedVersionsArg(rawArgs.expectedVersions)) {
-      return {
-        kind: 'blocked',
-        code: 'invalid_args',
-        message: '操作参数 expectedVersions 格式有误，必须为包含 collection 和 entityId 的数组',
-        recoverable: true,
-      };
-    }
+      if (rawArgs.expectedVersions !== undefined && !isValidExpectedVersionsArg(rawArgs.expectedVersions)) {
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: '操作参数 expectedVersions 格式有误，必须为包含 collection 和 entityId 的数组',
+          recoverable: true,
+        };
+      }
 
-    const { unknownKeys, supportedKeys } = findUnknownTopLevelArgKeys(
-      tool.definition,
-      rawArgs,
-      tool.acceptedArgAliases,
-    );
+      const { unknownKeys, supportedKeys } = findUnknownTopLevelArgKeys(
+        tool.definition,
+        rawArgs,
+        tool.acceptedArgAliases,
+      );
 
-    let normalizedArgs: Record<string, unknown> = rawArgs;
-    if (tool.validateArgs) {
-      const validation = tool.validateArgs(rawArgs);
-      if (!validation.ok) {
-        const message = unknownKeys.length > 0
-          ? `${validation.error}（同时包含不支持的字段：${unknownKeys.join('、')}）`
-          : validation.error;
+      let normalizedArgs: Record<string, unknown> = rawArgs;
+      if (tool.validateArgs) {
+        const validation = tool.validateArgs(rawArgs);
+        if (!validation.ok) {
+          const message = unknownKeys.length > 0
+            ? `${validation.error}（同时包含不支持的字段：${unknownKeys.join('、')}）`
+            : validation.error;
+          return {
+            kind: 'blocked',
+            code: 'invalid_args',
+            message,
+            recoverable: true,
+          };
+        }
+        normalizedArgs = validation.normalized;
+      }
+
+      if (unknownKeys.length > 0) {
+        const message = supportedKeys.length > 0
+          ? `操作参数包含不支持的字段（${unknownKeys.join('、')}），请改用受支持的参数：${supportedKeys.join('、')}`
+          : `操作参数包含不支持的字段（${unknownKeys.join('、')}），该操作无需传入额外字段`;
         return {
           kind: 'blocked',
           code: 'invalid_args',
@@ -301,49 +322,34 @@ export const createAgentToolRegistry = (
           recoverable: true,
         };
       }
-      normalizedArgs = validation.normalized;
-    }
 
-    if (unknownKeys.length > 0) {
-      const message = supportedKeys.length > 0
-        ? `操作参数包含不支持的字段（${unknownKeys.join('、')}），请改用受支持的参数：${supportedKeys.join('、')}`
-        : `操作参数包含不支持的字段（${unknownKeys.join('、')}），该操作无需传入额外字段`;
-      return {
-        kind: 'blocked',
-        code: 'invalid_args',
-        message,
-        recoverable: true,
-      };
-    }
-
-    if (
-      rawArgs.expectedVersions !== undefined
-      && normalizedArgs.expectedVersions === undefined
-    ) {
-      normalizedArgs = {
-        ...normalizedArgs,
-        expectedVersions: rawArgs.expectedVersions,
-      };
-    }
-
-    if (!tool.readOnly) {
-      const credentialCheck = findSensitiveCredentialInArgs(normalizedArgs);
-      if (credentialCheck.matched) {
-        return {
-          kind: 'blocked',
-          code: 'permission_denied',
-          message: SENSITIVE_CREDENTIAL_BLOCK_MESSAGE,
-          recoverable: false,
+      if (
+        rawArgs.expectedVersions !== undefined
+        && normalizedArgs.expectedVersions === undefined
+      ) {
+        normalizedArgs = {
+          ...normalizedArgs,
+          expectedVersions: rawArgs.expectedVersions,
         };
       }
-    }
 
-    const toolCtx: AgentToolContext = {
-      ...ctx,
-      currentToolCallId: call.id,
-    };
+      if (!tool.readOnly) {
+        const credentialCheck = findSensitiveCredentialInArgs(normalizedArgs);
+        if (credentialCheck.matched) {
+          return {
+            kind: 'blocked',
+            code: 'permission_denied',
+            message: SENSITIVE_CREDENTIAL_BLOCK_MESSAGE,
+            recoverable: false,
+          };
+        }
+      }
 
-    try {
+      const toolCtx: AgentToolContext = {
+        ...ctx,
+        currentToolCallId: call.id,
+      };
+
       const outcome = await tool.execute(normalizedArgs, toolCtx);
       const isCommittedWriteOutcome =
         outcome.kind === 'ok'

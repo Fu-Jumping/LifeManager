@@ -1,3 +1,4 @@
+import { syncProjectTask } from '../../../../src/services/projectRules';
 import {
   buildTaskOccurrenceRecordId,
   matchesRecurringTaskOnDate,
@@ -43,6 +44,8 @@ import type { AgentRegisteredTool } from '../toolContract';
 import type { DbWriteToolFactory } from '../toolMiddleware';
 import { serializeTypedUndoToken } from '../undoTypes';
 
+const MAX_BATCH_TASK_ITEMS = 100;
+
 export const createTaskBatchWriteTools = (
   factory: DbWriteToolFactory,
 ): AgentRegisteredTool[] => {
@@ -69,6 +72,9 @@ export const createTaskBatchWriteTools = (
       const rawItems = args.items ?? args.tasks ?? args.reschedules;
       if (!Array.isArray(rawItems) || rawItems.length === 0) {
         return { ok: false, error: 'tasks.batch_reschedule 需要非空 items 数组' };
+      }
+      if (rawItems.length > MAX_BATCH_TASK_ITEMS) {
+        return { ok: false, error: `tasks.batch_reschedule 单次最多支持 ${MAX_BATCH_TASK_ITEMS} 个任务` };
       }
 
       const seenIds = new Set<string>();
@@ -116,7 +122,7 @@ export const createTaskBatchWriteTools = (
 
       return { ok: true, normalized: { items: normalizedItems } };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx) => {
       const items = args.items as Array<{
         taskId: string;
         planDate: string;
@@ -150,9 +156,7 @@ export const createTaskBatchWriteTools = (
           resolvedOccMap.set(item.taskId, occTarget);
           summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
           versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
-          if (occTarget.existingRecord) {
-            versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
-          }
+          versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
           continue;
         }
         const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
@@ -160,6 +164,23 @@ export const createTaskBatchWriteTools = (
           return {
             ok: false,
             outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
+          };
+        }
+        const syncStartForValidation =
+          found.dateMode === undefined
+          || found.dateMode === 'single'
+          || found.dateMode === 'range'
+          || found.dateMode === 'progress';
+        const mergedCheck = validateMergedTaskUpdate(found, {
+          planDate: item.planDate,
+          ...(syncStartForValidation ? { startDate: item.planDate } : {}),
+          ...(item.startTime !== undefined ? { startTime: item.startTime } : {}),
+          ...(item.endTime !== undefined ? { endTime: item.endTime } : {}),
+        });
+        if (!mergedCheck.ok) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', `任务「${found.title}」：${mergedCheck.error}`, true),
           };
         }
         const mergedStart = item.startTime ?? found.startTime;
@@ -198,9 +219,12 @@ export const createTaskBatchWriteTools = (
               startDate?: string;
               startTime?: string;
               endTime?: string;
+              previousFields: Partial<Task>;
               updatedAt: string;
             }> = [];
             const updatedTasks: Task[] = [];
+            const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+            const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
             if (regularById.size > 0) {
               draft.tasks = (draft.tasks ?? []).map((task) => {
@@ -215,11 +239,26 @@ export const createTaskBatchWriteTools = (
                   startDate: task.startDate,
                   startTime: task.startTime,
                   endTime: task.endTime,
+                  previousFields: {
+                    planDate: task.planDate,
+                    startDate: task.startDate,
+                    endDate: task.endDate,
+                    startTime: task.startTime,
+                    endTime: task.endTime,
+                    status: task.status,
+                    ...(task.projectMeta !== undefined
+                      ? { projectMeta: structuredClone(task.projectMeta) }
+                      : {}),
+                  },
                   updatedAt: task.updatedAt,
                 });
 
-                const syncStart = task.dateMode === undefined || task.dateMode === 'single';
-                const nextTask: Task = {
+                const syncStart =
+                  task.dateMode === undefined
+                  || task.dateMode === 'single'
+                  || task.dateMode === 'range'
+                  || task.dateMode === 'progress';
+                let nextTask: Task = {
                   ...task,
                   planDate: patch.planDate,
                   ...(syncStart ? { startDate: patch.planDate } : {}),
@@ -227,6 +266,12 @@ export const createTaskBatchWriteTools = (
                   ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
                   updatedAt: nowIso,
                 };
+                if (nextTask.dateMode === 'progress') {
+                  nextTask = {
+                    ...syncProjectTask(nextTask, logicalToday, dayStartHour).task,
+                    updatedAt: nowIso,
+                  };
+                }
                 updatedTasks.push(nextTask);
                 return nextTask;
               });
@@ -306,6 +351,9 @@ export const createTaskBatchWriteTools = (
       if (!Array.isArray(rawItems) || rawItems.length === 0) {
         return { ok: false, error: 'tasks.batch_update 需要非空 items 数组' };
       }
+      if (rawItems.length > MAX_BATCH_TASK_ITEMS) {
+        return { ok: false, error: `tasks.batch_update 单次最多支持 ${MAX_BATCH_TASK_ITEMS} 个任务` };
+      }
 
       const seenIds = new Set<string>();
       const normalizedItems: Array<{ taskId: string; changes: Record<string, unknown> }> = [];
@@ -368,9 +416,7 @@ export const createTaskBatchWriteTools = (
           resolvedOccMap.set(item.taskId, occTarget);
           summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
           versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
-          if (occTarget.existingRecord) {
-            versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
-          }
+          versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
           continue;
         }
         const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
@@ -422,6 +468,22 @@ export const createTaskBatchWriteTools = (
         versionRefs.push({ collection: 'tasks', entityId: item.taskId });
       }
 
+      const regularTaskIds = new Set(
+        items.filter((item) => !resolvedOccMap.has(item.taskId)).map((item) => item.taskId),
+      );
+      for (const occTarget of resolvedOccMap.values()) {
+        if (regularTaskIds.has(occTarget.baseTask.id)) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `同一批更新中不能同时修改周期母任务「${occTarget.baseTask.title}」和它的单日实例（${occTarget.occurrenceDate}），请分两次操作`,
+              true,
+            ),
+          };
+        }
+      }
+
       return {
         ok: true,
         plan: {
@@ -445,6 +507,14 @@ export const createTaskBatchWriteTools = (
             const createdProgressIds: string[] = [];
             const previousProgressRecords: ProgressRecord[] = [];
             const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
+            const seenPreviousOccIds = new Set<string>();
+            const pushFirstPreviousOcc = (record: TaskOccurrenceRecord): void => {
+              if (seenPreviousOccIds.has(record.id)) {
+                return;
+              }
+              seenPreviousOccIds.add(record.id);
+              previousTaskOccurrences.push(record);
+            };
             let occurrencesChangedByTemplate = false;
             let progressChangedByTemplate = false;
             const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
@@ -477,7 +547,9 @@ export const createTaskBatchWriteTools = (
                 );
                 if (reconciled.changedOccurrences) {
                   occurrencesChangedByTemplate = true;
-                  previousTaskOccurrences.push(...reconciled.previousTaskOccurrences);
+                  for (const prevOcc of reconciled.previousTaskOccurrences) {
+                    pushFirstPreviousOcc(prevOcc);
+                  }
                 }
                 if (reconciled.changedProgress) {
                   progressChangedByTemplate = true;
@@ -521,7 +593,7 @@ export const createTaskBatchWriteTools = (
               );
               const prevRec = upsertTaskOccurrenceInDraft(draft, nextRec);
               if (prevRec) {
-                previousTaskOccurrences.push(prevRec);
+                pushFirstPreviousOcc(prevRec);
               } else {
                 createdTaskOccurrenceIds.push(nextRec.id);
               }
@@ -724,7 +796,7 @@ export const createTaskBatchWriteTools = (
         plan: {
           versionRefs: [
             { collection: 'tasks', entityId: baseTask.id },
-            ...(existing ? [{ collection: 'taskOccurrences' as const, entityId: occId }] : []),
+            { collection: 'taskOccurrences', entityId: occId },
           ],
           targetCount: 1,
           label: '更新周期任务单日实例',

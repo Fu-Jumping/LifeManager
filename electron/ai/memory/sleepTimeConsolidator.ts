@@ -68,6 +68,36 @@ const MS_PER_DAY = 86_400_000;
 const MIN_EVIDENCE_DATES = 3;
 export const DEFAULT_LOOKBACK_DAYS = 30;
 export const DEFAULT_DECAY_AFTER_DAYS = 30;
+export const MAX_CONSOLIDATION_DAYS = 3650;
+
+let sharedConsolidationInFlight = false;
+
+export const isMemoryConsolidationInFlight = (): boolean => sharedConsolidationInFlight;
+
+export const tryAcquireMemoryConsolidationLock = (): boolean => {
+  if (sharedConsolidationInFlight) {
+    return false;
+  }
+  sharedConsolidationInFlight = true;
+  return true;
+};
+
+export const releaseMemoryConsolidationLock = (): void => {
+  sharedConsolidationInFlight = false;
+};
+
+export const runWithMemoryConsolidationLock = <T>(
+  task: () => T,
+): { acquired: true; value: T } | { acquired: false } => {
+  if (!tryAcquireMemoryConsolidationLock()) {
+    return { acquired: false };
+  }
+  try {
+    return { acquired: true, value: task() };
+  } finally {
+    releaseMemoryConsolidationLock();
+  }
+};
 
 const ISO_DATE_PREFIX_REGEX = /^(\d{4}-\d{2}-\d{2})/;
 
@@ -718,8 +748,8 @@ export const consolidateOfflineMemories = (
   const rawDecayAfterDays = typeof input.decayAfterDays === 'number' && Number.isFinite(input.decayAfterDays)
     ? Math.trunc(input.decayAfterDays)
     : DEFAULT_DECAY_AFTER_DAYS;
-  const lookbackDays = Math.min(3650, Math.max(1, rawLookbackDays));
-  const decayAfterDays = Math.min(3650, Math.max(1, rawDecayAfterDays));
+  const lookbackDays = Math.min(MAX_CONSOLIDATION_DAYS, Math.max(1, rawLookbackDays));
+  const decayAfterDays = Math.min(MAX_CONSOLIDATION_DAYS, Math.max(1, rawDecayAfterDays));
 
   const dayStartHour = input.dbData?.settings?.schedule?.dayStartHour;
   const nowDateStr = formatLocalDateFromIso(new Date(nowMs), dayStartHour);
@@ -751,18 +781,23 @@ export const consolidateOfflineMemories = (
   const clusters: CandidateCluster[] = [];
   const clusterByKey = new Map<string, CandidateCluster>();
 
-  const journalEntries = Object.entries(input.dbData.journals ?? {}).sort(([a], [b]) =>
-    a.localeCompare(b),
+  const safeStr = (value: unknown): string => (typeof value === 'string' ? value : '');
+  const rawJournals =
+    input.dbData?.journals && typeof input.dbData.journals === 'object' && !Array.isArray(input.dbData.journals)
+      ? input.dbData.journals
+      : {};
+  const journalEntries = Object.entries(rawJournals).sort(([a], [b]) =>
+    safeStr(a).localeCompare(safeStr(b)),
   );
   for (const [dateKey, journal] of journalEntries) {
-    if (!journal) continue;
-    const dateStr = normalizeIsoDate(journal.date || dateKey);
+    if (!journal || typeof journal !== 'object') continue;
+    const dateStr = normalizeIsoDate(safeStr(journal.date) || safeStr(dateKey));
     if (!dateStr || dateStr < cutoffDateStr || dateStr > nowDateStr) {
       continue;
     }
     scannedJournals += 1;
     const observations = extractObservationsFromText(
-      journal.lifeLog ?? '',
+      safeStr(journal.lifeLog),
       'journal',
       `journal:${dateStr}`,
       dateStr,
@@ -772,26 +807,28 @@ export const consolidateOfflineMemories = (
     }
   }
 
-  const reviewEntries = [...(input.dbData.weeklyReviews ?? [])].sort((a, b) =>
-    (a.endDate || a.startDate || '').localeCompare(b.endDate || b.startDate || ''),
+  const rawWeeklyReviews = Array.isArray(input.dbData?.weeklyReviews) ? input.dbData.weeklyReviews : [];
+  const reviewEntries = [...rawWeeklyReviews].sort((a, b) =>
+    (safeStr(a?.endDate) || safeStr(a?.startDate)).localeCompare(safeStr(b?.endDate) || safeStr(b?.startDate)),
   );
   for (const review of reviewEntries) {
-    if (!review || review.deletedAt) {
+    if (!review || typeof review !== 'object' || review.deletedAt) {
       continue;
     }
-    const startDate = normalizeIsoDate(review.startDate);
-    const endDate = normalizeIsoDate(review.endDate) ?? startDate;
+    const startDate = normalizeIsoDate(safeStr(review.startDate));
+    const endDate = normalizeIsoDate(safeStr(review.endDate)) ?? startDate;
     if (!endDate || endDate < cutoffDateStr || (startDate && startDate > nowDateStr)) {
       continue;
     }
     scannedReviews += 1;
-    const combinedText = [review.content ?? '', review.nextWeekPlan ?? '']
+    const combinedText = [safeStr(review.content), safeStr(review.nextWeekPlan)]
       .filter((part) => part.trim().length > 0)
       .join('\n');
+    const reviewId = safeStr(review.id).trim() || endDate;
     const observations = extractObservationsFromText(
       combinedText,
       'weeklyReview',
-      `weeklyReview:${review.id}`,
+      `weeklyReview:${reviewId}`,
       endDate,
     );
     for (const obs of observations) {
@@ -800,13 +837,14 @@ export const consolidateOfflineMemories = (
   }
 
   // 补充扫描已结束的常规用户聊天消息（排除已删除/无痕会话、contextClearedAt 之前及疑似凭证语句），避免仅在聊天提及的跨日习惯遗漏
+  const rawSessions = Array.isArray(input.dbData?.aiChatSessions) ? input.dbData.aiChatSessions : [];
   const deletedSessionIds = new Set<string>(
-    (input.dbData.aiChatSessions ?? [])
-      .filter((sess) => Boolean((sess as unknown as { deletedAt?: unknown })?.deletedAt))
+    rawSessions
+      .filter((sess) => sess && typeof sess.id === 'string' && Boolean((sess as unknown as { deletedAt?: unknown })?.deletedAt))
       .map((sess) => sess.id),
   );
   const contextClearedAtBySessionId = new Map<string, string>();
-  for (const sess of input.dbData.aiChatSessions ?? []) {
+  for (const sess of rawSessions) {
     if (
       sess
       && typeof sess.id === 'string'
@@ -816,16 +854,20 @@ export const consolidateOfflineMemories = (
       contextClearedAtBySessionId.set(sess.id, sess.contextClearedAt.trim());
     }
   }
-  const chatEntries = [...(input.dbData.aiChatMessages ?? [])].sort((a, b) =>
-    (a.createdAt || '').localeCompare(b.createdAt || ''),
+  const rawMessages = Array.isArray(input.dbData?.aiChatMessages) ? input.dbData.aiChatMessages : [];
+  const chatEntries = [...rawMessages].sort((a, b) =>
+    safeStr(a?.createdAt).localeCompare(safeStr(b?.createdAt)),
   );
   for (const msg of chatEntries) {
+    if (!msg || typeof msg !== 'object') {
+      continue;
+    }
     const legacyDeleted = Boolean((msg as unknown as { deletedAt?: unknown })?.deletedAt);
-    const sessionClearedAt = typeof msg?.sessionId === 'string'
+    const sessionClearedAt = typeof msg.sessionId === 'string'
       ? contextClearedAtBySessionId.get(msg.sessionId)
       : undefined;
     const isBeforeContextClear = (() => {
-      if (!sessionClearedAt || typeof msg?.createdAt !== 'string') {
+      if (!sessionClearedAt || typeof msg.createdAt !== 'string') {
         return false;
       }
       const msgMs = Date.parse(msg.createdAt);
@@ -836,8 +878,7 @@ export const consolidateOfflineMemories = (
       return msg.createdAt <= sessionClearedAt;
     })();
     if (
-      !msg
-      || legacyDeleted
+      legacyDeleted
       || Boolean(msg.clearedAt)
       || isBeforeContextClear
       || msg.contextExcluded === true
@@ -847,7 +888,7 @@ export const consolidateOfflineMemories = (
     ) {
       continue;
     }
-    const msgDate = normalizeIsoDate(msg.createdAt, dayStartHour);
+    const msgDate = normalizeIsoDate(safeStr(msg.createdAt), dayStartHour);
     if (!msgDate || msgDate < cutoffDateStr || msgDate > nowDateStr) {
       continue;
     }
@@ -860,10 +901,11 @@ export const consolidateOfflineMemories = (
     if (!rawText.trim()) {
       continue;
     }
+    const msgId = safeStr(msg.id).trim() || msgDate;
     const observations = extractObservationsFromText(
       rawText,
       'chat',
-      `chat:${msg.id}`,
+      `chat:${msgId}`,
       msgDate,
     );
     for (const obs of observations) {
@@ -973,20 +1015,56 @@ export const consolidateOfflineMemories = (
     };
   }
   const forgottenSuppressed: ForgottenSuppressionEntry[] = [];
+  let auditReadFailed = false;
   if (typeof input.memoryRepo.listAuditLogs === 'function') {
     const suppressionCutoffMs = nowMs - Math.max(lookbackDays, DEFAULT_LOOKBACK_DAYS) * MS_PER_DAY;
     const suppressionCutoffIso = new Date(suppressionCutoffMs).toISOString();
-    const recentAudits = input.memoryRepo.listAuditLogs({
-      targetTable: 'memory_items',
-      action: ['forget', 'hard_delete'],
-      sinceIso: suppressionCutoffIso,
-      limit: 5000,
-      excludeRedactedHistory: false,
-    });
+    let recentAudits: ReturnType<AgentMemoryRepository['listAuditLogs']> = [];
+    try {
+      recentAudits = input.memoryRepo.listAuditLogs({
+        targetTable: 'memory_items',
+        action: ['forget', 'hard_delete', 'restore'],
+        sinceIso: suppressionCutoffIso,
+        limit: 5000,
+        excludeRedactedHistory: false,
+      });
+    } catch (error) {
+      console.error('[MemoryConsolidator] Failed to read forget audit logs, skipping promotions for safety:', error);
+      auditReadFailed = true;
+    }
+
+    const latestRestoreByTargetId = new Map<string, { id: number; ms: number }>();
+    for (const entry of recentAudits) {
+      if (entry.action !== 'restore' || typeof entry.targetId !== 'string' || !entry.targetId) {
+        continue;
+      }
+      const ms = Date.parse(entry.createdAt);
+      const prev = latestRestoreByTargetId.get(entry.targetId);
+      const isNewer = !prev
+        || (Number.isFinite(ms) && Number.isFinite(prev.ms)
+          ? ms > prev.ms || (ms === prev.ms && entry.id > prev.id)
+          : entry.id > prev.id);
+      if (isNewer) {
+        latestRestoreByTargetId.set(entry.targetId, { id: entry.id, ms });
+      }
+    }
+
     for (const entry of recentAudits) {
       if (entry.action !== 'forget' && entry.action !== 'hard_delete') continue;
       const entryMs = Date.parse(entry.createdAt);
       if (Number.isFinite(entryMs) && entryMs < suppressionCutoffMs) continue;
+      const restore = typeof entry.targetId === 'string'
+        ? latestRestoreByTargetId.get(entry.targetId)
+        : undefined;
+      if (restore) {
+        const restoredAfterForget =
+          Number.isFinite(restore.ms) && Number.isFinite(entryMs)
+            ? restore.ms > entryMs || (restore.ms === entryMs && restore.id > entry.id)
+            : restore.id > entry.id;
+        if (restoredAfterForget) {
+          continue;
+        }
+      }
       const forgetDate = normalizeIsoDate(entry.createdAt, dayStartHour) ?? entry.createdAt.slice(0, 10);
       let pushedRedacted = false;
       if (entry.afterJson) {
@@ -1091,107 +1169,149 @@ export const consolidateOfflineMemories = (
     return false;
   };
 
-  for (const cluster of qualifyingClusters) {
-    if (isAborted()) {
-      break;
-    }
-    if (
-      isBarnumOrVagueStatement(cluster.content)
-      || isBarnumOrVagueStatement(cluster.title)
-      || containsSensitiveCredential(cluster.content).matched
-      || containsSensitiveCredential(cluster.title).matched
-    ) {
-      continue;
-    }
+  const runAtomic = <T>(fn: () => T): T =>
+    typeof input.memoryRepo.runInTransaction === 'function'
+      ? input.memoryRepo.runInTransaction(fn)
+      : fn();
 
-    const sortedDates = [...cluster.dates].sort();
-    const lastConfirmedDate = sortedDates[sortedDates.length - 1]!;
-    if (isSuppressedByRecentForget(cluster, lastConfirmedDate)) {
-      continue;
-    }
-    const validFrom = `${sortedDates[0]!}T00:00:00.000Z`;
-    const lastConfirmedAt = `${lastConfirmedDate}T00:00:00.000Z`;
-    const confidence = Math.min(0.95, 0.65 + sortedDates.length * 0.06);
-    const provenances = [...cluster.provenances.values()];
-
-    const existingFieldForGuard = cluster.profileField
-      ? input.memoryRepo.getProfileField(cluster.profileField.fieldKey)
-      : null;
-    if (
-      existingFieldForGuard?.privacyLevel === 'excluded_from_ai'
-      || existingFieldForGuard?.privacyLevel === 'local_only'
-    ) {
-      skippedExcluded += 1;
-      continue;
-    }
-
-    const dupCheck = analyzeSlotDuplicateOrSupersede(existingSemantic, cluster);
-    if (!dupCheck.duplicate) {
-      const created = input.memoryRepo.addMemoryItem({
-        memoryType: 'semantic',
-        domain: cluster.domain,
-        title: cluster.title,
-        content: cluster.content,
-        tags: [...cluster.tags],
-        validFrom,
-        createdAt: nowIso,
-        lastConfirmedAt,
-        importance: cluster.importance,
-        confidence,
-        evidenceCount: sortedDates.length,
-        authority: 'log_derived',
-        privacyLevel: 'standard',
-        provenance: provenances.map((prov) => ({
-          ...prov,
-          createdAt: nowIso,
-        })),
-        actor: 'ai',
-        reason: `Consolidated from ${sortedDates.length} distinct dates`,
-      });
-      for (const oldId of dupCheck.supersedeIds) {
-        input.memoryRepo.invalidateMemoryItem(oldId, {
-          supersededBy: created.id,
-          invalidAt: nowIso,
-          actor: 'ai',
-          reason: 'Superseded by newer routine observation',
-        });
-        const removeIdx = existingSemantic.findIndex((item) => item.id === oldId);
-        if (removeIdx >= 0) {
-          existingSemantic.splice(removeIdx, 1);
-        }
+  if (!auditReadFailed) {
+    for (const cluster of qualifyingClusters) {
+      if (isAborted()) {
+        break;
       }
-      existingSemantic.push(created);
-      promotedSemantic += 1;
-    }
+      if (
+        isBarnumOrVagueStatement(cluster.content)
+        || isBarnumOrVagueStatement(cluster.title)
+        || containsSensitiveCredential(cluster.content).matched
+        || containsSensitiveCredential(cluster.title).matched
+      ) {
+        continue;
+      }
 
-    if (cluster.profileField && !containsSensitiveCredential(cluster.profileField.valueText).matched) {
-      const { fieldKey, valueText } = cluster.profileField;
-      if (!isBarnumOrVagueStatement(valueText)) {
-        const existingField = input.memoryRepo.getProfileField(fieldKey);
-        if (
-          existingField?.privacyLevel === 'excluded_from_ai'
-          || existingField?.privacyLevel === 'local_only'
-        ) {
-          skippedExcluded += 1;
-        } else if (!existingField || existingField.valueText !== valueText) {
-          const propResult = input.memoryRepo.proposeProfileRevision({
-            fieldKey,
-            currentValue: existingField?.valueText ?? null,
-            proposedValue: valueText,
-            rationale: `在 ${sortedDates.length} 个不同日期的日志/复盘中持续观察到（${sortedDates[0]} ~ ${sortedDates[sortedDates.length - 1]}）`,
-            evidenceRefs: provenances.map((prov) => ({
-              sourceType: prov.sourceType,
-              sourceId: prov.sourceId,
-              date: prov.sourceDate,
-              excerpt: prov.sourceExcerpt ?? undefined,
-            })),
-            confidence,
-            nowIso,
-          });
-          if (propResult.created) {
-            proposedProfileUpdates += 1;
+      const sortedDates = [...cluster.dates].sort();
+      const lastConfirmedDate = sortedDates[sortedDates.length - 1]!;
+      if (isSuppressedByRecentForget(cluster, lastConfirmedDate)) {
+        continue;
+      }
+      const validFrom = `${sortedDates[0]!}T00:00:00.000Z`;
+      const lastConfirmedAt = `${lastConfirmedDate}T00:00:00.000Z`;
+      const confidence = Math.min(0.95, 0.65 + sortedDates.length * 0.06);
+      const provenances = [...cluster.provenances.values()];
+
+      try {
+        const outcome = runAtomic(() => {
+          let clusterPromoted = 0;
+          let clusterProposed = 0;
+          let clusterSkippedExcluded = 0;
+          let createdItem: MemoryItemWithProvenance | null = null;
+          let supersededIds: string[] = [];
+
+          const existingFieldForGuard = cluster.profileField
+            ? input.memoryRepo.getProfileField(cluster.profileField.fieldKey)
+            : null;
+          if (
+            existingFieldForGuard?.privacyLevel === 'excluded_from_ai'
+            || existingFieldForGuard?.privacyLevel === 'local_only'
+          ) {
+            return {
+              clusterPromoted,
+              clusterProposed,
+              clusterSkippedExcluded: 1,
+              createdItem,
+              supersededIds,
+            };
+          }
+
+          const dupCheck = analyzeSlotDuplicateOrSupersede(existingSemantic, cluster);
+          if (!dupCheck.duplicate) {
+            const created = input.memoryRepo.addMemoryItem({
+              memoryType: 'semantic',
+              domain: cluster.domain,
+              title: cluster.title,
+              content: cluster.content,
+              tags: [...cluster.tags],
+              validFrom,
+              createdAt: nowIso,
+              lastConfirmedAt,
+              importance: cluster.importance,
+              confidence,
+              evidenceCount: sortedDates.length,
+              authority: 'log_derived',
+              privacyLevel: 'standard',
+              provenance: provenances.map((prov) => ({
+                ...prov,
+                createdAt: nowIso,
+              })),
+              actor: 'ai',
+              reason: `Consolidated from ${sortedDates.length} distinct dates`,
+            });
+            for (const oldId of dupCheck.supersedeIds) {
+              input.memoryRepo.invalidateMemoryItem(oldId, {
+                supersededBy: created.id,
+                invalidAt: nowIso,
+                actor: 'ai',
+                reason: 'Superseded by newer routine observation',
+              });
+            }
+            createdItem = created;
+            supersededIds = [...dupCheck.supersedeIds];
+            clusterPromoted = 1;
+          }
+
+          if (cluster.profileField && !containsSensitiveCredential(cluster.profileField.valueText).matched) {
+            const { fieldKey, valueText } = cluster.profileField;
+            if (!isBarnumOrVagueStatement(valueText)) {
+              const existingField = input.memoryRepo.getProfileField(fieldKey);
+              if (
+                existingField?.privacyLevel === 'excluded_from_ai'
+                || existingField?.privacyLevel === 'local_only'
+              ) {
+                clusterSkippedExcluded += 1;
+              } else if (!existingField || existingField.valueText !== valueText) {
+                const propResult = input.memoryRepo.proposeProfileRevision({
+                  fieldKey,
+                  currentValue: existingField?.valueText ?? null,
+                  proposedValue: valueText,
+                  rationale: `在 ${sortedDates.length} 个不同日期的日志/复盘中持续观察到（${sortedDates[0]} ~ ${sortedDates[sortedDates.length - 1]}）`,
+                  evidenceRefs: provenances.map((prov) => ({
+                    sourceType: prov.sourceType,
+                    sourceId: prov.sourceId,
+                    date: prov.sourceDate,
+                    excerpt: prov.sourceExcerpt ?? undefined,
+                  })),
+                  confidence,
+                  nowIso,
+                });
+                if (propResult.created) {
+                  clusterProposed = 1;
+                }
+              }
+            }
+          }
+
+          return {
+            clusterPromoted,
+            clusterProposed,
+            clusterSkippedExcluded,
+            createdItem,
+            supersededIds,
+          };
+        });
+
+        for (const oldId of outcome.supersededIds) {
+          const removeIdx = existingSemantic.findIndex((item) => item.id === oldId);
+          if (removeIdx >= 0) {
+            existingSemantic.splice(removeIdx, 1);
           }
         }
+        if (outcome.createdItem) {
+          existingSemantic.push(outcome.createdItem);
+        }
+        promotedSemantic += outcome.clusterPromoted;
+        proposedProfileUpdates += outcome.clusterProposed;
+        skippedExcluded += outcome.clusterSkippedExcluded;
+      } catch (error) {
+        console.error('[MemoryConsolidator] Cluster transaction failed, skipping cluster:', error);
       }
     }
   }
@@ -1209,18 +1329,24 @@ export const consolidateOfflineMemories = (
       ranAt: nowIso,
     };
   }
-  const activeMemories =
-    typeof input.memoryRepo.listDecayCandidates === 'function'
-      ? input.memoryRepo.listDecayCandidates(100)
-      : input.memoryRepo.searchMemories({
-          includeArchived: false,
-          includeInvalidated: false,
-          includeExcluded: false,
-          includeLocalOnly: false,
-          touchLastAccessed: false,
-          limit: 100,
-          nowIso,
-        });
+  let activeMemories: MemoryItemWithProvenance[] = [];
+  try {
+    activeMemories =
+      typeof input.memoryRepo.listDecayCandidates === 'function'
+        ? input.memoryRepo.listDecayCandidates(100)
+        : input.memoryRepo.searchMemories({
+            includeArchived: false,
+            includeInvalidated: false,
+            includeExcluded: false,
+            includeLocalOnly: false,
+            touchLastAccessed: false,
+            limit: 100,
+            nowIso,
+          });
+  } catch (error) {
+    console.error('[MemoryConsolidator] Failed to list decay candidates:', error);
+    activeMemories = [];
+  }
 
   for (const item of activeMemories) {
     if (isAborted()) {
@@ -1244,14 +1370,18 @@ export const consolidateOfflineMemories = (
 
     const ageDays = (nowMs - refMs) / MS_PER_DAY;
     if (ageDays > decayAfterDays) {
-      const archived = input.memoryRepo.updateMemoryItem(item.id, {
-        status: 'archived',
-        actor: 'ai',
-        reason: 'Ebbinghaus decay archival',
-        nowIso,
-      });
-      if (archived) {
-        archivedByDecay += 1;
+      try {
+        const archived = input.memoryRepo.updateMemoryItem(item.id, {
+          status: 'archived',
+          actor: 'ai',
+          reason: 'Ebbinghaus decay archival',
+          nowIso,
+        });
+        if (archived) {
+          archivedByDecay += 1;
+        }
+      } catch (error) {
+        console.error('[MemoryConsolidator] Failed to archive decayed memory item:', error);
       }
     }
   }

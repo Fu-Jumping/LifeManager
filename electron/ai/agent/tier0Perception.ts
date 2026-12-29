@@ -192,26 +192,50 @@ const formatLocalDateTimeSummary = (nowIso: string): {
   return { localDateTime, weekdayLabel, timeZone, dateObj };
 };
 
+const safeDateToIsoDate = (dt: Date, fallback: string): string => {
+  const time = dt.getTime();
+  if (!Number.isFinite(time)) {
+    return fallback;
+  }
+  try {
+    return dt.toISOString().slice(0, 10);
+  } catch {
+    return fallback;
+  }
+};
+
 const computeWeekBounds = (logicalToday: string, startOfWeek: 0 | 1): { start: string; end: string } => {
   const [year, month, day] = logicalToday.split('-').map(Number);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return { start: logicalToday, end: logicalToday };
+  }
   const anchor = new Date(Date.UTC(year, month - 1, day));
+  if (!Number.isFinite(anchor.getTime())) {
+    return { start: logicalToday, end: logicalToday };
+  }
   const diffToStart = (anchor.getUTCDay() - startOfWeek + 7) % 7;
-  const start = new Date(Date.UTC(year, month - 1, day - diffToStart)).toISOString().slice(0, 10);
-  const end = new Date(Date.UTC(year, month - 1, day - diffToStart + 6)).toISOString().slice(0, 10);
+  const start = safeDateToIsoDate(new Date(Date.UTC(year, month - 1, day - diffToStart)), logicalToday);
+  const end = safeDateToIsoDate(new Date(Date.UTC(year, month - 1, day - diffToStart + 6)), logicalToday);
   return { start, end };
 };
 
 const formatWeekCalendarStrip = (weekStartIso: string, logicalToday: string): string => {
   const [year, month, day] = weekStartIso.split('-').map(Number);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return logicalToday;
+  }
   const parts: string[] = [];
   for (let offset = 0; offset < 7; offset += 1) {
     const dt = new Date(Date.UTC(year, month - 1, day + offset));
-    const iso = dt.toISOString().slice(0, 10);
+    if (!Number.isFinite(dt.getTime())) {
+      continue;
+    }
+    const iso = safeDateToIsoDate(dt, logicalToday);
     const weekday = WEEKDAY_LABELS[dt.getUTCDay()] ?? '';
     const md = iso.slice(5);
     parts.push(`${weekday} ${md}${iso === logicalToday ? '(今)' : ''}`);
   }
-  return parts.join(' · ');
+  return parts.length > 0 ? parts.join(' · ') : logicalToday;
 };
 
 /**
@@ -494,10 +518,26 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
       }
     }
     if (view.extra && typeof view.extra === 'object' && !Array.isArray(view.extra)) {
+      const safeStringifyExtraValue = (value: unknown): string => {
+        if (typeof value === 'string') return value;
+        if (
+          typeof value === 'number'
+          || typeof value === 'boolean'
+          || value === null
+          || value === undefined
+        ) {
+          return String(value);
+        }
+        try {
+          return JSON.stringify(value) ?? '';
+        } catch {
+          return '[不可展示]';
+        }
+      };
       const extraEntries = Object.entries(view.extra).slice(0, 20);
       if (extraEntries.length > 0) {
         const extraText = extraEntries
-          .map(([key, value]) => `${key.slice(0, 64)}=${String(value).slice(0, 200)}`)
+          .map(([key, value]) => `${key.slice(0, 64)}=${safeStringifyExtraValue(value).slice(0, 200)}`)
           .join(', ');
         lines.push(`- 视图附加状态: ${extraText}`);
       }

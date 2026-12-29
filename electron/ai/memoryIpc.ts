@@ -29,16 +29,22 @@ import {
   containsControlTagBreakout,
   containsSensitiveCredential,
 } from './memory/memoryGuards';
-import { consolidateOfflineMemories } from './memory/sleepTimeConsolidator';
+import {
+  consolidateOfflineMemories,
+  MAX_CONSOLIDATION_DAYS,
+  runWithMemoryConsolidationLock,
+} from './memory/sleepTimeConsolidator';
 import { listSoftCommitmentSummaries } from './memory/softCommitments';
 import { assertMainWindowSender } from '../ipcSenderGuard';
 import {
   formatProfileFieldLabel,
   MEMORY_ERROR_REASON_MESSAGES,
+  toUserFriendlyErrorMessage,
 } from '../../src/shared/ai/userFacingCopy';
 
 const VALID_PRIVACY_LEVELS = new Set(['standard', 'local_only', 'excluded_from_ai']);
 const VALID_MEMORY_STATUSES = new Set(['active', 'archived', 'invalidated']);
+const VALID_MEMORY_TYPES = new Set(['episodic', 'semantic', 'procedural']);
 const VALID_PROPOSAL_DECISIONS = new Set(['accepted', 'rejected']);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -63,6 +69,11 @@ export interface CreateAIMemoryServiceDeps {
   now?: () => string;
 }
 
+export type MemoryConsolidationResultWithStatus = MemoryConsolidationResult & {
+  skipped?: boolean;
+  reason?: 'busy' | 'unavailable' | 'error';
+};
+
 export interface AIMemoryService {
   getSnapshot: (query?: MemorySnapshotQueryInput) => AgentMemoryCenterSnapshot;
   upsertProfileField: (req: ProfileFieldUpsertRequest) => ProfileFieldMutationResult;
@@ -71,7 +82,7 @@ export interface AIMemoryService {
   updateMemoryItem: (req: MemoryItemUpdateRequest) => MemoryItemMutationResult;
   forgetMemoryItem: (req: MemoryItemForgetRequest) => MemoryForgetResult;
   restoreMemoryItem: (req: MemoryItemRestoreRequest) => MemoryRestoreResult;
-  consolidate: (req?: MemoryConsolidateRequest) => MemoryConsolidationResult;
+  consolidate: (req?: MemoryConsolidateRequest) => MemoryConsolidationResultWithStatus;
   resetCache: () => void;
 }
 
@@ -165,39 +176,56 @@ export const createAIMemoryService = (
 
     const dbData = getDbSnapshot();
     const safeQuery = isPlainObject(query) ? (query as MemorySnapshotQueryInput) : undefined;
-    const memories = repo.searchMemories({
-      ...(typeof safeQuery?.query === 'string' && safeQuery.query.trim().length > 0
-        ? { query: safeQuery.query }
-        : {}),
-      ...(Array.isArray(safeQuery?.domains) && safeQuery.domains.length > 0
-        ? { domains: safeQuery.domains.filter((item): item is string => typeof item === 'string') }
-        : {}),
-      ...(Array.isArray(safeQuery?.memoryTypes) && safeQuery.memoryTypes.length > 0
-        ? { memoryTypes: safeQuery.memoryTypes }
-        : {}),
-      includeArchived: safeQuery?.includeArchived ?? true,
-      includeExcluded: safeQuery?.includeExcluded ?? true,
-      includeLocalOnly: true,
-      includeInvalidated: false,
-      limit:
-        typeof safeQuery?.limit === 'number' && Number.isFinite(safeQuery.limit)
-          ? Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.trunc(safeQuery.limit)))
-          : 100,
-      nowIso,
-    });
-
-    return {
-      generatedAt: nowIso,
-      profileFields: repo.getProfileFields({ includeExcluded: true, includeLocalOnly: true }),
-      pendingProposals: repo.listProfileProposals('pending'),
-      memories: memories.map((item) => ({ ...item })),
-      softCommitments: listSoftCommitmentSummaries({
-        memoryRepo: repo,
-        dbData,
-        nowIso,
+    const validMemoryTypes = Array.isArray(safeQuery?.memoryTypes)
+      ? safeQuery.memoryTypes.filter(
+          (item): item is 'episodic' | 'semantic' | 'procedural' =>
+            typeof item === 'string' && VALID_MEMORY_TYPES.has(item),
+        )
+      : [];
+    try {
+      const memories = repo.searchMemories({
+        ...(typeof safeQuery?.query === 'string' && safeQuery.query.trim().length > 0
+          ? { query: safeQuery.query }
+          : {}),
+        ...(Array.isArray(safeQuery?.domains) && safeQuery.domains.length > 0
+          ? { domains: safeQuery.domains.filter((item): item is string => typeof item === 'string') }
+          : {}),
+        ...(validMemoryTypes.length > 0
+          ? { memoryTypes: validMemoryTypes }
+          : {}),
+        includeArchived: safeQuery?.includeArchived ?? true,
+        includeExcluded: safeQuery?.includeExcluded ?? true,
         includeLocalOnly: true,
-      }),
-    };
+        includeInvalidated: false,
+        limit:
+          typeof safeQuery?.limit === 'number' && Number.isFinite(safeQuery.limit)
+            ? Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.trunc(safeQuery.limit)))
+            : 100,
+        nowIso,
+      });
+
+      return {
+        generatedAt: nowIso,
+        profileFields: repo.getProfileFields({ includeExcluded: true, includeLocalOnly: true }),
+        pendingProposals: repo.listProfileProposals('pending'),
+        memories: memories.map((item) => ({ ...item })),
+        softCommitments: listSoftCommitmentSummaries({
+          memoryRepo: repo,
+          dbData,
+          nowIso,
+          includeLocalOnly: true,
+        }),
+      };
+    } catch (error) {
+      console.error('[MemoryIPC] getSnapshot failed:', error);
+      return {
+        generatedAt: nowIso,
+        profileFields: [],
+        pendingProposals: [],
+        memories: [],
+        softCommitments: [],
+      };
+    }
   };
 
   const upsertProfileField = (req: ProfileFieldUpsertRequest): ProfileFieldMutationResult => {
@@ -254,22 +282,30 @@ export const createAIMemoryService = (
       }
     }
 
-    const res = repo.upsertProfileField({
-      fieldKey,
-      category,
-      label,
-      valueText,
-      actor: 'user',
-      authority: req.lock ? 'user_locked' : 'user_edited',
-      ...(req.privacyLevel ? { privacyLevel: req.privacyLevel } : {}),
-      reason: 'User updated profile field from Memory Center',
-      nowIso: now(),
-    });
+    try {
+      const res = repo.upsertProfileField({
+        fieldKey,
+        category,
+        label,
+        valueText,
+        actor: 'user',
+        authority: req.lock ? 'user_locked' : 'user_edited',
+        ...(req.privacyLevel ? { privacyLevel: req.privacyLevel } : {}),
+        reason: 'User updated profile field from Memory Center',
+        nowIso: now(),
+      });
 
-    return {
-      ok: res.ok,
-      field: res.field,
-    };
+      return {
+        ok: res.ok,
+        field: res.field,
+      };
+    } catch (error) {
+      console.error('[MemoryIPC] upsertProfileField failed:', error);
+      return {
+        ok: false,
+        error: toUserFriendlyErrorMessage(error, '保存个人偏好失败，请稍后重试。'),
+      };
+    }
   };
 
   const setProfileLock = (req: ProfileSetLockRequest): ProfileFieldMutationResult => {
@@ -286,11 +322,19 @@ export const createAIMemoryService = (
       return { ok: false, error: '未指定要调整的个人偏好' };
     }
 
-    const updated = repo.setProfileFieldLock(fieldKey, req.locked, now());
-    if (!updated) {
-      return { ok: false, error: '未找到对应的个人偏好', field: null };
+    try {
+      const updated = repo.setProfileFieldLock(fieldKey, req.locked, now());
+      if (!updated) {
+        return { ok: false, error: '未找到对应的个人偏好', field: null };
+      }
+      return { ok: true, field: updated };
+    } catch (error) {
+      console.error('[MemoryIPC] setProfileLock failed:', error);
+      return {
+        ok: false,
+        error: toUserFriendlyErrorMessage(error, '更新偏好锁定状态失败，请稍后重试。'),
+      };
     }
-    return { ok: true, field: updated };
   };
 
   const resolveProfileProposal = (
@@ -335,71 +379,85 @@ export const createAIMemoryService = (
 
     const nowIso = now();
     const proposalId = req.proposalId.trim();
-    const pendingMatch = repo
-      .listProfileProposals('pending')
-      .find((item) => item.id === proposalId);
-    const fieldBeforeResolve = pendingMatch
-      ? repo.getProfileField(pendingMatch.fieldKey)
-      : null;
-    const wasLocked = fieldBeforeResolve?.authority === 'user_locked';
+    try {
+      const pendingMatch = repo
+        .listProfileProposals('pending')
+        .find((item) => item.id === proposalId);
+      const fieldBeforeResolve = pendingMatch
+        ? repo.getProfileField(pendingMatch.fieldKey)
+        : null;
+      const wasLocked = fieldBeforeResolve?.authority === 'user_locked';
 
-    const preferredRawLabel =
-      fieldBeforeResolve?.label && /[\u4e00-\u9fff]/.test(fieldBeforeResolve.label)
-        ? fieldBeforeResolve.label
-        : req.label ?? fieldBeforeResolve?.label;
-    const normalizedLabel = pendingMatch
-      ? formatProfileFieldLabel(pendingMatch.fieldKey, preferredRawLabel)
-      : req.label
-        ? formatProfileFieldLabel(undefined, req.label)
-        : undefined;
+      const preferredRawLabel =
+        fieldBeforeResolve?.label && /[\u4e00-\u9fff]/.test(fieldBeforeResolve.label)
+          ? fieldBeforeResolve.label
+          : req.label ?? fieldBeforeResolve?.label;
+      const normalizedLabel = pendingMatch
+        ? formatProfileFieldLabel(pendingMatch.fieldKey, preferredRawLabel)
+        : req.label
+          ? formatProfileFieldLabel(undefined, req.label)
+          : undefined;
 
-    const editedValue = typeof req.editedValueText === 'string'
-      ? req.editedValueText.trim()
-      : '';
-    const effectivePrivacy = fieldBeforeResolve?.privacyLevel ?? 'standard';
-    if (req.decision === 'accepted' && editedValue.length > 0 && effectivePrivacy === 'standard') {
-      if (containsSensitiveCredential(editedValue).matched) {
-        return {
-          ok: false,
-          error: '检测到疑似明文密码、密钥或银行卡号，禁止以「对助手公开」级别保存。',
-          proposal: pendingMatch ?? null,
-          field: fieldBeforeResolve,
-        };
-      }
-      if (containsControlTagBreakout(editedValue)) {
-        return {
-          ok: false,
-          error: '检测到疑似系统控制标签片段，禁止以「对助手公开」级别保存。',
-          proposal: pendingMatch ?? null,
-          field: fieldBeforeResolve,
-        };
-      }
-    }
-
-    const resolved = repo.resolveProfileProposal(proposalId, req.decision, {
-      nowIso,
-      ...(req.cooldownDays !== undefined ? { cooldownDays: req.cooldownDays } : {}),
-      ...(req.category ? { category: req.category } : {}),
-      ...(normalizedLabel ? { label: normalizedLabel } : {}),
-      ...(req.decision === 'accepted' && wasLocked ? { preserveLock: true } : {}),
-      ...(req.decision === 'accepted' && editedValue.length > 0
-        ? { editedValueText: editedValue }
-        : {}),
-    });
-
-    return {
-      ok: resolved.ok,
-      ...(resolved.reason ? { reason: resolved.reason } : {}),
-      ...(!resolved.ok
-        ? {
-            error:
-              (resolved.reason && MEMORY_ERROR_REASON_MESSAGES[resolved.reason])
-              || '处理这条更新建议失败，请稍后重试。',
+      const editedValue = typeof req.editedValueText === 'string'
+        ? req.editedValueText.trim()
+        : '';
+      const effectivePrivacy = fieldBeforeResolve?.privacyLevel ?? 'standard';
+      if (req.decision === 'accepted' && effectivePrivacy === 'standard') {
+        const labelCheckText = [normalizedLabel ?? '', req.label ?? ''].filter(Boolean).join('\n');
+        const combinedCheckText = [labelCheckText, editedValue].filter(Boolean).join('\n');
+        if (combinedCheckText.length > 0) {
+          if (containsSensitiveCredential(combinedCheckText).matched) {
+            return {
+              ok: false,
+              error: '检测到疑似明文密码、密钥或银行卡号，禁止以「对助手公开」级别保存。',
+              proposal: pendingMatch ?? null,
+              field: fieldBeforeResolve,
+            };
           }
-        : {}),
-      proposal: resolved.proposal,
-      field: resolved.field,
-    };
+          if (containsControlTagBreakout(combinedCheckText)) {
+            return {
+              ok: false,
+              error: '检测到疑似系统控制标签片段，禁止以「对助手公开」级别保存。',
+              proposal: pendingMatch ?? null,
+              field: fieldBeforeResolve,
+            };
+          }
+        }
+      }
+
+      const resolved = repo.resolveProfileProposal(proposalId, req.decision, {
+        nowIso,
+        ...(req.cooldownDays !== undefined ? { cooldownDays: req.cooldownDays } : {}),
+        ...(req.category ? { category: req.category } : {}),
+        ...(normalizedLabel ? { label: normalizedLabel } : {}),
+        ...(req.decision === 'accepted' && wasLocked ? { preserveLock: true } : {}),
+        ...(req.decision === 'accepted' && editedValue.length > 0
+          ? { editedValueText: editedValue }
+          : {}),
+      });
+
+      return {
+        ok: resolved.ok,
+        ...(resolved.reason ? { reason: resolved.reason } : {}),
+        ...(!resolved.ok
+          ? {
+              error:
+                (resolved.reason && MEMORY_ERROR_REASON_MESSAGES[resolved.reason])
+                || '处理这条更新建议失败，请稍后重试。',
+            }
+          : {}),
+        proposal: resolved.proposal,
+        field: resolved.field,
+      };
+    } catch (error) {
+      console.error('[MemoryIPC] resolveProfileProposal failed:', error);
+      return {
+        ok: false,
+        error: toUserFriendlyErrorMessage(error, '处理这条更新建议失败，请稍后重试。'),
+        proposal: null,
+        field: null,
+      };
+    }
   };
 
   const updateMemoryItem = (req: MemoryItemUpdateRequest): MemoryItemMutationResult => {
@@ -439,49 +497,57 @@ export const createAIMemoryService = (
     }
 
     const id = req.id.trim();
-    const existing = repo.getMemoryItem(id);
-    if (!existing) {
-      return { ok: false, error: '未找到对应的记忆内容', memory: null };
-    }
-
-    const nextTitle = req.title !== undefined ? req.title.trim() : existing.title;
-    const nextContent = req.content !== undefined ? req.content.trim() : existing.content;
-    const nextTags = req.tags !== undefined ? req.tags.map((tag) => tag.trim()).filter(Boolean) : existing.tags;
-    const effectivePrivacy = req.privacyLevel ?? existing.privacyLevel;
-
-    if (effectivePrivacy === 'standard') {
-      const combined = [nextTitle, nextContent, ...nextTags].join('\n');
-      if (containsSensitiveCredential(combined).matched) {
-        return {
-          ok: false,
-          error: '检测到疑似明文密码、密钥或银行卡号，禁止以「对助手公开」级别保存。',
-        };
+    try {
+      const existing = repo.getMemoryItem(id);
+      if (!existing) {
+        return { ok: false, error: '未找到对应的记忆内容', memory: null };
       }
-      if (containsControlTagBreakout(combined)) {
-        return {
-          ok: false,
-          error: '检测到疑似系统控制标签片段，禁止以「对助手公开」级别保存。',
-        };
+
+      const nextTitle = req.title !== undefined ? req.title.trim() : existing.title;
+      const nextContent = req.content !== undefined ? req.content.trim() : existing.content;
+      const nextTags = req.tags !== undefined ? req.tags.map((tag) => tag.trim()).filter(Boolean) : existing.tags;
+      const effectivePrivacy = req.privacyLevel ?? existing.privacyLevel;
+
+      if (effectivePrivacy === 'standard') {
+        const combined = [nextTitle, nextContent, ...nextTags].join('\n');
+        if (containsSensitiveCredential(combined).matched) {
+          return {
+            ok: false,
+            error: '检测到疑似明文密码、密钥或银行卡号，禁止以「对助手公开」级别保存。',
+          };
+        }
+        if (containsControlTagBreakout(combined)) {
+          return {
+            ok: false,
+            error: '检测到疑似系统控制标签片段，禁止以「对助手公开」级别保存。',
+          };
+        }
       }
+
+      const updated = repo.updateMemoryItem(id, {
+        ...(req.title !== undefined ? { title: nextTitle } : {}),
+        ...(req.content !== undefined ? { content: nextContent } : {}),
+        ...(req.privacyLevel !== undefined ? { privacyLevel: req.privacyLevel } : {}),
+        ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+        ...(req.status !== undefined ? { status: req.status } : {}),
+        ...(req.tags !== undefined ? { tags: nextTags } : {}),
+        actor: 'user',
+        reason: 'User updated memory item from Memory Center',
+        nowIso: now(),
+      });
+
+      if (!updated) {
+        return { ok: false, error: '未找到对应的记忆内容', memory: null };
+      }
+
+      return { ok: true, memory: updated };
+    } catch (error) {
+      console.error('[MemoryIPC] updateMemoryItem failed:', error);
+      return {
+        ok: false,
+        error: toUserFriendlyErrorMessage(error, '更新记忆内容失败，请稍后重试。'),
+      };
     }
-
-    const updated = repo.updateMemoryItem(id, {
-      ...(req.title !== undefined ? { title: nextTitle } : {}),
-      ...(req.content !== undefined ? { content: nextContent } : {}),
-      ...(req.privacyLevel !== undefined ? { privacyLevel: req.privacyLevel } : {}),
-      ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
-      ...(req.status !== undefined ? { status: req.status } : {}),
-      ...(req.tags !== undefined ? { tags: nextTags } : {}),
-      actor: 'user',
-      reason: 'User updated memory item from Memory Center',
-      nowIso: now(),
-    });
-
-    if (!updated) {
-      return { ok: false, error: '未找到对应的记忆内容', memory: null };
-    }
-
-    return { ok: true, memory: updated };
   };
 
   const forgetMemoryItem = (req: MemoryItemForgetRequest): MemoryForgetResult => {
@@ -502,35 +568,44 @@ export const createAIMemoryService = (
     const nowIso = now();
     const id = req.id.trim();
     const reason = req.reason?.trim() || 'User forgot memory from Memory Center';
-    if (req.soft === true && typeof repo.softForgetMemoryItem === 'function') {
-      const result = repo.softForgetMemoryItem(id, {
+    try {
+      if (req.soft === true && typeof repo.softForgetMemoryItem === 'function') {
+        const result = repo.softForgetMemoryItem(id, {
+          actor: 'user',
+          reason,
+          nowIso,
+        });
+        if (!result.ok) {
+          return { ok: false, forgotten: false, error: '未找到对应记忆条目' };
+        }
+        return {
+          ok: true,
+          forgotten: true,
+          deletedAt: result.deletedAt,
+          previousStatus: result.previousStatus,
+          previousInvalidAt: result.previousInvalidAt,
+        };
+      }
+
+      const forgotten = repo.forgetMemoryItem(id, {
         actor: 'user',
         reason,
         nowIso,
       });
-      if (!result.ok) {
-        return { ok: false, forgotten: false, error: '未找到对应记忆条目' };
-      }
+
       return {
-        ok: true,
-        forgotten: true,
-        deletedAt: result.deletedAt,
-        previousStatus: result.previousStatus,
-        previousInvalidAt: result.previousInvalidAt,
+        ok: forgotten,
+        forgotten,
+        ...(!forgotten ? { error: '未找到对应记忆条目' } : {}),
+      };
+    } catch (error) {
+      console.error('[MemoryIPC] forgetMemoryItem failed:', error);
+      return {
+        ok: false,
+        forgotten: false,
+        error: toUserFriendlyErrorMessage(error, '遗忘记忆失败，请稍后重试。'),
       };
     }
-
-    const forgotten = repo.forgetMemoryItem(id, {
-      actor: 'user',
-      reason,
-      nowIso,
-    });
-
-    return {
-      ok: forgotten,
-      forgotten,
-      ...(!forgotten ? { error: '未找到对应记忆条目' } : {}),
-    };
   };
 
   const restoreMemoryItem = (req: MemoryItemRestoreRequest): MemoryRestoreResult => {
@@ -568,94 +643,99 @@ export const createAIMemoryService = (
       return { ok: false, restored: false, error: '强制恢复参数格式不正确' };
     }
 
-    const res = repo.restoreForgottenMemoryItem(id, {
-      actor: 'user',
-      reason: req.reason?.trim() || 'User restored memory from Memory Center undo bar',
-      nowIso: now(),
-      ...(typeof req.expectedDeletedAt === 'string' ? { expectedDeletedAt: req.expectedDeletedAt } : {}),
-      ...(req.previousStatus !== undefined ? { previousStatus: req.previousStatus } : {}),
-      ...(req.previousInvalidAt !== undefined ? { previousInvalidAt: req.previousInvalidAt } : {}),
-      ...(req.force === true ? { force: true } : {}),
-    });
+    try {
+      const res = repo.restoreForgottenMemoryItem(id, {
+        actor: 'user',
+        reason: req.reason?.trim() || 'User restored memory from Memory Center undo bar',
+        nowIso: now(),
+        ...(typeof req.expectedDeletedAt === 'string' ? { expectedDeletedAt: req.expectedDeletedAt } : {}),
+        ...(req.previousStatus !== undefined ? { previousStatus: req.previousStatus } : {}),
+        ...(req.previousInvalidAt !== undefined ? { previousInvalidAt: req.previousInvalidAt } : {}),
+        ...(req.force === true ? { force: true } : {}),
+      });
 
-    if (!res.ok) {
+      if (!res.ok) {
+        return {
+          ok: false,
+          restored: false,
+          ...(res.conflict ? { conflict: true } : {}),
+          error: res.message || '恢复记忆失败，请稍后重试',
+        };
+      }
+
+      return {
+        ok: true,
+        restored: true,
+        memory: res.item ?? null,
+      };
+    } catch (error) {
+      console.error('[MemoryIPC] restoreMemoryItem failed:', error);
       return {
         ok: false,
         restored: false,
-        ...(res.conflict ? { conflict: true } : {}),
-        error: res.message || '恢复记忆失败，请稍后重试',
+        error: toUserFriendlyErrorMessage(error, '恢复记忆失败，请稍后重试。'),
       };
     }
-
-    return {
-      ok: true,
-      restored: true,
-      memory: res.item ?? null,
-    };
   };
 
-  let consolidateInFlight = false;
-
-  const consolidate = (req?: MemoryConsolidateRequest): MemoryConsolidationResult => {
+  const consolidate = (req?: MemoryConsolidateRequest): MemoryConsolidationResultWithStatus => {
     const safeReq = isPlainObject(req) ? (req as MemoryConsolidateRequest) : undefined;
     const nowIso = typeof safeReq?.nowIso === 'string' && safeReq.nowIso.trim()
       ? safeReq.nowIso
       : now();
-    if (consolidateInFlight) {
-      return {
-        scannedJournals: 0,
-        scannedReviews: 0,
-        extractedFacts: 0,
-        promotedSemantic: 0,
-        proposedProfileUpdates: 0,
-        archivedByDecay: 0,
-        skippedExcluded: 0,
-        ranAt: nowIso,
-      };
-    }
+    const buildSkippedResult = (reason: 'busy' | 'unavailable' | 'error'): MemoryConsolidationResultWithStatus => ({
+      scannedJournals: 0,
+      scannedReviews: 0,
+      extractedFacts: 0,
+      promotedSemantic: 0,
+      proposedProfileUpdates: 0,
+      archivedByDecay: 0,
+      skippedExcluded: 0,
+      ranAt: nowIso,
+      skipped: true,
+      reason,
+    });
+
     const repo = ensureMemoryRepo();
     if (!repo) {
-      return {
-        scannedJournals: 0,
-        scannedReviews: 0,
-        extractedFacts: 0,
-        promotedSemantic: 0,
-        proposedProfileUpdates: 0,
-        archivedByDecay: 0,
-        skippedExcluded: 0,
-        ranAt: nowIso,
-      };
+      return buildSkippedResult('unavailable');
     }
 
-    consolidateInFlight = true;
     try {
-      const activeDb = cachedDb;
-      return consolidateOfflineMemories({
-        dbData: getDbSnapshot(),
-        memoryRepo: repo,
-        ...(typeof safeReq?.lookbackDays === 'number' && Number.isFinite(safeReq.lookbackDays)
-          ? { lookbackDays: Math.min(3650, Math.max(1, Math.trunc(safeReq.lookbackDays))) }
-          : {}),
-        ...(typeof safeReq?.decayAfterDays === 'number' && Number.isFinite(safeReq.decayAfterDays)
-          ? { decayAfterDays: Math.min(3650, Math.max(1, Math.trunc(safeReq.decayAfterDays))) }
-          : {}),
-        nowIso,
-        shouldAbort: () => {
-          if (isBackupOperationInFlightSafe()) {
-            return true;
-          }
-          if (!activeDb || activeDb.open === false) {
-            return true;
-          }
-          try {
-            return getSqliteDb() !== activeDb;
-          } catch {
-            return true;
-          }
-        },
+      const lockedRun = runWithMemoryConsolidationLock(() => {
+        const activeDb = cachedDb;
+        return consolidateOfflineMemories({
+          dbData: getDbSnapshot(),
+          memoryRepo: repo,
+          ...(typeof safeReq?.lookbackDays === 'number' && Number.isFinite(safeReq.lookbackDays)
+            ? { lookbackDays: Math.min(MAX_CONSOLIDATION_DAYS, Math.max(1, Math.trunc(safeReq.lookbackDays))) }
+            : {}),
+          ...(typeof safeReq?.decayAfterDays === 'number' && Number.isFinite(safeReq.decayAfterDays)
+            ? { decayAfterDays: Math.min(MAX_CONSOLIDATION_DAYS, Math.max(1, Math.trunc(safeReq.decayAfterDays))) }
+            : {}),
+          nowIso,
+          shouldAbort: () => {
+            if (isBackupOperationInFlightSafe()) {
+              return true;
+            }
+            if (!activeDb || activeDb.open === false) {
+              return true;
+            }
+            try {
+              return getSqliteDb() !== activeDb;
+            } catch {
+              return true;
+            }
+          },
+        });
       });
-    } finally {
-      consolidateInFlight = false;
+      if (!lockedRun.acquired) {
+        return buildSkippedResult('busy');
+      }
+      return lockedRun.value;
+    } catch (error) {
+      console.error('[MemoryIPC] consolidate failed:', error);
+      return buildSkippedResult('error');
     }
   };
 

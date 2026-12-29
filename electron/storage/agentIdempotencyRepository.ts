@@ -27,8 +27,11 @@ export interface AgentIdempotencyRepository {
 }
 
 const normalizeUtcIso = (input: string): string => {
+  if (typeof input !== 'string' || !input.trim()) {
+    return new Date().toISOString();
+  }
   const ms = Date.parse(input);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : input;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : new Date().toISOString();
 };
 
 const computeExpiresAtIso = (nowIso: string, ttlMs: number): string => {
@@ -47,38 +50,50 @@ const normalizeKey = (raw: string): string =>
 export const createAgentIdempotencyRepository = (
   db: Database.Database,
 ): AgentIdempotencyRepository => {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS "agent_committed_idempotency" (
-      idempotency_key TEXT PRIMARY KEY,
-      run_id TEXT,
-      tool_call_id TEXT,
-      committed_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_agent_committed_idempotency_expires
-      ON "agent_committed_idempotency" (expires_at);
-  `);
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS "agent_committed_idempotency" (
+        idempotency_key TEXT PRIMARY KEY,
+        run_id TEXT,
+        tool_call_id TEXT,
+        committed_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_committed_idempotency_expires
+        ON "agent_committed_idempotency" (expires_at);
+    `);
+  } catch (error) {
+    console.warn('[agentIdempotencyRepository] failed to ensure table schema:', error);
+  }
 
-  const hasValidStmt = db.prepare(`
-    SELECT 1 AS found
-    FROM "agent_committed_idempotency"
-    WHERE idempotency_key = ? AND expires_at > ?
-    LIMIT 1
-  `);
-  const upsertStmt = db.prepare(`
-    INSERT INTO "agent_committed_idempotency" (
-      idempotency_key, run_id, tool_call_id, committed_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(idempotency_key) DO UPDATE SET
-      run_id = excluded.run_id,
-      tool_call_id = excluded.tool_call_id,
-      committed_at = excluded.committed_at,
-      expires_at = excluded.expires_at
-  `);
-  const purgeStmt = db.prepare(`
-    DELETE FROM "agent_committed_idempotency"
-    WHERE expires_at <= ?
-  `);
+  let hasValidStmt: Database.Statement;
+  let upsertStmt: Database.Statement;
+  let purgeStmt: Database.Statement;
+  try {
+    hasValidStmt = db.prepare(`
+      SELECT 1 AS found
+      FROM "agent_committed_idempotency"
+      WHERE idempotency_key = ? AND expires_at > ?
+      LIMIT 1
+    `);
+    upsertStmt = db.prepare(`
+      INSERT INTO "agent_committed_idempotency" (
+        idempotency_key, run_id, tool_call_id, committed_at, expires_at
+      ) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(idempotency_key) DO UPDATE SET
+        run_id = excluded.run_id,
+        tool_call_id = excluded.tool_call_id,
+        committed_at = excluded.committed_at,
+        expires_at = excluded.expires_at
+    `);
+    purgeStmt = db.prepare(`
+      DELETE FROM "agent_committed_idempotency"
+      WHERE expires_at <= ?
+    `);
+  } catch (error) {
+    console.warn('[agentIdempotencyRepository] falling back to in-memory repository:', error);
+    return createInMemoryAgentIdempotencyRepository();
+  }
 
   let writeCount = 0;
 
@@ -115,7 +130,11 @@ export const createAgentIdempotencyRepository = (
 
     writeCount += 1;
     if (writeCount % PURGE_EVERY_N_WRITES === 0) {
-      purgeStmt.run(committedAt);
+      try {
+        purgeStmt.run(committedAt);
+      } catch (purgeError) {
+        console.warn('[agentIdempotencyRepository] best-effort purge failed:', purgeError);
+      }
     }
   };
 

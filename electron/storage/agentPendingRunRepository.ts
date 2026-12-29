@@ -16,6 +16,7 @@ export interface AgentPendingRun {
   assistantMessageId: string;
   stateJson: string;
   expectedVersions: unknown[];
+  expectedVersionsCorrupted?: boolean;
   idempotencyKey: string | null;
   status: PendingRunStatus;
   expiresAt: string;
@@ -34,6 +35,8 @@ export interface SavePendingRunInput {
   expiresAt?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** 仅在审批恢复运行持有当前 runId 的 resumed 锁并触发二次暂停时允许将 resumed 改回 awaiting_approval。 */
+  allowFromResumed?: boolean;
 }
 
 export interface TransitionRunStatusResult {
@@ -70,27 +73,41 @@ const computeDefaultExpiresAt = (createdAt: string): string => {
   return new Date((Number.isFinite(baseMs) ? baseMs : Date.now()) + DEFAULT_TTL_MS).toISOString();
 };
 
-const parseExpectedVersions = (raw: string): unknown[] => {
+const CORRUPTED_EXPECTED_VERSIONS_SENTINEL = Object.freeze({
+  collection: '__corrupted__',
+  entityId: '__corrupted__',
+  unrefreshableReason: 'path_denied',
+  corrupted: true,
+});
+
+const parseExpectedVersions = (raw: string): { versions: unknown[]; corrupted: boolean } => {
   try {
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) {
+      return { versions: [CORRUPTED_EXPECTED_VERSIONS_SENTINEL], corrupted: true };
+    }
+    return { versions: parsed, corrupted: false };
   } catch {
-    return [];
+    return { versions: [CORRUPTED_EXPECTED_VERSIONS_SENTINEL], corrupted: true };
   }
 };
 
-const mapPendingRunRow = (row: RawPendingRunRow): AgentPendingRun => ({
-  runId: row.run_id,
-  sessionId: row.session_id,
-  assistantMessageId: row.assistant_message_id,
-  stateJson: row.state_json,
-  expectedVersions: parseExpectedVersions(row.expected_versions_json),
-  idempotencyKey: row.idempotency_key,
-  status: row.status,
-  expiresAt: row.expires_at,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
+const mapPendingRunRow = (row: RawPendingRunRow): AgentPendingRun => {
+  const parsedVersions = parseExpectedVersions(row.expected_versions_json);
+  return {
+    runId: row.run_id,
+    sessionId: row.session_id,
+    assistantMessageId: row.assistant_message_id,
+    stateJson: row.state_json,
+    expectedVersions: parsedVersions.versions,
+    ...(parsedVersions.corrupted ? { expectedVersionsCorrupted: true } : {}),
+    idempotencyKey: row.idempotency_key,
+    status: row.status,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
 
 export interface AgentPendingRunRepository {
   savePendingRun: (input: SavePendingRunInput) => AgentPendingRun;
@@ -139,6 +156,23 @@ export const createAgentPendingRunRepository = (
       status = excluded.status,
       expires_at = excluded.expires_at,
       updated_at = excluded.updated_at
+    WHERE "agent_pending_runs".status = 'awaiting_approval'
+  `);
+  const upsertFromResumedStmt = db.prepare(`
+    INSERT INTO "agent_pending_runs" (
+      run_id, session_id, assistant_message_id, state_json, expected_versions_json,
+      idempotency_key, status, expires_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(run_id) DO UPDATE SET
+      session_id = excluded.session_id,
+      assistant_message_id = excluded.assistant_message_id,
+      state_json = excluded.state_json,
+      expected_versions_json = excluded.expected_versions_json,
+      idempotency_key = excluded.idempotency_key,
+      status = excluded.status,
+      expires_at = excluded.expires_at,
+      updated_at = excluded.updated_at
+    WHERE "agent_pending_runs".status IN ('awaiting_approval', 'resumed')
   `);
   const transitionStmt = db.prepare(`
     UPDATE "agent_pending_runs"
@@ -185,7 +219,10 @@ export const createAgentPendingRunRepository = (
         ? input.idempotencyKey.trim()
         : null;
 
-    upsertStmt.run(
+    const stmt = input.allowFromResumed === true && status === 'awaiting_approval'
+      ? upsertFromResumedStmt
+      : upsertStmt;
+    stmt.run(
       input.runId,
       input.sessionId,
       input.assistantMessageId,

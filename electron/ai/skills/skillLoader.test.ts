@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DBData } from '../../../src/types';
 import { createNotesTools } from '../tools/notesTools';
 import { createFocusSessionRuntime } from '../../focusSessionRuntime';
@@ -462,16 +462,32 @@ describe('skillLoader', () => {
       }
     });
 
-    it('rejects duplicate skill names across subdirectories and missing skillsRoot', () => {
-      const root = makeTempDir('lm-skills-dup-');
-      mkdirSync(path.join(root, 'dir-a'), { recursive: true });
-      mkdirSync(path.join(root, 'dir-b'), { recursive: true });
-      const content = '---\nname: same-skill\ncategory: capture\ncomposability: primary\ndescription: 描述\n---\nbody';
-      writeFileSync(path.join(root, 'dir-a', 'SKILL.md'), content, 'utf8');
-      writeFileSync(path.join(root, 'dir-b', 'SKILL.md'), content, 'utf8');
+    it('skips duplicate skill names with warning and throws sanitized error for missing skillsRoot (A-TL-02)', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const root = makeTempDir('lm-skills-dup-');
+        mkdirSync(path.join(root, 'dir-a'), { recursive: true });
+        mkdirSync(path.join(root, 'dir-b'), { recursive: true });
+        const content = '---\nname: same-skill\ncategory: capture\ncomposability: primary\ndescription: 描述\n---\nbody';
+        writeFileSync(path.join(root, 'dir-a', 'SKILL.md'), content, 'utf8');
+        writeFileSync(path.join(root, 'dir-b', 'SKILL.md'), content, 'utf8');
 
-      expect(() => loadSkillCatalog(root)).toThrow(/重复技能名称/);
-      expect(() => loadSkillCatalog(path.join(root, 'does-not-exist'))).toThrow(/不存在/);
+        const catalog = loadSkillCatalog(root);
+        expect(catalog.skills.map((s) => s.summary.name)).toEqual(['same-skill']);
+        expect(warnSpy).toHaveBeenCalled();
+
+        const missingPath = path.join(root, 'does-not-exist');
+        let thrownMessage = '';
+        try {
+          loadSkillCatalog(missingPath);
+        } catch (err) {
+          thrownMessage = err instanceof Error ? err.message : String(err);
+        }
+        expect(thrownMessage).toMatch(/不存在/);
+        expect(thrownMessage).not.toContain(missingPath);
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     it('declares built-in markdown skills in package.json extraResources and resolves packaged resourcesPath/skills cleanly (ISS-057)', () => {
@@ -777,6 +793,48 @@ describe('skillLoader', () => {
           expect(tool?.readOnly, `${guardrailName} 不得包含写入工具 ${toolName}`).toBe(true);
           expect(tool?.riskTier).not.toBe('tier_c');
         }
+      }
+    });
+
+    it('A-TL-02 / A-TL-17 / A-TL-18: skips broken sibling skill, validates emotionLevel on deserialize, and catches TOCTOU in readSkillReference', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const root = makeTempDir('lm-skills-broken-');
+        mkdirSync(path.join(root, 'broken'), { recursive: true });
+        mkdirSync(path.join(root, 'good', 'references'), { recursive: true });
+        writeFileSync(path.join(root, 'broken', 'SKILL.md'), '# missing frontmatter', 'utf8');
+        writeFileSync(
+          path.join(root, 'good', 'SKILL.md'),
+          '---\nname: good-skill\ncategory: capture\ncomposability: primary\ndescription: 正常技能\n---\nbody',
+          'utf8',
+        );
+        const refFile = path.join(root, 'good', 'references', 'temp.md');
+        writeFileSync(refFile, '# Ref', 'utf8');
+
+        const catalog = loadSkillCatalog(root);
+        expect(catalog.skills.map((s) => s.summary.name)).toEqual(['good-skill']);
+        expect(warnSpy).toHaveBeenCalled();
+
+        // A-TL-17: invalid emotionLevel is dropped, valid emotionLevel is kept
+        const badState = deserializeRunSkillState({
+          activePrimary: 'good-skill',
+          emotionLevel: 'panicking',
+        }, catalog);
+        expect(badState?.emotionLevel).toBeUndefined();
+        const goodState = deserializeRunSkillState({
+          activePrimary: 'good-skill',
+          emotionLevel: 'stressed',
+        }, catalog);
+        expect(goodState?.emotionLevel).toBe('stressed');
+
+        // A-TL-18: missing/deleted reference returns structured not_found without throwing
+        rmSync(refFile, { force: true });
+        expect(readSkillReference(catalog, 'good-skill', 'temp.md')).toMatchObject({
+          ok: false,
+          code: 'not_found',
+        });
+      } finally {
+        warnSpy.mockRestore();
       }
     });
   });

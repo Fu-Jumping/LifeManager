@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   formatToolDisplayName,
   formatVersionConflictMessage as formatUserFacingConflictMessage,
+  toUserFriendlyErrorMessage,
 } from '../../../src/shared/ai/userFacingCopy';
 import type { DailyJournal, DBData } from '../../../src/types';
 import type { ReflectionPackDomain } from '../../../src/types/ai';
@@ -402,6 +403,7 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         return prepared.outcome;
       }
 
+      const effectiveSnapshot = spec.prepareAsync ? deps.getSnapshot() : snapshot;
       const { plan } = prepared;
       const hitlRisk = classifyWriteRisk({
         toolName: spec.name,
@@ -409,7 +411,7 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         isProactiveSuggestion: ctx.isProactiveSuggestion,
         targetCount: plan.targetCount,
         overwritesExisting: plan.overwritesExisting,
-        autoLowRiskWrites: ctx.autoLowRiskWrites ?? snapshot.settings?.ai?.autoLowRiskWrites,
+        autoLowRiskWrites: ctx.autoLowRiskWrites ?? effectiveSnapshot.settings?.ai?.autoLowRiskWrites,
       });
 
       if (hitlRisk === 'tier_c') {
@@ -420,13 +422,13 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         );
       }
 
-      const autoLowRiskWrites = ctx.autoLowRiskWrites ?? snapshot.settings?.ai?.autoLowRiskWrites;
+      const autoLowRiskWrites = ctx.autoLowRiskWrites ?? effectiveSnapshot.settings?.ai?.autoLowRiskWrites;
       const resolvedRiskTier: Exclude<AgentToolRiskTier, 'read' | 'tier_c'> =
         spec.defaultRiskTier === 'tier_b' || hitlRisk === 'tier_b' || autoLowRiskWrites === false
           ? 'tier_b'
           : 'tier_a';
 
-      const expectedVersions = captureExpectedVersions(snapshot, plan.versionRefs);
+      const expectedVersions = captureExpectedVersions(effectiveSnapshot, plan.versionRefs);
 
       if (approved && storedExpectedVersions !== undefined && plan.versionRefs.length > 0) {
         if (detectTargetSwap(storedExpectedVersions, expectedVersions)) {
@@ -497,15 +499,34 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         if (resolvedRiskTier === 'tier_b' || toolCallId.length > 0) {
           rememberBoundedSet(executedIdempotencyKeys, idempotencyKey);
         }
+        const postCommitWarnings: string[] = [];
         if (pendingAfterCommit) {
-          await pendingAfterCommit();
+          try {
+            await pendingAfterCommit();
+          } catch (error) {
+            const safeMsg = toUserFriendlyErrorMessage(error, '后续同步未完成');
+            console.warn('[toolMiddleware] afterCommit hook failed after DB commit:', safeMsg);
+            postCommitWarnings.push(`记录已保存，但后续同步未完成（${safeMsg}）`);
+          }
         }
+        let nextUndoToken = outcome.undoToken;
         if (outcome.undoToken) {
-          return {
-            ...outcome,
-            undoToken: attachPostWriteCheckToUndoToken(deps.getSnapshot(), outcome.undoToken),
-          };
+          try {
+            nextUndoToken = attachPostWriteCheckToUndoToken(deps.getSnapshot(), outcome.undoToken);
+          } catch (error) {
+            const safeMsg = toUserFriendlyErrorMessage(error, '撤销校验信息生成失败');
+            console.warn('[toolMiddleware] attachPostWriteCheckToUndoToken failed after DB commit:', safeMsg);
+            postCommitWarnings.push('记录已保存，但附加撤销校验信息失败，撤销时请留意最新状态');
+          }
         }
+        const nextSummary = postCommitWarnings.length > 0
+          ? `${outcome.summary}（提示：${postCommitWarnings.join('；')}）`
+          : outcome.summary;
+        return {
+          ...outcome,
+          summary: nextSummary,
+          ...(nextUndoToken ? { undoToken: nextUndoToken } : {}),
+        };
       }
 
       return outcome;

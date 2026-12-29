@@ -9,6 +9,7 @@ import type {
   ExternalRiskLevel,
   FocusDeferralItem,
 } from '../../src/shared/externalAgentTypes';
+import { toUserFriendlyErrorMessage } from '../../src/shared/ai/userFacingCopy';
 import type { DBData } from '../../src/types';
 import {
   applyAgentUndoTokenToDraft,
@@ -1000,7 +1001,7 @@ export const createBatchUndoManager = (
               { force: effectiveForce },
             );
           } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
+            const message = toUserFriendlyErrorMessage(error, '数据库撤销预演失败，请稍后重试');
             return {
               ok: false,
               batchId,
@@ -1033,7 +1034,7 @@ export const createBatchUndoManager = (
           memoryBackup = captureMemoryTablesBackup(liveSqlite);
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = toUserFriendlyErrorMessage(error, '备份读取失败，请稍后重试');
         return {
           ok: false,
           batchId,
@@ -1052,7 +1053,7 @@ export const createBatchUndoManager = (
           try {
             await restoreScopedNotesBackup(notesBackup, ftsRepo);
           } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
+            const msg = toUserFriendlyErrorMessage(err, '笔记恢复失败');
             console.error('[batchUndoManager] Failed to restore scoped notes backup:', err);
             compensationWarnings.push(`笔记局部回滚失败（${msg}）`);
           }
@@ -1062,7 +1063,7 @@ export const createBatchUndoManager = (
             try {
               restoreMemoryTablesBackup(liveSqlite, memoryBackup);
             } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
+              const msg = toUserFriendlyErrorMessage(err, '记忆表恢复失败');
               console.error('[batchUndoManager] Failed to restore memory tables backup:', err);
               compensationWarnings.push(`记忆表回滚失败（${msg}）`);
             }
@@ -1104,7 +1105,7 @@ export const createBatchUndoManager = (
             if (domain === 'memoryItems') {
               memoryThrew = true;
             }
-            const baseMsg = error instanceof Error ? error.message : String(error);
+            const baseMsg = toUserFriendlyErrorMessage(error, '撤销执行失败，请稍后重试');
             const compWarnings = await compensateNonDbChanges();
             const combinedMessage = compWarnings.length > 0
               ? `${baseMsg}；${compWarnings.join('；')}`
@@ -1179,7 +1180,9 @@ export const createBatchUndoManager = (
             anyDbCommitted = true;
           } catch (error) {
             const isConflictAbort = error instanceof BatchDbReplayAbortError && error.conflict;
-            const baseMsg = error instanceof Error ? error.message : String(error);
+            const baseMsg = error instanceof BatchDbReplayAbortError
+              ? error.message
+              : toUserFriendlyErrorMessage(error, '数据库撤销失败，请稍后重试');
             const compWarnings = await compensateNonDbChanges();
             const combinedMessage = compWarnings.length > 0
               ? `${baseMsg}；${compWarnings.join('；')}`
@@ -1208,7 +1211,7 @@ export const createBatchUndoManager = (
               await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {});
             } catch (error) {
               console.error('[batchUndoManager] Failed to reconcile journal mirror after undo:', error);
-              const message = error instanceof Error ? error.message : String(error);
+              const message = toUserFriendlyErrorMessage(error, '日记镜像同步未完成');
               reconcileWarnings.push(
                 `数据库与外部变更已回退，但日记镜像目录同步失败（${message}）；请检查日记库目录或稍后手动同步`,
               );

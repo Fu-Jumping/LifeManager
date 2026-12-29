@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
 import { mergeSettings } from '../../../src/shared/settings';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import {
@@ -1637,48 +1638,79 @@ export const executeAgentUndoToken = async (
   }
 
   if (parsed.domain === 'memoryItems') {
-    return executeMemoryUndoToken(parsed, {
-      memoryRepo: deps.memoryRepo,
-      force: input.force === true,
-      nowIso,
-    });
+    try {
+      return await executeMemoryUndoToken(parsed, {
+        memoryRepo: deps.memoryRepo,
+        force: input.force === true,
+        nowIso,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(error, '撤销记忆操作失败，请稍后重试'),
+      };
+    }
   }
 
   if (parsed.domain === 'notes') {
-    return executeNotesUndoToken(parsed, {
-      getNotesRoot: deps.getNotesRoot,
-      ftsRepo: deps.ftsRepo,
-      onNotesMutated: deps.onNotesMutated,
-      force: input.force === true,
-      nowIso,
-    });
+    try {
+      return await executeNotesUndoToken(parsed, {
+        getNotesRoot: deps.getNotesRoot,
+        ftsRepo: deps.ftsRepo,
+        onNotesMutated: deps.onNotesMutated,
+        force: input.force === true,
+        nowIso,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(error, '撤销笔记操作失败，请稍后重试'),
+      };
+    }
   }
 
   let pendingJournalSync: { date: string; entry: DailyJournal | undefined } | null = null;
-
-  const undoResult = await deps.mutateDB((draft) => {
-    const res = applyAgentUndoTokenToDraft(draft, input.undoToken, nowIso, input.summary, {
-      force: input.force === true,
+  let undoResult: AgentUndoResult;
+  try {
+    undoResult = await deps.mutateDB((draft) => {
+      const res = applyAgentUndoTokenToDraft(draft, input.undoToken, nowIso, input.summary, {
+        force: input.force === true,
+      });
+      if (res.ok && res.journalSync) {
+        pendingJournalSync = res.journalSync;
+      }
+      return {
+        changedKeys: res.changedKeys,
+        result: {
+          ok: res.ok,
+          ...(res.conflict
+            ? { conflict: true, conflictMessage: res.conflictMessage ?? res.message }
+            : {}),
+          ...(res.changedKeys.length > 0 ? { changedKeys: res.changedKeys } : {}),
+          message: res.message,
+        },
+      };
     });
-    if (res.ok && res.journalSync) {
-      pendingJournalSync = res.journalSync;
-    }
+  } catch (error) {
     return {
-      changedKeys: res.changedKeys,
-      result: {
-        ok: res.ok,
-        ...(res.conflict
-          ? { conflict: true, conflictMessage: res.conflictMessage ?? res.message }
-          : {}),
-        ...(res.changedKeys.length > 0 ? { changedKeys: res.changedKeys } : {}),
-        message: res.message,
-      },
+      ok: false,
+      message: toUserFriendlyErrorMessage(error, '撤销操作失败，请稍后重试'),
     };
-  });
+  }
 
   if (undoResult.ok && !undoResult.conflict && pendingJournalSync && deps.syncJournalMirror) {
     const syncPayload = pendingJournalSync as { date: string; entry: DailyJournal | undefined };
-    await deps.syncJournalMirror(syncPayload.date, syncPayload.entry);
+    try {
+      await deps.syncJournalMirror(syncPayload.date, syncPayload.entry);
+    } catch (error) {
+      const safeMsg = toUserFriendlyErrorMessage(error, '日记镜像目录同步未完成');
+      console.warn('[agentUndo] syncJournalMirror failed after DB undo:', safeMsg);
+      return {
+        ...undoResult,
+        ok: true,
+        message: `${undoResult.message}（提示：记录已撤销，但日记镜像目录同步失败：${safeMsg}）`,
+      };
+    }
   }
 
   return undoResult;

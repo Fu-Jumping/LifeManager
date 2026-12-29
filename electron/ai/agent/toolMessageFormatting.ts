@@ -18,6 +18,7 @@ import { splitMixedRiskSettingsPatch } from '../tools/hitlGate';
 import { CORE_LLM_TOOL_NAMES } from '../tools/toolCatalogTiers';
 import {
   formatToolDisplayName,
+  redactSensitiveText,
   toUserFriendlyErrorMessage,
 } from '../../../src/shared/ai/userFacingCopy';
 import { truncateToolResultOnPush } from './contextHygiene';
@@ -108,10 +109,39 @@ export const resolveStepExposedTools = (
   return freezeToolDefinitions(orderedDefs, { preserveOrder: true }).tools;
 };
 
+export const safeCanonicalJsonStringify = (value: unknown): string => {
+  try {
+    return JSON.stringify(canonicalizeJsonValue(value ?? {})) ?? '{}';
+  } catch {
+    try {
+      return String(value);
+    } catch {
+      return '[不可序列化参数]';
+    }
+  }
+};
+
+export const stripErrorStackLines = (text: string): string => {
+  const lines = text.split(/\r?\n/);
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^\s*at\s+\S+/.test(line)) {
+      break;
+    }
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+};
+
+export const sanitizeToolErrorForModel = (rawMessage: string, fallback = '工具执行异常'): string => {
+  const stripped = stripErrorStackLines(rawMessage);
+  return redactSensitiveText(stripped || fallback);
+};
+
 export const summarizeArgsText = (rawOrParsed: unknown): string => {
   const serialized = typeof rawOrParsed === 'string'
     ? rawOrParsed.trim()
-    : JSON.stringify(canonicalizeJsonValue(rawOrParsed ?? {}));
+    : safeCanonicalJsonStringify(rawOrParsed ?? {});
   const compact = serialized.replace(/\s+/g, ' ').trim();
   if (!compact) return '{}';
   return compact.length > 160 ? truncateUtf16Safe(compact, 160, '...') : compact;
@@ -358,13 +388,21 @@ export const buildFallbackSummary = (
   if (succeeded.length > 0) {
     parts.push(
       '已完成项目：',
-      ...succeeded.slice(-4).map((item) => `- ${formatToolDisplayName(item.toolName)}：${item.resultSummary || '已完成'}`),
+      ...succeeded.slice(-4).map((item) => {
+        const cleaned = sanitizeToolErrorForModel(item.resultSummary || '', '已完成')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return `- ${formatToolDisplayName(item.toolName)}：${cleaned || '已完成'}`;
+      }),
     );
   }
   if (failedOrBlocked.length > 0) {
     parts.push(
       '未能完成项：',
-      ...failedOrBlocked.slice(-3).map((item) => `- ${formatToolDisplayName(item.toolName)}：${toUserFriendlyErrorMessage(item.errorMessage, '未能完成')}`),
+      ...failedOrBlocked.slice(-3).map((item) => {
+        const cleaned = item.errorMessage ? sanitizeToolErrorForModel(item.errorMessage, '') : '';
+        return `- ${formatToolDisplayName(item.toolName)}：${toUserFriendlyErrorMessage(cleaned, '未能完成')}`;
+      }),
     );
   }
   if (succeeded.length === 0 && failedOrBlocked.length === 0) {

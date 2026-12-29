@@ -2239,4 +2239,28 @@ describe('readTools', () => {
       expect(sleep.averageQuality).toBe(4);
     }
   });
+
+  it('A-TL-11: records.search_fulltext falls back to snapshot search when ftsRepo.searchRecords throws', async () => {
+    const throwingFts = {
+      searchRecords: vi.fn(() => {
+        throw new Error('fts5: corrupted index');
+      }),
+    };
+    const bus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: buildSampleSnapshot,
+        ftsRepo: throwingFts as unknown as Parameters<typeof createReadTools>[0]['ftsRepo'],
+      }),
+    );
+    const res = await bus.executeToolCall(
+      { id: 'fts-fb-1', name: 'records.search_fulltext', args: { query: '线性代数' } },
+      makeContext(),
+    );
+    expect(res.kind).toBe('ok');
+    if (res.kind === 'ok') {
+      const data = res.data as { usedFts: boolean; total: number };
+      expect(data.usedFts).toBe(false);
+      expect(data.total).toBeGreaterThanOrEqual(0);
+    }
+  });
 });

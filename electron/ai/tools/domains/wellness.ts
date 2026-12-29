@@ -961,12 +961,6 @@ export const createWellnessWriteTools = (
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
-      if (containsSensitiveCredential(args.name as string).matched) {
-        return {
-          ok: false,
-          outcome: blockedOutcome('permission_denied', '检测到疑似敏感凭证，禁止写入饮食记录。', false),
-        };
-      }
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const goal = args.goal as number;

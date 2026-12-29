@@ -928,7 +928,7 @@ export const createJournalWriteTools = (
         if (generated && typeof generated === 'object' && 'busy' in generated && generated.busy === true) {
           return {
             ok: false,
-            outcome: blockedOutcome('error', '正在生成回顾信，请稍候再试。', true),
+            outcome: blockedOutcome('conflict', '正在生成回顾信，请稍候再试。', true),
           };
         }
         if (!isPlainRecord(generated)) {
@@ -1008,7 +1008,8 @@ export const createJournalWriteTools = (
         }
       }
 
-      const existing = (snapshot.reflectionLetters ?? []).find(
+      const latestSnapshot = hasFullDirectPayload ? snapshot : deps.getSnapshot();
+      const existing = (latestSnapshot.reflectionLetters ?? []).find(
         (l) => !l.deletedAt && l.weekStart === weekStart,
       );
 
@@ -1018,8 +1019,10 @@ export const createJournalWriteTools = (
           versionRefs: existing ? [{ collection: 'reflectionLetters', entityId: existing.id }] : [],
           targetCount: 1,
           overwritesExisting: Boolean(existing),
-          label: '保存每周回顾信',
-          summary: `保存 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
+          label: existing ? '重新生成并覆盖每周回顾信' : '保存每周回顾信',
+          summary: existing
+            ? `重新生成并覆盖 ${weekStart} ~ ${weekEnd} 的每周回顾信`
+            : `保存 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.reflectionLetters ?? [];
             const idx = list.findIndex((l) => !l.deletedAt && l.weekStart === weekStart);

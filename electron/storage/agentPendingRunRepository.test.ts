@@ -205,4 +205,84 @@ describe('agentPendingRunRepository', () => {
 
     db.close();
   });
+
+  it('A-LP-06 & A-LP-16: fails closed on corrupted expected_versions_json and never overwrites terminal status on savePendingRun conflict', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    db.prepare(`
+      INSERT INTO "agent_pending_runs" (
+        run_id, session_id, assistant_message_id, state_json, expected_versions_json,
+        idempotency_key, status, expires_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'run-corrupt-occ',
+      'sess-1',
+      'msg-1',
+      '{}',
+      '{broken json',
+      null,
+      'awaiting_approval',
+      '2026-12-30T00:00:00.000Z',
+      '2026-12-11T00:00:00.000Z',
+      '2026-12-11T00:00:00.000Z',
+    );
+    const corrupt = repo.getPendingRun('run-corrupt-occ');
+    expect(corrupt?.expectedVersionsCorrupted).toBe(true);
+    expect(corrupt?.expectedVersions.length).toBeGreaterThan(0);
+
+    repo.savePendingRun({
+      runId: 'run-terminal',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-2',
+      stateJson: '{}',
+      status: 'rejected',
+      createdAt: '2026-12-11T00:00:00.000Z',
+    });
+    const afterConflict = repo.savePendingRun({
+      runId: 'run-terminal',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-2',
+      stateJson: '{"resurrected":true}',
+      status: 'awaiting_approval',
+      createdAt: '2026-12-11T01:00:00.000Z',
+    });
+    expect(afterConflict.status).toBe('rejected');
+    expect(afterConflict.stateJson).toBe('{}');
+
+    // Default savePendingRun also protects 'resumed'; allowFromResumed permits chained second Tier B pause
+    repo.savePendingRun({
+      runId: 'run-chained',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-3',
+      stateJson: '{"pause":1}',
+      status: 'resumed',
+      createdAt: '2026-12-11T00:00:00.000Z',
+    });
+    const blockedResumedOverwrite = repo.savePendingRun({
+      runId: 'run-chained',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-3',
+      stateJson: '{"pause":"bad"}',
+      status: 'awaiting_approval',
+      createdAt: '2026-12-11T01:00:00.000Z',
+    });
+    expect(blockedResumedOverwrite.status).toBe('resumed');
+    expect(blockedResumedOverwrite.stateJson).toBe('{"pause":1}');
+
+    const chainedPause = repo.savePendingRun({
+      runId: 'run-chained',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-3',
+      stateJson: '{"pause":2}',
+      status: 'awaiting_approval',
+      allowFromResumed: true,
+      createdAt: '2026-12-11T01:00:00.000Z',
+    });
+    expect(chainedPause.status).toBe('awaiting_approval');
+    expect(chainedPause.stateJson).toBe('{"pause":2}');
+
+    db.close();
+  });
 });

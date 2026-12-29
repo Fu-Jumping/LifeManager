@@ -361,10 +361,25 @@ export const PUBLIC_SETTINGS_SECTIONS = [
   'ai',
 ] as const;
 
-export const findSensitiveSettingsField = (value: unknown, pathPrefix = ''): string | null => {
+const MAX_SENSITIVE_FIELD_SCAN_DEPTH = 12;
+
+export const findSensitiveSettingsField = (
+  value: unknown,
+  pathPrefix = '',
+  seen: WeakSet<object> = new WeakSet(),
+  depth = 0,
+  maxDepth = MAX_SENSITIVE_FIELD_SCAN_DEPTH,
+): string | null => {
+  if (depth > maxDepth) {
+    return null;
+  }
   if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      return null;
+    }
+    seen.add(value);
     for (let i = 0; i < value.length; i += 1) {
-      const hit = findSensitiveSettingsField(value[i], `${pathPrefix}[${i}]`);
+      const hit = findSensitiveSettingsField(value[i], `${pathPrefix}[${i}]`, seen, depth + 1, maxDepth);
       if (hit) return hit;
     }
     return null;
@@ -375,11 +390,21 @@ export const findSensitiveSettingsField = (value: unknown, pathPrefix = ''): str
     }
     return null;
   }
+  if (seen.has(value)) {
+    return null;
+  }
+  seen.add(value);
   for (const [k, v] of Object.entries(value)) {
     if (SENSITIVE_SETTINGS_KEYS.has(k)) {
       return pathPrefix ? `${pathPrefix}.${k}` : k;
     }
-    const nested = findSensitiveSettingsField(v, pathPrefix ? `${pathPrefix}.${k}` : k);
+    const nested = findSensitiveSettingsField(
+      v,
+      pathPrefix ? `${pathPrefix}.${k}` : k,
+      seen,
+      depth + 1,
+      maxDepth,
+    );
     if (nested) return nested;
   }
   return null;

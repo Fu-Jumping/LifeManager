@@ -1383,4 +1383,61 @@ describe('memoryTools', () => {
     );
     expect(overCapRes).toMatchObject({ kind: 'blocked', code: 'validation_error' });
   });
+
+  it('A-SV-02 / A-SV-11: memory.consolidate blocks during backup or active shared lock and aligns max days cap with IPC (3650)', async () => {
+    const { setBackupOperationInFlight } = await import('../../db');
+    const { tryAcquireMemoryConsolidationLock, releaseMemoryConsolidationLock } = await import(
+      '../memory/sleepTimeConsolidator'
+    );
+    const { memoryRepo, store } = createHarness();
+    let seenLookback: number | undefined;
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        getSnapshot: () => store.data,
+        consolidateMemories: (input) => {
+          seenLookback = input.lookbackDays;
+          return {
+            scannedJournals: 0,
+            scannedReviews: 0,
+            extractedFacts: 0,
+            promotedSemantic: 0,
+            proposedProfileUpdates: 0,
+            archivedByDecay: 0,
+            skippedExcluded: 0,
+            ranAt: NOW_ISO,
+          };
+        },
+      }),
+    );
+
+    const capped = await bus.executeToolCall(
+      { id: 'cons-cap', name: 'memory.consolidate', args: { lookbackDays: 5000 } },
+      makeContext(),
+    );
+    expect(capped.kind).toBe('ok');
+    expect(seenLookback).toBe(3650);
+
+    setBackupOperationInFlight(true);
+    try {
+      const blockedBackup = await bus.executeToolCall(
+        { id: 'cons-backup', name: 'memory.consolidate', args: {} },
+        makeContext(),
+      );
+      expect(blockedBackup).toMatchObject({ kind: 'blocked', code: 'conflict' });
+    } finally {
+      setBackupOperationInFlight(false);
+    }
+
+    expect(tryAcquireMemoryConsolidationLock()).toBe(true);
+    try {
+      const lockedOutcome = await bus.executeToolCall(
+        { id: 'cons-busy', name: 'memory.consolidate', args: {} },
+        makeContext(),
+      );
+      expect(lockedOutcome).toMatchObject({ kind: 'blocked', code: 'conflict' });
+    } finally {
+      releaseMemoryConsolidationLock();
+    }
+  });
 });

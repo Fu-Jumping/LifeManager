@@ -266,6 +266,9 @@ const isWithinRecentWindow = (
 };
 
 const toEveningAdjustedMinutes = (clockTime: string): number | null => {
+  if (typeof clockTime !== 'string') {
+    return null;
+  }
   const match = /^(\d{1,2}):(\d{2})$/.exec(clockTime.trim());
   if (!match) {
     return null;

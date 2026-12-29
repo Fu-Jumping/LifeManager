@@ -564,34 +564,43 @@ export const resolveDefaultSkillsRoot = (options?: {
   return currentDir;
 };
 
-const scanSkillReferences = (skillDir: string): string[] => {
+const scanSkillReferences = (skillDir: string, skillFolderName?: string): string[] => {
   const refsDir = path.join(skillDir, 'references');
-  if (!fs.existsSync(refsDir)) {
-    return [];
-  }
-  const refsStat = fs.statSync(refsDir);
-  if (!refsStat.isDirectory()) {
-    return [];
-  }
-
-  const entries = fs.readdirSync(refsDir, { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) {
-      continue;
+  try {
+    if (!fs.existsSync(refsDir)) {
+      return [];
     }
-    const fullPath = path.join(refsDir, entry.name);
-    try {
-      if (fs.statSync(fullPath).isFile() && entry.name.toLowerCase().endsWith('.md')) {
-        files.push(entry.name);
+    const refsStat = fs.statSync(refsDir);
+    if (!refsStat.isDirectory()) {
+      return [];
+    }
+
+    const entries = fs.readdirSync(refsDir, { withFileTypes: true });
+    const files: string[] = [];
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) {
+        continue;
       }
-    } catch {
-      continue;
+      const fullPath = path.join(refsDir, entry.name);
+      try {
+        if (fs.statSync(fullPath).isFile() && entry.name.toLowerCase().endsWith('.md')) {
+          files.push(entry.name);
+        }
+      } catch {
+        continue;
+      }
     }
-  }
 
-  files.sort(compareLexicographical);
-  return files;
+    files.sort(compareLexicographical);
+    return files;
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn(
+      `[skillLoader] 跳过读取技能参考目录（${skillFolderName ?? 'unknown'}）`,
+      typeof code === 'string' ? code : 'io_error',
+    );
+    return [];
+  }
 };
 
 /**
@@ -599,14 +608,34 @@ const scanSkillReferences = (skillDir: string): string[] => {
  */
 export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
   const rootDir = path.resolve(skillsRoot ?? resolveDefaultSkillsRoot());
-  if (!fs.existsSync(rootDir) || !fs.statSync(rootDir).isDirectory()) {
-    throw new Error(`技能根目录不存在或不是目录：${rootDir}`);
+  let rootIsDirectory = false;
+  try {
+    rootIsDirectory = fs.existsSync(rootDir) && fs.statSync(rootDir).isDirectory();
+  } catch {
+    rootIsDirectory = false;
+  }
+  if (!rootIsDirectory) {
+    throw new Error('技能根目录不存在或不是目录');
   }
 
-  const entries = fs
-    .readdirSync(rootDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-    .sort((left, right) => compareLexicographical(left.name, right.name));
+  let entries: fs.Dirent[];
+  try {
+    entries = fs
+      .readdirSync(rootDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .sort((left, right) => compareLexicographical(left.name, right.name));
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.warn(
+      '[skillLoader] 技能根目录读取失败，已降级为空目录',
+      typeof code === 'string' ? code : 'io_error',
+    );
+    return {
+      rootDir,
+      skills: [],
+      byName: new Map(),
+    };
+  }
 
   const skills: LoadedSkillRecord[] = [];
   const seenNames = new Set<string>();
@@ -614,28 +643,36 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
   for (const entry of entries) {
     const skillDir = path.join(rootDir, entry.name);
     const skillFilePath = path.join(skillDir, 'SKILL.md');
-    if (!fs.existsSync(skillFilePath) || !fs.statSync(skillFilePath).isFile()) {
+    try {
+      if (!fs.existsSync(skillFilePath) || !fs.statSync(skillFilePath).isFile()) {
+        continue;
+      }
+
+      const rawMarkdown = fs.readFileSync(skillFilePath, 'utf8');
+      const references = scanSkillReferences(skillDir, entry.name);
+      const parsed = parseSkillMarkdown(rawMarkdown, entry.name, references);
+
+      if (seenNames.has(parsed.summary.name)) {
+        console.warn(`[skillLoader] 跳过重复技能名称「${parsed.summary.name}」（目录：${entry.name}）`);
+        continue;
+      }
+      seenNames.add(parsed.summary.name);
+
+      skills.push({
+        summary: parsed.summary,
+        body: parsed.body,
+        skillDir,
+        forbidWithEmotion: parsed.frontmatter.forbidWithEmotion ?? [],
+        ...(parsed.frontmatter.maxEmotionAllowed !== undefined
+          ? { maxEmotionAllowed: parsed.frontmatter.maxEmotionAllowed }
+          : {}),
+      });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      const reason = typeof code === 'string' ? code : 'invalid_skill';
+      console.warn(`[skillLoader] 跳过损坏或无法读取的技能目录「${entry.name}」`, reason);
       continue;
     }
-
-    const rawMarkdown = fs.readFileSync(skillFilePath, 'utf8');
-    const references = scanSkillReferences(skillDir);
-    const parsed = parseSkillMarkdown(rawMarkdown, entry.name, references);
-
-    if (seenNames.has(parsed.summary.name)) {
-      throw new Error(`检测到重复技能名称「${parsed.summary.name}」`);
-    }
-    seenNames.add(parsed.summary.name);
-
-    skills.push({
-      summary: parsed.summary,
-      body: parsed.body,
-      skillDir,
-      forbidWithEmotion: parsed.frontmatter.forbidWithEmotion ?? [],
-      ...(parsed.frontmatter.maxEmotionAllowed !== undefined
-        ? { maxEmotionAllowed: parsed.frontmatter.maxEmotionAllowed }
-        : {}),
-    });
   }
 
   skills.sort((left, right) =>
@@ -647,10 +684,7 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
   );
 
   if (!skillsRoot && skills.length === 0) {
-    console.error(
-      '[skillLoader] 未在默认技能目录发现任何内置技能，请检查打包配置 extraResources:',
-      rootDir,
-    );
+    console.error('[skillLoader] 未在默认技能目录发现任何内置技能，请检查打包配置 extraResources');
   }
 
   return {
@@ -782,58 +816,81 @@ export const readSkillReference = (
     };
   }
 
-  const refsDir = path.resolve(skill.skillDir, 'references');
-  if (!fs.existsSync(refsDir) || !fs.statSync(refsDir).isDirectory()) {
+  try {
+    const refsDir = path.resolve(skill.skillDir, 'references');
+    if (!fs.existsSync(refsDir) || !fs.statSync(refsDir).isDirectory()) {
+      return {
+        ok: false,
+        code: 'not_found',
+        message: `技能「${skill.summary.name}」不包含参考模板目录`,
+      };
+    }
+
+    const candidatePath = path.resolve(refsDir, trimmedFile);
+    if (path.dirname(candidatePath) !== refsDir || path.basename(candidatePath) !== trimmedFile) {
+      return {
+        ok: false,
+        code: 'path_denied',
+        message: '目标路径不在技能 references 目录内，已拒绝访问',
+      };
+    }
+
+    if (!fs.existsSync(candidatePath)) {
+      return {
+        ok: false,
+        code: 'not_found',
+        message: `技能「${skill.summary.name}」下未找到参考模板「${trimmedFile}」`,
+      };
+    }
+
+    const realRefsDir = fs.realpathSync(refsDir);
+    const realCandidate = fs.realpathSync(candidatePath);
+    if (!isWithinDirectory(realCandidate, realRefsDir)) {
+      return {
+        ok: false,
+        code: 'path_denied',
+        message: '检测到符号链接越界，已拒绝读取参考模板',
+      };
+    }
+
+    if (!fs.statSync(realCandidate).isFile()) {
+      return {
+        ok: false,
+        code: 'path_denied',
+        message: '参考模板路径必须指向普通文件',
+      };
+    }
+
+    const content = fs.readFileSync(realCandidate, 'utf8');
+    return {
+      ok: true,
+      skillName: skill.summary.name,
+      fileName: trimmedFile,
+      resolvedPath: realCandidate,
+      content,
+    };
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return {
+        ok: false,
+        code: 'not_found',
+        message: `技能「${skill.summary.name}」下未找到参考模板「${trimmedFile}」`,
+      };
+    }
+    if (code === 'EACCES' || code === 'EPERM' || code === 'ELOOP') {
+      return {
+        ok: false,
+        code: 'path_denied',
+        message: '没有权限或检测到异常链接，暂时无法读取参考模板',
+      };
+    }
     return {
       ok: false,
       code: 'not_found',
-      message: `技能「${skill.summary.name}」不包含参考模板目录`,
+      message: '读取参考模板时发生异常，请稍后重试',
     };
   }
-
-  const candidatePath = path.resolve(refsDir, trimmedFile);
-  if (path.dirname(candidatePath) !== refsDir || path.basename(candidatePath) !== trimmedFile) {
-    return {
-      ok: false,
-      code: 'path_denied',
-      message: '目标路径不在技能 references 目录内，已拒绝访问',
-    };
-  }
-
-  if (!fs.existsSync(candidatePath)) {
-    return {
-      ok: false,
-      code: 'not_found',
-      message: `技能「${skill.summary.name}」下未找到参考模板「${trimmedFile}」`,
-    };
-  }
-
-  const realRefsDir = fs.realpathSync(refsDir);
-  const realCandidate = fs.realpathSync(candidatePath);
-  if (!isWithinDirectory(realCandidate, realRefsDir)) {
-    return {
-      ok: false,
-      code: 'path_denied',
-      message: '检测到符号链接越界，已拒绝读取参考模板',
-    };
-  }
-
-  if (!fs.statSync(realCandidate).isFile()) {
-    return {
-      ok: false,
-      code: 'path_denied',
-      message: '参考模板路径必须指向普通文件',
-    };
-  }
-
-  const content = fs.readFileSync(realCandidate, 'utf8');
-  return {
-    ok: true,
-    skillName: skill.summary.name,
-    fileName: trimmedFile,
-    resolvedPath: realCandidate,
-    content,
-  };
 };
 
 /**
@@ -971,9 +1028,10 @@ export const deserializeRunSkillState = (
     effectiveAllowedTools = anyDeclaredGuardrail ? recomputed : null;
   }
 
-  const emotionLevel = typeof obj.emotionLevel === 'string'
-    ? (obj.emotionLevel as AgentEmotionLevel)
-    : undefined;
+  const emotionLevel =
+    typeof obj.emotionLevel === 'string' && VALID_EMOTIONS.has(obj.emotionLevel as AgentEmotionLevel)
+      ? (obj.emotionLevel as AgentEmotionLevel)
+      : undefined;
 
   return {
     activePrimary,

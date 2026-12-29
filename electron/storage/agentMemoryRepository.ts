@@ -551,19 +551,31 @@ export interface AgentMemoryRepository {
     /** SQL 层排除历史上包含 hard_delete/forget 或 local_only/excluded_from_ai 记录的目标实体全部审计条目。 */
     excludeRedactedHistory?: boolean;
   }) => MemoryAuditLogEntry[];
+  /** 在单个 SQLite 事务（支持嵌套 savepoint）内原子执行多步记忆读写。 */
+  runInTransaction?: <T>(fn: () => T) => T;
 }
 
 export const createAgentMemoryRepository = (
   db: Database.Database,
 ): AgentMemoryRepository => {
-  // 确保外键约束生效（如 memory_provenance.memory_id ON DELETE CASCADE）
-  db.pragma('foreign_keys = ON');
+  // 确保外键约束生效（如 memory_provenance.memory_id ON DELETE CASCADE）；构造期容错避免单表/忙锁阻塞其他通道。
+  try {
+    db.pragma('foreign_keys = ON');
+  } catch (error) {
+    console.error('[AgentMemory] Failed to enable foreign_keys pragma:', error);
+  }
 
-  const insertAuditStmt = db.prepare(`
-    INSERT INTO "memory_audit_log" (
-      target_table, target_id, action, actor, before_json, after_json, reason, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  let insertAuditStmtCache: Database.Statement | null = null;
+  const getInsertAuditStmt = (): Database.Statement => {
+    if (!insertAuditStmtCache) {
+      insertAuditStmtCache = db.prepare(`
+        INSERT INTO "memory_audit_log" (
+          target_table, target_id, action, actor, before_json, after_json, reason, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+    }
+    return insertAuditStmtCache;
+  };
 
   const writeAudit = (entry: {
     targetTable: string;
@@ -575,7 +587,7 @@ export const createAgentMemoryRepository = (
     reason?: string | null;
     createdAt: string;
   }): void => {
-    insertAuditStmt.run(
+    getInsertAuditStmt().run(
       entry.targetTable,
       entry.targetId,
       entry.action,
@@ -587,9 +599,18 @@ export const createAgentMemoryRepository = (
     );
   };
 
-  const selectProfileFieldStmt = db.prepare(
-    'SELECT * FROM "user_profile_fields" WHERE field_key = ?',
-  );
+  let selectProfileFieldStmtCache: Database.Statement | null = null;
+  const getSelectProfileFieldStmt = (): Database.Statement => {
+    if (!selectProfileFieldStmtCache) {
+      selectProfileFieldStmtCache = db.prepare(
+        'SELECT * FROM "user_profile_fields" WHERE field_key = ?',
+      );
+    }
+    return selectProfileFieldStmtCache;
+  };
+  const selectProfileFieldStmt = {
+    get: (fieldKey: string) => getSelectProfileFieldStmt().get(fieldKey),
+  };
 
   const getProfileField = (fieldKey: string): UserProfileField | null => {
     const row = selectProfileFieldStmt.get(fieldKey) as RawProfileFieldRow | undefined;
@@ -750,9 +771,17 @@ export const createAgentMemoryRepository = (
     return execute();
   };
 
-  const selectProposalByIdStmt = db.prepare(
-    'SELECT * FROM "profile_revision_proposals" WHERE id = ?',
-  );
+  let selectProposalByIdStmtCache: Database.Statement | null = null;
+  const selectProposalByIdStmt = {
+    get: (id: string) => {
+      if (!selectProposalByIdStmtCache) {
+        selectProposalByIdStmtCache = db.prepare(
+          'SELECT * FROM "profile_revision_proposals" WHERE id = ?',
+        );
+      }
+      return selectProposalByIdStmtCache.get(id);
+    },
+  };
 
   const normalizeUtcIso = (input: string): string => {
     const ms = Date.parse(input);
@@ -982,27 +1011,55 @@ export const createAgentMemoryRepository = (
     return execute();
   };
 
-  const selectMemoryByIdStmt = db.prepare('SELECT * FROM "memory_items" WHERE id = ?');
-  const selectActiveMemoryByIdStmt = db.prepare(
-    'SELECT * FROM "memory_items" WHERE id = ? AND deleted_at IS NULL',
-  );
-  const selectProvenanceByMemoryStmt = db.prepare(
-    'SELECT * FROM "memory_provenance" WHERE memory_id = ? ORDER BY id ASC',
-  );
+  let selectMemoryByIdStmtCache: Database.Statement | null = null;
+  let selectActiveMemoryByIdStmtCache: Database.Statement | null = null;
+  let selectProvenanceByMemoryStmtCache: Database.Statement | null = null;
+  const selectMemoryByIdStmt = {
+    get: (id: string) => {
+      if (!selectMemoryByIdStmtCache) {
+        selectMemoryByIdStmtCache = db.prepare('SELECT * FROM "memory_items" WHERE id = ?');
+      }
+      return selectMemoryByIdStmtCache.get(id);
+    },
+  };
+  const selectActiveMemoryByIdStmt = {
+    get: (id: string) => {
+      if (!selectActiveMemoryByIdStmtCache) {
+        selectActiveMemoryByIdStmtCache = db.prepare(
+          'SELECT * FROM "memory_items" WHERE id = ? AND deleted_at IS NULL',
+        );
+      }
+      return selectActiveMemoryByIdStmtCache.get(id);
+    },
+  };
+  const selectProvenanceByMemoryStmt = {
+    all: (id: string) => {
+      if (!selectProvenanceByMemoryStmtCache) {
+        selectProvenanceByMemoryStmtCache = db.prepare(
+          'SELECT * FROM "memory_provenance" WHERE memory_id = ? ORDER BY id ASC',
+        );
+      }
+      return selectProvenanceByMemoryStmtCache.all(id);
+    },
+  };
 
   const loadProvenanceMap = (memoryIds: readonly string[]): Map<string, MemoryProvenanceRecord[]> => {
     const map = new Map<string, MemoryProvenanceRecord[]>();
     if (memoryIds.length === 0) return map;
 
-    const placeholders = memoryIds.map(() => '?').join(', ');
-    const rows = db
-      .prepare(`SELECT * FROM "memory_provenance" WHERE memory_id IN (${placeholders}) ORDER BY id ASC`)
-      .all(...memoryIds) as RawProvenanceRow[];
+    try {
+      const placeholders = memoryIds.map(() => '?').join(', ');
+      const rows = db
+        .prepare(`SELECT * FROM "memory_provenance" WHERE memory_id IN (${placeholders}) ORDER BY id ASC`)
+        .all(...memoryIds) as RawProvenanceRow[];
 
-    for (const row of rows) {
-      const list = map.get(row.memory_id) ?? [];
-      list.push(mapProvenanceRow(row));
-      map.set(row.memory_id, list);
+      for (const row of rows) {
+        const list = map.get(row.memory_id) ?? [];
+        list.push(mapProvenanceRow(row));
+        map.set(row.memory_id, list);
+      }
+    } catch (error) {
+      console.error('[AgentMemory] loadProvenanceMap failed, returning empty provenance:', error);
     }
     return map;
   };
@@ -1520,16 +1577,21 @@ export const createAgentMemoryRepository = (
     let candidates: Array<{ row: RawMemoryItemRow; source: 'fts' | 'like' | 'browse' | 'pinned' }> = [];
 
     if (!hasQueryString) {
-      const browseRows = db
-        .prepare(`
-          SELECT m.*
-          FROM "memory_items" AS m
-          WHERE ${baseFilterSql}
-          ORDER BY m.pinned DESC, m.last_confirmed_at DESC, m.valid_from DESC
-          LIMIT ?
-        `)
-        .all(...filterParams, limit * 3) as RawMemoryItemRow[];
-      candidates = browseRows.map((row) => ({ row, source: 'browse' }));
+      try {
+        const browseRows = db
+          .prepare(`
+            SELECT m.*
+            FROM "memory_items" AS m
+            WHERE ${baseFilterSql}
+            ORDER BY m.pinned DESC, m.last_confirmed_at DESC, m.valid_from DESC
+            LIMIT ?
+          `)
+          .all(...filterParams, limit * 3) as RawMemoryItemRow[];
+        candidates = browseRows.map((row) => ({ row, source: 'browse' }));
+      } catch (error) {
+        console.error('[AgentMemory] searchMemories browse query failed:', error);
+        return [];
+      }
     } else {
       const ftsQuery = buildFtsMatchQuery(rawQuery);
       const fallbackTerms = extractFallbackSearchTerms(rawQuery);
@@ -1595,42 +1657,50 @@ export const createAgentMemoryRepository = (
             ? ` AND (${extraLikeConditions.join(' OR ')})`
             : '';
 
-        const likeRows = db
-          .prepare(`
-            SELECT m.*
-            FROM "memory_items" AS m
-            WHERE (${likeOrParts.join(' OR ')}) AND ${baseFilterSql}${extraLikeGuard}
-            LIMIT ?
-          `)
-          .all(...likeParams, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
+        try {
+          const likeRows = db
+            .prepare(`
+              SELECT m.*
+              FROM "memory_items" AS m
+              WHERE (${likeOrParts.join(' OR ')}) AND ${baseFilterSql}${extraLikeGuard}
+              LIMIT ?
+            `)
+            .all(...likeParams, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
 
-        for (const row of likeRows) {
-          if (seenIds.has(row.id)) continue;
-          seenIds.add(row.id);
-          candidates.push({ row, source: 'like' });
+          for (const row of likeRows) {
+            if (seenIds.has(row.id)) continue;
+            seenIds.add(row.id);
+            candidates.push({ row, source: 'like' });
+          }
+        } catch (error) {
+          console.error('[AgentMemory] searchMemories LIKE fallback failed:', error);
         }
       }
 
       // 非空查询召回分支始终并入活跃的 pinned=1 标准记忆，防止置顶关键记忆被漏召回
-      const pinnedRows = db
-        .prepare(`
-          SELECT m.*
-          FROM "memory_items" AS m
-          WHERE m.pinned = 1
-            AND m.status = 'active'
-            AND m.invalid_at IS NULL
-            AND m.deleted_at IS NULL
-            AND m.privacy_level = 'standard'
-            AND ${baseFilterSql}
-          ORDER BY m.last_confirmed_at DESC, m.valid_from DESC
-          LIMIT ?
-        `)
-        .all(...filterParams, limit) as RawMemoryItemRow[];
+      try {
+        const pinnedRows = db
+          .prepare(`
+            SELECT m.*
+            FROM "memory_items" AS m
+            WHERE m.pinned = 1
+              AND m.status = 'active'
+              AND m.invalid_at IS NULL
+              AND m.deleted_at IS NULL
+              AND m.privacy_level = 'standard'
+              AND ${baseFilterSql}
+            ORDER BY m.last_confirmed_at DESC, m.valid_from DESC
+            LIMIT ?
+          `)
+          .all(...filterParams, limit) as RawMemoryItemRow[];
 
-      for (const row of pinnedRows) {
-        if (seenIds.has(row.id)) continue;
-        seenIds.add(row.id);
-        candidates.push({ row, source: 'pinned' });
+        for (const row of pinnedRows) {
+          if (seenIds.has(row.id)) continue;
+          seenIds.add(row.id);
+          candidates.push({ row, source: 'pinned' });
+        }
+      } catch (error) {
+        console.error('[AgentMemory] searchMemories pinned query failed:', error);
       }
     }
 
@@ -1704,12 +1774,16 @@ export const createAgentMemoryRepository = (
         .filter((item) => item.status === 'active' && item.invalidAt === null && item.deletedAt === null)
         .map((item) => item.id);
       if (idsToTouch.length > 0) {
-        touchMemoriesAccessed(idsToTouch, nowIso);
-        const touchedSet = new Set(idsToTouch);
-        for (const item of finalResults) {
-          if (touchedSet.has(item.id)) {
-            item.lastAccessedAt = nowIso;
+        try {
+          touchMemoriesAccessed(idsToTouch, nowIso);
+          const touchedSet = new Set(idsToTouch);
+          for (const item of finalResults) {
+            if (touchedSet.has(item.id)) {
+              item.lastAccessedAt = nowIso;
+            }
           }
+        } catch (error) {
+          console.error('[AgentMemory] Failed to touch last_accessed_at during search:', error);
         }
       }
     }
@@ -1793,6 +1867,8 @@ export const createAgentMemoryRepository = (
     return rows.map(mapAuditLogRow);
   };
 
+  const runInTransaction = <T>(fn: () => T): T => db.transaction(fn)();
+
   return {
     getProfileFields,
     getProfileField,
@@ -1812,5 +1888,6 @@ export const createAgentMemoryRepository = (
     touchMemoriesAccessed,
     listDecayCandidates,
     listAuditLogs,
+    runInTransaction,
   };
 };

@@ -393,5 +393,23 @@ describe('tier0Perception', () => {
       expect(detectEmotionLevel('刚上完心理课，现在真的不想活了')).toBe('crisis');
       expect(detectEmotionLevel('笑死我了，其实我最近天天想写遗书跳楼')).toBe('crisis');
     });
+
+    it('A-LP-16: handles extreme valid years and null-prototype view.extra values without throwing', () => {
+      const nullProtoExtra = Object.create(null) as Record<string, unknown>;
+      nullProtoExtra.key = 'val';
+      const nestedNullProto = Object.create(null) as Record<string, unknown>;
+      nestedNullProto.x = 1;
+      nullProtoExtra.nested = nestedNullProto;
+
+      expect(() =>
+        buildDynamicTailContext({
+          nowIso: '+275760-09-12T00:00:00.000Z',
+          activeViewContext: {
+            route: '/notes',
+            extra: nullProtoExtra as Record<string, string | number | boolean>,
+          },
+        }),
+      ).not.toThrow();
+    });
   });
 });

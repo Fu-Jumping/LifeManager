@@ -1,4 +1,6 @@
 import * as electron from 'electron';
+import * as dbModule from '../db';
+import { toUserFriendlyErrorMessage } from '../../src/shared/ai/userFacingCopy';
 import type {
   AgentPendingRunSummary,
   AgentRefreshPendingInput,
@@ -50,11 +52,55 @@ const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isBackupOperationInFlightSafe = (): boolean => {
+  try {
+    const fn = dbModule.isBackupOperationInFlight;
+    return typeof fn === 'function' ? Boolean(fn()) : false;
+  } catch {
+    return false;
+  }
+};
+
+const assertNoBackupInFlightSafe = (): void => {
+  try {
+    const assertFn = dbModule.assertNoBackupInFlight;
+    if (typeof assertFn === 'function') {
+      assertFn();
+      return;
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('备份或恢复')) {
+      throw error;
+    }
+  }
+  if (isBackupOperationInFlightSafe()) {
+    throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+  }
+};
+
+const VALID_ATTACHED_REF_KINDS = new Set(['task', 'course', 'health', 'project', 'note', 'journal']);
+const MAX_ATTACHED_REFS = 20;
+const MAX_HISTORY_ENTRIES = 200;
+const MAX_MODIFIED_ARGS_ENTRIES = 50;
+const MAX_JSON_DEPTH = 12;
+const MAX_JSON_NODES = 2000;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+const isNonEmptyTrimmedString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
 
 const isOptionalString = (value: unknown): boolean =>
   value === undefined || value === null || typeof value === 'string';
+
+const isOptionalNonEmptyString = (value: unknown): boolean =>
+  value === undefined || value === null || isNonEmptyTrimmedString(value);
 
 const isOptionalBoolean = (value: unknown): boolean =>
   value === undefined || typeof value === 'boolean';
@@ -62,23 +108,130 @@ const isOptionalBoolean = (value: unknown): boolean =>
 const isOptionalStringArray = (value: unknown): boolean =>
   value === undefined || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
 
-const buildInvalidRunResult = (message: string): AgentRunResult => ({
+const isPureJsonSerializable = (
+  root: unknown,
+  maxDepth = MAX_JSON_DEPTH,
+  maxNodes = MAX_JSON_NODES,
+): boolean => {
+  let visitedNodes = 0;
+  const ancestors = new Set<object>();
+
+  const check = (value: unknown, depth: number): boolean => {
+    visitedNodes += 1;
+    if (visitedNodes > maxNodes || depth > maxDepth) {
+      return false;
+    }
+    if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+      return true;
+    }
+    if (typeof value === 'number') {
+      return Number.isFinite(value);
+    }
+    if (typeof value === 'bigint' || typeof value === 'function' || typeof value === 'symbol') {
+      return false;
+    }
+    if (value === undefined) {
+      return true;
+    }
+    if (typeof value !== 'object') {
+      return false;
+    }
+    if (ancestors.has(value)) {
+      return false;
+    }
+    ancestors.add(value);
+    try {
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i += 1) {
+          if (!check(value[i], depth + 1)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (!isPlainObject(value)) {
+        return false;
+      }
+      const keys = Object.keys(value);
+      for (const key of keys) {
+        let propVal: unknown;
+        try {
+          propVal = value[key];
+        } catch {
+          return false;
+        }
+        if (!check(propVal, depth + 1)) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      ancestors.delete(value);
+    }
+  };
+
+  return check(root, 0);
+};
+
+const isOptionalAttachedRefs = (value: unknown): boolean => {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > MAX_ATTACHED_REFS) return false;
+  return value.every((item) => {
+    if (!isPlainObject(item)) return false;
+    if (!isNonEmptyTrimmedString(item.id) || item.id.length > 512) return false;
+    if (typeof item.kind !== 'string' || !VALID_ATTACHED_REF_KINDS.has(item.kind)) return false;
+    if (typeof item.title !== 'string' || item.title.length > 500) return false;
+    if (item.subtitle !== undefined && (typeof item.subtitle !== 'string' || item.subtitle.length > 2000)) {
+      return false;
+    }
+    if (item.date !== undefined && (typeof item.date !== 'string' || item.date.length > 100)) {
+      return false;
+    }
+    if (item.excerpt !== undefined && (typeof item.excerpt !== 'string' || item.excerpt.length > 20_000)) {
+      return false;
+    }
+    return true;
+  });
+};
+
+const isOptionalHistory = (value: unknown): boolean => {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > MAX_HISTORY_ENTRIES) return false;
+  return value.every((item) => {
+    if (!isPlainObject(item)) return false;
+    if (item.role !== 'user' && item.role !== 'assistant') return false;
+    if (typeof item.content !== 'string' || item.content.length > 100_000) return false;
+    return true;
+  });
+};
+
+const buildErrorRunResult = (
+  code: string,
+  message: string,
+  overrides?: Partial<Pick<AgentRunResult, 'runId' | 'sessionId' | 'assistantMessageId' | 'route'>>,
+): AgentRunResult => ({
   ok: false,
   status: 'error',
-  runId: '',
-  sessionId: '',
-  assistantMessageId: '',
-  route: 'fast_path',
+  runId: overrides?.runId ?? '',
+  sessionId: overrides?.sessionId ?? '',
+  assistantMessageId: overrides?.assistantMessageId ?? '',
+  route: overrides?.route ?? 'fast_path',
   emotionLevel: 'neutral',
   circadianWindow: 'morning',
   replyText: '',
   toolTrace: [],
   usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
-  error: { code: 'invalid_input', message, retryable: false },
+  error: { code, message, retryable: false },
 });
 
-const isOptionalFiniteNumber = (value: unknown): boolean =>
-  value === undefined || (typeof value === 'number' && Number.isFinite(value));
+const buildInvalidRunResult = (message: string): AgentRunResult =>
+  buildErrorRunResult('invalid_input', message);
+
+const isOptionalMaxSteps = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 30);
+
+const isOptionalDayStartHour = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 23);
 
 const isOptionalActiveViewContext = (value: unknown): boolean => {
   if (value === undefined) return true;
@@ -127,10 +280,10 @@ const isOptionalReasoningEffort = (value: unknown): boolean =>
 const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
   if (!isPlainObject(input)) return false;
   return (
-    isOptionalString(input.runId)
-    && typeof input.sessionId === 'string'
-    && typeof input.assistantMessageId === 'string'
-    && typeof input.providerPreset === 'string'
+    isOptionalNonEmptyString(input.runId)
+    && isNonEmptyTrimmedString(input.sessionId)
+    && isNonEmptyTrimmedString(input.assistantMessageId)
+    && isNonEmptyTrimmedString(input.providerPreset)
     && typeof input.input === 'string'
     && input.input.length <= 100_000
     && isOptionalString(input.baseUrl)
@@ -141,8 +294,8 @@ const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
     && isOptionalBoolean(input.isProactiveSuggestion)
     && isOptionalBoolean(input.incognito)
     && isOptionalStringArray(input.allowedTools)
-    && isOptionalFiniteNumber(input.maxSteps)
-    && isOptionalFiniteNumber(input.dayStartHour)
+    && isOptionalMaxSteps(input.maxSteps)
+    && isOptionalDayStartHour(input.dayStartHour)
     && (input.startOfWeek === undefined || input.startOfWeek === 0 || input.startOfWeek === 1)
     && isOptionalValidIsoDate(input.nowIso)
     && isOptionalActiveViewContext(input.activeViewContext)
@@ -150,8 +303,8 @@ const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
     && isOptionalString(input.replyLength)
     && isOptionalString(input.explicitSkill)
     && isOptionalExplicitSkillMeta(input.explicitSkillMeta)
-    && (input.attachedRefs === undefined || (Array.isArray(input.attachedRefs) && input.attachedRefs.every(isPlainObject)))
-    && (input.history === undefined || (Array.isArray(input.history) && input.history.every(isPlainObject)))
+    && isOptionalAttachedRefs(input.attachedRefs)
+    && isOptionalHistory(input.history)
   );
 };
 
@@ -161,10 +314,16 @@ const validateAgentResumePayload = (input: unknown): input is AgentResumeInput =
   const modifiedArgsValid =
     modifiedArgs === undefined
     || (isPlainObject(modifiedArgs)
-      && Object.values(modifiedArgs).every((entry) => isPlainObject(entry)));
+      && Object.keys(modifiedArgs).length <= MAX_MODIFIED_ARGS_ENTRIES
+      && Object.entries(modifiedArgs).every(
+        ([key, entry]) =>
+          key.trim().length > 0
+          && isPlainObject(entry)
+          && isPureJsonSerializable(entry),
+      ));
   return (
-    typeof input.runId === 'string'
-    && typeof input.providerPreset === 'string'
+    isNonEmptyTrimmedString(input.runId)
+    && isNonEmptyTrimmedString(input.providerPreset)
     && isOptionalString(input.baseUrl)
     && isOptionalString(input.model)
     && isOptionalBoolean(input.enableStreaming)
@@ -178,18 +337,18 @@ const validateAgentResumePayload = (input: unknown): input is AgentResumeInput =
 
 const validateAgentRejectPayload = (input: unknown): input is AgentRejectInput =>
   isPlainObject(input)
-  && typeof input.runId === 'string'
+  && isNonEmptyTrimmedString(input.runId)
   && isOptionalString(input.reason)
   && isOptionalValidIsoDate(input.nowIso);
 
 const validateAgentRefreshPayload = (input: unknown): input is AgentRefreshPendingInput =>
   isPlainObject(input)
-  && typeof input.runId === 'string'
+  && isNonEmptyTrimmedString(input.runId)
   && isOptionalValidIsoDate(input.nowIso);
 
 const validateAgentUndoPayload = (input: unknown): input is AgentUndoInput =>
   isPlainObject(input)
-  && typeof input.undoToken === 'string'
+  && isNonEmptyTrimmedString(input.undoToken)
   && isOptionalString(input.toolName)
   && isOptionalString(input.summary)
   && isOptionalBoolean(input.force);
@@ -221,7 +380,11 @@ const parseListPendingArgs = (
 export const getSharedAIAgentService = (): AIAgentService | null => activeAgentService;
 
 export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService => {
-  activeAgentService = createAIAgentService(deps);
+  const effectiveDeps: CreateAIAgentServiceDeps = {
+    ...deps,
+    checkExternalWriteLease: deps?.checkExternalWriteLease ?? assertNoExternalWriteLease,
+  };
+  activeAgentService = createAIAgentService(effectiveDeps);
 
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.run);
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.resume);
@@ -233,24 +396,69 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (event, input: unknown): Promise<AgentRunResult> => {
     assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.run);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.run);
+    assertNoBackupInFlightSafe();
     if (!validateAgentRunPayload(input)) {
       return Promise.resolve(buildInvalidRunResult('对话请求参数格式有误，请重试。'));
     }
-    return activeAgentService!.run(input);
+    const service = activeAgentService;
+    if (!service) {
+      return Promise.resolve(buildErrorRunResult('internal_error', 'AI 助手服务尚未准备好，请稍后重试。'));
+    }
+    return (async () => {
+      try {
+        return await service.run(input);
+      } catch (error) {
+        console.error('[AgentIPC] run failed unexpectedly:', error);
+        return buildErrorRunResult(
+          'internal_error',
+          toUserFriendlyErrorMessage(error, '对话处理时遇到异常，请稍后重试。'),
+          {
+            runId: typeof input.runId === 'string' ? input.runId.trim() : '',
+            sessionId: input.sessionId.trim(),
+            assistantMessageId: input.assistantMessageId.trim(),
+          },
+        );
+      }
+    })();
   });
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.resume, (event, input: unknown): Promise<AgentRunResult> => {
     assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.resume);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.resume);
+    assertNoBackupInFlightSafe();
     if (!validateAgentResumePayload(input)) {
       return Promise.resolve(buildInvalidRunResult('审批恢复参数格式有误，请重试。'));
     }
-    return activeAgentService!.resume(input);
+    const service = activeAgentService;
+    if (!service) {
+      return Promise.resolve(
+        buildErrorRunResult('internal_error', 'AI 助手服务尚未准备好，请稍后重试。', {
+          runId: input.runId.trim(),
+          route: 'agent_loop',
+        }),
+      );
+    }
+    return (async () => {
+      try {
+        return await service.resume(input);
+      } catch (error) {
+        console.error('[AgentIPC] resume failed unexpectedly:', error);
+        return buildErrorRunResult(
+          'internal_error',
+          toUserFriendlyErrorMessage(error, '处理审批请求时遇到异常，请稍后重试。'),
+          {
+            runId: input.runId.trim(),
+            route: 'agent_loop',
+          },
+        );
+      }
+    })();
   });
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.reject, (event, input: unknown): Promise<AgentRejectResult> => {
     assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.reject);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.reject);
+    assertNoBackupInFlightSafe();
     if (!validateAgentRejectPayload(input)) {
       return Promise.resolve({
         ok: false,
@@ -259,12 +467,34 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
         message: '拒绝请求参数格式有误，请重试。',
       });
     }
-    return activeAgentService!.reject(input);
+    const service = activeAgentService;
+    if (!service) {
+      return Promise.resolve({
+        ok: false,
+        runId: input.runId.trim(),
+        status: 'status_mismatch',
+        message: 'AI 助手服务尚未准备好，请稍后重试。',
+      });
+    }
+    return (async () => {
+      try {
+        return await service.reject(input);
+      } catch (error) {
+        console.error('[AgentIPC] reject failed unexpectedly:', error);
+        return {
+          ok: false,
+          runId: input.runId.trim(),
+          status: 'status_mismatch' as const,
+          message: toUserFriendlyErrorMessage(error, '取消待确认操作时遇到异常，请稍后重试。'),
+        };
+      }
+    })();
   });
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.refreshPending, (event, input: unknown): Promise<AgentRefreshPendingResult> => {
     assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.refreshPending);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.refreshPending);
+    assertNoBackupInFlightSafe();
     if (!validateAgentRefreshPayload(input)) {
       return Promise.resolve({
         ok: false,
@@ -273,7 +503,28 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
         message: '刷新待确认操作参数格式有误，请重试。',
       });
     }
-    return activeAgentService!.refreshPending(input);
+    const service = activeAgentService;
+    if (!service) {
+      return Promise.resolve({
+        ok: false,
+        runId: input.runId.trim(),
+        status: 'error',
+        message: 'AI 助手服务尚未准备好，请稍后重试。',
+      });
+    }
+    return (async () => {
+      try {
+        return await service.refreshPending(input);
+      } catch (error) {
+        console.error('[AgentIPC] refreshPending failed unexpectedly:', error);
+        return {
+          ok: false,
+          runId: input.runId.trim(),
+          status: 'error' as const,
+          message: toUserFriendlyErrorMessage(error, '刷新待确认操作时遇到异常，请稍后重试。'),
+        };
+      }
+    })();
   });
 
   ipcMain.handle(
@@ -281,23 +532,46 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
     (event, sessionId?: unknown, options?: unknown): AgentPendingRunSummary[] => {
       assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.listPending);
       const parsed = parseListPendingArgs(sessionId, options);
-      if (!parsed.ok) {
+      if (!parsed.ok || !activeAgentService) {
         return [];
       }
-      return activeAgentService!.listPending(parsed.sessionId, parsed.options);
+      try {
+        return activeAgentService.listPending(parsed.sessionId, parsed.options);
+      } catch (error) {
+        console.error('[AgentIPC] listPending failed unexpectedly:', error);
+        return [];
+      }
     },
   );
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.undo, (event, input: unknown): Promise<AgentUndoResult> => {
     assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.undo);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.undo);
+    assertNoBackupInFlightSafe();
     if (!validateAgentUndoPayload(input)) {
       return Promise.resolve({
         ok: false,
         message: '撤销请求参数格式有误，请重试。',
       });
     }
-    return activeAgentService!.undo(input);
+    const service = activeAgentService;
+    if (!service) {
+      return Promise.resolve({
+        ok: false,
+        message: 'AI 助手服务尚未准备好，请稍后重试。',
+      });
+    }
+    return (async () => {
+      try {
+        return await service.undo(input);
+      } catch (error) {
+        console.error('[AgentIPC] undo failed unexpectedly:', error);
+        return {
+          ok: false,
+          message: toUserFriendlyErrorMessage(error, '撤销操作时遇到异常，请稍后重试。'),
+        };
+      }
+    })();
   });
 
   return activeAgentService;

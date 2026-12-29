@@ -2767,6 +2767,9 @@ const buildAIAgentService = (): AIAgentService | null => {
           },
         );
         if (!result.ok) {
+          if (result.error?.code === 'busy') {
+            return { busy: true };
+          }
           throw new Error(result.error?.message || result.message || '回顾信生成失败');
         }
         return {

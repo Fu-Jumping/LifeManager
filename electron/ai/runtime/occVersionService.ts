@@ -108,21 +108,39 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
     return inspected.kind === 'ok' ? inspected.hash : null;
   };
 
+  const tryReadMemoryVersion = (
+    memoryId: string,
+  ): { ok: true; value: { updatedAt: string | null; contentHash: string | null } | null } | { ok: false; error: unknown } => {
+    try {
+      const repo = deps.getMemoryRepo();
+      if (!repo) {
+        return { ok: true, value: null };
+      }
+      const item = repo.getMemoryItem(memoryId);
+      if (!item) {
+        return { ok: true, value: null };
+      }
+      return {
+        ok: true,
+        value: {
+          updatedAt: item.lastConfirmedAt ?? null,
+          contentHash: computeMemoryItemFingerprint(item),
+        },
+      };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  };
+
   const readMemoryVersion = (
     memoryId: string,
   ): { updatedAt: string | null; contentHash: string | null } | null => {
-    const repo = deps.getMemoryRepo();
-    if (!repo) {
+    const res = tryReadMemoryVersion(memoryId);
+    if (!res.ok) {
+      console.error('[occVersionService] readMemoryVersion failed:', memoryId, res.error);
       return null;
     }
-    const item = repo.getMemoryItem(memoryId);
-    if (!item) {
-      return null;
-    }
-    return {
-      updatedAt: item.lastConfirmedAt ?? null,
-      contentHash: computeMemoryItemFingerprint(item),
-    };
+    return res.value;
   };
 
   const verifyForResume = async (
@@ -134,6 +152,14 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
     const safeExpectedVersions: AgentExpectedVersion[] = [];
 
     for (const version of expectedVersions) {
+      if (version.collection === '__corrupted__') {
+        preConflicts.push({
+          collection: version.collection,
+          entityId: version.entityId,
+          reason: 'path_denied',
+        });
+        continue;
+      }
       const isNoteTarget = version.collection === 'notes' || typeof version.notePath === 'string';
       if (!isNoteTarget) {
         safeExpectedVersions.push(version);
@@ -220,8 +246,20 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
         continue;
       }
 
+      if (version.collection === '__corrupted__') {
+        refreshed.push({
+          ...version,
+          unrefreshableReason: 'path_denied',
+        });
+        continue;
+      }
+
       if (version.collection === 'memoryItems') {
-        const liveMemory = readMemoryVersion(version.entityId);
+        const memoryRes = tryReadMemoryVersion(version.entityId);
+        if (!memoryRes.ok) {
+          throw memoryRes.error;
+        }
+        const liveMemory = memoryRes.value;
         refreshed.push({
           collection: 'memoryItems',
           entityId: version.entityId,
@@ -263,7 +301,11 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
       if (error instanceof NoteFileTooLargeError) {
         return 'invalid';
       }
-      return 'missing';
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return 'missing';
+      }
+      return 'invalid';
     }
   };
 
@@ -271,89 +313,94 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
     draft: AgentPendingActionDraft,
   ): Promise<string | undefined> => {
     const args = draft.args ?? {};
-    switch (draft.toolName) {
-      case 'notes.meta_set': {
-        const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
-        if (!relativePath) return 'invalid';
-        const res = await resolveSafeNotesTarget(
-          { getNotesRoot: deps.resolveNotesRoot },
-          relativePath,
-          { requireMarkdown: true },
-        );
-        if (!res.ok) return 'invalid';
-        const liveMeta = await readNotesMetaFromRoot(res.rootPath);
-        return computeSha256(JSON.stringify(readMetaEntryForPosixPath(liveMeta, res.relativePath)));
+    try {
+      switch (draft.toolName) {
+        case 'notes.meta_set': {
+          const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
+          if (!relativePath) return 'invalid';
+          const res = await resolveSafeNotesTarget(
+            { getNotesRoot: deps.resolveNotesRoot },
+            relativePath,
+            { requireMarkdown: true },
+          );
+          if (!res.ok) return 'invalid';
+          const liveMeta = await readNotesMetaFromRoot(res.rootPath);
+          return computeSha256(JSON.stringify(readMetaEntryForPosixPath(liveMeta, res.relativePath)));
+        }
+        case 'notes.create_dir': {
+          const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
+          if (!relativePath) return 'invalid';
+          const res = await resolveSafeNotesTarget(
+            { getNotesRoot: deps.resolveNotesRoot },
+            relativePath,
+            { requireMarkdown: false },
+          );
+          if (!res.ok) return 'invalid';
+          return (await pathExists(res.resolvedPath)) ? 'exists' : 'absent';
+        }
+        case 'notes.rename':
+        case 'notes.move': {
+          const sourcePath = typeof args.sourcePath === 'string' ? args.sourcePath : '';
+          const targetPath = typeof args.targetPath === 'string' ? args.targetPath : '';
+          if (!sourcePath || !targetPath) return 'invalid';
+          const srcRes = await resolveSafeNotesTarget(
+            { getNotesRoot: deps.resolveNotesRoot },
+            sourcePath,
+            { requireMarkdown: false },
+          );
+          const dstRes = await resolveSafeNotesTarget(
+            { getNotesRoot: deps.resolveNotesRoot },
+            targetPath,
+            { requireMarkdown: false },
+          );
+          if (!srcRes.ok || !dstRes.ok) return 'invalid';
+          const srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
+          const dstExists = await pathExists(dstRes.resolvedPath);
+          return computeSha256(JSON.stringify({ srcFp, dstExists }));
+        }
+        case 'notes.soft_delete': {
+          const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
+          if (!relativePath) return 'invalid';
+          const res = await resolveSafeNotesTarget(
+            { getNotesRoot: deps.resolveNotesRoot },
+            relativePath,
+            { requireMarkdown: false },
+          );
+          if (!res.ok) return 'invalid';
+          return computePathTreeFingerprint(res.resolvedPath, res.rootPath);
+        }
+        case 'notes.restore': {
+          const rootPath = path.resolve(await deps.resolveNotesRoot());
+          const manifests = await readTrashManifests(rootPath);
+          const trashId = typeof args.trashId === 'string' ? args.trashId : undefined;
+          const requestedRel = typeof args.relativePath === 'string' ? args.relativePath : undefined;
+          const hit = trashId
+            ? manifests.find((item) => item.manifest.trashId === trashId)
+            : manifests.find((item) => item.manifest.relativePath === requestedRel);
+          if (!hit) return 'trash-missing';
+          const restoreRelInput =
+            (typeof args.targetPath === 'string' ? args.targetPath : undefined)
+            ?? hit.manifest.relativePath;
+          const targetRes = await resolveSafeNotesTarget(
+            { getNotesRoot: deps.resolveNotesRoot },
+            restoreRelInput,
+            { requireMarkdown: hit.manifest.targetType === 'file' },
+          );
+          if (!targetRes.ok) return 'invalid';
+          const dstExists = await pathExists(targetRes.resolvedPath);
+          const payloadExists = await pathExists(hit.payloadPath);
+          return computeSha256(JSON.stringify({
+            trashId: hit.manifest.trashId,
+            dstExists,
+            payloadExists,
+          }));
+        }
+        default:
+          return undefined;
       }
-      case 'notes.create_dir': {
-        const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
-        if (!relativePath) return 'invalid';
-        const res = await resolveSafeNotesTarget(
-          { getNotesRoot: deps.resolveNotesRoot },
-          relativePath,
-          { requireMarkdown: false },
-        );
-        if (!res.ok) return 'invalid';
-        return (await pathExists(res.resolvedPath)) ? 'exists' : 'absent';
-      }
-      case 'notes.rename':
-      case 'notes.move': {
-        const sourcePath = typeof args.sourcePath === 'string' ? args.sourcePath : '';
-        const targetPath = typeof args.targetPath === 'string' ? args.targetPath : '';
-        if (!sourcePath || !targetPath) return 'invalid';
-        const srcRes = await resolveSafeNotesTarget(
-          { getNotesRoot: deps.resolveNotesRoot },
-          sourcePath,
-          { requireMarkdown: false },
-        );
-        const dstRes = await resolveSafeNotesTarget(
-          { getNotesRoot: deps.resolveNotesRoot },
-          targetPath,
-          { requireMarkdown: false },
-        );
-        if (!srcRes.ok || !dstRes.ok) return 'invalid';
-        const srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
-        const dstExists = await pathExists(dstRes.resolvedPath);
-        return computeSha256(JSON.stringify({ srcFp, dstExists }));
-      }
-      case 'notes.soft_delete': {
-        const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
-        if (!relativePath) return 'invalid';
-        const res = await resolveSafeNotesTarget(
-          { getNotesRoot: deps.resolveNotesRoot },
-          relativePath,
-          { requireMarkdown: false },
-        );
-        if (!res.ok) return 'invalid';
-        return computePathTreeFingerprint(res.resolvedPath, res.rootPath);
-      }
-      case 'notes.restore': {
-        const rootPath = path.resolve(await deps.resolveNotesRoot());
-        const manifests = await readTrashManifests(rootPath);
-        const trashId = typeof args.trashId === 'string' ? args.trashId : undefined;
-        const requestedRel = typeof args.relativePath === 'string' ? args.relativePath : undefined;
-        const hit = trashId
-          ? manifests.find((item) => item.manifest.trashId === trashId)
-          : manifests.find((item) => item.manifest.relativePath === requestedRel);
-        if (!hit) return 'trash-missing';
-        const restoreRelInput =
-          (typeof args.targetPath === 'string' ? args.targetPath : undefined)
-          ?? hit.manifest.relativePath;
-        const targetRes = await resolveSafeNotesTarget(
-          { getNotesRoot: deps.resolveNotesRoot },
-          restoreRelInput,
-          { requireMarkdown: hit.manifest.targetType === 'file' },
-        );
-        if (!targetRes.ok) return 'invalid';
-        const dstExists = await pathExists(targetRes.resolvedPath);
-        const payloadExists = await pathExists(hit.payloadPath);
-        return computeSha256(JSON.stringify({
-          trashId: hit.manifest.trashId,
-          dstExists,
-          payloadExists,
-        }));
-      }
-      default:
-        return undefined;
+    } catch (error) {
+      console.error('[occVersionService] refreshCustomOccToken failed:', draft.toolName, error);
+      return 'invalid';
     }
   };
 

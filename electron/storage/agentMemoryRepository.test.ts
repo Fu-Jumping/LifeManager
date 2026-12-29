@@ -986,4 +986,49 @@ describe('agentMemoryRepository', () => {
 
     db.close();
   });
+
+  it('A-SV-04 / A-SV-05: lazy-prepares statements on bare DB and degrades cleanly when LIKE, pinned, or provenance queries throw', () => {
+    const bareDb = new Database(':memory:');
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      // Constructing repository before schema tables exist must not throw
+      const bareRepo = createAgentMemoryRepository(bareDb);
+      expect(bareRepo.searchMemories({ query: '高数' })).toEqual([]);
+    } finally {
+      bareDb.close();
+    }
+
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+    repo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '置顶高数记忆',
+      content: '每天早上复习高数',
+      pinned: true,
+      provenance: [{ sourceType: 'journal', sourceId: 'j1', sourceDate: '2026-10-01' }],
+    });
+
+    const origPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (sql.includes('FROM "memory_provenance" WHERE memory_id IN') || sql.includes('m.pinned = 1') || sql.includes('LIKE ? ESCAPE')) {
+        return {
+          all: () => {
+            throw new Error('SQLITE_BUSY');
+          },
+        } as unknown as ReturnType<Database.Database['prepare']>;
+      }
+      return origPrepare(sql);
+    });
+    try {
+      const results = repo.searchMemories({ query: '高数' });
+      expect(results).toHaveLength(1);
+      expect(results[0]?.provenance).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      errSpy.mockRestore();
+      db.close();
+    }
+  });
 });

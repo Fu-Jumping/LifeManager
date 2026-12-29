@@ -3901,5 +3901,171 @@ describe('writeTools', () => {
       );
       expect(badBatchTags).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
     });
+
+    it('A-TL-03 / A-TL-04 / A-TL-08 / A-TL-12 / A-TL-13 / A-TL-16: batch guards, afterCommit preservation, reflectionLetter fresh snapshot/busy, and recurring OCC refs', async () => {
+      // Seed with a recurring task and a range task
+      const seed = createSeedSnapshot();
+      seed.tasks.push(
+        {
+          id: 'rec-parent',
+          title: '每天背单词',
+          status: 'todo',
+          dateMode: 'recurring',
+          startDate: '2026-12-01',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 'range-1',
+          title: '准备期末汇报',
+          status: 'todo',
+          dateMode: 'range',
+          planDate: '2026-12-10',
+          startDate: '2026-12-10',
+          endDate: '2026-12-15',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      );
+      let liveDb = structuredClone(seed);
+      const mutateDB = async <T>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => {
+        const draft = structuredClone(liveDb);
+        const { changedKeys, result } = mutator(draft);
+        if (changedKeys.length > 0) liveDb = draft;
+        return result;
+      };
+
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+        onJournalMutated: async () => {
+          throw new Error('EBUSY mirror lock');
+        },
+        generateReflectionLetter: async () => {
+          // Simulate a concurrent letter created while generation was in flight (A-TL-08)
+          liveDb.reflectionLetters = [
+            {
+              id: 'rl-concurrent-1',
+              weekStart: '2026-12-07',
+              weekEnd: '2026-12-13',
+              generatedAt: '2026-12-11T10:00:10.000Z',
+              observations: [],
+              suggestedAction: { title: '早睡', status: 'suggested' },
+              encouragement: '并发创建',
+              privacyLevel: 'S1-local',
+              derivedFrom: [],
+              createdAt: '2026-12-11T10:00:10.000Z',
+              updatedAt: '2026-12-11T10:00:10.000Z',
+              deletedAt: null,
+            },
+          ];
+          return {
+            weekStart: '2026-12-07',
+            weekEnd: '2026-12-13',
+            observations: [],
+            suggestedAction: { title: '新建议' },
+            encouragement: '新生成',
+            derivedFrom: [],
+          };
+        },
+      });
+      const byName = new Map(tools.map((t) => [t.definition.name, t]));
+      const autoCtx: AgentToolContext = {
+        runId: 'run-atl',
+        sessionId: 'sess-atl',
+        nowIso: NOW_ISO,
+        userInput: '批量与并发测试',
+        autoLowRiskWrites: true,
+      };
+
+      // A-TL-04: afterCommit failure keeps kind: 'ok' and undoToken
+      const jAppend = await byName.get('journal.appendDailySummary')!.execute(
+        { date: '2026-12-11', appendText: '后置失败也保留撤销令牌' },
+        autoCtx,
+      );
+      expect(jAppend.kind).toBe('ok');
+      if (jAppend.kind === 'ok') {
+        expect(jAppend.undoToken).toBeTruthy();
+        expect(jAppend.summary).toContain('后续同步未完成');
+      }
+
+      // A-TL-03: batch_update rejects mixing recurring parent and child occurrence in same batch
+      const mixedParentChild = await byName.get('tasks.batch_update')!.execute(
+        {
+          items: [
+            { taskId: 'rec-parent', changes: { dateMode: 'single', planDate: '2026-12-11' } },
+            { taskId: 'rec-parent:2026-12-11', changes: { status: 'completed' } },
+          ],
+        },
+        { ...autoCtx, bypassHitlWithSnapshot: true },
+      );
+      expect(mixedParentChild).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // A-TL-12: missing occurrenceId still captured in expectedVersions (taskOccurrences)
+      const batchReschedDraft = await byName.get('tasks.batch_reschedule')!.execute(
+        { items: [{ taskId: 'rec-parent:2026-12-11', planDate: '2026-12-12' }] },
+        autoCtx,
+      );
+      expect(batchReschedDraft.kind).toBe('needs_approval');
+      if (batchReschedDraft.kind === 'needs_approval') {
+        expect(
+          batchReschedDraft.draft.expectedVersions.some(
+            (v) => v.collection === 'taskOccurrences' && v.entityId === 'rec-parent:2026-12-11',
+          ),
+        ).toBe(true);
+      }
+
+      // A-TL-13: >100 items rejected; range task cannot be rescheduled past endDate
+      const tooMany = Array.from({ length: 101 }, (_, idx) => ({
+        taskId: `t-${idx}`,
+        planDate: '2026-12-12',
+      }));
+      expect(
+        await byName.get('tasks.batch_reschedule')!.execute({ items: tooMany }, autoCtx),
+      ).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      expect(
+        await byName.get('tasks.batch_reschedule')!.execute(
+          { items: [{ taskId: 'range-1', planDate: '2026-12-20' }] },
+          { ...autoCtx, bypassHitlWithSnapshot: true },
+        ),
+      ).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // A-TL-08: reflectionLetter.generate_or_save re-reads snapshot after async generation and escalates to needs_approval
+      const rlRes = await byName.get('reflectionLetter.generate_or_save')!.execute(
+        { weekStart: '2026-12-07', weekEnd: '2026-12-13' },
+        autoCtx,
+      );
+      expect(rlRes.kind).toBe('needs_approval');
+      if (rlRes.kind === 'needs_approval') {
+        expect(
+          rlRes.draft.expectedVersions.some(
+            (v) => v.collection === 'reflectionLetters' && v.entityId === 'rl-concurrent-1',
+          ),
+        ).toBe(true);
+      }
+
+      // A-TL-16: busy: true returns blocked conflict instead of unreachable branch
+      const busyTools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+        generateReflectionLetter: async () => ({ busy: true }),
+      });
+      const busyRlTool = busyTools.find((t) => t.definition.name === 'reflectionLetter.generate_or_save')!;
+      liveDb.reflectionLetters = [];
+      const busyRes = await busyRlTool.execute(
+        { weekStart: '2026-12-07', weekEnd: '2026-12-13' },
+        autoCtx,
+      );
+      expect(busyRes).toMatchObject({ kind: 'blocked', code: 'conflict', recoverable: true });
+    });
   });
 });

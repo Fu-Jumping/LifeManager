@@ -5,6 +5,7 @@ import type {
   MemoryType,
 } from '../../storage/agentMemoryRepository';
 import {
+  containsControlTagBreakout,
   containsSensitiveCredential,
   hasConcreteBehavioralAnchor,
   isBarnumOrVagueStatement,
@@ -1227,197 +1228,243 @@ export const extractAndPersistInlineMemories = async (
   const proposedFieldKeys: string[] = [];
   const sourceId = input.messageId ?? input.sessionId;
   const sourceDate = formatLocalDateFromIso(nowIso) || nowIso.slice(0, 10);
+  const runAtomic = <T>(fn: () => T): T =>
+    typeof input.memoryRepo.runInTransaction === 'function'
+      ? input.memoryRepo.runInTransaction(fn)
+      : fn();
 
   for (const candidate of candidates) {
     const candidateText = [
       candidate.title,
       candidate.content,
       candidate.excerpt,
+      ...candidate.tags,
+      candidate.profileField?.label ?? '',
       candidate.profileField?.valueText ?? '',
     ].join('\n');
-    if (containsSensitiveCredential(candidateText).matched) {
-      continue;
-    }
-
-    const baseSlotKey = getBaseSlotKey(candidate);
-    const existingField = candidate.profileField
-      ? input.memoryRepo.getProfileField(candidate.profileField.fieldKey)
-      : input.memoryRepo.getProfileField(baseSlotKey);
-
-    // AI-028：写入 memory_items 前先检查同槽位画像与活跃记忆是否已被设为 local_only / excluded_from_ai。
     if (
-      existingField?.privacyLevel === 'excluded_from_ai'
-      || existingField?.privacyLevel === 'local_only'
-      || hasProtectedSameSlotMemory(input.memoryRepo, candidate, nowIso)
+      containsSensitiveCredential(candidateText).matched
+      || containsControlTagBreakout(candidateText)
     ) {
       continue;
     }
 
-    const conflictingOld = findConflictingActiveMemories(input.memoryRepo, candidate, nowIso);
+    try {
+      const outcome = runAtomic(() => {
+        let localExtracted = 0;
+        let localReconfirmed = 0;
+        const localInvalidatedIds: string[] = [];
+        const localProposedFieldKeys: string[] = [];
 
-    if (candidate.isRevocation) {
-      for (const oldItem of conflictingOld) {
-        input.memoryRepo.invalidateMemoryItem(oldItem.id, {
-          invalidAt: nowIso,
-          reason: 'Revoked by explicit user negation',
-          actor: 'ai',
-        });
-        invalidatedIdSet.add(oldItem.id);
-      }
-      if (candidate.profileField && existingField && MULTI_VALUE_SLOTS.has(baseSlotKey)) {
-        const nextMerged = removeMultiValueProfileItem(
-          existingField.valueText,
-          candidate.itemValue ?? candidate.profileField.valueText,
-        );
-        if (nextMerged !== existingField.valueText) {
-          if (existingField.authority === 'user_locked' || existingField.authority === 'user_edited') {
-            if (nextMerged) {
+        const baseSlotKey = getBaseSlotKey(candidate);
+        const existingField = candidate.profileField
+          ? input.memoryRepo.getProfileField(candidate.profileField.fieldKey)
+          : input.memoryRepo.getProfileField(baseSlotKey);
+
+        // AI-028：写入 memory_items 前先检查同槽位画像与活跃记忆是否已被设为 local_only / excluded_from_ai。
+        if (
+          existingField?.privacyLevel === 'excluded_from_ai'
+          || existingField?.privacyLevel === 'local_only'
+          || hasProtectedSameSlotMemory(input.memoryRepo, candidate, nowIso)
+        ) {
+          return {
+            extracted: 0,
+            reconfirmed: 0,
+            invalidatedIds: localInvalidatedIds,
+            proposedFieldKeys: localProposedFieldKeys,
+          };
+        }
+
+        const conflictingOld = findConflictingActiveMemories(input.memoryRepo, candidate, nowIso);
+
+        if (candidate.isRevocation) {
+          for (const oldItem of conflictingOld) {
+            input.memoryRepo.invalidateMemoryItem(oldItem.id, {
+              invalidAt: nowIso,
+              reason: 'Revoked by explicit user negation',
+              actor: 'ai',
+            });
+            localInvalidatedIds.push(oldItem.id);
+          }
+          if (candidate.profileField && existingField && MULTI_VALUE_SLOTS.has(baseSlotKey)) {
+            const nextMerged = removeMultiValueProfileItem(
+              existingField.valueText,
+              candidate.itemValue ?? candidate.profileField.valueText,
+            );
+            if (nextMerged !== existingField.valueText) {
+              if (existingField.authority === 'user_locked' || existingField.authority === 'user_edited') {
+                if (nextMerged) {
+                  const proposalResult = input.memoryRepo.proposeProfileRevision({
+                    fieldKey: candidate.profileField.fieldKey,
+                    currentValue: existingField.valueText,
+                    proposedValue: nextMerged,
+                    rationale: `用户在对话中取消了旧偏好项：${candidate.excerpt}`,
+                    evidenceRefs: [
+                      { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+                    ],
+                    confidence: candidate.profileField.confidence,
+                    nowIso,
+                  });
+                  if (proposalResult.created) {
+                    localProposedFieldKeys.push(candidate.profileField.fieldKey);
+                  }
+                }
+              } else if (nextMerged) {
+                input.memoryRepo.upsertProfileField({
+                  fieldKey: candidate.profileField.fieldKey,
+                  category: candidate.profileField.category,
+                  label: candidate.profileField.label,
+                  valueText: nextMerged,
+                  actor: 'ai',
+                  authority: 'ai_inferred',
+                  confidence: candidate.profileField.confidence,
+                  evidenceCount: existingField.evidenceCount + 1,
+                  evidenceRefs: [
+                    ...existingField.evidenceRefs,
+                    { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+                  ],
+                  reason: 'Revoked item from multi-value profile field',
+                  nowIso,
+                });
+              }
+            }
+          }
+          return {
+            extracted: 0,
+            reconfirmed: 0,
+            invalidatedIds: localInvalidatedIds,
+            proposedFieldKeys: localProposedFieldKeys,
+          };
+        }
+
+        const exactMatch = conflictingOld.find((item) => isEquivalentActiveFact(item, candidate));
+
+        if (exactMatch && conflictingOld.length === 1) {
+          if (nowIso > exactMatch.lastConfirmedAt) {
+            input.memoryRepo.updateMemoryItem(exactMatch.id, {
+              lastConfirmedAt: nowIso,
+              actor: 'ai',
+              reason: 'Reconfirmed by explicit user utterance',
+              nowIso,
+            });
+          }
+          localReconfirmed += 1;
+        } else {
+          const created = input.memoryRepo.addMemoryItem({
+            memoryType: candidate.memoryType,
+            domain: candidate.domain,
+            title: candidate.title,
+            content: candidate.content,
+            tags: candidate.tags,
+            validFrom: nowIso,
+            createdAt: nowIso,
+            lastConfirmedAt: nowIso,
+            importance: candidate.importance,
+            confidence: candidate.confidence,
+            evidenceCount: 1,
+            authority: 'user_explicit',
+            privacyLevel: 'standard',
+            provenance: [
+              {
+                sourceType: 'chat',
+                sourceId,
+                sourceDate,
+                sourceExcerpt: candidate.excerpt,
+                createdAt: nowIso,
+              },
+            ],
+            actor: 'ai',
+            reason: 'Inline extraction from user utterance',
+          });
+          localExtracted += 1;
+
+          for (const oldItem of conflictingOld) {
+            if (oldItem.id === created.id) continue;
+            input.memoryRepo.invalidateMemoryItem(oldItem.id, {
+              supersededBy: created.id,
+              invalidAt: nowIso,
+              reason: 'Superseded by explicit user update',
+              actor: 'ai',
+            });
+            localInvalidatedIds.push(oldItem.id);
+          }
+        }
+
+        if (candidate.profileField) {
+          const pf = candidate.profileField;
+          const resolvedValueText =
+            MULTI_VALUE_SLOTS.has(baseSlotKey) && existingField?.valueText
+              ? mergeMultiValueProfileText(existingField.valueText, pf.valueText)
+              : pf.valueText;
+
+          if (
+            existingField &&
+            (existingField.authority === 'user_locked' || existingField.authority === 'user_edited')
+          ) {
+            if (existingField.valueText !== resolvedValueText) {
               const proposalResult = input.memoryRepo.proposeProfileRevision({
-                fieldKey: candidate.profileField.fieldKey,
+                fieldKey: pf.fieldKey,
                 currentValue: existingField.valueText,
-                proposedValue: nextMerged,
-                rationale: `用户在对话中取消了旧偏好项：${candidate.excerpt}`,
+                proposedValue: resolvedValueText,
+                rationale: `用户在对话中更新表达：${candidate.content}`,
                 evidenceRefs: [
-                  { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+                  {
+                    sourceType: 'chat',
+                    sourceId,
+                    date: sourceDate,
+                    excerpt: candidate.excerpt,
+                  },
                 ],
-                confidence: candidate.profileField.confidence,
+                confidence: pf.confidence,
                 nowIso,
               });
               if (proposalResult.created) {
-                proposedFieldKeys.push(candidate.profileField.fieldKey);
+                localProposedFieldKeys.push(pf.fieldKey);
               }
             }
-          } else if (nextMerged) {
+          } else {
             input.memoryRepo.upsertProfileField({
-              fieldKey: candidate.profileField.fieldKey,
-              category: candidate.profileField.category,
-              label: candidate.profileField.label,
-              valueText: nextMerged,
+              fieldKey: pf.fieldKey,
+              category: pf.category,
+              label: pf.label,
+              valueText: resolvedValueText,
               actor: 'ai',
               authority: 'ai_inferred',
-              confidence: candidate.profileField.confidence,
-              evidenceCount: existingField.evidenceCount + 1,
+              confidence: pf.confidence,
+              evidenceCount: (existingField?.evidenceCount ?? 0) + 1,
               evidenceRefs: [
-                ...existingField.evidenceRefs,
-                { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+                ...(existingField?.evidenceRefs ?? []),
+                {
+                  sourceType: 'chat',
+                  sourceId,
+                  date: sourceDate,
+                  excerpt: candidate.excerpt,
+                },
               ],
-              reason: 'Revoked item from multi-value profile field',
+              reason: 'Inline extraction from user utterance',
               nowIso,
             });
           }
         }
-      }
-      continue;
-    }
 
-    const exactMatch = conflictingOld.find((item) => isEquivalentActiveFact(item, candidate));
-
-    if (exactMatch && conflictingOld.length === 1) {
-      if (nowIso > exactMatch.lastConfirmedAt) {
-        input.memoryRepo.updateMemoryItem(exactMatch.id, {
-          lastConfirmedAt: nowIso,
-          actor: 'ai',
-          reason: 'Reconfirmed by explicit user utterance',
-          nowIso,
-        });
-      }
-      reconfirmedCount += 1;
-    } else {
-      const created = input.memoryRepo.addMemoryItem({
-        memoryType: candidate.memoryType,
-        domain: candidate.domain,
-        title: candidate.title,
-        content: candidate.content,
-        tags: candidate.tags,
-        validFrom: nowIso,
-        createdAt: nowIso,
-        lastConfirmedAt: nowIso,
-        importance: candidate.importance,
-        confidence: candidate.confidence,
-        evidenceCount: 1,
-        authority: 'user_explicit',
-        privacyLevel: 'standard',
-        provenance: [
-          {
-            sourceType: 'chat',
-            sourceId,
-            sourceDate,
-            sourceExcerpt: candidate.excerpt,
-            createdAt: nowIso,
-          },
-        ],
-        actor: 'ai',
-        reason: 'Inline extraction from user utterance',
+        return {
+          extracted: localExtracted,
+          reconfirmed: localReconfirmed,
+          invalidatedIds: localInvalidatedIds,
+          proposedFieldKeys: localProposedFieldKeys,
+        };
       });
-      extractedCount += 1;
 
-      for (const oldItem of conflictingOld) {
-        if (oldItem.id === created.id) continue;
-        input.memoryRepo.invalidateMemoryItem(oldItem.id, {
-          supersededBy: created.id,
-          invalidAt: nowIso,
-          reason: 'Superseded by explicit user update',
-          actor: 'ai',
-        });
-        invalidatedIdSet.add(oldItem.id);
+      extractedCount += outcome.extracted;
+      reconfirmedCount += outcome.reconfirmed;
+      for (const id of outcome.invalidatedIds) {
+        invalidatedIdSet.add(id);
       }
-    }
-
-    if (candidate.profileField) {
-      const pf = candidate.profileField;
-      const resolvedValueText =
-        MULTI_VALUE_SLOTS.has(baseSlotKey) && existingField?.valueText
-          ? mergeMultiValueProfileText(existingField.valueText, pf.valueText)
-          : pf.valueText;
-
-      if (
-        existingField &&
-        (existingField.authority === 'user_locked' || existingField.authority === 'user_edited')
-      ) {
-        if (existingField.valueText !== resolvedValueText) {
-          const proposalResult = input.memoryRepo.proposeProfileRevision({
-            fieldKey: pf.fieldKey,
-            currentValue: existingField.valueText,
-            proposedValue: resolvedValueText,
-            rationale: `用户在对话中更新表达：${candidate.content}`,
-            evidenceRefs: [
-              {
-                sourceType: 'chat',
-                sourceId,
-                date: sourceDate,
-                excerpt: candidate.excerpt,
-              },
-            ],
-            confidence: pf.confidence,
-            nowIso,
-          });
-          if (proposalResult.created) {
-            proposedFieldKeys.push(pf.fieldKey);
-          }
-        }
-      } else {
-        input.memoryRepo.upsertProfileField({
-          fieldKey: pf.fieldKey,
-          category: pf.category,
-          label: pf.label,
-          valueText: resolvedValueText,
-          actor: 'ai',
-          authority: 'ai_inferred',
-          confidence: pf.confidence,
-          evidenceCount: (existingField?.evidenceCount ?? 0) + 1,
-          evidenceRefs: [
-            ...(existingField?.evidenceRefs ?? []),
-            {
-              sourceType: 'chat',
-              sourceId,
-              date: sourceDate,
-              excerpt: candidate.excerpt,
-            },
-          ],
-          reason: 'Inline extraction from user utterance',
-          nowIso,
-        });
+      for (const key of outcome.proposedFieldKeys) {
+        proposedFieldKeys.push(key);
       }
+    } catch (error) {
+      console.error('[InlineMemory] Candidate transaction failed, skipping candidate:', error);
     }
   }
 

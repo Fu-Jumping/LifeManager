@@ -23,6 +23,8 @@ export interface CompactConversationHistoryOptions {
   /** 分期高水位压缩目标比例（触发后一次压缩至该低水位，避免后续每步重复触发改写前缀）。 */
   targetRatio?: number;
   keepTailTurns?: number;
+  /** 为 true 时启用深度压缩（用于上下文超限重试：放宽 1000 字符硬下限、裁剪过长 toolCalls.argumentsRaw、允许压缩更多历史单元）。 */
+  aggressive?: boolean;
 }
 
 export interface CompactConversationHistoryResult {
@@ -510,14 +512,29 @@ const mergeAdjacentUserMessages = (messages: readonly AgentMessage[]): AgentMess
   return merged;
 };
 
+const truncateToolCallArgumentsRaw = (raw: string, maxChars: number): string => {
+  if (raw.length <= maxChars) {
+    return raw;
+  }
+  const safePreviewBudget = Math.max(16, maxChars - 36);
+  return JSON.stringify({
+    _truncated: true,
+    preview: truncateUtf16Safe(raw, safePreviewBudget, '...'),
+  });
+};
+
 const trimMessagesToFitBudget = (
   body: readonly AgentMessage[],
   availableBodyTokens: number,
+  options: { aggressive?: boolean } = {},
 ): { messages: AgentMessage[]; trimmedAny: boolean } => {
+  const aggressive = options.aggressive === true;
+  const minCap = aggressive ? 80 : 1000;
   const perMessageCap = Math.max(
-    1000,
-    Math.floor((Math.max(200, availableBodyTokens) * 3) / Math.max(1, body.length)),
+    minCap,
+    Math.floor((Math.max(aggressive ? 64 : 200, availableBodyTokens) * (aggressive ? 2.5 : 3)) / Math.max(1, body.length)),
   );
+  const perToolArgCap = aggressive ? Math.max(60, Math.floor(perMessageCap / 2)) : Math.max(1000, perMessageCap);
   let lastUserIdx = -1;
   body.forEach((msg, idx) => {
     if (msg.role === 'user') lastUserIdx = idx;
@@ -526,7 +543,9 @@ const trimMessagesToFitBudget = (
   let trimmedAny = false;
   const working: AgentMessage[] = body.map((msg, idx) => {
     const isLatestAssistant = idx === body.length - 1;
-    const stripReasoning = msg.role === 'assistant' && !isLatestAssistant && Boolean(msg.reasoningContent);
+    const stripReasoning = msg.role === 'assistant'
+      && Boolean(msg.reasoningContent)
+      && (aggressive || !isLatestAssistant);
     if (stripReasoning) {
       trimmedAny = true;
     }
@@ -544,6 +563,32 @@ const trimMessagesToFitBudget = (
         ...msg,
         content: truncateUtf16Safe(msg.content, perMessageCap, '\n…[内容过长已截断]'),
       };
+    }
+  }
+
+  // 1.5. 裁剪过长的历史工具调用参数（保持合法 JSON 结构，避免大入参撑爆上下文窗口）。
+  for (let i = 0; i < working.length && !isWithinBudget(); i += 1) {
+    const msg = working[i]!;
+    if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
+      let changedCalls = false;
+      const nextCalls = msg.toolCalls.map((call) => {
+        if (call.argumentsRaw.length > perToolArgCap) {
+          changedCalls = true;
+          const nextRaw = truncateToolCallArgumentsRaw(call.argumentsRaw, perToolArgCap);
+          return {
+            id: call.id,
+            name: call.name,
+            argumentsRaw: nextRaw,
+            ...(call.parseError !== undefined ? { parseError: call.parseError } : {}),
+            ...(call.extraContent !== undefined ? { extraContent: { ...call.extraContent } } : {}),
+          };
+        }
+        return call;
+      });
+      if (changedCalls) {
+        trimmedAny = true;
+        working[i] = { ...msg, toolCalls: nextCalls };
+      }
     }
   }
 
@@ -644,18 +689,20 @@ export const compactConversationHistory = (
     }
   });
 
+  const aggressive = options.aggressive === true;
   const maxSplitIndexByTail = atomicUnits.length - keepTailTurns;
   const maxSplitIndex = lastUserUnitIndex >= 0
-    ? Math.min(maxSplitIndexByTail, lastUserUnitIndex)
-    : maxSplitIndexByTail;
+    ? Math.min(aggressive ? atomicUnits.length - 1 : maxSplitIndexByTail, lastUserUnitIndex)
+    : (aggressive ? atomicUnits.length - 1 : maxSplitIndexByTail);
 
-  if (atomicUnits.length <= keepTailTurns || maxSplitIndex <= 0) {
+  if ((!aggressive && atomicUnits.length <= keepTailTurns) || maxSplitIndex <= 0) {
     // 轮次虽少或当前轮仍含多步工具调用时，绝不把当轮 user0（含动态时间/无痕/技能尾块）压入摘要；
-    // 优先裁剪工具结果与历史思考，保护当轮锚点完整。
-    const availableBodyTokens = Math.max(200, effectiveMaxTokens * triggerRatio - prefixOverheadTokens);
+    // 优先裁剪工具结果、过长工具参数与历史思考，保护当轮锚点完整。
+    const availableBodyTokens = Math.max(aggressive ? 64 : 200, effectiveMaxTokens * triggerRatio - prefixOverheadTokens);
     const { messages: trimmedBody, trimmedAny } = trimMessagesToFitBudget(
       conversationBody,
       availableBodyTokens,
+      { aggressive },
     );
     if (!trimmedAny) {
       return {
@@ -712,8 +759,8 @@ export const compactConversationHistory = (
 
   const leadingTokens = prefixOverheadTokens + estimateConversationTokens(leadingSystems);
   if (leadingTokens + estimateConversationTokens(compactedBody) > effectiveMaxTokens) {
-    const availableBodyTokens = Math.max(200, effectiveMaxTokens * triggerRatio - leadingTokens);
-    compactedBody = trimMessagesToFitBudget(compactedBody, availableBodyTokens).messages;
+    const availableBodyTokens = Math.max(aggressive ? 64 : 200, effectiveMaxTokens * triggerRatio - leadingTokens);
+    compactedBody = trimMessagesToFitBudget(compactedBody, availableBodyTokens, { aggressive }).messages;
   }
 
   return {

@@ -5,7 +5,6 @@ import type {
 } from '../../../src/types/aiAgent';
 import type { AgentMessage, AgentToolCall } from '../agentToolTypes';
 import { isAIRunCancelledError } from '../runCancellation';
-import { canonicalizeJsonValue } from '../toolSchemaFreeze';
 import type {
   AgentRegisteredTool,
   AgentToolContext,
@@ -30,6 +29,8 @@ import {
   isPingPongStagnation,
   parseToolArguments,
   resolveEffectiveAllowedTools,
+  safeCanonicalJsonStringify,
+  sanitizeToolErrorForModel,
   summarizeArgsText,
   summarizeShortText,
   upsertToolTraceItem,
@@ -168,7 +169,12 @@ const executeSingleToolCall = async (params: {
     }), step);
     return {
       kind: 'failed',
-      message: formatFailedToolMessage(toolCallId, toolName, 'tool_error', errorMessage),
+      message: formatFailedToolMessage(
+        toolCallId,
+        toolName,
+        'tool_error',
+        sanitizeToolErrorForModel(errorMessage, resumed ? '工具恢复执行异常' : '工具执行异常'),
+      ),
       userFacingError,
     };
   }
@@ -284,7 +290,8 @@ const executeSingleToolCall = async (params: {
 
   const isRecoverable = outcome.recoverable === true
     || (outcome.recoverable === undefined && outcome.code === 'invalid_args');
-  const guidance = onBlockedGuidance?.(outcome.code, outcome.message, isRecoverable);
+  const sanitizedOutcomeMessage = sanitizeToolErrorForModel(outcome.message, '操作未能完成');
+  const guidance = onBlockedGuidance?.(outcome.code, sanitizedOutcomeMessage, isRecoverable);
   const userFacingBlocked = formatToolErrorForUser(toolName, outcome.code, outcome.message);
   upsertToolTraceItem(toolTrace, {
     toolCallId,
@@ -309,7 +316,7 @@ const executeSingleToolCall = async (params: {
   return {
     kind: 'blocked',
     outcome,
-    message: formatBlockedToolMessage(toolCallId, toolName, outcome.code, outcome.message, isRecoverable, guidance),
+    message: formatBlockedToolMessage(toolCallId, toolName, outcome.code, sanitizedOutcomeMessage, isRecoverable, guidance),
     userFacingError: userFacingBlocked,
   };
 };
@@ -446,7 +453,7 @@ export const executeToolCallBatch = async (params: {
     }
 
     const parsedArgs = parsedArgsResult.args;
-    const signature = `${call.name}:${JSON.stringify(canonicalizeJsonValue(parsedArgs))}`;
+    const signature = `${call.name}:${safeCanonicalJsonStringify(parsedArgs)}`;
     const argumentSummary = summarizeArgsText(parsedArgs);
 
     if (!registeredTool) {
@@ -611,6 +618,7 @@ export const executeToolCallBatch = async (params: {
     }
     if (res.kind === 'ok' && res.outcome?.kind === 'ok') {
       state.consecutiveFailureCount = 0;
+      state.repairAttemptsByTool.delete(call.name);
       if (registeredTool.readOnly === true) {
         state.readCache.set(signature, {
           outcome: res.outcome,
@@ -628,6 +636,7 @@ export const executeToolCallBatch = async (params: {
     }
     if (res.kind === 'needs_approval' && res.draft) {
       state.consecutiveFailureCount = 0;
+      state.repairAttemptsByTool.delete(call.name);
       pendingActions.push(res.draft);
       return;
     }
@@ -655,21 +664,60 @@ export const executeToolCallBatch = async (params: {
     const readParallel = classified.filter((c) => c.bucket === 'read_parallel');
     const seenBatchReadSigs = new Set<string>();
     const uniqueReads: PreparedBatchCall[] = [];
-    const duplicateReads: PreparedBatchCall[] = [];
+    const duplicateReads: Array<{ item: PreparedBatchCall; sig: string }> = [];
+    const firstReadBySig = new Map<string, PreparedBatchCall>();
     for (const item of readParallel) {
       const sig = item.parsedArgsResult.ok
-        ? `${item.call.name}:${JSON.stringify(canonicalizeJsonValue(item.parsedArgsResult.args))}`
+        ? `${item.call.name}:${safeCanonicalJsonStringify(item.parsedArgsResult.args)}`
         : `${item.call.name}:${item.callIndex}`;
-      if (seenBatchReadSigs.has(sig)) duplicateReads.push(item);
-      else {
+      if (seenBatchReadSigs.has(sig)) {
+        duplicateReads.push({ item, sig });
+      } else {
         seenBatchReadSigs.add(sig);
+        firstReadBySig.set(sig, item);
         uniqueReads.push(item);
       }
     }
     await runWithConcurrencyLimit(uniqueReads, READ_ONLY_CONCURRENCY_LIMIT, (item) =>
       executePreparedCall(item));
     if (!aborted) {
-      for (const item of duplicateReads) {
+      for (const { item, sig } of duplicateReads) {
+        const firstItem = firstReadBySig.get(sig);
+        const firstMessage = firstItem ? toolMessageByIndex.get(firstItem.callIndex) : undefined;
+        const firstTrace = firstItem
+          ? state.toolTrace.find((entry) => entry.toolCallId === firstItem.call.id)
+          : undefined;
+        if (
+          firstItem
+          && firstMessage
+          && firstTrace
+          && (firstTrace.status === 'failed' || firstTrace.status === 'blocked')
+        ) {
+          // 同批重复失败读直接复用首次失败结果，不重复执行也不双倍累加 consecutiveFailureCount。
+          const instantIso = new Date().toISOString();
+          upsertToolTraceItem(state.toolTrace, {
+            ...firstTrace,
+            toolCallId: item.call.id,
+            fromCache: true,
+            durationMs: 0,
+            startedAt: instantIso,
+            finishedAt: instantIso,
+          });
+          emitDelta('tool-call-start', JSON.stringify({ toolCallId: item.call.id, toolName: item.call.name, fromCache: true }), step);
+          emitDelta('tool-call-result', JSON.stringify({
+            toolCallId: item.call.id,
+            toolName: item.call.name,
+            status: firstTrace.status,
+            fromCache: true,
+            ...(firstTrace.errorCode ? { code: firstTrace.errorCode } : {}),
+            ...(firstTrace.errorMessage ? { error: firstTrace.errorMessage } : {}),
+          }), step);
+          toolMessageByIndex.set(item.callIndex, {
+            ...firstMessage,
+            toolCallId: item.call.id,
+          });
+          continue;
+        }
         // 同批内去重的重复读直接命中本批结果，不重复累计停滞签名，避免误杀同批合法写入。
         await executePreparedCall(item, { skipStagnationTracking: true });
         if (aborted) break;
@@ -692,9 +740,18 @@ export const executeToolCallBatch = async (params: {
   return { toolMessageByIndex, pendingActions, aborted };
 };
 
+export interface ApprovedDraftOutcomeEntry {
+  toolCallId: string;
+  toolName: string;
+  kind: 'ok' | 'blocked' | 'failed';
+  code?: string;
+  userFacingError?: string;
+}
+
 export interface ExecuteApprovedDraftsResult {
   toolResultByCallId: Map<string, Extract<AgentMessage, { role: 'tool' }>>;
   approvalOutcomeLines: string[];
+  approvedOutcomes: ApprovedDraftOutcomeEntry[];
   anyWriteSucceeded: boolean;
   /** 至少有一条已批准操作实际进入并完成了执行（区别于仅记录用户取消勾选的草稿）。 */
   anyApprovedExecuted: boolean;
@@ -728,12 +785,13 @@ export const executeApprovedPendingDrafts = async (params: {
   } = params;
   const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
   const approvalOutcomeLines: string[] = [];
+  const approvedOutcomes: ApprovedDraftOutcomeEntry[] = [];
   let anyWriteSucceeded = false;
   let anyApprovedExecuted = false;
 
   for (const draft of pendingActions) {
     if (effectiveSignal?.aborted) {
-      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
+      return { toolResultByCallId, approvalOutcomeLines, approvedOutcomes, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
     }
 
     if (!approvedSet.has(draft.toolCallId)) {
@@ -786,12 +844,13 @@ export const executeApprovedPendingDrafts = async (params: {
     });
 
     if (res.kind === 'cancelled') {
-      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
+      return { toolResultByCallId, approvalOutcomeLines, approvedOutcomes, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
     }
     anyApprovedExecuted = true;
     if (res.message) toolResultByCallId.set(draft.toolCallId, res.message);
 
     if (res.kind === 'ok' && res.outcome?.kind === 'ok') {
+      approvedOutcomes.push({ toolCallId: draft.toolCallId, toolName: draft.toolName, kind: 'ok' });
       if (
         deps.toolBus.getTool(draft.toolName)?.readOnly !== true
         || Boolean(res.outcome.undoToken)
@@ -801,14 +860,33 @@ export const executeApprovedPendingDrafts = async (params: {
       }
       approvalOutcomeLines.push(`- 已批准并执行成功：${formatToolDisplayName(draft.toolName)}（${res.outcome.summary || '已完成'}）`);
       if (res.abortedAfterCommit || effectiveSignal?.aborted) {
-        return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
+        return { toolResultByCallId, approvalOutcomeLines, approvedOutcomes, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
       }
-    } else if (res.kind === 'blocked' && res.outcome?.kind === 'blocked') {
+    } else if (res.kind === 'blocked') {
+      const blockedCode = res.outcome?.kind === 'blocked'
+        ? res.outcome.code
+        : res.outcome?.kind === 'needs_approval'
+          ? 'unexpected_needs_approval'
+          : undefined;
+      approvedOutcomes.push({
+        toolCallId: draft.toolCallId,
+        toolName: draft.toolName,
+        kind: 'blocked',
+        ...(blockedCode ? { code: blockedCode } : {}),
+        ...(res.userFacingError ? { userFacingError: res.userFacingError } : {}),
+      });
       approvalOutcomeLines.push(`- 已批准但被拦截：${formatToolDisplayName(draft.toolName)}（${res.userFacingError || '已拦截'}）`);
     } else if (res.kind === 'failed') {
+      approvedOutcomes.push({
+        toolCallId: draft.toolCallId,
+        toolName: draft.toolName,
+        kind: 'failed',
+        code: 'tool_error',
+        ...(res.userFacingError ? { userFacingError: res.userFacingError } : {}),
+      });
       approvalOutcomeLines.push(`- 已批准但执行失败：${formatToolDisplayName(draft.toolName)}（${res.userFacingError || '执行失败'}）`);
     }
   }
 
-  return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: false };
+  return { toolResultByCallId, approvalOutcomeLines, approvedOutcomes, anyWriteSucceeded, anyApprovedExecuted, cancelled: false };
 };
