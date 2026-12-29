@@ -78,10 +78,15 @@ import type {
 
 export const projectPublicSettings = (rawSettings?: AppSettingsPatch | AppSettings) => {
   const merged = mergeSettings(rawSettings);
+  const hasExportPath = Boolean(
+    typeof merged.general.exportPath === 'string' && merged.general.exportPath.trim().length > 0,
+  );
   return {
     general: {
       username: merged.general.username,
       theme: merged.general.theme,
+      hasExportPath,
+      exportPathSummary: hasExportPath ? '已配置默认导出目录' : '未配置默认导出目录',
       ...(merged.general.signature !== undefined ? { signature: merged.general.signature } : {}),
       ...(merged.general.greetings !== undefined ? { greetings: merged.general.greetings } : {}),
     },

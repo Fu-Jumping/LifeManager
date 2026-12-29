@@ -50,9 +50,9 @@ export interface MemoryToolsDeps {
   isBarnumStatement?: (text: string) => boolean;
   consolidateMemories?: (input: ConsolidateOfflineMemoriesInput) => unknown;
   /** 可选外部写租约与备份态校验；抛错时中止写操作并返回受控提示。 */
-  checkCanWrite?: (toolName: string) => void;
+  checkCanWrite?: (toolName: string, ctx?: AgentToolContext) => void;
   /** 可选外部中止信号（如备份开始或热切库）。 */
-  shouldAbort?: () => boolean;
+  shouldAbort?: (ctx?: AgentToolContext) => boolean;
 }
 
 const isBackupOperationInFlightSafe = (): boolean => {
@@ -67,12 +67,13 @@ const isBackupOperationInFlightSafe = (): boolean => {
 const checkMemoryWriteAllowed = (
   deps: MemoryToolsDeps,
   toolName: string,
+  ctx?: AgentToolContext,
 ): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null => {
   if (isBackupOperationInFlightSafe()) {
     return blockedOutcome('conflict', '正在执行备份或恢复操作，请等待完成后再试。', true);
   }
   try {
-    deps.checkCanWrite?.(toolName);
+    deps.checkCanWrite?.(toolName, ctx);
   } catch (error) {
     const msg = error instanceof Error && error.message.trim()
       ? error.message.trim()
@@ -366,7 +367,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
           }
-          return null;
+          return checkMemoryWriteAllowed(deps, 'memory.save_fact', ctx);
         },
         prepare: async () => {
           const domainRes = parseNonEmptyString(args.domain, 'domain');
@@ -469,6 +470,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.save_fact', ctx);
+                if (blockedBeforeWrite) {
+                  return blockedBeforeWrite;
+                }
                 const saved = deps.memoryRepo!.addMemoryItem({
                   memoryType,
                   domain: domainRes.value,
@@ -555,7 +560,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
           }
-          return null;
+          return checkMemoryWriteAllowed(deps, 'memory.save_commitment', ctx);
         },
         prepare: async () => {
           const titleRes = parseNonEmptyString(args.title, 'title');
@@ -659,6 +664,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.save_commitment', ctx);
+                if (blockedBeforeWrite) {
+                  return blockedBeforeWrite;
+                }
                 const normalizedValidTo = validToRes.value ?? null;
                 const saved = deps.memoryRepo!.addMemoryItem({
                   memoryType: 'procedural',
@@ -808,7 +817,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!reasonRes.ok) {
             return blockedOutcome('validation_error', reasonRes.error, true);
           }
-          return null;
+          return checkMemoryWriteAllowed(deps, 'memory.forget', ctx);
         },
         verifyResumeOcc: ({ storedExpectedVersions }) => verifyMemoryResumeOcc(storedExpectedVersions),
         prepare: async (approved) => {
@@ -876,6 +885,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: normalizedArgs,
               expectedVersions,
               execute: async () => {
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.forget', ctx);
+                if (blockedBeforeWrite) {
+                  return blockedBeforeWrite;
+                }
                 let undoToken: string | undefined;
                 if (typeof deps.memoryRepo!.softForgetMemoryItem === 'function') {
                   const softResult = deps.memoryRepo!.softForgetMemoryItem(memoryId, {
@@ -987,7 +1000,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '画像仓库当前未初始化或不可用。', false);
           }
-          return null;
+          return checkMemoryWriteAllowed(deps, 'profile.propose_update', ctx);
         },
         prepare: async () => {
           const fieldKeyRes = parseNonEmptyString(args.fieldKey, 'fieldKey');
@@ -1075,6 +1088,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'profile.propose_update', ctx);
+                if (blockedBeforeWrite) {
+                  return blockedBeforeWrite;
+                }
                 const proposalResult = deps.memoryRepo!.proposeProfileRevision({
                   fieldKey: fieldKeyRes.value,
                   currentValue: existingField?.valueText ?? null,
@@ -1176,7 +1193,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
           }
-          return null;
+          return checkMemoryWriteAllowed(deps, 'memory.update', ctx);
         },
         verifyResumeOcc: ({ storedExpectedVersions }) => verifyMemoryResumeOcc(storedExpectedVersions),
         prepare: async () => {
@@ -1341,6 +1358,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs,
               expectedVersions,
               execute: async () => {
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.update', ctx);
+                if (blockedBeforeWrite) {
+                  return blockedBeforeWrite;
+                }
                 const updated = deps.memoryRepo!.updateMemoryItem(memoryIdRes.value, {
                   ...(pinned !== undefined ? { pinned } : {}),
                   ...(privacyLevel !== undefined ? { privacyLevel } : {}),
@@ -1442,7 +1463,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
           }
-          return checkMemoryWriteAllowed(deps, 'memory.consolidate');
+          return checkMemoryWriteAllowed(deps, 'memory.consolidate', ctx);
         },
         prepare: async () => {
           let lookbackDays: number | undefined;
@@ -1469,7 +1490,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
-                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.consolidate');
+                const blockedBeforeWrite = checkMemoryWriteAllowed(deps, 'memory.consolidate', ctx);
                 if (blockedBeforeWrite) {
                   return blockedBeforeWrite;
                 }
@@ -1500,9 +1521,9 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                     shouldAbort: () => {
                       if (ctx.signal?.aborted) return true;
                       if (isBackupOperationInFlightSafe()) return true;
-                      if (deps.shouldAbort?.()) return true;
+                      if (deps.shouldAbort?.(ctx)) return true;
                       try {
-                        deps.checkCanWrite?.('memory.consolidate');
+                        deps.checkCanWrite?.('memory.consolidate', ctx);
                       } catch {
                         return true;
                       }

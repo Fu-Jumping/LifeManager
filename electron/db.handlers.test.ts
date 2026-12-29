@@ -502,6 +502,11 @@ describe('electron db IPC handlers', () => {
       key: 'settings',
       value: undefined,
     });
+    // XV-01: broadcastAllDBCollections also sends full-refresh sentinel { key: 'all', value: null } to main windows
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'all',
+      value: null,
+    });
   });
 
   it('exports enqueueMainDBWrite and broadcastDBUpdated for external main-process serialization', async () => {
@@ -553,11 +558,14 @@ describe('electron db IPC handlers', () => {
     overlayWindow.webContents.getURL.mockReturnValue('http://localhost:5173/?focusLockOverlay=1');
     const exportWindow = new BrowserWindowMock();
     exportWindow.webContents.getURL.mockReturnValue('http://localhost:5173/?notes-export=1&filePath=a.md');
+    const summaryExportWindow = new BrowserWindowMock();
+    summaryExportWindow.webContents.getURL.mockReturnValue('http://localhost:5173/?summary-export=1&jobId=j1');
 
     senderGuard.registerMainWindowSender(mainWindow.webContents);
     senderGuard.registerAuxiliaryWindowSender(floatingWindow.webContents, 'focus-floating');
     senderGuard.registerAuxiliaryWindowSender(overlayWindow.webContents, 'focus-lock-overlay');
     senderGuard.registerAuxiliaryWindowSender(exportWindow.webContents, 'notes-export');
+    senderGuard.registerAuxiliaryWindowSender(summaryExportWindow.webContents, 'summary-export');
 
     const mod = await import('./db');
     await mod.setupDB();
@@ -585,12 +593,14 @@ describe('electron db IPC handlers', () => {
     floatingWindow.webContents.send.mockClear();
     overlayWindow.webContents.send.mockClear();
     exportWindow.webContents.send.mockClear();
+    summaryExportWindow.webContents.send.mockClear();
 
     mod.broadcastDBUpdated(null, 'journals', fakeStore.data.journals);
     expect(mainWindow.webContents.send).toHaveBeenCalledTimes(1);
     expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
     expect(overlayWindow.webContents.send).not.toHaveBeenCalled();
     expect(exportWindow.webContents.send).not.toHaveBeenCalled();
+    expect(summaryExportWindow.webContents.send).not.toHaveBeenCalled();
 
     mod.broadcastDBUpdated(null, 'settings', fakeStore.data.settings);
     expect(mainWindow.webContents.send).toHaveBeenCalledTimes(2);
@@ -600,6 +610,7 @@ describe('electron db IPC handlers', () => {
     });
     expect(overlayWindow.webContents.send).not.toHaveBeenCalled();
     expect(exportWindow.webContents.send).not.toHaveBeenCalled();
+    expect(summaryExportWindow.webContents.send).not.toHaveBeenCalled();
   });
 
   it('passes dayStartHour logical today to project migration/sync so pre-boundary hours do not activate next-day projects (TASK-04)', async () => {

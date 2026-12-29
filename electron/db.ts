@@ -162,7 +162,7 @@ export const isDBValueEqual = (left: unknown, right: unknown): boolean => {
 
 const resolveWindowRoleForDb = (
   sender: ElectronWebContents | null | undefined,
-): 'main' | 'focus-floating' | 'focus-lock-overlay' | 'notes-export' | 'unknown' => {
+): 'main' | 'focus-floating' | 'focus-lock-overlay' | 'notes-export' | 'summary-export' | 'unknown' => {
   if (!sender) {
     return 'unknown';
   }
@@ -181,6 +181,7 @@ const resolveWindowRoleForDb = (
       if (parsed.searchParams.has('focusFloating')) return 'focus-floating';
       if (parsed.searchParams.has('focusLockOverlay')) return 'focus-lock-overlay';
       if (parsed.searchParams.has('notes-export')) return 'notes-export';
+      if (parsed.searchParams.has('summary-export')) return 'summary-export';
     } catch {
       return 'unknown';
     }
@@ -1262,11 +1263,45 @@ export const updateMainDBUiZoomFactor = async (
     return persistedSettings;
   });
 
+export const broadcastDBAllUpdated = (sender: ElectronWebContents | null = null): void => {
+  if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') {
+    return;
+  }
+
+  const targetWindows = BrowserWindow.getAllWindows().filter((window) => {
+    if (!window || window.isDestroyed?.()) return false;
+    const contents = window.webContents;
+    if (!contents || contents.isDestroyed?.()) return false;
+    if (sender && contents === sender) return false;
+    return resolveWindowRoleForDb(contents) === 'main';
+  });
+
+  if (targetWindows.length === 0) {
+    return;
+  }
+
+  const payload = {
+    key: 'all' as const,
+    value: null,
+  };
+
+  targetWindows.forEach((window) => {
+    try {
+      const contents = window.webContents;
+      if (!contents || contents.isDestroyed?.()) return;
+      contents.send(DB_UPDATED_CHANNEL, payload);
+    } catch (error) {
+      console.warn('[DB] broadcastDBAllUpdated failed for window:', error);
+    }
+  });
+};
+
 export const broadcastAllDBCollections = (sender: ElectronWebContents | null = null) => {
   if (!db) return;
   for (const key of DB_COLLECTIONS) {
     broadcastDBUpdated(sender, key, cloneDBValue(db.data[key]));
   }
+  broadcastDBAllUpdated(sender);
 };
 
 export const replaceAllDBData = async (
