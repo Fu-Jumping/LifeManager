@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assertExportScopeAllowed,
   assertScopeAllowsExecution,
   classifyExternalRisk,
+  classifyExternalToolAccess,
   ExternalRiskError,
   inferExternalTargetCount,
+  isExportActionTool,
 } from './riskEngine';
 
 describe('external riskEngine', () => {
@@ -173,6 +176,23 @@ describe('external riskEngine', () => {
       expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', overwritesExisting: true })).toBe('R2');
       expect(classifyExternalRisk({ toolName: 'countdown.upsert', overwritesExisting: false })).toBe('R1');
       expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', overwritesExisting: false })).toBe('R1');
+    });
+
+    it('AI-08: classifies summary.export_image as R0 with independent requiresExportScope and no write lease', () => {
+      expect(isExportActionTool('summary.export_image')).toBe(true);
+      expect(isExportActionTool('summary.get_export_payload')).toBe(false);
+      expect(classifyExternalToolAccess({ toolName: 'summary.get_export_payload' })).toEqual({
+        riskLevel: 'R0',
+        requiresExportScope: false,
+        requiresWriteLease: false,
+      });
+      expect(classifyExternalToolAccess({ toolName: 'summary.export_image' })).toEqual({
+        riskLevel: 'R0',
+        requiresExportScope: true,
+        requiresWriteLease: false,
+      });
+      expect(() => assertExportScopeAllowed(false, 'write_r2_trusted_snapshot')).toThrow(ExternalRiskError);
+      expect(() => assertExportScopeAllowed(true, 'read')).not.toThrow();
     });
   });
 });

@@ -443,4 +443,29 @@ describe('ExternalAgentStatusPanel', () => {
     expect(await screen.findByText('只读观战中')).toBeInTheDocument();
     expect(screen.getByText('权限：状态未知')).toBeInTheDocument();
   });
+
+  it('displays 可导出图 alongside scope in permission summary when allowExport is enabled without DSTag pills', async () => {
+    const policies = createClientPolicies();
+    policies.claude = { ...policies.claude, scope: 'read', allowExport: true };
+    policies.antigravity = { ...policies.antigravity, scope: 'write_r2_trusted_snapshot', allowExport: false };
+
+    const { container } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: policies })}
+        configSnippets={{
+          antigravity: createSnippet('antigravity'),
+          claude: createSnippet('claude'),
+        }}
+      />,
+    );
+
+    expect(container.querySelector('.lm-ds-tag')).toBeNull();
+    expect(screen.getByText('权限：可信快照写')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude' }));
+    await waitFor(() => {
+      expect(screen.getByText('权限：只读 · 可导出图')).toBeInTheDocument();
+    });
+  });
 });

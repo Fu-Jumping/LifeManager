@@ -53,7 +53,7 @@ export type UndoDbDomain =
   | 'waterRecords'
   | 'settings';
 
-export type UndoTokenDomain = UndoDbDomain | 'notes' | 'memoryItems';
+export type UndoTokenDomain = UndoDbDomain | 'notes' | 'memoryItems' | 'exportArtifacts';
 
 export type UndoFingerprintCollectionKey = UndoArrayEntityDomain | 'progressRecords';
 
@@ -382,7 +382,24 @@ export type NotesUndoToken =
   | NotesRestoreTrashUndoToken
   | NotesRedeleteRestoredUndoToken;
 
-export type TypedUndoToken = DbUndoToken | MemoryUndoToken | NotesUndoToken;
+// ── Export Artifacts 域强类型撤销令牌 ────────────────────────────
+
+export interface ExportImageDeleteUndoToken extends BaseUndoToken {
+  domain: 'exportArtifacts';
+  kind: 'export-image-delete';
+  artifactId: string;
+  filePath: string;
+  expectedSha256: string;
+  expectedByteSize: number;
+}
+
+export type ExportArtifactUndoToken = ExportImageDeleteUndoToken;
+
+export type TypedUndoToken =
+  | DbUndoToken
+  | MemoryUndoToken
+  | NotesUndoToken
+  | ExportArtifactUndoToken;
 
 export const serializeTypedUndoToken = (token: TypedUndoToken): string => JSON.stringify(token);
 

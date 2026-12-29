@@ -122,6 +122,8 @@ export interface BridgeClientPolicy {
   clientId: ExternalClientId;
   enabled: boolean;
   scope: BridgeScope;
+  /** 独立导图权限（export scope）：正交于 DB 写权限，默认 false，需在协同中心显式开启。 */
+  allowExport?: boolean;
   allowedGroups?: McpToolDomainGroup[];
   tokenId?: string;
   updatedAt: string;
@@ -167,6 +169,14 @@ export interface ExternalAuditEntry {
   summary: string;
   durationMs: number;
   errorCode?: string;
+  meta?: {
+    template?: 'daily' | 'weekly' | 'monthly' | 'range';
+    dateRange?: string;
+    resolvedOutputPath?: string;
+    byteSize?: number;
+    sha256?: string;
+    degraded?: boolean;
+  };
 }
 
 export interface ExternalBridgeStatusSnapshot {
@@ -187,6 +197,7 @@ export interface GeneratedClientConfigSnippet {
   clientId: ExternalClientId;
   displayName: string;
   scope: BridgeScope;
+  allowExport?: boolean;
   group: McpToolDomainGroup;
   format: 'json' | 'toml';
   fileName: string;

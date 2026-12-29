@@ -16,7 +16,26 @@ export interface ClassifyExternalRiskInput {
   isProactiveSuggestion?: boolean;
 }
 
-export type ExternalRiskErrorCode = 'R3_FORBIDDEN' | 'SCOPE_INSUFFICIENT';
+export type ExternalRiskErrorCode =
+  | 'R3_FORBIDDEN'
+  | 'SCOPE_INSUFFICIENT'
+  | 'EXPORT_SCOPE_REQUIRED';
+
+export interface ExternalToolAccessProfile {
+  riskLevel: ExternalRiskLevel;
+  requiresExportScope: boolean;
+  requiresWriteLease: boolean;
+}
+
+const EXPORT_ACTION_TOOLS = new Set<string>([
+  'summary.export_image',
+]);
+
+/**
+ * 判断工具是否为需要独立 `export` 权限（`allowExport`）控制的导出动作工具。
+ */
+export const isExportActionTool = (toolName: string): boolean =>
+  EXPORT_ACTION_TOOLS.has(toolName.trim());
 
 export class ExternalRiskError extends Error {
   readonly code: ExternalRiskErrorCode;
@@ -127,6 +146,10 @@ export const classifyExternalRisk = (
     return 'R3';
   }
 
+  if (isExportActionTool(input.toolName)) {
+    return 'R0';
+  }
+
   if (input.readOnly === true || input.riskTier === 'read' || writeTier === 'read') {
     return 'R0';
   }
@@ -140,6 +163,56 @@ export const classifyExternalRisk = (
   }
 
   return 'R2';
+};
+
+/**
+ * 统一解析外部工具的访问剖面：
+ * - `summary.export_image` 归类为 `{ riskLevel: 'R0', requiresExportScope: true, requiresWriteLease: false }`
+ *   （正交于 DB 写权限，不锁定桌面端、不申请写租约，但必须显式开启 `allowExport`）；
+ * - `summary.get_export_payload` 等只读工具归类为 `{ riskLevel: 'R0', requiresExportScope: false, requiresWriteLease: false }`；
+ * - R1 / R2 写工具要求对应写作用域并申请独占写租约；
+ * - R3 永久禁区。
+ */
+export const classifyExternalToolAccess = (
+  input: ClassifyExternalRiskInput,
+): ExternalToolAccessProfile => {
+  const riskLevel = classifyExternalRisk(input);
+  if (riskLevel === 'R3') {
+    return {
+      riskLevel: 'R3',
+      requiresExportScope: false,
+      requiresWriteLease: false,
+    };
+  }
+  if (isExportActionTool(input.toolName)) {
+    return {
+      riskLevel: 'R0',
+      requiresExportScope: true,
+      requiresWriteLease: false,
+    };
+  }
+  return {
+    riskLevel,
+    requiresExportScope: false,
+    requiresWriteLease: riskLevel === 'R1' || riskLevel === 'R2',
+  };
+};
+
+/**
+ * 校验外部客户端是否已开启独立的总结图导出权限（`allowExport`）。
+ */
+export const assertExportScopeAllowed = (
+  allowExport: boolean | undefined,
+  scope: BridgeScope,
+): void => {
+  if (allowExport !== true) {
+    throw new ExternalRiskError(
+      'EXPORT_SCOPE_REQUIRED',
+      'R0',
+      scope,
+      '当前外部客户端未开启「允许导出总结图」权限（EXPORT_SCOPE_REQUIRED），请在应用内外部桌面 AI 协同中心显式开启后重试',
+    );
+  }
 };
 
 /**

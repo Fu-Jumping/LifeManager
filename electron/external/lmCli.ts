@@ -74,10 +74,11 @@ const BOOLEAN_FLAGS = new Set([
   'h',
   'all',
   'daily-plan',
+  'allow-export',
 ]);
 
 const COMMON_FLAGS = ['json', 'help', 'h', 'user-data-dir'] as const;
-const BRIDGE_COMMON_FLAGS = [...COMMON_FLAGS, 'client', 'scope', 'group'] as const;
+const BRIDGE_COMMON_FLAGS = [...COMMON_FLAGS, 'client', 'scope', 'group', 'allow-export'] as const;
 const ARGS_FLAGS = ['args', 'args-file', 'args-base64'] as const;
 const TOOL_EXEC_FLAGS = [...BRIDGE_COMMON_FLAGS, 'dry-run', 'batch', 'batch-id'] as const;
 
@@ -130,6 +131,25 @@ const COMMAND_ALLOWED_FLAGS: Record<string, ReadonlySet<string>> = {
   'notes search': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'query', 'limit']),
   'notes read': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'path']),
   'notes meta-set': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'path', 'tags', 'starred']),
+  'summary payload': new Set([
+    ...TOOL_EXEC_FLAGS,
+    ...ARGS_FLAGS,
+    'template',
+    'date',
+    'start-date',
+    'end-date',
+  ]),
+  'summary export': new Set([
+    ...TOOL_EXEC_FLAGS,
+    ...ARGS_FLAGS,
+    'template',
+    'date',
+    'start-date',
+    'end-date',
+    'theme',
+    'color-mode',
+    'file-name-prefix',
+  ]),
 };
 
 const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
@@ -306,6 +326,7 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
     || normalized === 'SCOPE_FORBIDDEN'
     || normalized === 'GROUP_FORBIDDEN'
     || normalized === 'SCOPE_INSUFFICIENT'
+    || normalized === 'EXPORT_SCOPE_REQUIRED'
     || normalized === 'CLIENT_DISABLED'
     || normalized === 'PERMISSION_DENIED'
     || normalized === 'TOOL_NOT_ALLOWED'
@@ -318,6 +339,7 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
   }
   if (
     normalized === 'DIRTY_RENDERER_STATE'
+    || normalized === 'FOCUS_LOCK_ACTIVE'
     || normalized === 'LEASE_BUSY'
     || normalized === 'LEASE_CONFLICT'
     || normalized === 'POST_BATCH_CONFLICT'
@@ -352,8 +374,10 @@ const renderHelpText = (): string =>
     '  lm notes search --query <关键词> [--limit 20] [--json]',
     '  lm notes read --path <相对路径> [--json]',
     '  lm notes meta-set --path <相对路径> [--tags a,b] [--starred true|false] [--dry-run] [--json]',
-    '  lm config generate [--client antigravity|codex|claude|workbuddy|zcode | --all] [--transport stdio|http] [--scope read|write_r1|write_r2_trusted_snapshot] [--group all|core|notes|wellness|focus|memory|system] [--json]',
-    '  lm mcp-stdio [--group <group>] [--client <id>] [--scope <scope>]',
+    '  lm summary payload [--template daily|weekly|monthly|range] [--date YYYY-MM-DD] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--json]',
+    '  lm summary export [--template daily|weekly|monthly|range] [--date YYYY-MM-DD] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD] [--theme <theme>] [--color-mode light|dark] [--file-name-prefix <前缀>] [--allow-export] [--dry-run] [--json]',
+    '  lm config generate [--client antigravity|codex|claude|workbuddy|zcode | --all] [--transport stdio|http] [--scope read|write_r1|write_r2_trusted_snapshot|export] [--allow-export] [--group all|core|notes|wellness|focus|memory|system] [--json]',
+    '  lm mcp-stdio [--group <group>] [--client <id>] [--scope <scope>] [--allow-export]',
     '',
     'PowerShell 5.1 传参提示:',
     '  Windows PowerShell 5.1 会剥离 --args 参数中的双引号，建议改用 --args-file <utf8.json> 或 --args-base64 <base64>，或切换至 pwsh (PowerShell 7+)。',
@@ -375,6 +399,7 @@ const callBridgeJson = async <T>(
     fetchFn: typeof fetch;
     clientId?: string;
     scope?: BridgeScope;
+    allowExport?: boolean;
   },
 ): Promise<{ status: number; data: T }> => {
   const host = formatUrlHost(bridge.host || '127.0.0.1');
@@ -388,6 +413,9 @@ const callBridgeJson = async <T>(
   }
   if (options.scope) {
     headers['X-LM-Scope'] = options.scope;
+  }
+  if (options.allowExport !== undefined) {
+    headers['X-LM-Export-Scope'] = options.allowExport ? '1' : '0';
   }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -493,12 +521,19 @@ export const runCli = async (
   const group = rawGroup as McpToolDomainGroup;
 
   const rawScope = getStringFlag(flags, 'scope') ?? 'write_r2_trusted_snapshot';
-  if (!VALID_SCOPES.has(rawScope as BridgeScope)) {
+  const isExportScopeFlag = rawScope.trim().toLowerCase() === 'export';
+  if (!isExportScopeFlag && !VALID_SCOPES.has(rawScope as BridgeScope)) {
     return emitError(`不支持的作用域 --scope=${rawScope}`, CLI_EXIT_CODES.INVALID_ARGS, {
       errorCode: 'INVALID_ARGS',
     });
   }
-  const scope = rawScope as BridgeScope;
+  // `--scope export` 语法糖固定收窄为只读 `read` + 请求导图能力（永不授予写库权限，仍须命中服务端 allowExport 策略）
+  const scope: BridgeScope = isExportScopeFlag ? 'read' : (rawScope as BridgeScope);
+  const allowExportFlag: boolean | undefined = flags.has('allow-export')
+    ? hasBoolFlag(flags, 'allow-export')
+    : isExportScopeFlag
+      ? true
+      : undefined;
 
   const clientId = getStringFlag(flags, 'client') ?? 'lm-cli';
   const batchIdFlag = getStringFlag(flags, 'batch') ?? getStringFlag(flags, 'batch-id');
@@ -588,6 +623,7 @@ export const runCli = async (
         allConfigs = generateAllClientConfigs({
           transport: transportRaw,
           scopePreset: scope,
+          ...(allowExportFlag !== undefined ? { allowExport: allowExportFlag } : {}),
           group,
           cliEntryPath,
           bridgeUrl,
@@ -627,6 +663,7 @@ export const runCli = async (
         clientId: targetClient as ExternalClientId,
         transport: transportRaw,
         scopePreset: scope,
+        ...(allowExportFlag !== undefined ? { allowExport: allowExportFlag } : {}),
         group,
         cliEntryPath,
         bridgeUrl,
@@ -692,6 +729,7 @@ export const runCli = async (
           context: {
             clientId,
             scope,
+            ...(allowExportFlag !== undefined ? { allowExport: allowExportFlag } : {}),
             group,
             dryRun,
             ...(batchIdFlag ? { batchId: batchIdFlag } : {}),
@@ -700,6 +738,7 @@ export const runCli = async (
         fetchFn,
         clientId,
         scope,
+        ...(allowExportFlag !== undefined ? { allowExport: allowExportFlag } : {}),
       });
     } catch (error) {
       return emitError(
@@ -1121,6 +1160,66 @@ export const runCli = async (
 
     return emitError(`未知 notes 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
       errorCode: 'INVALID_ARGS',
+    });
+  }
+
+  if (primary === 'summary') {
+    const sub = positionals[1];
+    if (sub === 'payload') {
+      const flagErr = validateCommandFlags('summary payload');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'export') {
+      const flagErr = validateCommandFlags('summary export');
+      if (flagErr !== null) return flagErr;
+    } else {
+      return emitError(`未知 summary 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+
+    const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
+    if (!parsedArgs.ok) {
+      return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+
+    const template =
+      getStringFlag(flags, 'template')
+      ?? (typeof parsedArgs.value.template === 'string' ? parsedArgs.value.template : undefined)
+      ?? 'daily';
+    if (!['daily', 'weekly', 'monthly', 'range'].includes(template)) {
+      return emitError(
+        `不支持的总结模板 --template=${template}（可选：daily / weekly / monthly / range）`,
+        CLI_EXIT_CODES.INVALID_ARGS,
+        { errorCode: 'INVALID_ARGS' },
+      );
+    }
+
+    const date = getStringFlag(flags, 'date');
+    const startDate = getStringFlag(flags, 'start-date');
+    const endDate = getStringFlag(flags, 'end-date');
+
+    const baseArgs: Record<string, unknown> = {
+      ...parsedArgs.value,
+      template,
+      ...(date ? { date } : {}),
+      ...(startDate ? { startDate } : {}),
+      ...(endDate ? { endDate } : {}),
+    };
+
+    if (sub === 'payload') {
+      return executeBridgeTool('summary.get_export_payload', baseArgs);
+    }
+
+    const theme = getStringFlag(flags, 'theme');
+    const colorMode = getStringFlag(flags, 'color-mode');
+    const fileNamePrefix = getStringFlag(flags, 'file-name-prefix');
+    return executeBridgeTool('summary.export_image', {
+      ...baseArgs,
+      ...(theme ? { theme } : {}),
+      ...(colorMode ? { colorMode } : {}),
+      ...(fileNamePrefix ? { fileNamePrefix } : {}),
     });
   }
 

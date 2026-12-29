@@ -237,4 +237,29 @@ describe('clientConfigs', () => {
       }),
     ).toThrow(/回环/);
   });
+
+  it('includes independent export scope guidance in notes and optional X-LM-Export-Scope HTTP header', () => {
+    const defaultSnippet = generateClientConfig({
+      clientId: 'claude',
+      transport: 'http',
+      scopePreset: 'read',
+      bridgeUrl: 'http://127.0.0.1:43120/mcp',
+      bearerToken: 'tok-default',
+    });
+    expect(defaultSnippet.allowExport).toBeUndefined();
+    expect(defaultSnippet.content).not.toContain('X-LM-Export-Scope');
+    expect((defaultSnippet.notes ?? []).join('\n')).toContain('允许导出总结图');
+
+    const exportEnabledSnippet = generateClientConfig({
+      clientId: 'codex',
+      transport: 'http',
+      scopePreset: 'read',
+      allowExport: true,
+      bridgeUrl: 'http://127.0.0.1:43120/mcp',
+      bearerToken: 'tok-exp',
+    });
+    expect(exportEnabledSnippet.allowExport).toBe(true);
+    expect(exportEnabledSnippet.content).toContain('"X-LM-Export-Scope" = "1"');
+    expect((exportEnabledSnippet.notes ?? []).join('\n')).toContain('不锁定桌面端');
+  });
 });

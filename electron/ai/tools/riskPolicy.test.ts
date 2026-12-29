@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyWriteRisk,
   hasExplicitTierCFlagDeep,
+  isLocalRecordsReadBlocked,
+  isLocalRecordsReadTool,
   isWellnessWriteBlocked,
   isWellnessWriteTool,
+  READ_ONLY_EXACT_TOOLS,
+  resolveSummaryExportRiskTier,
   splitMixedRiskSettingsPatch,
 } from './riskPolicy';
 
@@ -148,6 +152,62 @@ describe('riskPolicy (single authoritative risk classifier)', () => {
         expect(isWellnessWriteTool(nonWellness)).toBe(false);
         expect(isWellnessWriteBlocked(nonWellness, { ai: { allowWellnessWrites: false } })).toBe(false);
       }
+    });
+  });
+
+  describe('summary export tools & resolveSummaryExportRiskTier', () => {
+    it('registers summary.get_export_payload as read-only and gates both summary tools under allowLocalRecordsRead', () => {
+      expect(READ_ONLY_EXACT_TOOLS.has('summary.get_export_payload')).toBe(true);
+      expect(classifyWriteRisk({ toolName: 'summary.get_export_payload' })).toBe('read');
+      expect(classifyWriteRisk({ toolName: 'summary.export_image' })).toBe('tier_a');
+      expect(
+        classifyWriteRisk({ toolName: 'summary.export_image', args: { requireConfirmation: true } }),
+      ).toBe('tier_b');
+      expect(
+        classifyWriteRisk({ toolName: 'summary.export_image', autoLowRiskWrites: false }),
+      ).toBe('tier_b');
+      expect(
+        classifyWriteRisk({ toolName: 'summary.export_image', args: { hardDelete: true } }),
+      ).toBe('tier_c');
+
+      for (const toolName of ['summary.get_export_payload', 'summary.export_image']) {
+        expect(isLocalRecordsReadTool(toolName)).toBe(true);
+        expect(isLocalRecordsReadBlocked(toolName, { ai: { allowLocalRecordsRead: false } })).toBe(true);
+        expect(isLocalRecordsReadBlocked(toolName, { ai: { allowLocalRecordsRead: true } })).toBe(false);
+      }
+    });
+
+    it('enforces User Decision 2 dynamically for Tier A vs Tier B summary export', () => {
+      // Valid exportPath + non-incognito + autoLowRiskWrites !== false + not requireConfirmation -> Tier A
+      expect(
+        resolveSummaryExportRiskTier({
+          hasValidExportPath: true,
+          incognito: false,
+          autoLowRiskWrites: true,
+          requireConfirmation: false,
+          isProactiveSuggestion: false,
+        }),
+      ).toBe('tier_a');
+      expect(resolveSummaryExportRiskTier({ hasValidExportPath: true })).toBe('tier_a');
+
+      // Missing/invalid exportPath -> Tier B
+      expect(resolveSummaryExportRiskTier({ hasValidExportPath: false })).toBe('tier_b');
+      // Incognito -> Tier B
+      expect(
+        resolveSummaryExportRiskTier({ hasValidExportPath: true, incognito: true }),
+      ).toBe('tier_b');
+      // autoLowRiskWrites === false -> Tier B
+      expect(
+        resolveSummaryExportRiskTier({ hasValidExportPath: true, autoLowRiskWrites: false }),
+      ).toBe('tier_b');
+      // requireConfirmation === true -> Tier B
+      expect(
+        resolveSummaryExportRiskTier({ hasValidExportPath: true, requireConfirmation: true }),
+      ).toBe('tier_b');
+      // proactive suggestion -> Tier B
+      expect(
+        resolveSummaryExportRiskTier({ hasValidExportPath: true, isProactiveSuggestion: true }),
+      ).toBe('tier_b');
     });
   });
 });

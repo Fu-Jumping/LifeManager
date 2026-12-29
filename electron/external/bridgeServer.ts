@@ -26,6 +26,7 @@ import {
   isAllowedLoopbackHost,
   isForbiddenBrowserOrigin,
   narrowBridgeScope,
+  narrowExportScope,
   type BridgeAuthManager,
   type BridgeAuthSuccess,
 } from './bridgeAuth';
@@ -41,7 +42,7 @@ import {
   writeBridgeDiscoveryFile,
 } from './discovery';
 import { isInternalOnlyToolName, resolveInternalToolName } from './toolNaming';
-import { classifyExternalRisk } from './riskEngine';
+import { classifyExternalRisk, classifyExternalToolAccess } from './riskEngine';
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -53,6 +54,7 @@ export const defaultClassifyToolRisk = (
 export interface BridgeMcpRequestContext {
   clientId: ExternalClientId | string;
   scope: BridgeScope;
+  allowExport?: boolean;
   allowedGroups?: McpToolDomainGroup[];
   tokenType?: 'master' | 'scoped';
 }
@@ -85,6 +87,7 @@ export interface ExternalBridgeServerDeps {
     toolName: string,
     args: Record<string, unknown>,
   ) => ExternalRiskLevel;
+  isInternalOnlyTool?: (toolName: string) => boolean;
   resolveToolName?: (rawToolName: string) => string;
   onActivity?: (info: {
     method: string;
@@ -237,7 +240,7 @@ function applyTrustedCorsHeaders(
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, X-Lifemanager-Client, X-LM-Client-Id, X-LM-Scope, X-LM-Request-Id, Mcp-Session-Id, MCP-Protocol-Version',
+      'Authorization, Content-Type, X-Lifemanager-Client, X-LM-Client-Id, X-LM-Scope, X-LM-Export-Scope, X-LM-Request-Id, Mcp-Session-Id, MCP-Protocol-Version',
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
@@ -285,6 +288,7 @@ function extractBodyContext(
 interface ValidatedToolBodyContext {
   clientId?: string;
   scope?: string;
+  allowExport?: boolean;
   group?: string;
   batchId?: string;
   requestId?: string;
@@ -315,6 +319,12 @@ function extractValidatedToolContext(
       return { ok: false, errorMessage: 'context.scope must be a string.' };
     }
     validated.scope = obj.scope;
+  }
+  if (obj.allowExport !== undefined) {
+    if (typeof obj.allowExport !== 'boolean') {
+      return { ok: false, errorMessage: 'context.allowExport must be a boolean.' };
+    }
+    validated.allowExport = obj.allowExport;
   }
   if (obj.group !== undefined) {
     if (typeof obj.group !== 'string') {
@@ -364,6 +374,7 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'R3_FORBIDDEN':
     case 'SCOPE_FORBIDDEN':
     case 'SCOPE_INSUFFICIENT':
+    case 'EXPORT_SCOPE_REQUIRED':
     case 'GROUP_FORBIDDEN':
     case 'TOOL_FORBIDDEN':
     case 'CLIENT_MISMATCH':
@@ -383,6 +394,7 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'DEFERRED_WRITE_CANCELLED':
     case 'DEFERRED_WRITE_EXPIRED':
     case 'NO_DEFERRED_WRITE_PENDING':
+    case 'FOCUS_LOCK_ACTIVE':
     case 'POST_BATCH_CONFLICT':
     case 'version_conflict':
     case 'conflict':
@@ -476,12 +488,14 @@ export function createExternalBridgeServer(
       return {
         ...baseAuth,
         scope: narrowedScope,
+        allowExport: baseAuth.allowExport && rechecked.allowExport,
         allowedGroups: mergedAllowedGroups,
       };
     }
     return {
       ...rechecked,
       scope: narrowedScope,
+      allowExport: rechecked.allowExport,
       allowedGroups: mergedAllowedGroups,
     };
   };
@@ -746,8 +760,11 @@ function applyFocusLockCorsHeaders(
         req.headers,
         validatedContext.scope,
       );
+      const effectiveAllowExport =
+        narrowExportScope(resolvedAuth.allowExport, req.headers['x-lm-export-scope'])
+        && validatedContext.allowExport !== false;
 
-      if (isInternalOnlyToolName(toolName)) {
+      if (isInternalOnlyToolName(toolName) || deps.isInternalOnlyTool?.(toolName) === true) {
         sendJson(res, 403, {
           ok: false,
           toolName,
@@ -769,6 +786,20 @@ function applyFocusLockCorsHeaders(
           undoAvailable: false,
           errorCode: 'R3_FORBIDDEN',
           errorMessage: `Tool "${toolName}" is permanently blocked by R3 policy.`,
+        });
+        return;
+      }
+
+      const requiresExportScope = classifyExternalToolAccess({ toolName, args }).requiresExportScope;
+      if (requiresExportScope && !effectiveAllowExport) {
+        sendJson(res, 403, {
+          ok: false,
+          toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'EXPORT_SCOPE_REQUIRED',
+          errorMessage:
+            '当前外部客户端未开启「允许导出总结图」权限（EXPORT_SCOPE_REQUIRED），请在应用内外部桌面 AI 协同中心显式开启后重试',
         });
         return;
       }
@@ -841,6 +872,7 @@ function applyFocusLockCorsHeaders(
           clientId: resolvedAuth.clientId,
           // Never allow request headers or body to escalate scope above token/policy scope.
           scope: effectiveScope,
+          allowExport: effectiveAllowExport,
           ...(requestedGroup ? { group: requestedGroup } : {}),
           ...(resolvedAuth.allowedGroups !== undefined
             ? { allowedGroups: resolvedAuth.allowedGroups }
@@ -1054,6 +1086,7 @@ function applyFocusLockCorsHeaders(
       await deps.mcpHandler(req, res, {
         clientId: auth.clientId,
         scope: effectiveScope,
+        allowExport: auth.allowExport,
         allowedGroups: auth.allowedGroups,
         tokenType: auth.tokenType,
       });

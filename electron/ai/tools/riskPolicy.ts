@@ -43,6 +43,9 @@ export const LOCAL_RECORDS_READ_TOOLS = new Set<string>([
   'notes.search',
   'notes.read',
   'notes.meta_get',
+  // 总结数据聚合与总结图导出依赖本机个人记录，同样受 allowLocalRecordsRead 管控。
+  'summary.get_export_payload',
+  'summary.export_image',
 ]);
 
 export const LOCAL_RECORDS_READ_BLOCKED_MESSAGE =
@@ -118,6 +121,7 @@ export const READ_ONLY_EXACT_TOOLS = new Set<string>([
   'settings.get_public',
   'skills.load',
   'skills.read_reference',
+  'summary.get_export_payload',
   'taskOccurrences.list',
   'tools.load_extra',
   'web.search',
@@ -152,6 +156,7 @@ const TIER_A_EXACT_TOOLS = new Set<string>([
   'sleep.upsert',
   'sleep.batch_upsert',
   'settings.update_public',
+  'summary.export_image',
   'memory.save_fact',
   'memory.save_commitment',
   'memory.consolidate',
@@ -507,6 +512,35 @@ export const splitMixedRiskSettingsPatch = (
       },
     },
   };
+};
+
+export interface ResolveSummaryExportRiskTierInput {
+  hasValidExportPath: boolean;
+  incognito?: boolean;
+  autoLowRiskWrites?: boolean;
+  requireConfirmation?: boolean;
+  isProactiveSuggestion?: boolean;
+}
+
+/**
+ * 内部 AI 代导出总结图动态风险分级（严格执行用户拍板规则 2）：
+ * - 仅当 `exportPath` 已配置且合法、非无痕会话、`autoLowRiskWrites !== false`、
+ *   未显式传 `requireConfirmation: true` 且非主动建议时，走 Tier A 自动执行；
+ * - 否则一律走 Tier B 待确认审批卡。
+ */
+export const resolveSummaryExportRiskTier = (
+  input: ResolveSummaryExportRiskTierInput,
+): 'tier_a' | 'tier_b' => {
+  if (
+    input.hasValidExportPath === true
+    && input.incognito !== true
+    && input.autoLowRiskWrites !== false
+    && input.requireConfirmation !== true
+    && input.isProactiveSuggestion !== true
+  ) {
+    return 'tier_a';
+  }
+  return 'tier_b';
 };
 
 /**

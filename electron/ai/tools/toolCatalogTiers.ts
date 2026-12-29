@@ -3,7 +3,7 @@
  *
  * 设计目标：
  * - `toolBus` 完整保留全部 95+ 规范工具（供外部 MCP/CLI、全工具撤销、OCC 与只读护栏零损复用）；
- * - 面向大模型的单步请求默认只挂载高频 Core 工具集（42 个，大幅削减 Schema 词元噪音），
+ * - 面向大模型的单步请求默认只挂载高频 Core 工具集（44 个，大幅削减 Schema 词元噪音），
  *   低频管理/恢复/实时计时器控制等工具按领域打包，模型需要时调用 `tools.load_extra({ domains })` 按需挂载。
  */
 
@@ -152,6 +152,7 @@ export const CORE_LLM_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'memory.search',
   'profile.get',
   'settings.get_public',
+  'summary.get_export_payload',
   // 分析、约定、联网、技能与按需发现（7）
   'planning.get_energy_budget',
   'patterns.correlate',
@@ -186,6 +187,7 @@ export const CORE_LLM_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'memory.forget',
   'profile.propose_update',
   'settings.update_public',
+  'summary.export_image',
 ]);
 
 export const getToolsForExtraDomains = (

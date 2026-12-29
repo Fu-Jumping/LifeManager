@@ -35,6 +35,8 @@ export type PreOpSnapshotHook = (
 export interface BridgeToolExecutionContext {
   clientId: ExternalClientId | string;
   scope: BridgeScope;
+  /** 独立导图权限（export scope，正交于 DB 写权限，默认 false）。 */
+  allowExport?: boolean;
   batchId?: string;
   dryRun?: boolean;
   group?: McpToolDomainGroup;
@@ -144,6 +146,7 @@ const CORE_DOMAIN_PREFIXES = [
   'countdown.',
   'planning.',
   'patterns.',
+  'summary.',
 ] as const;
 
 const NOTES_DOMAIN_PREFIXES = ['notes.'] as const;

@@ -1,6 +1,7 @@
 import type {
   AgentActiveViewContext,
   AgentExpectedVersion,
+  AgentExportArtifact,
   AgentPendingActionDraft,
   AgentToolRiskTier,
 } from '../../../src/types/aiAgent';
@@ -47,6 +48,8 @@ export interface AgentToolContext {
   bypassHitlWithSnapshot?: boolean;
   externalClientId?: string;
   externalBatchId?: string;
+  /** 外部调用方独立导图权限（export scope，正交于 DB 写权限）。 */
+  externalAllowExport?: boolean;
   /** 审批恢复或并发保护时随上下文传入的乐观锁版本清单（取代闭包 Map）。 */
   expectedVersions?: readonly AgentExpectedVersion[];
   /** 调用级幂等键（取代闭包 Map）。 */
@@ -64,6 +67,7 @@ export type AgentToolExecutionOutcome =
       summary: string;
       undoToken?: string;
       mutatedCollections?: string[];
+      exportArtifact?: AgentExportArtifact;
     }
   | {
       kind: 'needs_approval';
@@ -74,6 +78,7 @@ export type AgentToolExecutionOutcome =
       code: AgentToolBlockedCode;
       message: string;
       recoverable?: boolean;
+      details?: Record<string, unknown>;
     };
 
 export type AgentToolValidationResult =

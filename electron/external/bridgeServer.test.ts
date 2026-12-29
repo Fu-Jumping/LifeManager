@@ -1542,4 +1542,71 @@ describe('createHeadlessBridgeLifecycle', () => {
       await server.stop();
     }
   });
+
+  it('allows body-claimed client allowExport when header X-LM-Client-Id is absent, while intersecting dual clientIds', async () => {
+    const executor = createStubExecutor();
+    const authManager = createBridgeAuthManager({
+      initialPolicies: {
+        codex: { enabled: true, scope: 'read', allowExport: true },
+        claude: { enabled: true, scope: 'read', allowExport: false },
+      },
+    });
+    const server = createExternalBridgeServer({
+      userDataDir: makeTempDir(),
+      port: 0,
+      mode: 'gui',
+      authManager,
+      executor,
+    });
+    const started = await server.start();
+
+    try {
+      // 1. master token + 无 X-LM-Client-Id + body context.clientId='codex'（allowExport=true）-> 放行
+      const bodyOnlyRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          toolName: 'summary.export_image',
+          args: { template: 'daily', date: '2026-12-25' },
+          context: { clientId: 'codex' },
+        }),
+      });
+      expect(bodyOnlyRes.statusCode).toBe(200);
+      expect(JSON.parse(bodyOnlyRes.body)).toMatchObject({ ok: true, toolName: 'summary.export_image' });
+      const lastCallArg = vi.mocked(executor.executeTool).mock.calls.at(-1)?.[0];
+      expect(lastCallArg?.context.clientId).toBe('codex');
+      expect(lastCallArg?.context.allowExport).toBe(true);
+
+      // 2. master token + 双不同 clientId（header=codex allowExport=true, body=claude allowExport=false）-> 交集收窄拒绝
+      const dualRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'codex',
+        },
+        body: JSON.stringify({
+          toolName: 'summary.export_image',
+          args: { template: 'daily', date: '2026-12-25' },
+          context: { clientId: 'claude' },
+        }),
+      });
+      expect(dualRes.statusCode).toBe(403);
+      expect(JSON.parse(dualRes.body)).toMatchObject({
+        ok: false,
+        errorCode: 'EXPORT_SCOPE_REQUIRED',
+      });
+    } finally {
+      await server.stop();
+    }
+  });
 });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
-const AUXILIARY_QUERY_KEYS = ['notes-export', 'focusFloating', 'focusLockOverlay'] as const;
+const AUXILIARY_QUERY_KEYS = ['notes-export', 'summary-export', 'focusFloating', 'focusLockOverlay'] as const;
 const EXTERNAL_OPEN_DEDUP_WINDOW_MS = 1000;
 const EXTERNAL_OPEN_BURST_WINDOW_MS = 2000;
 const EXTERNAL_OPEN_MAX_BURST = 5;

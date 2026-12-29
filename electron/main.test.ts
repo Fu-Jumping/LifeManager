@@ -92,6 +92,7 @@ const dialogMock = {
 const shellMock = {
   openPath: vi.fn(async () => ''),
   openExternal: vi.fn(async () => {}),
+  showItemInFolder: vi.fn(),
 };
 
 const nativeImageMock = {
@@ -586,11 +587,16 @@ vi.mock('./mediaAccess', async (importOriginal) => {
   };
 });
 
-vi.mock('./saveImage', () => ({
-  saveImageToDefaultPath: vi.fn(),
-  saveImageToDialogPath: vi.fn(),
-  writeBase64ImageFile: vi.fn(),
-}));
+vi.mock('./saveImage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./saveImage')>();
+  return {
+    MAX_SAVE_IMAGE_BASE64_LENGTH: actual.MAX_SAVE_IMAGE_BASE64_LENGTH,
+    validateExportDirectory: vi.fn(actual.validateExportDirectory),
+    saveImageToDefaultPath: vi.fn(),
+    saveImageToDialogPath: vi.fn(),
+    writeBase64ImageFile: vi.fn(),
+  };
+});
 
 const originalArgv = [...process.argv];
 
@@ -3376,6 +3382,73 @@ describe('main window bootstrap', () => {
     expect(deniedRes.status).toBe(403);
     expect(deniedRes.headers.get('Vary')).toBe('Origin');
     expect(deniedRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // 4. RC-10: Packaged file:// origin ('file://' and 'null') both receive ACAO; dev origin rejected when packaged
+    const prevPackaged = appMock.isPackaged;
+    appMock.isPackaged = true;
+    try {
+      const fileOriginRes = await protocolHandler!({
+        url: 'lifemanager-file:///sample.png',
+        headers: new Headers({ Origin: 'file://' }),
+      });
+      expect(fileOriginRes.status).toBe(200);
+      expect(fileOriginRes.headers.get('Access-Control-Allow-Origin')).toBe('file://');
+
+      const nullOriginRes = await protocolHandler!({
+        url: 'lifemanager-file:///sample.png',
+        headers: new Headers({ Origin: 'null' }),
+      });
+      expect(nullOriginRes.status).toBe(200);
+      expect(nullOriginRes.headers.get('Access-Control-Allow-Origin')).toBe('null');
+
+      const packagedDevOriginRes = await protocolHandler!({
+        url: 'lifemanager-file:///sample.png',
+        headers: new Headers({ Origin: 'http://localhost:5173' }),
+      });
+      expect(packagedDevOriginRes.status).toBe(200);
+      expect(packagedDevOriginRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    } finally {
+      appMock.isPackaged = prevPackaged;
+    }
+
+    // 5. RC-07 & RC-11: dialog:save-image returns structured PAYLOAD_TOO_LARGE, and dialog:validate-export-dir validates drive root vs writable folder
+    const saveImageHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'dialog:save-image')?.[1] as
+      | ((event: unknown, payload: unknown) => Promise<Record<string, unknown>>)
+      | undefined;
+    const validateDirHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'dialog:validate-export-dir')?.[1] as
+      | ((event: unknown, dirPath: unknown) => Promise<Record<string, unknown>>)
+      | undefined;
+    expect(saveImageHandler).toBeTypeOf('function');
+    expect(validateDirHandler).toBeTypeOf('function');
+
+    const oversizedPayload = 'data:image/png;base64,' + 'A'.repeat(70 * 1024 * 1024 + 16);
+    const oversizedRes = await saveImageHandler!(mainEvent(), {
+      data: oversizedPayload,
+      fileName: 'huge.png',
+    });
+    expect(oversizedRes).toMatchObject({
+      canceled: true,
+      success: false,
+      errorCode: 'PAYLOAD_TOO_LARGE',
+    });
+
+    const driveRootRes = await validateDirHandler!(mainEvent(), 'D:\\');
+    expect(driveRootRes).toMatchObject({
+      valid: false,
+      errorCode: 'INVALID_EXPORT_DIR',
+      errorMessage: expect.stringMatching(/磁盘根目录/),
+    });
+
+    const okExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-validate-export-dir-'));
+    try {
+      const okRes = await validateDirHandler!(mainEvent(), okExportDir);
+      expect(okRes).toEqual({
+        valid: true,
+        normalizedPath: path.resolve(okExportDir),
+      });
+    } finally {
+      fs.rmSync(okExportDir, { recursive: true, force: true });
+    }
   });
 
   it('T04-04: validates backup defaultDir before packaging and falls back to Save-As when missing, non-dir, or unwritable', async () => {
@@ -4283,7 +4356,14 @@ describe('main window bootstrap', () => {
     BrowserWindowMock.fromWebContents.mockReturnValue(mainWin);
     await expect(mediaSelectHandler!(mainEv, { kind: 'audio', mode: 'files' })).rejects.toThrow(/离屏锁屏/);
     await expect(selectDirHandler!(mainEv, {})).rejects.toThrow(/离屏锁屏/);
-    await expect(saveImageHandler!(mainEv, { data: 'data:image/png;base64,AA==', fileName: 'a.png' })).rejects.toThrow(/离屏锁屏/);
+    await expect(
+      saveImageHandler!(mainEv, { data: 'data:image/png;base64,AA==', fileName: 'a.png' }),
+    ).resolves.toMatchObject({
+      canceled: true,
+      success: false,
+      errorCode: 'FOCUS_LOCKED',
+      errorMessage: expect.stringMatching(/离屏锁屏/),
+    });
 
     const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
       | ((event: unknown) => Promise<boolean>)
@@ -4478,5 +4558,112 @@ describe('main window bootstrap', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
       vi.doMock('./features', () => ({ UPDATES_ENABLED: false }));
     }
+  });
+
+  it('Wave 3A: wires ai:open-export-artifact / ai:reveal-export-artifact whitelist IPC (tamper & focus-lock guards) and external-agent:update-client-policy allowExport', async () => {
+    const mainMod = await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const mainEv = mainEvent(mainWin);
+
+    const openArtifactHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'ai:open-export-artifact',
+    )?.[1] as ((e: unknown, artifactId: unknown) => Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }>) | undefined;
+    const revealArtifactHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'ai:reveal-export-artifact',
+    )?.[1] as ((e: unknown, artifactId: unknown) => Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }>) | undefined;
+    const updatePolicyHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'external-agent:update-client-policy',
+    )?.[1] as ((e: unknown, clientId: unknown, patch: unknown) => { allowExport?: boolean }) | undefined;
+
+    expect(openArtifactHandler).toBeTypeOf('function');
+    expect(revealArtifactHandler).toBeTypeOf('function');
+    expect(updatePolicyHandler).toBeTypeOf('function');
+
+    // 1. Non-main-window sender rejected
+    const foreignEv = { sender: { id: 999999, getURL: () => 'https://evil.example/' } };
+    await expect(openArtifactHandler!(foreignEv, 'exp_1')).rejects.toThrow();
+    await expect(revealArtifactHandler!(foreignEv, 'exp_1')).rejects.toThrow();
+
+    // 2. Register a real PNG file in export-artifacts-registry.json inside currentUserDataDir
+    const exportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-main-exp-art-'));
+    try {
+      const pngBytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      );
+      const pngPath = path.join(exportDir, 'daily_2026-12-25.png');
+      fs.writeFileSync(pngPath, pngBytes);
+      const { createHash } = await import('node:crypto');
+      const sha256 = createHash('sha256').update(pngBytes).digest('hex');
+      fs.writeFileSync(
+        path.join(currentUserDataDir, 'export-artifacts-registry.json'),
+        JSON.stringify({
+          version: 1,
+          entries: [
+            {
+              artifactId: 'exp_live_main_1',
+              filePath: pngPath,
+              sha256,
+              byteSize: pngBytes.byteLength,
+              createdAt: '2026-12-25T19:00:00.000Z',
+            },
+          ],
+        }),
+      );
+
+      shellMock.openPath.mockClear();
+      shellMock.showItemInFolder.mockClear();
+
+      // 2a. Rejects arbitrary path or invalid id
+      const badPathRes = await openArtifactHandler!(mainEv, pngPath);
+      expect(badPathRes.ok).toBe(false);
+      expect(badPathRes.errorCode).toBe('NOT_FOUND');
+      expect(shellMock.openPath).not.toHaveBeenCalled();
+
+      const emptyIdRes = await openArtifactHandler!(mainEv, '');
+      expect(emptyIdRes.ok).toBe(false);
+      expect(emptyIdRes.errorCode).toBe('INVALID_ARTIFACT_ID');
+
+      // 2b. Opens and reveals verified registered PNG
+      const openOk = await openArtifactHandler!(mainEv, 'exp_live_main_1');
+      expect(openOk.ok).toBe(true);
+      expect(shellMock.openPath).toHaveBeenCalledWith(fs.realpathSync(pngPath));
+
+      const revealOk = await revealArtifactHandler!(mainEv, 'exp_live_main_1');
+      expect(revealOk.ok).toBe(true);
+      expect(shellMock.showItemInFolder).toHaveBeenCalledWith(fs.realpathSync(pngPath));
+
+      // 2c. Rejects tampered file on disk
+      fs.writeFileSync(pngPath, Buffer.concat([pngBytes, Buffer.from([0xde, 0xad])]));
+      const tamperedRes = await openArtifactHandler!(mainEv, 'exp_live_main_1');
+      expect(tamperedRes.ok).toBe(false);
+      expect(['SIZE_MISMATCH', 'HASH_MISMATCH']).toContain(tamperedRes.errorCode);
+      expect(shellMock.openPath).toHaveBeenCalledTimes(1);
+
+      // 2d. Blocks under offscreen focus lock via handleExportArtifactIpcAction
+      const lockedRes = await mainMod.handleExportArtifactIpcAction({
+        action: 'open',
+        artifactId: 'exp_live_main_1',
+        checkFocusLockAllowed: () => ({ allowed: false, reason: '离屏锁屏期间禁止打开外部文件' }),
+        registry: { verifyFileMatchesArtifact: vi.fn() },
+        getUserDataDir: () => currentUserDataDir,
+        openPath: shellMock.openPath,
+        showItemInFolder: shellMock.showItemInFolder,
+      });
+      expect(lockedRes.ok).toBe(false);
+      expect(lockedRes.errorCode).toBe('FOCUS_LOCKED');
+    } finally {
+      fs.rmSync(exportDir, { recursive: true, force: true });
+    }
+
+    // 3. external-agent:update-client-policy validates & persists allowExport
+    const enabledPolicy = updatePolicyHandler!(mainEv, 'claude', { allowExport: true });
+    expect(enabledPolicy.allowExport).toBe(true);
+    const disabledPolicy = updatePolicyHandler!(mainEv, 'claude', { allowExport: false });
+    expect(disabledPolicy.allowExport).toBe(false);
+    expect(() => updatePolicyHandler!(mainEv, 'claude', { allowExport: 'yes' })).toThrow(/allowExport/);
   });
 });

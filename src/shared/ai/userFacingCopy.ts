@@ -27,6 +27,7 @@ export const COLLECTION_LABELS: Readonly<Record<string, string>> = {
   reflectionLetters: '每周回顾信',
   settings: '应用设置',
   aiChatMessages: '对话历史',
+  exportArtifacts: '导出的总结图片',
 };
 
 export const SKILL_DISPLAY_LABELS: Readonly<Record<string, string>> = {
@@ -562,6 +563,17 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     progress: '正在更新应用基础设置…',
     done: '更新了应用基础设置',
     pending: '准备好了更新应用设置确认卡片',
+  },
+  'summary.get_export_payload': {
+    label: '整理总结数据',
+    progress: '正在整理对应周期的总结数据…',
+    done: '整理了对应周期的总结数据',
+  },
+  'summary.export_image': {
+    label: '导出总结图片',
+    progress: '正在渲染并导出总结图片…',
+    done: '导出了总结图片',
+    pending: '准备好了导出总结图片确认卡片',
   },
 
   // 高风险禁止类守卫操作

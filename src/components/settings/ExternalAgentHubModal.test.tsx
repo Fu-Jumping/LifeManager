@@ -1039,4 +1039,53 @@ describe('ExternalAgentHubModal', () => {
       window.removeEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, onUndone as EventListener);
     }
   });
+
+  it('toggles per-client allowExport switch via DSSwitch, persists allowExport, and rolls back on failure', async () => {
+    const updatePolicyMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...createPolicies().claude,
+        allowExport: true,
+        updatedAt: '2026-12-25T10:00:00.000Z',
+      })
+      .mockRejectedValueOnce(new Error('保存失败'));
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus()),
+        externalAgentListAuditBatches: vi.fn(async () => createBatches()),
+        externalAgentUpdateClientPolicy: updatePolicyMock,
+      },
+    });
+
+    render(<ExternalAgentHubModal open onClose={vi.fn()} />);
+
+    const claudeExportSwitch = await screen.findByRole('switch', {
+      name: 'Claude 允许导出总结图开关',
+    });
+    const workbuddyExportSwitch = screen.getByRole('switch', {
+      name: 'WorkBuddy 允许导出总结图开关',
+    });
+
+    // Default off, and disabled client disables export switch too
+    expect(claudeExportSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(workbuddyExportSwitch).toBeDisabled();
+    expect(screen.getAllByText('仅写入受管导出目录，不锁定桌面端').length).toBeGreaterThanOrEqual(1);
+
+    // Toggle on -> calls updatePolicy with { allowExport: true }
+    fireEvent.click(claudeExportSwitch);
+    await waitFor(() => {
+      expect(updatePolicyMock).toHaveBeenCalledWith('claude', { allowExport: true });
+      expect(claudeExportSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+
+    // Toggle off fails -> rolls back to true and shows alert
+    fireEvent.click(claudeExportSwitch);
+    await waitFor(() => {
+      expect(updatePolicyMock).toHaveBeenCalledWith('claude', { allowExport: false });
+      expect(claudeExportSwitch).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+  });
 });

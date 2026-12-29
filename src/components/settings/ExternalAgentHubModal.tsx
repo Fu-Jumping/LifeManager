@@ -3,6 +3,7 @@ import {
   EXTERNAL_CLIENT_IDS,
   EXTERNAL_CLIENT_META,
   type BatchUndoRecord,
+  type BridgeClientPolicy,
   type BridgeScope,
   type ExternalAgentLeaseMode,
   type ExternalBridgeStatusSnapshot,
@@ -140,6 +141,15 @@ const formatDomains = (collections: string[], affectedPaths: string[]): string =
   }
   return labels.length > 0 ? labels.join(' · ') : '暂无影响范围';
 };
+
+type ExternalAgentPolicyPatch = Partial<
+  Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>
+>;
+
+type ExternalAgentUpdatePolicyFn = (
+  clientId: ExternalClientId,
+  patch: ExternalAgentPolicyPatch,
+) => Promise<BridgeClientPolicy>;
 
 const isPostBatchConflict = (
   result: { ok?: boolean; conflict?: boolean; errorCode?: string } | null | undefined,
@@ -336,7 +346,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const handleToggleClient = async (clientId: ExternalClientId, enabled: boolean) => {
     const policyKey = `policy:${clientId}`;
     const scopeKey = `scope:${clientId}`;
-    if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
+    const exportKey = `export:${clientId}`;
+    if (
+      busyActionsRef.current.has(policyKey)
+      || busyActionsRef.current.has(scopeKey)
+      || busyActionsRef.current.has(exportKey)
+    ) {
+      return;
+    }
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
     if (!api?.externalAgentUpdateClientPolicy) {
@@ -409,7 +426,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const handleScopeChange = async (clientId: ExternalClientId, scope: BridgeScope) => {
     const policyKey = `policy:${clientId}`;
     const scopeKey = `scope:${clientId}`;
-    if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
+    const exportKey = `export:${clientId}`;
+    if (
+      busyActionsRef.current.has(policyKey)
+      || busyActionsRef.current.has(scopeKey)
+      || busyActionsRef.current.has(exportKey)
+    ) {
+      return;
+    }
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
     if (!api?.externalAgentUpdateClientPolicy) {
@@ -476,6 +500,89 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       });
     } finally {
       setBusyFlag(scopeKey, false);
+    }
+  };
+
+  const handleToggleAllowExport = async (clientId: ExternalClientId, allowExport: boolean) => {
+    const policyKey = `policy:${clientId}`;
+    const scopeKey = `scope:${clientId}`;
+    const exportKey = `export:${clientId}`;
+    if (
+      busyActionsRef.current.has(policyKey)
+      || busyActionsRef.current.has(scopeKey)
+      || busyActionsRef.current.has(exportKey)
+    ) {
+      return;
+    }
+    const api = window.electronAPI;
+    const updatePolicy = api?.externalAgentUpdateClientPolicy as
+      | ExternalAgentUpdatePolicyFn
+      | undefined;
+    const previousPolicy = status?.clientPolicies?.[clientId];
+    if (!updatePolicy) {
+      setFeedback({
+        type: 'error',
+        text: '外部协同配置接口暂不可用，未保存修改',
+      });
+      return;
+    }
+    if (!previousPolicy) {
+      setFeedback({
+        type: 'error',
+        text: '尚未获取到该客户端权限状态，请先刷新状态',
+      });
+      return;
+    }
+    setStatus((prev) => {
+      if (!prev) return prev;
+      const existing = prev.clientPolicies[clientId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        clientPolicies: {
+          ...prev.clientPolicies,
+          [clientId]: { ...existing, allowExport },
+        },
+      };
+    });
+
+    setBusyFlag(exportKey, true);
+    try {
+      const updated = await updatePolicy(clientId, { allowExport });
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              clientPolicies: {
+                ...prev.clientPolicies,
+                [clientId]: updated,
+              },
+            }
+          : prev,
+      );
+      setFeedback({
+        type: 'info',
+        text: `${EXTERNAL_CLIENT_META[clientId].shortName} 已${allowExport ? '开启' : '关闭'}导出总结图权限`,
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) => {
+        if (!prev) return prev;
+        const nextPolicies = { ...prev.clientPolicies };
+        if (previousPolicy) {
+          nextPolicies[clientId] = previousPolicy;
+        } else {
+          delete nextPolicies[clientId];
+        }
+        return { ...prev, clientPolicies: nextPolicies };
+      });
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '更新导出总结图权限失败'),
+      });
+    } finally {
+      setBusyFlag(exportKey, false);
     }
   };
 
@@ -872,7 +979,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                 const policy = status?.clientPolicies?.[clientId];
                 const policyKnown = Boolean(policy);
                 const isPolicyBusy =
-                  busyActions.has(`policy:${clientId}`) || busyActions.has(`scope:${clientId}`);
+                  busyActions.has(`policy:${clientId}`)
+                  || busyActions.has(`scope:${clientId}`)
+                  || busyActions.has(`export:${clientId}`);
                 return (
                   <div key={clientId} className="external-agent-hub__card">
                     <div className="external-agent-hub__client-row">
@@ -910,6 +1019,24 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                           onChange={(checked) => void handleToggleClient(clientId, checked)}
                         />
                       </div>
+                    </div>
+                    <div className="external-agent-hub__client-row">
+                      <div className="external-agent-hub__batch-meta">
+                        <DSTag
+                          color={policy?.allowExport ? 'green' : 'grey'}
+                          size="sm"
+                          icon="image"
+                        >
+                          允许导出总结图
+                        </DSTag>
+                        <span>仅写入受管导出目录，不锁定桌面端</span>
+                      </div>
+                      <DSSwitch
+                        checked={policy?.allowExport === true}
+                        disabled={!policyKnown || !policy?.enabled || isPolicyBusy}
+                        aria-label={`${meta.shortName} 允许导出总结图开关`}
+                        onChange={(checked) => void handleToggleAllowExport(clientId, checked)}
+                      />
                     </div>
                   </div>
                 );

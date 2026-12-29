@@ -44,6 +44,30 @@ export interface AgentExpectedVersion {
   unrefreshableReason?: 'path_denied' | 'file_too_large' | 'not_file';
 }
 
+export interface AgentExportArtifact {
+  artifactId: string;
+  template: 'daily' | 'weekly' | 'monthly' | 'range';
+  templateLabel: string;
+  rangeLabel: string;
+  fileName: string;
+  filePath: string;
+  dirDisplayPath: string;
+  width: number;
+  height: number;
+  byteSize: number;
+  thumbnailDataUrl: string;
+  createdAt: string;
+}
+
+export interface AgentExportApprovalPreview {
+  template: 'daily' | 'weekly' | 'monthly' | 'range';
+  templateLabel: string;
+  rangeLabel: string;
+  targetDir: string;
+  expectedFileName: string;
+  reason?: string;
+}
+
 export interface AgentPendingActionDraft {
   toolCallId: string;
   toolName: string;
@@ -55,6 +79,8 @@ export interface AgentPendingActionDraft {
   idempotencyKey: string;
   /** 可选自定义乐观锁令牌（如笔记目录/元信息/回收站快照），随断点持久化以支持跨重启校验。 */
   customOccToken?: string;
+  /** 总结图导出待确认审批卡只读预览信息（绝不开放任意磁盘路径编辑）。 */
+  exportPreview?: AgentExportApprovalPreview;
 }
 
 export interface AgentToolTraceItem {
@@ -67,6 +93,7 @@ export interface AgentToolTraceItem {
   argumentSummary: string;
   resultSummary?: string;
   undoToken?: string;
+  exportArtifact?: AgentExportArtifact;
   errorCode?: string;
   errorMessage?: string;
   durationMs: number;

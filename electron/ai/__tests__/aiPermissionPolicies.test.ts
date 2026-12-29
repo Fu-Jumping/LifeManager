@@ -123,6 +123,8 @@ describe('Wave 0 AI permission policies (A-18) and @ref tail context (A-19)', ()
       'notes.search': { query: '高数' },
       'notes.read': { relativePath: 'study/math.md' },
       'notes.meta_get': { relativePath: 'study/math.md' },
+      'summary.get_export_payload': { template: 'daily', date: '2026-12-25' },
+      'summary.export_image': { template: 'daily', date: '2026-12-25' },
     };
     for (const toolName of LOCAL_RECORDS_READ_TOOLS) {
       const outcome = await bus.executeToolCall(

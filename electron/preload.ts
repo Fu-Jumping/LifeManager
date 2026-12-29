@@ -47,8 +47,10 @@ import type {
   DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  ExportArtifactActionResult,
   ExternalAgentApproveDeferredWriteResult,
   ExternalAgentBatchOperationResult,
+  ExternalAgentClientConfigOptions,
   ExternalAgentRotateClientTokenResult,
   FocusFloatingElectronAPI,
   FocusLockOverlayElectronAPI,
@@ -67,6 +69,7 @@ import type {
   SaveManagedMediaBytesInput,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  SummaryExportInternalAPI,
   TempColorModeOverridePayload,
 } from '../src/types/electronApi';
 import type {
@@ -124,29 +127,44 @@ const preloadSearchParams = new URLSearchParams(
   typeof window !== 'undefined' && window.location ? window.location.search : '',
 );
 const notesExportParams = preloadSearchParams.getAll('notes-export');
+const summaryExportParams = preloadSearchParams.getAll('summary-export');
 const focusFloatingParams = preloadSearchParams.getAll('focusFloating');
 const focusLockOverlayParams = preloadSearchParams.getAll('focusLockOverlay');
 const hasAnyAuxParam =
   notesExportParams.length > 0
+  || summaryExportParams.length > 0
   || focusFloatingParams.length > 0
   || focusLockOverlayParams.length > 0;
 const isNotesExportPreload =
   notesExportParams.length === 1
   && notesExportParams[0] === '1'
+  && summaryExportParams.length === 0
+  && focusFloatingParams.length === 0
+  && focusLockOverlayParams.length === 0;
+const isSummaryExportPreload =
+  summaryExportParams.length === 1
+  && summaryExportParams[0] === '1'
+  && notesExportParams.length === 0
   && focusFloatingParams.length === 0
   && focusLockOverlayParams.length === 0;
 const isFocusFloatingPreload =
   focusFloatingParams.length === 1
   && focusFloatingParams[0] === '1'
   && notesExportParams.length === 0
+  && summaryExportParams.length === 0
   && focusLockOverlayParams.length === 0;
 const isFocusLockOverlayPreload =
   focusLockOverlayParams.length === 1
   && focusLockOverlayParams[0] === '1'
   && notesExportParams.length === 0
+  && summaryExportParams.length === 0
   && focusFloatingParams.length === 0;
 const isTamperedAuxPreload =
-  hasAnyAuxParam && !isNotesExportPreload && !isFocusFloatingPreload && !isFocusLockOverlayPreload;
+  hasAnyAuxParam
+  && !isNotesExportPreload
+  && !isSummaryExportPreload
+  && !isFocusFloatingPreload
+  && !isFocusLockOverlayPreload;
 const isFocusDebugExposed =
   (typeof process !== 'undefined'
     && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
@@ -171,6 +189,24 @@ if (isTamperedAuxPreload) {
   contextBridge.exposeInMainWorld('electronAPI', notesExportElectronAPI);
   contextBridge.exposeInMainWorld('notesAPI', notesExportNotesAPI);
   contextBridge.exposeInMainWorld('notesExportInternal', notesExportInternalAPI);
+} else if (isSummaryExportPreload) {
+  const summaryExportInternalAPI: SummaryExportInternalAPI = {
+    getJobPayload: (jobId: string) =>
+      ipcRenderer.invoke('summary-export:get-job-payload', jobId),
+    submitResult: (payload: {
+      jobId: string;
+      dataUrl: string;
+      width: number;
+      height: number;
+      thumbnailDataUrl?: string;
+    }) => ipcRenderer.send('summary-export:result', payload),
+    submitError: (payload: {
+      jobId: string;
+      errorCode: string;
+      errorMessage: string;
+    }) => ipcRenderer.send('summary-export:error', payload),
+  };
+  contextBridge.exposeInMainWorld('summaryExportInternal', summaryExportInternalAPI);
 } else if (isFocusLockOverlayPreload) {
   const overlayElectronAPI: FocusLockOverlayElectronAPI = {
     getStartupThemeSnapshot: (): StartupThemeSnapshot | null => {
@@ -460,6 +496,10 @@ const mainElectronAPI: ElectronAPI = {
   ),
   aiAgentUndo: (input: AgentUndoInput): Promise<AgentUndoResult> =>
     ipcRenderer.invoke('ai:agent-undo', input),
+  aiOpenExportArtifact: (artifactId: string): Promise<ExportArtifactActionResult> =>
+    ipcRenderer.invoke('ai:open-export-artifact', artifactId),
+  aiRevealExportArtifact: (artifactId: string): Promise<ExportArtifactActionResult> =>
+    ipcRenderer.invoke('ai:reveal-export-artifact', artifactId),
   aiMemoryGetSnapshot: (query?: MemorySnapshotQueryInput): Promise<AgentMemoryCenterSnapshot> =>
     ipcRenderer.invoke('ai:memory-snapshot', query),
   aiProfileUpsert: (req: ProfileFieldUpsertRequest): Promise<ProfileFieldMutationResult> =>
@@ -507,6 +547,7 @@ const mainElectronAPI: ElectronAPI = {
   saveManagedMediaBytes: (input: SaveManagedMediaBytesInput): Promise<SaveManagedMediaFileResult> =>
     ipcRenderer.invoke('media:save-managed-bytes', input),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),
+  validateExportDir: (dirPath: string) => ipcRenderer.invoke('dialog:validate-export-dir', dirPath),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
   toggleMaximize: () => ipcRenderer.send('window-control:toggle-maximize'),
@@ -654,14 +695,9 @@ const mainElectronAPI: ElectronAPI = {
     approve: boolean,
   ): Promise<ExternalAgentApproveDeferredWriteResult> =>
     ipcRenderer.invoke('external-agent:approve-deferred-write', approve),
-  externalAgentGenerateClientConfig: (options: {
-    clientId: ExternalClientId;
-    transport?: 'stdio' | 'http';
-    scopePreset?: BridgeScope;
-    group?: McpToolDomainGroup;
-    bridgeUrl?: string;
-    bearerToken?: string;
-  }): Promise<GeneratedClientConfigSnippet> =>
+  externalAgentGenerateClientConfig: (
+    options: ExternalAgentClientConfigOptions,
+  ): Promise<GeneratedClientConfigSnippet> =>
     ipcRenderer.invoke('external-agent:generate-client-config', options),
   externalAgentListAuditBatches: (limit?: number): Promise<BatchUndoRecord[]> =>
     ipcRenderer.invoke('external-agent:list-audit-batches', limit),
@@ -674,7 +710,7 @@ const mainElectronAPI: ElectronAPI = {
       : ipcRenderer.invoke('external-agent:undo-batch', batchId),
   externalAgentUpdateClientPolicy: (
     clientId: ExternalClientId,
-    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>>,
   ): Promise<BridgeClientPolicy> =>
     ipcRenderer.invoke('external-agent:update-client-policy', clientId, patch),
   externalAgentRevokeClientToken: (
@@ -683,7 +719,7 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('external-agent:revoke-client-token', clientIdOrTokenId),
   externalAgentRotateClientToken: (
     clientId: ExternalClientId,
-    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    options?: { scope?: BridgeScope; allowExport?: boolean; allowedGroups?: McpToolDomainGroup[] },
   ): Promise<ExternalAgentRotateClientTokenResult> =>
     ipcRenderer.invoke('external-agent:rotate-client-token', clientId, options),
   externalAgentFlushFocusTray: (): Promise<{

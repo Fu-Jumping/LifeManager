@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
+import { isSensitiveMediaPath, isUncOrNetworkPath } from '../../mediaAccess';
 import { mergeSettings } from '../../../src/shared/settings';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import {
@@ -42,6 +46,7 @@ import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { executeNotesUndoToken } from './notesUndo';
 import {
   parseTypedUndoToken,
+  type ExportImageDeleteUndoToken,
   type UndoArrayEntityDomain,
   type UndoEntityFingerprint,
   type UndoFingerprintCollectionKey,
@@ -50,6 +55,38 @@ import {
   type UndoSettingsFingerprint,
   type UndoWaterFingerprint,
 } from './undoTypes';
+
+export interface ExportArtifactRegistryLike {
+  safeDeleteByUndoToken?: (
+    token: ExportImageDeleteUndoToken,
+    options?: { userDataDir?: string; force?: boolean },
+  ) => Promise<{
+    ok: boolean;
+    message: string;
+    conflict?: boolean;
+    conflictMessage?: string;
+  }>;
+  verifyFileMatchesArtifact?: (
+    artifactId: string,
+    options?: {
+      expectedFilePath?: string;
+      expectedSha256?: string;
+      expectedByteSize?: number;
+      userDataDir?: string;
+    },
+  ) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    sha256?: string;
+    byteSize?: number;
+    errorCode?: string;
+    reason?: string;
+    errorMessage?: string;
+    conflict?: boolean;
+  }>;
+  removeById?: (artifactId: string) => Promise<boolean> | boolean | void;
+  remove?: (artifactId: string) => Promise<boolean> | boolean | void;
+}
 
 type MutateDBFn = <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
@@ -62,6 +99,12 @@ export interface ExecuteAgentUndoDeps {
   getNotesRoot?: () => Promise<string | null> | string | null;
   ftsRepo?: FtsIndexRepository | null;
   onNotesMutated?: () => Promise<void> | void;
+  deleteExportArtifact?: (
+    token: ExportImageDeleteUndoToken,
+    force: boolean,
+  ) => Promise<AgentUndoResult>;
+  exportArtifactRegistry?: ExportArtifactRegistryLike | null;
+  getUserDataDir?: () => string | undefined;
   now?: () => string;
 }
 
@@ -1624,8 +1667,224 @@ const executeMemoryUndoToken = (
   return { ok: false, message: '这项记忆操作暂不支持自动撤销。' };
 };
 
+export const EXPORT_ARTIFACT_HASH_MISMATCH_MESSAGE =
+  '导出图片文件在生成后已被修改或替换，为避免误删已拒绝删除。';
+
+const isDriveOrFilesystemRootPath = (targetPath: string): boolean => {
+  const trimmed = targetPath.trim();
+  if (!trimmed) return true;
+  if (/^[a-zA-Z]:[\\/]*$/.test(trimmed) || /^[\\/]+$/.test(trimmed)) {
+    return true;
+  }
+  const resolved = path.resolve(trimmed);
+  const parsed = path.parse(resolved);
+  return parsed.root.toLowerCase() === resolved.toLowerCase();
+};
+
+const isUnsafeExportUndoPath = (
+  candidatePath: string,
+  userDataDir?: string,
+): boolean => {
+  if (!candidatePath || candidatePath.includes('\0') || isUncOrNetworkPath(candidatePath)) {
+    return true;
+  }
+  if (!path.isAbsolute(candidatePath)) {
+    return true;
+  }
+  if (isDriveOrFilesystemRootPath(candidatePath)) {
+    return true;
+  }
+  if (path.extname(candidatePath).toLowerCase() !== '.png') {
+    return true;
+  }
+  const parentDir = path.dirname(candidatePath);
+  if (isDriveOrFilesystemRootPath(parentDir)) {
+    return true;
+  }
+  if (process.platform !== 'win32') {
+    const tmpRoot = path.resolve(os.tmpdir());
+    const relToTmp = path.relative(tmpRoot, path.resolve(candidatePath));
+    if (
+      relToTmp === ''
+      || (relToTmp !== '..' && !relToTmp.startsWith(`..${path.sep}`) && !path.isAbsolute(relToTmp))
+    ) {
+      return false;
+    }
+  }
+  return (
+    isSensitiveMediaPath(candidatePath, { userDataDir, allowUserDataMediaSubdir: false })
+    || isSensitiveMediaPath(parentDir, { userDataDir, allowUserDataMediaSubdir: false })
+  );
+};
+
+const parseExportImageDeleteUndoToken = (
+  token: ParsedUndoToken,
+): ExportImageDeleteUndoToken | null => {
+  if (token.domain !== 'exportArtifacts' || token.kind !== 'export-image-delete') {
+    return null;
+  }
+  const artifactId = typeof token.artifactId === 'string' ? token.artifactId.trim() : '';
+  const filePath = typeof token.filePath === 'string' ? token.filePath.trim() : '';
+  const expectedSha256 =
+    typeof token.expectedSha256 === 'string' ? token.expectedSha256.trim().toLowerCase() : '';
+  const expectedByteSize =
+    typeof token.expectedByteSize === 'number'
+    && Number.isInteger(token.expectedByteSize)
+    && token.expectedByteSize >= 0
+      ? token.expectedByteSize
+      : -1;
+  if (!artifactId || !filePath || !/^[a-f0-9]{64}$/.test(expectedSha256) || expectedByteSize < 0) {
+    return null;
+  }
+  return {
+    ...(token.version === 2 ? { version: 2 } : {}),
+    domain: 'exportArtifacts',
+    kind: 'export-image-delete',
+    artifactId,
+    filePath,
+    expectedSha256,
+    expectedByteSize,
+  };
+};
+
+const executeExportArtifactUndoToken = async (
+  rawToken: ParsedUndoToken,
+  options: {
+    deleteExportArtifact?: ExecuteAgentUndoDeps['deleteExportArtifact'];
+    exportArtifactRegistry?: ExportArtifactRegistryLike | null;
+    getUserDataDir?: () => string | undefined;
+    force: boolean;
+  },
+): Promise<AgentUndoResult> => {
+  const token = parseExportImageDeleteUndoToken(rawToken);
+  if (!token) {
+    return { ok: false, message: '导出图片撤销信息不完整或已损坏，无法安全撤销。' };
+  }
+
+  if (options.deleteExportArtifact) {
+    return await options.deleteExportArtifact(token, options.force);
+  }
+
+  const userDataDir = options.getUserDataDir?.();
+
+  if (options.exportArtifactRegistry?.safeDeleteByUndoToken) {
+    const res = await options.exportArtifactRegistry.safeDeleteByUndoToken(token, {
+      userDataDir,
+      force: options.force,
+    });
+    return {
+      ok: res.ok,
+      message: res.message,
+      ...(res.ok ? { changedKeys: ['exportArtifacts'] } : {}),
+      ...(res.conflict
+        ? { conflict: true, conflictMessage: res.conflictMessage ?? res.message }
+        : {}),
+    };
+  }
+
+  if (options.exportArtifactRegistry?.verifyFileMatchesArtifact) {
+    const verified = await options.exportArtifactRegistry.verifyFileMatchesArtifact(
+      token.artifactId,
+      {
+        expectedFilePath: token.filePath,
+        expectedSha256: token.expectedSha256,
+        expectedByteSize: token.expectedByteSize,
+        userDataDir,
+      },
+    );
+    if (!verified.ok) {
+      const msg = verified.errorMessage || EXPORT_ARTIFACT_HASH_MISMATCH_MESSAGE;
+      const isHashMismatch =
+        verified.conflict === true
+        || verified.errorCode === 'HASH_MISMATCH'
+        || verified.errorCode === 'SIZE_MISMATCH'
+        || verified.reason === 'hash_mismatch'
+        || verified.reason === 'size_mismatch'
+        || verified.reason === 'modified';
+      return {
+        ok: false,
+        ...(isHashMismatch ? { conflict: true, conflictMessage: msg } : {}),
+        message: msg,
+      };
+    }
+    if (
+      verified.sha256
+      && verified.sha256.toLowerCase() !== token.expectedSha256
+    ) {
+      return {
+        ok: false,
+        conflict: true,
+        conflictMessage: EXPORT_ARTIFACT_HASH_MISMATCH_MESSAGE,
+        message: EXPORT_ARTIFACT_HASH_MISMATCH_MESSAGE,
+      };
+    }
+  }
+
+  if (isUnsafeExportUndoPath(token.filePath, userDataDir)) {
+    return {
+      ok: false,
+      message: '导出图片路径不在安全允许范围内（非受管 PNG 文件或位于敏感目录），已拒绝删除。',
+    };
+  }
+
+  let lstatInfo: Awaited<ReturnType<typeof fs.lstat>>;
+  try {
+    lstatInfo = await fs.lstat(token.filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT') {
+      return { ok: false, message: '未找到要撤销的导出图片文件，可能已被移动或删除。' };
+    }
+    throw error;
+  }
+
+  if (lstatInfo.isSymbolicLink() || !lstatInfo.isFile()) {
+    return {
+      ok: false,
+      message: '目标路径不是普通 PNG 文件（检测到符号链接或目录），已出于安全原因拒绝删除。',
+    };
+  }
+
+  const realTargetPath = await fs.realpath(token.filePath);
+  if (isUnsafeExportUndoPath(realTargetPath, userDataDir)) {
+    return {
+      ok: false,
+      message: '目标文件真实路径位于受保护目录或非 PNG 文件，已拒绝删除。',
+    };
+  }
+
+  const fileBytes = await fs.readFile(token.filePath);
+  const actualSha256 = createHash('sha256').update(fileBytes).digest('hex').toLowerCase();
+  if (
+    actualSha256 !== token.expectedSha256
+    || fileBytes.byteLength !== token.expectedByteSize
+  ) {
+    if (!options.force) {
+      return {
+        ok: false,
+        conflict: true,
+        conflictMessage: EXPORT_ARTIFACT_HASH_MISMATCH_MESSAGE,
+        message: EXPORT_ARTIFACT_HASH_MISMATCH_MESSAGE,
+      };
+    }
+  }
+
+  await fs.unlink(token.filePath);
+  if (options.exportArtifactRegistry?.removeById) {
+    await options.exportArtifactRegistry.removeById(token.artifactId);
+  } else if (options.exportArtifactRegistry?.remove) {
+    await options.exportArtifactRegistry.remove(token.artifactId);
+  }
+
+  return {
+    ok: true,
+    changedKeys: ['exportArtifacts'],
+    message: `已撤销并删除导出的总结图片「${path.basename(token.filePath)}」`,
+  };
+};
+
 /**
- * 在主进程单事务内执行 writeTools / memoryTools / notesTools / focusControlTools 产出的结构化 undoToken 撤销操作。
+ * 在主进程单事务内执行 writeTools / memoryTools / notesTools / focusControlTools / summaryTools 产出的结构化 undoToken 撤销操作。
  */
 export const executeAgentUndoToken = async (
   input: AgentUndoInput,
@@ -1635,6 +1894,22 @@ export const executeAgentUndoToken = async (
   const parsed = parseUndoToken(input.undoToken);
   if (!parsed) {
     return { ok: false, message: '撤销信息无效或已失效，暂时无法撤销' };
+  }
+
+  if (parsed.domain === 'exportArtifacts') {
+    try {
+      return await executeExportArtifactUndoToken(parsed, {
+        deleteExportArtifact: deps.deleteExportArtifact,
+        exportArtifactRegistry: deps.exportArtifactRegistry,
+        getUserDataDir: deps.getUserDataDir,
+        force: input.force === true,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        message: toUserFriendlyErrorMessage(error, '撤销导出图片失败，请稍后重试'),
+      };
+    }
   }
 
   if (parsed.domain === 'memoryItems') {

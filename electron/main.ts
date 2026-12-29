@@ -1,7 +1,7 @@
 // electron/main.ts
 import * as electron from 'electron';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
-import type { DBData } from '../src/types';
+import type { DBData, ResolvedColorMode, ResolvedThemeMode } from '../src/types';
 import dayjs from 'dayjs';
 import { autoUpdater } from 'electron-updater';
 import { execFileSync } from 'node:child_process';
@@ -22,6 +22,7 @@ import type { AIReflectionLetterInput } from '../src/types/aiReflection';
 import type {
   CheckForUpdatesResult,
   ElectronUpdateInfo,
+  ExportArtifactActionResult,
   QuitAndInstallResult,
   UpdateCheckErrorCode,
 } from '../src/types/electronApi';
@@ -79,6 +80,15 @@ import {
   setupNotesHandlers,
   syncAllNotesFtsBestEffort,
 } from './notes';
+import {
+  createExportArtifactRegistry,
+  type ExportArtifactRegistry,
+} from './export/exportArtifactRegistry';
+import {
+  cleanupAllExportWindows as cleanupAllSummaryExportWindows,
+  createSummaryExportService,
+  type SummaryExportService,
+} from './export/summaryExportService';
 import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
 import { createAgentMemoryRepository } from './storage/agentMemoryRepository';
 import { consolidateOfflineMemories } from './ai/memory/sleepTimeConsolidator';
@@ -118,6 +128,7 @@ import {
 import {
   createExternalAgentLeaseManager,
   type ExternalAgentLeaseManager,
+  type FocusDeferralPolicy,
 } from './external/leaseManager';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import {
@@ -192,6 +203,7 @@ import {
   MAX_SAVE_IMAGE_BASE64_LENGTH,
   saveImageToDefaultPath,
   saveImageToDialogPath,
+  validateExportDirectory,
 } from './saveImage';
 import { createNotificationManager, type FocusReminderStatePayload } from './notifications';
 import { createTrayManager, type CloseAction } from './trayManager';
@@ -349,6 +361,7 @@ const markMainStartupTrace = (mark: string, detail?: string) => {
 const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const EXTERNAL_SCOPED_TOKENS_STORE_KEY = 'externalAgent.scopedTokens';
+const EXTERNAL_FOCUS_DEFERRAL_POLICY_STORE_KEY = 'externalAgent.focusDeferralPolicy';
 const FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY = 'focusLock.extensionToken';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
 const LAST_DAILY_SUMMARY_REMINDER_KEY = 'notifications.lastDailySummaryReminderKey';
@@ -390,6 +403,8 @@ let focusLockCoordinator: FocusLockCoordinator | null = null;
 let focusLockOverlayManager: OverlayWindowManager | null = null;
 let focusLockActiveAppMonitor: ActiveAppMonitor | null = null;
 let agentService: AIAgentService | null = null;
+let exportArtifactRegistry: ExportArtifactRegistry | null = null;
+let summaryExportService: SummaryExportService | null = null;
 let bridgeAuthManager: BridgeAuthManager | null = null;
 let externalAuditStore: ReturnType<typeof createExternalAuditStore> | null = null;
 let focusDeferralTray: FocusDeferralTray | null = null;
@@ -1580,6 +1595,63 @@ const assertExternalDialogAllowed = (): void => {
   }
 };
 
+export interface HandleExportArtifactActionDeps {
+  action: 'open' | 'reveal';
+  artifactId: unknown;
+  checkFocusLockAllowed: () => { allowed: boolean; reason?: string };
+  registry: Pick<ExportArtifactRegistry, 'verifyFileMatchesArtifact'>;
+  getUserDataDir: () => string;
+  openPath: (targetPath: string) => Promise<string>;
+  showItemInFolder: (targetPath: string) => void;
+}
+
+export const handleExportArtifactIpcAction = async (
+  deps: HandleExportArtifactActionDeps,
+): Promise<ExportArtifactActionResult> => {
+  const gate = deps.checkFocusLockAllowed();
+  if (!gate.allowed) {
+    return {
+      ok: false,
+      errorCode: 'FOCUS_LOCKED',
+      errorMessage: gate.reason ?? '当前处于专注锁定期间，暂无法打开外部图片或文件夹',
+    };
+  }
+  if (
+    typeof deps.artifactId !== 'string'
+    || deps.artifactId.trim().length === 0
+    || deps.artifactId.length > 128
+  ) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_ARTIFACT_ID',
+      errorMessage: '导出图片标识无效',
+    };
+  }
+  const verified = await deps.registry.verifyFileMatchesArtifact(deps.artifactId.trim(), {
+    userDataDir: deps.getUserDataDir(),
+  });
+  if (!verified.ok) {
+    return {
+      ok: false,
+      errorCode: verified.errorCode,
+      errorMessage: verified.errorMessage,
+    };
+  }
+  if (deps.action === 'open') {
+    const openErr = await deps.openPath(verified.realPath);
+    if (typeof openErr === 'string' && openErr.trim().length > 0) {
+      return {
+        ok: false,
+        errorCode: 'OPEN_FAILED',
+        errorMessage: '打开导出图片失败，请检查系统默认图片查看器',
+      };
+    }
+    return { ok: true };
+  }
+  deps.showItemInFolder(verified.realPath);
+  return { ok: true };
+};
+
 const enforceMainWindowOffscreenState = (targetWin: ElectronBrowserWindow | null): void => {
   if (!targetWin || targetWin.isDestroyed() || !isOffscreenLockEnforcing() || isEnforcingOffscreenMainWindow) {
     return;
@@ -2672,7 +2744,51 @@ function createWindow () {
   return win;
 }
 
+const getDefaultManagedExportDir = (): string =>
+  path.join(app.getPath('documents'), APP_BRAND_NAME, 'Exports');
+
+const getResolvedThemeAndColorMode = (): {
+  theme: ResolvedThemeMode;
+  colorMode: ResolvedColorMode;
+} => {
+  const snapshot = getStartupThemeSnapshot();
+  return {
+    theme: snapshot.theme,
+    colorMode: snapshot.colorMode ?? snapshot.colorScheme,
+  };
+};
+
+const ensureSummaryExportServices = (): {
+  registry: ExportArtifactRegistry;
+  service: SummaryExportService;
+} => {
+  if (!exportArtifactRegistry) {
+    exportArtifactRegistry = createExportArtifactRegistry({
+      getUserDataDir: () => app.getPath('userData'),
+    });
+  }
+  if (!summaryExportService) {
+    summaryExportService = createSummaryExportService({
+      getDBData: () => getMainDB().data,
+      getUserDataDir: () => app.getPath('userData'),
+      getResolvedThemeAndColorMode,
+      artifactRegistry: exportArtifactRegistry,
+      preloadPath: path.join(__dirname, 'preload.mjs'),
+      indexHtmlPath: path.join(
+        typeof app.getAppPath === 'function' ? app.getAppPath() : path.join(__dirname, '..'),
+        'dist',
+        'index.html',
+      ),
+    });
+  }
+  return {
+    registry: exportArtifactRegistry,
+    service: summaryExportService,
+  };
+};
+
 const buildAIAgentService = (): AIAgentService | null => {
+  const { registry: artifactRegistry, service: exportSvc } = ensureSummaryExportServices();
   const syncJournalsFtsBestEffort = (): void => {
     const sqliteDb = getMainSqliteDatabase();
     if (!sqliteDb || !sqliteDb.open) {
@@ -2691,6 +2807,13 @@ const buildAIAgentService = (): AIAgentService | null => {
     getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
     focusRuntime: focusSessionRuntime,
     getFocusFloatingManager: () => focusFloatingWindowManager,
+    isActiveExternalBatch: (batchId) => leaseManager?.isActiveExternalBatch(batchId) === true,
+    summaryExportService: exportSvc,
+    exportArtifactRegistry: artifactRegistry,
+    getUserDataDir: () => app.getPath('userData'),
+    getDefaultManagedExportDir,
+    getResolvedThemeAndColorMode,
+    isHeadlessMode: () => Boolean(headlessLifecycle?.isHeadless() ?? isHeadlessBridgeMode),
     checkFocusLockGate: (action) => {
       const decision = focusLockCoordinator?.getGateDecision(action) ?? { allowed: true };
       const snap = focusLockCoordinator?.getSnapshot();
@@ -3042,6 +3165,9 @@ function registerExternalAgentIpc () {
       ) {
         throw new Error('权限预设参数无效');
       }
+      if (rawOptions.allowExport !== undefined && typeof rawOptions.allowExport !== 'boolean') {
+        throw new Error('导图权限参数无效');
+      }
       if (
         rawOptions.group !== undefined
         && (typeof rawOptions.group !== 'string' || !rawOptions.group.trim() || rawOptions.group.length > 64)
@@ -3080,10 +3206,12 @@ function registerExternalAgentIpc () {
       const cliEntryPath = resolveDefaultCliEntryPath();
       const transport = validatedOptions.transport ?? 'stdio';
       const resolvedScope = validatedOptions.scopePreset ?? policy?.scope;
+      const resolvedAllowExport = validatedOptions.allowExport ?? policy?.allowExport;
       let resolvedBearerToken = validatedOptions.bearerToken?.trim() || undefined;
       if (transport === 'http' && !resolvedBearerToken && bridgeAuthManager) {
         const issued = bridgeAuthManager.issueClientToken(clientId, {
           scope: resolvedScope,
+          ...(resolvedAllowExport !== undefined ? { allowExport: resolvedAllowExport } : {}),
           allowedGroups:
             validatedOptions.group && validatedOptions.group !== 'all'
               ? [validatedOptions.group]
@@ -3098,6 +3226,7 @@ function registerExternalAgentIpc () {
         clientId,
         transport,
         scopePreset: resolvedScope,
+        ...(resolvedAllowExport !== undefined ? { allowExport: resolvedAllowExport } : {}),
         ...(validatedOptions.group !== undefined ? { group: validatedOptions.group } : {}),
         cliEntryPath,
         bridgeUrl:
@@ -3160,7 +3289,9 @@ function registerExternalAgentIpc () {
         throw new Error('External agent auth manager is not initialized');
       }
       const rawPatch = patch as Record<string, unknown>;
-      const sanitizedPatch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>> = {};
+      const sanitizedPatch: Partial<
+        Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>
+      > = {};
       if (Object.prototype.hasOwnProperty.call(rawPatch, 'enabled') && rawPatch.enabled !== undefined) {
         if (typeof rawPatch.enabled !== 'boolean') {
           throw new Error('策略 enabled 必须为布尔值');
@@ -3172,6 +3303,12 @@ function registerExternalAgentIpc () {
           throw new Error('策略 scope 参数无效');
         }
         sanitizedPatch.scope = rawPatch.scope as BridgeScope;
+      }
+      if (Object.prototype.hasOwnProperty.call(rawPatch, 'allowExport') && rawPatch.allowExport !== undefined) {
+        if (typeof rawPatch.allowExport !== 'boolean') {
+          throw new Error('策略 allowExport 必须为布尔值');
+        }
+        sanitizedPatch.allowExport = rawPatch.allowExport;
       }
       if (Object.prototype.hasOwnProperty.call(rawPatch, 'allowedGroups') && rawPatch.allowedGroups !== undefined) {
         if (
@@ -3231,7 +3368,11 @@ function registerExternalAgentIpc () {
       if (!trimmedClientId || trimmedClientId.length > 64) {
         throw new Error('客户端标识无效');
       }
-      let sanitizedOptions: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] } | undefined;
+      let sanitizedOptions: {
+        scope?: BridgeScope;
+        allowExport?: boolean;
+        allowedGroups?: McpToolDomainGroup[];
+      } | undefined;
       if (options !== undefined) {
         if (!options || typeof options !== 'object' || Array.isArray(options)) {
           throw new Error('令牌轮换参数无效');
@@ -3243,6 +3384,12 @@ function registerExternalAgentIpc () {
             throw new Error('令牌 scope 参数无效');
           }
           sanitizedOptions.scope = rawOptions.scope as BridgeScope;
+        }
+        if (Object.prototype.hasOwnProperty.call(rawOptions, 'allowExport') && rawOptions.allowExport !== undefined) {
+          if (typeof rawOptions.allowExport !== 'boolean') {
+            throw new Error('令牌 allowExport 必须为布尔值');
+          }
+          sanitizedOptions.allowExport = rawOptions.allowExport;
         }
         if (Object.prototype.hasOwnProperty.call(rawOptions, 'allowedGroups') && rawOptions.allowedGroups !== undefined) {
           if (
@@ -3480,6 +3627,23 @@ const setupExternalAgentRuntime = () => {
     },
   });
 
+  const resolveExternalFocusDeferralPolicy = (): FocusDeferralPolicy => {
+    try {
+      const configured =
+        store.get(EXTERNAL_FOCUS_DEFERRAL_POLICY_STORE_KEY)
+        ?? store.get('externalFocusDeferralPolicy')
+        ?? (
+          getMainDB().data.settings?.ai as Record<string, unknown> | undefined
+        )?.externalFocusDeferralPolicy;
+      if (configured === 'auto' || configured === 'prompt' || configured === 'confirm') {
+        return configured;
+      }
+    } catch {
+      // Fall back to default policy when config store or DB is unavailable.
+    }
+    return 'auto';
+  };
+
   leaseManager = createExternalAgentLeaseManager({
     auditStore,
     snapshotService,
@@ -3528,6 +3692,8 @@ const setupExternalAgentRuntime = () => {
       }),
     mutateDB: mutateMainDBForExternalBridge,
     getDBData: () => getMainDB().data,
+    getUserDataDir: () => app.getPath('userData'),
+    getDefaultManagedExportDir,
     getJournalRoot,
     reconcileJournalMirror: reconcileJournalLibraryMirror,
     getSqliteDatabase: getMainSqliteDatabase,
@@ -3535,8 +3701,20 @@ const setupExternalAgentRuntime = () => {
     getFocusSnapshot: () => ({
       status: focusSessionRuntime?.getSnapshot()?.status ?? 'idle',
     }),
+    checkFocusLockGate: () => {
+      const snap = focusLockCoordinator?.getSnapshot();
+      if (snap && snap.enforcing && snap.mode === 'offscreen') {
+        const decision = focusLockCoordinator?.getGateDecision('open-external');
+        return {
+          allowed: false,
+          mode: snap.mode,
+          reason: decision?.reason ?? '当前处于严格离屏专注锁定期间，已暂停外部常规写入',
+        };
+      }
+      return { allowed: true };
+    },
     hasActiveInternalAgentRun: () => agentService?.hasActiveRun() ?? false,
-    focusDeferralPolicy: 'auto',
+    getFocusDeferralPolicy: resolveExternalFocusDeferralPolicy,
     cleanSlateSettleMs: 1_000,
     getBridgeRuntimeInfo: () => ({
       running: externalBridgeServer?.getPort() !== null,
@@ -3594,7 +3772,8 @@ const setupExternalAgentRuntime = () => {
       const leaseBusy = leaseManager?.isWriteLeaseActive() ?? false;
       const readBusy = (leaseManager?.getLeaseState().readCountActive ?? 0) > 0;
       const internalAgentBusy = agentService?.hasActiveRun() ?? false;
-      return focusBusy || leaseBusy || readBusy || internalAgentBusy;
+      const exportBusy = summaryExportService?.hasActiveJob() ?? false;
+      return focusBusy || leaseBusy || readBusy || internalAgentBusy || exportBusy;
     },
     onPromoteToGui: () => {
       writeBridgeStartingPhase('promoted-gui');
@@ -3663,6 +3842,8 @@ const setupExternalAgentRuntime = () => {
         rawName,
         agentService?.getToolBus().listDefinitions().map((def) => def.name),
       ),
+    isInternalOnlyTool: (toolName) =>
+      agentService?.getToolBus().getTool(toolName)?.internalOnly === true,
     classifyToolRisk: (toolName, args) => {
       const tool = agentService?.getToolBus().getTool(toolName);
       if (tool) {
@@ -3678,6 +3859,7 @@ const setupExternalAgentRuntime = () => {
       mcpHttpHandler!.handleHttpRequest(req, res, {
         clientId: ctx.clientId,
         scope: ctx.scope,
+        allowExport: ctx.allowExport,
         allowedGroups: ctx.allowedGroups,
         tokenType: ctx.tokenType,
       }),
@@ -4238,10 +4420,12 @@ if (acquiredSingleInstanceLock) {
       if (typeof filePath !== 'string') continue;
       if (filePath.trim().length === 0) continue;
       if (filePath.length > MAX_MEDIA_PATH_LENGTH || filePath.includes('\0')) {
-        throw new Error('媒体路径长度超限或包含非法字符');
+        console.warn('[media:authorize-paths] Skipping overlong or NUL-containing media path');
+        continue;
       }
       if (isUncOrNetworkPath(filePath)) {
-        throw new Error('不允许授权 UNC 或网络路径');
+        console.warn('[media:authorize-paths] Skipping UNC/network media path:', sanitizePathForLog(filePath));
+        continue;
       }
       paths.push(filePath);
     }
@@ -4488,10 +4672,46 @@ if (acquiredSingleInstanceLock) {
     },
   );
 
+  ipcMain.handle('dialog:validate-export-dir', async (event, dirPath: unknown) => {
+    assertMainWindowSender(event, 'dialog:validate-export-dir');
+    if (typeof dirPath !== 'string') {
+      return {
+        valid: false,
+        errorCode: 'INVALID_EXPORT_DIR',
+        errorMessage: '请选择一个有效的导出文件夹路径',
+      };
+    }
+    const result = await validateExportDirectory(dirPath, {
+      userDataDir: app.getPath('userData'),
+      checkWritable: true,
+    });
+    if (result.ok) {
+      return {
+        valid: true,
+        normalizedPath: result.normalizedDir,
+      };
+    }
+    return {
+      valid: false,
+      errorCode: result.errorCode,
+      errorMessage: result.errorMessage,
+    };
+  });
+
   ipcMain.handle('dialog:save-image', async (event, payload: { data?: unknown; fileName?: unknown; defaultPath?: unknown } | undefined) => {
     try {
       assertMainWindowSender(event, 'dialog:save-image');
-      assertExternalDialogAllowed();
+      const lockDecision = focusLockCoordinator?.getGateDecision('open-external');
+      if (lockDecision && !lockDecision.allowed) {
+        const message = lockDecision.reason ?? '当前处于离屏锁屏模式，暂不允许打开系统文件或保存导出图片。';
+        return {
+          canceled: true,
+          success: false,
+          errorCode: 'FOCUS_LOCKED',
+          error: message,
+          errorMessage: message,
+        };
+      }
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         throw new Error('保存图片参数无效');
       }
@@ -4501,7 +4721,14 @@ if (acquiredSingleInstanceLock) {
         throw new Error('保存图片文件名无效');
       }
       if (typeof data !== 'string' || data.length > MAX_SAVE_IMAGE_BASE64_LENGTH) {
-        throw new Error('导出图片数据过大，无法保存');
+        const message = '导出图片数据过大，无法保存';
+        return {
+          canceled: true,
+          success: false,
+          errorCode: 'PAYLOAD_TOO_LARGE',
+          error: message,
+          errorMessage: message,
+        };
       }
 
       if (explicitDefaultPath && typeof explicitDefaultPath === 'string' && explicitDefaultPath.length > 0) {
@@ -4553,6 +4780,54 @@ if (acquiredSingleInstanceLock) {
       console.error('Failed to save image:', error);
       throw new Error(sanitizeErrorTextForRenderer(error, '保存图片失败，请稍后重试'));
     }
+  });
+
+  ipcMain.handle('ai:open-export-artifact', async (event, artifactId: unknown) => {
+    assertMainWindowSender(event, 'ai:open-export-artifact');
+    const { registry } = ensureSummaryExportServices();
+    return handleExportArtifactIpcAction({
+      action: 'open',
+      artifactId,
+      checkFocusLockAllowed: () => {
+        try {
+          assertExternalDialogAllowed();
+          return { allowed: true };
+        } catch (error) {
+          return {
+            allowed: false,
+            reason: error instanceof Error ? error.message : '当前处于专注锁定期间，暂无法打开外部图片或文件夹',
+          };
+        }
+      },
+      registry,
+      getUserDataDir: () => app.getPath('userData'),
+      openPath: (targetPath) => electron.shell.openPath(targetPath),
+      showItemInFolder: (targetPath) => electron.shell.showItemInFolder(targetPath),
+    });
+  });
+
+  ipcMain.handle('ai:reveal-export-artifact', async (event, artifactId: unknown) => {
+    assertMainWindowSender(event, 'ai:reveal-export-artifact');
+    const { registry } = ensureSummaryExportServices();
+    return handleExportArtifactIpcAction({
+      action: 'reveal',
+      artifactId,
+      checkFocusLockAllowed: () => {
+        try {
+          assertExternalDialogAllowed();
+          return { allowed: true };
+        } catch (error) {
+          return {
+            allowed: false,
+            reason: error instanceof Error ? error.message : '当前处于专注锁定期间，暂无法打开外部图片或文件夹',
+          };
+        }
+      },
+      registry,
+      getUserDataDir: () => app.getPath('userData'),
+      openPath: (targetPath) => electron.shell.openPath(targetPath),
+      showItemInFolder: (targetPath) => electron.shell.showItemInFolder(targetPath),
+    });
   });
 
   ipcMain.handle('app:get-version', (event) => {
@@ -5334,17 +5609,21 @@ if (acquiredSingleInstanceLock) {
 
       // Export pipeline (html2canvas) reloads local media with crossOrigin='anonymous',
       // so CORS-mode responses must carry an Access-Control-Allow-Origin header.
-      // Only echo the app's own origins: file:// pages send 'null', the Vite dev server
-      // is matched by exact VITE_DEV_SERVER_URL origin in unpackaged mode. Never use '*'
-      // and never allow localhost/127.0.0.1 in packaged mode or on error/SVG responses.
+      // Only echo the app's own origins: packaged file:// pages send 'null' or 'file://'
+      // (observed on Electron 40), and the Vite dev server is matched by exact VITE_DEV_SERVER_URL
+      // origin in unpackaged mode. Never use '*' and never allow localhost/127.0.0.1 in packaged
+      // mode or on error/SVG responses.
       const isAllowedCorsOrigin = (origin: string | null): boolean => {
         if (!origin) {
           return false;
         }
-        if (app.isPackaged === true) {
-          return origin === 'null';
+        if (origin === 'null' || origin === 'file://') {
+          return true;
         }
-        return origin === 'null' || (devServerOrigin !== null && origin === devServerOrigin);
+        if (app.isPackaged === true) {
+          return false;
+        }
+        return devServerOrigin !== null && origin === devServerOrigin;
       };
 
       const withCorsHeaders = (
@@ -5762,7 +6041,11 @@ if (acquiredSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (headlessLifecycle?.isHeadless()) {
+    if (
+      headlessLifecycle?.isHeadless()
+      || isHeadlessBridgeMode
+      || summaryExportService?.hasActiveJob() === true
+    ) {
       return;
     }
     if (process.platform !== 'darwin') {
@@ -6095,6 +6378,11 @@ if (acquiredSingleInstanceLock) {
     if (typeof cleanupAllExportWindows === 'function') {
       cleanupAllExportWindows();
     }
+    summaryExportService?.cleanupAll();
+    if (typeof cleanupAllSummaryExportWindows === 'function') {
+      cleanupAllSummaryExportWindows();
+    }
+    summaryExportService = null;
     if (typeof cleanupNotesWatcher === 'function') {
       cleanupNotesWatcher();
     }
@@ -6240,6 +6528,11 @@ if (acquiredSingleInstanceLock) {
     if (typeof cleanupAllExportWindows === 'function') {
       cleanupAllExportWindows();
     }
+    summaryExportService?.cleanupAll();
+    if (typeof cleanupAllSummaryExportWindows === 'function') {
+      cleanupAllSummaryExportWindows();
+    }
+    summaryExportService = null;
     if (typeof cleanupNotesWatcher === 'function') {
       cleanupNotesWatcher();
     }

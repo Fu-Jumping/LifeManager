@@ -18,6 +18,7 @@ import type {
   TaskStatus,
 } from './index';
 import type { AIAssistantEntrySource } from './aiEntry';
+import type { AgentExportArtifact } from './aiAgent';
 
 export interface AIAssistantDateRange {
   /** ISO 本地日期 YYYY-MM-DD。 */
@@ -546,6 +547,7 @@ export type AIChatBlock =
   | { kind: 'clarification'; questions: AIAssistantClarificationQuestion[] }
   | { kind: 'tool-call'; toolCalls: AIToolCallTrace[]; step?: number }
   | { kind: 'reflection-letter'; letterId: string }
+  | { kind: 'export-artifact'; artifact: AgentExportArtifact }
   | { kind: 'warning'; warnings: string[] };
 
 export interface AIAttachedLocalRef {

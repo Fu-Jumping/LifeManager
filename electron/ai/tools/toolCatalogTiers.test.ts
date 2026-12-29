@@ -16,6 +16,7 @@ import { createMemoryTools } from './memoryTools';
 import { createFocusControlTools } from './focusControlTools';
 import { createSignatureTools } from './signatureTools';
 import { createSkillTools } from './skillTools';
+import { createSummaryTools } from './summaryTools';
 import { createAgentToolRegistry } from './toolRegistry';
 import { loadSkillCatalog, createRunSkillState } from '../skills/skillLoader';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
@@ -42,6 +43,7 @@ describe('toolCatalogTiers & tools.load_extra', () => {
       ...createMemoryTools({ memoryRepo: null }),
       ...createFocusControlTools({ focusRuntime, focusFloatingManager: null }),
       ...createSignatureTools({ getSnapshot: () => emptySnapshot }),
+      ...createSummaryTools({ getSnapshot: () => emptySnapshot }),
       ...createSkillTools({
         catalog,
         getRunSkillState: () => createRunSkillState(),
@@ -90,6 +92,9 @@ describe('toolCatalogTiers & tools.load_extra', () => {
     const reductionRatio = 1 - coreFrozen.serializedToolsJson.length / fullFrozen.serializedToolsJson.length;
     expect(reductionRatio).toBeGreaterThanOrEqual(0.45);
     expect(coreFrozen.tools.length).toBeLessThanOrEqual(45);
+    expect(coreFrozen.tools.length).toBe(44);
+    expect(CORE_LLM_TOOL_NAMES.has('summary.get_export_payload')).toBe(true);
+    expect(CORE_LLM_TOOL_NAMES.has('summary.export_image')).toBe(true);
     expect(EXTRA_TOOL_DOMAIN_PACKS.length).toBe(7);
     expect(isValidExtraToolDomain('focus_live')).toBe(true);
     expect(isValidExtraToolDomain('nonexistent')).toBe(false);

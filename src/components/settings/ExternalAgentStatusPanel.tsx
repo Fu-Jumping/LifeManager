@@ -219,6 +219,10 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const currentPolicy = effectiveStatus?.clientPolicies?.[selectedClient];
   const hasKnownPolicy = Boolean(currentPolicy);
   const currentScope: BridgeScope = currentPolicy?.scope ?? 'read';
+  const currentAllowExport = currentPolicy?.allowExport === true;
+  const currentPermissionLabel = hasKnownPolicy
+    ? `${SCOPE_LABELS[currentScope]}${currentAllowExport ? ' · 可导出图' : ''}`
+    : '状态未知';
 
   useEffect(() => {
     setCopied(false);
@@ -420,7 +424,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
             <div className="code-preview-meta">
               <span className="meta-text">
-                {`权限：${hasKnownPolicy ? SCOPE_LABELS[currentScope] : '状态未知'}`}
+                {`权限：${currentPermissionLabel}`}
               </span>
               {currentPolicy?.enabled === false ? (
                 <span className="plain-status plain-status--danger">已停用</span>

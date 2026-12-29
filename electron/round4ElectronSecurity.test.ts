@@ -751,8 +751,22 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       expect(Object.keys(exposedByKey.get('notesExportInternal')!)).toEqual(['notifyReady', 'notifyError']);
       expect(exposedByKey.has('journalLibraryAPI')).toBe(false);
 
+      // 2b) summary-export=1 branch: exposes ONLY minimal summaryExportInternal bridge
+      await loadPreloadWithSearch('?summary-export=1&jobId=job-1');
+      expect(Array.from(exposedByKey.keys())).toEqual(['summaryExportInternal']);
+      expect(Object.keys(exposedByKey.get('summaryExportInternal')!)).toEqual([
+        'getJobPayload',
+        'submitResult',
+        'submitError',
+      ]);
+      expect(exposedByKey.has('electronAPI')).toBe(false);
+      expect(exposedByKey.has('notesAPI')).toBe(false);
+      expect(exposedByKey.has('journalLibraryAPI')).toBe(false);
+
       // 3) tampered query params: exposes nothing at all
       await loadPreloadWithSearch('?notes-export=1&focusFloating=1');
+      expect(exposedByKey.size).toBe(0);
+      await loadPreloadWithSearch('?summary-export=1&notes-export=1');
       expect(exposedByKey.size).toBe(0);
     } finally {
       vi.doUnmock('electron');

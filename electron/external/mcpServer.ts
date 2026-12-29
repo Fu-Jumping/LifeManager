@@ -8,7 +8,12 @@ import {
   type ExternalRiskLevel,
   type McpToolDomainGroup,
 } from '../../src/shared/externalAgentTypes';
-import { classifyExternalRisk, inferExternalTargetCount } from './riskEngine';
+import {
+  classifyExternalRisk,
+  classifyExternalToolAccess,
+  inferExternalTargetCount,
+  type ExternalToolAccessProfile,
+} from './riskEngine';
 import type { AgentRegisteredTool, AgentToolBus, AgentToolDefinition } from '../ai/tools/toolContract';
 import {
   isAllowedByBridgeScope,
@@ -24,6 +29,7 @@ import {
 } from './toolNaming';
 import {
   intersectAllowedGroups,
+  narrowExportScope,
   normalizeKnownClientId,
 } from './bridgeAuth';
 
@@ -61,6 +67,9 @@ interface McpSessionRecord {
   /** 会话初始化时请求的作用域上限，防止后续请求省略 X-LM-Scope 导致静默提权。 */
   requestedScope: BridgeScope;
   scope: BridgeScope;
+  /** 会话初始化时的导图权限上限（undefined 表示由服务端实时策略决定，false 表示已收窄禁止）。 */
+  requestedAllowExport: boolean | undefined;
+  allowExport: boolean;
   initialized: boolean;
   createdAt: string;
   lastActiveAtMs: number;
@@ -89,6 +98,7 @@ export interface McpServerDeps {
 export interface McpRequestOverrides {
   clientId?: ExternalClientId | string;
   scope?: BridgeScope;
+  allowExport?: boolean;
   group?: McpToolDomainGroup;
   allowedGroups?: readonly McpToolDomainGroup[];
   tokenType?: 'master' | 'scoped';
@@ -548,6 +558,20 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     });
   };
 
+  const classifyAccessForMcp = (
+    toolName: string,
+    args: Record<string, unknown>,
+  ): ExternalToolAccessProfile => {
+    const tool = getToolByName(toolName);
+    return classifyExternalToolAccess({
+      toolName,
+      args,
+      readOnly: Boolean(tool && (tool.readOnly || tool.riskTier === 'read')),
+      riskTier: tool?.riskTier,
+      targetCount: inferExternalTargetCount(args),
+    });
+  };
+
   const closeSession = (sessionId: string): boolean => {
     const session = sessions.get(sessionId);
     if (!session) {
@@ -573,6 +597,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       R3: '永久禁区（records_hard_delete、tasks_hard_delete、system_clear_all、db_clear_all、settings_api_key、settings_privacy 等）',
     },
     batchTools: ['batch_begin', 'batch_commit', 'batch_undo'],
+    exportScope: '总结图导出（summary_export_image）由独立 allowExport 开关控制，与 DB 写权限正交且不申请独占写租约',
     toolNaming: 'MCP 工具清单统一使用下划线命名（^[a-zA-Z0-9_-]{1,64}$）；调用同时兼容下划线名与历史点号名',
     domainGroups: ['all', 'core', 'notes', 'wellness', 'focus', 'memory', 'system'],
     privacyBoundary: '过滤 local_only 与 excluded_from_ai 记忆，严禁导出 safeStorage 加密密钥',
@@ -586,6 +611,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       hasExplicitQueryGroup: boolean;
       clientId: string;
       scope: BridgeScope;
+      allowExportOverride?: boolean;
+      exportHeaderRaw?: string;
       allowedGroups?: readonly McpToolDomainGroup[];
       tokenType?: 'master' | 'scoped';
       requestId?: string;
@@ -672,6 +699,32 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         if (policyAccess.policy) {
           sessionScope = intersectBridgeScope(sessionScope, policyAccess.policy.scope);
         }
+        const resolveEffectiveAllowExport = (
+          policy: BridgeClientPolicy | undefined,
+          session: McpSessionRecord | null,
+        ): boolean => {
+          const policyAllows = policy ? policy.allowExport === true : undefined;
+          let granted: boolean;
+          if (context.allowExportOverride !== undefined && policyAllows !== undefined) {
+            granted = context.allowExportOverride && policyAllows;
+          } else if (context.allowExportOverride !== undefined) {
+            granted = context.allowExportOverride;
+          } else if (policyAllows !== undefined) {
+            granted = policyAllows;
+          } else {
+            granted = false;
+          }
+          if (session?.requestedAllowExport === false) {
+            granted = false;
+          }
+          return narrowExportScope(granted, context.exportHeaderRaw);
+        };
+
+        const sessionAllowExport = resolveEffectiveAllowExport(policyAccess.policy, null);
+        const requestedAllowExport: boolean | undefined =
+          narrowExportScope(true, context.exportHeaderRaw) === false
+            ? false
+            : context.allowExportOverride;
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
@@ -679,6 +732,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           principalClientId: context.clientId,
           requestedScope,
           scope: sessionScope,
+          requestedAllowExport,
+          allowExport: sessionAllowExport,
           initialized: false,
           createdAt: now(),
           lastActiveAtMs: Date.now(),
@@ -772,8 +827,22 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             );
           })
           .map((def) => {
-            const riskLevel = classifyExternalForMcp(def.name, {});
+            const access = classifyAccessForMcp(def.name, {});
+            const riskLevel = access.riskLevel;
             const isWriteTool = riskLevel === 'R1' || riskLevel === 'R2';
+            if (access.requiresExportScope) {
+              return {
+                name: toExternalMcpToolName(def.name),
+                description: def.description,
+                inputSchema: withControlArgsSchema(def.parameters, false),
+                annotations: {
+                  readOnlyHint: false,
+                  destructiveHint: false,
+                  idempotentHint: false,
+                  openWorldHint: false,
+                },
+              };
+            }
             return {
               name: toExternalMcpToolName(def.name),
               description: def.description,
@@ -846,8 +915,26 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             policyAccess.policy.allowedGroups,
           );
         }
+        const policyAllowExport = policyAccess.policy
+          ? policyAccess.policy.allowExport === true
+          : undefined;
+        let baseAllowExport: boolean;
+        if (context.allowExportOverride !== undefined && policyAllowExport !== undefined) {
+          baseAllowExport = context.allowExportOverride && policyAllowExport;
+        } else if (context.allowExportOverride !== undefined) {
+          baseAllowExport = context.allowExportOverride;
+        } else if (policyAllowExport !== undefined) {
+          baseAllowExport = policyAllowExport;
+        } else {
+          baseAllowExport = false;
+        }
+        if (context.session?.requestedAllowExport === false) {
+          baseAllowExport = false;
+        }
+        const activeAllowExport = narrowExportScope(baseAllowExport, context.exportHeaderRaw);
         if (context.session) {
           context.session.scope = activeScope;
+          context.session.allowExport = activeAllowExport;
         }
         const intersectedGroup =
           context.session && context.hasExplicitQueryGroup
@@ -1006,7 +1093,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           params.dryRun === true || meta.dryRun === true || args._dryRun === true;
         const cleanArgs = stripReservedControlArgs(args);
 
-        const riskLevel = classifyExternalForMcp(toolName, cleanArgs);
+        const access = classifyAccessForMcp(toolName, cleanArgs);
+        const riskLevel = access.riskLevel;
         if (riskLevel === 'R3') {
           const blockedPayload = {
             ok: false,
@@ -1022,6 +1110,21 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               content: [{ type: 'text', text: JSON.stringify(blockedPayload, null, 2) }],
               structuredContent: blockedPayload,
               isError: true,
+            }),
+          };
+        }
+
+        if (access.requiresExportScope && !activeAllowExport) {
+          const exportErrMsg =
+            '当前外部客户端未开启「允许导出总结图」权限（EXPORT_SCOPE_REQUIRED），请在应用内外部桌面 AI 协同中心显式开启后重试';
+          return {
+            response: jsonRpcError(rpcId, -32003, exportErrMsg, {
+              ok: false,
+              toolName,
+              mcpToolName: toExternalMcpToolName(toolName),
+              riskLevel: 'R0',
+              undoAvailable: false,
+              errorCode: 'EXPORT_SCOPE_REQUIRED',
             }),
           };
         }
@@ -1110,8 +1213,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const needsAutoBatch =
           !dryRun
           && !explicitBatchId
+          && !access.requiresExportScope
           && deps.executor.handlesAutoBatch !== true
-          && (riskLevel === 'R1' || riskLevel === 'R2');
+          && access.requiresWriteLease;
         let activeBatchId = explicitBatchId;
         let autoCreatedBatch = false;
 
@@ -1151,6 +1255,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             context: {
               clientId: activeClientId,
               scope: activeScope,
+              allowExport: activeAllowExport,
               group: activeGroup,
               ...(effectiveAllowedGroups !== undefined
                 ? { allowedGroups: effectiveAllowedGroups }
@@ -1158,7 +1263,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               dryRun,
               ...(activeBatchId ? { batchId: activeBatchId } : {}),
               ...(context.requestId ? { requestId: context.requestId } : {}),
-              bypassHitlWithSnapshot: !dryRun && (riskLevel === 'R1' || riskLevel === 'R2'),
+              bypassHitlWithSnapshot:
+                !dryRun && !access.requiresExportScope && (riskLevel === 'R1' || riskLevel === 'R2'),
               nowIso: now(),
             },
           });
@@ -1316,6 +1422,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
                   clientId: callerPolicy.clientId,
                   enabled: callerPolicy.enabled,
                   scope: callerPolicy.scope,
+                  allowExport: callerPolicy.allowExport === true,
                   ...(callerPolicy.allowedGroups ? { allowedGroups: callerPolicy.allowedGroups } : {}),
                   updatedAt: callerPolicy.updatedAt,
                 },
@@ -1492,6 +1599,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       overrides.scope ?? getHeaderString(req, 'x-lm-scope'),
       defaultScope,
     );
+    const exportHeaderRaw = getHeaderString(req, 'x-lm-export-scope');
 
     if (req.method === 'DELETE') {
       const targetSession = sessionIdHeader ? sessions.get(sessionIdHeader) : undefined;
@@ -1667,6 +1775,10 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           hasExplicitQueryGroup,
           clientId,
           scope,
+          ...(overrides.allowExport !== undefined
+            ? { allowExportOverride: overrides.allowExport }
+            : {}),
+          ...(exportHeaderRaw !== undefined ? { exportHeaderRaw } : {}),
           allowedGroups: overrides.allowedGroups,
           ...(overrides.tokenType ? { tokenType: overrides.tokenType } : {}),
           ...(requestIdHeader ? { requestId: requestIdHeader } : {}),

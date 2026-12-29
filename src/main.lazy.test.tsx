@@ -21,6 +21,10 @@ describe('main entry lazy export app loading', () => {
       throw new Error('NotesExportApp should not be imported during normal startup');
     });
 
+    vi.doMock('./pages/SummaryExport/SummaryExportApp.tsx', () => {
+      throw new Error('SummaryExportApp should not be imported during normal startup');
+    });
+
     vi.doMock('./focus-floating/FocusFloatingWindowApp.tsx', () => {
       throw new Error('FocusFloatingWindowApp should not be imported during normal startup');
     });
@@ -79,6 +83,44 @@ describe('main entry lazy export app loading', () => {
 
     await expect(import('./main.tsx')).resolves.toBeDefined();
     expect(await screen.findByTestId('notes-export-app')).toBeInTheDocument();
+  });
+
+  it('renders SummaryExportApp lazily for summary-export=1 without importing App or startupWarmup', async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    window.history.pushState({}, '', '/?summary-export=1&jobId=j-1');
+
+    const renderMock = vi.fn((node) => {
+      render(node);
+    });
+
+    vi.doMock('./pages/SummaryExport/SummaryExportApp.tsx', () => ({
+      default: () => <div data-testid="summary-export-app">summary export</div>,
+    }));
+
+    vi.doMock('./pages/Notes/NotesExportApp.tsx', () => {
+      throw new Error('NotesExportApp should not be imported during summary export startup');
+    });
+
+    vi.doMock('./focus-floating/FocusFloatingWindowApp.tsx', () => {
+      throw new Error('FocusFloatingWindowApp should not be imported during summary export startup');
+    });
+
+    vi.doMock('./App.tsx', () => {
+      throw new Error('App should not be imported during summary export startup');
+    });
+
+    vi.doMock('./services/startupWarmup', () => {
+      throw new Error('startupWarmup should not be imported during summary export startup');
+    });
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: vi.fn(() => ({
+        render: renderMock,
+      })),
+    }));
+
+    await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(await screen.findByTestId('summary-export-app')).toBeInTheDocument();
   });
 
   it('renders FocusFloatingWindowApp when the focus floating query flag is present', async () => {
@@ -149,6 +191,53 @@ describe('main entry lazy export app loading', () => {
 
     await expect(import('./main.tsx')).resolves.toBeDefined();
     expect(await screen.findByTestId('notes-export-app')).toBeInTheDocument();
+  });
+
+  it('catches SummaryExportApp errors via ErrorBoundary and notifies summaryExportInternal.submitError', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    document.body.innerHTML = '<div id="root"></div>';
+    window.history.pushState({}, '', '/?summary-export=1&jobId=j-err');
+
+    const submitError = vi.fn();
+    vi.stubGlobal('summaryExportInternal', {
+      getJobPayload: vi.fn(),
+      submitResult: vi.fn(),
+      submitError,
+    });
+
+    const renderMock = vi.fn((node) => {
+      render(node);
+    });
+
+    vi.doMock('./pages/SummaryExport/SummaryExportApp.tsx', () => ({
+      default: () => {
+        throw new Error('summary-render-boom');
+      },
+    }));
+
+    vi.doMock('./pages/Notes/NotesExportApp.tsx', () => {
+      throw new Error('NotesExportApp should not be imported');
+    });
+
+    vi.doMock('./focus-floating/FocusFloatingWindowApp.tsx', () => {
+      throw new Error('FocusFloatingWindowApp should not be imported');
+    });
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: vi.fn(() => ({
+        render: renderMock,
+      })),
+    }));
+
+    await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(submitError).toHaveBeenCalledTimes(1);
+    expect(submitError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: 'j-err',
+        errorCode: 'RENDERER_CRASHED',
+      }),
+    );
   });
 
   it('catches NotesExportApp errors via ErrorBoundary and notifies Electron export waiter immediately', async () => {

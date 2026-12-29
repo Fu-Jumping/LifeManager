@@ -12,6 +12,7 @@ export interface GenerateClientConfigOptions {
   clientId: ExternalClientId;
   transport?: 'stdio' | 'http';
   scopePreset?: BridgeScope;
+  allowExport?: boolean;
   group?: McpToolDomainGroup;
   command?: string;
   cliEntryPath?: string;
@@ -143,6 +144,7 @@ const buildNotesForClient = (
   scope: BridgeScope,
   group: McpToolDomainGroup,
   usesPortPlaceholder: boolean,
+  allowExport?: boolean,
 ): string[] => {
   const meta = EXTERNAL_CLIENT_META[clientId];
   const scopeLabel =
@@ -154,6 +156,9 @@ const buildNotesForClient = (
   const notes = [
     `目标位置：${meta.targetPathHint}`,
     `当前权限预设：${scopeLabel}，工具分组：${group}`,
+    allowExport === true
+      ? '总结图导出权限：仍需在应用内「外部桌面 AI 协同中心」为该客户端开启「允许导出总结图」开关，导图仅写入受管导出目录且不锁定桌面端。'
+      : '总结图导出由独立开关控制（默认关闭）；如需允许导出总结图，请在应用内「外部桌面 AI 协同中心」单独开启「允许导出总结图」，该权限与数据库写权限互不影响。',
   ];
   if (transport === 'stdio') {
     notes.push('桌面端关闭时会自动按需拉起无窗口后台服务，空闲后自动退出。');
@@ -304,6 +309,9 @@ export const generateClientConfig = (
     Authorization: `Bearer ${token}`,
     'X-LM-Client-Id': clientId,
     'X-LM-Scope': scope,
+    ...(options.allowExport !== undefined
+      ? { 'X-LM-Export-Scope': options.allowExport ? '1' : '0' }
+      : {}),
   };
 
   const content =
@@ -320,13 +328,21 @@ export const generateClientConfig = (
     clientId,
     displayName: meta.displayName,
     scope,
+    ...(options.allowExport !== undefined ? { allowExport: options.allowExport } : {}),
     group,
     format: meta.configFormat,
     fileName: meta.fileName,
     targetPathHint: meta.targetPathHint,
     content,
     commandPreview,
-    notes: buildNotesForClient(clientId, transport, scope, group, usesPortPlaceholder),
+    notes: buildNotesForClient(
+      clientId,
+      transport,
+      scope,
+      group,
+      usesPortPlaceholder,
+      options.allowExport,
+    ),
   };
 };
 

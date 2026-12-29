@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   AUXILIARY_WINDOW_QUERY_KEYS,
   assertMainWindowSender,
+  assertSummaryExportWindowSender,
   assertTrustedMainOrFloatingSender,
   assertTrustedMainOrFocusAuxiliarySender,
   assertTrustedMainOrNotesExportSender,
   isAuxiliaryWindowUrl,
+  isSummaryExportWindowSender,
   registerAuxiliaryWindowSender,
   registerMainWindowSender,
   resetIpcSenderRegistryForTests,
@@ -270,27 +272,60 @@ describe('AUD-020 ipcSenderGuard fail-closed contract', () => {
   });
 
   it('IPC-07 & IPC-09: exports shared AUXILIARY_WINDOW_QUERY_KEYS and resolves sender window roles accurately', () => {
-    expect(AUXILIARY_WINDOW_QUERY_KEYS).toEqual(['notes-export', 'focusFloating', 'focusLockOverlay']);
+    expect(AUXILIARY_WINDOW_QUERY_KEYS).toEqual([
+      'notes-export',
+      'summary-export',
+      'focusFloating',
+      'focusLockOverlay',
+    ]);
     expect(isAuxiliaryWindowUrl('http://localhost:5173/')).toBe(false);
     expect(isAuxiliaryWindowUrl('http://localhost:5173/?focusFloating=1')).toBe(true);
     expect(isAuxiliaryWindowUrl('http://localhost:5173/?focusLockOverlay=1')).toBe(true);
     expect(isAuxiliaryWindowUrl('http://localhost:5173/?notes-export=1')).toBe(true);
+    expect(isAuxiliaryWindowUrl('http://localhost:5173/?summary-export=1')).toBe(true);
 
     const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
     const floatingSender = { getURL: () => 'http://localhost:5173/?focusFloating=1', isDestroyed: () => false };
     const overlaySender = { getURL: () => 'http://localhost:5173/?focusLockOverlay=1', isDestroyed: () => false };
     const exportSender = { getURL: () => 'http://localhost:5173/?notes-export=1&filePath=a.md', isDestroyed: () => false };
+    const summaryExportSender = { getURL: () => 'http://localhost:5173/?summary-export=1&jobId=j1', isDestroyed: () => false };
     const evilSender = { getURL: () => 'https://evil.example/', isDestroyed: () => false };
 
     registerMainWindowSender(mainSender);
     registerAuxiliaryWindowSender(floatingSender, 'focus-floating');
     registerAuxiliaryWindowSender(overlaySender, 'focus-lock-overlay');
     registerAuxiliaryWindowSender(exportSender, 'notes-export');
+    registerAuxiliaryWindowSender(summaryExportSender, 'summary-export');
 
     expect(resolveWindowSenderRole(mainSender)).toBe('main');
     expect(resolveWindowSenderRole(floatingSender)).toBe('focus-floating');
     expect(resolveWindowSenderRole(overlaySender)).toBe('focus-lock-overlay');
     expect(resolveWindowSenderRole(exportSender)).toBe('notes-export');
+    expect(resolveWindowSenderRole(summaryExportSender)).toBe('summary-export');
     expect(resolveWindowSenderRole(evilSender)).toBe('unknown');
+
+    // Summary export guard permits only registered summary-export=1 top-level frames
+    expect(isSummaryExportWindowSender({ sender: summaryExportSender, senderFrame: { parent: null } })).toBe(true);
+    expect(() =>
+      assertSummaryExportWindowSender(
+        { sender: summaryExportSender, senderFrame: { parent: null } },
+        'summary-export:get-job-payload',
+      ),
+    ).not.toThrow();
+    expect(isSummaryExportWindowSender({ sender: mainSender, senderFrame: { parent: null } })).toBe(false);
+    expect(isSummaryExportWindowSender({ sender: exportSender, senderFrame: { parent: null } })).toBe(false);
+    expect(isSummaryExportWindowSender({ sender: summaryExportSender, senderFrame: { parent: {} } })).toBe(false);
+    expect(() =>
+      assertSummaryExportWindowSender(
+        { sender: mainSender, senderFrame: { parent: null } },
+        'summary-export:get-job-payload',
+      ),
+    ).toThrow(/未授权/);
+    expect(() =>
+      assertMainWindowSender(
+        { sender: summaryExportSender, senderFrame: { parent: null } },
+        'db:write',
+      ),
+    ).toThrow(/未授权/);
   });
 });

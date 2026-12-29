@@ -35,8 +35,71 @@ function isBridgeScope(value: string): value is BridgeScope {
   return Object.prototype.hasOwnProperty.call(BRIDGE_SCOPE_RANK, value);
 }
 
+export function isExportScopeSugar(value: string | string[] | null | undefined): boolean {
+  const normalized = readNormalizedHeaderValue(
+    value === null ? undefined : value,
+  );
+  return normalized === 'export';
+}
+
 /**
- * 单向收窄桥接作用域：只允许向更低权限降级，绝不允许提权；未知或非法请求值安全收窄为只读。
+ * 解析 HTTP 头 `X-LM-Export-Scope` 请求值：
+ * - `'0' | 'false' | 'off' | 'deny' | 'no'` 表示显式收窄关闭导出；
+ * - `'1' | 'true' | 'on' | 'allow' | 'yes' | 'export'` 表示请求使用导出（仍须服务端策略允许）；
+ * - 缺省返回 `undefined`；无法识别的值 fail-closed 返回 `false`。
+ */
+export function parseExportScopeHeader(
+  headerValue: string | string[] | null | undefined,
+): boolean | undefined {
+  if (headerValue === undefined || headerValue === null) {
+    return undefined;
+  }
+  const normalized = readNormalizedHeaderValue(headerValue);
+  if (!normalized) {
+    return undefined;
+  }
+  if (
+    normalized === '0'
+    || normalized === 'false'
+    || normalized === 'off'
+    || normalized === 'deny'
+    || normalized === 'no'
+  ) {
+    return false;
+  }
+  if (
+    normalized === '1'
+    || normalized === 'true'
+    || normalized === 'on'
+    || normalized === 'allow'
+    || normalized === 'yes'
+    || normalized === 'export'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 单向收窄独立导图权限：只允许在服务端已授权时按请求头向下收窄为 `false`，绝不允许通过请求头提权。
+ */
+export function narrowExportScope(
+  granted: boolean,
+  requestedHeader?: string | string[] | null,
+): boolean {
+  if (granted !== true) {
+    return false;
+  }
+  const parsed = parseExportScopeHeader(requestedHeader);
+  if (parsed === false) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 单向收窄桥接作用域：只允许向更低权限降级，绝不允许提权；
+ * 传入 `export` 语法糖或其他未知值时安全收窄为只读 `read`（绝不授予写库权限）。
  */
 export function narrowBridgeScope(
   granted: BridgeScope,
@@ -282,6 +345,8 @@ export interface BridgeAuthSuccess {
   ok: true;
   clientId: ExternalClientId | string;
   scope: BridgeScope;
+  /** 独立总结图导出权限（仅当服务端客户端策略允许且未被请求头收窄时为 true）。 */
+  allowExport: boolean;
   allowedGroups?: McpToolDomainGroup[];
   tokenType: 'master' | 'scoped';
   tokenId?: string;
@@ -305,6 +370,7 @@ export interface PersistedScopedTokenRecord {
   token: string;
   clientId: ExternalClientId | string;
   scope: BridgeScope;
+  allowExport?: boolean;
   allowedGroups?: McpToolDomainGroup[];
   revoked: boolean;
   createdAt?: string;
@@ -314,6 +380,7 @@ export interface PersistedScopedTokenRecord {
 export interface BridgeAuthManagerOptions {
   masterToken?: string;
   defaultScope?: BridgeScope;
+  defaultAllowExport?: boolean;
   unknownMasterScope?: BridgeScope;
   initialPolicies?: Partial<Record<ExternalClientId, Partial<BridgeClientPolicy>>>;
   initialScopedTokens?: readonly PersistedScopedTokenRecord[];
@@ -326,6 +393,7 @@ interface ScopedTokenRecord {
   token: string;
   clientId: ExternalClientId | string;
   scope: BridgeScope;
+  allowExport?: boolean;
   allowedGroups?: McpToolDomainGroup[];
   revoked: boolean;
   createdAt: string;
@@ -339,15 +407,23 @@ export interface BridgeAuthManager {
   getClientPolicy: (clientId: ExternalClientId) => BridgeClientPolicy;
   updateClientPolicy: (
     clientId: ExternalClientId,
-    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>>,
   ) => BridgeClientPolicy;
   issueClientToken: (
     clientId: ExternalClientId | string,
-    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    options?: {
+      scope?: BridgeScope;
+      allowExport?: boolean;
+      allowedGroups?: McpToolDomainGroup[];
+    },
   ) => { token: string; tokenId: string };
   rotateClientToken: (
     clientId: ExternalClientId | string,
-    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    options?: {
+      scope?: BridgeScope;
+      allowExport?: boolean;
+      allowedGroups?: McpToolDomainGroup[];
+    },
   ) => { token: string; tokenId: string };
   revokeClientToken: (clientIdOrTokenId: string) => boolean;
   exportScopedTokens: () => PersistedScopedTokenRecord[];
@@ -362,6 +438,7 @@ export function createBridgeAuthManager(
 ): BridgeAuthManager {
   let masterToken = options.masterToken?.trim() || generateBridgeToken();
   const defaultScope: BridgeScope = options.defaultScope ?? 'write_r2_trusted_snapshot';
+  const defaultAllowExport = options.defaultAllowExport === true;
   const unknownMasterScope: BridgeScope =
     options.unknownMasterScope && isBridgeScope(options.unknownMasterScope)
       ? options.unknownMasterScope
@@ -375,6 +452,7 @@ export function createBridgeAuthManager(
       clientId,
       enabled: init?.enabled ?? true,
       scope: init?.scope ?? defaultScope,
+      allowExport: init?.allowExport ?? false,
       allowedGroups: init?.allowedGroups ? [...init.allowedGroups] : undefined,
       tokenId: init?.tokenId,
       updatedAt: init?.updatedAt ?? nowIso(),
@@ -388,6 +466,7 @@ export function createBridgeAuthManager(
     token: record.token,
     clientId: record.clientId,
     scope: record.scope,
+    ...(record.allowExport !== undefined ? { allowExport: record.allowExport } : {}),
     ...(record.allowedGroups !== undefined ? { allowedGroups: [...record.allowedGroups] } : {}),
     revoked: record.revoked,
     createdAt: record.createdAt,
@@ -443,6 +522,7 @@ export function createBridgeAuthManager(
         token,
         clientId: resolvedClientId,
         scope: item.scope,
+        ...(typeof item.allowExport === 'boolean' ? { allowExport: item.allowExport } : {}),
         allowedGroups,
         revoked: Boolean(item.revoked),
         createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : timestamp,
@@ -466,7 +546,9 @@ export function createBridgeAuthManager(
 
   const issueClientTokenInternal = (
     rawClientId: ExternalClientId | string,
-    issueOptions: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] } | undefined,
+    issueOptions:
+      | { scope?: BridgeScope; allowExport?: boolean; allowedGroups?: McpToolDomainGroup[] }
+      | undefined,
     revokeAllForClient: boolean,
   ): { token: string; tokenId: string } => {
     if (typeof rawClientId !== 'string') {
@@ -480,6 +562,9 @@ export function createBridgeAuthManager(
       if (typeof issueOptions.scope !== 'string' || !isBridgeScope(issueOptions.scope)) {
         throw new Error(`不支持的桥接作用域：${String(issueOptions.scope)}`);
       }
+    }
+    if (issueOptions?.allowExport !== undefined && typeof issueOptions.allowExport !== 'boolean') {
+      throw new Error('令牌 allowExport 参数必须是布尔值');
     }
     let validatedIssueGroups: McpToolDomainGroup[] | undefined;
     if (issueOptions?.allowedGroups !== undefined) {
@@ -520,6 +605,11 @@ export function createBridgeAuthManager(
       ?? existingPolicy?.scope
       ?? fallbackActiveRecord?.scope
       ?? defaultScope;
+    const allowExport =
+      issueOptions?.allowExport
+      ?? existingPolicy?.allowExport
+      ?? fallbackActiveRecord?.allowExport
+      ?? false;
     const allowedGroups =
       validatedIssueGroups !== undefined
         ? [...validatedIssueGroups]
@@ -535,6 +625,7 @@ export function createBridgeAuthManager(
       token,
       clientId,
       scope,
+      allowExport,
       allowedGroups,
       revoked: false,
       createdAt: timestamp,
@@ -546,6 +637,7 @@ export function createBridgeAuthManager(
       policies[clientId] = {
         ...existingPolicy,
         scope,
+        allowExport,
         allowedGroups,
         tokenId,
         updatedAt: timestamp,
@@ -593,6 +685,9 @@ export function createBridgeAuthManager(
       if (patch.scope !== undefined && (typeof patch.scope !== 'string' || !isBridgeScope(patch.scope))) {
         throw new Error(`不支持的桥接作用域：${String(patch.scope)}`);
       }
+      if (patch.allowExport !== undefined && typeof patch.allowExport !== 'boolean') {
+        throw new Error('策略 allowExport 字段必须是布尔值');
+      }
       let nextAllowedGroups = existing.allowedGroups ? [...existing.allowedGroups] : undefined;
       if (patch.allowedGroups !== undefined) {
         if (!Array.isArray(patch.allowedGroups)) {
@@ -611,6 +706,7 @@ export function createBridgeAuthManager(
         ...existing,
         enabled: patch.enabled ?? existing.enabled,
         scope: patch.scope ?? existing.scope,
+        allowExport: patch.allowExport ?? existing.allowExport ?? false,
         allowedGroups: nextAllowedGroups,
         updatedAt: nowIso(),
       };
@@ -742,20 +838,26 @@ export function createBridgeAuthManager(
           } else {
             effectiveAllowedGroups = policy.allowedGroups ?? matchedScoped.allowedGroups;
           }
+          const tokenAllowsExport =
+            matchedScoped.allowExport === undefined ? true : matchedScoped.allowExport === true;
+          const grantedExport = policy.allowExport === true && tokenAllowsExport;
           return {
             ok: true,
             clientId: matchedScoped.clientId,
             scope: narrowBridgeScope(matchedScoped.scope, policy.scope),
+            allowExport: narrowExportScope(grantedExport, headers['x-lm-export-scope']),
             allowedGroups: effectiveAllowedGroups,
             tokenType: 'scoped',
             tokenId: matchedScoped.tokenId,
           };
         }
 
+        const grantedScopedExport = matchedScoped.allowExport === true;
         return {
           ok: true,
           clientId: matchedScoped.clientId,
           scope: matchedScoped.scope,
+          allowExport: narrowExportScope(grantedScopedExport, headers['x-lm-export-scope']),
           allowedGroups: matchedScoped.allowedGroups,
           tokenType: 'scoped',
           tokenId: matchedScoped.tokenId,
@@ -778,6 +880,7 @@ export function createBridgeAuthManager(
             ok: true,
             clientId,
             scope: policy.scope,
+            allowExport: narrowExportScope(policy.allowExport === true, headers['x-lm-export-scope']),
             allowedGroups: policy.allowedGroups,
             tokenType: 'master',
           };
@@ -788,6 +891,7 @@ export function createBridgeAuthManager(
             ok: true,
             clientId,
             scope: defaultScope,
+            allowExport: narrowExportScope(defaultAllowExport, headers['x-lm-export-scope']),
             tokenType: 'master',
           };
         }
@@ -796,6 +900,7 @@ export function createBridgeAuthManager(
           ok: true,
           clientId,
           scope: unknownMasterScope,
+          allowExport: false,
           tokenType: 'master',
         };
       }
