@@ -873,5 +873,32 @@ describe('aiAgentBridge', () => {
       expect(rejected.ok).toBe(false);
       expect(rejected.message).not.toContain('Error invoking remote method');
     });
+
+    it('A-FE-13: sanitizes cancelled error messages and deduplicates matching text/warning blocks', () => {
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'u-can-sec',
+        assistantMessageId: 'a-can-sec',
+        userText: '测试取消脱敏',
+        createdAt: NOW,
+        result: createBaseRunResult({
+          ok: false,
+          status: 'cancelled',
+          replyText: '',
+          error: {
+            code: 'cancelled',
+            message: "Error invoking remote method 'ai:agent-run': SQLITE_BUSY",
+            retryable: false,
+          },
+        }),
+      });
+      expect(mapped.assistantMessage.text).toBe('本地数据正在保存中，请稍后再试。');
+      expect(mapped.assistantMessage.errorMessage).toBe('本地数据正在保存中，请稍后再试。');
+      expect(mapped.assistantMessage.blocks.filter((b) => b.kind === 'text')).toHaveLength(0);
+      expect(mapped.assistantMessage.blocks).toContainEqual({
+        kind: 'warning',
+        warnings: ['本地数据正在保存中，请稍后再试。'],
+      });
+    });
   });
 });

@@ -556,4 +556,172 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     });
     expect(mocks.undoAgentActionViaBridge).toHaveBeenCalledTimes(3);
   });
+
+  it('A-FE-08, A-TL-14, A-FE-14, A-FE-16: captures originIncognito before undo await, reports succeeded+remaining counts, notifies busy lock, sanitizes conflict text, and handles reject/refresh terminal statuses', async () => {
+    // 1. A-FE-08: 撤销 IPC 在途时切换无痕，仍按发起作用域落盘 undoneAt 并同步
+    const exec1 = makeExecution('exec-origin-1', '2026-12-28T10:00:01.000Z', '常规写入');
+    let resolveUndo!: (val: { ok: boolean; message: string }) => void;
+    mocks.undoAgentActionViaBridge.mockReset();
+    mocks.saveExecution.mockReset();
+    mocks.undoAgentActionViaBridge.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUndo = resolve;
+      }),
+    );
+    mocks.saveExecution.mockResolvedValue([]);
+    const onExecutionUndone = vi.fn();
+    const onSurfaceSync = vi.fn();
+    const onMemoryChanged = vi.fn();
+    const onWriteFeedback = vi.fn();
+
+    const originHook = renderHook(
+      ({ incognito }: { incognito: boolean }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-afe08',
+          activeSessionId: incognito ? 'incognito-sess-1' : 'session-1',
+          incognito,
+          isSurfaceActive: true,
+          sessionExecutions: [exec1],
+          findExecutionById: (id) => (id === exec1.id ? exec1 : undefined),
+          isExecutionPersisted: () => !incognito,
+          onExecutionUndone,
+          onWriteFeedback,
+          onSurfaceSync,
+          onMemoryChanged,
+        }),
+      { initialProps: { incognito: false } },
+    );
+
+    let undoPromise!: Promise<string>;
+    act(() => {
+      undoPromise = originHook.result.current.handleUndoExecution(exec1.id);
+    });
+    originHook.rerender({ incognito: true });
+    await act(async () => {
+      resolveUndo({ ok: true, message: '已撤销，路径 C:\\Users\\alice\\secret.md' });
+      await undoPromise;
+    });
+    expect(onExecutionUndone).toHaveBeenCalledWith(expect.objectContaining({ id: exec1.id }), true);
+    expect(mocks.saveExecution).toHaveBeenCalledTimes(1);
+    expect(onSurfaceSync).toHaveBeenCalledTimes(1);
+    expect(onMemoryChanged).toHaveBeenCalledTimes(1);
+    // A-FE-14: 成功提示同步脱敏
+    expect(onWriteFeedback).toHaveBeenLastCalledWith({
+      type: 'success',
+      text: expect.not.stringContaining('C:\\Users\\alice\\secret.md'),
+    });
+
+    // 2. A-TL-14: LIFO 批量撤销中途失败报出已撤销项数与剩余项数，以及 confirmForceUndo 忙锁提示
+    const e1 = makeExecution('e1', '2026-12-28T10:00:01.000Z', '步骤1');
+    const e2 = makeExecution('e2', '2026-12-28T10:00:02.000Z', '步骤2');
+    const e3 = makeExecution('e3', '2026-12-28T10:00:03.000Z', '步骤3');
+    const batchList = [e1, e2, e3];
+    onWriteFeedback.mockClear();
+    mocks.undoAgentActionViaBridge.mockReset();
+    mocks.undoAgentActionViaBridge
+      .mockResolvedValueOnce({ ok: true, message: '已撤销3' })
+      .mockResolvedValueOnce({ ok: false, message: 'SQLITE_READONLY' });
+
+    const lifoHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-atl14',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: batchList,
+        findExecutionById: (id) => batchList.find((e) => e.id === id),
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback,
+      }),
+    );
+    await act(async () => {
+      await lifoHook.result.current.handleUndoMultipleExecutions(['e1', 'e2', 'e3']);
+    });
+    expect(onWriteFeedback).toHaveBeenLastCalledWith({
+      type: 'error',
+      text: '已撤销 1 项，第 2 项撤销失败，已停止继续撤销其余 1 项',
+    });
+
+    // A-FE-14 冲突提示脱敏 + A-TL-14 confirmForceUndo 忙碌拦截温和提示
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({
+      ok: false,
+      conflict: true,
+      conflictMessage: '冲突：Error invoking remote method \'x\': 密钥 sk-proj-1234567890abcdef',
+    });
+    let turnBusy = false;
+    const conflictHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-atl14-busy',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [e1],
+        findExecutionById: (id) => (id === e1.id ? e1 : undefined),
+        isTurnBusy: () => turnBusy,
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback,
+      }),
+    );
+    await act(async () => {
+      await conflictHook.result.current.handleUndoExecution(e1.id);
+    });
+    expect(conflictHook.result.current.pendingUndoConflict?.message).not.toContain('sk-proj-1234567890abcdef');
+    expect(conflictHook.result.current.pendingUndoConflict?.message).not.toContain('Error invoking remote method');
+    turnBusy = true;
+    onWriteFeedback.mockClear();
+    await act(async () => {
+      await conflictHook.result.current.confirmForceUndo();
+    });
+    expect(onWriteFeedback).toHaveBeenCalledWith({
+      type: 'error',
+      text: '当前对话或操作正在处理中，请稍后再确认撤销。',
+    });
+
+    // 3. A-FE-16: reject status_mismatch 清理失效卡（但 transientError 保留）; refresh unrefreshable 标过期
+    const pendingRun: AgentPendingRunSummary = {
+      runId: 'run-term-1',
+      sessionId: 'session-1',
+      assistantMessageId: 'msg-1',
+      status: 'awaiting_approval',
+      pendingActions: [],
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      createdAt: '2026-12-28T10:00:00.000Z',
+      updatedAt: '2026-12-28T10:00:00.000Z',
+    };
+    const statusHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-afe16',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        findExecutionById: () => undefined,
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback,
+      }),
+    );
+    act(() => {
+      statusHook.result.current.setPendingRuns([pendingRun]);
+    });
+    mocks.refreshPendingAgentRun.mockResolvedValueOnce({
+      ok: false,
+      runId: 'run-term-1',
+      status: 'unrefreshable',
+      message: '目标数据已无法刷新',
+    });
+    await act(async () => {
+      await statusHook.result.current.handleRefreshAgentConflict('run-term-1');
+    });
+    expect(statusHook.result.current.pendingRuns[0]?.expiresAt).toBe('1970-01-01T00:00:00.000Z');
+
+    mocks.rejectAgentRun.mockResolvedValueOnce({
+      ok: false,
+      runId: 'run-term-1',
+      status: 'status_mismatch',
+      message: '已处理',
+    });
+    await act(async () => {
+      await statusHook.result.current.handleRejectAgentRun('run-term-1');
+    });
+    expect(statusHook.result.current.pendingRuns).toHaveLength(0);
+  });
 });

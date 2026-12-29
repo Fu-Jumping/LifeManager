@@ -159,6 +159,8 @@ interface SessionStoreState {
   messages: AIChatMessage[];
   executions: AIActionExecution[];
   persistedExecutions: AIActionExecution[];
+  allExecutionsLoaded: boolean;
+  hydrationError: string | null;
   clarifications: AIClarificationState[];
   /** 全页唯一输入框文本真源（Single Input Text Source of Truth）。 */
   composerText: string;
@@ -216,6 +218,8 @@ type SessionStoreAction =
       messages?: AIChatMessage[];
       executions?: AIActionExecution[];
       persistedExecutions?: AIActionExecution[];
+      allExecutionsLoaded?: boolean;
+      hydrationError?: string | null;
       clarifications?: AIClarificationState[];
       composerText?: string;
       inspectorOpen?: boolean;
@@ -233,6 +237,7 @@ type SessionStoreAction =
       restoredSession: AIChatSession | null;
       restoredComposerText: string;
       restoredPersistedExecutions?: AIActionExecution[];
+      restoredAllExecutionsLoaded?: boolean;
     };
 
 const sessionStoreReducer = (
@@ -371,7 +376,7 @@ const sessionStoreReducer = (
     case 'BUMP_STREAM_VERSION':
       return { ...state, streamVersion: state.streamVersion + 1 };
     case 'RETRY_PENDING_HYDRATE':
-      return { ...state, hydrationRetryTick: state.hydrationRetryTick + 1 };
+      return { ...state, hydrationError: null, hydrationRetryTick: state.hydrationRetryTick + 1 };
     case 'MARK_CONTEXT_EXCLUDED':
       return {
         ...state,
@@ -394,6 +399,12 @@ const sessionStoreReducer = (
         messages: action.messages ?? state.messages,
         executions: action.executions ?? state.executions,
         persistedExecutions: action.persistedExecutions ?? state.persistedExecutions,
+        allExecutionsLoaded: typeof action.allExecutionsLoaded === 'boolean'
+          ? action.allExecutionsLoaded
+          : state.allExecutionsLoaded,
+        hydrationError: 'hydrationError' in action
+          ? (action.hydrationError ?? null)
+          : state.hydrationError,
         clarifications: action.clarifications ?? state.clarifications,
         composerText: typeof action.composerText === 'string'
           ? action.composerText
@@ -422,6 +433,7 @@ const sessionStoreReducer = (
         messages: [],
         executions: [],
         persistedExecutions: [],
+        allExecutionsLoaded: false,
         clarifications: [],
         composerText: '',
         activeQuickMode: null,
@@ -436,6 +448,7 @@ const sessionStoreReducer = (
         messages: [],
         executions: [],
         persistedExecutions: action.restoredPersistedExecutions ?? [],
+        allExecutionsLoaded: action.restoredAllExecutionsLoaded ?? false,
         clarifications: [],
         composerText: action.restoredComposerText,
         activeQuickMode: null,
@@ -469,6 +482,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       messages: [],
       executions: [],
       persistedExecutions: [],
+      allExecutionsLoaded: false,
+      hydrationError: null,
       clarifications: [],
       composerText: restoredDraft?.chatComposerText?.trim() ? restoredDraft.chatComposerText : '',
       activeQuickMode: null,
@@ -613,6 +628,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     preIncognitoSession: null as AIChatSession | null,
     preIncognitoExplicitNewId: null as string | null,
     preIncognitoPersistedExecutions: null as AIActionExecution[] | null,
+    preIncognitoAllExecutionsLoaded: false,
     explicitNewConversationSessionId: null as string | null,
     initialHydratedComposerText: state.composerText,
     userEditedComposerSinceMount: false,
@@ -1342,7 +1358,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             session: freshSession,
             messages: [],
             executions: [],
-            ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
+            ...(allExecutions ? { persistedExecutions: allExecutions, allExecutionsLoaded: true } : {}),
             clarifications: [],
             composerText: '',
             inspectorSelection: null,
@@ -1535,7 +1551,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         session: resolvedSession,
         messages,
         executions,
-        ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
+        ...(allExecutions ? { persistedExecutions: allExecutions, allExecutionsLoaded: true } : {}),
         clarifications: resolvedSession.clarifications ?? [],
         ...(currentActiveWasArchived
           ? { composerText: '', inspectorSelection: null }
@@ -1634,9 +1650,16 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           return;
         }
         try {
+          let allExecutionsLoaded = false;
           const [sessions, allExecutions] = await Promise.all([
             aiChatRepository.readActiveSessions(),
-            aiChatRepository.readAllExecutions().catch(() => [] as AIActionExecution[]),
+            aiChatRepository.readAllExecutions().then(
+              (rows) => {
+                allExecutionsLoaded = true;
+                return rows;
+              },
+              () => [] as AIActionExecution[],
+            ),
           ]);
           if (cancelled || seq !== lc.sessionLoadSeq || isTurnBusy()) {
             if (!cancelled && isTurnBusy() && lc.hasHydratedScope === currentScopeKey) {
@@ -1896,6 +1919,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             messages,
             executions,
             persistedExecutions: allExecutions,
+            allExecutionsLoaded,
+            hydrationError: null,
             clarifications: resolvedSession.clarifications ?? [],
             ...(restoredSessionComposerText !== undefined
               ? { composerText: restoredSessionComposerText }
@@ -1906,12 +1931,17 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             chatToolState: nextToolState,
           });
           completed = true;
-        } catch {
+        } catch (error) {
           if (!cancelled && seq === lc.sessionLoadSeq && !isTurnBusy()) {
             dispatch({
               type: 'HYDRATE_SESSION_BUNDLE',
               session: latestRef.current.chatSession,
               clarifications: [],
+              allExecutionsLoaded: false,
+              hydrationError: toUserFriendlyErrorMessage(
+                error,
+                '读取本地对话记录失败，请稍后重试。',
+              ),
             });
             completed = true;
           }
@@ -2230,7 +2260,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       dispatch({
         type: 'HYDRATE_SESSION_BUNDLE',
         ...(listSeq === lc.sessionListSeq ? { sessions } : {}),
-        ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
+        ...(allExecutions ? { persistedExecutions: allExecutions, allExecutionsLoaded: true } : {}),
       });
     } catch {
       // 刷新失败保留现有列表
@@ -2370,15 +2400,26 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
       // 无痕模式下选择历史持久化会话时：显式干净退出无痕态并恢复进入无痕前的全局执行历史，绝不把持久化会话混入无痕态。
       let restoredPersistedExecutions: AIActionExecution[] | undefined;
+      let restoredAllExecutionsLoaded: boolean | undefined;
       if (latestRef.current.state.incognito) {
         latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
         lc.preIncognitoSession = null;
         lc.preIncognitoExplicitNewId = null;
         if (lc.preIncognitoPersistedExecutions) {
           restoredPersistedExecutions = lc.preIncognitoPersistedExecutions;
+          restoredAllExecutionsLoaded = lc.preIncognitoAllExecutionsLoaded;
           lc.preIncognitoPersistedExecutions = null;
+          lc.preIncognitoAllExecutionsLoaded = false;
         } else {
-          restoredPersistedExecutions = await aiChatRepository.readAllExecutions().catch(() => [] as AIActionExecution[]);
+          let loaded = false;
+          restoredPersistedExecutions = await aiChatRepository.readAllExecutions().then(
+            (rows) => {
+              loaded = true;
+              return rows;
+            },
+            () => [] as AIActionExecution[],
+          );
+          restoredAllExecutionsLoaded = loaded;
         }
       }
       lc.explicitNewConversationSessionId = null;
@@ -2395,7 +2436,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         messages,
         executions,
         ...(restoredPersistedExecutions !== undefined
-          ? { persistedExecutions: restoredPersistedExecutions }
+          ? {
+              persistedExecutions: restoredPersistedExecutions,
+              allExecutionsLoaded: Boolean(restoredAllExecutionsLoaded),
+            }
           : {}),
         clarifications: resolvedSession.clarifications ?? [],
         composerText: nextComposerText,
@@ -2989,8 +3033,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
       const restoredSession = lc.preIncognitoSession;
       const restoredPersistedExecutions = lc.preIncognitoPersistedExecutions ?? [];
+      const restoredAllExecutionsLoaded = lc.preIncognitoAllExecutionsLoaded;
       lc.preIncognitoSession = null;
       lc.preIncognitoPersistedExecutions = null;
+      lc.preIncognitoAllExecutionsLoaded = false;
       lc.explicitNewConversationSessionId = lc.preIncognitoExplicitNewId;
       lc.preIncognitoExplicitNewId = null;
       const restoredSessionDraftKey = restoredSession?.id
@@ -3014,6 +3060,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         restoredSession,
         restoredComposerText,
         restoredPersistedExecutions,
+        restoredAllExecutionsLoaded,
       });
       queueMicrotask(() => {
         void syncCurrentSurfaceSession();
@@ -3031,6 +3078,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.preIncognitoSession = cur.state.activeSession;
       lc.preIncognitoExplicitNewId = lc.explicitNewConversationSessionId;
       lc.preIncognitoPersistedExecutions = cur.state.persistedExecutions;
+      lc.preIncognitoAllExecutionsLoaded = cur.state.allExecutionsLoaded;
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
       const incognitoSession = createTransientAIChatSession({
         id: createIncognitoAIChatSessionId(),
@@ -3570,6 +3618,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     dispatch({ type: 'CLEAR_MESSAGES' });
   }, []);
 
+  const retryHydration = useCallback(() => {
+    lifecycleRef.current.hasHydratedScope = null;
+    dispatch({ type: 'RETRY_PENDING_HYDRATE' });
+  }, []);
+
   return {
     // 响应式状态
     sessions: state.sessions,
@@ -3578,6 +3631,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     messages: state.messages,
     executions: state.executions,
     persistedExecutions: state.persistedExecutions,
+    allExecutionsLoaded: state.allExecutionsLoaded,
+    hydrationError: state.hydrationError,
     clarifications: state.clarifications,
     clarificationStatusByQuestionId,
     pendingClarifications,
@@ -3643,6 +3698,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     runSerializedSessionWrite,
     isSessionDeletingOrDeleted,
     onTurnSettled,
+    retryHydration,
   };
 }
 

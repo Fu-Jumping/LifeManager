@@ -80,6 +80,7 @@ export interface ComposerBarProps {
   /** 当前已挂起的输入框模式标签（单轮生效）。 */
   activeQuickMode?: AIQuickTaskModeDefinition | null;
   busy: boolean;
+  isCancelling?: boolean;
   placeholder?: string;
   /** 无痕模式状态：开启时本轮对话不读取也不沉淀长期记忆与个人画像。 */
   incognito?: boolean;
@@ -189,6 +190,7 @@ export const ComposerBar = memo(function ComposerBar({
   slashModes,
   activeQuickMode,
   busy,
+  isCancelling = false,
   placeholder,
   incognito,
   focusSignal,
@@ -1333,12 +1335,27 @@ export const ComposerBar = memo(function ComposerBar({
             <button
               type="button"
               className="aiwb-send aiwb-send--stop"
-              aria-label="停止生成"
+              aria-label={isCancelling ? '正在停止…' : '停止生成'}
+              aria-busy={isCancelling || undefined}
               data-testid="ai-chat-stop"
-              title="停止生成"
-              onClick={onCancel}
+              data-cancelling={isCancelling || undefined}
+              disabled={isCancelling}
+              title={isCancelling ? '正在停止…' : '停止生成'}
+              style={isCancelling ? {
+                width: 'auto',
+                minWidth: 88,
+                padding: '0 10px',
+                gap: 4,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 12,
+                whiteSpace: 'nowrap',
+              } : undefined}
+              onClick={isCancelling ? undefined : onCancel}
             >
               <StopIcon size={14} />
+              {isCancelling ? <span>正在停止…</span> : null}
             </button>
           ) : (
             <button

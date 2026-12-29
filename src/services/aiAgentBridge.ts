@@ -353,7 +353,9 @@ const resolveAssistantReplyText = (result: AgentRunResult): string => {
     return '以下操作需要你确认后才会执行。';
   }
   if (result.status === 'cancelled') {
-    return result.error?.message?.trim() || '已手动停止本次生成。';
+    return result.error?.message?.trim()
+      ? toUserFriendlyErrorMessage(result.error.message, '已手动停止本次生成。')
+      : '已手动停止本次生成。';
   }
   if (result.status === 'error') {
     return result.error?.message?.trim()
@@ -458,7 +460,14 @@ export const mapAgentRunResultToChatTurn = (
     ? toUserFriendlyErrorMessage(rawErrorText, 'AI 助手暂时没能完成回复，请稍后重试。')
     : '';
   const blocks: AIChatBlock[] = buildChronologicalProcessBlocks(result, toolCalls);
-  if (replyText.trim().length > 0 && !(result.status === 'error' && errorText && replyText.trim() === errorText.trim())) {
+  if (
+    replyText.trim().length > 0
+    && !(
+      (result.status === 'error' || result.status === 'cancelled')
+      && errorText
+      && replyText.trim() === errorText.trim()
+    )
+  ) {
     blocks.push({ kind: 'text', text: replyText });
   }
   if (clarification) {
@@ -609,7 +618,9 @@ export const cancelAgentRun = async (runId: string): Promise<boolean> => {
   }
 };
 
-export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentRejectResult> => {
+export const rejectAgentRun = async (
+  input: AgentRejectInput,
+): Promise<AgentRejectResult & { transientError?: boolean }> => {
   const api = getElectronApi();
   if (!api || typeof api.aiAgentReject !== 'function') {
     return {
@@ -626,6 +637,7 @@ export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentReje
       ok: false,
       runId: input.runId,
       status: 'status_mismatch',
+      transientError: true,
       message: toUserFriendlyErrorMessage(error, '取消待确认操作失败，请稍后重试'),
     };
   }

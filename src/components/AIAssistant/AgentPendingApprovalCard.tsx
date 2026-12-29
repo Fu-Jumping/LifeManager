@@ -893,20 +893,51 @@ export const AgentPendingApprovalCard = ({
     }
   };
 
+  const handleRefreshClick = () => {
+    if (busyRef.current || submittingRef.current || isExpired || !onRefreshOnConflict) {
+      return;
+    }
+    submittingRef.current = true;
+    try {
+      const maybePromise = onRefreshOnConflict(pendingRun.runId) as unknown;
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).finally === 'function') {
+        void (maybePromise as Promise<unknown>)
+          .finally(() => {
+            if (!busyRef.current) {
+              submittingRef.current = false;
+            }
+          })
+          .catch(() => undefined);
+      } else {
+        queueMicrotask(() => {
+          if (!busyRef.current) {
+            submittingRef.current = false;
+          }
+        });
+      }
+    } catch (error) {
+      submittingRef.current = false;
+      throw error;
+    }
+  };
+
   const renderDraftRow = (draft: AgentPendingActionDraft) => {
     const checked = selectedSet.has(draft.toolCallId);
     const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
     const edited = editedValuesByToolCallId[draft.toolCallId];
     const showInlineEditors = !isInlineSummary && specs.length > 0;
-    const trimmedSummary = draft.summary?.trim() ?? '';
-    const showSummary = trimmedSummary.length > 0 && trimmedSummary !== draft.label.trim();
+    const safeLabel = typeof draft.label === 'string' && draft.label.trim()
+      ? draft.label.trim()
+      : '待确认操作';
+    const trimmedSummary = typeof draft.summary === 'string' ? draft.summary.trim() : '';
+    const showSummary = trimmedSummary.length > 0 && trimmedSummary !== safeLabel;
 
     return (
       <div
         key={draft.toolCallId}
         className={`aiwb-fieldcard${isInlineSummary ? ' aiwb-fieldcard--summary' : ''}${checked ? '' : ' aiwb-fieldcard--dimmed'}`}
         role="group"
-        aria-label={draft.label}
+        aria-label={safeLabel}
         data-testid={`ai-agent-pending-action-${draft.toolCallId}`}
         data-selected={checked ? 'true' : 'false'}
         style={{
@@ -932,7 +963,7 @@ export const AgentPendingApprovalCard = ({
             onChange={(nextChecked) => toggleActionSelection(draft.toolCallId, nextChecked)}
           >
             <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
-              {draft.label}
+              {safeLabel}
             </span>
           </DSCheckbox>
           {showSummary ? (
@@ -1069,9 +1100,9 @@ export const AgentPendingApprovalCard = ({
                 <button
                   type="button"
                   className="aiwb-btn aiwb-btn--outline"
-                  disabled={busy}
+                  disabled={busy || isExpired}
                   style={{ border: '1px solid var(--awb-accent-line)' }}
-                  onClick={() => onRefreshOnConflict(pendingRun.runId)}
+                  onClick={handleRefreshClick}
                 >
                   <RefreshIcon size={13} strokeWidth={2.1} />
                   <span>刷新最新数据</span>

@@ -60,4 +60,33 @@ describe('userFacingErrors', () => {
     expect(backupWarn).toContain('早期版本');
     expect(backupWarn).not.toContain('离散记忆表');
   });
+
+  it('A-FE-06: strips mid-string IPC prefixes, maps SQLITE_*/EROFS/EXDEV, and redacts credentials/paths across all helpers', () => {
+    expect(
+      toAppUserFriendlyError("同步失败：Error invoking remote method 'db:save': SQLITE_CORRUPT"),
+    ).toContain('可能已损坏');
+    expect(toAppUserFriendlyError('SQLITE_READONLY')).toContain('只读状态');
+    expect(toAppUserFriendlyError('SQLITE_FULL')).toContain('磁盘空间不足');
+    expect(toAppUserFriendlyError('EROFS: read-only file system')).toContain('只读状态');
+    expect(toAppUserFriendlyError('EXDEV: cross-device link')).toContain('跨磁盘');
+
+    const redactedApp = toAppUserFriendlyError('导出失败：访问密钥 sk-proj-1234567890abcdef 路径 /tmp/export.pdf');
+    expect(redactedApp).not.toContain('sk-proj-1234567890abcdef');
+    expect(redactedApp).not.toContain('/tmp/export.pdf');
+    expect(redactedApp).toContain('[已隐藏凭据]');
+    expect(redactedApp).toContain('[本地路径]');
+
+    const redactedSettings = toSettingsUserFriendlyWarning(
+      '告警：Error invoking remote method \'ai:probe\': 凭据 Basic dXNlcjpwYXNzd29yZA== 地址 \\\\nas\\cfg\\ai.json',
+    );
+    expect(redactedSettings).not.toContain('Error invoking remote method');
+    expect(redactedSettings).not.toContain('dXNlcjpwYXNzd29yZA==');
+    expect(redactedSettings).not.toContain('\\\\nas\\cfg\\ai.json');
+
+    const redactedBackup = toBackupUserWarning(
+      '提示：备份目录 C:\\Users\\alice\\backup.zip 与密钥 ghp_1234567890abcdefghijklmnop',
+    );
+    expect(redactedBackup).not.toContain('C:\\Users\\alice\\backup.zip');
+    expect(redactedBackup).not.toContain('ghp_1234567890abcdefghijklmnop');
+  });
 });

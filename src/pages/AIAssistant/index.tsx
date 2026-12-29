@@ -53,6 +53,7 @@ import {
   aiSecretStore,
 } from '../../services/aiSecretStore';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
+import { isIncognitoChatSessionId } from '../../shared/ai/chatCollections';
 import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
@@ -520,7 +521,20 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const isExecutionPersisted = useCallback((executionId: string) => {
     const snap = sessionStore.getSnapshot();
-    return snap.state.persistedExecutions.some((item) => item.id === executionId);
+    if (snap.state.persistedExecutions.some((item) => item.id === executionId)) {
+      return true;
+    }
+    // A-FE-09: readAllExecutions 瞬时失败时不得误判未落盘，回退检查非无痕当前会话执行记录。
+    if (
+      !snap.state.allExecutionsLoaded
+      && !snap.state.incognito
+      && !isIncognitoChatSessionId(snap.chatSession.id)
+    ) {
+      return snap.state.executions.some(
+        (item) => item.id === executionId && !isIncognitoChatSessionId(item.sessionId ?? ''),
+      );
+    }
+    return false;
   }, [sessionStore]);
 
   const upsertSessionExecution = sessionStore.upsertExecution;
@@ -1111,6 +1125,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   }, [deletedSessionUndo, handleWriteFeedback, restoringDeletedSession, sessionStore]);
 
   const noticesContent = (chrome.statusError
+    || sessionStore.hydrationError
     || chrome.errorFeedback
     || turnRunner.chatPersistWarning) ? (
       <>
@@ -1120,6 +1135,27 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               <span className="aiwb-notice__title">无法读取 AI 状态</span>
               <span className="aiwb-notice__desc">{chrome.statusError}</span>
             </span>
+          </div>
+        ) : null}
+
+        {sessionStore.hydrationError ? (
+          <div
+            className="aiwb-notice aiwb-notice--error"
+            role="alert"
+            data-testid="ai-chat-hydration-error"
+          >
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">加载本地对话失败</span>
+              <span className="aiwb-notice__desc">{sessionStore.hydrationError}</span>
+            </span>
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              data-testid="ai-chat-hydration-retry"
+              onClick={sessionStore.retryHydration}
+            >
+              重试加载
+            </button>
           </div>
         ) : null}
 
@@ -1413,28 +1449,36 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           </SectionErrorBoundary>
         )}
         inspector={(
-          <InspectorPanel
-            open={sessionStore.inspectorOpen}
-            selection={sessionStore.inspectorSelection}
-            surfaceMode={surfaceMode}
-            reflectionLetters={sessionStore.reflectionLetters}
-            citations={inspectorCitations}
-            evidenceContent={evidenceInspectorContent}
-            historyContent={historyInspectorContent}
-            onTabSelect={sessionStore.selectInspectorTab}
-            onToggleInspector={handleToggleWorkbench}
-            onCloseInspector={sessionStore.closeInspector}
-            pendingAgentRuns={approvalStore.pendingRuns}
-            pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
-            onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
-            onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
-            busyAgentRunIds={approvalStore.busyRunIds}
-            chatBusy={surfaceBusy}
-            onApproveAgentRun={turnRunner.handleApproveAgentRun}
-            onRejectAgentRun={approvalStore.handleRejectAgentRun}
-            agentConflictByRunId={approvalStore.conflictByRunId}
-            onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
-          />
+          <SectionErrorBoundary
+            resetKey={`${sessionStore.chatSession.id}:${sessionStore.inspectorSelection?.tab ?? 'default'}`}
+            title="工作台暂时无法显示"
+            description="右侧工作台内容加载时出了点问题，点击重新加载试一下。"
+            retryLabel="重新加载"
+            testId="ai-chat-inspector-error-boundary"
+          >
+            <InspectorPanel
+              open={sessionStore.inspectorOpen}
+              selection={sessionStore.inspectorSelection}
+              surfaceMode={surfaceMode}
+              reflectionLetters={sessionStore.reflectionLetters}
+              citations={inspectorCitations}
+              evidenceContent={evidenceInspectorContent}
+              historyContent={historyInspectorContent}
+              onTabSelect={sessionStore.selectInspectorTab}
+              onToggleInspector={handleToggleWorkbench}
+              onCloseInspector={sessionStore.closeInspector}
+              pendingAgentRuns={approvalStore.pendingRuns}
+              pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
+              onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
+              onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
+              busyAgentRunIds={approvalStore.busyRunIds}
+              chatBusy={surfaceBusy}
+              onApproveAgentRun={turnRunner.handleApproveAgentRun}
+              onRejectAgentRun={approvalStore.handleRejectAgentRun}
+              agentConflictByRunId={approvalStore.conflictByRunId}
+              onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
+            />
+          </SectionErrorBoundary>
         )}
         composer={(
           <ComposerBar
@@ -1459,6 +1503,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             slashModes={AI_QUICK_TASK_MODES}
             activeQuickMode={sessionStore.activeQuickMode}
             busy={surfaceBusy}
+            isCancelling={turnRunner.isCancelling}
             focusSignal={sessionStore.composerFocusSignal}
             collapsePopoversSignal={chrome.collapsePopoversSignal}
             openPermissionsSignal={openPermissionsSignal}

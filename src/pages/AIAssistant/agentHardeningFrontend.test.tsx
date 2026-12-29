@@ -7,6 +7,8 @@ import {
   readFromChatCollections,
 } from '../../shared/ai/chatCollections';
 import { AgentPendingApprovalCard } from '../../components/AIAssistant/AgentPendingApprovalCard';
+import { ExecutionCard } from '../../components/AIAssistant/chatCards';
+import { parseAgentMiniChartSpec } from '../../components/AIAssistant/ChatMiniChartBlock';
 import { CompletedActionsCard } from '../../components/AIAssistant/CompletedActionsCard';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { ModelSelect } from '../../components/AIAssistant/ModelSelect';
@@ -41,7 +43,10 @@ import {
   type SessionStoreBridgeCallbacks,
 } from './stores/useAIChatSessionStore';
 import { useAgentApprovalAndUndo } from './stores/useAgentApprovalAndUndo';
-import { useAgentTurnRunner } from './stores/useAgentTurnRunner';
+import {
+  CANCEL_WATCHDOG_TIMEOUT_MS,
+  useAgentTurnRunner,
+} from './stores/useAgentTurnRunner';
 
 describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
   it('preserves Agent executions on 200-message pruning and reads sessionId-owned executions', () => {
@@ -1894,5 +1899,390 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     await Promise.resolve();
     const savedArchivedFlags = saveSessionSpy.mock.calls.map(([s]) => s.archivedAt);
     expect(savedArchivedFlags.every((flag) => Boolean(flag))).toBe(true);
+  });
+
+  it('Wave B regressions: A-FE-01/02/03/04/07/09/12/14/15/18/19', async () => {
+    // 1. A-FE-14: ExecutionCard sanitizes failureMessage
+    render(
+      <ExecutionCard
+        execution={{
+          id: 'exec-card-sec',
+          proposalId: 'p1',
+          sessionId: 'sess-card',
+          executedAt: '2026-12-29T10:00:00.000Z',
+          executor: 'auto',
+          commandName: 'task.create',
+          resultSummary: '创建任务',
+          undoAvailable: false,
+          failureMessage: "Error invoking remote method 'ai:run': SQLITE_READONLY",
+        }}
+        onUndo={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('只读状态');
+    expect(screen.getByRole('alert').textContent).not.toContain('SQLITE_READONLY');
+
+    // 2. A-FE-19: parseAgentMiniChartSpec blocks toString/valueOf & streamDeltaPump guards non-string payload
+    expect(
+      parseAgentMiniChartSpec(JSON.stringify({
+        title: 't',
+        kind: 'line',
+        xKey: 'toString',
+        series: [{ key: 'v', label: '值' }],
+        data: [{ toString: 'x', v: 1 }],
+      })),
+    ).toBeNull();
+    expect(
+      parseAgentMiniChartSpec(JSON.stringify({
+        title: 't',
+        kind: 'line',
+        xKey: 'day',
+        series: [{ key: 'valueOf', label: '值' }],
+        data: [{ day: '1', valueOf: 1 }],
+      })),
+    ).toBeNull();
+
+    const pumpSnapshots: string[] = [];
+    const pump = createStreamDeltaPump({
+      shouldIgnore: () => false,
+      onFlush: (snap) => pumpSnapshots.push(snap.text),
+    });
+    pump.handleEvent({ runId: 'r1', kind: 'text-delta', payload: null as unknown as string, at: '2026-12-29T10:00:00.000Z' });
+    pump.handleEvent({ runId: 'r1', kind: 'text-delta', payload: '你好', at: '2026-12-29T10:00:00.000Z' });
+    pump.clearTimer();
+    expect(pumpSnapshots.at(-1)).toBe('你好');
+
+    // 3. A-FE-18: AgentPendingApprovalCard disables conflict refresh when expired
+    const onRefresh = vi.fn();
+    render(
+      <AgentPendingApprovalCard
+        pendingRun={{
+          runId: 'run-exp-refresh',
+          sessionId: 'sess-card',
+          assistantMessageId: 'msg-exp',
+          status: 'awaiting_approval',
+          pendingActions: [
+            {
+              toolCallId: 'tc-exp',
+              toolName: 'task.updateFields',
+              riskTier: 'tier_b',
+              label: '',
+              summary: '详情',
+              args: {},
+              expectedVersions: [],
+              idempotencyKey: 'idem-exp',
+            },
+          ],
+          expiresAt: '2020-01-01T00:00:00.000Z',
+          createdAt: '2020-01-01T00:00:00.000Z',
+          updatedAt: '2020-01-01T00:00:00.000Z',
+        }}
+        conflictMessage="内容已变化"
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+        onRefreshOnConflict={onRefresh}
+      />,
+    );
+    const refreshBtn = screen.getByRole('button', { name: '刷新最新数据' });
+    expect(refreshBtn).toBeDisabled();
+    fireEvent.click(refreshBtn);
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    // 4. A-FE-04: ComposerBar shows disabled 正在停止… when isCancelling is true
+    render(
+      <ComposerBar
+        value=""
+        model="deepseek-chat"
+        modelOptions={[]}
+        modelOptionsLoading={false}
+        modelOptionsError={null}
+        modelOptionsNotConfigured={false}
+        reasoningEffort="default"
+        toolState={{ localRecords: true, webSearch: false, knowledgeBase: false, mcp: false }}
+        quickPhrases={[]}
+        busy
+        isCancelling
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        onCancel={vi.fn()}
+        onModelChange={vi.fn()}
+        onModelOptionsRefresh={vi.fn()}
+        onReasoningEffortChange={vi.fn()}
+        onToolStateChange={vi.fn()}
+        onQuickPhrase={vi.fn()}
+        onClearContext={vi.fn()}
+      />,
+    );
+    const stopBtn = screen.getByTestId('ai-chat-stop');
+    expect(stopBtn).toBeDisabled();
+    expect(stopBtn.textContent).toContain('正在停止…');
+
+    // 5. A-FE-01/03/07/09/12/15 + CANCEL_WATCHDOG: turnRunner & sessionStore end-to-end hook check
+    const sess: AIChatSession = {
+      id: 'sess-waveb',
+      title: '测试会话',
+      source: 'ai-assistant',
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-29',
+      createdAt: '2026-12-29T08:00:00.000Z',
+      updatedAt: '2026-12-29T08:00:00.000Z',
+      archivedAt: null,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      runtimeSettings: {
+        mode: 'standard',
+        model: 'deepseek-chat',
+        modelSource: 'global',
+        providerPreset: 'deepseek',
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default',
+        replyLength: 'detailed',
+        autoCollapseThinking: true,
+      },
+    };
+    const onFeedback = vi.fn();
+    const onMemoryChanged = vi.fn();
+    const listPendingMock = vi.fn(async () => []);
+    const resumeMock = vi.fn();
+    const runMock = vi.fn();
+
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValueOnce([sess]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockRejectedValueOnce(new Error('SQLITE_BUSY'));
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    const readSessionsSpy = vi.spyOn(aiChatRepository, 'readSessions').mockResolvedValue([sess]);
+    const saveSessionSpy = vi.spyOn(aiChatRepository, 'saveSession').mockResolvedValue([sess]);
+    vi.spyOn(aiChatRepository, 'appendMessage').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'patchMessage').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
+
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      aiAgentRun: runMock,
+      aiAgentResume: resumeMock,
+      aiAgentListPending: listPendingMock,
+      aiCancelRun: vi.fn(async () => true),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+    } as unknown as Window['electronAPI'];
+
+    const hook = renderHook(() => {
+      const sessionStore = useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-29',
+      });
+      const approvalStore = useAgentApprovalAndUndo({
+        activeSessionId: sessionStore.chatSession.id,
+        incognito: sessionStore.incognito,
+        isSurfaceActive: true,
+        findExecutionById: (id) => sessionStore.executions.find((e) => e.id === id),
+        onExecutionUndone: sessionStore.upsertExecution,
+        onWriteFeedback: onFeedback,
+      });
+      const turnRunner = useAgentTurnRunner({
+        sessionStore,
+        approvalStore,
+        settings: {
+          general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+          interface: {},
+          diet: { dailyWaterGoal: 2000 },
+          ai: { providerPreset: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', enableStreaming: false },
+        } as never,
+        secretStatus: { hasKey: true, secretVersion: 1, available: true } as never,
+        providerPresetId: 'deepseek',
+        normalizedBaseUrl: 'https://api.deepseek.com',
+        streamingEnabled: false,
+        onWriteFeedback: onFeedback,
+        onMemoryChanged,
+      });
+      return { sessionStore, approvalStore, turnRunner };
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.sessionStore.activeSession?.id).toBe('sess-waveb');
+    });
+    // A-FE-09: readAllExecutions 瞬时失败时 allExecutionsLoaded 为 false
+    expect(hook.result.current.sessionStore.allExecutionsLoaded).toBe(false);
+
+    // A-FE-01 & A-FE-12: committedMutations=true 且带 pre-transition 错误码时，不得保留审批卡，必须保存并脱敏 undoTokens
+    const pendingRun: AgentPendingRunSummary = {
+      runId: 'run-afe01',
+      sessionId: 'sess-waveb',
+      assistantMessageId: 'msg-afe01',
+      status: 'awaiting_approval',
+      pendingActions: [],
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      createdAt: '2026-12-29T08:00:00.000Z',
+      updatedAt: '2026-12-29T08:00:00.000Z',
+    };
+    act(() => {
+      hook.result.current.approvalStore.setPendingRuns([pendingRun]);
+    });
+    resumeMock.mockResolvedValueOnce({
+      ok: false,
+      status: 'error',
+      runId: 'run-afe01',
+      sessionId: 'sess-waveb',
+      assistantMessageId: 'msg-afe01',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '',
+      committedMutations: true,
+      toolTrace: [
+        {
+          toolCallId: 'tc-1',
+          toolName: 'notes.create_note',
+          step: 1,
+          riskTier: 'tier_b',
+          status: 'succeeded',
+          durationMs: 10,
+          argumentSummary: '创建笔记',
+          resultSummary: '已创建 C:\\Users\\alice\\note.md',
+          undoToken: 'tok-afe01',
+        },
+      ],
+      usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 10 },
+      error: { code: 'unknown', message: '总结步异常', retryable: false },
+    } satisfies AgentRunResult);
+    await act(async () => {
+      await hook.result.current.turnRunner.handleApproveAgentRun({
+        runId: 'run-afe01',
+        approvedToolCallIds: ['tc-1'],
+        modifiedArgsByToolCallId: {},
+      });
+    });
+    expect(hook.result.current.approvalStore.pendingRuns).toHaveLength(0);
+    expect(hook.result.current.sessionStore.executions[0]?.resultSummary).not.toContain('C:\\Users\\alice\\note.md');
+    expect(hook.result.current.sessionStore.executions[0]?.resultSummary).toContain('[本地路径]');
+    expect(onMemoryChanged).toHaveBeenCalled();
+
+    // A-FE-03: invalid_input 保留审批卡；concurrent_resume 主动拉列表对账
+    act(() => {
+      hook.result.current.approvalStore.setPendingRuns([pendingRun]);
+    });
+    resumeMock.mockResolvedValueOnce({
+      ok: false,
+      status: 'error',
+      runId: 'run-afe01',
+      sessionId: 'sess-waveb',
+      assistantMessageId: 'msg-afe01',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '',
+      toolTrace: [],
+      usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 5 },
+      error: { code: 'invalid_input', message: '参数无效', retryable: false },
+    } satisfies AgentRunResult);
+    await act(async () => {
+      await hook.result.current.turnRunner.handleApproveAgentRun({
+        runId: 'run-afe01',
+        approvedToolCallIds: [],
+        modifiedArgsByToolCallId: {},
+      });
+    });
+    expect(hook.result.current.approvalStore.pendingRuns).toHaveLength(1);
+
+    listPendingMock.mockClear();
+    resumeMock.mockResolvedValueOnce({
+      ok: false,
+      status: 'error',
+      runId: 'run-afe01',
+      sessionId: 'sess-waveb',
+      assistantMessageId: 'msg-afe01',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '',
+      toolTrace: [],
+      usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 5 },
+      error: { code: 'concurrent_resume', message: '已在其他窗口处理', retryable: false },
+    } satisfies AgentRunResult);
+    await act(async () => {
+      await hook.result.current.turnRunner.handleApproveAgentRun({
+        runId: 'run-afe01',
+        approvedToolCallIds: [],
+        modifiedArgsByToolCallId: {},
+      });
+    });
+    await waitFor(() => {
+      expect(listPendingMock).toHaveBeenCalledWith('sess-waveb');
+    });
+
+    // A-FE-07 & A-FE-15: 失败重试原位替换不重复用户气泡 + readSessions 瞬时失败不写陈旧会话
+    readSessionsSpy.mockRejectedValueOnce(new Error('SQLITE_BUSY'));
+    saveSessionSpy.mockClear();
+    runMock.mockResolvedValueOnce({
+      ok: false,
+      status: 'error',
+      runId: 'run-retry-1',
+      sessionId: 'sess-waveb',
+      assistantMessageId: 'msg-retry-1',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '',
+      toolTrace: [],
+      usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+      error: { code: 'network', message: '网络失败', retryable: true },
+    } satisfies AgentRunResult);
+    await act(async () => {
+      await hook.result.current.turnRunner.sendMessage('帮我总结今天');
+    });
+    expect(saveSessionSpy).not.toHaveBeenCalled();
+
+    runMock.mockResolvedValueOnce({
+      ok: true,
+      status: 'completed',
+      runId: 'run-retry-2',
+      sessionId: 'sess-waveb',
+      assistantMessageId: 'msg-retry-2',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '已总结',
+      toolTrace: [],
+      usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+      error: null,
+    } satisfies AgentRunResult);
+    await act(async () => {
+      hook.result.current.turnRunner.handleRetryChatMessage('帮我总结今天');
+      await waitFor(() => {
+        expect(hook.result.current.turnRunner.chatBusy).toBe(false);
+      });
+    });
+    const userMsgs = hook.result.current.sessionStore.messages.filter((m) => m.role === 'user');
+    expect(userMsgs).toHaveLength(1);
+    const secondRunInput = runMock.mock.calls[1]?.[0] as { history?: Array<{ role: string; content: string }> };
+    expect(secondRunInput.history ?? []).toHaveLength(0);
+
+    // A-FE-04: 挂死的 aiAgentRun 取消后到达看门狗上限自动解锁
+    vi.useFakeTimers();
+    try {
+      runMock.mockImplementationOnce(() => new Promise(() => undefined));
+      act(() => {
+        void hook.result.current.turnRunner.sendMessage('触发挂死取消看门狗');
+      });
+      act(() => {
+        hook.result.current.turnRunner.cancelActiveRun();
+      });
+      expect(hook.result.current.turnRunner.isCancelling).toBe(true);
+      await act(async () => {
+        vi.advanceTimersByTime(CANCEL_WATCHDOG_TIMEOUT_MS + 100);
+      });
+      expect(hook.result.current.turnRunner.chatBusy).toBe(false);
+      expect(hook.result.current.turnRunner.isCancelling).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

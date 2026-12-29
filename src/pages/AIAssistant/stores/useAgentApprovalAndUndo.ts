@@ -19,7 +19,11 @@ import {
   undoAgentActionViaBridge,
 } from '../../../services/aiAgentBridge';
 import { isIncognitoChatSessionId } from '../../../shared/ai/chatCollections';
-import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
+import {
+  redactSensitiveText,
+  toUserFriendlyErrorMessage,
+} from '../../../shared/ai/userFacingCopy';
+import { showGlobalToast } from '../../../services/globalToast';
 import type { AIActionExecution } from '../../../types/ai';
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
 import type { AIAssistantUndoableAgentAction } from '../utils/aiAssistantPageHelpers';
@@ -756,16 +760,36 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       return;
     }
     const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
+    const expectedSessionId = latestRef.current.options.activeSessionId;
+    const expectedIncognito = latestRef.current.options.incognito;
+    const expectedContextGen = locksRef.current.contextGeneration;
+    const isStaleReject = (): boolean =>
+      latestRef.current.options.activeSessionId !== expectedSessionId
+      || latestRef.current.options.incognito !== expectedIncognito
+      || locksRef.current.contextGeneration !== expectedContextGen;
+
     try {
       const res = await rejectAgentRun({ runId });
-      if (res.ok || res.status === 'expired' || res.status === 'not_found') {
+      // A-FE-16: 切会话或切换无痕后忽略过期返回，避免串写当前会话提示或状态。
+      if (isStaleReject()) {
+        return;
+      }
+      const isResolvedStatusMismatch = res.status === 'status_mismatch' && !res.transientError;
+      if (
+        res.ok
+        || res.status === 'expired'
+        || res.status === 'not_found'
+        || isResolvedStatusMismatch
+      ) {
         removePendingRun(runId);
         latestRef.current.options.onWriteFeedback({
           type: 'success',
           text:
-            res.status === 'expired' || res.status === 'not_found'
-              ? '已移除该过期确认操作'
-              : '已拒绝并取消该待确认操作',
+            isResolvedStatusMismatch
+              ? '该待确认操作已处理或已失效，已移除卡片'
+              : res.status === 'expired' || res.status === 'not_found'
+                ? '已移除该过期确认操作'
+                : '已拒绝并取消该待确认操作',
         });
       } else {
         latestRef.current.options.onWriteFeedback({
@@ -774,6 +798,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         });
       }
     } catch (error) {
+      if (isStaleReject()) {
+        return;
+      }
       latestRef.current.options.onWriteFeedback({
         type: 'error',
         text: toUserFriendlyErrorMessage(error, '取消待确认操作失败'),
@@ -828,10 +855,36 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         return;
       }
 
+      // A-FE-16: 失效状态清理卡片，不可刷新状态标过期以阻止继续点击。
+      if (
+        res.status === 'expired'
+        || res.status === 'not_found'
+        || res.status === 'status_mismatch'
+      ) {
+        removePendingRun(runId);
+        latestRef.current.options.onWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(
+            res.message,
+            '该待确认操作已失效或已在其他窗口处理，已移除卡片',
+          ),
+        });
+        return;
+      }
+
       const failureMessage = toUserFriendlyErrorMessage(
         res.message,
         '刷新最新状态失败，请稍后重试',
       );
+      if (res.status === 'unrefreshable' && targetPending) {
+        dispatch({
+          type: 'UPSERT_PENDING_RUN',
+          run: {
+            ...targetPending,
+            expiresAt: '1970-01-01T00:00:00.000Z',
+          },
+        });
+      }
       dispatch({ type: 'SET_CONFLICT', runId, message: failureMessage });
       latestRef.current.options.onWriteFeedback({ type: 'error', text: failureMessage });
     } catch (error) {
@@ -845,7 +898,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       releaseBusyLock();
       releaseRunLock(runId, lockToken);
     }
-  }, [acquireRunLock, releaseRunLock]);
+  }, [acquireRunLock, releaseRunLock, removePendingRun]);
 
   const enqueueUndoableActions = useCallback((actions: AIAssistantUndoableAgentAction[]) => {
     dispatch({ type: 'ENQUEUE_UNDO_ACTIONS', actions });
@@ -887,6 +940,17 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
 
+    // A-FE-08: 在 await 前捕获发起作用域与持久化判定，防止撤销在途切换无痕导致丢失 undoneAt 落盘与同步。
+    const originIncognito = Boolean(cur.options.incognito);
+    const originPersisted =
+      !originIncognito
+      && !isIncognitoChatSessionId(targetSessionId)
+      && (
+        cur.options.isExecutionPersisted
+          ? cur.options.isExecutionPersisted(executionId)
+          : true
+      );
+
     try {
       const agentUndoPayload = execution.undoPayload as
         | { kind?: string; undoToken?: string; toolName?: string }
@@ -902,6 +966,13 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         summary: execution.resultSummary,
       });
       if (!undoRes.ok && undoRes.conflict) {
+        const rawConflictMessage = undoRes.conflictMessage || undoRes.message || '';
+        const sanitizedConflictMessage = rawConflictMessage.trim()
+          ? toUserFriendlyErrorMessage(
+              redactSensitiveText(rawConflictMessage),
+              '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。',
+            )
+          : '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。';
         dispatch({
           type: 'SET_UNDO_CONFLICT',
           conflict: {
@@ -910,10 +981,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
             undoToken: agentUndoPayload.undoToken,
             toolName: undoToolName,
             summary: execution.resultSummary,
-            message:
-              undoRes.conflictMessage
-              || undoRes.message
-              || '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。',
+            message: sanitizedConflictMessage,
             busy: false,
             ...(opts.remainingBatchIds && opts.remainingBatchIds.length > 0
               ? { remainingBatchIds: opts.remainingBatchIds }
@@ -930,15 +998,8 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         undoAvailable: false,
         undoneAt: new Date().toISOString(),
       };
-      // AI-031: 无痕态严禁写库、发常规表面同步或刷新记忆。
-      const persist =
-        !latestRef.current.options.incognito
-        && !isIncognitoChatSessionId(targetSessionId)
-        && (
-          latestRef.current.options.isExecutionPersisted
-            ? latestRef.current.options.isExecutionPersisted(executionId)
-            : true
-        );
+      // AI-031 & A-FE-08: 使用发起前捕获的 originPersisted 判定落盘与同步，无痕态严禁写库或同步常规表面。
+      const persist = originPersisted;
       // AI-103: 主进程撤销成功后立即更新内存已撤销态与反馈，记录保存失败单独入重试队列。
       latestRef.current.options.onExecutionUndone(undone, persist);
       dispatch({ type: 'REMOVE_UNDO_ACTION', executionId });
@@ -961,9 +1022,12 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
           text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
         });
       } else {
+        const successText = undoRes.message?.trim()
+          ? toUserFriendlyErrorMessage(redactSensitiveText(undoRes.message), '已撤销该动作')
+          : '已撤销该动作';
         latestRef.current.options.onWriteFeedback({
           type: 'success',
-          text: undoRes.message || '已撤销该动作',
+          text: successText,
         });
       }
       return 'undone';
@@ -1042,6 +1106,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     dispatch({ type: 'SET_BATCH_UNDO_BUSY', executionIds: orderedLifo, busy: true });
 
     const batchContextGen = locksRef.current.contextGeneration;
+    let succeededCount = 0;
     try {
       for (let index = 0; index < orderedLifo.length; index += 1) {
         if (locksRef.current.contextGeneration !== batchContextGen) {
@@ -1053,15 +1118,26 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
           withinBatch: true,
           ...(remaining.length > 0 ? { remainingBatchIds: remaining } : {}),
         });
+        if (outcome === 'undone') {
+          succeededCount += 1;
+          continue;
+        }
         if (outcome === 'conflict') {
           break;
         }
-        // AI-102: 任一撤销失败立即中断逆序撤销，避免破坏依赖并覆写失败提示。
+        // AI-102 & A-TL-14: 任一撤销失败立即中断逆序撤销，同时准确告知已撤销数与剩余项数。
         if (outcome === 'failed') {
-          if (remaining.length > 0) {
+          const failureText = succeededCount > 0
+            ? remaining.length > 0
+              ? `已撤销 ${succeededCount} 项，第 ${index + 1} 项撤销失败，已停止继续撤销其余 ${remaining.length} 项`
+              : `已撤销 ${succeededCount} 项，第 ${index + 1} 项撤销失败`
+            : remaining.length > 0
+              ? `第 ${index + 1} 项撤销失败，已停止继续撤销其余 ${remaining.length} 项`
+              : '';
+          if (failureText) {
             latestRef.current.options.onWriteFeedback({
               type: 'error',
-              text: `第 ${index + 1} 项撤销失败，已停止继续撤销其余 ${remaining.length} 项`,
+              text: failureText,
             });
           }
           break;
@@ -1165,7 +1241,16 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
 
   const confirmForceUndo = useCallback(async () => {
     const target = latestRef.current.state.pendingUndoConflict;
-    if (!target || target.busy || locksRef.current.batchUndoing) {
+    if (!target || target.busy) {
+      return;
+    }
+    const notifyUndoBusy = () => {
+      const msg = '当前对话或操作正在处理中，请稍后再确认撤销。';
+      showGlobalToast({ type: 'info', content: msg, duration: 2.5 });
+      latestRef.current.options.onWriteFeedback({ type: 'error', text: msg });
+    };
+    if (locksRef.current.batchUndoing) {
+      notifyUndoBusy();
       return;
     }
     const curOpts = latestRef.current.options;
@@ -1175,19 +1260,32 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       curOpts.isTurnBusy?.()
       || (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId))
     ) {
+      notifyUndoBusy();
       return;
     }
     const turnKey = resolveExecutionTurnKey(target.execution);
     if (turnKey && locksRef.current.inFlightTurnKeys.has(turnKey)) {
+      notifyUndoBusy();
       return;
     }
     if (!acquireExecutionLock(target.executionId)) {
+      notifyUndoBusy();
       return;
     }
     const releaseBusyLock = acquireSessionUndoBusyLock(targetSessionId, effectiveOwnerId);
     if (turnKey) {
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
+    // A-FE-08: 在 await 前捕获发起作用域与持久化判定，防止途中切无痕丢失 undoneAt 落盘与同步。
+    const originIncognito = Boolean(curOpts.incognito);
+    const originPersisted =
+      !originIncognito
+      && !isIncognitoChatSessionId(targetSessionId)
+      && (
+        curOpts.isExecutionPersisted
+          ? curOpts.isExecutionPersisted(target.executionId)
+          : true
+      );
     const remainingBatchIds = target.remainingBatchIds ? [...target.remainingBatchIds] : [];
     const expectedContextGen = locksRef.current.contextGeneration;
     let handedOffToBatch = false;
@@ -1208,15 +1306,8 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         undoAvailable: false,
         undoneAt: new Date().toISOString(),
       };
-      // AI-031: 无痕态严禁写库、发常规表面同步或刷新记忆。
-      const persist =
-        !latestRef.current.options.incognito
-        && !isIncognitoChatSessionId(targetSessionId)
-        && (
-          latestRef.current.options.isExecutionPersisted
-            ? latestRef.current.options.isExecutionPersisted(target.executionId)
-            : true
-        );
+      // AI-031 & A-FE-08: 按发起作用域持久化与同步，无痕态严禁写库或同步常规表面。
+      const persist = originPersisted;
       // AI-103: 主进程强制撤销成功后立即更新内存状态并关闭冲突弹窗，记录同步失败单独入重试队列。
       latestRef.current.options.onExecutionUndone(undone, persist);
       dispatch({ type: 'REMOVE_UNDO_ACTION', executionId: target.executionId });
@@ -1247,9 +1338,12 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
           text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
         });
       } else {
+        const successText = undoRes.message?.trim()
+          ? toUserFriendlyErrorMessage(redactSensitiveText(undoRes.message), '已强制撤销并还原该动作')
+          : '已强制撤销并还原该动作';
         latestRef.current.options.onWriteFeedback({
           type: 'success',
-          text: undoRes.message || '已强制撤销并还原该动作',
+          text: successText,
         });
       }
       if (turnKey) {

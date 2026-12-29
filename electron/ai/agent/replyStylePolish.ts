@@ -1,3 +1,24 @@
+import {
+  SHARED_SECRET_TOKEN_PREFIXES,
+  SHARED_SECRET_VENDOR_PATTERN_SOURCES,
+} from '../../../src/shared/ai/userFacingCopy';
+
+const escapeRegexLiteral = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const buildPrefixPartials = (prefixes: readonly string[]): string[] => {
+  const partials = new Set<string>();
+  for (const prefix of prefixes) {
+    if (prefix === 'Bearer' || prefix === 'Basic') {
+      continue;
+    }
+    for (let len = 1; len <= prefix.length; len += 1) {
+      partials.add(prefix.slice(0, len));
+    }
+  }
+  return Array.from(partials).sort((a, b) => b.length - a.length);
+};
+
 const EM_DASH_PATTERN = /(?<!—)[ \t]*——[ \t]*(?!—)/gu;
 const EM_DASH_BEFORE_PUNCT_PATTERN = /^[，,。！？!?;；：:（(「“]$/u;
 const EM_DASH_AFTER_PUNCT_PATTERN = /^[，,。！？!?;；：:）)」”\n]$/u;
@@ -5,10 +26,24 @@ const EM_DASH_DIGIT_PATTERN = /^[0-9]$/u;
 const EM_DASH_QUOTE_ATTRIBUTION_BEFORE_PATTERN = /^[」”』]$/u;
 const QUOTE_ATTRIBUTION_AFTER_DASH_PATTERN =
   /^(?!这(?:句话|一点|个|样|是)|那(?:句话|一点|个|样|是)|其实|因为|所以|但是|不过|换句话说)[^，,。！？!?;；：:\n]{1,12}(?:$|[。！？!?])/u;
-const SECRET_TOKEN_PATTERN =
-  /(?<![A-Za-z0-9_])(?:Bearer[ \t]+[A-Za-z0-9._~+/=-]{11,}[A-Za-z0-9_~+/=-](?![A-Za-z0-9_~+/=-])|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])|(?:sk-|ds-)[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])|sk_(?:live|test)_[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])|tvly-[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])|gh[po]_[A-Za-z0-9_]{12,}(?![A-Za-z0-9_])|AIza[0-9A-Za-z_-]{16,}(?![0-9A-Za-z_-]))/gu;
-const MAY_CONTAIN_POLISH_TARGET_PATTERN =
-  /(?:——|(?<![A-Za-z0-9_])(?:sk-|sk_live_|sk_test_|tvly-|gh[po]_|AIza|ds-|Bearer[ \t]|eyJ))/u;
+
+const SECRET_TOKEN_PATTERN = new RegExp(
+  `(?<![A-Za-z0-9_])(?:`
+    + `Bearer[ \\t]+[A-Za-z0-9._~+/=-]{11,}[A-Za-z0-9_~+/=-](?![A-Za-z0-9_~+/=-])|`
+    + `Basic[ \\t]+(?=[A-Za-z0-9._~+/=-]*[A-Z0-9+/=])[A-Za-z0-9._~+/=-]{11,}[A-Za-z0-9_~+/=-](?![A-Za-z0-9_~+/=-])|`
+    + SHARED_SECRET_VENDOR_PATTERN_SOURCES.map((source) => `(?:${source})(?![A-Za-z0-9_-])`).join('|')
+    + `)`,
+  'gu',
+);
+
+const MAY_CONTAIN_POLISH_TARGET_PATTERN = new RegExp(
+  `(?:——|(?<![A-Za-z0-9_])(?:${SHARED_SECRET_TOKEN_PREFIXES.map((prefix) =>
+    prefix === 'Bearer' || prefix === 'Basic'
+      ? `${escapeRegexLiteral(prefix)}[ \\t]`
+      : escapeRegexLiteral(prefix),
+  ).join('|')}))`,
+  'u',
+);
 const SECRET_TOKEN_PLACEHOLDER = '「已隐藏密钥片段」';
 const CONTAINS_CJK_PATTERN = /[\u3400-\u9fff]/u;
 const LEADING_ENGLISH_META_LINE_PATTERN =
@@ -18,8 +53,21 @@ const LEADING_ENGLISH_CJK_LOOKAHEAD = 200;
 
 const POTENTIAL_EM_DASH_TAIL_PATTERN =
   /(?:[」”』][ \t]*——[ \t]*[^，,。！？!?;；：:\n]{0,12}|[ \t]*—+[ \t]*|[ \t]+)$/u;
-const POTENTIAL_SECRET_TAIL_PATTERN =
-  /(?:(?<![A-Za-z0-9_])(?:Bearer(?:[ \t]+[A-Za-z0-9._~+/=-]*)?|Beare|Bear|Bea|Be|B|eyJ[A-Za-z0-9_.-]*|ey|e|sk_(?:(?:live|test)_[A-Za-z0-9_-]*|live|liv|li|l|test|tes|te|t)?|sk-[A-Za-z0-9_-]*|sk|s|tvly-[A-Za-z0-9_-]*|tvly|tvl|tv|t|gh[po]_[A-Za-z0-9_]*|gh[po]|gh|g|AIza[0-9A-Za-z_-]*|AIz|AI|A|ds-[A-Za-z0-9_-]*|ds|d))$/u;
+const PREFIX_TAIL_BRANCHES = SHARED_SECRET_TOKEN_PREFIXES
+  .filter((prefix) => prefix !== 'Bearer' && prefix !== 'Basic')
+  .map((prefix) => (prefix === 'eyJ'
+    ? 'eyJ[A-Za-z0-9_.-]*'
+    : `${escapeRegexLiteral(prefix)}[A-Za-z0-9_-]*`));
+const POTENTIAL_SECRET_TAIL_PATTERN = new RegExp(
+  `(?:(?<![A-Za-z0-9_])(?:`
+    + `Bearer(?:[ \\t]+[A-Za-z0-9._~+/=-]*)?|`
+    + `Basic(?:[ \\t]+[A-Za-z0-9._~+/=-]*)?|`
+    + `Beare|Bear|Bea|Be|Basi|Bas|Ba|B|`
+    + `${PREFIX_TAIL_BRANCHES.join('|')}|`
+    + `${buildPrefixPartials(SHARED_SECRET_TOKEN_PREFIXES).map(escapeRegexLiteral).join('|')}`
+    + `))$`,
+  'u',
+);
 const WORD_CHAR_END_PATTERN = /[A-Za-z0-9_]$/u;
 
 interface SpanReplacement {

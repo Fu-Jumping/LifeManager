@@ -7,6 +7,10 @@ import type {
   AIAssistantClarificationQuestion,
 } from '../../types/ai';
 import {
+  redactSensitiveText,
+  toUserFriendlyErrorMessage,
+} from '../../shared/ai/userFacingCopy';
+import {
   CheckIcon,
   LightbulbIcon,
   MessageQuestionIcon,
@@ -377,7 +381,12 @@ export const ExecutionCard = ({
       </div>
       {failed && execution.failureMessage ? (
         <div className="aiwb-card__body">
-          <p className="aiwb-msg__error" role="alert">{execution.failureMessage}</p>
+          <p className="aiwb-msg__error" role="alert">
+            {toUserFriendlyErrorMessage(
+              redactSensitiveText(execution.failureMessage),
+              '该操作未能完成，请稍后再试。',
+            )}
+          </p>
         </div>
       ) : null}
     </section>

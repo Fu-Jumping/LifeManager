@@ -42,6 +42,7 @@ import { isWeeklyReflectionRequest } from '../../../shared/ai/reflectionContract
 import {
   formatToolDisplayName,
   formatVersionConflictMessage,
+  redactSensitiveText,
   toUserFriendlyErrorMessage,
 } from '../../../shared/ai/userFacingCopy';
 import type { AppSettings } from '../../../types';
@@ -86,6 +87,8 @@ import {
 import type { AgentApprovalAndUndoStore } from './useAgentApprovalAndUndo';
 
 const DESKTOP_REQUIRED_NOTICE = 'AI 助手需要在 青竹 桌面客户端中运行';
+export const CANCEL_WATCHDOG_TIMEOUT_MS = 15_000;
+export const RUN_HANG_WATCHDOG_TIMEOUT_MS = 180_000;
 let nextTurnRunnerOwnerSeq = 1;
 
 export interface UseAgentTurnRunnerOptions {
@@ -168,7 +171,11 @@ interface ActiveExecutionHandle {
   isIncognito: boolean;
   cancelled: boolean;
   settled: boolean;
+  timedOut?: boolean;
   clearFlushTimer: () => void;
+  clearWatchdog: () => void;
+  resetRunWatchdog: () => void;
+  armCancelWatchdog: () => void;
   unsubscribeStream: () => void;
   onCancel: () => void;
 }
@@ -324,6 +331,7 @@ const notifyOtherAiSurfaces = (): void => {
 /** 审批前置/预检错误：后端尚未流转待确认单（仍为 awaiting_approval），必须保留确认卡、用户编辑与原助手回复。 */
 const PRE_TRANSITION_KEEP_CARD_ERROR_CODES = new Set([
   'version_conflict',
+  'invalid_input',
   'invalid_modified_args',
   'missing-run',
   'missing-tool-calls',
@@ -341,6 +349,37 @@ const PRE_TRANSITION_KEEP_CARD_ERROR_CODES = new Set([
   'unavailable',
   'missing_pending_run_repo',
 ]);
+
+/** 去除历史记录中紧邻重复的同文本用户消息及与本轮输入完全相同的尾随用户消息（A-FE-07）。 */
+const dedupeAdjacentUserHistoryEntries = (
+  entries: Array<{ role: 'user' | 'assistant'; content: string; createdAt?: string }>,
+  currentText: string,
+): Array<{ role: 'user' | 'assistant'; content: string; createdAt?: string }> => {
+  const deduped: Array<{ role: 'user' | 'assistant'; content: string; createdAt?: string }> = [];
+  for (const entry of entries) {
+    const prev = deduped[deduped.length - 1];
+    if (
+      prev
+      && prev.role === 'user'
+      && entry.role === 'user'
+      && prev.content.trim() === entry.content.trim()
+    ) {
+      deduped[deduped.length - 1] = entry;
+      continue;
+    }
+    deduped.push(entry);
+  }
+  const normalizedCurrent = currentText.trim();
+  while (deduped.length > 0) {
+    const tail = deduped[deduped.length - 1];
+    if (tail && tail.role === 'user' && tail.content.trim() === normalizedCurrent) {
+      deduped.pop();
+      continue;
+    }
+    break;
+  }
+  return deduped;
+};
 
 /** 已失效/已处理的审批单错误：移除陈旧确认卡并提示错误，但不覆写原助手回复内容。 */
 const STALE_CARD_DROP_ONLY_ERROR_CODES = new Set([
@@ -460,11 +499,12 @@ const buildAgentUndoableBundle = (
     const itemIso = new Date(baseMs + undoSeq).toISOString();
     undoSeq += 1;
 
-    const summary = (
+    const rawSummary = (
       item.resultSummary
       || item.argumentSummary
       || formatToolDisplayName(item.toolName)
     ).trim();
+    const summary = redactSensitiveText(rawSummary) || formatToolDisplayName(item.toolName);
     const execution: AIActionExecution = {
       id: executionId,
       proposalId: `agent-call:${item.toolCallId}`,
@@ -818,11 +858,33 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
 
       let persistedSession: AIChatSession | undefined;
+      let readSessionsFailed = false;
       if (typeof aiChatRepository.readSessions === 'function') {
-        const allSessions = await aiChatRepository.readSessions().catch(() => [] as AIChatSession[]);
-        persistedSession = Array.isArray(allSessions)
-          ? allSessions.find((item) => item.id === entry.targetSessionId)
-          : undefined;
+        try {
+          const allSessions = await aiChatRepository.readSessions();
+          persistedSession = Array.isArray(allSessions)
+            ? allSessions.find((item) => item.id === entry.targetSessionId)
+            : undefined;
+        } catch {
+          readSessionsFailed = true;
+        }
+      }
+
+      if (readSessionsFailed) {
+        // A-FE-15: 瞬时读库失败不得回退陈旧 entry.session 覆盖终态，直接入重试队列。
+        enqueuePersistRetry(entry);
+        if (!rt.mounted) {
+          notifyUnmountedPersistFailureToast();
+        }
+        return {
+          userMessage,
+          assistantMessage: {
+            ...cleanAssistantMessage,
+            blocks: appendPersistWarningBlock(cleanAssistantBlocks),
+          },
+          executions,
+          persistFailures: ['读取会话状态失败，已暂存待重试保存'],
+        };
       }
 
       if (persistedSession?.archivedAt) {
@@ -857,7 +919,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         : undefined;
       const persistFailures: string[] = [];
       const describeError = (error: unknown): string =>
-        error instanceof Error && error.message.trim() ? error.message : '未知原因';
+        toUserFriendlyErrorMessage(error, '未知原因');
 
       const { reconciledExecutions, dbUndoneIds } = await reconcileExecutionsWithUndone(
         entry.targetSessionId,
@@ -983,11 +1045,31 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
 
       let persistedSession: AIChatSession | undefined;
+      let readSessionsFailed = false;
       if (typeof aiChatRepository.readSessions === 'function') {
-        const allSessions = await aiChatRepository.readSessions().catch(() => [] as AIChatSession[]);
-        persistedSession = Array.isArray(allSessions)
-          ? allSessions.find((item) => item.id === entry.targetSessionId)
-          : undefined;
+        try {
+          const allSessions = await aiChatRepository.readSessions();
+          persistedSession = Array.isArray(allSessions)
+            ? allSessions.find((item) => item.id === entry.targetSessionId)
+            : undefined;
+        } catch {
+          readSessionsFailed = true;
+        }
+        if (readSessionsFailed) {
+          // A-FE-15: 读库失败时直接入重试队列，避免拿陈旧会话对象覆盖已归档或清空上下文状态。
+          enqueuePersistRetry(entry);
+          if (!rt.mounted) {
+            notifyUnmountedPersistFailureToast();
+          }
+          return {
+            assistantMessage: {
+              ...cleanAssistantMessage,
+              blocks: appendPersistWarningBlock(cleanAssistantBlocks),
+            },
+            executions,
+            persistFailures: ['读取会话状态失败，已暂存待重试保存'],
+          };
+        }
         if (persistedSession?.archivedAt) {
           removePersistRetry(entry.targetSessionId, entry.id);
           return {
@@ -1000,7 +1082,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
       const persistFailures: string[] = [];
       const describeError = (error: unknown): string =>
-        error instanceof Error && error.message.trim() ? error.message : '未知原因';
+        toUserFriendlyErrorMessage(error, '未知原因');
 
       const { reconciledExecutions, dbUndoneIds } = await reconcileExecutionsWithUndone(
         entry.targetSessionId,
@@ -1160,10 +1242,19 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         return { persistFailures: [] as string[] };
       }
       if (typeof aiChatRepository.readSessions === 'function') {
-        const allSessions = await aiChatRepository.readSessions().catch(() => [] as AIChatSession[]);
-        const persistedSession = Array.isArray(allSessions)
-          ? allSessions.find((item) => item.id === entry.targetSessionId)
-          : undefined;
+        let persistedSession: AIChatSession | undefined;
+        try {
+          const allSessions = await aiChatRepository.readSessions();
+          persistedSession = Array.isArray(allSessions)
+            ? allSessions.find((item) => item.id === entry.targetSessionId)
+            : undefined;
+        } catch {
+          enqueuePersistRetry(entry);
+          if (!rt.mounted) {
+            notifyUnmountedPersistFailureToast();
+          }
+          return { persistFailures: ['读取会话状态失败，已暂存待重试保存'] };
+        }
         if (persistedSession?.archivedAt) {
           removePersistRetry(entry.targetSessionId, entry.id);
           return { persistFailures: [] as string[] };
@@ -1313,6 +1404,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       attachedRefs?: AIAttachedLocalRef[];
       onRestoreAttachments?: () => void;
       onFollowUpOutcome?: (outcome: 'completed' | 'failed' | 'cancelled') => void;
+      replaceRetryTarget?: {
+        userMessage: AIChatMessage;
+        assistantMessage: AIChatMessage;
+      };
     },
   ) => {
     const rt = runtimeRef.current;
@@ -1350,17 +1445,25 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     };
 
     const releaseBusyLock = acquireSessionBusyLock(activeChatId, ownerId);
+    let busyLockReleased = false;
+    const safeReleaseBusyLock = () => {
+      if (!busyLockReleased) {
+        busyLockReleased = true;
+        releaseBusyLock();
+      }
+    };
     rt.chatBusy = true;
     cancelPendingCancelResumeRefresh();
     dispatch({ type: 'SET_BUSY', busy: true });
 
+    const replaceRetryTarget = sendOptions?.replaceRetryTarget;
     const turnId = `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
     const runId = `ai-run:${turnId}`;
     const generation = rt.generation + 1;
     rt.generation = generation;
     const optimisticId = `ai-chat-optimistic:${turnId}`;
-    const canonicalUserId = `ai-chat-user:${turnId}`;
-    const assistantMessageId = `ai-chat:${turnId}`;
+    const canonicalUserId = replaceRetryTarget?.userMessage.id ?? `ai-chat-user:${turnId}`;
+    const assistantMessageId = replaceRetryTarget?.assistantMessage.id ?? `ai-chat:${turnId}`;
     const sessionSnapshot: AIChatSession = snap.state.activeSession ?? snap.chatSession;
     const capturedRuntimeSettings = snap.chatRuntimeSettings;
     const capturedToolState = snap.state.chatToolState;
@@ -1371,7 +1474,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       ...snap.state.executions,
       ...snap.state.persistedExecutions,
     ];
-    const userCreatedAt = new Date().toISOString();
+    const userCreatedAt = replaceRetryTarget?.userMessage.createdAt ?? new Date().toISOString();
     const quickModeSnapshot = sendOptions?.quickMode ?? undefined;
     const attachedRefsSnapshot =
       Array.isArray(sendOptions?.attachedRefs) && sendOptions.attachedRefs.length > 0
@@ -1414,6 +1517,46 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
     }
 
+    let runWatchdogTimer: number | null = null;
+    let cancelWatchdogTimer: number | null = null;
+    let bridgeReturned = false;
+
+    const clearWatchdog = () => {
+      if (runWatchdogTimer !== null) {
+        window.clearTimeout(runWatchdogTimer);
+        runWatchdogTimer = null;
+      }
+      if (cancelWatchdogTimer !== null) {
+        window.clearTimeout(cancelWatchdogTimer);
+        cancelWatchdogTimer = null;
+      }
+    };
+
+    const forceUnlockOnWatchdog = (reasonText: string) => {
+      if (rt.activeExecution !== executionHandle) {
+        return;
+      }
+      executionHandle.timedOut = true;
+      executionHandle.cancelled = true;
+      executionHandle.settled = true;
+      clearWatchdog();
+      executionHandle.clearFlushTimer();
+      executionHandle.unsubscribeStream();
+      void invokeCancelRun(executionHandle.runId);
+      safeReleaseBusyLock();
+      rt.activeExecution = null;
+      rt.chatBusy = false;
+      rt.cancelling = false;
+      if (rt.mounted) {
+        dispatch({ type: 'SET_CANCELLING', cancelling: false });
+        dispatch({ type: 'SET_BUSY', busy: false });
+        latestRef.current.onWriteFeedback({ type: 'error', text: reasonText });
+        showGlobalToast({ type: 'warning', content: reasonText, duration: 4 });
+      }
+      followUpOutcome = 'cancelled';
+      notifyFollowUpOutcome('cancelled');
+    };
+
     const executionHandle: ActiveExecutionHandle = {
       kind: 'run',
       runId,
@@ -1422,9 +1565,36 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       cancelled: false,
       settled: false,
       clearFlushTimer: () => {},
+      clearWatchdog,
+      resetRunWatchdog: () => {
+        if (executionHandle.cancelled || executionHandle.settled) {
+          return;
+        }
+        if (runWatchdogTimer !== null) {
+          window.clearTimeout(runWatchdogTimer);
+        }
+        runWatchdogTimer = window.setTimeout(() => {
+          runWatchdogTimer = null;
+          forceUnlockOnWatchdog('等待 AI 助手响应超时，已解锁输入框，你可以重试或检查设置。');
+        }, RUN_HANG_WATCHDOG_TIMEOUT_MS);
+      },
+      armCancelWatchdog: () => {
+        if (runWatchdogTimer !== null) {
+          window.clearTimeout(runWatchdogTimer);
+          runWatchdogTimer = null;
+        }
+        if (cancelWatchdogTimer !== null) {
+          window.clearTimeout(cancelWatchdogTimer);
+        }
+        cancelWatchdogTimer = window.setTimeout(() => {
+          cancelWatchdogTimer = null;
+          forceUnlockOnWatchdog('停止响应超时，已解锁输入框，你可以继续操作或重试。');
+        }, CANCEL_WATCHDOG_TIMEOUT_MS);
+      },
       unsubscribeStream: () => {},
       onCancel: () => {},
     };
+    executionHandle.resetRunWatchdog();
 
     const pump = createStreamDeltaPump({
       shouldIgnore: () => !rt.mounted || executionHandle.cancelled,
@@ -1490,7 +1660,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       if (canWriteCancelToUi) {
         latestRef.current.sessionStore.updateMessages(
           (current) => [
-            ...current.filter((m) => m.id !== optimisticId && m.id !== assistantMessageId),
+            ...current.filter((m) => m.id !== optimisticId && m.id !== canonicalUserId && m.id !== assistantMessageId),
             cancelledUser,
             cancelledAssistant,
           ],
@@ -1513,12 +1683,40 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
             activeDate: capturedActiveDate,
             providerPresetId: capturedProviderPresetId,
           },
-        ).catch(() => undefined);
+        )
+          .then((outcome) => {
+            // A-FE-19: 取消落盘部分失败时，若仍在同一来源会话，回写保存失败提示块。
+            const failures =
+              outcome && 'persistFailures' in outcome && Array.isArray(outcome.persistFailures)
+                ? outcome.persistFailures
+                : [];
+            if (failures.length === 0 || !rt.mounted) {
+              return;
+            }
+            const afterSnap = latestRef.current.sessionStore.getSnapshot();
+            if (
+              afterSnap.chatSession.id === activeChatId
+              && afterSnap.state.incognito === isIncognitoTurn
+            ) {
+              latestRef.current.sessionStore.patchMessage(assistantMessageId, (prev) => ({
+                ...prev,
+                blocks: appendPersistWarningBlock(prev.blocks),
+              }));
+            }
+          })
+          .catch(() => undefined);
       }
     };
     rt.activeExecution = executionHandle;
 
-    const priorHistory = isIncognitoTurn ? [] : buildChatHistoryEntries(snap.state.messages);
+    const historySourceMessages = replaceRetryTarget
+      ? snap.state.messages.filter(
+          (m) => m.id !== replaceRetryTarget.userMessage.id && m.id !== replaceRetryTarget.assistantMessage.id,
+        )
+      : snap.state.messages;
+    const priorHistory = isIncognitoTurn
+      ? []
+      : dedupeAdjacentUserHistoryEntries(buildChatHistoryEntries(historySourceMessages), text);
 
     const initialAppend: AIChatMessage[] = [optimisticUserMessage];
     if (streamingEnabled) {
@@ -1533,7 +1731,17 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         blocks: [{ kind: 'text', text: '' }],
       });
     }
-    cur.sessionStore.updateMessages((current) => [...current, ...initialAppend], streamingEnabled);
+    cur.sessionStore.updateMessages(
+      (current) => [
+        ...(replaceRetryTarget
+          ? current.filter(
+              (m) => m.id !== replaceRetryTarget.userMessage.id && m.id !== replaceRetryTarget.assistantMessage.id,
+            )
+          : current),
+        ...initialAppend,
+      ],
+      streamingEnabled,
+    );
 
     const streamHandle: AIChatTurnStreamHandle & {
       onSubscribeReady?: (unsubscribe: () => void) => void;
@@ -1541,7 +1749,14 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       runId,
       assistantMessageId,
       isCancelled: () => executionHandle.cancelled,
-      ...(streamingEnabled ? { onDelta: pump.handleEvent } : {}),
+      ...(streamingEnabled
+        ? {
+            onDelta: (event) => {
+              executionHandle.resetRunWatchdog();
+              pump.handleEvent(event);
+            },
+          }
+        : {}),
       onSubscribeReady: (unsub) => {
         executionHandle.unsubscribeStream = unsub;
       },
@@ -1576,7 +1791,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         return;
       }
       latestRef.current.sessionStore.updateMessages((current) => [
-        ...current.filter((m) => m.id !== optimisticId && m.id !== assistantMessageId),
+        ...current.filter((m) => m.id !== optimisticId && m.id !== canonicalUserId && m.id !== assistantMessageId),
         settled.userMessage,
         normalizedAssistant,
       ]);
@@ -1699,8 +1914,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           },
           streamHandle,
           userText: text,
+          userMessageId: canonicalUserId,
           ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
         });
+        bridgeReturned = true;
       } catch (error) {
         if (executionHandle.cancelled || rt.generation !== generation) {
           followUpOutcome = 'cancelled';
@@ -1769,6 +1986,24 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         // 即使前端已手动停止，若后台在取消前已提交写入或落盘 awaiting_approval 检查点，仍须收口。
         const cancelledUndoBundle = buildUndoBundleForTurn();
         if (cancelledUndoBundle.executions.length > 0) {
+          const appliedNotice = '已收到停止指令，但后台在停止前已提交了部分操作（可撤销）。';
+          let patchedCancelledAssistant: AIChatMessage | null = null;
+          const liveBeforePatch = rt.mounted ? latestRef.current.sessionStore.getSnapshot() : null;
+          const existingCancelAssistant = liveBeforePatch?.state.messages.find(
+            (m) => m.id === assistantMessageId,
+          );
+          if (existingCancelAssistant) {
+            patchedCancelledAssistant = {
+              ...existingCancelAssistant,
+              text: existingCancelAssistant.text?.trim() && existingCancelAssistant.text !== '已手动停止本次生成。'
+                ? `${existingCancelAssistant.text}\n\n${appliedNotice}`
+                : appliedNotice,
+              blocks: [
+                ...existingCancelAssistant.blocks.filter((block) => block.kind !== 'warning'),
+                { kind: 'warning', warnings: [appliedNotice] },
+              ],
+            };
+          }
           if (!isIncognitoTurn) {
             await persistExecutionOnlyEntry({
               kind: 'execution-only',
@@ -1777,6 +2012,18 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
               ...(sessionSnapshot.title ? { sessionTitle: sessionSnapshot.title } : {}),
               executions: cancelledUndoBundle.executions,
             });
+            // A-FE-11: 部分写入取消提示同步落盘，防止重进丢失提醒。
+            if (patchedCancelledAssistant) {
+              await persistResumePatchEntry({
+                kind: 'resume-patch',
+                id: `cancel-run-msg:${runId}`,
+                targetSessionId: activeChatId,
+                session: sessionSnapshot,
+                assistantMessage: patchedCancelledAssistant,
+                writeMode: 'patch',
+                executions: [],
+              });
+            }
           }
           if (rt.mounted) {
             const latestSnap = latestRef.current.sessionStore.getSnapshot();
@@ -1793,8 +2040,21 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
                   cancelledUndoBundle.undoableActions,
                 );
               }
+              if (patchedCancelledAssistant) {
+                latestRef.current.sessionStore.patchMessage(
+                  assistantMessageId,
+                  () => patchedCancelledAssistant!,
+                );
+              }
             } else if (!isIncognitoTurn) {
               void latestRef.current.sessionStore.refreshSessionsAndExecutions();
+            }
+            if (cancelledUndoBundle.undoableActions.length > 0) {
+              showGlobalToast({
+                type: 'warning',
+                content: '部分操作在停止前已完成，可在操作栏撤销。',
+                duration: 4,
+              });
             }
             if (!isIncognitoTurn) {
               latestRef.current.onMemoryChanged?.();
@@ -1921,9 +2181,11 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       );
       if (rt.mounted) {
         settleTurn(persisted);
-        if (bridgeOut.result.status !== 'error') {
+        // A-FE-11: 只要已有已提交写入，即使终态报错也要刷新记忆视图。
+        if (bridgeOut.result.status !== 'error' || undoBundle.executions.length > 0) {
           cur.onMemoryChanged?.();
-        } else {
+        }
+        if (bridgeOut.result.status === 'error') {
           followUpOutcome = 'failed';
         }
       } else if (bridgeOut.result.status === 'error') {
@@ -1936,22 +2198,34 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
       followUpOutcome = 'failed';
       executionHandle.settled = true;
-      cur.sessionStore.updateMessages((current) =>
-        current.filter((m) => m.id !== optimisticId && m.id !== assistantMessageId));
-      if (clearedComposer) {
-        const liveStore = latestRef.current.sessionStore;
-        if (liveStore.getSnapshot().state.composerText.length === 0) {
-          liveStore.setComposerText(rawText);
+      // A-FE-11: 仅在 aiAgentRun 尚未返回前清理临时占位消息，避免返回后落库异常误删已生成回复。
+      if (!bridgeReturned) {
+        if (replaceRetryTarget) {
+          cur.sessionStore.updateMessages((current) => [
+            ...current.filter((m) => m.id !== optimisticId && m.id !== canonicalUserId && m.id !== assistantMessageId),
+            replaceRetryTarget.userMessage,
+            replaceRetryTarget.assistantMessage,
+          ]);
+        } else {
+          cur.sessionStore.updateMessages((current) =>
+            current.filter((m) => m.id !== optimisticId && m.id !== assistantMessageId));
         }
-        sendOptions?.onRestoreAttachments?.();
+        if (clearedComposer) {
+          const liveStore = latestRef.current.sessionStore;
+          if (liveStore.getSnapshot().state.composerText.length === 0) {
+            liveStore.setComposerText(rawText);
+          }
+          sendOptions?.onRestoreAttachments?.();
+        }
       }
       cur.onWriteFeedback({
         type: 'error',
-        text: toUserFriendlyErrorMessage(error, '消息发送失败，请重试'),
+        text: toUserFriendlyErrorMessage(error, bridgeReturned ? '回复已生成，但保存到本地记录时遇到问题' : '消息发送失败，请重试'),
       });
     } finally {
+      clearWatchdog();
       pump.clearTimer();
-      releaseBusyLock();
+      safeReleaseBusyLock();
       if (rt.activeExecution === executionHandle) {
         rt.activeExecution = null;
         rt.chatBusy = false;
@@ -1963,7 +2237,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
       notifyFollowUpOutcome(executionHandle.cancelled ? 'cancelled' : followUpOutcome);
     }
-  }, [cancelPendingCancelResumeRefresh, persistChatTurnResult, persistExecutionOnlyEntry]);
+  }, [cancelPendingCancelResumeRefresh, persistChatTurnResult, persistExecutionOnlyEntry, persistResumePatchEntry]);
 
   /**
    * 审批恢复执行（与 run 共享单一 chatBusy 互斥锁与流式泵）：
@@ -2003,6 +2277,19 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     }
 
     const releaseBusyLock = acquireSessionBusyLock(targetSessionIdFallback, ownerId);
+    let busyLockReleased = false;
+    const safeReleaseBusyLock = () => {
+      if (!busyLockReleased) {
+        busyLockReleased = true;
+        releaseBusyLock();
+      }
+    };
+    const safeReleaseRunLock = () => {
+      if (runLockToken !== null) {
+        cur.approvalStore.releaseRunLock(approveInput.runId, runLockToken);
+        runLockToken = null;
+      }
+    };
     rt.chatBusy = true;
     cancelPendingCancelResumeRefresh();
     dispatch({ type: 'SET_BUSY', busy: true });
@@ -2027,6 +2314,45 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
     const generation = rt.generation + 1;
     rt.generation = generation;
+    let pendingSyncSessionIdAfterFinally: string | null = null;
+    let runWatchdogTimer: number | null = null;
+    let cancelWatchdogTimer: number | null = null;
+
+    const clearWatchdog = () => {
+      if (runWatchdogTimer !== null) {
+        window.clearTimeout(runWatchdogTimer);
+        runWatchdogTimer = null;
+      }
+      if (cancelWatchdogTimer !== null) {
+        window.clearTimeout(cancelWatchdogTimer);
+        cancelWatchdogTimer = null;
+      }
+    };
+
+    const forceUnlockOnWatchdog = (reasonText: string) => {
+      if (rt.activeExecution !== executionHandle) {
+        return;
+      }
+      executionHandle.timedOut = true;
+      executionHandle.cancelled = true;
+      executionHandle.settled = true;
+      clearWatchdog();
+      executionHandle.clearFlushTimer();
+      executionHandle.unsubscribeStream();
+      void invokeCancelRun(executionHandle.runId);
+      safeReleaseRunLock();
+      safeReleaseBusyLock();
+      rt.activeExecution = null;
+      rt.chatBusy = false;
+      rt.cancelling = false;
+      if (rt.mounted) {
+        dispatch({ type: 'SET_CANCELLING', cancelling: false });
+        dispatch({ type: 'SET_BUSY', busy: false });
+        latestRef.current.onWriteFeedback({ type: 'error', text: reasonText });
+        showGlobalToast({ type: 'warning', content: reasonText, duration: 4 });
+      }
+      syncPendingRunsAfterResumeCancel(targetSessionIdFallback);
+    };
 
     const executionHandle: ActiveExecutionHandle = {
       kind: 'resume',
@@ -2036,9 +2362,36 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       cancelled: false,
       settled: false,
       clearFlushTimer: () => {},
+      clearWatchdog,
+      resetRunWatchdog: () => {
+        if (executionHandle.cancelled || executionHandle.settled) {
+          return;
+        }
+        if (runWatchdogTimer !== null) {
+          window.clearTimeout(runWatchdogTimer);
+        }
+        runWatchdogTimer = window.setTimeout(() => {
+          runWatchdogTimer = null;
+          forceUnlockOnWatchdog('等待确认操作响应超时，已解锁输入框，请稍后刷新待确认状态。');
+        }, RUN_HANG_WATCHDOG_TIMEOUT_MS);
+      },
+      armCancelWatchdog: () => {
+        if (runWatchdogTimer !== null) {
+          window.clearTimeout(runWatchdogTimer);
+          runWatchdogTimer = null;
+        }
+        if (cancelWatchdogTimer !== null) {
+          window.clearTimeout(cancelWatchdogTimer);
+        }
+        cancelWatchdogTimer = window.setTimeout(() => {
+          cancelWatchdogTimer = null;
+          forceUnlockOnWatchdog('停止响应超时，已解锁输入框，请稍后核对操作结果。');
+        }, CANCEL_WATCHDOG_TIMEOUT_MS);
+      },
       unsubscribeStream: () => {},
       onCancel: () => {},
     };
+    executionHandle.resetRunWatchdog();
 
     const syncPendingRunsAfterResumeCancel = (sessionIdToSync: string) => {
       if (!isAgentRuntimeAvailable() || isIncognitoRun) {
@@ -2241,7 +2594,14 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         },
         streamHandle: {
           isCancelled: () => executionHandle.cancelled,
-          ...(cur.streamingEnabled ? { onDelta: pump.handleEvent } : {}),
+          ...(cur.streamingEnabled
+            ? {
+                onDelta: (event) => {
+                  executionHandle.resetRunWatchdog();
+                  pump.handleEvent(event);
+                },
+              }
+            : {}),
           onSubscribeReady: (unsub) => {
             executionHandle.unsubscribeStream = unsub;
           },
@@ -2275,6 +2635,25 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           },
         );
         if (cancelledUndoBundle.executions.length > 0) {
+          const appliedNotice = '已收到停止指令，但后台在停止前已提交了部分已确认操作（可撤销）。';
+          let patchedCancelledAssistant: AIChatMessage | null = null;
+          if (targetAssistantMsgId) {
+            const liveBeforePatch = rt.mounted ? latestRef.current.sessionStore.getSnapshot() : null;
+            const prevMsg = liveBeforePatch?.state.messages.find((m) => m.id === targetAssistantMsgId)
+              ?? originalAssistantMsg;
+            if (prevMsg) {
+              patchedCancelledAssistant = {
+                ...prevMsg,
+                text: prevMsg.text?.trim() && prevMsg.text !== '已手动停止本次生成。'
+                  ? `${prevMsg.text}\n\n${appliedNotice}`
+                  : appliedNotice,
+                blocks: [
+                  ...prevMsg.blocks.filter((block) => block.kind !== 'warning'),
+                  { kind: 'warning', warnings: [appliedNotice] },
+                ],
+              };
+            }
+          }
           if (!effectiveIncognito) {
             await persistExecutionOnlyEntry({
               kind: 'execution-only',
@@ -2285,6 +2664,18 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
                 : {}),
               executions: cancelledUndoBundle.executions,
             });
+            // A-FE-11: 部分已确认操作取消提示同步写入 DB，防止重进丢失提醒。
+            if (patchedCancelledAssistant) {
+              await persistResumePatchEntry({
+                kind: 'resume-patch',
+                id: `cancel-resume-msg:${approveInput.runId}`,
+                targetSessionId,
+                session: targetSessionSnapshot.id === targetSessionId ? targetSessionSnapshot : null,
+                assistantMessage: patchedCancelledAssistant,
+                writeMode: 'patch',
+                executions: [],
+              });
+            }
           }
           if (rt.mounted) {
             const latestSnap = latestRef.current.sessionStore.getSnapshot();
@@ -2301,18 +2692,11 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
                   cancelledUndoBundle.undoableActions,
                 );
               }
-              if (targetAssistantMsgId) {
-                const appliedNotice = '已收到停止指令，但后台在停止前已提交了部分已确认操作（可撤销）。';
-                latestRef.current.sessionStore.patchMessage(targetAssistantMsgId, (prev) => ({
-                  ...prev,
-                  text: prev.text?.trim() && prev.text !== '已手动停止本次生成。'
-                    ? `${prev.text}\n\n${appliedNotice}`
-                    : appliedNotice,
-                  blocks: [
-                    ...prev.blocks.filter((block) => block.kind !== 'warning'),
-                    { kind: 'warning', warnings: [appliedNotice] },
-                  ],
-                }));
+              if (patchedCancelledAssistant && targetAssistantMsgId) {
+                latestRef.current.sessionStore.patchMessage(
+                  targetAssistantMsgId,
+                  () => patchedCancelledAssistant!,
+                );
               }
             } else if (!effectiveIncognito) {
               void latestRef.current.sessionStore.refreshSessionsAndExecutions();
@@ -2336,7 +2720,8 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
             latestRef.current.approvalStore.removePendingRun(zombieRunId);
           }
         }
-        syncPendingRunsAfterResumeCancel(targetSessionId);
+        // A-FE-02: 延迟到 finally 释放 rt.chatBusy 后再对账刷新，避免死代码。
+        pendingSyncSessionIdAfterFinally = targetSessionId;
         return;
       }
 
@@ -2356,7 +2741,8 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       executionHandle.settled = true;
 
       const errCode = res.error?.code ?? '';
-      if (!res.ok && PRE_TRANSITION_KEEP_CARD_ERROR_CODES.has(errCode)) {
+      // A-FE-01: 只要后台已提交写入（committedMutations 为真），绝不误保审批卡或丢弃撤销令牌。
+      if (!res.ok && !res.committedMutations && PRE_TRANSITION_KEEP_CARD_ERROR_CODES.has(errCode)) {
         if (!rt.mounted) {
           return;
         }
@@ -2371,10 +2757,14 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         );
         cur.approvalStore.setRunConflict(approveInput.runId, conflictText);
         cur.onWriteFeedback({ type: 'error', text: conflictText });
+        // A-FE-03: concurrent_resume 返回后在 finally 释放忙态时主动对账清理他窗已处理卡片。
+        if (errCode === 'concurrent_resume') {
+          pendingSyncSessionIdAfterFinally = targetSessionId;
+        }
         return;
       }
 
-      if (!res.ok && STALE_CARD_DROP_ONLY_ERROR_CODES.has(errCode)) {
+      if (!res.ok && !res.committedMutations && STALE_CARD_DROP_ONLY_ERROR_CODES.has(errCode)) {
         if (!rt.mounted) {
           return;
         }
@@ -2601,7 +2991,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
     } catch (error) {
       if (executionHandle.cancelled) {
-        syncPendingRunsAfterResumeCancel(targetSessionIdFallback);
+        pendingSyncSessionIdAfterFinally = targetSessionIdFallback;
         return;
       }
       if (rt.generation !== generation || !rt.mounted) {
@@ -2616,12 +3006,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         text: toUserFriendlyErrorMessage(error, '操作执行失败'),
       });
     } finally {
+      clearWatchdog();
       pump.clearTimer();
-      if (runLockToken !== null) {
-        cur.approvalStore.releaseRunLock(approveInput.runId, runLockToken);
-        runLockToken = null;
-      }
-      releaseBusyLock();
+      safeReleaseRunLock();
+      safeReleaseBusyLock();
       if (rt.activeExecution === executionHandle) {
         rt.activeExecution = null;
         rt.chatBusy = false;
@@ -2630,6 +3018,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           dispatch({ type: 'SET_CANCELLING', cancelling: false });
           dispatch({ type: 'SET_BUSY', busy: false });
         }
+      }
+      if (pendingSyncSessionIdAfterFinally) {
+        syncPendingRunsAfterResumeCancel(pendingSyncSessionIdAfterFinally);
       }
     }
   }, [cancelPendingCancelResumeRefresh, persistExecutionOnlyEntry, persistResumePatchEntry]);
@@ -2646,6 +3037,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     rt.cancelling = true;
     active.clearFlushTimer();
     active.unsubscribeStream();
+    active.armCancelWatchdog();
     dispatch({ type: 'SET_CANCELLING', cancelling: true });
 
     void invokeCancelRun(active.runId);
@@ -2944,10 +3336,29 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         duration: 3,
       });
     }
-    const opts = (quickMode || nextRefs)
+    // A-FE-07: 重试尾随失败回合时原位替换旧失败用户/助手气泡，避免重复用户气泡与双发上下文。
+    const messages = latestRef.current.sessionStore.getSnapshot().state.messages;
+    let replaceRetryTarget: { userMessage: AIChatMessage; assistantMessage: AIChatMessage } | undefined;
+    if (messages.length >= 2) {
+      const lastMsg = messages[messages.length - 1];
+      const prevMsg = messages[messages.length - 2];
+      if (
+        lastMsg
+        && prevMsg
+        && lastMsg.role === 'assistant'
+        && lastMsg.status === 'failed'
+        && prevMsg.role === 'user'
+        && Boolean(lastMsg.contextExcluded) === Boolean(prevMsg.contextExcluded)
+        && (prevMsg.text ?? '').trim() === text.trim()
+      ) {
+        replaceRetryTarget = { userMessage: prevMsg, assistantMessage: lastMsg };
+      }
+    }
+    const opts = (quickMode || nextRefs || replaceRetryTarget)
       ? {
           ...(quickMode ? { quickMode, hasUserSupplement } : {}),
           ...(nextRefs ? { attachedRefs: nextRefs } : {}),
+          ...(replaceRetryTarget ? { replaceRetryTarget } : {}),
         }
       : undefined;
     void sendMessage(text, opts);

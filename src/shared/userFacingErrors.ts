@@ -1,4 +1,9 @@
-const IPC_PREFIX_REGEX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
+import {
+  containsSensitiveCredentialOrPath,
+  redactSensitiveText,
+  stripIpcErrorPrefix,
+} from './ai/userFacingCopy';
+
 const HAS_CJK_REGEX = /[\u4e00-\u9fff]/;
 
 interface ErrorRule {
@@ -12,9 +17,19 @@ const APP_ERROR_RULES: readonly ErrorRule[] = [
   { pattern: /\b(?:EACCES|EPERM)\b|permission denied|operation not permitted/i, message: '没有权限访问该位置，请检查文件夹权限后重试。' },
   { pattern: /\bEBUSY\b|resource busy/i, message: '文件正在被其他程序占用，请关闭后再试。' },
   { pattern: /\bENOSPC\b|no space left/i, message: '磁盘空间不足，无法完成保存。' },
+  { pattern: /\bEROFS\b|read-only file system/i, message: '目标位置处于只读状态，无法保存修改。' },
+  { pattern: /\bEXDEV\b|cross-device link/i, message: '不支持直接跨磁盘移动该文件，请先移动到同一磁盘后再试。' },
   { pattern: /\bEISDIR\b/i, message: '当前选择的是文件夹而不是文件，请重新选择。' },
   { pattern: /\bENOTDIR\b/i, message: '目标位置不是有效的文件夹，请重新选择。' },
   { pattern: /SQLITE_BUSY|database is locked/i, message: '本地数据正在保存中，请稍后再试。' },
+  { pattern: /SQLITE_LOCKED/i, message: '本地数据表正在被占用，请稍后再试。' },
+  { pattern: /SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed/i, message: '本地数据文件可能已损坏，请先停止写入并在设置中尝试从备份恢复。' },
+  { pattern: /SQLITE_READONLY/i, message: '本地数据文件当前为只读状态，无法保存修改，请检查文件权限。' },
+  { pattern: /SQLITE_FULL/i, message: '磁盘空间不足，无法继续保存本地数据。' },
+  { pattern: /SQLITE_IOERR/i, message: '读写本地数据时遇到磁盘异常，请检查磁盘状态后重试。' },
+  { pattern: /SQLITE_CANTOPEN/i, message: '无法打开本地数据文件，请检查目录权限或文件是否被占用。' },
+  { pattern: /SQLITE_CONSTRAINT/i, message: '数据保存发生冲突，请刷新后重试。' },
+  { pattern: /SQLITE_SCHEMA|SQLITE_MISMATCH|SQLITE_ERROR/i, message: '本地数据结构异常，请稍后重试或检查版本更新。' },
 
   // 备份与恢复（ZIP / JSON / 本地数据）
   {
@@ -147,7 +162,7 @@ export const toAppUserFriendlyError = (
   const rawMessage = error instanceof Error
     ? error.message
     : (typeof error === 'string' ? error : '');
-  const stripped = rawMessage.replace(IPC_PREFIX_REGEX, '').trim();
+  const stripped = stripIpcErrorPrefix(rawMessage).trim();
   if (!stripped) {
     return fallback;
   }
@@ -166,17 +181,24 @@ export const toAppUserFriendlyError = (
     return fallback;
   }
 
-  return stripped
+  const normalized = stripped
     .replace(/\bendpoint\b/gi, '服务入口')
     .replace(/\bprovider\b/gi, 'AI 服务商')
     .replace(/\bPRAGMA\s+quick_check\b/gi, '文件完整性检查')
     .replace(/\b(?:manifest\.json|db-snapshot\.json|backup-prefs\.json|lifemanager\.db)\b/gi, '备份内部文件')
+    .replace(/\bSQLITE_[A-Z0-9_]+\b/gi, '本地数据异常')
     .replace(/校验和/g, '完整性核对')
     .replace(/数据库/g, '本地数据');
+
+  if (containsSensitiveCredentialOrPath(stripped) || containsSensitiveCredentialOrPath(normalized)) {
+    return redactSensitiveText(normalized);
+  }
+
+  return normalized;
 };
 
 export const toSettingsUserFriendlyWarning = (warning: string): string => {
-  const trimmed = typeof warning === 'string' ? warning.trim() : '';
+  const trimmed = typeof warning === 'string' ? stripIpcErrorPrefix(warning).trim() : '';
   if (!trimmed) {
     return '';
   }
@@ -187,16 +209,20 @@ export const toSettingsUserFriendlyWarning = (warning: string): string => {
     }
   }
 
-  return trimmed
+  const normalized = trimmed
     .replace(/\bendpoint\b/gi, '服务地址')
     .replace(/\bprovider\b/gi, 'AI 服务商')
     .replace(/兼容回退链路/g, '兼容模式')
     .replace(/结构化输出/g, '智能整理')
     .replace(/真实探测/g, '实际测试');
+
+  return containsSensitiveCredentialOrPath(normalized)
+    ? redactSensitiveText(normalized)
+    : normalized;
 };
 
 export const toBackupUserWarning = (warning: string): string => {
-  const trimmed = typeof warning === 'string' ? warning.trim() : '';
+  const trimmed = typeof warning === 'string' ? stripIpcErrorPrefix(warning).trim() : '';
   if (!trimmed) {
     return '';
   }
@@ -209,8 +235,12 @@ export const toBackupUserWarning = (warning: string): string => {
   if (/当前应用处于旧版 JSON 存储模式/.test(trimmed)) {
     return '当前以基础文件模式运行，已恢复核心日常记录。';
   }
-  return trimmed
+  const normalized = trimmed
     .replace(/笔记工作区/g, '本地笔记')
     .replace(/JSON 存储模式/g, '早期文件存储模式')
     .replace(/离散记忆表/g, '长期记忆');
+
+  return containsSensitiveCredentialOrPath(normalized)
+    ? redactSensitiveText(normalized)
+    : normalized;
 };

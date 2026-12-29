@@ -1872,10 +1872,12 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     await act(async () => {
       fireEvent.click(stopBtn);
     });
-    // UV-10: 释放第一次已取消的后台 resume 让锁收敛后再切会话，随后验证 180ms 定时器不串台
+    // UV-10: 释放第一次已取消的后台 resume 让锁收敛后再切会话（A-FE-02 会在 finally 立即对账当前会话 A），
+    // 随后清空调用计数以专测 180ms 定时器不会在切到会话 B 后串台拉取会话 A。
     await act(async () => {
       rejectPendingResumes.shift()?.(new Error('cancelled 1'));
     });
+    listPendingMock.mockClear();
 
     const sidebarItems = await screen.findAllByTestId('ai-chat-sidebar-item');
     const sessionBBtn = sidebarItems.find((item) => item.dataset.sessionId === sessionB.id);
@@ -1913,10 +1915,12 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     await act(async () => {
       fireEvent.click(stopBtn2);
     });
-    // UV-10: 释放第二次已取消的后台 resume 让锁收敛后再切无痕，并校验 180ms 定时器不泄漏
+    // UV-10: 释放第二次已取消的后台 resume 让锁收敛后再切无痕（A-FE-02 会在 finally 对账当前会话 A），
+    // 随后清空调用计数以专测 180ms 定时器不会在切入无痕后泄漏拉取会话 A。
     await act(async () => {
       rejectPendingResumes.shift()?.(new Error('cancelled 2'));
     });
+    listPendingMock.mockClear();
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-composer-incognito-toggle'));

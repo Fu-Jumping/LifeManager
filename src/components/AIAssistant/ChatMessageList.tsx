@@ -969,7 +969,8 @@ const CopyButton = ({
  */
 const AssistantMarkdownBlock = memo(
   ({ text, streaming = false }: { text: string; streaming?: boolean }) => {
-    const normalizedText = text.replace(/\r\n/g, '\n');
+    const safeText = typeof text === 'string' ? text : '';
+    const normalizedText = safeText.replace(/\r\n/g, '\n');
     const streamTrackerRef = useRef<{
       streaming: boolean;
       prevText: string;
@@ -980,7 +981,7 @@ const AssistantMarkdownBlock = memo(
     const computed = useMemo(() => {
       if (!streaming) {
         return {
-          content: renderChatMarkdown(text),
+          content: renderChatMarkdown(safeText),
           nextTracker: { streaming: false, prevText: '', cuts: [] as number[] },
         };
       }
@@ -1015,7 +1016,7 @@ const AssistantMarkdownBlock = memo(
         content: blocks,
         nextTracker,
       };
-    }, [normalizedText, streaming, text]);
+    }, [normalizedText, safeText, streaming]);
 
     useLayoutEffect(() => {
       streamTrackerRef.current = computed.nextTracker;
@@ -1829,7 +1830,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
         return (
         <Fragment key={message.id}>
           <SectionErrorBoundary
-            resetKey={`${message.id}:${message.status}:${message.blocks?.length ?? 0}:${message.text?.length ?? 0}`}
+            resetKey={`${message.id}:${message.status}`}
             title="这条消息暂时无法显示"
             description="消息内容加载时出了点问题，你可以重试显示或继续对话。"
             retryLabel="重试显示"
@@ -1882,21 +1883,29 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
       {orphanedPendingRuns.length > 0 ? (
         <div className="aiwb-card-stack" data-testid="ai-orphaned-pending-runs">
           {orphanedPendingRuns.map((run) => (
-            <AgentPendingApprovalCard
+            <SectionErrorBoundary
               key={run.runId}
-              pendingRun={run}
-              presentation="inline-summary"
-              selectedToolCallIds={props.pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
-              editedValuesByToolCallId={props.pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
-              onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
-              onEditedValuesChange={shared.onPendingApprovalEditsChange}
-              onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
-              busy={Boolean(shared.busy || shared.busyAgentRunIds?.has(run.runId))}
-              conflictMessage={props.agentConflictByRunId?.[run.runId]}
-              onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
-              onReject={shared.onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
-              onRefreshOnConflict={shared.onRefreshAgentConflict}
-            />
+              resetKey={`${run.runId}:${run.status}`}
+              title="待确认卡片暂时无法显示"
+              description="这条待确认操作显示时出了点问题，你可以重试显示或到工作台查看。"
+              retryLabel="重试显示"
+              testId={`ai-orphaned-pending-error-${run.runId}`}
+            >
+              <AgentPendingApprovalCard
+                pendingRun={run}
+                presentation="inline-summary"
+                selectedToolCallIds={props.pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
+                editedValuesByToolCallId={props.pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
+                onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
+                onEditedValuesChange={shared.onPendingApprovalEditsChange}
+                onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
+                busy={Boolean(shared.busy || shared.busyAgentRunIds?.has(run.runId))}
+                conflictMessage={props.agentConflictByRunId?.[run.runId]}
+                onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
+                onReject={shared.onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
+                onRefreshOnConflict={shared.onRefreshAgentConflict}
+              />
+            </SectionErrorBoundary>
           ))}
         </div>
       ) : null}

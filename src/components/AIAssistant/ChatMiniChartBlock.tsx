@@ -84,7 +84,7 @@ const TOOLTIP_CONTENT_STYLE = {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const FORBIDDEN_MINI_CHART_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_MINI_CHART_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf']);
 const MAX_MINI_CHART_TITLE_LENGTH = 120;
 const MAX_MINI_CHART_SUBTITLE_LENGTH = 240;
 const MAX_MINI_CHART_KEY_LENGTH = 64;
@@ -571,7 +571,7 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
  */
 export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => (
   <SectionErrorBoundary
-    resetKeys={[spec]}
+    resetKey={`${spec.kind}:${spec.title}:${spec.xKey}:${spec.series.map((item) => item.key).join(',')}:${spec.data.length}`}
     title="图表暂时无法显示"
     description="这份图表数据格式有异常，暂时无法画出来。"
     retryLabel="重新加载"

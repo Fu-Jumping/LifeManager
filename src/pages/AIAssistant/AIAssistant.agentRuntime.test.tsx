@@ -1647,7 +1647,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       .mockResolvedValueOnce({
         ok: false,
         runId: 'run-conflict-refresh',
-        status: 'expired',
+        status: 'error',
         message: '待确认快照暂时不可用，请重试',
       })
       .mockImplementationOnce(async ({ runId }: { runId: string }) => {

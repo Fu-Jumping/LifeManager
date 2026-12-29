@@ -242,4 +242,39 @@ describe('userFacingCopy', () => {
       '[已隐藏凭据] [已隐藏凭据] [已隐藏凭据] [已隐藏凭据]',
     );
   });
+
+  it('A-FE-05 & A-TL-09: strips mid-string IPC prefixes, maps non-BUSY SQLite/FS codes, and blocks UNC/POSIX/relative path leaks', () => {
+    expect(
+      toUserFriendlyErrorMessage(
+        "保存失败：Error invoking remote method 'ai:agent-run': SQLITE_CORRUPT: database disk image is malformed",
+        '兜底',
+      ),
+    ).toContain('可能已损坏');
+    expect(toUserFriendlyErrorMessage('SQLITE_READONLY: attempt to write a readonly database', '兜底')).toContain('只读状态');
+    expect(toUserFriendlyErrorMessage('SQLITE_FULL: database or disk is full', '兜底')).toContain('磁盘空间不足');
+    expect(toUserFriendlyErrorMessage('SQLITE_IOERR: disk I/O error', '兜底')).toContain('磁盘异常');
+    expect(toUserFriendlyErrorMessage('SQLITE_LOCKED: table is locked', '兜底')).toContain('占用');
+    expect(toUserFriendlyErrorMessage('EROFS: read-only file system', '兜底')).toContain('只读状态');
+    expect(toUserFriendlyErrorMessage('EXDEV: cross-device link not permitted', '兜底')).toContain('跨磁盘');
+    expect(toUserFriendlyErrorMessage('ENOENT: no such file or directory', '兜底')).toContain('找不到对应的文件');
+
+    const pathLeaks = [
+      '读取失败：无法访问 \\\\fileserver\\notes\\diary.md',
+      '读取失败：/tmp/qingzhu-export-123.md 不存在',
+      '读取失败：/var/folders/ab/cdef/note.md 无权限',
+      '读取失败：/Volumes/Backup/notes/plan.md 未挂载',
+      '读取失败：../notes/secret.md 越界',
+      '读取失败：./backups/latest.zip 损坏',
+      '读取失败：Notes/diary/2026.md 被占用',
+    ];
+    for (const sample of pathLeaks) {
+      expect(containsSensitiveCredentialOrPath(sample), sample).toBe(true);
+      expect(redactSensitiveText(sample), sample).toContain('[本地路径]');
+      expect(toUserFriendlyErrorMessage(sample, '安全兜底'), sample).toBe('安全兜底');
+    }
+    expect(containsSensitiveCredentialOrPath('详情见 https://example.com/var/status')).toBe(false);
+    expect(containsSensitiveCredentialOrPath('今天日期 2026/12/29 完成率 3/5')).toBe(false);
+    expect(containsTechnicalCopyLeak('底层异常 SQLITE_READONLY')).toBe(true);
+    expect(containsTechnicalCopyLeak('Error invoking remote method x')).toBe(true);
+  });
 });

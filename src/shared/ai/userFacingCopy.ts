@@ -783,17 +783,61 @@ const KEBAB_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+){1,}$/;
 const TECHNICAL_IDENTIFIER_KEY_REGEX =
   /^(?:[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+|[a-z]+[A-Z][a-zA-Z0-9]*|[a-z0-9_]+)$/u;
 const HAS_CJK_REGEX = /[\u4e00-\u9fff]/;
-const IPC_PREFIX_REGEX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
+const IPC_PREFIX_REGEX = /Error invoking remote method '[^']+':\s*(?:Error:\s*)?/gi;
 const CAMEL_CASE_IDENTIFIER_REGEX = /\b[a-z]+[A-Z][A-Za-z0-9]*\b/;
 const SNAKE_CASE_IDENTIFIER_REGEX = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/i;
 const DOT_IDENTIFIER_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\b/;
 const FUNCTION_CALL_SYNTAX_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\s*\(/;
 
-const SENSITIVE_CREDENTIAL_DETECT_REGEXES: readonly RegExp[] = [
+export const stripIpcErrorPrefix = (text: string): string =>
+  typeof text === 'string' ? text.replace(IPC_PREFIX_REGEX, '') : '';
+
+/** 面向前端与主进程流式润色共享的敏感密钥/令牌前缀清单（A-LP-15）。 */
+export const SHARED_SECRET_TOKEN_PREFIXES = [
+  'Bearer',
+  'Basic',
+  'eyJ',
+  'sk-',
+  'ds-',
+  'sk_live_',
+  'sk_test_',
+  'tvly-',
+  'AIza',
+  'ghp_',
+  'gho_',
+  'ghu_',
+  'ghs_',
+  'ghr_',
+  'AKIA',
+  'nvapi-',
+  'gsk_',
+  'xai-',
+  'hf_',
+  'pplx-',
+] as const;
+
+export const SHARED_SECRET_VENDOR_PATTERN_SOURCES: readonly string[] = [
+  'eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])',
+  '(?:sk-|ds-)[A-Za-z0-9_-]{8,}',
+  'sk_(?:live|test)_[A-Za-z0-9_-]{10,}',
+  'tvly-[A-Za-z0-9_-]{8,}',
+  'AIza[A-Za-z0-9_-]{16,}',
+  'gh[pousr]_[A-Za-z0-9_]{16,}',
+  'AKIA[0-9A-Z]{16}',
+  'nvapi-[A-Za-z0-9_-]{12,}',
+  'gsk_[A-Za-z0-9_-]{12,}',
+  'xai-[A-Za-z0-9_-]{12,}',
+  'hf_[A-Za-z0-9_-]{12,}',
+  'pplx-[A-Za-z0-9_-]{12,}',
+];
+
+export const SENSITIVE_CREDENTIAL_DETECT_REGEXES: readonly RegExp[] = [
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/i,
   /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|key|password)=[^&\s"'<>）)]+/i,
   /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client_secret|password)\s*[:=]\s*[^\s,;，；"'<>）)]+/i,
-  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/,
+  /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/,
+  /(?<![A-Za-z0-9])(?:sk-|ds-)[A-Za-z0-9_-]{8,}/,
+  /(?<![A-Za-z0-9])sk_(?:live|test)_[A-Za-z0-9_-]{10,}/,
   /(?<![A-Za-z0-9])tvly-[A-Za-z0-9_-]{8,}/,
   /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{16,}/,
   /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{16,}/,
@@ -805,9 +849,11 @@ const SENSITIVE_CREDENTIAL_DETECT_REGEXES: readonly RegExp[] = [
   /(?<![A-Za-z0-9])pplx-[A-Za-z0-9_-]{12,}/,
 ];
 
-const SENSITIVE_PATH_DETECT_REGEXES: readonly RegExp[] = [
+export const SENSITIVE_PATH_DETECT_REGEXES: readonly RegExp[] = [
   /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|*?`）)，。；,;]+/,
-  /(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'<>`）)，。；,;]+/,
+  /(?<![A-Za-z0-9\\])\\\\[^\s\\"'<>|*?`）)，。；,;]+\\[^\s"'<>|*?`）)，。；,;]+/,
+  /(?<![A-Za-z0-9_.:/-])\/(?:Users|home|tmp|var|Volumes|private\/var|private\/tmp|etc|root|opt)\/[^\s"'<>`）)，。；,;]+/,
+  /(?<![A-Za-z0-9_.:/-])(?:\.\.?[\\/][^\s"'<>|*?`）)，。；,;]+|(?:Notes|Journals|Documents|backups|electron|src|node_modules)[\\/][^\s"'<>|*?`）)，。；,;]+)/,
 ];
 
 export const containsSensitiveCredentialOrPath = (text?: string | null): boolean => {
@@ -821,7 +867,7 @@ export const containsSensitiveCredentialOrPath = (text?: string | null): boolean
 };
 
 /**
- * 面向用户展示前对凭据、口令与本机绝对路径做统一脱敏掩码（AI-037）。
+ * 面向用户展示前对凭据、口令与本机绝对/相对路径做统一脱敏掩码（AI-037 / A-TL-09）。
  * 适用于工具摘要、上下文摘要、操作汇总等需要保留其余中文语义的场景。
  */
 export const redactSensitiveText = (text: string): string => {
@@ -838,7 +884,9 @@ export const redactSensitiveText = (text: string): string => {
       /(?<![?&])\b((?:api[_-]?key|access[_-]?token|auth[_-]?token|client_secret|password)\s*[:=]\s*)(?!\[已隐藏)[^\s&,;，；"'<>）)]+/gi,
       '$1[已隐藏凭据]',
     )
-    .replace(/(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])(?:sk-|ds-)[A-Za-z0-9_-]{8,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])sk_(?:live|test)_[A-Za-z0-9_-]{10,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])tvly-[A-Za-z0-9_-]{8,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{16,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{16,}/g, '[已隐藏凭据]')
@@ -849,7 +897,9 @@ export const redactSensitiveText = (text: string): string => {
     .replace(/(?<![A-Za-z0-9])hf_[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])pplx-[A-Za-z0-9_-]{12,}/g, '[已隐藏凭据]')
     .replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|*?`）)，。；,;]+/g, '[本地路径]')
-    .replace(/(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'<>`）)，。；,;]+/g, '[本地路径]');
+    .replace(/(?<![A-Za-z0-9\\])\\\\[^\s\\"'<>|*?`）)，。；,;]+\\[^\s"'<>|*?`）)，。；,;]+/g, '[本地路径]')
+    .replace(/(?<![A-Za-z0-9_.:/-])\/(?:Users|home|tmp|var|Volumes|private\/var|private\/tmp|etc|root|opt)\/[^\s"'<>`）)，。；,;]+/g, '[本地路径]')
+    .replace(/(?<![A-Za-z0-9_.:/-])(?:\.\.?[\\/][^\s"'<>|*?`）)，。；,;]+|(?:Notes|Journals|Documents|backups|electron|src|node_modules)[\\/][^\s"'<>|*?`）)，。；,;]+)/g, '[本地路径]');
 };
 
 export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
@@ -861,6 +911,9 @@ export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
   /\bmissing_or_deleted\b/i,
   /\bcreated_concurrently\b/i,
   /\b(?:OCC|HITL|SQLite|FTS5)\b/i,
+  /\bSQLITE_[A-Z0-9_]+\b/i,
+  /Error invoking remote method/i,
+  /\b(?:ENOENT|EACCES|EPERM|EBUSY|ENOSPC|EROFS|EXDEV|EISDIR|ENOTDIR)\b/,
   /\b(?:tasks|habits|habitRecords|dietRecords|waterRecords|sleepRecords|focusLogs|journals|weeklyReviews|countdowns|courses|courseExceptions|semesters|progressRecords|taskOccurrences|dietFavorites|reflectionLetters|aiChatMessages)\b(?::[a-z0-9_-]+)?/,
   /\b(?:wake_target|study_peak(?:_hours)?|sleep_target|study_preference|learning_style|sleep_schedule|work_schedule|diet_restrictions|food_allergies|focus_preference|reading_preference|goal_focus|communication_preference)\b/,
   /\b(?:capture-and-triage|planning-and-study|reflection-and-insights|academic-coaching|brain-dump-triage|daily-checkin-and-closing|diary-deep-analysis|emotional-support|focus-session-coach|health-and-rhythm-detective|local-recall|memory-and-profile-steward|notes-knowledge-curator|output-formatting-aesthetics|periodic-reflection|project-and-milestone-coaching|quick-capture-organizer|task-and-energy-planning)\b/,
@@ -1024,7 +1077,7 @@ export const formatToolErrorForUser = (
   const displayName = formatToolDisplayName(toolName);
   const normalizedCode = typeof code === 'string' ? code.trim().toLowerCase() : '';
   const stripped = typeof rawMessage === 'string'
-    ? rawMessage.replace(IPC_PREFIX_REGEX, '').trim()
+    ? stripIpcErrorPrefix(rawMessage).trim()
     : '';
 
   if (normalizedCode === 'version_conflict') {
@@ -1098,7 +1151,7 @@ export const toUserFriendlyErrorMessage = (
   const rawMessage = error instanceof Error
     ? error.message
     : (typeof error === 'string' ? error : '');
-  const stripped = rawMessage.replace(IPC_PREFIX_REGEX, '').trim();
+  const stripped = stripIpcErrorPrefix(rawMessage).trim();
 
   if (!stripped) {
     return fallback;
@@ -1150,6 +1203,70 @@ export const toUserFriendlyErrorMessage = (
 
   if (/SQLITE_BUSY|database is locked/i.test(stripped)) {
     return '本地数据正在保存中，请稍后再试。';
+  }
+
+  if (/SQLITE_LOCKED/i.test(stripped)) {
+    return '本地数据表正在被占用，请稍后再试。';
+  }
+
+  if (/SQLITE_CORRUPT|SQLITE_NOTADB|database disk image is malformed/i.test(stripped)) {
+    return '本地数据文件可能已损坏，请先停止写入并在设置中尝试从备份恢复。';
+  }
+
+  if (/SQLITE_READONLY/i.test(stripped)) {
+    return '本地数据文件当前为只读状态，无法保存修改，请检查文件权限。';
+  }
+
+  if (/SQLITE_FULL/i.test(stripped)) {
+    return '磁盘空间不足，无法继续保存本地数据。';
+  }
+
+  if (/SQLITE_IOERR/i.test(stripped)) {
+    return '读写本地数据时遇到磁盘异常，请检查磁盘状态后重试。';
+  }
+
+  if (/SQLITE_CANTOPEN/i.test(stripped)) {
+    return '无法打开本地数据文件，请检查目录权限或文件是否被占用。';
+  }
+
+  if (/SQLITE_CONSTRAINT/i.test(stripped)) {
+    return '数据保存发生冲突，请刷新后重试。';
+  }
+
+  if (/SQLITE_SCHEMA|SQLITE_MISMATCH|SQLITE_ERROR/i.test(stripped)) {
+    return '本地数据结构异常，请稍后重试或检查版本更新。';
+  }
+
+  if (/\bENOENT\b|no such file or directory/i.test(stripped)) {
+    return '找不到对应的文件或文件夹，可能已被移动或删除。';
+  }
+
+  if (/\b(?:EACCES|EPERM)\b|permission denied|operation not permitted/i.test(stripped)) {
+    return '没有权限访问该位置，请检查文件夹权限后重试。';
+  }
+
+  if (/\bEBUSY\b|resource busy/i.test(stripped)) {
+    return '文件正在被其他程序占用，请关闭后再试。';
+  }
+
+  if (/\bENOSPC\b|no space left/i.test(stripped)) {
+    return '磁盘空间不足，无法完成保存。';
+  }
+
+  if (/\bEROFS\b|read-only file system/i.test(stripped)) {
+    return '目标位置处于只读状态，无法保存修改。';
+  }
+
+  if (/\bEXDEV\b|cross-device link/i.test(stripped)) {
+    return '不支持直接跨磁盘移动该文件，请先移动到同一磁盘后再试。';
+  }
+
+  if (/\bEISDIR\b/i.test(stripped)) {
+    return '当前选择的是文件夹而不是文件，请重新选择。';
+  }
+
+  if (/\bENOTDIR\b/i.test(stripped)) {
+    return '目标位置不是有效的文件夹，请重新选择。';
   }
 
   if (/aiAgentRun is unavailable/i.test(stripped)) {

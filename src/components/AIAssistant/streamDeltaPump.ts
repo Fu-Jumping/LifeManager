@@ -498,8 +498,9 @@ export const createStreamDeltaPump = (params: {
       return;
     }
 
+    const safePayload = typeof event.payload === 'string' ? event.payload : '';
     if (event.kind === 'text-delta') {
-      state.targetText += event.payload;
+      state.targetText += safePayload;
     } else if (event.kind === 'reasoning-delta') {
       const stepKey = hasFiniteStepIndex
         ? rawStepIndex
@@ -508,8 +509,8 @@ export const createStreamDeltaPump = (params: {
           : UNSTEPPED_KEY;
       const remainingCap = Math.max(0, THINKING_STREAM_CAP - getTotalTargetThinkingLength());
       let appended = false;
-      if (remainingCap > 0 && event.payload.length > 0) {
-        const accepted = truncateUtf16Safe(event.payload, remainingCap);
+      if (remainingCap > 0 && safePayload.length > 0) {
+        const accepted = truncateUtf16Safe(safePayload, remainingCap);
         if (accepted.length > 0) {
           targetReasoningByStep.set(stepKey, (targetReasoningByStep.get(stepKey) ?? '') + accepted);
           appended = true;
@@ -519,10 +520,10 @@ export const createStreamDeltaPump = (params: {
         return;
       }
     } else if (event.kind === 'status') {
-      if (event.payload === state.statusText && leadingFlushDone && !hasPendingCatchup()) {
+      if (safePayload === state.statusText && leadingFlushDone && !hasPendingCatchup()) {
         return;
       }
-      state.statusText = event.payload;
+      state.statusText = safePayload;
     } else {
       return;
     }

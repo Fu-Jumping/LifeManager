@@ -327,4 +327,28 @@ describe('replyStylePolish', () => {
     expect(runSecretFilterChunks(boundaryText, [1])).toBe(expectedBoundary);
     expect(runSecretFilterChunks(boundaryText, [8, 4, 3])).toBe(expectedBoundary);
   });
+
+  it('A-LP-15: shares full vendor prefix list (AKIA/nvapi-/gsk_/xai-/hf_/pplx-/ghu_/ghs_/ghr_) and redacts Basic auth tokens without harming prose', () => {
+    const extraSecrets = [
+      'AKIAIOSFODNN7EXAMPLE',
+      'nvapi-1234567890abcdef',
+      'gsk_1234567890abcdef',
+      'xai-1234567890abcdef',
+      'hf_1234567890abcdef',
+      'pplx-1234567890abcdef',
+      'ghu_1234567890abcdef123456',
+      'ghs_1234567890abcdef123456',
+      'ghr_1234567890abcdef123456',
+      'Basic dXNlcjpwYXNzd29yZA==',
+      'Basic dXNlcjpwYXNz',
+    ];
+    const doc = `这里演示 Basic authentication 正常说明，以及敏感令牌 ${extraSecrets.join(' | ')} 结束。`;
+    const polished = polishAssistantReplyStyle(doc);
+    expect(polished).toContain('Basic authentication');
+    for (const secret of extraSecrets) {
+      expect(polished, secret).not.toContain(secret);
+    }
+    expect(runStreamInChunks(doc, [1])).toBe(polished);
+    expect(runStreamInChunks(doc, [3, 2, 5])).toBe(polished);
+  });
 });
