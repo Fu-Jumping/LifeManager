@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-12-27
+最后更新时间：2026-12-29
 
 > **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / 旧温室组件与样式目录 / 旧温室素材与 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
@@ -719,3 +719,9 @@
 - 唯一习惯与重复排期：`src/utils/habitSchedule.ts` 统一全站习惯到期判定与连续天数（月末吸附、休息日禁点、逻辑日归零）；`src/services/recurringTasks.ts` 与 `recurringTaskRangeSummary.ts` 对齐 `startOfWeek` 算隔周差、月末/闰年吸附、区间重叠与跳过复核（并采用 `diffCalendarDaysUtc`）。
 - 全站展示与设置：`src/utils/dateFormatting.ts` 固定 `12h` 输出 `AM / PM` 并修复 `DD.MM.YYYY` 短日期；`src/context/ThemeProvider.tsx` 动态同步 `startOfWeek` 至 `dayjs` / AntD；`src/shared/settings.ts` 归一化提醒/作息配置并保留 `lastPromptedDate`。
 - 核心运行态与域口径：专注运行态分离墙钟与单调时钟、维护活跃分段、休眠到点封顶、跨轮累计久坐提醒与暂停态落库切换；`FocusLog` 拆分/冲突/未来校验显式区分 `dateKind: 'physical' | 'logical'`；重要日子新增可选 `isAllDay` 与 `repeatYearly`；回收站启用超 7 天启动清理与精确剩余天数；统计进行中周期截断至逻辑今天，今日时段柱状图与各页面对齐 `dayStartHour`；首页睡眠卡改标「近 7 天平均」并与导出、健康记录、统计统一消费 `src/services/wellnessTrends.ts`；明日计划三处统一复用 `getTomorrowPlanTasks`；规则台账见 `docs/ai/GUARDRAILS.md`（2026-12-19 及 2026-12-25 条目）。
+
+## 18. 2026-12-29 接口全量加固与小宽度视口改造收口（提交 `408a4af1` / `a5804e0c`）
+
+- **70 项接口全量修复（`408a4af1`）**：覆盖大模型服务商、传输、Schema/XML、连接校验、模型发现、密钥安全、反思信、联网搜索、外部桥接/MCP/CLI、专注伴侣插件与桌面 IPC/自动更新。核心能力变化包括：写-only 密钥移除 `ai-secret:read` 与按服务商隔离密钥槽、Azure `/deployments/` 回退 `/chat/completions`、代理避让直连与 DNS 超时取消、周反思信 `strict: true` Schema 修复、打包态 `app.asar.unpacked` CLI 路径、插件导出白名单保护用户个人文件、按窗口角色裁剪 `db:read`/`db:updated`、macOS 未签名包手动下载引导与 Release CI 补全。
+- **66 项小宽度视口改造（`a5804e0c`）**：主外壳 `< 920px` 临时自动收起侧栏且不覆盖大屏偏好，AI 抽屉改为 `min(560px, calc(100dvw - 32px))` 响应式宽度；共用顶栏、设置弹窗、任务编辑、模板工作室及各业务页面统一迁为 `@container` 容器查询；专注（`< 900px`）、任务（`< 980px`）、AI 工作台（`< 960px`）窄屏自动收起侧栏或强制左右两栏互斥并配遮罩关闭按钮；任务列表窄宽切换紧凑操作列（常显完成+更多+删除，零溢穿裁切）；笔记/日记库补齐可滚工具栏、星标与心情微标防碰撞、三栏宽度动态钳制及大纲栏底部 `76px` 安全留白避让 AI 悬浮球（深浅两态净距 `25px`）。
+- **验证与实机复测**：`tsc -b`、`tsc -p tsconfig.test.json --noEmit`、`npm run lint`（149/149 图标防裁切）、Electron 138/138（1,594 项）、Renderer 484/484 全绿、扩展 2/2（15 项）、构建与启动产物检查全过；真实 Electron 隔离复测覆盖 5 种窄视口与有数据笔记/日记库三栏（0 控制台错误、0 页面错误、0 请求失败、0 重叠、0 弹窗越界）。报告见 `artifacts/audit-api-and-narrow-ui/`。

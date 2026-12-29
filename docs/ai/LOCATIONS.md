@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-27
+最后更新时间：2026-12-29
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。旧 `greenhouse.css`、`greenhouse-modal`、`figma-greenhouse`、`daily-summary-garden`、`generated-ui-assets` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
@@ -744,3 +744,14 @@
 - `ExternalAgentHubModal`
 - `bridge-discovery.json`
 - `--headless-bridge`
+
+## 21. 2026-12-29 接口全量加固与小宽度布局改造收口（提交 `408a4af1` / `a5804e0c`）
+
+- **接口全量修复入口（`408a4af1`，70 项 `API-01..API-70`）**：
+  - 大模型与传输：`src/shared/ai/reflectionContract.ts`、`src/shared/ai/{providerPresets,endpointProfile,agentModelCapabilities,modelRuntimeSettings}.ts`、`electron/ai/networkSafety.ts`、`electron/ai/providers/{httpTransport,openaiCompatible,azureOpenAI,structuredOutput}.ts`、`electron/ai/{jsonRecovery,xmlReactFallback,toolSchemaFreeze,streamBridge}.ts`（反思信 Schema 修复、代理避让直连、DNS 超时取消、Azure `/chat/completions` 回退、429/5xx 有界重试）。
+  - 密钥与校验桥接：`electron/ai/secretStore.ts`、`electron/ai/{providerValidation,modelDiscovery,reflection,agentIpc,agentRuntimeService}.ts`、`src/services/{aiConnectionValidation,aiSecretStore,aiModelDiscovery,aiClient,aiAgentBridge}.ts`、`src/components/AIAssistant/{streamDeltaPump,ModelSelect,modelSelectUtils,ReplyLengthSelect}.tsx`、`src/pages/AIAssistant/stores/useAgentTurnRunner.ts`（写-only 密钥移除 `ai-secret:read`、按 `providerPreset` 隔离密钥槽、取消 450ms 自动覆写保存）。
+  - 外部桥接与 IPC 安全：`electron/external/{cliPaths,clientConfigs,mcpServer,mcpStdioProxy,bridgeAuth,bridgeServer,leaseManager,lmCli}.ts`、`electron/focusLockdown/extensionBundleService.ts`、`electron/ipcSenderGuard.ts`、`electron/db.ts`、`electron/notes.ts`、`electron/journalLibrary.ts`、`electron/main.ts`、`electron/preload.ts`、`src/types/electronApi.ts`、`.github/workflows/release.yml`（`app.asar.unpacked`、插件导出白名单不删用户文件、按窗口角色裁剪 `db:read`/`db:updated`、macOS 未签名更新引导）。
+- **小宽度布局改造入口（`a5804e0c`，66 项 `UI-01..UI-66`）**：
+  - 外壳与共享弹窗：`src/App.tsx`（`< 920px` 主侧栏临时自动收起、响应式 AI 抽屉 `min(560px, calc(100dvw - 32px))`）、`electron/main.ts`（`viewportCompressed` 阈值升至 `780`）、`src/styles/{paper-prototype-shared,paper-overlays}.css`、`src/components/paper/PaperModal.{tsx,css}`、`src/components/settings/settings-paper.css`、`src/components/templates/JournalTemplateModals.css`、`src/components/{TaskEditModal,TaskDateConfigModal,TomorrowPlanningModal,TaskInfoModal,ProgressTaskInfoModal,FocusRecordDetailModal,UpdateNotification}.tsx`。
+  - 业务页面 `@container` 与窄屏收起：`src/pages/home/{useHomeColumnCount.ts,HomeSummaryScene.tsx,HomeSummaryScene.css}`、`src/pages/task-manager/{TaskManagerScene.tsx,TaskManagerScene.css,components/TaskManagerTaskTableView.tsx,components/TaskManagerLeftRail.tsx}`（`< 980px` 左栏自动收起、紧凑操作列）、`src/pages/Calendar/{calendar-prototype.css,calendar-paper.css,index.tsx,components/WeekView/index.tsx}`、`src/pages/focus-timer/{useFocusZenAndShortcuts.ts,FocusTimerPaperScene.tsx,FocusLeftRail.tsx,focus-prototype.css,FocusFullscreenScene.css}`（`< 900px` 左栏自动收起与遮罩抽屉）、`src/focus-floating/FocusFloatingWindowApp.{tsx,css}`、`src/pages/HealthRecord/{HealthRecordScene.css,health-prototype.css}`、`src/pages/ProjectCompanion/pc-prototype.css`、`src/pages/Statistics/{StatisticsScene.tsx,stat-prototype.css}`、`src/pages/Notes/{index.tsx,notes-prototype.css,notes.css,utils/workspacePreferences.ts,components/Editor/NotesEditableMdxSurface.tsx,components/FileSidebar/PrototypeFileTree.tsx}`（右大纲栏底部 `padding-bottom: 76px` 避让悬浮球）、`src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`、`src/pages/AIAssistant/{index.css,index.tsx,stores/useAIChatSessionStore.ts}`、`src/components/AIAssistant/{ChatShell.tsx,chatRichContent.css,ChatMiniChartBlock.tsx}`。
+- **双版本报告与实机复测档案**：`artifacts/audit-api-and-narrow-ui/{API与小宽度布局全面排查报告.md,index.html,report-data.json,report.js,report.css,live-ui-reprobe-after-report.json,screenshots/,screenshots-after/}`。

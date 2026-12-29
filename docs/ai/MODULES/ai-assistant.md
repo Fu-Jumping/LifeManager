@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-28（完成全项目体检 Batch 2 Group 2D 全部 11 项高危 P1 修复与验证：落实 Q1=1 将 4 个 `notes.*` 只读工具纳入 `LOCAL_RECORDS_READ_TOOLS`、落实 Q2=2 在关闭读取或 `local-only` 时前后端双端剥离 `@引用` 并提示、全链路保留失败/重试/引用 `@引用`、`confirmForceUndo` 落盘后代际复核与释放锁、执行记录按 `executedAt` 严格逆序撤销、`xmlReactFallback` 单遍线性扫描防 ReDoS、流式总期限尊重剩余预算、离线整固全来源屏蔽遗忘记忆、回顾信错误 API Key 脱敏、`countdown.upsert`/`dietFavorite.upsert` 覆写标记补齐及外部桥接精确白名单别名）
+最后更新时间：2026-12-29（完成 70 项 API 接入问题与 66 项小宽度布局问题全量修复与复测收口：提交 `408a4af1` 与 `a5804e0c`；详情见文末「2026-12-29 接口全量加固与小宽度工作台适配」及 `artifacts/audit-api-and-narrow-ui/`；历史基线说明保留如下：2026-12-28 Batch 2 Group 2D 全部 11 项高危 P1 修复与验证：落实 Q1=1 将 4 个 `notes.*` 只读工具纳入 `LOCAL_RECORDS_READ_TOOLS`、落实 Q2=2 在关闭读取或 `local-only` 时前后端双端剥离 `@引用` 并提示、全链路保留失败/重试/引用 `@引用`、`confirmForceUndo` 落盘后代际复核与释放锁、执行记录按 `executedAt` 严格逆序撤销、`xmlReactFallback` 单遍线性扫描防 ReDoS、流式总期限尊重剩余预算、离线整固全来源屏蔽遗忘记忆、回顾信错误 API Key 脱敏、`countdown.upsert`/`dietFavorite.upsert` 覆写标记补齐及外部桥接精确白名单别名）
 
 ## 1. 模块边界
 
@@ -1581,3 +1581,13 @@ UI 实现注意：
 
 - **前端交互与边界防护（`LM-152`–`LM-159`）**：`executeSingleUndo` 拦截 `pendingUndoConflict`；`ChatMiniChartBlock` 拒绝原型键、超长文本/多键、超大 `sampleDays` 与极大数值；`ComposerBar` 切会话关闭 `ModelSelect` 且仅在非输入触发的空斜杠菜单释放回车；`ConversationSidebar` 贯通 `dayStartHour`；`ChatShell` 增加 `(max-width: 959px)` 首帧回退（保留 `760px`）；澄清卡仅在 `failed` 回退 `pending`，发送外层异常仅在输入框为空时回填 `rawText`；`weeklyReflectionSchedule` 改用 `diffCalendarDaysUtc`。
 - **运行时、工具与外部桥接安全（`LM-160`–`LM-166`）**：下线 `ai-search-secret:read` IPC 改用状态通道；无痕待确认操作拒绝后留脱敏墓碑；`formatAttachedLocalRefsTailContext` 折叠换行并调用 `escapeMemoryPromptControlTags`；`settings.update_public` 严格校验 `dayStartHour`（0–12 整数）与文本长度/控制字符；`focusLog.create`/`replace` 校验整数时长 `1..1439`；`lmCli.ts` 对非布尔选项缺值或紧跟 `--` 报错；`lifemanager://status/bridge` 按调用方客户端、`scope` 与 `allowedGroups` 裁剪脱敏。
+
+### 2026-12-29 接口全量加固与小宽度工作台适配（提交 `408a4af1` / `a5804e0c`）
+
+- **接口全量加固（`API-01..API-70`，提交 `408a4af1`）**：
+  - **大模型接入、Schema 与网络传输**：`src/shared/ai/reflectionContract.ts` 修复周反思信 `suggestedAction.required` 与 `strict: true` 冲突（`note` 允许 `null`）并补齐 `dimension` 枚举；`electron/ai/networkSafety.ts` 与 `httpTransport.ts` 检测系统/环境代理并跳过裸 Node 直连（保留 `NO_PROXY` 与 SSRF/重定向前检），为 `resolveAndAssertSafeUrl` 接入超时与 `AbortSignal` 取消，区分云元数据/链路本地（全模式严拦）与本机/局域网域名（仅 `ai-provider` 放行）；`azureOpenAI.ts` 全链路支持 `/responses` 失败回退 `/chat/completions` 且 `/deployments/` 路径跳过 `/models`；`openaiCompatible.ts` 补齐 `chat-completions` Schema 注入、收窄原生工具不支持正则、补充 DashScope/Zhipu/Moonshot/SiliconFlow 区域备选地址与显式思考参数映射；全链路透传 `totalDeadlineTimeoutMs`、有界 429/5xx 退避重试，并修复 `structuredOutput.ts` / `xmlReactFallback.ts` / `toolSchemaFreeze.ts` / `jsonRecovery.ts` / `streamBridge.ts` 边界问题。
+  - **写-only 密钥隔离、连接校验与桥接状态**：`electron/ai/secretStore.ts` 移除明文 `ai-secret:read` IPC（同步清理 `preload.ts` 与 `electronApi.ts`），改由 `ai-secret:status` 返回掩码状态；按 `providerPreset` 隔离密钥槽（兼容无冲突旧槽读取），`safeStorage` 临时不可用或加密失败时绝不删除磁盘密文；移除 450ms 自动覆写保存，改为显式保存；`providerValidation.ts` 严格校验结构化探测结果并对齐 `CHAT_PRIMARY_CAPABILITIES.toolCalling`；`modelDiscovery.ts` 放行合法空数组 `{ data: [] }`；`useAgentTurnRunner.ts` 增加 `isCancelling` 等待后台锁收敛，并保留 `stepIndex` 局部流式 `reset`；统一联网搜索开关真源与 Tavily 校验/解密失败提示；补齐 `reflectionLock` `busy` 状态、`agentIpc.ts` 入参校验与密钥脱敏。
+  - **外部桥接、专注插件与桌面 IPC 安全**：`cliPaths.ts` 优先解析 `app.asar.unpacked/bin/lm.mjs`；`extensionBundleService.ts` 仅清理白名单历史插件文件，不删除目录内用户个人文件；`mcpStdioProxy.ts` 区分存活忙碌与死进程，修复批处理丢错与非 JSON 200 污染 stdout；`mcpServer.ts` 补齐 JSON-RPC 错误码、15s 读体超时与 413 断连；`clientConfigs.ts` 限定本地 `http://` 回环地址；`readTools.ts` 修复盘符正则避免误杀 `http(s)://`；`electron/ipcSenderGuard.ts` / `db.ts` / `main.ts` 按窗口角色裁剪 `db:read`/`db:updated` 广播、统一 `AUXILIARY_WINDOW_QUERY_KEYS` 守卫、`notes-export=1` 强绑定 URL `filePath`、`notes:set-root` 复用 `getJournalRoot()`；macOS 未签名包关闭静默更新并引导手动下载，Release CI 补齐 `build:extension`、`--require-unpacked` 与 `VITE_UPDATES_ENABLED=true`。
+- **AI 工作台与笔记/日记库小宽度适配（提交 `a5804e0c`）**：
+  - `ChatShell.tsx`、`useAIChatSessionStore.ts`、`useAIAssistantInspectorContent.tsx` 与 `src/pages/AIAssistant/index.css` 在 `< 960px`（`inspector` 与 `both` 模式）强制左右两栏互斥，消除窄缝夹挤；`.aiwb-header` / `.aiwb-memory-panel` / 输入栏迁至 `@container` 查询，补齐 `AgentPendingApprovalCard` 与富内容头部折行并将 `100dvw - 88px` 统一改为 `100cqi - 48px`。
+  - 验证基线：`tsc -b`、`tsc -p tsconfig.test.json --noEmit`、`npm run lint`（含 149/149 图标防裁切）、Electron 138/138（1,594 项）、Renderer 484/484 全绿、扩展 2/2（15 项）、构建与启动产物检查全过。
