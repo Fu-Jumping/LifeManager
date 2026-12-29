@@ -12,11 +12,19 @@ on:
           - arm64
           - x64
           - all
+      runner:
+        description: 'GitHub macOS runner image'
+        required: true
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-latest
 
 jobs:
   build-macos-adhoc:
     name: Build macOS DMG (${{ inputs.arch }})
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner }}
     env:
       VITE_UPDATES_ENABLED: 'false'
       NODE_OPTIONS: '--max-old-space-size=4096'
