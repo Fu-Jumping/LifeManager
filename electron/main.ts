@@ -7,6 +7,7 @@ import { autoUpdater } from 'electron-updater';
 import { execFileSync } from 'node:child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { resolveTrustedDevServerOrigin, resolveTrustedDevServerUrl } from './shared/devServerUrl';
 import { getAiSecretStore, setupAiSecretStore } from './ai/secretStore';
 import {
   cancelAIRun,
@@ -1216,8 +1217,9 @@ const loadRendererWindowUrl = async (
   targetWindow: ElectronBrowserWindow,
   params: Record<string, string>,
 ) => {
-  if (process.env.VITE_DEV_SERVER_URL) {
-    const url = new URL(process.env.VITE_DEV_SERVER_URL);
+  const trustedDevUrl = resolveTrustedDevServerUrl(process.env.VITE_DEV_SERVER_URL, app.isPackaged === true);
+  if (trustedDevUrl) {
+    const url = new URL(trustedDevUrl);
     Object.entries(params).forEach(([key, value]) => {
       url.searchParams.set(key, value);
     });
@@ -1486,19 +1488,65 @@ const setupFocusSessionRuntime = () => {
 
 let cachedFocusLockExtensionToken: string | null = null;
 
+const FOCUS_LOCK_TOKEN_ENCRYPTED_PREFIX = 'enc:safeStorage:';
+
+const encodeFocusLockTokenForStore = (token: string): string => {
+  try {
+    if (electron.safeStorage?.isEncryptionAvailable?.()) {
+      return `${FOCUS_LOCK_TOKEN_ENCRYPTED_PREFIX}${electron.safeStorage.encryptString(token).toString('base64')}`;
+    }
+  } catch (err) {
+    console.warn('[focusLock] safeStorage encrypt failed, storing raw fallback:', err);
+  }
+  return token;
+};
+
+const decodeFocusLockTokenFromStore = (raw: unknown): { token: string | null; needsMigration: boolean } => {
+  if (typeof raw !== 'string') return { token: null, needsMigration: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { token: null, needsMigration: false };
+  if (trimmed.startsWith(FOCUS_LOCK_TOKEN_ENCRYPTED_PREFIX)) {
+    const b64 = trimmed.slice(FOCUS_LOCK_TOKEN_ENCRYPTED_PREFIX.length);
+    try {
+      if (electron.safeStorage?.isEncryptionAvailable?.()) {
+        const decrypted = electron.safeStorage.decryptString(Buffer.from(b64, 'base64')).trim();
+        return { token: decrypted.length >= 32 ? decrypted : null, needsMigration: false };
+      }
+    } catch {
+      return { token: null, needsMigration: false };
+    }
+    return { token: null, needsMigration: false };
+  }
+  if (trimmed.length >= 32) {
+    return {
+      token: trimmed,
+      needsMigration: Boolean(electron.safeStorage?.isEncryptionAvailable?.()),
+    };
+  }
+  return { token: null, needsMigration: false };
+};
+
 const getOrCreateFocusLockExtensionToken = (): string => {
   if (cachedFocusLockExtensionToken && cachedFocusLockExtensionToken.length >= 32) {
     return cachedFocusLockExtensionToken;
   }
   const existing = store?.get?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY);
-  if (typeof existing === 'string' && existing.trim().length >= 32) {
-    cachedFocusLockExtensionToken = existing.trim();
+  const decoded = decodeFocusLockTokenFromStore(existing);
+  if (decoded.token) {
+    cachedFocusLockExtensionToken = decoded.token;
+    if (decoded.needsMigration) {
+      try {
+        store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, encodeFocusLockTokenForStore(decoded.token));
+      } catch {
+        // ignore migration write failure
+      }
+    }
     return cachedFocusLockExtensionToken;
   }
   const generated = `lmfg_${randomBytes(24).toString('hex')}`;
   cachedFocusLockExtensionToken = generated;
   try {
-    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, generated);
+    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, encodeFocusLockTokenForStore(generated));
   } catch (err) {
     console.warn('[focusLock] Failed to persist extension token:', err);
   }
@@ -1509,7 +1557,7 @@ const rotateFocusLockExtensionToken = (): FocusLockExtensionPairingInfo => {
   const generated = `lmfg_${randomBytes(24).toString('hex')}`;
   cachedFocusLockExtensionToken = generated;
   try {
-    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, generated);
+    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, encodeFocusLockTokenForStore(generated));
   } catch (err) {
     console.warn('[focusLock] Failed to rotate extension token:', err);
   }
@@ -2675,8 +2723,9 @@ function createWindow () {
 
   markMainStartupTrace('lm:main:renderer-load-start');
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    void win.loadURL(process.env.VITE_DEV_SERVER_URL).catch((e) => {
+  const winDevUrl = resolveTrustedDevServerUrl(process.env.VITE_DEV_SERVER_URL, app.isPackaged === true);
+  if (winDevUrl) {
+    void win.loadURL(winDevUrl).catch((e) => {
       console.error('Failed to load VITE_DEV_SERVER_URL', e);
     });
     // Open the DevTools.
@@ -4056,14 +4105,10 @@ if (acquiredSingleInstanceLock) {
       return null;
     }
 
-    let devServerOrigin: string | null = null;
-    if (process.env.VITE_DEV_SERVER_URL) {
-      try {
-        devServerOrigin = new URL(process.env.VITE_DEV_SERVER_URL).origin;
-      } catch {
-        devServerOrigin = null;
-      }
-    }
+    const devServerOrigin = resolveTrustedDevServerOrigin(
+      process.env.VITE_DEV_SERVER_URL,
+      app.isPackaged === true,
+    );
     const isDevServerDocument = Boolean(devServerOrigin && parsed.origin === devServerOrigin);
     if (!isDevServerDocument && parsed.protocol !== 'file:') {
       return null;

@@ -227,7 +227,7 @@ const pathExists = async (targetPath: string): Promise<boolean> => {
 };
 
 const atomicWriteFile = async (targetPath: string, content: string | Buffer): Promise<void> => {
-  await atomicWriteFileSafe(targetPath, content);
+  await atomicWriteFileSafe(targetPath, content, { mode: 0o600 });
 };
 
 const collectNoteFilesForSnapshot = async (
@@ -575,6 +575,7 @@ const restoreV2TablesFromSqliteBackup = (
   backupPath: string,
 ): void => {
   const backupDb = new Database(backupPath, { readonly: true });
+  backupDb.pragma('trusted_schema = OFF');
   try {
     const deleteOrder = [
       ...[

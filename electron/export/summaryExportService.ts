@@ -631,15 +631,10 @@ export const buildFallbackSummarySvg = (
   ].join('\n');
 };
 
-const resolveDevServerOrigin = (): string | null => {
-  const raw = process.env.VITE_DEV_SERVER_URL;
-  if (!raw || !raw.trim()) return null;
-  try {
-    return new URL(raw).origin;
-  } catch {
-    return null;
-  }
-};
+import { resolveTrustedDevServerOrigin, resolveTrustedDevServerUrl } from '../shared/devServerUrl';
+
+const resolveDevServerOrigin = (): string | null =>
+  resolveTrustedDevServerOrigin(process.env.VITE_DEV_SERVER_URL, electron.app?.isPackaged === true);
 
 export const isUrlAllowedInLocalOnlyExport = (
   rawUrl: string,
@@ -828,8 +823,12 @@ export const createSummaryExportService = (
     win: ElectronBrowserWindow,
     query: { 'summary-export': '1'; jobId: string },
   ): Promise<void> => {
-    if (process.env.VITE_DEV_SERVER_URL) {
-      const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
+    const trustedDevUrl = resolveTrustedDevServerUrl(
+      process.env.VITE_DEV_SERVER_URL,
+      electron.app?.isPackaged === true,
+    );
+    if (trustedDevUrl) {
+      const exportUrl = new URL(trustedDevUrl);
       exportUrl.search = new URLSearchParams(query).toString();
       await win.loadURL(exportUrl.toString());
       return;

@@ -1349,6 +1349,7 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
   let probeDb: Database.Database | null = null;
   try {
     probeDb = new Database(sourceDbPath, { readonly: true });
+    probeDb.pragma('trusted_schema = OFF');
     const checkRows = probeDb.pragma('quick_check') as Array<{ quick_check?: string }>;
     const checkOk =
       Array.isArray(checkRows) &&

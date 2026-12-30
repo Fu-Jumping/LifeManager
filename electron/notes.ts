@@ -777,13 +777,19 @@ export const writeNotesMeta = async (meta: NotesLibraryMeta): Promise<void> => {
   await writeNotesMetaToRoot(root, meta);
 };
 
+import { resolveTrustedDevServerUrl } from './shared/devServerUrl';
+
 const loadNotesExportWindow = async (
   exportWindow: ElectronBrowserWindow,
   noteFilePath: string,
   notesRoot: string,
 ) => {
-  if (process.env.VITE_DEV_SERVER_URL) {
-    const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
+  const trustedDevUrl = resolveTrustedDevServerUrl(
+    process.env.VITE_DEV_SERVER_URL,
+    electron.app?.isPackaged === true,
+  );
+  if (trustedDevUrl) {
+    const exportUrl = new URL(trustedDevUrl);
     exportUrl.search = new URLSearchParams({
       'notes-export': '1',
       filePath: noteFilePath,

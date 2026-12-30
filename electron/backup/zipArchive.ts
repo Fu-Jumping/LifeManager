@@ -711,6 +711,12 @@ export const readZipBuffer = (
       }
       data = Buffer.from(compressedSlice);
     } else if (method === METHOD_DEFLATE) {
+      if (compressedSize > 0 && uncompressedSize > 1024 * 1024 && uncompressedSize / compressedSize > 200) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `ZIP 条目膨胀比异常（超过 200:1 安全上限），已拒绝解压：${normalizedName}`,
+        );
+      }
       const remainingAllowed = maxTotalBytes - totalUncompressedBytes;
       const entryMaxOutput =
         uncompressedSize === 0

@@ -513,8 +513,15 @@ function matchChromeExtensionOrigin(
 }
 
 function isFocusLockExtensionPath(pathname: string): boolean {
-  return pathname === '/v1/focus-lock/state' || pathname === '/v1/focus-lock/heartbeat';
+  return (
+    pathname === '/v1/focus-lock/ping'
+    || pathname === '/v1/focus-lock/state'
+    || pathname === '/v1/focus-lock/heartbeat'
+  );
 }
+
+let boundFocusLockExtensionOrigin: string | null = null;
+let boundFocusLockOriginToken: string | null = null;
 
 function applyFocusLockCorsHeaders(
   req: IncomingMessage,
@@ -590,6 +597,15 @@ function applyFocusLockCorsHeaders(
         return;
       }
 
+      // SEC-02: 无鉴权探针供扩展在发送 lmfg_ 配对码前确认桌面端身份头。
+      if (method === 'GET' && pathname === '/v1/focus-lock/ping') {
+        sendJson(res, 200, {
+          ok: true,
+          service: 'lifemanager-focus-lock',
+        });
+        return;
+      }
+
       const providedToken = extractBearerToken(req.headers.authorization);
       if (!providedToken || !deps.focusLockBridge.validateToken(providedToken)) {
         sendJson(res, 401, {
@@ -598,6 +614,21 @@ function applyFocusLockCorsHeaders(
           errorMessage: 'Invalid focus-lock extension pairing token.',
         });
         return;
+      }
+
+      // SEC-09: 首次合法扩展配对时绑定单个 chrome-extension:// Origin；轮换配对码后允许重新绑定。
+      if (extOrigin) {
+        if (!boundFocusLockExtensionOrigin || boundFocusLockOriginToken !== providedToken) {
+          boundFocusLockExtensionOrigin = extOrigin;
+          boundFocusLockOriginToken = providedToken;
+        } else if (boundFocusLockExtensionOrigin !== extOrigin) {
+          sendJson(res, 403, {
+            ok: false,
+            errorCode: 'FORBIDDEN_ORIGIN',
+            errorMessage: 'Origin does not match the paired focus-lock extension.',
+          });
+          return;
+        }
       }
 
       if (method === 'GET' && pathname === '/v1/focus-lock/state') {
@@ -1147,6 +1178,7 @@ function applyFocusLockCorsHeaders(
           });
         });
       });
+      server.maxConnections = 64;
       server.headersTimeout = 15_000;
       server.requestTimeout = 60_000;
       server.keepAliveTimeout = 5_000;

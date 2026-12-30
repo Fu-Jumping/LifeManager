@@ -23,6 +23,31 @@ const VALID_MCP_DOMAIN_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
   'system',
 ]);
 
+const SCOPED_TOKEN_HASH_PREFIX = 'sha256v1:';
+
+const hashScopedToken = (rawToken: string): string => {
+  if (rawToken.startsWith(SCOPED_TOKEN_HASH_PREFIX)) {
+    return rawToken;
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const digest = crypto.createHash('sha256').update(`${salt}:${rawToken}`, 'utf8').digest('hex');
+  return `${SCOPED_TOKEN_HASH_PREFIX}${salt}:${digest}`;
+};
+
+const verifyStoredScopedToken = (provided: string, stored: string): boolean => {
+  if (!stored.startsWith(SCOPED_TOKEN_HASH_PREFIX)) {
+    return verifyBearerToken(provided, stored);
+  }
+  const parts = stored.slice(SCOPED_TOKEN_HASH_PREFIX.length).split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex || !/^[0-9a-f]{64}$/i.test(expectedHex)) return false;
+  const actualBuf = crypto.createHash('sha256').update(`${salt}:${provided}`, 'utf8').digest();
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+};
+
 const MAX_RETAINED_REVOKED_TOKENS = 64;
 
 const BRIDGE_SCOPE_RANK: Record<BridgeScope, number> = {
@@ -519,7 +544,8 @@ export function createBridgeAuthManager(
       const timestamp = nowIso();
       const record: ScopedTokenRecord = {
         tokenId,
-        token,
+        // SEC-06: 仅在内存/落盘保存盐+SHA-256 哈希，透明迁移旧版明文令牌。
+        token: hashScopedToken(token),
         clientId: resolvedClientId,
         scope: item.scope,
         ...(typeof item.allowExport === 'boolean' ? { allowExport: item.allowExport } : {}),
@@ -622,7 +648,8 @@ export function createBridgeAuthManager(
 
     scopedTokens.set(tokenId, {
       tokenId,
-      token,
+      // SEC-06: 签发时返回一次明文给调用方，服务端仅保存加盐 SHA-256 哈希。
+      token: hashScopedToken(token),
       clientId,
       scope,
       allowExport,
@@ -796,7 +823,7 @@ export function createBridgeAuthManager(
       const masterMatched = verifyBearerToken(provided, masterToken);
       let matchedScoped: ScopedTokenRecord | null = null;
       for (const record of scopedTokens.values()) {
-        if (verifyBearerToken(provided, record.token)) {
+        if (verifyStoredScopedToken(provided, record.token)) {
           matchedScoped = record;
         }
       }

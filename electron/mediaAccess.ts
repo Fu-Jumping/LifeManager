@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AUXILIARY_WINDOW_QUERY_KEYS } from './ipcSenderGuard';
+import { resolveTrustedDevServerOrigin } from './shared/devServerUrl';
 
 export type MediaSelectionKind = 'background' | 'audio';
 
@@ -142,13 +143,19 @@ interface SessionAuthorizedMediaEntry {
 
 const sessionAuthorizedMediaFiles = new Map<string, SessionAuthorizedMediaEntry>();
 
-export const isAllowedAutoMediaExtension = (filePath: string): boolean =>
-  AUTO_ALLOWED_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+export const isAllowedAutoMediaExtension = (filePath: string): boolean => {
+  // SEC-11: 拒绝 Windows NTFS 备用数据流（盘符后出现的冒号）。
+  const afterDrive = filePath.replace(/^[A-Za-z]:/, '');
+  if (afterDrive.includes(':')) return false;
+  return AUTO_ALLOWED_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+};
 
 export const isAllowedLifemanagerMediaExtension = (
   filePath: string,
   options?: { allowSvg?: boolean },
 ): boolean => {
+  const afterDrive = filePath.replace(/^[A-Za-z]:/, '');
+  if (afterDrive.includes(':')) return false;
   const ext = path.extname(filePath).toLowerCase();
   if (options?.allowSvg === false) {
     return AUTO_ALLOWED_MEDIA_EXTENSIONS.has(ext);
@@ -277,9 +284,10 @@ const isAllowedTrustedOriginOrFileUrl = (
     const devServerUrl =
       options.devServerUrl !== undefined
         ? options.devServerUrl
-        : options.isPackaged === true
-          ? undefined
-          : process.env.VITE_DEV_SERVER_URL;
+        : resolveTrustedDevServerOrigin(
+            process.env.VITE_DEV_SERVER_URL,
+            options.isPackaged === true,
+          ) ?? undefined;
     if (typeof devServerUrl === 'string' && devServerUrl.trim().length > 0) {
       try {
         const parsedDev = new URL(devServerUrl);
@@ -1270,7 +1278,7 @@ const writeJsonFileAtomicSync = (targetPath: string, payload: string): void => {
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.writeFileSync(tmpPath, payload, { encoding: 'utf-8', mode: 0o600 });
     for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         fs.renameSync(tmpPath, targetPath);

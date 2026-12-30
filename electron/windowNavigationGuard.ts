@@ -1,6 +1,7 @@
 import * as electron from 'electron';
 import path from 'node:path';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
+import { resolveTrustedDevServerOrigin } from './shared/devServerUrl';
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 const AUXILIARY_QUERY_KEYS = ['notes-export', 'summary-export', 'focusFloating', 'focusLockOverlay'] as const;
@@ -172,12 +173,12 @@ export const resolveDefaultAllowedNavigationTargets = (
       // 忽略无效 origin 配置
     }
   }
-  if (process.env.VITE_DEV_SERVER_URL) {
-    try {
-      allowedOrigins.add(new URL(process.env.VITE_DEV_SERVER_URL).origin);
-    } catch {
-      // 忽略无效开发服务器 URL
-    }
+  const trustedDevOrigin = resolveTrustedDevServerOrigin(
+    process.env.VITE_DEV_SERVER_URL,
+    electron.app?.isPackaged === true,
+  );
+  if (trustedDevOrigin) {
+    allowedOrigins.add(trustedDevOrigin);
   }
 
   const defaultFilePaths: string[] = [];

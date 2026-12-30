@@ -165,6 +165,7 @@ describe('summary-export core', () => {
     render(
       <ExportMarkdownContent
         palette={palette}
+        allowExternalImages
         markdown={[
           '#### 小节标题',
           '> 引用内容',
@@ -256,6 +257,7 @@ describe('summary-export core', () => {
     const { container } = render(
       <ExportMarkdownContent
         palette={palette}
+        allowExternalImages
         markdown={[
           '> ### 引用内标题',
           '> > 二级嵌套引用内容',

@@ -166,12 +166,14 @@ const isTamperedAuxPreload =
   && !isFocusFloatingPreload
   && !isFocusLockOverlayPreload;
 const isFocusDebugExposed =
-  (typeof process !== 'undefined'
-    && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
-      || Boolean(process.env?.VITE_DEV_SERVER_URL)
-      || Boolean(process.env?.VITEST)))
-  || (typeof window !== 'undefined'
-    && (window.location?.protocol === 'http:' || window.location?.protocol === 'https:'));
+  typeof process !== 'undefined'
+  && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
+    || Boolean(process.env?.VITEST)
+    || (typeof window !== 'undefined'
+      && (window.location?.hostname === 'localhost'
+        || window.location?.hostname === '127.0.0.1'
+        || window.location?.hostname === '[::1]')
+      && Boolean(process.env?.VITE_DEV_SERVER_URL)));
 
 if (isTamperedAuxPreload) {
   // 辅助窗口查询参数异常时拒绝暴露任何特权桥接接口。

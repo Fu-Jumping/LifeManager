@@ -74,7 +74,7 @@ const DYNAMIC_CONTEXT_BULLET_REGEX = new RegExp(
 );
 
 const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX =
-  /(?:(?<![A-Za-z0-9_-])(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9_-]{12,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|ds-[A-Za-z0-9_-]{12,}|tvly-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[po]_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]{12,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/-]{16,}={0,2}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
+  /(?:(?<![A-Za-z0-9_-])(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|lmfg_[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9_-]{12,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|ds-[A-Za-z0-9_-]{12,}|tvly-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[po]_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]{12,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/-]{16,}={0,2}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
 
 const SENSITIVE_SPACED_SK_CANDIDATE_REGEX =
   /(?<![A-Za-z0-9_-])(?:s\s+k\s*-|s\s*k\s+-|s\s*k\s*-\s+)[A-Za-z0-9_\-\s]{12,}/g;
@@ -419,7 +419,7 @@ const sortProfileFieldsForTail = (fields: readonly UserProfileField[]): UserProf
   });
 
 const CONTROL_TAG_BREAKOUT_PATTERN =
-  /<\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*>|\[(?:系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]|\[已加载技能规程/iu;
+  /<\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|system_reminder|instructions|tool_result|function_calls|assistant|tool_call|ds_safety)\b[^>]*>|<\|im_(?:start|end)\|>|\[(?:系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]|\[已加载技能规程/iu;
 
 export const containsControlTagBreakout = (text: string): boolean =>
   typeof text === 'string' && CONTROL_TAG_BREAKOUT_PATTERN.test(text);
@@ -427,9 +427,10 @@ export const containsControlTagBreakout = (text: string): boolean =>
 export const escapeMemoryPromptControlTags = (text: string): string =>
   text
     .replace(
-      /<(\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*)>/giu,
+      /<(\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|system_reminder|instructions|tool_result|function_calls|assistant|tool_call|ds_safety)\b[^>]*)>/giu,
       '[$1]',
     )
+    .replace(/<\|(im_(?:start|end))\|>/giu, '[$1]')
     .replace(
       /\[(系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]/gu,
       '（$1）',

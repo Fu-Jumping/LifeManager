@@ -1461,7 +1461,13 @@ const validateJsonSnapshotFields = (parsed: unknown, prefix: string): string | n
 };
 
 const WINDOWS_ILLEGAL_BACKUP_NAME_RE = /[<>:"|?*]/;
-const WINDOWS_RESERVED_BACKUP_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const WINDOWS_RESERVED_BACKUP_STEM_RE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+const ALLOWED_BACKUP_MEDIA_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.bmp', '.svg',
+  '.mp4', '.mov', '.webm', '.mkv', '.avi',
+  '.mp3', '.m4a', '.aac', '.ogg', '.opus', '.flac', '.wav',
+  '.pdf',
+]);
 const MAX_PATH_SEGMENT_LEN = 255;
 const WINDOWS_LEGACY_MAX_PATH = 259;
 const BACKUP_TEMP_FILENAME_SAMPLE = '.lm-000000000000.tmp';
@@ -1521,15 +1527,16 @@ const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): stri
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i]!;
     const deviceStem = seg.trim().split('.')[0].trim();
-    const isHiddenDotDir =
-      !isRootMetaEntry &&
-      seg.startsWith('.') &&
-      i < segments.length - 1;
+    const isHiddenDotEntry =
+      !isRootMetaEntry && (
+        (i < segments.length - 1 && seg.startsWith('.'))
+        || (i === segments.length - 1 && seg.startsWith('.') && !seg.startsWith('..'))
+      );
     if (
       !seg ||
       seg === '.' ||
       seg === '..' ||
-      isHiddenDotDir ||
+      isHiddenDotEntry ||
       /[. ]$/.test(seg) ||
       WINDOWS_ILLEGAL_BACKUP_NAME_RE.test(seg) ||
       WINDOWS_RESERVED_BACKUP_STEM_RE.test(deviceStem)
@@ -1579,6 +1586,10 @@ const validateBackupMediaEntryPath = (entryName: string, mediaRoot: string): str
     }
   }
   const destPath = path.resolve(mediaRoot, ...segments);
+  const mediaExt = path.extname(segments[segments.length - 1] ?? '').toLowerCase();
+  if (!ALLOWED_BACKUP_MEDIA_EXTENSIONS.has(mediaExt)) {
+    throw new Error(`不支持的媒体文件扩展名，已拒绝写入：${entryName}`);
+  }
   if (!isPathWithinRoot(destPath, mediaRoot)) {
     throw new Error(`非法媒体路径，已拒绝写入：${entryName}`);
   }
@@ -1734,6 +1745,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           let memoryCount = 0;
           const copyDb = new Database(tempDbPath);
           try {
+            copyDb.pragma('trusted_schema = OFF');
             copyDb.pragma('journal_mode = DELETE');
             expirePendingRunsInDb(copyDb);
             const dbSchemaVersion = readSchemaVersion(copyDb);
@@ -2355,6 +2367,26 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         let checkDb: Database.Database | null = null;
         try {
           checkDb = new Database(tempDbPath, { readonly: true });
+          checkDb.pragma('trusted_schema = OFF');
+          const unsafeObjects = checkDb
+            .prepare(
+              `SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')`,
+            )
+            .all() as Array<{ type?: string; name?: string }>;
+          if (unsafeObjects.length > 0) {
+            return {
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: '备份数据库包含不受支持的触发器或视图对象，已拒绝加载',
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
+            };
+          }
           const quickCheckRows = checkDb.pragma('quick_check') as Array<{ quick_check?: string }>;
           const quickCheckOk =
             Array.isArray(quickCheckRows) &&
@@ -2984,6 +3016,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             await sqliteDb.backup(localRollbackDb);
             const verifyCopy = new Database(localRollbackDb);
             try {
+              verifyCopy.pragma('trusted_schema = OFF');
               verifyCopy.pragma('journal_mode = DELETE');
             } finally {
               verifyCopy.close();
@@ -3067,6 +3100,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           const restoreDb = new Database(tempDbPath);
           let extractedSnapshot: DBData | null = null;
           try {
+            restoreDb.pragma('trusted_schema = OFF');
             restoreDb.pragma('journal_mode = DELETE');
             expirePendingRunsInDb(restoreDb);
             if (deps.getSqliteDatabase() === null) {

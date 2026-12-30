@@ -498,9 +498,12 @@ const resolveDnsAndProxyForRequest = async (
   if (fetchImpl === globalThis.fetch) {
     const proxyConfig = await resolveProxyConfigForUrl(url, { signal: dnsSignal });
     if (proxyConfig.useProxy) {
-      usePinnedFetch = false;
       if (proxyConfig.netFetch) {
+        usePinnedFetch = false;
         effectiveFetch = proxyConfig.netFetch;
+      } else {
+        // SEC-12: 缺少 netFetch 代理适配器时保持 DNS 固定路径，避免静默回退裸 globalThis.fetch 丢失防重绑定保护。
+        usePinnedFetch = pinnedAddresses.length > 0;
       }
     }
   }

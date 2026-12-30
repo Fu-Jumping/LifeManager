@@ -160,6 +160,15 @@ const makeEnforcingState = (overrides = {}) => ({
 describe('focus-guard-chromium background', () => {
   const cleanups = [];
 
+  const makePingOkResponse = () =>
+    makeJsonResponse(
+      200,
+      { ok: true, service: 'lifemanager-focus-lock' },
+      { 'X-LifeManager-Bridge': 'focus-lock' },
+    );
+
+  const isPingUrl = (url) => String(url).includes('/v1/focus-lock/ping');
+
   afterEach(() => {
     while (cleanups.length > 0) {
       cleanups.pop()();
@@ -175,6 +184,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url) => {
       if (bridgeAlive && String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           { ok: true, state: makeEnforcingState() },
@@ -235,6 +245,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url) => {
       if (bridgeAlive && String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           {
@@ -310,8 +321,12 @@ describe('focus-guard-chromium background', () => {
     const observedPorts = [];
 
     const fetchImpl = vi.fn(async (url, init) => {
-      const auth = init?.headers?.Authorization || '';
       const port = Number(new URL(url).port);
+      if (isPingUrl(url)) {
+        if (port === 54321 || port === 47831) return makePingOkResponse();
+        throw new Error('ECONNREFUSED');
+      }
+      const auth = init?.headers?.Authorization || '';
       observedAuthHeaders.push(auth);
       observedPorts.push(port);
 
@@ -373,10 +388,14 @@ describe('focus-guard-chromium background', () => {
     const fetchImpl = vi.fn(async (url) => {
       const port = Number(new URL(url).port);
       if (port === 47831) {
+        if (isPingUrl(url)) {
+          return makeJsonResponse(404, { error: 'Not LifeManager' });
+        }
         // 其他无关本地服务占用了 47831 并返回 401（无 LifeManager 响应头与错误码）
         return makeJsonResponse(401, { error: 'Unauthorized from another app' });
       }
       if (port === 47832) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           { ok: true, state: makeEnforcingState({ enforcing: false, mode: 'off' }) },
@@ -414,6 +433,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url) => {
       if (String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           { ok: true, state: makeEnforcingState({ remainingSeconds: 900, displayTime: '15:00' }) },
@@ -479,6 +499,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url) => {
       if (bridgeAlive && String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           { ok: true, state: makeEnforcingState() },
@@ -530,6 +551,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url) => {
       if (String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           { ok: true, state: makeEnforcingState() },
@@ -563,6 +585,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url, init) => {
       if (String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         const body = JSON.parse(String(init?.body || '{}'));
         reportedCounts.push(body.activeRuleCount);
         return makeJsonResponse(
@@ -599,6 +622,7 @@ describe('focus-guard-chromium background', () => {
 
     const fetchImpl = vi.fn(async (url) => {
       if (bridgeAlive && String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
         return makeJsonResponse(
           200,
           {
@@ -645,5 +669,32 @@ describe('focus-guard-chromium background', () => {
     await bg.pollOnce();
     expect(mock.localData.guardStatus.state).toBe('disconnected');
     expect(mock.getCurrentRules()).toEqual([]);
+  });
+
+  it('AUD-020: never sends Bearer pairing token to a port that fails /v1/focus-lock/ping header verification', async () => {
+    const mock = createMockChrome({
+      localStore: { pairingToken: 'lmfg_secret_token_never_leak' },
+    });
+    const leakedAuthUrls = [];
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (init?.headers?.Authorization) {
+        leakedAuthUrls.push(String(url));
+      }
+      if (isPingUrl(url)) {
+        return makeJsonResponse(200, { ok: true, service: 'lifemanager-focus-lock' });
+      }
+      return makeJsonResponse(200, { ok: true });
+    });
+
+    const bg = createFocusGuardBackground({
+      chromeApi: mock.chromeApi,
+      fetchImpl,
+      now: () => 950_000,
+    });
+    cleanups.push(() => bg.stop());
+
+    await bg.pollOnce();
+    expect(leakedAuthUrls).toEqual([]);
+    expect(mock.localData.guardStatus.connected).toBe(false);
   });
 });

@@ -79,6 +79,9 @@ interface McpSessionRecord {
 const MAX_MCP_SESSIONS = 128;
 const MAX_JSONRPC_BATCH = 50;
 const MCP_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+const MAX_GLOBAL_SSE_STREAMS = 16;
+const MAX_CLIENT_SSE_STREAMS = 4;
+const MAX_SSE_STREAM_TTL_MS = 30 * 60 * 1000;
 
 export interface McpServerDeps {
   executor: ExternalBridgeExecutor;
@@ -486,6 +489,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
   const sessions = new Map<string, McpSessionRecord>();
   const activeSseStreams = new Set<ServerResponse>();
+  const activeSseByClient = new Map<string, number>();
   const heartbeatTimers = new Set<ReturnType<typeof setInterval>>();
 
   const pruneIdleSessions = () => {
@@ -1640,6 +1644,17 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         }
       }
 
+      if (activeSseStreams.size >= MAX_GLOBAL_SSE_STREAMS) {
+        sendJsonResponse(res, 429, { ok: false, error: '当前 MCP SSE 连接数已达上限，请稍后再试' });
+        return;
+      }
+      const clientSseKey = String(clientId);
+      const activeForClient = activeSseByClient.get(clientSseKey) ?? 0;
+      if (activeForClient >= MAX_CLIENT_SSE_STREAMS) {
+        sendJsonResponse(res, 429, { ok: false, error: '当前客户端 SSE 连接数已达上限，请关闭多余连接后重试' });
+        return;
+      }
+
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -1654,9 +1669,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         session.sseStreams.add(res);
       }
       activeSseStreams.add(res);
+      activeSseByClient.set(clientSseKey, activeForClient + 1);
 
       let cleaned = false;
       let timer: ReturnType<typeof setInterval> | null = null;
+      let ttlTimer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
@@ -1665,9 +1682,27 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           heartbeatTimers.delete(timer);
           timer = null;
         }
+        if (ttlTimer) {
+          clearTimeout(ttlTimer);
+          ttlTimer = null;
+        }
         session?.sseStreams.delete(res);
         activeSseStreams.delete(res);
+        const remaining = (activeSseByClient.get(clientSseKey) ?? 1) - 1;
+        if (remaining <= 0) {
+          activeSseByClient.delete(clientSseKey);
+        } else {
+          activeSseByClient.set(clientSseKey, remaining);
+        }
       };
+
+      ttlTimer = setTimeout(() => {
+        cleanup();
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+      }, MAX_SSE_STREAM_TTL_MS);
+      ttlTimer.unref?.();
 
       timer = setInterval(() => {
         if (res.writableEnded || res.destroyed) {
