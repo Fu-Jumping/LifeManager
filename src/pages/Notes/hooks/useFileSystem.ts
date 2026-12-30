@@ -17,7 +17,9 @@ import type { NotesSaveState } from '../types';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import {
   clearRendererDirty,
+  isExternalAgentWriteBlocked,
   markRendererDirty,
+  subscribeExternalAgentLeaseState,
   trackInflightRendererFlush,
 } from '../../../services/externalAgentLeaseState';
 
@@ -51,6 +53,7 @@ type WriteStepOutcome = 'ok' | 'relocated' | 'failed';
 
 const SAVE_DEBOUNCE_MS = 320;
 const MAX_RELOCATED_WRITE_RETRIES = 3;
+let nextNotesDirtyOwnerId = 0;
 
 const EMPTY_NAVIGATION: NotesNavigationState = {
   stack: [],
@@ -60,6 +63,13 @@ const EMPTY_NAVIGATION: NotesNavigationState = {
 const isWithinPrefix = (pathValue: string, pathPrefix: string): boolean => {
   return isSamePath(pathValue, pathPrefix) || isDescendantPath(pathValue, pathPrefix);
 };
+
+const hasPathInTree = (nodes: FileNode[], targetPath: string): boolean => (
+  nodes.some((node) => (
+    isSamePath(node.key, targetPath)
+    || (Array.isArray(node.children) && hasPathInTree(node.children, targetPath))
+  ))
+);
 
 const flattenLeafPaths = (nodes: FileNode[]): string[] => {
   return nodes.flatMap((node) => {
@@ -103,6 +113,13 @@ export const useFileSystem = () => {
   const [missingTarget, setMissingTarget] = useState<MissingTargetDraft | null>(null);
   const [writeConflict, setWriteConflict] = useState<WriteConflictDraft | null>(null);
   const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
+  const [isExternalLeaseLocked, setIsExternalLeaseLocked] = useState(() => isExternalAgentWriteBlocked());
+  const prevExternalLeaseLockedRef = useRef(isExternalLeaseLocked);
+  const dirtyOwnerTokenRef = useRef<string>('');
+  if (!dirtyOwnerTokenRef.current) {
+    dirtyOwnerTokenRef.current = `notes-editor-${++nextNotesDirtyOwnerId}`;
+  }
+  const dirtyOwnerToken = dirtyOwnerTokenRef.current;
 
   const activeFileRef = useRef<string | null>(null);
   const fileTreeRef = useRef<FileNode[]>([]);
@@ -265,17 +282,17 @@ export const useFileSystem = () => {
           localContent: content,
         });
         setSaveState('error');
-        markRendererDirty('notes-editor', '本地笔记');
+        markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
         return;
       }
       pendingSaveRef.current.set(normalizePathKey(path), { path, content });
-      markRendererDirty('notes-editor', '本地笔记');
+      markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
       clearSaveTimer();
       saveTimerRef.current = window.setTimeout(() => {
         void flushPendingSaveRef.current('debounce');
       }, SAVE_DEBOUNCE_MS);
     },
-    [clearSaveTimer, syncWriteConflict],
+    [clearSaveTimer, dirtyOwnerToken, syncWriteConflict],
   );
 
   const flushPendingSave = useCallback(
@@ -374,7 +391,7 @@ export const useFileSystem = () => {
                   conflict: res.conflict,
                 });
                 setSaveState('error');
-                markRendererDirty('notes-editor', '本地笔记');
+                markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
                 message.warning('当前笔记在外部已被修改，请选择保留外部版本或覆盖保存');
                 return 'failed';
               }
@@ -387,7 +404,7 @@ export const useFileSystem = () => {
                   content: nextSave.content,
                 });
                 setSaveState('error');
-                markRendererDirty('notes-editor', '本地笔记');
+                markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
                 message.warning('当前笔记文件已在外部被删除或移动，可选择重建并保存或放弃修改');
                 return 'failed';
               }
@@ -400,16 +417,18 @@ export const useFileSystem = () => {
                 });
               }
               if (isLeaseBlocked) {
-                markRendererDirty('notes-editor', '本地笔记');
+                markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
               }
               setSaveState('error');
               if (isLeaseBlocked) {
-                message.warning(
-                  toAppUserFriendlyError(
-                    res.error,
-                    '当前处于只读观战模式，未保存草稿已保留，请等待外部整理完成后再试',
-                  ),
-                );
+                if (!isExternalAgentWriteBlocked()) {
+                  message.warning(
+                    toAppUserFriendlyError(
+                      res.error,
+                      '当前处于只读观战模式，未保存草稿已保留，请等待外部整理完成后再试',
+                    ),
+                  );
+                }
               } else {
                 message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
               }
@@ -449,11 +468,11 @@ export const useFileSystem = () => {
               const stillDirty = hasNewerPending || draftContentRef.current !== nextSave.content;
               setSaveState(stillDirty ? 'dirty' : 'idle');
               if (!stillDirty && pendingSaveRef.current.size === 0) {
-                clearRendererDirty('notes-editor');
+                clearRendererDirty('notes-editor', dirtyOwnerToken);
               }
             } else if (pendingSaveRef.current.size === 0) {
               setSaveState('idle');
-              clearRendererDirty('notes-editor');
+              clearRendererDirty('notes-editor', dirtyOwnerToken);
             }
 
             return 'ok';
@@ -504,12 +523,12 @@ export const useFileSystem = () => {
         && pendingSaveRef.current.size === 0
       ) {
         setSaveState('idle');
-        clearRendererDirty('notes-editor');
+        clearRendererDirty('notes-editor', dirtyOwnerToken);
       }
 
       return true;
     },
-    [api, clearSaveTimer, recordPersistedVersion, syncMissingTarget, syncPersistedContent, syncWriteConflict],
+    [api, clearSaveTimer, dirtyOwnerToken, recordPersistedVersion, syncMissingTarget, syncPersistedContent, syncWriteConflict],
   );
 
   const cancelPendingSaveForPrefix = useCallback(
@@ -608,7 +627,7 @@ export const useFileSystem = () => {
           });
         }
         setSaveState('dirty');
-        markRendererDirty('notes-editor', '本地笔记');
+        markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
         void flushPendingSave('relocate-retry');
       }
 
@@ -617,7 +636,7 @@ export const useFileSystem = () => {
         index: prev.index,
       }));
     },
-    [flushPendingSave, syncActiveFile, syncMissingTarget, syncWriteConflict, updateNavigation],
+    [dirtyOwnerToken, flushPendingSave, syncActiveFile, syncMissingTarget, syncWriteConflict, updateNavigation],
   );
 
   const clearSelectionForPrefix = useCallback(
@@ -692,7 +711,7 @@ export const useFileSystem = () => {
             }
             setSaveState('idle');
             if (pendingSaveRef.current.size === 0) {
-              clearRendererDirty('notes-editor');
+              clearRendererDirty('notes-editor', dirtyOwnerToken);
             }
             await loadTree();
             return true;
@@ -729,12 +748,12 @@ export const useFileSystem = () => {
         } else {
           setSaveState('idle');
           if (pendingSaveRef.current.size === 0) {
-            clearRendererDirty('notes-editor');
+            clearRendererDirty('notes-editor', dirtyOwnerToken);
           }
         }
       } else if (pendingSaveRef.current.size === 0) {
         setSaveState('idle');
-        clearRendererDirty('notes-editor');
+        clearRendererDirty('notes-editor', dirtyOwnerToken);
       }
 
       await loadTree();
@@ -745,7 +764,7 @@ export const useFileSystem = () => {
       message.error(toAppUserFriendlyError(error, '重建笔记文件失败'));
       return false;
     }
-  }, [api, loadTree, recordPersistedVersion, scheduleSave, syncMissingTarget, syncPersistedContent]);
+  }, [api, dirtyOwnerToken, loadTree, recordPersistedVersion, scheduleSave, syncMissingTarget, syncPersistedContent]);
 
   const discardMissingTarget = useCallback(async (): Promise<boolean> => {
     const target = missingTargetRef.current;
@@ -754,12 +773,12 @@ export const useFileSystem = () => {
     syncMissingTarget(null);
     cancelPendingSaveForPrefix(targetPath);
     if (pendingSaveRef.current.size === 0) {
-      clearRendererDirty('notes-editor');
+      clearRendererDirty('notes-editor', dirtyOwnerToken);
     }
     clearSelectionForPrefix(targetPath);
     await loadTreeNodes();
     return true;
-  }, [cancelPendingSaveForPrefix, clearSelectionForPrefix, loadTreeNodes, syncMissingTarget]);
+  }, [cancelPendingSaveForPrefix, clearSelectionForPrefix, dirtyOwnerToken, loadTreeNodes, syncMissingTarget]);
 
   const resolveWriteConflict = useCallback(
     async (choice: 'keep-external' | 'overwrite-local'): Promise<boolean> => {
@@ -808,7 +827,7 @@ export const useFileSystem = () => {
 
         setSaveState('idle');
         if (pendingSaveRef.current.size === 0) {
-          clearRendererDirty('notes-editor');
+          clearRendererDirty('notes-editor', dirtyOwnerToken);
         }
         message.success('已保留外部版本');
         return true;
@@ -851,11 +870,11 @@ export const useFileSystem = () => {
           const stillDirty = draftContentRef.current !== localContent;
           setSaveState(stillDirty ? 'dirty' : 'idle');
           if (!stillDirty && pendingSaveRef.current.size === 0) {
-            clearRendererDirty('notes-editor');
+            clearRendererDirty('notes-editor', dirtyOwnerToken);
           }
         } else if (pendingSaveRef.current.size === 0) {
           setSaveState('idle');
-          clearRendererDirty('notes-editor');
+          clearRendererDirty('notes-editor', dirtyOwnerToken);
         }
 
         message.success('已用当前草稿覆盖保存');
@@ -869,6 +888,7 @@ export const useFileSystem = () => {
     [
       api,
       clearSaveTimer,
+      dirtyOwnerToken,
       recordPersistedVersion,
       syncDraftContent,
       syncPersistedContent,
@@ -896,7 +916,7 @@ export const useFileSystem = () => {
         }
         syncMissingTarget(null);
         if (pendingSaveRef.current.size === 0) {
-          clearRendererDirty('notes-editor');
+          clearRendererDirty('notes-editor', dirtyOwnerToken);
         }
       }
       if (!switchingFiles) {
@@ -1016,7 +1036,7 @@ export const useFileSystem = () => {
           const hasPending = pendingSaveRef.current.has(resolvedPathKey);
           setSaveState(hasPending ? 'dirty' : 'idle');
           if (!hasPending && pendingSaveRef.current.size === 0) {
-            clearRendererDirty('notes-editor');
+            clearRendererDirty('notes-editor', dirtyOwnerToken);
           }
           if (!isFigmaNotesPreview()) {
             writeLastActiveFile('notes', resolvedPath);
@@ -1052,7 +1072,7 @@ export const useFileSystem = () => {
         }
       }
     },
-    [api, flushPendingSave, recordPersistedVersion, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
+    [api, dirtyOwnerToken, flushPendingSave, recordPersistedVersion, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   const saveFile = useCallback(
@@ -1080,7 +1100,7 @@ export const useFileSystem = () => {
           localContent: content,
         });
         setSaveState('error');
-        markRendererDirty('notes-editor', '本地笔记');
+        markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
         return;
       }
 
@@ -1097,21 +1117,24 @@ export const useFileSystem = () => {
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();
           setSaveState(currentWritePromiseRef.current ? 'saving' : 'idle');
-          clearRendererDirty('notes-editor');
+          clearRendererDirty('notes-editor', dirtyOwnerToken);
         }
         return;
       }
 
       setSaveState('dirty');
-      markRendererDirty('notes-editor', '本地笔记');
+      markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
       scheduleSave(path, content);
     },
-    [clearSaveTimer, scheduleSave, syncDraftContent, syncMissingTarget, syncWriteConflict],
+    [clearSaveTimer, dirtyOwnerToken, scheduleSave, syncDraftContent, syncMissingTarget, syncWriteConflict],
   );
 
   const updateDraft = useCallback(
     (path: string, content: string) => {
       if (switchingRootRef.current) {
+        return;
+      }
+      if (isExternalAgentWriteBlocked()) {
         return;
       }
       if (openingTargetPathRef.current && !isSamePath(openingTargetPathRef.current, path)) {
@@ -1135,7 +1158,7 @@ export const useFileSystem = () => {
           localContent: content,
         });
         setSaveState('error');
-        markRendererDirty('notes-editor', '本地笔记');
+        markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
         return;
       }
 
@@ -1150,16 +1173,16 @@ export const useFileSystem = () => {
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();
           setSaveState(currentWritePromiseRef.current ? 'saving' : 'idle');
-          clearRendererDirty('notes-editor');
+          clearRendererDirty('notes-editor', dirtyOwnerToken);
         }
         return;
       }
 
       setSaveState('dirty');
-      markRendererDirty('notes-editor', '本地笔记');
+      markRendererDirty('notes-editor', '本地笔记', dirtyOwnerToken);
       scheduleSave(path, content);
     },
-    [clearSaveTimer, scheduleSave, syncDraftContent, syncMissingTarget, syncWriteConflict],
+    [clearSaveTimer, dirtyOwnerToken, scheduleSave, syncDraftContent, syncMissingTarget, syncWriteConflict],
   );
 
   const createFile = useCallback(
@@ -1343,7 +1366,7 @@ export const useFileSystem = () => {
         persistedMtimeMsRef.current = null;
         syncMissingTarget(null);
         syncWriteConflict(null);
-        clearRendererDirty('notes-editor');
+        clearRendererDirty('notes-editor', dirtyOwnerToken);
         openRequestIdRef.current += 1;
         openingTargetPathRef.current = null;
         pendingSwitchTargetRef.current = null;
@@ -1361,7 +1384,7 @@ export const useFileSystem = () => {
         switchingRootRef.current = false;
       }
     },
-    [api, clearSaveTimer, flushPendingSave, loadTree, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
+    [api, clearSaveTimer, dirtyOwnerToken, flushPendingSave, loadTree, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   const canBack = useMemo(() => nav.index > 0, [nav.index]);
@@ -1399,83 +1422,93 @@ export const useFileSystem = () => {
     void loadTree();
   }, [loadTree]);
 
-  useEffect(() => {
-    const hasPathInTree = (nodes: FileNode[], targetPath: string): boolean => (
-      nodes.some((node) => (
-        isSamePath(node.key, targetPath)
-        || (Array.isArray(node.children) && hasPathInTree(node.children, targetPath))
-      ))
-    );
-    const unsubscribe = api.onChanged?.((payload?: { forceReload?: boolean }) => {
-      const forceReload = Boolean(payload && payload.forceReload);
-      const refreshSeq = ++externalRefreshSeqRef.current;
-      void (async () => {
-        try {
-          const nextTree = await loadTreeNodes();
-          if (refreshSeq !== externalRefreshSeqRef.current) return;
-          const currentPath = activeFileRef.current;
-          const isClean =
-            !missingTargetRef.current
-            && !writeConflictRef.current
-            && draftContentRef.current === persistedContentRef.current
-            && pendingSaveRef.current.size === 0
-            && !currentWritePromiseRef.current;
-          if (!currentPath) return;
-          if (forceReload) {
-            // LIFE-07: 备份恢复包含笔记时强制清空旧版本与脏草稿缓存并重载磁盘最新文件。
-            clearSaveTimer();
-            pendingSaveRef.current.clear();
-            persistedVersionByPathRef.current.clear();
-            persistedSha256Ref.current = null;
-            persistedMtimeMsRef.current = null;
-            syncWriteConflict(null);
-            syncMissingTarget(null);
-            clearRendererDirty('notes-editor');
-          } else if (!isClean) {
-            return;
-          }
-          if (nextTree && !hasPathInTree(nextTree, currentPath)) {
-            syncActiveFile(null);
-            syncDraftContent('');
-            syncPersistedContent('');
-            persistedSha256Ref.current = null;
-            persistedMtimeMsRef.current = null;
-            setSaveState('idle');
-            return;
-          }
-          const openSeq = openRequestIdRef.current;
-          const res = await api.readFile(currentPath);
-          if (refreshSeq !== externalRefreshSeqRef.current || openSeq !== openRequestIdRef.current) {
-            return;
-          }
-          if (
-            res.success
-            && typeof res.content === 'string'
-            && activeFileRef.current
-            && isSamePath(activeFileRef.current, currentPath)
-            && (forceReload || (
-              !writeConflictRef.current
-              && draftContentRef.current === persistedContentRef.current
-              && pendingSaveRef.current.size === 0
-              && !currentWritePromiseRef.current
-            ))
-          ) {
-            recordPersistedVersion(currentPath, res.sha256, res.mtimeMs);
-            if (forceReload || res.content !== persistedContentRef.current) {
-              syncDraftContent(res.content);
-              syncPersistedContent(res.content);
-              if (forceReload) setSaveState('idle');
-            }
-          }
-        } catch {
-          // 忽略后台外部变更同步时的瞬时错误
+  const reconcileFromDisk = useCallback(async (forceReload = false) => {
+    const refreshSeq = ++externalRefreshSeqRef.current;
+    try {
+      const nextTree = await loadTreeNodes();
+      if (refreshSeq !== externalRefreshSeqRef.current) return;
+      const currentPath = activeFileRef.current;
+      const isClean =
+        !missingTargetRef.current
+        && !writeConflictRef.current
+        && draftContentRef.current === persistedContentRef.current
+        && pendingSaveRef.current.size === 0
+        && !currentWritePromiseRef.current;
+      if (!currentPath) return;
+      if (forceReload) {
+        // LIFE-07: 备份恢复包含笔记时强制清空旧版本与脏草稿缓存并重载磁盘最新文件。
+        clearSaveTimer();
+        pendingSaveRef.current.clear();
+        persistedVersionByPathRef.current.clear();
+        persistedSha256Ref.current = null;
+        persistedMtimeMsRef.current = null;
+        syncWriteConflict(null);
+        syncMissingTarget(null);
+        clearRendererDirty('notes-editor', dirtyOwnerToken);
+      } else if (!isClean) {
+        return;
+      }
+      if (nextTree && !hasPathInTree(nextTree, currentPath)) {
+        syncActiveFile(null);
+        syncDraftContent('');
+        syncPersistedContent('');
+        persistedSha256Ref.current = null;
+        persistedMtimeMsRef.current = null;
+        setSaveState('idle');
+        return;
+      }
+      const openSeq = openRequestIdRef.current;
+      const res = await api.readFile(currentPath);
+      if (refreshSeq !== externalRefreshSeqRef.current || openSeq !== openRequestIdRef.current) {
+        return;
+      }
+      if (
+        res.success
+        && typeof res.content === 'string'
+        && activeFileRef.current
+        && isSamePath(activeFileRef.current, currentPath)
+        && (forceReload || (
+          !writeConflictRef.current
+          && draftContentRef.current === persistedContentRef.current
+          && pendingSaveRef.current.size === 0
+          && !currentWritePromiseRef.current
+        ))
+      ) {
+        recordPersistedVersion(currentPath, res.sha256, res.mtimeMs);
+        if (forceReload || res.content !== persistedContentRef.current) {
+          syncDraftContent(res.content);
+          syncPersistedContent(res.content);
+          if (forceReload) setSaveState('idle');
         }
-      })();
+      }
+    } catch {
+      // 忽略后台外部变更同步时的瞬时错误
+    }
+  }, [api, clearSaveTimer, dirtyOwnerToken, loadTreeNodes, recordPersistedVersion, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict]);
+
+  useEffect(() => {
+    setIsExternalLeaseLocked(isExternalAgentWriteBlocked());
+    return subscribeExternalAgentLeaseState(() => {
+      setIsExternalLeaseLocked(isExternalAgentWriteBlocked());
+    });
+  }, []);
+
+  useEffect(() => {
+    const wasLocked = prevExternalLeaseLockedRef.current;
+    prevExternalLeaseLockedRef.current = isExternalLeaseLocked;
+    if (wasLocked && !isExternalLeaseLocked) {
+      void reconcileFromDisk(false);
+    }
+  }, [isExternalLeaseLocked, reconcileFromDisk]);
+
+  useEffect(() => {
+    const unsubscribe = api.onChanged?.((payload?: { forceReload?: boolean }) => {
+      void reconcileFromDisk(Boolean(payload && payload.forceReload));
     });
     return () => {
       unsubscribe?.();
     };
-  }, [api, clearSaveTimer, loadTreeNodes, recordPersistedVersion, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict]);
+  }, [api, reconcileFromDisk]);
 
   useEffect(() => {
     const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {
@@ -1501,6 +1534,7 @@ export const useFileSystem = () => {
 
   useEffect(() => {
     const pendingSaves = pendingSaveRef.current;
+    const ownerToken = dirtyOwnerTokenRef.current;
     return () => {
       const hasPendingWork =
         pendingSaves.size > 0
@@ -1511,14 +1545,9 @@ export const useFileSystem = () => {
       if (hasPendingWork) {
         trackInflightRendererFlush('notes-editor', flushPromise);
       }
-      void flushPromise.then(
-        (flushed) => {
-          if (flushed && pendingSaves.size === 0) {
-            clearRendererDirty('notes-editor');
-          }
-        },
-        () => undefined,
-      );
+      void flushPromise.finally(() => {
+        clearRendererDirty('notes-editor', ownerToken);
+      });
     };
   }, [clearSaveTimer, flushPendingSave]);
 
@@ -1532,6 +1561,7 @@ export const useFileSystem = () => {
     isLoading,
     isSaving: saveState === 'saving',
     saveState,
+    isExternalLeaseLocked,
     missingTarget,
     writeConflict,
     loadTree,

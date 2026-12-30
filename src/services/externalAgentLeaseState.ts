@@ -25,11 +25,25 @@ export const createInitialExternalAgentLeaseState = (): ExternalAgentLeaseState 
   lastError: null,
 });
 
+const DEFAULT_DIRTY_OWNER_TOKEN = '__default__';
+
+const DIRTY_SOURCE_LABELS: Record<string, string> = {
+  'notes-editor': '本地笔记',
+  'journal-library-editor': '日记库',
+  'daily-summary-journal': '今日记录',
+  'settings-center': '设置中心',
+  'weekly-review': '每周回顾',
+  'sleep-health': '睡眠记录',
+};
+
 let leaseState: ExternalAgentLeaseState = createInitialExternalAgentLeaseState();
 const leaseListeners = new Set<(state: ExternalAgentLeaseState) => void>();
-const dirtySources = new Map<string, string | undefined>();
+const dirtySources = new Map<string, Map<string, string | undefined>>();
 const inflightRendererFlushes = new Map<string, Set<Promise<void>>>();
 let inflightQuitFlushUnsubscribe: (() => void) | null = null;
+
+const normalizeDirtyOwnerToken = (ownerToken?: string): string =>
+  ownerToken?.trim() || DEFAULT_DIRTY_OWNER_TOKEN;
 
 const cloneLeaseState = (state: ExternalAgentLeaseState): ExternalAgentLeaseState => ({
   ...state,
@@ -91,14 +105,21 @@ export const subscribeExternalAgentLeaseState = (
 
 /**
  * 标记渲染层存在未保存草稿，并同步通知主进程。
+ * 支持可选 ownerToken 按组件实例持有脏标记，避免卸载与新挂载实例相互覆盖。
  */
 export const markRendererDirty = (
   sourceId: string,
   label?: string,
+  ownerToken?: string,
 ): DirtyRendererStateReport => {
   const normalizedId = sourceId.trim();
   if (normalizedId) {
-    dirtySources.set(normalizedId, label?.trim() || undefined);
+    let owners = dirtySources.get(normalizedId);
+    if (!owners) {
+      owners = new Map<string, string | undefined>();
+      dirtySources.set(normalizedId, owners);
+    }
+    owners.set(normalizeDirtyOwnerToken(ownerToken), label?.trim() || undefined);
   }
   const report = buildDirtyReport();
   pushDirtyReportToMain(report);
@@ -106,16 +127,47 @@ export const markRendererDirty = (
 };
 
 /**
- * 清除渲染层指定草稿脏标记，并同步通知主进程。
+ * 清除渲染层指定草稿脏标记（传入 ownerToken 时仅释放该实例持有），并同步通知主进程。
  */
-export const clearRendererDirty = (sourceId: string): DirtyRendererStateReport => {
+export const clearRendererDirty = (
+  sourceId: string,
+  ownerToken?: string,
+): DirtyRendererStateReport => {
   const normalizedId = sourceId.trim();
-  const removed = normalizedId ? dirtySources.delete(normalizedId) : false;
+  let removed = false;
+  if (normalizedId) {
+    const owners = dirtySources.get(normalizedId);
+    if (owners) {
+      removed = owners.delete(normalizeDirtyOwnerToken(ownerToken));
+      if (owners.size === 0) {
+        dirtySources.delete(normalizedId);
+      }
+    }
+  }
   const report = buildDirtyReport();
   if (removed) {
     pushDirtyReportToMain(report);
   }
   return report;
+};
+
+/**
+ * 解析脏草稿来源 ID 对应的面向用户的中文名称。
+ */
+export const resolveDirtySourceLabel = (sourceId: string): string => {
+  const normalizedId = sourceId.trim();
+  if (!normalizedId) {
+    return sourceId;
+  }
+  const owners = dirtySources.get(normalizedId);
+  if (owners) {
+    for (const label of owners.values()) {
+      if (label && label.trim()) {
+        return label.trim();
+      }
+    }
+  }
+  return DIRTY_SOURCE_LABELS[normalizedId] ?? normalizedId;
 };
 
 /**

@@ -11,6 +11,7 @@ import {
   type GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import { resolveDirtySourceLabel } from '../../services/externalAgentLeaseState';
 import {
   DSButton,
   DSGhostButton,
@@ -176,7 +177,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const [pendingForceAbortOpen, setPendingForceAbortOpen] = useState(false);
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const busyActionsRef = useRef<Set<string>>(new Set());
-  const pendingLeaseStateRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
+  const leasePushSeqRef = useRef(0);
+  const latestPushedLeaseRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
   const generateSeqRef = useRef(0);
   const loadingHubRef = useRef(false);
   const pendingReloadRef = useRef(false);
@@ -246,6 +248,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       setBusyFlag('refresh', true);
     }
     try {
+      const leaseSeqAtStart = leasePushSeqRef.current;
       const [nextStatus, nextBatches] = await Promise.all([
         api.externalAgentGetStatus ? api.externalAgentGetStatus() : Promise.resolve(null),
         api.externalAgentListAuditBatches
@@ -254,10 +257,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       ]);
       if (!mountedRef.current || !openRef.current) return;
       if (nextStatus) {
-        const pendingLease = pendingLeaseStateRef.current;
-        pendingLeaseStateRef.current = null;
+        const hasNewerLeasePush =
+          leasePushSeqRef.current !== leaseSeqAtStart && latestPushedLeaseRef.current !== null;
         setStatusLoadFailed(false);
-        setStatus(pendingLease ? { ...nextStatus, leaseState: pendingLease } : nextStatus);
+        setStatus(
+          hasNewerLeasePush
+            ? { ...nextStatus, leaseState: latestPushedLeaseRef.current! }
+            : nextStatus,
+        );
       } else {
         setStatusLoadFailed(true);
       }
@@ -297,7 +304,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       setGeneratedSnippet(null);
       setPendingForceUndoBatch(null);
       setPendingForceAbortOpen(false);
-      pendingLeaseStateRef.current = null;
+      latestPushedLeaseRef.current = null;
       let cleared = false;
       for (const key of Array.from(busyActionsRef.current)) {
         if (key.startsWith('config:')) {
@@ -316,13 +323,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     }
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
-      setStatus((prev) => {
-        if (!prev) {
-          pendingLeaseStateRef.current = leaseState;
-          return prev;
-        }
-        return { ...prev, leaseState };
-      });
+      leasePushSeqRef.current += 1;
+      latestPushedLeaseRef.current = leaseState;
+      setStatus((prev) => (prev ? { ...prev, leaseState } : prev));
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
       void loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
@@ -403,7 +406,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: `${EXTERNAL_CLIENT_META[clientId].shortName} 已${enabled ? '启用' : '停用'}`,
       });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
       setStatus((prev) => {
         if (!prev) return prev;
         const nextPolicies = { ...prev.clientPolicies };
@@ -414,6 +417,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         }
         return { ...prev, clientPolicies: nextPolicies };
       });
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '更新客户端开关失败'),
@@ -483,7 +487,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: `${EXTERNAL_CLIENT_META[clientId].shortName} 权限已切换`,
       });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
       setStatus((prev) => {
         if (!prev) return prev;
         const nextPolicies = { ...prev.clientPolicies };
@@ -494,6 +498,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         }
         return { ...prev, clientPolicies: nextPolicies };
       });
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '更新写入权限失败'),
@@ -566,7 +571,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: `${EXTERNAL_CLIENT_META[clientId].shortName} 已${allowExport ? '开启' : '关闭'}导出总结图权限`,
       });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
       setStatus((prev) => {
         if (!prev) return prev;
         const nextPolicies = { ...prev.clientPolicies };
@@ -577,6 +582,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         }
         return { ...prev, clientPolicies: nextPolicies };
       });
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '更新导出总结图权限失败'),
@@ -747,7 +753,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       });
       await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
+      setPendingForceAbortOpen(false);
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '强制收回失败'),
@@ -1113,7 +1121,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                 <div className="external-agent-hub__kv-item">
                   <span className="external-agent-hub__kv-label">阻塞写入的未保存草稿</span>
                   <span className="external-agent-hub__kv-value">
-                    {leaseState?.dirtySourceIds?.length ? leaseState.dirtySourceIds.join('、') : '无'}
+                    {leaseState?.dirtySourceIds?.length
+                      ? leaseState.dirtySourceIds.map(resolveDirtySourceLabel).join('、')
+                      : '无'}
                   </span>
                 </div>
               </div>

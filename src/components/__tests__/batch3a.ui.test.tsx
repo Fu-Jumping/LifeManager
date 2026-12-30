@@ -266,7 +266,10 @@ describe('Wave 3 Batch 3A — Settings & Spectator UI Components', () => {
           recentReceipt={receipt}
         />,
       );
-      expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
+      // UI-01: PaperModal now plays its exit animation cleanly instead of abruptly unmounting mid-close
+      await waitFor(() => {
+        expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
+      });
 
       // 3. Direct undo succeeds without onDismissRecentReceipt -> banner dismisses itself
       fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));

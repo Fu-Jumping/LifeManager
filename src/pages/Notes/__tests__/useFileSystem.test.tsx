@@ -5,6 +5,7 @@ import {
   getDirtyRendererState,
   getInflightRendererFlushCount,
   resetExternalAgentLeaseStateForTests,
+  setExternalAgentLeaseState,
   waitForInflightRendererFlushes,
 } from '../../../services/externalAgentLeaseState';
 
@@ -1151,5 +1152,123 @@ describe('useFileSystem', () => {
     } finally {
       (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
     }
+  });
+
+  it('UI-02: releases unmounted owner dirty claim even when unmount write fails without clobbering a newly mounted instance', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({ success: true, content: 'initial' });
+    let resolveFirstUnmountWrite!: (res: { success: boolean; code?: string; error?: string }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFirstUnmountWrite = resolve;
+      }),
+    );
+
+    const first = renderHook(() => useFileSystem());
+    await act(async () => {
+      await first.result.current.openFile('C:\\notes\\a.md');
+    });
+    act(() => {
+      first.result.current.updateDraft('C:\\notes\\a.md', 'first-unsaved');
+    });
+    expect(getDirtyRendererState().dirtySourceIds).toContain('notes-editor');
+
+    first.unmount();
+
+    // New instance mounts and marks dirty before first instance's failed unmount write settles
+    const second = renderHook(() => useFileSystem());
+    await act(async () => {
+      await second.result.current.openFile('C:\\notes\\a.md');
+    });
+    act(() => {
+      second.result.current.updateDraft('C:\\notes\\a.md', 'second-unsaved');
+    });
+
+    await act(async () => {
+      resolveFirstUnmountWrite({ success: false, code: 'EXTERNAL_WRITE_LEASE_ACTIVE', error: 'blocked' });
+      await waitForInflightRendererFlushes();
+      await Promise.resolve();
+    });
+
+    // Second instance's claim MUST remain intact
+    expect(getDirtyRendererState().dirtySourceIds).toContain('notes-editor');
+
+    // When second instance unmounts with a failed write, its own claim is released cleanly
+    writeFileMock.mockResolvedValueOnce({ success: false, error: 'disk error' });
+    second.unmount();
+    await act(async () => {
+      await waitForInflightRendererFlushes();
+      await Promise.resolve();
+    });
+    expect(getDirtyRendererState().dirtySourceIds).not.toContain('notes-editor');
+  });
+
+  it('UI-05: exposes isExternalLeaseLocked, guards updateDraft while locked, and reconciles clean file on unlock', async () => {
+    vi.useRealTimers();
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\notes',
+      data: [
+        { key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' },
+      ],
+    });
+    readFileMock.mockResolvedValue({ success: true, content: 'before-lease', sha256: 'sha-1', mtimeMs: 100 });
+    const { result } = renderHook(() => useFileSystem());
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+    expect(result.current.isExternalLeaseLocked).toBe(false);
+
+    act(() => {
+      setExternalAgentLeaseState({
+        mode: 'active_write_lease',
+        leaseId: 'l-1',
+        batchId: 'b-1',
+        clientId: 'codex',
+        clientDisplayName: 'OpenAI Codex',
+        currentActionSummary: '修改笔记',
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+    });
+
+    expect(result.current.isExternalLeaseLocked).toBe(true);
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'should-be-blocked');
+    });
+    expect(result.current.draftContent).toBe('before-lease');
+    expect(getDirtyRendererState().dirtySourceIds).not.toContain('notes-editor');
+
+    // Unlock -> reconciles updated disk content cleanly
+    readFileMock.mockResolvedValue({ success: true, content: 'after-lease', sha256: 'sha-2', mtimeMs: 200 });
+    await act(async () => {
+      setExternalAgentLeaseState({
+        mode: 'idle',
+        leaseId: null,
+        batchId: null,
+        clientId: null,
+        clientDisplayName: null,
+        currentActionSummary: null,
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+      await Promise.resolve();
+    });
+
+    expect(result.current.isExternalLeaseLocked).toBe(false);
+    expect(result.current.draftContent).toBe('after-lease');
+    expect(result.current.persistedContent).toBe('after-lease');
   });
 });

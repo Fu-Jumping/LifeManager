@@ -112,7 +112,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [userExpanded, setUserExpanded] = useState(false);
   const [expandedDuringSearch, setExpandedDuringSearch] = useState(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingLeaseStateRef = useRef<ExternalAgentLeaseState | null>(null);
+  const leasePushSeqRef = useRef(0);
+  const latestPushedLeaseRef = useRef<ExternalAgentLeaseState | null>(null);
   const mountedRef = useRef(true);
   const refreshSeqRef = useRef(0);
   const selectedClientRef = useRef<ExternalClientId>(selectedClient);
@@ -143,14 +144,19 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       return;
     }
     const seq = ++refreshSeqRef.current;
+    const leaseSeqAtStart = leasePushSeqRef.current;
     try {
       const next = await api.externalAgentGetStatus();
       if (mountedRef.current && seq === refreshSeqRef.current) {
-        const pendingLease = pendingLeaseStateRef.current;
-        pendingLeaseStateRef.current = null;
+        const hasNewerLeasePush =
+          leasePushSeqRef.current !== leaseSeqAtStart && latestPushedLeaseRef.current !== null;
         setStatusLoadFailed(false);
         setStatusSettled(true);
-        setLoadedStatus(pendingLease ? { ...next, leaseState: pendingLease } : next);
+        setLoadedStatus(
+          hasNewerLeasePush
+            ? { ...next, leaseState: latestPushedLeaseRef.current! }
+            : next,
+        );
       }
     } catch {
       if (mountedRef.current && seq === refreshSeqRef.current) {
@@ -171,16 +177,21 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     let cancelled = false;
     const api = window.electronAPI;
     const seq = ++refreshSeqRef.current;
+    const leaseSeqAtStart = leasePushSeqRef.current;
     if (api?.externalAgentGetStatus) {
       setStatusSettled(false);
       void api.externalAgentGetStatus()
         .then((next) => {
           if (!cancelled && seq === refreshSeqRef.current) {
-            const pendingLease = pendingLeaseStateRef.current;
-            pendingLeaseStateRef.current = null;
+            const hasNewerLeasePush =
+              leasePushSeqRef.current !== leaseSeqAtStart && latestPushedLeaseRef.current !== null;
             setStatusLoadFailed(false);
             setStatusSettled(true);
-            setLoadedStatus(pendingLease ? { ...next, leaseState: pendingLease } : next);
+            setLoadedStatus(
+              hasNewerLeasePush
+                ? { ...next, leaseState: latestPushedLeaseRef.current! }
+                : next,
+            );
           }
         })
         .catch(() => {
@@ -196,13 +207,9 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
       if (cancelled) return;
-      setLoadedStatus((prev) => {
-        if (!prev) {
-          pendingLeaseStateRef.current = leaseState;
-          return prev;
-        }
-        return { ...prev, leaseState };
-      });
+      leasePushSeqRef.current += 1;
+      latestPushedLeaseRef.current = leaseState;
+      setLoadedStatus((prev) => (prev ? { ...prev, leaseState } : prev));
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
       if (cancelled) return;

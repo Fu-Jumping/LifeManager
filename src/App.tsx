@@ -872,6 +872,9 @@ const AppInner: React.FC = () => {
   const splashMountedRef = useRef(false);
   const [externalMutatedCount, setExternalMutatedCount] = useState(0);
   const [recentExternalReceipt, setRecentExternalReceipt] = useState<ExternalWriteReceipt | null>(null);
+  const recentExternalReceiptRef = useRef<ExternalWriteReceipt | null>(null);
+  recentExternalReceiptRef.current = recentExternalReceipt;
+  const undoingReceiptRef = useRef<{ receipt: ExternalWriteReceipt; batchId: string } | null>(null);
   const receiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showSplashRef = useRef(showSplash);
   showSplashRef.current = showSplash;
@@ -980,14 +983,16 @@ const AppInner: React.FC = () => {
         return;
       }
       clearReceiptTimer();
-      setRecentExternalReceipt({
+      const nextReceipt: ExternalWriteReceipt = {
         batchId,
         clientId: finishedLease.clientId,
         clientDisplayName: finishedLease.clientDisplayName,
         actionSummary,
         mutatedCount,
         completedAt: new Date().toISOString(),
-      });
+      };
+      recentExternalReceiptRef.current = nextReceipt;
+      setRecentExternalReceipt(nextReceipt);
       receiptTimerRef.current = setTimeout(() => {
         receiptTimerRef.current = null;
         if (isMountedRef.current) {
@@ -1047,7 +1052,15 @@ const AppInner: React.FC = () => {
       if (nextState.mode !== 'idle') {
         receiptSeq += 1;
         clearReceiptTimer();
-        setRecentExternalReceipt(null);
+        const isSameBatchUndoRollback =
+          nextState.mode === 'rolling_back'
+          && Boolean(undoingReceiptRef.current)
+          && (nextState.batchId ?? null) === undoingReceiptRef.current?.batchId;
+        if (!isSameBatchUndoRollback) {
+          undoingReceiptRef.current = null;
+          recentExternalReceiptRef.current = null;
+          setRecentExternalReceipt(null);
+        }
       } else if (previous.mode === 'active_write_lease' && previous.batchId) {
         void showCompletionReceipt(previous);
       }
@@ -2406,6 +2419,8 @@ const AppInner: React.FC = () => {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
+    undoingReceiptRef.current = null;
+    recentExternalReceiptRef.current = null;
     if (isMountedRef.current) {
       setRecentExternalReceipt(null);
     }
@@ -2430,22 +2445,42 @@ const AppInner: React.FC = () => {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
+    const currentReceipt = recentExternalReceiptRef.current;
+    const activeUndo =
+      currentReceipt && currentReceipt.batchId === batchId
+        ? { receipt: currentReceipt, batchId }
+        : null;
+    undoingReceiptRef.current = activeUndo;
+    const restoreReceiptIfStillActive = (restartTimer: boolean) => {
+      if (!isMountedRef.current) return;
+      if (activeUndo && undoingReceiptRef.current === activeUndo) {
+        recentExternalReceiptRef.current = activeUndo.receipt;
+        setRecentExternalReceipt(activeUndo.receipt);
+      }
+      if (restartTimer && (!activeUndo || undoingReceiptRef.current === activeUndo)) {
+        receiptTimerRef.current = setTimeout(() => {
+          handleDismissRecentExternalReceipt();
+        }, 5_000);
+      }
+    };
     try {
       const result = options?.force
         ? await window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true })
         : await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      if (!result) {
+        restoreReceiptIfStillActive(true);
+        void messageApi.error('整批撤销暂不可用，请稍后重试。');
+        return undefined;
+      }
       const isConflict = Boolean(
-        result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'),
+        !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'),
       );
       if (isConflict && !options?.force) {
+        restoreReceiptIfStillActive(false);
         return result;
       }
-      if (result && !result.ok) {
-        if (isMountedRef.current) {
-          receiptTimerRef.current = setTimeout(() => {
-            handleDismissRecentExternalReceipt();
-          }, 5_000);
-        }
+      if (!result.ok) {
+        restoreReceiptIfStillActive(true);
         void messageApi.error(
           isConflict
             ? '检测到后续仍有新改动，暂无法完成强制撤销，请稍后重试。'
@@ -2453,19 +2488,22 @@ const AppInner: React.FC = () => {
         );
         return result;
       }
+      if (activeUndo && undoingReceiptRef.current === activeUndo) {
+        undoingReceiptRef.current = null;
+      }
       handleDismissRecentExternalReceipt();
       void messageApi.success('已整批撤销刚完成的外部协同修改。');
       return result;
     } catch (error) {
-      if (isMountedRef.current) {
-        receiptTimerRef.current = setTimeout(() => {
-          handleDismissRecentExternalReceipt();
-        }, 5_000);
-      }
+      restoreReceiptIfStillActive(true);
       void messageApi.error(
         toAppUserFriendlyError(error, '整批撤销失败，请稍后重试。'),
       );
       return undefined;
+    } finally {
+      if (activeUndo && undoingReceiptRef.current === activeUndo) {
+        undoingReceiptRef.current = null;
+      }
     }
   }, [handleDismissRecentExternalReceipt, messageApi]);
 

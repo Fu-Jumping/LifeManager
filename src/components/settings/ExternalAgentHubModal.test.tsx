@@ -10,6 +10,7 @@ import type {
   GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
 import { ExternalAgentHubModal } from './ExternalAgentHubModal';
+import { ExternalAgentStatusPanel } from './ExternalAgentStatusPanel';
 import { EXTERNAL_AGENT_BATCH_UNDONE_EVENT } from '../SpectatorModeBanner';
 
 const createLeaseState = (
@@ -1086,6 +1087,179 @@ describe('ExternalAgentHubModal', () => {
       expect(updatePolicyMock).toHaveBeenCalledWith('claude', { allowExport: false });
       expect(claudeExportSwitch).toHaveAttribute('aria-checked', 'true');
       expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+  });
+
+  it('UI-03 & UI-06: prevents stale status fetch from clobbering newer live lease push in HubModal/StatusPanel and renders Chinese dirty source labels', async () => {
+    let hubLeaseListener: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let hubUpdatedListener: (() => void) | undefined;
+    let resolveRefreshStatus!: (value: ExternalBridgeStatusSnapshot) => void;
+
+    const getStatusMock = vi
+      .fn()
+      .mockResolvedValueOnce(createStatus())
+      .mockImplementationOnce(
+        () =>
+          new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
+            resolveRefreshStatus = resolve;
+          }),
+      );
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: getStatusMock,
+        externalAgentListAuditBatches: vi.fn(async () => []),
+        externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+          hubLeaseListener = cb;
+          return () => undefined;
+        }),
+        externalAgentSubscribeHubUpdated: vi.fn((cb: () => void) => {
+          hubUpdatedListener = cb;
+          return () => undefined;
+        }),
+      },
+    });
+
+    const { unmount } = render(<ExternalAgentHubModal open onClose={vi.fn()} initialTab="spectator" />);
+    const panel = await screen.findByRole('tabpanel', { name: '实时观战' });
+    expect(await within(panel).findByText('空闲就绪')).toBeInTheDocument();
+
+    // Start a hub refresh while prev status is already non-null, push newer active_write_lease mid-flight
+    act(() => {
+      hubUpdatedListener?.();
+    });
+    act(() => {
+      hubLeaseListener?.(
+        createLeaseState({
+          mode: 'active_write_lease',
+          clientId: 'codex',
+          clientDisplayName: 'OpenAI Codex',
+          dirtySourceIds: ['notes-editor', 'settings-center'],
+        }),
+      );
+    });
+    await act(async () => {
+      resolveRefreshStatus(createStatus({ leaseState: createLeaseState({ mode: 'idle' }) }));
+      await Promise.resolve();
+    });
+
+    expect(within(panel).getByText('只读观战中')).toBeInTheDocument();
+    expect(within(panel).getByText('本地笔记、设置中心')).toBeInTheDocument();
+    expect(within(panel).queryByText('notes-editor')).not.toBeInTheDocument();
+    unmount();
+
+    // StatusPanel: same monotonic push sequence check during refresh
+    let panelLeaseListener: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let panelHubListener: (() => void) | undefined;
+    let resolvePanelRefresh!: (value: ExternalBridgeStatusSnapshot) => void;
+    const panelGetStatus = vi
+      .fn()
+      .mockResolvedValueOnce(createStatus())
+      .mockImplementationOnce(
+        () =>
+          new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
+            resolvePanelRefresh = resolve;
+          }),
+      );
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: panelGetStatus,
+        externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+          panelLeaseListener = cb;
+          return () => undefined;
+        }),
+        externalAgentSubscribeHubUpdated: vi.fn((cb: () => void) => {
+          panelHubListener = cb;
+          return () => undefined;
+        }),
+      },
+    });
+    render(<ExternalAgentStatusPanel />);
+    await waitFor(() => expect(panelGetStatus).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      panelHubListener?.();
+    });
+    act(() => {
+      panelLeaseListener?.(createLeaseState({ mode: 'active_write_lease', clientId: 'claude' }));
+    });
+    await act(async () => {
+      resolvePanelRefresh(createStatus({ leaseState: createLeaseState({ mode: 'idle' }) }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText('只读观战中')).toBeInTheDocument();
+  });
+
+  it('UI-07: closes force-abort modal on thrown error and rolls back optimistic policy updates even when modal closed mid-flight', async () => {
+    const forceAbortMock = vi.fn().mockRejectedValueOnce(new Error('强制收回超时'));
+    let rejectToggle!: (err: Error) => void;
+    const updatePolicyMock = vi.fn(
+      () =>
+        new Promise<BridgeClientPolicy>((_resolve, reject) => {
+          rejectToggle = reject;
+        }),
+    );
+    let resolveReopenStatus!: (value: ExternalBridgeStatusSnapshot) => void;
+    const getStatusMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        createStatus({
+          leaseState: createLeaseState({ mode: 'active_write_lease', batchId: 'b-abort', clientId: 'codex' }),
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
+            resolveReopenStatus = resolve;
+          }),
+      );
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: getStatusMock,
+        externalAgentListAuditBatches: vi.fn(async () => []),
+        externalAgentForceAbortLease: forceAbortMock,
+        externalAgentUpdateClientPolicy: updatePolicyMock,
+      },
+    });
+
+    const { rerender } = render(<ExternalAgentHubModal open onClose={vi.fn()} initialTab="spectator" />);
+    fireEvent.click(await screen.findByRole('button', { name: '强制收回并还原' }));
+    const abortModal = await screen.findByTestId('external-agent-force-abort-modal');
+    fireEvent.click(within(abortModal).getByTestId('external-agent-force-abort-confirm'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('强制收回超时');
+      const closedOrClosing = screen.queryByTestId('external-agent-force-abort-modal');
+      expect(!closedOrClosing || closedOrClosing.classList.contains('paper-modal__shell--closing')).toBe(true);
+    });
+
+    // Toggle client policy, close modal before reject, reject while closed, reopen while reload still pending
+    fireEvent.click(screen.getByRole('tab', { name: '客户端权限' }));
+    const claudeSwitch = await screen.findByRole('switch', { name: 'Claude 启用开关' });
+    expect(claudeSwitch).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(claudeSwitch);
+    expect(claudeSwitch).toHaveAttribute('aria-checked', 'false');
+
+    rerender(<ExternalAgentHubModal open={false} onClose={vi.fn()} initialTab="clients" />);
+    await act(async () => {
+      rejectToggle(new Error('网络失败'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    rerender(<ExternalAgentHubModal open onClose={vi.fn()} initialTab="clients" />);
+    // While reopen getStatus is still pending, rolled-back policy state MUST already be true (not stale false)
+    const reopenedClaudeSwitch = await screen.findByRole('switch', { name: 'Claude 启用开关' });
+    expect(reopenedClaudeSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveReopenStatus(createStatus());
+      await Promise.resolve();
     });
   });
 });
