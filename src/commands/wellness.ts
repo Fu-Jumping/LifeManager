@@ -141,6 +141,7 @@ export interface WellnessCommands {
   importSleepCsvBatch: (
     drafts: SleepImportRowDraft[],
     nowIso?: string,
+    options?: { dayStartHour?: number },
   ) => Promise<ImportSleepCsvBatchResult>;
   softDeleteSleepRecord: (
     recordId: string,
@@ -466,12 +467,14 @@ export const createWellnessCommands = (
   const importSleepCsvBatch = (
     drafts: SleepImportRowDraft[],
     nowIso = new Date().toISOString(),
+    options?: { dayStartHour?: number },
   ): Promise<ImportSleepCsvBatchResult> => enqueueCollectionOp('sleepRecords', async () => {
     const existingRecords = await wellnessRepo.readSleepRecords();
     const { savedRecords, nextRecords, result } = applySleepImportBatch(
       existingRecords,
       drafts,
       nowIso,
+      options,
     );
 
     if (savedRecords.length > 0) {

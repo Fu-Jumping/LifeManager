@@ -1,5 +1,9 @@
 import { findPreferredSleepIndexByDate } from '../../../../src/commands/wellness';
 import { MAX_SLEEP_NIGHT_AWAKENINGS } from '../../../../src/services/sleepImport';
+import {
+  MAX_SLEEP_MEMO_LENGTH,
+  sanitizeSleepMemo,
+} from '../../../../src/shared/sleepSanitize';
 import type {
   SleepNapSession,
   SleepQuality,
@@ -7,7 +11,7 @@ import type {
 } from '../../../../src/types';
 
 const MAX_SLEEP_LATENCY_MINUTES = 360;
-const MAX_SLEEP_MEMO_CHARS = 200;
+const MAX_SLEEP_MEMO_CHARS = MAX_SLEEP_MEMO_LENGTH;
 const MAX_SLEEP_NAPS = 12;
 
 const clockToMinutes = (clock: string): number => {
@@ -135,7 +139,7 @@ export const createSleepWriteTools = (
       if (rawMemo !== undefined && rawMemo !== null && typeof rawMemo !== 'string') {
         return { ok: false, error: 'memo/note 必须为字符串或 null' };
       }
-      if (typeof rawMemo === 'string' && rawMemo.trim().length > MAX_SLEEP_MEMO_CHARS) {
+      if (typeof rawMemo === 'string' && Array.from(rawMemo.trim()).length > MAX_SLEEP_MEMO_CHARS) {
         return { ok: false, error: `memo/note 不能超过 ${MAX_SLEEP_MEMO_CHARS} 个字符` };
       }
       const naps: Array<Omit<SleepNapSession, 'id'>> = [];
@@ -170,14 +174,15 @@ export const createSleepWriteTools = (
           if (nap.note !== undefined && nap.note !== null && typeof nap.note !== 'string') {
             return { ok: false, error: 'naps 条目的 note 必须为字符串' };
           }
-          if (typeof nap.note === 'string' && nap.note.trim().length > MAX_SLEEP_MEMO_CHARS) {
+          if (typeof nap.note === 'string' && Array.from(nap.note.trim()).length > MAX_SLEEP_MEMO_CHARS) {
             return { ok: false, error: `naps 条目的 note 不能超过 ${MAX_SLEEP_MEMO_CHARS} 个字符` };
           }
+          const sanitizedNapNote = sanitizeSleepMemo(nap.note, MAX_SLEEP_MEMO_CHARS);
           naps.push({
             startTime: napStart,
             endTime: napEnd,
             duration: Math.round(napDuration),
-            ...(typeof nap.note === 'string' && nap.note.trim() ? { note: nap.note.trim() } : {}),
+            ...(sanitizedNapNote ? { note: sanitizedNapNote } : {}),
             source: 'manual',
           });
         }
@@ -332,13 +337,13 @@ export const createSleepWriteTools = (
       if (
         hasMainSleepWindow
         && typeof args.sleepLatencyMinutes === 'number'
-        && args.sleepLatencyMinutes > duration
+        && args.sleepLatencyMinutes >= duration
       ) {
         return {
           ok: false,
           outcome: blockedOutcome(
             'invalid_args',
-            `入睡耗时（${args.sleepLatencyMinutes} 分钟）不能大于总睡眠时长（${duration} 分钟）`,
+            `入睡耗时（${args.sleepLatencyMinutes} 分钟）必须小于总睡眠时长（${duration} 分钟）`,
             true,
           ),
         };
@@ -426,6 +431,7 @@ export const createSleepWriteTools = (
               return prev?.memo || undefined;
             })();
 
+            const sanitizedResolvedMemo = sanitizeSleepMemo(resolvedMemo, MAX_SLEEP_MEMO_CHARS);
             const record: SleepRecord = {
               id: prev?.id ?? makeId(),
               date,
@@ -434,7 +440,7 @@ export const createSleepWriteTools = (
               duration,
               quality: (args.quality as SleepQuality | undefined) ?? prev?.quality ?? 3,
               tags: (args.tags as string[] | undefined) ?? prev?.tags ?? [],
-              ...(resolvedMemo ? { memo: resolvedMemo } : {}),
+              ...(sanitizedResolvedMemo ? { memo: sanitizedResolvedMemo } : {}),
               ...(args.sleepLatencyMinutes !== undefined
                 ? (typeof args.sleepLatencyMinutes === 'number' ? { sleepLatencyMinutes: args.sleepLatencyMinutes } : {})
                 : prev?.sleepLatencyMinutes !== undefined
@@ -451,7 +457,8 @@ export const createSleepWriteTools = (
                   ? { wakeEnergy: prev.wakeEnergy }
                   : {}),
               naps,
-              source: prev?.source ?? 'manual',
+              // LM-076: AI/MCP 创建或修改睡眠记录统一标记为 manual，防止后续重导 CSV 静默覆盖。
+              source: 'manual',
               sourceUpdatedAt: writeNowIso,
               createdAt: prev?.createdAt ?? writeNowIso,
               updatedAt: writeNowIso,
@@ -613,7 +620,7 @@ export const createSleepWriteTools = (
         if (rawMemo !== undefined && rawMemo !== null && typeof rawMemo !== 'string') {
           return { ok: false, error: 'memo/note 必须为字符串或 null' };
         }
-        if (typeof rawMemo === 'string' && rawMemo.trim().length > MAX_SLEEP_MEMO_CHARS) {
+        if (typeof rawMemo === 'string' && Array.from(rawMemo.trim()).length > MAX_SLEEP_MEMO_CHARS) {
           return { ok: false, error: `memo/note 不能超过 ${MAX_SLEEP_MEMO_CHARS} 个字符` };
         }
         const normalizedMemo: string | null | undefined = (() => {
@@ -621,9 +628,12 @@ export const createSleepWriteTools = (
           if (rawMemo === null || rawMemo.trim() === '') {
             return percentageScoreNote ?? null;
           }
-          const trimmed = rawMemo.trim();
+          const trimmed = sanitizeSleepMemo(rawMemo, MAX_SLEEP_MEMO_CHARS);
+          if (!trimmed) {
+            return percentageScoreNote ?? null;
+          }
           return percentageScoreNote && !trimmed.includes(percentageScoreNote)
-            ? `${trimmed}；${percentageScoreNote}`
+            ? sanitizeSleepMemo(`${trimmed}；${percentageScoreNote}`, MAX_SLEEP_MEMO_CHARS) ?? trimmed
             : trimmed;
         })();
         if (typeof normalizedMemo === 'string' && containsSensitiveCredential(normalizedMemo).matched) {
@@ -644,9 +654,9 @@ export const createSleepWriteTools = (
         if (
           item.sleepLatencyMinutes !== undefined
           && item.sleepLatencyMinutes !== null
-          && item.sleepLatencyMinutes > computeClockDurationMinutes(bedTime, wakeTime)
+          && item.sleepLatencyMinutes >= computeClockDurationMinutes(bedTime, wakeTime)
         ) {
-          return { ok: false, error: `${trimmedDate} 的入睡耗时不能大于总睡眠时长` };
+          return { ok: false, error: `${trimmedDate} 的入睡耗时必须小于总睡眠时长` };
         }
         if (
           item.nightAwakenings !== undefined
@@ -778,7 +788,8 @@ export const createSleepWriteTools = (
                     ? { wakeEnergy: prev.wakeEnergy }
                     : {}),
                 ...(prev?.naps ? { naps: prev.naps } : {}),
-                source: prev?.source ?? 'manual',
+                // LM-076: AI/MCP 批量保存睡眠记录同样提升为 manual，防止重导 CSV 覆写。
+                source: 'manual',
                 sourceUpdatedAt: writeNowIso,
                 createdAt: prev?.createdAt ?? writeNowIso,
                 updatedAt: writeNowIso,

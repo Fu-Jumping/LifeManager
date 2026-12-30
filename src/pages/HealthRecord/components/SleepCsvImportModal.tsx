@@ -18,6 +18,7 @@ import type {
   SleepRecord,
 } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { normalizeDayStartHour } from '../../../utils/logicalDate';
 import { DSButton, FigmaIcon } from '../../../components/design-system';
 
 /* 睡眠 CSV 导入弹窗（原型 #health-csv-dialog 壳 24720-24745 + 现状真实解析导入流程全量迁入）。
@@ -70,6 +71,9 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [parseSkippedCount, setParseSkippedCount] = useState(0);
   const [pickedFileName, setPickedFileName] = useState<string>('');
+  const [dayStartHour, setDayStartHour] = useState(0);
+  const dayStartHourRef = useRef(0);
+  dayStartHourRef.current = dayStartHour;
   const mappingScrollbar = useTransientScrollbar();
   const previewScrollbar = useTransientScrollbar();
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
@@ -85,6 +89,9 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     try {
       const db = await getDB();
       setRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
+      const nextDayStart = normalizeDayStartHour(db.settings?.schedule?.dayStartHour);
+      dayStartHourRef.current = nextDayStart;
+      setDayStartHour(nextDayStart);
     } catch (error) {
       console.error('Failed to fetch sleep records', error);
     }
@@ -166,7 +173,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
         : '';
       const vendorResult = activeVendor === 'mapped'
         ? null
-        : parseVendorSleepCsvWithStats(activeVendor, table);
+        : parseVendorSleepCsvWithStats(activeVendor, table, dayStartHourRef.current);
       if (vendorResult && vendorResult.drafts.length > 0) {
         setPendingDrafts(vendorResult.drafts);
         setMappingMode(false);
@@ -235,7 +242,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       return;
     }
 
-    const mappedResult = parseMappedSleepCsvWithStats(parsedTable, columnMapping);
+    const mappedResult = parseMappedSleepCsvWithStats(parsedTable, columnMapping, dayStartHourRef.current);
     setParseWarnings([...(parsedTable.warnings ?? []), ...mappedResult.warnings]);
     if (mappedResult.drafts.length === 0) {
       setPendingDrafts([]);
@@ -269,7 +276,9 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     try {
       setImporting(true);
       const nowIso = new Date().toISOString();
-      const { savedRecords, result } = await importSleepCsvBatch(pendingDrafts, nowIso);
+      const { savedRecords, result } = dayStartHourRef.current !== 0
+        ? await importSleepCsvBatch(pendingDrafts, nowIso, { dayStartHour: dayStartHourRef.current })
+        : await importSleepCsvBatch(pendingDrafts, nowIso);
       const totalSkipped = parseSkippedCount + result.skipped;
 
       if (savedRecords.length === 0 && result.created === 0 && result.updated === 0) {

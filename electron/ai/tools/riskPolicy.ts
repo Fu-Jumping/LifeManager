@@ -324,12 +324,37 @@ const hasHabitArchiveMutation = (args?: Record<string, unknown>): boolean => {
   return isPlainRecord(args.changes) && args.changes.archived === true;
 };
 
+const AI_PERMISSION_TOGGLE_KEYS = [
+  'allowWellnessWrites',
+  'allowLocalRecordsRead',
+  'notesReadOnly',
+  'autoLowRiskWrites',
+  'enableWebSearch',
+  'outboundPolicy',
+] as const;
+
 const hasWellnessWritesToggleMutation = (args?: Record<string, unknown>): boolean => {
   if (!isPlainRecord(args)) {
     return false;
   }
   const patch = isPlainRecord(args.patch) ? args.patch : args;
   return isPlainRecord(patch.ai) && patch.ai.allowWellnessWrites !== undefined;
+};
+
+/**
+ * 判断 `settings.update_public` 调用是否试图修改 AI 权限/外发安全开关。
+ * 外部智能体通道一律将其视为 R3 禁区，仅允许用户在应用内手动修改。
+ */
+export const hasAiPermissionToggleMutation = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+  const patch = isPlainRecord(args.patch) ? args.patch : args;
+  const aiSection = patch.ai;
+  if (!isPlainRecord(aiSection)) {
+    return false;
+  }
+  return AI_PERMISSION_TOGGLE_KEYS.some((key) => aiSection[key] !== undefined);
 };
 
 export const SENSITIVE_SETTINGS_KEYS = new Set<string>([

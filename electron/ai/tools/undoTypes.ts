@@ -182,6 +182,7 @@ export interface RestoreFieldsUndoToken extends BaseUndoToken, TaskUndoExtraRest
   kind: 'restore-fields';
   entityId: string;
   previousFields: Record<string, unknown>;
+  unsetFields?: string[];
   previousUpdatedAt?: string | null;
 }
 
@@ -189,6 +190,7 @@ export interface BatchRestoreFieldItem {
   taskId?: string;
   entityId?: string;
   previousFields?: Record<string, unknown>;
+  unsetFields?: string[];
   planDate?: string;
   startDate?: string;
   startTime?: string;

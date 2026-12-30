@@ -194,5 +194,22 @@ describe('external riskEngine', () => {
       expect(() => assertExportScopeAllowed(false, 'write_r2_trusted_snapshot')).toThrow(ExternalRiskError);
       expect(() => assertExportScopeAllowed(true, 'read')).not.toThrow();
     });
+
+    it('AUD-007: classifies external settings.update_public toggling AI permission switches as R3', () => {
+      for (const patch of [
+        { ai: { allowWellnessWrites: true } },
+        { ai: { allowLocalRecordsRead: true } },
+        { ai: { notesReadOnly: false } },
+        { ai: { autoLowRiskWrites: true } },
+        { ai: { enableWebSearch: true } },
+        { ai: { outboundPolicy: 'query-only' } },
+      ]) {
+        expect(classifyExternalRisk({ toolName: 'settings.update_public', args: { patch } })).toBe('R3');
+      }
+      expect(classifyExternalRisk({
+        toolName: 'settings.update_public',
+        args: { patch: { general: { theme: 'sunrise' } } },
+      })).toBe('R1');
+    });
   });
 });

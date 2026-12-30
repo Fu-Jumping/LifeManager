@@ -1052,6 +1052,18 @@ export const createWellnessWriteTools = (
       }
       const targetDate = dayRecord.date;
       const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
+      const currentAmount = Number.isFinite(dayRecord.amount) ? dayRecord.amount : 0;
+      const restoreAmount = Number.isFinite(targetIntake.amount) ? targetIntake.amount : 0;
+      if (currentAmount + restoreAmount > MAX_WATER_AMOUNT_ML) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `恢复该笔 ${restoreAmount} mL 饮水后，${targetDate} 累计将超过单日上限 ${MAX_WATER_AMOUNT_ML} mL`,
+            true,
+          ),
+        };
+      }
 
       return {
         ok: true,

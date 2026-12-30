@@ -23,6 +23,7 @@ import {
   isPlainRecord,
   isValidIsoDate,
   normalizeClockTime,
+  toMinutesOfDay,
   VALID_COURSE_EXCEPTION_TYPES,
   VALID_COURSE_WEEK_TYPES,
 } from '../sharedToolUtils';
@@ -82,8 +83,8 @@ export const createCalendarWriteTools = (
             return { ok: false, error: 'schedule.dayOfWeek 必须为 1~7 的整数' };
           }
           const startTime = normalizeClockTime(slot.startTime);
-          const endTime = normalizeClockTime(slot.endTime);
-          if (!startTime || !endTime || startTime >= endTime) {
+          const endTime = normalizeClockTime(slot.endTime, { allow24: true });
+          if (!startTime || !endTime || toMinutesOfDay(startTime) >= toMinutesOfDay(endTime)) {
             return { ok: false, error: 'schedule 起止时间必须有效且 startTime < endTime' };
           }
           if (
@@ -133,6 +134,9 @@ export const createCalendarWriteTools = (
         linkedTaskIds = Array.from(
           new Set(args.linkedTaskIds.map((id) => id.trim()).filter(Boolean)),
         );
+        if (linkedTaskIds.length > 3) {
+          return { ok: false, error: '每门课程最多关联 3 条任务' };
+        }
       }
 
       const rawDefaultLocation = args.defaultLocation !== undefined ? args.defaultLocation : args.location;
@@ -387,7 +391,7 @@ export const createCalendarWriteTools = (
         return { ok: false, error: 'newStartTime 必须为有效 HH:MM' };
       }
       const newEndTime = args.newEndTime !== undefined
-        ? normalizeClockTime(args.newEndTime)
+        ? normalizeClockTime(args.newEndTime, { allow24: true })
         : undefined;
       if (args.newEndTime !== undefined && !newEndTime) {
         return { ok: false, error: 'newEndTime 必须为有效 HH:MM' };
@@ -411,7 +415,7 @@ export const createCalendarWriteTools = (
           return { ok: false, error: '调课 modify 操作至少需提供一项变更内容（日期/时间/地点/备注）' };
         }
       }
-      if (newStartTime && newEndTime && newStartTime >= newEndTime) {
+      if (newStartTime && newEndTime && toMinutesOfDay(newStartTime) >= toMinutesOfDay(newEndTime)) {
         return { ok: false, error: 'newStartTime 必须早于 newEndTime' };
       }
 

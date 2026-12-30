@@ -559,4 +559,58 @@ describe('dryRunPlanner', () => {
       ]),
     );
   });
+
+  it('AUD-006: enforces allowLocalRecordsRead and notesReadOnly in dry-run preview and redacts before diffs', async () => {
+    const baseDb = createSeedDb();
+    const restrictedDb: DBData = {
+      ...baseDb,
+      settings: {
+        ...baseDb.settings,
+        ai: {
+          ...(baseDb.settings?.ai ?? {}),
+          allowLocalRecordsRead: false,
+          notesReadOnly: true,
+        },
+      } as DBData['settings'],
+      tasks: [
+        {
+          id: 'secret-t1',
+          title: '私密任务原文',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+    };
+
+    const readRes = await runDryRunPreview({
+      toolName: 'notes.read',
+      args: { path: 'secret.md' },
+      getSnapshot: () => restrictedDb,
+      nowIso: NOW_ISO,
+    });
+    expect(readRes.ok).toBe(false);
+    expect(readRes.errorCode).toBe('permission_denied');
+
+    const noteWriteRes = await runDryRunPreview({
+      toolName: 'notes.create_note',
+      args: { path: 'new.md', content: 'x' },
+      getSnapshot: () => restrictedDb,
+      nowIso: NOW_ISO,
+    });
+    expect(noteWriteRes.ok).toBe(false);
+    expect(noteWriteRes.errorCode).toBe('permission_denied');
+
+    const taskUpdateRes = await runDryRunPreview({
+      toolName: 'task.updateFields',
+      args: { taskId: 'secret-t1', changes: { title: '新标题' } },
+      getSnapshot: () => restrictedDb,
+      nowIso: NOW_ISO,
+    });
+    expect(taskUpdateRes.ok).toBe(true);
+    const serializedDiffs = JSON.stringify(taskUpdateRes.dryRunSummary?.diffs ?? []);
+    expect(serializedDiffs).not.toContain('私密任务原文');
+  });
 });

@@ -11,7 +11,7 @@ import {
   resolveProjectStartDate,
   syncProjectTask,
 } from '../services/projectRules';
-import { matchesRecurringTaskOnDate } from '../services/recurringTasks';
+import { reconcileRecurringOccurrencesForTaskChange } from '../shared/recurringOccurrenceReconcile';
 import { resolveFocusTaskTargetId } from './focus';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
@@ -232,22 +232,6 @@ const buildNextTaskForProgress = (
     reopened: false,
   };
 };
-
-const normalizeByDaySignature = (byDay?: number[]): string => (
-  Array.isArray(byDay)
-    ? [...new Set(byDay.map((day) => (day === 7 ? 0 : day)))].sort((a, b) => a - b).join(',')
-    : ''
-);
-
-const hasRecurringScheduleChanged = (prev: Task, next: Task): boolean => (
-  (prev.startDate || prev.planDate || '') !== (next.startDate || next.planDate || '')
-  || prev.recurringRule?.frequency !== next.recurringRule?.frequency
-  || Math.max(1, Math.floor(prev.recurringRule?.interval || 1))
-    !== Math.max(1, Math.floor(next.recurringRule?.interval || 1))
-  || (prev.recurringRule?.until ?? '') !== (next.recurringRule?.until ?? '')
-  || normalizeByDaySignature(prev.recurringRule?.byDay)
-    !== normalizeByDaySignature(next.recurringRule?.byDay)
-);
 
 const normalizeTransitionTask = (
   builtTask: Task,
@@ -505,63 +489,17 @@ export const createTaskProgressCommands = (
 
         let taskOccurrencesChanged = false;
         let nextTaskOccurrences = taskOccurrences;
-        if (
-          latestTask?.dateMode === 'recurring'
-          && !latestTask.occurrenceMeta
-          && !normalizedTask.occurrenceMeta
-          && taskOccurrences.length > 0
-          && (
-            normalizedTask.dateMode !== 'recurring'
-            || hasRecurringScheduleChanged(latestTask, normalizedTask)
-          )
-        ) {
-          nextTaskOccurrences = taskOccurrences.map((record) => {
-            if (record.deletedAt || record.taskId !== normalizedTask.id) {
-              return record;
-            }
-            if (normalizedTask.dateMode !== 'recurring') {
-              taskOccurrencesChanged = true;
-              return {
-                ...record,
-                updatedAt: nowIso,
-                deletedAt: nowIso,
-              };
-            }
-            if (
-              !record.effectiveDate
-              && !matchesRecurringTaskOnDate(normalizedTask, record.occurrenceDate, { startOfWeek })
-            ) {
-              taskOccurrencesChanged = true;
-              if (record.statusOverride === 'completed') {
-                return {
-                  ...record,
-                  effectiveDate: record.occurrenceDate,
-                  updatedAt: nowIso,
-                };
-              }
-              return {
-                ...record,
-                updatedAt: nowIso,
-                deletedAt: nowIso,
-              };
-            }
-            if (
-              record.effectiveDate
-              && normalizedTask.recurringRule?.until
-              && isValidCalendarDate(normalizedTask.recurringRule.until)
-              && record.effectiveDate > normalizedTask.recurringRule.until
-              && record.statusOverride !== 'completed'
-              && record.effectiveDate >= logicalToday
-            ) {
-              taskOccurrencesChanged = true;
-              return {
-                ...record,
-                updatedAt: nowIso,
-                deletedAt: nowIso,
-              };
-            }
-            return record;
+        if (latestTask) {
+          const reconciledOcc = reconcileRecurringOccurrencesForTaskChange({
+            previousTask: latestTask,
+            nextTask: normalizedTask,
+            taskOccurrences,
+            startOfWeek,
+            logicalToday,
+            nowIso,
           });
+          nextTaskOccurrences = reconciledOcc.nextTaskOccurrences;
+          taskOccurrencesChanged = reconciledOcc.changed;
         }
 
         let focusLogsChanged = false;

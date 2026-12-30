@@ -91,6 +91,9 @@ const normalizeOptionalWakeEnergy = (
   value: unknown,
 ): 1 | 2 | 3 | 4 | 5 | undefined => normalizeOptionalScale1To5(value);
 
+const MAX_SLEEP_NIGHT_AWAKENINGS = 20;
+const MAX_SLEEP_NAP_DURATION_MINUTES = 360;
+
 const normalizeSleepNapSession = (
   nap: Partial<SleepNapSession>,
   index: number,
@@ -104,9 +107,9 @@ const normalizeSleepNapSession = (
     endTime,
     duration:
       typeof nap.duration === 'number' && Number.isFinite(nap.duration)
-        ? Math.max(0, Math.round(nap.duration))
+        ? Math.min(MAX_SLEEP_NAP_DURATION_MINUTES, Math.max(0, Math.round(nap.duration)))
         : 0,
-    note: isNonEmptyString(nap.note) ? nap.note : undefined,
+    note: sanitizeSleepMemo(nap.note),
     source: isSleepRecordSource(nap.source) ? nap.source : 'manual',
   });
 };
@@ -259,7 +262,10 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
     tags: Array.isArray(record.tags) ? record.tags : [],
     memo: sanitizeSleepMemo(record.memo),
     sleepLatencyMinutes: sanitizeSleepLatencyForDuration(record.sleepLatencyMinutes, duration),
-    nightAwakenings: normalizeOptionalNonNegativeInteger(record.nightAwakenings),
+    nightAwakenings: (() => {
+      const n = normalizeOptionalNonNegativeInteger(record.nightAwakenings);
+      return n !== undefined ? Math.min(MAX_SLEEP_NIGHT_AWAKENINGS, n) : undefined;
+    })(),
     wakeEnergy: normalizeOptionalWakeEnergy(record.wakeEnergy),
     naps: Array.isArray(record.naps)
       ? record.naps

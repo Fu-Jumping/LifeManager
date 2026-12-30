@@ -24,6 +24,8 @@ import {
 } from '../storage/agentMemoryRepository';
 import { ensureSchema } from '../storage/schema';
 import { classifyExternalRisk, inferExternalTargetCount } from './riskEngine';
+import { wrapToolWithPermissionPolicy } from '../ai/agentRuntimeService';
+import { isLocalRecordsReadBlocked, isNotesWriteBlocked } from '../ai/tools/riskPolicy';
 import { createFocusControlTools } from '../ai/tools/focusControlTools';
 import { createMemoryTools } from '../ai/tools/memoryTools';
 import { createNotesTools } from '../ai/tools/notesTools';
@@ -766,7 +768,9 @@ const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
     }),
   ];
 
-  return createAgentToolRegistry(tools);
+  return createAgentToolRegistry(
+    tools.map((tool) => wrapToolWithPermissionPolicy(tool, deps.getSnapshot)),
+  );
 };
 
 /**
@@ -798,6 +802,31 @@ export const runDryRunPreview = async (
   const sandboxWarnings: string[] = [];
   const needsNotesSandbox = input.toolName.startsWith('notes.');
   const isReadOnlyNotesTool = READ_ONLY_NOTES_TOOLS.has(input.toolName);
+  const localRecordsReadBlocked = isLocalRecordsReadBlocked(input.toolName, beforeDb.settings);
+  const notesWriteBlocked = isNotesWriteBlocked(input.toolName, beforeDb.settings);
+  if (needsNotesSandbox && (localRecordsReadBlocked || notesWriteBlocked)) {
+    const blockedMsg = notesWriteBlocked
+      ? '当前已在权限设置中开启「笔记只读」，预演已拦截该笔记写入操作。'
+      : '当前已在权限设置中关闭「读取本地记录」，预演已拦截该笔记读取操作。';
+    const blockedOutcome: AgentToolExecutionOutcome = {
+      kind: 'blocked',
+      code: 'permission_denied',
+      message: blockedMsg,
+      recoverable: true,
+    };
+    return {
+      ok: false,
+      riskLevel: classifyExternalRisk({
+        toolName: input.toolName,
+        args,
+        readOnly: isReadOnlyNotesTool,
+        targetCount: inferExternalTargetCount(args),
+      }),
+      outcome: blockedOutcome,
+      errorCode: 'permission_denied',
+      errorMessage: blockedMsg,
+    };
+  }
   let sandboxDbMutated = false;
   const mutatedSandboxKeys = new Set<keyof DBData>();
 
@@ -1035,7 +1064,14 @@ export const runDryRunPreview = async (
       ]),
     ).sort();
 
-    const diffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...focusDiffs, ...notesDiff.diffs];
+    const rawDiffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...focusDiffs, ...notesDiff.diffs];
+    const diffs = beforeDb.settings?.ai?.allowLocalRecordsRead === false
+      ? rawDiffs.map((diff) => (
+          diff.before !== undefined
+            ? { ...diff, before: '[已受隐私策略隐藏]' }
+            : diff
+        ))
+      : rawDiffs;
     const baseSummary = formatDryRunSummary(outcome.summary, diffs.length);
     const summaryWithWarnings =
       sandboxWarnings.length > 0

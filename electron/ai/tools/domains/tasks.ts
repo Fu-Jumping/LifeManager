@@ -9,6 +9,9 @@ import {
 } from '../../../../src/services/projectRules';
 import { matchesRecurringTaskOnDate } from '../../../../src/services/recurringTasks';
 import {
+  reconcileRecurringOccurrencesForTaskChange,
+} from '../../../../src/shared/recurringOccurrenceReconcile';
+import {
   TASK_FIELD_LABELS,
   TASK_STATUS_LABELS,
 } from '../../../../src/shared/ai/userFacingCopy';
@@ -145,33 +148,18 @@ export const reconcileUpdatedTaskSideEffects = (
 
   const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
   let changedOccurrences = false;
-  if (
-    previousTask.dateMode === 'recurring'
-    && !previousTask.occurrenceMeta
-    && !nextTask.occurrenceMeta
-    && Array.isArray(draft.taskOccurrences)
-    && draft.taskOccurrences.length > 0
-    && (nextTask.dateMode !== 'recurring' || hasRecurringScheduleChanged(previousTask, nextTask))
-  ) {
-    draft.taskOccurrences = draft.taskOccurrences.map((record) => {
-      if (record.deletedAt || record.taskId !== nextTask.id) {
-        return record;
-      }
-      if (nextTask.dateMode !== 'recurring') {
-        changedOccurrences = true;
-        previousTaskOccurrences.push(structuredClone(record));
-        return { ...record, updatedAt: nowIso, deletedAt: nowIso };
-      }
-      if (
-        !record.effectiveDate
-        && !matchesRecurringTaskOnDate(nextTask, record.occurrenceDate, { startOfWeek })
-      ) {
-        changedOccurrences = true;
-        previousTaskOccurrences.push(structuredClone(record));
-        return { ...record, updatedAt: nowIso, deletedAt: nowIso };
-      }
-      return record;
-    });
+  const occReconcile = reconcileRecurringOccurrencesForTaskChange({
+    previousTask,
+    nextTask,
+    taskOccurrences: draft.taskOccurrences ?? [],
+    startOfWeek,
+    logicalToday,
+    nowIso,
+  });
+  if (occReconcile.changed) {
+    draft.taskOccurrences = occReconcile.nextTaskOccurrences;
+    previousTaskOccurrences.push(...occReconcile.previousChangedOccurrences);
+    changedOccurrences = true;
   }
 
   const previousProgressRecords: ProgressRecord[] = [];
@@ -1311,14 +1299,10 @@ export const createTaskWriteTools = (
 
               const savedCurrentCount = Math.max(0, Math.round(Number(prev.progressConfig?.currentCount || 0)));
               const manualBaseline = Math.max(0, savedCurrentCount - oldFocusDayCount);
-              const reconciledDays = Math.min(
+              // LM-006: 不再对已存天数基准执行破坏性 clampDaysCount 截断。
+              const nextCount = Math.min(
                 MAX_SAFE_PROGRESS_VALUE,
                 Math.max(0, manualBaseline + newFocusDayCount + nonFocusDayDeltaWhileDeleted),
-              );
-              const nextCount = clampDaysCount(
-                reconciledDays,
-                resolveProjectStartDate(restored, dayStartHour),
-                logicalToday,
               );
               if (restored.progressConfig.currentCount !== nextCount) {
                 restored = {
@@ -1373,6 +1357,11 @@ export const createTaskWriteTools = (
                   ...(prev.progressConfig ? { progressConfig: prev.progressConfig } : {}),
                   projectMeta: prev.projectMeta,
                 },
+                unsetFields: [
+                  ...(prev.deletedAt === undefined ? ['deletedAt'] : []),
+                  ...(prev.progressConfig === undefined ? ['progressConfig'] : []),
+                  ...(prev.projectMeta === undefined ? ['projectMeta'] : []),
+                ],
                 previousUpdatedAt: prev.updatedAt,
                 ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
                 ...(changedKeys.includes('progressRecords') && previousTaskProgressRecords.length > 0

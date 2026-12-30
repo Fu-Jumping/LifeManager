@@ -2,6 +2,7 @@ import type { BridgeScope, ExternalRiskLevel } from '../../src/shared/externalAg
 import type { AgentToolRiskTier } from '../../src/types/aiAgent';
 import {
   classifyWriteRisk,
+  hasAiPermissionToggleMutation,
   hasExplicitTierCFlagDeep as hasExplicitTierCFlagDeepCore,
 } from '../ai/tools/riskPolicy';
 import { isAllowedByBridgeScope } from './bridgeContract';
@@ -142,6 +143,7 @@ export const classifyExternalRisk = (
     input.riskTier === 'tier_c'
     || writeTier === 'tier_c'
     || hasExplicitTierCFlagDeep(input.args)
+    || (input.toolName.trim() === 'settings.update_public' && hasAiPermissionToggleMutation(input.args))
   ) {
     return 'R3';
   }

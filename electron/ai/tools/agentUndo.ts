@@ -857,11 +857,19 @@ const undoTasks = (
     draft.tasks = currentTasks.map((task) => {
       if (task.id !== entityId) return task;
       matched = true;
-      return {
+      const next: Record<string, unknown> = {
         ...task,
         ...(previousFields as Partial<Task>),
         updatedAt: previousUpdatedAt,
       };
+      if (Array.isArray(token.unsetFields)) {
+        for (const field of token.unsetFields) {
+          if (typeof field === 'string' && field) {
+            delete next[field];
+          }
+        }
+      }
+      return next as unknown as Task;
     });
     if (!matched) {
       return { ok: false, changedKeys: [], message: '找不到原来的那条待办任务，可能已经被清理了' };
@@ -965,11 +973,19 @@ const undoTasks = (
             ? snap.previousUpdatedAt
             : nowIso;
         if (isPlainRecord(snap.previousFields)) {
-          return {
+          const next: Record<string, unknown> = {
             ...task,
             ...(snap.previousFields as Partial<Task>),
             updatedAt,
           };
+          if (Array.isArray(snap.unsetFields)) {
+            for (const field of snap.unsetFields) {
+              if (typeof field === 'string' && field) {
+                delete next[field];
+              }
+            }
+          }
+          return next as unknown as Task;
         }
         return {
           ...task,
