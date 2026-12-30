@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-29
+最后更新时间：2026-12-30
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -544,6 +544,16 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 需先生成 `dist/`、`dist-electron/main.js`、`dist-cli/lm-cli.mjs`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
   - 端到端：`node scripts/verify/external-agent-stage1-e2e.mjs`（输出 `artifacts/verify/stage1-e2e-report.json`，覆盖 401/403/R3/隐私零泄露、无头自启与 `second-instance` 升 GUI、`--dry-run`、R1+R2 整批撤销、GUI 观战态 + 专注 `FocusDeferralTray` + 一键强制收回还原、5 客户端 `mcp-stdio` 闭环）。
   - 20 轮并发压测：`node scripts/verify/external-agent-stage1-stress.mjs`（输出 `artifacts/verify/stage1-stress-report.json`，覆盖 20 轮并发读 + 写租约 + 整批撤销 + 租约冲突 + 30 秒心跳超时回收、`PRAGMA quick_check === 'ok'`、0 `.corrupt-*` 与 FTS5/日记镜像一致性）。
+- **外部 AI 协作固定真机回归清单（2026-12-30 纳入，提交 `50e0d17c` 独立复核验收通过）**：
+  - 隔离要求：必须在独立临时目录设置 `LM_USER_DATA_DIR` 启动桌面端并连接真实外部 MCP stdio（如 Codex），禁止触碰正式 `%APPDATA%\lifemanager\lifemanager.db`、正式笔记或用户既有客户端配置；测试前后核对正式库 SHA-256 零变动；正式发版前需对安装包重复执行一次同项冒烟验收。
+  - 必测真机场景：
+    1. **未保存草稿快速撤销（防抖期内 `< 320ms`，选择取消）**：编辑器键入后立即点顶部「一键撤销」，必弹「检测到后续新修改」并点明未保存来源；取消后手工修改完整保留并正常自动保存，等待 30 秒以上复查页面显示、磁盘正文与外部客户端读回一致。
+    2. **未保存草稿快速撤销（防抖期内 `< 320ms`，选择覆盖并强制撤销）**：必弹确认框，点击「覆盖并强制撤销」后原页自动恢复批次前原稿，无「未保存」「保存失败」、冲突副本或旧文字回写。
+    3. **正在自动保存中（`saving`）撤销（取消与强制撤销）**：在写盘落定前触发撤销，取消保留手工修改并正常落盘，强制撤销等待在途写盘结束后干净还原原稿，等待 30 秒以上复查无回写与报错。
+    4. **协同中心与设置页配置权限上限提示（只读 + 禁止导图）**：顶部反馈、配置预览区与设置页清晰提示“固定客户端权限上限，后续调高需重新生成并替换配置，调低或关闭实时生效”；原受限客户端连接在桌面端切高权限后，写入与导图仍被拒绝（绝不扩大既有授权）。
+  - 对应定向自动化回归命令：
+    - `npx vitest run --config vitest.electron.config.ts electron/external/leaseManager.test.ts electron/external/clientConfigs.test.ts`
+    - `npx vitest run src/pages/Notes/__tests__/useFileSystem.test.tsx src/pages/JournalLibrary/JournalLibraryWorkspace.test.tsx src/components/SpectatorModeBanner.test.tsx src/components/settings/ExternalAgentHubModal.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/App.shellFixes.test.tsx`
 
 ### 3.9.4 Wave 3 架构瘦身与单轨收口验证入口（2026-12-24 新增）
 
