@@ -554,6 +554,12 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 对应定向自动化回归命令：
     - `npx vitest run --config vitest.electron.config.ts electron/external/leaseManager.test.ts electron/external/clientConfigs.test.ts`
     - `npx vitest run src/pages/Notes/__tests__/useFileSystem.test.tsx src/pages/JournalLibrary/JournalLibraryWorkspace.test.tsx src/components/SpectatorModeBanner.test.tsx src/components/settings/ExternalAgentHubModal.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/App.shellFixes.test.tsx`
+- **一键外部 AI 检测、安全写入、连通自检与多版本协商回归（2026-12-30 新增）**：
+  - 覆盖范围：`electron/external/clientInstaller.ts`（打包态 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 运行时优先、开发态探测 `node >= 20` 否则回退 Electron；6 目标检测且拆分 `claude_code` / `claude_desktop`、Antigravity 双路径优选；JSON 深合并保留 Z Code `hooks` / `plugins` / 其他服务；Codex TOML 多行数组解析与重复 `[mcp_servers.lifemanager]` 段去重修复；符号链接拒绝、`.bak-YYYYMMDD-HHmmss` 备份、原子写盘；5 项真实 `/health` + `/mcp` 握手自检且不泄露令牌）、`mcpServer.ts` 多版本协商（`2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`）、`mcpStdioProxy.ts` 立即挂载 `stdin` 与冷启动失败可读中文 JSON-RPC `-32603` 错误、stdio 默认不写死 `--allow-export=false`、AI 助手未配置内置 AI 时的外部 AI 新手入口。
+  - 双隔离真机要求：同时覆盖临时 `LM_USER_DATA_DIR`、`USERPROFILE`、`HOME`、`APPDATA`，在模拟配置目录中验证 Z Code/Codex 预览确认弹窗、`.bak-*` 备份、多行 TOML 保留、一键自检与 `ELECTRON_RUN_AS_NODE=1` 双协议版本（`2024-11-05` / `2025-11-25`）真实握手，测试前后核对正式库与真实客户端配置文件 SHA-256 零变动。
+  - 定向自动化回归命令：
+    - `npx vitest run --config vitest.electron.config.ts electron/external/clientInstaller.test.ts electron/external/clientConfigs.test.ts electron/external/mcpAndCli.test.ts electron/external/__tests__/batch3a.external.test.ts electron/main.test.ts`
+    - `npx vitest run src/components/settings/ExternalAgentHubModal.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/pages/AIAssistant/index.test.tsx`
 
 ### 3.9.4 Wave 3 架构瘦身与单轨收口验证入口（2026-12-24 新增）
 

@@ -114,6 +114,16 @@ import {
   generateClientConfig,
   type GenerateClientConfigOptions,
 } from './external/clientConfigs';
+import {
+  applyExternalClientInstall,
+  detectExternalClientTargets,
+  planExternalClientInstall,
+  resolveClientConfigTargetPath,
+  resolveClientIdForTarget,
+  resolveExternalCliRuntime,
+  runExternalAgentDiagnostics,
+  type ExternalClientInstallerEnvOptions,
+} from './external/clientInstaller';
 import { BRIDGE_PROTOCOL_VERSION } from './external/discovery';
 import { executeDryRunPreview } from './external/dryRunPlanner';
 import { resolveInternalToolName } from './external/toolNaming';
@@ -275,13 +285,15 @@ import {
   detectReflectionExcludedDomains,
 } from '../src/services/weeklyReflectionPack';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../src/utils/logicalDate';
-import type {
-  BridgeClientPolicy,
-  BridgeScope,
-  DirtyRendererStateReport,
-  ExternalAgentLeaseState,
-  ExternalClientId,
-  McpToolDomainGroup,
+import {
+  EXTERNAL_CLIENT_CONFIG_TARGET_IDS,
+  type BridgeClientPolicy,
+  type BridgeScope,
+  type DirtyRendererStateReport,
+  type ExternalAgentLeaseState,
+  type ExternalClientConfigTargetId,
+  type ExternalClientId,
+  type McpToolDomainGroup,
 } from '../src/shared/externalAgentTypes';
 import type { StartupSnapshot, StartupThemeSnapshot } from '../src/types';
 import type {
@@ -3254,6 +3266,59 @@ function registerExternalAgentIpc () {
     },
   );
 
+  const resolveDefaultCliEntryPath = (): string => {
+    if (app.isPackaged) {
+      const unpackedFromResources =
+        typeof process.resourcesPath === 'string' && process.resourcesPath
+          ? path.join(process.resourcesPath, 'app.asar.unpacked', 'bin', 'lm.mjs')
+          : '';
+      if (unpackedFromResources) {
+        return unpackedFromResources;
+      }
+      return path.resolve(__dirname, '..', 'bin', 'lm.mjs').replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+    }
+    return path.resolve(__dirname, '..', 'bin', 'lm.mjs');
+  };
+
+  const buildInstallerEnvOptions = (): ExternalClientInstallerEnvOptions => ({
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    cliEntryPath: resolveDefaultCliEntryPath(),
+    userDataDir: isolatedUserDataDir || undefined,
+    platform: process.platform,
+  });
+
+  const validateClientTargetId = (rawTargetId: unknown): ExternalClientConfigTargetId => {
+    if (
+      typeof rawTargetId !== 'string'
+      || !(EXTERNAL_CLIENT_CONFIG_TARGET_IDS as readonly string[]).includes(rawTargetId)
+    ) {
+      throw new Error('不支持的外部客户端配置目标');
+    }
+    return rawTargetId as ExternalClientConfigTargetId;
+  };
+
+  const validateOptionalInstallScope = (rawOptions: unknown): BridgeScope | undefined => {
+    if (rawOptions === undefined || rawOptions === null) {
+      return undefined;
+    }
+    if (typeof rawOptions !== 'object' || Array.isArray(rawOptions)) {
+      throw new Error('安装配置参数无效');
+    }
+    const scopePreset = (rawOptions as { scopePreset?: unknown }).scopePreset;
+    if (scopePreset === undefined) {
+      return undefined;
+    }
+    if (
+      scopePreset !== 'read'
+      && scopePreset !== 'write_r1'
+      && scopePreset !== 'write_r2_trusted_snapshot'
+    ) {
+      throw new Error('权限预设参数无效');
+    }
+    return scopePreset;
+  };
+
   registerExternalHandle(
     'external-agent:generate-client-config',
     (_event, options: unknown) => {
@@ -3327,32 +3392,36 @@ function registerExternalAgentIpc () {
       const validatedOptions = rawOptions as unknown as GenerateClientConfigOptions;
       const port = externalBridgeServer?.getPort() ?? null;
       const policy = bridgeAuthManager?.getClientPolicy(clientId);
-      const resolveDefaultCliEntryPath = (): string => {
-        if (app.isPackaged) {
-          const unpackedFromResources =
-            typeof process.resourcesPath === 'string' && process.resourcesPath
-              ? path.join(process.resourcesPath, 'app.asar.unpacked', 'bin', 'lm.mjs')
-              : '';
-          if (unpackedFromResources) {
-            return unpackedFromResources;
-          }
-          return path.resolve(__dirname, '..', 'bin', 'lm.mjs').replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
-        }
-        return path.resolve(__dirname, '..', 'bin', 'lm.mjs');
-      };
       const cliEntryPath = resolveDefaultCliEntryPath();
       const transport = validatedOptions.transport ?? 'stdio';
       const resolvedScope = validatedOptions.scopePreset ?? policy?.scope;
-      const resolvedAllowExport = validatedOptions.allowExport ?? policy?.allowExport;
+      // stdio 首次生成默认不把 policy.allowExport=false 写死进客户端配置，保证协同中心开关可实时切换；
+      // 服务端默认策略仍为 allowExport=false，不会扩大默认权限。
+      const resolvedAllowExport =
+        transport === 'stdio'
+          ? validatedOptions.allowExport
+          : (validatedOptions.allowExport ?? policy?.allowExport);
+      const runtime =
+        transport === 'stdio'
+          ? resolveExternalCliRuntime(buildInstallerEnvOptions())
+          : null;
       const resolvedBridgeUrl =
         validatedOptions.bridgeUrl?.trim()
         || (port !== null ? `http://127.0.0.1:${port}/mcp` : undefined);
-      const baseConfigArgs = {
+      const baseConfigArgs: GenerateClientConfigOptions = {
         clientId,
         transport,
         scopePreset: resolvedScope,
         ...(resolvedAllowExport !== undefined ? { allowExport: resolvedAllowExport } : {}),
         ...(validatedOptions.group !== undefined ? { group: validatedOptions.group } : {}),
+        ...(runtime && runtime.mode !== 'missing'
+          ? {
+              command: runtime.command,
+              env: runtime.env,
+              runtimeMode: runtime.mode,
+              platform: process.platform,
+            }
+          : { platform: process.platform }),
         cliEntryPath,
         bridgeUrl: resolvedBridgeUrl,
         userDataDir: isolatedUserDataDir || undefined,
@@ -3392,6 +3461,99 @@ function registerExternalAgentIpc () {
         bearerToken: resolvedBearerToken,
       });
     },
+  );
+
+  registerExternalHandle('external-agent:detect-clients', () =>
+    detectExternalClientTargets(buildInstallerEnvOptions()),
+  );
+
+  registerExternalHandle(
+    'external-agent:preview-client-install',
+    (_event, targetId: unknown, options?: unknown) => {
+      const validatedTargetId = validateClientTargetId(targetId);
+      const scopePreset = validateOptionalInstallScope(options);
+      const envOptions = buildInstallerEnvOptions();
+      const clientId = resolveClientIdForTarget(validatedTargetId);
+      const currentPolicy = bridgeAuthManager?.getClientPolicy(clientId) ?? null;
+      return planExternalClientInstall(validatedTargetId, {
+        ...envOptions,
+        scopePreset,
+        currentPolicy,
+      });
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:install-client-config',
+    async (_event, targetId: unknown, options?: unknown) => {
+      const validatedTargetId = validateClientTargetId(targetId);
+      const scopePreset = validateOptionalInstallScope(options);
+      const envOptions = buildInstallerEnvOptions();
+      const clientId = resolveClientIdForTarget(validatedTargetId);
+      const currentPolicy = bridgeAuthManager?.getClientPolicy(clientId) ?? null;
+      const result = await applyExternalClientInstall(validatedTargetId, {
+        ...envOptions,
+        scopePreset,
+        currentPolicy,
+        onEnableClient: (cid) => {
+          if (!bridgeAuthManager) return;
+          const latestPolicy = bridgeAuthManager.getClientPolicy(cid);
+          if (latestPolicy && !latestPolicy.enabled) {
+            // 一键写入仅按需启用客户端开关，严禁自动调高写入范围或开启导图权限。
+            bridgeAuthManager.updateClientPolicy(cid, { enabled: true });
+            store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
+            emitExternalAgentHubUpdated();
+          }
+        },
+      });
+      return result;
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:open-client-config-dir',
+    async (_event, targetId: unknown) => {
+      const gate = focusLockCoordinator?.getGateDecision('open-external') ?? { allowed: true };
+      if (!gate.allowed) {
+        return {
+          ok: false,
+          errorMessage: gate.reason ?? '当前处于专注锁定期间，暂不允许打开外部目录',
+        };
+      }
+      const validatedTargetId = validateClientTargetId(targetId);
+      const { configPath, configDir } = resolveClientConfigTargetPath(
+        validatedTargetId,
+        buildInstallerEnvOptions(),
+      );
+      if (fs.existsSync(configPath)) {
+        electron.shell.showItemInFolder(configPath);
+        return { ok: true, path: configPath };
+      }
+      let dirToOpen = configDir;
+      for (let i = 0; i < 6; i += 1) {
+        if (fs.existsSync(dirToOpen)) {
+          const openErr = await electron.shell.openPath(dirToOpen);
+          if (openErr) {
+            return { ok: false, path: dirToOpen, errorMessage: openErr };
+          }
+          return { ok: true, path: dirToOpen };
+        }
+        const parent = path.dirname(dirToOpen);
+        if (parent === dirToOpen) break;
+        dirToOpen = parent;
+      }
+      return { ok: false, path: configDir, errorMessage: '目标目录尚未创建' };
+    },
+  );
+
+  registerExternalHandle('external-agent:run-diagnostics', async () =>
+    runExternalAgentDiagnostics({
+      ...buildInstallerEnvOptions(),
+      bridgePort: externalBridgeServer?.getPort() ?? null,
+      bridgeHost: '127.0.0.1',
+      bridgeToken: bridgeAuthManager?.getMasterToken() ?? null,
+      bridgeRunning: Boolean(externalBridgeServer?.getPort()),
+    }),
   );
 
   registerExternalHandle(
@@ -4100,6 +4262,7 @@ const setupExternalAgentRuntime = () => {
       return;
     }
     headlessLifecycle?.start();
+    emitExternalAgentHubUpdated();
   }).catch((error) => {
     removeBridgeStartingFile();
     if (isAppQuitting) {

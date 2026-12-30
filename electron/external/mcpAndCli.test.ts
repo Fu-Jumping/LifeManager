@@ -3655,4 +3655,91 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       mcpHandler.close();
     }
   });
+
+  it('negotiates supported MCP protocol versions and falls back to 2025-11-25 for unknown versions', async () => {
+    const harness = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+      defaultScope: 'read',
+    });
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${address.port}/mcp`;
+
+    try {
+      const legacyInit = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2024-11-05', clientInfo: { name: 'legacy-client' } },
+        }),
+      });
+      expect(legacyInit.status).toBe(200);
+      expect(legacyInit.headers.get('mcp-protocol-version')).toBe('2024-11-05');
+      expect(((await legacyInit.json()) as { result: { protocolVersion: string } }).result.protocolVersion).toBe('2024-11-05');
+
+      const unknownInit = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'initialize',
+          params: { protocolVersion: '2099-01-01', clientInfo: { name: 'future-client' } },
+        }),
+      });
+      expect(unknownInit.status).toBe(200);
+      expect(unknownInit.headers.get('mcp-protocol-version')).toBe('2025-11-25');
+      expect(((await unknownInit.json()) as { result: { protocolVersion: string } }).result.protocolVersion).toBe('2025-11-25');
+    } finally {
+      mcpHandler.close();
+    }
+  });
+
+  it('mcpStdioProxy attaches stdin immediately and emits readable Chinese JSON-RPC error when cold-start fails after initialize', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-proxy-booterr-'));
+    tempDirs.push(tmpDir);
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const outChunks: string[] = [];
+    stdout.on('data', (chunk) => outChunks.push(chunk.toString('utf8')));
+
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath: path.join(tmpDir, 'bridge-discovery.json'),
+      readyTimeoutMs: 40,
+      pollIntervalMs: 10,
+      spawnFn: vi.fn(() => ({ unref: vi.fn() })) as unknown as SpawnFn,
+      fetchFn: vi.fn(async () => {
+        throw new Error('offline');
+      }) as unknown as typeof fetch,
+      electronExecutable: 'electron-mock.exe',
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: stderr,
+    });
+
+    stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'initialize', params: { protocolVersion: '2025-11-25' } }) + '\n');
+    stdin.end();
+
+    await proxyPromise;
+
+    const lines = outChunks.join('').trim().split('\n').map((line) => JSON.parse(line) as {
+      id: number;
+      error?: { code: number; message: string };
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0].id).toBe(7);
+    expect(lines[0].error?.code).toBe(-32603);
+    expect(lines[0].error?.message).toContain('青竹后台桥接启动或连接失败');
+  });
 });

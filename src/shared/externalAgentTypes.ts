@@ -63,7 +63,8 @@ export const EXTERNAL_CLIENT_META: Record<ExternalClientId, ExternalClientMeta> 
     shortName: 'Claude',
     configFormat: 'json',
     fileName: 'claude_desktop_config.json',
-    targetPathHint: '%APPDATA%/Claude/claude_desktop_config.json（macOS：~/Library/Application Support/Claude/claude_desktop_config.json）或项目 .mcp.json',
+    targetPathHint:
+      'Claude Code：~/.claude.json；Claude Desktop：%APPDATA%\\Claude\\claude_desktop_config.json（macOS：~/Library/Application Support/Claude/claude_desktop_config.json）',
   },
   workbuddy: {
     id: 'workbuddy',
@@ -193,6 +194,113 @@ export interface ExternalBridgeStatusSnapshot {
   recentAuditEntries?: ExternalAuditEntry[];
 }
 
+export type ExternalRuntimeMode = 'electron_node' | 'system_node' | 'missing';
+
+export interface ExternalRuntimeEnvironmentInfo {
+  mode: ExternalRuntimeMode;
+  command: string;
+  env: Record<string, string>;
+  cliEntryPath: string;
+  cliEntryExists: boolean;
+  executableExists: boolean;
+  nodeVersion?: string | null;
+  detail: string;
+}
+
+export const EXTERNAL_CLIENT_CONFIG_TARGET_IDS = [
+  'antigravity',
+  'codex',
+  'claude_code',
+  'claude_desktop',
+  'workbuddy',
+  'zcode',
+] as const;
+
+export type ExternalClientConfigTargetId = (typeof EXTERNAL_CLIENT_CONFIG_TARGET_IDS)[number];
+
+export type ExternalClientInstallStatus =
+  | 'configured'
+  | 'stale_path'
+  | 'not_configured'
+  | 'not_installed'
+  | 'parse_error';
+
+export interface ExternalClientDetectedTarget {
+  targetId: ExternalClientConfigTargetId;
+  clientId: ExternalClientId;
+  displayName: string;
+  shortName: string;
+  format: 'json' | 'toml';
+  configPath: string;
+  configDir: string;
+  configExists: boolean;
+  dirExists: boolean;
+  installed: boolean;
+  status: ExternalClientInstallStatus;
+  statusLabel: string;
+  statusDetail: string;
+  detectedEntryPath?: string | null;
+  detectedCommand?: string | null;
+  usesLegacyNode?: boolean;
+  alternatePaths?: string[];
+}
+
+export interface ExternalClientInstallPlan {
+  targetId: ExternalClientConfigTargetId;
+  clientId: ExternalClientId;
+  displayName: string;
+  shortName: string;
+  format: 'json' | 'toml';
+  configPath: string;
+  configDir: string;
+  configExists: boolean;
+  action: 'create' | 'merge' | 'update' | 'repair';
+  actionSummary: string;
+  backupHint: string | null;
+  scope: BridgeScope;
+  runtimeMode: ExternalRuntimeMode;
+  runtimeDetail: string;
+  snippetContent: string;
+  mergedPreview: string;
+  commandPreview: string;
+  terminalCommand?: string;
+  willAutoEnableClient: boolean;
+  notes: string[];
+  canApply: boolean;
+  blockedReason?: string;
+}
+
+export interface ExternalClientInstallResult {
+  ok: boolean;
+  targetId: ExternalClientConfigTargetId;
+  clientId: ExternalClientId;
+  configPath: string;
+  backupPath?: string | null;
+  action: 'create' | 'merge' | 'update' | 'repair';
+  enabledClient: boolean;
+  errorMessage?: string;
+  message: string;
+}
+
+export type ExternalDiagnosticStatus = 'pass' | 'warn' | 'fail';
+
+export interface ExternalAgentDiagnosticCheckItem {
+  id: 'runtime' | 'cli_bundle' | 'bridge_health' | 'mcp_handshake' | 'client_configs';
+  label: string;
+  status: ExternalDiagnosticStatus;
+  summary: string;
+  detail?: string;
+}
+
+export interface ExternalAgentDiagnosticsResult {
+  checkedAt: string;
+  ok: boolean;
+  overallStatus: ExternalDiagnosticStatus;
+  checks: ExternalAgentDiagnosticCheckItem[];
+  runtime: ExternalRuntimeEnvironmentInfo;
+  targets: ExternalClientDetectedTarget[];
+}
+
 export interface GeneratedClientConfigSnippet {
   clientId: ExternalClientId;
   displayName: string;
@@ -204,6 +312,8 @@ export interface GeneratedClientConfigSnippet {
   targetPathHint: string;
   content: string;
   commandPreview?: string;
+  runtimeMode?: ExternalRuntimeMode;
+  terminalCommand?: string;
   notes?: string[];
 }
 

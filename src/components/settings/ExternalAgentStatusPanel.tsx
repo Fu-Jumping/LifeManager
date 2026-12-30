@@ -5,6 +5,8 @@ import {
   type BridgeScope,
   type ExternalAgentLeaseState,
   type ExternalBridgeStatusSnapshot,
+  type ExternalClientConfigTargetId,
+  type ExternalClientDetectedTarget,
   type ExternalClientId,
   type GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
@@ -14,7 +16,7 @@ import { copyTextSafely } from './clipboardUtils';
 import './ExternalAgentHubModal.css';
 
 export interface ExternalAgentStatusPanelProps {
-  onOpenHub?: () => void;
+  onOpenHub?: (targetId?: ExternalClientConfigTargetId) => void;
   status?: ExternalBridgeStatusSnapshot | null;
   configSnippets?: Partial<Record<ExternalClientId, GeneratedClientConfigSnippet>>;
   onCopyConfig?: (content: string, clientId: ExternalClientId) => void | Promise<void>;
@@ -103,6 +105,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const [statusSettled, setStatusSettled] = useState(injectedStatus !== undefined);
   const [selectedClient, setSelectedClient] = useState<ExternalClientId>('antigravity');
+  const [detectedTargets, setDetectedTargets] = useState<ExternalClientDetectedTarget[]>([]);
   const [snippet, setSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
   const [generatingSnippet, setGeneratingSnippet] = useState(false);
   const [snippetFallbackWarning, setSnippetFallbackWarning] = useState<string | null>(null);
@@ -116,6 +119,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const latestPushedLeaseRef = useRef<ExternalAgentLeaseState | null>(null);
   const mountedRef = useRef(true);
   const refreshSeqRef = useRef(0);
+  const hasManuallySelectedRef = useRef(false);
   const selectedClientRef = useRef<ExternalClientId>(selectedClient);
   selectedClientRef.current = selectedClient;
 
@@ -223,6 +227,29 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     };
   }, [injectedStatus, refreshStatus]);
 
+  useEffect(() => {
+    const detect = window.electronAPI?.externalAgentDetectClients;
+    if (!detect) return;
+    let cancelled = false;
+    void detect()
+      .then((targets) => {
+        if (cancelled || !Array.isArray(targets)) return;
+        setDetectedTargets(targets);
+        if (!hasManuallySelectedRef.current) {
+          const preferred =
+            targets.find((item) => item.status === 'stale_path' || item.status === 'not_configured')
+            ?? targets.find((item) => item.installed);
+          if (preferred) {
+            setSelectedClient(preferred.clientId);
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const currentPolicy = effectiveStatus?.clientPolicies?.[selectedClient];
   const hasKnownPolicy = Boolean(currentPolicy);
   const currentScope: BridgeScope = currentPolicy?.scope ?? 'read';
@@ -230,6 +257,17 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const currentPermissionLabel = hasKnownPolicy
     ? `${SCOPE_LABELS[currentScope]}${currentAllowExport ? ' · 可导出图' : ''}`
     : '状态未知';
+  const selectedClientTargets = useMemo(
+    () => detectedTargets.filter((item) => item.clientId === selectedClient),
+    [detectedTargets, selectedClient],
+  );
+  const primaryDetectedTarget = useMemo(
+    () =>
+      selectedClientTargets.find((item) => item.installed)
+      ?? selectedClientTargets[0]
+      ?? null,
+    [selectedClientTargets],
+  );
 
   useEffect(() => {
     setCopied(false);
@@ -277,7 +315,6 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       clientId: selectedClient,
       transport: 'stdio',
       scopePreset: currentScope,
-      ...(hasKnownPolicy ? { allowExport: currentAllowExport } : {}),
       group: 'all',
     })
       .then((result) => {
@@ -391,7 +428,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             mode="outlined"
             size="sm"
             icon="external-link"
-            onClick={onOpenHub}
+            onClick={() => onOpenHub?.()}
           >
             打开协同中心
           </DSButton>
@@ -425,7 +462,10 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
                 size="sm"
                 aria-label="桌面客户端切换"
                 value={selectedClient}
-                onChange={setSelectedClient}
+                onChange={(nextClient) => {
+                  hasManuallySelectedRef.current = true;
+                  setSelectedClient(nextClient);
+                }}
                 options={clientOptions}
               />
             </div>
@@ -434,11 +474,24 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
               <span className="meta-text">
                 {`权限：${currentPermissionLabel}`}
               </span>
+              {primaryDetectedTarget ? (
+                <span
+                  className={`plain-status plain-status--${
+                    primaryDetectedTarget.status === 'configured'
+                      ? 'success'
+                      : primaryDetectedTarget.status === 'stale_path' || primaryDetectedTarget.status === 'parse_error'
+                        ? 'danger'
+                        : 'muted'
+                  }`}
+                >
+                  {primaryDetectedTarget.statusLabel}
+                </span>
+              ) : null}
               {currentPolicy?.enabled === false ? (
                 <span className="plain-status plain-status--danger">已停用</span>
               ) : null}
               <code className="path-hint">
-                {snippet?.targetPathHint ?? clientMeta.targetPathHint}
+                {primaryDetectedTarget?.configPath ?? snippet?.targetPathHint ?? clientMeta.targetPathHint}
               </code>
             </div>
 
@@ -450,9 +503,9 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
               <code>{previewContent}</code>
             </pre>
 
-            {hasKnownPolicy && (currentScope !== 'write_r2_trusted_snapshot' || !currentAllowExport) ? (
+            {hasKnownPolicy && currentScope !== 'write_r2_trusted_snapshot' ? (
               <div className="external-agent-panel__status-text">
-                此配置会将客户端权限上限固定为当前设置，后续在协同中心调高权限需重新复制并替换配置；调低或关闭可实时生效。
+                此配置会将写入权限上限固定为当前设置，后续调高写入权限需重新复制并替换配置；导图开关可实时生效。
               </div>
             ) : null}
 
@@ -471,6 +524,40 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             ) : null}
 
             <div className="code-preview-actions">
+              {primaryDetectedTarget ? (
+                <>
+                  <DSButton
+                    intent="themed"
+                    mode="primary"
+                    size="sm"
+                    icon="settings"
+                    onClick={() => onOpenHub?.(primaryDetectedTarget.targetId)}
+                  >
+                    {primaryDetectedTarget.status === 'stale_path' ? '一键修复' : '一键配置'}
+                  </DSButton>
+                  <DSButton
+                    intent="solid"
+                    mode="outlined"
+                    size="sm"
+                    icon="folder"
+                    onClick={() => {
+                      const openDir = window.electronAPI?.externalAgentOpenClientConfigDir;
+                      if (!openDir) return;
+                      void openDir(primaryDetectedTarget.targetId).then((res) => {
+                        if (!res.ok && mountedRef.current) {
+                          setCopyError(toAppUserFriendlyError(res.errorMessage, '打开配置目录失败'));
+                        }
+                      }).catch((error) => {
+                        if (mountedRef.current) {
+                          setCopyError(toAppUserFriendlyError(error, '打开配置目录失败'));
+                        }
+                      });
+                    }}
+                  >
+                    打开目录
+                  </DSButton>
+                </>
+              ) : null}
               <DSButton
                 intent="solid"
                 mode="outlined"

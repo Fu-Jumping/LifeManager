@@ -945,15 +945,89 @@ export const runMcpStdioProxy = async (
   const outputStream = options.outputStream ?? process.stdout;
   const errorStream = options.errorStream ?? process.stderr;
 
-  let currentBridge = await ensureBridgeOnline(options);
-  let targetUrl = buildMcpTargetUrl(currentBridge, options.group);
+  const proxyState: {
+    bridge: BridgeDiscoveryRecord | null;
+    targetUrl: URL | null;
+    bootError: Error | null;
+    hasSeenAnyInput: boolean;
+    onBootFailure: ((error: Error) => void) | null;
+  } = {
+    bridge: null,
+    targetUrl: null,
+    bootError: null,
+    hasSeenAnyInput: false,
+    onBootFailure: null,
+  };
   let mcpSessionId: string | null = null;
   let lastInitializePayload: unknown = null;
   const proxyInstanceId = randomUUID();
   let requestSeq = 0;
 
+  // 立即并行预热桥接并挂载 stdin 监听，避免冷启动阻塞导致客户端首包超时或丢失输入。
+  const bridgeReadyPromise = ensureBridgeOnline(options).then(
+    (bridge) => {
+      proxyState.bridge = bridge;
+      proxyState.targetUrl = buildMcpTargetUrl(bridge, options.group);
+      return bridge;
+    },
+    (error) => {
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      proxyState.bootError = normalized;
+      proxyState.onBootFailure?.(normalized);
+      throw normalized;
+    },
+  );
+  // 防止在首条 stdin 请求消费前触发未捕获 rejection 警告。
+  bridgeReadyPromise.catch(() => {});
+
   const writeLine = (jsonText: string): void => {
     outputStream.write(`${jsonText}\n`);
+  };
+
+  const emitJsonRpcFailureForPayload = (parsed: unknown, message: string): void => {
+    if (Array.isArray(parsed)) {
+      const batchErrors = parsed
+        .filter((item): item is { id: string | number } =>
+          Boolean(item)
+          && typeof item === 'object'
+          && !Array.isArray(item)
+          && 'id' in item
+          && (typeof (item as { id?: unknown }).id === 'string'
+            || (typeof (item as { id?: unknown }).id === 'number' && Number.isFinite((item as { id: number }).id))),
+        )
+        .map((item) => ({
+          jsonrpc: '2.0',
+          id: item.id,
+          error: { code: -32603, message },
+        }));
+      if (batchErrors.length > 0) {
+        writeLine(JSON.stringify(batchErrors));
+      }
+      return;
+    }
+    const reqId =
+      parsed && typeof parsed === 'object' && 'id' in parsed
+        ? (parsed as { id: unknown }).id
+        : null;
+    if (typeof reqId === 'string' || (typeof reqId === 'number' && Number.isFinite(reqId))) {
+      writeLine(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: reqId,
+          error: { code: -32603, message },
+        }),
+      );
+    }
+  };
+
+  const ensureCurrentBridge = async (): Promise<{ bridge: BridgeDiscoveryRecord; url: URL }> => {
+    if (proxyState.bridge && proxyState.targetUrl) {
+      return { bridge: proxyState.bridge, url: proxyState.targetUrl };
+    }
+    const resolved = await bridgeReadyPromise;
+    proxyState.bridge = resolved;
+    proxyState.targetUrl = buildMcpTargetUrl(resolved, options.group);
+    return { bridge: resolved, url: proxyState.targetUrl };
   };
 
   const buildRequestHeaders = (
@@ -1066,15 +1140,17 @@ export const runMcpStdioProxy = async (
   };
 
   const reconnectAndReplaySession = async (isInitializeRequest: boolean): Promise<void> => {
-    currentBridge = await ensureBridgeOnline(options);
-    targetUrl = buildMcpTargetUrl(currentBridge, options.group);
+    const refreshedBridge = await ensureBridgeOnline(options);
+    const refreshedUrl = buildMcpTargetUrl(refreshedBridge, options.group);
+    proxyState.bridge = refreshedBridge;
+    proxyState.targetUrl = refreshedUrl;
     mcpSessionId = null;
 
     if (!isInitializeRequest && lastInitializePayload !== null) {
       const initRes = await postJsonRpcOnce(
         lastInitializePayload,
-        currentBridge,
-        targetUrl,
+        refreshedBridge,
+        refreshedUrl,
         null,
       );
       let initBodyText = '';
@@ -1121,8 +1197,8 @@ export const runMcpStdioProxy = async (
       }
       const notifRes = await postJsonRpcOnce(
         { jsonrpc: '2.0', method: 'notifications/initialized' },
-        currentBridge,
-        targetUrl,
+        proxyState.bridge,
+        proxyState.targetUrl,
         mcpSessionId,
       ).catch(() => undefined);
       await drainAndDiscardResponseBody(notifRes);
@@ -1164,6 +1240,20 @@ export const runMcpStdioProxy = async (
     const safeToReplay = isSafeToReplayPayload(parsed);
 
     try {
+      let activeBridge: BridgeDiscoveryRecord;
+      let activeUrl: URL;
+      try {
+        const ensured = await ensureCurrentBridge();
+        activeBridge = ensured.bridge;
+        activeUrl = ensured.url;
+      } catch (bootError) {
+        const bootMsg = bootError instanceof Error ? bootError.message : String(bootError);
+        const readableMessage = `青竹后台桥接启动或连接失败：${bootMsg}`;
+        errorStream.write(`[lm mcp-stdio] ${readableMessage}\n`);
+        emitJsonRpcFailureForPayload(parsed, readableMessage);
+        return;
+      }
+
       let response: Response | null = null;
       let shouldReconnect = false;
       let initialError: unknown = null;
@@ -1171,8 +1261,8 @@ export const runMcpStdioProxy = async (
       try {
         response = await postJsonRpcOnce(
           parsed,
-          currentBridge,
-          targetUrl,
+          activeBridge,
+          activeUrl,
           mcpSessionId,
           deterministicRequestId,
         );
@@ -1192,10 +1282,13 @@ export const runMcpStdioProxy = async (
         await reconnectAndReplaySession(isInitializeRequest).catch((reconnectErr) => {
           throw initialError ?? reconnectErr;
         });
+        if (!proxyState.bridge || !proxyState.targetUrl) {
+          throw initialError ?? new Error('重连后未获取到本地桥接信息');
+        }
         response = await postJsonRpcOnce(
           parsed,
-          currentBridge,
-          targetUrl,
+          proxyState.bridge,
+          proxyState.targetUrl,
           mcpSessionId,
           deterministicRequestId,
         );
@@ -1255,39 +1348,7 @@ export const runMcpStdioProxy = async (
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       errorStream.write(`[lm mcp-stdio] 转发请求失败: ${message}\n`);
-      if (Array.isArray(parsed)) {
-        const batchErrors = parsed
-          .filter((item): item is { id: string | number } =>
-            Boolean(item)
-            && typeof item === 'object'
-            && !Array.isArray(item)
-            && 'id' in item
-            && (typeof (item as { id?: unknown }).id === 'string'
-              || (typeof (item as { id?: unknown }).id === 'number' && Number.isFinite((item as { id: number }).id))),
-          )
-          .map((item) => ({
-            jsonrpc: '2.0',
-            id: item.id,
-            error: { code: -32603, message: `本地桥接通信失败: ${message}` },
-          }));
-        if (batchErrors.length > 0) {
-          writeLine(JSON.stringify(batchErrors));
-        }
-      } else {
-        const reqId =
-          parsed && typeof parsed === 'object' && 'id' in parsed
-            ? (parsed as { id: unknown }).id
-            : null;
-        if (typeof reqId === 'string' || (typeof reqId === 'number' && Number.isFinite(reqId))) {
-          writeLine(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: reqId,
-              error: { code: -32603, message: `本地桥接通信失败: ${message}` },
-            }),
-          );
-        }
-      }
+      emitJsonRpcFailureForPayload(parsed, `本地桥接通信失败: ${message}`);
     }
   };
 
@@ -1333,6 +1394,7 @@ export const runMcpStdioProxy = async (
 
       const onData = (chunk: Buffer | string) => {
         if (finishing) return;
+        proxyState.hasSeenAnyInput = true;
         let text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
         while (text.length > 0) {
           if (discardingOversizedLine) {
@@ -1415,6 +1477,17 @@ export const runMcpStdioProxy = async (
       inputStream.on('close', onEndOrClose);
       inputStream.on('error', onError);
 
+      proxyState.onBootFailure = (err: Error) => {
+        // 若客户端尚未发来任何请求而桥接启动已失败，保持快速失败退出（避免静默挂起）。
+        if (!proxyState.hasSeenAnyInput && !finishing) {
+          finishing = true;
+          finishReject(err);
+        }
+      };
+      if (proxyState.bootError && !proxyState.hasSeenAnyInput) {
+        proxyState.onBootFailure(proxyState.bootError);
+      }
+
       if (inputStream === process.stdin) {
         cleanupRefs.onSignal = () => {
           onEndOrClose();
@@ -1424,18 +1497,21 @@ export const runMcpStdioProxy = async (
       }
     });
   } finally {
+    proxyState.onBootFailure = null;
     cleanupRefs.removeInputListeners?.();
     if (cleanupRefs.onSignal) {
       process.off('SIGINT', cleanupRefs.onSignal);
       process.off('SIGTERM', cleanupRefs.onSignal);
     }
-    if (mcpSessionId) {
+    const closingBridge = proxyState.bridge;
+    const closingUrl = proxyState.targetUrl;
+    if (mcpSessionId && closingBridge && closingUrl) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), MCP_DELETE_TIMEOUT_MS);
       try {
-        const delRes = await fetchFn(targetUrl.toString(), {
+        const delRes = await fetchFn(closingUrl.toString(), {
           method: 'DELETE',
-          headers: buildSessionCloseHeaders(currentBridge, mcpSessionId),
+          headers: buildSessionCloseHeaders(closingBridge, mcpSessionId),
           signal: controller.signal,
         }).catch(() => undefined);
         await drainAndDiscardResponseBody(delRes);

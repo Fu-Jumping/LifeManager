@@ -36,6 +36,27 @@ import { redactBridgeStatusSnapshot } from './statusRedaction';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
 
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+] as const;
+
+const SUPPORTED_MCP_PROTOCOL_VERSION_SET: ReadonlySet<string> = new Set(
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+);
+
+export const negotiateMcpProtocolVersion = (requested?: unknown): string => {
+  if (typeof requested === 'string') {
+    const trimmed = requested.trim();
+    if (SUPPORTED_MCP_PROTOCOL_VERSION_SET.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  return MCP_PROTOCOL_VERSION;
+};
+
 const VALID_DOMAIN_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
   'all',
   'core',
@@ -65,6 +86,8 @@ interface McpSessionRecord {
   clientId: ExternalClientId | string;
   /** 创建会话时的已鉴权主体标识，防止跨客户端劫持会话。 */
   principalClientId: string;
+  /** 初始化阶段协商后的 MCP 版本号。 */
+  protocolVersion: string;
   /** 会话初始化时客户端请求头显式传入的作用域上限（undefined 表示未收窄，由服务端实时策略决定）。 */
   requestedScope: BridgeScope | undefined;
   scope: BridgeScope;
@@ -754,11 +777,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           narrowExportScope(true, context.exportHeaderRaw) === false
             ? false
             : undefined;
+        const negotiatedVersion = negotiateMcpProtocolVersion(params.protocolVersion);
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
           clientId: effectiveClientId,
           principalClientId: context.clientId,
+          protocolVersion: negotiatedVersion,
           requestedScope,
           scope: sessionScope,
           requestedAllowExport,
@@ -773,7 +798,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         return {
           newSessionId: sessionId,
           response: jsonRpcSuccess(rpcId, {
-            protocolVersion: MCP_PROTOCOL_VERSION,
+            protocolVersion: negotiatedVersion,
             capabilities: {
               tools: { listChanged: false },
               resources: { subscribe: false, listChanged: false },
@@ -1805,6 +1830,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       responseHeaders['Mcp-Session-Id'] = createdSessionId;
     } else if (existingSession) {
       responseHeaders['Mcp-Session-Id'] = existingSession.sessionId;
+    }
+    if (activeSession?.protocolVersion) {
+      responseHeaders['MCP-Protocol-Version'] = activeSession.protocolVersion;
     }
 
     if (responses.length === 0) {

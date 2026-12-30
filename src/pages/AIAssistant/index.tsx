@@ -147,6 +147,7 @@ export interface AIAssistantPageProps {
   isSurfaceActive?: boolean;
   onOpenSettings?: () => void;
   onOpenAISettings?: (presetId?: AIProviderPreset) => void;
+  onOpenExternalAgentHub?: () => void;
   onNavigateToPage?: (pageKey: string) => void;
   onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
   entryContext?: AIAssistantEntryContext | null;
@@ -260,6 +261,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   isSurfaceActive = true,
   onOpenSettings,
   onOpenAISettings,
+  onOpenExternalAgentHub,
   onNavigateToPage,
   onReturnToSource,
   entryContext = null,
@@ -1519,6 +1521,33 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 {`已了解你在「${sourceLabel}」的内容，可以直接记录、提问或发起整理。`}
               </p>
             ) : null}
+            {chatModelOptionsState.notConfigured ? (
+              <div
+                className="aiwb-startup__unconfigured-actions"
+                data-testid="ai-startup-unconfigured-actions"
+              >
+                <DSButton
+                  intent="themed"
+                  mode="primary"
+                  size="sm"
+                  icon="settings"
+                  onClick={() => (onOpenAISettings ? onOpenAISettings() : onOpenSettings?.())}
+                >
+                  配置内置 AI
+                </DSButton>
+                {onOpenExternalAgentHub ? (
+                  <DSButton
+                    intent="solid"
+                    mode="outlined"
+                    size="sm"
+                    icon="external-link"
+                    onClick={onOpenExternalAgentHub}
+                  >
+                    一键连接外部 AI（Claude / Codex 等）
+                  </DSButton>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         )}
         startupSuggestions={(
@@ -1633,6 +1662,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             modelProviderLabel={providerPreset?.label}
             providerPreset={providerPresetId}
             onOpenAISettings={onOpenAISettings}
+            onOpenExternalAgentHub={onOpenExternalAgentHub}
             reasoningEffort={sessionStore.chatReasoningEffort}
             replyLength={sessionStore.chatReplyLength}
             toolState={sessionStore.chatToolState}

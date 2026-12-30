@@ -3,6 +3,7 @@ import {
   EXTERNAL_CLIENT_META,
   type BridgeScope,
   type ExternalClientId,
+  type ExternalRuntimeMode,
   type GeneratedClientConfigSnippet,
   type McpToolDomainGroup,
 } from '../../src/shared/externalAgentTypes';
@@ -15,6 +16,9 @@ export interface GenerateClientConfigOptions {
   allowExport?: boolean;
   group?: McpToolDomainGroup;
   command?: string;
+  env?: Record<string, string>;
+  runtimeMode?: ExternalRuntimeMode;
+  platform?: NodeJS.Platform;
   cliEntryPath?: string;
   bridgeUrl?: string;
   bearerToken?: string;
@@ -127,12 +131,19 @@ const buildHttpEndpointUrl = (
   return { httpUrl: parsed.toString(), usesPortPlaceholder: false };
 };
 
-const quoteShellPreviewToken = (token: string): string => {
+const quoteShellPreviewToken = (
+  token: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
   if (token.length === 0) {
     return '""';
   }
   if (!/[\s"'`$&|;<>(){}[\]*?~!^#]/.test(token)) {
     return token;
+  }
+  if (platform === 'win32') {
+    const escaped = token.replace(/"/g, '\\"');
+    return `"${escaped}"`;
   }
   const escaped = token
     .replace(/\\/g, '\\\\')
@@ -142,6 +153,38 @@ const quoteShellPreviewToken = (token: string): string => {
   return `"${escaped}"`;
 };
 
+const buildTerminalCommand = (params: {
+  clientId: ExternalClientId;
+  transport: 'stdio' | 'http';
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  platform: NodeJS.Platform;
+}): string | undefined => {
+  if (params.transport !== 'stdio') {
+    return undefined;
+  }
+  const envEntries = Object.entries(params.env);
+  const quotedCmd = quoteShellPreviewToken(params.command, params.platform);
+  const quotedArgs = params.args.map((arg) => quoteShellPreviewToken(arg, params.platform));
+
+  if (params.clientId === 'codex') {
+    const envFlags = envEntries.flatMap(([k, v]) => [
+      '--env',
+      `${k}=${quoteShellPreviewToken(v, params.platform)}`,
+    ]);
+    return ['codex', 'mcp', 'add', 'lifemanager', ...envFlags, '--', quotedCmd, ...quotedArgs].join(' ');
+  }
+  if (params.clientId === 'claude') {
+    const envFlags = envEntries.flatMap(([k, v]) => [
+      '-e',
+      `${k}=${quoteShellPreviewToken(v, params.platform)}`,
+    ]);
+    return ['claude', 'mcp', 'add', 'lifemanager', '-s', 'user', ...envFlags, '--', quotedCmd, ...quotedArgs].join(' ');
+  }
+  return undefined;
+};
+
 const buildNotesForClient = (
   clientId: ExternalClientId,
   transport: 'stdio' | 'http',
@@ -149,6 +192,7 @@ const buildNotesForClient = (
   group: McpToolDomainGroup,
   usesPortPlaceholder: boolean,
   allowExport?: boolean,
+  runtimeMode?: ExternalRuntimeMode,
 ): string[] => {
   const meta = EXTERNAL_CLIENT_META[clientId];
   const scopeLabel =
@@ -160,13 +204,27 @@ const buildNotesForClient = (
   const notes = [
     `目标位置：${meta.targetPathHint}`,
     `当前权限预设：${scopeLabel}，工具分组：${group}`,
-    allowExport === true
-      ? '总结图导出权限：仍需在应用内「外部桌面 AI 协同中心」为该客户端开启「允许导出总结图」开关，导图仅写入受管导出目录且不锁定桌面端。'
+    runtimeMode === 'electron_node'
+      ? '运行环境：使用青竹自带运行时，无需另外安装 Node.js。'
       : '总结图导出由独立开关控制（默认关闭）；如需允许导出总结图，请在应用内「外部桌面 AI 协同中心」单独开启「允许导出总结图」，该权限与数据库写权限互不影响。',
+  ];
+  if (runtimeMode === 'electron_node') {
+    notes.push(
+      allowExport === true
+        ? '总结图导出权限：仍需在应用内「外部桌面 AI 协同中心」为该客户端开启「允许导出总结图」开关，导图仅写入受管导出目录且不锁定桌面端。'
+        : '总结图导出由独立开关控制（默认关闭）；如需允许导出总结图，请在应用内「外部桌面 AI 协同中心」单独开启「允许导出总结图」，该权限与数据库写权限互不影响。',
+    );
+  } else if (allowExport === true) {
+    notes[2] =
+      '总结图导出权限：仍需在应用内「外部桌面 AI 协同中心」为该客户端开启「允许导出总结图」开关，导图仅写入受管导出目录且不锁定桌面端。';
+  }
+  notes.push(
     scope !== 'write_r2_trusted_snapshot' || allowExport === false
       ? `客户端权限上限：当前配置已写入客户端上限（--scope ${scope}${allowExport === false ? ' --allow-export=false' : ''}）；后续在「外部桌面 AI 协同中心」调高权限不会突破此配置上限，如需放开需重新生成并替换客户端配置，而调低或关闭权限会实时生效。`
-      : '客户端权限上限：当前配置已覆盖完整写作与导图能力，后续可在「外部桌面 AI 协同中心」直接实时收紧或放开权限，无需重新生成配置。',
-  ];
+      : allowExport === undefined
+        ? '客户端权限上限：写入范围已放开为可信快照写上限，导图权限未在配置中写死（默认关闭），后续可在「外部桌面 AI 协同中心」实时开关权限，无需重新生成配置。'
+        : '客户端权限上限：当前配置已覆盖完整写作与导图能力，后续可在「外部桌面 AI 协同中心」直接实时收紧或放开权限，无需重新生成配置。',
+  );
   if (transport === 'stdio') {
     notes.push('桌面端关闭时会自动按需拉起无窗口后台服务，空闲后自动退出。');
   } else {
@@ -176,7 +234,7 @@ const buildNotesForClient = (
     }
   }
   if (clientId === 'claude') {
-    notes.push('Claude Code 项目级接入可将同一份 mcpServers 写入项目根目录 .mcp.json。');
+    notes.push('Claude Code 全局配置位于 ~/.claude.json；如需仅在单个项目内启用，也可将 mcpServers 写入项目根目录 .mcp.json。');
   }
   if (clientId === 'zcode') {
     notes.push(
@@ -301,11 +359,19 @@ export const generateClientConfig = (
   }
 
   const meta = EXTERNAL_CLIENT_META[clientId];
+  const targetPlatform = options.platform ?? process.platform;
   const command = options.command?.trim() || 'node';
   const cliEntryPath =
     options.cliEntryPath?.trim() || resolveCliEntryPath(import.meta.url);
   const args = buildStdioArgs(cliEntryPath, clientId, scope, group, options.allowExport);
   const env: Record<string, string> = {};
+  if (options.env) {
+    for (const [k, v] of Object.entries(options.env)) {
+      if (k.trim() && typeof v === 'string') {
+        env[k.trim()] = v;
+      }
+    }
+  }
   if (options.userDataDir?.trim()) {
     env.LM_USER_DATA_DIR = options.userDataDir.trim();
   }
@@ -328,8 +394,16 @@ export const generateClientConfig = (
 
   const commandPreview =
     transport === 'stdio'
-      ? [command, ...args].map(quoteShellPreviewToken).join(' ')
+      ? [command, ...args].map((tok) => quoteShellPreviewToken(tok, targetPlatform)).join(' ')
       : httpUrl;
+  const terminalCommand = buildTerminalCommand({
+    clientId,
+    transport,
+    command,
+    args,
+    env,
+    platform: targetPlatform,
+  });
 
   return {
     clientId,
@@ -342,6 +416,8 @@ export const generateClientConfig = (
     targetPathHint: meta.targetPathHint,
     content,
     commandPreview,
+    ...(options.runtimeMode ? { runtimeMode: options.runtimeMode } : {}),
+    ...(terminalCommand ? { terminalCommand } : {}),
     notes: buildNotesForClient(
       clientId,
       transport,
@@ -349,6 +425,7 @@ export const generateClientConfig = (
       group,
       usesPortPlaceholder,
       options.allowExport,
+      options.runtimeMode,
     ),
   };
 };

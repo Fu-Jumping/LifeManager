@@ -1263,7 +1263,7 @@ describe('ExternalAgentHubModal', () => {
     });
   });
 
-  it('shows client ceiling hints for restricted vs full generated configs without widening requested permissions', async () => {
+  it('omits allowExport=false for default stdio generation while still surfacing scope ceiling and explicit legacy export ceilings', async () => {
     const policies = createPolicies();
     policies.claude = { ...policies.claude, enabled: true, scope: 'read', allowExport: false };
     policies.antigravity = {
@@ -1278,12 +1278,13 @@ describe('ExternalAgentHubModal', () => {
         clientId,
         displayName: clientId,
         scope: scopePreset ?? 'read',
-        allowExport: allowExport === true,
+        ...(allowExport !== undefined ? { allowExport } : {}),
         group: 'all',
         format: 'json',
         fileName: 'config.json',
         targetPathHint: '~/.config/mcp.json',
-        content: `{"client":"${clientId}","scope":"${scopePreset}","allowExport":${String(allowExport)}}`,
+        content: `{"client":"${clientId}","scope":"${scopePreset}"}`,
+        terminalCommand: clientId === 'claude' ? 'claude mcp add lifemanager -- node bin/lm.mjs' : undefined,
       }),
     );
 
@@ -1306,11 +1307,13 @@ describe('ExternalAgentHubModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Claude 生成并复制配置' }));
     await waitFor(() => {
       expect(generateConfigMock).toHaveBeenCalledWith(
-        expect.objectContaining({ clientId: 'claude', scopePreset: 'read', allowExport: false }),
+        expect.objectContaining({ clientId: 'claude', scopePreset: 'read', transport: 'stdio' }),
       );
     });
-    expect(screen.getByRole('note')).toHaveTextContent('权限上限提示：此配置已将客户端上限固定为「只读 · 禁止导图」');
-    expect(screen.getByText('禁止导图')).toBeInTheDocument();
+    expect(generateConfigMock.mock.calls[0]?.[0]).not.toHaveProperty('allowExport');
+    expect(screen.getByText('权限上限提示：此配置已将写入上限固定为「只读」，导图权限未在配置中写死，可在上方实时开关；调高写入权限需重新生成并替换配置。')).toBeInTheDocument();
+    expect(screen.getByText('导图开关实时生效')).toBeInTheDocument();
+    expect(screen.getByText('claude mcp add lifemanager -- node bin/lm.mjs')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Antigravity 生成并复制配置' }));
     await waitFor(() => {
@@ -1318,11 +1321,134 @@ describe('ExternalAgentHubModal', () => {
         expect.objectContaining({
           clientId: 'antigravity',
           scopePreset: 'write_r2_trusted_snapshot',
-          allowExport: true,
+          transport: 'stdio',
         }),
       );
     });
-    expect(screen.getByRole('note')).toHaveTextContent('无需重新生成配置');
+    expect(screen.getByText('权限上限提示：写入范围已放开为可信快照写，导图权限未在配置中写死，后续可直接在上方实时开关权限，无需重新生成配置。')).toBeInTheDocument();
+  });
+
+  it('supports client detection, preview confirmation install modal, and one-click diagnostics panel', async () => {
+    const detectClientsMock = vi.fn(async () => [
+      {
+        targetId: 'claude_code' as const,
+        clientId: 'claude' as const,
+        displayName: 'Claude Code',
+        shortName: 'Claude Code',
+        format: 'json' as const,
+        configPath: 'C:\\mock\\.claude.json',
+        configDir: 'C:\\mock',
+        configExists: true,
+        dirExists: true,
+        installed: true,
+        status: 'not_configured' as const,
+        statusLabel: '未配置',
+        statusDetail: '已找到配置文件，但尚未写入青竹接入配置',
+      },
+      {
+        targetId: 'claude_desktop' as const,
+        clientId: 'claude' as const,
+        displayName: 'Claude Desktop',
+        shortName: 'Claude Desktop',
+        format: 'json' as const,
+        configPath: 'C:\\mock\\AppData\\Roaming\\Claude\\claude_desktop_config.json',
+        configDir: 'C:\\mock\\AppData\\Roaming\\Claude',
+        configExists: false,
+        dirExists: false,
+        installed: false,
+        status: 'not_installed' as const,
+        statusLabel: '未检测到',
+        statusDetail: '暂未检测到客户端',
+      },
+    ]);
+    const previewInstallMock = vi.fn(async () => ({
+      targetId: 'claude_code' as const,
+      clientId: 'claude' as const,
+      displayName: 'Claude Code',
+      shortName: 'Claude Code',
+      format: 'json' as const,
+      configPath: 'C:\\mock\\.claude.json',
+      configDir: 'C:\\mock',
+      configExists: true,
+      action: 'merge' as const,
+      actionSummary: '保留现有配置并安全合并写入青竹接入项',
+      backupHint: '写入前会自动将原文件备份为 .claude.json.bak-时间戳',
+      scope: 'write_r2_trusted_snapshot' as const,
+      runtimeMode: 'electron_node' as const,
+      runtimeDetail: '使用青竹自带运行时，无需另外安装 Node.js',
+      snippetContent: '{"mcpServers":{"lifemanager":{}}}',
+      mergedPreview: '{"mcpServers":{"lifemanager":{}}}',
+      commandPreview: 'Qingzhu.exe lm.mjs mcp-stdio',
+      willAutoEnableClient: false,
+      notes: [],
+      canApply: true,
+    }));
+    const installConfigMock = vi.fn(async () => ({
+      ok: true,
+      targetId: 'claude_code' as const,
+      clientId: 'claude' as const,
+      configPath: 'C:\\mock\\.claude.json',
+      backupPath: 'C:\\mock\\.claude.json.bak-20261230-150000',
+      action: 'merge' as const,
+      enabledClient: false,
+      message: '已成功写入 Claude Code 配置',
+    }));
+    const runDiagnosticsMock = vi.fn(async () => ({
+      checkedAt: '2026-12-30T15:00:00.000Z',
+      ok: true,
+      overallStatus: 'pass' as const,
+      checks: [
+        { id: 'runtime' as const, label: '运行环境', status: 'pass' as const, summary: '青竹自带运行时就绪' },
+        { id: 'cli_bundle' as const, label: '命令行入口', status: 'pass' as const, summary: '入口文件存在' },
+        { id: 'bridge_health' as const, label: '本地桥接服务', status: 'pass' as const, summary: '在线（127.0.0.1:43120）' },
+        { id: 'mcp_handshake' as const, label: '外部连接握手', status: 'pass' as const, summary: '握手正常，共可用 20 个只读/受控工具' },
+        { id: 'client_configs' as const, label: '客户端配置', status: 'pass' as const, summary: '已就绪 1 个客户端配置' },
+      ],
+      runtime: {
+        mode: 'electron_node' as const,
+        command: 'Qingzhu.exe',
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+        cliEntryPath: 'bin/lm.mjs',
+        cliEntryExists: true,
+        executableExists: true,
+        detail: 'ok',
+      },
+      targets: [],
+    }));
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus()),
+        externalAgentListAuditBatches: vi.fn(async () => []),
+        externalAgentDetectClients: detectClientsMock,
+        externalAgentPreviewClientInstall: previewInstallMock,
+        externalAgentInstallClientConfig: installConfigMock,
+        externalAgentRunDiagnostics: runDiagnosticsMock,
+      },
+    });
+
+    render(<ExternalAgentHubModal open onClose={vi.fn()} initialTab="clients" />);
+    expect(await screen.findByTestId('external-agent-target-claude_code')).toBeInTheDocument();
+    expect(screen.getByTestId('external-agent-target-claude_desktop')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('external-agent-install-btn-claude_code'));
+    const confirmModal = await screen.findByTestId('external-agent-install-confirm-modal');
+    expect(confirmModal).toHaveTextContent('C:\\mock\\.claude.json');
+    expect(confirmModal).toHaveTextContent('使用青竹自带运行时');
+    expect(installConfigMock).not.toHaveBeenCalled();
+
+    fireEvent.click(within(confirmModal).getByTestId('external-agent-install-confirm-btn'));
+    await waitFor(() => {
+      expect(installConfigMock).toHaveBeenCalledWith('claude_code', {
+        scopePreset: 'write_r2_trusted_snapshot',
+      });
+    });
+
+    fireEvent.click(screen.getByTestId('external-agent-run-diagnostics-btn'));
+    const diagPanel = await screen.findByTestId('external-agent-diagnostics-panel');
+    expect(diagPanel).toHaveTextContent('外部连接握手');
+    expect(diagPanel).toHaveTextContent('握手正常，共可用 20 个只读/受控工具');
   });
 
   it('syncs dirty state before Hub audit undo and shows server conflict reason in modal', async () => {

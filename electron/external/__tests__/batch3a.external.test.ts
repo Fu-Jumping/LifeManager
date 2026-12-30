@@ -647,11 +647,23 @@ describe('Wave 3 Batch 3A — External Bridge, MCP, Lease, DryRun, Risk & Tray',
       const stdioSnippet = generateClientConfig({
         clientId: 'claude',
         transport: 'stdio',
+        platform: 'win32',
         command: 'C:\\Program Files\\nodejs\\node.exe',
         cliEntryPath: 'C:\\My App\\bin\\lm.mjs',
       });
-      expect(stdioSnippet.commandPreview).toContain('"C:\\\\Program Files\\\\nodejs\\\\node.exe"');
-      expect(stdioSnippet.commandPreview).toContain('"C:\\\\My App\\\\bin\\\\lm.mjs"');
+      expect(stdioSnippet.commandPreview).toContain('"C:\\Program Files\\nodejs\\node.exe"');
+      expect(stdioSnippet.commandPreview).toContain('"C:\\My App\\bin\\lm.mjs"');
+      expect(stdioSnippet.commandPreview).not.toContain('\\\\Program Files');
+
+      const posixSnippet = generateClientConfig({
+        clientId: 'claude',
+        transport: 'stdio',
+        platform: 'darwin',
+        command: '/Applications/My App/node',
+        cliEntryPath: '/Applications/My App/bin/lm.mjs',
+      });
+      expect(posixSnippet.commandPreview).toContain('"/Applications/My App/node"');
+      expect(posixSnippet.commandPreview).toContain('"/Applications/My App/bin/lm.mjs"');
     });
   });
 

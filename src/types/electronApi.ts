@@ -103,9 +103,14 @@ import type {
   BridgeClientPolicy,
   BridgeScope,
   DirtyRendererStateReport,
+  ExternalAgentDiagnosticsResult,
   ExternalAgentLeaseState,
   ExternalBridgeStatusSnapshot,
+  ExternalClientConfigTargetId,
+  ExternalClientDetectedTarget,
   ExternalClientId,
+  ExternalClientInstallPlan,
+  ExternalClientInstallResult,
   FocusDeferralItem,
   GeneratedClientConfigSnippet,
   McpToolDomainGroup,
@@ -759,6 +764,19 @@ export interface ElectronAPI {
   externalAgentGenerateClientConfig?: (
     options: ExternalAgentClientConfigOptions,
   ) => Promise<GeneratedClientConfigSnippet>;
+  externalAgentDetectClients?: () => Promise<ExternalClientDetectedTarget[]>;
+  externalAgentPreviewClientInstall?: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ) => Promise<ExternalClientInstallPlan>;
+  externalAgentInstallClientConfig?: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ) => Promise<ExternalClientInstallResult>;
+  externalAgentOpenClientConfigDir?: (
+    targetId: ExternalClientConfigTargetId,
+  ) => Promise<{ ok: boolean; path?: string; errorMessage?: string }>;
+  externalAgentRunDiagnostics?: () => Promise<ExternalAgentDiagnosticsResult>;
   externalAgentListAuditBatches?: (limit?: number) => Promise<BatchUndoRecord[]>;
   externalAgentUndoBatch?: (
     batchId: string,

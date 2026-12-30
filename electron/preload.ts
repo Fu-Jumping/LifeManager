@@ -113,9 +113,14 @@ import type {
   BridgeClientPolicy,
   BridgeScope,
   DirtyRendererStateReport,
+  ExternalAgentDiagnosticsResult,
   ExternalAgentLeaseState,
   ExternalBridgeStatusSnapshot,
+  ExternalClientConfigTargetId,
+  ExternalClientDetectedTarget,
   ExternalClientId,
+  ExternalClientInstallPlan,
+  ExternalClientInstallResult,
   FocusDeferralItem,
   GeneratedClientConfigSnippet,
   McpToolDomainGroup,
@@ -701,6 +706,24 @@ const mainElectronAPI: ElectronAPI = {
     options: ExternalAgentClientConfigOptions,
   ): Promise<GeneratedClientConfigSnippet> =>
     ipcRenderer.invoke('external-agent:generate-client-config', options),
+  externalAgentDetectClients: (): Promise<ExternalClientDetectedTarget[]> =>
+    ipcRenderer.invoke('external-agent:detect-clients'),
+  externalAgentPreviewClientInstall: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ): Promise<ExternalClientInstallPlan> =>
+    ipcRenderer.invoke('external-agent:preview-client-install', targetId, options),
+  externalAgentInstallClientConfig: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ): Promise<ExternalClientInstallResult> =>
+    ipcRenderer.invoke('external-agent:install-client-config', targetId, options),
+  externalAgentOpenClientConfigDir: (
+    targetId: ExternalClientConfigTargetId,
+  ): Promise<{ ok: boolean; path?: string; errorMessage?: string }> =>
+    ipcRenderer.invoke('external-agent:open-client-config-dir', targetId),
+  externalAgentRunDiagnostics: (): Promise<ExternalAgentDiagnosticsResult> =>
+    ipcRenderer.invoke('external-agent:run-diagnostics'),
   externalAgentListAuditBatches: (limit?: number): Promise<BatchUndoRecord[]> =>
     ipcRenderer.invoke('external-agent:list-audit-batches', limit),
   externalAgentUndoBatch: (

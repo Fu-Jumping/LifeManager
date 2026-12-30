@@ -311,4 +311,26 @@ describe('clientConfigs', () => {
     const fullNotes = (fullSnippet.notes ?? []).join('\n');
     expect(fullNotes).toContain('无需重新生成配置');
   });
+
+  it('supports env, Windows commandPreview without double-escaped backslashes, terminalCommand, and electron_node notes', () => {
+    const snippet = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'write_r2_trusted_snapshot',
+      command: 'C:\\Program Files\\Qingzhu\\Qingzhu.exe',
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      runtimeMode: 'electron_node',
+      platform: 'win32',
+      cliEntryPath: 'C:\\Program Files\\Qingzhu\\resources\\app.asar.unpacked\\bin\\lm.mjs',
+    });
+    expect(snippet.runtimeMode).toBe('electron_node');
+    expect(snippet.content).toContain('[mcp_servers.lifemanager.env]');
+    expect(snippet.content).toContain('ELECTRON_RUN_AS_NODE = "1"');
+    expect(snippet.commandPreview).toContain('"C:\\Program Files\\Qingzhu\\Qingzhu.exe"');
+    expect(snippet.commandPreview).not.toContain('\\\\Program Files');
+    expect(snippet.terminalCommand).toContain('codex mcp add lifemanager');
+    expect(snippet.terminalCommand).toContain('--env ELECTRON_RUN_AS_NODE=1');
+    expect((snippet.notes ?? []).join('\n')).toContain('无需另外安装 Node.js');
+    expect((snippet.notes ?? []).join('\n')).toContain('导图权限未在配置中写死');
+  });
 });

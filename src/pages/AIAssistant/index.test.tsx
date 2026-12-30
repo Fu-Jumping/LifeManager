@@ -1996,4 +1996,31 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     expect(sentInput?.attachedRefs).toBeUndefined();
     expect(screen.queryByTestId('ai-attached-refs')).not.toBeInTheDocument();
   });
+
+  it('shows built-in AI config and one-click external AI entry on startup when built-in AI is unconfigured', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    readSettingsSnapshotMock.mockResolvedValue({ general: {}, interface: {}, ai: {} });
+    readStatusMock.mockResolvedValue({ hasKey: false, storageMode: 'safe-storage' });
+    setupElectronApi(dbSnapshot);
+
+    const onOpenAISettings = vi.fn();
+    const onOpenExternalAgentHub = vi.fn();
+
+    render(
+      <AntdApp>
+        <AIAssistantPage
+          surfaceMode="workbench"
+          onOpenAISettings={onOpenAISettings}
+          onOpenExternalAgentHub={onOpenExternalAgentHub}
+        />
+      </AntdApp>,
+    );
+
+    const actions = await screen.findByTestId('ai-startup-unconfigured-actions');
+    fireEvent.click(within(actions).getByRole('button', { name: '配置内置 AI' }));
+    expect(onOpenAISettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(actions).getByRole('button', { name: /一键连接外部 AI/ }));
+    expect(onOpenExternalAgentHub).toHaveBeenCalledTimes(1);
+  });
 });

@@ -162,6 +162,7 @@ const NotesPage = lazyWithRetry(loadNotesPage);
 const ProjectCompanion = lazyWithRetry(loadProjectCompanionPage);
 const AIAssistantPage = lazyWithRetry(loadAIAssistantPage);
 const UserOptionsModal = lazyWithRetry(() => import('./components/UserOptionsModal'));
+const ExternalAgentHubModal = lazyWithRetry(() => import('./components/settings/ExternalAgentHubModal'));
 const AppMemoryCenterHost = lazyWithRetry(() => import('./components/AppMemoryCenterHost'));
 const SplashScreen = lazyWithRetry(() => import('./components/SplashScreen'));
 const UpdateNotification = lazyWithRetry(() => import('./components/UpdateNotification'));
@@ -861,6 +862,7 @@ const AppInner: React.FC = () => {
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
   const [userOptionsInitialTab, setUserOptionsInitialTab] = useState('profile');
   const [userOptionsInitialAiProviderPreset, setUserOptionsInitialAiProviderPreset] = useState<AIProviderPreset | undefined>(undefined);
+  const [isExternalAgentHubOpen, setIsExternalAgentHubOpen] = useState(false);
   const [isAppMemoryCenterOpen, setIsAppMemoryCenterOpen] = useState(false);
   const [healthInitialSection, setHealthInitialSection] = useState<'sleep' | 'diet' | undefined>(undefined);
   const [taskManagerInitialSelectedTaskId, setTaskManagerInitialSelectedTaskId] = useState<string | undefined>(undefined);
@@ -1980,6 +1982,17 @@ const AppInner: React.FC = () => {
     setIsUserOptionsVisible(true);
   }, [messageApi]);
 
+  const openExternalAgentHub = useCallback(() => {
+    if (isFocusLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-external-hub-blocked',
+        content: '专注锁定生效期间暂不允许修改外部协同设置，请先解除锁定',
+      });
+      return;
+    }
+    setIsExternalAgentHubOpen(true);
+  }, [messageApi]);
+
   const handleOpenHealthFromHome = (tab?: 'sleep' | 'diet') => {
     if (tab) {
       setHealthInitialSection(tab);
@@ -2655,6 +2668,7 @@ const AppInner: React.FC = () => {
           entryContext={aiWorkbenchEntry}
           onOpenSettings={() => openUserOptions('ai')}
           onOpenAISettings={(presetId) => openUserOptions('ai', presetId)}
+          onOpenExternalAgentHub={openExternalAgentHub}
           onReturnToSource={handleReturnFromAIAssistant}
           onNavigateToPage={handleNavigate}
         />
@@ -3241,6 +3255,33 @@ const AppInner: React.FC = () => {
           />
         </Suspense>
       </SectionErrorBoundary>
+      {isExternalAgentHubOpen ? (
+        <SectionErrorBoundary
+          resetKeys={[isExternalAgentHubOpen]}
+          onReset={resetLazyRetries}
+          title="外部协同中心暂时无法显示"
+          description="外部 AI 连接设置加载出错，点击重新加载试一下。"
+          style={{
+            position: 'fixed',
+            bottom: 24,
+            right: 24,
+            width: 360,
+            maxWidth: 'calc(100dvw - 32px)',
+            zIndex: 1300,
+          }}
+          onError={(error) => {
+            console.error('[LifeManager] 外部协同中心弹窗渲染异常：', error);
+          }}
+        >
+          <Suspense fallback={null}>
+            <ExternalAgentHubModal
+              open={isExternalAgentHubOpen}
+              onClose={() => setIsExternalAgentHubOpen(false)}
+              stackLevel={1}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      ) : null}
       {isAppMemoryCenterOpen ? (
         <SectionErrorBoundary
           resetKeys={[isAppMemoryCenterOpen]}
@@ -3361,6 +3402,10 @@ const AppInner: React.FC = () => {
               onOpenAISettings={(presetId) => {
                 handleCloseAIDrawer();
                 openUserOptions('ai', presetId);
+              }}
+              onOpenExternalAgentHub={() => {
+                handleCloseAIDrawer();
+                openExternalAgentHub();
               }}
               onReturnToSource={handleReturnFromAIAssistant}
               onNavigateToPage={(pageKey) => {
