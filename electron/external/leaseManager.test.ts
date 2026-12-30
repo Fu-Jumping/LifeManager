@@ -2015,6 +2015,11 @@ describe('external leaseManager', () => {
       expect(jrfUndo.errorCode).toBe('JOURNAL_RECONCILE_FAILED');
       expect(enqueueSpy).toHaveBeenCalledWith(preservedFocusItem.focusLog, preservedFocusItem.summary);
       expect(broadcastAllRefresh).toHaveBeenCalledTimes(1);
+      expect(broadcastAllRefresh).toHaveBeenCalledWith({
+        forceNotesReload: true,
+        forceJournalReload: true,
+        reason: 'external-undo',
+      });
       expect(onHubUpdated).toHaveBeenCalledTimes(1);
       expect(lm.getLeaseState().mode).toBe('idle');
 
@@ -2126,6 +2131,72 @@ describe('external leaseManager', () => {
       lm.dispose();
       leaseManager.dispose();
       store.close();
+    }
+  });
+
+  it('blocks non-forced undoBatch with POST_BATCH_CONFLICT when unsaved dirtySourceIds exist, without entering rolling_back or altering disk, and allows forced undo with forceReload broadcast', async () => {
+    const h = await createLeaseHarness();
+    try {
+      const initialTaskCount = h.store.data.tasks.length;
+      const beginRes = await h.leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '添加测试任务',
+      });
+      expect(beginRes.ok).toBe(true);
+      const execRes = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '批次任务' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: beginRes.batchId },
+      });
+      expect(execRes.ok).toBe(true);
+      const commitRes = await h.leaseManager.commitBatch(beginRes.batchId);
+      expect(commitRes.ok).toBe(true);
+      const committedTaskCount = h.store.data.tasks.length;
+      expect(committedTaskCount).toBe(initialTaskCount + 1);
+
+      const leaseModes: string[] = [];
+      const unsubscribe = h.leaseManager.subscribeLeaseState((state) => {
+        leaseModes.push(state.mode);
+      });
+
+      // 模拟用户在笔记编辑器有尚未保存的手工修改
+      h.leaseManager.reportDirtyState({
+        isDirty: true,
+        dirtySourceIds: ['notes-editor'],
+        updatedAt: new Date().toISOString(),
+      });
+
+      // 非强制撤销必须拦截为 POST_BATCH_CONFLICT，不进入 rolling_back，不修改数据
+      const blockedUndo = await h.leaseManager.undoBatch(beginRes.batchId);
+      expect(blockedUndo.ok).toBe(false);
+      expect(blockedUndo.conflict).toBe(true);
+      expect(blockedUndo.errorCode).toBe('POST_BATCH_CONFLICT');
+      expect(blockedUndo.errorMessage).toContain('本地笔记');
+      expect(blockedUndo.errorMessage).toContain('尚未保存');
+      expect(leaseModes).not.toContain('rolling_back');
+      expect(h.store.data.tasks.length).toBe(initialTaskCount + 1);
+      unsubscribe();
+
+      // 强制撤销允许覆盖未保存草稿并恢复快照，且广播带 forceNotesReload & forceJournalReload
+      h.broadcastAllRefresh.mockClear();
+      const forcedUndo = await h.leaseManager.undoBatch(beginRes.batchId, { force: true });
+      expect(forcedUndo.ok).toBe(true);
+      expect(h.store.data.tasks.length).toBe(initialTaskCount);
+      expect(h.broadcastAllRefresh).toHaveBeenCalledWith({
+        forceNotesReload: true,
+        forceJournalReload: true,
+        reason: 'external-undo',
+      });
+
+      // 已撤销批次即使仍存在脏标记也不应误报未保存草稿冲突
+      const repeatUndo = await h.leaseManager.undoBatch(beginRes.batchId);
+      expect(repeatUndo.ok).toBe(false);
+      expect(repeatUndo.conflict).not.toBe(true);
+      expect(repeatUndo.errorCode).not.toBe('POST_BATCH_CONFLICT');
+    } finally {
+      h.leaseManager.dispose();
+      h.store.close();
     }
   });
 });

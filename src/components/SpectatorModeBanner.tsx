@@ -7,8 +7,10 @@ import {
 } from '../shared/externalAgentTypes';
 import {
   getExternalAgentLeaseState,
+  runWithForceExternalUndoTransaction,
   setExternalAgentLeaseState,
   subscribeExternalAgentLeaseState,
+  syncDirtyRendererStateNow,
 } from '../services/externalAgentLeaseState';
 import { showGlobalToast } from '../services/globalToast';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
@@ -37,6 +39,18 @@ export interface SpectatorModeBannerProps {
   onFlushDeferredFocus?: () => void | Promise<void>;
   className?: string;
 }
+
+const resolveConflictModalMessage = (errorMessage?: string | null): string | null => {
+  const trimmed = errorMessage?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  // 仅向用户透传针对“尚未保存草稿”的友好冲突说明，避免服务端历史文案泄露 force: true 等内部参数。
+  if (trimmed.includes('尚未保存') && !/force\s*:/i.test(trimmed)) {
+    return toAppUserFriendlyError(trimmed, '') || null;
+  }
+  return null;
+};
 
 const isPostBatchConflict = (result: unknown): boolean =>
   Boolean(
@@ -102,6 +116,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
   >(null);
   const [pendingForceUndoBatchId, setPendingForceUndoBatchId] = useState<string | null>(null);
+  const [pendingForceUndoMessage, setPendingForceUndoMessage] = useState<string | null>(null);
   const [dismissedReceiptBatchId, setDismissedReceiptBatchId] = useState<string | null>(null);
   const busyActionRef = useRef<
     'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
@@ -154,6 +169,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
       }
       clearCancelConflictTimer();
       setPendingForceUndoBatchId(null);
+      setPendingForceUndoMessage(null);
       setDismissedReceiptBatchId(currentReceiptBatchId);
       onDismissRecentReceiptRef.current?.();
     };
@@ -204,6 +220,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     ) {
       clearCancelConflictTimer();
       setPendingForceUndoBatchId(null);
+      setPendingForceUndoMessage(null);
     }
   }, [activeState.batchId, activeState.mode, clearCancelConflictTimer, pendingForceUndoBatchId]);
 
@@ -263,6 +280,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     }
     const targetBatchId = effectiveRecentReceipt?.batchId ?? pendingForceUndoBatchId;
     setPendingForceUndoBatchId(null);
+    setPendingForceUndoMessage(null);
     onCancelForceUndo?.();
     clearCancelConflictTimer();
     if (!targetBatchId) {
@@ -292,21 +310,35 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
           : await onUndoRecentReceipt(batchId);
         if (!force && isPostBatchConflict(result)) {
           setPendingForceUndoBatchId(batchId);
+          setPendingForceUndoMessage(
+            resolveConflictModalMessage(
+              (result as ExternalAgentBatchOperationResult | undefined)?.errorMessage,
+            ),
+          );
           return;
         }
         if (force) {
           setPendingForceUndoBatchId(null);
+          setPendingForceUndoMessage(null);
         }
       } else {
-        const result = force
-          ? await window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true })
-          : await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+        let result;
+        if (force) {
+          result = await runWithForceExternalUndoTransaction(() =>
+            window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true }) ?? Promise.resolve(undefined),
+          );
+        } else {
+          await syncDirtyRendererStateNow();
+          result = await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+        }
         if (!force && isPostBatchConflict(result)) {
           setPendingForceUndoBatchId(batchId);
+          setPendingForceUndoMessage(resolveConflictModalMessage(result?.errorMessage));
           return;
         }
         if (force) {
           setPendingForceUndoBatchId(null);
+          setPendingForceUndoMessage(null);
         }
         if (result && !result.ok) {
           showGlobalToast({
@@ -323,6 +355,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     } catch (error) {
       if (force) {
         setPendingForceUndoBatchId(null);
+        setPendingForceUndoMessage(null);
       }
       if (!onUndoRecentReceipt) {
         showGlobalToast({
@@ -378,7 +411,8 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
       )}
     >
       <div style={{ lineHeight: 1.6 }}>
-        该批次完成后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+        {pendingForceUndoMessage
+          ?? '该批次完成后，本机数据、笔记或尚未保存的草稿已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。'}
       </div>
     </PaperModal>
   );

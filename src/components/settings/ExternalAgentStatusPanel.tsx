@@ -277,6 +277,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       clientId: selectedClient,
       transport: 'stdio',
       scopePreset: currentScope,
+      ...(hasKnownPolicy ? { allowExport: currentAllowExport } : {}),
       group: 'all',
     })
       .then((result) => {
@@ -302,7 +303,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     return () => {
       cancelled = true;
     };
-  }, [selectedClient, currentScope, configSnippets, statusSettled]);
+  }, [selectedClient, currentScope, currentAllowExport, hasKnownPolicy, configSnippets, statusSettled]);
 
   useEffect(() => () => {
     if (copyTimerRef.current) {
@@ -448,6 +449,12 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             >
               <code>{previewContent}</code>
             </pre>
+
+            {hasKnownPolicy && (currentScope !== 'write_r2_trusted_snapshot' || !currentAllowExport) ? (
+              <div className="external-agent-panel__status-text">
+                此配置会将客户端权限上限固定为当前设置，后续在协同中心调高权限需重新复制并替换配置；调低或关闭可实时生效。
+              </div>
+            ) : null}
 
             {copyError ? (
               <div role="alert" className="external-agent-panel__status-text external-agent-panel__status-text--error">

@@ -130,13 +130,35 @@ export interface LeaseManagerDeps {
     idleTimeoutMs: number;
     clientPolicies?: Record<ExternalClientId, BridgeClientPolicy>;
   };
-  broadcastAllRefresh?: () => Promise<void> | void;
+  broadcastAllRefresh?: (options?: {
+    forceNotesReload?: boolean;
+    forceJournalReload?: boolean;
+    reason?: string;
+  }) => Promise<void> | void;
   onLeaseChanged?: (state: ExternalAgentLeaseState) => void;
   onHubUpdated?: () => void;
   now?: () => string;
   nowMs?: () => number;
   createId?: () => string;
 }
+
+const DIRTY_SOURCE_LABELS: Record<string, string> = {
+  'notes-editor': '本地笔记',
+  'journal-library-editor': '日记库',
+  'daily-summary-journal': '今日记录',
+  'settings-center': '设置中心',
+  'weekly-review': '每周回顾',
+  'sleep-health': '睡眠记录',
+};
+
+const formatDirtySourceLabels = (ids: readonly string[]): string =>
+  ids
+    .map((id) => {
+      const normalized = id.trim();
+      return DIRTY_SOURCE_LABELS[normalized] ?? normalized;
+    })
+    .filter(Boolean)
+    .join('、');
 
 export type ExternalAgentLeaseManagerDeps = LeaseManagerDeps;
 
@@ -779,7 +801,11 @@ export const createExternalAgentLeaseManager = (
       dbRestored = revertRes.ok || revertRes.errorCode === 'JOURNAL_RECONCILE_FAILED';
       if (dbRestored) {
         try {
-          await deps.broadcastAllRefresh?.();
+          await deps.broadcastAllRefresh?.({
+            forceNotesReload: true,
+            forceJournalReload: true,
+            reason: 'external-rollback',
+          });
         } catch (refreshError) {
           console.warn('[LeaseManager] broadcastAllRefresh failed after rollback:', refreshError);
         }
@@ -1331,6 +1357,23 @@ export const createExternalAgentLeaseManager = (
         };
       }
 
+      const isRecordAlreadyNonUndoable = Boolean(
+        existingRecord
+        && (!existingRecord.undoAvailable
+          || existingRecord.status === 'undone'
+          || existingRecord.status === 'rolled_back'),
+      );
+      if (!options?.force && !isRecordAlreadyNonUndoable && dirtySourceIds.length > 0) {
+        const labels = formatDirtySourceLabels(dirtySourceIds);
+        return {
+          ok: false,
+          batchId,
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+          errorMessage: `检测到「${labels}」存在尚未保存的本地修改，继续撤销将覆盖这些未保存草稿并恢复到该批次执行前的状态。`,
+        };
+      }
+
       // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入或只读冲突。
       leaseState = {
         ...leaseState,
@@ -1362,7 +1405,11 @@ export const createExternalAgentLeaseManager = (
             }
           }
           try {
-            await deps.broadcastAllRefresh?.();
+            await deps.broadcastAllRefresh?.({
+              forceNotesReload: true,
+              forceJournalReload: true,
+              reason: 'external-undo',
+            });
           } catch (refreshError) {
             console.warn('[LeaseManager] broadcastAllRefresh failed after undo:', refreshError);
           }

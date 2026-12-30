@@ -969,5 +969,77 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
       clearRendererDirty('settings-center');
       expect(getDirtyRendererState().isDirty).toBe(false);
     });
+
+    it('syncs dirty state before non-forced undo, displays conflict errorMessage, and supports cancel vs forced undo transaction', async () => {
+      const reportDirtySpy = vi.fn(async () => undefined);
+      const undoBatchSpy = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          batchId: 'b-dirty',
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+          errorMessage: '检测到「本地笔记」存在尚未保存的本地修改，继续撤销将覆盖这些未保存草稿。',
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          batchId: 'b-dirty',
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+          errorMessage: '检测到「本地笔记」存在尚未保存的本地修改，继续撤销将覆盖这些未保存草稿。',
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          batchId: 'b-dirty',
+        });
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
+        externalAgentReportDirtyState: reportDirtySpy,
+        externalAgentUndoBatch: undoBatchSpy,
+      };
+
+      markRendererDirty('notes-editor', '本地笔记', 'inst-dirty');
+      reportDirtySpy.mockClear();
+
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({ mode: 'idle' })}
+          recentReceipt={{
+            batchId: 'b-dirty',
+            clientId: 'codex',
+            clientDisplayName: 'OpenAI Codex',
+            actionSummary: '追加笔记',
+            mutatedCount: 1,
+            completedAt: '2026-12-30T05:00:00.000Z',
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      const modal = await screen.findByTestId('spectator-banner-force-undo-modal');
+      expect(reportDirtySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ isDirty: true, dirtySourceIds: ['notes-editor'] }),
+      );
+      expect(modal).toHaveTextContent('检测到「本地笔记」存在尚未保存的本地修改');
+
+      // 取消不触发强制撤销
+      fireEvent.click(screen.getByRole('button', { name: '取消' }));
+      await waitFor(() => {
+        const closedOrClosing = screen.queryByTestId('spectator-banner-force-undo-modal');
+        expect(!closedOrClosing || closedOrClosing.classList.contains('paper-modal__shell--closing')).toBe(true);
+      });
+      expect(undoBatchSpy).toHaveBeenCalledTimes(1);
+
+      // 再次点击并选择覆盖并强制撤销
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      await waitFor(() => {
+        expect(undoBatchSpy).toHaveBeenCalledTimes(2);
+      });
+      fireEvent.click(screen.getByTestId('spectator-banner-force-undo-confirm'));
+      await waitFor(() => {
+        expect(undoBatchSpy).toHaveBeenLastCalledWith('b-dirty', { force: true });
+      });
+
+      clearRendererDirty('notes-editor', 'inst-dirty');
+    });
   });
 });

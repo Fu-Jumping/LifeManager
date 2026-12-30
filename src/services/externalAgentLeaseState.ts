@@ -37,9 +37,17 @@ const DIRTY_SOURCE_LABELS: Record<string, string> = {
 };
 
 let leaseState: ExternalAgentLeaseState = createInitialExternalAgentLeaseState();
+export interface ExternalForceUndoParticipant {
+  /** 在调用 externalAgentUndoBatch(batchId, { force: true }) 前调用：暂停未发出的防抖定时器并有界等待已在途写盘落定（不提前丢弃草稿）。 */
+  prepareBeforeForceUndo: () => Promise<void> | void;
+  /** 在 externalAgentUndoBatch(batchId, { force: true }) 结束后调用：成功时释放拦截态/兜底重载，失败时恢复被暂停的草稿防抖保存。 */
+  finishAfterForceUndo?: (succeeded: boolean) => Promise<void> | void;
+}
+
 const leaseListeners = new Set<(state: ExternalAgentLeaseState) => void>();
 const dirtySources = new Map<string, Map<string, string | undefined>>();
 const inflightRendererFlushes = new Map<string, Set<Promise<void>>>();
+const forceUndoParticipants = new Map<string, ExternalForceUndoParticipant>();
 let inflightQuitFlushUnsubscribe: (() => void) | null = null;
 
 const normalizeDirtyOwnerToken = (ownerToken?: string): string =>
@@ -292,6 +300,96 @@ export const getExternalAgentWriteBlockedMessage = (): string => {
 };
 
 /**
+ * 主动向主进程同步一次当前渲染层脏草稿状态并等待 IPC 送达，
+ * 避免键入后极短时间点击「一键撤销」时主进程尚未收到脏标记。
+ */
+export const syncDirtyRendererStateNow = async (): Promise<DirtyRendererStateReport> => {
+  const report = buildDirtyReport();
+  if (typeof window === 'undefined') {
+    return report;
+  }
+  try {
+    await window.electronAPI?.externalAgentReportDirtyState?.(report);
+  } catch {
+    // 忽略测试环境或非桌面端缺少 IPC 时的上报失败
+  }
+  return report;
+};
+
+/**
+ * 注册强制撤销事务参与者（各编辑器钩子），用于在强制撤销前暂停定时器并等待在途写盘完成，
+ * 并在撤销结束后清理或恢复草稿。
+ */
+export const registerExternalForceUndoParticipant = (
+  id: string,
+  participant: ExternalForceUndoParticipant,
+): (() => void) => {
+  const normalizedId = id.trim() || 'default';
+  forceUndoParticipants.set(normalizedId, participant);
+  return () => {
+    if (forceUndoParticipants.get(normalizedId) === participant) {
+      forceUndoParticipants.delete(normalizedId);
+    }
+  };
+};
+
+const awaitWithTimeout = async (promise: Promise<unknown>, timeoutMs: number): Promise<void> => {
+  if (timeoutMs <= 0) {
+    await promise;
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+};
+
+/**
+ * 包装一次“覆盖并强制撤销”操作：
+ * 1) 并行通知所有已注册编辑器暂停防抖定时器并有界等待在途写盘落定（含卸载在途写盘）；
+ * 2) 执行 action()（调用 externalAgentUndoBatch(batchId, { force: true })）；
+ * 3) 按 action() 返回结果通知各参与者成功收尾或失败恢复草稿。
+ */
+export const runWithForceExternalUndoTransaction = async <
+  T extends { ok?: boolean } | null | undefined,
+>(
+  action: () => Promise<T>,
+  timeoutMs = 5_000,
+): Promise<T> => {
+  const participants = Array.from(forceUndoParticipants.values());
+  const prepareTasks = participants.map((participant) =>
+    Promise.resolve()
+      .then(() => participant.prepareBeforeForceUndo())
+      .catch(() => undefined),
+  );
+  prepareTasks.push(waitForInflightRendererFlushes().catch(() => undefined));
+  await awaitWithTimeout(Promise.allSettled(prepareTasks), timeoutMs);
+
+  let succeeded = false;
+  try {
+    const result = await action();
+    succeeded = Boolean(result && result.ok === true);
+    return result;
+  } finally {
+    const finishTasks = participants.map((participant) =>
+      Promise.resolve()
+        .then(() => participant.finishAfterForceUndo?.(succeeded))
+        .catch(() => undefined),
+    );
+    await Promise.allSettled(finishTasks);
+  }
+};
+
+/**
  * 仅用于测试环境重置租约镜像与脏草稿追踪状态。
  */
 export const resetExternalAgentLeaseStateForTests = (): void => {
@@ -299,6 +397,7 @@ export const resetExternalAgentLeaseStateForTests = (): void => {
   dirtySources.clear();
   leaseListeners.clear();
   inflightRendererFlushes.clear();
+  forceUndoParticipants.clear();
   if (inflightQuitFlushUnsubscribe) {
     const unsubscribe = inflightQuitFlushUnsubscribe;
     inflightQuitFlushUnsubscribe = null;

@@ -225,6 +225,12 @@
   flex-wrap: wrap;
 }
 
+.external-agent-hub__preview-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lm-paper-text-secondary);
+}
+
 .external-agent-hub__kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));

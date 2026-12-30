@@ -11,7 +11,11 @@ import {
   type GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
-import { resolveDirtySourceLabel } from '../../services/externalAgentLeaseState';
+import {
+  resolveDirtySourceLabel,
+  runWithForceExternalUndoTransaction,
+  syncDirtyRendererStateNow,
+} from '../../services/externalAgentLeaseState';
 import {
   DSButton,
   DSGhostButton,
@@ -66,10 +70,16 @@ const HUB_TABS: Array<{
   },
 ];
 
+const SCOPE_LABELS: Record<BridgeScope, string> = {
+  read: '只读',
+  write_r1: '安全写',
+  write_r2_trusted_snapshot: '可信快照写',
+};
+
 const SCOPE_OPTIONS: Array<{ value: BridgeScope; label: string }> = [
-  { value: 'read', label: '只读' },
-  { value: 'write_r1', label: '安全写' },
-  { value: 'write_r2_trusted_snapshot', label: '可信快照写' },
+  { value: 'read', label: SCOPE_LABELS.read },
+  { value: 'write_r1', label: SCOPE_LABELS.write_r1 },
+  { value: 'write_r2_trusted_snapshot', label: SCOPE_LABELS.write_r2_trusted_snapshot },
 ];
 
 const COLLECTION_LABELS: Record<string, string> = {
@@ -152,6 +162,17 @@ type ExternalAgentUpdatePolicyFn = (
   patch: ExternalAgentPolicyPatch,
 ) => Promise<BridgeClientPolicy>;
 
+const resolveConflictModalMessage = (errorMessage?: string | null): string | null => {
+  const trimmed = errorMessage?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.includes('尚未保存') && !/force\s*:/i.test(trimmed)) {
+    return toAppUserFriendlyError(trimmed, '') || null;
+  }
+  return null;
+};
+
 const isPostBatchConflict = (
   result: { ok?: boolean; conflict?: boolean; errorCode?: string } | null | undefined,
 ): boolean => Boolean(result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'));
@@ -174,6 +195,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(() => new Set());
   const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [pendingForceUndoBatch, setPendingForceUndoBatch] = useState<BatchUndoRecord | null>(null);
+  const [pendingForceUndoMessage, setPendingForceUndoMessage] = useState<string | null>(null);
   const [pendingForceAbortOpen, setPendingForceAbortOpen] = useState(false);
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const busyActionsRef = useRef<Set<string>>(new Set());
@@ -600,12 +622,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     const seq = ++generateSeqRef.current;
     setBusyFlag(configKey, true);
     try {
+      const currentPolicy = status?.clientPolicies?.[clientId];
+      const requestedAllowExport = currentPolicy?.allowExport;
       let snippet: GeneratedClientConfigSnippet;
       try {
         snippet = await api.externalAgentGenerateClientConfig({
           clientId,
           transport: 'stdio',
           scopePreset: scope,
+          ...(requestedAllowExport !== undefined ? { allowExport: requestedAllowExport } : {}),
           group: 'all',
         });
         if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
@@ -619,9 +644,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         return;
       }
 
-      const isClientDisabled = status?.clientPolicies?.[clientId]?.enabled === false;
+      const isClientDisabled = currentPolicy?.enabled === false;
       const disabledHint = isClientDisabled
         ? '（提示：该客户端当前已停用，请先打开右侧开关再接入）'
+        : '';
+      const effectiveAllowExport = snippet.allowExport ?? requestedAllowExport === true;
+      const isRestrictedCeiling =
+        snippet.scope !== 'write_r2_trusted_snapshot' || !effectiveAllowExport;
+      const ceilingHint = isRestrictedCeiling
+        ? `（当前配置上限为「${SCOPE_LABELS[snippet.scope]} · ${effectiveAllowExport ? '允许导图' : '禁止导图'}」，后续调高需重新生成）`
         : '';
 
       try {
@@ -629,13 +660,13 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
         setFeedback({
           type: 'info',
-          text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}`,
+          text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}${ceilingHint}`,
         });
       } catch {
         if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
         setFeedback({
           type: 'error',
-          text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}`,
+          text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}${ceilingHint}`,
         });
       }
     } finally {
@@ -772,12 +803,19 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (!api?.externalAgentUndoBatch) return;
     setBusyFlag(undoKey, true);
     try {
-      const result = force
-        ? await api.externalAgentUndoBatch(batchId, { force: true })
-        : await api.externalAgentUndoBatch(batchId);
+      let result;
+      if (force) {
+        result = await runWithForceExternalUndoTransaction(() =>
+          api.externalAgentUndoBatch!(batchId, { force: true }),
+        );
+      } else {
+        await syncDirtyRendererStateNow();
+        result = await api.externalAgentUndoBatch(batchId);
+      }
       if (!mountedRef.current || !openRef.current) return;
       if (!force && isPostBatchConflict(result)) {
         const matchedBatch = batches.find((item) => item.batchId === batchId) ?? null;
+        setPendingForceUndoMessage(resolveConflictModalMessage(result.errorMessage));
         setPendingForceUndoBatch(
           matchedBatch ?? {
             batchId,
@@ -797,6 +835,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       }
       if (force) {
         setPendingForceUndoBatch(null);
+        setPendingForceUndoMessage(null);
       }
       if (result.ok && result.record) {
         setBatches((prev) =>
@@ -827,6 +866,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       if (!mountedRef.current || !openRef.current) return;
       if (force) {
         setPendingForceUndoBatch(null);
+        setPendingForceUndoMessage(null);
       }
       setFeedback({
         type: 'error',
@@ -1051,7 +1091,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
               })
             )}
 
-            {generatedSnippet ? (
+            {generatedSnippet ? (() => {
+              const snippetAllowExport =
+                generatedSnippet.allowExport
+                ?? status?.clientPolicies?.[generatedSnippet.clientId]?.allowExport === true;
+              const snippetScopeLabel = SCOPE_LABELS[generatedSnippet.scope];
+              const snippetExportLabel = snippetAllowExport ? '允许导图' : '禁止导图';
+              const isRestrictedCeiling =
+                generatedSnippet.scope !== 'write_r2_trusted_snapshot' || !snippetAllowExport;
+              return (
               <div ref={previewBoxRef} className="external-agent-hub__preview-box">
                 <div className="external-agent-hub__preview-header">
                   <div className="external-agent-hub__preview-header-meta">
@@ -1060,6 +1108,12 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                     </span>
                     <DSTag color="grey" size="sm">
                       {generatedSnippet.fileName}
+                    </DSTag>
+                    <DSTag color={generatedSnippet.scope === 'read' ? 'yellow' : 'blue'} size="sm">
+                      {snippetScopeLabel}
+                    </DSTag>
+                    <DSTag color={snippetAllowExport ? 'green' : 'grey'} size="sm">
+                      {snippetExportLabel}
                     </DSTag>
                   </div>
                   <DSGhostButton
@@ -1080,8 +1134,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   className="external-agent-panel__preview-input"
                   value={generatedSnippet.content}
                 />
+                <div className="external-agent-hub__preview-hint" role="note">
+                  {isRestrictedCeiling
+                    ? `权限上限提示：此配置已将客户端上限固定为「${snippetScopeLabel} · ${snippetExportLabel}」。后续在此页面调高权限不会突破此上限，如需放开写入或导图，请先调好上方权限再重新生成并替换客户端配置；调低或关闭权限会实时生效。`
+                    : '权限上限提示：此配置已包含完整客户端权限上限（可信快照写 · 允许导图），后续可直接在上方实时收紧或放开权限，无需重新生成配置。'}
+                </div>
               </div>
-            ) : null}
+              );
+            })() : null}
           </div>
         ) : null}
 
@@ -1312,6 +1372,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       onClose={() => {
         if (!isForceUndoing) {
           setPendingForceUndoBatch(null);
+          setPendingForceUndoMessage(null);
         }
       }}
       closeDisabled={isForceUndoing}
@@ -1331,7 +1392,10 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
               intent="solid"
               mode="outlined"
               disabled={isForceUndoing}
-              onClick={() => setPendingForceUndoBatch(null)}
+              onClick={() => {
+                setPendingForceUndoBatch(null);
+                setPendingForceUndoMessage(null);
+              }}
             >
               取消
             </DSButton>
@@ -1352,7 +1416,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     >
       <div className="external-agent-hub__list">
         <div className="external-agent-hub__batch-summary">
-          该批次提交之后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+          {pendingForceUndoMessage
+            ?? '该批次提交之后，本机数据、笔记或尚未保存的草稿已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。'}
         </div>
       </div>
     </PaperModal>

@@ -73,6 +73,7 @@ import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
   markRendererDirty,
+  registerExternalForceUndoParticipant,
   subscribeExternalAgentLeaseState,
   trackInflightRendererFlush,
 } from '../services/externalAgentLeaseState';
@@ -325,6 +326,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const journalForceReloadEpochRef = useRef(0);
+  const journalForceUndoInProgressRef = useRef(false);
   const flushJournalSaveRef = useRef<(options?: { suppressErrorToast?: boolean }) => Promise<void>>(async () => undefined);
   const scheduleJournalsUpdateRef = useRef<(journal: DailyJournal) => void>(() => undefined);
   const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
@@ -601,12 +604,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     journal: DailyJournal,
     options?: { createIfMissing?: boolean; forceOverwrite?: boolean },
   ) => {
+    const writeEpoch = journalForceReloadEpochRef.current;
     inFlightJournalSavesRef.current.set(journal.date, journal);
     const previous = journalSaveQueueRef.current.get(journal.date) ?? Promise.resolve();
 
     const task = previous
       .catch(() => undefined)
       .then(async () => {
+        if (writeEpoch !== journalForceReloadEpochRef.current) {
+          return { success: false, code: 'FORCE_RELOAD_ABORTED' };
+        }
         let saveSucceeded = false;
         let conflicted = false;
         try {
@@ -627,6 +634,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 : {}),
           });
 
+          if (writeEpoch !== journalForceReloadEpochRef.current) {
+            return result;
+          }
+
           if (!result.success) {
             if (result.code === 'JOURNAL_CONFLICT' && result.writeConflict) {
               conflicted = true;
@@ -642,7 +653,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 localContent: journal.lifeLog,
                 conflict: result.writeConflict,
               });
-              message.warning('今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+              if (!journalForceUndoInProgressRef.current) {
+                message.warning('今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+              }
               return result;
             }
             throw new Error(result.error || 'Failed to save journal entry');
@@ -664,7 +677,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
             inFlightJournalSavesRef.current.delete(journal.date);
           }
-          if (saveSucceeded && !conflicted) {
+          if (writeEpoch === journalForceReloadEpochRef.current && saveSucceeded && !conflicted) {
             clearRendererDirtyIfClean();
           }
         }
@@ -1449,11 +1462,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const entry: PendingJournalSaveEntry = { journal };
     entry.timer = setTimeout(async () => {
       try {
+        if (journalForceUndoInProgressRef.current) return;
         const currentEntry = pendingJournalSaveRef.current.get(journal.date);
         if (currentEntry !== entry) return;
         pendingJournalSaveRef.current.delete(journal.date);
         await persistJournalEntry(entry.journal);
       } catch (error) {
+        if (journalForceUndoInProgressRef.current) return;
         if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
           const stashed = stashConflictJournalDraftIfChanged(entry.journal);
           pendingJournalSaveRef.current.delete(journal.date);
@@ -1479,6 +1494,64 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     pendingJournalSaveRef.current.set(journal.date, entry);
   }, [clearRendererDirtyIfClean, message, persistJournalEntry, stashConflictJournalDraftIfChanged]);
   scheduleJournalsUpdateRef.current = scheduleJournalsUpdate;
+
+  useEffect(() => {
+    return registerExternalForceUndoParticipant('daily-summary-journal', {
+      prepareBeforeForceUndo: async () => {
+        journalForceUndoInProgressRef.current = true;
+        pendingJournalSaveRef.current.forEach((entry) => {
+          if (entry.timer) {
+            clearTimeout(entry.timer);
+            entry.timer = undefined;
+          }
+        });
+        const inflight = Array.from(journalSaveQueueRef.current.values());
+        if (inflight.length > 0) {
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              Promise.allSettled(inflight),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 4_000);
+              }),
+            ]);
+          } finally {
+            if (timer !== null) {
+              clearTimeout(timer);
+            }
+          }
+        }
+      },
+      finishAfterForceUndo: (succeeded) => {
+        journalForceUndoInProgressRef.current = false;
+        if (succeeded) {
+          journalForceReloadEpochRef.current += 1;
+          pendingJournalSaveRef.current.forEach((entry) => {
+            if (entry.timer) {
+              clearTimeout(entry.timer);
+            }
+          });
+          pendingJournalSaveRef.current.clear();
+          inFlightJournalSavesRef.current.clear();
+          Object.keys(readUnsavedJournalDrafts()).forEach((date) => {
+            removeUnsavedJournalDraft(date);
+          });
+          syncJournalWriteConflict(null);
+          clearRendererDirty('daily-summary-journal');
+          void fetchData();
+          return;
+        }
+        if (pendingJournalSaveRef.current.size > 0) {
+          markRendererDirty('daily-summary-journal', '今日记录');
+          pendingJournalSaveRef.current.forEach((entry) => {
+            if (!entry.timer) {
+              scheduleJournalsUpdateRef.current(entry.journal);
+            }
+          });
+        }
+      },
+    });
+  }, [fetchData, syncJournalWriteConflict]);
 
   const updateCurrentJournal = useCallback((
     patch: Partial<Pick<DailyJournal, 'lifeLog'>>,

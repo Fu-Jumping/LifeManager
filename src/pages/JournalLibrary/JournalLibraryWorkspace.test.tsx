@@ -9,6 +9,11 @@ import * as dbSnapshot from '../../services/dbSnapshot';
 import * as settingsSnapshot from '../../services/settingsSnapshot';
 import { DEFAULT_SETTINGS, mergeSettings } from '../../shared/settings';
 import { formatClockTimeByHourCycle, formatDate } from '../../utils/dateFormatting';
+import {
+  resetExternalAgentLeaseStateForTests,
+  runWithForceExternalUndoTransaction,
+  setExternalAgentLeaseState,
+} from '../../services/externalAgentLeaseState';
 
 const readDirMock = vi.fn();
 const readFileMock = vi.fn();
@@ -20,6 +25,13 @@ const revealMock = vi.fn();
 const upsertEntryMock = vi.fn();
 const getMetaMock = vi.fn();
 const updateMetaMock = vi.fn();
+let journalChangedCallback: ((payload?: { forceReload?: boolean; reason?: string }) => void) | undefined;
+const onChangedMock = vi.fn((cb: (payload?: { forceReload?: boolean; reason?: string }) => void) => {
+  journalChangedCallback = cb;
+  return () => {
+    journalChangedCallback = undefined;
+  };
+});
 
 const RealDate = Date;
 
@@ -40,6 +52,7 @@ vi.mock('../../services/journalLibrary', () => ({
     upsertEntry: upsertEntryMock,
     getMeta: getMetaMock,
     updateMeta: updateMetaMock,
+    onChanged: onChangedMock,
   }),
 }));
 
@@ -1226,5 +1239,117 @@ describe('JournalLibraryWorkspace', () => {
     expect(activePathEl).toHaveAttribute('data-base-dir', 'C:\\Journals\\2026\\2026-03');
     expect(activePathEl).toHaveAttribute('data-root-dir', 'C:\\Journals');
     expect(activePathEl).toHaveAttribute('data-require-root-dir', 'true');
+  });
+
+  it('does not let rolling_back->idle preempt journal forceReload and coordinates in-flight save during force undo', async () => {
+    resetExternalAgentLeaseStateForTests();
+    journalChangedCallback = undefined;
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\Journals',
+      data: treeData,
+    });
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: '批次后日记',
+      sha256: 'j-sha-2',
+      updatedAt: '2026-03-18T12:00:00.000Z',
+    });
+
+    let resolveWrite!: (res: { success: boolean; code?: string; error?: string }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWrite = resolve;
+      }),
+    );
+
+    renderWorkspace();
+    await clickOpenToday();
+
+    const editor = await screen.findByRole('textbox', { name: 'journal-editor' });
+    expect(editor).toHaveValue('批次后日记');
+
+    // 触发修改并等待防抖进入 saving 在途态
+    fireEvent.change(editor, { target: { value: '未保存手工补记' } });
+    await waitFor(() => {
+      expect(writeFileMock).toHaveBeenCalledTimes(1);
+    });
+
+    const events: string[] = [];
+    let resolveReloadTree!: (res: { success: boolean; rootPath: string; data: typeof treeData }) => void;
+    readDirMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveReloadTree = resolve;
+      }),
+    );
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: '批次前日记',
+      sha256: 'j-sha-1',
+      updatedAt: '2026-03-18T11:00:00.000Z',
+    });
+
+    const txPromise = runWithForceExternalUndoTransaction(async () => {
+      events.push('undo-invoked');
+      setExternalAgentLeaseState({
+        mode: 'rolling_back',
+        leaseId: null,
+        batchId: 'jb-1',
+        clientId: 'codex',
+        clientDisplayName: 'OpenAI Codex',
+        currentActionSummary: '撤销中',
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+      journalChangedCallback?.({ forceReload: true, reason: 'external-undo' });
+      // 紧跟非强制刷新与 rolling_back -> idle
+      journalChangedCallback?.();
+      setExternalAgentLeaseState({
+        mode: 'idle',
+        leaseId: null,
+        batchId: null,
+        clientId: null,
+        clientDisplayName: null,
+        currentActionSummary: null,
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+      return { ok: true };
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(events).toEqual([]);
+
+    await act(async () => {
+      events.push('write-resolved');
+      resolveWrite({ success: false, code: 'EXTERNAL_WRITE_LEASE_ACTIVE', error: 'locked' });
+      await txPromise;
+      await Promise.resolve();
+      resolveReloadTree({
+        success: true,
+        rootPath: 'C:\\Journals',
+        data: treeData,
+      });
+      await Promise.resolve();
+    });
+
+    expect(events).toEqual(['write-resolved', 'undo-invoked']);
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('批次前日记');
+    });
+    expect(writeFileMock).toHaveBeenCalledTimes(1);
+    resetExternalAgentLeaseStateForTests();
   });
 });

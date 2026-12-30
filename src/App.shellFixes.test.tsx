@@ -1132,6 +1132,9 @@ describe('App shell bug fixes', () => {
     });
 
     fireEvent.click(await screen.findByTestId('spectator-banner-undo-receipt'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(1);
+    });
     const timerCountBeforeUnmount = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 5_000).length;
 
     unmount();
@@ -1252,6 +1255,9 @@ describe('App shell bug fixes', () => {
 
     // 1) Non-force undo triggers rolling_back for same batchId, then resolves with POST_BATCH_CONFLICT
     fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(1);
+    });
     act(() => {
       leaseCallback?.(buildLease({ mode: 'rolling_back', batchId: 'batch-ui01', clientId: 'codex' }));
     });
@@ -1274,6 +1280,9 @@ describe('App shell bug fixes', () => {
 
     // 2) Forced undo triggers rolling_back then fails with non-conflict error -> receipt restored
     fireEvent.click(screen.getByTestId('spectator-banner-force-undo-confirm'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(2);
+    });
     act(() => {
       leaseCallback?.(buildLease({ mode: 'rolling_back', batchId: 'batch-ui01', clientId: 'codex' }));
     });

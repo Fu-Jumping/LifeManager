@@ -22,7 +22,9 @@ import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
 import {
   getExternalAgentLeaseState,
   isExternalAgentWriteBlocked,
+  runWithForceExternalUndoTransaction,
   setExternalAgentLeaseState,
+  syncDirtyRendererStateNow,
 } from './services/externalAgentLeaseState';
 import { hasVisibleOverlay } from './utils/overlayVisibility';
 import {
@@ -2464,9 +2466,15 @@ const AppInner: React.FC = () => {
       }
     };
     try {
-      const result = options?.force
-        ? await window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true })
-        : await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      let result;
+      if (options?.force) {
+        result = await runWithForceExternalUndoTransaction(() =>
+          window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true }) ?? Promise.resolve(undefined),
+        );
+      } else {
+        await syncDirtyRendererStateNow();
+        result = await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      }
       if (!result) {
         restoreReceiptIfStillActive(true);
         void messageApi.error('整批撤销暂不可用，请稍后重试。');

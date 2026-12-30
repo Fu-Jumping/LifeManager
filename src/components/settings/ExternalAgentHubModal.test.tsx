@@ -1262,4 +1262,106 @@ describe('ExternalAgentHubModal', () => {
       await Promise.resolve();
     });
   });
+
+  it('shows client ceiling hints for restricted vs full generated configs without widening requested permissions', async () => {
+    const policies = createPolicies();
+    policies.claude = { ...policies.claude, enabled: true, scope: 'read', allowExport: false };
+    policies.antigravity = {
+      ...policies.antigravity,
+      enabled: true,
+      scope: 'write_r2_trusted_snapshot',
+      allowExport: true,
+    };
+
+    const generateConfigMock = vi.fn(
+      async ({ clientId, scopePreset, allowExport }): Promise<GeneratedClientConfigSnippet> => ({
+        clientId,
+        displayName: clientId,
+        scope: scopePreset ?? 'read',
+        allowExport: allowExport === true,
+        group: 'all',
+        format: 'json',
+        fileName: 'config.json',
+        targetPathHint: '~/.config/mcp.json',
+        content: `{"client":"${clientId}","scope":"${scopePreset}","allowExport":${String(allowExport)}}`,
+      }),
+    );
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => undefined) },
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus({ clientPolicies: policies })),
+        externalAgentListAuditBatches: vi.fn(async () => []),
+        externalAgentGenerateClientConfig: generateConfigMock,
+      },
+    });
+
+    render(<ExternalAgentHubModal open onClose={vi.fn()} initialTab="clients" />);
+    await screen.findByText('Claude (Desktop / Code / Cowork)');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 生成并复制配置' }));
+    await waitFor(() => {
+      expect(generateConfigMock).toHaveBeenCalledWith(
+        expect.objectContaining({ clientId: 'claude', scopePreset: 'read', allowExport: false }),
+      );
+    });
+    expect(screen.getByRole('note')).toHaveTextContent('权限上限提示：此配置已将客户端上限固定为「只读 · 禁止导图」');
+    expect(screen.getByText('禁止导图')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity 生成并复制配置' }));
+    await waitFor(() => {
+      expect(generateConfigMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'antigravity',
+          scopePreset: 'write_r2_trusted_snapshot',
+          allowExport: true,
+        }),
+      );
+    });
+    expect(screen.getByRole('note')).toHaveTextContent('无需重新生成配置');
+  });
+
+  it('syncs dirty state before Hub audit undo and shows server conflict reason in modal', async () => {
+    const reportDirtySpy = vi.fn(async () => undefined);
+    const undoBatchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        batchId: 'batch-001',
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+        errorMessage: '检测到「本地笔记」存在尚未保存的本地修改，继续撤销将覆盖未保存草稿。',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        batchId: 'batch-001',
+      });
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus()),
+        externalAgentListAuditBatches: vi.fn(async () => createBatches()),
+        externalAgentReportDirtyState: reportDirtySpy,
+        externalAgentUndoBatch: undoBatchSpy,
+      },
+    });
+
+    render(<ExternalAgentHubModal open onClose={vi.fn()} initialTab="audit" />);
+    const undoButtons = await screen.findAllByRole('button', { name: '一键整批撤销' });
+    fireEvent.click(undoButtons[0]);
+
+    const modal = await screen.findByTestId('external-agent-force-undo-modal');
+    expect(reportDirtySpy).toHaveBeenCalledTimes(1);
+    expect(modal).toHaveTextContent('检测到「本地笔记」存在尚未保存的本地修改');
+
+    fireEvent.click(within(modal).getByTestId('external-agent-force-undo-confirm'));
+    await waitFor(() => {
+      expect(undoBatchSpy).toHaveBeenLastCalledWith('batch-001', { force: true });
+    });
+  });
 });

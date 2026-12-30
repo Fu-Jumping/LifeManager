@@ -293,5 +293,22 @@ describe('clientConfigs', () => {
     expect(JSON.parse(claudeDeny.content).mcpServers.lifemanager.args).toContain(
       '--allow-export=false',
     );
+    const claudeDenyNotes = (claudeDeny.notes ?? []).join('\n');
+    expect(claudeDenyNotes).toContain('客户端权限上限');
+    expect(claudeDenyNotes).toContain('--scope read');
+    expect(claudeDenyNotes).toContain('--allow-export=false');
+    expect(claudeDenyNotes).toContain('重新生成并替换客户端配置');
+    expect(claudeDenyNotes).toContain('调低或关闭权限会实时生效');
+    expect(JSON.parse(claudeDeny.content).mcpServers.lifemanager.args).toContain('read');
+
+    const fullSnippet = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'write_r2_trusted_snapshot',
+      allowExport: true,
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    const fullNotes = (fullSnippet.notes ?? []).join('\n');
+    expect(fullNotes).toContain('无需重新生成配置');
   });
 });

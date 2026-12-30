@@ -468,4 +468,62 @@ describe('ExternalAgentStatusPanel', () => {
       expect(screen.getByText('权限：只读 · 可导出图')).toBeInTheDocument();
     });
   });
+
+  it('regenerates preview when allowExport changes and shows plain-text ceiling note without DSTag pills', async () => {
+    const policies = createClientPolicies();
+    policies.antigravity = { ...policies.antigravity, scope: 'read', allowExport: false };
+    const generateMock = vi.fn(async ({ clientId }: { clientId: ExternalClientId }) =>
+      createSnippet(clientId),
+    );
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus({ clientPolicies: policies })),
+        externalAgentGenerateClientConfig: generateMock,
+      },
+    });
+
+    const { container, rerender } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: policies })}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(generateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'antigravity',
+          scopePreset: 'read',
+          allowExport: false,
+        }),
+      );
+    });
+    expect(container.querySelector('.lm-ds-tag')).toBeNull();
+    expect(screen.getByText(/此配置会将客户端权限上限固定为当前设置/)).toBeInTheDocument();
+
+    const updatedPolicies = createClientPolicies();
+    updatedPolicies.antigravity = {
+      ...updatedPolicies.antigravity,
+      scope: 'write_r2_trusted_snapshot',
+      allowExport: true,
+    };
+    rerender(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: updatedPolicies })}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(generateMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          clientId: 'antigravity',
+          scopePreset: 'write_r2_trusted_snapshot',
+          allowExport: true,
+        }),
+      );
+    });
+    expect(screen.queryByText(/此配置会将客户端权限上限固定为当前设置/)).not.toBeInTheDocument();
+  });
 });

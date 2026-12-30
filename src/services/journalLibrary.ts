@@ -1,5 +1,6 @@
 import type { DailyJournal } from '../types';
 import type { JournalLibraryAPI, JournalUpsertPayload, JournalWriteOptions } from '../global';
+import type { NotesChangedEventPayload } from '../types/electronApi';
 import { isDevRuntime } from './devEnv';
 import {
   getExternalAgentWriteBlockedMessage,
@@ -92,9 +93,12 @@ const withSpectatorJournalGuard = (api: JournalLibraryAPI): JournalLibraryAPI =>
   saveConflictBackup: api.saveConflictBackup
     ? async (payload: { date: string; content: string; label?: string }) => api.saveConflictBackup!(payload)
     : undefined,
-  onChanged: (callback: () => void) => {
+  onChanged: (callback: (payload?: NotesChangedEventPayload) => void) => {
     const disposeNative = typeof api.onChanged === 'function' ? api.onChanged(callback) : undefined;
-    const handleEvent = () => callback();
+    const handleEvent = (event: Event) => {
+      const detail = (event as CustomEvent<NotesChangedEventPayload | undefined>).detail;
+      callback(detail);
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener(JOURNAL_LIBRARY_CHANGED_EVENT, handleEvent);
     }
@@ -198,7 +202,9 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
 /**
  * 订阅日记库文件镜像变更事件（同时桥接主进程 journal-library:changed 与本地刷新广播）。
  */
-export const subscribeJournalLibraryChanged = (callback: () => void): (() => void) => {
+export const subscribeJournalLibraryChanged = (
+  callback: (payload?: NotesChangedEventPayload) => void,
+): (() => void) => {
   const api = getJournalLibraryAPI();
   return api.onChanged ? api.onChanged(callback) : () => undefined;
 };

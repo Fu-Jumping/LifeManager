@@ -5,6 +5,7 @@ import {
   getDirtyRendererState,
   getInflightRendererFlushCount,
   resetExternalAgentLeaseStateForTests,
+  runWithForceExternalUndoTransaction,
   setExternalAgentLeaseState,
   waitForInflightRendererFlushes,
 } from '../../../services/externalAgentLeaseState';
@@ -1270,5 +1271,283 @@ describe('useFileSystem', () => {
     expect(result.current.isExternalLeaseLocked).toBe(false);
     expect(result.current.draftContent).toBe('after-lease');
     expect(result.current.persistedContent).toBe('after-lease');
+  });
+
+  it('preserves unsaved draft and saves cleanly when undo conflict is cancelled', async () => {
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\notes',
+      data: [
+        { key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' },
+      ],
+    });
+    readFileMock.mockResolvedValue({ success: true, content: 'line1\nline2', sha256: 'sha-2', mtimeMs: 200 });
+    writeFileMock.mockResolvedValue({ success: true, sha256: 'sha-3', mtimeMs: 300 } as unknown as { success: boolean });
+
+    const { result } = renderHook(() => useFileSystem());
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'line1\nline2\nmanual');
+    });
+    expect(result.current.saveState).toBe('dirty');
+    expect(getDirtyRendererState().dirtySourceIds).toContain('notes-editor');
+
+    // 取消撤销不触发重载，防抖到期后手工修改正常保存
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(writeFileMock).toHaveBeenCalledTimes(1);
+    expect(writeFileMock).toHaveBeenCalledWith(
+      'C:\\notes\\a.md',
+      'line1\nline2\nmanual',
+      expect.objectContaining({ expectedSha256: 'sha-2' }),
+    );
+    expect(result.current.saveState).toBe('idle');
+    expect(result.current.draftContent).toBe('line1\nline2\nmanual');
+    expect(result.current.persistedContent).toBe('line1\nline2\nmanual');
+    expect(getDirtyRendererState().dirtySourceIds).not.toContain('notes-editor');
+  });
+
+  it('does not let non-forced notes:changed or rolling_back->idle preempt an in-flight forceReload', async () => {
+    let changedListener: ((payload?: { forceReload?: boolean; reason?: string }) => void) | undefined;
+    (apiMock as unknown as { onChanged?: (cb: (payload?: { forceReload?: boolean; reason?: string }) => void) => () => void }).onChanged = (cb) => {
+      changedListener = cb;
+      return () => {
+        changedListener = undefined;
+      };
+    };
+
+    try {
+      let resolveForceTree!: (value: { success: boolean; rootPath: string; data: Array<Record<string, unknown>> }) => void;
+      let resolveForceRead!: (value: { success: boolean; content: string; sha256: string; mtimeMs: number }) => void;
+
+      readDirMock.mockResolvedValue({
+        success: true,
+        rootPath: 'C:\\notes',
+        data: [{ key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' }],
+      });
+      readFileMock.mockResolvedValue({ success: true, content: 'line1\nline2', sha256: 'sha-2', mtimeMs: 200 });
+
+      const { result } = renderHook(() => useFileSystem());
+      await act(async () => {
+        await result.current.openFile('C:\\notes\\a.md');
+      });
+
+      act(() => {
+        result.current.updateDraft('C:\\notes\\a.md', 'line1\nline2\nmanual');
+      });
+      expect(result.current.saveState).toBe('dirty');
+
+      readDirMock.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveForceTree = resolve;
+        }),
+      );
+      readFileMock.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveForceRead = resolve;
+        }),
+      );
+
+      act(() => {
+        setExternalAgentLeaseState({
+          mode: 'rolling_back',
+          leaseId: null,
+          batchId: 'b-undo',
+          clientId: 'codex',
+          clientDisplayName: 'OpenAI Codex',
+          currentActionSummary: '撤销中',
+          startedAt: null,
+          lastHeartbeatAt: null,
+          expiresAt: null,
+          readCountActive: 0,
+          deferredFocusCount: 0,
+          deferredFocusItems: [],
+          dirtySourceIds: [],
+          lastError: null,
+        });
+        changedListener?.({ forceReload: true, reason: 'external-undo' });
+        // 模拟无参刷新和 rolling_back -> idle 紧随其后抢占
+        changedListener?.();
+        setExternalAgentLeaseState({
+          mode: 'idle',
+          leaseId: null,
+          batchId: null,
+          clientId: null,
+          clientDisplayName: null,
+          currentActionSummary: null,
+          startedAt: null,
+          lastHeartbeatAt: null,
+          expiresAt: null,
+          readCountActive: 0,
+          deferredFocusCount: 0,
+          deferredFocusItems: [],
+          dirtySourceIds: [],
+          lastError: null,
+        });
+      });
+
+      await act(async () => {
+        resolveForceTree({
+          success: true,
+          rootPath: 'C:\\notes',
+          data: [{ key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' }],
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(typeof resolveForceRead).toBe('function');
+      await act(async () => {
+        resolveForceRead({ success: true, content: 'line1', sha256: 'sha-1', mtimeMs: 100 });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // 等待超过 320ms 防抖时间，确认没有任何延迟回写
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(writeFileMock).not.toHaveBeenCalled();
+      expect(result.current.draftContent).toBe('line1');
+      expect(result.current.persistedContent).toBe('line1');
+      expect(result.current.saveState).toBe('idle');
+      expect(getDirtyRendererState().dirtySourceIds).not.toContain('notes-editor');
+    } finally {
+      delete (apiMock as unknown as { onChanged?: unknown }).onChanged;
+    }
+  });
+
+  it('coordinates force undo with in-flight autosave, ignores stale write results after forceReload, and resumes draft if force undo fails', async () => {
+    let changedListener: ((payload?: { forceReload?: boolean; reason?: string }) => void) | undefined;
+    (apiMock as unknown as { onChanged?: (cb: (payload?: { forceReload?: boolean; reason?: string }) => void) => () => void }).onChanged = (cb) => {
+      changedListener = cb;
+      return () => {
+        changedListener = undefined;
+      };
+    };
+
+    try {
+      readDirMock.mockResolvedValue({
+        success: true,
+        rootPath: 'C:\\notes',
+        data: [{ key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' }],
+      });
+      readFileMock.mockResolvedValue({ success: true, content: 'line1\nline2', sha256: 'sha-2', mtimeMs: 200 });
+
+      const { result } = renderHook(() => useFileSystem());
+      await act(async () => {
+        await result.current.openFile('C:\\notes\\a.md');
+      });
+
+      // 子场景 A：在途写盘期间发起强制撤销 -> 必须等待写盘落定后再执行 undo，并重载回批次前内容
+      let resolveInflightWrite!: (res: { success: boolean; code?: string; error?: string; mtimeMs?: number }) => void;
+      writeFileMock.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveInflightWrite = resolve;
+        }),
+      );
+
+      act(() => {
+        result.current.updateDraft('C:\\notes\\a.md', 'line1\nline2\nmanual');
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+      expect(result.current.saveState).toBe('saving');
+
+      const events: string[] = [];
+      let txPromise!: Promise<{ ok: boolean }>;
+      act(() => {
+        txPromise = runWithForceExternalUndoTransaction(async () => {
+          events.push('undo-invoked');
+          readFileMock.mockResolvedValueOnce({ success: true, content: 'line1', sha256: 'sha-1', mtimeMs: 100 });
+          changedListener?.({ forceReload: true, reason: 'external-undo' });
+          return { ok: true };
+        });
+      });
+
+      await Promise.resolve();
+      expect(events).toEqual([]);
+
+      await act(async () => {
+        events.push('write-resolved');
+        resolveInflightWrite({ success: false, code: 'EXTERNAL_WRITE_LEASE_ACTIVE', error: 'locked' });
+        await txPromise;
+        await Promise.resolve();
+      });
+      expect(events).toEqual(['write-resolved', 'undo-invoked']);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(result.current.draftContent).toBe('line1');
+      expect(result.current.persistedContent).toBe('line1');
+      expect(result.current.saveState).toBe('idle');
+      expect(result.current.writeConflict).toBeNull();
+
+      // 子场景 B：强制撤销本身返回 ok: false -> 恢复暂停的草稿防抖保存且不丢稿
+      readFileMock.mockResolvedValueOnce({ success: true, content: 'line1', sha256: 'sha-1', mtimeMs: 100 });
+      writeFileMock.mockResolvedValueOnce({ success: true, sha256: 'sha-9', mtimeMs: 900 } as unknown as { success: boolean });
+      act(() => {
+        result.current.updateDraft('C:\\notes\\a.md', 'line1\nkeep-me');
+      });
+      await act(async () => {
+        const failedRes = await runWithForceExternalUndoTransaction(async () => ({ ok: false }));
+        expect(failedRes.ok).toBe(false);
+      });
+      expect(getDirtyRendererState().dirtySourceIds).toContain('notes-editor');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(writeFileMock).toHaveBeenLastCalledWith(
+        'C:\\notes\\a.md',
+        'line1\nkeep-me',
+        expect.anything(),
+      );
+      expect(result.current.saveState).toBe('idle');
+      expect(result.current.draftContent).toBe('line1\nkeep-me');
+
+      // 子场景 C：在途写盘晚于强制重载返回 NOTE_EXTERNAL_CONFLICT -> 被 forceReloadEpoch 忽略
+      let resolveLateWrite!: (res: { success: boolean; code?: string; error?: string; conflict?: Record<string, unknown> }) => void;
+      writeFileMock.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveLateWrite = resolve;
+        }),
+      );
+      act(() => {
+        result.current.updateDraft('C:\\notes\\a.md', 'line1\nkeep-me\nlate');
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+      expect(result.current.saveState).toBe('saving');
+
+      readFileMock.mockResolvedValueOnce({ success: true, content: 'line1', sha256: 'sha-1', mtimeMs: 100 });
+      await act(async () => {
+        changedListener?.({ forceReload: true, reason: 'external-undo' });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        resolveLateWrite({
+          success: false,
+          code: 'NOTE_EXTERNAL_CONFLICT',
+          error: 'conflict',
+          conflict: { latestContent: 'line1', latestMtimeMs: 100, backupPath: 'x.bak' },
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current.writeConflict).toBeNull();
+      expect(result.current.draftContent).toBe('line1');
+      expect(result.current.saveState).toBe('idle');
+      expect(getDirtyRendererState().dirtySourceIds).not.toContain('notes-editor');
+    } finally {
+      delete (apiMock as unknown as { onChanged?: unknown }).onChanged;
+    }
   });
 });

@@ -737,8 +737,12 @@ const broadcastNotesChanged = (payload?: { forceReload?: boolean; reason?: strin
   }
 };
 
-const broadcastJournalLibraryChanged = () => {
-  sendToMainRendererWindows('journal-library:changed');
+const broadcastJournalLibraryChanged = (payload?: { forceReload?: boolean; reason?: string }) => {
+  if (payload !== undefined) {
+    sendToMainRendererWindows('journal-library:changed', payload);
+  } else {
+    sendToMainRendererWindows('journal-library:changed');
+  }
 };
 
 const broadcastJournalMirrorConflicts = (conflicts: unknown[] | undefined) => {
@@ -747,7 +751,11 @@ const broadcastJournalMirrorConflicts = (conflicts: unknown[] | undefined) => {
   sendToMainRendererWindows('journal-library:mirror-conflicts', conflicts);
 };
 
-const broadcastAllRefresh = async (options?: { forceNotesReload?: boolean; reason?: string }) => {
+const broadcastAllRefresh = async (options?: {
+  forceNotesReload?: boolean;
+  forceJournalReload?: boolean;
+  reason?: string;
+}) => {
   broadcastAllDBCollections(null);
   broadcastNotesChanged(
     options?.forceNotesReload || options?.reason
@@ -757,7 +765,14 @@ const broadcastAllRefresh = async (options?: { forceNotesReload?: boolean; reaso
         }
       : undefined,
   );
-  broadcastJournalLibraryChanged();
+  broadcastJournalLibraryChanged(
+    options?.forceJournalReload || options?.reason
+      ? {
+          ...(options.forceJournalReload ? { forceReload: true } : {}),
+          ...(options.reason ? { reason: options.reason } : {}),
+        }
+      : undefined,
+  );
 };
 
 const buildExternalAgentTrayNotice = (state: ExternalAgentLeaseState): string | null => {
@@ -3746,7 +3761,11 @@ const setupExternalAgentRuntime = () => {
     getSqliteDatabase: getMainSqliteDatabase,
     getFtsRepo: getLiveFtsRepo,
     onRestored: async () => {
-      await broadcastAllRefresh({ forceNotesReload: true, reason: 'external-undo' });
+      await broadcastAllRefresh({
+        forceNotesReload: true,
+        forceJournalReload: true,
+        reason: 'external-undo',
+      });
     },
   });
 
@@ -5762,10 +5781,11 @@ if (acquiredSingleInstanceLock) {
           await purgeExternalUndoHistoryCompletely();
           await clearFocusDeferralTrayCompletely();
           resetStateAfterDatabaseChange();
-          if (result.notesRestored && mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('notes:changed', { forceReload: true, reason: 'backup-restore' });
-          }
-          await broadcastAllRefresh();
+          await broadcastAllRefresh({
+            forceNotesReload: Boolean(result.notesRestored),
+            forceJournalReload: true,
+            reason: 'backup-restore',
+          });
           return result;
         }, { kind: 'restore', flushDeferredFocusOnFinish: false });
       },

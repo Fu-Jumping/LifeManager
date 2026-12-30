@@ -865,8 +865,11 @@ const mainJournalLibraryAPI: JournalLibraryAPI = {
   getMeta: () => ipcRenderer.invoke('journal-library:get-meta'),
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) =>
     ipcRenderer.invoke('journal-library:update-meta', payload),
-  onChanged: (callback: () => void) => {
-    const listener = () => callback();
+  onChanged: (callback: (payload?: { forceReload?: boolean; reason?: string }) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload?: { forceReload?: boolean; reason?: string },
+    ) => callback(payload);
     ipcRenderer.on('journal-library:changed', listener);
     return () => ipcRenderer.removeListener('journal-library:changed', listener);
   },
