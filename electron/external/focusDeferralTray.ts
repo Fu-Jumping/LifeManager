@@ -17,6 +17,7 @@ export interface FocusDeferralTrayDeps {
 
 export interface FlushFocusDeferralResult {
   flushedCount: number;
+  flushedItems: FocusDeferralItem[];
   failedCount: number;
   remainingItems: FocusDeferralItem[];
   errors: Array<{ itemId: string; error: string }>;
@@ -40,6 +41,8 @@ interface QuarantinedFocusDeferralEntry {
   error: string;
   quarantinedAt: string;
 }
+
+const MAX_QUARANTINED_ENTRIES = 100;
 
 const cloneItem = <T>(value: T): T => structuredClone(value);
 
@@ -85,14 +88,16 @@ const loadPersistedQuarantine = (
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return parsed.filter(
-      (entry): entry is QuarantinedFocusDeferralEntry =>
-        Boolean(entry)
-        && typeof entry === 'object'
-        && Boolean((entry as QuarantinedFocusDeferralEntry).item)
-        && typeof (entry as QuarantinedFocusDeferralEntry).item === 'object'
-        && typeof (entry as QuarantinedFocusDeferralEntry).error === 'string',
-    );
+    return parsed
+      .filter(
+        (entry): entry is QuarantinedFocusDeferralEntry =>
+          Boolean(entry)
+          && typeof entry === 'object'
+          && Boolean((entry as QuarantinedFocusDeferralEntry).item)
+          && typeof (entry as QuarantinedFocusDeferralEntry).item === 'object'
+          && typeof (entry as QuarantinedFocusDeferralEntry).error === 'string',
+      )
+      .slice(-MAX_QUARANTINED_ENTRIES);
   } catch {
     return [];
   }
@@ -145,11 +150,16 @@ export const createFocusDeferralTray = (
   };
 
   const waitForPersistence = async (): Promise<boolean> => {
-    await persistChain;
+    let current: Promise<void>;
+    do {
+      current = persistChain;
+      await current;
+    } while (current !== persistChain);
     return lastPersistOk;
   };
 
   const removeDeferredItem = (itemId: string): void => {
+    failureCounts.delete(itemId);
     const prevLen = queue.length;
     queue = queue.filter((item) => item.id !== itemId);
     if (queue.length !== prevLen) {
@@ -159,6 +169,9 @@ export const createFocusDeferralTray = (
 
   const persistQuarantineBestEffort = (entry: QuarantinedFocusDeferralEntry) => {
     quarantinedEntries.push(entry);
+    while (quarantinedEntries.length > MAX_QUARANTINED_ENTRIES) {
+      quarantinedEntries.shift();
+    }
     if (!quarantinePath) {
       return;
     }
@@ -202,59 +215,70 @@ export const createFocusDeferralTray = (
     activeFlushPromise = (async (): Promise<FlushFocusDeferralResult> => {
       let flushedCount = 0;
       let failedCount = 0;
+      const flushedItems: FocusDeferralItem[] = [];
       const errors: Array<{ itemId: string; error: string }> = [];
 
-      while (queue.length > 0) {
-        const head = queue[0]!;
-        try {
-          await deps.persistFocusSession(cloneItem(head.focusLog));
-          failureCounts.delete(head.id);
-          const prevLen = queue.length;
-          queue = queue.filter((item) => item.id !== head.id);
-          if (queue.length !== prevLen) {
-            flushedCount += 1;
-            notifyChange();
-          } else {
-            // 若在落库途中被 clear() 清空且新入队了其他条目，按 ID 跳过删错，继续处理后续项
-            flushedCount += 1;
-          }
-        } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          failedCount += 1;
-          errors.push({
-            itemId: head.id,
-            error: errorMessage,
-          });
-          const nextFailures = (failureCounts.get(head.id) ?? 0) + 1;
-          failureCounts.set(head.id, nextFailures);
-          if (nextFailures < maxRetriesPerItem) {
-            // 保留失败项及后续顺序项，避免乱序或静默丢失
-            break;
-          }
-          // 连续失败达到阈值，移入隔离区并继续冲刷后续有效记录
-          failureCounts.delete(head.id);
-          queue = queue.filter((item) => item.id !== head.id);
-          const quarantinedItem = cloneItem(head);
-          console.error(
-            `[focusDeferralTray] 专注延后记录 ${head.id} 连续 ${nextFailures} 次入库失败，已隔离: ${errorMessage}`,
-          );
+      do {
+        while (queue.length > 0) {
+          const head = queue[0]!;
           try {
-            deps.onItemQuarantined?.(cloneItem(head), errorMessage);
-          } catch {
-            // Ignore quarantine hook failures
+            await deps.persistFocusSession(cloneItem(head.focusLog));
+            failureCounts.delete(head.id);
+            flushedItems.push(cloneItem(head));
+            const prevLen = queue.length;
+            queue = queue.filter((item) => item.id !== head.id);
+            if (queue.length !== prevLen) {
+              flushedCount += 1;
+              notifyChange();
+            } else {
+              // 若在落库途中被 clear() 清空且新入队了其他条目，按 ID 跳过删错，继续处理后续项
+              flushedCount += 1;
+            }
+          } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            failedCount += 1;
+            errors.push({
+              itemId: head.id,
+              error: errorMessage,
+            });
+            if (!queue.some((item) => item.id === head.id)) {
+              // 若失败途中已被移除或清空，不再累计失败计数或误入隔离区
+              failureCounts.delete(head.id);
+              break;
+            }
+            const nextFailures = (failureCounts.get(head.id) ?? 0) + 1;
+            failureCounts.set(head.id, nextFailures);
+            if (nextFailures < maxRetriesPerItem) {
+              // 保留失败项及后续顺序项，避免乱序或静默丢失
+              break;
+            }
+            // 连续失败达到阈值，移入隔离区并继续冲刷后续有效记录
+            failureCounts.delete(head.id);
+            queue = queue.filter((item) => item.id !== head.id);
+            const quarantinedItem = cloneItem(head);
+            console.error(
+              `[focusDeferralTray] 专注延后记录 ${head.id} 连续 ${nextFailures} 次入库失败，已隔离: ${errorMessage}`,
+            );
+            try {
+              deps.onItemQuarantined?.(cloneItem(head), errorMessage);
+            } catch {
+              // Ignore quarantine hook failures
+            }
+            persistQuarantineBestEffort({
+              item: quarantinedItem,
+              error: errorMessage,
+              quarantinedAt: now(),
+            });
+            notifyChange();
           }
-          persistQuarantineBestEffort({
-            item: quarantinedItem,
-            error: errorMessage,
-            quarantinedAt: now(),
-          });
-          notifyChange();
         }
-      }
 
-      await Promise.all([persistChain, quarantineChain]);
+        await Promise.all([persistChain, quarantineChain]);
+      } while (failedCount === 0 && queue.length > 0);
+
       return {
         flushedCount,
+        flushedItems,
         failedCount,
         remainingItems: cloneItem(queue),
         errors,

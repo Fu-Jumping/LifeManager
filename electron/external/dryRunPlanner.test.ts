@@ -612,5 +612,70 @@ describe('dryRunPlanner', () => {
     expect(taskUpdateRes.ok).toBe(true);
     const serializedDiffs = JSON.stringify(taskUpdateRes.dryRunSummary?.diffs ?? []);
     expect(serializedDiffs).not.toContain('私密任务原文');
+    expect(serializedDiffs).not.toContain('新标题');
+    expect(serializedDiffs).toContain('[已受隐私策略隐藏]');
+    expect(taskUpdateRes.dryRunSummary?.summary).toContain('详细内容受隐私策略隐藏');
+    expect(taskUpdateRes.dryRunSummary?.summary).not.toContain('新标题');
+    expect(taskUpdateRes.dryRunSummary?.summary).not.toContain('私密任务原文');
+  });
+
+  it('RW-06: registers summary tools (without disk export) and forwards checkFocusLockGate in default dry-run toolBus', async () => {
+    const liveDb = createSeedDb();
+    const summaryPayloadRes = await runDryRunPreview({
+      toolName: 'summary.get_export_payload',
+      args: { template: 'daily', date: '2026-12-20' },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+    expect(summaryPayloadRes.ok).toBe(true);
+    expect(summaryPayloadRes.riskLevel).toBe('R0');
+
+    const summaryExportRes = await runDryRunPreview({
+      toolName: 'summary.export_image',
+      args: { template: 'daily', date: '2026-12-20' },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+    expect(summaryExportRes.ok).toBe(false);
+    expect(summaryExportRes.outcome.kind).toBe('blocked');
+
+    const runningSnapshot = {
+      status: 'running' as const,
+      mode: 'pomodoro' as const,
+      customMinutes: 25,
+      selection: { type: 'custom' as const, label: '锁屏预演专注' },
+      hasStarted: true,
+      isActive: true,
+      timeSeconds: 1200,
+      initialTimeSeconds: 1500,
+      elapsedMs: 300_000,
+      startedAtMs: Date.parse(NOW_ISO) - 300_000,
+      startedDate: '2026-12-20',
+      startedTime: '09:55',
+      displayTime: '20:00',
+      statusLabel: '专注中' as const,
+      modeStatusLabel: '番茄钟 · 专注中',
+      progressPercent: 20,
+      completedAtMs: null,
+      lastEvent: 'started' as const,
+      cycle: null,
+      cumulativeFocusMs: 300_000,
+    };
+
+    const lockedStopRes = await runDryRunPreview({
+      toolName: 'focus.stop',
+      args: { save: true },
+      getSnapshot: () => liveDb,
+      getLiveFocusSnapshot: () => runningSnapshot,
+      checkFocusLockGate: () => ({
+        allowed: false,
+        mode: 'offscreen',
+        reason: '离屏锁屏期间禁止预演停止专注',
+      }),
+      nowIso: NOW_ISO,
+    });
+    expect(lockedStopRes.ok).toBe(false);
+    expect(lockedStopRes.errorCode).toBe('permission_denied');
+    expect(lockedStopRes.errorMessage).toContain('离屏锁屏期间禁止预演停止专注');
   });
 });

@@ -62,6 +62,7 @@ import {
   inferExternalTargetCount,
 } from './riskEngine';
 import { sanitizeExportFileName, validateExportDirectory } from '../saveImage';
+import { redactSensitiveText } from '../safeMainProcessLogging';
 import {
   createFtsRepoResolver,
   type ExternalSnapshotService,
@@ -179,6 +180,9 @@ interface PendingDeferredRequest {
 
 const DEFAULT_HEARTBEAT_TTL_MS = 30_000;
 const DEFAULT_IDLE_TTL_MS = 120_000;
+const READ_DRAIN_TIMEOUT_MS = 5_000;
+
+const redactErrorText = (message: string): string => redactSensitiveText(message);
 
 const createIdleLeaseState = (pendingCount = 0, dirtyIds: string[] = []): ExternalAgentLeaseState => ({
   mode: 'idle',
@@ -270,7 +274,46 @@ export const createExternalAgentLeaseManager = (
   let deferredDeadlineMs: number | null = null;
   let disposed = false;
   let transitionQueue: Promise<unknown> = Promise.resolve();
+  let readDrainWaiters: Array<() => void> = [];
   const listeners = new Set<(state: ExternalAgentLeaseState) => void>();
+
+  const notifyReadCountUpdated = () => {
+    if (leaseState.readCountActive <= 0 && readDrainWaiters.length > 0) {
+      const waiters = readDrainWaiters;
+      readDrainWaiters = [];
+      for (const resolve of waiters) {
+        resolve();
+      }
+    }
+  };
+
+  const waitForActiveReadsToDrain = async (
+    timeoutMs = READ_DRAIN_TIMEOUT_MS,
+  ): Promise<boolean> => {
+    if (leaseState.readCountActive <= 0) {
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (drained: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(drained);
+      };
+      const onDrain = () => finish(true);
+      readDrainWaiters.push(onDrain);
+      timer = setTimeout(() => {
+        readDrainWaiters = readDrainWaiters.filter((fn) => fn !== onDrain);
+        finish(false);
+      }, timeoutMs);
+      timer.unref?.();
+    });
+  };
 
   const serializeTransition = <T>(task: () => Promise<T>): Promise<T> => {
     const run = transitionQueue.then(task, task);
@@ -524,7 +567,7 @@ export const createExternalAgentLeaseManager = (
     leaseState = {
       ...createIdleLeaseState(deps.focusDeferralTray.getPendingCount(), dirtySourceIds),
       readCountActive: leaseState.readCountActive,
-      lastError,
+      lastError: lastError ? redactErrorText(lastError) : null,
     };
     emitLeaseChanged();
   };
@@ -639,6 +682,9 @@ export const createExternalAgentLeaseManager = (
   };
 
   const flushTraySafely = async (): Promise<FlushFocusDeferralResult | null> => {
+    if (checkBackupNotInFlight('')) {
+      return null;
+    }
     try {
       return await deps.focusDeferralTray.flushPendingFocusCompletions();
     } catch {
@@ -673,48 +719,17 @@ export const createExternalAgentLeaseManager = (
     targetList: FocusDeferralItem[],
   ): Promise<void> => {
     for (let pass = 0; pass < 3; pass += 1) {
-      const pendingBefore = deps.focusDeferralTray.getPendingItems();
-      if (pendingBefore.length === 0) {
+      if (deps.focusDeferralTray.getPendingCount() === 0) {
         break;
       }
-      const focusLogIdsBefore = new Set(
-        (deps.getDBData?.()?.focusLogs ?? []).map((item) => item.id),
-      );
       const flushRes = await flushTraySafely();
-      const remainingIds = new Set(
-        (flushRes?.remainingItems ?? deps.focusDeferralTray.getPendingItems()).map(
-          (item) => item.id,
-        ),
-      );
-      const newlyFlushedFromSnapshot: FocusDeferralItem[] = [];
-      for (const item of pendingBefore) {
-        if (!remainingIds.has(item.id)) {
-          newlyFlushedFromSnapshot.push(item);
-        }
+      if (!flushRes) {
+        break;
       }
-      targetList.push(...newlyFlushedFromSnapshot);
-
-      if (
-        flushRes
-        && flushRes.flushedCount > newlyFlushedFromSnapshot.length
-        && deps.getDBData
-      ) {
-        const addedLogs = (deps.getDBData().focusLogs ?? []).filter(
-          (log) => !focusLogIdsBefore.has(log.id),
-        );
-        const extraLogs = addedLogs.slice(newlyFlushedFromSnapshot.length);
-        for (const extraLog of extraLogs) {
-          const { id: _ignoredId, ...focusLogPayload } = extraLog;
-          targetList.push({
-            id: createId(),
-            enqueuedAt: now(),
-            focusLog: structuredClone(focusLogPayload),
-            summary: extraLog.tag || '专注完成',
-          });
-        }
+      if (Array.isArray(flushRes.flushedItems) && flushRes.flushedItems.length > 0) {
+        targetList.push(...flushRes.flushedItems);
       }
-
-      if (!flushRes || flushRes.failedCount > 0) {
+      if (flushRes.failedCount > 0) {
         break;
       }
     }
@@ -754,9 +769,21 @@ export const createExternalAgentLeaseManager = (
     };
     let finalError: string | null = reason;
 
+    let dbRestored = false;
     try {
+      const drained = await waitForActiveReadsToDrain();
+      if (!drained) {
+        console.warn('[LeaseManager] Active read drain timed out before rollback:', targetBatchId);
+      }
       revertRes = await deps.batchUndoManager.rollbackBatch(targetBatchId);
-      await deps.broadcastAllRefresh?.();
+      dbRestored = revertRes.ok || revertRes.errorCode === 'JOURNAL_RECONCILE_FAILED';
+      if (dbRestored) {
+        try {
+          await deps.broadcastAllRefresh?.();
+        } catch (refreshError) {
+          console.warn('[LeaseManager] broadcastAllRefresh failed after rollback:', refreshError);
+        }
+      }
       await deps.auditStore.recordAuditEntry({
         id: createId(),
         timestamp: now(),
@@ -766,13 +793,13 @@ export const createExternalAgentLeaseManager = (
         scope: targetScope,
         batchId: targetBatchId,
         outcome: revertRes.ok ? 'ok' : 'failed',
-        summary: reason,
+        summary: redactErrorText(reason),
         durationMs: 0,
         ...(revertRes.ok ? {} : { errorCode: revertRes.errorCode }),
       });
-      finalError = revertRes.ok ? null : (revertRes.errorMessage ?? reason);
+      finalError = revertRes.ok ? null : redactErrorText(revertRes.errorMessage ?? reason);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactErrorText(error instanceof Error ? error.message : String(error));
       revertRes = {
         ok: false,
         batchId: targetBatchId,
@@ -788,9 +815,11 @@ export const createExternalAgentLeaseManager = (
 
     return {
       ok: revertRes.ok,
-      restored: revertRes.ok,
+      restored: dbRestored,
       batchId: targetBatchId,
-      ...(revertRes.ok ? {} : { errorMessage: revertRes.errorMessage }),
+      ...(revertRes.ok
+        ? {}
+        : { errorMessage: revertRes.errorMessage ? redactErrorText(revertRes.errorMessage) : undefined }),
     };
   };
 
@@ -1159,14 +1188,14 @@ export const createExternalAgentLeaseManager = (
       deps.onHubUpdated?.();
       return commitRes;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactErrorText(error instanceof Error ? error.message : String(error));
       const rollbackRes = await rollbackActiveLeaseInternal(
         `批次提交校准失败，已自动恢复：${message}`,
       ).catch((): ForceAbortResult => {
         resetToIdle(message);
         return { ok: false, restored: false, batchId, errorMessage: message };
       });
-      if (rollbackRes.ok && rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
+      if (rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
         for (const item of flushedDeferredFocusItems) {
           deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
         }
@@ -1206,16 +1235,21 @@ export const createExternalAgentLeaseManager = (
       if (initialBackupBlocked) {
         return initialBackupBlocked;
       }
-      // CTR-01: 专注锁定（含严格离屏与防分心模式）期间禁止通过外部批次撤销整库回滚或绕过锁定设置。
-      const initialFocusLock =
-        deps.checkDestructiveFocusLockGate?.() ?? deps.checkFocusLockGate?.();
-      if (initialFocusLock && !initialFocusLock.allowed) {
-        return {
-          ok: false,
-          batchId,
-          errorCode: 'FOCUS_LOCKED',
-          errorMessage: initialFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
-        };
+      const isAbortingActiveLease =
+        leaseState.mode === 'active_write_lease' && leaseState.batchId === batchId;
+      // CTR-01: 专注锁定（含严格离屏与防分心模式）期间禁止通过外部批次撤销整库回滚或绕过锁定设置；
+      // 但允许中止并回滚当前已开启且尚未提交的活跃写租约，避免锁定期把活跃租约卡死。
+      if (!isAbortingActiveLease) {
+        const initialFocusLock =
+          deps.checkDestructiveFocusLockGate?.() ?? deps.checkFocusLockGate?.();
+        if (initialFocusLock && !initialFocusLock.allowed) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'FOCUS_LOCKED',
+            errorMessage: initialFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
+          };
+        }
       }
       if (deps.hasActiveInternalAgentRun?.()) {
         return {
@@ -1288,8 +1322,16 @@ export const createExternalAgentLeaseManager = (
           errorMessage: preRestoreFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
         };
       }
+      if (deps.hasActiveInternalAgentRun?.()) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'LEASE_BUSY',
+          errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+        };
+      }
 
-      // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入。
+      // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入或只读冲突。
       leaseState = {
         ...leaseState,
         mode: 'rolling_back',
@@ -1299,10 +1341,15 @@ export const createExternalAgentLeaseManager = (
       emitLeaseChanged();
 
       try {
+        const drained = await waitForActiveReadsToDrain();
+        if (!drained) {
+          console.warn('[LeaseManager] Active read drain timed out before undo:', batchId);
+        }
         const undoRes = options
           ? await deps.batchUndoManager.undoBatch(batchId, options)
           : await deps.batchUndoManager.undoBatch(batchId);
-        if (undoRes.ok) {
+        const dbRestored = undoRes.ok || undoRes.errorCode === 'JOURNAL_RECONCILE_FAILED';
+        if (dbRestored) {
           const preservedItems = undoRes.preservedDeferredFocusItems ?? [];
           if (preservedItems.length > 0) {
             for (const item of preservedItems) {
@@ -1314,17 +1361,27 @@ export const createExternalAgentLeaseManager = (
               resolveFtsRepo()?.syncRecordsFromSnapshot(latestDb);
             }
           }
-          await deps.broadcastAllRefresh?.();
+          try {
+            await deps.broadcastAllRefresh?.();
+          } catch (refreshError) {
+            console.warn('[LeaseManager] broadcastAllRefresh failed after undo:', refreshError);
+          }
         }
-        resetToIdle(undoRes.ok ? null : (undoRes.errorMessage ?? null));
+        resetToIdle(
+          undoRes.ok
+            ? null
+            : (undoRes.errorMessage ? redactErrorText(undoRes.errorMessage) : null),
+        );
         await flushTraySafely();
-        if (undoRes.ok) {
+        if (dbRestored) {
           deps.onHubUpdated?.();
         }
         const { preservedDeferredFocusItems: _ignoredPreserved, ...publicUndoRes } = undoRes;
-        return publicUndoRes;
+        return publicUndoRes.errorMessage
+          ? { ...publicUndoRes, errorMessage: redactErrorText(publicUndoRes.errorMessage) }
+          : publicUndoRes;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = redactErrorText(error instanceof Error ? error.message : String(error));
         resetToIdle(message);
         await flushTraySafely();
         deps.onHubUpdated?.();
@@ -1842,7 +1899,7 @@ export const createExternalAgentLeaseManager = (
             }),
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactErrorText(error instanceof Error ? error.message : String(error));
       await recordAuditSafe({
         id: createId(),
         timestamp: now(),
@@ -1869,6 +1926,7 @@ export const createExternalAgentLeaseManager = (
         ...leaseState,
         readCountActive: Math.max(0, leaseState.readCountActive - 1),
       };
+      notifyReadCountUpdated();
     }
   };
 
@@ -2142,6 +2200,7 @@ export const createExternalAgentLeaseManager = (
           ...leaseState,
           readCountActive: Math.max(0, leaseState.readCountActive - 1),
         };
+        notifyReadCountUpdated();
       }
     }
 
@@ -2208,9 +2267,14 @@ export const createExternalAgentLeaseManager = (
             ok: false,
             toolName: request.toolName,
             riskLevel,
+            ...(acquired.errorCode === 'DEFERRED_FOCUS_CONFIRMATION_REQUIRED'
+              ? { batchId: targetBatchId }
+              : {}),
             undoAvailable: false,
             errorCode: acquired.errorCode,
-            errorMessage: acquired.errorMessage,
+            errorMessage: acquired.errorMessage
+              ? redactErrorText(acquired.errorMessage)
+              : acquired.errorMessage,
           };
         }
         managedAutoBatch = true;
@@ -2238,7 +2302,7 @@ export const createExternalAgentLeaseManager = (
           toolCtx,
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = redactErrorText(error instanceof Error ? error.message : String(error));
         if (managedAutoBatch) {
           await rollbackActiveLeaseInternal(`单步写入异常回滚：${message}`);
         }
@@ -2531,6 +2595,11 @@ export const createExternalAgentLeaseManager = (
     disposed = true;
     clearWatchdogs();
     clearDeferredTimer();
+    const waiters = readDrainWaiters;
+    readDrainWaiters = [];
+    for (const resolve of waiters) {
+      resolve();
+    }
     listeners.clear();
   };
 

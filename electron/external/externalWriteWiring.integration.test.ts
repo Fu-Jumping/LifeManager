@@ -591,4 +591,201 @@ describe('AI-03 & AI-09 & XV-01: real production wiring of setupAIAgent + leaseM
       await server.stop();
     }
   });
+
+  it('RW-03 / LU-15: external focus.stop writes directly into active batch with real receipt/undoToken and reverts on abort while passive stop stays deferred', async () => {
+    currentUserDataDir = makeTempDir('lm-ext-rw03-');
+    const notesRoot = path.join(currentUserDataDir, 'Notes');
+    const journalRoot = path.join(currentUserDataDir, 'Journals');
+    fs.mkdirSync(notesRoot, { recursive: true });
+    fs.mkdirSync(journalRoot, { recursive: true });
+    new BrowserWindowMock();
+
+    const dbMod = await import('../db');
+    await dbMod.setupDB();
+
+    const { setupAIAgent, setExternalWriteLeaseGuard: setAgentLeaseGuard } = await import('../ai/agentIpc');
+    const { createFocusSessionRuntime } = await import('../focusSessionRuntime');
+    const { createMainProcessFocusSessionCommands } = await import('../focusSessionCommandAdapter');
+    const { createExternalAuditStore } = await import('./auditStore');
+    const { createExternalSnapshotService } = await import('./snapshotService');
+    const { createBatchUndoManager } = await import('./batchUndoManager');
+    const { createFocusDeferralTray } = await import('./focusDeferralTray');
+    const { createExternalAgentLeaseManager } = await import('./leaseManager');
+    const { getSharedFtsIndexRepository } = await import('../storage/ftsIndexRepository');
+
+    let leaseManager: ReturnType<typeof createExternalAgentLeaseManager> | null = null;
+    const focusDeferralTray = createFocusDeferralTray({
+      persistFocusSession: async () => undefined,
+      persistPath: path.join(currentUserDataDir, 'focus-deferral-tray.json'),
+    });
+
+    const focusCommands = createMainProcessFocusSessionCommands({
+      deferFocusPersistence: () => leaseManager?.isWriteLeaseActive() ?? false,
+      onDeferFocusSession: async (log) => {
+        focusDeferralTray.enqueueFocusCompletion(log, log.tag || '专注完成');
+      },
+    });
+    const directExternalBatchFocusCommands = createMainProcessFocusSessionCommands({
+      bypassExternalWriteLeaseGuard: true,
+    });
+
+    let fakeNowMs = Date.parse('2026-12-25T12:00:00.000Z');
+    const focusRuntime = createFocusSessionRuntime({
+      addFocusSession: async (log, writeOptions) => {
+        if (
+          writeOptions?.externalBatchId
+          && leaseManager?.isActiveExternalBatch(writeOptions.externalBatchId)
+        ) {
+          return directExternalBatchFocusCommands.addFocusSession(log, writeOptions);
+        }
+        return focusCommands.addFocusSession(log, writeOptions);
+      },
+      now: () => fakeNowMs,
+      monotonicNow: () => fakeNowMs,
+      setInterval: (() => 0) as unknown as typeof setInterval,
+      clearInterval: (() => undefined) as unknown as typeof clearInterval,
+    });
+
+    const agentService = setupAIAgent({
+      getNotesRoot: () => notesRoot,
+      focusRuntime,
+      getLiveFocusSnapshot: () => focusRuntime.getSnapshot(),
+      isActiveExternalBatch: (batchId) => leaseManager?.isActiveExternalBatch(batchId) === true,
+    });
+
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => currentUserDataDir });
+    const getLiveFtsRepo = () => {
+      const sqlite = dbMod.getMainSqliteDatabase();
+      return sqlite && sqlite.open ? getSharedFtsIndexRepository(sqlite) : null;
+    };
+    const snapshotService = createExternalSnapshotService({
+      getUserDataDir: () => currentUserDataDir,
+      getSqliteDatabase: dbMod.getMainSqliteDatabase,
+      getDBData: () => dbMod.getMainDB().data,
+      setDBData: async (next) => {
+        await dbMod.runWithMainDBWriteLock(async () => {
+          await dbMod.replaceAllDBData(dbMod.getMainDB(), next);
+        });
+      },
+      withDBLock: dbMod.runWithMainDBWriteLock,
+      swapMainSqliteFile: dbMod.swapMainSqliteFile,
+      getNotesRoot: () => notesRoot,
+      getJournalRoot: () => journalRoot,
+      getFtsRepo: getLiveFtsRepo,
+    });
+    const mutateMainDBForExternalBridge: typeof dbMod.mutateMainDB = (mutator) =>
+      dbMod.mutateMainDB(mutator, {
+        channel: 'external-bridge:mutate-db',
+        bypassExternalWriteLeaseGuard: true,
+      });
+    const batchUndoManager = createBatchUndoManager({
+      auditStore,
+      snapshotService,
+      mutateDB: mutateMainDBForExternalBridge,
+      getDBData: () => dbMod.getMainDB().data,
+      getNotesRoot: () => notesRoot,
+      getJournalRoot: () => journalRoot,
+      getSqliteDatabase: dbMod.getMainSqliteDatabase,
+      getFtsRepo: getLiveFtsRepo,
+    });
+    leaseManager = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray,
+      executeToolCall: (call, ctx) => agentService.getToolBus().executeToolCall(call, ctx),
+      getToolMeta: (toolName) => {
+        const tool = agentService.getToolBus().getTool(toolName);
+        if (!tool) return undefined;
+        return {
+          readOnly: tool.readOnly || tool.riskTier === 'read',
+          riskTier: tool.riskTier,
+          internalOnly: tool.internalOnly === true,
+        };
+      },
+      mutateDB: mutateMainDBForExternalBridge,
+      getDBData: () => dbMod.getMainDB().data,
+      getJournalRoot: () => journalRoot,
+      getSqliteDatabase: dbMod.getMainSqliteDatabase,
+      getFtsRepo: getLiveFtsRepo,
+      getFocusSnapshot: () => ({ status: focusRuntime.getSnapshot().status }),
+      getFocusDeferralPolicy: () => 'auto',
+      hasActiveInternalAgentRun: () => agentService.hasActiveRun(),
+    });
+    const humanEditGuard = (channel: string) => {
+      leaseManager!.assertCanHumanEdit(channel);
+    };
+    dbMod.setExternalWriteLeaseGuard(humanEditGuard);
+    setAgentLeaseGuard(humanEditGuard);
+
+    try {
+      // 1. Start a 10-minute focus session and stop via active external batch -> writes directly, no deferral, real undoToken
+      await focusRuntime.start({
+        mode: 'custom',
+        customMinutes: 25,
+        initialTimeSeconds: 1500,
+        selection: { type: 'custom', label: '外部批次直写专注' },
+        soundsEnabled: false,
+      });
+      fakeNowMs += 10 * 60_000;
+
+      const begin = await leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '结束专注并记录',
+      });
+      expect(begin.ok).toBe(true);
+
+      const stopRes = await leaseManager.executeTool({
+        toolName: 'focus.stop',
+        args: { save: true, completed: false },
+        context: {
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          batchId: begin.batchId,
+          nowIso: new Date(fakeNowMs).toISOString(),
+        },
+      });
+      expect(stopRes.ok, `focus.stop failed: ${stopRes.errorMessage}`).toBe(true);
+      expect(focusDeferralTray.getPendingCount()).toBe(0);
+      expect(dbMod.getMainDB().data.focusLogs).toHaveLength(1);
+      expect(stopRes.undoToken).toBeTruthy();
+      expect(stopRes.outcome).toMatchObject({
+        kind: 'ok',
+        data: { saved: true, persistedDurationMinutes: 10 },
+        mutatedCollections: expect.arrayContaining(['focusLogs']),
+      });
+
+      // Abort rolls back the focus log created inside the batch
+      const abortRes = await leaseManager.forceAbortAndRestore('测试回滚');
+      expect(abortRes.ok).toBe(true);
+      expect(dbMod.getMainDB().data.focusLogs).toHaveLength(0);
+
+      // 2. Unrelated passive stop during another active batch stays deferred in tray
+      await focusRuntime.start({
+        mode: 'custom',
+        customMinutes: 25,
+        initialTimeSeconds: 1500,
+        selection: { type: 'custom', label: '人工停止应延后' },
+        soundsEnabled: false,
+      });
+      fakeNowMs += 5 * 60_000;
+
+      const begin2 = await leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '独立批处理',
+      });
+      expect(begin2.ok).toBe(true);
+
+      await focusRuntime.stop({ save: true, completed: false });
+      expect(focusDeferralTray.getPendingCount()).toBe(1);
+      expect(dbMod.getMainDB().data.focusLogs).toHaveLength(0);
+
+      await leaseManager.forceAbortAndRestore('清理批次2');
+    } finally {
+      focusRuntime.dispose();
+      leaseManager.dispose();
+    }
+  });
 });

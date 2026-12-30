@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import type {
   BridgeScope,
   ExternalBridgeMode,
+  ExternalBridgeStatusSnapshot,
   ExternalClientId,
   ExternalRiskLevel,
   McpToolDomainGroup,
@@ -43,6 +44,7 @@ import {
 } from './discovery';
 import { isInternalOnlyToolName, resolveInternalToolName } from './toolNaming';
 import { classifyExternalRisk, classifyExternalToolAccess } from './riskEngine';
+import { redactBridgeStatusSnapshot } from './statusRedaction';
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -76,6 +78,7 @@ export interface ExternalBridgeServerDeps {
   discoveryPath?: string;
   port?: number;
   preferredPorts?: readonly number[];
+  bodyReadTimeoutMs?: number;
   mode?: ExternalBridgeMode;
   authManager?: BridgeAuthManager;
   masterToken?: string;
@@ -128,54 +131,109 @@ class HttpRequestBodyError extends Error {
 }
 
 const JSON_BODY_READ_TIMEOUT_MS = 15_000;
+const CONNECTION_CLOSE_DESTROY_FALLBACK_MS = 500;
 
 async function readJsonBody(
   req: IncomingMessage,
+  timeoutMs: number = JSON_BODY_READ_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  let timedOut = false;
-  const bodyTimer = setTimeout(() => {
-    timedOut = true;
-    req.destroy();
-  }, JSON_BODY_READ_TIMEOUT_MS);
-  bodyTimer.unref?.();
+  const raw = await new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
 
-  try {
-    for await (const chunk of req) {
+    const cleanup = () => {
+      clearTimeout(bodyTimer);
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+      req.off('close', onClose);
+    };
+
+    const fail = (error: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      if (settled) {
+        return;
+      }
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buf.length;
       if (totalBytes > MAX_JSON_BODY_BYTES) {
         req.pause();
-        throw new HttpRequestBodyError(
-          413,
-          'PAYLOAD_TOO_LARGE',
-          'Request body exceeds maximum allowed size.',
+        fail(
+          new HttpRequestBodyError(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            'Request body exceeds maximum allowed size.',
+          ),
         );
+        return;
       }
       chunks.push(buf);
-    }
-  } catch (error) {
-    if (timedOut) {
-      throw new HttpRequestBodyError(
-        408,
-        'REQUEST_TIMEOUT',
-        'Request body read timed out.',
-      );
-    }
-    throw error;
-  } finally {
-    clearTimeout(bodyTimer);
-  }
-  if (timedOut) {
-    throw new HttpRequestBodyError(
-      408,
-      'REQUEST_TIMEOUT',
-      'Request body read timed out.',
-    );
-  }
+    };
 
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+    const onEnd = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString('utf8').trim());
+    };
+
+    const onError = (error: Error) => {
+      fail(error);
+    };
+
+    const onAborted = () => {
+      fail(
+        new HttpRequestBodyError(
+          400,
+          'REQUEST_ABORTED',
+          'Request body was aborted before completion.',
+        ),
+      );
+    };
+
+    const onClose = () => {
+      if (!settled && !req.complete) {
+        fail(
+          new HttpRequestBodyError(
+            400,
+            'REQUEST_ABORTED',
+            'Request connection closed before body completed.',
+          ),
+        );
+      }
+    };
+
+    const bodyTimer = setTimeout(() => {
+      req.pause();
+      fail(
+        new HttpRequestBodyError(
+          408,
+          'REQUEST_TIMEOUT',
+          'Request body read timed out.',
+        ),
+      );
+    }, timeoutMs);
+    bodyTimer.unref?.();
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+    req.on('close', onClose);
+  });
+
   if (!raw) {
     return {};
   }
@@ -207,7 +265,11 @@ function sendJson(
   statusCode: number,
   payload: unknown,
 ): void {
-  if (res.writableEnded) {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
+  if (res.headersSent) {
+    res.end();
     return;
   }
   const body = JSON.stringify(payload);
@@ -437,6 +499,35 @@ export function createExternalBridgeServer(
   const classifyRisk = deps.classifyToolRisk ?? defaultClassifyToolRisk;
   const discoveryPath =
     deps.discoveryPath ?? getBridgeDiscoveryPath(deps.userDataDir);
+  const bodyReadTimeoutMs =
+    typeof deps.bodyReadTimeoutMs === 'number' && deps.bodyReadTimeoutMs > 0
+      ? deps.bodyReadTimeoutMs
+      : JSON_BODY_READ_TIMEOUT_MS;
+
+  const ensureBatchWriteAllowed = (
+    res: ServerResponse,
+    resolvedAuth: BridgeAuthSuccess,
+    effectiveScope: BridgeScope,
+    action: 'begin' | 'commit' | 'undo',
+  ): boolean => {
+    if (effectiveScope === 'read') {
+      sendJson(res, 403, {
+        ok: false,
+        errorCode: 'SCOPE_FORBIDDEN',
+        errorMessage: `Read-only scope cannot ${action} a write batch.`,
+      });
+      return false;
+    }
+    if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
+      sendJson(res, 403, {
+        ok: false,
+        errorCode: 'GROUP_FORBIDDEN',
+        errorMessage: `Client "${resolvedAuth.clientId}" has no permitted tool groups to ${action} a write batch.`,
+      });
+      return false;
+    }
+    return true;
+  };
 
   let mode: ExternalBridgeMode = deps.mode ?? 'headless';
   let httpServer: Server | null = null;
@@ -640,7 +731,7 @@ function applyFocusLockCorsHeaders(
       }
 
       if (method === 'POST' && pathname === '/v1/focus-lock/heartbeat') {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, bodyReadTimeoutMs);
         const status = deps.focusLockBridge.recordHeartbeat({
           extensionVersion: typeof body.extensionVersion === 'string' ? body.extensionVersion : undefined,
           incognitoAllowed: typeof body.incognitoAllowed === 'boolean' ? body.incognitoAllowed : null,
@@ -714,24 +805,40 @@ function applyFocusLockCorsHeaders(
 
     if (method === 'GET' && pathname === '/v1/status') {
       deps.onActivity?.({ method, path: pathname, clientId: auth.clientId });
+      const effectiveScope = resolveEffectiveScope(auth.scope, req.headers);
       const status = await deps.executor.getStatus();
       const clientPolicies =
         status.clientPolicies && Object.keys(status.clientPolicies).length > 0
           ? status.clientPolicies
           : authManager.getClientPolicies();
-      sendJson(res, 200, {
+      const fullStatus: ExternalBridgeStatusSnapshot = {
         ...status,
         mode,
         host: '127.0.0.1',
         port: boundPort ?? status.port,
         protocolVersion: BRIDGE_PROTOCOL_VERSION,
         clientPolicies,
-      });
+      };
+      const shouldRedact =
+        auth.tokenType === 'scoped'
+        || effectiveScope === 'read'
+        || auth.allowedGroups !== undefined;
+      sendJson(
+        res,
+        200,
+        shouldRedact
+          ? redactBridgeStatusSnapshot(fullStatus, {
+              clientId: auth.clientId,
+              effectiveScope,
+              allowedGroups: auth.allowedGroups,
+            })
+          : fullStatus,
+      );
       return;
     }
 
     if (method === 'POST' && pathname === '/v1/tools/call') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const rawToolName =
         typeof body.toolName === 'string' ? body.toolName.trim() : '';
       if (!rawToolName) {
@@ -919,7 +1026,7 @@ function applyFocusLockCorsHeaders(
     }
 
     if (method === 'POST' && pathname === '/v1/batch/begin') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const bodyContext = extractBodyContext(body);
 
       const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext, body.clientId);
@@ -938,12 +1045,7 @@ function applyFocusLockCorsHeaders(
         bodyContext?.scope ?? body.scope,
       );
 
-      if (effectiveScope === 'read') {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: 'Read-only scope cannot begin a write batch.',
-        });
+      if (!ensureBatchWriteAllowed(res, resolvedAuth, effectiveScope, 'begin')) {
         return;
       }
 
@@ -969,7 +1071,7 @@ function applyFocusLockCorsHeaders(
     }
 
     if (method === 'POST' && pathname === '/v1/batch/commit') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const bodyContext = extractBodyContext(body);
       const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext, body.clientId);
       if ('errorCode' in resolvedAuth) {
@@ -986,12 +1088,7 @@ function applyFocusLockCorsHeaders(
         req.headers,
         bodyContext?.scope ?? body.scope,
       );
-      if (effectiveScope === 'read') {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: 'Read-only scope cannot commit a write batch.',
-        });
+      if (!ensureBatchWriteAllowed(res, resolvedAuth, effectiveScope, 'commit')) {
         return;
       }
 
@@ -1019,7 +1116,7 @@ function applyFocusLockCorsHeaders(
     }
 
     if (method === 'POST' && pathname === '/v1/batch/undo') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const bodyContext = extractBodyContext(body);
       const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext, body.clientId);
       if ('errorCode' in resolvedAuth) {
@@ -1036,12 +1133,7 @@ function applyFocusLockCorsHeaders(
         req.headers,
         bodyContext?.scope ?? body.scope,
       );
-      if (effectiveScope === 'read') {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: 'Read-only scope cannot undo a write batch.',
-        });
+      if (!ensureBatchWriteAllowed(res, resolvedAuth, effectiveScope, 'undo')) {
         return;
       }
 
@@ -1133,11 +1225,182 @@ function applyFocusLockCorsHeaders(
 
   let stopped = false;
   let startingServer: http.Server | null = null;
+  let startPromise: Promise<StartedBridgeInfo> | null = null;
+  let abortPendingListen: (() => void) | null = null;
 
   return {
-    start: async () => {
-      stopped = false;
+    start: () => {
       if (httpServer && boundPort !== null && startedAt !== null) {
+        return Promise.resolve({
+          port: boundPort,
+          host: '127.0.0.1',
+          baseUrl: `http://127.0.0.1:${boundPort}`,
+          token: authManager.getMasterToken(),
+          discoveryPath,
+          startedAt,
+          mode,
+        });
+      }
+      if (startPromise) {
+        return startPromise;
+      }
+
+      stopped = false;
+      const pendingStart = (async (): Promise<StartedBridgeInfo> => {
+        const server = http.createServer((req, res) => {
+          void handleRequest(req, res).catch((err: unknown) => {
+            if (err instanceof HttpRequestBodyError) {
+              if (err.statusCode === 413 || err.statusCode === 408) {
+                if (!res.headersSent) {
+                  res.setHeader('Connection', 'close');
+                }
+                let destroyed = false;
+                const destroyTimer = setTimeout(() => {
+                  if (!destroyed) {
+                    destroyed = true;
+                    req.destroy();
+                  }
+                }, CONNECTION_CLOSE_DESTROY_FALLBACK_MS);
+                destroyTimer.unref?.();
+                const destroyAfterResponse = () => {
+                  if (destroyed) {
+                    return;
+                  }
+                  destroyed = true;
+                  clearTimeout(destroyTimer);
+                  res.off('finish', destroyAfterResponse);
+                  res.off('close', destroyAfterResponse);
+                  req.destroy();
+                };
+                res.once('finish', destroyAfterResponse);
+                res.once('close', destroyAfterResponse);
+              }
+              sendJson(res, err.statusCode, {
+                ok: false,
+                errorCode: err.errorCode,
+                errorMessage: err.message,
+              });
+              return;
+            }
+            sendJson(res, 500, {
+              ok: false,
+              errorCode: 'INTERNAL_ERROR',
+              errorMessage:
+                err instanceof Error ? err.message : 'Internal bridge server error.',
+            });
+          });
+        });
+        server.maxConnections = 64;
+        server.headersTimeout = 15_000;
+        server.requestTimeout = 60_000;
+        server.keepAliveTimeout = 5_000;
+        startingServer = server;
+
+        const portsToTry: number[] = deps.port !== undefined
+          ? [deps.port]
+          : deps.preferredPorts && deps.preferredPorts.length > 0
+            ? [...deps.preferredPorts, 0]
+            : [0];
+
+        const listenOnPort = (targetPort: number): Promise<void> =>
+          new Promise<void>((resolve, reject) => {
+            if (stopped) {
+              reject(new Error('External bridge server stopped before startup finished.'));
+              return;
+            }
+            const swallowLateError = () => undefined;
+            const onError = (err: Error) => {
+              abortPendingListen = null;
+              server.off('listening', onListening);
+              reject(err);
+            };
+            const onListening = () => {
+              abortPendingListen = null;
+              server.off('error', onError);
+              resolve();
+            };
+            abortPendingListen = () => {
+              abortPendingListen = null;
+              server.off('listening', onListening);
+              server.off('error', onError);
+              server.once('error', swallowLateError);
+              reject(new Error('External bridge server stopped before startup finished.'));
+            };
+            server.once('error', onError);
+            server.once('listening', onListening);
+            server.listen(targetPort, '127.0.0.1');
+          });
+
+        try {
+          let lastError: unknown;
+          let bound = false;
+          for (const candidatePort of portsToTry) {
+            if (stopped) {
+              throw new Error('External bridge server stopped before startup finished.');
+            }
+            try {
+              await listenOnPort(candidatePort);
+              bound = true;
+              break;
+            } catch (err) {
+              lastError = err;
+              if (stopped) {
+                throw err;
+              }
+              const code = (err as NodeJS.ErrnoException | undefined)?.code;
+              if (candidatePort !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) {
+                continue;
+              }
+              throw err;
+            }
+          }
+          if (!bound) {
+            throw lastError ?? new Error('Failed to bind external bridge server port.');
+          }
+        } catch (error) {
+          if (startingServer === server) {
+            startingServer = null;
+          }
+          throw error;
+        }
+
+        if (startingServer === server) {
+          startingServer = null;
+        }
+
+        if (stopped) {
+          await new Promise<void>((resolve) => {
+            server.closeAllConnections?.();
+            server.close(() => resolve());
+          });
+          throw new Error('External bridge server stopped before startup finished.');
+        }
+
+        const address = server.address() as AddressInfo | null;
+        if (!address || typeof address.port !== 'number') {
+          await new Promise<void>((resolve) => {
+            server.closeAllConnections?.();
+            server.close(() => resolve());
+          });
+          throw new Error('Failed to bind external bridge server to 127.0.0.1.');
+        }
+
+        httpServer = server;
+        boundPort = address.port;
+        startedAt = new Date().toISOString();
+        try {
+          writeCurrentDiscovery();
+        } catch (error) {
+          httpServer = null;
+          boundPort = null;
+          startedAt = null;
+          await new Promise<void>((resolve) => {
+            server.closeAllConnections?.();
+            server.close(() => resolve());
+          });
+          throw error;
+        }
+
         return {
           port: boundPort,
           host: '127.0.0.1',
@@ -1147,141 +1410,21 @@ function applyFocusLockCorsHeaders(
           startedAt,
           mode,
         };
-      }
-
-      const server = http.createServer((req, res) => {
-        void handleRequest(req, res).catch((err: unknown) => {
-          if (err instanceof HttpRequestBodyError) {
-            if (err.statusCode === 413) {
-              if (!res.headersSent) {
-                res.setHeader('Connection', 'close');
-              }
-              res.once('finish', () => {
-                req.destroy();
-              });
-              res.once('close', () => {
-                req.destroy();
-              });
-            }
-            sendJson(res, err.statusCode, {
-              ok: false,
-              errorCode: err.errorCode,
-              errorMessage: err.message,
-            });
-            return;
-          }
-          sendJson(res, 500, {
-            ok: false,
-            errorCode: 'INTERNAL_ERROR',
-            errorMessage:
-              err instanceof Error ? err.message : 'Internal bridge server error.',
-          });
-        });
+      })().finally(() => {
+        if (startPromise === pendingStart) {
+          startPromise = null;
+        }
       });
-      server.maxConnections = 64;
-      server.headersTimeout = 15_000;
-      server.requestTimeout = 60_000;
-      server.keepAliveTimeout = 5_000;
-      startingServer = server;
 
-      const portsToTry: number[] = deps.port !== undefined
-        ? [deps.port]
-        : deps.preferredPorts && deps.preferredPorts.length > 0
-          ? [...deps.preferredPorts, 0]
-          : [0];
-
-      const listenOnPort = (targetPort: number): Promise<void> =>
-        new Promise<void>((resolve, reject) => {
-          const onError = (err: Error) => {
-            server.off('listening', onListening);
-            reject(err);
-          };
-          const onListening = () => {
-            server.off('error', onError);
-            resolve();
-          };
-          server.once('error', onError);
-          server.once('listening', onListening);
-          server.listen(targetPort, '127.0.0.1');
-        });
-
-      try {
-        let lastError: unknown;
-        let bound = false;
-        for (const candidatePort of portsToTry) {
-          try {
-            await listenOnPort(candidatePort);
-            bound = true;
-            break;
-          } catch (err) {
-            lastError = err;
-            const code = (err as NodeJS.ErrnoException | undefined)?.code;
-            if (candidatePort !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) {
-              continue;
-            }
-            throw err;
-          }
-        }
-        if (!bound) {
-          throw lastError ?? new Error('Failed to bind external bridge server port.');
-        }
-      } catch (error) {
-        if (startingServer === server) {
-          startingServer = null;
-        }
-        throw error;
-      }
-
-      if (startingServer === server) {
-        startingServer = null;
-      }
-
-      if (stopped) {
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        throw new Error('External bridge server stopped before startup finished.');
-      }
-
-      const address = server.address() as AddressInfo | null;
-      if (!address || typeof address.port !== 'number') {
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        throw new Error('Failed to bind external bridge server to 127.0.0.1.');
-      }
-
-      httpServer = server;
-      boundPort = address.port;
-      startedAt = new Date().toISOString();
-      try {
-        writeCurrentDiscovery();
-      } catch (error) {
-        httpServer = null;
-        boundPort = null;
-        startedAt = null;
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        throw error;
-      }
-
-      return {
-        port: boundPort,
-        host: '127.0.0.1',
-        baseUrl: `http://127.0.0.1:${boundPort}`,
-        token: authManager.getMasterToken(),
-        discoveryPath,
-        startedAt,
-        mode,
-      };
+      startPromise = pendingStart;
+      return pendingStart;
     },
 
     stop: async () => {
       stopped = true;
+      const abortListen = abortPendingListen;
+      abortPendingListen = null;
+      abortListen?.();
       const pendingServer = startingServer;
       startingServer = null;
       const serverToClose = httpServer;

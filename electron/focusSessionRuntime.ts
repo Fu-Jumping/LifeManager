@@ -104,8 +104,15 @@ export const createStoreBackedRecoveryDraftStore = (
   },
 });
 
+export type FocusSessionRuntimeStopOptions = FocusSessionStopOptions & {
+  externalBatchId?: string;
+};
+
 export interface FocusSessionRuntimeDeps {
-  addFocusSession: (log: FocusSessionPersistInput) => Promise<void | FocusStopMutationReceipt>;
+  addFocusSession: (
+    log: FocusSessionPersistInput,
+    writeOptions?: { externalBatchId?: string },
+  ) => Promise<void | FocusStopMutationReceipt>;
   onPersistFailed?: (
     log: FocusSessionPersistInput,
     error: unknown,
@@ -148,7 +155,7 @@ export interface FocusSessionRuntime {
   pause: () => FocusSessionSnapshot;
   resume: () => FocusSessionSnapshot;
   skipBreak: () => FocusSessionSnapshot;
-  stop: (options: FocusSessionStopOptions) => Promise<FocusSessionStopSnapshot>;
+  stop: (options: FocusSessionRuntimeStopOptions) => Promise<FocusSessionStopSnapshot>;
   abortForDatabaseChange: () => Promise<FocusSessionSnapshot>;
   flushPendingPersistence: () => Promise<number>;
   getPendingPersistenceCount: () => number;
@@ -1123,11 +1130,16 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     };
   };
 
-  const persistPayload = async (payload: FocusSessionPersistInput): Promise<boolean> => {
+  const persistPayload = async (
+    payload: FocusSessionPersistInput,
+    writeOptions?: { externalBatchId?: string },
+  ): Promise<boolean> => {
     const phaseToken = currentPhaseToken;
     isPersistingPhase = true;
     try {
-      const maybeReceipt = await addFocusSession(payload);
+      const maybeReceipt = writeOptions?.externalBatchId
+        ? await addFocusSession(payload, { externalBatchId: writeOptions.externalBatchId })
+        : await addFocusSession(payload);
       if (phaseToken === currentPhaseToken) {
         currentPhasePersisted = true;
         const normalizedReceipt = normalizeMutationReceipt(maybeReceipt);
@@ -1148,10 +1160,13 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     }
   };
 
-  const persistCurrentSession = async (completed: boolean): Promise<boolean> => {
+  const persistCurrentSession = async (
+    completed: boolean,
+    externalBatchId?: string,
+  ): Promise<boolean> => {
     const payload = buildCurrentSessionPersistPayload(completed);
     if (!payload) return false;
-    return persistPayload(payload);
+    return persistPayload(payload, externalBatchId ? { externalBatchId } : undefined);
   };
 
   const enterPhase = (
@@ -1529,7 +1544,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     timerId = scheduleInterval(tick, 1000);
   };
 
-  const stopInternal = (options: FocusSessionStopOptions): Promise<FocusSessionStopSnapshot> => {
+  const stopInternal = (
+    options: FocusSessionRuntimeStopOptions,
+  ): Promise<FocusSessionStopSnapshot> => {
     if (inFlightStopPromise) {
       return inFlightStopPromise;
     }
@@ -1576,7 +1593,10 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       let lastStopSaved = isFocusPhase && currentPhasePersisted;
       if (options.save && isFocusPhase && !currentPhasePersisted) {
         try {
-          lastStopSaved = await persistCurrentSession(Boolean(options.completed) || awaitedCompletion);
+          lastStopSaved = await persistCurrentSession(
+            Boolean(options.completed) || awaitedCompletion,
+            options.externalBatchId,
+          );
         } catch (error) {
           if (stopGeneration === sessionGeneration) {
             didComplete = false;

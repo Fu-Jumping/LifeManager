@@ -505,7 +505,7 @@ export function createBridgeAuthManager(
     options.onScopedTokensChanged?.(exportScopedTokens());
   };
 
-  const pruneRevokedTokens = (): void => {
+  const pruneRevokedTokens = (): number => {
     const revokedIds: string[] = [];
     for (const [id, record] of scopedTokens.entries()) {
       if (record.revoked) {
@@ -513,33 +513,54 @@ export function createBridgeAuthManager(
       }
     }
     const excess = revokedIds.length - MAX_RETAINED_REVOKED_TOKENS;
+    let removed = 0;
     for (let i = 0; i < excess; i += 1) {
-      scopedTokens.delete(revokedIds[i]!);
+      if (scopedTokens.delete(revokedIds[i]!)) {
+        removed += 1;
+      }
     }
+    return removed;
   };
 
   if (Array.isArray(options.initialScopedTokens)) {
+    let needsPersist = false;
     for (const item of options.initialScopedTokens) {
       if (!item || typeof item !== 'object') {
+        needsPersist = true;
         continue;
       }
       const tokenId = typeof item.tokenId === 'string' ? item.tokenId.trim() : '';
       const token = typeof item.token === 'string' ? item.token.trim() : '';
       const rawClientId = typeof item.clientId === 'string' ? item.clientId.trim() : '';
       if (!tokenId || !token || !rawClientId) {
+        needsPersist = true;
         continue;
       }
       if (typeof item.scope !== 'string' || !isBridgeScope(item.scope)) {
+        needsPersist = true;
         continue;
       }
-      const normalized = normalizeKnownClientId(rawClientId);
-      const resolvedClientId = isKnownExternalClientId(normalized) ? normalized : rawClientId;
+      if (!token.startsWith(SCOPED_TOKEN_HASH_PREFIX)) {
+        needsPersist = true;
+      }
+      const resolvedClientId = normalizeKnownClientId(rawClientId);
+      if (!resolvedClientId) {
+        needsPersist = true;
+        continue;
+      }
+      if (resolvedClientId !== rawClientId) {
+        needsPersist = true;
+      }
       let allowedGroups: McpToolDomainGroup[] | undefined;
       if (Array.isArray(item.allowedGroups)) {
-        allowedGroups = item.allowedGroups.filter(
+        const filteredGroups = item.allowedGroups.filter(
           (group: unknown): group is McpToolDomainGroup =>
             typeof group === 'string' && VALID_MCP_DOMAIN_GROUPS.has(group as McpToolDomainGroup),
         );
+        allowedGroups = filteredGroups;
+        if (filteredGroups.length !== item.allowedGroups.length) {
+          needsPersist = true;
+        }
       }
       const timestamp = nowIso();
       const record: ScopedTokenRecord = {
@@ -562,7 +583,12 @@ export function createBridgeAuthManager(
         };
       }
     }
-    pruneRevokedTokens();
+    if (pruneRevokedTokens() > 0) {
+      needsPersist = true;
+    }
+    if (needsPersist) {
+      notifyScopedTokensChanged();
+    }
   }
 
   const clonePolicy = (policy: BridgeClientPolicy): BridgeClientPolicy => ({
@@ -605,17 +631,17 @@ export function createBridgeAuthManager(
         validatedIssueGroups.push(group as McpToolDomainGroup);
       }
     }
-    const normalized = normalizeKnownClientId(trimmedRaw);
-    const clientId = isKnownExternalClientId(normalized)
-      ? normalized
-      : trimmedRaw;
+    const clientId = normalizeKnownClientId(trimmedRaw);
+    if (!clientId) {
+      throw new Error('客户端标识无效');
+    }
     const existingPolicy = isKnownExternalClientId(clientId)
       ? policies[clientId]
       : undefined;
 
     let fallbackActiveRecord: ScopedTokenRecord | undefined;
     for (const record of scopedTokens.values()) {
-      if (record.clientId === clientId && !record.revoked) {
+      if (normalizeKnownClientId(record.clientId) === clientId && !record.revoked) {
         fallbackActiveRecord = record;
         if (revokeAllForClient || isKnownExternalClientId(clientId)) {
           record.revoked = true;
@@ -778,7 +804,8 @@ export function createBridgeAuthManager(
 
       for (const record of scopedTokens.values()) {
         if (
-          (record.clientId === trimmedTarget || record.clientId === normalizedTarget)
+          normalizedTarget !== ''
+          && normalizeKnownClientId(record.clientId) === normalizedTarget
           && !record.revoked
         ) {
           record.revoked = true;

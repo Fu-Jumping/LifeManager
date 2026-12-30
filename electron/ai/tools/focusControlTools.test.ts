@@ -811,4 +811,73 @@ describe('focusControlTools (real FocusSessionRuntime + zero electron mock)', ()
     expect(blockedStopAtExecute).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
     expect(runtime.getSnapshot().status).toBe('running');
   });
+
+  it('RW-03: forwards ctx.externalBatchId to focusRuntime.stop when present and omits it otherwise', async () => {
+    const stopSpy = vi.fn(async () => ({
+      status: 'idle' as const,
+      mode: 'pomodoro' as const,
+      customMinutes: 25,
+      selection: null,
+      hasStarted: false,
+      isActive: false,
+      timeSeconds: 0,
+      initialTimeSeconds: 0,
+      elapsedMs: 0,
+      startedAtMs: null,
+      startedDate: null,
+      startedTime: null,
+      displayTime: '00:00',
+      statusLabel: '未开始' as const,
+      modeStatusLabel: '番茄钟 · 未开始',
+      progressPercent: 0,
+      completedAtMs: null,
+      lastEvent: 'stopped' as const,
+      lastStoppedElapsedMs: 120_000,
+      lastStopSaved: true,
+    }));
+    const stubRuntime = {
+      getSnapshot: () => ({
+        status: 'running' as const,
+        mode: 'pomodoro' as const,
+        customMinutes: 25,
+        selection: { type: 'custom' as const, label: '批次专注' },
+        hasStarted: true,
+        isActive: true,
+        timeSeconds: 1380,
+        initialTimeSeconds: 1500,
+        elapsedMs: 120_000,
+        startedAtMs: Date.parse('2026-12-18T10:00:00.000Z'),
+        startedDate: '2026-12-18',
+        startedTime: '10:00',
+        displayTime: '23:00',
+        statusLabel: '专注中' as const,
+        modeStatusLabel: '番茄钟 · 专注中',
+        progressPercent: 8,
+        completedAtMs: null,
+        lastEvent: 'started' as const,
+      }),
+      stop: stopSpy,
+    } as unknown as FocusSessionRuntime;
+
+    const bus = createAgentToolRegistry(createFocusControlTools({ focusRuntime: stubRuntime }));
+
+    await bus.executeToolCall(
+      { id: 'fc-stop-ext', name: 'focus.stop', args: { save: true, completed: false } },
+      makeContext({ externalBatchId: 'batch-ext-123' }),
+    );
+    expect(stopSpy).toHaveBeenLastCalledWith({
+      save: true,
+      completed: false,
+      externalBatchId: 'batch-ext-123',
+    });
+
+    await bus.executeToolCall(
+      { id: 'fc-stop-plain', name: 'focus.stop', args: { save: true, completed: false } },
+      makeContext(),
+    );
+    expect(stopSpy).toHaveBeenLastCalledWith({
+      save: true,
+      completed: false,
+    });
+  });
 });

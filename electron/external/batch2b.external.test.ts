@@ -1158,7 +1158,7 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       }
     });
 
-    it('AUD-123: restoreSnapshot places rollbackDir in os.tmpdir(), cleans up on backup failure, and rolls back if cleanNotesDirectory fails', async () => {
+    it('AUD-123 / LU-14: restoreSnapshot places rollbackDir in private .restore-staging under snapshotsRoot, cleans up on backup failure, and rolls back if cleanNotesDirectory fails', async () => {
       const userDataDir = await createTempDir('lm-aud123-restore-user-');
       const notesRoot = await createTempDir('lm-aud123-restore-notes-');
       await fs.writeFile(path.join(notesRoot, 'a.md'), 'original snapshot text', 'utf-8');
@@ -1175,9 +1175,10 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
 
       const createdRollbackDirs: string[] = [];
       const origMkdir = fs.mkdir.bind(fs);
+      const stagingRoot = path.join(service.getSnapshotsRootDir(), '.restore-staging');
       const mkdirSpy = vi.spyOn(fs, 'mkdir').mockImplementation(async (target, options) => {
         const s = String(target);
-        if (s.includes('lm-restore-rollback-')) {
+        if (s.startsWith(stagingRoot + path.sep) && path.dirname(s) === stagingRoot) {
           createdRollbackDirs.push(s);
         }
         return origMkdir(target, options as Parameters<typeof fs.mkdir>[1]);
@@ -1199,7 +1200,9 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
 
       await expect(service.restoreSnapshot('r-batch', { force: true })).rejects.toThrow();
       expect(createdRollbackDirs.length).toBeGreaterThan(0);
-      expect(createdRollbackDirs[0]!.startsWith(os.tmpdir())).toBe(true);
+      expect(createdRollbackDirs[0]!.startsWith(stagingRoot + path.sep)).toBe(true);
+      expect(path.dirname(createdRollbackDirs[0]!)).toBe(stagingRoot);
+      expect(path.dirname(createdRollbackDirs[0]!)).not.toBe(os.tmpdir());
       expect(fsSync.existsSync(createdRollbackDirs[0]!)).toBe(false);
       // Rollback restored 'current live text' for a.md even though cleanNotesDirectory deleted a.md before failing on extra.md
       expect(await fs.readFile(path.join(notesRoot, 'a.md'), 'utf-8')).toBe('current live text');

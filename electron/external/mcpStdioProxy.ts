@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -19,7 +19,8 @@ import {
   readBridgeDiscoveryFile as readBridgeDiscoveryFileSync,
   removeBridgeDiscoveryFile,
 } from './discovery';
-import { classifyExternalRisk } from './riskEngine';
+import { READ_ONLY_EXACT_TOOLS } from '../ai/tools/riskPolicy';
+import { classifyExternalToolAccess } from './riskEngine';
 import { isMcpBatchMetaToolName, resolveInternalToolName } from './toolNaming';
 
 const DEFAULT_READY_TIMEOUT_MS = 25_000;
@@ -143,7 +144,9 @@ const isSafeToReplayJsonRpcItem = (item: unknown): boolean => {
     if (!rawName || isMcpBatchMetaToolName(rawName)) {
       return false;
     }
-    return classifyExternalRisk({ toolName: resolveInternalToolName(rawName), args }) === 'R0';
+    const resolvedName = resolveInternalToolName(rawName, READ_ONLY_EXACT_TOOLS);
+    const access = classifyExternalToolAccess({ toolName: resolvedName, args });
+    return access.riskLevel === 'R0' && !access.requiresExportScope;
   }
   return false;
 };
@@ -216,6 +219,7 @@ export interface McpStdioProxyOptions extends BridgeConnectionOptions {
   group?: McpToolDomainGroup;
   clientId?: ExternalClientId | string;
   scope?: BridgeScope;
+  allowExport?: boolean;
   inputStream?: NodeJS.ReadableStream;
   outputStream?: NodeJS.WritableStream;
   errorStream?: NodeJS.WritableStream;
@@ -642,6 +646,16 @@ const terminateSpawnedChildSafely = async (
     } catch {
       // 忽略已退出子进程树终止失败
     }
+  } else {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      try {
+        child.kill?.('SIGKILL');
+      } catch {
+        // 忽略已退出子进程终止失败
+      }
+    }
   }
 };
 
@@ -964,6 +978,9 @@ export const runMcpStdioProxy = async (
     if (options.scope) {
       headers['X-LM-Scope'] = options.scope;
     }
+    if (options.allowExport !== undefined) {
+      headers['X-LM-Export-Scope'] = options.allowExport ? '1' : '0';
+    }
     return headers;
   };
 
@@ -1134,10 +1151,15 @@ export const runMcpStdioProxy = async (
     }
 
     requestSeq += 1;
-    const rpcIdPart =
+    const rawId =
       parsed && typeof parsed === 'object' && 'id' in parsed && parsed.id !== undefined && parsed.id !== null
         ? String(parsed.id)
-        : `seq-${requestSeq}`;
+        : '';
+    const rpcIdPart = rawId
+      ? (/^[A-Za-z0-9._-]{1,64}$/.test(rawId)
+          ? rawId
+          : createHash('sha256').update(rawId, 'utf8').digest('hex').slice(0, 16))
+      : `seq-${requestSeq}`;
     const deterministicRequestId = `mcp-${proxyInstanceId}-${requestSeq}-${rpcIdPart}`;
     const safeToReplay = isSafeToReplayPayload(parsed);
 
@@ -1286,9 +1308,31 @@ export const runMcpStdioProxy = async (
     });
   };
 
+  let settled = false;
+  let finishing = false;
+  const cleanupRefs: {
+    onSignal: (() => void) | null;
+    removeInputListeners: (() => void) | null;
+  } = {
+    onSignal: null,
+    removeInputListeners: null,
+  };
+
   try {
     await new Promise<void>((resolve, reject) => {
-      inputStream.on('data', (chunk: Buffer | string) => {
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const finishReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      const onData = (chunk: Buffer | string) => {
+        if (finishing) return;
         let text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
         while (text.length > 0) {
           if (discardingOversizedLine) {
@@ -1327,21 +1371,23 @@ export const runMcpStdioProxy = async (
             chain = chain.then(() => forwardLine(rawLine));
           }
         }
-      });
+      };
 
-      inputStream.on('end', () => {
+      const onEndOrClose = () => {
+        if (finishing) return;
+        finishing = true;
         const tail = decoder.end();
         if (discardingOversizedLine) {
           buffer = '';
           discardingOversizedLine = false;
-          chain.then(resolve, reject);
+          chain.then(finishResolve, finishReject);
           return;
         }
         buffer += tail;
         if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
           buffer = '';
           emitOversizedLineError();
-          chain.then(resolve, reject);
+          chain.then(finishResolve, finishReject);
           return;
         }
         const remaining = buffer.trim();
@@ -1349,21 +1395,50 @@ export const runMcpStdioProxy = async (
         if (remaining) {
           chain = chain.then(() => forwardLine(remaining));
         }
-        chain.then(resolve, reject);
-      });
+        chain.then(finishResolve, finishReject);
+      };
 
-      inputStream.on('error', reject);
+      const onError = (err: unknown) => {
+        finishing = true;
+        finishReject(err);
+      };
+
+      cleanupRefs.removeInputListeners = () => {
+        inputStream.off?.('data', onData);
+        inputStream.off?.('end', onEndOrClose);
+        inputStream.off?.('close', onEndOrClose);
+        inputStream.off?.('error', onError);
+      };
+
+      inputStream.on('data', onData);
+      inputStream.on('end', onEndOrClose);
+      inputStream.on('close', onEndOrClose);
+      inputStream.on('error', onError);
+
+      if (inputStream === process.stdin) {
+        cleanupRefs.onSignal = () => {
+          onEndOrClose();
+        };
+        process.on('SIGINT', cleanupRefs.onSignal);
+        process.on('SIGTERM', cleanupRefs.onSignal);
+      }
     });
   } finally {
+    cleanupRefs.removeInputListeners?.();
+    if (cleanupRefs.onSignal) {
+      process.off('SIGINT', cleanupRefs.onSignal);
+      process.off('SIGTERM', cleanupRefs.onSignal);
+    }
     if (mcpSessionId) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), MCP_DELETE_TIMEOUT_MS);
       try {
-        await fetchFn(targetUrl.toString(), {
+        const delRes = await fetchFn(targetUrl.toString(), {
           method: 'DELETE',
           headers: buildSessionCloseHeaders(currentBridge, mcpSessionId),
           signal: controller.signal,
-        }).catch(() => {});
+        }).catch(() => undefined);
+        await drainAndDiscardResponseBody(delRes);
       } finally {
         clearTimeout(timer);
       }

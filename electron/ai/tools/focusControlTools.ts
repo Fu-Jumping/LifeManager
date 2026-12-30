@@ -715,6 +715,7 @@ export const createFocusControlTools = (
                 const snapshot: FocusSessionStopSnapshot = await deps.focusRuntime!.stop({
                   save,
                   completed: effectiveCompleted,
+                  ...(ctx.externalBatchId ? { externalBatchId: ctx.externalBatchId } : {}),
                 });
                 const actuallySaved = snapshot.lastStopSaved === true;
                 const finalElapsedSeconds = Math.max(

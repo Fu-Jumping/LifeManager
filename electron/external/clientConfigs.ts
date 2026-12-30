@@ -91,10 +91,14 @@ const buildStdioArgs = (
   clientId: ExternalClientId,
   scope: BridgeScope,
   group: McpToolDomainGroup,
+  allowExport?: boolean,
 ): string[] => {
   const args = [cliEntryPath, 'mcp-stdio', '--client', clientId, '--scope', scope];
   if (group !== 'all') {
     args.push('--group', group);
+  }
+  if (allowExport !== undefined) {
+    args.push(allowExport ? '--allow-export' : '--allow-export=false');
   }
   return args;
 };
@@ -195,7 +199,7 @@ const renderCodexToml = (params: {
       '[mcp_servers.lifemanager]',
       `command = "${escapeTomlString(params.command)}"`,
       `args = ${formatTomlStringArray(params.args)}`,
-      'startup_timeout_sec = 20',
+      'startup_timeout_sec = 40',
     ];
     const envEntries = Object.entries(params.env);
     if (envEntries.length > 0) {
@@ -297,7 +301,7 @@ export const generateClientConfig = (
   const command = options.command?.trim() || 'node';
   const cliEntryPath =
     options.cliEntryPath?.trim() || resolveCliEntryPath(import.meta.url);
-  const args = buildStdioArgs(cliEntryPath, clientId, scope, group);
+  const args = buildStdioArgs(cliEntryPath, clientId, scope, group, options.allowExport);
   const env: Record<string, string> = {};
   if (options.userDataDir?.trim()) {
     env.LM_USER_DATA_DIR = options.userDataDir.trim();

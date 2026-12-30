@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -74,6 +75,8 @@ export const renameWithTransientRetrySync = (tmpPath: string, targetPath: string
   }
 };
 
+const MAX_TEMP_CREATE_ATTEMPTS = 5;
+
 export function writeBridgeDiscoveryFile(
   discoveryPath: string,
   record: BridgeDiscoveryRecord,
@@ -82,26 +85,47 @@ export function writeBridgeDiscoveryFile(
   const dir = path.dirname(discoveryPath);
   fs.mkdirSync(dir, { recursive: true });
 
-  const tmpPath = path.join(
-    dir,
-    `.${path.basename(discoveryPath)}.${process.pid}.${Date.now()}.${Math.random()
-      .toString(16)
-      .slice(2, 8)}.tmp`,
-  );
-
   const payload = `${JSON.stringify(record, null, 2)}\n`;
+  let tmpPath: string | null = null;
+  let createdTmp = false;
 
   try {
-    fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    for (let attempt = 0; attempt < MAX_TEMP_CREATE_ATTEMPTS; attempt += 1) {
+      const candidate = path.join(
+        dir,
+        `.${path.basename(discoveryPath)}.${process.pid}.${Date.now()}.${crypto
+          .randomBytes(6)
+          .toString('hex')}.tmp`,
+      );
+      try {
+        fs.writeFileSync(candidate, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        tmpPath = candidate;
+        createdTmp = true;
+        break;
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code ?? '')
+            : '';
+        if (code === 'EEXIST' && attempt + 1 < MAX_TEMP_CREATE_ATTEMPTS) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (!tmpPath) {
+      throw new Error('Failed to allocate unique temporary file for bridge discovery.');
+    }
     tryChmodOwnerOnly(tmpPath);
     renameWithTransientRetrySync(tmpPath, discoveryPath);
-    tryChmodOwnerOnly(discoveryPath);
     return discoveryPath;
   } catch (error) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {
-      // Best-effort temp cleanup.
+    if (createdTmp && tmpPath) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // Best-effort temp cleanup.
+      }
     }
     throw error;
   }

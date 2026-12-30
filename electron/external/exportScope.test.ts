@@ -1,5 +1,9 @@
 // @vitest-environment node
 import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   BridgeDiscoveryRecord,
@@ -24,6 +28,7 @@ import {
 } from './bridgeContract';
 import { generateClientConfig } from './clientConfigs';
 import { CLI_EXIT_CODES, runCli } from './lmCli';
+import { runMcpStdioProxy } from './mcpStdioProxy';
 import { createMcpHttpHandler } from './mcpServer';
 import {
   assertExportScopeAllowed,
@@ -509,5 +514,222 @@ describe('external independent export scope (AI-08)', () => {
     expect(snippet.allowExport).toBe(true);
     expect(snippet.content).toContain('"X-LM-Export-Scope": "1"');
     expect((snippet.notes ?? []).join('\n')).toContain('允许导出总结图');
+  });
+
+  it('MC-01: allows live Hub allowExport upgrade on the same session unless initialized with explicit X-LM-Export-Scope: 0', async () => {
+    const db: DBData = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      settings: mergeSettings(),
+    };
+    const toolBus = createAgentToolRegistry(createSummaryTools({ getSnapshot: () => db, now: () => NOW_ISO }));
+
+    let claudeAllowExport = false;
+    const executeToolMock = vi.fn(
+      async (req: BridgeExecuteToolRequest): Promise<BridgeExecuteToolResponse> => ({
+        ok: true,
+        toolName: req.toolName,
+        riskLevel: 'R0',
+        undoAvailable: false,
+        outcome: { kind: 'ok', data: { ok: true }, summary: `executed ${req.toolName}` },
+      }),
+    );
+    const leaseState: ExternalAgentLeaseState = {
+      mode: 'idle',
+      leaseId: null,
+      batchId: null,
+      clientId: null,
+      readCountActive: 0,
+      deferredFocusCount: 0,
+    };
+    const executor: ExternalBridgeExecutor = {
+      executeTool: executeToolMock,
+      beginBatch: vi.fn(),
+      commitBatch: vi.fn(),
+      undoBatch: vi.fn(),
+      getStatus: (): ExternalBridgeStatusSnapshot => ({
+        running: true,
+        mode: 'headless',
+        host: '127.0.0.1',
+        port: 43120,
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+        idleTimeoutMs: 300_000,
+        leaseState,
+        clientPolicies: {} as ExternalBridgeStatusSnapshot['clientPolicies'],
+        recentBatches: [],
+      }),
+      getLeaseState: () => leaseState,
+    };
+
+    const mcpHandler = createMcpHttpHandler({
+      executor,
+      toolBus,
+      defaultClientId: 'claude',
+      defaultScope: 'read',
+      resolveClientPolicy: (clientId) => ({
+        clientId,
+        enabled: true,
+        scope: 'read',
+        allowExport: claudeAllowExport,
+        updatedAt: NOW_ISO,
+      }),
+    });
+
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res, {
+        clientId: 'claude',
+        scope: 'read',
+        allowExport: claudeAllowExport,
+        tokenType: 'master',
+      });
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('expected port');
+    const url = `http://127.0.0.1:${address.port}/mcp?group=core`;
+
+    try {
+      // Session A: initialized WITHOUT X-LM-Export-Scope while server has allowExport=false
+      const initARes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      const sidA = initARes.headers.get('mcp-session-id')!;
+
+      // Session B: initialized WITH explicit X-LM-Export-Scope: 0
+      const initBRes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-LM-Export-Scope': '0' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize', params: {} }),
+      });
+      const sidB = initBRes.headers.get('mcp-session-id')!;
+
+      // Hub upgrades allowExport to true live
+      claudeAllowExport = true;
+
+      // Session A immediately gains export permission
+      const callARes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sidA },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'summary_export_image', arguments: { template: 'daily', date: '2026-12-25' } },
+        }),
+      });
+      const callAJson = (await callARes.json()) as { result?: { isError?: boolean } };
+      expect(callAJson.result?.isError).toBe(false);
+
+      // Session B stays pinned to false because client explicitly narrowed on initialize
+      const callBRes = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sidB },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'summary_export_image', arguments: { template: 'daily', date: '2026-12-25' } },
+        }),
+      });
+      const callBJson = (await callBRes.json()) as { error?: { code: number; data?: { errorCode?: string } } };
+      expect(callBJson.error?.code).toBe(-32003);
+      expect(callBJson.error?.data?.errorCode).toBe('EXPORT_SCOPE_REQUIRED');
+    } finally {
+      mcpHandler.close();
+    }
+  });
+
+  it('MC-03: lmCli forwards allowExport to runMcpStdioProxy and proxy emits X-LM-Export-Scope header', async () => {
+    const capturedOpts: Array<Record<string, unknown>> = [];
+    const runStdioProxy = vi.fn(async (opts?: Parameters<typeof runMcpStdioProxy>[0]) => {
+      capturedOpts.push((opts ?? {}) as Record<string, unknown>);
+    });
+
+    await runCli(['mcp-stdio', '--allow-export'], { runStdioProxy });
+    await runCli(['mcp-stdio', '--allow-export=false'], { runStdioProxy });
+    await runCli(['mcp-stdio', '--scope', 'export'], { runStdioProxy });
+    await runCli(['mcp-stdio', '--scope', 'read'], { runStdioProxy });
+
+    expect(capturedOpts[0]?.allowExport).toBe(true);
+    expect(capturedOpts[1]?.allowExport).toBe(false);
+    expect(capturedOpts[2]?.scope).toBe('read');
+    expect(capturedOpts[2]?.allowExport).toBe(true);
+    expect('allowExport' in (capturedOpts[3] ?? {})).toBe(false);
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-mc03-proxy-'));
+    try {
+      const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+      await fs.writeFile(
+        discoveryPath,
+        JSON.stringify({
+          pid: process.pid,
+          port: 49998,
+          host: '127.0.0.1',
+          mode: 'headless',
+          token: 'tok-mc03',
+          protocolVersion: '2025-11-25',
+          startedAt: NOW_ISO,
+        }),
+        'utf8',
+      );
+
+      for (const [allowExport, expectedHeader] of [
+        [true, '1'],
+        [false, '0'],
+        [undefined, null],
+      ] as const) {
+        const seenHeaders: Array<string | null> = [];
+        const fakeFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
+          if (url.endsWith('/health')) {
+            return new Response(
+              JSON.stringify({ ok: true, status: 'ok', protocolVersion: '2025-11-25', pid: process.pid }),
+              { status: 200 },
+            );
+          }
+          seenHeaders.push(new Headers(init?.headers).get('x-lm-export-scope'));
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        });
+
+        const stdin = new PassThrough();
+        const proxyPromise = runMcpStdioProxy({
+          discoveryPath,
+          ...(allowExport !== undefined ? { allowExport } : {}),
+          fetchFn: fakeFetch as unknown as typeof fetch,
+          inputStream: stdin,
+          outputStream: new PassThrough(),
+          errorStream: new PassThrough(),
+        });
+        stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
+        stdin.end();
+        await proxyPromise;
+
+        expect(seenHeaders).toEqual([expectedHeader]);
+      }
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -5,6 +5,7 @@ import type {
   ExternalAuditEntry,
 } from '../../src/shared/externalAgentTypes';
 import { atomicWriteFileSafe } from './atomicFile';
+import { redactSensitiveText } from '../safeMainProcessLogging';
 
 export interface ExternalAuditStoreDeps {
   getUserDataDir: () => string;
@@ -24,6 +25,10 @@ export interface ExternalAuditStore {
   recordAuditEntry: (entry: ExternalAuditEntry) => Promise<void>;
   listAuditEntries: (limit?: number) => Promise<ExternalAuditEntry[]>;
   upsertBatchRecord: (record: BatchUndoRecord) => Promise<BatchUndoRecord>;
+  updateBatchRecord?: (
+    batchId: string,
+    updater: (current: BatchUndoRecord | null) => BatchUndoRecord | null,
+  ) => Promise<BatchUndoRecord | null>;
   getBatchRecord: (batchId: string) => Promise<BatchUndoRecord | null>;
   listBatchRecords: (limit?: number) => Promise<BatchUndoRecord[]>;
   markBatchStatus: (
@@ -91,6 +96,46 @@ const readFileWithRetry = async (filePath: string): Promise<string> => {
 
 const cloneValue = <T>(value: T): T => structuredClone(value);
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isValidBatchRecord = (value: unknown): value is BatchUndoRecord =>
+  isPlainRecord(value)
+  && typeof value.batchId === 'string'
+  && value.batchId.trim().length > 0
+  && typeof value.status === 'string'
+  && typeof value.hasFullSnapshot === 'boolean'
+  && Array.isArray(value.entries);
+
+const isValidAuditEntry = (value: unknown): value is ExternalAuditEntry =>
+  isPlainRecord(value)
+  && typeof value.id === 'string'
+  && value.id.trim().length > 0
+  && typeof value.toolName === 'string';
+
+const sanitizeAuditEntry = (entry: ExternalAuditEntry): ExternalAuditEntry => {
+  const copy = cloneValue(entry);
+  if (typeof copy.summary === 'string') {
+    copy.summary = redactSensitiveText(copy.summary);
+  }
+  return copy;
+};
+
+const sanitizeBatchRecord = (record: BatchUndoRecord): BatchUndoRecord => {
+  const copy = cloneValue(record);
+  if (typeof copy.summary === 'string') {
+    copy.summary = redactSensitiveText(copy.summary);
+  }
+  if (Array.isArray(copy.entries)) {
+    copy.entries = copy.entries.map((entry) =>
+      entry && typeof entry === 'object' && typeof entry.summary === 'string'
+        ? { ...entry, summary: redactSensitiveText(entry.summary) }
+        : entry,
+    );
+  }
+  return copy;
+};
+
 const atomicWriteJson = async (filePath: string, payload: PersistedAuditFile): Promise<void> => {
   await atomicWriteFileSafe(filePath, JSON.stringify(payload), { mode: 0o600 });
 };
@@ -118,8 +163,8 @@ export const createExternalAuditStore = (
   const getAuditFilePath = (): string =>
     path.join(path.resolve(deps.getUserDataDir()), AUDIT_FILE_NAME);
 
-  const persist = async (): Promise<void> => {
-    await atomicWriteJson(getAuditFilePath(), state);
+  const persist = async (nextState: PersistedAuditFile): Promise<void> => {
+    await atomicWriteJson(getAuditFilePath(), nextState);
   };
 
   const ensureLoaded = async (): Promise<void> => {
@@ -153,13 +198,14 @@ export const createExternalAuditStore = (
           await fs.unlink(filePath).catch(() => undefined);
         }
       }
-      state = {
+      const cleanState: PersistedAuditFile = {
         version: 1,
         batches: [],
         auditEntries: [],
       };
+      await persist(cleanState);
+      state = cleanState;
       loaded = true;
-      await persist();
       console.error(`[ExternalAuditStore] Recovered corrupted audit file to ${backupPath}:`, errObj);
       deps.onCorruptRecovered?.(backupPath, errObj);
     };
@@ -178,10 +224,28 @@ export const createExternalAuditStore = (
     }
 
     const record = parsed as Partial<PersistedAuditFile>;
+    const hasValidBatchesField =
+      record.batches === undefined || Array.isArray(record.batches);
+    const hasValidAuditEntriesField =
+      record.auditEntries === undefined || Array.isArray(record.auditEntries);
+    if (!hasValidBatchesField || !hasValidAuditEntriesField) {
+      await recoverCorrupt(new Error('Invalid bridge-audit.json array fields'));
+      return;
+    }
+    const rawBatches = record.batches ?? [];
+    const rawAuditEntries = record.auditEntries ?? [];
+    if (rawBatches.some((item) => !isValidBatchRecord(item))) {
+      await recoverCorrupt(new Error('Invalid bridge-audit.json batch entry shape'));
+      return;
+    }
+    if (rawAuditEntries.some((item) => !isValidAuditEntry(item))) {
+      await recoverCorrupt(new Error('Invalid bridge-audit.json audit entry shape'));
+      return;
+    }
     state = {
       version: 1,
-      batches: Array.isArray(record.batches) ? record.batches : [],
-      auditEntries: Array.isArray(record.auditEntries) ? record.auditEntries : [],
+      batches: rawBatches,
+      auditEntries: rawAuditEntries,
     };
     loaded = true;
   };
@@ -189,8 +253,13 @@ export const createExternalAuditStore = (
   const recordAuditEntry = async (entry: ExternalAuditEntry): Promise<void> =>
     enqueue(async () => {
       await ensureLoaded();
-      state.auditEntries = [cloneValue(entry), ...state.auditEntries].slice(0, maxAuditEntries);
-      await persist();
+      const sanitized = sanitizeAuditEntry(entry);
+      const nextState: PersistedAuditFile = {
+        ...state,
+        auditEntries: [sanitized, ...state.auditEntries].slice(0, maxAuditEntries),
+      };
+      await persist(nextState);
+      state = nextState;
     });
 
   const listAuditEntries = async (limit = 50): Promise<ExternalAuditEntry[]> =>
@@ -202,14 +271,43 @@ export const createExternalAuditStore = (
   const upsertBatchRecord = async (record: BatchUndoRecord): Promise<BatchUndoRecord> =>
     enqueue(async () => {
       await ensureLoaded();
-      const copy = cloneValue(record);
+      const copy = sanitizeBatchRecord(record);
       const existingIdx = state.batches.findIndex((item) => item.batchId === copy.batchId);
-      if (existingIdx >= 0) {
-        state.batches[existingIdx] = copy;
-      } else {
-        state.batches = [copy, ...state.batches].slice(0, maxBatches);
-      }
-      await persist();
+      const nextBatches =
+        existingIdx >= 0
+          ? state.batches.map((item, idx) => (idx === existingIdx ? copy : item))
+          : [copy, ...state.batches].slice(0, maxBatches);
+      const nextState: PersistedAuditFile = {
+        ...state,
+        batches: nextBatches,
+      };
+      await persist(nextState);
+      state = nextState;
+      return cloneValue(copy);
+    });
+
+  const updateBatchRecord = async (
+    batchId: string,
+    updater: (current: BatchUndoRecord | null) => BatchUndoRecord | null,
+  ): Promise<BatchUndoRecord | null> =>
+    enqueue(async () => {
+      await ensureLoaded();
+      const idx = state.batches.findIndex((item) => item.batchId === batchId);
+      const current = idx >= 0 ? cloneValue(state.batches[idx]!) : null;
+      const next = updater(current);
+      if (next === null) return null;
+      if (next === current) return current ? cloneValue(current) : null;
+      const copy = sanitizeBatchRecord(next);
+      const nextBatches =
+        idx >= 0
+          ? state.batches.map((item, i) => (i === idx ? copy : item))
+          : [copy, ...state.batches].slice(0, maxBatches);
+      const nextState: PersistedAuditFile = {
+        ...state,
+        batches: nextBatches,
+      };
+      await persist(nextState);
+      state = nextState;
       return cloneValue(copy);
     });
 
@@ -235,25 +333,31 @@ export const createExternalAuditStore = (
       await ensureLoaded();
       const idx = state.batches.findIndex((item) => item.batchId === batchId);
       if (idx < 0) return null;
-      const updated: BatchUndoRecord = {
+      const updated = sanitizeBatchRecord({
         ...state.batches[idx]!,
         ...patch,
         status,
+      });
+      const nextBatches = state.batches.map((item, i) => (i === idx ? updated : item));
+      const nextState: PersistedAuditFile = {
+        ...state,
+        batches: nextBatches,
       };
-      state.batches[idx] = updated;
-      await persist();
+      await persist(nextState);
+      state = nextState;
       return cloneValue(updated);
     });
 
   const clearAll = (): Promise<void> =>
     enqueue(async () => {
-      state = {
+      const nextState: PersistedAuditFile = {
         version: 1,
         batches: [],
         auditEntries: [],
       };
+      await persist(nextState);
+      state = nextState;
       loaded = true;
-      await persist();
     });
 
   const getCachedSnapshot = () => ({
@@ -266,6 +370,7 @@ export const createExternalAuditStore = (
     recordAuditEntry,
     listAuditEntries,
     upsertBatchRecord,
+    updateBatchRecord,
     getBatchRecord,
     listBatchRecords,
     markBatchStatus,

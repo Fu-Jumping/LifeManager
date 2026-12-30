@@ -150,7 +150,7 @@ describe('journal library backend', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
       'line 1\n\n- item',
-      'utf-8',
+      { encoding: 'utf-8', flag: 'wx' },
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
@@ -182,7 +182,7 @@ describe('journal library backend', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
       '',
-      'utf-8',
+      { encoding: 'utf-8', flag: 'wx' },
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
@@ -272,7 +272,7 @@ describe('journal library backend', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
       '',
-      'utf-8',
+      { encoding: 'utf-8', flag: 'wx' },
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
@@ -323,7 +323,7 @@ describe('journal library backend', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),
       '',
-      'utf-8',
+      { encoding: 'utf-8', flag: 'wx' },
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
       expect.stringMatching(tempPattern),

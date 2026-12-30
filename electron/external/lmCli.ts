@@ -695,6 +695,7 @@ export const runCli = async (
         group,
         clientId,
         scope,
+        ...(allowExportFlag !== undefined ? { allowExport: allowExportFlag } : {}),
       });
       return CLI_EXIT_CODES.SUCCESS;
     } catch (error) {

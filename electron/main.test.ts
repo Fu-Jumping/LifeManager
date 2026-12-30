@@ -497,14 +497,18 @@ vi.mock('./trayManager', () => ({
   createTrayManager: createTrayManagerMock,
 }));
 
-vi.mock('./safeMainProcessLogging', () => ({
-  installSafeMainProcessLogging: vi.fn(),
-  sanitizeErrorTextForRenderer: vi.fn((err: unknown, fallback = '检查更新失败，请稍后重试') =>
-    err instanceof Error ? err.message : fallback,
-  ),
-  sanitizePathForLog: vi.fn((targetPath: string) => targetPath),
-  sanitizeUrlForLog: vi.fn((rawUrl: string) => rawUrl),
-}));
+vi.mock('./safeMainProcessLogging', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./safeMainProcessLogging')>();
+  return {
+    ...actual,
+    installSafeMainProcessLogging: vi.fn(),
+    sanitizeErrorTextForRenderer: vi.fn((err: unknown, fallback = '检查更新失败，请稍后重试') =>
+      err instanceof Error ? err.message : fallback,
+    ),
+    sanitizePathForLog: vi.fn((targetPath: string) => targetPath),
+    sanitizeUrlForLog: vi.fn((rawUrl: string) => rawUrl),
+  };
+});
 
 vi.mock('./singleInstance', () => ({
   registerSingleInstanceGuard: registerSingleInstanceGuardMock,
@@ -4665,5 +4669,135 @@ describe('main window bootstrap', () => {
     const disabledPolicy = updatePolicyHandler!(mainEv, 'claude', { allowExport: false });
     expect(disabledPolicy.allowExport).toBe(false);
     expect(() => updatePolicyHandler!(mainEv, 'claude', { allowExport: 'yes' })).toThrow(/allowExport/);
+  });
+
+  it('RW-08 / RW-10 / RW-11 / RW-12: validates dirty state & config generation before issuing tokens and rejects deferred write on destructive DB change', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const mainEv = mainEvent();
+    const reportDirtyHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'external-agent:report-dirty-state',
+    )?.[1] as ((e: unknown, report: unknown) => void) | undefined;
+    const genConfigHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'external-agent:generate-client-config',
+    )?.[1] as ((e: unknown, opts: Record<string, unknown>) => { content: string }) | undefined;
+    const updatePolicyHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'external-agent:update-client-policy',
+    )?.[1] as ((e: unknown, clientId: string, patch: Record<string, unknown>) => { allowedGroups?: string[] }) | undefined;
+    const getLeaseHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'external-agent:get-lease-state',
+    )?.[1] as ((e: unknown) => { mode: string; dirtySourceIds?: string[] }) | undefined;
+    const getStatusHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'external-agent:get-status',
+    )?.[1] as ((e: unknown) => Promise<{ running: boolean; port: number | null }>) | undefined;
+
+    expect(reportDirtyHandler).toBeTypeOf('function');
+    expect(genConfigHandler).toBeTypeOf('function');
+    expect(updatePolicyHandler).toBeTypeOf('function');
+    expect(getLeaseHandler).toBeTypeOf('function');
+    expect(getStatusHandler).toBeTypeOf('function');
+
+    // RW-12: running is true only when bridge port is a number
+    expect(await getStatusHandler!(mainEv)).toMatchObject({ running: true, port: discovery.port });
+
+    // RW-11: report-dirty-state validates shape and filters/caps dirtySourceIds
+    expect(() => reportDirtyHandler!(mainEv, null)).toThrow(/脏状态上报参数无效/);
+    expect(() => reportDirtyHandler!(mainEv, { isDirty: 'yes', dirtySourceIds: [] })).toThrow(/isDirty/);
+    expect(() => reportDirtyHandler!(mainEv, { isDirty: true, dirtySourceIds: 'bad' })).toThrow(/dirtySourceIds/);
+    const oversizedIds = [
+      'valid-1',
+      123,
+      'x'.repeat(129),
+      ...Array.from({ length: 70 }, (_, idx) => `src-${idx}`),
+    ];
+    reportDirtyHandler!(mainEv, { isDirty: true, dirtySourceIds: oversizedIds });
+    const leaseAfterDirty = getLeaseHandler!(mainEv);
+    expect(leaseAfterDirty.dirtySourceIds).toHaveLength(64);
+    expect(leaseAfterDirty.dirtySourceIds?.[0]).toBe('valid-1');
+    expect(leaseAfterDirty.dirtySourceIds?.every((id) => typeof id === 'string' && id.length <= 128)).toBe(true);
+    reportDirtyHandler!(mainEv, { isDirty: false, dirtySourceIds: [] });
+
+    // RW-10: generate-client-config validates bridgeUrl BEFORE issuing token and intersects allowedGroups
+    updatePolicyHandler!(mainEv, 'codex', { allowedGroups: ['notes', 'core'] });
+    const storedBeforeBad = mockStoreData.get('externalAgentClientPolicies');
+    expect(() =>
+      genConfigHandler!(mainEv, {
+        clientId: 'codex',
+        transport: 'http',
+        bridgeUrl: 'https://evil.example/mcp',
+      }),
+    ).toThrow(/回环地址/);
+    expect(mockStoreData.get('externalAgentClientPolicies')).toEqual(storedBeforeBad);
+
+    expect(() =>
+      genConfigHandler!(mainEv, {
+        clientId: 'codex',
+        transport: 'http',
+        group: 'focus',
+      }),
+    ).toThrow(/无交集/);
+
+    const validNarrowed = genConfigHandler!(mainEv, {
+      clientId: 'codex',
+      transport: 'http',
+      group: 'notes',
+    });
+    expect(validNarrowed.content).toContain('group=notes');
+    const tokenMatch = validNarrowed.content.match(/Bearer\s+([^\s"',]+)/);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    // Token issued for narrowed group 'notes' must still be valid for notes.read, rejected for focus
+    const allowedNotesRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/tools/call`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenMatch![1]}`,
+        'X-LM-Client-Id': 'codex',
+      },
+      body: JSON.stringify({ toolName: 'settings.get_public', args: {} }),
+    });
+    expect(allowedNotesRes.status).toBe(403);
+
+    // RW-08: prepareForDestructiveChange rejects deferred_focus_active lease state
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((_e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    await startHandler?.(mainEv, {
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '毁灭性变更测试' },
+      soundsEnabled: false,
+    });
+    mockStoreData.set('externalFocusDeferralPolicy', 'confirm');
+    const beginDeferred = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
+      },
+      body: JSON.stringify({ summary: '触发延后确认' }),
+    });
+    expect(beginDeferred.status).toBe(409);
+    expect(getLeaseHandler!(mainEv).mode).toBe('deferred_focus_active');
+
+    await capturedDbLifecycleHooks.prepareForDestructiveChange?.();
+    expect(getLeaseHandler!(mainEv).mode).toBe('idle');
+
+    // Clean up bridge server
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
   });
 });

@@ -95,4 +95,64 @@ describe('atomicWriteFileSafe', () => {
       renameSpy.mockRestore();
     }
   });
+
+  it('BA-09: opens temp file with wx, retries on EEXIST without removing colliding file, and chmods handle before rename without post-rename chmod', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-atomic-ba09-'));
+    tempDirs.push(dir);
+    const target = path.join(dir, 'secret.json');
+    const origOpen = fs.open.bind(fs);
+    const origPlatform = process.platform;
+    const callOrder: string[] = [];
+    const seenFlags: string[] = [];
+    let openAttempts = 0;
+
+    const openSpy = vi.spyOn(fs, 'open').mockImplementation(async (filePath, flags, mode) => {
+      openAttempts += 1;
+      seenFlags.push(String(flags));
+      if (openAttempts === 1) {
+        const err = new Error('file exists') as NodeJS.ErrnoException;
+        err.code = 'EEXIST';
+        throw err;
+      }
+      const handle = await origOpen(filePath, flags, mode);
+      const origChmod = handle.chmod.bind(handle);
+      const origClose = handle.close.bind(handle);
+      handle.chmod = vi.fn(async (nextMode: Parameters<typeof origChmod>[0]) => {
+        callOrder.push(`handle.chmod:${nextMode}`);
+        // Windows NTFS ignores POSIX mode; verify invocation without failing on unsupported fs
+        return origChmod(nextMode).catch(() => undefined);
+      });
+      handle.close = vi.fn(async () => {
+        callOrder.push('handle.close');
+        return origClose();
+      });
+      return handle;
+    });
+    const origRename = fs.rename.bind(fs);
+    const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (oldPath, newPath) => {
+      callOrder.push('fs.rename');
+      return origRename(oldPath, newPath);
+    });
+    const chmodSpy = vi.spyOn(fs, 'chmod').mockImplementation(async () => {
+      callOrder.push('fs.chmod');
+    });
+    const rmSpy = vi.spyOn(fs, 'rm');
+
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    try {
+      await atomicWriteFileSafe(target, '{"ok":true}', { mode: 0o600 });
+      expect(openAttempts).toBe(2);
+      expect(seenFlags).toEqual(['wx', 'wx']);
+      expect(callOrder).toEqual([`handle.chmod:${0o600}`, 'handle.close', 'fs.rename']);
+      expect(chmodSpy).not.toHaveBeenCalled();
+      expect(rmSpy).not.toHaveBeenCalled();
+      expect(await fs.readFile(target, 'utf8')).toBe('{"ok":true}');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: origPlatform });
+      openSpy.mockRestore();
+      renameSpy.mockRestore();
+      chmodSpy.mockRestore();
+      rmSpy.mockRestore();
+    }
+  });
 });

@@ -1,7 +1,6 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { FocusDeferralItem } from '../../src/shared/externalAgentTypes';
@@ -30,7 +29,10 @@ export interface ExternalSnapshotServiceDeps {
   getSqliteDatabase?: () => Database.Database | null;
   getDBData?: () => DBData;
   setDBData?: (snapshot: DBData) => Promise<void> | void;
-  swapMainSqliteFile?: (sourceDbPath: string) => Promise<void>;
+  swapMainSqliteFile?: (
+    sourceDbPath: string,
+    options?: { allowDuringFocusLock?: boolean },
+  ) => Promise<void>;
   getNotesRoot?: () => Promise<string> | string;
   getJournalRoot?: () => Promise<string> | string;
   reconcileJournalMirror?: (
@@ -101,6 +103,7 @@ export interface PostBatchWatermark {
   recordedAt: string;
   dbHash: string | null;
   notesHash: string | null;
+  includesDirectories?: boolean;
 }
 
 export interface SnapshotManifest {
@@ -121,11 +124,13 @@ export interface RecordPostBatchWatermarkOptions {
 
 interface NotesManifest {
   files: string[];
+  directories?: string[];
   hasNoteMeta: boolean;
 }
 
 export interface RestoreSnapshotOptions {
   force?: boolean;
+  allowDuringFocusLock?: boolean;
 }
 
 export interface RestoreSnapshotResult {
@@ -148,7 +153,7 @@ export interface ExternalSnapshotService {
   hasSnapshot: (batchId: string) => Promise<boolean>;
   deleteSnapshot?: (batchId: string) => Promise<void>;
   captureSnapshot: (input: CaptureExternalSnapshotInput) => Promise<PreOpSnapshotResult>;
-  computePostBatchWatermark: () => Promise<PostBatchWatermark>;
+  computePostBatchWatermark: (options?: { includeDirectories?: boolean }) => Promise<PostBatchWatermark>;
   recordPostBatchWatermark: (
     batchId: string,
     options?: RecordPostBatchWatermarkOptions,
@@ -162,6 +167,8 @@ export interface ExternalSnapshotService {
 
 const SNAPSHOT_ROOT_FOLDER = 'bridge-undo';
 const CAS_ROOT_FOLDER = 'bridge-undo-cas';
+const RESTORE_STAGING_FOLDER = '.restore-staging';
+const STALE_RESTORE_STAGING_MS = 10 * 60 * 1000;
 const SQLITE_BACKUP_FILE = 'lifemanager.db';
 const DB_JSON_SNAPSHOT_FILE = 'db-snapshot.json';
 const SNAPSHOT_META_FILE = 'snapshot-meta.json';
@@ -217,6 +224,120 @@ const resolveSafeSnapshotNotePath = (baseDir: string, relPosix: string): string 
   return resolvedTarget;
 };
 
+const isWithinRealDir = (
+  targetReal: string,
+  baseReal: string,
+  options?: { allowSame?: boolean },
+): boolean => {
+  const resolvedBase = path.resolve(baseReal);
+  const resolvedTarget = path.resolve(targetReal);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (!rel) {
+    return options?.allowSame === true;
+  }
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+const assertDirectoryNotSymlink = async (
+  dirPath: string,
+  label: string,
+): Promise<{ exists: boolean; realPath: string | null }> => {
+  let stat;
+  try {
+    stat = await fs.lstat(dirPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { exists: false, realPath: null };
+    }
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error(`${label}不能是符号链接，已中止恢复`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`${label}不是有效目录，已中止恢复`);
+  }
+  return { exists: true, realPath: await fs.realpath(dirPath) };
+};
+
+const assertNoSymlinkSegments = async (
+  baseDir: string,
+  targetPath: string,
+  realBaseDir: string,
+  label: string,
+): Promise<void> => {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (rel && (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) {
+    throw new Error(`${label}超出目标目录范围，已中止恢复`);
+  }
+  const segments = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let cursor = resolvedBase;
+  let deepestExisting = resolvedBase;
+  for (const seg of segments) {
+    cursor = path.join(cursor, seg);
+    let stat;
+    try {
+      stat = await fs.lstat(cursor);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        break;
+      }
+      throw error;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new Error(`${label}路径包含符号链接或目录联接，已中止恢复`);
+    }
+    deepestExisting = cursor;
+  }
+  const realDeepest = await fs.realpath(deepestExisting);
+  if (!isWithinRealDir(realDeepest, realBaseDir, { allowSame: true })) {
+    throw new Error(`${label}解析路径越出目标目录范围，已中止恢复`);
+  }
+};
+
+const assertRegularFileInRealDir = async (
+  filePath: string,
+  realBaseDir: string,
+  label: string,
+): Promise<void> => {
+  const stat = await fs.lstat(filePath);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`${label}不是合法常规文件（拒绝符号链接），已中止恢复`);
+  }
+  const realFile = await fs.realpath(filePath);
+  if (!isWithinRealDir(realFile, realBaseDir, { allowSame: false })) {
+    throw new Error(`${label}解析路径越出安全目录范围，已中止恢复`);
+  }
+};
+
+const assertSafeWriteDestination = async (
+  notesRoot: string,
+  realNotesRoot: string,
+  destPath: string,
+  label: string,
+): Promise<void> => {
+  await assertNoSymlinkSegments(notesRoot, destPath, realNotesRoot, label);
+  const parentDir = path.dirname(destPath);
+  await fs.mkdir(parentDir, { recursive: true });
+  await assertNoSymlinkSegments(notesRoot, parentDir, realNotesRoot, label);
+  const realParent = await fs.realpath(parentDir);
+  if (!isWithinRealDir(realParent, realNotesRoot, { allowSame: true })) {
+    throw new Error(`${label}父目录解析后越出笔记根目录，已中止恢复`);
+  }
+  try {
+    const destStat = await fs.lstat(destPath);
+    if (destStat.isSymbolicLink() || !destStat.isFile()) {
+      throw new Error(`${label}目标是符号链接或非常规文件，已中止恢复`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+};
+
 const pathExists = async (targetPath: string): Promise<boolean> => {
   try {
     await fs.access(targetPath);
@@ -232,18 +353,33 @@ const atomicWriteFile = async (targetPath: string, content: string | Buffer): Pr
 
 const collectNoteFilesForSnapshot = async (
   notesRoot: string,
-): Promise<{ files: string[]; hasNoteMeta: boolean }> => {
+  options?: { strict?: boolean },
+): Promise<{ files: string[]; directories: string[]; hasNoteMeta: boolean }> => {
   let rootStat;
   try {
     rootStat = await fs.lstat(notesRoot);
-  } catch {
-    return { files: [], hasNoteMeta: false };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code ?? '';
+    if (options?.strict && code !== 'ENOENT') {
+      throw error;
+    }
+    return { files: [], directories: [], hasNoteMeta: false };
   }
-  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    return { files: [], hasNoteMeta: false };
+  if (rootStat.isSymbolicLink()) {
+    if (options?.strict) {
+      throw new Error('笔记根目录不能是符号链接，已中止操作');
+    }
+    return { files: [], directories: [], hasNoteMeta: false };
+  }
+  if (!rootStat.isDirectory()) {
+    if (options?.strict) {
+      throw new Error('笔记根目录不是有效目录，已中止操作');
+    }
+    return { files: [], directories: [], hasNoteMeta: false };
   }
 
   const files: string[] = [];
+  const directories: string[] = [];
   let hasNoteMeta = false;
 
   const walk = async (dirPath: string): Promise<void> => {
@@ -255,7 +391,11 @@ const collectNoteFilesForSnapshot = async (
       let stat;
       try {
         stat = await fs.lstat(fullPath);
-      } catch {
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code ?? '';
+        if (options?.strict && code !== 'ENOENT') {
+          throw error;
+        }
         continue;
       }
       if (stat.isSymbolicLink()) continue;
@@ -267,8 +407,11 @@ const collectNoteFilesForSnapshot = async (
             if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
               hasNoteMeta = true;
             }
-          } catch {
-            // note-meta.json not present
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException)?.code ?? '';
+            if (options?.strict && code !== 'ENOENT') {
+              throw error;
+            }
           }
           // 同步纳入 .lifemanager/trash/ 回收站文件，确保 notes.soft_delete / notes.restore 整批可逆。
           const trashDir = path.join(fullPath, 'trash');
@@ -277,12 +420,17 @@ const collectNoteFilesForSnapshot = async (
             if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
               await walk(trashDir);
             }
-          } catch {
-            // trash dir not present
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException)?.code ?? '';
+            if (options?.strict && code !== 'ENOENT') {
+              throw error;
+            }
           }
           continue;
         }
         if (name.startsWith('.')) continue;
+        const relDirPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
+        directories.push(relDirPosix);
         await walk(fullPath);
         continue;
       }
@@ -294,7 +442,8 @@ const collectNoteFilesForSnapshot = async (
   };
 
   await walk(notesRoot);
-  return { files, hasNoteMeta };
+  directories.sort((left, right) => left.localeCompare(right));
+  return { files, directories, hasNoteMeta };
 };
 
 const cleanNotesDirectory = async (notesRoot: string): Promise<void> => {
@@ -537,9 +686,12 @@ const copyFileToCasAndLink = async (
   }
 };
 
-const computeNotesWatermarkHash = async (notesRoot: string): Promise<string> => {
+const computeNotesWatermarkHash = async (
+  notesRoot: string,
+  options?: { includeDirectories?: boolean },
+): Promise<string> => {
   const resolvedRoot = path.resolve(notesRoot);
-  const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(resolvedRoot);
+  const { files, directories, hasNoteMeta } = await collectNoteFilesForSnapshot(resolvedRoot);
   const hash = createHash('sha256');
 
   hash.update(`files:${files.length}\n`, 'utf8');
@@ -558,6 +710,13 @@ const computeNotesWatermarkHash = async (notesRoot: string): Promise<string> => 
     hash.update(`meta:${metaStat.size}\0`, 'utf8');
     await streamFileIntoHash(metaPath, hash);
     hash.update('\n', 'utf8');
+  }
+
+  if (options?.includeDirectories && directories.length > 0) {
+    hash.update(`dirs:${directories.length}\n`, 'utf8');
+    for (const dirPosix of directories) {
+      hash.update(`dir:${dirPosix}\n`, 'utf8');
+    }
   }
 
   return hash.digest('hex');
@@ -683,9 +842,13 @@ export const createExternalSnapshotService = (
   const maxSnapshots = Math.max(1, deps.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS);
   const now = deps.now ?? (() => new Date().toISOString());
   const resolveFtsRepo = createFtsRepoResolver(deps);
+  const activeRestoreStagingDirs = new Set<string>();
 
   const getSnapshotsRootDir = (): string =>
     path.join(path.resolve(deps.getUserDataDir()), SNAPSHOT_ROOT_FOLDER);
+
+  const getRestoreStagingRootDir = (): string =>
+    path.join(getSnapshotsRootDir(), RESTORE_STAGING_FOLDER);
 
   const getCasRootDir = (): string =>
     path.join(path.resolve(deps.getUserDataDir()), CAS_ROOT_FOLDER);
@@ -735,6 +898,29 @@ export const createExternalSnapshotService = (
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      if (entry.name === RESTORE_STAGING_FOLDER) {
+        const stagingRoot = path.join(rootDir, entry.name);
+        try {
+          const stagingEntries = await fs.readdir(stagingRoot, { withFileTypes: true });
+          const nowMs = Date.now();
+          for (const stagingEntry of stagingEntries) {
+            const childPath = path.join(stagingRoot, stagingEntry.name);
+            if (activeRestoreStagingDirs.has(path.resolve(childPath))) continue;
+            try {
+              const stat = await fs.lstat(childPath);
+              if (nowMs - stat.mtimeMs > STALE_RESTORE_STAGING_MS) {
+                await fs.rm(childPath, { recursive: true, force: true });
+              }
+            } catch {
+              // ignore individual staging cleanup errors
+            }
+          }
+          await fs.rmdir(stagingRoot).catch(() => undefined);
+        } catch {
+          // ignore staging root scan errors
+        }
+        continue;
+      }
       const dirPath = path.join(rootDir, entry.name);
       const metaPath = path.join(dirPath, SNAPSHOT_META_FILE);
       let capturedAt: string | null = null;
@@ -810,6 +996,9 @@ export const createExternalSnapshotService = (
         if (sqliteDb && sqliteDb.open) {
           const backupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
           await sqliteDb.backup(backupPath);
+          if (process.platform !== 'win32') {
+            await fs.chmod(backupPath, 0o600).catch(() => undefined);
+          }
           hasSqliteBackup = true;
         }
 
@@ -831,7 +1020,7 @@ export const createExternalSnapshotService = (
 
       if (deps.getNotesRoot) {
         const notesRoot = path.resolve(await deps.getNotesRoot());
-        const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(notesRoot);
+        const { files, directories, hasNoteMeta } = await collectNoteFilesForSnapshot(notesRoot);
         const notesBackupDir = path.join(snapshotDir, 'notes');
         const casDir = getCasRootDir();
         await fs.mkdir(notesBackupDir, { recursive: true });
@@ -848,7 +1037,7 @@ export const createExternalSnapshotService = (
           await copyFileToCasAndLink(casDir, metaSrc, metaDest);
         }
 
-        const notesManifest: NotesManifest = { files, hasNoteMeta };
+        const notesManifest: NotesManifest = { files, directories, hasNoteMeta };
         await atomicWriteFile(
           path.join(snapshotDir, NOTES_MANIFEST_FILE),
           JSON.stringify(notesManifest, null, 2),
@@ -889,7 +1078,9 @@ export const createExternalSnapshotService = (
     };
   };
 
-  const computePostBatchWatermark = async (): Promise<PostBatchWatermark> => {
+  const computePostBatchWatermark = async (
+    options?: { includeDirectories?: boolean },
+  ): Promise<PostBatchWatermark> => {
     let dbHash: string | null = null;
     const readDbHash = async () => {
       const dbData = deps.getDBData?.();
@@ -903,11 +1094,12 @@ export const createExternalSnapshotService = (
       await readDbHash();
     }
 
+    const includeDirectories = options?.includeDirectories ?? true;
     let notesHash: string | null = null;
     if (deps.getNotesRoot) {
       const notesRoot = await deps.getNotesRoot();
       if (typeof notesRoot === 'string' && notesRoot.trim()) {
-        notesHash = await computeNotesWatermarkHash(notesRoot);
+        notesHash = await computeNotesWatermarkHash(notesRoot, { includeDirectories });
       }
     }
 
@@ -916,6 +1108,7 @@ export const createExternalSnapshotService = (
       recordedAt: now(),
       dbHash,
       notesHash,
+      ...(includeDirectories ? { includesDirectories: true } : {}),
     };
   };
 
@@ -960,7 +1153,23 @@ export const createExternalSnapshotService = (
       return null;
     }
 
-    const watermark = await computePostBatchWatermark();
+    let includeDirectories = true;
+    const notesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
+    if (manifest.hasNotesSnapshot && (await pathExists(notesManifestPath))) {
+      try {
+        const rawNotesManifest = JSON.parse(await fs.readFile(notesManifestPath, 'utf-8')) as unknown;
+        includeDirectories = Boolean(
+          rawNotesManifest
+          && typeof rawNotesManifest === 'object'
+          && !Array.isArray(rawNotesManifest)
+          && Array.isArray((rawNotesManifest as Partial<NotesManifest>).directories),
+        );
+      } catch {
+        includeDirectories = false;
+      }
+    }
+
+    const watermark = await computePostBatchWatermark({ includeDirectories });
     const nextDeferredFocusItems =
       options?.flushedDeferredFocusItems !== undefined
         ? sanitizeDeferredFocusItems(options.flushedDeferredFocusItems)
@@ -1032,8 +1241,27 @@ export const createExternalSnapshotService = (
     const manifest = manifestRes.value;
 
     if (manifest.postBatchWatermark && options?.force !== true) {
-      const liveWatermark = await computePostBatchWatermark();
       const expected = manifest.postBatchWatermark;
+      let includeDirectories = expected.includesDirectories === true;
+      if (expected.includesDirectories === undefined && manifest.hasNotesSnapshot) {
+        const wmNotesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
+        if (await pathExists(wmNotesManifestPath)) {
+          try {
+            const rawWmNotesManifest = JSON.parse(
+              await fs.readFile(wmNotesManifestPath, 'utf-8'),
+            ) as unknown;
+            includeDirectories = Boolean(
+              rawWmNotesManifest
+              && typeof rawWmNotesManifest === 'object'
+              && !Array.isArray(rawWmNotesManifest)
+              && Array.isArray((rawWmNotesManifest as Partial<NotesManifest>).directories),
+            );
+          } catch {
+            includeDirectories = false;
+          }
+        }
+      }
+      const liveWatermark = await computePostBatchWatermark({ includeDirectories });
       const dbDrifted =
         expected.dbHash !== null
         && expected.dbHash !== liveWatermark.dbHash;
@@ -1058,11 +1286,42 @@ export const createExternalSnapshotService = (
     const sqliteBackupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
     const jsonSnapshotPath = path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE);
 
+    const hasSqliteBackupFile = manifest.hasSqliteBackup
+      ? await pathExists(sqliteBackupPath)
+      : false;
+    if (manifest.hasSqliteBackup && !hasSqliteBackupFile) {
+      return {
+        ok: false,
+        errorCode: 'SNAPSHOT_CORRUPTED',
+        batchId: safeBatchId,
+        restoredDb: false,
+        restoredNotes: false,
+        reconciledJournals: false,
+        syncedFts: false,
+        errorMessage: `快照数据库备份文件缺失（${SQLITE_BACKUP_FILE}），已中止恢复以保护现有数据`,
+      };
+    }
+
+    const hasJsonSnapshotFile = manifest.hasJsonSnapshot
+      ? await pathExists(jsonSnapshotPath)
+      : false;
+    if (!manifest.hasSqliteBackup && manifest.hasJsonSnapshot && !hasJsonSnapshotFile) {
+      return {
+        ok: false,
+        errorCode: 'SNAPSHOT_CORRUPTED',
+        batchId: safeBatchId,
+        restoredDb: false,
+        restoredNotes: false,
+        reconciledJournals: false,
+        syncedFts: false,
+        errorMessage: `快照数据库文件缺失（${DB_JSON_SNAPSHOT_FILE}），已中止恢复以保护现有数据`,
+      };
+    }
+
     const needsJsonSnapshot =
-      manifest.hasJsonSnapshot
+      hasJsonSnapshotFile
       && Boolean(deps.setDBData)
-      && (await pathExists(jsonSnapshotPath))
-      && !(manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath)) && deps.swapMainSqliteFile);
+      && !(hasSqliteBackupFile && deps.swapMainSqliteFile);
 
     let preParsedDb: DBData | null = null;
     if (needsJsonSnapshot) {
@@ -1082,11 +1341,28 @@ export const createExternalSnapshotService = (
     }
 
     let validatedNotesPairs: Array<{ src: string; dest: string; relPosix: string }> | null = null;
+    let validatedDirectories: string[] = [];
     let resolvedNotesRoot: string | null = null;
     let notesManifest: NotesManifest | null = null;
+    let realBackupDir: string | null = null;
     const notesBackupDir = path.join(snapshotDir, 'notes');
     if (manifest.hasNotesSnapshot && deps.getNotesRoot) {
       resolvedNotesRoot = path.resolve(await deps.getNotesRoot());
+      let notesRootCheck: { exists: boolean; realPath: string | null };
+      try {
+        notesRootCheck = await assertDirectoryNotSymlink(resolvedNotesRoot, '笔记根目录');
+      } catch (error) {
+        return {
+          ok: false,
+          errorCode: 'RESTORE_PATH_UNSAFE',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: error instanceof Error ? error.message : '笔记根目录安全校验失败',
+        };
+      }
       const notesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
       if (!(await pathExists(notesManifestPath))) {
         return {
@@ -1114,10 +1390,26 @@ export const createExternalSnapshotService = (
         };
       }
       notesManifest = notesManifestRes.value;
-      const manifestFiles = Array.isArray(notesManifest.files)
-        ? notesManifest.files
-        : [];
+      if (
+        !Array.isArray(notesManifest.files)
+        || typeof notesManifest.hasNoteMeta !== 'boolean'
+        || (notesManifest.directories !== undefined && !Array.isArray(notesManifest.directories))
+      ) {
+        return {
+          ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: '快照笔记清单格式损坏（files 或 hasNoteMeta 无效），已中止恢复以保护现有笔记',
+        };
+      }
+      const manifestFiles = notesManifest.files;
+      const manifestDirs = notesManifest.directories ?? [];
       const pairs: Array<{ src: string; dest: string; relPosix: string }> = [];
+      const dirTargets: string[] = [];
       try {
         for (const relPosix of manifestFiles) {
           pairs.push({
@@ -1125,6 +1417,10 @@ export const createExternalSnapshotService = (
             src: resolveSafeSnapshotNotePath(notesBackupDir, relPosix),
             dest: resolveSafeSnapshotNotePath(resolvedNotesRoot, relPosix),
           });
+        }
+        for (const relDirPosix of manifestDirs) {
+          resolveSafeSnapshotNotePath(resolvedNotesRoot, relDirPosix);
+          dirTargets.push(relDirPosix);
         }
       } catch (error) {
         return {
@@ -1138,7 +1434,38 @@ export const createExternalSnapshotService = (
           errorMessage: error instanceof Error ? error.message : '快照笔记清单校验失败',
         };
       }
-      // 在触碰主库或清空现有笔记前，预检所有快照笔记与元数据备份文件完整存在。
+
+      if (pairs.length > 0 || notesManifest.hasNoteMeta) {
+        try {
+          const backupDirCheck = await assertDirectoryNotSymlink(notesBackupDir, '快照笔记备份目录');
+          if (!backupDirCheck.exists || !backupDirCheck.realPath) {
+            return {
+              ok: false,
+              errorCode: 'SNAPSHOT_CORRUPTED',
+              batchId: safeBatchId,
+              restoredDb: false,
+              restoredNotes: false,
+              reconciledJournals: false,
+              syncedFts: false,
+              errorMessage: '快照笔记备份目录缺失，已中止恢复以保护现有笔记',
+            };
+          }
+          realBackupDir = backupDirCheck.realPath;
+        } catch (error) {
+          return {
+            ok: false,
+            errorCode: 'SNAPSHOT_CORRUPTED',
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: error instanceof Error ? error.message : '快照笔记备份目录校验失败',
+          };
+        }
+      }
+
+      // 在触碰主库或清空现有笔记前，预检所有快照笔记与元数据备份文件完整存在且非符号链接越界。
       for (const pair of pairs) {
         if (!(await pathExists(pair.src))) {
           return {
@@ -1151,6 +1478,56 @@ export const createExternalSnapshotService = (
             syncedFts: false,
             errorMessage: `快照笔记备份文件缺失（${pair.relPosix}），已中止恢复以保护现有笔记`,
           };
+        }
+        try {
+          await assertRegularFileInRealDir(
+            pair.src,
+            realBackupDir!,
+            `快照笔记备份文件（${pair.relPosix}）`,
+          );
+          if (notesRootCheck.exists && notesRootCheck.realPath) {
+            await assertNoSymlinkSegments(
+              resolvedNotesRoot,
+              pair.dest,
+              notesRootCheck.realPath,
+              `笔记恢复目标（${pair.relPosix}）`,
+            );
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            errorCode: 'SNAPSHOT_CORRUPTED',
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: error instanceof Error ? error.message : '快照笔记安全校验失败',
+          };
+        }
+      }
+      if (notesRootCheck.exists && notesRootCheck.realPath) {
+        for (const relDirPosix of dirTargets) {
+          const destDir = resolveSafeSnapshotNotePath(resolvedNotesRoot, relDirPosix);
+          try {
+            await assertNoSymlinkSegments(
+              resolvedNotesRoot,
+              destDir,
+              notesRootCheck.realPath,
+              `笔记恢复目录（${relDirPosix}）`,
+            );
+          } catch (error) {
+            return {
+              ok: false,
+              errorCode: 'RESTORE_PATH_UNSAFE',
+              batchId: safeBatchId,
+              restoredDb: false,
+              restoredNotes: false,
+              reconciledJournals: false,
+              syncedFts: false,
+              errorMessage: error instanceof Error ? error.message : '笔记恢复目录安全校验失败',
+            };
+          }
         }
       }
       if (notesManifest.hasNoteMeta) {
@@ -1167,8 +1544,36 @@ export const createExternalSnapshotService = (
             errorMessage: `快照笔记元数据文件缺失（${NOTES_META_DIR}/${NOTES_META_FILE}），已中止恢复以保护现有笔记`,
           };
         }
+        try {
+          await assertRegularFileInRealDir(
+            metaSrc,
+            realBackupDir!,
+            `快照笔记元数据文件（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+          );
+          if (notesRootCheck.exists && notesRootCheck.realPath) {
+            const metaDest = path.join(resolvedNotesRoot, NOTES_META_DIR, NOTES_META_FILE);
+            await assertNoSymlinkSegments(
+              resolvedNotesRoot,
+              metaDest,
+              notesRootCheck.realPath,
+              `笔记元数据恢复目标（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+            );
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            errorCode: 'SNAPSHOT_CORRUPTED',
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: error instanceof Error ? error.message : '快照笔记元数据安全校验失败',
+          };
+        }
       }
       validatedNotesPairs = pairs;
+      validatedDirectories = dirTargets;
     }
 
     let restoredDb = false;
@@ -1177,21 +1582,31 @@ export const createExternalSnapshotService = (
     let syncedFts = false;
 
     // 若本次同时恢复 DB 与 Notes，先保存 DB 恢复前临时备份；一旦 Notes 恢复失败可完整回退 DB，避免半恢复状态。
+    let restoreStagingDir: string | null = null;
     let preRestoreSqlitePath: string | null = null;
     let preRestoreDbData: DBData | null = null;
+    const ensureRestoreStagingDir = async (): Promise<string> => {
+      if (restoreStagingDir) {
+        return restoreStagingDir;
+      }
+      const stagingDir = path.join(getRestoreStagingRootDir(), randomUUID());
+      await fs.mkdir(stagingDir, { recursive: true, mode: 0o700 });
+      restoreStagingDir = path.resolve(stagingDir);
+      activeRestoreStagingDirs.add(restoreStagingDir);
+      return restoreStagingDir;
+    };
+
     const willRestoreNotes = Boolean(validatedNotesPairs && resolvedNotesRoot);
-    const willRestoreDb = Boolean(
-      (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath)))
-      || (preParsedDb && deps.setDBData),
-    );
+    const willRestoreDb = Boolean(hasSqliteBackupFile || (preParsedDb && deps.setDBData));
     if (willRestoreNotes && willRestoreDb) {
       const liveSqlite = deps.getSqliteDatabase?.() ?? null;
       if (liveSqlite && liveSqlite.open) {
-        preRestoreSqlitePath = path.join(
-          os.tmpdir(),
-          `lm-pre-restore-${safeBatchId}-${Date.now()}.db`,
-        );
+        const stagingDir = await ensureRestoreStagingDir();
+        preRestoreSqlitePath = path.join(stagingDir, 'pre-restore.db');
         await liveSqlite.backup(preRestoreSqlitePath);
+        if (process.platform !== 'win32') {
+          await fs.chmod(preRestoreSqlitePath, 0o600).catch(() => undefined);
+        }
       }
       if (deps.getDBData) {
         preRestoreDbData = structuredClone(deps.getDBData());
@@ -1203,7 +1618,7 @@ export const createExternalSnapshotService = (
       try {
         if (preRestoreSqlitePath && (await pathExists(preRestoreSqlitePath))) {
           if (deps.swapMainSqliteFile) {
-            await deps.swapMainSqliteFile(preRestoreSqlitePath);
+            await deps.swapMainSqliteFile(preRestoreSqlitePath, { allowDuringFocusLock: true });
           } else {
             if (preRestoreDbData && deps.setDBData) {
               await deps.setDBData(preRestoreDbData);
@@ -1222,9 +1637,13 @@ export const createExternalSnapshotService = (
     };
 
     try {
-      if (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath))) {
+      if (hasSqliteBackupFile) {
         if (deps.swapMainSqliteFile) {
-          await deps.swapMainSqliteFile(sqliteBackupPath);
+          if (options?.allowDuringFocusLock) {
+            await deps.swapMainSqliteFile(sqliteBackupPath, { allowDuringFocusLock: true });
+          } else {
+            await deps.swapMainSqliteFile(sqliteBackupPath);
+          }
           restoredDb = true;
         } else {
           if (preParsedDb && deps.setDBData) {
@@ -1245,23 +1664,33 @@ export const createExternalSnapshotService = (
       if (validatedNotesPairs && resolvedNotesRoot) {
         const notesRoot = resolvedNotesRoot;
         const validatedPairs = validatedNotesPairs;
-        const rollbackDir = path.join(
-          os.tmpdir(),
-          `lm-restore-rollback-${safeBatchId}-${Date.now()}-${randomBytes(4).toString('hex')}`,
-        );
-        let rollbackDirCreated = false;
+        let rollbackDir: string | null = null;
+        let realRollbackDir: string | null = null;
         let backedUpExistingNotes = false;
         let touchedNotesRoot = false;
-        const existingSnapshot = await collectNoteFilesForSnapshot(notesRoot).catch(() => ({
-          files: [] as string[],
+        let existingSnapshot: { files: string[]; directories: string[]; hasNoteMeta: boolean } = {
+          files: [],
+          directories: [],
           hasNoteMeta: false,
-        }));
+        };
         try {
-          if (existingSnapshot.files.length > 0 || existingSnapshot.hasNoteMeta) {
-            await fs.mkdir(rollbackDir, { recursive: true });
-            rollbackDirCreated = true;
+          const initialRootCheck = await assertDirectoryNotSymlink(notesRoot, '笔记根目录');
+          existingSnapshot = await collectNoteFilesForSnapshot(notesRoot, { strict: true });
+          if (
+            existingSnapshot.files.length > 0
+            || existingSnapshot.hasNoteMeta
+          ) {
+            const stagingDir = await ensureRestoreStagingDir();
+            rollbackDir = path.join(stagingDir, 'notes-rollback');
+            await fs.mkdir(rollbackDir, { recursive: true, mode: 0o700 });
+            realRollbackDir = await fs.realpath(rollbackDir);
             for (const relPosix of existingSnapshot.files) {
               const src = path.join(notesRoot, ...relPosix.split('/'));
+              await assertRegularFileInRealDir(
+                src,
+                initialRootCheck.realPath!,
+                `现有笔记备份文件（${relPosix}）`,
+              );
               const dest = path.join(rollbackDir, ...relPosix.split('/'));
               await fs.mkdir(path.dirname(dest), { recursive: true });
               await fs.copyFile(src, dest);
@@ -1270,6 +1699,11 @@ export const createExternalSnapshotService = (
               const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
               const metaDest = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
               if (await pathExists(metaSrc)) {
+                await assertRegularFileInRealDir(
+                  metaSrc,
+                  initialRootCheck.realPath!,
+                  `现有笔记元数据文件（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+                );
                 await fs.mkdir(path.dirname(metaDest), { recursive: true });
                 await fs.copyFile(metaSrc, metaDest);
               }
@@ -1278,13 +1712,41 @@ export const createExternalSnapshotService = (
           }
 
           await fs.mkdir(notesRoot, { recursive: true });
+          const activeRootCheck = await assertDirectoryNotSymlink(notesRoot, '笔记根目录');
+          const realNotesRoot = activeRootCheck.realPath!;
           touchedNotesRoot = true;
           await cleanNotesDirectory(notesRoot);
+
+          for (const relDirPosix of validatedDirectories) {
+            const destDir = resolveSafeSnapshotNotePath(notesRoot, relDirPosix);
+            await assertNoSymlinkSegments(
+              notesRoot,
+              destDir,
+              realNotesRoot,
+              `笔记恢复目录（${relDirPosix}）`,
+            );
+            await fs.mkdir(destDir, { recursive: true });
+            const realDestDir = await fs.realpath(destDir);
+            if (!isWithinRealDir(realDestDir, realNotesRoot, { allowSame: false })) {
+              throw new Error(`笔记恢复目录解析后越出笔记根目录（${relDirPosix}），已中止恢复`);
+            }
+          }
 
           for (const { src, dest, relPosix } of validatedPairs) {
             if (!(await pathExists(src))) {
               throw new Error(`恢复过程中快照笔记文件缺失：${relPosix}`);
             }
+            await assertRegularFileInRealDir(
+              src,
+              realBackupDir!,
+              `快照笔记备份文件（${relPosix}）`,
+            );
+            await assertSafeWriteDestination(
+              notesRoot,
+              realNotesRoot,
+              dest,
+              `笔记恢复目标（${relPosix}）`,
+            );
             const content = await fs.readFile(src);
             await atomicWriteFile(dest, content);
           }
@@ -1295,6 +1757,17 @@ export const createExternalSnapshotService = (
             if (!(await pathExists(metaSrc))) {
               throw new Error(`恢复过程中快照笔记元数据文件缺失：${NOTES_META_DIR}/${NOTES_META_FILE}`);
             }
+            await assertRegularFileInRealDir(
+              metaSrc,
+              realBackupDir!,
+              `快照笔记元数据文件（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+            );
+            await assertSafeWriteDestination(
+              notesRoot,
+              realNotesRoot,
+              metaDest,
+              `笔记元数据恢复目标（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+            );
             const metaContent = await fs.readFile(metaSrc);
             await atomicWriteFile(metaDest, metaContent);
           }
@@ -1302,13 +1775,47 @@ export const createExternalSnapshotService = (
         } catch (noteErr) {
           if (touchedNotesRoot) {
             const rollbackFileSet = new Set(existingSnapshot.files);
-            if (backedUpExistingNotes) {
+            const rollbackDirSet = new Set(existingSnapshot.directories);
+            let rollbackRootReal: string | null = null;
+            try {
+              rollbackRootReal = (await assertDirectoryNotSymlink(notesRoot, '笔记根目录')).realPath;
+            } catch {
+              rollbackRootReal = null;
+            }
+
+            if (rollbackRootReal && existingSnapshot.directories.length > 0) {
+              for (const relDirPosix of existingSnapshot.directories) {
+                try {
+                  const destDir = resolveSafeSnapshotNotePath(notesRoot, relDirPosix);
+                  await assertNoSymlinkSegments(
+                    notesRoot,
+                    destDir,
+                    rollbackRootReal,
+                    `回滚恢复目录（${relDirPosix}）`,
+                  );
+                  await fs.mkdir(destDir, { recursive: true });
+                } catch {
+                  // Best-effort directory recovery.
+                }
+              }
+            }
+            if (backedUpExistingNotes && rollbackDir && realRollbackDir && rollbackRootReal) {
               for (const relPosix of existingSnapshot.files) {
                 try {
                   const src = path.join(rollbackDir, ...relPosix.split('/'));
                   const dest = path.join(notesRoot, ...relPosix.split('/'));
                   if (await pathExists(src)) {
-                    await fs.mkdir(path.dirname(dest), { recursive: true });
+                    await assertRegularFileInRealDir(
+                      src,
+                      realRollbackDir,
+                      `回滚笔记备份文件（${relPosix}）`,
+                    );
+                    await assertSafeWriteDestination(
+                      notesRoot,
+                      rollbackRootReal,
+                      dest,
+                      `回滚恢复目标（${relPosix}）`,
+                    );
                     await atomicWriteFile(dest, await fs.readFile(src));
                   }
                 } catch {
@@ -1320,7 +1827,17 @@ export const createExternalSnapshotService = (
                   const metaSrc = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
                   const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
                   if (await pathExists(metaSrc)) {
-                    await fs.mkdir(path.dirname(metaDest), { recursive: true });
+                    await assertRegularFileInRealDir(
+                      metaSrc,
+                      realRollbackDir,
+                      `回滚笔记元数据文件（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+                    );
+                    await assertSafeWriteDestination(
+                      notesRoot,
+                      rollbackRootReal,
+                      metaDest,
+                      `回滚元数据恢复目标（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+                    );
                     await atomicWriteFile(metaDest, await fs.readFile(metaSrc));
                   }
                 } catch {
@@ -1330,6 +1847,7 @@ export const createExternalSnapshotService = (
             }
 
             const pruneEmptyParentsSafe = async (startDir: string): Promise<void> => {
+              if (!rollbackRootReal) return;
               let cursor = path.resolve(startDir);
               const resolvedStop = path.resolve(notesRoot);
               while (cursor !== resolvedStop) {
@@ -1338,6 +1856,8 @@ export const createExternalSnapshotService = (
                   break;
                 }
                 try {
+                  const stat = await fs.lstat(cursor);
+                  if (stat.isSymbolicLink() || !stat.isDirectory()) break;
                   const entries = await fs.readdir(cursor);
                   if (entries.length > 0) break;
                   await fs.rmdir(cursor);
@@ -1352,27 +1872,45 @@ export const createExternalSnapshotService = (
 
             for (const { dest, relPosix } of validatedPairs) {
               if (!rollbackFileSet.has(relPosix)) {
-                await fs.rm(dest, { force: true }).catch(() => undefined);
+                if (rollbackRootReal) {
+                  await assertNoSymlinkSegments(
+                    notesRoot,
+                    dest,
+                    rollbackRootReal,
+                    `清理新增笔记（${relPosix}）`,
+                  ).then(() => fs.rm(dest, { force: true })).catch(() => undefined);
+                }
                 await pruneEmptyParentsSafe(path.dirname(dest));
+              }
+            }
+            for (const relDirPosix of [...validatedDirectories].reverse()) {
+              if (!rollbackDirSet.has(relDirPosix)) {
+                const destDir = resolveSafeSnapshotNotePath(notesRoot, relDirPosix);
+                await pruneEmptyParentsSafe(destDir);
               }
             }
             if (notesManifest?.hasNoteMeta && !existingSnapshot.hasNoteMeta) {
               const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-              await fs.rm(metaDest, { force: true }).catch(() => undefined);
+              if (rollbackRootReal) {
+                await assertNoSymlinkSegments(
+                  notesRoot,
+                  metaDest,
+                  rollbackRootReal,
+                  `清理新增元数据（${NOTES_META_DIR}/${NOTES_META_FILE}）`,
+                ).then(() => fs.rm(metaDest, { force: true })).catch(() => undefined);
+              }
               await pruneEmptyParentsSafe(path.dirname(metaDest));
             }
           }
           await rollbackDbOnNotesFailure();
           throw noteErr;
-        } finally {
-          if (rollbackDirCreated) {
-            await fs.rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
-          }
         }
       }
     } finally {
-      if (preRestoreSqlitePath) {
-        await fs.rm(preRestoreSqlitePath, { force: true }).catch(() => undefined);
+      if (restoreStagingDir) {
+        activeRestoreStagingDirs.delete(restoreStagingDir);
+        await fs.rm(restoreStagingDir, { recursive: true, force: true }).catch(() => undefined);
+        await fs.rmdir(getRestoreStagingRootDir()).catch(() => undefined);
       }
     }
 

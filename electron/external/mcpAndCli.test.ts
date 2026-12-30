@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -3071,5 +3073,586 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     expect(exitCode).toBe(CLI_EXIT_CODES.RUNTIME_ERROR);
     expect(cliOut).toBe('');
     expect(cliErr).toContain('startup boom');
+  });
+
+  it('MC-01: live Hub scope upgrade takes effect on same session when X-LM-Scope was omitted at initialize', async () => {
+    const harness = createInMemoryBridgeHarness();
+    let liveScope: 'read' | 'write_r2_trusted_snapshot' = 'read';
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+      defaultClientId: 'claude',
+      defaultScope: 'read',
+      resolveClientPolicy: (clientId) => ({
+        clientId,
+        enabled: true,
+        scope: liveScope,
+        updatedAt: NOW_ISO,
+      }),
+    });
+
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res, {
+        clientId: 'claude',
+        scope: liveScope,
+        tokenType: 'master',
+      });
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    try {
+      const initRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      const sid = initRes.headers.get('mcp-session-id')!;
+
+      // Before upgrade: read-only hides batch meta-tools
+      const listBefore = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      });
+      const namesBefore = ((await listBefore.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
+      expect(namesBefore).not.toContain('batch_begin');
+
+      // Upgrade Hub policy & overrides live
+      liveScope = 'write_r2_trusted_snapshot';
+
+      const listAfter = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+      });
+      const namesAfter = ((await listAfter.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
+      expect(namesAfter).toContain('batch_begin');
+
+      const writeAfter = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'task_create', arguments: { title: '升级后可写', planDate: '2026-12-18' } },
+        }),
+      });
+      const writeJson = (await writeAfter.json()) as { result: { isError?: boolean } };
+      expect(writeJson.result.isError).not.toBe(true);
+    } finally {
+      mcpHandler.close();
+    }
+  });
+
+  it('MC-02 & MC-04: replays underscored read-only tools on pre-connect errors, blocks summary export replay, and sanitizes X-LM-Request-Id', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-mc02-mc04-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(
+      discoveryPath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 46209,
+        host: '127.0.0.1',
+        mode: 'headless',
+        token: 'tok-mc02',
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+      }),
+      'utf8',
+    );
+
+    const callCounts = new Map<string, number>();
+    const requestIds = new Map<string, string>();
+    const unsafeId = 'bad id\r\nX-Inject: 1';
+    const expectedUnsafeHash = createHash('sha256').update(unsafeId, 'utf8').digest('hex').slice(0, 16);
+
+    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({ ok: true, status: 'ok', protocolVersion: '2025-11-25', pid: process.pid }),
+          { status: 200 },
+        );
+      }
+      if (init?.method === 'DELETE') {
+        return new Response('', { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        id?: string | number;
+        method: string;
+        params?: { name?: string };
+      };
+      const reqIdHeader = new Headers(init?.headers).get('x-lm-request-id') ?? '';
+      if (body.id !== undefined && reqIdHeader) {
+        requestIds.set(String(body.id), reqIdHeader);
+      }
+      if (body.method === 'initialize') {
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-11-25' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 's-mc02' } },
+        );
+      }
+      if (body.method === 'notifications/initialized') {
+        return new Response('', { status: 202 });
+      }
+      if (body.method === 'tools/call' && body.params?.name) {
+        const name = body.params.name;
+        const count = (callCounts.get(name) ?? 0) + 1;
+        callCounts.set(name, count);
+        if (count === 1) {
+          throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+        }
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { ok: true } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const outChunks: string[] = [];
+    stdout.on('data', (c) => outChunks.push(c.toString('utf8')));
+
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      spawnFn: vi.fn() as unknown as SpawnFn,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: new PassThrough(),
+    });
+
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'req-42_a.b', method: 'initialize' })}\n`);
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: unsafeId, method: 'tools/call', params: { name: 'records_query', arguments: { collection: 'tasks' } } })}\n`);
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'summary_export_image', arguments: { template: 'daily' } } })}\n`);
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'summary.export_image', arguments: { template: 'daily' } } })}\n`);
+    stdin.end();
+    await proxyPromise;
+
+    expect(callCounts.get('records_query')).toBe(2);
+    expect(callCounts.get('summary_export_image')).toBe(1);
+    expect(callCounts.get('summary.export_image')).toBe(1);
+    expect(requestIds.get('req-42_a.b')?.endsWith('-req-42_a.b')).toBe(true);
+    expect(requestIds.get(unsafeId)?.endsWith(`-${expectedUnsafeHash}`)).toBe(true);
+    expect(requestIds.get(unsafeId)).not.toContain('\r');
+    expect(requestIds.get(unsafeId)).not.toContain('\n');
+  });
+
+  it('MC-05: pauses slow request body on timeout, flushes 408 -32600 Connection: close before destroy, and destroys after 1000ms fallback', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const harness = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+    });
+
+    const createMockPair = () => {
+      const events: string[] = [];
+      const req = Object.assign(new PassThrough(), {
+        method: 'POST',
+        url: '/mcp',
+        headers: { 'content-type': 'application/json' },
+        complete: false,
+      });
+      const pauseSpy = vi.spyOn(req, 'pause').mockImplementation(() => {
+        events.push('pause');
+        return req;
+      });
+      const destroySpy = vi.spyOn(req, 'destroy').mockImplementation(() => {
+        events.push('destroy');
+        return req;
+      });
+
+      const resEmitter = new EventEmitter();
+      let statusCode = 0;
+      let headers: Record<string, string | number> = {};
+      let bodyText = '';
+      const res = Object.assign(resEmitter, {
+        headersSent: false,
+        writableEnded: false,
+        destroyed: false,
+        writeHead(code: number, hdrs: Record<string, string | number>) {
+          statusCode = code;
+          headers = hdrs;
+          res.headersSent = true;
+          events.push(`writeHead:${code}`);
+        },
+        end(chunk?: string) {
+          if (chunk) bodyText += chunk;
+          res.writableEnded = true;
+          events.push('end');
+        },
+      });
+      return {
+        req,
+        res,
+        events,
+        pauseSpy,
+        destroySpy,
+        getStatus: () => statusCode,
+        getHeaders: () => headers,
+        getBody: () => bodyText,
+      };
+    };
+
+    try {
+      // Case 1: response finishes normally -> destroy happens only AFTER end/finish
+      const p1 = createMockPair();
+      const handle1 = mcpHandler.handleHttpRequest(
+        p1.req as unknown as http.IncomingMessage,
+        p1.res as unknown as http.ServerResponse,
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await handle1;
+
+      expect(p1.pauseSpy).toHaveBeenCalledTimes(1);
+      expect(p1.destroySpy).not.toHaveBeenCalled();
+      expect(p1.getStatus()).toBe(408);
+      expect(String(p1.getHeaders().Connection ?? p1.getHeaders().connection).toLowerCase()).toBe('close');
+      expect(JSON.parse(p1.getBody())).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32600 } });
+      expect(p1.events.indexOf('pause')).toBeLessThan(p1.events.indexOf('end'));
+
+      p1.res.emit('finish');
+      expect(p1.destroySpy).toHaveBeenCalledTimes(1);
+
+      // Case 2: client never drains and finish/close never fire -> 1000ms fallback destroys req
+      const p2 = createMockPair();
+      const handle2 = mcpHandler.handleHttpRequest(
+        p2.req as unknown as http.IncomingMessage,
+        p2.res as unknown as http.ServerResponse,
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await handle2;
+      expect(p2.destroySpy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(p2.destroySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      mcpHandler.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('MC-06: expires idle sessions lazily on POST/GET/DELETE and cleans up SSE client slots synchronously on closeSession and close()', async () => {
+    const harness = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+      defaultClientId: 'codex',
+      heartbeatIntervalMs: 60_000,
+    });
+
+    const invoke = async (
+      method: string,
+      headers: Record<string, string> = {},
+      bodyObj?: unknown,
+      autoEmitClose = true,
+    ) => {
+      const req = Object.assign(new PassThrough(), {
+        method,
+        url: '/mcp',
+        headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])),
+        complete: true,
+      });
+      const resEmitter = new EventEmitter();
+      let statusCode = 0;
+      const resHeaders: Record<string, string> = {};
+      let bodyText = '';
+      const res = Object.assign(resEmitter, {
+        headersSent: false,
+        writableEnded: false,
+        destroyed: false,
+        writeHead(code: number, hdrs: Record<string, string | number>) {
+          statusCode = code;
+          for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = String(v);
+          res.headersSent = true;
+        },
+        write(chunk: string) {
+          bodyText += chunk;
+          return true;
+        },
+        end(chunk?: string) {
+          if (chunk) bodyText += chunk;
+          res.writableEnded = true;
+          if (autoEmitClose) res.emit('close');
+        },
+      });
+      const promise = mcpHandler.handleHttpRequest(
+        req as unknown as http.IncomingMessage,
+        res as unknown as http.ServerResponse,
+      );
+      if (bodyObj !== undefined) {
+        req.end(JSON.stringify(bodyObj));
+      } else {
+        req.end();
+      }
+      await promise;
+      return { statusCode, headers: resHeaders, bodyText, res };
+    };
+
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      const baseMs = 1_700_000_000_000;
+      nowSpy.mockReturnValue(baseMs);
+
+      // 1. Lazy idle TTL expiry across POST / GET / DELETE
+      for (const probeMethod of ['POST', 'GET', 'DELETE'] as const) {
+        nowSpy.mockReturnValue(baseMs);
+        const init = await invoke('POST', { 'content-type': 'application/json' }, {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+        });
+        const sid = init.headers['mcp-session-id']!;
+        expect(sid).toBeTruthy();
+
+        nowSpy.mockReturnValue(baseMs + 30 * 60 * 1000 + 1_000);
+        const expired = await invoke(
+          probeMethod,
+          { 'mcp-session-id': sid, 'content-type': 'application/json' },
+          probeMethod === 'POST' ? { jsonrpc: '2.0', id: 2, method: 'ping' } : undefined,
+        );
+        expect(expired.statusCode, `expired ${probeMethod} should return 404`).toBe(404);
+      }
+      expect(mcpHandler.getActiveSessionCount()).toBe(0);
+
+      // 2. Synchronous SSE slot release inside closeSession() (DELETE /mcp without async close event)
+      nowSpy.mockReturnValue(baseMs);
+      const sessInit = await invoke('POST', { 'content-type': 'application/json' }, {
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'initialize',
+      });
+      const sessId = sessInit.headers['mcp-session-id']!;
+      for (let i = 0; i < 4; i += 1) {
+        const sse = await invoke('GET', { 'mcp-session-id': sessId }, undefined, false);
+        expect(sse.statusCode).toBe(200);
+      }
+      const fifth = await invoke('GET', { 'mcp-session-id': sessId }, undefined, false);
+      expect(fifth.statusCode).toBe(429);
+
+      const del = await invoke('DELETE', { 'mcp-session-id': sessId });
+      expect(del.statusCode).toBe(200);
+
+      // Immediately open a new GET SSE stream without emitting 'close' on prior 4 sockets
+      const reopened = await invoke('GET', {}, undefined, false);
+      expect(reopened.statusCode).toBe(200);
+
+      // 3. Synchronous SSE slot release inside close()
+      for (let i = 0; i < 3; i += 1) {
+        const sse = await invoke('GET', {}, undefined, false);
+        expect(sse.statusCode).toBe(200);
+      }
+      mcpHandler.close();
+      const afterClose = await invoke('GET', {}, undefined, false);
+      expect(afterClose.statusCode).toBe(200);
+    } finally {
+      nowSpy.mockRestore();
+      mcpHandler.close();
+    }
+  });
+
+  it('MC-07: handles input close without end, drains DELETE body, cleans up process.stdin signal listeners, and SIGKILLs non-win32 spawned children', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-mc07-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(
+      discoveryPath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 46210,
+        host: '127.0.0.1',
+        mode: 'headless',
+        token: 'tok-mc07',
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+      }),
+      'utf8',
+    );
+
+    let deleteCount = 0;
+    let cancelledDeleteBody = false;
+    const makeFetch = () =>
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(
+            JSON.stringify({ ok: true, status: 'ok', protocolVersion: '2025-11-25', pid: process.pid }),
+            { status: 200 },
+          );
+        }
+        if (init?.method === 'DELETE') {
+          deleteCount += 1;
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('terminated'));
+            },
+            cancel() {
+              cancelledDeleteBody = true;
+            },
+          });
+          return new Response(stream, { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-11-25' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 's-mc07' } },
+        );
+      });
+
+    // 1. destroy() emits 'close' without 'end' -> still sends DELETE and cancels its body
+    const stdin = new PassThrough();
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      fetchFn: makeFetch() as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: new PassThrough(),
+      errorStream: new PassThrough(),
+    });
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`);
+    await new Promise((r) => setTimeout(r, 20));
+    stdin.destroy();
+    await proxyPromise;
+    expect(deleteCount).toBe(1);
+    expect(cancelledDeleteBody).toBe(true);
+
+    // 2. Temporary SIGINT/SIGTERM listeners when inputStream === process.stdin are removed via process.off
+    const capturedSignals = new Map<string, () => void>();
+    const removedSignals = new Map<string, () => void>();
+    const onSpy = vi.spyOn(process, 'on').mockImplementation(((event: string, listener: () => void) => {
+      if (event === 'SIGINT' || event === 'SIGTERM') {
+        capturedSignals.set(event, listener);
+      }
+      return process;
+    }) as typeof process.on);
+    const offSpy = vi.spyOn(process, 'off').mockImplementation(((event: string, listener: () => void) => {
+      if (event === 'SIGINT' || event === 'SIGTERM') {
+        removedSignals.set(event, listener);
+      }
+      return process;
+    }) as typeof process.off);
+    try {
+      const sigProxy = runMcpStdioProxy({
+        discoveryPath,
+        fetchFn: makeFetch() as unknown as typeof fetch,
+        inputStream: process.stdin,
+        outputStream: new PassThrough(),
+        errorStream: new PassThrough(),
+      });
+      await vi.waitFor(() => {
+        expect(capturedSignals.has('SIGINT')).toBe(true);
+        expect(capturedSignals.has('SIGTERM')).toBe(true);
+      });
+      capturedSignals.get('SIGTERM')!();
+      await sigProxy;
+      expect(removedSignals.get('SIGINT')).toBe(capturedSignals.get('SIGINT'));
+      expect(removedSignals.get('SIGTERM')).toBe(capturedSignals.get('SIGTERM'));
+    } finally {
+      onSpy.mockRestore();
+      offSpy.mockRestore();
+    }
+
+    // 3. Non-win32 terminateSpawnedChildSafely escalates to process.kill(-pid, 'SIGKILL')
+    const missingDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-mc07-posix-'));
+    tempDirs.push(missingDir);
+    const fakePid = 54321;
+    const origPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(((pid: number, sig?: string | number) => {
+      if (sig === 0 && pid === fakePid) return true;
+      return true;
+    }) as typeof process.kill);
+    const childKillSpy = vi.fn();
+    const spawnSpy = vi.fn(() => ({
+      pid: fakePid,
+      on: vi.fn(),
+      unref: vi.fn(),
+      kill: childKillSpy,
+    }));
+    try {
+      await expect(
+        ensureBridgeOnline({
+          userDataDir: missingDir,
+          electronExecutable: 'electron-mock',
+          spawnFn: spawnSpy as unknown as SpawnFn,
+          fetchFn: vi.fn(async () => {
+            throw new Error('ECONNREFUSED');
+          }) as unknown as typeof fetch,
+          sleepFn: async () => {},
+          readyTimeoutMs: 5,
+          pollIntervalMs: 1,
+        }),
+      ).rejects.toThrow();
+      expect(childKillSpy).toHaveBeenCalledWith('SIGTERM');
+      expect(killSpy).toHaveBeenCalledWith(-fakePid, 'SIGKILL');
+    } finally {
+      killSpy.mockRestore();
+      Object.defineProperty(process, 'platform', { value: origPlatform, configurable: true });
+    }
+  });
+
+  it('MC-09: uses 青竹 in user/agent-facing MCP strings while keeping internal lifemanager identifiers', async () => {
+    const harness = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+    });
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    try {
+      const initJson = (await (
+        await fetch(baseUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+        })
+      ).json()) as { result: { serverInfo: { name: string }; instructions: string } };
+      expect(initJson.result.serverInfo.name).toBe('lifemanager-mcp');
+      expect(initJson.result.instructions).toContain('青竹');
+      expect(initJson.result.instructions).not.toContain('LifeManager');
+
+      const resListJson = (await (
+        await fetch(baseUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'resources/list' }),
+        })
+      ).json()) as { result: { resources: Array<{ uri: string; name: string }> } };
+      expect(resListJson.result.resources.map((r) => r.uri)).toEqual([
+        'lifemanager://schema/invariants',
+        'lifemanager://status/bridge',
+      ]);
+      for (const r of resListJson.result.resources) {
+        expect(r.name).toContain('青竹');
+        expect(r.name).not.toContain('LifeManager');
+      }
+
+      const promptJson = (await (
+        await fetch(baseUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'prompts/get',
+            params: { name: 'daily_planning', arguments: {} },
+          }),
+        })
+      ).json()) as { result: { description: string } };
+      expect(promptJson.result.description).toContain('青竹');
+      expect(promptJson.result.description).not.toContain('LifeManager');
+    } finally {
+      mcpHandler.close();
+    }
   });
 });

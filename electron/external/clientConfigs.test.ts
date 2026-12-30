@@ -262,4 +262,36 @@ describe('clientConfigs', () => {
     expect(exportEnabledSnippet.content).toContain('"X-LM-Export-Scope" = "1"');
     expect((exportEnabledSnippet.notes ?? []).join('\n')).toContain('不锁定桌面端');
   });
+
+  it('MC-03 & MC-08: forwards --allow-export / --allow-export=false in stdio args and sets Codex startup_timeout_sec = 40', () => {
+    const codexDefault = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'read',
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    expect(codexDefault.content).toContain('startup_timeout_sec = 40');
+    expect(codexDefault.content).not.toContain('--allow-export');
+
+    const codexAllow = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'read',
+      allowExport: true,
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    expect(codexAllow.content).toContain('"--allow-export"');
+    expect(codexAllow.content).not.toContain('--allow-export=false');
+
+    const claudeDeny = generateClientConfig({
+      clientId: 'claude',
+      transport: 'stdio',
+      scopePreset: 'read',
+      allowExport: false,
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    expect(JSON.parse(claudeDeny.content).mcpServers.lifemanager.args).toContain(
+      '--allow-export=false',
+    );
+  });
 });

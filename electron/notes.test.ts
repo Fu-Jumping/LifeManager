@@ -440,6 +440,7 @@ describe('electron notes handlers', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(/^C:\\exports\\\.lm-[0-9a-f]+\.tmp$/),
       Buffer.from('pdf-bytes'),
+      { flag: 'wx' },
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
       expect.stringMatching(/^C:\\exports\\\.lm-[0-9a-f]+\.tmp$/),
@@ -461,7 +462,7 @@ describe('electron notes handlers', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringContaining('.lifemanager'),
       expect.stringContaining('"学习"'),
-      'utf-8',
+      { encoding: 'utf-8', flag: 'wx' },
     );
 
     fsMock.readFile.mockResolvedValueOnce(JSON.stringify(meta));
