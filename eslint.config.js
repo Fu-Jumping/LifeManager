@@ -182,6 +182,19 @@ export default defineConfig([
     },
   },
   {
+    name: 'website-static',
+    files: ['website/**/*.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: globals.browser,
+    },
+    rules: {
+      'no-unused-vars': ['error', UNUSED_VARS_OPTIONS],
+      'no-undef': 'error',
+    },
+  },
+  {
     name: 'ai-exempt-legacy',
     files: ['electron/ai/**/*.ts'],
     extends: [
