@@ -2,10 +2,12 @@ import type { Countdown } from '../types';
 import { isActiveSyncEntity } from '../utils/syncFilters';
 import { appRepository, type AppRepository } from './appRepository';
 
+import type { DBUpdateOptions } from '../types/electronApi';
+
 export interface CountdownRepository {
   readAll: () => Promise<Countdown[]>;
   readAllRaw: () => Promise<Countdown[]>;
-  writeAll: (countdowns: Countdown[]) => Promise<Countdown[]>;
+  writeAll: (countdowns: Countdown[], options?: DBUpdateOptions) => Promise<Countdown[]>;
   findById: (countdownId: string) => Promise<Countdown | undefined>;
 }
 
@@ -19,8 +21,10 @@ export const createCountdownRepository = (
   return {
     readAll: async () => (await readAllRaw()).filter(isActiveSyncEntity),
     readAllRaw,
-    writeAll: async (countdowns) => {
-      await appRepo.writeCollection('countdowns', countdowns);
+    writeAll: async (countdowns, options) => {
+      await (options !== undefined
+        ? appRepo.writeCollection('countdowns', countdowns, options)
+        : appRepo.writeCollection('countdowns', countdowns));
       return countdowns;
     },
     findById: async (countdownId) => {

@@ -262,7 +262,7 @@ const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
     if (blocked) return blocked;
     return expectedRootPath !== undefined ? api.writeMeta(meta, expectedRootPath) : api.writeMeta(meta);
   },
-  onChanged: (callback: () => void) => {
+  onChanged: (callback: (payload?: { forceReload?: boolean; reason?: string }) => void) => {
     const disposeNative = typeof api.onChanged === 'function' ? api.onChanged(callback) : undefined;
     const handleEvent = () => callback();
     if (typeof window !== 'undefined') {
@@ -294,7 +294,9 @@ export const getNotesAPI = (): NotesAPI => {
 /**
  * 订阅笔记工作区变更事件（同时桥接主进程 notes:changed 与本地刷新广播）。
  */
-export const subscribeNotesChanged = (callback: () => void): (() => void) => {
+export const subscribeNotesChanged = (
+  callback: (payload?: { forceReload?: boolean; reason?: string }) => void,
+): (() => void) => {
   const api = getNotesAPI();
   return api.onChanged ? api.onChanged(callback) : () => undefined;
 };

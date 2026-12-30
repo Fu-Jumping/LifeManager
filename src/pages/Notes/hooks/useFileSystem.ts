@@ -1406,7 +1406,8 @@ export const useFileSystem = () => {
         || (Array.isArray(node.children) && hasPathInTree(node.children, targetPath))
       ))
     );
-    const unsubscribe = api.onChanged?.(() => {
+    const unsubscribe = api.onChanged?.((payload?: { forceReload?: boolean }) => {
+      const forceReload = Boolean(payload && payload.forceReload);
       const refreshSeq = ++externalRefreshSeqRef.current;
       void (async () => {
         try {
@@ -1419,7 +1420,20 @@ export const useFileSystem = () => {
             && draftContentRef.current === persistedContentRef.current
             && pendingSaveRef.current.size === 0
             && !currentWritePromiseRef.current;
-          if (!currentPath || !isClean) return;
+          if (!currentPath) return;
+          if (forceReload) {
+            // LIFE-07: 备份恢复包含笔记时强制清空旧版本与脏草稿缓存并重载磁盘最新文件。
+            clearSaveTimer();
+            pendingSaveRef.current.clear();
+            persistedVersionByPathRef.current.clear();
+            persistedSha256Ref.current = null;
+            persistedMtimeMsRef.current = null;
+            syncWriteConflict(null);
+            syncMissingTarget(null);
+            clearRendererDirty('notes-editor');
+          } else if (!isClean) {
+            return;
+          }
           if (nextTree && !hasPathInTree(nextTree, currentPath)) {
             syncActiveFile(null);
             syncDraftContent('');
@@ -1439,15 +1453,18 @@ export const useFileSystem = () => {
             && typeof res.content === 'string'
             && activeFileRef.current
             && isSamePath(activeFileRef.current, currentPath)
-            && !writeConflictRef.current
-            && draftContentRef.current === persistedContentRef.current
-            && pendingSaveRef.current.size === 0
-            && !currentWritePromiseRef.current
+            && (forceReload || (
+              !writeConflictRef.current
+              && draftContentRef.current === persistedContentRef.current
+              && pendingSaveRef.current.size === 0
+              && !currentWritePromiseRef.current
+            ))
           ) {
             recordPersistedVersion(currentPath, res.sha256, res.mtimeMs);
-            if (res.content !== persistedContentRef.current) {
+            if (forceReload || res.content !== persistedContentRef.current) {
               syncDraftContent(res.content);
               syncPersistedContent(res.content);
+              if (forceReload) setSaveState('idle');
             }
           }
         } catch {

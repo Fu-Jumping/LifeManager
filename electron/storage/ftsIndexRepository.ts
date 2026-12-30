@@ -975,6 +975,13 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         recordRawCache.delete(staleKey);
       }
 
+      // LIFE-11: 全量同步收尾清理 fts_record_ranges 中已无对应 fts_records 主行的孤立区间行。
+      if (!targetSourceTypes && hasRangesTable && !db.readonly) {
+        db.prepare(
+          'DELETE FROM "fts_record_ranges" WHERE record_key NOT IN (SELECT record_key FROM "fts_records")',
+        ).run();
+      }
+
       return { inserted, updated, skipped, deleted };
     });
 

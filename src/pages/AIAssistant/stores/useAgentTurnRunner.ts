@@ -256,6 +256,8 @@ const getPersistRetryMeta = (): {
   };
 };
 
+const MAX_MODULE_PERSIST_RETRY_QUEUE = 50;
+
 const upsertModulePersistRetry = (entry: PersistRetryEntry): void => {
   if (isIncognitoChatSessionId(entry.targetSessionId)) {
     return;
@@ -267,6 +269,13 @@ const upsertModulePersistRetry = (entry: PersistRetryEntry): void => {
     modulePersistRetryQueue[existingIdx] = entry;
   } else {
     modulePersistRetryQueue.push(entry);
+    while (modulePersistRetryQueue.length > MAX_MODULE_PERSIST_RETRY_QUEUE) {
+      const dropped = modulePersistRetryQueue.shift();
+      console.warn(
+        '[useAgentTurnRunner] 持久化重试队列已达上限（50），已丢弃最早一条待重试记录：',
+        dropped?.id,
+      );
+    }
   }
   emitPersistRetryChange();
 };

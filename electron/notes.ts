@@ -1963,14 +1963,21 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           if (!options?.forceOverwrite) {
             const hasExpectedSha =
               typeof options?.expectedSha256 === 'string' && options.expectedSha256.length > 0;
+            const hasExpectedMtime = typeof options?.expectedMtimeMs === 'number';
             const shaMismatch = hasExpectedSha && diskSha256 !== options!.expectedSha256;
             const mtimeMismatch =
               !hasExpectedSha
-              && typeof options?.expectedMtimeMs === 'number'
+              && hasExpectedMtime
               && typeof stat?.mtimeMs === 'number'
-              && Math.abs(stat.mtimeMs - options.expectedMtimeMs) > 1;
+              && Math.abs(stat.mtimeMs - options!.expectedMtimeMs!) > 1;
+            // LIFE-07: 未提供版本校验且目标文件非空并被改写时，阻止无条件覆写（保留对刚创建空文件或同内容幂等写的兼容）。
+            const missingVersionOverwrite =
+              !hasExpectedSha
+              && !hasExpectedMtime
+              && diskContent.length > 0
+              && diskContent !== content;
 
-            if ((shaMismatch || mtimeMismatch) && diskContent !== content) {
+            if ((shaMismatch || mtimeMismatch || missingVersionOverwrite) && diskContent !== content) {
               const backupPath = await buildUniqueConflictBackupPath(root, safePath);
               await atomicWriteFileSafe(backupPath, diskContent);
               const conflict: NoteWriteConflict = {

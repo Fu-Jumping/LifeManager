@@ -836,8 +836,8 @@ const mainNotesAPI: NotesAPI = {
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
   writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) =>
     ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
-  onChanged: (callback: () => void) => {
-    const listener = () => callback();
+  onChanged: (callback: (payload?: { forceReload?: boolean; reason?: string }) => void) => {
+    const listener = (_event: unknown, payload?: { forceReload?: boolean; reason?: string }) => callback(payload);
     ipcRenderer.on('notes:changed', listener);
     return () => ipcRenderer.removeListener('notes:changed', listener);
   },

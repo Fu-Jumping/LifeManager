@@ -157,6 +157,11 @@ export interface NoteWriteConflict {
   detectedAt: string;
 }
 
+export interface NotesChangedEventPayload {
+  forceReload?: boolean;
+  reason?: string;
+}
+
 export interface NoteWriteOptions {
   expectedSha256?: string;
   expectedMtimeMs?: number;
@@ -186,7 +191,7 @@ export interface NotesAPI {
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; warning?: string; corruptBackupPath?: string; error?: string; code?: string }>;
   writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) => Promise<{ success: boolean; error?: string; code?: string }>;
-  onChanged?: (callback: () => void) => (() => void);
+  onChanged?: (callback: (payload?: NotesChangedEventPayload) => void) => (() => void);
 }
 
 export interface FocusSessionIdlePreview {
@@ -270,7 +275,7 @@ export interface JournalLibraryAPI {
   }>;
   getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; updatedAt?: string; error?: string; code?: string }>;
-  onChanged?: (callback: () => void) => (() => void);
+  onChanged?: (callback: (payload?: NotesChangedEventPayload) => void) => (() => void);
   onMirrorConflicts?: (callback: (conflicts: unknown[]) => void) => (() => void);
 }
 

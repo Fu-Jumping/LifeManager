@@ -1,9 +1,11 @@
 import type { WeeklyReview } from '../types';
 import { appRepository, type AppRepository } from './appRepository';
 
+import type { DBUpdateOptions } from '../types/electronApi';
+
 export interface WeeklyReviewRepository {
   readAll: () => Promise<WeeklyReview[]>;
-  writeAll: (reviews: WeeklyReview[]) => Promise<WeeklyReview[]>;
+  writeAll: (reviews: WeeklyReview[], options?: DBUpdateOptions) => Promise<WeeklyReview[]>;
 }
 
 export const createWeeklyReviewRepository = (
@@ -13,8 +15,10 @@ export const createWeeklyReviewRepository = (
 
   return {
     readAll: async () => appRepo.readCollection('weeklyReviews'),
-    writeAll: async (reviews) => {
-      await appRepo.writeCollection('weeklyReviews', reviews);
+    writeAll: async (reviews, options) => {
+      await (options !== undefined
+        ? appRepo.writeCollection('weeklyReviews', reviews, options)
+        : appRepo.writeCollection('weeklyReviews', reviews));
       return reviews;
     },
   };

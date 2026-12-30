@@ -19,6 +19,9 @@ import type {
   SleepRecord,
   WaterIntake,
 } from '../types';
+import { isDBGenerationConflictError } from '../services/db';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { readCollectionGeneration } from '../repositories/appRepository';
 import {
   wellnessRepository,
   type WellnessRepository,
@@ -482,339 +485,391 @@ export const createWellnessCommands = (
     };
   });
 
+  const runGuardedWellnessOp = async <K extends 'sleepRecords' | 'dietRecords' | 'dietFavorites' | 'waterRecords', T>(
+    key: K,
+    op: (write: (records: NonNullable<import('../types').DBData[K]>) => Promise<unknown>) => Promise<T>,
+  ): Promise<T> => {
+    const canGuardGen = !deps.wellnessRepo;
+    for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+      if (canGuardGen && attempt > 0) invalidateRawDbSnapshot();
+      const expectedGen = canGuardGen ? await readCollectionGeneration(key) : undefined;
+      const opts = expectedGen !== undefined ? { expectedGeneration: expectedGen, conflictMode: 'reject' as const } : undefined;
+      const write = (records: NonNullable<import('../types').DBData[K]>) => {
+        if (key === 'sleepRecords') {
+          return opts !== undefined
+            ? wellnessRepo.writeSleepRecords(records as SleepRecord[], opts)
+            : wellnessRepo.writeSleepRecords(records as SleepRecord[]);
+        }
+        if (key === 'dietRecords') {
+          return opts !== undefined
+            ? wellnessRepo.writeDietRecords(records as DietRecord[], opts)
+            : wellnessRepo.writeDietRecords(records as DietRecord[]);
+        }
+        if (key === 'dietFavorites') {
+          return opts !== undefined
+            ? wellnessRepo.writeDietFavorites(records as DietFavorite[], opts)
+            : wellnessRepo.writeDietFavorites(records as DietFavorite[]);
+        }
+        return opts !== undefined
+          ? wellnessRepo.writeWaterRecords(records as DailyWater[], opts)
+          : wellnessRepo.writeWaterRecords(records as DailyWater[]);
+      };
+      try {
+        return await op(write);
+      } catch (error) {
+        if (canGuardGen && isDBGenerationConflictError(error) && attempt + 1 < 3) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error(`更新 ${key} 冲突次数过多，请重试`);
+  };
+
   const softDeleteSleepRecord = (
     recordId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<SleepRecord>> => enqueueCollectionOp('sleepRecords', async () => {
-    const records = await wellnessRepo.readSleepRecords();
-    let changed = false;
-    let updatedRecord: SleepRecord | undefined;
+  ): Promise<SoftDeleteResult<SleepRecord>> => enqueueCollectionOp('sleepRecords', () =>
+    runGuardedWellnessOp('sleepRecords', async (write) => {
+      const records = await wellnessRepo.readSleepRecords();
+      let changed = false;
+      let updatedRecord: SleepRecord | undefined;
 
-    const nextRecords = records.map((record) => {
-      if (record.id !== recordId) {
-        return record;
+      const nextRecords = records.map((record) => {
+        if (record.id !== recordId) {
+          return record;
+        }
+
+        updatedRecord = isSoftDeleted(record.deletedAt)
+          ? record
+          : {
+              ...record,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+        changed = !isSoftDeleted(record.deletedAt);
+        return updatedRecord;
+      });
+
+      if (changed) {
+        await write(nextRecords);
       }
 
-      updatedRecord = isSoftDeleted(record.deletedAt)
-        ? record
-        : {
-            ...record,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-      changed = !isSoftDeleted(record.deletedAt);
-      return updatedRecord;
-    });
-
-    if (changed) {
-      await wellnessRepo.writeSleepRecords(nextRecords);
-    }
-
-    return {
-      changed,
-      record: updatedRecord,
-      records: changed ? nextRecords : records,
-    };
-  });
+      return {
+        changed,
+        record: updatedRecord,
+        records: changed ? nextRecords : records,
+      };
+    }));
 
   const saveDietRecord = (
     record: DietRecord,
     nowIso = new Date().toISOString(),
     options?: { rejectIfDeleted?: boolean },
-  ): Promise<SaveDietRecordResult> => enqueueCollectionOp('dietRecords', async () => {
-    const records = await wellnessRepo.readDietRecords();
-    const existingIndex = resolveExistingDietIndex(records, record);
-    const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
-    if (options?.rejectIfDeleted && isSoftDeleted(existingRecord?.deletedAt)) {
-      throw new Error('该饮食记录已被删除');
-    }
-    const normalizedRecord = normalizeDietRecord(record, nowIso, existingRecord);
-    const created = existingIndex < 0;
-    const nextRecords = created
-      ? [...records, normalizedRecord]
-      : records.map((item, index) => (index === existingIndex ? normalizedRecord : item));
+  ): Promise<SaveDietRecordResult> => enqueueCollectionOp('dietRecords', () =>
+    runGuardedWellnessOp('dietRecords', async (write) => {
+      const records = await wellnessRepo.readDietRecords();
+      const existingIndex = resolveExistingDietIndex(records, record);
+      const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
+      if (options?.rejectIfDeleted && isSoftDeleted(existingRecord?.deletedAt)) {
+        throw new Error('该饮食记录已被删除');
+      }
+      const normalizedRecord = normalizeDietRecord(record, nowIso, existingRecord);
+      const created = existingIndex < 0;
+      const nextRecords = created
+        ? [...records, normalizedRecord]
+        : records.map((item, index) => (index === existingIndex ? normalizedRecord : item));
 
-    await wellnessRepo.writeDietRecords(nextRecords);
+      await write(nextRecords);
 
-    return {
-      record: normalizedRecord,
-      records: nextRecords,
-      created,
-    };
-  });
+      return {
+        record: normalizedRecord,
+        records: nextRecords,
+        created,
+      };
+    }));
 
   const saveDietFavorite = (
     favorite: DietFavorite,
     nowIso = new Date().toISOString(),
     options?: { rejectIfDeleted?: boolean; rejectIfDuplicateName?: boolean },
-  ): Promise<SaveDietFavoriteResult> => enqueueCollectionOp('dietFavorites', async () => {
-    const favorites = await wellnessRepo.readDietFavorites();
-    const byIdIndex = favorites.findIndex((item) => item.id === favorite.id);
-    const existingById = byIdIndex >= 0 ? favorites[byIdIndex] : undefined;
-    if (options?.rejectIfDeleted && isSoftDeleted(existingById?.deletedAt)) {
-      throw new Error('该常吃项已被删除');
-    }
+  ): Promise<SaveDietFavoriteResult> => enqueueCollectionOp('dietFavorites', () =>
+    runGuardedWellnessOp('dietFavorites', async (write) => {
+      const favorites = await wellnessRepo.readDietFavorites();
+      const byIdIndex = favorites.findIndex((item) => item.id === favorite.id);
+      const existingById = byIdIndex >= 0 ? favorites[byIdIndex] : undefined;
+      if (options?.rejectIfDeleted && isSoftDeleted(existingById?.deletedAt)) {
+        throw new Error('该常吃项已被删除');
+      }
 
-    const nameKey = !isSoftDeleted(favorite.deletedAt) ? normalizeFavoriteNameKey(favorite.name) : '';
-    const conflictingByNameIndex = nameKey
-      ? favorites.findIndex(
-        (item) => !isSoftDeleted(item.deletedAt)
-          && item.id !== favorite.id
-          && normalizeFavoriteNameKey(item.name) === nameKey,
-      )
-      : -1;
+      const nameKey = !isSoftDeleted(favorite.deletedAt) ? normalizeFavoriteNameKey(favorite.name) : '';
+      const conflictingByNameIndex = nameKey
+        ? favorites.findIndex(
+          (item) => !isSoftDeleted(item.deletedAt)
+            && item.id !== favorite.id
+            && normalizeFavoriteNameKey(item.name) === nameKey,
+        )
+        : -1;
 
-    if (byIdIndex >= 0 && conflictingByNameIndex >= 0) {
-      throw new DietFavoriteDuplicateNameError();
-    }
+      if (byIdIndex >= 0 && conflictingByNameIndex >= 0) {
+        throw new DietFavoriteDuplicateNameError();
+      }
 
-    if (byIdIndex < 0 && conflictingByNameIndex >= 0 && options?.rejectIfDuplicateName) {
-      throw new DietFavoriteDuplicateNameError();
-    }
+      if (byIdIndex < 0 && conflictingByNameIndex >= 0 && options?.rejectIfDuplicateName) {
+        throw new DietFavoriteDuplicateNameError();
+      }
 
-    const existingIndex = byIdIndex >= 0 ? byIdIndex : conflictingByNameIndex;
-    const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
-    const normalizedFavorite = normalizeDietFavorite(favorite, nowIso, existingFavorite);
-    const created = existingIndex < 0;
-    const nextFavorites = sortDietFavorites(
-      created
-        ? [...favorites, normalizedFavorite]
-        : favorites.map((item, index) => (
-            index === existingIndex ? normalizedFavorite : item
-          )),
-    );
+      const existingIndex = byIdIndex >= 0 ? byIdIndex : conflictingByNameIndex;
+      const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
+      const normalizedFavorite = normalizeDietFavorite(favorite, nowIso, existingFavorite);
+      const created = existingIndex < 0;
+      const nextFavorites = sortDietFavorites(
+        created
+          ? [...favorites, normalizedFavorite]
+          : favorites.map((item, index) => (
+              index === existingIndex ? normalizedFavorite : item
+            )),
+      );
 
-    await wellnessRepo.writeDietFavorites(nextFavorites);
+      await write(nextFavorites);
 
-    return {
-      record: normalizedFavorite,
-      records: nextFavorites,
-      created,
-    };
-  });
+      return {
+        record: normalizedFavorite,
+        records: nextFavorites,
+        created,
+      };
+    }));
 
   const softDeleteDietRecord = (
     recordId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<DietRecord>> => enqueueCollectionOp('dietRecords', async () => {
-    const records = await wellnessRepo.readDietRecords();
-    let changed = false;
-    let updatedRecord: DietRecord | undefined;
+  ): Promise<SoftDeleteResult<DietRecord>> => enqueueCollectionOp('dietRecords', () =>
+    runGuardedWellnessOp('dietRecords', async (write) => {
+      const records = await wellnessRepo.readDietRecords();
+      let changed = false;
+      let updatedRecord: DietRecord | undefined;
 
-    const nextRecords = records.map((record) => {
-      if (record.id !== recordId) {
-        return record;
+      const nextRecords = records.map((record) => {
+        if (record.id !== recordId) {
+          return record;
+        }
+
+        updatedRecord = isSoftDeleted(record.deletedAt)
+          ? record
+          : {
+              ...record,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+        changed = !isSoftDeleted(record.deletedAt);
+        return updatedRecord;
+      });
+
+      if (changed) {
+        await write(nextRecords);
       }
 
-      updatedRecord = isSoftDeleted(record.deletedAt)
-        ? record
-        : {
-            ...record,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-      changed = !isSoftDeleted(record.deletedAt);
-      return updatedRecord;
-    });
-
-    if (changed) {
-      await wellnessRepo.writeDietRecords(nextRecords);
-    }
-
-    return {
-      changed,
-      record: updatedRecord,
-      records: changed ? nextRecords : records,
-    };
-  });
+      return {
+        changed,
+        record: updatedRecord,
+        records: changed ? nextRecords : records,
+      };
+    }));
 
   const softDeleteDietFavorite = (
     favoriteId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<DietFavorite>> => enqueueCollectionOp('dietFavorites', async () => {
-    const favorites = await wellnessRepo.readDietFavorites();
-    let changed = false;
-    let updatedFavorite: DietFavorite | undefined;
+  ): Promise<SoftDeleteResult<DietFavorite>> => enqueueCollectionOp('dietFavorites', () =>
+    runGuardedWellnessOp('dietFavorites', async (write) => {
+      const favorites = await wellnessRepo.readDietFavorites();
+      let changed = false;
+      let updatedFavorite: DietFavorite | undefined;
 
-    const nextFavorites = favorites.map((favorite) => {
-      if (favorite.id !== favoriteId) {
-        return favorite;
+      const nextFavorites = favorites.map((favorite) => {
+        if (favorite.id !== favoriteId) {
+          return favorite;
+        }
+
+        updatedFavorite = isSoftDeleted(favorite.deletedAt)
+          ? favorite
+          : {
+              ...favorite,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+        changed = !isSoftDeleted(favorite.deletedAt);
+        return updatedFavorite;
+      });
+
+      if (changed) {
+        await write(sortDietFavorites(nextFavorites));
       }
 
-      updatedFavorite = isSoftDeleted(favorite.deletedAt)
-        ? favorite
-        : {
-            ...favorite,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-      changed = !isSoftDeleted(favorite.deletedAt);
-      return updatedFavorite;
-    });
-
-    if (changed) {
-      await wellnessRepo.writeDietFavorites(sortDietFavorites(nextFavorites));
-    }
-
-    return {
-      changed,
-      record: updatedFavorite,
-      records: changed ? sortDietFavorites(nextFavorites) : favorites,
-    };
-  });
+      return {
+        changed,
+        record: updatedFavorite,
+        records: changed ? sortDietFavorites(nextFavorites) : favorites,
+      };
+    }));
 
   const markDietFavoriteUsed = (
     favoriteId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<DietFavorite>> => enqueueCollectionOp('dietFavorites', async () => {
-    const favorites = await wellnessRepo.readDietFavorites();
-    let changed = false;
-    let updatedFavorite: DietFavorite | undefined;
+  ): Promise<SoftDeleteResult<DietFavorite>> => enqueueCollectionOp('dietFavorites', () =>
+    runGuardedWellnessOp('dietFavorites', async (write) => {
+      const favorites = await wellnessRepo.readDietFavorites();
+      let changed = false;
+      let updatedFavorite: DietFavorite | undefined;
 
-    const nextFavorites = favorites.map((favorite) => {
-      if (favorite.id !== favoriteId || isSoftDeleted(favorite.deletedAt)) {
-        return favorite;
+      const nextFavorites = favorites.map((favorite) => {
+        if (favorite.id !== favoriteId || isSoftDeleted(favorite.deletedAt)) {
+          return favorite;
+        }
+
+        updatedFavorite = {
+          ...favorite,
+          lastUsedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        changed = true;
+        return updatedFavorite;
+      });
+
+      if (changed) {
+        const sortedFavorites = sortDietFavorites(nextFavorites);
+        await write(sortedFavorites);
+        return {
+          changed: true,
+          record: updatedFavorite,
+          records: sortedFavorites,
+        };
       }
 
-      updatedFavorite = {
-        ...favorite,
-        lastUsedAt: nowIso,
-        updatedAt: nowIso,
-      };
-      changed = true;
-      return updatedFavorite;
-    });
-
-    if (changed) {
-      const sortedFavorites = sortDietFavorites(nextFavorites);
-      await wellnessRepo.writeDietFavorites(sortedFavorites);
       return {
-        changed: true,
-        record: updatedFavorite,
-        records: sortedFavorites,
+        changed: false,
+        record: undefined,
+        records: favorites,
       };
-    }
-
-    return {
-      changed: false,
-      record: undefined,
-      records: favorites,
-    };
-  });
+    }));
 
   const addWaterIntake = (
     input: { date: string; amount: number; time?: string; intakeId?: string },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<AddWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
-    if (typeof input.amount !== 'number' || !Number.isFinite(input.amount) || input.amount <= 0) {
-      throw new Error('饮水量必须大于 0');
-    }
-    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
-    const safeAmount = normalizeWaterAmount(input.amount, 0);
-    if (safeAmount <= 0) {
-      throw new Error('饮水量必须大于 0');
-    }
-    const records = await wellnessRepo.readWaterRecords();
-    const result = addWaterIntakeToRecords(
-      records,
-      { ...input, amount: safeAmount },
-      { ...options, defaultGoal: safeDefaultGoal },
-    );
-    await wellnessRepo.writeWaterRecords(result.records);
-    return result;
-  });
+  ): Promise<AddWaterIntakeResult> => enqueueCollectionOp('waterRecords', () =>
+    runGuardedWellnessOp('waterRecords', async (write) => {
+      if (typeof input.amount !== 'number' || !Number.isFinite(input.amount) || input.amount <= 0) {
+        throw new Error('饮水量必须大于 0');
+      }
+      const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+      const safeAmount = normalizeWaterAmount(input.amount, 0);
+      if (safeAmount <= 0) {
+        throw new Error('饮水量必须大于 0');
+      }
+      const records = await wellnessRepo.readWaterRecords();
+      const result = addWaterIntakeToRecords(
+        records,
+        { ...input, amount: safeAmount },
+        { ...options, defaultGoal: safeDefaultGoal },
+      );
+      await write(result.records);
+      return result;
+    }));
 
   const setWaterGoal = (
     input: { date: string; goal: number },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<SetWaterGoalResult> => enqueueCollectionOp('waterRecords', async () => {
-    if (!Number.isFinite(input.goal) || input.goal <= 0) {
-      throw new Error('饮水目标需在 500 ~ 5000 mL 之间');
-    }
-    const safeGoal = clampWaterGoal(input.goal);
-    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal, safeGoal);
-    const records = await wellnessRepo.readWaterRecords();
-    const result = setWaterGoalOnRecords(
-      records,
-      { ...input, goal: safeGoal },
-      { ...options, defaultGoal: safeDefaultGoal },
-    );
-    await wellnessRepo.writeWaterRecords(result.records);
-    return result;
-  });
+  ): Promise<SetWaterGoalResult> => enqueueCollectionOp('waterRecords', () =>
+    runGuardedWellnessOp('waterRecords', async (write) => {
+      if (!Number.isFinite(input.goal) || input.goal <= 0) {
+        throw new Error('饮水目标需在 500 ~ 5000 mL 之间');
+      }
+      const safeGoal = clampWaterGoal(input.goal);
+      const safeDefaultGoal = clampWaterGoal(options?.defaultGoal, safeGoal);
+      const records = await wellnessRepo.readWaterRecords();
+      const result = setWaterGoalOnRecords(
+        records,
+        { ...input, goal: safeGoal },
+        { ...options, defaultGoal: safeDefaultGoal },
+      );
+      await write(result.records);
+      return result;
+    }));
 
   const setDailyWaterAmount = (
     date: string,
     targetAmountMl: number,
     options?: SetDailyWaterAmountOptions,
-  ): Promise<SetDailyWaterAmountResult> => enqueueCollectionOp('waterRecords', async () => {
-    if (!Number.isFinite(targetAmountMl)) {
-      throw new Error('饮水量必须为有效数字');
-    }
-    if (targetAmountMl < 0) {
-      throw new Error('饮水量不能为负数');
-    }
-    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
-    const safeTarget = normalizeWaterAmount(targetAmountMl, 0);
-    const records = await wellnessRepo.readWaterRecords();
-    const result = buildSetDailyWaterAmountRecords(
-      records,
-      {
-        date,
-        targetAmount: safeTarget,
-        time: options?.time,
-        intakeId: options?.intakeId,
-      },
-      {
-        defaultGoal: safeDefaultGoal,
-        nowIso: options?.nowIso,
-      },
-    );
-    if (result.changed) {
-      await wellnessRepo.writeWaterRecords(result.records);
-    }
-    return result;
-  });
+  ): Promise<SetDailyWaterAmountResult> => enqueueCollectionOp('waterRecords', () =>
+    runGuardedWellnessOp('waterRecords', async (write) => {
+      if (!Number.isFinite(targetAmountMl)) {
+        throw new Error('饮水量必须为有效数字');
+      }
+      if (targetAmountMl < 0) {
+        throw new Error('饮水量不能为负数');
+      }
+      const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+      const safeTarget = normalizeWaterAmount(targetAmountMl, 0);
+      const records = await wellnessRepo.readWaterRecords();
+      const result = buildSetDailyWaterAmountRecords(
+        records,
+        {
+          date,
+          targetAmount: safeTarget,
+          time: options?.time,
+          intakeId: options?.intakeId,
+        },
+        {
+          defaultGoal: safeDefaultGoal,
+          nowIso: options?.nowIso,
+        },
+      );
+      if (result.changed) {
+        await write(result.records);
+      }
+      return result;
+    }));
 
   const softDeleteWaterIntake = (
     input: { date: string; intakeId: string },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
-    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
-    const records = await wellnessRepo.readWaterRecords();
-    const result = softDeleteWaterIntakeFromRecords(
-      records,
-      input,
-      { ...options, defaultGoal: safeDefaultGoal },
-    );
-    if (result.changed) {
-      await wellnessRepo.writeWaterRecords(result.records);
-    }
+  ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', () =>
+    runGuardedWellnessOp('waterRecords', async (write) => {
+      const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+      const records = await wellnessRepo.readWaterRecords();
+      const result = softDeleteWaterIntakeFromRecords(
+        records,
+        input,
+        { ...options, defaultGoal: safeDefaultGoal },
+      );
+      if (result.changed) {
+        await write(result.records);
+      }
 
-    return result;
-  });
+      return result;
+    }));
 
   const restoreWaterIntake = (
     input: { date: string; intake: WaterIntake },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
-    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
-    const safeIntake: WaterIntake = {
-      ...input.intake,
-      amount: normalizeWaterAmount(input.intake.amount, 0),
-    };
-    const records = await wellnessRepo.readWaterRecords();
-    const result = restoreWaterIntakeToRecords(
-      records,
-      { ...input, intake: safeIntake },
-      { ...options, defaultGoal: safeDefaultGoal },
-    );
-    if (result.changed) {
-      await wellnessRepo.writeWaterRecords(result.records);
-    }
+  ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', () =>
+    runGuardedWellnessOp('waterRecords', async (write) => {
+      const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+      const safeIntake: WaterIntake = {
+        ...input.intake,
+        amount: normalizeWaterAmount(input.intake.amount, 0),
+      };
+      const records = await wellnessRepo.readWaterRecords();
+      const result = restoreWaterIntakeToRecords(
+        records,
+        { ...input, intake: safeIntake },
+        { ...options, defaultGoal: safeDefaultGoal },
+      );
+      if (result.changed) {
+        await write(result.records);
+      }
 
-    return result;
-  });
+      return result;
+    }));
 
   return {
     saveSleepRecord,

@@ -1,5 +1,10 @@
 import type { DBData, Task, TaskOccurrenceRecord } from '../types';
-import { appRepository, type AppRepository } from '../repositories/appRepository';
+import {
+  appRepository,
+  readCollectionGeneration,
+  writeCollectionWithConflictGuard,
+  type AppRepository,
+} from '../repositories/appRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
 import {
   buildTaskOccurrenceRecordId,
@@ -169,31 +174,106 @@ export const createTaskCommands = (
     }
 
     if (!deps.appRepo) invalidateRawDbSnapshot();
-    const [progressRecords, taskOccurrences, courses, focusLogs] = await Promise.all([
-      readAppCollection('progressRecords'),
-      readAppCollection('taskOccurrences'),
-      readAppCollection('courses'),
-      readAppCollection('focusLogs'),
-    ]);
-    const cleaned = cleanupOrphanedTaskDependentsInCollections({
-      remainingTaskIds,
-      progressRecords,
-      taskOccurrences,
-      courses,
-      focusLogs,
-    });
+    const canGuardGenerations = !deps.appRepo;
+    const maxCleanupAttempts = canGuardGenerations ? 3 : 1;
+    for (let attempt = 0; attempt < maxCleanupAttempts; attempt += 1) {
+      if (attempt > 0) invalidateRawDbSnapshot();
+      const [genSnap, progressRecords, taskOccurrences, courses, focusLogs] = await Promise.all([
+        canGuardGenerations && typeof window !== 'undefined'
+          ? window.electronAPI?.dbGetGenerations?.()
+          : undefined,
+        readAppCollection('progressRecords'),
+        readAppCollection('taskOccurrences'),
+        readAppCollection('courses'),
+        readAppCollection('focusLogs'),
+      ]);
+      const cleaned = cleanupOrphanedTaskDependentsInCollections({
+        remainingTaskIds,
+        progressRecords,
+        taskOccurrences,
+        courses,
+        focusLogs,
+      });
 
-    if (cleaned.progressRecordsChanged) {
-      await appRepo.writeCollection('progressRecords', cleaned.progressRecords);
-    }
-    if (cleaned.taskOccurrencesChanged) {
-      await appRepo.writeCollection('taskOccurrences', cleaned.taskOccurrences);
-    }
-    if (cleaned.coursesChanged) {
-      await appRepo.writeCollection('courses', cleaned.courses);
-    }
-    if (cleaned.focusLogsChanged) {
-      await appRepo.writeCollection('focusLogs', cleaned.focusLogs);
+      const patch: Partial<DBData> = {};
+      const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+      if (cleaned.progressRecordsChanged) {
+        patch.progressRecords = cleaned.progressRecords;
+        if (genSnap?.collectionGenerations?.progressRecords !== undefined) {
+          expectedGenerations.progressRecords = genSnap.collectionGenerations.progressRecords;
+        }
+      }
+      if (cleaned.taskOccurrencesChanged) {
+        patch.taskOccurrences = cleaned.taskOccurrences;
+        if (genSnap?.collectionGenerations?.taskOccurrences !== undefined) {
+          expectedGenerations.taskOccurrences = genSnap.collectionGenerations.taskOccurrences;
+        }
+      }
+      if (cleaned.coursesChanged) {
+        patch.courses = cleaned.courses;
+        if (genSnap?.collectionGenerations?.courses !== undefined) {
+          expectedGenerations.courses = genSnap.collectionGenerations.courses;
+        }
+      }
+      if (cleaned.focusLogsChanged) {
+        patch.focusLogs = cleaned.focusLogs;
+        if (genSnap?.collectionGenerations?.focusLogs !== undefined) {
+          expectedGenerations.focusLogs = genSnap.collectionGenerations.focusLogs;
+        }
+      }
+
+      if (Object.keys(patch).length === 0) {
+        return;
+      }
+
+      try {
+        if (canGuardGenerations && typeof appRepo.writeCollections === 'function') {
+          await appRepo.writeCollections(patch, {
+            ...(Object.keys(expectedGenerations).length > 0
+              ? { expectedGenerations, conflictMode: 'reject' as const }
+              : {}),
+          });
+        } else {
+          if (cleaned.progressRecordsChanged) {
+            await writeCollectionWithConflictGuard(
+              appRepo,
+              'progressRecords',
+              cleaned.progressRecords,
+              expectedGenerations.progressRecords,
+            );
+          }
+          if (cleaned.taskOccurrencesChanged) {
+            await writeCollectionWithConflictGuard(
+              appRepo,
+              'taskOccurrences',
+              cleaned.taskOccurrences,
+              expectedGenerations.taskOccurrences,
+            );
+          }
+          if (cleaned.coursesChanged) {
+            await writeCollectionWithConflictGuard(
+              appRepo,
+              'courses',
+              cleaned.courses,
+              expectedGenerations.courses,
+            );
+          }
+          if (cleaned.focusLogsChanged) {
+            await writeCollectionWithConflictGuard(
+              appRepo,
+              'focusLogs',
+              cleaned.focusLogs,
+              expectedGenerations.focusLogs,
+            );
+          }
+        }
+        return;
+      } catch (error) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < maxCleanupAttempts) {
+          continue;
+        }
+        throw error;
+      }
     }
   };
 
@@ -235,85 +315,99 @@ export const createTaskCommands = (
       return;
     }
 
-    const existingOccurrences = await readAppCollection('taskOccurrences');
-    if (existingOccurrences.length === 0) {
-      return;
-    }
-
-    const templateById = new Map(
-      relevantTemplates.map(({ normalizedTask }) => [normalizedTask.id, normalizedTask] as const),
-    );
-    const needsScheduleContext = relevantTemplates.some(
-      ({ normalizedTask }) => normalizedTask.dateMode === 'recurring',
-    );
-    let startOfWeek: 0 | 1 = 1;
-    let dayStartHour = 0;
-    if (needsScheduleContext && typeof appRepo.readSnapshot === 'function') {
-      const snapshot = await appRepo.readSnapshot().catch(() => undefined);
-      startOfWeek = snapshot?.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-      dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
-    }
-    const logicalToday = formatLogicalDate(nowIso, dayStartHour);
-
-    let occurrencesChanged = false;
-    const nextOccurrences = existingOccurrences.map((record) => {
-      if (record.deletedAt) {
-        return record;
-      }
-      const nextTemplate = templateById.get(record.taskId);
-      if (!nextTemplate) {
-        return record;
+    const canGuardGen = !deps.appRepo;
+    for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+      if (attempt > 0) invalidateRawDbSnapshot();
+      const occGen = canGuardGen ? await readCollectionGeneration('taskOccurrences') : undefined;
+      const existingOccurrences = await readAppCollection('taskOccurrences');
+      if (existingOccurrences.length === 0) {
+        return;
       }
 
-      if (nextTemplate.dateMode !== 'recurring') {
-        occurrencesChanged = true;
-        return {
-          ...record,
-          updatedAt: nowIso,
-          deletedAt: nowIso,
-        };
+      const templateById = new Map(
+        relevantTemplates.map(({ normalizedTask }) => [normalizedTask.id, normalizedTask] as const),
+      );
+      const needsScheduleContext = relevantTemplates.some(
+        ({ normalizedTask }) => normalizedTask.dateMode === 'recurring',
+      );
+      let startOfWeek: 0 | 1 = 1;
+      let dayStartHour = 0;
+      if (needsScheduleContext && typeof appRepo.readSnapshot === 'function') {
+        const snapshot = await appRepo.readSnapshot().catch(() => undefined);
+        startOfWeek = snapshot?.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+        dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
       }
+      const logicalToday = formatLogicalDate(nowIso, dayStartHour);
 
-      if (
-        !record.effectiveDate
-        && !matchesRecurringTaskOnDate(nextTemplate, record.occurrenceDate, { startOfWeek })
-      ) {
-        occurrencesChanged = true;
-        if (record.statusOverride === 'completed') {
+      let occurrencesChanged = false;
+      const nextOccurrences = existingOccurrences.map((record) => {
+        if (record.deletedAt) {
+          return record;
+        }
+        const nextTemplate = templateById.get(record.taskId);
+        if (!nextTemplate) {
+          return record;
+        }
+
+        if (nextTemplate.dateMode !== 'recurring') {
+          occurrencesChanged = true;
           return {
             ...record,
-            effectiveDate: record.occurrenceDate,
             updatedAt: nowIso,
+            deletedAt: nowIso,
           };
         }
-        return {
-          ...record,
-          updatedAt: nowIso,
-          deletedAt: nowIso,
-        };
+
+        if (
+          !record.effectiveDate
+          && !matchesRecurringTaskOnDate(nextTemplate, record.occurrenceDate, { startOfWeek })
+        ) {
+          occurrencesChanged = true;
+          if (record.statusOverride === 'completed') {
+            return {
+              ...record,
+              effectiveDate: record.occurrenceDate,
+              updatedAt: nowIso,
+            };
+          }
+          return {
+            ...record,
+            updatedAt: nowIso,
+            deletedAt: nowIso,
+          };
+        }
+
+        if (
+          record.effectiveDate
+          && nextTemplate.recurringRule?.until
+          && isValidCalendarDate(nextTemplate.recurringRule.until)
+          && record.effectiveDate > nextTemplate.recurringRule.until
+          && record.statusOverride !== 'completed'
+          && record.effectiveDate >= logicalToday
+        ) {
+          occurrencesChanged = true;
+          return {
+            ...record,
+            updatedAt: nowIso,
+            deletedAt: nowIso,
+          };
+        }
+
+        return record;
+      });
+
+      if (!occurrencesChanged) {
+        return;
       }
-
-      if (
-        record.effectiveDate
-        && nextTemplate.recurringRule?.until
-        && isValidCalendarDate(nextTemplate.recurringRule.until)
-        && record.effectiveDate > nextTemplate.recurringRule.until
-        && record.statusOverride !== 'completed'
-        && record.effectiveDate >= logicalToday
-      ) {
-        occurrencesChanged = true;
-        return {
-          ...record,
-          updatedAt: nowIso,
-          deletedAt: nowIso,
-        };
+      try {
+        await writeCollectionWithConflictGuard(appRepo, 'taskOccurrences', nextOccurrences, occGen);
+        return;
+      } catch (error) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < 3 && canGuardGen) {
+          continue;
+        }
+        throw error;
       }
-
-      return record;
-    });
-
-    if (occurrencesChanged) {
-      await appRepo.writeCollection('taskOccurrences', nextOccurrences);
     }
   };
 
@@ -321,26 +415,39 @@ export const createTaskCommands = (
     record: TaskOccurrenceRecord,
     options?: { replace?: boolean },
   ): Promise<TaskOccurrenceRecord[]> => {
-    const existingRecords = await readAppCollection('taskOccurrences');
-    const existingIndex = existingRecords.findIndex((item) => item.id === record.id);
-    const nextRecords = [...existingRecords];
-    const sanitizedRecord: TaskOccurrenceRecord = { ...record };
-    delete sanitizedRecord.deletedAt;
+    const canGuardGen = !deps.appRepo;
+    for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+      if (attempt > 0) invalidateRawDbSnapshot();
+      const occGen = canGuardGen ? await readCollectionGeneration('taskOccurrences') : undefined;
+      const existingRecords = await readAppCollection('taskOccurrences');
+      const existingIndex = existingRecords.findIndex((item) => item.id === record.id);
+      const nextRecords = [...existingRecords];
+      const sanitizedRecord: TaskOccurrenceRecord = { ...record };
+      delete sanitizedRecord.deletedAt;
 
-    if (existingIndex >= 0) {
-      const existingItem = nextRecords[existingIndex];
-      nextRecords[existingIndex] = (options?.replace || Boolean(existingItem.deletedAt))
-        ? sanitizedRecord
-        : {
-            ...existingItem,
-            ...sanitizedRecord,
-          };
-    } else {
-      nextRecords.push(sanitizedRecord);
+      if (existingIndex >= 0) {
+        const existingItem = nextRecords[existingIndex];
+        nextRecords[existingIndex] = (options?.replace || Boolean(existingItem.deletedAt))
+          ? sanitizedRecord
+          : {
+              ...existingItem,
+              ...sanitizedRecord,
+            };
+      } else {
+        nextRecords.push(sanitizedRecord);
+      }
+
+      try {
+        await writeCollectionWithConflictGuard(appRepo, 'taskOccurrences', nextRecords, occGen);
+        return nextRecords;
+      } catch (error) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < 3 && canGuardGen) {
+          continue;
+        }
+        throw error;
+      }
     }
-
-    await appRepo.writeCollection('taskOccurrences', nextRecords);
-    return nextRecords;
+    throw new Error('更新周期任务实例冲突次数过多，请重试');
   };
 
   const buildOccurrenceRecordBase = (

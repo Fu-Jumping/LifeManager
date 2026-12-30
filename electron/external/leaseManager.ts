@@ -111,6 +111,7 @@ export interface LeaseManagerDeps {
   ftsRepo?: FtsIndexRepository | null;
   getFocusSnapshot?: () => { status: string };
   checkFocusLockGate?: () => LeaseFocusLockDecision;
+  checkDestructiveFocusLockGate?: () => LeaseFocusLockDecision;
   hasActiveInternalAgentRun?: () => boolean;
   assertNoBackupInFlight?: () => void;
   focusDeferralPolicy?: FocusDeferralPolicy;
@@ -1205,6 +1206,17 @@ export const createExternalAgentLeaseManager = (
       if (initialBackupBlocked) {
         return initialBackupBlocked;
       }
+      // CTR-01: 专注锁定（含严格离屏与防分心模式）期间禁止通过外部批次撤销整库回滚或绕过锁定设置。
+      const initialFocusLock =
+        deps.checkDestructiveFocusLockGate?.() ?? deps.checkFocusLockGate?.();
+      if (initialFocusLock && !initialFocusLock.allowed) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'FOCUS_LOCKED',
+          errorMessage: initialFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
+        };
+      }
       if (deps.hasActiveInternalAgentRun?.()) {
         return {
           ok: false,
@@ -1265,6 +1277,16 @@ export const createExternalAgentLeaseManager = (
       const preRestoreBackupBlocked = checkBackupNotInFlight(batchId);
       if (preRestoreBackupBlocked) {
         return preRestoreBackupBlocked;
+      }
+      const preRestoreFocusLock =
+        deps.checkDestructiveFocusLockGate?.() ?? deps.checkFocusLockGate?.();
+      if (preRestoreFocusLock && !preRestoreFocusLock.allowed) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'FOCUS_LOCKED',
+          errorMessage: preRestoreFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
+        };
       }
 
       // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入。

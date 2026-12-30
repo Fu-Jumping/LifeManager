@@ -1894,6 +1894,9 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:start', async (event, input: FocusSessionStartInput) => {
     assertMainWindowSender(event, 'focus-session:start');
+    // LIFE-01: 备份恢复或外部写租约期间禁止启动新专注或重新布防锁定。
+    assertNoBackupInFlight();
+    leaseManager?.assertCanHumanEdit('focus-session:start');
     const rawLockMode = input?.lockMode;
     if (
       rawLockMode !== undefined
@@ -1922,6 +1925,7 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:pause', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:pause');
+    assertNoBackupInFlight();
     const decision = focusLockCoordinator?.getGateDecision('focus-pause');
     if (decision && !decision.allowed) {
       throw new Error(decision.reason ?? '当前处于专注锁定中，无法暂停');
@@ -1930,14 +1934,17 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:resume', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:resume');
+    assertNoBackupInFlight();
     return focusSessionRuntime?.resume();
   });
   ipcMain.handle('focus-session:skip-break', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:skip-break');
+    assertNoBackupInFlight();
     return focusSessionRuntime?.skipBreak();
   });
   ipcMain.handle('focus-session:stop', async (event, options: FocusSessionStopOptions) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:stop');
+    assertNoBackupInFlight();
     const decision = focusLockCoordinator?.getGateDecision('focus-stop');
     if (decision && !decision.allowed) {
       throw new Error(decision.reason ?? '当前处于专注锁定中，请先使用紧急解锁');
@@ -3561,6 +3568,10 @@ const setupExternalAgentRuntime = () => {
       reconcileTempColorModeOverride({ broadcastIfCleared: true });
       syncAppearanceBackgroundColors();
     },
+    onSqliteReopened: () => {
+      cachedSqliteDb = null;
+      cachedFtsRepo = null;
+    },
     onDatabaseCleared: () => {
       clearDietMediaCleanupTimer();
       cachedSqliteDb = null;
@@ -3709,6 +3720,18 @@ const setupExternalAgentRuntime = () => {
           allowed: false,
           mode: snap.mode,
           reason: decision?.reason ?? '当前处于严格离屏专注锁定期间，已暂停外部常规写入',
+        };
+      }
+      return { allowed: true };
+    },
+    checkDestructiveFocusLockGate: () => {
+      const snap = focusLockCoordinator?.getSnapshot();
+      if (snap && snap.enforcing) {
+        const decision = focusLockCoordinator?.getGateDecision('backup-restore');
+        return {
+          allowed: false,
+          mode: snap.mode,
+          reason: decision?.reason ?? '当前处于专注锁定期间，已禁止撤销历史外部写入批次',
         };
       }
       return { allowed: true };
@@ -5226,14 +5249,20 @@ if (acquiredSingleInstanceLock) {
       backupOperationInFlight = true;
       activeBackupOpKind = options.kind ?? null;
       backupShutdownDrained = false;
-      setBackupOperationInFlight(true);
+      // LIFE-08: 只读检查（inspect）仅占用并发备份互斥，不冻结主库与笔记日常写入。
+      const freezesWrites = options.kind !== 'inspect';
+      if (freezesWrites) {
+        setBackupOperationInFlight(true);
+      }
       const opPromise = (async () => {
         try {
           return await task();
         } finally {
           backupOperationInFlight = false;
           activeBackupOpKind = null;
-          setBackupOperationInFlight(false);
+          if (freezesWrites) {
+            setBackupOperationInFlight(false);
+          }
         }
       })();
       activeBackupOpPromise = opPromise;
@@ -5276,7 +5305,19 @@ if (acquiredSingleInstanceLock) {
       }
     };
 
+    const MAX_INSPECTED_BACKUP_PATHS = 64;
     const inspectedBackupPaths = new Set<string>();
+    const rememberInspectedBackupPath = (key: string): void => {
+      if (inspectedBackupPaths.has(key)) {
+        inspectedBackupPaths.delete(key);
+      }
+      inspectedBackupPaths.add(key);
+      while (inspectedBackupPaths.size > MAX_INSPECTED_BACKUP_PATHS) {
+        const oldest = inspectedBackupPaths.values().next().value;
+        if (oldest === undefined) break;
+        inspectedBackupPaths.delete(oldest);
+      }
+    };
     const normalizeBackupPathKey = (filePath: string): string => {
       const resolved = path.resolve(filePath);
       return process.platform === 'win32' || process.platform === 'darwin'
@@ -5501,7 +5542,7 @@ if (acquiredSingleInstanceLock) {
       return runExclusiveBackupOp(async () => {
         const inspected = await backupService.inspectBackupFile(filePaths[0]);
         if (inspected?.valid) {
-          inspectedBackupPaths.add(normalizeBackupPathKey(filePaths[0]));
+          rememberInspectedBackupPath(normalizeBackupPathKey(filePaths[0]));
         }
         return inspected;
       }, { kind: 'inspect' });
@@ -5526,7 +5567,6 @@ if (acquiredSingleInstanceLock) {
         }
         return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:restore-package');
-          await prepareForDestructiveDatabaseChange();
           if (typeof drainNotesRootQueue === 'function') {
             await drainNotesRootQueue(getNotesRoot());
           }
@@ -5534,12 +5574,13 @@ if (acquiredSingleInstanceLock) {
             await drainJournalMirrorQueue();
           }
           pendingBackupRestoreWarnings = [];
-          const result = await backupService.restoreBackupFile(
-            filePath,
-            payload?.rendererPrefs !== undefined
-              ? { rendererPrefs: payload.rendererPrefs }
-              : undefined,
-          );
+          // LIFE-03: 仅在预检/解压/可写性校验与回滚快照均成功后，由 onBeforeDestructiveApply 中止活跃专注与清理运行态。
+          const result = await backupService.restoreBackupFile(filePath, {
+            ...(payload?.rendererPrefs !== undefined ? { rendererPrefs: payload.rendererPrefs } : {}),
+            onBeforeDestructiveApply: async () => {
+              await prepareForDestructiveDatabaseChange();
+            },
+          });
           if (pendingBackupRestoreWarnings.length > 0) {
             const existing = Array.isArray(result.warnings) ? result.warnings : [];
             for (const warning of pendingBackupRestoreWarnings) {
@@ -5557,6 +5598,9 @@ if (acquiredSingleInstanceLock) {
           await purgeExternalUndoHistoryCompletely();
           await clearFocusDeferralTrayCompletely();
           resetStateAfterDatabaseChange();
+          if (result.notesRestored && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('notes:changed', { forceReload: true, reason: 'backup-restore' });
+          }
           await broadcastAllRefresh();
           return result;
         }, { kind: 'restore', flushDeferredFocusOnFinish: false });
@@ -6097,7 +6141,8 @@ if (acquiredSingleInstanceLock) {
           return;
         }
 
-        if (isHeadlessBridgeMode || headlessLifecycle?.isHeadless() || isInstallingUpdate) {
+        // LIFE-04: 系统关机期间豁免交互弹窗，静默等待/落盘退出避免卡死被系统强杀。
+        if (isHeadlessBridgeMode || headlessLifecycle?.isHeadless() || isInstallingUpdate || isSystemShuttingDown) {
           await pendingBackup.then(() => undefined, () => undefined);
           backupShutdownDrained = true;
           backupShutdownDrainInFlight = false;
@@ -6153,7 +6198,7 @@ if (acquiredSingleInstanceLock) {
     const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
 
     if (hasRunningFocusSession && !focusQuitConfirmed) {
-      if (headlessLifecycle?.isHeadless() || isInstallingUpdate) {
+      if (headlessLifecycle?.isHeadless() || isInstallingUpdate || isSystemShuttingDown) {
         event.preventDefault();
         if (focusQuitConfirmInFlight) return;
         focusQuitConfirmInFlight = true;

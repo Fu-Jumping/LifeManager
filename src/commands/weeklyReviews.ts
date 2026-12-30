@@ -4,7 +4,9 @@ import {
   weeklyReviewRepository,
   type WeeklyReviewRepository,
 } from '../repositories/weeklyReviewRepository';
+import { isDBGenerationConflictError } from '../services/db';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { readCollectionGeneration } from '../repositories/appRepository';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 import { isValidCalendarDate } from '../utils/logicalDate';
 
@@ -114,117 +116,149 @@ export const createWeeklyReviewCommands = (
         ) {
           throw new Error('周回顾日期范围无效');
         }
-        if (!deps.weeklyReviewRepository) {
-          invalidateRawDbSnapshot();
-        }
-        const reviews = await repository.readAll();
-        const targetReview = resolveTargetReview(reviews, input);
-        if (options?.rejectIfDeleted && targetReview?.deletedAt) {
-          throw new Error('该周回顾已被删除');
-        }
-        const conflictingOtherWeekId = !targetReview && input.id
-          ? reviews.some((review) => review.id === input.id && !isSameWeekRange(review, input))
-          : false;
-        const nextReview: WeeklyReview = {
-          id: targetReview?.id ?? (conflictingOtherWeekId ? createId() : (input.id ?? createId())),
-        startDate: input.startDate,
-        endDate: input.endDate,
-        content: input.content,
-        nextWeekPlan:
-          input.nextWeekPlan !== undefined
-            ? input.nextWeekPlan
-            : targetReview?.nextWeekPlan,
-        statsSnapshot:
-          input.statsSnapshot !== undefined
-            ? input.statsSnapshot
-            : targetReview?.statsSnapshot,
-        createdAt: targetReview?.createdAt ?? nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-      };
+        const canGuardGen = !deps.weeklyReviewRepository;
+        for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+          if (canGuardGen) {
+            invalidateRawDbSnapshot();
+          }
+          const expectedGen = canGuardGen ? await readCollectionGeneration('weeklyReviews') : undefined;
+          const reviews = await repository.readAll();
+          const targetReview = resolveTargetReview(reviews, input);
+          if (options?.rejectIfDeleted && targetReview?.deletedAt) {
+            throw new Error('该周回顾已被删除');
+          }
+          const conflictingOtherWeekId = !targetReview && input.id
+            ? reviews.some((review) => review.id === input.id && !isSameWeekRange(review, input))
+            : false;
+          const nextReview: WeeklyReview = {
+            id: targetReview?.id ?? (conflictingOtherWeekId ? createId() : (input.id ?? createId())),
+            startDate: input.startDate,
+            endDate: input.endDate,
+            content: input.content,
+            nextWeekPlan:
+              input.nextWeekPlan !== undefined
+                ? input.nextWeekPlan
+                : targetReview?.nextWeekPlan,
+            statsSnapshot:
+              input.statsSnapshot !== undefined
+                ? input.statsSnapshot
+                : targetReview?.statsSnapshot,
+            createdAt: targetReview?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          };
 
-      const activeSameWeekIds = new Set(
-        reviews
-          .filter(
-            (review) =>
-              review.id !== nextReview.id &&
-              isActiveReview(review) &&
-              isSameWeekRange(review, input),
-          )
-          .map((review) => review.id),
-      );
+          const activeSameWeekIds = new Set(
+            reviews
+              .filter(
+                (review) =>
+                  review.id !== nextReview.id &&
+                  isActiveReview(review) &&
+                  isSameWeekRange(review, input),
+              )
+              .map((review) => review.id),
+          );
 
-      const nextReviews = targetReview
-        ? reviews.map((review) => {
-            if (review.id === nextReview.id) {
-              return nextReview;
-            }
+          const nextReviews = targetReview
+            ? reviews.map((review) => {
+                if (review.id === nextReview.id) {
+                  return nextReview;
+                }
 
-            if (activeSameWeekIds.has(review.id)) {
-              return {
-                ...review,
-                updatedAt: nowIso,
-                deletedAt: nowIso,
-              };
-            }
-
-            return review;
-          })
-        : [
-            ...reviews.map((review) =>
-              activeSameWeekIds.has(review.id)
-                ? {
+                if (activeSameWeekIds.has(review.id)) {
+                  return {
                     ...review,
                     updatedAt: nowIso,
                     deletedAt: nowIso,
-                  }
-                : review,
-            ),
-            nextReview,
-          ];
+                  };
+                }
 
-      await repository.writeAll(nextReviews);
+                return review;
+              })
+            : [
+                ...reviews.map((review) =>
+                  activeSameWeekIds.has(review.id)
+                    ? {
+                        ...review,
+                        updatedAt: nowIso,
+                        deletedAt: nowIso,
+                      }
+                    : review,
+                ),
+                nextReview,
+              ];
 
-        return {
-          review: nextReview,
-          reviews: nextReviews,
-          created: !targetReview,
-        };
+          try {
+            await (expectedGen !== undefined
+              ? repository.writeAll(nextReviews, { expectedGeneration: expectedGen, conflictMode: 'reject' })
+              : repository.writeAll(nextReviews));
+            return {
+              review: nextReview,
+              reviews: nextReviews,
+              created: !targetReview,
+            };
+          } catch (error) {
+            if (canGuardGen && isDBGenerationConflictError(error) && attempt + 1 < 3) {
+              continue;
+            }
+            throw error;
+          }
+        }
+        throw new Error('保存周回顾冲突次数过多，请重试');
       }),
     softDeleteWeeklyReview: (reviewId, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('weeklyReviews', async () => {
-        if (!deps.weeklyReviewRepository) {
-          invalidateRawDbSnapshot();
-        }
-        const reviews = await repository.readAll();
-      let changed = false;
-      let deletedReview: WeeklyReview | undefined;
+        const canGuardGen = !deps.weeklyReviewRepository;
+        for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+          if (canGuardGen) {
+            invalidateRawDbSnapshot();
+          }
+          const expectedGen = canGuardGen ? await readCollectionGeneration('weeklyReviews') : undefined;
+          const reviews = await repository.readAll();
+          let changed = false;
+          let deletedReview: WeeklyReview | undefined;
 
-      const nextReviews = reviews.map((review) => {
-        if (review.id !== reviewId) {
-          return review;
-        }
+          const nextReviews = reviews.map((review) => {
+            if (review.id !== reviewId) {
+              return review;
+            }
 
-        deletedReview = review.deletedAt
-          ? review
-          : {
-              ...review,
-              updatedAt: nowIso,
-              deletedAt: nowIso,
+            deletedReview = review.deletedAt
+              ? review
+              : {
+                  ...review,
+                  updatedAt: nowIso,
+                  deletedAt: nowIso,
+                };
+            changed = !review.deletedAt;
+            return deletedReview;
+          });
+
+          if (!changed) {
+            return {
+              changed: false,
+              review: deletedReview,
+              reviews,
             };
-        changed = !review.deletedAt;
-        return deletedReview;
-      });
+          }
 
-      if (changed) {
-        await repository.writeAll(nextReviews);
-      }
-
-        return {
-          changed,
-          review: deletedReview,
-          reviews: changed ? nextReviews : reviews,
-        };
+          try {
+            await (expectedGen !== undefined
+              ? repository.writeAll(nextReviews, { expectedGeneration: expectedGen, conflictMode: 'reject' })
+              : repository.writeAll(nextReviews));
+            return {
+              changed: true,
+              review: deletedReview,
+              reviews: nextReviews,
+            };
+          } catch (error) {
+            if (canGuardGen && isDBGenerationConflictError(error) && attempt + 1 < 3) {
+              continue;
+            }
+            throw error;
+          }
+        }
+        throw new Error('删除周回顾冲突次数过多，请重试');
       }),
   };
 };

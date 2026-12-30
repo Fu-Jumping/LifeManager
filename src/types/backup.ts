@@ -84,5 +84,6 @@ export interface BackupRestoreResult {
   restoredSummary: BackupSummaryCounts;
   rendererPrefs?: BackupRendererPrefs;
   apiKeysExcludedNotice: true;
+  notesRestored?: boolean;
   warnings: string[];
 }

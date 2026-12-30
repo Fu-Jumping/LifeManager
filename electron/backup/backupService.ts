@@ -56,7 +56,7 @@ export interface BackupServiceDeps {
   normalizeSnapshot: (raw: unknown) => DBData;
   swapMainSqliteFile: (
     sourceDbPath: string,
-    options?: { allowReopenWhenClosed?: boolean },
+    options?: { allowReopenWhenClosed?: boolean; allowDuringFocusLock?: boolean },
   ) => Promise<void>;
   replaceAllLegacySnapshot: (snapshot: DBData) => Promise<void | { warnings?: string[] }>;
   reconcileJournalMirror: () => Promise<void>;
@@ -80,6 +80,7 @@ export interface ExportJsonSnapshotOptions {
 
 export interface RestoreBackupOptions {
   rendererPrefs?: BackupRendererPrefs;
+  onBeforeDestructiveApply?: () => Promise<void>;
 }
 
 export interface BackupService {
@@ -832,7 +833,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
     return;
   }
 
-  const walkAndDelete = async (dirPath: string): Promise<void> => {
+  const walkAndDelete = async (dirPath: string, isRoot: boolean): Promise<boolean> => {
     const names = await fs.readdir(dirPath);
     for (const name of names) {
       if (SKIPPED_NOTE_NAMES.has(name)) continue;
@@ -863,17 +864,29 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
 
         if (name.startsWith('.')) continue;
 
-        await walkAndDelete(fullPath);
+        const dirNowEmpty = await walkAndDelete(fullPath, false);
+        if (dirNowEmpty) {
+          await fs.rmdir(fullPath).catch(() => undefined);
+        }
         continue;
       }
 
+      // 保留备份恢复既有契约：仅清理 Markdown 笔记文件，不误删未纳入回滚暂存的无关非 .md 附件（如 keep.png）。
       if (stat.isFile() && isMarkdownFileName(name)) {
         await fs.unlink(fullPath);
       }
     }
+
+    if (isRoot) return false;
+    try {
+      const remaining = await fs.readdir(dirPath);
+      return remaining.length === 0;
+    } catch {
+      return false;
+    }
   };
 
-  await walkAndDelete(notesRoot);
+  await walkAndDelete(notesRoot, true);
 };
 
 const checkFileHandleWritable = async (filePath: string): Promise<void> => {
@@ -2992,6 +3005,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         throw new Error(`准备本地恢复前安全回滚副本失败，已中止恢复：${message}`);
       }
 
+      // LIFE-03: 仅在预检、解压、磁盘空间验证与回滚快照均成功后，才进入破坏性应用阶段中止活跃专注与清理运行态。
+      if (options?.onBeforeDestructiveApply) {
+        await options.onBeforeDestructiveApply();
+      }
+
       if (inspection.kind === 'json') {
         const rawJson = await fs.readFile(inspection.filePath, 'utf-8');
         const parsed = parseJsonStrippingBom(rawJson);
@@ -3181,6 +3199,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         preRestoreBackupPath,
         restoredSummary: inspection.summary,
         ...(rendererPrefs !== undefined ? { rendererPrefs } : {}),
+        ...(notesMutated ? { notesRestored: true } : {}),
         apiKeysExcludedNotice: true,
         warnings,
       };
@@ -3350,6 +3369,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           if (stagedRollbackDbPath && (deps.getSqliteDatabase() !== null || hadSqliteBackend)) {
             await deps.swapMainSqliteFile(stagedRollbackDbPath, {
               allowReopenWhenClosed: deps.getSqliteDatabase() === null,
+              allowDuringFocusLock: true,
             });
             dbRolledBack = true;
           } else if (stagedRollbackLegacySnapshot !== null) {
@@ -3370,6 +3390,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               await extractZipEntryToFile(preRestoreBackupPath, rollbackSqliteMeta, rollbackDbPath, zipLimits);
               await deps.swapMainSqliteFile(rollbackDbPath, {
                 allowReopenWhenClosed: deps.getSqliteDatabase() === null,
+                allowDuringFocusLock: true,
               });
               dbRolledBack = true;
             } else if (rollbackJsonMeta) {

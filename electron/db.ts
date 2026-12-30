@@ -784,6 +784,7 @@ export interface DbLifecycleHooks {
   clearManagedMediaDir?: (options?: { keepSettings?: boolean }) => Promise<void>;
   onDbCollectionsWritten?: (changedKeys: ReadonlyArray<keyof DBData>) => void;
   onSqliteSwapped?: () => void;
+  onSqliteReopened?: () => void;
   onDatabaseCleared?: () => void;
 }
 
@@ -1403,11 +1404,17 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
  */
 export const swapMainSqliteFile = async (
   sourceDbPath: string,
-  options?: { allowReopenWhenClosed?: boolean },
+  options?: { allowReopenWhenClosed?: boolean; allowDuringFocusLock?: boolean },
 ): Promise<void> => {
+  if (!options?.allowDuringFocusLock) {
+    assertNotFocusLockedForDestructiveDb('swap-main-sqlite');
+  }
   verifySwapCandidateSqliteFile(sourceDbPath);
 
   await enqueueDBWrite(async () => {
+    if (!options?.allowDuringFocusLock) {
+      assertNotFocusLockedForDestructiveDb('swap-main-sqlite');
+    }
     if (!db && !options?.allowReopenWhenClosed) {
       throw new Error('Database has not been initialized');
     }
@@ -1493,6 +1500,12 @@ export const swapMainSqliteFile = async (
         if (closedPreviousDb) {
           if (hadPreviousFile && fs.existsSync(sqlitePath)) {
             db = SqliteStore.open(sqlitePath);
+            // LIFE-05: 回滚重开原库后仅刷新底层句柄/FTS 缓存，不误触 onSqliteSwapped（保持失败切换契约）。
+            try {
+              dbLifecycleHooks.onSqliteReopened?.();
+            } catch (hookError) {
+              console.error('[DB Swap] onSqliteReopened hook failed after rollback reopen:', hookError);
+            }
           } else {
             db = null;
             if (hadPreviousFile) {
@@ -2094,6 +2107,8 @@ export const setupDB = async () => {
         }
       }
       dbLifecycleHooks.onDatabaseCleared?.();
+      // LIFE-09: db:replace-all 保留媒体目录，替换完成后重新调度孤儿饮食图片清理。
+      dbLifecycleHooks.onDbCollectionsWritten?.(['dietRecords']);
       broadcastAllDBCollections(event?.sender ?? null);
       return warnings.length > 0 ? { ...next, warnings } : next;
     });
