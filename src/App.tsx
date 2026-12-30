@@ -1490,13 +1490,15 @@ const AppInner: React.FC = () => {
     let receivedMaximizedPush = false;
     
     // Zoom handling
+    const isMacPlatform =
+      typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent || '');
     if (api?.onZoomChanged) {
       const dispose = api.onZoomChanged(({ percent, silent, viewportCompressed }) => {
         if (silent) return;
         messageApi.open({
           key: 'zoom-percent',
           content: viewportCompressed
-            ? `缩放：${percent}%（当前窗口较窄，可按 Ctrl+0 恢复默认）`
+            ? `缩放：${percent}%（当前窗口较窄，可按 ${isMacPlatform ? '⌘0' : 'Ctrl+0'} 恢复默认）`
             : `缩放：${percent}%`,
           duration: viewportCompressed ? 2.5 : 1.1,
         });
@@ -2724,6 +2726,7 @@ const AppInner: React.FC = () => {
         <Layout
           className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (effectiveCollapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
           data-testid="lm-app-shell"
+          data-platform={typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent || '') ? 'darwin' : undefined}
           style={{
             height: '100dvh',
             overflow: 'hidden',

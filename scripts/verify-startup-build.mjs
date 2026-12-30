@@ -285,6 +285,10 @@ const EXPECTED_FOCUS_EXTENSION_FILES = [
   'popup.html',
   'popup.css',
   'popup.js',
+  'icons/icon-16.png',
+  'icons/icon-32.png',
+  'icons/icon-48.png',
+  'icons/icon-128.png',
 ];
 
 const hasFocusExtensionExtraResource = extraResources.some(
@@ -304,11 +308,12 @@ const expectedSkillMdFiles = collectRelativeFiles(sourceSkillsDir, (rel) =>
   rel.toLowerCase().endsWith('.md'),
 );
 const releaseVersionDir = path.join(repoRoot, 'release', String(packageJson.version ?? ''));
-const findUnpackedResourcesDir = () => {
+const findUnpackedResourcesDirs = () => {
+  const dirs = [];
   const winResources = path.join(releaseVersionDir, 'win-unpacked', 'resources');
-  if (fs.existsSync(winResources)) return winResources;
+  if (fs.existsSync(winResources)) dirs.push(winResources);
   const linuxResources = path.join(releaseVersionDir, 'linux-unpacked', 'resources');
-  if (fs.existsSync(linuxResources)) return linuxResources;
+  if (fs.existsSync(linuxResources)) dirs.push(linuxResources);
   if (fs.existsSync(releaseVersionDir)) {
     for (const entry of fs.readdirSync(releaseVersionDir, { withFileTypes: true })) {
       if (!entry.isDirectory() || !entry.name.startsWith('mac')) continue;
@@ -319,10 +324,10 @@ const findUnpackedResourcesDir = () => {
         'Contents',
         'Resources',
       );
-      if (fs.existsSync(macResources)) return macResources;
+      if (fs.existsSync(macResources)) dirs.push(macResources);
     }
   }
-  return null;
+  return dirs;
 };
 
 const readAsarHeader = (asarPath) => {
@@ -356,11 +361,8 @@ const getAsarEntry = (header, relPath) => {
   return current;
 };
 
-const unpackedResourcesDir = skipUnpacked ? null : findUnpackedResourcesDir();
-const unpackedSkillsDir = unpackedResourcesDir ? path.join(unpackedResourcesDir, 'skills') : null;
-const unpackedFocusExtensionDir = unpackedResourcesDir
-  ? path.join(unpackedResourcesDir, 'focus-guard-extension')
-  : null;
+const unpackedResourcesDirs = skipUnpacked ? [] : findUnpackedResourcesDirs();
+const unpackedResourcesDir = unpackedResourcesDirs[0] ?? null;
 let packagedSkillsStatus = 'skipped_no_unpacked';
 let packagedSkillMdCount = 0;
 let packagedSkillLeakedTsFiles = [];
@@ -370,7 +372,7 @@ let packagedFocusExtensionLeakedTestFiles = [];
 let packagedAsarStatus = 'skipped_no_unpacked';
 let packagedAsarDetails = {};
 
-if (!unpackedResourcesDir) {
+if (unpackedResourcesDirs.length === 0) {
   if (requireUnpacked) {
     packagedSkillsStatus = 'missing_unpacked';
     packagedFocusExtensionStatus = 'missing_unpacked';
@@ -378,7 +380,10 @@ if (!unpackedResourcesDir) {
     failures.push(`未找到已解包的打包产物目录（${path.relative(repoRoot, releaseVersionDir)}）`);
   }
 } else {
-  if (!fs.existsSync(unpackedSkillsDir)) {
+  for (const currentUnpackedResourcesDir of unpackedResourcesDirs) {
+    const unpackedSkillsDir = path.join(currentUnpackedResourcesDir, 'skills');
+    const unpackedFocusExtensionDir = path.join(currentUnpackedResourcesDir, 'focus-guard-extension');
+    if (!fs.existsSync(unpackedSkillsDir)) {
     packagedSkillsStatus = 'missing_dir';
     failures.push(`打包产物缺少内置技能目录: ${path.relative(repoRoot, unpackedSkillsDir)}`);
   } else {
@@ -444,16 +449,16 @@ if (!unpackedResourcesDir) {
     }
   }
 
-  const asarPath = path.join(unpackedResourcesDir, 'app.asar');
-  const unpackedCliBin = path.join(unpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
+  const asarPath = path.join(currentUnpackedResourcesDir, 'app.asar');
+  const unpackedCliBin = path.join(currentUnpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
   const unpackedCliBundle = path.join(
-    unpackedResourcesDir,
+    currentUnpackedResourcesDir,
     'app.asar.unpacked',
     'dist-cli',
     'lm-cli.mjs',
   );
   const unpackedKoromixDir = path.join(
-    unpackedResourcesDir,
+    currentUnpackedResourcesDir,
     'app.asar.unpacked',
     'node_modules',
     '@koromix',
@@ -507,6 +512,7 @@ if (!unpackedResourcesDir) {
       mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists && koffiNativeUnpacked
         ? 'ok'
         : 'invalid';
+  }
   }
 }
 

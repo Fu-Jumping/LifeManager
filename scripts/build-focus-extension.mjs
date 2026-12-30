@@ -19,6 +19,10 @@ const REQUIRED_FILES = [
   'popup.html',
   'popup.css',
   'popup.js',
+  'icons/icon-16.png',
+  'icons/icon-32.png',
+  'icons/icon-48.png',
+  'icons/icon-128.png',
 ];
 
 const main = () => {
@@ -44,7 +48,9 @@ const main = () => {
   fs.mkdirSync(targetDir, { recursive: true });
 
   for (const relFile of REQUIRED_FILES) {
-    fs.copyFileSync(path.join(sourceDir, relFile), path.join(targetDir, relFile));
+    const dest = path.join(targetDir, relFile);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(sourceDir, relFile), dest);
   }
 
   console.log(`[build:extension] Built Chromium MV3 extension -> ${targetDir} (${REQUIRED_FILES.length} files)`);

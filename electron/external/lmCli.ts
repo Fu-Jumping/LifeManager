@@ -357,7 +357,7 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
 
 const renderHelpText = (): string =>
   [
-    'LifeManager 外部桌面协同 CLI (lm)',
+    '青竹（LifeManager）外部桌面协同 CLI (lm)',
     '',
     '用法:',
     '  lm status [--json]',
@@ -794,7 +794,7 @@ export const runCli = async (
       if (jsonMode) {
         emitJson(res.data);
       } else {
-        stdout(`LifeManager 桥接在线 (${bridge.host}:${bridge.port}, mode=${bridge.mode})\n`);
+        stdout(`青竹桥接在线 (${bridge.host}:${bridge.port}, mode=${bridge.mode})\n`);
       }
       return CLI_EXIT_CODES.SUCCESS;
     } catch (error) {

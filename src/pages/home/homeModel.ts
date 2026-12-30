@@ -43,7 +43,6 @@ export type HomeTaskView = {
   title: string;
   completed: boolean;
   color: string;
-  tint: string;
   dateLabel: string;
   dateTone: 'error' | 'muted';
   recurring: boolean;
@@ -202,8 +201,6 @@ const normalizeTaskColor = (color?: string): string => {
   return DEFAULT_TASK_COLOR;
 };
 
-const buildTaskTint = (color: string) => `color-mix(in srgb, ${color} 10%, #ffffff)`;
-
 const resolveTaskDateKey = (task: Task): string | undefined => (
   task.occurrenceMeta?.effectiveDate
   ?? task.occurrenceMeta?.occurrenceDate
@@ -291,7 +288,6 @@ const buildHomeTasks = (data: DBData, currentDate: string): HomeTaskView[] => {
         title: task.title,
         completed: task.status === 'completed',
         color,
-        tint: buildTaskTint(color),
         dateLabel: label,
         dateTone: tone,
         recurring: isRecurringTask(task),

@@ -246,14 +246,14 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       return false;
     }
 
-    if (layer === 'modal') {
-      syncModalLayerZIndex();
-    }
-
     const rect = target.getBoundingClientRect();
     const { scaleX, scaleY } = getElementScale(target, rect);
     const style = window.getComputedStyle(target);
     const ancestorClip = computeAncestorClipRect(target);
+
+    if (layer === 'modal') {
+      syncModalLayerZIndex();
+    }
 
     if (axisName === 'y') {
       if (!isElementScrollableY(target, style)) {

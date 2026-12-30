@@ -105,6 +105,18 @@
         "to": "icon.ico"
       },
       {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "build/tray-mac.png",
+        "to": "tray-mac.png"
+      },
+      {
+        "from": "build/tray-mac@2x.png",
+        "to": "tray-mac@2x.png"
+      },
+      {
         "from": "electron/ai/skills",
         "to": "skills",
         "filter": [
@@ -126,6 +138,7 @@
     ],
     "win": {
       "executableName": "Qingzhu",
+      "artifactName": "Qingzhu-Setup-${version}.${ext}",
       "icon": "icon.ico",
       "target": [
         {
@@ -137,7 +150,15 @@
       ]
     },
     "mac": {
-      "identity": null,
+      "icon": "icon.icns",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "artifactName": "Qingzhu-${version}-${arch}.${ext}",
+      "signIgnore": [
+        "\\.ico$",
+        "prebuilds/win32",
+        "prebuilds/linux"
+      ],
       "extendInfo": {
         "NSAppleEventsUsageDescription": "青竹 在「工作防分心」专注锁定模式下需要通过系统自动化权限识别当前前台软件，并在你切入受限软件时将其温和隐藏，帮助你保持专注。"
       },
@@ -148,8 +169,18 @@
             "x64",
             "arm64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ]
+    },
+    "dmg": {
+      "artifactName": "Qingzhu-${version}-${arch}.dmg"
     },
     "nsis": {
       "oneClick": false,

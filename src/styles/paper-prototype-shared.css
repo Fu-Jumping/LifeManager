@@ -23,7 +23,7 @@
   flex-wrap: wrap;
 }
 
-/* ===== 第三轮：侧栏开合按钮 + 滑动互斥按钮统一（对齐 PaperSegmentedControl，原型 7155-7173） ===== */
+/* ===== 第三轮：侧栏开合按钮 + 滑动互斥按钮统一（对齐 DSSegmentedControl，原型 7155-7173） ===== */
 .sidebar-toggle {
   inline-size: 32px;
   min-inline-size: 32px;

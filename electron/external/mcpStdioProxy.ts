@@ -553,7 +553,7 @@ const resolveElectronExecutable = (
   }
 
   throw new Error(
-    `无法定位 LifeManager Electron 可执行程序（项目根目录：${projectRoot}）。请先启动 LifeManager 桌面端，或设置 LM_ELECTRON_PATH 环境变量。`,
+    `无法定位青竹桌面端可执行程序（项目根目录：${projectRoot}）。请先启动青竹桌面端，或设置 LM_ELECTRON_PATH 环境变量。`,
   );
 };
 
@@ -678,7 +678,7 @@ export const ensureBridgeOnline = async (
     }
     if (existingStatus === 'alive_busy') {
       throw new Error(
-        `LifeManager 桌面端进程（PID ${existing.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
+        `青竹桌面端进程（PID ${existing.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
       );
     }
     removeBridgeDiscoveryFile(discoveryPath, existing.pid);
@@ -690,7 +690,7 @@ export const ensureBridgeOnline = async (
   if (activeCooldown && activeCooldown.cooldownUntil > Date.now()) {
     const remainingSec = Math.max(1, Math.ceil((activeCooldown.cooldownUntil - Date.now()) / 1000));
     throw new Error(
-      `LifeManager 后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${activeCooldown.reason}`,
+      `青竹后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${activeCooldown.reason}`,
     );
   }
 
@@ -714,7 +714,7 @@ export const ensureBridgeOnline = async (
       const cooldownNow = await readCooldown(cooldownPath);
       if (cooldownNow && cooldownNow.cooldownUntil > Date.now()) {
         throw new Error(
-          `LifeManager 后台桥接冷启动处于冷却期，等待并发启动失败：${cooldownNow.reason}`,
+          `青竹后台桥接冷启动处于冷却期，等待并发启动失败：${cooldownNow.reason}`,
         );
       }
       // 并发等待期间若锁已消失或已过期，主动接管拉起，避免干等到超时
@@ -730,7 +730,7 @@ export const ensureBridgeOnline = async (
     }
     if (!lockResult.acquired) {
       throw new Error(
-        `等待并发启动 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
+        `等待并发启动青竹后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
       );
     }
   }
@@ -751,7 +751,7 @@ export const ensureBridgeOnline = async (
       }
       if (recheckedStatus === 'alive_busy') {
         throw new Error(
-          `LifeManager 桌面端进程（PID ${rechecked.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
+          `青竹桌面端进程（PID ${rechecked.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
         );
       }
       removeBridgeDiscoveryFile(discoveryPath, rechecked.pid);
@@ -761,7 +761,7 @@ export const ensureBridgeOnline = async (
     if (cooldownRecheck && cooldownRecheck.cooldownUntil > Date.now()) {
       const remainingSec = Math.max(1, Math.ceil((cooldownRecheck.cooldownUntil - Date.now()) / 1000));
       throw new Error(
-        `LifeManager 后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${cooldownRecheck.reason}`,
+        `青竹后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${cooldownRecheck.reason}`,
       );
     }
 
@@ -868,7 +868,7 @@ export const ensureBridgeOnline = async (
     const finalStarting = await readBridgeStartingFile(startingPath);
     if (matchesChildStarting(finalStarting) && finalStarting!.phase === 'promoted-gui') {
       throw new Error(
-        `LifeManager 后台桥接已晋升为桌面 GUI 模式，暂未就绪，发现文件：${discoveryPath}`,
+        `青竹后台桥接已晋升为桌面 GUI 模式，暂未就绪，发现文件：${discoveryPath}`,
       );
     }
 
@@ -878,7 +878,7 @@ export const ensureBridgeOnline = async (
       () => exitedBeforeReady,
       startingPath,
     );
-    const timeoutReason = `启动或连接 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms）`;
+    const timeoutReason = `启动或连接青竹后台桥接服务超时（${readyTimeoutMs} ms）`;
     await writeCooldown(cooldownPath, launchCooldownMs, timeoutReason);
     throw new Error(`${timeoutReason}，发现文件：${discoveryPath}`);
   } finally {

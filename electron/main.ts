@@ -863,11 +863,17 @@ const revealFocusTimerInMainWindow = (options?: { openUnlockModal?: boolean }) =
   openPageAndUnlockModal();
 };
 
-const getAppIconPath = () => (
-  app.isPackaged
+const getAppIconPath = (kind: 'window' | 'tray' = 'window') => {
+  if (process.platform === 'darwin') {
+    const fileName = kind === 'tray' ? 'tray-mac.png' : 'icon.png';
+    return app.isPackaged
+      ? path.join(process.resourcesPath, fileName)
+      : path.join(__dirname, '..', 'build', fileName);
+  }
+  return app.isPackaged
     ? path.join(process.resourcesPath, 'icon.ico')
-    : path.join(__dirname, '..', 'build', 'icon.ico')
-);
+    : path.join(__dirname, '..', 'build', 'icon.ico');
+};
 
 const createJpegThumbnailBuffer = async (filePath: string, thumbSize: number) => {
   if ((process.platform === 'win32' || process.platform === 'darwin') && typeof nativeImage.createThumbnailFromPath === 'function') {
@@ -1940,10 +1946,16 @@ function registerFocusIpc () {
     assertMainWindowSender(event, 'focus-session:set-idle-preview');
     return focusSessionRuntime?.setIdlePreview(preview) ?? null;
   });
+  const assertNoBackupRestoreInFlight = (): void => {
+    if (activeBackupOpKind === 'restore') {
+      throw new Error('正在恢复备份包，请等待恢复完成后再操作专注计时');
+    }
+  };
+
   ipcMain.handle('focus-session:start', async (event, input: FocusSessionStartInput) => {
     assertMainWindowSender(event, 'focus-session:start');
-    // LIFE-01: 备份恢复或外部写租约期间禁止启动新专注或重新布防锁定。
-    assertNoBackupInFlight();
+    // LIFE-01: 备份恢复（破坏性换库）或外部写租约期间禁止启动新专注或重新布防锁定；只读导出期间允许专注完成延后暂存（STOR-4）。
+    assertNoBackupRestoreInFlight();
     leaseManager?.assertCanHumanEdit('focus-session:start');
     const rawLockMode = input?.lockMode;
     if (
@@ -1973,7 +1985,7 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:pause', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:pause');
-    assertNoBackupInFlight();
+    assertNoBackupRestoreInFlight();
     const decision = focusLockCoordinator?.getGateDecision('focus-pause');
     if (decision && !decision.allowed) {
       throw new Error(decision.reason ?? '当前处于专注锁定中，无法暂停');
@@ -1982,17 +1994,17 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:resume', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:resume');
-    assertNoBackupInFlight();
+    assertNoBackupRestoreInFlight();
     return focusSessionRuntime?.resume();
   });
   ipcMain.handle('focus-session:skip-break', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:skip-break');
-    assertNoBackupInFlight();
+    assertNoBackupRestoreInFlight();
     return focusSessionRuntime?.skipBreak();
   });
   ipcMain.handle('focus-session:stop', async (event, options: FocusSessionStopOptions) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:stop');
-    assertNoBackupInFlight();
+    assertNoBackupRestoreInFlight();
     const decision = focusLockCoordinator?.getGateDecision('focus-stop');
     if (decision && !decision.allowed) {
       throw new Error(decision.reason ?? '当前处于专注锁定中，请先使用紧急解锁');
@@ -2533,6 +2545,7 @@ function createWindow () {
     thickFrame: true,
     frame: false,
     titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 12 } } : {}),
     autoHideMenuBar: true,
     icon,
     webPreferences: {
@@ -3083,7 +3096,7 @@ const ensureGuiShellInitialized = () => {
       },
       quitApp: () => app.quit(),
       restoreMainWindow,
-      iconPath: getAppIconPath(),
+      iconPath: getAppIconPath('tray'),
       isQuitBlocked: () => focusLockCoordinator?.getGateDecision('quit').allowed === false,
       isWindowCloseBlocked: () => focusLockCoordinator?.getGateDecision('window-close').allowed === false,
     });
@@ -6121,9 +6134,12 @@ if (acquiredSingleInstanceLock) {
     scheduleMemoryConsolidation(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
   }
 
-  // Check for updates on startup
-  if (app.isPackaged && UPDATES_ENABLED) {
-    autoUpdater.checkForUpdatesAndNotify().catch((err) => {
+  // Check for updates on startup (skip unsigned/ad-hoc macOS builds to avoid Squirrel/ShipIt signature crash).
+  if (app.isPackaged && UPDATES_ENABLED && process.platform !== 'darwin') {
+    autoUpdater.checkForUpdatesAndNotify({
+      title: '青竹有新版本可用',
+      body: '版本 {version} 已下载完成，重启青竹即可应用更新。',
+    }).catch((err) => {
       console.error('Failed to check for updates:', err);
     });
   }

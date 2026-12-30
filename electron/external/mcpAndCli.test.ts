@@ -2134,7 +2134,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     );
     expect(runRes.status).toBe(0);
     expect(runRes.stderr.trim()).toBe('');
-    expect(runRes.stdout).toContain('LifeManager 外部桌面协同 CLI');
+    expect(runRes.stdout).toContain('青竹（LifeManager）外部桌面协同 CLI');
     expect(runRes.stdout).toContain('--force');
   });
 

@@ -63,7 +63,7 @@ export const EXTERNAL_CLIENT_META: Record<ExternalClientId, ExternalClientMeta> 
     shortName: 'Claude',
     configFormat: 'json',
     fileName: 'claude_desktop_config.json',
-    targetPathHint: '%APPDATA%/Claude/claude_desktop_config.json 或项目 .mcp.json',
+    targetPathHint: '%APPDATA%/Claude/claude_desktop_config.json（macOS：~/Library/Application Support/Claude/claude_desktop_config.json）或项目 .mcp.json',
   },
   workbuddy: {
     id: 'workbuddy',

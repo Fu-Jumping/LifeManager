@@ -471,6 +471,15 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
   min-width: 0;
 }
 
+.lm-app-shell[data-platform='darwin'] .lm-shell-titlebar,
+.lm-app-shell[data-platform='darwin'] .lm-shell-titlebar.ant-layout-header {
+  padding-left: 80px;
+}
+
+.lm-app-shell[data-platform='darwin'] .window-controls {
+  display: none !important;
+}
+
 .lm-shell-titlebar__actions {
   min-width: 0;
   display: flex;
