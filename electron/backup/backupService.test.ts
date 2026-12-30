@@ -2250,7 +2250,8 @@ describe('backupService', () => {
       ).rejects.toThrow();
       expect(onBeforeDestructiveApply).not.toHaveBeenCalled();
 
-      const okRes = await service.restoreBackupFile(exported.filePath, { onBeforeDestructiveApply });
+      expect(exported.filePath).toBeTruthy();
+      const okRes = await service.restoreBackupFile(exported.filePath!, { onBeforeDestructiveApply });
       expect(okRes.ok).toBe(true);
       expect(onBeforeDestructiveApply).toHaveBeenCalledTimes(1);
       expect(okRes.notesRestored).toBe(true);

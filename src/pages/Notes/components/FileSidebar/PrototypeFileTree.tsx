@@ -107,10 +107,10 @@ const rewriteCollapsedPrefix = (
   const next = new Set<string>();
   previous.forEach((entry) => {
     if (isSamePath(entry, oldPrefix) || isDescendantPath(entry, oldPrefix)) {
-      next.add(rewritePathPrefix(entry, oldPrefix, newPrefix));
+      next.add(normalizePathKey(rewritePathPrefix(entry, oldPrefix, newPrefix)));
       changed = true;
     } else {
-      next.add(entry);
+      next.add(normalizePathKey(entry));
     }
   });
   return changed ? next : previous;

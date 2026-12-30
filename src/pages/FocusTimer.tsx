@@ -331,34 +331,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     randomBackground,
   } = media;
 
-  const isClockMode = controller.state.mode === 'clock';
-  const showSeconds = displaySettings.showSeconds !== false;
-
-  React.useEffect(() => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-
-    const tick = () => {
-      if (disposed) return;
-      // 非秒级显示态按分钟边界更新，避免每秒触发整页 React 重渲染（UX-03）。
-      const intervalMs = isClockMode && showSeconds ? 1000 : 60_000;
-      const delay = Math.max(250, intervalMs - (Date.now() % intervalMs));
-      timeoutId = setTimeout(() => {
-        if (disposed) return;
-        setCurrentTime(dayjs());
-        tick();
-      }, delay);
-    };
-
-    setCurrentTime(dayjs());
-    tick();
-
-    return () => {
-      disposed = true;
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [isClockMode, showSeconds]);
-
   const sfxAudioCacheRef = React.useRef<Partial<Record<'start' | 'end' | 'break', HTMLAudioElement>>>({});
 
   React.useEffect(() => () => {
@@ -515,6 +487,35 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     onSessionCompleted: () => refreshAfterSessionCompletedRef.current(),
   });
   latestControllerStateRef.current = controller.state;
+
+  const showsLiveClock = controller.state.status !== 'completed'
+    && (displaySettings.clockMode === 'clock' || displaySettings.clockMode === 'both');
+  const showClockSeconds = displaySettings.showClockSeconds !== false;
+
+  React.useEffect(() => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const tick = () => {
+      if (disposed) return;
+      // 非秒级显示态按分钟边界更新，避免每秒触发整页 React 重渲染（UX-03）。
+      const intervalMs = showsLiveClock && showClockSeconds ? 1000 : 60_000;
+      const delay = Math.max(250, intervalMs - (Date.now() % intervalMs));
+      timeoutId = setTimeout(() => {
+        if (disposed) return;
+        setCurrentTime(dayjs());
+        tick();
+      }, delay);
+    };
+
+    setCurrentTime(dayjs());
+    tick();
+
+    return () => {
+      disposed = true;
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [showsLiveClock, showClockSeconds]);
 
   const [clockJumpSnapshot, setClockJumpSnapshot] = React.useState<FocusSessionSnapshot | null>(null);
   const clockJumpNoticeKeyRef = React.useRef<string | null>(null);

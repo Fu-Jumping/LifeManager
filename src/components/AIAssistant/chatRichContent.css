@@ -376,21 +376,6 @@ h2.aiwb-mermaid__modal-title {
   justify-content: flex-start;
 }
 
-.aiwb-mermaid__modal-body::-webkit-scrollbar {
-  display: block !important;
-  width: 8px;
-  height: 8px;
-}
-
-.aiwb-mermaid__modal-body::-webkit-scrollbar-thumb {
-  background: var(--lm-paper-line-strong);
-  border-radius: 999px;
-}
-
-.aiwb-mermaid__modal-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
 .aiwb-mermaid__modal-canvas {
   margin: 0 auto;
   display: inline-block;

@@ -12,7 +12,8 @@ import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { toSafeFiniteNonNegative } from '../../utils/numberSanitize';
-import { buildStatisticsViewModel } from './statisticsMetrics';
+import { buildProgressHeatmapCells, buildStatisticsViewModel } from './statisticsMetrics';
+import { getProjectTasksForStats } from '../../services/projectCollections';
 import type {
   StatisticsViewModel,
   DistributionPoint,
@@ -1533,16 +1534,34 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     () => dayjs(effectiveLogicalToday).startOf('day'),
     [effectiveLogicalToday],
   );
-  const model = useMemo(
+  const baseModel = useMemo(
     () => buildStatisticsViewModel({
       data,
       dateRange,
       rangeLabel,
       rangeType,
-      heatWindow,
+      heatWindow: '60',
       today: todayForModel,
     }),
-    [data, dateRange, heatWindow, rangeLabel, rangeType, todayForModel],
+    [data, dateRange, rangeLabel, rangeType, todayForModel],
+  );
+  // 热力图窗口切换仅重算 heatmapCells，避免重算整页所有统计维度（UX-07）。
+  const heatmapCells = useMemo(() => {
+    const projectTasks = getProjectTasksForStats(data.tasks || []);
+    const activeProjectTaskIds = new Set(projectTasks.map((task) => task.id));
+    const allProgressRecords = (data.progressRecords || []).filter(
+      (record) => !record.deletedAt && Number.isFinite(record.delta) && activeProjectTaskIds.has(record.taskId),
+    );
+    return buildProgressHeatmapCells(
+      allProgressRecords,
+      heatWindow,
+      todayForModel,
+      new Map(projectTasks.map((task) => [task.id, task.title])),
+    );
+  }, [data.progressRecords, data.tasks, heatWindow, todayForModel]);
+  const model = useMemo(
+    () => ({ ...baseModel, heatmapCells }),
+    [baseModel, heatmapCells],
   );
 
   // 统一读数气泡（动态测量 tooltipRef 尺寸并钳制/翻转，鼠标离开后保留位置淡出）

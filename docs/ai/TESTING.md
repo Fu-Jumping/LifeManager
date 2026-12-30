@@ -699,8 +699,11 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 2. `npm run test`
 3. `npm run build`
 4. 检查 `release/${version}` 产物目录下至少已有桌面端可执行产物与安装包
-5. 当前版本 `2.3.0` 的实际例子是：
-   `release/2.3.0/win-unpacked/LifeManager.exe`
-6. 当前版本 `2.3.0` 的安装包例子是：
-   `release/2.3.0/LifeManager Setup 2.3.0.exe`
+5. 当前版本 `1.0.0` 的 Windows 解包产物例子是：
+   `release/1.0.0/win-unpacked/Qingzhu.exe`
+6. 当前版本 `1.0.0` 的 Windows 安装包命名为：
+   `release/1.0.0/Qingzhu-Setup-1.0.0.exe`
+   macOS 安装包与自动更新压缩包为：
+   `release/1.0.0/Qingzhu-1.0.0-arm64.{dmg,zip}`、`release/1.0.0/Qingzhu-1.0.0-x64.{dmg,zip}`
 7. 最后清理仓库相关残留开发进程后，再跑一次 `npm run dev`
+8. 浏览器伴侣插件测试通过 `npx vitest run extensions/focus-guard-chromium/` 执行（覆盖 `/v1/focus-lock/ping` 身份头探针）；活跃 `scripts/visual-qa/*` 与 `scripts/eval/run-eval-l4.mjs` 均已补齐 `anchorDate` / `anchorWeekday` 冻结锚定字段。

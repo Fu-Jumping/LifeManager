@@ -281,7 +281,13 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - 纯公历日期差真源：`src/utils/logicalDate.ts` 导出 `parsePureCalendarDateParts` 与 `diffCalendarDaysUtc`（基于 `Date.UTC` 精确整天差），全站任务循环、甘特、倒计时、习惯与统计统一消费，消除夏令时 23h/25h 偏移
 - 睡眠与饮水聚合唯一真源：`src/services/wellnessTrends.ts` 统一提供 `dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`、`resolveEffectiveSleepDurationMinutes` 与 `dedupeWaterRecordsByDate`，首页、每日总结导出、健康记录顶部/左栏/洞察与统计页全部对齐该口径；饮水目标区间（`MIN_WATER_GOAL_ML = 500`、`MAX_WATER_GOAL_ML = 5000`）与原子调水命令 `setDailyWaterAmount` 收口在 `src/commands/waterModel.ts` / `src/commands/wellness.ts`
 - XSS 与富文本安全边界：`src/utils/htmlSanitize.ts` 对 Notes Markdown 编辑态（`NotesEditableMdxSurface.tsx`）、只读阅读与导出态（`MarkdownReadRenderer.tsx`）以及 Mermaid SVG（`ChatMermaidBlock.tsx`）执行统一白名单 HTML/属性/协议净化
-- 媒体与托管文件边界：`media:save-managed-file` 将桌面端饮食照片等受管媒体写入 `<userData>/media`；`electron/mediaAccess.ts` 对自动预授权仅授单文件内存会话白名单（不自动永久写入整父目录或自动放行 SVG）
+- 媒体与托管文件边界：`media:save-managed-file` 将桌面端饮食照片等受管媒体写入 `<userData>/media`；`electron/mediaAccess.ts` 对自动预授权仅授单文件内存会话白名单（不自动永久写入整父目录或自动放行 SVG），拒收 Windows NTFS 备用数据流（盘符后 `:`），授权文件采用 POSIX `0o600` 权限落盘。
+- 2026-12-30 全仓安全、生命周期与 macOS 签名加固：
+  - 开发态门禁真源：`electron/shared/devServerUrl.ts`（仅未打包态且回环地址才允许 `VITE_DEV_SERVER_URL`），覆盖主进程窗口、导航守卫、笔记导出、总结导出与 `mediaAccess.ts`；
+  - 专注锁定与备份恢复原子性：`swapMainSqliteFile` 与外部批次撤销在离屏/防分心锁期间均拒止；`backup:restore-package` 通过 `onBeforeDestructiveApply` 延后中止活跃专注；`focus-session:*` 仅在破坏性 `restore` 期间阻断，导出期间保持延后暂存契约；`onSqliteReopened` 专用于失败回滚重开原库时刷新缓存而不误触切换广播；
+  - 外部桥接与凭据加固：`/v1/focus-lock/ping` 无鉴权探针 + 桌面端身份头核验 + 首次配对扩展 Origin 绑定；MCP SSE 全局 16 / 单客户端 4 连接与 30 分钟 TTL 上限；全入口 SQLite 打开强制 `trusted_schema = OFF` 并拦截备份库触发器/视图；`scopedTokens` 改存加盐 SHA-256 哈希，`lmfg_` 配对码走 `safeStorage` 加密；
+  - 跨通道契约真源：`src/shared/recurringOccurrenceReconcile.ts` 统一界面与 AI 的周期任务单日实例对账；`external/riskEngine.ts` 将外部通道修改 AI 权限/外发开关升格为 `R3`；
+  - macOS 双模式打包与自动更新：`package.json` 移除 `mac.identity: null`，补齐 `build/entitlements.mac.plist`、`build/icon.icns`、`build/tray-mac*.png`、`dmg` + `zip` 目标、ASCII 含架构名 `artifactName`（Windows 统一 `Qingzhu-Setup-${version}.${ext}`）及 `signIgnore`；`.github/workflows/{build-macos-adhoc,release}.yml` 在无苹果证书时使用有效 ad-hoc 签名（`identity=-`, `hardenedRuntime=false`），有证书时切正式签名与公证，并强制执行 `codesign --verify --deep --strict` 与原生架构校验。
 
 ### 6.5 本地专属能力边界
 

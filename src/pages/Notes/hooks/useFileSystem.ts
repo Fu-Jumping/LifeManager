@@ -1475,7 +1475,7 @@ export const useFileSystem = () => {
     return () => {
       unsubscribe?.();
     };
-  }, [api, loadTreeNodes, recordPersistedVersion, syncActiveFile, syncDraftContent, syncPersistedContent]);
+  }, [api, clearSaveTimer, loadTreeNodes, recordPersistedVersion, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict]);
 
   useEffect(() => {
     const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {

@@ -1826,49 +1826,44 @@ describe('external leaseManager', () => {
   });
 
   it('AUD-001: blocks external undoBatch with FOCUS_LOCKED during both offscreen and distraction lock modes', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-lease-focus-lock-'));
+    const {
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusTray,
+      leaseManager,
+      store,
+    } = await createLeaseHarness();
+    let lockMode: 'none' | 'offscreen' | 'distraction' = 'none';
+    const lm = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray: focusTray,
+      executeToolCall: async () => ({ kind: 'ok', data: {}, summary: 'ok', mutatedCollections: [] }),
+      checkFocusLockGate: () =>
+        lockMode === 'offscreen'
+          ? { allowed: false, mode: 'offscreen', reason: '离屏锁定中' }
+          : { allowed: true },
+      checkDestructiveFocusLockGate: () =>
+        lockMode !== 'none'
+          ? { allowed: false, mode: lockMode, reason: `专注锁定中（${lockMode}）` }
+          : { allowed: true },
+    });
     try {
-      let lockMode: 'none' | 'offscreen' | 'distraction' = 'none';
-      const auditStore = createExternalAuditStore({ filePath: path.join(tmpDir, 'audit.jsonl') });
-      const snapshotService = createExternalSnapshotService({
-        baseDir: path.join(tmpDir, 'snapshots'),
-        getDBData: () => ({ ...createEmptyDB() }),
-      });
-      const batchUndoManager = createBatchUndoManager({
-        filePath: path.join(tmpDir, 'batches.json'),
-        snapshotService,
-      });
-      const focusTray = createFocusDeferralTray({ flush: async () => undefined });
-      const lm = createExternalAgentLeaseManager({
-        auditStore,
-        snapshotService,
-        batchUndoManager,
-        focusDeferralTray: focusTray,
-        executeToolCall: async () => ({ kind: 'ok', data: {}, summary: 'ok', mutatedCollections: [] }),
-        checkFocusLockGate: () =>
-          lockMode === 'offscreen'
-            ? { allowed: false, mode: 'offscreen', reason: '离屏锁定中' }
-            : { allowed: true },
-        checkDestructiveFocusLockGate: () =>
-          lockMode !== 'none'
-            ? { allowed: false, mode: lockMode, reason: `专注锁定中（${lockMode}）` }
-            : { allowed: true },
-      });
-      try {
-        lockMode = 'distraction';
-        const distractionRes = await lm.undoBatch('batch-any');
-        expect(distractionRes.ok).toBe(false);
-        expect(distractionRes.errorCode).toBe('FOCUS_LOCKED');
+      lockMode = 'distraction';
+      const distractionRes = await lm.undoBatch('batch-any');
+      expect(distractionRes.ok).toBe(false);
+      expect(distractionRes.errorCode).toBe('FOCUS_LOCKED');
 
-        lockMode = 'offscreen';
-        const offscreenRes = await lm.undoBatch('batch-any');
-        expect(offscreenRes.ok).toBe(false);
-        expect(offscreenRes.errorCode).toBe('FOCUS_LOCKED');
-      } finally {
-        lm.dispose();
-      }
+      lockMode = 'offscreen';
+      const offscreenRes = await lm.undoBatch('batch-any');
+      expect(offscreenRes.ok).toBe(false);
+      expect(offscreenRes.errorCode).toBe('FOCUS_LOCKED');
     } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
+      lm.dispose();
+      leaseManager.dispose();
+      store.close();
     }
   });
 });

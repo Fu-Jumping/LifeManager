@@ -3,6 +3,8 @@ import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DailySummaryExport from './DailySummaryExport';
+import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
+import { getExportPalette } from './summary-export/exportThemeTokens';
 import type { Task } from '../types';
 
 vi.mock('../hooks/useAphorism', () => ({
@@ -340,14 +342,27 @@ describe('DailySummaryExport', () => {
     expect(napSection.textContent).not.toContain('00:00 — 00:00');
   });
 
-  it('T04-08: renders markdown images with angle-bracketed spaces and quoted titles', () => {
-    render(
+  it('T04-08: blocks external markdown images by default in DailySummaryExport and parses angle-bracketed spaces and quoted titles when allowed', () => {
+    const markdown = [
+      '![太空图](<https://example.com/my pic.png>)',
+      '![标题图](https://example.com/with-title.png "说明文字")',
+    ].join('\n');
+
+    const { unmount } = render(
       <DailySummaryExport
         {...baseProps}
-        journal={[
-          '![太空图](<https://example.com/my pic.png>)',
-          '![标题图](https://example.com/with-title.png "说明文字")',
-        ].join('\n')}
+        journal={markdown}
+      />,
+    );
+    // AUD-023: 默认拦截外链图片，避免导出时静默发起外部请求
+    expect(document.querySelectorAll('.lm-export-md__image img')).toHaveLength(0);
+    unmount();
+
+    render(
+      <ExportMarkdownContent
+        markdown={markdown}
+        palette={getExportPalette('emerald', 'light')}
+        allowExternalImages
       />,
     );
 

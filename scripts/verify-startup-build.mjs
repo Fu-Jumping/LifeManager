@@ -362,7 +362,6 @@ const getAsarEntry = (header, relPath) => {
 };
 
 const unpackedResourcesDirs = skipUnpacked ? [] : findUnpackedResourcesDirs();
-const unpackedResourcesDir = unpackedResourcesDirs[0] ?? null;
 let packagedSkillsStatus = 'skipped_no_unpacked';
 let packagedSkillMdCount = 0;
 let packagedSkillLeakedTsFiles = [];

@@ -390,7 +390,7 @@ describe('App full-bleed page layout', () => {
 
     const controlsBlock = getCssBlock(
       shellCss,
-      /\.window-controls\s*\{([\s\S]*?)\n\}/,
+      /^\.window-controls\s*\{([\s\S]*?)\n\}/m,
     );
     expect(controlsBlock).toContain('pointer-events: auto');
 

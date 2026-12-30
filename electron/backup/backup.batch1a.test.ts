@@ -341,7 +341,7 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
       await expect(serviceB.restoreBackupFile(backupZip)).rejects.toThrow(/Simulated prefs write error/);
       // Rollback called swapMainSqliteFile with allowReopenWhenClosed: true AND restored prefs
       expect(swapHistory.length).toBe(2);
-      expect(swapHistory[1]?.options).toEqual({ allowReopenWhenClosed: true });
+      expect(swapHistory[1]?.options).toEqual({ allowReopenWhenClosed: true, allowDuringFocusLock: true });
       expect(writePrefsMock).toHaveBeenCalledTimes(2);
       expect(prefsState).toEqual({
         focusFloatingWindowDisplay: {

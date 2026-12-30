@@ -34,6 +34,24 @@ html[data-color-mode='dark'] {
     border: none !important;
     box-shadow: none !important;
   }
+
+  /* Mermaid 原生放大弹窗不接入 GlobalOverlayScrollbars，在此唯一真源保留可见滚动条（AUD-044 / AUD-293） */
+  .aiwb-mermaid__modal-body::-webkit-scrollbar {
+    display: block !important;
+    width: 8px !important;
+    height: 8px !important;
+  }
+
+  .aiwb-mermaid__modal-body::-webkit-scrollbar-thumb {
+    display: block !important;
+    background: var(--lm-paper-line-strong) !important;
+    border-radius: 999px !important;
+  }
+
+  .aiwb-mermaid__modal-body::-webkit-scrollbar-track {
+    display: block !important;
+    background: transparent !important;
+  }
 }
 
 /* 悬浮滑条分级叠放：页面级 z-index: 950（低于标题栏 960 与弹窗遮罩 1000）；弹窗/抽屉级 z-index: 1005（高于弹窗 1000，严格低于 Popover/Dropdown/Tooltip/Select 1050+） */
