@@ -918,7 +918,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: var(--lm-paper-accent-strong);
 }
 .focus-dock__btn.is-active .i {
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
 }
 
 .focus-dock__item--split { gap: 0; }
@@ -993,7 +993,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: var(--lm-paper-accent-strong);
 }
 .focus-shell .focus-canvas.is-dark-surface .focus-topbar .tm-tab[aria-pressed="true"] .i {
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
 }
 .focus-canvas.is-dark-surface .focus-task-pill {
   background: rgba(18, 22, 24, 0.52);
@@ -1525,7 +1525,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   cursor: pointer;
 }
 .focus-track-row .i { flex: none; inline-size: 13px; block-size: 13px; color: var(--lm-paper-text-tertiary); }
-.focus-track-row.is-active .i { color: var(--lm-paper-accent); }
+.focus-track-row.is-active .i { color: var(--lm-paper-accent-strong); }
 .focus-track-row__name { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-track-row__tag {
   flex: none;
@@ -1820,7 +1820,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-growth-achievement .i { inline-size: 13px; block-size: 13px; color: var(--lm-paper-text-tertiary); flex: none; }
 .focus-growth-achievement.is-unlocked { color: var(--lm-paper-accent-strong); }
-.focus-growth-achievement.is-unlocked .i { color: var(--lm-paper-accent); }
+.focus-growth-achievement.is-unlocked .i { color: var(--lm-paper-accent-strong); }
 .focus-growth-achievement strong { font-weight: 600; }
 .focus-growth-achievement span {
   margin-inline-start: auto;

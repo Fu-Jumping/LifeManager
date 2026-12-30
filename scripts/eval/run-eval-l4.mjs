@@ -959,6 +959,8 @@ checks.sort((a, b) => sortKeyForId(a.id) - sortKeyForId(b.id));
 const allPassed = checks.length >= 10 && checks.every((c) => c.passed);
 const summary = {
   version: 'eval-l4-v2',
+  anchorDate: todayYmd,
+  anchorWeekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][nowDate.getDay()],
   generatedAt: new Date().toISOString(),
   exePath,
   liveMode,

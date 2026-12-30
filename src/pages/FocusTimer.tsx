@@ -331,13 +331,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     randomBackground,
   } = media;
 
+  const isClockMode = controller.state.mode === 'clock';
+  const showSeconds = displaySettings.showSeconds !== false;
+
   React.useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
 
     const tick = () => {
       if (disposed) return;
-      const delay = 1000 - (Date.now() % 1000);
+      // 非秒级显示态按分钟边界更新，避免每秒触发整页 React 重渲染（UX-03）。
+      const intervalMs = isClockMode && showSeconds ? 1000 : 60_000;
+      const delay = Math.max(250, intervalMs - (Date.now() % intervalMs));
       timeoutId = setTimeout(() => {
         if (disposed) return;
         setCurrentTime(dayjs());
@@ -345,13 +350,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
       }, delay);
     };
 
+    setCurrentTime(dayjs());
     tick();
 
     return () => {
       disposed = true;
       if (timeoutId) clearTimeout(timeoutId);
     };
-  }, []);
+  }, [isClockMode, showSeconds]);
 
   const sfxAudioCacheRef = React.useRef<Partial<Record<'start' | 'end' | 'break', HTMLAudioElement>>>({});
 

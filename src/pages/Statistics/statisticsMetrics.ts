@@ -27,7 +27,7 @@ import {
   isActiveHabitRecord,
   isActiveSyncEntity,
 } from '../../utils/syncFilters';
-import { calculateHabitStreak, isHabitDueOnDate } from '../../utils/habitSchedule';
+import { buildActiveHabitRecordsByHabitMap, calculateHabitStreak, isHabitDueOnDate } from '../../utils/habitSchedule';
 import {
   computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
@@ -980,6 +980,7 @@ export const buildHabitRangeStats = (
   const activeHabits = habits.filter(isActiveHabit);
   const activeHabitRecords = habitRecords.filter(isActiveHabitRecord);
   const recordMap = precomputed?.recordMap ?? buildActiveHabitRecordMap(activeHabitRecords);
+  const recordsByHabit = buildActiveHabitRecordsByHabitMap(activeHabitRecords);
   const dueHabitIdsByDate = precomputed?.dueHabitsByDate
     ? new Map(
         Array.from(precomputed.dueHabitsByDate.entries()).map(([date, dueList]) => [
@@ -1023,7 +1024,9 @@ export const buildHabitRangeStats = (
     });
 
     const habitCurrentStreak = refDate
-      ? calculateHabitStreak(habit, activeHabitRecords, refDate, dayStartHour)
+      ? calculateHabitStreak(habit, activeHabitRecords, refDate, dayStartHour, {
+          preindexedByDate: recordsByHabit.get(habit.id),
+        })
       : 0;
 
     checkinCount += completedDays;

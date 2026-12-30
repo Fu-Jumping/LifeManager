@@ -58,6 +58,8 @@ const reportPath = path.join(outDir, 'electron-check.json');
 
 const report = {
   startedAt: new Date().toISOString(),
+  anchorDate: new Date().toISOString().slice(0, 10),
+  anchorWeekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date().getDay()],
   userDataDir: mainUserData,
   journalRoot: mainJournalRoot,
   checks: [],

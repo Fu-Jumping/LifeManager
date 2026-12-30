@@ -201,7 +201,7 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
 }
 
 .lm-app-shell .sidebar-item--ai .sidebar-item__icon {
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
 }
 
 .lm-app-shell .sidebar-item--ai.active {

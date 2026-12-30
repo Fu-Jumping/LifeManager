@@ -17,10 +17,10 @@ import {
   resolveTotalNapDurationMinutes,
 } from '../../services/wellnessTrends';
 import { resolvePositiveWaterGoal } from '../../commands/waterModel';
-import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
+import { isActiveSyncEntity, isActiveFocusLog } from '../../utils/syncFilters';
 import { formatLogicalDate, isLogicalToday, isValidCalendarDate, parseHourMinute, resolveYearWeekNumber, toLogicalDayMinutes } from '../../utils/logicalDate';
 import { sumSafePositive } from '../../utils/numberSanitize';
-import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
+import { buildActiveHabitRecordsByHabitMap, calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
 import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
 import { countMarkdownVisibleChars } from '../../utils/markdownPlainText';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
@@ -483,18 +483,23 @@ const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
 const buildHomeHabits = (data: DBData, currentDate: string): HomeHabitView[] => {
   const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const records = data.habitRecords.filter((record) => !record.deletedAt);
-  const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour, {
-    respectCreatedAt: true,
-    hasRecord: Boolean(findActiveHabitRecord(records, habit.id, currentDate)),
-  }));
+  const recordsByHabit = buildActiveHabitRecordsByHabitMap(records);
+  const dueHabits = data.habits.filter((habit) => {
+    const hasRecord = Boolean(recordsByHabit.get(habit.id)?.get(currentDate));
+    return isHabitDueOnDate(habit, currentDate, dayStartHour, {
+      respectCreatedAt: true,
+      hasRecord,
+    });
+  });
 
   return dueHabits
     .map((habit, index) => {
-      const record = findActiveHabitRecord(records, habit.id, currentDate);
+      const byDate = recordsByHabit.get(habit.id);
+      const record = byDate?.get(currentDate);
       const value = record?.value ?? 0;
       const completed = record?.completed ?? false;
       const unit = formatHabitUnit(habit.unit);
-      const streak = calculateHabitStreak(habit, records, currentDate, dayStartHour);
+      const streak = calculateHabitStreak(habit, records, currentDate, dayStartHour, { preindexedByDate: byDate });
       const secondaryLabel = habit.type === 'time'
         ? `专注 ${value}/${habit.goal}${unit}`
         : `${value}/${habit.goal} ${unit}`;

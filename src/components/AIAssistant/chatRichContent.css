@@ -369,9 +369,26 @@ h2.aiwb-mermaid__modal-title {
   padding: 20px;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--lm-paper-line-strong) transparent !important;
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
+}
+
+.aiwb-mermaid__modal-body::-webkit-scrollbar {
+  display: block !important;
+  width: 8px;
+  height: 8px;
+}
+
+.aiwb-mermaid__modal-body::-webkit-scrollbar-thumb {
+  background: var(--lm-paper-line-strong);
+  border-radius: 999px;
+}
+
+.aiwb-mermaid__modal-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .aiwb-mermaid__modal-canvas {

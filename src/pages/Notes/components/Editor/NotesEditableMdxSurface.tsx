@@ -802,7 +802,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                 }}
               />
               {frontmatterDraftError ? (
-                <div role="alert" style={{ fontSize: 12, color: 'var(--lm-ds-danger-base, #cf1322)', marginTop: 4 }}>
+                <div role="alert" style={{ fontSize: 12, color: 'var(--lm-paper-danger)', marginTop: 4 }}>
                   {frontmatterDraftError}
                 </div>
               ) : null}

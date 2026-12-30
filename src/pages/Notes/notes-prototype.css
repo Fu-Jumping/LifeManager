@@ -1370,6 +1370,19 @@ dialog.paper-dialog.notes-del-folder-dialog,
   color: #ffffff;
 }
 
+body[data-color-mode='dark'] .notes-btn-danger,
+[data-color-mode='dark'] .notes-btn-danger {
+  border-color: rgba(255, 120, 110, 0.42);
+  background: #c5342a;
+  color: #ffffff;
+}
+
+body[data-color-mode='dark'] .notes-btn-danger:hover,
+[data-color-mode='dark'] .notes-btn-danger:hover {
+  background: #b02c23;
+  color: #ffffff;
+}
+
 #page-notes .notes-rail-empty {
   display: flex;
   flex-direction: column;

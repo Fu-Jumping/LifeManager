@@ -149,12 +149,33 @@ export function isHabitDueOnDate(
   return false;
 }
 
+export function buildActiveHabitRecordsByHabitMap(
+  records: readonly HabitRecord[],
+): Map<string, Map<string, HabitRecord>> {
+  const byHabit = new Map<string, Map<string, HabitRecord>>();
+  for (const record of records) {
+    if (!isActiveHabitRecord(record)) {
+      continue;
+    }
+    let byDate = byHabit.get(record.habitId);
+    if (!byDate) {
+      byDate = new Map<string, HabitRecord>();
+      byHabit.set(record.habitId, byDate);
+    }
+    const existing = byDate.get(record.date);
+    if (!existing || compareIsoTimestamps(record.updatedAt, existing.updatedAt) >= 0) {
+      byDate.set(record.date, record);
+    }
+  }
+  return byHabit;
+}
+
 export function calculateHabitStreak(
   habit: Habit,
   records: HabitRecord[],
   refDate: string | dayjs.Dayjs,
   dayStartHour = 0,
-  options?: { targetDateKind?: 'logical' | 'timestamp' },
+  options?: { targetDateKind?: 'logical' | 'timestamp'; preindexedByDate?: Map<string, HabitRecord> },
 ): number {
   if (!habit?.frequency || !isActiveHabit(habit)) {
     return 0;
@@ -175,16 +196,19 @@ export function calculateHabitStreak(
     return 0;
   }
 
-  const activeRecordsByDate = new Map<string, HabitRecord>();
-  for (const record of records) {
-    if (!isActiveHabitRecord(record) || record.habitId !== habit.id) {
-      continue;
+  const activeRecordsByDate = options?.preindexedByDate ?? (() => {
+    const map = new Map<string, HabitRecord>();
+    for (const record of records) {
+      if (!isActiveHabitRecord(record) || record.habitId !== habit.id) {
+        continue;
+      }
+      const existing = map.get(record.date);
+      if (!existing || compareIsoTimestamps(record.updatedAt, existing.updatedAt) >= 0) {
+        map.set(record.date, record);
+      }
     }
-    const existing = activeRecordsByDate.get(record.date);
-    if (!existing || compareIsoTimestamps(record.updatedAt, existing.updatedAt) >= 0) {
-      activeRecordsByDate.set(record.date, record);
-    }
-  }
+    return map;
+  })();
 
   const isTodayDue = isHabitDueOnDate(habit, refDay, dayStartHour, { targetDateKind: 'logical' });
   const isTodayCompleted = Boolean(activeRecordsByDate.get(refDay.format('YYYY-MM-DD'))?.completed);

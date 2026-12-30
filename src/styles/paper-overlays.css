@@ -261,7 +261,7 @@ body[data-color-mode='dark'] {
   flex: none;
   margin-inline-end: 12px;
   margin-top: 3px;
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
 }
 
 .paper-modal-root .paper-modal__shell .ant-input,

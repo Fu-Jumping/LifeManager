@@ -464,7 +464,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                   return <h3 key={block.id} className="lm-home-journal__preview-h3">{renderPreviewInline(block.content)}</h3>;
                 }
                 if (block.type === 'hr') {
-                  return <hr key={block.id} className="lm-home-journal__preview-hr" style={{ border: 'none', borderTop: '1px solid var(--lm-paper-line-soft)', margin: '8px 0' }} />;
+                  return <hr key={block.id} className="lm-home-journal__preview-hr" style={{ border: 'none', borderTop: '1px solid var(--lm-paper-line)', margin: '8px 0' }} />;
                 }
                 if (block.type === 'code') {
                   return (
@@ -474,8 +474,8 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                         margin: '6px 0',
                         padding: '8px 10px',
                         borderRadius: 6,
-                        background: 'var(--lm-paper-inset-bg)',
-                        border: '1px solid var(--lm-paper-line-soft)',
+                        background: 'var(--lm-paper-surface-subtle)',
+                        border: '1px solid var(--lm-paper-line)',
                         fontSize: 12,
                         lineHeight: 1.5,
                         overflowX: 'auto',
@@ -497,8 +497,8 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                                 key={ci}
                                 style={{
                                   padding: '4px 6px',
-                                  border: '1px solid var(--lm-paper-line-soft)',
-                                  background: 'var(--lm-paper-inset-bg)',
+                                  border: '1px solid var(--lm-paper-line)',
+                                  background: 'var(--lm-paper-surface-subtle)',
                                   textAlign: block.tableAlignments?.[ci] ?? 'left',
                                 }}
                               >
@@ -516,7 +516,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                                     key={ci}
                                     style={{
                                       padding: '4px 6px',
-                                      border: '1px solid var(--lm-paper-line-soft)',
+                                      border: '1px solid var(--lm-paper-line)',
                                       textAlign: block.tableAlignments?.[ci] ?? 'left',
                                     }}
                                   >

@@ -30,19 +30,20 @@ export const resolveOverdueRecurringOccurrences = (
   if (!taskOccurrences?.length || recurringTemplates.length === 0 || !isValidCalendarDate(logicalDate)) {
     return [];
   }
-  const activeTemplateIds = new Set(
-    recurringTemplates
-      .filter((task) => !task.deletedAt && !task.archived && task.dateMode === 'recurring' && Boolean(task.recurringRule))
-      .map((task) => task.id),
-  );
-  if (activeTemplateIds.size === 0) {
+  const activeTemplateById = new Map<string, Task>();
+  for (const task of recurringTemplates) {
+    if (!task.deletedAt && !task.archived && task.dateMode === 'recurring' && Boolean(task.recurringRule)) {
+      activeTemplateById.set(task.id, task);
+    }
+  }
+  if (activeTemplateById.size === 0) {
     return [];
   }
   const emitted = new Map<string, Task>();
   for (const record of taskOccurrences) {
     if (
       record.deletedAt
-      || !activeTemplateIds.has(record.taskId)
+      || !activeTemplateById.has(record.taskId)
       || record.statusOverride === 'skipped'
       || record.statusOverride === 'completed'
       || !record.effectiveDate
@@ -52,8 +53,10 @@ export const resolveOverdueRecurringOccurrences = (
     ) {
       continue;
     }
+    const parentTask = activeTemplateById.get(record.taskId)!;
+    // UX-02: 预索引单模板 + 单实例调用 resolveRecurringOccurrenceTask，将 O(N*M) 降为 O(N+M)。
     const resolved = resolveRecurringOccurrenceTask(
-      { tasks: recurringTemplates, taskOccurrences },
+      { tasks: [parentTask], taskOccurrences: [record] },
       record.taskId,
       record.occurrenceDate,
       { startOfWeek },

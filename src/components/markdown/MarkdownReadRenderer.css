@@ -405,7 +405,7 @@
   top: calc(0.34em + 2px);
   width: 4px;
   height: 8px;
-  border: solid #ffffff;
+  border: solid var(--lm-paper-on-accent, #ffffff);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }

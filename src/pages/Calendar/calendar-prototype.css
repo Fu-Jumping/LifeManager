@@ -1229,7 +1229,6 @@
   min-inline-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
