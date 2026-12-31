@@ -719,19 +719,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         return;
       }
       const activeId = effectiveActiveFavorite?.id;
-      const hasDuplicateInState = favoritesApi.favorites.some(
-        (favorite) =>
-          favorite.id !== activeId
-          && !isSoftDeleted(favorite.deletedAt)
-          && normalizeFavoriteNameKey(favorite.name) === targetKey,
-      );
       const hasDuplicateInDb = (db.dietFavorites ?? []).some(
         (favorite) =>
           favorite.id !== activeId
           && !isSoftDeleted(favorite.deletedAt)
           && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
-      if (hasDuplicateInState || hasDuplicateInDb) {
+      if (hasDuplicateInDb) {
         showToast('这道菜已经在常吃列表里了');
         return;
       }

@@ -103,4 +103,22 @@ describe('TemplateRichEditor (LM-083)', () => {
     expect(todoRows[1]!.dataset.checked).toBe('true');
     expect(onChange).toHaveBeenLastCalledWith('- [ ] 原待办第一项 {{date}}\n\n- [x] 第二项');
   });
+
+  it('does not misparse #hashtag or ##### heading levels as h1-h4 headings', () => {
+    const { container } = render(
+      <TemplateRichEditor
+        value={'#复盘标签\n\n##### 五级标题原文\n\n## 正常二级标题'}
+        context={context}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const editable = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    expect(editable.querySelectorAll('h1, h3, h4')).toHaveLength(0);
+    expect(editable.querySelectorAll('h2')).toHaveLength(1);
+    expect(editable.querySelector('h2')).toHaveTextContent('正常二级标题');
+    const paragraphs = Array.from(editable.querySelectorAll('p')).map((p) => p.textContent);
+    expect(paragraphs).toContain('#复盘标签');
+    expect(paragraphs).toContain('##### 五级标题原文');
+  });
 });

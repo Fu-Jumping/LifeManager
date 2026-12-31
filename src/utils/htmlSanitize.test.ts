@@ -712,5 +712,53 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
       expect(spoofedUi).not.toContain('tableEditor');
       expect(spoofedUi).toContain('class="safe-cls"');
     });
+
+    it('blocks Round 3 XSS vectors: backtick attribute smuggling, quoted-title/multiline inline links, angle-bracket ref-link whitespace, and keeps linear-time scanning', () => {
+      // Backtick is NOT a valid HTML5 attribute quote delimiter: must not hide trailing event handlers, hrefs, or reserved classes
+      const backtickDetails = sanitizeMarkdownHtml('<details open title=` ontoggle=alert(1) x=`>hi</details>');
+      expect(backtickDetails).not.toMatch(/\bontoggle\b/i);
+      expect(backtickDetails).toContain('hi');
+
+      const backtickLink = sanitizeMarkdownHtml('<a title=` href="javascript:alert(1)">click</a>');
+      expect(backtickLink).not.toMatch(/javascript:/i);
+      expect(backtickLink).toContain('click');
+
+      const backtickImg = sanitizeMarkdownHtml('<img alt=` src=x onerror=alert(1) x=` />');
+      expect(backtickImg).not.toMatch(/\bonerror\b/i);
+      expect(backtickImg).not.toMatch(/<img\b/i);
+
+      const backtickUiClass = sanitizeMarkdownHtml('<div title=` class="cm-search" x=`>ok</div>');
+      expect(backtickUiClass).not.toContain('cm-search');
+      expect(backtickUiClass).toContain('ok');
+
+      // Multiline angle-bracket destinations & unbalanced parens inside CommonMark link titles
+      expect(sanitizeMarkdownHtml('[click](<javascript\\:alert(1)>\n)')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](<javascript:alert(1)>\n"title")')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](javascript:alert(1) "(")')).toBe('click');
+      expect(sanitizeMarkdownHtml("[click](javascript:alert(1) 'a(b')")).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](javascript:alert(1) "a)b")')).toBe('click');
+      expect(sanitizeMarkdownHtml('[ok](https://example.com/a "hello (world)")')).toBe(
+        '[ok](https://example.com/a "hello (world)")',
+      );
+
+      // Reference-link definitions with spaces or tabs inside <...>
+      expect(sanitizeMarkdownHtml('[ref]: <javascript:alert( 1 )>')).not.toMatch(/javascript/i);
+      expect(sanitizeMarkdownHtml('[ref]: <java\tscript:alert(1)>')).not.toMatch(/java\s*script/i);
+      expect(sanitizeMarkdownHtml('[ref]: <javascript\\:alert( 1 )>')).toBe('[ref]: #');
+      expect(sanitizeMarkdownHtml('[ref]: <java\tscript\\:alert(1)>')).toBe('[ref]: #');
+
+      // Adversarial link inputs stay strictly linear time (< 100ms)
+      for (const payload of [
+        `${'[a]('.repeat(10_000)})`,
+        `${'[a](x('.repeat(10_000)} )`,
+        `${'[a](javascript:x "'.repeat(5_000)})`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+    });
   });
 });

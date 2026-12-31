@@ -869,9 +869,14 @@ export const useFileSystem = () => {
         if (activeFileRef.current && isSamePath(activeFileRef.current, current.path)) {
           syncPersistedContent(localContent);
           const stillDirty = draftContentRef.current !== localContent;
-          setSaveState(stillDirty ? 'dirty' : 'idle');
-          if (!stillDirty && pendingSaveRef.current.size === 0) {
-            clearRendererDirty('notes-editor');
+          if (stillDirty) {
+            setSaveState('dirty');
+            scheduleSave(targetPath, draftContentRef.current);
+          } else {
+            setSaveState('idle');
+            if (pendingSaveRef.current.size === 0) {
+              clearRendererDirty('notes-editor');
+            }
           }
         } else if (pendingSaveRef.current.size === 0) {
           setSaveState('idle');
@@ -892,6 +897,7 @@ export const useFileSystem = () => {
       api,
       clearSaveTimer,
       recordPersistedVersion,
+      scheduleSave,
       syncDraftContent,
       syncPersistedContent,
       syncWriteConflict,

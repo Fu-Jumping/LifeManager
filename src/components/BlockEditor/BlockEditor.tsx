@@ -158,7 +158,11 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = parsed;
     setBlocks(parsed);
     setForceSyncVersion((v) => v + 1);
-    pushHistory(parsed);
+    historyRef.current = {
+      stack: [cloneBlocks(parsed)],
+      index: 0,
+      lastTypingTs: 0,
+    };
 
     // Reset stale focusedBlockId when external value rebuilds block UUIDs (MD-21 / TPL-08)
     setFocusedBlockId((prevId) => (
@@ -917,12 +921,36 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     return endR;
   };
 
+  const resolveBlockIdAtBoundary = (
+    container: Node,
+    offset: number,
+    edge: 'start' | 'end',
+  ): string | null => {
+    const directId = getBlockIdFromNode(container);
+    if (directId) return directId;
+    if (container.nodeType !== Node.ELEMENT_NODE) return null;
+    const el = container as HTMLElement;
+    const childCount = el.childNodes.length;
+    if (childCount === 0) return null;
+    const clampedIdx = edge === 'start'
+      ? Math.min(Math.max(0, offset), childCount - 1)
+      : Math.min(Math.max(0, offset - 1), childCount - 1);
+    const candidate = el.childNodes[clampedIdx] ?? null;
+    const candidateId = getBlockIdFromNode(candidate);
+    if (candidateId) return candidateId;
+    if (candidate && candidate.nodeType === Node.ELEMENT_NODE) {
+      const nested = (candidate as HTMLElement).querySelector?.('[data-block-id]') as HTMLElement | null;
+      return nested?.getAttribute('data-block-id') ?? null;
+    }
+    return null;
+  };
+
   const getCrossBlockSelectionInfo = () => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
     const range = sel.getRangeAt(0);
-    const startId = getBlockIdFromNode(range.startContainer);
-    const endId = getBlockIdFromNode(range.endContainer);
+    const startId = resolveBlockIdAtBoundary(range.startContainer, range.startOffset, 'start');
+    const endId = resolveBlockIdAtBoundary(range.endContainer, range.endOffset, 'end');
     if (!startId || !endId || startId === endId) return null;
     const prevBlocks = blocksRef.current;
     const startIndex = prevBlocks.findIndex((b) => b.id === startId);

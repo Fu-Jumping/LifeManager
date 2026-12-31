@@ -32,6 +32,7 @@ import {
   mergeConsecutiveFocusLogs,
 } from './exportFocusMath';
 import { ExportMarkdownContent } from './ExportMarkdownContent';
+import { decodeCommonHtmlEntities, stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 
 describe('summary-export core', () => {
   it('provides 12 complete pure hex/rgba palettes without color-mix or color(srgb)', () => {
@@ -293,5 +294,12 @@ describe('summary-export core', () => {
     expect(svgTexts).toContain('3h');
     expect(svgTexts).toContain('1.5h');
     expect(svgTexts).not.toContain('2h');
+  });
+
+  it('rejects lone UTF-16 surrogates in decodeCommonHtmlEntities and strips balanced-paren image URLs cleanly', () => {
+    expect(decodeCommonHtmlEntities('&#55296; &#xD800; &#xDFFF; &#65;')).toBe('&#55296; &#xD800; &#xDFFF; A');
+    expect(stripMarkdownToPlainText('今天吃了 ![午餐](lifemanager-file://media/photo_(1).png) 真香')).toBe(
+      '今天吃了 [图片：午餐] 真香',
+    );
   });
 });

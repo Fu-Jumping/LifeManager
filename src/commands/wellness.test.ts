@@ -797,4 +797,63 @@ describe('wellness commands', () => {
     expect(saved.record.memo?.includes('\u0000')).toBe(false);
     expect(saved.record.memo?.includes('\u202E')).toBe(false);
   });
+
+  it('retires shadowed same-date duplicate sleep records on both softDeleteSleepRecord and saveSleepRecord', async () => {
+    const olderDup = createSleepRecord({
+      id: 'sleep-dup-old',
+      date: '2026-05-20',
+      bedTime: '23:30',
+      wakeTime: '06:30',
+      duration: 420,
+      updatedAt: '2026-05-20T06:35:00.000Z',
+    });
+    const newerDup = createSleepRecord({
+      id: 'sleep-dup-new',
+      date: '2026-05-20',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      updatedAt: '2026-05-20T07:10:00.000Z',
+    });
+    const otherDate = createSleepRecord({
+      id: 'sleep-other-day',
+      date: '2026-05-21',
+      bedTime: '23:10',
+      wakeTime: '07:10',
+      duration: 480,
+    });
+    let store: SleepRecord[] = [olderDup, newerDup, otherDate];
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => store,
+        writeSleepRecords: async (records) => {
+          store = records;
+          return records;
+        },
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    // 1) softDeleteSleepRecord on newerDup must also tombstone shadowed olderDup on the same date
+    const deleted = await commands.softDeleteSleepRecord('sleep-dup-new', '2026-05-20T08:00:00.000Z');
+    expect(deleted.changed).toBe(true);
+    expect(store.find((r) => r.id === 'sleep-dup-new')?.deletedAt).toBe('2026-05-20T08:00:00.000Z');
+    expect(store.find((r) => r.id === 'sleep-dup-old')?.deletedAt).toBe('2026-05-20T08:00:00.000Z');
+    expect(store.find((r) => r.id === 'sleep-other-day')?.deletedAt).toBeUndefined();
+
+    // 2) saveSleepRecord when two active duplicates exist on the same date must retire the shadowed duplicate
+    store = [olderDup, newerDup, otherDate];
+    await commands.saveSleepRecord(
+      { ...newerDup, bedTime: '22:45', wakeTime: '06:45' },
+      '2026-05-20T09:00:00.000Z',
+    );
+    expect(store.find((r) => r.id === 'sleep-dup-new')?.deletedAt ?? null).toBeNull();
+    expect(store.find((r) => r.id === 'sleep-dup-old')?.deletedAt).toBe('2026-05-20T09:00:00.000Z');
+    expect(store.find((r) => r.id === 'sleep-other-day')?.deletedAt).toBeUndefined();
+  });
 });

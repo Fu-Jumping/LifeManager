@@ -399,9 +399,23 @@ export const createWellnessCommands = (
     }
     const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
     const created = existingIndex < 0;
-    const nextRecords = created
+    const isActiveSave = !isSoftDeleted(normalizedRecord.deletedAt) && Boolean(normalizedRecord.date);
+    const mapped = created
       ? [...records, normalizedRecord]
       : records.map((item, index) => (index === existingIndex ? normalizedRecord : item));
+    const nextRecords = isActiveSave
+      ? mapped.map((item) => (
+          item.id !== normalizedRecord.id
+          && item.date === normalizedRecord.date
+          && !isSoftDeleted(item.deletedAt)
+            ? {
+                ...item,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              }
+            : item
+        ))
+      : mapped;
 
     await wellnessRepo.writeSleepRecords(nextRecords);
 
@@ -487,23 +501,40 @@ export const createWellnessCommands = (
     nowIso = new Date().toISOString(),
   ): Promise<SoftDeleteResult<SleepRecord>> => enqueueCollectionOp('sleepRecords', async () => {
     const records = await wellnessRepo.readSleepRecords();
+    const target = records.find((record) => record.id === recordId);
+    if (!target) {
+      return {
+        changed: false,
+        record: undefined,
+        records,
+      };
+    }
+
+    const targetDate = target.date;
     let changed = false;
     let updatedRecord: SleepRecord | undefined;
 
     const nextRecords = records.map((record) => {
-      if (record.id !== recordId) {
+      const isTarget = record.id === recordId;
+      const isShadowDuplicate = Boolean(targetDate) && record.date === targetDate && !isSoftDeleted(record.deletedAt);
+      if (!isTarget && !isShadowDuplicate) {
         return record;
       }
 
-      updatedRecord = isSoftDeleted(record.deletedAt)
+      const nextRecord = isSoftDeleted(record.deletedAt)
         ? record
         : {
             ...record,
             updatedAt: nowIso,
             deletedAt: nowIso,
           };
-      changed = !isSoftDeleted(record.deletedAt);
-      return updatedRecord;
+      if (!isSoftDeleted(record.deletedAt)) {
+        changed = true;
+      }
+      if (isTarget) {
+        updatedRecord = nextRecord;
+      }
+      return nextRecord;
     });
 
     if (changed) {

@@ -318,6 +318,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const leftColRef = useRef<HTMLDivElement>(null);
   const rightColRef = useRef<HTMLDivElement>(null);
   const didMeasureRef = useRef(false);
+  const imageWaitTimedOutRef = useRef(false);
   const [imgMeasureTick, setImgMeasureTick] = useState(0);
 
   // 数据变化时重置到初始基准，允许在真实浏览器里重新测量
@@ -337,6 +338,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   useLayoutEffect(() => {
     didMeasureRef.current = false;
+    imageWaitTimedOutRef.current = false;
     setAdaptiveState(initialAdaptiveState);
   }, [initialAdaptiveState, layoutSignature]);
 
@@ -358,7 +360,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       ...Array.from(rightEl.querySelectorAll('img')),
     ].filter((img) => Boolean(img.getAttribute('src')) && !img.complete);
 
-    if (pendingImages.length > 0) {
+    if (pendingImages.length > 0 && !imageWaitTimedOutRef.current) {
       let settled = false;
       let remaining = pendingImages.length;
       const triggerRemeasure = () => {
@@ -372,7 +374,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           triggerRemeasure();
         }
       };
-      const timer = window.setTimeout(triggerRemeasure, 2000);
+      const timer = window.setTimeout(() => {
+        imageWaitTimedOutRef.current = true;
+        triggerRemeasure();
+      }, 2000);
       pendingImages.forEach((img) => {
         img.addEventListener('load', onSettle, { once: true });
         img.addEventListener('error', onSettle, { once: true });

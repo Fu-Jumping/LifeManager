@@ -489,4 +489,63 @@ describe('Notes & JournalLibrary early-dec parity (A-14..A-17, B-12..B-15)', () 
     expect(screen.getByTestId('notes-toast')).not.toHaveTextContent('已撤销删除');
     expect(within(screen.getByTestId('notes-toast')).getByRole('button', { name: '撤销' })).toBeInTheDocument();
   });
+
+  it('flushes active dirty note before duplicate, deduplicates concurrent duplicate requests, and clears delete undo toast on More menu set-root', async () => {
+    const prevElectronAPI = (window as { electronAPI?: unknown }).electronAPI;
+    const selectDirectoryMock = vi.fn(async () => ({ canceled: false, dirPath: 'D:\\vault-next' }));
+    (window as { electronAPI?: unknown }).electronAPI = {
+      selectDirectory: selectDirectoryMock,
+    };
+
+    let resolveDuplicate!: (res: { success: boolean; duplicatedPath: string }) => void;
+    duplicateMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveDuplicate = resolve;
+      }),
+    );
+
+    try {
+      render(
+        <AntdApp>
+          <NotesPage />
+        </AntdApp>,
+      );
+
+      // 1) Duplicate active file flushes pending save first and ignores overlapping duplicate click
+      flushPendingSaveMock.mockClear();
+      fireEvent.contextMenu(screen.getByText('alpha'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: /创建副本/ }));
+      await waitFor(() => {
+        expect(flushPendingSaveMock).toHaveBeenCalledWith('duplicate');
+        expect(duplicateMock).toHaveBeenCalledTimes(1);
+      });
+
+      fireEvent.contextMenu(screen.getByText('alpha'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: /创建副本/ }));
+      expect(duplicateMock).toHaveBeenCalledTimes(1);
+
+      resolveDuplicate({ success: true, duplicatedPath: 'C:\\notes\\alpha 副本.md' });
+      await waitFor(() => {
+        expect(openFileMock).toHaveBeenCalledWith('C:\\notes\\alpha 副本.md');
+      });
+
+      // 2) Delete folder shows undo toast, then More menu "更换笔记主文件夹" switches root and clears the stale undo toast
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'folder' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: /删除/ }));
+      const dialog = await screen.findByTestId('notes-del-folder-dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: /仅删文件夹，笔记移至根目录保留/ }));
+      expect(await screen.findByTestId('notes-toast')).toBeVisible();
+
+      fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+      fireEvent.click(await screen.findByText('更换笔记主文件夹'));
+
+      await waitFor(() => {
+        expect(selectDirectoryMock).toHaveBeenCalledTimes(1);
+        expect(hookState.setRoot).toHaveBeenCalledWith('D:\\vault-next');
+      });
+      expect(screen.queryByTestId('notes-toast')).not.toBeInTheDocument();
+    } finally {
+      (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
+    }
+  });
 });

@@ -727,5 +727,39 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       expect(fbContainer.querySelector('.lm-katex-block')).toBeNull();
       expect(fbContainer.textContent).toContain('后续正文不应被未闭合公式吞掉');
     });
+
+    it('renders inline KaTeX with escaped \\$ and trailing \\\\$ in both primary MDX and fallback modes, and does not misclassify leading horizontal rules as frontmatter', () => {
+      mockControl.mode = 'normal';
+      const { container } = render(
+        <MarkdownReadRenderer
+          markdown={'价格公式 $\\text{\\$5} + x$ 与换行公式 $a \\\\$ 后续正文'}
+          variant="app"
+        />,
+      );
+      const renderedInline = container.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]');
+      expect(renderedInline.length).toBe(2);
+      expect(container.textContent).toContain('后续正文');
+
+      mockControl.mode = 'error-on-render';
+      const { container: fbContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n公式 $a \\\\$ 后续普通文字'}
+          variant="app"
+        />,
+      );
+      expect(fbContainer.querySelector('.lm-katex-inline[data-katex-rendered="true"]')).not.toBeNull();
+      expect(fbContainer.textContent).toContain('后续普通文字');
+
+      mockControl.mode = 'normal';
+      const { container: hrContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'---\n# 第一章\n正文段落\n---\n# 第二章'}
+          variant="app"
+        />,
+      );
+      expect(hrContainer.textContent).toContain('第一章');
+      expect(hrContainer.textContent).not.toContain('属性头格式异常');
+      expect(hrContainer.textContent).not.toContain('文档属性');
+    });
   });
 });

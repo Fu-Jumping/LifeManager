@@ -15,13 +15,13 @@ export const decodeCommonHtmlEntities = (input: string): string => (
     }
     if (dec) {
       const code = Number.parseInt(dec, 10);
-      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
         return String.fromCodePoint(code);
       }
     }
     if (hex) {
       const code = Number.parseInt(hex, 16);
-      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) {
         return String.fromCodePoint(code);
       }
     }
@@ -35,8 +35,8 @@ const stripFrontmatter = (input: string): string => (
 
 const stripInlineMarkdownSyntax = (input: string): string => {
   let text = input;
-  // 图片：保留 alt 文本，空 alt 显示可读占位
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => {
+  // 图片：保留 alt 文本，空 alt 显示可读占位（支持路径内配对括号如 photo_(1).png）
+  text = text.replace(/!\[([^\]]*)\]\((?:[^()\\]|\\.|(?:\([^)]*\)))*\)/g, (_m, alt: string) => {
     const cleanAlt = alt.trim();
     return cleanAlt ? `[图片：${cleanAlt}]` : '[图片]';
   });

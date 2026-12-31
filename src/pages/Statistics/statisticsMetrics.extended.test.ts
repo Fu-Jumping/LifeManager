@@ -1481,4 +1481,64 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     expect(prev.range[1].format('YYYY-MM-DD')).toBe('2026-05-11');
     expect(prev.focusMinutes).toBe(60);
   });
+
+  it('aggregates net positive progress deltas consistently across heatmap intensity, tooltips, projects, and heatRecentStreakDays', () => {
+    const progressRecords: ProgressRecord[] = [
+      // 2026-06-21: minute rollback (+10m / -10m -> net 0)
+      { id: 'm-pos', taskId: 'proj-a', date: '2026-06-21', delta: 10, unitType: 'minute', createdAt: '', updatedAt: '' },
+      { id: 'm-neg', taskId: 'proj-a', date: '2026-06-21', delta: -10, unitType: 'minute', createdAt: '', updatedAt: '' },
+      // 2026-06-20: partial count rollback (+10 / -6 -> net +4)
+      { id: 'c-pos', taskId: 'proj-a', date: '2026-06-20', delta: 10, unitType: 'count', createdAt: '', updatedAt: '' },
+      { id: 'c-neg', taskId: 'proj-a', date: '2026-06-20', delta: -6, unitType: 'count', createdAt: '', updatedAt: '' },
+      // 2026-06-19: proj-a fully rolled back (+5 / -5) while proj-b has net +2
+      { id: 'a-pos', taskId: 'proj-a', date: '2026-06-19', delta: 5, unitType: 'count', createdAt: '', updatedAt: '' },
+      { id: 'a-neg', taskId: 'proj-a', date: '2026-06-19', delta: -5, unitType: 'count', createdAt: '', updatedAt: '' },
+      { id: 'b-pos', taskId: 'proj-b', date: '2026-06-19', delta: 2, unitType: 'count', createdAt: '', updatedAt: '' },
+    ];
+
+    const taskNameById = new Map<string, string>([
+      ['proj-a', '项目甲'],
+      ['proj-b', '项目乙'],
+    ]);
+
+    const cells = buildProgressHeatmapCells(progressRecords, '60', today, taskNameById);
+    const byDate = new Map(cells.map((cell) => [cell.date, cell]));
+
+    expect(byDate.get('2026-06-21')).toMatchObject({
+      value: 0,
+      level: 0,
+      totalMinutes: 0,
+      recordCount: 0,
+      projects: '当天未记录推进',
+    });
+    expect(byDate.get('2026-06-20')).toMatchObject({
+      value: 4,
+      totalCount: 4,
+      recordCount: 1,
+      projects: '项目甲',
+    });
+    expect(byDate.get('2026-06-19')).toMatchObject({
+      value: 2,
+      totalCount: 2,
+      recordCount: 1,
+      projects: '项目乙',
+    });
+
+    // heatRecentStreakDays ignores rolled-back net-zero 2026-06-21 and starts streak cleanly from 2026-06-20 & 2026-06-19
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          { ...makeTask('proj-a', false), title: '项目甲' },
+          { ...makeTask('proj-b', false), title: '项目乙' },
+        ],
+        progressRecords,
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today,
+    });
+    // Because 2026-06-21 has net 0 progress, streak starts from 2026-06-20 -> 2 consecutive days (06-20, 06-19), NOT 3
+    expect(model.heatRecentStreakDays).toBe(2);
+  });
 });

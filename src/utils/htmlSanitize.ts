@@ -359,7 +359,7 @@ const isSafeSrcsetValue = (
 interface ParsedTagAttribute {
   name: string;
   value: string | null;
-  quote: '"' | "'" | '{' | '`' | '' ;
+  quote: '"' | "'" | '{' | '';
   raw: string;
 }
 
@@ -517,7 +517,7 @@ const parseHtmlTagAt = (
     }
 
     const opener = input[pos]!;
-    if (opener === '"' || opener === "'" || opener === '`') {
+    if (opener === '"' || opener === "'") {
       const valStart = pos + 1;
       const closeQuote = input.indexOf(opener, valStart);
       if (closeQuote < 0 || closeQuote >= lastGtIdx) {
@@ -835,16 +835,11 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
   const lastCloseBracketIdx = hasInlineLinkCandidate ? segment.lastIndexOf(']') : -1;
   const lastCloseParenIdx = hasInlineLinkCandidate ? segment.lastIndexOf(')') : -1;
 
-  // Pre-match '[' -> ']' and '(' -> ')' per paragraph (cleared on blank lines) in a single O(N) pass.
+  // Pre-match '[' -> ']' per paragraph (cleared on blank lines) in a single O(N) pass.
   let matchingCloseBracket: Map<number, number> | null = null;
-  let matchingCloseParen: Map<number, number> | null = null;
   if (hasInlineLinkCandidate && lastCloseBracketIdx >= 0) {
     matchingCloseBracket = new Map<number, number>();
     const bracketStack: number[] = [];
-    const parenStack: number[] = [];
-    if (lastCloseParenIdx >= 0) {
-      matchingCloseParen = new Map<number, number>();
-    }
     let lineHasNonSpace = false;
     for (let j = 0; j < len; j += 1) {
       const code = segment.charCodeAt(j);
@@ -856,7 +851,6 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
       if (code === 10 /* '\n' */) {
         if (!lineHasNonSpace) {
           bracketStack.length = 0;
-          parenStack.length = 0;
         }
         lineHasNonSpace = false;
         continue;
@@ -868,15 +862,99 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
         bracketStack.push(j);
       } else if (code === 93 /* ']' */ && bracketStack.length > 0) {
         matchingCloseBracket.set(bracketStack.pop()!, j);
-      } else if (matchingCloseParen) {
-        if (code === 40 /* '(' */) {
-          parenStack.push(j);
-        } else if (code === 41 /* ')' */ && parenStack.length > 0) {
-          matchingCloseParen.set(parenStack.pop()!, j);
-        }
       }
     }
   }
+
+  const unclosedBareParenPositions = new Set<number>();
+  const failedTitleStartPositions = new Set<number>();
+
+  // Skip spaces/tabs/CR and single newlines without crossing a blank line.
+  const skipInlineLinkWhitespace = (start: number): { pos: number; hadSpace: boolean; hitBlankLine: boolean } => {
+    let p = start;
+    let hadSpace = false;
+    let newlineCount = 0;
+    while (p < len) {
+      const c = segment.charCodeAt(p);
+      if (c === 32 || c === 9 || c === 13) {
+        hadSpace = true;
+        p += 1;
+      } else if (c === 10 /* '\n' */) {
+        hadSpace = true;
+        newlineCount += 1;
+        if (newlineCount >= 2) {
+          return { pos: p, hadSpace, hitBlankLine: true };
+        }
+        p += 1;
+      } else {
+        break;
+      }
+    }
+    return { pos: p, hadSpace, hitBlankLine: false };
+  };
+
+  // After a link destination, locate the closing ')' supporting optional CommonMark titles in "...", '...', or (...).
+  const findInlineLinkCloseParen = (afterDest: number): number => {
+    if (afterDest >= len || afterDest > lastCloseParenIdx) return -1;
+    const ws1 = skipInlineLinkWhitespace(afterDest);
+    if (ws1.hitBlankLine || ws1.pos >= len) return -1;
+    let tail = ws1.pos;
+    if (segment.charCodeAt(tail) === 41 /* ')' */) {
+      return tail;
+    }
+    if (!ws1.hadSpace) {
+      return -1;
+    }
+    const openerCode = segment.charCodeAt(tail);
+    if (openerCode !== 34 /* '"' */ && openerCode !== 39 /* "'" */ && openerCode !== 40 /* '(' */) {
+      return -1;
+    }
+    if (failedTitleStartPositions.has(tail)) {
+      return -1;
+    }
+    const titleStart = tail;
+    const closerCode = openerCode === 40 ? 41 : openerCode;
+    tail += 1;
+    let lineHasNonSpace = true;
+    let closed = false;
+    while (tail < len && tail <= lastCloseParenIdx) {
+      const c = segment.charCodeAt(tail);
+      if (c === 92 /* '\\' */ && tail + 1 < len) {
+        lineHasNonSpace = true;
+        tail += 2;
+        continue;
+      }
+      if (c === 10 /* '\n' */) {
+        if (!lineHasNonSpace) {
+          break;
+        }
+        lineHasNonSpace = false;
+        tail += 1;
+        continue;
+      }
+      if (c !== 32 && c !== 9 && c !== 13) {
+        lineHasNonSpace = true;
+      }
+      if (openerCode === 40 && c === 40) {
+        break;
+      }
+      if (c === closerCode) {
+        closed = true;
+        tail += 1;
+        break;
+      }
+      tail += 1;
+    }
+    if (!closed) {
+      failedTitleStartPositions.add(titleStart);
+      return -1;
+    }
+    const ws2 = skipInlineLinkWhitespace(tail);
+    if (ws2.hitBlankLine || ws2.pos >= len) {
+      return -1;
+    }
+    return segment.charCodeAt(ws2.pos) === 41 /* ')' */ ? ws2.pos : -1;
+  };
 
   let outParts: string[] | null = null;
   let lastEmit = 0;
@@ -940,22 +1018,19 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
 
       if (closeBracket > openBracket && closeBracket + 1 < len && segment.charCodeAt(closeBracket + 1) === 40 /* '(' */) {
         const openParen = closeBracket + 1;
-        let pos = closeBracket + 2;
-        while (pos < len) {
-          const c = segment.charCodeAt(pos);
-          if (c === 32 || c === 9 || c === 10 || c === 13) {
-            pos += 1;
-          } else {
-            break;
-          }
-        }
+        const leadWs = skipInlineLinkWhitespace(closeBracket + 2);
+        const pos = leadWs.pos;
         let target = '';
         let closeParen = -1;
 
-        if (pos < len && segment.charCodeAt(pos) === 60 /* '<' */ && pos < lastGtIdx) {
+        if (!leadWs.hitBlankLine && pos < len && segment.charCodeAt(pos) === 60 /* '<' */ && pos < lastGtIdx) {
           let endAngle = pos + 1;
           while (endAngle < len) {
             const c = segment.charCodeAt(endAngle);
+            if (c === 92 /* '\\' */ && endAngle + 1 < len && segment.charCodeAt(endAngle + 1) !== 10) {
+              endAngle += 2;
+              continue;
+            }
             if (c === 62 /* '>' */ || c === 60 /* '<' */ || c === 10 /* '\n' */) {
               break;
             }
@@ -963,31 +1038,54 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
           }
           if (endAngle > pos && endAngle < len && segment.charCodeAt(endAngle) === 62 /* '>' */) {
             target = segment.slice(pos + 1, endAngle).trim();
-            let tail = endAngle + 1;
-            while (tail < len && segment.charCodeAt(tail) !== 41 /* ')' */ && segment.charCodeAt(tail) !== 10 /* '\n' */) {
-              tail += 1;
-            }
-            if (tail < len && segment.charCodeAt(tail) === 41 /* ')' */) {
-              closeParen = tail;
+            if (target && isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(target))) {
+              closeParen = findInlineLinkCloseParen(endAngle + 1);
             }
           }
-        } else if (openParen < lastCloseParenIdx) {
-          const matchedParen = matchingCloseParen?.get(openParen) ?? -1;
-          if (matchedParen > pos) {
-            closeParen = matchedParen;
-            let firstSpace = -1;
-            for (let scan = pos; scan < closeParen; scan += 1) {
-              const c = segment.charCodeAt(scan);
-              if (c === 92 /* '\\' */ && scan + 1 < closeParen) {
-                scan += 1;
-                continue;
-              }
-              if (c === 32 || c === 9 || c === 10 || c === 13) {
-                firstSpace = scan;
+        } else if (!leadWs.hitBlankLine && openParen < lastCloseParenIdx && !unclosedBareParenPositions.has(openParen)) {
+          let scan = pos;
+          const openStack: number[] = [openParen];
+          let destValid = true;
+          while (scan < len) {
+            const c = segment.charCodeAt(scan);
+            if (c === 92 /* '\\' */ && scan + 1 < len && segment.charCodeAt(scan + 1) !== 10) {
+              scan += 2;
+              continue;
+            }
+            if (c <= 32 || c === 127) {
+              break;
+            }
+            if (c === 40 /* '(' */) {
+              openStack.push(scan);
+              scan += 1;
+              continue;
+            }
+            if (c === 41 /* ')' */) {
+              if (openStack.length === 1) {
                 break;
               }
+              openStack.pop();
+              scan += 1;
+              continue;
             }
-            target = segment.slice(pos, firstSpace >= 0 ? firstSpace : closeParen).trim();
+            scan += 1;
+          }
+          if (openStack.length !== 1) {
+            destValid = false;
+            const markLimit = scan >= len || scan > lastCloseParenIdx
+              ? openStack.length
+              : openStack.length - 1;
+            for (let sIdx = 0; sIdx < markLimit; sIdx += 1) {
+              unclosedBareParenPositions.add(openStack[sIdx]!);
+            }
+          }
+          if (destValid && scan > pos) {
+            target = segment.slice(pos, scan).trim();
+            if (target && isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(target))) {
+              closeParen = scan < len && segment.charCodeAt(scan) === 41 /* ')' */
+                ? scan
+                : findInlineLinkCloseParen(scan);
+            }
           }
         }
 
@@ -1022,12 +1120,13 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
     return out;
   }
 
-  // 清理引用式链接定义中的危险协议（含反斜杠转义与换行后的目标）：[ref]: javascript:alert(1)
+  // 清理引用式链接定义中的危险协议（含反斜杠转义、尖括号内空格/制表符与换行后的目标）：[ref]: javascript:alert(1)
   return out.replace(
-    /^([ \t]{0,3}\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?)<?([^\s>\n]+)>?([^\n]*)$/gm,
-    (full, prefix: string, url: string, rest: string) => (
-      isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(url)) ? `${prefix}#${rest}` : full
-    ),
+    /^([ \t]{0,3}\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?)(?:<([^<>\r\n]+)>|([^\s<>\r\n]+))([^\r\n]*)$/gm,
+    (full, prefix: string, angleUrl: string | undefined, bareUrl: string | undefined, rest: string) => {
+      const url = angleUrl ?? bareUrl ?? '';
+      return isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(url)) ? `${prefix}#${rest}` : full;
+    },
   );
 };
 

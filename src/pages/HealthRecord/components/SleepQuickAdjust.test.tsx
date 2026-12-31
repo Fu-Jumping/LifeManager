@@ -523,4 +523,36 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
       }),
     );
   });
+
+  it('preserves undefined nightAwakenings across bed/wake/latency adjustments and cycles undefined -> 1 on awakenings chip click', () => {
+    const onCommit = vi.fn();
+    render(
+      <SleepQuickAdjust
+        record={baseRecord({
+          bedTime: '23:20',
+          wakeTime: '07:00',
+          duration: 460,
+          sleepLatencyMinutes: 15,
+          nightAwakenings: undefined,
+        })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    expect(screen.getByTestId('sleep-awakenings-chip')).toHaveTextContent('夜醒 0 次');
+
+    // Moving bed handle must preserve nightAwakenings: undefined instead of fabricating 0
+    fireEvent.keyDown(screen.getByTestId('sleep-handle-bed'), { key: 'ArrowRight' });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bedTime: '23:25' }),
+    );
+    expect(onCommit.mock.calls.at(-1)?.[0].nightAwakenings).toBeUndefined();
+
+    // Explicitly clicking awakenings chip transitions undefined -> 1
+    fireEvent.click(screen.getByTestId('sleep-awakenings-chip'));
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ nightAwakenings: 1 }),
+    );
+  });
 });

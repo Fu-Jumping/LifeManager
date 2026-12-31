@@ -282,4 +282,106 @@ describe('HomeTemplateStudioModal & HomeTemplateApplyModal (real TemplateRichEdi
     expect(screen.queryByTestId('home-template-item-tpl-beta')).not.toBeInTheDocument();
     expect(screen.getByTestId('home-template-item-tpl-alpha')).toHaveTextContent('模板甲-已修改');
   });
+
+  it('resyncs workingStore when an earlier mutation commits after a later mutation fails, and keeps modal open if user edits during async close-save', async () => {
+    let resolveFirst!: (ok: boolean) => void;
+    let resolveSecond!: (ok: boolean) => void;
+    let resolveCloseSave!: (ok: boolean) => void;
+    const savedStores: JournalTemplateStore[] = [];
+    const onSaveStore = vi.fn<(nextStore: JournalTemplateStore) => Promise<boolean>>()
+      .mockImplementationOnce((nextStore) => {
+        savedStores.push(nextStore);
+        return new Promise<boolean>((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce((nextStore) => {
+        savedStores.push(nextStore);
+        return new Promise<boolean>((resolve) => {
+          resolveSecond = resolve;
+        });
+      })
+      .mockImplementationOnce((nextStore) => {
+        savedStores.push(nextStore);
+        return new Promise<boolean>((resolve) => {
+          resolveCloseSave = resolve;
+        });
+      })
+      .mockResolvedValue(true);
+    const onClose = vi.fn();
+
+    const initialStore: JournalTemplateStore = {
+      version: 2,
+      customTemplates: [
+        {
+          id: 'tpl-alpha',
+          name: '模板甲',
+          content: '## {{date}}\n- 甲',
+          isPreset: false,
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+        {
+          id: 'tpl-beta',
+          name: '模板乙',
+          content: '## {{date}}\n- 乙',
+          isPreset: false,
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+      ],
+      defaultTemplateId: null,
+      autoApplyOnNewDay: false,
+    };
+
+    render(
+      <AntdApp>
+        <HomeTemplateStudioModal
+          open
+          store={initialStore}
+          context={SAMPLE_TEMPLATE_CONTEXT}
+          targetDate="2026-12-20"
+          contextKind="daily"
+          initialActiveTemplateId="tpl-alpha"
+          onSaveStore={onSaveStore}
+          onApplyTemplate={vi.fn()}
+          onClose={onClose}
+        />
+      </AntdApp>,
+    );
+
+    // 1) Save #1 updates tpl-alpha; while in flight, Save #2 deletes tpl-beta and fails first
+    const nameInput = await screen.findByTestId('home-template-name-input');
+    fireEvent.change(nameInput, { target: { value: '模板甲-已提交' } });
+    fireEvent.click(screen.getByTestId('home-template-save-btn'));
+    fireEvent.click(screen.getByTestId('home-template-delete-tpl-beta'));
+    fireEvent.click(screen.getByTestId('home-template-delete-confirm-tpl-beta'));
+    expect(onSaveStore).toHaveBeenCalledTimes(2);
+
+    // Save #2 fails -> rolls back to initialStore (tpl-alpha: 模板甲)
+    await act(async () => {
+      resolveSecond(false);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('home-template-item-tpl-alpha')).toHaveTextContent('模板甲');
+
+    // Save #1 then resolves true -> workingStore must resync to committedStore (模板甲-已提交)
+    await act(async () => {
+      resolveFirst(true);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('home-template-item-tpl-alpha')).toHaveTextContent('模板甲-已提交');
+
+    // 2) Edit draft, trigger close (Save #3 in flight), then keep typing before Save #3 resolves -> modal must NOT close
+    fireEvent.change(screen.getByTestId('home-template-name-input'), { target: { value: '关闭前第一版' } });
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(onSaveStore).toHaveBeenCalledTimes(3);
+
+    fireEvent.change(screen.getByTestId('home-template-name-input'), { target: { value: '关闭期间补打的新字' } });
+
+    await act(async () => {
+      resolveCloseSave(true);
+      await Promise.resolve();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('home-template-name-input')).toHaveValue('关闭期间补打的新字');
+  });
 });

@@ -474,4 +474,45 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
       expect(screen.getByTestId('fav-inline-manage')).toHaveAttribute('aria-expanded', 'false');
     });
   });
+
+  it('clears inline rename state when the renamed favorite is deleted externally and does not block re-adding deleted names from stale state', async () => {
+    renderPanel();
+    await screen.findByTestId('diet-fav-band-rows');
+
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+    fireEvent.click(await screen.findByTestId('fav-rename-fav-1'));
+    expect(await screen.findByDisplayValue('燕麦酸奶蓝莓碗')).toBeInTheDocument();
+
+    // External DB update deletes fav-1 while inline rename is open
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favorite({ id: 'fav-2', name: '鸡胸肉杂粮便当', feeling: 'perfect' })],
+      dietRecords: [],
+    });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'dietFavorites' } }));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue('燕麦酸奶蓝莓碗')).not.toBeInTheDocument();
+    });
+
+    // Capture-phase Escape interceptor must no longer swallow Escape
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(escEvent);
+    expect(escEvent.defaultPrevented).toBe(false);
+
+    // Re-adding the externally deleted name succeeds against fresh DB state
+    const addInput = screen.getByLabelText('新增常吃菜名');
+    fireEvent.change(addInput, { target: { value: '燕麦酸奶蓝莓碗' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '燕麦酸奶蓝莓碗' }),
+        expect.any(String),
+        { rejectIfDuplicateName: true },
+      );
+    });
+  });
 });

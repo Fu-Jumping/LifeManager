@@ -147,7 +147,15 @@ const renderKatexIntoSpan = (expr: string, displayMode: boolean): HTMLSpanElemen
   return span;
 };
 
-const MATH_TOKEN_RE = /(\$\$[\s\S]+?\$\$|(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$)/g;
+const isEscapedByPrecedingBackslashes = (text: string, index: number): boolean => {
+  let slashCount = 0;
+  for (let pos = index - 1; pos >= 0 && text[pos] === '\\'; pos -= 1) {
+    slashCount += 1;
+  }
+  return slashCount % 2 === 1;
+};
+
+const MATH_TOKEN_RE = /(\$\$[\s\S]+?\$\$|\$(?!\$)((?:\\[^\n]|[^$\\\n])+?)\$)/g;
 
 const renderKatexMathInContainer = (root: HTMLElement): void => {
   const prose = root.querySelector<HTMLElement>('.markdown-read-prose');
@@ -192,8 +200,7 @@ const renderKatexMathInContainer = (root: HTMLElement): void => {
         let matchedInline = false;
         if (isLikelyInlineMathContent(inner)) {
           const nextChar = raw[start + full.length] ?? '';
-          const prevChar = start > 0 ? raw[start - 1] ?? '' : '';
-          if (!/\d/.test(nextChar) && prevChar !== '\\') {
+          if (!/\d/.test(nextChar) && !isEscapedByPrecedingBackslashes(raw, start)) {
             matchedInline = true;
             hasMatch = true;
             if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
@@ -505,14 +512,14 @@ const renderSafeInlineNodes = (
       }
     }
 
-    // 行内数学公式 $...$（支持公式内部转义 \$，避免误早停）
+    // 行内数学公式 $...$（支持公式内部转义 \$ 与结尾转义反斜杠 \\$，避免误早停或漏闭合）
     if (ch === '$' && text[i + 1] !== '$' && text[i + 1] && !isWhitespaceChar(text[i + 1]!)) {
       let searchFrom = i + 1;
       let closeIdx = -1;
       while (searchFrom < text.length) {
         const candidate = text.indexOf('$', searchFrom);
         if (candidate < 0) break;
-        if (text[candidate - 1] !== '\\') {
+        if (!isEscapedByPrecedingBackslashes(text, candidate)) {
           closeIdx = candidate;
           break;
         }

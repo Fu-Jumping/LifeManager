@@ -677,4 +677,68 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     expect(passedMarkdown).not.toContain('outside.png');
     expect(passedMarkdown).not.toContain('<script>');
   });
+
+  it('Round 3: keeps pasted --- blocks as body markdown, keeps empty frontmatter draft open with validation error, clears draft on remove, and collapses frontmatter panel on file switch', () => {
+    mdxState.insertMarkdown.mockClear();
+    const onChange = vi.fn();
+    const ref = React.createRef<never>();
+    const safeInsertRef: React.MutableRefObject<((md: string) => boolean) | null> = { current: null };
+
+    const { rerender } = render(
+      <NotesEditableMdxSurface
+        markdown={'---\ntitle: 笔记A\n---\n正文A'}
+        fileName="C:\\notes\\a.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        safeInsertMarkdownRef={safeInsertRef}
+        onPasteCapture={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    // 1) Pasting markdown delimited by --- must NOT be split into an lm-frontmatter code block
+    act(() => {
+      safeInsertRef.current?.('---\ntitle: 粘贴片段\n---\n正文片段');
+    });
+    expect(mdxState.insertMarkdown).toHaveBeenCalledTimes(1);
+    expect(String(mdxState.insertMarkdown.mock.calls[0]?.[0] ?? '')).not.toContain('lm-frontmatter');
+
+    // 2) Expanding frontmatter and clearing YAML keeps the textarea open with a validation message
+    fireEvent.click(screen.getByRole('button', { name: '查看 / 编辑' }));
+    const yamlEditor = screen.getByRole('textbox', { name: '文档属性头 YAML' }) as HTMLTextAreaElement;
+    fireEvent.change(yamlEditor, { target: { value: '   ' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('属性头不能为空，如需删除请点击「移除」');
+    expect(screen.getByRole('textbox', { name: '文档属性头 YAML' })).toHaveValue('   ');
+    expect(onChange).not.toHaveBeenCalled();
+
+    // 3) Switching to another note collapses the frontmatter editor and clears draft/error
+    rerender(
+      <NotesEditableMdxSurface
+        markdown={'---\ntitle: 笔记B\n---\n正文B'}
+        fileName="C:\\notes\\b.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        safeInsertMarkdownRef={safeInsertRef}
+        onPasteCapture={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.queryByRole('textbox', { name: '文档属性头 YAML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // 4) Clicking 移除 after an invalid edit clears draft/error and emits body only
+    fireEvent.click(screen.getByRole('button', { name: '查看 / 编辑' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '文档属性头 YAML' }), {
+      target: { value: 'title: 笔记B\n---\nbad' },
+    });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    expect(onChange).toHaveBeenCalledWith('正文B');
+    expect(screen.queryByRole('textbox', { name: '文档属性头 YAML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });

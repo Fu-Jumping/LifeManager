@@ -733,4 +733,91 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     expect(result.current.writeConflict?.localContent).toBe('本地编辑 V2 最新');
     expect(result.current.saveState).toBe('error');
   });
+
+  it('schedules a follow-up save when user types newer edits during in-flight resolveWriteConflict(overwrite-local)', async () => {
+    vi.useRealTimers();
+    const targetPath = 'C:\\Journals\\2026\\2026-03\\2026-03-18.md';
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile(targetPath);
+    });
+
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部并发版本',
+        latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+        latestSha256: 'sha-v2',
+        detectedAt: '2026-03-18T10:05:01.000Z',
+      },
+    });
+
+    act(() => {
+      result.current.updateDraft(targetPath, '覆盖草稿 V1');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    expect(result.current.writeConflict?.localContent).toBe('覆盖草稿 V1');
+
+    let resolveOverwrite!: (res: { success: boolean; updatedAt: string; sha256: string }) => void;
+    writeFileMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOverwrite = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        success: true,
+        updatedAt: '2026-03-18T10:07:00.000Z',
+        sha256: 'sha-v4',
+      });
+
+    let resolvePromise!: Promise<boolean>;
+    act(() => {
+      resolvePromise = result.current.resolveWriteConflict('overwrite-local');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // User types V2 while overwrite-local is still in flight
+    act(() => {
+      result.current.updateDraft(targetPath, '覆盖期间补写的新版 V2');
+    });
+
+    await act(async () => {
+      resolveOverwrite({
+        success: true,
+        updatedAt: '2026-03-18T10:06:00.000Z',
+        sha256: 'sha-v3',
+      });
+      const ok = await resolvePromise;
+      expect(ok).toBe(true);
+    });
+
+    expect(result.current.saveState).toBe('dirty');
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 420));
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      targetPath,
+      '覆盖期间补写的新版 V2',
+      { expectedSha256: 'sha-v3', expectedUpdatedAt: '2026-03-18T10:06:00.000Z' },
+    );
+    expect(result.current.persistedContent).toBe('覆盖期间补写的新版 V2');
+    expect(result.current.saveState).toBe('idle');
+  });
 });

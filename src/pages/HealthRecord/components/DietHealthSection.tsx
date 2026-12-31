@@ -509,6 +509,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
           date={selectedDateText}
           activeFavoriteId={activeFavorite?.id ?? null}
           onApplyFavorite={(favorite) => {
+            composerSessionGenRef.current += 1;
             setActiveFavorite({ ...favorite });
             setEditingRecord(null);
             window.dispatchEvent(new CustomEvent(HEALTH_RECORD_SCROLL_TOP_EVENT));

@@ -364,6 +364,22 @@ const parseStrictFrontmatterEntries = (
   return { ok: true, entries };
 };
 
+const isYamlFrontmatterCandidateLine = (line: string): boolean => {
+  if (!line.trim()) {
+    return true;
+  }
+  if (/^ {0,3}#{1,6}\s/.test(line)) {
+    return false;
+  }
+  return (
+    /^\s+/.test(line)
+    || /^\s*#/.test(line)
+    || /^[^:\s#][^:]*:(?:\s|$)/.test(line)
+    || /^["'][^"']+["']\s*:/.test(line)
+    || /^-\s*(?:\S.*)?$/.test(line)
+  );
+};
+
 export const splitMarkdownFrontmatter = (markdown: string): ParsedFrontmatterResult => {
   const source = String(markdown ?? '');
   const match = FRONTMATTER_BLOCK_RE.exec(source);
@@ -384,13 +400,26 @@ export const splitMarkdownFrontmatter = (markdown: string): ParsedFrontmatterRes
 
   if (!yamlContent.trim()) {
     return {
-      hasFrontmatter: true,
-      rawBlock,
-      yamlContent,
-      body,
+      hasFrontmatter: false,
+      rawBlock: '',
+      yamlContent: '',
+      body: source,
       isValidYamlObject: false,
       entries: [],
-      error: '属性头为空',
+      error: null,
+    };
+  }
+
+  const lines = yamlContent.split(/\r?\n/);
+  if (!lines.every(isYamlFrontmatterCandidateLine)) {
+    return {
+      hasFrontmatter: false,
+      rawBlock: '',
+      yamlContent: '',
+      body: source,
+      isValidYamlObject: false,
+      entries: [],
+      error: null,
     };
   }
 
@@ -682,11 +711,22 @@ const convertReferenceLinks = (markdown: string): string => {
  */
 export const normalizeMarkdownForMdxEditor = (
   markdown: string,
-  options: { preserveComments?: boolean } = {},
+  options: { preserveComments?: boolean; splitFrontmatter?: boolean } = {},
 ): string => {
   if (!markdown) return markdown;
   const preserveComments = options.preserveComments !== false;
-  const fm = splitMarkdownFrontmatter(markdown);
+  const shouldSplitFrontmatter = options.splitFrontmatter !== false;
+  const fm = shouldSplitFrontmatter
+    ? splitMarkdownFrontmatter(markdown)
+    : {
+        hasFrontmatter: false,
+        rawBlock: '',
+        yamlContent: '',
+        body: markdown,
+        isValidYamlObject: false,
+        entries: [],
+        error: null,
+      };
   let workingBody = fm.body;
   let prefix = '';
 

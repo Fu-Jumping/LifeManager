@@ -1755,7 +1755,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     isSwitchingRootRef.current = true;
     try {
       await metaQueueRef.current.catch(() => undefined);
-      return await setRoot(selectedRoot);
+      const changed = await setRoot(selectedRoot);
+      if (changed) {
+        clearNotesToast();
+      }
+      return changed;
     } finally {
       isSwitchingRootRef.current = false;
     }
@@ -1885,30 +1889,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
 
     if (key === 'set-root') {
-      if (selectingRootRef.current) return;
-      const selectDir = window.electronAPI?.selectDirectory;
-      const selectMedia = window.electronAPI?.selectMedia;
-      if (!selectDir && !selectMedia) {
-        messageApi.error('当前环境不支持切换目录');
-        return;
-      }
-
-      selectingRootRef.current = true;
-      try {
-        const picked = selectDir
-          ? await selectDir({ defaultPath: rootPath || undefined })
-          : await selectMedia!({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
-        const selectedRoot = (picked as { dirPath?: string | null }).dirPath ?? picked.baseDir;
-        if (picked.canceled || !selectedRoot) return;
-
-        const changed = await switchNotesRoot(selectedRoot);
-        if (!changed) return;
-        messageApi.success('笔记主文件夹已更新');
-      } catch (error) {
-        messageApi.error(toAppUserFriendlyError(error, '更换笔记文件夹失败'));
-      } finally {
-        selectingRootRef.current = false;
-      }
+      await handleSwitchWorkspace();
     }
 
     if (key === 'export-pdf') {
@@ -2221,7 +2202,24 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.error('当前环境不支持创建副本');
       return;
     }
+    if (hasConflictingPathOp([targetPath])) {
+      return;
+    }
+    const isActiveTarget = Boolean(activeFileRef.current && isSamePath(activeFileRef.current, targetPath));
+    if (isActiveTarget && missingTarget && isSamePath(missingTarget.path, targetPath)) {
+      messageApi.warning('当前笔记文件已在外部删除或移动，请先点击「重建并保存」后再创建副本');
+      return;
+    }
+    if (isActiveTarget && writeConflict && isSamePath(writeConflict.path, targetPath)) {
+      messageApi.warning('当前笔记存在外部修改冲突，请先处理冲突后再创建副本');
+      return;
+    }
+    pendingPathOpsRef.current.add(targetPath);
     try {
+      if (isActiveTarget) {
+        const flushed = await flushPendingSave('duplicate');
+        if (!flushed) return;
+      }
       await drainPendingMetaWrites();
       const res = await notesAPI.duplicate(targetPath);
       if (!res.success) {
@@ -2236,6 +2234,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.success('已创建笔记副本');
     } catch (error) {
       messageApi.error(toAppUserFriendlyError(error, '创建副本失败'));
+    } finally {
+      pendingPathOpsRef.current.delete(targetPath);
     }
   };
 

@@ -154,6 +154,7 @@ export const useJournalLibrary = () => {
   const currentWriteRef = useRef<PendingSave | null>(null);
   const notifiedConflictKeysRef = useRef<Set<string>>(new Set());
   const openFileRef = useRef<(path: string, pushHistory?: boolean) => Promise<boolean>>(async () => false);
+  const scheduleSaveRef = useRef<(path: string, content: string) => void>(() => undefined);
   const dayStartHourRef = useRef(0);
   const dayStartHourLoadedRef = useRef(false);
   const settingsFetchPromiseRef = useRef<Promise<number> | null>(null);
@@ -790,9 +791,14 @@ export const useJournalLibrary = () => {
         if (activeFileRef.current && isSamePath(activeFileRef.current, current.path)) {
           syncPersistedContent(localContent);
           const stillDirty = draftContentRef.current !== localContent;
-          setSaveState(stillDirty ? 'dirty' : 'idle');
-          if (!stillDirty && pendingSaveRef.current.size === 0) {
-            clearRendererDirty('journal-library-editor');
+          if (stillDirty) {
+            setSaveState('dirty');
+            scheduleSaveRef.current(current.path, draftContentRef.current);
+          } else {
+            setSaveState('idle');
+            if (pendingSaveRef.current.size === 0) {
+              clearRendererDirty('journal-library-editor');
+            }
           }
         } else if (pendingSaveRef.current.size === 0) {
           setSaveState('idle');
@@ -1032,6 +1038,10 @@ export const useJournalLibrary = () => {
     },
     [clearSaveTimer, flushPendingSave, syncWriteConflict],
   );
+
+  useEffect(() => {
+    scheduleSaveRef.current = scheduleSave;
+  }, [scheduleSave]);
 
   const updateDraft = useCallback(
     (path: string, content: string): boolean => {

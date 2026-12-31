@@ -109,4 +109,85 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
     fireEvent.keyDown(langInput, { key: 'Enter', isComposing: false, keyCode: 13 });
     expect(focusSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('resets undo history when external value switches records so Ctrl+Z never leaks prior record content', () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(<BlockEditor value="记录A" onChange={onChange} />);
+
+    rerender(<BlockEditor value="记录B" onChange={onChange} />);
+    onChange.mockClear();
+
+    const editable = container.querySelector('.block-content-editable') as HTMLElement;
+    fireEvent.keyDown(editable, { key: 'z', ctrlKey: true });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('记录B');
+    expect(container.textContent).not.toContain('记录A');
+  });
+
+  it('clears all blocks on Ctrl+A + Backspace when the first or last block is an hr/image/table boundary', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <BlockEditor value={'---\n中间段落\n---'} onChange={onChange} />,
+    );
+
+    const blocksWrap = container.querySelector('.blocks-list') ?? container.firstElementChild as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(blocksWrap);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    const editable = container.querySelector('.block-content-editable') as HTMLElement;
+    fireEvent.keyDown(editable, { key: 'Backspace' });
+
+    expect(onChange).toHaveBeenLastCalledWith('');
+  });
+
+  it('sanitizes plain-text table cell paste (no HTML/newlines), blocks non-IME Enter, and preserves IME composition in EditableTableCell', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <BlockEditor value={'| 列1 | 列2 |\n| --- | --- |\n| 值1 | 值2 |'} onChange={onChange} />,
+    );
+
+    const cell = container.querySelector('td[contenteditable="true"]') as HTMLTableCellElement;
+    expect(cell).toBeTruthy();
+
+    // Non-IME Enter is prevented so raw <div>/<br> does not break Markdown pipe table rows
+    const nonImeNotPrevented = fireEvent.keyDown(cell, { key: 'Enter', isComposing: false, keyCode: 13 });
+    expect(nonImeNotPrevented).toBe(false);
+
+    // IME composition input waits for compositionEnd before committing
+    onChange.mockClear();
+    fireEvent.compositionStart(cell);
+    cell.textContent = '拼音';
+    fireEvent.input(cell);
+    expect(onChange).not.toHaveBeenCalled();
+    cell.textContent = '中文单元';
+    fireEvent.compositionEnd(cell);
+    expect(onChange).toHaveBeenCalled();
+    expect(onChange.mock.calls.at(-1)?.[0]).toContain('| 中文单元 | 值2 |');
+
+    // Paste strips HTML tags and collapses newlines to spaces so pipe-table syntax stays valid
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    fireEvent.paste(cell, {
+      clipboardData: {
+        getData: (type: string) => {
+          if (type === 'text/plain') return '第一行\n第二行<img src=x onerror=alert(1)>';
+          if (type === 'text/html') return '<img src=x onerror=alert(1)><b>粗体</b>';
+          return '';
+        },
+      },
+    });
+
+    expect(cell.querySelector('img')).toBeNull();
+    const lastMd = String(onChange.mock.calls.at(-1)?.[0] ?? '');
+    expect(lastMd).toContain('第一行 第二行<img src=x onerror=alert(1)>');
+    expect(lastMd.split('\n')).toHaveLength(3);
+  });
 });

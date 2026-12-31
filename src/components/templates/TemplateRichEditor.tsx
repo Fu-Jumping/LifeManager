@@ -80,7 +80,7 @@ const parseTemplateMarkdownBlocks = (markdown: string): TemplateBlockNode[] => {
       continue;
     }
 
-    const headingMatch = /^(#{1,4})\s*(.*)$/.exec(line);
+    const headingMatch = /^(#{1,4})(?:\s+(.*)|\s*)$/.exec(line);
     if (headingMatch && headingMatch[1]) {
       flushLists();
       const level = Math.min(4, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3 | 4;

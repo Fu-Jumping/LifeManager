@@ -353,23 +353,101 @@ const buildWeightedDistribution = (entries: Array<{ name: string; value: number 
     .sort((a, b) => b.value - a.value);
 };
 
-const buildHeatmapCells = (records: ProgressRecord[], start: dayjs.Dayjs, end: dayjs.Dayjs): HeatmapCell[] => {
-  const valuesByDate = new Map<string, number>();
+interface DailyProgressNetSummary {
+  value: number;
+  recordCount: number;
+  totalMinutes: number;
+  totalCount: number;
+  totalDays: number;
+  projects: string[];
+}
+
+const aggregateDailyProgressNetByDate = (
+  records: ProgressRecord[],
+  titlesById?: Map<string, string>,
+): Map<string, DailyProgressNetSummary> => {
+  const byDateAndTask = new Map<string, Map<string, {
+    minutes: number;
+    count: number;
+    days: number;
+    positiveRecords: number;
+  }>>();
 
   records.forEach((record) => {
-    if (record.deletedAt || !Number.isFinite(record.delta)) return;
-    const value = record.unitType === 'minute'
-      ? (record.delta > 0 ? Math.max(1, Math.round(record.delta / 30)) : Math.round(record.delta / 30))
-      : record.delta;
-    valuesByDate.set(record.date, (valuesByDate.get(record.date) ?? 0) + value);
+    if (record.deletedAt || !Number.isFinite(record.delta) || record.delta === 0) return;
+    let taskMap = byDateAndTask.get(record.date);
+    if (!taskMap) {
+      taskMap = new Map();
+      byDateAndTask.set(record.date, taskMap);
+    }
+    const taskId = record.taskId || '__unnamed__';
+    let entry = taskMap.get(taskId);
+    if (!entry) {
+      entry = { minutes: 0, count: 0, days: 0, positiveRecords: 0 };
+      taskMap.set(taskId, entry);
+    }
+    if (record.delta > 0) {
+      entry.positiveRecords += 1;
+    }
+    if (record.unitType === 'minute') {
+      entry.minutes += record.delta;
+    } else if (record.unitType === 'day') {
+      entry.days += record.delta;
+    } else {
+      entry.count += record.delta;
+    }
   });
 
+  const summaryByDate = new Map<string, DailyProgressNetSummary>();
+  byDateAndTask.forEach((taskMap, date) => {
+    let totalMinutes = 0;
+    let totalCount = 0;
+    let totalDays = 0;
+    let recordCount = 0;
+    const projectNames = new Set<string>();
+
+    taskMap.forEach((entry, taskId) => {
+      const netMinutes = Math.max(0, entry.minutes);
+      const netCount = Math.max(0, entry.count);
+      const netDays = Math.max(0, entry.days);
+      if (netMinutes <= 0 && netCount <= 0 && netDays <= 0) {
+        return;
+      }
+      totalMinutes += netMinutes;
+      totalCount += netCount;
+      totalDays += netDays;
+      recordCount += entry.positiveRecords;
+      projectNames.add(titlesById?.get(taskId) || '项目推进');
+    });
+
+    const minuteIntensity = totalMinutes > 0 ? Math.max(1, Math.round(totalMinutes / 30)) : 0;
+    const value = totalCount + totalDays + minuteIntensity;
+    if (value > 0) {
+      summaryByDate.set(date, {
+        value,
+        recordCount,
+        totalMinutes,
+        totalCount,
+        totalDays,
+        projects: Array.from(projectNames),
+      });
+    }
+  });
+
+  return summaryByDate;
+};
+
+const buildHeatmapCells = (
+  summaryByDate: Map<string, DailyProgressNetSummary>,
+  start: dayjs.Dayjs,
+  end: dayjs.Dayjs,
+): HeatmapCell[] => {
   const startStr = start.startOf('day').format('YYYY-MM-DD');
   const endStr = end.startOf('day').format('YYYY-MM-DD');
   let maxValue = 0;
-  valuesByDate.forEach((value, date) => {
-    if (date >= startStr && date <= endStr && value > maxValue) {
-      maxValue = value;
+  summaryByDate.forEach((summary, date) => {
+    if (date >= startStr && date <= endStr && summary.value > maxValue) {
+      maxValue = summary.value;
     }
   });
   const cells: HeatmapCell[] = [];
@@ -378,8 +456,7 @@ const buildHeatmapCells = (records: ProgressRecord[], start: dayjs.Dayjs, end: d
 
   while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 400) {
     const date = current.format('YYYY-MM-DD');
-    const rawValue = valuesByDate.get(date) ?? 0;
-    const value = rawValue > 0 ? rawValue : 0;
+    const value = summaryByDate.get(date)?.value ?? 0;
     const level = value <= 0 || maxValue <= 0 ? 0 : Math.max(1, Math.ceil((value / maxValue) * 4));
     cells.push({ date, value, level });
     current = current.add(1, 'day');
@@ -404,50 +481,21 @@ export const buildProgressHeatmapCells = (
   const days = HEAT_WINDOW_DAYS[heatWindow];
   const end = today.endOf('day');
   const start = today.subtract(days - 1, 'day');
-  const cells = buildHeatmapCells(records, start, end);
-
-  const projectsByDate = new Map<string, Set<string>>();
-  const statsByDate = new Map<string, {
-    recordCount: number;
-    totalMinutes: number;
-    totalCount: number;
-    totalDays: number;
-  }>();
-  records.forEach((record) => {
-    if (record.deletedAt || !Number.isFinite(record.delta) || record.delta <= 0) return;
-    const set = projectsByDate.get(record.date) ?? new Set<string>();
-    set.add(titlesById?.get(record.taskId) || '项目推进');
-    projectsByDate.set(record.date, set);
-
-    const stat = statsByDate.get(record.date) ?? {
-      recordCount: 0,
-      totalMinutes: 0,
-      totalCount: 0,
-      totalDays: 0,
-    };
-    stat.recordCount += 1;
-    if (record.unitType === 'minute') {
-      stat.totalMinutes += record.delta;
-    } else if (record.unitType === 'day') {
-      stat.totalDays += record.delta;
-    } else {
-      stat.totalCount += record.delta;
-    }
-    statsByDate.set(record.date, stat);
-  });
+  const summaryByDate = aggregateDailyProgressNetByDate(records, titlesById);
+  const cells = buildHeatmapCells(summaryByDate, start, end);
 
   return cells.map((cell) => {
-    const stat = statsByDate.get(cell.date);
+    const summary = summaryByDate.get(cell.date);
     return {
       ...cell,
       label: dayjs(cell.date).format('M月DD日'),
-      projects: cell.value > 0 && projectsByDate.get(cell.date)
-        ? Array.from(projectsByDate.get(cell.date)!).join('、')
+      projects: cell.value > 0 && summary && summary.projects.length > 0
+        ? summary.projects.join('、')
         : '当天未记录推进',
-      recordCount: cell.value > 0 ? (stat?.recordCount ?? 0) : 0,
-      totalMinutes: cell.value > 0 ? (stat?.totalMinutes ?? 0) : 0,
-      totalCount: cell.value > 0 ? (stat?.totalCount ?? 0) : 0,
-      totalDays: cell.value > 0 ? (stat?.totalDays ?? 0) : 0,
+      recordCount: cell.value > 0 ? (summary?.recordCount ?? 0) : 0,
+      totalMinutes: cell.value > 0 ? (summary?.totalMinutes ?? 0) : 0,
+      totalCount: cell.value > 0 ? (summary?.totalCount ?? 0) : 0,
+      totalDays: cell.value > 0 ? (summary?.totalDays ?? 0) : 0,
     };
   });
 };
@@ -1573,12 +1621,13 @@ export const buildStatisticsViewModel = ({
     todayRef,
     new Map(projectTasks.map((task) => [task.id, task.title])),
   );
-  // 「连续保持 N 天」：从全量有效推进记录（delta > 0）按日历日向前统计，独立于热力图展示窗口；
+  // 「连续保持 N 天」：从全量有效推进记录按日净推进 > 0 统计，独立于热力图展示窗口，并与热力图回滚口径一致；
   // 若今天尚未推进则从昨天往前数，避免当天未结束前把连续天数清零。
+  const netProgressByDate = aggregateDailyProgressNetByDate(allProgressRecords);
   const positiveProgressDates = new Set<string>();
-  allProgressRecords.forEach((record) => {
-    if (record.delta > 0 && isValidCalendarDate(record.date)) {
-      positiveProgressDates.add(record.date);
+  netProgressByDate.forEach((summary, date) => {
+    if (summary.value > 0 && isValidCalendarDate(date)) {
+      positiveProgressDates.add(date);
     }
   });
   let heatRecentStreakDays = 0;

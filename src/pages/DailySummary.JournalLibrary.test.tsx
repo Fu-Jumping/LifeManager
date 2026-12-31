@@ -990,4 +990,96 @@ describe('DailySummary journal library integration', () => {
       }));
     });
   });
+
+  it('short-circuits queued journal writes after JOURNAL_CONFLICT and preserves newer edits typed during overwrite-local', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    let resolveFirstSave!: (res: unknown) => void;
+    upsertEntryMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFirstSave = resolve;
+      }),
+    );
+
+    // 1) V1 starts saving (in flight)
+    fireEvent.change(editor, { target: { value: '排队草稿 V1' } });
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+    }, { timeout: 5000 });
+
+    // 2) V2 changes and waits past 400ms debounce so a 2nd write is queued behind V1 in journalSaveQueueRef
+    fireEvent.change(editor, { target: { value: '排队草稿 V2' } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 460));
+    });
+
+    // 3) V1 settles with JOURNAL_CONFLICT -> queued V2 MUST short-circuit without calling upsertEntryMock again
+    await act(async () => {
+      resolveFirstSave({
+        success: false,
+        code: 'JOURNAL_CONFLICT',
+        error: 'conflict',
+        writeConflict: {
+          kind: 'concurrent-edit',
+          date: '2026-03-18',
+          latestContent: '外部修改版本',
+          latestUpdatedAt: '2026-03-18T12:00:05.000Z',
+          latestSha256: 'sha-ext-q',
+          detectedAt: '2026-03-18T12:00:06.000Z',
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('home-journal-conflict-bar')).toBeInTheDocument();
+    expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+
+    // 4) Start overwrite-local, then type V3 while overwrite-local is in flight -> V3 must NOT be lost
+    let resolveOverwrite!: (res: unknown) => void;
+    upsertEntryMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOverwrite = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        success: true,
+        journal: { date: '2026-03-18', lifeLog: '覆盖期间补写的 V3' },
+        journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '覆盖期间补写的 V3' } },
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      });
+
+    fireEvent.click(screen.getByTestId('home-journal-conflict-overwrite'));
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledTimes(2);
+    });
+
+    fireEvent.change(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0], {
+      target: { value: '覆盖期间补写的 V3' },
+    });
+
+    await act(async () => {
+      resolveOverwrite({
+        success: true,
+        journal: { date: '2026-03-18', lifeLog: '排队草稿 V2' },
+        journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '排队草稿 V2' } },
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        date: '2026-03-18',
+        lifeLog: '覆盖期间补写的 V3',
+      }));
+    }, { timeout: 5000 });
+    expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('覆盖期间补写的 V3');
+  });
 });

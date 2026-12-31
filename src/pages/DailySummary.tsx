@@ -330,6 +330,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     conflict: JournalWriteConflict;
   } | null>(null);
   const resolvingJournalConflictRef = useRef(false);
+  const journalConflictEpochByDateRef = useRef<Map<string, number>>(new Map());
+  const savingJournalTemplateRef = useRef(false);
   const prevExternalLeaseBlockedRef = useRef(externalLeaseBlocked);
   const currentDateRef = useRef('');
   const mountedRef = useRef(true);
@@ -344,6 +346,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [waterSaving, setWaterSaving] = useState(false);
   const [exportingDate, setExportingDate] = useState<string | null>(null);
   const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
+  const [exportPreviewDate, setExportPreviewDate] = useState<string | null>(null);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const pendingAlignRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
@@ -508,6 +511,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [currentDate, refreshTemplateStore]);
 
   const handleSaveCurrentJournalAsTemplate = useCallback(async (targetDate?: string) => {
+    if (savingJournalTemplateRef.current) return;
     if (isExternalAgentWriteBlocked()) {
       message.warning({
         key: 'external-agent-write-blocked',
@@ -515,25 +519,31 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       });
       return;
     }
-    const resolvedDate = targetDate ?? currentDate;
-    const rawContent = dataRef.current?.journals[resolvedDate]?.lifeLog ?? '';
-    const contentToSave = rawContent.trim().length > 0
-      ? rawContent
-      : '## {{date}}\n\n### 今日记录\n- \n';
-    const baseCount = templateStore.customTemplates.length + 1;
-    const { store: nextStore, created } = createCustomTemplate(templateStore, {
-      name: `我的记录模板 ${baseCount}`,
-      content: contentToSave,
-    });
-    const ok = await persistTemplateStore(nextStore);
-    if (!ok) {
-      message.error('存为模板失败，请检查是否处于只读模式或重试');
-      return;
+    savingJournalTemplateRef.current = true;
+    try {
+      const resolvedDate = targetDate ?? currentDate;
+      const rawContent = dataRef.current?.journals[resolvedDate]?.lifeLog ?? '';
+      const contentToSave = rawContent.trim().length > 0
+        ? rawContent
+        : '## {{date}}\n\n### 今日记录\n- \n';
+      const baseCount = templateStore.customTemplates.length + 1;
+      const { store: nextStore, created } = createCustomTemplate(templateStore, {
+        name: `我的记录模板 ${baseCount}`,
+        content: contentToSave,
+      });
+      const ok = await persistTemplateStore(nextStore);
+      if (!ok) {
+        message.error('存为模板失败，请检查是否处于只读模式或重试');
+        return;
+      }
+      if (!mountedRef.current) return;
+      setTemplateModalTargetDate(resolvedDate);
+      setTemplateModalInitialActiveId(created.id);
+      setIsTemplateModalVisible(true);
+      message.success(`已存为新模板「${created.name}」`);
+    } finally {
+      savingJournalTemplateRef.current = false;
     }
-    setTemplateModalTargetDate(resolvedDate);
-    setTemplateModalInitialActiveId(created.id);
-    setIsTemplateModalVisible(true);
-    message.success(`已存为新模板「${created.name}」`);
   }, [currentDate, message, persistTemplateStore, templateStore]);
 
   const handleSaveTemplateStore = useCallback(async (nextStore: JournalTemplateStore): Promise<boolean> => {
@@ -598,6 +608,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     journal: DailyJournal,
     options?: { createIfMissing?: boolean; forceOverwrite?: boolean },
   ) => {
+    const capturedConflictEpoch = journalConflictEpochByDateRef.current.get(journal.date) ?? 0;
     inFlightJournalSavesRef.current.set(journal.date, journal);
     const previous = journalSaveQueueRef.current.get(journal.date) ?? Promise.resolve();
 
@@ -607,6 +618,39 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         let saveSucceeded = false;
         let conflicted = false;
         try {
+          if (
+            !options?.forceOverwrite
+            && (journalConflictEpochByDateRef.current.get(journal.date) ?? 0) !== capturedConflictEpoch
+          ) {
+            return {
+              success: false,
+              code: 'JOURNAL_CONFLICT_SUPERSEDED',
+              error: 'Journal write superseded by conflict resolution',
+            };
+          }
+          if (
+            !options?.forceOverwrite
+            && journalWriteConflictRef.current?.date === journal.date
+          ) {
+            conflicted = true;
+            const latestLocalJournal =
+              dataRef.current?.journals[journal.date]?.lifeLog !== undefined
+                ? dataRef.current.journals[journal.date]
+                : journal;
+            saveUnsavedJournalDraft(latestLocalJournal);
+            markRendererDirty('daily-summary-journal', '今日记录');
+            syncJournalWriteConflict({
+              ...journalWriteConflictRef.current,
+              localContent: latestLocalJournal.lifeLog,
+            });
+            return {
+              success: false,
+              code: 'JOURNAL_CONFLICT',
+              error: 'Journal conflict pending resolution',
+              writeConflict: journalWriteConflictRef.current.conflict,
+            };
+          }
+
           const baseline = lastPersistedJournalByDateRef.current[journal.date];
           const shouldAttachOcc = !options?.createIfMissing && !options?.forceOverwrite;
           const result = await upsertJournalEntry({
@@ -1528,6 +1572,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
       try {
         if (choice === 'keep-external') {
+          journalConflictEpochByDateRef.current.set(
+            targetDate,
+            (journalConflictEpochByDateRef.current.get(targetDate) ?? 0) + 1,
+          );
           if (localContent !== current.conflict.latestContent) {
             try {
               await getJournalLibraryAPI().saveConflictBackup?.({
@@ -1551,9 +1599,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             clearTimeout(pendingEntry.timer);
           }
           pendingJournalSaveRef.current.delete(targetDate);
-          syncJournalWriteConflict(null);
           lastPersistedJournalByDateRef.current[targetDate] = nextExternalJournal;
           removeUnsavedJournalDraft(targetDate);
+          if (!mountedRef.current) {
+            journalWriteConflictRef.current = null;
+            clearRendererDirtyIfClean();
+            return;
+          }
+          syncJournalWriteConflict(null);
           patchData((prev) => ({
             ...prev,
             journals: {
@@ -1573,15 +1626,31 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           lifeLog: localContent,
           updatedAt: new Date().toISOString(),
         };
-        syncJournalWriteConflict(null);
         try {
           const res = await persistJournalEntry(overwriteJournal, { forceOverwrite: true });
           if (res?.success) {
+            if (!mountedRef.current) {
+              return;
+            }
+            const latestAfterOverwrite = dataRef.current?.journals[targetDate];
+            if (latestAfterOverwrite && latestAfterOverwrite.lifeLog !== localContent) {
+              scheduleJournalsUpdateRef.current(latestAfterOverwrite);
+            }
             message.success('已用当前草稿覆盖保存，外部旧版已保留在冲突备份中');
           }
         } catch (error) {
           console.error('Failed to overwrite journal conflict:', error);
-          syncJournalWriteConflict(current);
+          if (!mountedRef.current) {
+            return;
+          }
+          const latestLocalContent =
+            dataRef.current?.journals[targetDate]?.lifeLog
+            ?? journalWriteConflictRef.current?.localContent
+            ?? localContent;
+          syncJournalWriteConflict({
+            ...current,
+            localContent: latestLocalContent,
+          });
           message.error('覆盖保存失败，请重试');
         }
       } finally {
@@ -1819,9 +1888,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return waitForExportContainerReady(exportRef, { selector: '#daily-summary-export, [data-testid="daily-summary-export"]' });
   }, []);
 
-  const handleExport = useCallback(async () => {
+  const handleExport = useCallback(async (targetDateOverride?: string) => {
     if (isProcessingRef.current) return;
-    const exportDate = currentDate;
+    const exportDate = targetDateOverride ?? currentDate;
     let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
     isProcessingRef.current = true;
     setExportingDate(exportDate);
@@ -2151,13 +2220,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, []);
 
   const handleExportJournal = useCallback(() => {
+    if (isProcessingRef.current) return;
+    setExportPreviewDate(currentDate);
     setExportPreviewOpen(true);
-  }, []);
+  }, [currentDate]);
 
   const handleConfirmExportSave = useCallback(() => {
+    const targetDate = exportPreviewDate ?? currentDate;
     setExportPreviewOpen(false);
-    void handleExport();
-  }, [handleExport]);
+    setExportPreviewDate(null);
+    void handleExport(targetDate);
+  }, [currentDate, exportPreviewDate, handleExport]);
 
   const templateMenuItems = useMemo(
     () => getOrderedQuickTemplates(templateStore, 0),
@@ -2204,25 +2277,43 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   const exportPreviewSummary = useMemo<HomeExportPreviewSummary | null>(() => {
     if (!exportPreviewOpen || !data) return null;
-    const waterRecord = findWaterRecordForDate(data.waterRecords, currentDate);
+    const previewDate = exportPreviewDate ?? currentDate;
+    const previewTasks = previewDate === currentDate
+      ? displayRegularTasks
+      : [
+          ...data.tasks.filter(
+            (task) =>
+              task.dateMode !== 'recurring'
+              && isRegularTaskVisibleOnDate(task, previewDate),
+          ),
+          ...resolveTasksForDate(data, previewDate),
+        ];
+    const previewFocusMinutes = previewDate === currentDate
+      ? totalFocusTime
+      : sumSafePositive(
+          data.focusLogs
+            .filter((log) => log.date === previewDate && isActiveFocusLog(log))
+            .map((cur) => cur.duration),
+        );
+    const waterRecord = findWaterRecordForDate(data.waterRecords, previewDate);
     const sleepRecord = dedupeSleepRecordsByDate(
       data.sleepRecords.filter((item) => !item.deletedAt),
-    ).find((item) => item.date === currentDate);
+    ).find((item) => item.date === previewDate);
     const isNapOnly = Boolean(sleepRecord && isNapOnlySleepRecord(sleepRecord));
     const sleepMinutes = sleepRecord
       ? (isNapOnly ? resolveTotalNapDurationMinutes(sleepRecord) : resolveNetSleepDurationMinutes(sleepRecord))
       : 0;
-    const journalText = data.journals[currentDate]?.lifeLog ?? '';
+    const journalText = data.journals[previewDate]?.lifeLog ?? '';
     const plainJournal = stripMarkdownToPlainText(journalText);
     const journalChars = countMarkdownVisibleChars(journalText);
     const journalSnippet = plainJournal.length > 140
       ? `${Array.from(plainJournal).slice(0, 140).join('')}…`
       : plainJournal;
     return {
-      date: currentDate,
+      date: previewDate,
       title: '每日总结',
-      focusText: buildHomeDuration(totalFocusTime).text,
-      taskText: `${displayRegularTasks.filter((task) => task.status === 'completed').length}/${displayRegularTasks.length} 项`,
+      focusText: buildHomeDuration(previewFocusMinutes).text,
+      taskText: `${previewTasks.filter((task) => task.status === 'completed').length}/${previewTasks.length} 项`,
       sleepText: sleepMinutes > 0
         ? (isNapOnly ? `午睡 ${buildHomeDuration(sleepMinutes).text}` : buildHomeDuration(sleepMinutes).text)
         : '无记录',
@@ -2231,7 +2322,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       journalChars,
       sectionVisibility,
     };
-  }, [currentDate, data, displayRegularTasks, exportPreviewOpen, sectionVisibility, totalFocusTime]);
+  }, [currentDate, data, displayRegularTasks, exportPreviewDate, exportPreviewOpen, sectionVisibility, totalFocusTime]);
 
   const dailySummaryExportData = useMemo(
     () => (
@@ -2473,7 +2564,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         summary={exportPreviewSummary}
         exporting={Boolean(exportingDate)}
         onConfirmSave={handleConfirmExportSave}
-        onCancel={() => setExportPreviewOpen(false)}
+        onCancel={() => {
+          setExportPreviewOpen(false);
+          setExportPreviewDate(null);
+        }}
       />
 
       {/* Hidden Export Component */}
