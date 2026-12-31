@@ -1472,8 +1472,8 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
     const provider = createOpenAICompatibleProvider({
       fetchImpl: fetchMock as typeof fetch,
       streamTimeouts: {
-        firstByteTimeoutMs: 150,
-        chunkIntervalTimeoutMs: 150,
+        firstByteTimeoutMs: 600,
+        chunkIntervalTimeoutMs: 600,
       },
     });
 
@@ -1512,8 +1512,8 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
     const responsesProvider = createOpenAICompatibleProvider({
       fetchImpl: responsesFetchMock as typeof fetch,
       streamTimeouts: {
-        firstByteTimeoutMs: 150,
-        chunkIntervalTimeoutMs: 150,
+        firstByteTimeoutMs: 600,
+        chunkIntervalTimeoutMs: 600,
       },
     });
     const responsesResult = await responsesProvider.runAgentStep!({

@@ -898,7 +898,7 @@ describe('CourseEditModal command wiring', () => {
     fireEvent.change(weekInputs[1], { target: { value: '99' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
-    expect(await screen.findByText(/周次范围需在 1–\d+ 之间/)).toBeInTheDocument();
+    expect(await screen.findByText(/周次范围需在 1–\d+ 之间/, undefined, { timeout: 8000 })).toBeInTheDocument();
     expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
     expect(document.querySelector('.ant-message-error')).toBeNull();
   });

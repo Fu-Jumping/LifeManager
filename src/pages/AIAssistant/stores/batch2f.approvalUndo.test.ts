@@ -789,6 +789,11 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     });
 
     const sessionStoreStub = {
+      get chatSession() {
+        return makeSessionObj(activeSessionId);
+      },
+      incognito: false,
+      sessions: [makeSessionObj('session-1'), makeSessionObj('session-2')],
       getSnapshot: () => ({
         state: {
           activeSession: null,

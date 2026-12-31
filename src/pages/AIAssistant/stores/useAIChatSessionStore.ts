@@ -519,7 +519,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       workingEntryContext: initialWorkingEntry,
       resolvedActiveDate: resolveWellnessActiveDate(
         activeEntry?.activeDate,
-        formatLogicalDate(new Date(), init.dayStartHour),
+        init.logicalToday || formatLogicalDate(new Date(), init.dayStartHour),
       ),
       reflectionLetters: [],
       streamVersion: 0,

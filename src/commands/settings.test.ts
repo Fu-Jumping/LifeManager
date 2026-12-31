@@ -508,14 +508,14 @@ describe('settings commands', () => {
       expect(reloadedPartial.general.avatar).toBeUndefined();
       expect(reloadedPartial.general.greetings).toEqual({});
 
-      // Full-settings diff path also emits avatar: '' when resetting from populated avatar to undefined
+      // Full-settings diff path also emits avatar: '' when clearing populated avatar
       await commands.saveSettings({
         general: { avatar: 'data:image/png;base64,second-avatar' },
       });
       const currentFull = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
       const resetFull: AppSettings = {
         ...currentFull,
-        general: { ...currentFull.general, avatar: undefined },
+        general: { ...currentFull.general, avatar: '' },
       };
       const clearedFull = await commands.saveSettings(resetFull);
       expect(dbUpdate).toHaveBeenLastCalledWith('settings', {

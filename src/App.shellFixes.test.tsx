@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1224,7 +1224,7 @@ describe('App shell bug fixes', () => {
       expect(alertNode).not.toBeNull();
       expect(alertNode?.parentElement).toBe(document.body);
 
-      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      fireEvent.click(within(alertNode as HTMLElement).getByRole('button', { name: '关闭' }));
       await waitFor(() => {
         expect(screen.queryByText('记忆中心暂时无法显示')).not.toBeInTheDocument();
       });

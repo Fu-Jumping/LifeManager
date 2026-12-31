@@ -109,11 +109,23 @@ describe('occVersionService', () => {
         tasks: [],
         waterRecords: [
           {
+            date: '2026-12-19',
+            goal: 2000,
+            intakes: [
+              {
+                intakeId: 'intake-1',
+                amount: 250,
+                timestamp: '2026-12-19T08:00:00.000Z',
+                updatedAt: '2026-12-19T08:05:00.000Z',
+              },
+            ],
+          },
+          {
             date: '2026-12-20',
             goal: 2000,
             intakes: [
               {
-                id: 'intake-1',
+                intakeId: 'intake-1',
                 amount: 350,
                 timestamp: '2026-12-20T08:00:00.000Z',
                 updatedAt: '2026-12-20T09:15:00.000Z',

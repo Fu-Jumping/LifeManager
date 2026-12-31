@@ -561,7 +561,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const effectiveLabelColumnWidth = clampGanttLabelWidth(labelColumnWidth, viewportWidth);
   const [isResizing, setIsResizing] = useState(false);
-  const hasUserChangedRangeRef = useRef(false);
+  const rangeModeRef = useRef<'auto' | 'today' | 'manual'>('auto');
   const prevFilterFocusKeyRef = useRef(filterFocusKey);
   const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour;
   const startOfWeek = settings?.schedule?.startOfWeek;
@@ -630,12 +630,24 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   useEffect(() => {
     if (filterFocusKey !== prevFilterFocusKeyRef.current) {
       prevFilterFocusKeyRef.current = filterFocusKey;
-      hasUserChangedRangeRef.current = false;
+      rangeModeRef.current = 'auto';
       setStartDate(parseStrictDateInput(initialStartDateKey) ?? todayDate);
       return;
     }
 
-    if (hasUserChangedRangeRef.current || startDate.format('YYYY-MM-DD') === initialStartDateKey) {
+    if (rangeModeRef.current === 'manual') {
+      return;
+    }
+
+    if (rangeModeRef.current === 'today') {
+      const targetTodayStart = getDefaultGanttStartDate(todayDate);
+      if (startDate.format('YYYY-MM-DD') !== targetTodayStart.format('YYYY-MM-DD')) {
+        setStartDate(targetTodayStart);
+      }
+      return;
+    }
+
+    if (startDate.format('YYYY-MM-DD') === initialStartDateKey) {
       return;
     }
 
@@ -643,7 +655,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   }, [filterFocusKey, initialStartDateKey, startDate, todayDate]);
 
   const setUserStartDate = (nextStartDate: dayjs.Dayjs | ((current: dayjs.Dayjs) => dayjs.Dayjs)) => {
-    hasUserChangedRangeRef.current = true;
+    rangeModeRef.current = 'manual';
     setStartDate((current) => (
       typeof nextStartDate === 'function' ? nextStartDate(current) : nextStartDate
     ));
@@ -999,7 +1011,10 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           mode="outlined"
           intent="solid"
           aria-label="今天"
-          onClick={() => setUserStartDate(getDefaultGanttStartDate(todayDate))}
+          onClick={() => {
+            rangeModeRef.current = 'today';
+            setStartDate(getDefaultGanttStartDate(todayDate));
+          }}
         >
           今天
         </DSButton>

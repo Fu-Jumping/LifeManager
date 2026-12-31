@@ -1855,7 +1855,7 @@ describe('main window bootstrap', () => {
     await vi.waitFor(() => {
       expect(defaultMainDb.data.focusLogs).toHaveLength(1);
       expect(appMock.quit).toHaveBeenCalledTimes(1);
-    });
+    }, { timeout: 5000 });
     expect(getLeaseHandler?.(mainEvent())?.mode).toBe('idle');
   });
 

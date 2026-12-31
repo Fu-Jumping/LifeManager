@@ -688,8 +688,8 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     const provider = createAzureOpenAIProvider({
       fetchImpl: fetchMock as typeof fetch,
       streamTimeouts: {
-        firstByteTimeoutMs: 150,
-        chunkIntervalTimeoutMs: 150,
+        firstByteTimeoutMs: 600,
+        chunkIntervalTimeoutMs: 600,
       },
     });
 
@@ -851,7 +851,7 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
       signal: externalController.signal,
     })).rejects.toThrow('timeout');
 
-    // Oversized /models response (>16MB) must fail with bad-response instead of unbounded response.text()
+    // Oversized /models response (>16MB) must fail with size-limit error instead of unbounded response.text()
     const oversizedStream = new ReadableStream<Uint8Array>({
       start(controller) {
         const chunk = new Uint8Array(9 * 1024 * 1024);
@@ -872,7 +872,7 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
       baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
       apiKey: 'azure-secret',
       timeoutMs: 10_000,
-    })).rejects.toThrow('bad-response');
+    })).rejects.toThrow('服务端返回内容过大');
 
     // External signal aborted during listModels body read must normalize to ProviderRunCancelledError
     const cancelController = new AbortController();

@@ -99,7 +99,7 @@ describe('useSettingsAutosave', () => {
     const initialSettings: AppSettings = mergeSettingsWithBase(DEFAULT_SETTINGS, {
       general: {
         avatar: 'data:image/png;base64,custom-avatar',
-        greetings: { morning: '自定义早安', night: '自定义晚安' },
+        greetings: { morning: '自定义早安', evening: '自定义晚安' },
       },
     });
     vi.spyOn(settingsCommands, 'saveSettings').mockImplementation(
@@ -114,7 +114,7 @@ describe('useSettingsAutosave', () => {
     expect(result.current.settings?.general.avatar).toBe('data:image/png;base64,custom-avatar');
     expect(result.current.settings?.general.greetings).toEqual({
       morning: '自定义早安',
-      night: '自定义晚安',
+      evening: '自定义晚安',
     });
 
     act(() => {
