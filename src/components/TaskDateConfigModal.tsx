@@ -115,8 +115,15 @@ function normalizeRecurringByDay(byDay: unknown): number[] {
   return Array.from(
     new Set(
       byDay
-        .map((day) => (day === 7 ? 0 : Number(day)))
-        .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+        .map((day) => {
+          if (typeof day !== 'number' && typeof day !== 'string') return null;
+          if (typeof day === 'string' && day.trim() === '') return null;
+          const parsed = Number(day);
+          if (!Number.isInteger(parsed)) return null;
+          const normalized = parsed === 7 ? 0 : parsed;
+          return normalized >= 0 && normalized <= 6 ? normalized : null;
+        })
+        .filter((day): day is number => day !== null),
     ),
   );
 }

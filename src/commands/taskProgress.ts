@@ -560,7 +560,6 @@ export const createTaskProgressCommands = (
               && isValidCalendarDate(normalizedTask.recurringRule.until)
               && record.effectiveDate > normalizedTask.recurringRule.until
               && record.statusOverride !== 'completed'
-              && record.effectiveDate >= logicalToday
             ) {
               taskOccurrencesChanged = true;
               return {

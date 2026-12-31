@@ -424,7 +424,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         cancelText: '取消',
                         onCancel: () => {
                             if (forceUndoInFlightRef.current) {
-                                return;
+                                return Promise.reject();
                             }
                             conflictConfirmRef.current = null;
                             releaseBusy();
@@ -443,6 +443,12 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                             actionBusyRef.current = true;
                             setActionBusy(true);
                             setActionError(null);
+                            conflictConfirmRef.current?.update?.({
+                                closable: false,
+                                maskClosable: false,
+                                keyboard: false,
+                                cancelButtonProps: { disabled: true },
+                            });
                             try {
                                 const forceResult = await undoReflectionLetterAction(
                                     targetLetter,

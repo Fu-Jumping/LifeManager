@@ -671,14 +671,18 @@ describe('CalendarPage weekly reflection launcher', () => {
     expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeDisabled();
     expect(screen.getByRole('button', { name: '打开手写周回顾' })).toBeDisabled();
 
-    // Start force-undo, then attempt to click Cancel while softDeleteTask is still pending
+    // Start force-undo, then verify confirm cancel is disabled and dialog stays open while softDeleteTask is pending
     const confirmEl = document.querySelector<HTMLElement>('.calendar-paper-confirm')!;
     fireEvent.click(within(confirmEl).getByRole('button', { name: '仍要撤销' }));
     await waitFor(() => {
       expect(softDeleteTaskMock).toHaveBeenCalledWith('task-modified-2', expect.any(String));
     });
 
-    fireEvent.click(within(confirmEl).getByRole('button', { name: /取\s*消/ }));
+    const cancelBtn = within(confirmEl).getByRole('button', { name: /取\s*消/ });
+    expect(cancelBtn).toBeDisabled();
+    fireEvent.click(cancelBtn);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.querySelector('.calendar-paper-confirm')).toBeInTheDocument();
     expect(screen.getByTestId('weekly-reflection-undo-action')).toBeDisabled();
     expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeDisabled();
 

@@ -2304,4 +2304,152 @@ describe('task commands', () => {
     expect(patchProjStatus.task?.title).toBe('项目新标题');
     expect(patchProjStatus.task?.status).toBe('todo');
   });
+
+  it('R4: preserves anchored completed recurring occurrences on edits, blocks uncompleting past until, cleans up past incomplete occurrences on shortened until, and cascades progressRecords cleanup on project conversion', async () => {
+    const recBase: Task = {
+      id: 'rec-anchor',
+      title: '每周例会',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      planDate: '2026-06-01',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 5], until: '2026-06-10' },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const projectTask: Task = {
+      id: 'proj-convert',
+      title: '阅读计划',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let tasks: Task[] = [recBase, projectTask];
+    let occurrences: any[] = [
+      // Completed historical occurrence on Wed (2026-06-03) anchored after byDay changed from [3] to [1, 5]
+      {
+        id: 'rec-anchor:2026-06-03',
+        taskId: 'rec-anchor',
+        occurrenceDate: '2026-06-03',
+        effectiveDate: '2026-06-03',
+        statusOverride: 'completed',
+        createdAt: '2026-06-03T08:00:00.000Z',
+        updatedAt: '2026-06-03T09:00:00.000Z',
+      },
+      // Completed historical occurrence after until (2026-06-12 > 2026-06-10)
+      {
+        id: 'rec-anchor:2026-06-12',
+        taskId: 'rec-anchor',
+        occurrenceDate: '2026-06-12',
+        effectiveDate: '2026-06-12',
+        statusOverride: 'completed',
+        createdAt: '2026-06-12T08:00:00.000Z',
+        updatedAt: '2026-06-12T09:00:00.000Z',
+      },
+      // Past incomplete rescheduled occurrence that exceeds shortened until (2026-06-09 > 2026-06-06 while now is 2026-06-15)
+      {
+        id: 'rec-anchor:2026-06-05',
+        taskId: 'rec-anchor',
+        occurrenceDate: '2026-06-05',
+        effectiveDate: '2026-06-09',
+        statusOverride: 'todo',
+        createdAt: '2026-06-05T08:00:00.000Z',
+        updatedAt: '2026-06-05T09:00:00.000Z',
+      },
+    ];
+    let progressRecords: any[] = [
+      {
+        id: 'pr-1',
+        taskId: 'proj-convert',
+        date: '2026-06-02',
+        unitType: 'count',
+        delta: 3,
+        createdAt: '2026-06-02T08:00:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          progressRecords,
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => {
+          if (key === 'taskOccurrences') return occurrences;
+          if (key === 'progressRecords') return progressRecords;
+          return [];
+        },
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          if (key === 'progressRecords') progressRecords = value as any[];
+          return { tasks, taskOccurrences: occurrences, progressRecords };
+        },
+      } as any,
+    });
+
+    // 1. Editing title on anchored completed occurrence keeps effectiveDate='2026-06-03' so it does not vanish
+    const editedAnchored = await commands.updateTaskFields(
+      'rec-anchor:2026-06-03',
+      { title: '每周例会（已完成修订）' },
+      '2026-06-15T08:00:00.000Z',
+    );
+    expect(editedAnchored.changed).toBe(true);
+    expect(occurrences.find((r) => r.id === 'rec-anchor:2026-06-03')?.effectiveDate).toBe('2026-06-03');
+    expect(editedAnchored.task?.title).toBe('每周例会（已完成修订）');
+
+    // 2. Uncompleting a completed occurrence past until is rejected cleanly across setTaskCompleted & patchTask
+    await expect(
+      commands.setTaskCompleted('rec-anchor:2026-06-12', false, '2026-06-15T08:01:00.000Z'),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+    await expect(
+      commands.patchTask(
+        'rec-anchor:2026-06-12',
+        (latest) => ({ ...latest, status: 'todo' }),
+        '2026-06-15T08:02:00.000Z',
+      ),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+
+    // 3. Shortening until to 2026-06-06 soft-deletes past incomplete occurrence (2026-06-09) while keeping completed (2026-06-12)
+    await commands.saveTask(
+      {
+        ...recBase,
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 5], until: '2026-06-06' },
+      },
+      '2026-06-15T08:05:00.000Z',
+    );
+    expect(occurrences.find((r) => r.id === 'rec-anchor:2026-06-05')?.deletedAt).toBe('2026-06-15T08:05:00.000Z');
+    expect(occurrences.find((r) => r.id === 'rec-anchor:2026-06-12')?.deletedAt).toBeUndefined();
+
+    // 4. Converting project task back to normal single task soft-deletes orphaned progressRecords
+    await commands.saveTask(
+      {
+        ...projectTask,
+        dateMode: 'single',
+        planDate: '2026-06-15',
+        startDate: '2026-06-15',
+        progressConfig: undefined,
+        projectMeta: undefined,
+      },
+      '2026-06-15T08:10:00.000Z',
+    );
+    expect(progressRecords[0].deletedAt).toBe('2026-06-15T08:10:00.000Z');
+  });
 });

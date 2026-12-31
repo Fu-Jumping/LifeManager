@@ -198,6 +198,18 @@ export interface ResolveCourseSessionsForDateParams {
   includeCancelled?: boolean;
 }
 
+const pickNonEmptyText = (...values: Array<string | null | undefined>): string => {
+  for (const value of values) {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return '';
+};
+
 const resolveSemesterWeekNumForDate = (
   dateStr: string,
   semester: Semester | null | undefined,
@@ -281,9 +293,9 @@ export const resolveCourseSessionsForWeek = (
               schedule,
               dateStr,
               originalDate: dateStr,
-              startTime: resolved.modify?.newStartTime || schedule.startTime,
-              endTime: resolved.modify?.newEndTime || schedule.endTime,
-              location: resolved.modify?.newLocation || resolved.note?.newLocation || schedule.location || course.defaultLocation || '',
+              startTime: pickNonEmptyText(resolved.modify?.newStartTime, schedule.startTime),
+              endTime: pickNonEmptyText(resolved.modify?.newEndTime, schedule.endTime),
+              location: pickNonEmptyText(resolved.modify?.newLocation, resolved.note?.newLocation, schedule.location, course.defaultLocation),
               modifyException: resolved.modify,
               noteException: resolved.note,
               cancelException: resolved.cancel,
@@ -304,9 +316,9 @@ export const resolveCourseSessionsForWeek = (
           schedule,
           dateStr,
           originalDate: dateStr,
-          startTime: modify?.newStartTime || schedule.startTime,
-          endTime: modify?.newEndTime || schedule.endTime,
-          location: modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '',
+          startTime: pickNonEmptyText(modify?.newStartTime, schedule.startTime),
+          endTime: pickNonEmptyText(modify?.newEndTime, schedule.endTime),
+          location: pickNonEmptyText(modify?.newLocation, note?.newLocation, schedule.location, course.defaultLocation),
           modifyException: modify,
           noteException: note,
           isRescheduledIn: false,
@@ -332,9 +344,11 @@ export const resolveCourseSessionsForWeek = (
     const targetSemester = semesterParam !== undefined
       ? semesterParam
       : (resolveSemesterForDate(semesters, ex.newDate, startOfWeek) ?? null);
-    const origSemester = semesters && isValidCalendarDate(ex.originalDate)
-      ? (resolveSemesterForDate(semesters, ex.originalDate, startOfWeek) ?? null)
-      : targetSemester;
+    const origSemester = semesterParam === null
+      ? null
+      : (semesters && isValidCalendarDate(ex.originalDate)
+        ? (resolveSemesterForDate(semesters, ex.originalDate, startOfWeek) ?? null)
+        : targetSemester);
     let course = activeCourseById.get(ex.courseId);
     if (!course) {
       const candidate = courses.find((item) => item.id === ex.courseId);
@@ -369,9 +383,9 @@ export const resolveCourseSessionsForWeek = (
       const syntheticSchedule: CourseSchedule = {
         id: `exception-slot-${ex.id}`,
         dayOfWeek: targetWeekday,
-        startTime: ex.originalStartTime || ex.newStartTime || '08:00',
-        endTime: ex.newEndTime || '09:30',
-        location: ex.newLocation || course.defaultLocation || '',
+        startTime: pickNonEmptyText(ex.originalStartTime, ex.newStartTime, '08:00'),
+        endTime: pickNonEmptyText(ex.newEndTime, '09:30'),
+        location: pickNonEmptyText(ex.newLocation, course.defaultLocation),
         weekType: 'all',
         startWeek: 1,
         endWeek: normalizeSemesterTotalWeeks((origSemester ?? targetSemester)?.totalWeeks),
@@ -381,9 +395,9 @@ export const resolveCourseSessionsForWeek = (
         schedule: syntheticSchedule,
         dateStr: ex.newDate,
         originalDate: ex.originalDate,
-        startTime: ex.newStartTime || syntheticSchedule.startTime,
-        endTime: ex.newEndTime || syntheticSchedule.endTime,
-        location: ex.newLocation || resolvedFallback.note?.newLocation || course.defaultLocation || '',
+        startTime: pickNonEmptyText(ex.newStartTime, syntheticSchedule.startTime),
+        endTime: pickNonEmptyText(ex.newEndTime, syntheticSchedule.endTime),
+        location: pickNonEmptyText(ex.newLocation, resolvedFallback.note?.newLocation, course.defaultLocation),
         modifyException: ex,
         noteException: resolvedFallback.note,
         isRescheduledIn: true,
@@ -432,9 +446,9 @@ export const resolveCourseSessionsForWeek = (
         schedule: matchedSlot,
         dateStr: ex.newDate,
         originalDate: ex.originalDate,
-        startTime: ex.newStartTime || matchedSlot.startTime,
-        endTime: ex.newEndTime || matchedSlot.endTime,
-        location: ex.newLocation || resolvedSlot.note?.newLocation || matchedSlot.location || course.defaultLocation || '',
+        startTime: pickNonEmptyText(ex.newStartTime, matchedSlot.startTime),
+        endTime: pickNonEmptyText(ex.newEndTime, matchedSlot.endTime),
+        location: pickNonEmptyText(ex.newLocation, resolvedSlot.note?.newLocation, matchedSlot.location, course.defaultLocation),
         modifyException: ex,
         noteException: resolvedSlot.note,
         isRescheduledIn: true,

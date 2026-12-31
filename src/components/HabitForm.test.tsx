@@ -490,4 +490,46 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
       );
     });
   });
+
+  it('R4: ignores null/empty/boolean garbage in weekly frequency.days instead of coercing to Sunday/Monday', async () => {
+    const onSave = vi.fn(async () => undefined);
+    const { rerender } = render(
+      <AntdApp>
+        <HabitForm
+          visible={false}
+          onCancel={vi.fn()}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+        />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible
+          onCancel={vi.fn()}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+          initialValues={{
+            id: 'h-garbage-days',
+            title: '周二习惯',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'weekly', days: [null, '', false, true, 2] as any },
+            archived: false,
+            createdAt: '2026-05-01T00:00:00.000Z',
+          }}
+        />
+      </AntdApp>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          frequency: { type: 'weekly', days: [2], interval: undefined },
+        }),
+      );
+    });
+  });
 });

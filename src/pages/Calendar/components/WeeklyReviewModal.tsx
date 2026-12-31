@@ -948,7 +948,71 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         if (dirtyConfirmOpenRef.current) return;
         const originStartStr = currentStartStrRef.current;
         dirtyConfirmOpenRef.current = true;
-        const confirmModal = modal.confirm({
+        let confirmModal: ReturnType<typeof modal.confirm> | null = null;
+        const renderFooter = (isSaving: boolean) => (
+            <Space>
+                <DSButton
+                    mode="outlined"
+                    disabled={isSaving}
+                    onClick={() => {
+                        if (savingRef.current) return;
+                        closeDirtyConfirm();
+                    }}
+                >
+                    继续编辑
+                </DSButton>
+                <DSButton
+                    intent="danger"
+                    mode="outlined"
+                    disabled={isSaving}
+                    onClick={() => {
+                        if (savingRef.current) return;
+                        closeDirtyConfirm();
+                        resetDraftState();
+                        setCurrentViewStart(nextViewStart);
+                    }}
+                >
+                    直接切换
+                </DSButton>
+                <DSButton
+                    loading={isSaving}
+                    disabled={isSaving}
+                    onClick={async () => {
+                        if (savingRef.current) return;
+                        confirmModal?.update?.({
+                            closable: false,
+                            maskClosable: false,
+                            keyboard: false,
+                            footer: renderFooter(true),
+                        });
+                        let switched = false;
+                        try {
+                            const saved = await handleSave();
+                            if (saved && mountedRef.current && visibleRef.current && currentStartStrRef.current === originStartStr) {
+                                switched = true;
+                                closeDirtyConfirm();
+                                resetDraftState();
+                                setCurrentViewStart(nextViewStart);
+                            }
+                        } catch {
+                            // handleSave 已提示错误，保留确认弹窗供重试或取消
+                        } finally {
+                            if (!switched && mountedRef.current && dirtyConfirmRef.current === confirmModal) {
+                                confirmModal?.update?.({
+                                    closable: true,
+                                    maskClosable: true,
+                                    keyboard: true,
+                                    footer: renderFooter(false),
+                                });
+                            }
+                        }
+                    }}
+                >
+                    保存并切换
+                </DSButton>
+            </Space>
+        );
+        confirmModal = modal.confirm({
             title: '未保存的内容',
             content: '您有未保存的复盘或下周计划补充内容，是否保存后再切换周次？',
             closable: true,
@@ -957,55 +1021,16 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             rootClassName: 'calendar-paper-confirm-root',
             className: 'calendar-paper-confirm',
             onCancel: () => {
-                if (savingRef.current) return;
+                if (savingRef.current) return Promise.reject();
                 closeDirtyConfirm();
             },
             afterClose: () => {
-                dirtyConfirmRef.current = null;
-                dirtyConfirmOpenRef.current = false;
+                if (dirtyConfirmRef.current === confirmModal) {
+                    dirtyConfirmRef.current = null;
+                    dirtyConfirmOpenRef.current = false;
+                }
             },
-            footer: (
-                <Space>
-                    <DSButton
-                        mode="outlined"
-                        onClick={() => {
-                            if (savingRef.current) return;
-                            closeDirtyConfirm();
-                        }}
-                    >
-                        继续编辑
-                    </DSButton>
-                    <DSButton
-                        intent="danger"
-                        mode="outlined"
-                        onClick={() => {
-                            if (savingRef.current) return;
-                            closeDirtyConfirm();
-                            resetDraftState();
-                            setCurrentViewStart(nextViewStart);
-                        }}
-                    >
-                        直接切换
-                    </DSButton>
-                    <DSButton
-                        onClick={async () => {
-                            if (savingRef.current) return;
-                            try {
-                                const saved = await handleSave();
-                                if (saved && mountedRef.current && visibleRef.current && currentStartStrRef.current === originStartStr) {
-                                    closeDirtyConfirm();
-                                    resetDraftState();
-                                    setCurrentViewStart(nextViewStart);
-                                }
-                            } catch {
-                                // handleSave 已提示错误，保留确认弹窗供重试或取消
-                            }
-                        }}
-                    >
-                        保存并切换
-                    </DSButton>
-                </Space>
-            ),
+            footer: renderFooter(false),
         });
         dirtyConfirmRef.current = confirmModal;
     };
@@ -1017,7 +1042,69 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             if (dirtyConfirmOpenRef.current) return false;
             const originStartStr = currentStartStrRef.current;
             dirtyConfirmOpenRef.current = true;
-            const confirmModal = modal.confirm({
+            let confirmModal: ReturnType<typeof modal.confirm> | null = null;
+            const renderFooter = (isSaving: boolean) => (
+                <Space>
+                    <DSButton
+                        mode="outlined"
+                        disabled={isSaving}
+                        onClick={() => {
+                            if (savingRef.current) return;
+                            closeDirtyConfirm();
+                        }}
+                    >
+                        继续编辑
+                    </DSButton>
+                    <DSButton
+                        intent="danger"
+                        mode="outlined"
+                        disabled={isSaving}
+                        onClick={() => {
+                            if (savingRef.current) return;
+                            closeDirtyConfirm();
+                            onCancel();
+                        }}
+                    >
+                        直接关闭
+                    </DSButton>
+                    <DSButton
+                        loading={isSaving}
+                        disabled={isSaving}
+                        onClick={async () => {
+                            if (savingRef.current) return;
+                            confirmModal?.update?.({
+                                closable: false,
+                                maskClosable: false,
+                                keyboard: false,
+                                footer: renderFooter(true),
+                            });
+                            let closed = false;
+                            try {
+                                const saved = await handleSave();
+                                if (saved && mountedRef.current && visibleRef.current && currentStartStrRef.current === originStartStr) {
+                                    closed = true;
+                                    closeDirtyConfirm();
+                                    onCancel();
+                                }
+                            } catch {
+                                // handleSave 已提示错误，保留确认弹窗供重试或取消
+                            } finally {
+                                if (!closed && mountedRef.current && dirtyConfirmRef.current === confirmModal) {
+                                    confirmModal?.update?.({
+                                        closable: true,
+                                        maskClosable: true,
+                                        keyboard: true,
+                                        footer: renderFooter(false),
+                                    });
+                                }
+                            }
+                        }}
+                    >
+                        保存并关闭
+                    </DSButton>
+                </Space>
+            );
+            confirmModal = modal.confirm({
                 title: '未保存的内容',
                 content: '您有未保存的复盘或下周计划补充内容，是否保存？',
                 closable: true,
@@ -1026,53 +1113,16 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 rootClassName: 'calendar-paper-confirm-root',
                 className: 'calendar-paper-confirm',
                 onCancel: () => {
-                    if (savingRef.current) return;
+                    if (savingRef.current) return Promise.reject();
                     closeDirtyConfirm();
                 },
                 afterClose: () => {
-                    dirtyConfirmRef.current = null;
-                    dirtyConfirmOpenRef.current = false;
+                    if (dirtyConfirmRef.current === confirmModal) {
+                        dirtyConfirmRef.current = null;
+                        dirtyConfirmOpenRef.current = false;
+                    }
                 },
-                footer: (
-                    <Space>
-                        <DSButton
-                            mode="outlined"
-                            onClick={() => {
-                                if (savingRef.current) return;
-                                closeDirtyConfirm();
-                            }}
-                        >
-                            继续编辑
-                        </DSButton>
-                        <DSButton
-                            intent="danger"
-                            mode="outlined"
-                            onClick={() => {
-                                if (savingRef.current) return;
-                                closeDirtyConfirm();
-                                onCancel();
-                            }}
-                        >
-                            直接关闭
-                        </DSButton>
-                        <DSButton
-                            onClick={async () => {
-                                if (savingRef.current) return;
-                                try {
-                                    const saved = await handleSave();
-                                    if (saved && mountedRef.current && visibleRef.current && currentStartStrRef.current === originStartStr) {
-                                        closeDirtyConfirm();
-                                        onCancel();
-                                    }
-                                } catch {
-                                    // handleSave 已提示错误，保留确认弹窗供重试或取消
-                                }
-                            }}
-                        >
-                            保存并关闭
-                        </DSButton>
-                    </Space>
-                ),
+                footer: renderFooter(false),
             });
             dirtyConfirmRef.current = confirmModal;
             return false;
@@ -1413,7 +1463,6 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const planSummary = latestPlanDocument
                 ? `下周计划已整理 ${nextWeekTasks.length} 项任务`
                 : '下周计划暂为空';
-            launched = true;
             onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
                 activeDate: startStr,
                 contextSummary: `周回顾周期：${startStr} 至 ${endStr}；本周专注 ${formattedFocusTime}，任务完成率 ${stats.completionRate}%（${stats.completedTasks}/${stats.totalTasks}），习惯打卡 ${stats.habitCount} 次；${reviewSummary}；${planSummary}`,
@@ -1422,6 +1471,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 },
             }));
             onCancel();
+            launched = true;
         } finally {
             if (!launched) {
                 launchingAiRef.current = false;

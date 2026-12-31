@@ -10,9 +10,14 @@ import {
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../../../utils/logicalDate';
+import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 
 export const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
+
+const VALID_TASK_STATUSES = new Set<string>(Object.keys(TASK_STATUSES));
+const VALID_TASK_SCENES = new Set<string>(Object.keys(TASK_SCENES));
+const VALID_TASK_QUADRANTS = new Set<string>(Object.keys(TASK_QUADRANTS));
 
 const RECURRING_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
 
@@ -300,13 +305,19 @@ export function useTaskManagerActions({
 
     try {
       if (kanbanGroupBy === 'scene') {
+        if (destination.droppableId !== 'other' && !VALID_TASK_SCENES.has(destination.droppableId)) {
+          return;
+        }
         const nextScene: TaskScene | undefined =
           destination.droppableId === 'other'
             ? undefined
             : (destination.droppableId as TaskScene);
         if (targetTask.occurrenceMeta) {
-          await patchTask(targetTask.id, (latest) => ({ ...latest, scene: nextScene }));
+          const patchResult = await patchTask(targetTask.id, (latest) => ({ ...latest, scene: nextScene }));
           await onRefreshData?.();
+          if (patchResult?.changed === false && !patchResult.task) {
+            onWarning?.('该重复日程已失效或已被跳过');
+          }
           return;
         }
         if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
@@ -320,6 +331,9 @@ export function useTaskManagerActions({
         return;
       }
 
+      if (!VALID_TASK_STATUSES.has(destination.droppableId)) {
+        return;
+      }
       const today = resolveToday();
       const newStatus = destination.droppableId as TaskStatus;
 
@@ -376,8 +390,11 @@ export function useTaskManagerActions({
       }
 
       if (targetTask.occurrenceMeta) {
-        await patchTask(targetTask.id, (latest) => ({ ...latest, status: newStatus }));
+        const patchResult = await patchTask(targetTask.id, (latest) => ({ ...latest, status: newStatus }));
         await onRefreshData?.();
+        if (patchResult?.changed === false && !patchResult.task) {
+          onWarning?.('该重复日程已失效或已被跳过');
+        }
         return;
       }
 
@@ -402,6 +419,9 @@ export function useTaskManagerActions({
       return;
     }
 
+    if (!VALID_TASK_QUADRANTS.has(destination.droppableId)) {
+      return;
+    }
     const newQuadrant = destination.droppableId as TaskQuadrant;
     const targetTask = findTargetTask(draggableId);
     if (!targetTask || updatingTaskIdsRef.current.has(draggableId)) return;
@@ -409,8 +429,11 @@ export function useTaskManagerActions({
 
     try {
       if (targetTask.occurrenceMeta) {
-        await patchTask(targetTask.id, (latest) => ({ ...latest, quadrant: newQuadrant }));
+        const patchResult = await patchTask(targetTask.id, (latest) => ({ ...latest, quadrant: newQuadrant }));
         await onRefreshData?.();
+        if (patchResult?.changed === false && !patchResult.task) {
+          onWarning?.('该重复日程已失效或已被跳过');
+        }
         return;
       }
 

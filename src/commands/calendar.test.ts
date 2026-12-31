@@ -527,4 +527,115 @@ describe('calendar commands', () => {
     expect(updated.course.name).toBe('高等代数');
     expect(state.courses[0]?.name).toBe('高等代数');
   });
+
+  it('R4: cascades softDeleteSemester to semester courses & exceptions, cascades softDeleteCourse to exceptions, and rejects orphan saves', async () => {
+    const sem1: Semester = {
+      id: 'sem-cascade-1',
+      name: '2026 春',
+      startDate: '2026-03-02',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const sem2: Semester = {
+      id: 'sem-cascade-2',
+      name: '2026 秋',
+      startDate: '2026-09-07',
+      totalWeeks: 16,
+      isCurrent: false,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const c1: Course = {
+      id: 'course-sem1',
+      name: '春季高数',
+      color: '#1677ff',
+      semesterId: 'sem-cascade-1',
+      schedule: [{ id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 16 }],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const c2: Course = {
+      id: 'course-sem2',
+      name: '秋季物理',
+      color: '#10b981',
+      semesterId: 'sem-cascade-2',
+      schedule: [{ id: 's2', dayOfWeek: 2, startTime: '10:00', endTime: '11:40', weekType: 'all', startWeek: 1, endWeek: 16 }],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const ex1: CourseException = {
+      id: 'ex-sem1',
+      courseId: 'course-sem1',
+      originalDate: '2026-03-09',
+      type: 'cancel',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const ex2: CourseException = {
+      id: 'ex-sem2',
+      courseId: 'course-sem2',
+      originalDate: '2026-09-08',
+      type: 'note',
+      note: '带教材',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [c1, c2],
+      courseExceptions: [ex1, ex2],
+      semesters: [sem1, sem2],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+
+    // 1. Deleting sem-cascade-1 cascades soft-delete to c1 & ex1 without touching sem2/c2/ex2
+    const delSemAt = '2026-04-01T08:00:00.000Z';
+    const semRes = await commands.softDeleteSemester('sem-cascade-1', delSemAt);
+    expect(semRes.changed).toBe(true);
+    expect(state.courses.find((c) => c.id === 'course-sem1')?.deletedAt).toBe(delSemAt);
+    expect(state.courseExceptions.find((e) => e.id === 'ex-sem1')?.deletedAt).toBe(delSemAt);
+    expect(state.courses.find((c) => c.id === 'course-sem2')?.deletedAt).toBeNull();
+    expect(state.courseExceptions.find((e) => e.id === 'ex-sem2')?.deletedAt).toBeNull();
+
+    // 2. Saving a course bound to soft-deleted semester is rejected
+    await expect(
+      commands.saveCourse({
+        ...c1,
+        id: 'course-orphan',
+        deletedAt: null,
+      }),
+    ).rejects.toThrow('所属学期已被删除');
+
+    // 3. Adding an active exception to a soft-deleted course or with invalid date is rejected
+    await expect(
+      commands.saveCourseException({
+        id: 'ex-orphan',
+        courseId: 'course-sem1',
+        originalDate: '2026-03-16',
+        type: 'cancel',
+      }),
+    ).rejects.toThrow('该课程已被删除');
+    await expect(
+      commands.saveCourseException({
+        id: 'ex-bad-date',
+        courseId: 'course-sem2',
+        originalDate: '2026-02-31',
+        type: 'cancel',
+      }),
+    ).rejects.toThrow('调课原日期格式无效');
+
+    // 4. softDeleteCourse cascades soft-delete to course's active exceptions
+    const delCourseAt = '2026-04-02T08:00:00.000Z';
+    const delCourseRes = await commands.softDeleteCourse('course-sem2', delCourseAt);
+    expect(delCourseRes.changed).toBe(true);
+    expect(state.courseExceptions.find((e) => e.id === 'ex-sem2')?.deletedAt).toBe(delCourseAt);
+  });
 });

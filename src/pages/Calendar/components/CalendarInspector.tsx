@@ -171,6 +171,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [timeEditError, setTimeEditError] = useState<string | null>(null);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const savingScheduleRef = useRef(false);
+  const scheduleSaveSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const courseNoteId = useId();
   const skipTitleBlurRef = useRef(false);
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
@@ -526,6 +528,16 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   }, [course?.id, course?.note]);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scheduleSaveSeqRef.current += 1;
+      savingScheduleRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    scheduleSaveSeqRef.current += 1;
     setTaskTitle(task?.title ?? '');
     setEditingField(null);
     setTimeEditError(null);
@@ -833,17 +845,20 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         return;
       }
       if (!onTaskDateTimeUpdate || savingScheduleRef.current) return;
+      const saveSeq = ++scheduleSaveSeqRef.current;
       savingScheduleRef.current = true;
       setSavingSchedule(true);
       try {
         const res = await onTaskDateTimeUpdate(task, { date: dateDraft });
-        if (res !== false) {
+        if (res !== false && mountedRef.current && saveSeq === scheduleSaveSeqRef.current) {
           setEditingField(null);
           setTimeEditError(null);
         }
       } finally {
-        savingScheduleRef.current = false;
-        setSavingSchedule(false);
+        if (mountedRef.current && saveSeq === scheduleSaveSeqRef.current) {
+          savingScheduleRef.current = false;
+          setSavingSchedule(false);
+        }
       }
     };
 
@@ -866,6 +881,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         return;
       }
       if (!onTaskDateTimeUpdate || savingScheduleRef.current) return;
+      const saveSeq = ++scheduleSaveSeqRef.current;
       savingScheduleRef.current = true;
       setSavingSchedule(true);
       try {
@@ -874,13 +890,15 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           startTime: startTimeDraft,
           endTime: endTimeDraft,
         });
-        if (res !== false) {
+        if (res !== false && mountedRef.current && saveSeq === scheduleSaveSeqRef.current) {
           setEditingField(null);
           setTimeEditError(null);
         }
       } finally {
-        savingScheduleRef.current = false;
-        setSavingSchedule(false);
+        if (mountedRef.current && saveSeq === scheduleSaveSeqRef.current) {
+          savingScheduleRef.current = false;
+          setSavingSchedule(false);
+        }
       }
     };
     const sceneChips: Array<{ key: TaskScene; layer: CalendarLayerKey; label: string }> = [

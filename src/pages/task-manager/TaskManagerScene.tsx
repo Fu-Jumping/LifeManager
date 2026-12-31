@@ -233,7 +233,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   const dateSortDirection = viewState.dateSortDirection ?? 'ascend';
 
   const ganttRecurringTemplates = useMemo(() => {
-    if (viewState.objectTypeFilter === 'project') {
+    if (viewState.objectTypeFilter === 'project' || viewState.objectTypeFilter === 'task') {
       return [];
     }
     const seen = new Set<string>();

@@ -389,4 +389,67 @@ describe('courseScheduleProjection', () => {
     });
     expect(strictOverrideSessions).toHaveLength(0);
   });
+
+  it('honors explicit semester: null for rescheduled-in sessions even when semesters is passed, and trims whitespace-only exception overrides', () => {
+    const sem: Semester = {
+      id: 'sem-1',
+      name: '2026 春',
+      startDate: '2026-03-02',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const oddOnlyCourse = makeCourse({
+      id: 'c-odd',
+      name: '单周实验',
+      semesterId: 'sem-1',
+      defaultLocation: '默认教室A101',
+      schedule: [
+        {
+          id: 's-odd',
+          dayOfWeek: 1,
+          startTime: '08:00',
+          endTime: '09:40',
+          location: '常规实验室B201',
+          weekType: 'odd',
+          startWeek: 1,
+          endWeek: 16,
+        },
+      ],
+    });
+    // 2026-03-09 is Week 2 (even week in sem-1); under forced no-semester view (semester: null),
+    // rescheduled-in sessions must also ignore semester odd/even filtering, and whitespace overrides fall back cleanly.
+    const movedWithWhitespace = makeException({
+      id: 'ex-ws',
+      courseId: 'c-odd',
+      originalDate: '2026-03-09',
+      originalStartTime: '08:00',
+      type: 'modify',
+      newDate: '2026-03-10',
+      newStartTime: '   ',
+      newEndTime: '   ',
+      newLocation: '   ',
+    });
+
+    const sessions = resolveCourseSessionsForWeek({
+      courses: [oddOnlyCourse],
+      weekDates: ['2026-03-09', '2026-03-10', '2026-03-11', '2026-03-12', '2026-03-13', '2026-03-14', '2026-03-15'],
+      courseExceptions: [movedWithWhitespace],
+      semester: null,
+      semesters: [sem],
+      startOfWeek: 1,
+    });
+
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({
+      dateStr: '2026-03-10',
+      originalDate: '2026-03-09',
+      startTime: '08:00',
+      endTime: '09:40',
+      location: '常规实验室B201',
+      isRescheduledIn: true,
+    });
+  });
 });

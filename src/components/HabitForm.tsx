@@ -56,6 +56,19 @@ const PRESET_COLORS = [
     { color: '#fa8c16', name: '落日橙' },
 ];
 
+const parseStrictFrequencyDay = (
+    day: unknown,
+    options: { allowSevenAsZero?: boolean; min: number; max: number },
+): number | null => {
+    if (typeof day !== 'number' && typeof day !== 'string') return null;
+    if (typeof day === 'string' && day.trim() === '') return null;
+    const parsed = Number(day);
+    if (!Number.isInteger(parsed)) return null;
+    const normalized = options.allowSevenAsZero && parsed === 7 ? 0 : parsed;
+    if (normalized < options.min || normalized > options.max) return null;
+    return normalized;
+};
+
 const normalizeHabitFrequencyDays = (
     frequencyType: Habit['frequency']['type'] | undefined,
     days: unknown,
@@ -65,8 +78,8 @@ const normalizeHabitFrequencyDays = (
         const normalized = Array.from(
             new Set(
                 days
-                    .map((day) => (day === 7 ? 0 : Number(day)))
-                    .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+                    .map((day) => parseStrictFrequencyDay(day, { allowSevenAsZero: true, min: 0, max: 6 }))
+                    .filter((day): day is number => day !== null),
             ),
         ).sort((a, b) => a - b);
         return normalized.length > 0 ? normalized : undefined;
@@ -75,8 +88,8 @@ const normalizeHabitFrequencyDays = (
         const normalized = Array.from(
             new Set(
                 days
-                    .map((day) => Number(day))
-                    .filter((day) => Number.isInteger(day) && day >= 1 && day <= 31),
+                    .map((day) => parseStrictFrequencyDay(day, { min: 1, max: 31 }))
+                    .filter((day): day is number => day !== null),
             ),
         ).sort((a, b) => a - b);
         return normalized.length > 0 ? normalized : undefined;

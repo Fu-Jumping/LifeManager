@@ -1013,4 +1013,62 @@ describe('WeeklyReviewModal sync semantics', () => {
       expect(screen.getByTestId('weekly-review-editor')).not.toHaveValue('Week A discarded draft');
     });
   });
+
+  it('R4: locks dirty-confirm modal controls and prevents dismissal while save-and-switch is in flight', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValue(baseDb);
+    let resolveSave!: (val: any) => void;
+    saveWeeklyReviewMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    fireEvent.change(editor, { target: { value: 'In-flight dirty draft' } });
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+
+    const saveAndSwitchBtn = await screen.findByRole('button', { name: '保存并切换' });
+    fireEvent.click(saveAndSwitchBtn);
+
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('button', { name: '继续编辑' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '直接切换' })).toBeDisabled();
+    expect(document.querySelector('.calendar-paper-confirm')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSave({
+        review: {
+          id: 'review-saved-switch',
+          startDate: '2026-03-09',
+          endDate: '2026-03-15',
+          content: 'In-flight dirty draft',
+          nextWeekPlan: '',
+          createdAt: '2026-03-15T10:00:00.000Z',
+          updatedAt: '2026-03-15T10:00:00.000Z',
+          deletedAt: null,
+        },
+        reviews: [],
+        created: true,
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.calendar-paper-confirm')).not.toBeInTheDocument();
+    });
+  });
 });

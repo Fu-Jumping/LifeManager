@@ -760,12 +760,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskRename = async (task: Task, title: string) => {
     try {
-      if (isRecurringTaskRef(task)) {
-        await patchTask(task.id, (latest) => ({ ...latest, title, updatedAt: new Date().toISOString() }));
-      } else {
-        await updateTaskFields(task.id, { title });
-      }
+      const result = isRecurringTaskRef(task)
+        ? await patchTask(task.id, (latest) => ({ ...latest, title, updatedAt: new Date().toISOString() }))
+        : await updateTaskFields(task.id, { title });
       await fetchData();
+      if (result?.changed === false) {
+        if (!result.task) {
+          message.warning('该日程已不存在或已被跳过');
+        }
+        return;
+      }
       showToast('已更新日程标题');
     } catch (error) {
       console.error(error);
@@ -775,12 +779,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskSceneChange = async (task: Task, scene: NonNullable<Task['scene']>) => {
     try {
-      if (isRecurringTaskRef(task)) {
-        await patchTask(task.id, (latest) => ({ ...latest, scene, updatedAt: new Date().toISOString() }));
-      } else {
-        await updateTaskFields(task.id, { scene });
-      }
+      const result = isRecurringTaskRef(task)
+        ? await patchTask(task.id, (latest) => ({ ...latest, scene, updatedAt: new Date().toISOString() }))
+        : await updateTaskFields(task.id, { scene });
       await fetchData();
+      if (result?.changed === false) {
+        if (!result.task) {
+          message.warning('该日程已不存在或已被跳过');
+        }
+        return;
+      }
       showToast('已更新任务分类');
     } catch (error) {
       console.error(error);
@@ -793,13 +801,19 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       task.occurrenceMeta || task.dateMode === 'recurring' || task.dateMode === 'progress',
     );
     try {
-      await patchTask(task.id, (latest) => ({
+      const result = await patchTask(task.id, (latest) => ({
         ...latest,
         startTime: undefined,
         endTime: undefined,
         updatedAt: new Date().toISOString(),
       }));
       await fetchData();
+      if (result?.changed === false) {
+        if (!result.task) {
+          message.warning('该日程已不存在或已被跳过');
+        }
+        return;
+      }
       setSelection({ type: 'task', id: task.id });
       showToast(isAllDayOnly ? '已设为全天（已清除具体时段）' : '已移回待排任务');
     } catch (error) {
@@ -814,11 +828,18 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   ): Promise<boolean> => {
     try {
       const targetDate = next.date ?? task.startDate ?? task.planDate ?? logicalTodayStr;
-      await patchTask(task.id, (latest) => buildCalendarTaskScheduleUpdate(latest, {
+      const result = await patchTask(task.id, (latest) => buildCalendarTaskScheduleUpdate(latest, {
         date: next.date ?? (latest.startDate || latest.planDate || logicalTodayStr),
         startTime: next.startTime !== undefined ? next.startTime : latest.startTime,
         endTime: next.endTime !== undefined ? next.endTime : latest.endTime,
       }));
+      if (result?.changed === false) {
+        await fetchData();
+        if (!result.task) {
+          message.warning('该日程已不存在或已被跳过');
+        }
+        return false;
+      }
       if (next.date && isValidCalendarDate(targetDate) && (targetDate < weekStartStr || targetDate > weekEndStr)) {
         hasUserNavigatedRef.current = true;
         const targetDay = dayjs(targetDate);
@@ -1381,6 +1402,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           endTime: slot.end,
         });
         const result = await saveTask(updatedTask);
+        if (result?.changed === false) {
+          await fetchData();
+          message.warning('该日程已不存在或已被跳过');
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => {
           if (!prev) return prev;

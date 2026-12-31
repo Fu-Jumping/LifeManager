@@ -1150,4 +1150,104 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     const deletedOk = await result.current.handleTaskUpdate(buildTask({ id: 'seq-1', title: 'Z' }));
     expect(deletedOk).toBe(false);
   });
+
+  it('R4: flushes pending inspector drafts on task switch & backdrop close, blocks -1 before project start, and ignores invalid droppableIds on DnD', async () => {
+    const taskA = buildTask({ id: 'insp-a', title: '任务A', planDate: '2026-06-20', startDate: '2026-06-20' });
+    const taskB = buildTask({ id: 'insp-b', title: '任务B', planDate: '2026-06-20', startDate: '2026-06-20' });
+    const futureProject = buildTask({
+      id: 'proj-future',
+      title: '未开始项目',
+      dateMode: 'progress',
+      startDate: '2026-06-25',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'not_started', manualStatus: null },
+    });
+    const onTaskUpdate = vi.fn(() => true);
+
+    const { rerender } = render(
+      <TaskManagerInspectorPanel
+        task={taskA}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    // Edit Task A without waiting for 450ms debounce, then switch directly to Task B -> Task A draft flushes
+    fireEvent.change(screen.getByRole('textbox', { name: '任务标题' }), { target: { value: '任务A-切任务保存' } });
+    rerender(
+      <TaskManagerInspectorPanel
+        task={taskB}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(onTaskUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'insp-a', title: '任务A-切任务保存' }));
+    });
+
+    // Edit Task B without waiting for debounce, then close via backdrop (task -> null) -> Task B draft flushes
+    fireEvent.change(screen.getByRole('textbox', { name: '任务标题' }), { target: { value: '任务B-点空白保存' } });
+    rerender(
+      <TaskManagerInspectorPanel
+        task={null}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(onTaskUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'insp-b', title: '任务B-点空白保存' }));
+    });
+
+    // Project starting in the future disables both +1 and -1 buttons
+    rerender(
+      <TaskManagerInspectorPanel
+        task={futureProject}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '减少一个进度单位' })).toBeDisabled();
+    expect(screen.getByTestId('task-manager-inspector-checkin')).toBeDisabled();
+    cleanup();
+
+    // Invalid droppableIds during rapid groupBy/view switches must not call updateTaskFields/patchTask
+    vi.mocked(patchTask).mockClear();
+    vi.mocked(updateTaskFields).mockClear();
+    const { result } = renderHook(() =>
+      useTaskManagerActions({
+        tasks: [taskA],
+        setTasks: vi.fn(),
+        kanbanGroupBy: 'status',
+        logicalDate: '2026-06-20',
+      }),
+    );
+    await result.current.onDragEnd({
+      draggableId: 'insp-a',
+      source: { droppableId: 'todo', index: 0 },
+      destination: { droppableId: 'study', index: 0 },
+    } as any);
+    await result.current.onQuadrantDragEnd({
+      draggableId: 'insp-a',
+      source: { droppableId: 'q1', index: 0 },
+      destination: { droppableId: 'invalid-quadrant', index: 0 },
+    } as any);
+    expect(patchTask).not.toHaveBeenCalled();
+    expect(updateTaskFields).not.toHaveBeenCalled();
+  });
 });

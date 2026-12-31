@@ -1430,4 +1430,83 @@ describe('task progress commands', () => {
     expect(tasks[0].timeSpent).toBe(0);
     expect(records[0].deletedAt).toBe('2026-05-10T10:00:00.000Z');
   });
+
+  it('R4: cleans up past incomplete rescheduled occurrences exceeding shortened until while preserving completed ones', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'rec-shorten',
+        title: '每日打卡',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        startDate: '2026-05-01',
+        planDate: '2026-05-01',
+        recurringRule: { frequency: 'daily', interval: 1, until: '2026-05-10' },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let taskOccurrences = [
+      {
+        id: 'rec-shorten:2026-05-04',
+        taskId: 'rec-shorten',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-08',
+        statusOverride: 'todo' as const,
+        createdAt: '2026-05-04T00:00:00.000Z',
+        updatedAt: '2026-05-04T00:00:00.000Z',
+      },
+      {
+        id: 'rec-shorten:2026-05-03',
+        taskId: 'rec-shorten',
+        occurrenceDate: '2026-05-03',
+        effectiveDate: '2026-05-09',
+        statusOverride: 'completed' as const,
+        createdAt: '2026-05-03T00:00:00.000Z',
+        updatedAt: '2026-05-03T00:00:00.000Z',
+      },
+    ];
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (next) => next,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences,
+          progressRecords: [],
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? taskOccurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') taskOccurrences = value as typeof taskOccurrences;
+          return { tasks, taskOccurrences };
+        },
+      } as any,
+    });
+
+    await commands.commitTaskEditWithProgressReconcile(
+      {
+        taskId: 'rec-shorten',
+        buildNextTask: (latest) => ({
+          ...latest!,
+          recurringRule: { frequency: 'daily', interval: 1, until: '2026-05-05' },
+        }),
+      },
+      '2026-05-20T10:00:00.000Z',
+    );
+
+    expect(taskOccurrences.find((r) => r.id === 'rec-shorten:2026-05-04')?.deletedAt).toBe('2026-05-20T10:00:00.000Z');
+    expect(taskOccurrences.find((r) => r.id === 'rec-shorten:2026-05-03')?.deletedAt).toBeUndefined();
+  });
 });

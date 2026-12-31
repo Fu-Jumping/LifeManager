@@ -198,6 +198,8 @@ const WeekView: React.FC<WeekViewProps> = ({
     setOpenOverlapClusterKey(nextKey);
   }, []);
   const composerClosingRef = useRef(false);
+  const composerSessionRef = useRef(0);
+  const mountedRef = useRef(true);
   const isResizingRef = useRef(false);
   const suppressNextClickRef = useRef(false);
   const suppressClickTimerRef = useRef<number | null>(null);
@@ -698,7 +700,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     const start = clamp(anchor, displayStartHour * 60, maxStart);
     const ghostEnd = Math.min(displayEndHour * 60, start + duration);
     const endLabel = computeWrappedEndTime(formatMinutes(start), duration);
-    const clockRangeInfo = classifyCrossDayClockRange(formatMinutes(start), endLabel, dayStartHour ?? 0);
+    const clockRangeInfo = classifyCrossDayClockRange(formatMinutes(start), endLabel, resolvedDayStartHour);
     const isOvernight = start + duration > 24 * 60 || clockRangeInfo.isOvernight;
     const crossesLogicalDayBoundary = !isOvernight && clockRangeInfo.crossesLogicalDayBoundary;
     setDropGhost({ date: dateStr, start, end: ghostEnd, endLabel, crossesLogicalDayBoundary, isOvernight, title });
@@ -739,6 +741,7 @@ const WeekView: React.FC<WeekViewProps> = ({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('blur', onBlurCancel);
+      window.removeEventListener('keydown', onKeyDown);
       if (draftCleanupRef.current === cleanup) {
         draftCleanupRef.current = null;
       }
@@ -747,6 +750,13 @@ const WeekView: React.FC<WeekViewProps> = ({
     const onBlurCancel = () => {
       cleanup();
       setDraftGhost(null);
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault();
+        onBlurCancel();
+      }
     };
 
     const onCancel = (cancelEvent: PointerEvent) => {
@@ -759,11 +769,12 @@ const WeekView: React.FC<WeekViewProps> = ({
       cleanup();
       if (drafting && currentDraft) {
         if (onQuickCreate) {
+          composerSessionRef.current += 1;
           composerClosingRef.current = false;
           setComposer({ kind: 'timed', date: dateStr, startMin: currentDraft.start, endMin: currentDraft.end });
           setComposerTitle('');
         } else {
-          onCreateRange?.(dateStr, formatMinutes(currentDraft.start), formatMinutes(currentDraft.end));
+          onCreateRange?.(dateStr, formatMinutes(currentDraft.start), formatEdgeMinutes(currentDraft.end));
         }
       }
       setDraftGhost(null);
@@ -775,6 +786,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('blur', onBlurCancel);
+    window.addEventListener('keydown', onKeyDown);
   };
 
   const openAllDayComposer = (dateStr: string) => {
@@ -782,12 +794,14 @@ const WeekView: React.FC<WeekViewProps> = ({
       onCreateAllDay?.(dateStr);
       return;
     }
+    composerSessionRef.current += 1;
     composerClosingRef.current = false;
     setComposer({ kind: 'allday', date: dateStr });
     setComposerTitle('');
   };
 
   const closeComposer = () => {
+    composerSessionRef.current += 1;
     composerClosingRef.current = true;
     setComposer(null);
     setComposerTitle('');
@@ -796,6 +810,7 @@ const WeekView: React.FC<WeekViewProps> = ({
   const commitComposer = async () => {
     if (!composer || composerClosingRef.current) return;
     composerClosingRef.current = true;
+    const session = composerSessionRef.current;
     const activeComposer = composer;
     const title = composerTitle.trim();
     setComposer(null);
@@ -812,34 +827,40 @@ const WeekView: React.FC<WeekViewProps> = ({
             ? formatMinutes(activeComposer.startMin)
             : undefined,
           endTime: activeComposer.kind === 'timed' && typeof activeComposer.endMin === 'number'
-            ? formatMinutes(activeComposer.endMin)
+            ? formatEdgeMinutes(activeComposer.endMin)
             : undefined,
         });
       } catch (error) {
         console.error('Quick create failed:', error);
-        composerClosingRef.current = false;
-        setComposer(activeComposer);
-        setComposerTitle(title);
+        if (mountedRef.current && composerSessionRef.current === session) {
+          composerClosingRef.current = false;
+          setComposer(activeComposer);
+          setComposerTitle(title);
+        }
       }
     } else if (activeComposer.kind === 'timed' && typeof activeComposer.startMin === 'number' && typeof activeComposer.endMin === 'number') {
-      onCreateRange?.(activeComposer.date, formatMinutes(activeComposer.startMin), formatMinutes(activeComposer.endMin));
+      onCreateRange?.(activeComposer.date, formatMinutes(activeComposer.startMin), formatEdgeMinutes(activeComposer.endMin));
     } else {
       onCreateAllDay?.(activeComposer.date);
     }
   };
 
-  useEffect(() => () => {
-    draftCleanupRef.current?.();
-    resizeCleanupRef.current?.();
-    if (suppressClickTimerRef.current !== null) {
-      window.clearTimeout(suppressClickTimerRef.current);
-      suppressClickTimerRef.current = null;
-    }
-    suppressNextClickRef.current = false;
-    clearActiveTaskDragPayload();
-    isResizingRef.current = false;
-    document.body.classList.remove('is-cal-resizing');
-    document.body.classList.remove('is-cal-dragging');
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      draftCleanupRef.current?.();
+      resizeCleanupRef.current?.();
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+      suppressNextClickRef.current = false;
+      clearActiveTaskDragPayload();
+      isResizingRef.current = false;
+      document.body.classList.remove('is-cal-resizing');
+      document.body.classList.remove('is-cal-dragging');
+    };
   }, []);
 
   const startResize = (
@@ -1510,7 +1531,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                         }}
                       />
                       <span className="cal-composer__hint">
-                        {formatCalendarTime(formatMinutes(composer.startMin ?? 0), timeFormat)}–{formatCalendarTime(formatMinutes(composer.endMin ?? 0), timeFormat)} · 回车保存 · Esc 取消
+                        {formatCalendarTime(formatMinutes(composer.startMin ?? 0), timeFormat)}–{formatCalendarTime(formatEdgeMinutes(composer.endMin ?? 0), timeFormat)} · 回车保存 · Esc 取消
                       </span>
                     </div>
                   );
@@ -1524,7 +1545,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                     }}
                   >
                     <span className="cal-ghost__title">新建日程</span>
-                    <span className="cal-ghost__time">{formatCalendarTime(formatMinutes(draftGhost.start), timeFormat)} – {formatCalendarTime(formatMinutes(draftGhost.end), timeFormat)}</span>
+                    <span className="cal-ghost__time">{formatCalendarTime(formatMinutes(draftGhost.start), timeFormat)} – {formatCalendarTime(formatEdgeMinutes(draftGhost.end), timeFormat)}</span>
                   </div>
                 ) : null}
                 {dropGhost?.date === day.dateStr ? (

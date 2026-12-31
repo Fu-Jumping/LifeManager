@@ -527,7 +527,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             effectiveDayStartHour,
             currentTask,
           );
-          await saveTask(nextTask, nowIso);
+          const saveResult = await saveTask(nextTask, nowIso);
+          if (saveResult?.changed === false) {
+            notifyMessage('warning', '该重复日程已失效或已被跳过');
+            onCancel();
+            return;
+          }
         } else {
           const prevUnitType: ProgressUnitType | null = isProjectTask(task)
             ? getUnitTypeForTask(task)

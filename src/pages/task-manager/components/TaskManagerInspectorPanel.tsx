@@ -90,9 +90,9 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
 }) => {
   const { message } = App.useApp();
   const bodyScrollbar = useTransientScrollbar();
-  const [titleDraft, setTitleDraft] = useState('');
-  const [descDraft, setDescDraft] = useState('');
-  const [estDraft, setEstDraft] = useState('');
+  const [titleDraft, setTitleDraft] = useState(() => task?.title ?? '');
+  const [descDraft, setDescDraft] = useState(() => task?.description ?? '');
+  const [estDraft, setEstDraft] = useState(() => (task ? String(task.estimatedTime ?? 60) : ''));
   const [acting, setActing] = useState(false);
   const actingRef = useRef(false);
   const titleDraftRef = useRef(titleDraft);
@@ -101,6 +101,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const estDirtyRef = useRef(false);
   const latestTaskRef = useRef<Task | null>(task);
   const prevTaskIdRef = useRef<string | null>(task?.id ?? null);
+  const skipFlushForTaskIdRef = useRef<string | null>(null);
   const updateQueueRef = useRef<Promise<unknown> | null>(null);
   const titleDebounceRef = useRef<number | null>(null);
   const descDebounceRef = useRef<number | null>(null);
@@ -123,8 +124,69 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     }
   };
 
-  useEffect(() => () => {
+  const mergePendingDraftsForBaseline = (baseTask: Task): Task => {
+    if (baseTask.dateMode === 'recurring' && !baseTask.occurrenceMeta) {
+      return baseTask;
+    }
+    const merged: Task = { ...baseTask };
+    const trimmedTitle = sanitizeTaskTitle(titleDraftRef.current);
+    if (trimmedTitle && trimmedTitle !== baseTask.title) {
+      merged.title = trimmedTitle;
+    }
+    const nextDesc = descDraftRef.current;
+    if (nextDesc !== (baseTask.description ?? '')) {
+      merged.description = nextDesc || undefined;
+    }
+    if (estDirtyRef.current) {
+      const parsedEst = Number(estDraftRef.current);
+      if (Number.isFinite(parsedEst) && parsedEst >= 5) {
+        const clampedEst = Math.min(600, Math.round(parsedEst));
+        if (clampedEst !== baseTask.estimatedTime) {
+          merged.estimatedTime = clampedEst;
+        }
+      }
+    }
+    return merged;
+  };
+
+  const flushDetachedDraftsForBaseline = (baseline: Task | null) => {
     clearAutoSaveTimers();
+    if (!baseline || actingRef.current) {
+      return;
+    }
+    if (skipFlushForTaskIdRef.current === baseline.id) {
+      skipFlushForTaskIdRef.current = null;
+      return;
+    }
+    if (baseline.dateMode === 'recurring' && !baseline.occurrenceMeta) {
+      return;
+    }
+    const merged = mergePendingDraftsForBaseline(baseline);
+    const changed =
+      merged.title !== baseline.title
+      || merged.description !== baseline.description
+      || merged.estimatedTime !== baseline.estimatedTime;
+    if (!changed) {
+      return;
+    }
+    if (latestTaskRef.current?.id === baseline.id) {
+      latestTaskRef.current = merged;
+    }
+    estDirtyRef.current = false;
+    void Promise.resolve()
+      .then(() => onTaskUpdateRef.current(merged))
+      .then(async (result) => {
+        if (result !== false && merged.occurrenceMeta) {
+          await onTaskRefreshRef.current();
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to flush pending inspector drafts:', error);
+      });
+  };
+
+  useEffect(() => () => {
+    flushDetachedDraftsForBaseline(latestTaskRef.current);
   }, []);
 
   titleDraftRef.current = titleDraft;
@@ -146,7 +208,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     prevTaskIdRef.current = nextId;
 
     if (!task) {
-      clearAutoSaveTimers();
+      flushDetachedDraftsForBaseline(latestTaskRef.current);
       latestTaskRef.current = null;
       updateQueueRef.current = null;
       estDirtyRef.current = false;
@@ -157,7 +219,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     }
 
     if (taskChanged) {
-      clearAutoSaveTimers();
+      flushDetachedDraftsForBaseline(latestTaskRef.current);
       latestTaskRef.current = task;
       estDirtyRef.current = false;
       setTitleDraft(task.title);
@@ -238,30 +300,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const estMinutes = Math.max(5, Math.round(task.estimatedTime ?? 60));
   const focusPercent = Math.min(100, Math.round((spentMinutes / estMinutes) * 100));
 
-  const mergePendingDrafts = (baseTask: Task): Task => {
-    if (baseTask.dateMode === 'recurring' && !baseTask.occurrenceMeta) {
-      return baseTask;
-    }
-    const merged: Task = { ...baseTask };
-    const trimmedTitle = sanitizeTaskTitle(titleDraftRef.current);
-    if (trimmedTitle && trimmedTitle !== baseTask.title) {
-      merged.title = trimmedTitle;
-    }
-    const nextDesc = descDraftRef.current;
-    if (nextDesc !== (baseTask.description ?? '')) {
-      merged.description = nextDesc || undefined;
-    }
-    if (estDirtyRef.current) {
-      const parsedEst = Number(estDraftRef.current);
-      if (Number.isFinite(parsedEst) && parsedEst >= 5) {
-        const clampedEst = Math.min(600, Math.round(parsedEst));
-        if (clampedEst !== baseTask.estimatedTime) {
-          merged.estimatedTime = clampedEst;
-        }
-      }
-    }
-    return merged;
-  };
+  const mergePendingDrafts = mergePendingDraftsForBaseline;
 
   const runTaskUpdate = (nextTaskOrUpdater: Task | ((baseTask: Task) => Task)): Promise<boolean> => {
     const previousTask = latestTaskRef.current ?? task;
@@ -579,13 +618,15 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     : progressMetrics?.isDayProgress && progressMetrics.currentBase >= maxProjectDays
       ? '今日天数已记录，明天可继续打卡'
       : undefined;
-  const minusOneBlockedReason = progressMetrics
-    ? progressMetrics.currentBase <= 0
-      ? '当前进度已为 0'
-      : progressMetrics.isTime && !progressMetrics.isDayProgress && progressMetrics.currentBase + toMinutes(-1, progressMetrics.unit) < 0
-        ? `当前不足 1 ${progressMetrics.unit}，无法减少`
-        : undefined
-    : undefined;
+  const minusOneBlockedReason = isBeforeProjectStart
+    ? '项目尚未开始，暂不能打卡'
+    : progressMetrics
+      ? progressMetrics.currentBase <= 0
+        ? '当前进度已为 0'
+        : progressMetrics.isTime && !progressMetrics.isDayProgress && progressMetrics.currentBase + toMinutes(-1, progressMetrics.unit) < 0
+          ? `当前不足 1 ${progressMetrics.unit}，无法减少`
+          : undefined
+      : undefined;
 
   const handleProjectProgressDelta = async (delta: number) => {
     if (!projectTask || actingRef.current) return;
@@ -1001,13 +1042,24 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             description={isRecurringOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : '任务可在 7 天内从回收站恢复。'}
             onConfirm={() => {
               const deletingTaskId = task.id;
+              clearAutoSaveTimers();
+              skipFlushForTaskIdRef.current = deletingTaskId;
               return Promise.resolve(onDelete(task))
                 .then((result) => {
-                  if (result !== false && prevTaskIdRef.current === deletingTaskId) {
+                  if (result === false) {
+                    if (skipFlushForTaskIdRef.current === deletingTaskId) {
+                      skipFlushForTaskIdRef.current = null;
+                    }
+                    return;
+                  }
+                  if (prevTaskIdRef.current === deletingTaskId) {
                     onClose();
                   }
                 })
                 .catch((error) => {
+                  if (skipFlushForTaskIdRef.current === deletingTaskId) {
+                    skipFlushForTaskIdRef.current = null;
+                  }
                   console.error('Failed to delete task:', error);
                   notifyMessage('error', '删除任务失败，请重试');
                 });

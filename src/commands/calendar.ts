@@ -251,15 +251,24 @@ export const createCalendarCommands = (
       throw new Error('该课程已被删除');
     }
     const currentSemester = pickCurrentSemester(semesters);
+    const resolvedSemesterId =
+      course.semesterId ??
+      existingCourse?.semesterId ??
+      currentSemester?.id ??
+      'default';
+    if (
+      !course.deletedAt
+      && resolvedSemesterId
+      && resolvedSemesterId !== 'default'
+      && semesters.some((semester) => semester.id === resolvedSemesterId && Boolean(semester.deletedAt))
+    ) {
+      throw new Error('所属学期已被删除，请重新选择有效学期');
+    }
     const normalizedCourse = normalizeCourseForSave(
       {
         ...course,
         name: trimmedName,
-        semesterId:
-          course.semesterId ??
-          existingCourse?.semesterId ??
-          currentSemester?.id ??
-          'default',
+        semesterId: resolvedSemesterId,
       },
       nowIso,
       existingCourse,
@@ -313,38 +322,128 @@ export const createCalendarCommands = (
   const softDeleteCourse = (
     courseId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteCourseResult> => enqueueCollectionOp('courses', async () => {
+  ): Promise<SoftDeleteCourseResult> => enqueueCollectionOps(['courseExceptions', 'courses'], async () => {
+    const canUseAtomicWrite =
+      !deps.calendarRepository
+      && typeof appRepository.readSnapshot === 'function'
+      && typeof appRepository.writeCollections === 'function'
+      && typeof window !== 'undefined'
+      && typeof window.electronAPI?.dbWrite === 'function';
+
+    const computeDelete = (courses: Course[], courseExceptions: CourseException[]) => {
+      let changed = false;
+      let updatedCourse: Course | undefined;
+      const nextCourses = courses.map((course) => {
+        if (course.id !== courseId) {
+          return course;
+        }
+        updatedCourse = course.deletedAt
+          ? course
+          : {
+              ...course,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+        changed = !course.deletedAt;
+        return updatedCourse;
+      });
+
+      let exceptionsChanged = false;
+      const nextCourseExceptions = changed
+        ? courseExceptions.map((exception) => {
+            if (exception.deletedAt || exception.courseId !== courseId) {
+              return exception;
+            }
+            exceptionsChanged = true;
+            return {
+              ...exception,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          })
+        : courseExceptions;
+
+      return {
+        changed,
+        updatedCourse,
+        nextCourses,
+        exceptionsChanged,
+        nextCourseExceptions,
+      };
+    };
+
+    if (canUseAtomicWrite) {
+      for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+        invalidateRawDbSnapshot();
+        const [snapshot, genSnap] = await Promise.all([
+          appRepository.readSnapshot(),
+          window.electronAPI?.dbGetGenerations?.(),
+        ]);
+        const courses = Array.isArray(snapshot.courses) ? snapshot.courses : [];
+        const courseExceptions = Array.isArray(snapshot.courseExceptions) ? snapshot.courseExceptions : [];
+        const result = computeDelete(courses, courseExceptions);
+        if (!result.changed) {
+          return {
+            changed: false,
+            course: result.updatedCourse,
+            courses,
+          };
+        }
+        const patch: Partial<DBData> = {
+          courses: result.nextCourses,
+          ...(result.exceptionsChanged ? { courseExceptions: result.nextCourseExceptions } : {}),
+        };
+        const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+        for (const key of ['courses', 'courseExceptions'] as const) {
+          const gen = genSnap?.collectionGenerations?.[key];
+          if (typeof gen === 'number') {
+            expectedGenerations[key] = gen;
+          }
+        }
+        try {
+          await appRepository.writeCollections!(patch, {
+            ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+            conflictMode: 'reject',
+          });
+          return {
+            changed: true,
+            course: result.updatedCourse,
+            courses: result.nextCourses,
+          };
+        } catch (error) {
+          if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw new Error('删除课程与调课记录并发冲突重试失败');
+    }
+
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
     }
-    const courses = await repository.readCourses();
-    let changed = false;
-    let updatedCourse: Course | undefined;
-
-    const nextCourses = courses.map((course) => {
-      if (course.id !== courseId) {
-        return course;
+    const [courses, courseExceptions] = await Promise.all([
+      repository.readCourses(),
+      repository.readCourseExceptions(),
+    ]);
+    const result = computeDelete(courses, courseExceptions);
+    if (result.changed) {
+      await repository.writeCourses(result.nextCourses);
+      if (result.exceptionsChanged) {
+        try {
+          await repository.writeCourseExceptions(result.nextCourseExceptions);
+        } catch (error) {
+          await repository.writeCourses(courses).catch(() => undefined);
+          throw error;
+        }
       }
-
-      updatedCourse = course.deletedAt
-        ? course
-        : {
-            ...course,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-      changed = !course.deletedAt;
-      return updatedCourse;
-    });
-
-    if (changed) {
-      await repository.writeCourses(nextCourses);
     }
 
     return {
-      changed,
-      course: updatedCourse,
-      courses: changed ? nextCourses : courses,
+      changed: result.changed,
+      course: result.updatedCourse,
+      courses: result.changed ? result.nextCourses : courses,
     };
   });
 
@@ -470,15 +569,24 @@ export const createCalendarCommands = (
       throw new Error('该课程已被删除');
     }
     const pickedSemester = pickCurrentSemester(semesters);
+    const resolvedSemesterId =
+      course.semesterId
+      ?? existingCourse?.semesterId
+      ?? pickedSemester?.id
+      ?? 'default';
+    if (
+      !course.deletedAt
+      && resolvedSemesterId
+      && resolvedSemesterId !== 'default'
+      && semesters.some((semester) => semester.id === resolvedSemesterId && Boolean(semester.deletedAt))
+    ) {
+      throw new Error('所属学期已被删除，请重新选择有效学期');
+    }
     const normalizedCourse = normalizeCourseForSave(
       {
         ...course,
         name: course.name.trim(),
-        semesterId:
-          course.semesterId
-          ?? existingCourse?.semesterId
-          ?? pickedSemester?.id
-          ?? 'default',
+        semesterId: resolvedSemesterId,
       },
       nowIso,
       existingCourse,
@@ -672,11 +780,26 @@ export const createCalendarCommands = (
     courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
       Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveCourseExceptionResult> => enqueueCollectionOp('courseExceptions', async () => {
+  ): Promise<SaveCourseExceptionResult> => enqueueCollectionOps(['courseExceptions', 'courses'], async () => {
+    if (!isValidCalendarDate(courseException.originalDate)) {
+      throw new Error('调课原日期格式无效');
+    }
+    if (courseException.newDate && !isValidCalendarDate(courseException.newDate)) {
+      throw new Error('调课目标日期格式无效');
+    }
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
     }
-    const courseExceptions = await repository.readCourseExceptions();
+    const [courseExceptions, courses] = await Promise.all([
+      repository.readCourseExceptions(),
+      !courseException.deletedAt ? repository.readCourses() : Promise.resolve([] as Course[]),
+    ]);
+    if (
+      !courseException.deletedAt
+      && courses.some((item) => item.id === courseException.courseId && Boolean(item.deletedAt))
+    ) {
+      throw new Error('该课程已被删除，无法添加调课或备注记录');
+    }
     const result = applyCourseExceptionUpsertInMemory(courseExceptions, courseException, nowIso);
     await repository.writeCourseExceptions(result.courseExceptions);
     return result;
@@ -860,58 +983,191 @@ export const createCalendarCommands = (
   const softDeleteSemester = (
     semesterId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteSemesterResult> => enqueueCollectionOp('semesters', async () => {
+  ): Promise<SoftDeleteSemesterResult> => enqueueCollectionOps(['courseExceptions', 'courses', 'semesters'], async () => {
+    const canUseAtomicWrite =
+      !deps.calendarRepository
+      && typeof appRepository.readSnapshot === 'function'
+      && typeof appRepository.writeCollections === 'function'
+      && typeof window !== 'undefined'
+      && typeof window.electronAPI?.dbWrite === 'function';
+
+    const computeDelete = (
+      semesters: Semester[],
+      courses: Course[],
+      courseExceptions: CourseException[],
+    ) => {
+      let changed = false;
+      let deletedWasCurrent = false;
+      let updatedSemester: Semester | undefined;
+
+      let nextSemesters = semesters.map((semester) => {
+        if (semester.id !== semesterId || semester.deletedAt) {
+          return semester;
+        }
+
+        changed = true;
+        deletedWasCurrent = Boolean(semester.isCurrent);
+        updatedSemester = {
+          ...semester,
+          isCurrent: false,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+        return updatedSemester;
+      });
+
+      if (changed && deletedWasCurrent) {
+        const remainingActive = nextSemesters.filter((semester) => !semester.deletedAt);
+        const hasRemainingCurrent = remainingActive.some((semester) => semester.isCurrent);
+        if (!hasRemainingCurrent && remainingActive.length > 0) {
+          const promoted = sortSemestersNewestFirst(remainingActive)[0];
+          if (promoted) {
+            nextSemesters = nextSemesters.map((semester) =>
+              semester.id === promoted.id
+                ? {
+                    ...semester,
+                    isCurrent: true,
+                    updatedAt: nowIso,
+                  }
+                : semester,
+            );
+          }
+        }
+      }
+
+      let coursesChanged = false;
+      const semesterCourseIds = new Set<string>();
+      const nextCourses = changed
+        ? courses.map((course) => {
+            if (course.semesterId !== semesterId) {
+              return course;
+            }
+            semesterCourseIds.add(course.id);
+            if (course.deletedAt) {
+              return course;
+            }
+            coursesChanged = true;
+            return {
+              ...course,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          })
+        : courses;
+
+      let exceptionsChanged = false;
+      const nextCourseExceptions = changed && semesterCourseIds.size > 0
+        ? courseExceptions.map((exception) => {
+            if (exception.deletedAt || !semesterCourseIds.has(exception.courseId)) {
+              return exception;
+            }
+            exceptionsChanged = true;
+            return {
+              ...exception,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          })
+        : courseExceptions;
+
+      return {
+        changed,
+        updatedSemester,
+        nextSemesters,
+        coursesChanged,
+        nextCourses,
+        exceptionsChanged,
+        nextCourseExceptions,
+      };
+    };
+
+    if (canUseAtomicWrite) {
+      for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+        invalidateRawDbSnapshot();
+        const [snapshot, genSnap] = await Promise.all([
+          appRepository.readSnapshot(),
+          window.electronAPI?.dbGetGenerations?.(),
+        ]);
+        const semesters = Array.isArray(snapshot.semesters) ? snapshot.semesters : [];
+        const courses = Array.isArray(snapshot.courses) ? snapshot.courses : [];
+        const courseExceptions = Array.isArray(snapshot.courseExceptions) ? snapshot.courseExceptions : [];
+        const result = computeDelete(semesters, courses, courseExceptions);
+        if (!result.changed) {
+          return {
+            changed: false,
+            semester: result.updatedSemester,
+            semesters,
+          };
+        }
+        const patch: Partial<DBData> = {
+          semesters: result.nextSemesters,
+          ...(result.coursesChanged ? { courses: result.nextCourses } : {}),
+          ...(result.exceptionsChanged ? { courseExceptions: result.nextCourseExceptions } : {}),
+        };
+        const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+        for (const key of ['semesters', 'courses', 'courseExceptions'] as const) {
+          const gen = genSnap?.collectionGenerations?.[key];
+          if (typeof gen === 'number') {
+            expectedGenerations[key] = gen;
+          }
+        }
+        try {
+          await appRepository.writeCollections!(patch, {
+            ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+            conflictMode: 'reject',
+          });
+          return {
+            changed: true,
+            semester: result.updatedSemester,
+            semesters: result.nextSemesters,
+          };
+        } catch (error) {
+          if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw new Error('删除学期与关联课程并发冲突重试失败');
+    }
+
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
     }
-    const semesters = await repository.readSemesters();
-    let changed = false;
-    let deletedWasCurrent = false;
-    let updatedSemester: Semester | undefined;
+    const [semesters, courses, courseExceptions] = await Promise.all([
+      repository.readSemesters(),
+      repository.readCourses(),
+      repository.readCourseExceptions(),
+    ]);
+    const result = computeDelete(semesters, courses, courseExceptions);
 
-    let nextSemesters = semesters.map((semester) => {
-      if (semester.id !== semesterId || semester.deletedAt) {
-        return semester;
+    if (result.changed) {
+      await repository.writeSemesters(result.nextSemesters);
+      if (result.coursesChanged) {
+        try {
+          await repository.writeCourses(result.nextCourses);
+        } catch (error) {
+          await repository.writeSemesters(semesters).catch(() => undefined);
+          throw error;
+        }
       }
-
-      changed = true;
-      deletedWasCurrent = Boolean(semester.isCurrent);
-      updatedSemester = {
-        ...semester,
-        isCurrent: false,
-        updatedAt: nowIso,
-        deletedAt: nowIso,
-      };
-      return updatedSemester;
-    });
-
-    if (changed && deletedWasCurrent) {
-      const remainingActive = nextSemesters.filter((semester) => !semester.deletedAt);
-      const hasRemainingCurrent = remainingActive.some((semester) => semester.isCurrent);
-      if (!hasRemainingCurrent && remainingActive.length > 0) {
-        const promoted = sortSemestersNewestFirst(remainingActive)[0];
-        if (promoted) {
-          nextSemesters = nextSemesters.map((semester) =>
-            semester.id === promoted.id
-              ? {
-                  ...semester,
-                  isCurrent: true,
-                  updatedAt: nowIso,
-                }
-              : semester,
-          );
+      if (result.exceptionsChanged) {
+        try {
+          await repository.writeCourseExceptions(result.nextCourseExceptions);
+        } catch (error) {
+          if (result.coursesChanged) {
+            await repository.writeCourses(courses).catch(() => undefined);
+          }
+          await repository.writeSemesters(semesters).catch(() => undefined);
+          throw error;
         }
       }
     }
 
-    if (changed) {
-      await repository.writeSemesters(nextSemesters);
-    }
-
     return {
-      changed,
-      semester: updatedSemester,
-      semesters: changed ? nextSemesters : semesters,
+      changed: result.changed,
+      semester: result.updatedSemester,
+      semesters: result.changed ? result.nextSemesters : semesters,
     };
   });
 
