@@ -744,4 +744,193 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('R4-01: does not wipe Preset B saved API key when another preset clear is queued or in-flight and user flushes on Preset B', async () => {
+    let resolveOpenAiSave!: (status: AISecretStatus) => void;
+    let resolveQwenClear!: (status: AISecretStatus) => void;
+
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      maskedHint: 'sk-••••oa',
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 2,
+      confirmedEndpoint: {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      },
+      presetStatuses: {
+        openai: {
+          hasKey: true,
+          maskedHint: 'sk-••••oa',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 2,
+          confirmedEndpoint: {
+            providerPreset: 'openai',
+            endpointKey: 'https://api.openai.com/v1',
+          },
+        },
+        qwen: {
+          hasKey: true,
+          maskedHint: 'sk-••••qw',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 3,
+          confirmedEndpoint: {
+            providerPreset: 'qwen',
+            endpointKey: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          },
+        },
+        deepseek: {
+          hasKey: true,
+          maskedHint: 'sk-••••ds',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 4,
+          confirmedEndpoint: {
+            providerPreset: 'deepseek',
+            endpointKey: 'https://api.deepseek.com/v1',
+          },
+        },
+      },
+    } as AISecretStatus);
+
+    aiSecretSaveMock.mockImplementationOnce(
+      () => new Promise<AISecretStatus>((resolve) => {
+        resolveOpenAiSave = resolve;
+      }),
+    );
+    aiSecretClearMock.mockImplementationOnce(
+      () => new Promise<AISecretStatus>((resolve) => {
+        resolveQwenClear = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={vi.fn()} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    expect(await screen.findByText(/sk-••••oa/)).toBeInTheDocument();
+
+    // 1) Start slow save on OpenAI so subsequent clear on another preset queues behind it
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-openai-slow' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 2) Switch to Qwen (not busy -> Clear enabled) and enqueue Clear on Qwen
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('通义千问'));
+    expect(await screen.findByText(/sk-••••qw/)).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByTestId('ai-settings-clear-api-key'));
+    const clearModal = await screen.findByTestId('ai-settings-clear-api-key-modal');
+    fireEvent.click(within(clearModal).getByTestId('ai-settings-clear-api-key-confirm'));
+
+    // 3) Switch to DeepSeek (already has a saved key, draft is empty) and trigger validate flush
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('深度求索'));
+    expect(await screen.findByText(/sk-••••ds/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-settings-validate-connection'));
+
+    await act(async () => {
+      resolveOpenAiSave({
+        hasKey: true,
+        maskedHint: 'sk-••••oa',
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 3,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
+      expect(aiSecretClearMock).toHaveBeenCalledWith('qwen');
+    });
+
+    await act(async () => {
+      resolveQwenClear({
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 4,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(userOptionsAiSettingsMocks.aiValidateConnection).toHaveBeenCalledTimes(1);
+    });
+
+    // DeepSeek's API key must NEVER have been cleared
+    expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
+    expect(aiSecretClearMock).not.toHaveBeenCalledWith('deepseek');
+    expect(screen.getByText(/sk-••••ds/)).toBeInTheDocument();
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('R4-02: never gets stuck in saving status when queued Preset A fails and active Preset B succeeds, while still warning on close', async () => {
+    let rejectOpenAiSave!: (error: Error) => void;
+    aiSecretSaveMock
+      .mockImplementationOnce(
+        () => new Promise<AISecretStatus>((_, reject) => {
+          rejectOpenAiSave = reject;
+        }),
+      )
+      .mockResolvedValueOnce({
+        hasKey: true,
+        maskedHint: 'sk-••••ds',
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 2,
+      });
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    const statusPill = screen.getByTestId('settings-save-status');
+
+    // Enqueue OpenAI save (will reject)
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-openai-fail' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch to DeepSeek and enqueue DeepSeek save (will succeed)
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('深度求索'));
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-deepseek-ok' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+
+    await act(async () => {
+      rejectOpenAiSave(new Error('openai keychain error'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledTimes(2);
+      expect(statusPill).not.toHaveTextContent('正在保存...');
+      expect(statusPill).toHaveTextContent('已保存 · 刚刚');
+    });
+
+    // Closing modal must still prompt because the earlier OpenAI save failed
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect((await screen.findAllByText('部分设置保存失败，是否仍要关闭？')).length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

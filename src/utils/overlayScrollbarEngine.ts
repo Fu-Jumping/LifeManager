@@ -98,8 +98,16 @@ function getEffectiveZIndex(element: Element): number {
   return 0;
 }
 
+const MODAL_OR_DRAWER_HOST_SELECTOR =
+  '.ant-modal, .ant-modal-wrap, .ant-drawer, .paper-modal, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-select-dropdown, .paper-floating-panel';
+
+const MODAL_CUSTOM_Z_SELECTOR =
+  '.ant-modal-wrap, .ant-drawer, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-select-dropdown, .paper-floating-panel';
+
+const OVERLAY_CONTAINER_SELECTOR = '.ant-modal-wrap:not(.paper-modal-wrap--closing), .ant-drawer-open';
+
 export function getTopmostOverlayContainer(doc: Document = document): Element | null {
-  const candidates = doc.querySelectorAll('.ant-modal-wrap, .ant-drawer-open');
+  const candidates = doc.querySelectorAll(OVERLAY_CONTAINER_SELECTOR);
   let best: Element | null = null;
   let bestZ = Number.NEGATIVE_INFINITY;
 
@@ -123,14 +131,6 @@ export function getTopmostOverlayContainer(doc: Document = document): Element | 
 
   return best;
 }
-
-const MODAL_OR_DRAWER_HOST_SELECTOR =
-  '.ant-modal, .ant-modal-wrap, .ant-drawer, .paper-modal, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-select-dropdown, .paper-floating-panel';
-
-const MODAL_CUSTOM_Z_SELECTOR =
-  '.ant-modal-wrap, .ant-drawer, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-select-dropdown, .paper-floating-panel';
-
-const OVERLAY_CONTAINER_SELECTOR = '.ant-modal-wrap, .ant-drawer-open';
 
 export function isModalOrDrawerScrollHost(element: Element | null): boolean {
   if (!element || typeof element.closest !== 'function') {
@@ -177,7 +177,10 @@ export function findScrollableTargets(
     ? node.closest(OVERLAY_CONTAINER_SELECTOR)
     : null;
   const topmostOverlay = insideOverlayWrap ? getTopmostOverlayContainer(doc) : null;
-  const restrictToOverlay = Boolean(topmostOverlay && topmostOverlay.contains(node));
+  const boundaryOverlay =
+    topmostOverlay && topmostOverlay.contains(node)
+      ? topmostOverlay
+      : insideOverlayWrap;
 
   let current: Element | null = node;
   while (current && current !== doc.body && current !== doc.documentElement) {
@@ -193,7 +196,7 @@ export function findScrollableTargets(
         break;
       }
     }
-    if (restrictToOverlay && current === topmostOverlay) {
+    if (boundaryOverlay && current === boundaryOverlay) {
       break;
     }
     current = current.parentElement;
@@ -227,7 +230,10 @@ export function findScrollableTarget(
     ? node.closest(OVERLAY_CONTAINER_SELECTOR)
     : null;
   const topmostOverlay = insideOverlayWrap ? getTopmostOverlayContainer(doc) : null;
-  const restrictToOverlay = Boolean(topmostOverlay && topmostOverlay.contains(node));
+  const boundaryOverlay =
+    topmostOverlay && topmostOverlay.contains(node)
+      ? topmostOverlay
+      : insideOverlayWrap;
 
   let current: Element | null = node;
   while (current && current !== doc.body && current !== doc.documentElement) {
@@ -237,7 +243,7 @@ export function findScrollableTarget(
         return current;
       }
     }
-    if (restrictToOverlay && current === topmostOverlay) {
+    if (boundaryOverlay && current === boundaryOverlay) {
       break;
     }
     current = current.parentElement;
@@ -284,13 +290,19 @@ export function computeScrollPositionFromPointerDelta(
   trackPadding = OVERLAY_SCROLLBAR_TRACK_PADDING,
   minThumbSize = OVERLAY_SCROLLBAR_MIN_THUMB_SIZE,
 ): number {
+  if (!Number.isFinite(startScrollPos) || !Number.isFinite(deltaPx)) {
+    return 0;
+  }
   const geometry = computeThumbGeometry(0, clientSize, scrollSize, trackPadding, minThumbSize);
   if (!geometry) {
     return 0;
   }
   const trackSize = clientSize - trackPadding * 2;
-  const maxOffset = Math.max(1, trackSize - geometry.size);
+  const maxOffset = trackSize - geometry.size;
   const maxScroll = Math.max(0, scrollSize - clientSize);
+  if (maxOffset <= 0) {
+    return Math.min(maxScroll, Math.max(0, startScrollPos));
+  }
   const next = startScrollPos + (deltaPx / maxOffset) * maxScroll;
   return Math.min(maxScroll, Math.max(0, next));
 }

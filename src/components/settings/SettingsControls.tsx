@@ -292,7 +292,10 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
             aria-label={ariaLabel}
             aria-invalid={isInvalid || undefined}
             aria-describedby={isInvalid ? hintId : undefined}
-            onFocus={() => setEditing(true)}
+            onFocus={() => {
+              skipNextBlurCommitRef.current = false;
+              setEditing(true);
+            }}
             onChange={(event) => {
               const pattern = min >= 0 ? /[^\d]/g : /[^\d-]/g;
               const cleaned = event.target.value.replace(pattern, '');

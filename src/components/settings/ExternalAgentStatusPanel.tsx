@@ -103,7 +103,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const [statusSettled, setStatusSettled] = useState(injectedStatus !== undefined);
   const [selectedClient, setSelectedClient] = useState<ExternalClientId>('antigravity');
-  const [snippet, setSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
+  const [snippetState, setSnippetState] = useState<{
+    clientId: ExternalClientId;
+    requestedScope: BridgeScope;
+    snippet: GeneratedClientConfigSnippet;
+  } | null>(null);
   const [generatingSnippet, setGeneratingSnippet] = useState(false);
   const [snippetFallbackWarning, setSnippetFallbackWarning] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -228,7 +232,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-  }, [selectedClient]);
+  }, [selectedClient, currentScope]);
 
   useEffect(() => {
     if (currentPolicy?.enabled !== false) {
@@ -239,7 +243,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   useEffect(() => {
     const injectedSnippet = configSnippets?.[selectedClient];
     if (injectedSnippet) {
-      setSnippet(injectedSnippet);
+      setSnippetState({
+        clientId: selectedClient,
+        requestedScope: currentScope,
+        snippet: injectedSnippet,
+      });
       setGeneratingSnippet(false);
       setSnippetFallbackWarning(null);
       return;
@@ -247,7 +255,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
     const generate = window.electronAPI?.externalAgentGenerateClientConfig;
     if (!generate) {
-      setSnippet(null);
+      setSnippetState(null);
       setGeneratingSnippet(false);
       setSnippetFallbackWarning(
         '桌面端配置生成接口不可用，当前展示为参考模板（使用前请将 bin/lm.mjs 替换为实际绝对路径）',
@@ -270,13 +278,17 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     })
       .then((result) => {
         if (!cancelled) {
-          setSnippet(result);
+          setSnippetState({
+            clientId: selectedClient,
+            requestedScope: currentScope,
+            snippet: result,
+          });
           setSnippetFallbackWarning(null);
         }
       })
       .catch((error) => {
         if (!cancelled) {
-          setSnippet(null);
+          setSnippetState(null);
           setSnippetFallbackWarning(
             toAppUserFriendlyError(error, '实时配置生成失败，当前展示为参考模板'),
           );
@@ -304,7 +316,12 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const leaseLabel = getLeaseLabel(effectiveStatus?.leaseState);
   const clientMeta = EXTERNAL_CLIENT_META[selectedClient];
 
-  const activeSnippet = snippet?.clientId === selectedClient ? snippet : null;
+  const activeSnippet =
+    snippetState
+    && snippetState.clientId === selectedClient
+    && snippetState.requestedScope === currentScope
+      ? snippetState.snippet
+      : null;
 
   const previewContent = useMemo(
     () => activeSnippet?.content ?? buildFallbackConfig(selectedClient, currentScope),

@@ -91,7 +91,8 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   const confirmedZoomFactorRef = useRef<number>(
     normalizeUiZoomFactor(settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR),
   );
-  const pendingOptimisticZoomRef = useRef<number | null>(null);
+  const inFlightZoomCountRef = useRef(0);
+  const latestConfirmedZoomSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const zoomRequestSeqRef = useRef(0);
   const onExternalZoomChangeRef = useRef(onExternalZoomChange);
@@ -108,16 +109,13 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   }, []);
 
   useEffect(() => {
+    if (inFlightZoomCountRef.current > 0) {
+      return;
+    }
     const normalized = normalizeUiZoomFactor(
       settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR,
     );
-    if (
-      pendingOptimisticZoomRef.current === null
-      || Math.abs(pendingOptimisticZoomRef.current - normalized) >= 0.005
-    ) {
-      pendingOptimisticZoomRef.current = null;
-      confirmedZoomFactorRef.current = normalized;
-    }
+    confirmedZoomFactorRef.current = normalized;
     setLiveZoomFactor(normalized);
   }, [settings.interface.uiZoomFactor]);
 
@@ -130,7 +128,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
       void api.getZoomFactor().then((factor) => {
         if (!mounted || zoomRequestSeqRef.current !== initSeq || typeof factor !== 'number') return;
         const normalized = normalizeUiZoomFactor(factor);
-        pendingOptimisticZoomRef.current = null;
+        latestConfirmedZoomSeqRef.current = initSeq;
         confirmedZoomFactorRef.current = normalized;
         setLiveZoomFactor(normalized);
         onExternalZoomChangeRef.current?.(normalized);
@@ -138,9 +136,9 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     }
 
     const dispose = api?.onZoomChanged?.(({ factor }) => {
-      zoomRequestSeqRef.current += 1;
+      const nextSeq = ++zoomRequestSeqRef.current;
       const normalized = normalizeUiZoomFactor(factor);
-      pendingOptimisticZoomRef.current = null;
+      latestConfirmedZoomSeqRef.current = nextSeq;
       confirmedZoomFactorRef.current = normalized;
       setLiveZoomFactor(normalized);
       onExternalZoomChangeRef.current?.(normalized);
@@ -159,28 +157,39 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
       Math.round(Math.max(MIN_ZOOM_FACTOR, Math.min(MAX_ZOOM_FACTOR, nextFactor)) * 100) / 100,
     );
     const reqSeq = ++zoomRequestSeqRef.current;
-    pendingOptimisticZoomRef.current = normalized;
     setLiveZoomFactor(normalized);
-    onExternalZoomChange?.(normalized);
+    onExternalZoomChangeRef.current?.(normalized);
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
     const promise = api?.setZoomFactor?.(normalized, { silent: true });
     if (promise && typeof promise.then === 'function') {
+      inFlightZoomCountRef.current += 1;
       void promise.then(
-        () => {
-          if (!isMountedRef.current || zoomRequestSeqRef.current !== reqSeq) return;
-          pendingOptimisticZoomRef.current = null;
-          confirmedZoomFactorRef.current = normalized;
+        (resolvedFactor) => {
+          inFlightZoomCountRef.current = Math.max(0, inFlightZoomCountRef.current - 1);
+          if (!isMountedRef.current) return;
+          const appliedFactor =
+            typeof resolvedFactor === 'number' && Number.isFinite(resolvedFactor)
+              ? normalizeUiZoomFactor(resolvedFactor)
+              : normalized;
+          if (reqSeq > latestConfirmedZoomSeqRef.current) {
+            latestConfirmedZoomSeqRef.current = reqSeq;
+            confirmedZoomFactorRef.current = appliedFactor;
+          }
+          if (zoomRequestSeqRef.current === reqSeq && Math.abs(appliedFactor - normalized) >= 0.005) {
+            setLiveZoomFactor(appliedFactor);
+            onExternalZoomChangeRef.current?.(appliedFactor);
+          }
         },
         () => {
+          inFlightZoomCountRef.current = Math.max(0, inFlightZoomCountRef.current - 1);
           if (!isMountedRef.current || zoomRequestSeqRef.current !== reqSeq) return;
-          pendingOptimisticZoomRef.current = null;
           const fallbackFactor = confirmedZoomFactorRef.current;
           setLiveZoomFactor(fallbackFactor);
-          onExternalZoomChange?.(fallbackFactor);
+          onExternalZoomChangeRef.current?.(fallbackFactor);
         },
       );
     } else {
-      pendingOptimisticZoomRef.current = null;
+      latestConfirmedZoomSeqRef.current = reqSeq;
       confirmedZoomFactorRef.current = normalized;
     }
   };

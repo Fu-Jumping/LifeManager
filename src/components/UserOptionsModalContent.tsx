@@ -338,7 +338,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const aiRootSecretStatusRef = useRef<AISecretStatusWithMeta | null>(null);
   const aiSecretLoadingRef = useRef(false);
   const aiKeyTouchedRef = useRef(false);
-  const aiKeyPendingForceClearRef = useRef(false);
+  const aiKeyPendingForceClearPresetsRef = useRef<Set<AIProviderPreset>>(new Set());
   const aiKeyPersistInFlightRef = useRef<Promise<boolean> | null>(null);
   const pendingAiKeyWritesRef = useRef<PendingAiKeyWriteRequest[]>([]);
   const lastAiKeyPersistOkRef = useRef(true);
@@ -431,7 +431,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     }
     if (!preservePendingAiKey) {
       aiKeyTouchedRef.current = false;
-      aiKeyPendingForceClearRef.current = false;
+      aiKeyPendingForceClearPresetsRef.current.clear();
       pendingAiKeyWritesRef.current = [];
       aiKeyDraftRef.current = '';
       aiRootSecretStatusRef.current = null;
@@ -471,7 +471,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     setAiSecretHydrated(false);
     aiSecretLoadingRef.current = false;
     aiKeyTouchedRef.current = false;
-    aiKeyPendingForceClearRef.current = false;
+    aiKeyPendingForceClearPresetsRef.current.clear();
     pendingAiKeyWritesRef.current = [];
     lastAiKeyPersistOkRef.current = true;
     aiKeyDraftRef.current = '';
@@ -543,7 +543,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       // 写only 输入框：绝不把已保存密钥明文回填到 React state / ref。
       aiKeyDraftRef.current = '';
       setAiKeyDraft('');
-      aiKeyPendingForceClearRef.current = false;
+      aiKeyPendingForceClearPresetsRef.current.clear();
       setAiKeySaveError(null);
       setAiKeySaveStatus('idle');
     } catch (error) {
@@ -682,7 +682,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         }
         if (!visibleRef.current) {
           aiKeyTouchedRef.current = false;
-          aiKeyPendingForceClearRef.current = false;
+          aiKeyPendingForceClearPresetsRef.current.clear();
           pendingAiKeyWritesRef.current = [];
           aiKeyDraftRef.current = '';
           aiRootSecretStatusRef.current = null;
@@ -976,10 +976,20 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       providerPreset: currentAiForEnqueue.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
       endpointKey: normalizeEndpointForComparison(currentAiForEnqueue.baseUrl),
     };
-    const effectiveForceClear = Boolean(
-      options?.forceClear
-      || (!requestedValue.trim() && aiKeyPendingForceClearRef.current),
-    );
+    const syncPendingForceClearPresets = (inFlightClearPreset?: AIProviderPreset | null) => {
+      const next = new Set<AIProviderPreset>();
+      for (const item of pendingAiKeyWritesRef.current) {
+        if (item.forceClear) {
+          next.add(item.binding.providerPreset);
+        }
+      }
+      if (inFlightClearPreset) {
+        next.add(inFlightClearPreset);
+      }
+      aiKeyPendingForceClearPresetsRef.current = next;
+    };
+
+    const effectiveForceClear = Boolean(options?.forceClear);
     const hasRealMutation = effectiveForceClear || requestedValue.trim().length > 0;
 
     if (!hasRealMutation) {
@@ -1022,7 +1032,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       } else {
         pendingAiKeyWritesRef.current.push(nextRequest);
       }
-      aiKeyPendingForceClearRef.current = pendingAiKeyWritesRef.current.some((item) => item.forceClear);
+      if (mergedForceClear) {
+        aiKeyPendingForceClearPresetsRef.current.add(enqueueBinding.providerPreset);
+      } else {
+        aiKeyPendingForceClearPresetsRef.current.delete(enqueueBinding.providerPreset);
+      }
     }
 
     while (aiKeyPersistInFlightRef.current) {
@@ -1040,22 +1054,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     const runPersistQueue = async (): Promise<boolean> => {
       let allAttemptsSucceeded = true;
       let didWriteSecret = false;
+      let lastFailureMessage: string | null = null;
+      const presetOutcomes = new Map<AIProviderPreset, { ok: boolean; error?: string }>();
       aiSecretLoadingRef.current = true;
       if (visibleRef.current) {
         setAiSecretLoading(true);
       }
 
       try {
-        const hasPendingForceClear = (): boolean =>
-          pendingAiKeyWritesRef.current.some((item) => item.forceClear);
         const hasPendingForPreset = (preset: AIProviderPreset): boolean =>
           pendingAiKeyWritesRef.current.some((item) => item.binding.providerPreset === preset);
 
         while (pendingAiKeyWritesRef.current.length > 0) {
           const req = pendingAiKeyWritesRef.current.shift()!;
+          const targetBinding = req.binding;
+          syncPendingForceClearPresets(req.forceClear ? targetBinding.providerPreset : null);
 
           try {
-            const targetBinding = req.binding;
             const needsBindingConfirmation = Boolean(
               req.confirmBinding && aiEndpointNeedsKeyConfirmRef.current,
             );
@@ -1079,9 +1094,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 nextStatus,
               );
               aiRootSecretStatusRef.current = nextRootStatus;
-              if (!hasPendingForceClear()) {
-                aiKeyPendingForceClearRef.current = false;
-              }
+              presetOutcomes.set(targetBinding.providerPreset, { ok: true });
+              syncPendingForceClearPresets(null);
               const activePresetNow = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
               const isStillSamePreset = activePresetNow === targetBinding.providerPreset;
               if (isStillSamePreset) {
@@ -1127,9 +1141,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               nextStatus,
             );
             aiRootSecretStatusRef.current = nextRootStatus;
-            if (!hasPendingForceClear()) {
-              aiKeyPendingForceClearRef.current = false;
-            }
+            presetOutcomes.set(targetBinding.providerPreset, { ok: true });
+            syncPendingForceClearPresets(null);
             const activePresetNow = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
             const isStillSamePreset = activePresetNow === targetBinding.providerPreset;
             if (isStillSamePreset) {
@@ -1173,32 +1186,45 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           } catch (error) {
             allAttemptsSucceeded = false;
             console.error('Failed to persist AI API key', formatSafeLogError(error));
-            if (req.forceClear && !hasPendingForceClear()) {
-              aiKeyPendingForceClearRef.current = false;
-            }
+            syncPendingForceClearPresets(null);
             const friendly = req.forceClear
               ? '清除 AI API Key 失败，原密钥仍保留，请重试'
               : toAppUserFriendlyError(error, 'AI API Key 保存失败');
+            lastFailureMessage = friendly;
+            presetOutcomes.set(targetBinding.providerPreset, { ok: false, error: friendly });
+            const activePresetNow = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
             if (visibleRef.current) {
-              setAiKeySaveError(friendly);
-              setAiKeySaveStatus('error');
+              if (activePresetNow === targetBinding.providerPreset) {
+                setAiKeySaveError(friendly);
+                setAiKeySaveStatus('error');
+              }
               message.error(friendly);
             }
           }
         }
       } finally {
         finished = true;
+        syncPendingForceClearPresets(null);
         lastAiKeyPersistOkRef.current = allAttemptsSucceeded;
         aiKeyPersistInFlightRef.current = null;
         aiSecretLoadingRef.current = false;
         if (visibleRef.current) {
           setAiSecretLoading(false);
           setAiSecretBusyPreset(null);
-          if (allAttemptsSucceeded) {
+          const activePresetAtEnd = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
+          const activeOutcome = presetOutcomes.get(activePresetAtEnd);
+          const effectiveError = activeOutcome
+            ? (activeOutcome.ok ? null : (activeOutcome.error ?? lastFailureMessage ?? 'AI API Key 保存失败'))
+            : (allAttemptsSucceeded ? null : (lastFailureMessage ?? 'AI API Key 保存失败'));
+
+          if (effectiveError) {
+            setAiKeySaveError(effectiveError);
+            setAiKeySaveStatus('error');
+          } else {
             setAiKeySaveError(null);
             if (aiKeyDraftRef.current.trim().length > 0) {
               setAiKeySaveStatus('pending');
-            } else if (didWriteSecret) {
+            } else if (activeOutcome?.ok || (allAttemptsSucceeded && didWriteSecret)) {
               clearAiKeyStatusResetTimer();
               setAiKeySaveStatus('just-saved');
               aiKeyStatusResetTimerRef.current = window.setTimeout(() => {
@@ -1245,7 +1271,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     Boolean(
       pendingAiKeyWritesRef.current.length > 0
       || aiKeyPersistInFlightRef.current
-      || aiKeyPendingForceClearRef.current,
+      || aiKeyPendingForceClearPresetsRef.current.size > 0,
     )
   ), []);
 
@@ -1272,7 +1298,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       setAiKeySaveStatus('idle');
       return;
     }
-    aiKeyPendingForceClearRef.current = false;
+    const activePreset = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
+    aiKeyPendingForceClearPresetsRef.current.delete(activePreset);
     setAiKeySaveError(null);
     setAiKeySaveStatus('pending');
   };
@@ -1301,18 +1328,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   ]);
 
   useEffect(() => {
+    if (!visible || !settings) {
+      return;
+    }
+    const currentPreset = settings.ai.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
     if (
-      !visible
-      || !settings
-      || !aiSecretHydrated
+      !aiSecretHydrated
       || !aiSecretStatus?.hasKey
       || confirmedKeyEndpointRef.current
-      || aiKeyPendingForceClearRef.current
+      || aiKeyPendingForceClearPresetsRef.current.has(currentPreset)
       || aiKeyClearedInSessionRef.current
     ) {
       return;
     }
-    const currentPreset = settings.ai.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
     const persistedConfirmed = aiSecretStatus.confirmedEndpoint;
     const matchingHydrated = hydratedAiEndpointRef.current?.providerPreset === currentPreset
       ? hydratedAiEndpointRef.current
@@ -1408,10 +1436,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     aiModelDiscoverySkipNextEffectRef.current = true;
     resetAiModelDiscoveryState();
     invalidateAiValidationState({ cancelInFlight: true });
-    // 切换服务商时清空未保存草稿与上一个服务商的待清除/已清除标记，防止跨服务商串味。
+    // 切换服务商时清空未保存草稿与上一个服务商的已清除标记，防止跨服务商串味（保留其他服务商在途清除集合）。
     const prevConfirmedEndpoint = confirmedKeyEndpointRef.current;
     aiKeyTouchedRef.current = false;
-    aiKeyPendingForceClearRef.current = false;
     aiKeyClearedInSessionRef.current = false;
     aiKeyDraftRef.current = '';
     setAiKeyDraft('');
@@ -1552,7 +1579,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         if (
           aiKeyDraftRef.current.trim().length > 0
           || pendingAiKeyWritesRef.current.length > 0
-          || aiKeyPendingForceClearRef.current
+          || Boolean(aiKeyPersistInFlightRef.current)
+          || aiKeyPendingForceClearPresetsRef.current.has(requestedProviderPreset)
         ) {
           const keyOk = await flushAiApiKeyPersist({
             skipModelDiscovery: true,
@@ -2062,6 +2090,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const handleClearData = () => {
     if (backupBusyRef.current || reloadingAfterMutationRef.current || clearConfirmRef.current) return;
     let confirmText = '';
+    let clearInFlight = false;
     const confirmModal = modal.confirm({
       ...confirmModalClassNames,
       title: '危险操作：清除所有数据',
@@ -2080,6 +2109,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               placeholder="删除"
               onChange={(e) => {
                 confirmText = e.target.value;
+                if (clearInFlight) return;
                 confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== '删除' } });
               }}
             />
@@ -2090,6 +2120,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       okType: 'danger',
       cancelText: '取消',
       onCancel: () => {
+        if (clearInFlight) {
+          return Promise.reject(new Error('clear-in-flight'));
+        }
         clearConfirmRef.current = null;
       },
       onOk: async () => {
@@ -2097,24 +2130,39 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           message.error('请输入“删除”确认');
           return Promise.reject(new Error('confirm-text-mismatch'));
         }
-        if (backupBusyRef.current || reloadingAfterMutationRef.current) return;
+        if (!visibleRef.current || backupBusyRef.current || reloadingAfterMutationRef.current) return;
+        clearInFlight = true;
         clearConfirmRef.current = null;
         backupBusyRef.current = true;
         setBackupBusy(true);
+        confirmModal.update({
+          cancelButtonProps: { disabled: true },
+          keyboard: false,
+          maskClosable: false,
+        });
         try {
           await clearAllData({ keepSettings: true });
           const cleanupWarnings = consumeLastDBCleanupWarnings();
           reloadingAfterMutationRef.current = true;
-          localStorage.removeItem('customBackgrounds');
-          localStorage.removeItem('customNoises');
-          localStorage.removeItem('lifemanager:daily-summary-unsaved-journal-drafts');
-          localStorage.removeItem('lifemanager:ai-assistant-draft');
-          localStorage.removeItem('focus_active');
+          for (const key of [
+            'customBackgrounds',
+            'customNoises',
+            'lifemanager:daily-summary-unsaved-journal-drafts',
+            'lifemanager:ai-assistant-draft',
+            'focus_active',
+          ]) {
+            try {
+              localStorage.removeItem(key);
+            } catch {
+              // Ignore localStorage cleanup errors after database wipe.
+            }
+          }
           try {
             sessionStorage.setItem('lifemanager:skip-auto-template-once', '1');
           } catch {
             // Ignore sessionStorage errors.
           }
+          clearInFlight = false;
           if (cleanupWarnings.length > 0) {
             modal.warning({
               ...confirmModalClassNames,
@@ -2134,8 +2182,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           message.success('所有本地数据已清除');
           setTimeout(() => window.location.reload(), 1000);
         } catch (error) {
+          clearInFlight = false;
           backupBusyRef.current = false;
-          setBackupBusy(false);
+          if (mountedRef.current) {
+            setBackupBusy(false);
+          }
+          confirmModal.update({
+            cancelButtonProps: { disabled: false },
+            keyboard: true,
+            maskClosable: true,
+          });
           message.error(toAppUserFriendlyError(error, '清除数据失败，请稍后重试'));
         }
       },

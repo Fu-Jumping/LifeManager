@@ -107,7 +107,7 @@ const staticImportGraph = new Map();
 
 const extractStaticImports = (source) => {
   const deps = new Set();
-  for (const match of source.matchAll(/\bimport\s*(?:\*[^;]*?\bfrom|[\w${},\s]+?\bfrom)\s*["']\.\/([^"']+)["']/g)) {
+  for (const match of source.matchAll(/\b(?:import|export)\s*(?:\*[^;]*?\bfrom|[\w${},\s]+?\bfrom)\s*["']\.\/([^"']+)["']/g)) {
     if (chunkByName.has(match[1])) {
       deps.add(match[1]);
     }
@@ -124,13 +124,6 @@ for (const chunk of jsChunks) {
   const source = fs.readFileSync(path.join(assetsDir, chunk.fileName), 'utf8');
   const imports = extractStaticImports(source);
   staticImportGraph.set(chunk.fileName, imports);
-
-  if (
-    chunk.fileName.startsWith('App-')
-    && imports.some((fileName) => fileName.includes('vendor-mdxeditor'))
-  ) {
-    failures.push('App 入口 chunk 静态引用了 vendor-mdxeditor');
-  }
 }
 
 const collectTransitiveImports = (entryFileName) => {
@@ -148,6 +141,17 @@ const collectTransitiveImports = (entryFileName) => {
   }
   return visited;
 };
+
+for (const chunk of jsChunks) {
+  if (!chunk.fileName.startsWith('App-')) {
+    continue;
+  }
+  const transitiveImports = collectTransitiveImports(chunk.fileName);
+  const reachedMdx = Array.from(transitiveImports).filter((dep) => dep.includes('vendor-mdxeditor'));
+  if (reachedMdx.length > 0) {
+    failures.push(`App 入口 chunk 静态引用了 vendor-mdxeditor: ${reachedMdx.join(', ')}`);
+  }
+}
 
 const chartIsolatedPrefixes = [
   'App-',
@@ -304,14 +308,18 @@ const expectedSkillMdFiles = collectRelativeFiles(sourceSkillsDir, (rel) =>
   rel.toLowerCase().endsWith('.md'),
 );
 const releaseVersionDir = path.join(repoRoot, 'release', String(packageJson.version ?? ''));
-const findUnpackedResourcesDir = () => {
+const findUnpackedResourcesDirs = () => {
+  const dirs = [];
   const winResources = path.join(releaseVersionDir, 'win-unpacked', 'resources');
-  if (fs.existsSync(winResources)) return winResources;
+  if (fs.existsSync(winResources)) dirs.push(winResources);
   const linuxResources = path.join(releaseVersionDir, 'linux-unpacked', 'resources');
-  if (fs.existsSync(linuxResources)) return linuxResources;
+  if (fs.existsSync(linuxResources)) dirs.push(linuxResources);
   if (fs.existsSync(releaseVersionDir)) {
-    for (const entry of fs.readdirSync(releaseVersionDir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.startsWith('mac')) continue;
+    const macEntries = fs
+      .readdirSync(releaseVersionDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('mac'))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of macEntries) {
       const macResources = path.join(
         releaseVersionDir,
         entry.name,
@@ -319,21 +327,30 @@ const findUnpackedResourcesDir = () => {
         'Contents',
         'Resources',
       );
-      if (fs.existsSync(macResources)) return macResources;
+      if (fs.existsSync(macResources)) dirs.push(macResources);
     }
   }
-  return null;
+  return dirs;
 };
+
+const MAX_ASAR_HEADER_BYTES = 64 * 1024 * 1024;
 
 const readAsarHeader = (asarPath) => {
   const fd = fs.openSync(asarPath, 'r');
   try {
+    const stat = fs.fstatSync(fd);
+    if (stat.size < 16) {
+      throw new Error('app.asar 头部长度不足 16 字节');
+    }
     const sizeBuf = Buffer.alloc(16);
     const headerMetaRead = fs.readSync(fd, sizeBuf, 0, 16, 0);
     if (headerMetaRead !== 16) {
       throw new Error('app.asar 头部长度不足 16 字节');
     }
     const headerSize = sizeBuf.readUInt32LE(12);
+    if (headerSize === 0 || headerSize > MAX_ASAR_HEADER_BYTES || 16 + headerSize > stat.size) {
+      throw new Error(`app.asar JSON 头部长度异常 (${headerSize} bytes, fileSize=${stat.size})`);
+    }
     const headerBuf = Buffer.alloc(headerSize);
     const headerRead = fs.readSync(fd, headerBuf, 0, headerSize, 16);
     if (headerRead !== headerSize) {
@@ -356,11 +373,7 @@ const getAsarEntry = (header, relPath) => {
   return current;
 };
 
-const unpackedResourcesDir = skipUnpacked ? null : findUnpackedResourcesDir();
-const unpackedSkillsDir = unpackedResourcesDir ? path.join(unpackedResourcesDir, 'skills') : null;
-const unpackedFocusExtensionDir = unpackedResourcesDir
-  ? path.join(unpackedResourcesDir, 'focus-guard-extension')
-  : null;
+const unpackedResourcesDirs = skipUnpacked ? [] : findUnpackedResourcesDirs();
 let packagedSkillsStatus = 'skipped_no_unpacked';
 let packagedSkillMdCount = 0;
 let packagedSkillLeakedTsFiles = [];
@@ -369,8 +382,9 @@ let packagedFocusExtensionFileCount = 0;
 let packagedFocusExtensionLeakedTestFiles = [];
 let packagedAsarStatus = 'skipped_no_unpacked';
 let packagedAsarDetails = {};
+const packagedBundles = [];
 
-if (!unpackedResourcesDir) {
+if (unpackedResourcesDirs.length === 0) {
   if (requireUnpacked) {
     packagedSkillsStatus = 'missing_unpacked';
     packagedFocusExtensionStatus = 'missing_unpacked';
@@ -378,136 +392,201 @@ if (!unpackedResourcesDir) {
     failures.push(`未找到已解包的打包产物目录（${path.relative(repoRoot, releaseVersionDir)}）`);
   }
 } else {
-  if (!fs.existsSync(unpackedSkillsDir)) {
-    packagedSkillsStatus = 'missing_dir';
-    failures.push(`打包产物缺少内置技能目录: ${path.relative(repoRoot, unpackedSkillsDir)}`);
-  } else {
-    const packagedMdFiles = collectRelativeFiles(unpackedSkillsDir, (rel) =>
-      rel.toLowerCase().endsWith('.md'),
-    );
-    packagedSkillLeakedTsFiles = collectRelativeFiles(unpackedSkillsDir, (rel) =>
-      /\.(?:ts|tsx|mts|cts)$/i.test(rel),
-    );
-    const packagedMdSet = new Set(packagedMdFiles);
-    const missingMdFiles = expectedSkillMdFiles.filter((rel) => !packagedMdSet.has(rel));
-    packagedSkillMdCount = packagedMdFiles.length;
+  let allSkillsOk = true;
+  let allExtOk = true;
+  let allAsarOk = true;
 
-    if (missingMdFiles.length > 0) {
-      packagedSkillsStatus = 'incomplete';
-      failures.push(`打包产物 skills 目录缺失 Markdown 文件: ${missingMdFiles.join(', ')}`);
-    } else if (packagedSkillLeakedTsFiles.length > 0) {
-      packagedSkillsStatus = 'leaked_ts';
-      failures.push(`打包产物 skills 目录意外包含 TypeScript 文件: ${packagedSkillLeakedTsFiles.join(', ')}`);
+  for (const unpackedResourcesDir of unpackedResourcesDirs) {
+    const bundleRel = path.relative(repoRoot, unpackedResourcesDir);
+    const unpackedSkillsDir = path.join(unpackedResourcesDir, 'skills');
+    const unpackedFocusExtensionDir = path.join(unpackedResourcesDir, 'focus-guard-extension');
+    let bundleSkillsStatus = 'ok';
+    let bundleExtStatus = 'ok';
+    let bundleAsarStatus = 'ok';
+
+    if (!fs.existsSync(unpackedSkillsDir)) {
+      bundleSkillsStatus = 'missing_dir';
+      allSkillsOk = false;
+      failures.push(`打包产物缺少内置技能目录: ${path.relative(repoRoot, unpackedSkillsDir)}`);
     } else {
-      packagedSkillsStatus = 'ok';
-    }
-  }
+      const packagedMdFiles = collectRelativeFiles(unpackedSkillsDir, (rel) =>
+        rel.toLowerCase().endsWith('.md'),
+      );
+      const bundleLeakedTs = collectRelativeFiles(unpackedSkillsDir, (rel) =>
+        /\.(?:ts|tsx|mts|cts)$/i.test(rel),
+      );
+      packagedSkillLeakedTsFiles.push(...bundleLeakedTs);
+      const packagedMdSet = new Set(packagedMdFiles);
+      const missingMdFiles = expectedSkillMdFiles.filter((rel) => !packagedMdSet.has(rel));
+      packagedSkillMdCount = packagedMdFiles.length;
 
-  if (!fs.existsSync(unpackedFocusExtensionDir)) {
-    packagedFocusExtensionStatus = 'missing_dir';
-    failures.push(`打包产物缺少浏览器伴侣插件目录: ${path.relative(repoRoot, unpackedFocusExtensionDir)}`);
-  } else {
-    const packagedExtFiles = collectRelativeFiles(unpackedFocusExtensionDir, () => true);
-    packagedFocusExtensionLeakedTestFiles = packagedExtFiles.filter((rel) =>
-      /\.test\.[a-z]+$/i.test(rel),
-    );
-    const packagedExtSet = new Set(packagedExtFiles);
-    const missingExtFiles = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) => !packagedExtSet.has(rel));
-    packagedFocusExtensionFileCount = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) =>
-      packagedExtSet.has(rel),
-    ).length;
-
-    let manifestValid = false;
-    const packagedManifestPath = path.join(unpackedFocusExtensionDir, 'manifest.json');
-    if (fs.existsSync(packagedManifestPath)) {
-      try {
-        const parsedManifest = JSON.parse(fs.readFileSync(packagedManifestPath, 'utf8'));
-        manifestValid = parsedManifest?.manifest_version === 3;
-      } catch {
-        manifestValid = false;
+      if (missingMdFiles.length > 0) {
+        bundleSkillsStatus = 'incomplete';
+        allSkillsOk = false;
+        failures.push(
+          `打包产物 skills 目录缺失 Markdown 文件 (${bundleRel}): ${missingMdFiles.join(', ')}`,
+        );
+      } else if (bundleLeakedTs.length > 0) {
+        bundleSkillsStatus = 'leaked_ts';
+        allSkillsOk = false;
+        failures.push(
+          `打包产物 skills 目录意外包含 TypeScript 文件 (${bundleRel}): ${bundleLeakedTs.join(', ')}`,
+        );
       }
     }
+    if (bundleSkillsStatus !== 'ok' || packagedSkillsStatus === 'skipped_no_unpacked') {
+      packagedSkillsStatus = bundleSkillsStatus;
+    }
 
-    if (missingExtFiles.length > 0) {
-      packagedFocusExtensionStatus = 'incomplete';
-      failures.push(`打包产物 focus-guard-extension 目录缺失必需文件: ${missingExtFiles.join(', ')}`);
-    } else if (packagedFocusExtensionLeakedTestFiles.length > 0) {
-      packagedFocusExtensionStatus = 'leaked_test';
+    if (!fs.existsSync(unpackedFocusExtensionDir)) {
+      bundleExtStatus = 'missing_dir';
+      allExtOk = false;
       failures.push(
-        `打包产物 focus-guard-extension 目录意外包含测试文件: ${packagedFocusExtensionLeakedTestFiles.join(', ')}`,
+        `打包产物缺少浏览器伴侣插件目录: ${path.relative(repoRoot, unpackedFocusExtensionDir)}`,
       );
-    } else if (!manifestValid) {
-      packagedFocusExtensionStatus = 'invalid_manifest';
-      failures.push('打包产物 focus-guard-extension/manifest.json 解析失败或 manifest_version !== 3');
     } else {
-      packagedFocusExtensionStatus = 'ok';
+      const packagedExtFiles = collectRelativeFiles(unpackedFocusExtensionDir, () => true);
+      const bundleLeakedTests = packagedExtFiles.filter((rel) => /\.test\.[a-z]+$/i.test(rel));
+      packagedFocusExtensionLeakedTestFiles.push(...bundleLeakedTests);
+      const packagedExtSet = new Set(packagedExtFiles);
+      const missingExtFiles = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) => !packagedExtSet.has(rel));
+      packagedFocusExtensionFileCount = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) =>
+        packagedExtSet.has(rel),
+      ).length;
+
+      let manifestValid = false;
+      const packagedManifestPath = path.join(unpackedFocusExtensionDir, 'manifest.json');
+      if (fs.existsSync(packagedManifestPath)) {
+        try {
+          const parsedManifest = JSON.parse(fs.readFileSync(packagedManifestPath, 'utf8'));
+          manifestValid = parsedManifest?.manifest_version === 3;
+        } catch {
+          manifestValid = false;
+        }
+      }
+
+      if (missingExtFiles.length > 0) {
+        bundleExtStatus = 'incomplete';
+        allExtOk = false;
+        failures.push(
+          `打包产物 focus-guard-extension 目录缺失必需文件 (${bundleRel}): ${missingExtFiles.join(', ')}`,
+        );
+      } else if (bundleLeakedTests.length > 0) {
+        bundleExtStatus = 'leaked_test';
+        allExtOk = false;
+        failures.push(
+          `打包产物 focus-guard-extension 目录意外包含测试文件 (${bundleRel}): ${bundleLeakedTests.join(', ')}`,
+        );
+      } else if (!manifestValid) {
+        bundleExtStatus = 'invalid_manifest';
+        allExtOk = false;
+        failures.push(
+          `打包产物 focus-guard-extension/manifest.json 解析失败或 manifest_version !== 3 (${bundleRel})`,
+        );
+      }
     }
+    if (bundleExtStatus !== 'ok' || packagedFocusExtensionStatus === 'skipped_no_unpacked') {
+      packagedFocusExtensionStatus = bundleExtStatus;
+    }
+
+    const asarPath = path.join(unpackedResourcesDir, 'app.asar');
+    const unpackedCliBin = path.join(unpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
+    const unpackedCliBundle = path.join(
+      unpackedResourcesDir,
+      'app.asar.unpacked',
+      'dist-cli',
+      'lm-cli.mjs',
+    );
+    const unpackedKoromixDir = path.join(
+      unpackedResourcesDir,
+      'app.asar.unpacked',
+      'node_modules',
+      '@koromix',
+    );
+    let bundleAsarDetails = {};
+    if (!fs.existsSync(asarPath)) {
+      bundleAsarStatus = 'missing_asar';
+      allAsarOk = false;
+      failures.push(`打包产物缺少 app.asar: ${path.relative(repoRoot, asarPath)}`);
+    } else {
+      let header = null;
+      try {
+        header = readAsarHeader(asarPath);
+      } catch (error) {
+        bundleAsarStatus = 'invalid';
+        allAsarOk = false;
+        const message = error instanceof Error ? error.message : String(error);
+        failures.push(`打包产物 app.asar 解析失败 (${path.relative(repoRoot, asarPath)}): ${message}`);
+      }
+
+      if (header) {
+        const mainEntry = getAsarEntry(header, 'dist-electron/main.js');
+        const preloadEntry = getAsarEntry(header, 'dist-electron/preload.mjs');
+        const mainPackedOk = Boolean(
+          mainEntry && !mainEntry.unpacked && typeof mainEntry.offset === 'string',
+        );
+        const preloadPackedOk = Boolean(
+          preloadEntry && !preloadEntry.unpacked && typeof preloadEntry.offset === 'string',
+        );
+        const cliBinExists = fs.existsSync(unpackedCliBin);
+        const cliBundleExists = fs.existsSync(unpackedCliBundle);
+        const unpackedKoffiNodeFiles = collectRelativeFiles(unpackedKoromixDir, (rel) =>
+          /^koffi-[^/]+\/.*\.node$/i.test(rel),
+        );
+        const koffiNativeUnpacked = unpackedKoffiNodeFiles.length > 0;
+        bundleAsarDetails = {
+          mainPackedOk,
+          preloadPackedOk,
+          cliBinExists,
+          cliBundleExists,
+          koffiNativeUnpacked,
+        };
+        packagedAsarDetails = bundleAsarDetails;
+
+        if (!mainPackedOk) {
+          failures.push(`app.asar 头部中的 dist-electron/main.js 缺失或被误标为 unpacked (${bundleRel})`);
+        }
+        if (!preloadPackedOk) {
+          failures.push(`app.asar 头部中的 dist-electron/preload.mjs 缺失或被误标为 unpacked (${bundleRel})`);
+        }
+        if (!cliBinExists) {
+          failures.push(`打包产物缺少 app.asar.unpacked/bin/lm.mjs: ${path.relative(repoRoot, unpackedCliBin)}`);
+        }
+        if (!cliBundleExists) {
+          failures.push(
+            `打包产物缺少 app.asar.unpacked/dist-cli/lm-cli.mjs: ${path.relative(repoRoot, unpackedCliBundle)}`,
+          );
+        }
+        if (!koffiNativeUnpacked) {
+          failures.push(
+            `打包产物缺少 app.asar.unpacked/node_modules/@koromix/koffi-*/**/*.node 原生模块: ${path.relative(repoRoot, unpackedKoromixDir)}`,
+          );
+        }
+
+        const bundleOk =
+          mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists && koffiNativeUnpacked;
+        bundleAsarStatus = bundleOk ? 'ok' : 'invalid';
+        if (!bundleOk) {
+          allAsarOk = false;
+        }
+      }
+    }
+    if (bundleAsarStatus !== 'ok' || packagedAsarStatus === 'skipped_no_unpacked') {
+      packagedAsarStatus = bundleAsarStatus;
+    }
+
+    packagedBundles.push({
+      resourcesDir: bundleRel,
+      skillsStatus: bundleSkillsStatus,
+      focusExtensionStatus: bundleExtStatus,
+      asarStatus: bundleAsarStatus,
+      asarDetails: bundleAsarDetails,
+    });
   }
 
-  const asarPath = path.join(unpackedResourcesDir, 'app.asar');
-  const unpackedCliBin = path.join(unpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
-  const unpackedCliBundle = path.join(
-    unpackedResourcesDir,
-    'app.asar.unpacked',
-    'dist-cli',
-    'lm-cli.mjs',
-  );
-  const unpackedKoromixDir = path.join(
-    unpackedResourcesDir,
-    'app.asar.unpacked',
-    'node_modules',
-    '@koromix',
-  );
-  if (!fs.existsSync(asarPath)) {
-    packagedAsarStatus = 'missing_asar';
-    failures.push(`打包产物缺少 app.asar: ${path.relative(repoRoot, asarPath)}`);
-  } else {
-    const header = readAsarHeader(asarPath);
-    const mainEntry = getAsarEntry(header, 'dist-electron/main.js');
-    const preloadEntry = getAsarEntry(header, 'dist-electron/preload.mjs');
-    const mainPackedOk = Boolean(mainEntry && !mainEntry.unpacked && typeof mainEntry.offset === 'string');
-    const preloadPackedOk = Boolean(
-      preloadEntry && !preloadEntry.unpacked && typeof preloadEntry.offset === 'string',
-    );
-    const cliBinExists = fs.existsSync(unpackedCliBin);
-    const cliBundleExists = fs.existsSync(unpackedCliBundle);
-    const unpackedKoffiNodeFiles = collectRelativeFiles(unpackedKoromixDir, (rel) =>
-      /^koffi-[^/]+\/.*\.node$/i.test(rel),
-    );
-    const koffiNativeUnpacked = unpackedKoffiNodeFiles.length > 0;
-    packagedAsarDetails = {
-      mainPackedOk,
-      preloadPackedOk,
-      cliBinExists,
-      cliBundleExists,
-      koffiNativeUnpacked,
-    };
-
-    if (!mainPackedOk) {
-      failures.push('app.asar 头部中的 dist-electron/main.js 缺失或被误标为 unpacked');
-    }
-    if (!preloadPackedOk) {
-      failures.push('app.asar 头部中的 dist-electron/preload.mjs 缺失或被误标为 unpacked');
-    }
-    if (!cliBinExists) {
-      failures.push(`打包产物缺少 app.asar.unpacked/bin/lm.mjs: ${path.relative(repoRoot, unpackedCliBin)}`);
-    }
-    if (!cliBundleExists) {
-      failures.push(
-        `打包产物缺少 app.asar.unpacked/dist-cli/lm-cli.mjs: ${path.relative(repoRoot, unpackedCliBundle)}`,
-      );
-    }
-    if (!koffiNativeUnpacked) {
-      failures.push(
-        `打包产物缺少 app.asar.unpacked/node_modules/@koromix/koffi-*/**/*.node 原生模块: ${path.relative(repoRoot, unpackedKoromixDir)}`,
-      );
-    }
-
-    packagedAsarStatus =
-      mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists && koffiNativeUnpacked
-        ? 'ok'
-        : 'invalid';
-  }
+  if (allSkillsOk) packagedSkillsStatus = 'ok';
+  if (allExtOk) packagedFocusExtensionStatus = 'ok';
+  if (allAsarOk) packagedAsarStatus = 'ok';
 }
 
 const MAX_STARTUP_CLOSURE_RAW_BYTES = Math.round(1.8 * 1024 * 1024);
@@ -606,8 +685,10 @@ const summary = {
   packagedAsar: {
     configOk: asarConfigOk,
     status: packagedAsarStatus,
+    checkedBundles: packagedBundles.length,
     ...packagedAsarDetails,
   },
+  packagedBundles,
   packagedSkills: {
     extraResourceConfigured: hasSkillsExtraResource,
     status: packagedSkillsStatus,

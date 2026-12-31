@@ -58,6 +58,7 @@ const HOME_ASSETS_DIR = path.join(DESIGN_DIR, DESIGN_SOURCES_REL, 'home/assets')
 const ICONS_SVG_DIR = path.join(DESIGN_DIR, DESIGN_SOURCES_REL, 'icons/svg');
 const OUT_SVG_DIR = path.join(ROOT, 'src/assets/figma-icons/svg');
 const OUT_REGISTRY_FILE = path.join(ROOT, 'src/assets/figma-icons/iconRegistry.ts');
+const OUT_ENTRIES_FILE = path.join(ROOT, 'src/assets/figma-icons/iconEntries.ts');
 
 /**
  * 经过逐个核验的 Figma 图标资产映射表：
@@ -80,7 +81,7 @@ const FIGMA_ICON_SOURCES = {
   'bell': { kind: 'figma-icon', file: '110-1197.svg' },
 
   // Arrows & Chevrons
-  'chevron-down': { kind: 'home-asset', file: 'imgChevronDown.svg' },
+  'chevron-down': { kind: 'home-asset', file: 'imgChevronDown.svg', stripFillOpacity: true },
   'chevron-up': { kind: 'figma-icon', file: '158-408.svg' },
   'chevron-left': { kind: 'figma-icon', file: '158-393.svg' },
   'chevron-right': { kind: 'figma-icon', file: '158-396.svg' },
@@ -112,23 +113,23 @@ const FIGMA_ICON_SOURCES = {
   'unlock': { kind: 'figma-icon', file: '100-319.svg' },
 
   // Status & Indicators
-  'success': { kind: 'home-asset', file: 'imgSuccess.svg' },
+  'success': { kind: 'home-asset', file: 'imgSuccess.svg', stripFillOpacity: true },
   'warning': { kind: 'home-asset', file: 'imgWarning.svg' },
   'info': { kind: 'figma-icon', file: '195-50.svg' },
-  'sparkle': { kind: 'home-asset', file: 'imgSparkle.svg' },
+  'sparkle': { kind: 'home-asset', file: 'imgSparkle.svg', stripFillOpacity: true },
 
   // Domain: Productivity, Notes, Wellness, Focus
   'book': { kind: 'home-asset', file: 'imgBookClosed.svg' },
-  'calendar': { kind: 'home-asset', file: 'imgCalendar.svg' },
+  'calendar': { kind: 'home-asset', file: 'imgCalendar.svg', stripFillOpacity: true },
   'calendar-day': { kind: 'figma-icon', file: '434-30.svg' },
   'calendar-week-icon': { kind: 'figma-icon', file: '434-35.svg' },
-  'clock': { kind: 'home-asset', file: 'imgClock.svg' },
-  'timer': { kind: 'home-asset', file: 'imgHourglass.svg' },
+  'clock': { kind: 'home-asset', file: 'imgClock.svg', stripFillOpacity: true },
+  'timer': { kind: 'home-asset', file: 'imgHourglass.svg', stripFillOpacity: true },
   'clipboard': { kind: 'figma-icon', file: '216-223.svg' },
   'checklist': { kind: 'figma-icon', file: '204-117.svg' },
   'fire': { kind: 'home-asset', file: 'imgFire.svg' },
-  'repeat': { kind: 'home-asset', file: 'imgRepeat.svg' },
-  'utensils': { kind: 'home-asset', file: 'imgForkAndKnife.svg' },
+  'repeat': { kind: 'home-asset', file: 'imgRepeat.svg', stripFillOpacity: true },
+  'utensils': { kind: 'home-asset', file: 'imgForkAndKnife.svg', stripFillOpacity: true },
   'trend-up': { kind: 'home-asset', file: 'imgTrendUp.svg' },
   'trend-down': { kind: 'home-asset', file: 'imgTrendDown.svg' },
   'assistant': { kind: 'figma-icon', file: '227-151.svg' },
@@ -176,8 +177,8 @@ const FIGMA_ICON_SOURCES = {
   // Special Home/Figma Illustrations (clean opacity-preserving monochrome)
   'focus-indicator': { kind: 'home-asset', file: 'imgFocus.svg' },
   'time-divider': { kind: 'home-asset', file: 'imgTimeDivider.svg' },
-  'calendar-week-illustration': { kind: 'home-asset', file: 'imgCalendarWeek.svg' },
-  'weekly-summary-illustration': { kind: 'home-asset', file: 'imgWeeklySummary.svg' },
+  'calendar-week-illustration': { kind: 'home-asset', file: 'imgCalendarWeek.svg', stripFillOpacity: true },
+  'weekly-summary-illustration': { kind: 'home-asset', file: 'imgWeeklySummary.svg', stripFillOpacity: true },
 };
 
 /**
@@ -567,11 +568,7 @@ function writeTextPreservingEol(filePath, content) {
   let eol = process.platform === 'win32' ? '\r\n' : '\n';
   if (fs.existsSync(filePath)) {
     const existing = fs.readFileSync(filePath, 'utf8');
-    if (existing.includes('\r\n')) {
-      eol = '\r\n';
-    } else if (process.platform !== 'win32') {
-      eol = '\n';
-    }
+    eol = existing.includes('\r\n') ? '\r\n' : '\n';
   }
   const normalized = content.replace(/\r?\n/g, eol);
   fs.writeFileSync(filePath, normalized, 'utf8');
@@ -640,9 +637,29 @@ function main() {
     '',
   ];
 
+  const entryLines = [
+    '// 自动生成文件 — 拆分为独立具名导出以支持 tree-shaking',
+    '// 来源：src/assets/figma-icons/iconRegistry.ts',
+    '',
+    'export interface FigmaIconEntry {',
+    '  viewBox: string;',
+    '  inner: string;',
+    '  source: string;',
+    '}',
+    '',
+    ...Object.entries(registryEntries).map(
+      ([iconName, entry]) =>
+        `export const figmaIcon_${iconName.replace(/-/g, '_')}: FigmaIconEntry = ${JSON.stringify(entry)};`,
+    ),
+    '',
+  ];
+
   writeTextPreservingEol(OUT_REGISTRY_FILE, lines.join('\n'));
+  writeTextPreservingEol(OUT_ENTRIES_FILE, entryLines.join('\n'));
   console.log(`Design sources resolved from: ${DESIGN_DIR}`);
-  console.log(`Synced ${Object.keys(registryEntries).length} Figma icons -> ${path.relative(ROOT, OUT_REGISTRY_FILE)}`);
+  console.log(
+    `Synced ${Object.keys(registryEntries).length} Figma icons -> ${path.relative(ROOT, OUT_REGISTRY_FILE)} & ${path.relative(ROOT, OUT_ENTRIES_FILE)}`,
+  );
   console.log(`Mapped ${Object.keys(ANTD_ICON_TO_FIGMA).length} @ant-design/icons names -> Figma icons`);
 }
 

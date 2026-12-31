@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -631,6 +631,69 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       expect(tavilyInput).toHaveValue('tvly-new-draft');
     } finally {
       (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = prevApi;
+    }
+  });
+
+  it('R4-04: locks clear-data confirmation while clearAllData is in flight and tolerates localStorage.removeItem errors without false failure', async () => {
+    let resolveClear!: (value: Record<string, unknown>) => void;
+    clearAllDataMock.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>((resolve) => {
+        resolveClear = resolve;
+      }),
+    );
+
+    const removeItemSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('storage disabled', 'SecurityError');
+    });
+    const origSetTimeout = window.setTimeout;
+    const reloadTimerIds: Array<ReturnType<typeof window.setTimeout>> = [];
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout').mockImplementation(((
+      fn: TimerHandler,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      const id = origSetTimeout(fn, delay, ...args);
+      if (delay === 1000) {
+        reloadTimerIds.push(id);
+      }
+      return id;
+    }) as typeof window.setTimeout);
+
+    try {
+      render(
+        <AntdApp>
+          <UserOptionsModalContent visible onClose={() => undefined} initialTab="data" />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: /清除所有数据/ }));
+      const confirmInput = await screen.findByPlaceholderText('删除');
+      const confirmDialog = confirmInput.closest('.ant-modal-confirm') as HTMLElement;
+      fireEvent.change(confirmInput, { target: { value: '删除' } });
+
+      const confirmOkBtn = within(confirmDialog).getByRole('button', { name: '清除数据' });
+      const confirmCancelBtn = within(confirmDialog).getByRole('button', { name: '取消' });
+      fireEvent.click(confirmOkBtn);
+
+      await waitFor(() => {
+        expect(clearAllDataMock).toHaveBeenCalledTimes(1);
+        expect(confirmCancelBtn).toBeDisabled();
+      });
+
+      await act(async () => {
+        resolveClear({});
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('所有本地数据已清除')).toBeInTheDocument();
+      });
+      expect(screen.queryByText(/清除数据失败/)).toBeNull();
+    } finally {
+      reloadTimerIds.forEach((id) => window.clearTimeout(id));
+      setTimeoutSpy.mockRestore();
+      removeItemSpy.mockRestore();
     }
   });
 });

@@ -321,4 +321,19 @@ describe('dbSnapshot single-flight', () => {
     expect(win.__lmRawDbSnapshotError).toBeUndefined();
     expect(dbRead).toHaveBeenCalledTimes(1);
   });
+
+  it('does not cache undefined or non-object snapshots returned by dbRead so immediate retries recover', async () => {
+    const dbRead = vi.fn<() => Promise<unknown>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ tasks: [{ id: 'recovered-immediately' }] });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(readRawDbSnapshot()).resolves.toBeUndefined();
+    await expect(readRawDbSnapshot()).resolves.toBeNull();
+    await expect(readRawDbSnapshot()).resolves.toEqual({
+      tasks: [{ id: 'recovered-immediately' }],
+    });
+    expect(dbRead).toHaveBeenCalledTimes(3);
+  });
 });

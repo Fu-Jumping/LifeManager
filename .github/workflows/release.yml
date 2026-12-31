@@ -12,6 +12,7 @@ jobs:
     runs-on: windows-latest
     env:
       VITE_UPDATES_ENABLED: 'true'
+      NODE_OPTIONS: '--max-old-space-size=4096'
 
     steps:
       - name: Checkout code
@@ -56,6 +57,7 @@ jobs:
     needs: [build-windows]   # 等 Windows 创建好 Release 后再上传
     env:
       VITE_UPDATES_ENABLED: 'true'
+      NODE_OPTIONS: '--max-old-space-size=4096'
 
     steps:
       - name: Checkout code
@@ -97,9 +99,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
+          set -euo pipefail
+          shopt -s nullglob
           VERSION=$(node -p "require('./package.json').version")
-          gh release upload "v${VERSION}" \
-            release/${VERSION}/*.dmg \
-            release/${VERSION}/*.blockmap \
-            release/${VERSION}/latest-mac.yml \
-            --clobber
+          ASSETS=("release/${VERSION}"/*.dmg)
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No macOS .dmg artifacts found in release/${VERSION}" >&2
+            exit 1
+          fi
+          ASSETS+=("release/${VERSION}"/*.blockmap)
+          if [ -f "release/${VERSION}/latest-mac.yml" ]; then
+            ASSETS+=("release/${VERSION}/latest-mac.yml")
+          fi
+          gh release upload "v${VERSION}" "${ASSETS[@]}" --clobber

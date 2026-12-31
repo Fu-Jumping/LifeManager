@@ -482,4 +482,77 @@ describe('ExternalAgentStatusPanel', () => {
       expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"--client", "codex"');
     });
   });
+
+  it('R4-05: does not show stale previous-scope snippet or copied badge when same client scope changes while regenerating', async () => {
+    let resolveUpdatedScope!: (snippet: GeneratedClientConfigSnippet) => void;
+    const generateMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...createSnippet('antigravity'),
+        scope: 'read',
+        content: '{"scope":"old-read-snippet"}',
+      })
+      .mockImplementationOnce(
+        () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
+          resolveUpdatedScope = resolve;
+        }),
+      );
+
+    const writeTextMock = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGenerateClientConfig: generateMock,
+      },
+    });
+
+    const initialPolicies = createClientPolicies();
+    initialPolicies.antigravity = { ...initialPolicies.antigravity, scope: 'read' };
+    const updatedPolicies = createClientPolicies();
+    updatedPolicies.antigravity = { ...updatedPolicies.antigravity, scope: 'write_r2_trusted_snapshot' };
+
+    const { rerender } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: initialPolicies })}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('old-read-snippet');
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
+    });
+    expect(screen.getByRole('button', { name: /已复制/ })).toBeInTheDocument();
+
+    // Same client's scope updates while new snippet generation is still pending
+    rerender(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: updatedPolicies })}
+      />,
+    );
+
+    expect(screen.getByLabelText('客户端配置预览')).not.toHaveTextContent('old-read-snippet');
+    expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveUpdatedScope({
+        ...createSnippet('antigravity'),
+        scope: 'write_r2_trusted_snapshot',
+        content: '{"scope":"fresh-write-snippet"}',
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('fresh-write-snippet');
+    });
+  });
 });
