@@ -420,4 +420,50 @@ describe('PrototypeFileTree interactions', () => {
       { timeout: 5000 },
     );
   });
+
+  it('Round 4: swallows async rejections from file rename and move without unhandled promise rejections', async () => {
+    const onRenameCommit = vi.fn(() => Promise.reject(new Error('rename ipc failed')));
+    const onMove = vi.fn(() => Promise.reject(new Error('move ipc failed')));
+
+    render(
+      <PrototypeFileTree
+        treeData={sampleTree}
+        rootPath="C:\\notes"
+        activeFile={null}
+        expandAll
+        onSelect={vi.fn()}
+        onRenameCommit={onRenameCommit}
+        onDelete={vi.fn()}
+        onMove={onMove}
+      />,
+    );
+
+    // File rename rejection
+    fireEvent.contextMenu(screen.getByText('deep'));
+    fireEvent.click(screen.getByText('重命名'));
+    const renameInput = screen.getByLabelText('重命名笔记');
+    fireEvent.change(renameInput, { target: { value: 'deep-renamed' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+    expect(onRenameCommit).toHaveBeenCalledWith('C:\\notes\\work\\sub\\deep.md', 'deep-renamed');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // File drag-move rejection
+    const docRow = screen.getByText('deep').closest('.notes-doc-row') as HTMLElement;
+    const archiveRow = screen.getByText('archive').closest('.notes-folder-row') as HTMLElement;
+    const dragTransfer = {
+      effectAllowed: 'move',
+      dropEffect: 'move',
+      types: ['application/x-lifemanager-note-path'],
+      files: [],
+      setData: vi.fn(),
+      getData: () => 'C:\\notes\\work\\sub\\deep.md',
+    };
+    fireEvent.dragStart(docRow, { dataTransfer: dragTransfer });
+    fireEvent.drop(archiveRow, { dataTransfer: dragTransfer });
+    expect(onMove).toHaveBeenCalledWith('C:\\notes\\work\\sub\\deep.md', 'C:\\notes\\archive\\deep.md');
+
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 });

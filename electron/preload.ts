@@ -175,6 +175,7 @@ const isFocusDebugExposed =
   && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
     || Boolean(process.env?.VITEST)
     || (typeof window !== 'undefined'
+      && (window.location?.protocol === 'http:' || window.location?.protocol === 'https:')
       && (window.location?.hostname === 'localhost'
         || window.location?.hostname === '127.0.0.1'
         || window.location?.hostname === '[::1]')

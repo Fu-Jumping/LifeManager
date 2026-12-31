@@ -731,6 +731,8 @@ const AppInner: React.FC = () => {
   const [aiDrawerEntry, setAiDrawerEntry] = useState<AIAssistantEntryContext | null>(null);
   const [aiWorkbenchEntry, setAiWorkbenchEntry] = useState<AIAssistantEntryContext | null>(null);
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
+  const aiDrawerTriggerRef = useRef<HTMLElement | null>(null);
+  const reflectionConfirmOpenRef = useRef(false);
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
   const [dailySummaryAIContextState, setDailySummaryAIContextState] = useState<{
     date: string;
@@ -1457,6 +1459,7 @@ const AppInner: React.FC = () => {
         const customEvent = e as CustomEvent;
         const task = customEvent.detail;
         if (task) {
+            aiDrawerTriggerRef.current = null;
             setIsAIDrawerOpen(false);
             setAiDrawerEntry(null);
             handleNavigateRef.current('3');
@@ -1483,6 +1486,7 @@ const AppInner: React.FC = () => {
         const customEvent = e as CustomEvent;
         const habit = customEvent.detail;
         if (habit) {
+            aiDrawerTriggerRef.current = null;
             setIsAIDrawerOpen(false);
             setAiDrawerEntry(null);
             handleNavigateRef.current('3');
@@ -1592,6 +1596,7 @@ const AppInner: React.FC = () => {
           }
         }
         if (offscreen) {
+          aiDrawerTriggerRef.current = null;
           setIsAIDrawerOpen(false);
           setAiDrawerEntry(null);
           setCurrentKey('3');
@@ -1665,6 +1670,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     if (isFocusFullscreen) {
+      aiDrawerTriggerRef.current = null;
       setIsAIDrawerOpen(false);
       setAiDrawerEntry(null);
       setIsUserOptionsVisible(false);
@@ -1684,6 +1690,7 @@ const AppInner: React.FC = () => {
         return;
       }
       if (page === 'daily-summary') {
+        aiDrawerTriggerRef.current = null;
         setIsAIDrawerOpen(false);
         setAiDrawerEntry(null);
         handleNavigateRef.current('1');
@@ -1691,6 +1698,7 @@ const AppInner: React.FC = () => {
       }
 
       if (page === 'focus-timer') {
+        aiDrawerTriggerRef.current = null;
         setIsAIDrawerOpen(false);
         setAiDrawerEntry(null);
         handleNavigateRef.current('3');
@@ -1698,6 +1706,7 @@ const AppInner: React.FC = () => {
       }
 
       if (isVisibleSidebarKey(page)) {
+        aiDrawerTriggerRef.current = null;
         setIsAIDrawerOpen(false);
         setAiDrawerEntry(null);
         handleNavigateRef.current(page);
@@ -1831,6 +1840,7 @@ const AppInner: React.FC = () => {
       if (currentKey !== '11' || !aiWorkbenchEntry) {
         setAiWorkbenchEntry(buildAutomaticAIAssistantEntry());
       }
+      aiDrawerTriggerRef.current = null;
       setIsAIDrawerOpen(false);
       setAiDrawerEntry(null);
       // 进入 AI 工作台时自动收窄主导航为图标轨，把横向空间让给对话主舞台
@@ -1848,6 +1858,20 @@ const AppInner: React.FC = () => {
   const handleNavigateRef = useRef(handleNavigate);
   handleNavigateRef.current = handleNavigate;
 
+  const captureAIDrawerTrigger = useCallback(() => {
+    if (typeof document === 'undefined') {
+      aiDrawerTriggerRef.current = null;
+      return;
+    }
+    const active = document.activeElement;
+    aiDrawerTriggerRef.current = active instanceof HTMLElement
+      && active !== document.body
+      && active !== document.documentElement
+      && !active.closest('.ant-drawer')
+      ? active
+      : null;
+  }, []);
+
   const handleOpenAIAssistant = (request: AIAssistantLaunchRequest) => {
     if (isOffscreenLockEnforcingRef.current) {
       void messageApi.warning({
@@ -1855,6 +1879,9 @@ const AppInner: React.FC = () => {
         content: '离屏锁屏专注进行中，暂不可打开 AI 助手',
       });
       return;
+    }
+    if (!isAIDrawerOpen) {
+      captureAIDrawerTrigger();
     }
     setAiDrawerEntry(createAIAssistantEntryContext(request));
     setIsAIDrawerOpen(true);
@@ -1870,6 +1897,7 @@ const AppInner: React.FC = () => {
   const handleReturnFromAIAssistant = (entryContext?: AIAssistantEntryContext | null) => {
     if (isOffscreenLockEnforcingRef.current) {
       clearRestoreStates();
+      aiDrawerTriggerRef.current = null;
       setAiDrawerEntry(null);
       setAiWorkbenchEntry(null);
       setIsAIDrawerOpen(false);
@@ -1878,6 +1906,7 @@ const AppInner: React.FC = () => {
     }
     const sourcePage = entryContext?.currentPage;
     clearRestoreStates();
+    aiDrawerTriggerRef.current = null;
     setAiDrawerEntry(null);
     setAiWorkbenchEntry(null);
     setIsAIDrawerOpen(false);
@@ -2209,6 +2238,7 @@ const AppInner: React.FC = () => {
     if (isAIDrawerOpen) {
       return;
     }
+    captureAIDrawerTrigger();
     const nextEntry = ensureAIDrawerEntry();
     setAiDrawerEntry(nextEntry);
     setIsAIDrawerOpen(true);
@@ -2238,6 +2268,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
+    let checkSeq = 0;
     const flushPendingPromptedDate = async () => {
       const pendingDate = pendingPromptPersistDateRef.current;
       if (!pendingDate || isExternalAgentWriteBlocked()) {
@@ -2261,15 +2292,23 @@ const AppInner: React.FC = () => {
     };
 
     const checkWeeklyReflectionDue = async () => {
+      const seq = ++checkSeq;
+      const isStale = () => cancelled || seq !== checkSeq;
       try {
         await flushPendingPromptedDate();
+        if (isStale()) {
+          return;
+        }
         // App.tsx 自身不直接静态导入 ./services/db（由首屏 DailySummary 使用；定时周复盘检查在此动态导入并延后首查）。
         const [{ getDB }, { updateDeviceSettings }] = await Promise.all([
           import('./services/db'),
           import('./commands/settings'),
         ]);
+        if (isStale()) {
+          return;
+        }
         const [settings, snapshot] = await Promise.all([readSettingsSnapshot(), getDB()]);
-        if (cancelled) {
+        if (isStale()) {
           return;
         }
         const today = formatLogicalDate(new Date(), settings.schedule?.dayStartHour ?? 0);
@@ -2301,7 +2340,7 @@ const AppInner: React.FC = () => {
                 : false
             )
           );
-          if (!cancelled && !isSameDayPrompted) {
+          if (!isStale() && !isSameDayPrompted) {
             if (promptedInMemoryDateRef.current && promptedInMemoryDateRef.current !== today) {
               promptedInMemoryDateRef.current = null;
             }
@@ -2311,7 +2350,7 @@ const AppInner: React.FC = () => {
           return;
         }
         const latestSettings = await readSettingsSnapshot();
-        if (cancelled || !latestSettings.ai.weeklyReflectionSchedule?.enabled) {
+        if (isStale() || !latestSettings.ai.weeklyReflectionSchedule?.enabled) {
           return;
         }
         const latestToday = formatLogicalDate(new Date(), latestSettings.schedule?.dayStartHour ?? 0);
@@ -2373,6 +2412,7 @@ const AppInner: React.FC = () => {
     }, 30 * 60 * 1000);
     return () => {
       cancelled = true;
+      checkSeq += 1;
       flushPendingPromptedDateRef.current = null;
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdatedForReflection);
       unsubscribePowerResumeForReflection?.();
@@ -2404,20 +2444,35 @@ const AppInner: React.FC = () => {
       activeDate,
     });
     if (currentKey === '11') {
+      if (reflectionConfirmOpenRef.current) {
+        return;
+      }
+      reflectionConfirmOpenRef.current = true;
       modalApi.confirm({
         title: '切换到周复盘对话？',
         content: '你当前正在 AI 工作台中，继续后会切换当前工作台的入口上下文到「周复盘」。',
         okText: '切换并开始复盘',
         cancelText: '暂不切换',
         onOk: () => {
+          reflectionConfirmOpenRef.current = false;
+          if (isOffscreenLockEnforcingRef.current) {
+            return;
+          }
           weeklyReflectionDueDateRef.current = null;
           setWeeklyReflectionDue(false);
+          aiDrawerTriggerRef.current = null;
           setIsAIDrawerOpen(false);
           setAiDrawerEntry(null);
           setAiWorkbenchEntry(entry);
         },
+        onCancel: () => {
+          reflectionConfirmOpenRef.current = false;
+        },
       });
       return;
+    }
+    if (!isAIDrawerOpen) {
+      captureAIDrawerTrigger();
     }
     weeklyReflectionDueDateRef.current = null;
     setWeeklyReflectionDue(false);
@@ -2577,13 +2632,40 @@ const AppInner: React.FC = () => {
     }
   }, [messageApi]);
 
-  const handleCloseAIDrawer = useCallback(() => {
+  const closeAIDrawer = useCallback((options?: { restoreFocus?: boolean }) => {
+    const shouldRestoreFocus = options?.restoreFocus !== false;
+    const trigger = aiDrawerTriggerRef.current;
+    aiDrawerTriggerRef.current = null;
     setIsAIDrawerOpen(false);
     setAiDrawerEntry(null);
+    if (!shouldRestoreFocus || !trigger || typeof document === 'undefined') {
+      return;
+    }
+    const active = document.activeElement;
+    const canRestore = !active
+      || active === document.body
+      || active === document.documentElement
+      || Boolean(active.closest('.ant-drawer'));
+    if (!canRestore) {
+      return;
+    }
+    queueMicrotask(() => {
+      if (
+        trigger.isConnected
+        && !(trigger as HTMLButtonElement).disabled
+        && !trigger.closest('[hidden], [inert], [aria-hidden="true"]')
+      ) {
+        trigger.focus();
+      }
+    });
   }, []);
 
+  const handleCloseAIDrawer = useCallback(() => {
+    closeAIDrawer({ restoreFocus: true });
+  }, [closeAIDrawer]);
+
   const handleOpenAIDrawerSettings = () => {
-    handleCloseAIDrawer();
+    closeAIDrawer({ restoreFocus: false });
     openUserOptions('ai');
   };
 
@@ -3284,10 +3366,13 @@ const AppInner: React.FC = () => {
       ) : null}
       {isAppMemoryCenterOpen ? (
         <SectionErrorBoundary
+          portalFallback
           resetKeys={[isAppMemoryCenterOpen]}
           onReset={resetLazyRetries}
           title="记忆中心暂时无法显示"
           description="记忆与画像加载出错，点击重新加载试一下。"
+          secondaryActionLabel="关闭"
+          onSecondaryAction={() => setIsAppMemoryCenterOpen(false)}
           style={{
             position: 'fixed',
             bottom: 24,
@@ -3375,7 +3460,7 @@ const AppInner: React.FC = () => {
               mode="outlined"
               icon="external-link"
               onClick={() => {
-                handleCloseAIDrawer();
+                closeAIDrawer({ restoreFocus: false });
                 handleNavigate('11');
               }}
             >
@@ -3400,7 +3485,7 @@ const AppInner: React.FC = () => {
               entryContext={aiDrawerEntry}
               onOpenSettings={handleOpenAIDrawerSettings}
               onOpenAISettings={(presetId) => {
-                handleCloseAIDrawer();
+                closeAIDrawer({ restoreFocus: false });
                 openUserOptions('ai', presetId);
               }}
               onOpenExternalAgentHub={() => {
@@ -3409,7 +3494,7 @@ const AppInner: React.FC = () => {
               }}
               onReturnToSource={handleReturnFromAIAssistant}
               onNavigateToPage={(pageKey) => {
-                handleCloseAIDrawer();
+                closeAIDrawer({ restoreFocus: false });
                 handleNavigate(pageKey);
               }}
             />

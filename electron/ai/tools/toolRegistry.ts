@@ -65,6 +65,9 @@ const isValidExpectedVersionsArg = (value: unknown): boolean => {
     if (item.notePath !== undefined && typeof item.notePath !== 'string') {
       return false;
     }
+    if (item.role !== undefined && item.role !== 'primary' && item.role !== 'side_effect') {
+      return false;
+    }
     return true;
   });
 };

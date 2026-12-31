@@ -131,7 +131,7 @@ const diffFlatSection = <T extends Record<string, unknown>>(
   return Object.keys(diff).length > 0 ? (diff as Partial<T>) : undefined;
 };
 
-const GENERAL_CLEARABLE_STRING_KEYS = new Set(['exportPath']);
+const GENERAL_CLEARABLE_STRING_KEYS = new Set(['avatar', 'exportPath']);
 const AI_CLEARABLE_STRING_KEYS = new Set(['baseUrl', 'model']);
 
 type AIScalarKey = Exclude<keyof AppSettings['ai'], 'weeklyReflectionSchedule'>;

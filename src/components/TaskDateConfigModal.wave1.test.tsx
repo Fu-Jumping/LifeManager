@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import TaskDateConfigModal from './TaskDateConfigModal';
+import { MAX_RECURRING_INTERVAL } from '../services/recurringTasks';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 
 if (!(globalThis as any).ResizeObserver) {
@@ -357,5 +358,80 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
       unit: '分钟',
       currentCount: 0,
     });
+  });
+
+  it('normalizes weekly byDay/interval, uses taskTimeSpent for initial status, and ignores legacy day count before future startDate', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'recurring',
+          startDate: '2026-06-20',
+          recurringRule: {
+            frequency: 'weekly',
+            interval: 99999,
+            byDay: [7, 1, 0, 1, 99],
+          },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].recurringRule?.byDay).toEqual([0, 1]);
+    expect(onChange.mock.calls[0][0].recurringRule?.interval).toBe(MAX_RECURRING_INTERVAL);
+
+    cleanup();
+    onChange.mockClear();
+
+    // Future-start day project with untouched legacy currentCount >= total must not trigger full-progress validation block
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-25',
+          progressConfig: { type: 'count', total: 5, unit: '天', currentCount: 5 },
+          projectMeta: { kind: 'continuous', status: 'not_started', manualStatus: null },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('not_started');
+
+    cleanup();
+    onChange.mockClear();
+
+    // Time-minute project without projectMeta uses taskTimeSpent to derive initial 'completed' status
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        taskTimeSpent={120}
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          progressConfig: { type: 'time', total: 60, unit: '分钟', currentCount: 0 },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    expect(await screen.findByTestId('project-status-select')).toHaveTextContent('完成');
   });
 });

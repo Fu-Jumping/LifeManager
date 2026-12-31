@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { getRelativeWithinRoot } from '../../../shared/notesFsCore';
 
 export interface NotesPathSecurityCheckResult {
   ok: true;
@@ -8,16 +9,11 @@ export type NotesPathSecurityOutcome =
   | NotesPathSecurityCheckResult
   | { ok: false; reason: string };
 
-const toPosixRelative = (relativeNative: string): string =>
-  relativeNative.split(path.sep).join('/');
-
-const isRelativePathOutside = (relativePath: string): boolean =>
-  relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
-
-export const isWithinRealRoot = (realTarget: string, realRoot: string): boolean => {
-  const rel = path.relative(realRoot, realTarget);
-  return rel === '' || !isRelativePathOutside(rel);
-};
+export const isWithinRealRoot = (
+  realTarget: string,
+  realRoot: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => getRelativeWithinRoot(realTarget, realRoot, platform) !== null;
 
 /**
  * 校验真实目标路径相对 `realRoot` 不越界且不进入任何点号开头的隐藏目录/文件（如 `.lifemanager/`）。
@@ -26,15 +22,17 @@ export const isWithinRealRoot = (realTarget: string, realRoot: string): boolean 
 export const assertRealRelativePathSafe = (
   realRoot: string,
   realTarget: string,
+  platform: NodeJS.Platform = process.platform,
 ): NotesPathSecurityOutcome => {
-  if (!isWithinRealRoot(realTarget, realRoot)) {
+  const relNative = getRelativeWithinRoot(realTarget, realRoot, platform);
+  if (relNative === null) {
     return { ok: false, reason: '检测到符号链接越界，已拒绝访问' };
   }
-  const relNative = path.relative(realRoot, realTarget);
   if (!relNative) {
     return { ok: true };
   }
-  const segments = toPosixRelative(relNative).split('/').filter(Boolean);
+  const sep = platform === 'win32' ? path.win32.sep : path.posix.sep;
+  const segments = relNative.split(sep).filter(Boolean);
   if (segments.some((seg) => seg === '..' || seg.startsWith('.'))) {
     return { ok: false, reason: '禁止通过符号链接或隐藏段访问以点号开头的内部目录或文件' };
   }
@@ -47,15 +45,17 @@ export const assertRealRelativePathSafe = (
 export const assertNoSymlinkSegments = async (
   resolvedRoot: string,
   candidatePath: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<NotesPathSecurityOutcome> => {
-  const relNative = path.relative(resolvedRoot, candidatePath);
-  if (isRelativePathOutside(relNative)) {
+  const relNative = getRelativeWithinRoot(candidatePath, resolvedRoot, platform);
+  if (relNative === null) {
     return { ok: false, reason: '路径越界：目标不在笔记根目录内' };
   }
   if (!relNative) {
     return { ok: true };
   }
-  const segments = relNative.split(path.sep).filter(Boolean);
+  const sep = platform === 'win32' ? path.win32.sep : path.posix.sep;
+  const segments = relNative.split(sep).filter(Boolean);
   let cursor = resolvedRoot;
   for (const segment of segments) {
     cursor = path.join(cursor, segment);

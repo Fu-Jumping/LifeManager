@@ -175,4 +175,37 @@ describe('FocusBackgroundBackdrop (BUG-02)', () => {
     expect(screen.getByTestId('focus-bg-backdrop-base')).toHaveAttribute('data-bg-url', '/bg-a.webp');
     expect(imageInstances.some((img) => img.src === '/bg-broken.webp')).toBe(true);
   });
+
+  it('keeps base image A instead of flashing unseen B when switching A -> B -> C before B fades in', async () => {
+    const decodeB = createDeferred();
+    const decodeC = createDeferred();
+    decodeMap.set('/bg-b.webp', decodeB);
+    decodeMap.set('/bg-c.webp', decodeC);
+
+    const { rerender } = render(<FocusBackgroundBackdrop url="/bg-a.webp" />);
+    rerender(<FocusBackgroundBackdrop url="/bg-b.webp" />);
+
+    // B 解码完成但尚未进入 is-visible（opacity 仍为 0）
+    await act(async () => {
+      decodeB.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-bg-backdrop-incoming')).toHaveAttribute('data-bg-url', '/bg-b.webp');
+    expect(screen.getByTestId('focus-bg-backdrop-incoming')).not.toHaveClass('is-visible');
+
+    // 在 B 尚未显现前立即切到 C：底层必须保持 A，绝不可把未显现的 B 瞬间抬升为 100% 底层造成闪烁
+    rerender(<FocusBackgroundBackdrop url="/bg-c.webp" />);
+    expect(screen.getByTestId('focus-bg-backdrop-base')).toHaveAttribute('data-bg-url', '/bg-a.webp');
+    expect(screen.queryByTestId('focus-bg-backdrop-incoming')).not.toBeInTheDocument();
+
+    // 若改为退回纯纸面，退场层也必须展示当前可见的 A 而非未显现的 B
+    rerender(<FocusBackgroundBackdrop url="/bg-b.webp" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-bg-backdrop-incoming')).toHaveAttribute('data-bg-url', '/bg-b.webp');
+    expect(screen.getByTestId('focus-bg-backdrop-incoming')).not.toHaveClass('is-visible');
+    rerender(<FocusBackgroundBackdrop url={null} />);
+    expect(screen.getByTestId('focus-bg-backdrop-exiting')).toHaveAttribute('data-bg-url', '/bg-a.webp');
+  });
 });

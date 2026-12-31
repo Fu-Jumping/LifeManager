@@ -263,4 +263,50 @@ describe('TaskManagerDateTaskPopup', () => {
       expect(screen.queryByRole('dialog', { name: '6月15日任务' })).not.toBeInTheDocument();
     });
   });
+
+  it('keeps the newly clicked date popup open when switching directly from another open date popup', async () => {
+    const twoDenseDays: Task[] = [
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        id: `d15-${idx + 1}`,
+        title: `十五日任务-${idx + 1}`,
+        status: 'todo' as const,
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single' as const,
+        planDate: '2026-06-15',
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      })),
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        id: `d16-${idx + 1}`,
+        title: `十六日任务-${idx + 1}`,
+        status: 'todo' as const,
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single' as const,
+        planDate: '2026-06-16',
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      })),
+    ];
+
+    const { container } = render(
+      <TaskManagerCalendarView
+        tasks={twoDenseDays}
+        panelDate="2026-06-15"
+        panelMode="month"
+        onView={vi.fn()}
+      />,
+    );
+
+    const june15Cell = container.querySelector('[title="2026-06-15"]') as HTMLElement;
+    const june16Cell = container.querySelector('[title="2026-06-16"]') as HTMLElement;
+
+    fireEvent.click(within(june15Cell).getByRole('button', { name: /更多/ }));
+    expect(await screen.findByRole('dialog', { name: '6月15日任务' })).toBeInTheDocument();
+
+    fireEvent.click(within(june16Cell).getByRole('button', { name: /更多/ }));
+    expect(await screen.findByRole('dialog', { name: '6月16日任务' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '6月15日任务' })).not.toBeInTheDocument();
+  });
 });

@@ -659,4 +659,44 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
     expect(hook.result.current.activeEntryContext?.activeDate).toBe('2026-12-22');
     expect(hook.result.current.effectiveActiveDate).toBe('2026-12-22');
   });
+
+  it('returns true from handleRestoreConversation when persistence succeeds even if auto-select is skipped while turn is busy', async () => {
+    const deletedSession = makeSession({
+      id: 'sess-deleted-busy',
+      title: '被删会话',
+      archivedAt: '2026-12-25T10:00:00.000Z',
+    });
+    const restoredSession = { ...deletedSession, archivedAt: null };
+    let turnBusy = false;
+    const saveSessionSpy = vi.spyOn(aiChatRepository, 'saveSession').mockImplementation(async () => {
+      turnBusy = true;
+      return [restoredSession];
+    });
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([restoredSession]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    const { hook } = setupStoreHarness(
+      {
+        settingsLoaded: true,
+        normalizedModel: 'deepseek-chat',
+        providerPreset: 'deepseek',
+      },
+      {
+        isTurnBusy: () => turnBusy,
+      },
+    );
+
+    let restoredOk = false;
+    await act(async () => {
+      restoredOk = await hook.result.current.handleRestoreConversation(deletedSession);
+    });
+
+    expect(saveSessionSpy).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'sess-deleted-busy',
+      archivedAt: null,
+    }));
+    expect(restoredOk).toBe(true);
+  });
 });

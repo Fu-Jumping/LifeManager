@@ -2358,6 +2358,9 @@ export const createXmlToolTagStreamFilter = (
           insideDsmlParameter = false;
           insideBareParameter = false;
           resetJsonBodyState();
+          if (matchedTool.kind === 'bare-invoke') {
+            jsonBodyState.awaitingStart = true;
+          }
           pendingClosingFenceForTool = { char, len, swallowBuffer: '' };
           buffer = rest.slice(matchedTool.length);
           continue;
@@ -2633,6 +2636,9 @@ export const createXmlToolTagStreamFilter = (
           insideDsmlParameter = false;
           insideBareParameter = false;
           resetJsonBodyState();
+          if (chainedTool.kind === 'bare-invoke') {
+            jsonBodyState.awaitingStart = true;
+          }
           buffer = rest.slice(chainedTool.length);
           continue;
         }

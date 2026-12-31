@@ -17,7 +17,7 @@ const isInsideWindowsRoot = (targetLower: string, rootRaw: string | undefined): 
   }
   const resolvedRoot = path.win32.resolve(trimmed).toLowerCase();
   const rel = path.win32.relative(resolvedRoot, targetLower);
-  return rel === '' || (!rel.startsWith('..') && !path.win32.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith('..\\') && !path.win32.isAbsolute(rel));
 };
 
 export const warnIfWindowsSensitivePathOutsideUserRoots = (targetPath: string): void => {

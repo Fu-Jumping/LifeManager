@@ -92,14 +92,21 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   const richEditorRef = useRef<TemplateRichEditorHandle | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
-  const isClosingFlushRef = useRef(false);
+  const closingFlushSeqRef = useRef<number | null>(null);
 
   const workingStoreRef = useRef(workingStore);
+  const committedStoreRef = useRef(store);
+  const latestIntendedStoreRef = useRef(store);
+  const committedSeqRef = useRef(0);
+  const rolledBackAtSeqRef = useRef<number | null>(null);
+  const modalSessionSeqRef = useRef(0);
+  const intendedDraftRef = useRef<{ templateId: string; revision: number } | null>(null);
   const selectedIdRef = useRef(selectedId);
   const draftNameRef = useRef(draftName);
   const draftContentRef = useRef(draftContent);
   const dirtyRef = useRef(hasUnsavedDraft);
   const draftRevisionRef = useRef(0);
+  const storeMutationSeqRef = useRef(0);
 
   useEffect(() => {
     workingStoreRef.current = workingStore;
@@ -149,8 +156,15 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
+      modalSessionSeqRef.current += 1;
+      storeMutationSeqRef.current += 1;
+      committedSeqRef.current = storeMutationSeqRef.current;
+      committedStoreRef.current = store;
+      latestIntendedStoreRef.current = store;
+      rolledBackAtSeqRef.current = null;
+      intendedDraftRef.current = null;
       clearAutoSaveTimer();
-      isClosingFlushRef.current = false;
+      closingFlushSeqRef.current = null;
       setWorkingStore(store);
       workingStoreRef.current = store;
       const nextId = (
@@ -181,8 +195,12 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       }
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
+      modalSessionSeqRef.current += 1;
+      storeMutationSeqRef.current += 1;
+      rolledBackAtSeqRef.current = null;
+      intendedDraftRef.current = null;
       clearAutoSaveTimer();
-      isClosingFlushRef.current = false;
+      closingFlushSeqRef.current = null;
       setConfirmDeleteId(null);
     }
   }, [clearAutoSaveTimer, initialActiveTemplateId, open, store]);
@@ -217,11 +235,12 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
 
   const flushDraft = useCallback(async (options?: { normalizeBlankName?: boolean }): Promise<boolean> => {
     clearAutoSaveTimer();
-    const active = findJournalTemplateById(workingStoreRef.current, selectedIdRef.current);
+    const active = findJournalTemplateById(latestIntendedStoreRef.current, selectedIdRef.current);
     if (!active || active.isPreset || !dirtyRef.current) {
       return true;
     }
 
+    const sessionSeq = modalSessionSeqRef.current;
     const revisionAtStart = draftRevisionRef.current;
     const rawName = draftNameRef.current;
     const normalizedName = rawName.trim() || '未命名模板';
@@ -232,15 +251,39 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       draftNameRef.current = normalizedName;
     }
 
-    const nextStore = upsertCustomTemplate(workingStoreRef.current, {
+    const nextStore = upsertCustomTemplate(latestIntendedStoreRef.current, {
       id: active.id,
       name: normalizedName,
       content: contentToSave,
     });
 
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = nextStore;
+    intendedDraftRef.current = { templateId: active.id, revision: revisionAtStart };
     setSaveStatus('saving');
     const ok = await commitStore(nextStore);
+    if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+      committedSeqRef.current = mutationSeq;
+      committedStoreRef.current = nextStore;
+      if (
+        mutationSeq !== storeMutationSeqRef.current
+        && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+      ) {
+        latestIntendedStoreRef.current = committedStoreRef.current;
+        setWorkingStore(committedStoreRef.current);
+        workingStoreRef.current = committedStoreRef.current;
+      }
+    }
+    if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+      return false;
+    }
     if (!ok) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('模板保存失败，请检查只读状态或重试');
       return false;
@@ -284,17 +327,20 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     if (item.id === selectedIdRef.current) {
       return;
     }
+    const sessionSeq = modalSessionSeqRef.current;
     if (dirtyRef.current) {
       const saved = await flushDraft({ normalizeBlankName: true });
-      if (!saved) return;
+      if (!saved || sessionSeq !== modalSessionSeqRef.current) return;
     }
-    setSelectedId(item.id);
-    selectedIdRef.current = item.id;
-    setDraftName(item.name);
-    draftNameRef.current = item.name;
-    setDraftContent(item.content);
-    draftContentRef.current = item.content;
-    setViewMode(item.isPreset ? 'preview' : 'edit');
+    const latestItem = findJournalTemplateById(latestIntendedStoreRef.current, item.id);
+    if (!latestItem) return;
+    setSelectedId(latestItem.id);
+    selectedIdRef.current = latestItem.id;
+    setDraftName(latestItem.name);
+    draftNameRef.current = latestItem.name;
+    setDraftContent(latestItem.content);
+    draftContentRef.current = latestItem.content;
+    setViewMode(latestItem.isPreset ? 'preview' : 'edit');
     setConfirmDeleteId(null);
     setHasUnsavedDraft(false);
     dirtyRef.current = false;
@@ -302,14 +348,38 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   };
 
   const handleCreateTemplate = async () => {
+    const sessionSeq = modalSessionSeqRef.current;
     if (dirtyRef.current) {
       const saved = await flushDraft({ normalizeBlankName: true });
-      if (!saved) return;
+      if (!saved || sessionSeq !== modalSessionSeqRef.current) return;
     }
-    const { store: updatedStore, created } = createCustomTemplate(workingStoreRef.current);
+    const { store: updatedStore, created } = createCustomTemplate(latestIntendedStoreRef.current);
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = updatedStore;
     setSaveStatus('saving');
     const ok = await commitStore(updatedStore);
+    if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+      committedSeqRef.current = mutationSeq;
+      committedStoreRef.current = updatedStore;
+      if (
+        mutationSeq !== storeMutationSeqRef.current
+        && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+      ) {
+        latestIntendedStoreRef.current = committedStoreRef.current;
+        setWorkingStore(committedStoreRef.current);
+        workingStoreRef.current = committedStoreRef.current;
+      }
+    }
+    if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('新建模板失败，请重试');
       return;
@@ -336,15 +406,39 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   };
 
   const handleDuplicateTemplate = async (sourceId: string) => {
+    const sessionSeq = modalSessionSeqRef.current;
     if (dirtyRef.current) {
       const saved = await flushDraft({ normalizeBlankName: true });
-      if (!saved) return;
+      if (!saved || sessionSeq !== modalSessionSeqRef.current) return;
     }
-    const duplicated = duplicateJournalTemplate(workingStoreRef.current, sourceId);
+    const duplicated = duplicateJournalTemplate(latestIntendedStoreRef.current, sourceId);
     if (!duplicated) return;
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = duplicated.store;
     setSaveStatus('saving');
     const ok = await commitStore(duplicated.store);
+    if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+      committedSeqRef.current = mutationSeq;
+      committedStoreRef.current = duplicated.store;
+      if (
+        mutationSeq !== storeMutationSeqRef.current
+        && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+      ) {
+        latestIntendedStoreRef.current = committedStoreRef.current;
+        setWorkingStore(committedStoreRef.current);
+        workingStoreRef.current = committedStoreRef.current;
+      }
+    }
+    if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('复制模板失败，请重试');
       return;
@@ -371,12 +465,39 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   };
 
   const handleDeleteTemplate = async (templateId: string) => {
-    const target = workingStoreRef.current.customTemplates.find((item) => item.id === templateId);
+    const sessionSeq = modalSessionSeqRef.current;
+    const target = latestIntendedStoreRef.current.customTemplates.find((item) => item.id === templateId);
     clearAutoSaveTimer();
-    const nextStore = deleteCustomTemplate(workingStoreRef.current, templateId);
+    const nextStore = deleteCustomTemplate(latestIntendedStoreRef.current, templateId);
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = nextStore;
+    if (intendedDraftRef.current?.templateId === templateId) {
+      intendedDraftRef.current = null;
+    }
     setSaveStatus('saving');
     const ok = await commitStore(nextStore);
+    if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+      committedSeqRef.current = mutationSeq;
+      committedStoreRef.current = nextStore;
+      if (
+        mutationSeq !== storeMutationSeqRef.current
+        && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+      ) {
+        latestIntendedStoreRef.current = committedStoreRef.current;
+        setWorkingStore(committedStoreRef.current);
+        workingStoreRef.current = committedStoreRef.current;
+      }
+    }
+    if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('删除模板失败，请重试');
       return;
@@ -395,8 +516,24 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       setViewMode(fallback.isPreset ? 'preview' : 'edit');
       setHasUnsavedDraft(false);
       dirtyRef.current = false;
+      setSaveStatus('saved');
+    } else if (dirtyRef.current) {
+      const persistedDraft = intendedDraftRef.current;
+      if (
+        persistedDraft
+        && persistedDraft.templateId === selectedIdRef.current
+        && persistedDraft.revision === draftRevisionRef.current
+      ) {
+        setHasUnsavedDraft(false);
+        dirtyRef.current = false;
+        setSaveStatus('saved');
+      } else {
+        setSaveStatus('dirty');
+        scheduleAutoSave();
+      }
+    } else {
+      setSaveStatus('saved');
     }
-    setSaveStatus('saved');
     setLastSavedAt(formatNowHHMM());
     notifySuccess(target ? `已删除模板「${target.name}」` : '已删除模板');
   };
@@ -404,18 +541,43 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   const handleToggleDefault = async (checked: boolean, overrideId?: string) => {
     const targetId = overrideId ?? selectedTemplate?.id;
     if (!targetId) return;
+    const sessionSeq = modalSessionSeqRef.current;
     if (dirtyRef.current) {
       const saved = await flushDraft({ normalizeBlankName: true });
-      if (!saved) return;
+      if (!saved || sessionSeq !== modalSessionSeqRef.current) return;
     }
+    const baseStore = latestIntendedStoreRef.current;
     const nextStore: JournalTemplateStore = {
-      ...workingStoreRef.current,
+      ...baseStore,
       defaultTemplateId: checked ? targetId : (
-        workingStoreRef.current.defaultTemplateId === targetId ? null : workingStoreRef.current.defaultTemplateId
+        baseStore.defaultTemplateId === targetId ? null : baseStore.defaultTemplateId
       ),
     };
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = nextStore;
     const ok = await commitStore(nextStore);
+    if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+      committedSeqRef.current = mutationSeq;
+      committedStoreRef.current = nextStore;
+      if (
+        mutationSeq !== storeMutationSeqRef.current
+        && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+      ) {
+        latestIntendedStoreRef.current = committedStoreRef.current;
+        setWorkingStore(committedStoreRef.current);
+        workingStoreRef.current = committedStoreRef.current;
+      }
+    }
+    if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('设置默认模板失败，请重试');
       return;
@@ -433,16 +595,40 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   };
 
   const handleToggleAutoApply = async (checked: boolean) => {
+    const sessionSeq = modalSessionSeqRef.current;
     if (dirtyRef.current) {
       const saved = await flushDraft({ normalizeBlankName: true });
-      if (!saved) return;
+      if (!saved || sessionSeq !== modalSessionSeqRef.current) return;
     }
     const nextStore: JournalTemplateStore = {
-      ...workingStoreRef.current,
+      ...latestIntendedStoreRef.current,
       autoApplyOnNewDay: checked,
     };
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = nextStore;
     const ok = await commitStore(nextStore);
+    if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+      committedSeqRef.current = mutationSeq;
+      committedStoreRef.current = nextStore;
+      if (
+        mutationSeq !== storeMutationSeqRef.current
+        && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+      ) {
+        latestIntendedStoreRef.current = committedStoreRef.current;
+        setWorkingStore(committedStoreRef.current);
+        workingStoreRef.current = committedStoreRef.current;
+      }
+    }
+    if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('更新自动套用开关失败，请重试');
       return;
@@ -460,55 +646,108 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
 
   const handleBeforeClose = useCallback((): boolean => {
     clearAutoSaveTimer();
-    const active = findJournalTemplateById(workingStoreRef.current, selectedIdRef.current);
+    const active = findJournalTemplateById(latestIntendedStoreRef.current, selectedIdRef.current);
     if (!active || active.isPreset || !dirtyRef.current) {
       return true;
     }
-    if (isClosingFlushRef.current) {
+    if (
+      closingFlushSeqRef.current !== null
+      && closingFlushSeqRef.current === storeMutationSeqRef.current
+    ) {
       return false;
     }
+    const sessionSeq = modalSessionSeqRef.current;
+    const revisionAtStart = draftRevisionRef.current;
     const rawName = draftNameRef.current;
     const normalizedName = rawName.trim() || '未命名模板';
     if (!rawName.trim()) {
       setDraftName(normalizedName);
       draftNameRef.current = normalizedName;
     }
-    const nextStore = upsertCustomTemplate(workingStoreRef.current, {
+    const nextStore = upsertCustomTemplate(latestIntendedStoreRef.current, {
       id: active.id,
       name: normalizedName,
       content: draftContentRef.current,
     });
+    const mutationSeq = ++storeMutationSeqRef.current;
+    rolledBackAtSeqRef.current = null;
+    latestIntendedStoreRef.current = nextStore;
+    intendedDraftRef.current = { templateId: active.id, revision: revisionAtStart };
 
     let maybeResult: boolean | Promise<boolean>;
     try {
       maybeResult = onSaveStore(nextStore);
     } catch {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('保存失败，未关闭模板库以免丢稿');
       return false;
     }
 
     if (isPromiseLike(maybeResult)) {
-      isClosingFlushRef.current = true;
+      closingFlushSeqRef.current = mutationSeq;
       setSaveStatus('saving');
       void maybeResult
         .then((ok) => {
-          isClosingFlushRef.current = false;
+          if (closingFlushSeqRef.current === mutationSeq) {
+            closingFlushSeqRef.current = null;
+          }
+          if (ok && sessionSeq === modalSessionSeqRef.current && mutationSeq > committedSeqRef.current) {
+            committedSeqRef.current = mutationSeq;
+            committedStoreRef.current = nextStore;
+            if (
+              mutationSeq !== storeMutationSeqRef.current
+              && rolledBackAtSeqRef.current === storeMutationSeqRef.current
+            ) {
+              latestIntendedStoreRef.current = committedStoreRef.current;
+              setWorkingStore(committedStoreRef.current);
+              workingStoreRef.current = committedStoreRef.current;
+            }
+          }
+          if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+            return;
+          }
           if (!ok) {
+            rolledBackAtSeqRef.current = mutationSeq;
+            latestIntendedStoreRef.current = committedStoreRef.current;
+            intendedDraftRef.current = null;
+            setWorkingStore(committedStoreRef.current);
+            workingStoreRef.current = committedStoreRef.current;
             setSaveStatus('error');
             notifyError('保存失败，未关闭模板库以免丢稿');
             return;
           }
           setWorkingStore(nextStore);
           workingStoreRef.current = nextStore;
+          setLastSavedAt(formatNowHHMM());
+          if (draftRevisionRef.current !== revisionAtStart) {
+            setHasUnsavedDraft(true);
+            dirtyRef.current = true;
+            setSaveStatus('dirty');
+            scheduleAutoSave();
+            return;
+          }
           setHasUnsavedDraft(false);
           dirtyRef.current = false;
-          setLastSavedAt(formatNowHHMM());
           setSaveStatus('saved');
           onClose();
         })
         .catch(() => {
-          isClosingFlushRef.current = false;
+          if (closingFlushSeqRef.current === mutationSeq) {
+            closingFlushSeqRef.current = null;
+          }
+          if (sessionSeq !== modalSessionSeqRef.current || mutationSeq !== storeMutationSeqRef.current) {
+            return;
+          }
+          rolledBackAtSeqRef.current = mutationSeq;
+          latestIntendedStoreRef.current = committedStoreRef.current;
+          intendedDraftRef.current = null;
+          setWorkingStore(committedStoreRef.current);
+          workingStoreRef.current = committedStoreRef.current;
           setSaveStatus('error');
           notifyError('保存失败，未关闭模板库以免丢稿');
         });
@@ -516,11 +755,18 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     }
 
     if (!maybeResult) {
+      rolledBackAtSeqRef.current = mutationSeq;
+      latestIntendedStoreRef.current = committedStoreRef.current;
+      intendedDraftRef.current = null;
+      setWorkingStore(committedStoreRef.current);
+      workingStoreRef.current = committedStoreRef.current;
       setSaveStatus('error');
       notifyError('保存失败，未关闭模板库以免丢稿');
       return false;
     }
 
+    committedSeqRef.current = mutationSeq;
+    committedStoreRef.current = nextStore;
     setWorkingStore(nextStore);
     workingStoreRef.current = nextStore;
     setHasUnsavedDraft(false);
@@ -528,7 +774,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     setLastSavedAt(formatNowHHMM());
     setSaveStatus('saved');
     return true;
-  }, [clearAutoSaveTimer, notifyError, onClose, onSaveStore]);
+  }, [clearAutoSaveTimer, notifyError, onClose, onSaveStore, scheduleAutoSave]);
 
   const handleRequestClose = useCallback(() => {
     if (handleBeforeClose()) {
@@ -586,16 +832,21 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
 
   const handleApplyClick = async () => {
     if (!selectedTemplate) return;
+    const sessionSeq = modalSessionSeqRef.current;
     if (!selectedTemplate.isPreset && dirtyRef.current) {
       const saved = await flushDraft({ normalizeBlankName: true });
-      if (!saved) return;
+      if (!saved || sessionSeq !== modalSessionSeqRef.current) return;
     }
     const finalName = selectedTemplate.isPreset
       ? selectedTemplate.name
       : (draftNameRef.current.trim() || '未命名模板');
+    const resolvedContent = resolveJournalTemplateVariables(
+      selectedTemplate.isPreset ? selectedTemplate.content : draftContentRef.current,
+      context,
+    );
     onApplyTemplate({
       name: finalName,
-      content: previewResolvedText,
+      content: resolvedContent,
       alreadyResolved: true,
     });
   };

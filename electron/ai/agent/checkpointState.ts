@@ -185,10 +185,10 @@ export const hasForbiddenIdentityArgModification = (
   draft: AgentPendingActionDraft,
   modifiedArgs: Record<string, unknown> | undefined,
 ): boolean => {
-  if (!modifiedArgs || typeof modifiedArgs !== 'object' || Array.isArray(modifiedArgs)) {
+  if (modifiedArgs === undefined) {
     return false;
   }
-  if (!isPlainJsonSerializable(modifiedArgs)) {
+  if (!isPlainObject(modifiedArgs) || !isPlainJsonSerializable(modifiedArgs)) {
     return true;
   }
   const orig = draft.args ?? {};
@@ -411,7 +411,7 @@ export const persistAwaitingApprovalCheckpoint = (params: {
     step,
     toolTrace: state.toolTrace,
     ...(state.reasoningSteps.length > 0 ? { reasoningSteps: [...state.reasoningSteps] } : {}),
-    usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
+    usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
     ...(state.recentCallSignatures.length > 0 ? { recentCallSignatures: [...state.recentCallSignatures] } : {}),
     consecutiveFailureCount: state.consecutiveFailureCount,
     ...(Object.keys(repairEntries).length > 0 ? { repairAttemptsByTool: repairEntries } : {}),

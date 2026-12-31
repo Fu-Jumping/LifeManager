@@ -654,5 +654,216 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
       const sanitized = sanitizeMarkdownHtml(indented);
       expect(sanitized).not.toContain('evil-after-indent');
     });
+
+    it('blocks Round 2 XSS vectors: identifier-prefixed tags, backslash/multiline links, null-byte entities, CSS hex escapes, SVG use/feImage/animateColor, and reserved UI classes', () => {
+      // Identifier-prefixed raw HTML tags must still be sanitized while TS generics stay intact
+      expect(sanitizeMarkdownHtml('a<img src=x onerror=alert(1)>')).toBe('a');
+      expect(sanitizeMarkdownHtml('x<details open ontoggle=alert(1)>hi</details>')).toBe('x<details open>hi</details>');
+      expect(sanitizeMarkdownHtml('x<a href="javascript:alert(1)">click</a>')).toBe('x<a>click</a>');
+      expect(sanitizeMarkdownHtml('返回值 Array<string> 和 Map<string, number>')).toBe('返回值 Array<string> 和 Map<string, number>');
+
+      // Backslash-escaped protocol colon, multiline link destinations, and null-byte entities
+      expect(sanitizeMarkdownHtml('[click](javascript\\:alert(1))')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](\njavascript:alert(1)\n)')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](java&#0;script:alert(1))')).toBe('click');
+      expect(sanitizeMarkdownHtml('[ref]:\n  javascript:alert(1)')).toBe('[ref]:\n  #');
+      expect(sanitizeMarkdownHtml('[ref]: javascript\\:alert(1)')).toBe('[ref]: #');
+      expect(isSafeSanitizedHref('java&#0;script:alert(1)')).toBe(false);
+
+      // CSS hex / double-backslash escapes & image-set()
+      expect(sanitizeInlineStyle('color: red; border: \\\\75rl(https://evil.com/x.png)')).toBeNull();
+      expect(sanitizeInlineStyle('color: red; width: \\65xpression(alert(1))')).toBeNull();
+      expect(sanitizeInlineStyle('color: red; border: \\75 rl(https://evil.com/x.png)')).toBeNull();
+      expect(sanitizeInlineStyle('background-color: image-set(url(https://evil.com/a.png) 1x)')).toBeNull();
+
+      // SVG dangerous elements and external <use> hrefs
+      expect(sanitizeMarkdownHtml('<feImage href="https://evil.com/x.svg"></feImage>')).not.toContain('evil.com');
+      expect(sanitizeMarkdownHtml('<animateColor onbegin="alert(1)" />')).not.toMatch(/animateColor/i);
+      const useSanitized = sanitizeMarkdownHtml('<use href="https://evil.com/sprite.svg#x"></use><use href="#local-id"></use>');
+      expect(useSanitized).not.toContain('evil.com');
+      expect(useSanitized).toContain('href="#local-id"');
+
+      // DOM sanitizer must reject external <use href="https://..."> while keeping local #fragment
+      const svgHost = document.createElement('div');
+      svgHost.innerHTML = [
+        '<svg>',
+        '<use href="https://evil.com/sprite.svg#p"></use>',
+        '<use xlink:href="https://evil.com/sprite.svg#q"></use>',
+        '<use href="#safe-local"></use>',
+        '<desc><img src="https://evil.com/track.png" /></desc>',
+        '<feImage href="https://evil.com/f.svg"></feImage>',
+        '<animateColor onbegin="alert(1)"></animateColor>',
+        '</svg>',
+      ].join('');
+      sanitizeHtmlDomTree(svgHost);
+      const uses = svgHost.querySelectorAll('use');
+      expect(uses[0]).not.toHaveAttribute('href');
+      expect(uses[1]).not.toHaveAttribute('xlink:href');
+      expect(uses[2]).toHaveAttribute('href', '#safe-local');
+      expect(svgHost.querySelector('desc')).toBeNull();
+      expect(svgHost.querySelector('feImage')).toBeNull();
+      expect(svgHost.querySelector('animateColor')).toBeNull();
+
+      // Reserved editor UI classes must be stripped from user HTML so they cannot spoof interactive UI containers
+      const spoofedUi = sanitizeMarkdownHtml('<div class="cm-search cm-panels codeMirrorToolbar tableEditor safe-cls">ok</div>');
+      expect(spoofedUi).not.toContain('cm-search');
+      expect(spoofedUi).not.toContain('cm-panels');
+      expect(spoofedUi).not.toContain('codeMirrorToolbar');
+      expect(spoofedUi).not.toContain('tableEditor');
+      expect(spoofedUi).toContain('class="safe-cls"');
+    });
+
+    it('blocks Round 3 XSS vectors: backtick attribute smuggling, quoted-title/multiline inline links, angle-bracket ref-link whitespace, and keeps linear-time scanning', () => {
+      // Backtick is NOT a valid HTML5 attribute quote delimiter: must not hide trailing event handlers, hrefs, or reserved classes
+      const backtickDetails = sanitizeMarkdownHtml('<details open title=` ontoggle=alert(1) x=`>hi</details>');
+      expect(backtickDetails).not.toMatch(/\bontoggle\b/i);
+      expect(backtickDetails).toContain('hi');
+
+      const backtickLink = sanitizeMarkdownHtml('<a title=` href="javascript:alert(1)">click</a>');
+      expect(backtickLink).not.toMatch(/javascript:/i);
+      expect(backtickLink).toContain('click');
+
+      const backtickImg = sanitizeMarkdownHtml('<img alt=` src=x onerror=alert(1) x=` />');
+      expect(backtickImg).not.toMatch(/\bonerror\b/i);
+      expect(backtickImg).not.toMatch(/<img\b/i);
+
+      const backtickUiClass = sanitizeMarkdownHtml('<div title=` class="cm-search" x=`>ok</div>');
+      expect(backtickUiClass).not.toContain('cm-search');
+      expect(backtickUiClass).toContain('ok');
+
+      // Multiline angle-bracket destinations & unbalanced parens inside CommonMark link titles
+      expect(sanitizeMarkdownHtml('[click](<javascript\\:alert(1)>\n)')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](<javascript:alert(1)>\n"title")')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](javascript:alert(1) "(")')).toBe('click');
+      expect(sanitizeMarkdownHtml("[click](javascript:alert(1) 'a(b')")).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](javascript:alert(1) "a)b")')).toBe('click');
+      expect(sanitizeMarkdownHtml('[ok](https://example.com/a "hello (world)")')).toBe(
+        '[ok](https://example.com/a "hello (world)")',
+      );
+
+      // Reference-link definitions with spaces or tabs inside <...>
+      expect(sanitizeMarkdownHtml('[ref]: <javascript:alert( 1 )>')).not.toMatch(/javascript/i);
+      expect(sanitizeMarkdownHtml('[ref]: <java\tscript:alert(1)>')).not.toMatch(/java\s*script/i);
+      expect(sanitizeMarkdownHtml('[ref]: <javascript\\:alert( 1 )>')).toBe('[ref]: #');
+      expect(sanitizeMarkdownHtml('[ref]: <java\tscript\\:alert(1)>')).toBe('[ref]: #');
+
+      // Adversarial link inputs stay strictly linear time (< 100ms)
+      for (const payload of [
+        `${'[a]('.repeat(10_000)})`,
+        `${'[a](x('.repeat(10_000)} )`,
+        `${'[a](javascript:x "'.repeat(5_000)})`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+    });
+
+    it('Round 4: blocks inline-code-in-link-label XSS bypasses and escaped-bracket reference definitions while preserving code spans in linear time', () => {
+      // Inline code inside link or image label must NOT split link sanitization
+      expect(sanitizeMarkdownHtml('[`click`](javascript:alert(1))')).toBe('`click`');
+      expect(sanitizeMarkdownHtml('![`alt`](javascript:alert(1))')).toBe('`alt`');
+      expect(sanitizeMarkdownHtml('[a `]` b](javascript:alert(1))')).toBe('a `]` b');
+      expect(sanitizeMarkdownHtml('[text `code`](data:text/html,<script>alert(1)</script>)')).toBe('text `code`');
+      expect(sanitizeMarkdownHtml('[`<script>alert(1)</script>`](javascript:alert(1))')).toBe('`<script>alert(1)</script>`');
+      expect(sanitizeMarkdownHtml('[<img src=x onerror=alert(1)>](javascript:alert(1))')).toBe('');
+
+      // Links wrapped completely inside inline code or fenced blocks stay untouched, and safe links with code labels remain intact
+      expect(sanitizeMarkdownHtml('`[click](javascript:alert(1))`')).toBe('`[click](javascript:alert(1))`');
+      expect(sanitizeMarkdownHtml('`<javascript:alert(1)>`')).toBe('`<javascript:alert(1)>`');
+      expect(sanitizeMarkdownHtml('[`safe`](https://example.com)')).toBe('[`safe`](https://example.com)');
+      expect(sanitizeMarkdownHtml('```md\n[`click`](javascript:alert(1))\n```')).toBe(
+        '```md\n[`click`](javascript:alert(1))\n```',
+      );
+
+      // Reference-link definitions containing escaped closing brackets `\]`
+      expect(sanitizeMarkdownHtml('[a\\]b]: javascript:alert(1)')).toBe('[a\\]b]: #');
+      expect(sanitizeMarkdownHtml('[a\\]b]: <javascript\\:alert( 1 )>')).toBe('[a\\]b]: #');
+      expect(sanitizeMarkdownHtml('[a\\]b]: <javascript:alert( 1 )>')).not.toMatch(/javascript/i);
+
+      // Linear-time guard on inline-code + link/ref-link adversarial inputs
+      for (const payload of [
+        `${'[`a`]('.repeat(10_000)})`,
+        `${'[a\\]b]: https://example.com\n'.repeat(5_000)}`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+    });
+
+    it('Final PR fixes: blocks HTML-comment backtick smuggling, cross-blank-line code spans, and blockquote/list/multiline reference-link XSS in linear time', () => {
+      // 1. HTML comments containing backticks must NOT open an inline code span that hides HTML or javascript: links
+      const commentSmuggle = sanitizeMarkdownHtml(
+        '<!-- ` --><img src=x onerror=alert(1)>[click](javascript:alert(1))<!-- ` -->',
+      );
+      expect(commentSmuggle).not.toMatch(/\bonerror\b/i);
+      expect(commentSmuggle).not.toMatch(/javascript:/i);
+      expect(commentSmuggle).not.toMatch(/<img\b/i);
+
+      // Multiline HTML comment crossing a blank line before backtick smuggling
+      const multilineCommentSmuggle = sanitizeMarkdownHtml(
+        '<!-- \n\n ` --><img src=x onerror=alert(1)><!-- ` -->',
+      );
+      expect(multilineCommentSmuggle).not.toMatch(/\bonerror\b/i);
+      expect(multilineCommentSmuggle).not.toMatch(/<img\b/i);
+
+      // 2. Inline code spans MUST NOT cross blank-line paragraph boundaries (CommonMark §6.1)
+      const crossParagraph = sanitizeMarkdownHtml(
+        '`\n\n<script>alert(1)</script><img src=x onerror=alert(1)>\n[click](javascript:alert(1))\n\n`',
+      );
+      expect(crossParagraph).not.toMatch(/<script\b/i);
+      expect(crossParagraph).not.toMatch(/\bonerror\b/i);
+      expect(crossParagraph).not.toMatch(/javascript:/i);
+
+      // Blockquote blank-line boundary also bounds inline code spans
+      const blockquoteCrossParagraph = sanitizeMarkdownHtml(
+        '> `\n>\n> <img src=x onerror=alert(1)>\n>\n> `',
+      );
+      expect(blockquoteCrossParagraph).not.toMatch(/\bonerror\b/i);
+      expect(blockquoteCrossParagraph).not.toMatch(/<img\b/i);
+
+      // Legitimate same-paragraph multi-line inline code span stays untouched
+      const legitimateMultilineCode = '`line 1\n<img src=x onerror=alert(1)>\nline 3`';
+      expect(sanitizeMarkdownHtml(legitimateMultilineCode)).toBe(legitimateMultilineCode);
+
+      // 3. Reference-link definitions inside blockquotes, lists, and with multiline labels
+      expect(sanitizeMarkdownHtml('> [click][x]\n>\n> [x]: javascript:alert(1)')).toBe(
+        '> [click][x]\n>\n> [x]: #',
+      );
+      expect(sanitizeMarkdownHtml('> > [x]: javascript:alert(1)')).toBe('> > [x]: #');
+      expect(sanitizeMarkdownHtml('- [x]: javascript:alert(1)')).toBe('- [x]: #');
+      expect(sanitizeMarkdownHtml('* [x]: javascript:alert(1)')).toBe('* [x]: #');
+      expect(sanitizeMarkdownHtml('+ [x]: javascript:alert(1)')).toBe('+ [x]: #');
+      expect(sanitizeMarkdownHtml('1. [x]: javascript:alert(1)')).toBe('1. [x]: #');
+      expect(sanitizeMarkdownHtml('[click][a\nb]\n\n[a\nb]: javascript:alert(1)')).toBe(
+        '[click][a\nb]\n\n[a\nb]: #',
+      );
+      expect(sanitizeMarkdownHtml('> [a\n> b]: javascript:alert(1)')).toBe('> [a\n> b]: #');
+      expect(sanitizeMarkdownHtml('> [x]:\n> javascript:alert(1)')).toBe('> [x]:\n> #');
+      // Safe https reference definitions remain intact
+      expect(sanitizeMarkdownHtml('> [ok]: https://example.com/docs')).toBe(
+        '> [ok]: https://example.com/docs',
+      );
+
+      // 4. Linear-time performance guard (< 100ms) on adversarial comments, blank lines, and ref-link prefixes
+      for (const payload of [
+        `${'`\n\n'.repeat(10_000)}`,
+        `${'<!-- '.repeat(10_000)}\`<img src=x>\``,
+        `${'> '.repeat(10_000)}x\n`,
+        `${'> [a\n'.repeat(5_000)}`,
+        `${'[a\n'.repeat(5_000)}b`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+    });
   });
 });

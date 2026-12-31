@@ -52,13 +52,19 @@ import { getAIProviderPreset } from '../../shared/ai/providerPresets';
 import {
   AI_SECRET_STATUS_CHANGED_EVENT,
   aiSecretStore,
+  type AISecretStatusWithMeta,
 } from '../../services/aiSecretStore';
+import {
+  mergeAISecretStatusEvent,
+  resolveSecretStatusForProvider,
+  resolveSecretStatusTargetPreset,
+} from '../../shared/ai/secretStatusUtils';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import { isIncognitoChatSessionId } from '../../shared/ai/chatCollections';
 import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
-import type { AIProviderPreset, AISecretStatus } from '../../shared/ai/providerTypes';
+import type { AIProviderPreset } from '../../shared/ai/providerTypes';
 import type {
   AIActionExecution,
   AIAssistantEntryContext,
@@ -155,7 +161,7 @@ export interface AIAssistantPageProps {
 
 interface PageChromeState {
   settings: AppSettings | null;
-  secretStatus: AISecretStatus | null;
+  secretStatus: AISecretStatusWithMeta | null;
   statusError: string | null;
   errorFeedback: string | null;
   memoryModalOpen: boolean;
@@ -169,7 +175,8 @@ interface PageChromeState {
 }
 
 type PageChromeAction =
-  | { type: 'SET_SETTINGS_AND_SECRET'; settings?: AppSettings; secretStatus?: AISecretStatus }
+  | { type: 'SET_SETTINGS_AND_SECRET'; settings?: AppSettings; secretStatus?: AISecretStatusWithMeta }
+  | { type: 'MERGE_SECRET_STATUS'; incoming: AISecretStatusWithMeta }
   | {
       type: 'ROLLBACK_AI_SETTINGS_PATCH';
       appliedPatch: AIPermissionPatch;
@@ -196,6 +203,12 @@ const pageChromeReducer = (
         ...state,
         ...(action.settings !== undefined ? { settings: action.settings } : {}),
         ...(action.secretStatus !== undefined ? { secretStatus: action.secretStatus } : {}),
+        statusError: null,
+      };
+    case 'MERGE_SECRET_STATUS':
+      return {
+        ...state,
+        secretStatus: mergeAISecretStatusEvent(state.secretStatus, action.incoming).status,
         statusError: null,
       };
     case 'ROLLBACK_AI_SETTINGS_PATCH': {
@@ -362,6 +375,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     };
   }, []);
 
+  const hasKnownSecretPresetsRef = useRef(false);
+  hasKnownSecretPresetsRef.current = Boolean(
+    chrome.secretStatus?.presetStatuses
+    && Object.keys(chrome.secretStatus.presetStatuses).length > 0,
+  );
+
   useEffect(() => {
     if (!isSurfaceActive) {
       return undefined;
@@ -438,10 +457,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     };
     const handleAiSecretStatusChanged = (event: Event) => {
       clearAIModelOptionsCache();
-      const detail = (event as CustomEvent<AISecretStatus | undefined>).detail;
+      const detail = (event as CustomEvent<AISecretStatusWithMeta | undefined>).detail;
       if (detail) {
         secretSeq += 1;
-        dispatchChrome({ type: 'SET_SETTINGS_AND_SECRET', secretStatus: detail });
+        dispatchChrome({ type: 'MERGE_SECRET_STATUS', incoming: detail });
+        if (
+          hasKnownSecretPresetsRef.current
+          && !detail.presetStatuses
+          && !resolveSecretStatusTargetPreset(detail)
+        ) {
+          void refreshSecretStatus();
+        }
         return;
       }
       void refreshSecretStatus();
@@ -458,6 +484,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const aiSettings = chrome.settings?.ai;
   const providerPresetId = aiSettings?.providerPreset ?? 'openai';
+  const activeSecretStatus = useMemo(
+    () => resolveSecretStatusForProvider(chrome.secretStatus, providerPresetId),
+    [chrome.secretStatus, providerPresetId],
+  );
   const providerPreset = getAIProviderPreset(providerPresetId);
   const normalizedBaseUrl = aiSettings?.baseUrl?.trim() ?? '';
   const normalizedModel = aiSettings?.model?.trim() ?? '';
@@ -718,7 +748,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     sessionStore,
     approvalStore,
     settings: chrome.settings,
-    secretStatus: chrome.secretStatus,
+    secretStatus: activeSecretStatus,
     providerPresetId,
     normalizedBaseUrl,
     streamingEnabled,
@@ -825,8 +855,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const chatModelOptionsState = useAIChatModelOptions({
     providerPreset: providerPresetId,
     baseUrl: normalizedBaseUrl,
-    secretVersion: chrome.secretStatus?.secretVersion,
-    enabled: Boolean(chrome.secretStatus?.hasKey && normalizedBaseUrl),
+    secretVersion: activeSecretStatus?.secretVersion,
+    enabled: Boolean(activeSecretStatus?.hasKey && normalizedBaseUrl),
   });
   const chatModelOptions = useMemo(
     () => mergeAIModelOptions(chatModelOptionsState.models, sessionStore.activeChatModel),
@@ -1022,7 +1052,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (isNewConversationShortcut) {
         event.preventDefault();
         dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
-        if (!turnRunner.chatBusy) {
+        if (!turnRunnerIsBusy()) {
           const flushed = composerHandleRef.current?.flushDraft();
           handleNewConversation(
             flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
@@ -1047,7 +1077,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleOpenSidebar,
     isDrawerSurface,
     isSurfaceActive,
-    turnRunner.chatBusy,
+    turnRunnerIsBusy,
   ]);
 
   const [welcomeTimeKey, setWelcomeTimeKey] = useState(() => getCircadianWelcomeKey(new Date(), dayStartHour));
@@ -1225,6 +1255,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return accepted;
   }, [attachedRefs, chrome.settings?.ai, turnRunner]);
 
+  const scheduleDeleteUndoDismiss = useCallback(() => {
+    if (deleteUndoTimerRef.current !== null) {
+      window.clearTimeout(deleteUndoTimerRef.current);
+    }
+    deleteUndoTimerRef.current = window.setTimeout(() => {
+      deleteUndoTimerRef.current = null;
+      setDeletedSessionUndo(null);
+    }, 8000);
+  }, []);
+
   const handleDismissDeleteUndo = useCallback(() => {
     if (deleteUndoTimerRef.current !== null) {
       window.clearTimeout(deleteUndoTimerRef.current);
@@ -1235,7 +1275,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const handleUndoDeleteSession = useCallback(() => {
     const target = deletedSessionUndo;
-    if (!target || restoringDeletedSession) {
+    if (!target || restoringDeletedSession || surfaceBusy || sessionStore.incognito) {
       return;
     }
     if (deleteUndoTimerRef.current !== null) {
@@ -1248,6 +1288,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         if (restored) {
           setDeletedSessionUndo(null);
           showGlobalToast({ type: 'success', content: '已恢复对话', duration: 1.5 });
+        } else {
+          handleWriteFeedback({
+            type: 'error',
+            text: '当前有操作正在进行，请稍后再点击撤销恢复',
+          });
+          scheduleDeleteUndoDismiss();
         }
       })
       .catch((error: unknown) => {
@@ -1255,11 +1301,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           type: 'error',
           text: toUserFriendlyErrorMessage(error, '恢复对话失败，请稍后重试'),
         });
+        scheduleDeleteUndoDismiss();
       })
       .finally(() => {
         setRestoringDeletedSession(false);
       });
-  }, [deletedSessionUndo, handleWriteFeedback, restoringDeletedSession, sessionStore]);
+  }, [
+    deletedSessionUndo,
+    handleWriteFeedback,
+    restoringDeletedSession,
+    scheduleDeleteUndoDismiss,
+    sessionStore,
+    surfaceBusy,
+  ]);
 
   const noticesContent = (chrome.statusError
     || sessionStore.hydrationError
@@ -1896,11 +1950,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           ) : null}
         </div>
       </PaperModal>
-      {deletedSessionUndo ? (
+      {deletedSessionUndo && !sessionStore.incognito ? (
         <ChatToast
           message={`已删除对话「${deletedSessionUndo.title || '新对话'}」`}
           undoLabel="撤销"
-          busy={restoringDeletedSession}
+          busy={restoringDeletedSession || surfaceBusy}
           onUndo={handleUndoDeleteSession}
           onDismiss={handleDismissDeleteUndo}
         />

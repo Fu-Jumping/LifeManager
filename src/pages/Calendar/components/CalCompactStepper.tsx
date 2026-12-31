@@ -8,6 +8,7 @@ export interface CalCompactStepperProps {
   min: number;
   max: number;
   step?: number;
+  clampOnBlur?: boolean;
   disabled?: boolean;
   placeholder?: string;
   ariaLabel?: string;
@@ -29,6 +30,7 @@ export const CalCompactStepper: React.FC<CalCompactStepperProps> = ({
   min,
   max,
   step = 1,
+  clampOnBlur = true,
   disabled,
   placeholder,
   ariaLabel,
@@ -46,8 +48,11 @@ export const CalCompactStepper: React.FC<CalCompactStepperProps> = ({
   const [draft, setDraft] = useState<string>(numericValue === null ? '' : String(numericValue));
 
   useEffect(() => {
+    if (typeof value === 'number' && Number.isNaN(value)) {
+      return;
+    }
     setDraft(numericValue === null ? '' : String(numericValue));
-  }, [numericValue]);
+  }, [value, numericValue]);
 
   const commit = (next: number) => {
     const clamped = clampValue(next, min, max);
@@ -63,19 +68,25 @@ export const CalCompactStepper: React.FC<CalCompactStepperProps> = ({
 
   const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const raw = event.target.value;
-    if (raw === '') {
+    if (raw.trim() === '') {
       setDraft('');
       onChange?.(null);
       return;
     }
-    if (!/^-?\d+$/.test(raw.trim())) {
+    const trimmed = raw.trim();
+    if (!/^-?\d+$/.test(trimmed)) {
       setDraft(raw);
+      if (!clampOnBlur) {
+        onChange?.(Number.NaN);
+      }
       return;
     }
-    const parsed = Number.parseInt(raw.trim(), 10);
-    setDraft(raw.trim());
+    const parsed = Number.parseInt(trimmed, 10);
+    setDraft(trimmed);
     if (Number.isFinite(parsed)) {
       onChange?.(parsed);
+    } else if (!clampOnBlur) {
+      onChange?.(Number.NaN);
     }
   };
 
@@ -86,9 +97,28 @@ export const CalCompactStepper: React.FC<CalCompactStepperProps> = ({
       onChange?.(null);
       return;
     }
+    if (!/^-?\d+$/.test(trimmed)) {
+      if (!clampOnBlur) {
+        setDraft(trimmed);
+        onChange?.(Number.NaN);
+      } else {
+        setDraft(numericValue === null ? '' : String(numericValue));
+      }
+      return;
+    }
     const parsed = Number.parseInt(trimmed, 10);
     if (!Number.isFinite(parsed)) {
-      setDraft(numericValue === null ? '' : String(numericValue));
+      if (!clampOnBlur) {
+        setDraft(trimmed);
+        onChange?.(Number.NaN);
+      } else {
+        setDraft(numericValue === null ? '' : String(numericValue));
+      }
+      return;
+    }
+    if (!clampOnBlur) {
+      setDraft(String(parsed));
+      onChange?.(parsed);
       return;
     }
     commit(parsed);

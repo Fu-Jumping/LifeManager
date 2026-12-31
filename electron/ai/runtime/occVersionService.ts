@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DBData } from '../../../src/types';
 import type { AgentExpectedVersion, AgentPendingActionDraft } from '../../../src/types/aiAgent';
-import { readNotesMetaFromRoot } from '../../shared/notesFsCore';
+import { isCaseOnlyRename, readNotesMetaFromRoot } from '../../shared/notesFsCore';
 import type { AgentMemoryRepository } from '../../storage/agentMemoryRepository';
 import { computeMemoryItemFingerprint } from '../tools/agentUndo';
 import { captureExpectedVersions, verifyExpectedVersions } from '../tools/hitlGate';
@@ -270,7 +270,12 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
       }
 
       const [captured] = captureExpectedVersions(snapshot, [
-        { collection: version.collection as keyof DBData, entityId: version.entityId },
+        {
+          collection: version.collection as keyof DBData,
+          entityId: version.entityId,
+          ...(version.date ? { date: version.date } : {}),
+          ...(version.role ? { role: version.role } : {}),
+        },
       ]);
       refreshed.push(captured ?? version);
     }
@@ -355,7 +360,10 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
           );
           if (!srcRes.ok || !dstRes.ok) return 'invalid';
           const srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
-          const dstExists = await pathExists(dstRes.resolvedPath);
+          if (srcFp === 'invalid') return 'invalid';
+          const dstExists = isCaseOnlyRename(srcRes.resolvedPath, dstRes.resolvedPath)
+            ? false
+            : await pathExists(dstRes.resolvedPath);
           return computeSha256(JSON.stringify({ srcFp, dstExists }));
         }
         case 'notes.soft_delete': {

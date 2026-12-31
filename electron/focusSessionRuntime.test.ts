@@ -1640,4 +1640,461 @@ describe('focus session runtime', () => {
     expect(draft!.segments.length).toBeLessThanOrEqual(500);
     rt4.dispose();
   });
+
+  it('guards against tick() firing before onPowerResume() after suspend on both long Windows sleep and short macOS sleep', async () => {
+    // 1. Windows 长休眠：唤醒时 setInterval(tick) 早于 powerMonitor.resume 触发，绝不能跳过休眠保护误自动完结
+    let wallMs = new Date(2026, 5, 10, 14, 0, 0).getTime();
+    let monoMs = 10_000;
+    const addFocusSession = vi.fn(async () => {});
+    const rt = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rt.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '唤醒竞态长休眠保护' },
+      soundsEnabled: false,
+    });
+
+    wallMs += 60_000;
+    monoMs += 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rt.getSnapshot().elapsedMs).toBe(60_000);
+
+    rt.onPowerSuspend();
+    // 休眠 30 分钟（Windows 单调时钟同步前进），且唤醒瞬间定时器先于 onPowerResume 触发
+    wallMs += 30 * 60_000;
+    monoMs += 30 * 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(rt.getSnapshot().status).toBe('paused');
+    expect(rt.getSnapshot().elapsedMs).toBe(60_000);
+    expect(rt.getSnapshot().pendingClockJumpGapMs).toBe(30 * 60_000);
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    // 迟到的 onPowerResume 应为安全空操作
+    rt.onPowerResume();
+    expect(rt.getSnapshot().status).toBe('paused');
+    expect(rt.getSnapshot().elapsedMs).toBe(60_000);
+    expect(addFocusSession).not.toHaveBeenCalled();
+    rt.dispose();
+
+    // 2. macOS 短休眠（< 剩余时间）：tick 早于 onPowerResume 触发时精确补偿一次，不因迟到 resume 双重补偿
+    let macWallMs = new Date(2026, 5, 10, 15, 0, 0).getTime();
+    let macMonoMs = 20_000;
+    const rtMac = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => macWallMs,
+      monotonicNow: () => macMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtMac.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '唤醒竞态短休眠补偿' },
+      soundsEnabled: false,
+    });
+
+    rtMac.onPowerSuspend();
+    macWallMs += 10 * 60_000;
+    macMonoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rtMac.getSnapshot().status).toBe('running');
+    expect(rtMac.getSnapshot().elapsedMs).toBe(10 * 60_000);
+
+    rtMac.onPowerResume();
+    expect(rtMac.getSnapshot().status).toBe('running');
+    expect(rtMac.getSnapshot().elapsedMs).toBe(10 * 60_000);
+    rtMac.dispose();
+  });
+
+  it('preserves 3-9.9s short macOS sleep compensation when tick() fires before onPowerResume(), and clears suspend baselines on stop()', async () => {
+    // 1. macOS 7 秒短休眠（< 10s WALL_CLOCK_JUMP_THRESHOLD_MS）：tick 早于 onPowerResume 触发时不得覆写休眠基准导致丢失 7s 补偿
+    let macWallMs = new Date(2026, 5, 10, 16, 0, 0).getTime();
+    let macMonoMs = 30_000;
+    const rtShort = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => macWallMs,
+      monotonicNow: () => macMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtShort.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '7秒短休眠唤醒竞态' },
+      soundsEnabled: false,
+    });
+
+    rtShort.onPowerSuspend();
+    // 休眠 7 秒（墙钟前进 7000ms，单调时钟仅前进 1000ms），且 tick 先于 powerMonitor.resume 触发
+    macWallMs += 7_000;
+    macMonoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rtShort.getSnapshot().status).toBe('running');
+    expect(rtShort.getSnapshot().elapsedMs).toBe(7_000);
+
+    // 迟到的 onPowerResume 不得重复补偿
+    rtShort.onPowerResume();
+    expect(rtShort.getSnapshot().status).toBe('running');
+    expect(rtShort.getSnapshot().elapsedMs).toBe(7_000);
+    rtShort.dispose();
+
+    // 2. 正计时休眠自动暂停后执行 stop({ save: true }) 落库失败回退暂停态：必须清理休眠标记，防止迟到 onPowerResume 写入陈旧 pendingClockJumpGapMs
+    let swWallMs = new Date(2026, 5, 10, 17, 0, 0).getTime();
+    let swMonoMs = 40_000;
+    const failingSave = vi.fn(async () => {
+      throw new Error('disk busy');
+    });
+    const rtStopFail = createFocusSessionRuntime({
+      addFocusSession: failingSave,
+      now: () => swWallMs,
+      monotonicNow: () => swMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtStopFail.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '停止失败清理休眠标记' },
+      soundsEnabled: false,
+    });
+
+    swWallMs += 90_000;
+    swMonoMs += 90_000;
+    rtStopFail.onPowerSuspend();
+    expect(rtStopFail.getSnapshot().status).toBe('paused');
+
+    await expect(rtStopFail.stop({ save: true })).rejects.toThrow('disk busy');
+    expect(rtStopFail.getSnapshot().status).toBe('paused');
+
+    swWallMs += 60_000;
+    swMonoMs += 60_000;
+    rtStopFail.onPowerResume();
+    expect(rtStopFail.getSnapshot().pendingClockJumpGapMs).toBeUndefined();
+    rtStopFail.dispose();
+  });
+
+  it('queues failed startup recovery draft into pendingPersistFailures so starting a new session cannot wipe it, coalesces concurrent startup recovery, normalizes stopwatch initialTimeSeconds, and increments terminal completedFocusRounds', async () => {
+    // 1. 启动恢复写库失败后必须进入 pendingPersistFailures，新开专注不得覆盖丢失，且并发启动恢复只写一次
+    let savedDraft: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '崩溃前 12 分钟' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '09:00',
+      elapsedMs: 12 * 60_000,
+      cumulativeFocusMs: 12 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 9, 12, 0).getTime(),
+      }],
+    };
+    const draftStore = {
+      read: () => savedDraft,
+      write: (next: FocusSessionRecoveryDraft) => { savedDraft = next; },
+      clear: () => { savedDraft = null; },
+    };
+
+    let shouldFail = true;
+    const persistedTags: string[] = [];
+    const rtRecover = createFocusSessionRuntime({
+      addFocusSession: async (log) => {
+        if (shouldFail) throw new Error('disk locked');
+        persistedTags.push(log.tag);
+      },
+      onPersistFailed: () => false,
+      recoveryDraftStore: draftStore,
+    });
+
+    const [outcome1, outcome2] = await Promise.all([
+      rtRecover.restoreOrFlushRecoveryOnStartup(),
+      rtRecover.restoreOrFlushRecoveryOnStartup(),
+    ]);
+    expect(outcome1.activeOutcome).toBe('failed');
+    expect(outcome2.activeOutcome).toBe('failed');
+    expect(rtRecover.getPendingPersistenceCount()).toBe(1);
+
+    // 开始新专注会刷新 recoveryDraftStore，但之前失败的恢复项仍随 pendingPersistFailures 一并保留
+    await rtRecover.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 1500, // 脏值：正计时必须归一为 0，展示 00:00
+      selection: { type: 'custom', label: '新一轮专注' },
+      soundsEnabled: false,
+    });
+    expect(rtRecover.getSnapshot().initialTimeSeconds).toBe(0);
+    expect(rtRecover.getSnapshot().displayTime).toBe('00:00');
+    expect(savedDraft?.pendingPersistFailures).toHaveLength(1);
+    expect(savedDraft?.pendingPersistFailures?.[0]?.tag).toBe('崩溃前 12 分钟');
+
+    shouldFail = false;
+    await expect(rtRecover.flushPendingPersistence()).resolves.toBe(1);
+    expect(persistedTags).toEqual(['崩溃前 12 分钟']);
+    expect(rtRecover.getPendingPersistenceCount()).toBe(0);
+    await rtRecover.stop({ save: false });
+    rtRecover.dispose();
+
+    // 2. 番茄钟最后一轮完成时 completedSnapshot.cycle.completedFocusRounds 必须递增至 plannedFocusRounds
+    const rtPomo = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtPomo.start({
+      mode: 'pomodoro',
+      customMinutes: 1,
+      initialTimeSeconds: 60.9,
+      selection: { type: 'custom', label: '终轮计数校验' },
+      soundsEnabled: false,
+      cycle: {
+        enabled: true,
+        rounds: 1,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        sets: 1,
+        autoStartNext: true,
+      },
+    });
+    expect(rtPomo.getSnapshot().initialTimeSeconds).toBe(60);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(rtPomo.getSnapshot().status).toBe('completed');
+    expect(rtPomo.getSnapshot().cycle?.completedFocusRounds).toBe(1);
+    expect(rtPomo.getSnapshot().cycle?.plannedFocusRounds).toBe(1);
+    rtPomo.dispose();
+  });
+
+  it('serializes startDetailed(), abortForDatabaseChange(), flushPendingPersistence(), and flushForShutdown() against in-flight startup recovery without wiping live drafts or contaminating restored DBs', async () => {
+    // 1. startDetailed() 等待启动恢复完成后再启动新会话，防止旧恢复末尾 clearRecoveryDraftNow() 清掉新专注草稿
+    let savedDraft1: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '启动旧草稿' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 8, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '08:00',
+      elapsedMs: 5 * 60_000,
+      cumulativeFocusMs: 5 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 8, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 8, 5, 0).getTime(),
+      }],
+    };
+    let resolveFirstPersist!: () => void;
+    const firstPersistEntered = new Promise<void>((resolve) => {
+      // resolved inside addFocusSession
+      resolveFirstPersist = resolve;
+    });
+    let releaseFirstPersist!: () => void;
+    const firstPersistGate = new Promise<void>((resolve) => {
+      releaseFirstPersist = resolve;
+    });
+    const rt1 = createFocusSessionRuntime({
+      addFocusSession: async () => {
+        resolveFirstPersist();
+        await firstPersistGate;
+      },
+      recoveryDraftStore: {
+        read: () => savedDraft1,
+        write: (next) => { savedDraft1 = next; },
+        clear: () => { savedDraft1 = null; },
+      },
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const recoveryPromise1 = rt1.restoreOrFlushRecoveryOnStartup();
+    await firstPersistEntered;
+
+    let started = false;
+    const startPromise1 = rt1.startDetailed({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '并发新专注' },
+      soundsEnabled: false,
+    }).then((res) => {
+      started = true;
+      return res;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toBe(false);
+
+    releaseFirstPersist();
+    const [recRes1, startRes1] = await Promise.all([recoveryPromise1, startPromise1]);
+    expect(recRes1.persisted).toBe(true);
+    expect(startRes1.didStartNewSession).toBe(true);
+    expect(savedDraft1).not.toBeNull();
+    expect(savedDraft1?.hasActiveSession).toBe(true);
+    expect(savedDraft1?.selection?.label).toBe('并发新专注');
+    await rt1.stop({ save: false });
+    rt1.dispose();
+
+    // 2. abortForDatabaseChange() 递增恢复代次并等待在途恢复退出，阻断后续 queuedItems / activePayload 写入新库
+    let savedDraft2: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '恢复前的活动草稿' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '09:00',
+      elapsedMs: 10 * 60_000,
+      cumulativeFocusMs: 10 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 9, 10, 0).getTime(),
+      }],
+      pendingPersistFailures: [
+        { date: '2026-06-10', startTime: '08:00', endTime: '08:10', duration: 10, tag: '旧库队列1' },
+        { date: '2026-06-10', startTime: '08:15', endTime: '08:25', duration: 10, tag: '旧库队列2' },
+      ],
+    };
+    let resolveQueueItem1Entered!: () => void;
+    const queueItem1Entered = new Promise<void>((resolve) => {
+      resolveQueueItem1Entered = resolve;
+    });
+    let releaseQueueItem1!: () => void;
+    const queueItem1Gate = new Promise<void>((resolve) => {
+      releaseQueueItem1 = resolve;
+    });
+    const persistedTags2: string[] = [];
+    const onPersistFailed2 = vi.fn(() => true);
+    const rt2 = createFocusSessionRuntime({
+      addFocusSession: async (payload) => {
+        persistedTags2.push(payload.tag);
+        if (payload.tag === '旧库队列1') {
+          resolveQueueItem1Entered();
+          await queueItem1Gate;
+        }
+      },
+      onPersistFailed: onPersistFailed2,
+      recoveryDraftStore: {
+        read: () => savedDraft2,
+        write: (next) => { savedDraft2 = next; },
+        clear: () => { savedDraft2 = null; },
+      },
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const recoveryPromise2 = rt2.restoreOrFlushRecoveryOnStartup();
+    await queueItem1Entered;
+
+    let abortResolved = false;
+    const abortPromise = rt2.abortForDatabaseChange().then((snap) => {
+      abortResolved = true;
+      return snap;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(abortResolved).toBe(false);
+
+    releaseQueueItem1();
+    const [recRes2] = await Promise.all([recoveryPromise2, abortPromise]);
+    expect(abortResolved).toBe(true);
+    expect(recRes2.recovered).toBe(false);
+    expect(persistedTags2).toEqual(['旧库队列1']);
+    expect(onPersistFailed2).not.toHaveBeenCalled();
+    expect(rt2.getPendingPersistenceCount()).toBe(0);
+    expect(savedDraft2).toBeNull();
+    rt2.dispose();
+
+    // 3. flushPendingPersistence() 与 flushForShutdown() 等待启动恢复入队完成后再补写，不遗漏失败项
+    let savedDraft3: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '启动首次失败后关机补写' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 10, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '10:00',
+      elapsedMs: 6 * 60_000,
+      cumulativeFocusMs: 6 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 10, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 10, 6, 0).getTime(),
+      }],
+    };
+    let resolveFailAttemptEntered!: () => void;
+    const failAttemptEntered = new Promise<void>((resolve) => {
+      resolveFailAttemptEntered = resolve;
+    });
+    let releaseFailAttempt!: () => void;
+    const failAttemptGate = new Promise<void>((resolve) => {
+      releaseFailAttempt = resolve;
+    });
+    let attemptCount = 0;
+    const flushedTags3: string[] = [];
+    const rt3 = createFocusSessionRuntime({
+      addFocusSession: async (payload) => {
+        attemptCount += 1;
+        if (attemptCount === 1) {
+          resolveFailAttemptEntered();
+          await failAttemptGate;
+          throw new Error('transient startup busy');
+        }
+        flushedTags3.push(payload.tag);
+      },
+      onPersistFailed: () => false,
+      recoveryDraftStore: {
+        read: () => savedDraft3,
+        write: (next) => { savedDraft3 = next; },
+        clear: () => { savedDraft3 = null; },
+      },
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const recoveryPromise3 = rt3.restoreOrFlushRecoveryOnStartup();
+    await failAttemptEntered;
+    const shutdownPromise3 = rt3.flushForShutdown();
+
+    releaseFailAttempt();
+    const [recRes3, shutdownRes3] = await Promise.all([recoveryPromise3, shutdownPromise3]);
+    expect(recRes3.activeOutcome).toBe('failed');
+    expect(shutdownRes3.flushedPendingCount).toBe(1);
+    expect(flushedTags3).toEqual(['启动首次失败后关机补写']);
+    expect(rt3.getPendingPersistenceCount()).toBe(0);
+    expect(savedDraft3).toBeNull();
+    rt3.dispose();
+  });
 });

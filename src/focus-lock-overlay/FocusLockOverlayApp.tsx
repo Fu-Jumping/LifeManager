@@ -32,9 +32,17 @@ const FocusLockOverlayApp: React.FC = () => {
       const resolvedColorMode = theme?.colorMode ?? theme?.colorScheme;
       if (resolvedColorMode) {
         document.documentElement.setAttribute('data-color-mode', resolvedColorMode);
+        document.documentElement.style.colorScheme = resolvedColorMode;
+        if (document.body) {
+          document.body.setAttribute('data-color-mode', resolvedColorMode);
+          document.body.style.colorScheme = resolvedColorMode;
+        }
       }
       if (theme?.theme) {
         document.documentElement.setAttribute('data-theme', theme.theme);
+        if (document.body) {
+          document.body.setAttribute('data-theme', theme.theme);
+        }
       }
     };
 

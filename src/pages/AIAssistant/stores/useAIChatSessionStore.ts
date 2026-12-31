@@ -3084,7 +3084,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           text: '对话已恢复到列表，但当前正忙，暂未自动切换过去',
         });
       }
-      return switched;
+      // 落盘与列表恢复已成功：统一返回 true 让撤销轻提示正常收起，避免重复点击二次写库。
+      return true;
     } finally {
       releaseBusyLock();
     }

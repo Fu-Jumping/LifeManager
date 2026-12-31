@@ -10,8 +10,9 @@ import dayjs from 'dayjs';
 import { patchTask, softDeleteTask } from '../commands/tasks';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES, type TaskQuadrant, type TaskScene } from '../utils/constants';
-import { formatLogicalDate } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import { resolveTaskDateBounds } from '../shared/taskDateAnchor';
+import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 import {
   getTaskQuadrantDSTagColor,
   getTaskQuadrantTextColor,
@@ -105,7 +106,8 @@ const TaskInfoModal: React.FC<Props> = ({
   const [isActing, setIsActing] = useState(false);
   const actingRef = useRef(false);
 
-  const effectiveToday = todayDate || formatLogicalDate(undefined, dayStartHour);
+  const liveLogicalToday = useLogicalToday(dayStartHour, { enabled: open && !todayDate });
+  const effectiveToday = todayDate || liveLogicalToday;
 
   useEffect(() => {
     setCurrentTask(task);
@@ -220,14 +222,18 @@ const TaskInfoModal: React.FC<Props> = ({
         planDate: tomorrow,
         endDate: undefined,
       }));
-      if (result.task) {
-        setCurrentTask(result.task);
+      if (!result.changed || !result.task) {
+        message?.warning?.('该任务已被删除或跳过，无法推迟');
+        onClose();
+        onChanged?.();
+        return;
       }
+      setCurrentTask(result.task);
       message?.success?.(TEXT.postponedToTomorrow);
       onClose();
       onChanged?.();
-    } catch {
-      message?.error?.(TEXT.postponeFailed);
+    } catch (error) {
+      message?.error?.(toAppUserFriendlyError(error, TEXT.postponeFailed));
     } finally {
       actingRef.current = false;
       setIsActing(false);
@@ -287,6 +293,7 @@ const TaskInfoModal: React.FC<Props> = ({
       title={currentTask?.title || '任务详情'}
       subtitle={readonly ? '只读查看' : undefined}
       onClose={onClose}
+      closeDisabled={isActing}
       kind="detail"
       size="standard"
       width={760}

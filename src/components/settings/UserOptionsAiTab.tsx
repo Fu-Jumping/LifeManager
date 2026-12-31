@@ -405,13 +405,15 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   const providerModelHint = getProviderModelHint(providerPreset);
   const regionalBaseUrls = selectedPreset?.regionalBaseUrls ?? [];
 
-  const inlineWarnings = Array.from(new Set([
-    ...(aiValidationResult?.warnings ?? []),
-    ...(aiModelDiscoveryResult?.warnings ?? []),
-    ...(aiValidationResult?.warnings?.length ? [] : endpointPreview.warnings),
-  ]))
-    .map((warning) => toSettingsUserFriendlyWarning(warning))
-    .filter(Boolean);
+  const inlineWarnings = Array.from(new Set(
+    [
+      ...(aiValidationResult?.warnings ?? []),
+      ...(aiModelDiscoveryResult?.warnings ?? []),
+      ...(aiValidationResult?.warnings?.length ? [] : endpointPreview.warnings),
+    ]
+      .map((warning) => toSettingsUserFriendlyWarning(warning))
+      .filter(Boolean),
+  ));
 
   const modelOptions = (aiModelDiscoveryResult?.models ?? []).map((item) => ({
     value: item.id,
@@ -439,7 +441,15 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
         lastValidatedAt: null,
         lastValidation: null,
       },
-    }, { immediate: true });
+    }, {
+      immediate: true,
+      onError: (reverted) => {
+        onAiProviderPresetChange(
+          reverted.ai.providerPreset ?? 'openai',
+          reverted.ai.baseUrl,
+        );
+      },
+    });
     onAiProviderPresetChange(nextPresetId, nextPreset?.defaultBaseUrl);
   };
 

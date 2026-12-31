@@ -1146,9 +1146,23 @@ export const createExternalAgentLeaseManager = (
       });
     });
 
+  const isActiveWriteLeaseExpiredNow = (): boolean => {
+    if (leaseState.mode !== 'active_write_lease') {
+      return false;
+    }
+    const currentMs = watchdogNowMs();
+    if (heartbeatDeadlineMs !== null && currentMs >= heartbeatDeadlineMs) {
+      return true;
+    }
+    if (idleDeadlineMs !== null && currentMs >= idleDeadlineMs) {
+      return true;
+    }
+    return false;
+  };
+
   const commitBatchInternal = async (
     batchId: string,
-    options?: { clientId?: ExternalClientId | string },
+    options?: { clientId?: ExternalClientId | string; skipExpiryCheck?: boolean },
   ): Promise<BridgeBatchOperationResult> => {
     if (leaseState.mode !== 'active_write_lease' || leaseState.batchId !== batchId) {
       return {
@@ -1171,6 +1185,15 @@ export const createExternalAgentLeaseManager = (
         errorMessage: `客户端「${options.clientId}」无权提交由「${leaseState.clientId}」开启的写入批次`,
       };
     }
+    if (!options?.skipExpiryCheck && isActiveWriteLeaseExpiredNow()) {
+      await rollbackActiveLeaseInternal('租约已超时，无法提交，已自动收回并回滚未提交变更');
+      return {
+        ok: false,
+        batchId,
+        errorCode: 'LEASE_NOT_ACTIVE',
+        errorMessage: `批次 ${batchId} 持有的写租约已超时并自动回滚`,
+      };
+    }
 
     clearWatchdogs();
     const flushedDeferredFocusItems: FocusDeferralItem[] = [];
@@ -1190,7 +1213,29 @@ export const createExternalAgentLeaseManager = (
           ? { flushedDeferredFocusItems }
           : undefined,
       );
-      if (commitRes.ok && deps.focusDeferralTray.getPendingCount() > 0) {
+      if (!commitRes.ok) {
+        const failMsg = redactErrorText(commitRes.errorMessage ?? '批次提交失败');
+        const rollbackRes = await rollbackActiveLeaseInternal(
+          `批次提交失败，已自动恢复：${failMsg}`,
+        ).catch((): ForceAbortResult => {
+          resetToIdle(failMsg);
+          return { ok: false, restored: false, batchId, errorMessage: failMsg };
+        });
+        if (rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
+          for (const item of flushedDeferredFocusItems) {
+            deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
+          }
+          await flushTraySafely();
+        }
+        deps.onHubUpdated?.();
+        return {
+          ok: false,
+          batchId,
+          errorCode: commitRes.errorCode ?? 'COMMIT_FAILED',
+          errorMessage: failMsg,
+        };
+      }
+      if (deps.focusDeferralTray.getPendingCount() > 0) {
         const prevCount = flushedDeferredFocusItems.length;
         await drainDeferredFocusTrayIntoList(flushedDeferredFocusItems);
         if (
@@ -1513,7 +1558,7 @@ export const createExternalAgentLeaseManager = (
     ) {
       return false;
     }
-    if (idleDeadlineMs !== null && watchdogNowMs() >= idleDeadlineMs) {
+    if (isActiveWriteLeaseExpiredNow()) {
       return false;
     }
     const nowIso = now();
@@ -2286,6 +2331,17 @@ export const createExternalAgentLeaseManager = (
             errorMessage: `客户端「${request.context.clientId}」无权向由「${leaseState.clientId}」持有的批次写入`,
           };
         }
+        if (isActiveWriteLeaseExpiredNow()) {
+          await rollbackActiveLeaseInternal('租约已超时，已自动收回并回滚未提交变更');
+          return {
+            ok: false,
+            toolName: request.toolName,
+            riskLevel,
+            undoAvailable: false,
+            errorCode: 'LEASE_NOT_ACTIVE',
+            errorMessage: `批次 ${explicitBatchId} 持有的写租约已超时并自动回滚`,
+          };
+        }
         const batchFocusLock = deps.checkFocusLockGate?.();
         if (batchFocusLock && batchFocusLock.allowed === false) {
           return {
@@ -2523,7 +2579,7 @@ export const createExternalAgentLeaseManager = (
 
       let undoAvailable = false;
       if (managedAutoBatch) {
-        const commitRes = await commitBatchInternal(targetBatchId);
+        const commitRes = await commitBatchInternal(targetBatchId, { skipExpiryCheck: true });
         if (!commitRes.ok) {
           return {
             ok: false,

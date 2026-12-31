@@ -130,6 +130,8 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const visibleRef = useRef(visible);
+  const initPromiseRef = useRef<Promise<void> | null>(null);
   const submittingRef = useRef(false);
   const dirtyRef = useRef(false);
   const initialFormSnapshotRef = useRef<string | null>(null);
@@ -137,6 +139,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const [snapshotCourse, setSnapshotCourse] = useState<Course | null>(course ?? null);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
+  const currentSemesterIdRef = useRef('default');
   const [hasConfiguredSemester, setHasConfiguredSemester] = useState(false);
   const [currentSemesterTotalWeeks, setCurrentSemesterTotalWeeks] = useState(DEFAULT_COURSE_END_WEEK);
   const [activeCourseExceptions, setActiveCourseExceptions] = useState<CourseException[]>([]);
@@ -196,6 +199,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   }, [courseExceptionsProp, defaultSemester, message, semestersProp]);
 
   useEffect(() => {
+    visibleRef.current = visible;
     let alive = true;
 
     const initForm = async () => {
@@ -270,6 +274,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           schedule: normalizedSchedules,
         };
         setSnapshotCourse(normalizedCourse);
+        currentSemesterIdRef.current = course.semesterId;
         setCurrentSemesterId(course.semesterId);
         const initialValues = {
           name: course.name,
@@ -304,7 +309,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       }
 
       form.resetFields();
-      setCurrentSemesterId(activeSemester?.id || 'default');
+      const nextSemesterId = activeSemester?.id || 'default';
+      currentSemesterIdRef.current = nextSemesterId;
+      setCurrentSemesterId(nextSemesterId);
       const defaultValues = {
         color: '#10B981',
         schedule: [
@@ -321,7 +328,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       initialFormSnapshotRef.current = serializeCourseFormValues(defaultValues);
     };
 
-    void initForm();
+    const run = initForm();
+    initPromiseRef.current = run;
+    void run.finally(() => {
+      if (initPromiseRef.current === run) {
+        initPromiseRef.current = null;
+      }
+    });
 
     return () => {
       alive = false;
@@ -334,7 +347,19 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     setLoading(true);
     let succeeded = false;
     try {
+      if (initPromiseRef.current) {
+        await initPromiseRef.current;
+      }
+      if (!visibleRef.current) {
+        return;
+      }
       const values = await form.validateFields();
+      const resolvedMaxScheduleWeek = Math.max(
+        maxScheduleWeek,
+        currentSemesterRef.current
+          ? normalizeSemesterTotalWeeks(currentSemesterRef.current.totalWeeks)
+          : DEFAULT_COURSE_END_WEEK,
+      );
 
       const schedules: CourseSchedule[] = values.schedule.map((schedule: {
         id?: string;
@@ -356,7 +381,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           || !Number.isInteger(schedule.endWeek)
           || schedule.startWeek < 1
           || schedule.endWeek < schedule.startWeek
-          || schedule.endWeek > maxScheduleWeek
+          || schedule.endWeek > resolvedMaxScheduleWeek
         ) {
           throw new Error('周次必须为有效整数范围');
         }
@@ -403,7 +428,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           schedule: schedules,
           createdAt: nowIso,
           updatedAt: nowIso,
-          semesterId: currentSemesterId || 'default',
+          semesterId: currentSemesterIdRef.current || currentSemesterId || 'default',
           deletedAt: null,
         });
         message.success('课程已创建');
@@ -515,6 +540,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           onCancel();
         },
         onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+        afterClose: () => {
           discardConfirmRef.current = null;
         },
       });
@@ -713,8 +741,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                             { required: true, message: '请输入开始周' },
                             {
                               validator(_, value) {
-                                if (value !== undefined && value !== null && !Number.isInteger(value)) {
-                                  return Promise.reject(new Error('周次必须为整数'));
+                                if (value !== undefined && value !== null) {
+                                  if (!Number.isInteger(value)) {
+                                    return Promise.reject(new Error('周次必须为整数'));
+                                  }
+                                  if (value < 1 || value > maxScheduleWeek) {
+                                    return Promise.reject(new Error(`周次范围需在 1–${maxScheduleWeek} 之间`));
+                                  }
                                 }
                                 return Promise.resolve();
                               },
@@ -725,6 +758,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           <CalCompactStepper
                             min={1}
                             max={maxScheduleWeek}
+                            clampOnBlur={false}
                             ariaLabel="开始周"
                             decrementAriaLabel="减少开始周"
                             incrementAriaLabel="增加开始周"
@@ -742,8 +776,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                             { required: true, message: '请输入结束周' },
                             ({ getFieldValue }) => ({
                               validator(_, value) {
-                                if (value !== undefined && value !== null && !Number.isInteger(value)) {
-                                  return Promise.reject(new Error('周次必须为整数'));
+                                if (value !== undefined && value !== null) {
+                                  if (!Number.isInteger(value)) {
+                                    return Promise.reject(new Error('周次必须为整数'));
+                                  }
+                                  if (value < 1 || value > maxScheduleWeek) {
+                                    return Promise.reject(new Error(`周次范围需在 1–${maxScheduleWeek} 之间`));
+                                  }
                                 }
                                 const startWeek = getFieldValue(['schedule', name, 'startWeek']);
                                 if (
@@ -762,6 +801,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           <CalCompactStepper
                             min={1}
                             max={maxScheduleWeek}
+                            clampOnBlur={false}
                             ariaLabel="结束周"
                             decrementAriaLabel="减少结束周"
                             incrementAriaLabel="增加结束周"

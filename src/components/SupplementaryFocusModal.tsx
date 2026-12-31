@@ -395,7 +395,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
             <Form.Item
               name="endTime"
               label="结束时间"
-              dependencies={['startTime', 'allowCrossMidnight']}
+              dependencies={['startTime', 'allowCrossMidnight', 'date']}
               rules={[
                 {
                   validator: async (_, value) => {
@@ -553,6 +553,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
                   }
                 }}
                 height={160}
+                readOnly={confirmLoading}
               />
             </Form.Item>
           </section>

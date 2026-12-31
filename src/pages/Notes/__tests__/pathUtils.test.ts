@@ -6,6 +6,7 @@ import {
   getDirname,
   getParentPathForDrop,
   hasMarkdownExtension,
+  isSamePath,
   joinPath,
   normalizeNoteFileName,
   rewritePathPrefix,
@@ -101,5 +102,20 @@ describe('notes path utils', () => {
     expect(validateNoteSegmentName('console')).toBeNull();
     expect(validateNoteSegmentName('合法笔记.md')).toBeNull();
     expect(validateNoteSegmentName('日常文件夹')).toBeNull();
+  });
+
+  it('handles Windows drive roots and POSIX roots cleanly across path normalization, dirname, joinPath, canMovePath, and rewritePathPrefix', () => {
+    expect(isSamePath('D:\\', 'D:/')).toBe(true);
+    expect(isSamePath('///', '/')).toBe(true);
+    expect(getDirname('D:\\note.md')).toBe('D:\\');
+    expect(getDirname('D:/note.md')).toBe('D:/');
+    expect(getDirname('D:\\')).toBe('D:\\');
+    expect(getDirname('/')).toBe('/');
+    expect(canMovePath('D:\\note.md', 'D:\\')).toBe(false);
+    expect(canMovePath('D:\\note.md', 'D:/')).toBe(false);
+    expect(joinPath('D:\\', 'a.md')).toBe('D:\\a.md');
+    expect(joinPath('/', 'a.md')).toBe('/a.md');
+    expect(rewritePathPrefix('D:\\note.md', 'D:\\', 'E:\\arc')).toBe('E:\\arc\\note.md');
+    expect(rewritePathPrefix('/note.md', '/', '/arc')).toBe('/arc/note.md');
   });
 });

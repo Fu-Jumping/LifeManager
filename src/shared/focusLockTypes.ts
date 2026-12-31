@@ -180,6 +180,7 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
   'dwm',
   'searchhost',
   'searchapp',
+  'searchui',
   'shellexperiencehost',
   'startmenuexperiencehost',
   'taskmgr',
@@ -225,7 +226,11 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
   'systemuiserver',
   'com.apple.systemuiserver',
   'usernotificationcenter',
+  'com.apple.usernotificationcenter',
   'screencaptureui',
+  'com.apple.screencaptureui',
+  'coreservicesuiagent',
+  'com.apple.coreservices.uiagent',
 ]);
 
 export interface FocusLockAppPreset {
@@ -339,7 +344,16 @@ export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: strin
 };
 
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-const PORT_SUFFIX_RE = /^:\d{1,5}$/;
+const ALL_NUMERIC_HOST_RE = /^\d+(?:\.\d+)*$/;
+const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
+
+const isValidPortSuffix = (portSuffix: string): boolean => {
+  if (!portSuffix) return true;
+  const match = PORT_SUFFIX_RE.exec(portSuffix);
+  if (!match) return false;
+  const portNum = Number(match[1]);
+  return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
+};
 
 const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: string } | null => {
   if (!rawHost) return null;
@@ -348,7 +362,7 @@ const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: stri
     if (closeIdx === -1) return null;
     const hostname = rawHost.slice(0, closeIdx + 1);
     const portSuffix = rawHost.slice(closeIdx + 1);
-    if (portSuffix && !PORT_SUFFIX_RE.test(portSuffix)) return null;
+    if (!isValidPortSuffix(portSuffix)) return null;
     return { hostname, portSuffix };
   }
   const colonIdx = rawHost.indexOf(':');
@@ -360,7 +374,7 @@ const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: stri
   }
   const hostname = rawHost.slice(0, colonIdx);
   const portSuffix = rawHost.slice(colonIdx);
-  if (!PORT_SUFFIX_RE.test(portSuffix)) return null;
+  if (!isValidPortSuffix(portSuffix)) return null;
   return { hostname, portSuffix };
 };
 
@@ -372,21 +386,61 @@ const stripLeadingWwwHostname = (hostname: string): string => {
   return lower;
 };
 
+const isValidIpv4Literal = (hostname: string): boolean => {
+  if (!IPV4_LITERAL_RE.test(hostname)) return false;
+  return hostname.split('.').every((part) => {
+    const num = Number(part);
+    return Number.isInteger(num) && num >= 0 && num <= 255 && String(num) === part;
+  });
+};
+
+const parseCanonicalIpv6Literal = (hostname: string): string | null => {
+  if (!hostname.startsWith('[') || !hostname.endsWith(']') || hostname.length <= 2) {
+    return null;
+  }
+  try {
+    const parsed = new URL(`https://${hostname}`);
+    return parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
+      ? parsed.hostname
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 export const isAllowedSiteHostname = (hostname: string): boolean => {
   if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
+    return false;
+  }
+  if (/[@\\/?#]/.test(hostname)) {
     return false;
   }
   if (hostname === 'localhost') {
     return true;
   }
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
-    return hostname.length > 2;
+    return parseCanonicalIpv6Literal(hostname) !== null;
   }
-  if (IPV4_LITERAL_RE.test(hostname)) {
-    return true;
+  if (IPV4_LITERAL_RE.test(hostname) || ALL_NUMERIC_HOST_RE.test(hostname)) {
+    return isValidIpv4Literal(hostname);
   }
   const labels = hostname.split('.');
-  return labels.length >= 2 && labels.every((label) => label.length > 0);
+  if (labels.length < 2 || !labels.every((label) => label.length > 0)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(`https://${hostname}`);
+    return (
+      !parsed.username
+      && !parsed.password
+      && parsed.pathname === '/'
+      && Boolean(parsed.hostname)
+      && !parsed.hostname.startsWith('.')
+      && !parsed.hostname.endsWith('.')
+    );
+  } catch {
+    return false;
+  }
 };
 
 export const normalizeSitePattern = (raw: string): string => {
@@ -409,7 +463,9 @@ export const normalizeSitePattern = (raw: string): string => {
   if (!parts) {
     return '';
   }
-  const hostname = stripLeadingWwwHostname(parts.hostname);
+  const rawHostname = stripLeadingWwwHostname(parts.hostname);
+  const canonicalIpv6 = rawHostname.startsWith('[') ? parseCanonicalIpv6Literal(rawHostname) : null;
+  const hostname = canonicalIpv6 ?? rawHostname;
   if (!isAllowedSiteHostname(hostname)) {
     return '';
   }

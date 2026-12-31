@@ -559,10 +559,15 @@ export const readTrashManifests = async (
         continue;
       }
       const payloadPath = path.resolve(bucketDir, ...normalizedRel.split('/'));
-      const relFromBucket = path.relative(path.resolve(bucketDir), payloadPath);
-      if (!relFromBucket || relFromBucket.startsWith('..') || path.isAbsolute(relFromBucket)) {
-        continue;
-      }
+        const relFromBucket = path.relative(path.resolve(bucketDir), payloadPath);
+        if (
+          !relFromBucket
+          || relFromBucket === '..'
+          || relFromBucket.startsWith(`..${path.sep}`)
+          || path.isAbsolute(relFromBucket)
+        ) {
+          continue;
+        }
       if (!(await pathExists(payloadPath))) {
         continue;
       }
@@ -638,8 +643,14 @@ export const pathExists = async (targetPath: string): Promise<boolean> => {
 };
 
 export const isWithinResolvedRoot = (candidate: string, root: string): boolean => {
-  const rel = path.relative(root, candidate);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const normalizedRoot = caseInsensitive ? root.toLowerCase() : root;
+  const normalizedCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
+  const rel = path.relative(normalizedRoot, normalizedCandidate);
+  return (
+    rel === ''
+    || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
 };
 
 export const resolveDeepestExistingAncestor = async (targetPath: string): Promise<string | null> => {
@@ -702,7 +713,11 @@ export const resolveSafeNotesTarget = async (
   }
 
   const relativeNative = path.relative(resolvedRoot, candidatePath);
-  if (relativeNative.startsWith('..') || path.isAbsolute(relativeNative)) {
+  if (
+    relativeNative === '..'
+    || relativeNative.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relativeNative)
+  ) {
     return { ok: false, outcome: pathDenied('路径越界：目标不在笔记根目录内') };
   }
 
@@ -2666,7 +2681,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!realCreatedCheck.ok) {
                   return pathDenied(realCreatedCheck.reason);
                 }
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const undoToken = serializeTypedUndoToken({
                   kind: 'notes-delete-empty-dir',
@@ -2738,8 +2753,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           const srcRes = await resolveSafeNotesTarget(deps, sourceInput, { requireMarkdown: false });
           const dstRes = await resolveSafeNotesTarget(deps, targetInput, { requireMarkdown: false });
           if (!srcRes.ok || !dstRes.ok) return 'invalid';
-          const srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
-          const dstExists = await pathExists(dstRes.resolvedPath);
+          let srcFp: string;
+          try {
+            srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
+          } catch (error) {
+            if (error instanceof NoteFileTooLargeError) {
+              return 'invalid';
+            }
+            throw error;
+          }
+          if (srcFp === 'invalid') return 'invalid';
+          const dstExists = isCaseOnlyRename(srcRes.resolvedPath, dstRes.resolvedPath)
+            ? false
+            : await pathExists(dstRes.resolvedPath);
           return computeSha256(JSON.stringify({ srcFp, dstExists }));
         }),
       prepare: async () => {
@@ -3112,7 +3138,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               requireMarkdown: false,
             });
             if (!res.ok) return 'invalid';
-            return computePathTreeFingerprint(res.resolvedPath, res.rootPath);
+            try {
+              return await computePathTreeFingerprint(res.resolvedPath, res.rootPath);
+            } catch (error) {
+              if (error instanceof NoteFileTooLargeError) {
+                return 'invalid';
+              }
+              throw error;
+            }
           }),
         prepare: async () => {
           const resolved = await resolveSafeNotesTarget(deps, args.relativePath as string, {
@@ -3210,7 +3243,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   return pathDenied(targetSymlinkCheck.reason);
                 }
                 let trashMethod: 'system_trash' | 'controlled_trash' = 'controlled_trash';
-                let trashPath = '';
+                let trashAbsPath = '';
+                let trashRelativePath = '';
                 let trashId = '';
                 const deletedNotePaths = affectedFiles.map((file) => file.relativePath);
                 const deletedAt = deps.now ? deps.now() : ctx.nowIso;
@@ -3220,7 +3254,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 } else {
                   trashId = `${deletedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
                   const bucketDir = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashId);
-                  trashPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
+                  trashAbsPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
+                  trashRelativePath = `${NOTES_META_DIR}/trash/${trashId}/${resolved.relativePath}`;
                   const bucketSymlinkCheck = await assertNoSymlinkSegments(
                     resolved.rootPath,
                     bucketDir,
@@ -3230,12 +3265,12 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   }
                   const trashSymlinkCheck = await assertNoSymlinkSegments(
                     resolved.rootPath,
-                    trashPath,
+                    trashAbsPath,
                   );
                   if (!trashSymlinkCheck.ok) {
                     return pathDenied(trashSymlinkCheck.reason);
                   }
-                  const trashParentDir = path.dirname(trashPath);
+                  const trashParentDir = path.dirname(trashAbsPath);
                   await fs.mkdir(trashParentDir, { recursive: true });
                   const realRoot = await fs.realpath(resolved.rootPath);
                   const realTrashParent = await fs.realpath(trashParentDir);
@@ -3250,7 +3285,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   if (!preDeleteLimitCheck.ok) {
                     return preDeleteLimitCheck.outcome;
                   }
-                  await renameWithRetry(resolved.resolvedPath, trashPath);
+                  await renameWithRetry(resolved.resolvedPath, trashAbsPath);
                   const manifest: NotesTrashManifest = {
                     version: 1,
                     trashId,
@@ -3266,7 +3301,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                       `${JSON.stringify(manifest, null, 2)}\n`,
                     );
                   } catch (manifestError) {
-                    await renameWithRetry(trashPath, resolved.resolvedPath).catch(() => undefined);
+                    await renameWithRetry(trashAbsPath, resolved.resolvedPath).catch(() => undefined);
                     await fs.rm(bucketDir, { recursive: true, force: true }).catch(() => undefined);
                     return {
                       kind: 'blocked',
@@ -3306,7 +3341,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                     targetType: targetStat.isDirectory() ? 'directory' : 'file',
                     trashMethod,
                     ...(trashId ? { trashId } : {}),
-                    trashPath,
+                    trashPath: trashRelativePath,
                     deletedNotePaths,
                     previousMetaDocs,
                   },

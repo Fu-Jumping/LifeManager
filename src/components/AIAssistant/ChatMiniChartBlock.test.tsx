@@ -421,4 +421,26 @@ describe('ChatMiniChartBlock', () => {
       wrapper.remove();
     }
   });
+
+  it('rejects Object.prototype keys in parseAgentMiniChartSpec and guards malformed spec inside SectionErrorBoundary', () => {
+    expect(
+      parseAgentMiniChartSpec(JSON.stringify({
+        title: '原型键拦截',
+        kind: 'bar',
+        xKey: 'toLocaleString',
+        series: [{ key: 'hasOwnProperty', label: 'V' }],
+        data: [{ toLocaleString: 'Mon', hasOwnProperty: 10 }],
+      })),
+    ).toBeNull();
+
+    const malformed = {
+      title: '缺损图表',
+      kind: 'bar',
+      xKey: 'day',
+      series: undefined,
+      data: undefined,
+    } as unknown as AgentMiniChartSpec;
+    expect(() => render(<ChatMiniChartBlock spec={malformed} />)).not.toThrow();
+    expect(screen.getByRole('status')).toHaveTextContent('暂无可视化数据');
+  });
 });

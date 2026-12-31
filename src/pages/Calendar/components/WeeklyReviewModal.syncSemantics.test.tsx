@@ -11,6 +11,7 @@ const {
   saveWeeklyReviewMock,
   setTaskCompletedMock,
   softDeleteTaskMock,
+  capturedExportTagDistributions,
 } = vi.hoisted(() => ({
   saveWeeklyReviewMock: vi.fn(async (input: any, _savedAt?: string, _options?: unknown) => ({
     review: {
@@ -29,6 +30,10 @@ const {
   })),
   setTaskCompletedMock: vi.fn(async () => undefined),
   softDeleteTaskMock: vi.fn(async () => undefined),
+  capturedExportTagDistributions: [] as Array<{
+    startDate: string;
+    tagDistribution: Array<{ name: string; value: number }>;
+  }>,
 }));
 
 vi.mock('../../../commands/weeklyReviews', async (importOriginal) => {
@@ -42,6 +47,28 @@ vi.mock('../../../commands/weeklyReviews', async (importOriginal) => {
 vi.mock('../../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,
   softDeleteTask: softDeleteTaskMock,
+}));
+
+vi.mock('../../../components/WeeklySummaryExport', () => ({
+  default: ({
+    startDate,
+    tagDistribution,
+  }: {
+    startDate: string;
+    tagDistribution: Array<{ name: string; value: number }>;
+  }) => {
+    capturedExportTagDistributions.push({ startDate, tagDistribution });
+    return <div data-testid="mock-weekly-summary-export">{startDate}</div>;
+  },
+}));
+
+vi.mock('../../../utils/exportCapture', () => ({
+  buildExportHtml2CanvasOptions: () => ({}),
+  captureElementToPngDataUrl: vi.fn(async () => 'data:image/png;base64,AA=='),
+}));
+
+vi.mock('../../../utils/exportRender', () => ({
+  waitForExportContainerReady: vi.fn(async () => undefined),
 }));
 
 vi.mock('../../../components/MarkdownEditor', () => ({
@@ -968,5 +995,223 @@ describe('WeeklyReviewModal sync semantics', () => {
     });
     expect(screen.getByText('3h')).toBeInTheDocument();
     expect(screen.getByText('50%')).toBeInTheDocument();
+  });
+
+  it('clears discarded draft immediately on week switch so concurrent DB_UPDATED_EVENT cannot resurrect Week A draft onto Week B', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    let resolveWeekBRead: ((val: any) => void) | null = null;
+    (window as any).electronAPI.dbRead
+      .mockResolvedValueOnce(baseDb)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveWeekBRead = resolve;
+        }),
+      );
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    fireEvent.change(editor, { target: { value: 'Week A discarded draft' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+    const discardBtn = await screen.findByRole('button', { name: '直接切换' });
+    fireEvent.click(discardBtn);
+
+    // Trigger concurrent DB_UPDATED_EVENT while Week B is still loading
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'all' } }));
+    });
+
+    await act(async () => {
+      resolveWeekBRead?.(baseDb);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('weekly-review-editor')).not.toHaveValue('Week A discarded draft');
+    });
+  });
+
+  it('R4: locks dirty-confirm modal controls and prevents dismissal while save-and-switch is in flight', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValue(baseDb);
+    let resolveSave!: (val: any) => void;
+    saveWeeklyReviewMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    fireEvent.change(editor, { target: { value: 'In-flight dirty draft' } });
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+
+    const saveAndSwitchBtn = await screen.findByRole('button', { name: '保存并切换' });
+    fireEvent.click(saveAndSwitchBtn);
+
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('button', { name: '继续编辑' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '直接切换' })).toBeDisabled();
+    expect(document.querySelector('.calendar-paper-confirm')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSave({
+        review: {
+          id: 'review-saved-switch',
+          startDate: '2026-03-09',
+          endDate: '2026-03-15',
+          content: 'In-flight dirty draft',
+          nextWeekPlan: '',
+          createdAt: '2026-03-15T10:00:00.000Z',
+          updatedAt: '2026-03-15T10:00:00.000Z',
+          deletedAt: null,
+        },
+        reviews: [],
+        created: true,
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.calendar-paper-confirm:not(.ant-zoom-leave)')).toBeNull();
+    });
+    expect(await screen.findByText('2026-03-02 - 2026-03-08')).toBeInTheDocument();
+  });
+
+  it('trims padded focus log tags and folds whitespace-only tags into 无标签 in both current-week and last-week tagDistribution', async () => {
+    capturedExportTagDistributions.length = 0;
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      focusLogs: [
+        // Current week (2026-03-09..2026-03-15)
+        {
+          id: 'fl-cur-padded',
+          date: '2026-03-10',
+          startTime: '09:00',
+          duration: 40,
+          tag: ' 工作 ',
+          createdAt: '2026-03-10T09:00:00.000Z',
+          updatedAt: '2026-03-10T09:40:00.000Z',
+        },
+        {
+          id: 'fl-cur-trimmed',
+          date: '2026-03-10',
+          startTime: '10:00',
+          duration: 20,
+          tag: '工作',
+          createdAt: '2026-03-10T10:00:00.000Z',
+          updatedAt: '2026-03-10T10:20:00.000Z',
+        },
+        {
+          id: 'fl-cur-blank',
+          date: '2026-03-10',
+          startTime: '11:00',
+          duration: 15,
+          tag: '   ',
+          createdAt: '2026-03-10T11:00:00.000Z',
+          updatedAt: '2026-03-10T11:15:00.000Z',
+        },
+        // Last week (2026-03-02..2026-03-08)
+        {
+          id: 'fl-last-padded',
+          date: '2026-03-04',
+          startTime: '09:00',
+          duration: 30,
+          tag: ' 学习 ',
+          createdAt: '2026-03-04T09:00:00.000Z',
+          updatedAt: '2026-03-04T09:30:00.000Z',
+        },
+        {
+          id: 'fl-last-trimmed',
+          date: '2026-03-04',
+          startTime: '10:00',
+          duration: 25,
+          tag: '学习',
+          createdAt: '2026-03-04T10:00:00.000Z',
+          updatedAt: '2026-03-04T10:25:00.000Z',
+        },
+        {
+          id: 'fl-last-blank',
+          date: '2026-03-04',
+          startTime: '11:00',
+          duration: 10,
+          tag: '  \t ',
+          createdAt: '2026-03-04T11:00:00.000Z',
+          updatedAt: '2026-03-04T11:10:00.000Z',
+        },
+      ],
+    });
+
+    // 1. Mid-week (Wed 2026-03-11): export button exports last week (exercises lastWeekExportData tagDistribution)
+    const { unmount } = render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+    const exportLastBtn = await screen.findByTestId('weekly-review-export-button');
+    expect(exportLastBtn).toHaveTextContent('导出上周总结');
+    fireEvent.click(exportLastBtn);
+    await waitFor(() => {
+      expect(capturedExportTagDistributions.some((entry) => entry.startDate === '2026-03-02')).toBe(true);
+    });
+    const lastWeekEntry = capturedExportTagDistributions.find((entry) => entry.startDate === '2026-03-02');
+    expect(lastWeekEntry?.tagDistribution).toEqual([
+      { name: '学习', value: 55 },
+      { name: '无标签', value: 10 },
+    ]);
+    unmount();
+
+    // 2. End of week (Sun 2026-03-15): export button exports current week (exercises stats tagDistribution)
+    capturedExportTagDistributions.length = 0;
+    mockNowIso = '2026-03-15T20:00:00.000Z';
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+    const exportCurBtn = await screen.findByTestId('weekly-review-export-button');
+    expect(exportCurBtn).toHaveTextContent('导出图片');
+    fireEvent.click(exportCurBtn);
+    await waitFor(() => {
+      expect(capturedExportTagDistributions.some((entry) => entry.startDate === '2026-03-09')).toBe(true);
+    });
+    const curWeekEntry = capturedExportTagDistributions.find((entry) => entry.startDate === '2026-03-09');
+    expect(curWeekEntry?.tagDistribution).toEqual([
+      { name: '工作', value: 60 },
+      { name: '无标签', value: 15 },
+    ]);
   });
 });

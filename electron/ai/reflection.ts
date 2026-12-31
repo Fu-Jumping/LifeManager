@@ -149,15 +149,34 @@ const buildPreflightError = (
 
 // 评测线#8 防复发：观察文本中的统计数字经 weekPack 回验不符时，
 // 仅替换未通过核验的具体数字片段，保留日期与其余已核验/无关数字。
+// 与 weeklyReflectionPack.ts 中的 REFLECTION_NUMBER_CLAIMS / 否定前缀过滤保持严格一致。
 const CLAIM_LABEL_PATTERNS: Record<string, RegExp> = {
-  '凌晨0点后入睡天数': /(凌晨[^。；\n前]{0,12}?入睡[^。；\n]{0,8}?)(\d+)(\s*天)|((?<!\d)0?[0-4][:：]\d{2}\s*(?:后|以后|之后|才)[^。；\n前]{0,6}?入睡[^。；\n]{0,8}?)(\d+)(\s*天)/g,
-  '少于7小时天数': /(少于\s*7\s*小时[^。；\n]{0,8}?)(\d+)(\s*天)/g,
-  '饮水达标天数': /(达标[^。；\n]{0,8}?)(\d+)(\s*天)/g,
-  '平均饮水量': /((?:平均|日均)[^。；\n]{0,10}?)(\d+)(\s*(?:ml|毫升))/g,
-  '早餐记录天数': /(早餐[^。；\n]{0,10}?)(\d+)(\s*天)/g,
-  '午餐记录天数': /(午餐[^。；\n]{0,10}?)(\d+)(\s*天)/g,
-  '晚餐记录天数': /(晚餐[^。；\n]{0,10}?)(\d+)(\s*天)/g,
-  '加餐次数': /(加餐[^。；\n]{0,8}?)(\d+)(\s*次)/g,
+  '凌晨0点后入睡天数': /(凌晨[^。；，,！!\n前]{0,12}?入睡[^。；，,！!\n]{0,8}?)(\d+)(\s*天)|((?<!\d)0?[0-4][:：]\d{2}\s*(?:后|以后|之后|才)[^。；，,！!\n前]{0,6}?入睡[^。；，,！!\n]{0,8}?)(\d+)(\s*天)/g,
+  '少于7小时天数': /(少于\s*7\s*小时[^。；，,！!\n]{0,8}?)(\d+)(\s*天)/g,
+  '饮水达标天数': /((?<![未没不无非])达标[^。；，,！!\n]{0,8}?)(\d+)(\s*天)/g,
+  '平均饮水量': /((?:平均|日均)[^。；，,！!\n]{0,10}?)(\d+)(\s*(?:ml|毫升))/g,
+  '早餐记录天数': /(早餐[^。；，,！!\n]{0,10}?)(\d+)(\s*天)/g,
+  '午餐记录天数': /(午餐[^。；，,！!\n]{0,10}?)(\d+)(\s*天)/g,
+  '晚餐记录天数': /(晚餐[^。；，,！!\n]{0,10}?)(\d+)(\s*天)/g,
+  '加餐次数': /(加餐[^。；，,！!\n]{0,8}?)(\d+)(\s*次)/g,
+};
+
+const REFLECTION_CLAIM_NEGATION_PREFIX = /(?:未|没(?:有)?|不|无|非|未曾|还没|并未|并没有|漏|缺)$/;
+const REFLECTION_CLAIM_NEGATION_GAP = /(?:未|没(?:有)?|不|漏|缺|无|非|未曾|还没|并未|并没有|少记|少打|少喝|少吃|少睡)/;
+
+const isNegatedReflectionClaim = (
+  input: string,
+  fullMatch: string,
+  offset: number,
+  capturedNum: string,
+): boolean => {
+  const prefix = input.slice(Math.max(0, offset - 4), offset);
+  if (REFLECTION_CLAIM_NEGATION_PREFIX.test(prefix)) {
+    return true;
+  }
+  const digitPos = capturedNum ? fullMatch.lastIndexOf(capturedNum) : fullMatch.length;
+  const gapText = fullMatch.slice(0, Math.max(0, digitPos)).replace(/不少于|至少/g, '');
+  return REFLECTION_CLAIM_NEGATION_GAP.test(gapText);
 };
 
 const replaceSpecificMismatchNumber = (
@@ -171,13 +190,20 @@ const replaceSpecificMismatchNumber = (
     claimPattern.lastIndex = 0;
     const next = text.replace(claimPattern, (...args) => {
       const full = args[0] as string;
-      if (replaced) return full;
+      const offset = args[args.length - 2] as number;
+      const input = args[args.length - 1] as string;
       // 单个分支：prefix, num, unit；双分支（凌晨0点后入睡天数）：可能有两组 prefix, num, unit
       if (args[2] !== undefined && args[2] === actual) {
+        if (isNegatedReflectionClaim(input, full, offset, args[2] as string)) {
+          return full;
+        }
         replaced = true;
         return `${args[1] as string}N${args[3] as string}`;
       }
       if (args[5] !== undefined && args[5] === actual) {
+        if (isNegatedReflectionClaim(input, full, offset, args[5] as string)) {
+          return full;
+        }
         replaced = true;
         return `${args[4] as string}N${args[6] as string}`;
       }
@@ -257,15 +283,16 @@ const normalizeProviderRawResult = (rawResult: unknown): Record<string, unknown>
   }
 
   if (typeof rawResult === 'string') {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(rawResult);
-      if (isPlainObject(parsed)) {
-        return parsed;
-      }
-      throw new Error('invalid-schema');
+      parsed = JSON.parse(rawResult);
     } catch {
       throw new Error('invalid-json');
     }
+    if (isPlainObject(parsed)) {
+      return parsed;
+    }
+    throw new Error('invalid-schema');
   }
 
   throw new Error('invalid-schema');
@@ -431,10 +458,11 @@ export const generateReflectionLetterWithAI = async (
 
   const registry = deps.registry ?? createProviderRegistry();
   const startedAt = Date.now();
-  const shouldStream = input.enableStreaming === true && Boolean(deps.runId);
+  const normalizedRunId = typeof deps.runId === 'string' ? deps.runId.trim() : '';
+  const shouldStream = input.enableStreaming === true && Boolean(normalizedRunId);
 
   const locked = await runWithReflectionLock<AIReflectionLetterResponse>(() =>
-    withRunCancellation(deps.runId, async (runSignal) => {
+    withRunCancellation(normalizedRunId || undefined, async (runSignal) => {
       const externalSignal = deps.signal;
       let combinedController: AbortController | undefined;
       let detachAbortListeners: (() => void) | undefined;

@@ -178,6 +178,9 @@ class BrowserWindowMock {
   show = vi.fn();
   hide = vi.fn();
   focus = vi.fn();
+  minimize = vi.fn();
+  maximize = vi.fn();
+  unmaximize = vi.fn();
   close = vi.fn();
 
   constructor(public options: Record<string, unknown>) {
@@ -190,6 +193,10 @@ class BrowserWindowMock {
     browserWindowInstances.push(this);
   }
 }
+
+const sessionPermissionRequestHandlerMock = vi.fn();
+const sessionPermissionCheckHandlerMock = vi.fn();
+const sessionOnHeadersReceivedMock = vi.fn();
 
 vi.mock('electron', () => {
   class NotificationMock {
@@ -212,8 +219,9 @@ vi.mock('electron', () => {
     powerMonitor: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
     session: {
       defaultSession: {
-        setPermissionRequestHandler: vi.fn(),
-        webRequest: { onHeadersReceived: vi.fn() },
+        setPermissionRequestHandler: sessionPermissionRequestHandlerMock,
+        setPermissionCheckHandler: sessionPermissionCheckHandlerMock,
+        webRequest: { onHeadersReceived: sessionOnHeadersReceivedMock },
       },
     },
   };
@@ -876,6 +884,323 @@ describe('main process M4 Wave 2 Batch 2A hardening', () => {
       });
     } finally {
       warnSpy.mockRestore();
+    }
+  });
+
+  it('update:quit-and-install drains note/journal queues before autoUpdater.quitAndInstall so before-quit does not call preventDefault', async () => {
+    const prevMacSigned = process.env.LM_MAC_SIGNED_UPDATES;
+    process.env.LM_MAC_SIGNED_UPDATES = 'true';
+    mockUpdatesEnabled = true;
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const updateDownloadedListener = autoUpdaterListeners.get('update-downloaded');
+      expect(updateDownloadedListener).toBeTypeOf('function');
+      updateDownloadedListener?.({ version: '2.9.9' });
+
+      const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+        | ((e: { sender: unknown }, requestId: string) => void)
+        | undefined;
+      mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+        if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+          queueMicrotask(() => doneListener?.(mainEvent(mainWin), reqId));
+        }
+      });
+
+      const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+        | ((event: { preventDefault: () => void }) => void)
+        | undefined;
+      expect(beforeQuitListener).toBeTypeOf('function');
+
+      const callOrder: string[] = [];
+      drainNotesRootQueueMock.mockImplementationOnce(async () => {
+        callOrder.push('drainNotes');
+      });
+      drainJournalMirrorQueueMock.mockImplementationOnce(async () => {
+        callOrder.push('drainJournals');
+      });
+
+      const beforeQuitPreventDefault = vi.fn();
+      autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
+        callOrder.push('quitAndInstall');
+        beforeQuitListener!({ preventDefault: beforeQuitPreventDefault });
+      });
+
+      const quitAndInstallHandler = getIpcHandler('update:quit-and-install')!;
+      const res = await quitAndInstallHandler(mainEvent(mainWin));
+
+      expect(res).toEqual({ ok: true });
+      expect(callOrder.slice(0, 2).sort()).toEqual(['drainJournals', 'drainNotes']);
+      expect(callOrder[2]).toBe('quitAndInstall');
+      expect(beforeQuitPreventDefault).not.toHaveBeenCalled();
+    } finally {
+      if (prevMacSigned === undefined) {
+        delete process.env.LM_MAC_SIGNED_UPDATES;
+      } else {
+        process.env.LM_MAC_SIGNED_UPDATES = prevMacSigned;
+      }
+    }
+  });
+
+  it('resets all shutdown drain flags when autoUpdater.quitAndInstall throws so subsequent normal quit still flushes pending state', async () => {
+    const prevMacSigned = process.env.LM_MAC_SIGNED_UPDATES;
+    process.env.LM_MAC_SIGNED_UPDATES = 'true';
+    mockUpdatesEnabled = true;
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const updateDownloadedListener = autoUpdaterListeners.get('update-downloaded');
+      updateDownloadedListener?.({ version: '2.9.9' });
+
+      const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+        | ((e: { sender: unknown }, requestId: string) => void)
+        | undefined;
+      mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+        if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+          queueMicrotask(() => doneListener?.(mainEvent(mainWin), reqId));
+        }
+      });
+
+      autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
+        throw new Error('NSIS launch failed');
+      });
+
+      const quitAndInstallHandler = getIpcHandler('update:quit-and-install')!;
+      const failedRes = await quitAndInstallHandler(mainEvent(mainWin));
+      expect(failedRes).toMatchObject({ ok: false, reason: 'error' });
+      expect(trayManagerInstance.cancelQuit).toHaveBeenCalled();
+
+      // Defer a new closeAction preference after the failed update install, then trigger normal before-quit.
+      // Because closeActionShutdownDrained was reset in catch, before-quit MUST still persist it before exiting.
+      mockBackupOperationInFlight = true;
+      await capturedTraySaveCloseAction!('tray');
+      mockBackupOperationInFlight = false;
+      mutateMainDBMock.mockClear();
+      appMock.quit.mockClear();
+
+      const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+        | ((event: { preventDefault: () => void }) => void)
+        | undefined;
+      const quitEvent = { preventDefault: vi.fn() };
+      beforeQuitListener!(quitEvent);
+      expect(quitEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+      await vi.waitFor(() => {
+        expect(mutateMainDBMock).toHaveBeenCalled();
+        expect(defaultMainDb.data.settings.interface.closeAction).toBe('tray');
+        expect(appMock.quit).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      if (prevMacSigned === undefined) {
+        delete process.env.LM_MAC_SIGNED_UPDATES;
+      } else {
+        process.env.LM_MAC_SIGNED_UPDATES = prevMacSigned;
+      }
+    }
+  });
+
+  it('ignores VITE_DEV_SERVER_URL in packaged mode (loadFile + strict CSP), enforces permission check handler, and guards destroyed windows on window-control IPC', async () => {
+    const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
+    process.env.VITE_DEV_SERVER_URL = 'https://evil.example:9999';
+    appMock.isPackaged = true;
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      expect(mainWin.loadURL).not.toHaveBeenCalled();
+      expect(mainWin.webContents.openDevTools).not.toHaveBeenCalled();
+      expect(mainWin.loadFile).toHaveBeenCalledWith('dist/index.html');
+
+      // CSP must not relax for VITE_DEV_SERVER_URL when packaged
+      const headersListener = sessionOnHeadersReceivedMock.mock.calls[0]?.[0] as
+        | ((
+          details: { resourceType: string; url: string; responseHeaders?: Record<string, string[]> },
+          cb: (res: { responseHeaders?: Record<string, string[]> }) => void,
+        ) => void)
+        | undefined;
+      expect(headersListener).toBeTypeOf('function');
+
+      const devOriginCb = vi.fn();
+      headersListener!(
+        { resourceType: 'mainFrame', url: 'https://evil.example:9999/', responseHeaders: {} },
+        devOriginCb,
+      );
+      expect(devOriginCb.mock.calls[0]?.[0]?.responseHeaders?.['Content-Security-Policy']).toBeUndefined();
+
+      const fileDocCb = vi.fn();
+      headersListener!(
+        { resourceType: 'mainFrame', url: 'file:///C:/app/dist/index.html', responseHeaders: {} },
+        fileDocCb,
+      );
+      const fileCsp = fileDocCb.mock.calls[0]?.[0]?.responseHeaders?.['Content-Security-Policy']?.[0] ?? '';
+      expect(fileCsp).toContain("script-src 'self'");
+      expect(fileCsp).not.toContain("script-src 'self' 'unsafe-inline'");
+      expect(fileCsp).not.toContain('ws://');
+
+      // Permission check handler allows only clipboard-sanitized-write
+      const checkHandler = sessionPermissionCheckHandlerMock.mock.calls[0]?.[0] as
+        | ((wc: unknown, permission: string) => boolean)
+        | undefined;
+      expect(checkHandler).toBeTypeOf('function');
+      expect(checkHandler!({}, 'clipboard-sanitized-write')).toBe(true);
+      for (const deniedPerm of ['media', 'geolocation', 'notifications', 'clipboard-read', 'openExternal']) {
+        expect(checkHandler!({}, deniedPerm)).toBe(false);
+      }
+
+      // window-control:* IPC handlers invoke window methods when alive and safely no-op when destroyed
+      const getOnListener = (channel: string) =>
+        ipcMainMock.on.mock.calls.find(([c]) => c === channel)?.[1] as ((event: unknown) => void) | undefined;
+      getOnListener('window-control:minimize')?.(mainEvent(mainWin));
+      expect(mainWin.minimize).toHaveBeenCalledTimes(1);
+      mainWin.minimize.mockClear();
+
+      mainWin.isDestroyed.mockReturnValue(true);
+      getOnListener('window-control:minimize')?.(mainEvent(mainWin));
+      getOnListener('window-control:toggle-maximize')?.(mainEvent(mainWin));
+      getOnListener('window-control:close')?.(mainEvent(mainWin));
+      expect(mainWin.minimize).not.toHaveBeenCalled();
+      expect(mainWin.maximize).not.toHaveBeenCalled();
+      expect(mainWin.unmaximize).not.toHaveBeenCalled();
+      expect(mainWin.close).not.toHaveBeenCalled();
+    } finally {
+      if (prevDevUrl === undefined) {
+        delete process.env.VITE_DEV_SERVER_URL;
+      } else {
+        process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+      }
+    }
+  });
+
+  it('loadRendererWindowUrl ignores VITE_DEV_SERVER_URL when packaged and falls back to loadFile on malformed or non-http URLs', async () => {
+    const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
+    try {
+      // 1. Packaged mode must ignore VITE_DEV_SERVER_URL for auxiliary windows (focusFloating / focusLockOverlay)
+      process.env.VITE_DEV_SERVER_URL = 'https://evil.example:9999';
+      appMock.isPackaged = true;
+      const { loadRendererWindowUrl } = await import('./main');
+      type LoadTargetWindow = Parameters<typeof loadRendererWindowUrl>[0];
+      const packagedWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(packagedWin as unknown as LoadTargetWindow, {
+        focusFloating: '1',
+      });
+      expect(packagedWin.loadURL).not.toHaveBeenCalled();
+      expect(packagedWin.loadFile).toHaveBeenCalledWith('dist/index.html', {
+        query: { focusFloating: '1' },
+      });
+
+      // 2. Unpackaged mode with malformed VITE_DEV_SERVER_URL must not throw and must fall back to loadFile
+      appMock.isPackaged = false;
+      process.env.VITE_DEV_SERVER_URL = 'not a valid url';
+      const malformedWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(malformedWin as unknown as LoadTargetWindow, {
+        focusLockOverlay: '1',
+      });
+      expect(malformedWin.loadURL).not.toHaveBeenCalled();
+      expect(malformedWin.loadFile).toHaveBeenCalledWith('dist/index.html', {
+        query: { focusLockOverlay: '1' },
+      });
+
+      // 3. Unpackaged mode with non-http(s) VITE_DEV_SERVER_URL must fall back to loadFile
+      process.env.VITE_DEV_SERVER_URL = 'file:///C:/evil/index.html';
+      const fileSchemeWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(fileSchemeWin as unknown as LoadTargetWindow, {
+        focusFloating: '1',
+      });
+      expect(fileSchemeWin.loadURL).not.toHaveBeenCalled();
+      expect(fileSchemeWin.loadFile).toHaveBeenCalledWith('dist/index.html', {
+        query: { focusFloating: '1' },
+      });
+
+      // 4. Unpackaged mode with valid http VITE_DEV_SERVER_URL loads dev URL with query params
+      process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
+      const devWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(devWin as unknown as LoadTargetWindow, {
+        focusFloating: '1',
+      });
+      expect(devWin.loadURL).toHaveBeenCalledWith('http://localhost:5173/?focusFloating=1');
+      expect(devWin.loadFile).not.toHaveBeenCalled();
+    } finally {
+      appMock.isPackaged = false;
+      if (prevDevUrl === undefined) {
+        delete process.env.VITE_DEV_SERVER_URL;
+      } else {
+        process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+      }
+    }
+  });
+
+  it('preserves updateDownloaded across subsequent updater errors, keeps updater listeners across window recreation, and compares semver accurately', async () => {
+    const prevMacSigned = process.env.LM_MAC_SIGNED_UPDATES;
+    process.env.LM_MAC_SIGNED_UPDATES = 'true';
+    mockUpdatesEnabled = true;
+
+    try {
+      const mod = await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // 1. Semver comparison distinguishes newer vs equal/older/prerelease versions
+      expect(mod.compareUpdateSemver('2.4.0', '2.3.9')).toBe(1);
+      expect(mod.compareUpdateSemver('2.10.0', '2.9.0')).toBe(1);
+      expect(mod.compareUpdateSemver('2.3.0', '2.4.0')).toBe(-1);
+      expect(mod.compareUpdateSemver('2.4.0', '2.4.0')).toBe(0);
+      expect(mod.compareUpdateSemver('2.4.0-beta.1', '2.4.0')).toBe(-1);
+      expect(mod.compareUpdateSemver('2.4.0', '2.4.0-beta.1')).toBe(1);
+
+      const mainWin = browserWindowInstances[0]!;
+      const updateDownloadedListener = autoUpdaterListeners.get('update-downloaded');
+      const updateErrorListener = autoUpdaterListeners.get('error');
+      expect(updateDownloadedListener).toBeTypeOf('function');
+      expect(updateErrorListener).toBeTypeOf('function');
+
+      // 2. Closing main window must NOT detach autoUpdater listeners (background download still recorded)
+      const closedHandler = mainWin.on.mock.calls.find(([event]) => event === 'closed')?.[1] as
+        | (() => void)
+        | undefined;
+      autoUpdaterMock.removeListener.mockClear();
+      closedHandler?.();
+      expect(autoUpdaterMock.removeListener).not.toHaveBeenCalled();
+
+      // Update finishes downloading while main window is closed, then a later check emits 'error'
+      updateDownloadedListener?.({ version: '3.0.0' });
+      updateErrorListener?.(new Error('ETIMEDOUT transient check error'));
+
+      // Recreate main window via activate and verify update:quit-and-install STILL succeeds
+      const activateListener = appMock.on.mock.calls.find(([e]) => e === 'activate')?.[1] as
+        | (() => void)
+        | undefined;
+      activateListener?.();
+      const recreatedWin = browserWindowInstances[browserWindowInstances.length - 1]!;
+      const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+        | ((e: { sender: unknown }, requestId: string) => void)
+        | undefined;
+      recreatedWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+        if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+          queueMicrotask(() => doneListener?.(mainEvent(recreatedWin), reqId));
+        }
+      });
+
+      const quitAndInstallHandler = getIpcHandler('update:quit-and-install')!;
+      const installRes = await quitAndInstallHandler(mainEvent(recreatedWin));
+      expect(installRes).toEqual({ ok: true });
+      expect(autoUpdaterMock.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevMacSigned === undefined) {
+        delete process.env.LM_MAC_SIGNED_UPDATES;
+      } else {
+        process.env.LM_MAC_SIGNED_UPDATES = prevMacSigned;
+      }
     }
   });
 });

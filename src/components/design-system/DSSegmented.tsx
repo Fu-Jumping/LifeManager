@@ -1,4 +1,5 @@
 import React from 'react';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { FigmaIcon, type FigmaIconName } from './FigmaIcon';
 import type { DSControlSize } from './DSButton';
 import './design-system.css';
@@ -131,10 +132,27 @@ export function DSSegmented<T extends string = string>({
       : (enabledIndexes[0] ?? -1);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled || enabledIndexes.length === 0 || event.repeat) return;
+    if (
+      disabled
+      || enabledIndexes.length === 0
+      || event.repeat
+      || event.altKey
+      || event.ctrlKey
+      || event.metaKey
+      || event.shiftKey
+      || isImeComposingEvent(event)
+    ) {
+      return;
+    }
     if (!NAV_KEYS.includes(event.key as (typeof NAV_KEYS)[number])) return;
 
-    const currentPosition = enabledIndexes.indexOf(selectedIndex);
+    const focusedIndex = typeof document !== 'undefined'
+      ? itemRefs.current
+          .slice(0, options.length)
+          .findIndex((el) => el !== null && el === document.activeElement)
+      : -1;
+    const anchorIndex = focusedIndex >= 0 ? focusedIndex : selectedIndex;
+    const currentPosition = enabledIndexes.indexOf(anchorIndex);
     let targetPosition: number;
     if (event.key === 'Home') {
       targetPosition = 0;
@@ -144,7 +162,7 @@ export function DSSegmented<T extends string = string>({
       const delta = event.key === 'ArrowRight' ? 1 : -1;
       targetPosition =
         currentPosition === -1
-          ? 0
+          ? (delta > 0 ? 0 : enabledIndexes.length - 1)
           : (currentPosition + delta + enabledIndexes.length) % enabledIndexes.length;
     }
 

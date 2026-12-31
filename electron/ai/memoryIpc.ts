@@ -174,7 +174,6 @@ export const createAIMemoryService = (
       };
     }
 
-    const dbData = getDbSnapshot();
     const safeQuery = isPlainObject(query) ? (query as MemorySnapshotQueryInput) : undefined;
     const validMemoryTypes = Array.isArray(safeQuery?.memoryTypes)
       ? safeQuery.memoryTypes.filter(
@@ -183,6 +182,7 @@ export const createAIMemoryService = (
         )
       : [];
     try {
+      const dbData = getDbSnapshot();
       const memories = repo.searchMemories({
         ...(typeof safeQuery?.query === 'string' && safeQuery.query.trim().length > 0
           ? { query: safeQuery.query }
@@ -401,10 +401,11 @@ export const createAIMemoryService = (
       const editedValue = typeof req.editedValueText === 'string'
         ? req.editedValueText.trim()
         : '';
+      const effectiveValue = editedValue || pendingMatch?.proposedValue?.trim() || '';
       const effectivePrivacy = fieldBeforeResolve?.privacyLevel ?? 'standard';
       if (req.decision === 'accepted' && effectivePrivacy === 'standard') {
         const labelCheckText = [normalizedLabel ?? '', req.label ?? ''].filter(Boolean).join('\n');
-        const combinedCheckText = [labelCheckText, editedValue].filter(Boolean).join('\n');
+        const combinedCheckText = [labelCheckText, effectiveValue].filter(Boolean).join('\n');
         if (combinedCheckText.length > 0) {
           if (containsSensitiveCredential(combinedCheckText).matched) {
             return {
@@ -623,7 +624,11 @@ export const createAIMemoryService = (
     if (req.reason !== undefined && typeof req.reason !== 'string') {
       return { ok: false, restored: false, error: '恢复原因格式不正确' };
     }
-    if (req.expectedDeletedAt !== undefined && typeof req.expectedDeletedAt !== 'string') {
+    if (
+      req.expectedDeletedAt !== undefined
+      && req.expectedDeletedAt !== null
+      && typeof req.expectedDeletedAt !== 'string'
+    ) {
       return { ok: false, restored: false, error: '删除时间戳格式不正确' };
     }
     if (

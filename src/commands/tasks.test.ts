@@ -2138,4 +2138,425 @@ describe('task commands', () => {
     const updatedSingle = await commands.updateTaskFields('single-stale-end', { planDate: '2026-06-13' }, '2026-06-11T10:02:00.000Z');
     expect(updatedSingle.task?.endDate).toBeUndefined();
   });
+
+  it('sanitizes recurring occurrence titleOverride in patchTask so whitespace-only titles fall back to template title', async () => {
+    const recurringTask: Task = {
+      id: 'rec-title-sanitize',
+      title: '每日英语精读',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let occurrences: Array<{
+      id: string;
+      taskId: string;
+      occurrenceDate: string;
+      titleOverride?: string;
+      createdAt: string;
+      updatedAt: string;
+    }> = [];
+    const commands = createTaskCommands({
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: occurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as typeof occurrences;
+          return { tasks: [recurringTask], taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    const blankRes = await commands.patchTask(
+      'rec-title-sanitize:2026-06-10',
+      (latest) => ({ ...latest, title: '   \n\t  ' }),
+      '2026-06-10T09:00:00.000Z',
+    );
+    expect(blankRes.changed).toBe(true);
+    expect(blankRes.task?.title).toBe('每日英语精读');
+    expect(occurrences[0]?.titleOverride).toBeUndefined();
+
+    const noisyRes = await commands.patchTask(
+      'rec-title-sanitize:2026-06-11',
+      (latest) => ({ ...latest, title: '  精读\n第 5 篇  ' }),
+      '2026-06-11T09:00:00.000Z',
+    );
+    expect(noisyRes.changed).toBe(true);
+    expect(noisyRes.task?.title).toBe('精读第 5 篇');
+    expect(occurrences.find((o) => o.id === 'rec-title-sanitize:2026-06-11')?.titleOverride).toBe('精读第 5 篇');
+  });
+
+  it('rejects rescheduling uncompleted recurring occurrences past until, ignores archived recurring templates, and blocks direct status writes on project tasks', async () => {
+    const boundedRec: Task = {
+      id: 'rec-until',
+      title: '有截止日的重复任务',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-06-10' },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const archivedRec: Task = {
+      id: 'rec-archived',
+      title: '已归档重复任务',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      archived: true,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const projectTask: Task = {
+      id: 'proj-status-guard',
+      title: '项目状态隔离',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let tasks: Task[] = [boundedRec, archivedRec, projectTask];
+    let occurrences: any[] = [];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          return { tasks, taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    await expect(
+      commands.setTaskPlanDate('rec-until:2026-06-09', '2026-06-12', '2026-06-09T08:00:00.000Z'),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+    await expect(
+      commands.patchTask(
+        'rec-until:2026-06-09',
+        (latest) => ({ ...latest, planDate: '2026-06-12', startDate: '2026-06-12' }),
+        '2026-06-09T08:00:00.000Z',
+      ),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+    await expect(
+      commands.saveTask(
+        {
+          ...boundedRec,
+          id: 'rec-until:2026-06-09',
+          dateMode: 'single',
+          planDate: '2026-06-12',
+          startDate: '2026-06-12',
+          recurringRule: undefined,
+          occurrenceMeta: {
+            taskId: 'rec-until',
+            occurrenceDate: '2026-06-09',
+            effectiveDate: '2026-06-12',
+            source: 'resolved-recurring-occurrence',
+          },
+        },
+        '2026-06-09T08:00:00.000Z',
+      ),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+
+    const archivedRes = await commands.setTaskCompleted('rec-archived:2026-06-09', true, '2026-06-09T08:00:00.000Z');
+    expect(archivedRes.changed).toBe(false);
+
+    const completeProj = await commands.setTaskCompleted('proj-status-guard', true, '2026-06-09T08:00:00.000Z');
+    expect(completeProj.changed).toBe(false);
+    expect(tasks.find((t) => t.id === 'proj-status-guard')?.status).toBe('todo');
+
+    const patchProjStatus = await commands.updateTaskFields(
+      'proj-status-guard',
+      { status: 'completed', title: '项目新标题' },
+      '2026-06-09T08:00:00.000Z',
+    );
+    expect(patchProjStatus.changed).toBe(true);
+    expect(patchProjStatus.task?.title).toBe('项目新标题');
+    expect(patchProjStatus.task?.status).toBe('todo');
+  });
+
+  it('R4: preserves anchored completed recurring occurrences on edits, blocks uncompleting past until, cleans up past incomplete occurrences on shortened until, and cascades progressRecords cleanup on project conversion', async () => {
+    const recBase: Task = {
+      id: 'rec-anchor',
+      title: '每周例会',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      planDate: '2026-06-01',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 5], until: '2026-06-10' },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const projectTask: Task = {
+      id: 'proj-convert',
+      title: '阅读计划',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let tasks: Task[] = [recBase, projectTask];
+    let occurrences: any[] = [
+      // Completed historical occurrence on Wed (2026-06-03) anchored after byDay changed from [3] to [1, 5]
+      {
+        id: 'rec-anchor:2026-06-03',
+        taskId: 'rec-anchor',
+        occurrenceDate: '2026-06-03',
+        effectiveDate: '2026-06-03',
+        statusOverride: 'completed',
+        createdAt: '2026-06-03T08:00:00.000Z',
+        updatedAt: '2026-06-03T09:00:00.000Z',
+      },
+      // Completed historical occurrence after until (2026-06-12 > 2026-06-10)
+      {
+        id: 'rec-anchor:2026-06-12',
+        taskId: 'rec-anchor',
+        occurrenceDate: '2026-06-12',
+        effectiveDate: '2026-06-12',
+        statusOverride: 'completed',
+        createdAt: '2026-06-12T08:00:00.000Z',
+        updatedAt: '2026-06-12T09:00:00.000Z',
+      },
+      // Past incomplete rescheduled occurrence that exceeds shortened until (2026-06-09 > 2026-06-06 while now is 2026-06-15)
+      {
+        id: 'rec-anchor:2026-06-05',
+        taskId: 'rec-anchor',
+        occurrenceDate: '2026-06-05',
+        effectiveDate: '2026-06-09',
+        statusOverride: 'todo',
+        createdAt: '2026-06-05T08:00:00.000Z',
+        updatedAt: '2026-06-05T09:00:00.000Z',
+      },
+    ];
+    let progressRecords: any[] = [
+      {
+        id: 'pr-1',
+        taskId: 'proj-convert',
+        date: '2026-06-02',
+        unitType: 'count',
+        delta: 3,
+        createdAt: '2026-06-02T08:00:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          progressRecords,
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => {
+          if (key === 'taskOccurrences') return occurrences;
+          if (key === 'progressRecords') return progressRecords;
+          return [];
+        },
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          if (key === 'progressRecords') progressRecords = value as any[];
+          return { tasks, taskOccurrences: occurrences, progressRecords };
+        },
+      } as any,
+    });
+
+    // 1. Editing title on anchored completed occurrence keeps effectiveDate='2026-06-03' so it does not vanish
+    const editedAnchored = await commands.updateTaskFields(
+      'rec-anchor:2026-06-03',
+      { title: '每周例会（已完成修订）' },
+      '2026-06-15T08:00:00.000Z',
+    );
+    expect(editedAnchored.changed).toBe(true);
+    expect(occurrences.find((r) => r.id === 'rec-anchor:2026-06-03')?.effectiveDate).toBe('2026-06-03');
+    expect(editedAnchored.task?.title).toBe('每周例会（已完成修订）');
+
+    // 2. Uncompleting a completed occurrence past until is rejected cleanly across setTaskCompleted & patchTask
+    await expect(
+      commands.setTaskCompleted('rec-anchor:2026-06-12', false, '2026-06-15T08:01:00.000Z'),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+    await expect(
+      commands.patchTask(
+        'rec-anchor:2026-06-12',
+        (latest) => ({ ...latest, status: 'todo' }),
+        '2026-06-15T08:02:00.000Z',
+      ),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+
+    // 3. Shortening until to 2026-06-06 soft-deletes past incomplete occurrence (2026-06-09) while keeping completed (2026-06-12)
+    await commands.saveTask(
+      {
+        ...recBase,
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 5], until: '2026-06-06' },
+      },
+      '2026-06-15T08:05:00.000Z',
+    );
+    expect(occurrences.find((r) => r.id === 'rec-anchor:2026-06-05')?.deletedAt).toBe('2026-06-15T08:05:00.000Z');
+    expect(occurrences.find((r) => r.id === 'rec-anchor:2026-06-12')?.deletedAt).toBeUndefined();
+
+    // 4. Converting project task back to normal single task soft-deletes orphaned progressRecords
+    await commands.saveTask(
+      {
+        ...projectTask,
+        dateMode: 'single',
+        planDate: '2026-06-15',
+        startDate: '2026-06-15',
+        progressConfig: undefined,
+        projectMeta: undefined,
+      },
+      '2026-06-15T08:10:00.000Z',
+    );
+    expect(progressRecords[0].deletedAt).toBe('2026-06-15T08:10:00.000Z');
+  });
+
+  it('keeps anchored effectiveDate when moving a rescheduled occurrence back to its non-matching occurrenceDate, and prevents saveTask from resurrecting stale recurring occurrences', async () => {
+    const rec1: Task = {
+      id: 't1',
+      title: '周例会',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-05-04',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [3] }, // changed from Monday(1) to Wednesday(3)
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-06T00:00:00.000Z',
+    };
+    const rec2: Task = {
+      id: 't2',
+      title: '周报同步',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-05-04',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [3] }, // changed from Monday(1) to Wednesday(3)
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-06T00:00:00.000Z',
+    };
+
+    let tasks: Task[] = [rec1, rec2];
+    let occurrences: any[] = [
+      // t1:2026-05-04 was rescheduled to 2026-05-05 before template changed to Wednesday(3)
+      {
+        id: 't1:2026-05-04',
+        taskId: 't1',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-05',
+        statusOverride: 'completed',
+        createdAt: '2026-05-04T08:00:00.000Z',
+        updatedAt: '2026-05-05T08:00:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          progressRecords: [],
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          return { tasks, taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    // 1. Moving t1:2026-05-04 back to '2026-05-04' must keep effectiveDate='2026-05-04' so it stays resolvable
+    const movedBack = await commands.setTaskPlanDate('t1:2026-05-04', '2026-05-04', '2026-05-07T09:00:00.000Z');
+    expect(movedBack.changed).toBe(true);
+    expect(occurrences.find((r) => r.id === 't1:2026-05-04')?.effectiveDate).toBe('2026-05-04');
+    expect(movedBack.task?.planDate).toBe('2026-05-04');
+
+    // Also verify saveTask preserves effectiveDate='2026-05-04' on subsequent edit
+    const savedBack = await commands.saveTask(
+      {
+        ...movedBack.task!,
+        title: '周例会（移回周一）',
+        planDate: '2026-05-04',
+      },
+      '2026-05-07T09:05:00.000Z',
+    );
+    expect(savedBack.changed).not.toBe(false);
+    expect(occurrences.find((r) => r.id === 't1:2026-05-04')?.effectiveDate).toBe('2026-05-04');
+    expect(savedBack.task.title).toBe('周例会（移回周一）');
+
+    // 2. saveTask on stale recurring occurrence t2:2026-05-04 (template no longer matches Monday & no existing record)
+    //    must return changed: false and NOT write a ghost TaskOccurrenceRecord
+    const staleOccurrenceTask: Task = {
+      ...rec2,
+      id: 't2:2026-05-04',
+      planDate: '2026-05-06',
+      status: 'completed',
+      occurrenceMeta: {
+        source: 'resolved-recurring-occurrence',
+        taskId: 't2',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-04',
+      },
+    };
+    const staleRes = await commands.saveTask(staleOccurrenceTask, '2026-05-07T09:10:00.000Z');
+    expect(staleRes).toEqual({
+      task: staleOccurrenceTask,
+      tasks,
+      created: false,
+      changed: false,
+    });
+    expect(occurrences.some((r) => r.id === 't2:2026-05-04')).toBe(false);
+  });
 });

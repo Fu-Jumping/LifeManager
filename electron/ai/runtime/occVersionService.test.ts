@@ -89,4 +89,95 @@ describe('occVersionService', () => {
     ]);
     expect(verifyCorrupt.ok).toBe(false);
   });
+
+  it('forwards date in refreshForPending for waterRecords and matches invalid/case-only rename customOccToken semantics', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'occ-rename-test-'));
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'occ-outside-'));
+    tempDirs.push(root, outside);
+    await fs.writeFile(path.join(root, 'case-file.md'), '# casing', 'utf8');
+    const outsideSubDir = path.join(outside, 'linked-dir');
+    await fs.mkdir(outsideSubDir, { recursive: true });
+    await fs.writeFile(path.join(outsideSubDir, 'secret.md'), '# secret', 'utf8');
+    await fs.symlink(
+      outsideSubDir,
+      path.join(root, 'sym-dir'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const service = createOccVersionService({
+      getSnapshot: () => ({
+        tasks: [],
+        waterRecords: [
+          {
+            date: '2026-12-19',
+            goal: 2000,
+            intakes: [
+              {
+                intakeId: 'intake-1',
+                amount: 250,
+                timestamp: '2026-12-19T08:00:00.000Z',
+                updatedAt: '2026-12-19T08:05:00.000Z',
+              },
+            ],
+          },
+          {
+            date: '2026-12-20',
+            goal: 2000,
+            intakes: [
+              {
+                intakeId: 'intake-1',
+                amount: 350,
+                timestamp: '2026-12-20T08:00:00.000Z',
+                updatedAt: '2026-12-20T09:15:00.000Z',
+              },
+            ],
+          },
+        ],
+      } as unknown as DBData),
+      resolveNotesRoot: async () => root,
+      getMemoryRepo: () => null,
+    });
+
+    const refreshed = await service.refreshForPending([
+      {
+        collection: 'waterRecords',
+        entityId: 'intake-1',
+        date: '2026-12-20',
+        expectedUpdatedAt: '2026-12-20T08:00:00.000Z',
+      },
+    ]);
+    expect(refreshed).toEqual([
+      {
+        collection: 'waterRecords',
+        entityId: 'intake-1',
+        date: '2026-12-20',
+        expectedUpdatedAt: '2026-12-20T09:15:00.000Z',
+      },
+    ]);
+
+    const symRenameToken = await service.refreshCustomOccToken({
+      toolCallId: 'tc-sym-rename',
+      toolName: 'notes.rename',
+      riskTier: 'tier_b',
+      label: '重命名',
+      summary: '重命名',
+      args: { sourcePath: 'sym-dir', targetPath: 'sym-dir-new' },
+      expectedVersions: [],
+      idempotencyKey: 'idem-sym',
+    });
+    expect(symRenameToken).toBe('invalid');
+
+    const { createNotesTools } = await import('../tools/notesTools');
+    const { createAgentToolRegistry } = await import('../tools/toolRegistry');
+    const bus = createAgentToolRegistry(createNotesTools({ getNotesRoot: () => root }));
+    const draftOutcome = await bus.executeToolCall(
+      { id: 'tc-case', name: 'notes.rename', args: { sourcePath: 'case-file.md', targetPath: 'Case-File.md' } },
+      { runId: 'run-case', sessionId: 'sess-case', nowIso: '2026-12-20T10:00:00.000Z', userInput: '改大小写' },
+    );
+    expect(draftOutcome.kind).toBe('needs_approval');
+    if (draftOutcome.kind === 'needs_approval') {
+      const refreshedToken = await service.refreshCustomOccToken(draftOutcome.draft);
+      expect(refreshedToken).toBe(draftOutcome.draft.customOccToken);
+    }
+  });
 });

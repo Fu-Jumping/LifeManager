@@ -285,8 +285,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
               <div>
                 <div>已跳过 {skipped.length} 个重复或不支持素材</div>
                 <ul style={{ margin: '8px 0 0', paddingInlineStart: 18 }}>
-                  {skipped.map((item) => (
-                    <li key={`${item.name}-${item.reason}`}>
+                  {skipped.map((item, index) => (
+                    <li key={`${index}-${item.name}-${item.reason}`}>
                       {item.name}：{item.reason}
                     </li>
                   ))}
@@ -647,9 +647,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
   }, [selectFocusTarget]);
 
   const currentDate = formatLogicalDate(currentTime, appSettings?.schedule?.dayStartHour ?? 0);
+  const isSessionSelectionLocked =
+    controller.state.status === 'running' || controller.state.status === 'paused';
   const targets = useFocusTargets({
     currentDate,
     bridgeHydrated: controller.hydrated,
+    isSelectionLocked: isSessionSelectionLocked,
     selection,
     onSelectionChange: setSelection,
     onRequestStartSelection: requestStartSelection,
@@ -722,7 +725,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
       detail: { isActive: isBusy },
     });
     window.dispatchEvent(event);
-    localStorage.removeItem('focus_active');
+    try {
+      localStorage.removeItem('focus_active');
+    } catch {
+      // 忽略存储受限环境异常
+    }
   }, [controller.state.status]);
 
   const handleEnterFullscreen = React.useCallback(() => {
@@ -800,7 +807,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     }
 
     if (!lockBridge.snapshot.enforcing) {
-      setIsUnlockModalOpen(false);
+      const isBreakGraceWindow =
+        lockBridge.snapshot.active
+        && lockBridge.snapshot.phase === 'break-paused'
+        && lockBridge.snapshot.graceRemainingSeconds > 0;
+      if (!isBreakGraceWindow) {
+        setIsUnlockModalOpen(false);
+      }
       if (autoFullscreenByLockRef.current && isFullScreen) {
         autoFullscreenByLockRef.current = false;
         handleExitFullscreen();
@@ -812,8 +825,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     handleEnterFullscreen,
     handleExitFullscreen,
     isFullScreen,
+    lockBridge.snapshot.active,
     lockBridge.snapshot.enforcing,
+    lockBridge.snapshot.graceRemainingSeconds,
     lockBridge.snapshot.mode,
+    lockBridge.snapshot.phase,
     requestWindowFullscreen,
   ]);
 

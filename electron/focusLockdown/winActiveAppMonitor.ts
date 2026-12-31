@@ -60,7 +60,8 @@ let cachedBindings: Win32Bindings | null | undefined;
 
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const timer = setTimeout(resolve, ms);
+    (timer as unknown as { unref?: () => void }).unref?.();
   });
 
 const loadWin32Bindings = (): Win32Bindings | null => {
@@ -137,11 +138,10 @@ export const stripTrailingLoneHighSurrogate = (value: string): string => {
 export const utf16ToString = (buf: Uint16Array, charLength: number): string => {
   const safeLen = Math.max(0, Math.min(buf.length, charLength));
   if (safeLen === 0) return '';
-  const decoded = Buffer.from(buf.buffer, buf.byteOffset, safeLen * 2)
-    .toString('utf16le')
-    .replace(/\0+$/, '')
-    .trim();
-  return stripTrailingLoneHighSurrogate(decoded).trim();
+  const rawDecoded = Buffer.from(buf.buffer, buf.byteOffset, safeLen * 2).toString('utf16le');
+  const nulIdx = rawDecoded.indexOf('\0');
+  const beforeNul = nulIdx === -1 ? rawDecoded : rawDecoded.slice(0, nulIdx);
+  return stripTrailingLoneHighSurrogate(beforeNul.trim()).trim();
 };
 
 const getWindowPid = (win32: Win32Bindings, hwnd: unknown): number => {

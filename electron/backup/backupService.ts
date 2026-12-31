@@ -833,7 +833,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
     return;
   }
 
-  const walkAndDelete = async (dirPath: string, isRoot: boolean): Promise<boolean> => {
+  const walkAndDelete = async (dirPath: string, depth: number): Promise<boolean> => {
     const names = await fs.readdir(dirPath);
     for (const name of names) {
       if (SKIPPED_NOTE_NAMES.has(name)) continue;
@@ -849,7 +849,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
       if (stat.isSymbolicLink()) continue;
 
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -864,7 +864,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
 
         if (name.startsWith('.')) continue;
 
-        const dirNowEmpty = await walkAndDelete(fullPath, false);
+        const dirNowEmpty = await walkAndDelete(fullPath, depth + 1);
         if (dirNowEmpty) {
           await fs.rmdir(fullPath).catch(() => undefined);
         }
@@ -877,7 +877,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
       }
     }
 
-    if (isRoot) return false;
+    if (depth === 0) return false;
     try {
       const remaining = await fs.readdir(dirPath);
       return remaining.length === 0;
@@ -886,7 +886,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
     }
   };
 
-  await walkAndDelete(notesRoot, true);
+  await walkAndDelete(notesRoot, 0);
 };
 
 const checkFileHandleWritable = async (filePath: string): Promise<void> => {
@@ -894,19 +894,46 @@ const checkFileHandleWritable = async (filePath: string): Promise<void> => {
   await handle.close();
 };
 
+export const getRelativeWithinBackupRoot = (
+  rootDir: string,
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null => {
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
+  const resolvedRoot = pathImpl.resolve(rootDir);
+  const resolvedTarget = pathImpl.resolve(targetPath);
+  if (platform === 'win32' || platform === 'darwin') {
+    const rootPrefix = pathImpl.parse(resolvedRoot).root;
+    const targetPrefix = pathImpl.parse(resolvedTarget).root;
+    if (rootPrefix.toLowerCase() !== targetPrefix.toLowerCase()) {
+      return null;
+    }
+    const rootSegments = resolvedRoot.slice(rootPrefix.length).split(pathImpl.sep).filter(Boolean);
+    const targetSegments = resolvedTarget
+      .slice(targetPrefix.length)
+      .split(pathImpl.sep)
+      .filter(Boolean);
+    if (targetSegments.length < rootSegments.length) {
+      return null;
+    }
+    for (let i = 0; i < rootSegments.length; i += 1) {
+      if (targetSegments[i]!.toLowerCase() !== rootSegments[i]!.toLowerCase()) {
+        return null;
+      }
+    }
+    return targetSegments.slice(rootSegments.length).join(pathImpl.sep);
+  }
+  const rel = pathImpl.relative(resolvedRoot, resolvedTarget);
+  if (rel === '..' || rel.startsWith(`..${pathImpl.sep}`) || pathImpl.isAbsolute(rel)) {
+    return null;
+  }
+  return rel;
+};
+
 const isRealPathEqualOrWithin = (
   candidateReal: string,
   rootReal: string,
-): boolean => {
-  const normCandidate = process.platform === 'win32'
-    ? path.resolve(candidateReal).toLowerCase()
-    : path.resolve(candidateReal);
-  const normRoot = process.platform === 'win32'
-    ? path.resolve(rootReal).toLowerCase()
-    : path.resolve(rootReal);
-  const rel = path.relative(normRoot, normCandidate);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-};
+): boolean => getRelativeWithinBackupRoot(rootReal, candidateReal) !== null;
 
 const assertNoSymlinkSegmentsWithinRoot = async (
   rootDir: string,
@@ -915,8 +942,8 @@ const assertNoSymlinkSegmentsWithinRoot = async (
 ): Promise<void> => {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedTarget = path.resolve(targetPath);
-  const rel = path.relative(resolvedRoot, resolvedTarget);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  const rel = getRelativeWithinBackupRoot(resolvedRoot, resolvedTarget);
+  if (rel === null) {
     throw new Error(`${label}目标路径越界，已取消恢复：${targetPath}`);
   }
   const rootReal = await fs.realpath(resolvedRoot);
@@ -965,6 +992,39 @@ const precheckNotesDirWritableForRestore = async (
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;
     if (code === 'ENOENT') {
+      let foundExistingAncestor = false;
+      for (let cursor = path.dirname(path.resolve(notesRoot)); ; ) {
+        try {
+          const ancestorStat = await fs.lstat(cursor);
+          if (ancestorStat.isSymbolicLink() || !ancestorStat.isDirectory()) {
+            throw new Error(`笔记目标路径所在父目录不可用（存在非目录或符号链接：${cursor}），已取消恢复`);
+          }
+          try {
+            await fs.access(cursor, fsConstants.W_OK | fsConstants.R_OK);
+          } catch (accessErr) {
+            const msg = accessErr instanceof Error ? accessErr.message : String(accessErr);
+            throw new Error(`笔记目录所在位置没有写入权限，已取消恢复：${msg}`);
+          }
+          foundExistingAncestor = true;
+          break;
+        } catch (ancestorErr) {
+          const ancestorCode = (ancestorErr as NodeJS.ErrnoException | null)?.code;
+          if (ancestorCode !== 'ENOENT') {
+            throw ancestorErr;
+          }
+        }
+        const parent = path.dirname(cursor);
+        if (parent === cursor) {
+          break;
+        }
+        cursor = parent;
+      }
+      if (!foundExistingAncestor) {
+        throw new Error(`笔记目标路径所在根目录不存在或不可访问（${notesRoot}），已取消恢复`);
+      }
+      for (const { destPath, relPosix } of preparedWrites) {
+        assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');
+      }
       return;
     }
     throw error;
@@ -995,7 +1055,7 @@ const precheckNotesDirWritableForRestore = async (
     }
   };
 
-  const walkCheck = async (dirPath: string): Promise<void> => {
+  const walkCheck = async (dirPath: string, depth: number): Promise<void> => {
     await fs.access(dirPath, fsConstants.W_OK);
     const names = await fs.readdir(dirPath);
     for (const name of names) {
@@ -1009,7 +1069,7 @@ const precheckNotesDirWritableForRestore = async (
       }
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -1032,7 +1092,7 @@ const precheckNotesDirWritableForRestore = async (
           continue;
         }
         if (name.startsWith('.')) continue;
-        await walkCheck(fullPath);
+        await walkCheck(fullPath, depth + 1);
         continue;
       }
       if (stat.isFile() && isMarkdownFileName(name)) {
@@ -1043,7 +1103,7 @@ const precheckNotesDirWritableForRestore = async (
     }
   };
 
-  await walkCheck(notesRoot);
+  await walkCheck(notesRoot, 0);
 
   for (const { destPath, relPosix } of preparedWrites) {
     assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');
@@ -1408,11 +1468,13 @@ const pruneOldPreRestoreBackups = async (
   }
 };
 
-const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedTarget = path.resolve(targetPath);
-  const rel = path.relative(resolvedRoot, resolvedTarget);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+export const isPathWithinRoot = (
+  targetPath: string,
+  rootPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  const rel = getRelativeWithinBackupRoot(rootPath, targetPath, platform);
+  return rel !== null && rel !== '';
 };
 
 const pruneEmptyParentDirsUpward = async (
@@ -3291,7 +3353,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             }
           }
 
-          const cleanupExtraNotes = async (dirPath: string): Promise<void> => {
+          const cleanupExtraNotes = async (dirPath: string, depth: number): Promise<void> => {
             let names: string[];
             try {
               names = await fs.readdir(dirPath);
@@ -3309,7 +3371,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               }
               if (stat.isSymbolicLink()) continue;
               if (stat.isDirectory()) {
-                if (name === NOTES_META_DIR) {
+                if (depth === 0 && name === NOTES_META_DIR) {
                   if (!restoredNoteRelSet.has(
                     process.platform === 'win32' || process.platform === 'darwin'
                       ? NOTES_META_POSIX_PATH.toLowerCase()
@@ -3329,7 +3391,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                   continue;
                 }
                 if (name.startsWith('.')) continue;
-                await cleanupExtraNotes(fullPath);
+                await cleanupExtraNotes(fullPath, depth + 1);
                 continue;
               }
               if (stat.isFile() && isMarkdownFileName(name)) {
@@ -3350,7 +3412,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               }
             }
           };
-          await cleanupExtraNotes(notesRootForRollback);
+          await cleanupExtraNotes(notesRootForRollback, 0);
         } catch (notesRollbackError) {
           const notesMsg = notesRollbackError instanceof Error ? notesRollbackError.message : String(notesRollbackError);
           rollbackErrors.push(`笔记回滚失败：${notesMsg}`);

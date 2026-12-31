@@ -282,10 +282,26 @@ const toEveningAdjustedMinutes = (clockTime: string): number | null => {
   return hour < 12 ? total + 24 * 60 : total;
 };
 
-const normalizeEveningHour = (hour: number, text: string): number => {
+const extractLocalClauseForMatch = (text: string, matchIndex: number, matchLength: number): string => {
+  const delimiters = /[，,。！？!?;；\n]/;
+  let start = matchIndex;
+  while (start > 0 && !delimiters.test(text[start - 1]!)) {
+    start -= 1;
+  }
+  let end = matchIndex + matchLength;
+  while (end < text.length && !delimiters.test(text[end]!)) {
+    end += 1;
+  }
+  return text.slice(start, end);
+};
+
+const normalizeEveningHour = (hour: number, localClause: string, fullText: string): number => {
   // AI-05 / AI-094：夜间/睡前语境下的 7..11 点转为 19..23 点，12 点归零为午夜 24:00。
-  const hasExplicitMorning = /(?:早上|早晨|清晨|上午|凌晨|半夜)/u.test(text);
-  const hasEveningContext = /(?:晚上?|夜间?|晚间?|睡前|傍晚|入睡|睡觉|早睡|躺下|放下手机)/u.test(text);
+  // 优先在命中时间所在的当前分句内判断早晚线索，避免同句中「早上 7 点起床」误伤「晚上 11 点前入睡」。
+  const morningRe = /(?:早上|早晨|清晨|上午|凌晨|半夜)/u;
+  const eveningRe = /(?:晚上?|夜间?|晚间?|睡前|傍晚|入睡|睡觉|早睡|躺下|放下手机)/u;
+  const hasExplicitMorning = morningRe.test(localClause);
+  const hasEveningContext = eveningRe.test(localClause) || (!hasExplicitMorning && eveningRe.test(fullText));
   if (!hasExplicitMorning && hasEveningContext && hour === 12) {
     return 0;
   }
@@ -296,12 +312,19 @@ const normalizeEveningHour = (hour: number, text: string): number => {
 };
 
 const extractBedtimeTargetMinutes = (text: string): number | null => {
-  const colonMatch = text.match(/(\d{1,2}):(\d{2})\s*(?:前|之前|以前)?\s*(?:入睡|睡觉|睡|躺下|放下手机)?/u);
+  const explicitColonMatch = text.match(
+    /(\d{1,2})[:：](\d{2})\s*(?:(?:前|之前|以前)\s*(?:入睡|睡觉|睡|躺下|放下手机)?|(?:入睡|睡觉|睡|躺下|放下手机))/u,
+  );
+  const bareColonMatch = explicitColonMatch
+    ? null
+    : text.match(/(\d{1,2})[:：](\d{2})(?!\s*(?:起床|起|醒))/u);
+  const colonMatch = explicitColonMatch ?? bareColonMatch;
   if (colonMatch) {
-    const rawHour = Number.parseInt(colonMatch[1], 10);
-    const rawMinute = Number.parseInt(colonMatch[2], 10);
+    const rawHour = Number.parseInt(colonMatch[1]!, 10);
+    const rawMinute = Number.parseInt(colonMatch[2]!, 10);
     if (rawHour >= 0 && rawHour <= 23 && rawMinute >= 0 && rawMinute <= 59) {
-      const hour = normalizeEveningHour(rawHour, text);
+      const localClause = extractLocalClauseForMatch(text, colonMatch.index ?? 0, colonMatch[0].length);
+      const hour = normalizeEveningHour(rawHour, localClause, text);
       const normalizedClock = `${String(hour).padStart(2, '0')}:${String(rawMinute).padStart(2, '0')}`;
       const minutes = toEveningAdjustedMinutes(normalizedClock);
       if (minutes !== null) {
@@ -310,16 +333,19 @@ const extractBedtimeTargetMinutes = (text: string): number | null => {
     }
   }
 
-  const cnMatch = text.match(/(\d{1,2})\s*点\s*(半|[0-5]\d)?\s*(?:前|之前|以前)/u);
+  const cnMatch = text.match(
+    /(\d{1,2})\s*点\s*(半|[0-5]\d)?\s*(?:(?:前|之前|以前)(?:\s*(?:入睡|睡觉|睡|躺下|放下手机))?|(?:入睡|睡觉|睡|躺下|放下手机))/u,
+  );
   if (cnMatch) {
-    const rawHour = Number.parseInt(cnMatch[1], 10);
+    const rawHour = Number.parseInt(cnMatch[1]!, 10);
     const minute = cnMatch[2] === '半'
       ? 30
       : cnMatch[2]
         ? Number.parseInt(cnMatch[2], 10)
         : 0;
     if (rawHour >= 0 && rawHour <= 23) {
-      const hour = normalizeEveningHour(rawHour, text);
+      const localClause = extractLocalClauseForMatch(text, cnMatch.index ?? 0, cnMatch[0].length);
+      const hour = normalizeEveningHour(rawHour, localClause, text);
       const normalizedClock = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
       return toEveningAdjustedMinutes(normalizedClock);
     }

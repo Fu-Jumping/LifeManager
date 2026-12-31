@@ -1247,6 +1247,127 @@ describe('ftsIndexRepository', () => {
     }
   });
 
+  it('indexes multi-day range/progress task endDate spans across FTS5 and source fallback and prunes orphan fts_record_ranges rows', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      const rangeTask = {
+        id: 'task-range-span',
+        title: '跨周系统架构重构计划',
+        description: '从月初持续到月末的区间任务',
+        status: 'todo' as const,
+        dateMode: 'range' as const,
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        planDate: '2026-12-01',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+      const progressTask = {
+        id: 'task-progress-span',
+        title: '刷完算法题单 100 道',
+        description: '进度型任务跨月检索',
+        status: 'todo' as const,
+        dateMode: 'progress' as const,
+        startDate: '2026-12-02',
+        endDate: '2026-12-28',
+        planDate: '2026-12-02',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+
+      const firstSync = repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [rangeTask, progressTask],
+      });
+      expect(firstSync).toEqual({ inserted: 2, updated: 0, skipped: 0, deleted: 0 });
+
+      // Mid-month window (2026-12-15 ~ 2026-12-20) must hit both span tasks
+      const midRangeHits = repo.searchRecords({
+        query: '系统架构重构',
+        startDate: '2026-12-15',
+        endDate: '2026-12-20',
+      });
+      expect(midRangeHits.map((h) => h.recordKey)).toEqual(['task:task-range-span']);
+
+      const midProgressHits = repo.searchRecords({
+        query: '算法题单',
+        startDate: '2026-12-15',
+        endDate: '2026-12-20',
+      });
+      expect(midProgressHits.map((h) => h.recordKey)).toEqual(['task:task-progress-span']);
+
+      // Extending endDate must update fts_record_ranges and register as updated
+      const extendedSync = repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [{ ...rangeTask, endDate: '2027-01-15' }, progressTask],
+      });
+      expect(extendedSync.updated).toBe(1);
+      expect(
+        repo.searchRecords({
+          query: '系统架构重构',
+          startDate: '2027-01-10',
+          endDate: '2027-01-12',
+        }).map((h) => h.recordKey),
+      ).toEqual(['task:task-range-span']);
+
+      // Orphan fts_record_ranges row (not in fts_records) must be pruned on sync
+      db.prepare(
+        `INSERT INTO "fts_record_ranges" (record_key, source_type, record_date, record_end_date)
+         VALUES ('task:orphan-ghost', 'task', '2026-12-01', '2026-12-31')`,
+      ).run();
+      repo.syncRecordsFromSnapshot(
+        {
+          ...buildEmptyDbData(),
+          tasks: [{ ...rangeTask, deletedAt: ISO }, progressTask],
+        },
+        { collections: new Set(['tasks']) },
+      );
+
+      const remainingRanges = db
+        .prepare('SELECT record_key FROM "fts_record_ranges" ORDER BY record_key')
+        .all() as Array<{ record_key: string }>;
+      expect(remainingRanges.map((r) => r.record_key)).toEqual(['task:task-progress-span']);
+
+      // Source-table fallback must also honor range/progress task endDate
+      db.prepare('INSERT INTO "tasks" (seq, ext_id, payload) VALUES (?, ?, ?)').run(
+        1,
+        progressTask.id,
+        JSON.stringify(progressTask),
+      );
+      const origPrepare = db.prepare.bind(db);
+      const failSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+        if (/\bfts_records\s+MATCH\b/i.test(sql)) {
+          return {
+            all: () => {
+              throw new Error('SQLITE_CORRUPT_VTAB');
+            },
+          } as unknown as ReturnType<Database.Database['prepare']>;
+        }
+        return origPrepare(sql);
+      });
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const fallbackHits = repo.searchRecords({
+          query: '算法题单',
+          startDate: '2026-12-20',
+          endDate: '2026-12-25',
+        });
+        expect(fallbackHits.map((h) => h.recordKey)).toEqual(['task:task-progress-span']);
+      } finally {
+        failSpy.mockRestore();
+        errSpy.mockRestore();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it('AUD-004: full syncRecordsFromSnapshot removes orphan fts_record_ranges rows absent from fts_records', () => {
     const db = new Database(':memory:');
     ensureSchema(db);

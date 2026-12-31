@@ -483,4 +483,37 @@ describe('projectRules', () => {
     expect(isDayProjectAheadOfLogicalDate(completedDayProject, '2026-05-04', 10)).toBe(true);
     expect(isDayProjectAheadOfLogicalDate(completedDayProject, '2026-05-05', 0)).toBe(false);
   });
+
+  it('skips malformed startDate/planDate in resolveProjectStartDate and clears completedAt when syncProjectTask reopens', () => {
+    const malformedTask = makeProjectTask({
+      startDate: '2026-02-31',
+      planDate: 'not-a-date',
+      createdAt: '2026-05-03T10:00:00.000Z',
+    });
+    expect(resolveProjectStartDate(malformedTask, 0)).toBe('2026-05-03');
+
+    const malformedStartValidPlan = makeProjectTask({
+      startDate: 'invalid',
+      planDate: '2026-05-08',
+      createdAt: '2026-05-03T10:00:00.000Z',
+    });
+    expect(resolveProjectStartDate(malformedStartValidPlan, 0)).toBe('2026-05-08');
+
+    const autoCompleted = makeProjectTask({
+      status: 'completed',
+      progressConfig: { type: 'count', total: 20, unit: '次', currentCount: 10 },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        completedAt: '2026-05-05',
+        completionSource: 'auto',
+      },
+    });
+    const reopened = syncProjectTask(autoCompleted, '2026-05-10');
+    expect(reopened.reopened).toBe(true);
+    expect(reopened.task.status).toBe('todo');
+    expect(reopened.task.projectMeta?.status).toBe('in_progress');
+    expect(reopened.task.projectMeta?.completedAt).toBeUndefined();
+    expect(reopened.task.projectMeta?.reopenedAt).toBe('2026-05-10');
+  });
 });

@@ -907,7 +907,13 @@ describe('TaskManagerScene paper workbench contract', () => {
     window.removeEventListener('start-focus-task', focusHandler);
 
     fireEvent.click(screen.getByTestId('task-manager-inspector-full-edit'));
-    expect(onEditTask).toHaveBeenCalledWith(selectedTask);
+    expect(onEditTask).toHaveBeenCalledWith(expect.objectContaining({
+      id: selectedTask.id,
+      title: selectedTask.title,
+      status: 'blocked',
+      startDate: '2026-06-21',
+      planDate: '2026-06-21',
+    }));
 
     fireEvent.click(screen.getByTestId('task-manager-inspector-close'));
     expect(onCloseInspector).toHaveBeenCalledTimes(1);

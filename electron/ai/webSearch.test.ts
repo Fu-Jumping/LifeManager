@@ -520,4 +520,55 @@ describe('AI web search service', () => {
     expect(byteStringRes.error?.retryable).toBe(true);
     expect(byteStringRes.message).not.toContain('联网搜索密钥包含非英文');
   });
+
+  it('aborts hung DNS resolution promptly when external signal cancels web search', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+
+    const abortController = new AbortController();
+    const service = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-valid-key'),
+      fetchImpl: vi.fn() as typeof fetch,
+      lookupHost: () => new Promise(() => {
+        // Stalled DNS lookup; must abort via forwarded signal.
+      }),
+    });
+
+    const pending = service.runSearch('实时新闻', { signal: abortController.signal });
+    setTimeout(() => abortController.abort(), 15);
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe('cancelled');
+  });
+
+  it('cancels stalled HTTP error bodies and stalled 200 JSON bodies promptly when external signal aborts', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+
+    const createStalledResponse = (status: number) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start() {
+            // Headers arrive immediately; body stalls indefinitely.
+          },
+        }),
+        { status, headers: { 'content-type': 'application/json' } },
+      );
+
+    for (const status of [500, 200]) {
+      const abortController = new AbortController();
+      const service = createAIWebSearchService({
+        configStore,
+        secretStore: createSecretStoreMock('tvly-valid-key'),
+        fetchImpl: vi.fn(async () => createStalledResponse(status)) as typeof fetch,
+      });
+
+      const pending = service.runSearch('卡死响应体取消测试', { signal: abortController.signal });
+      setTimeout(() => abortController.abort(), 20);
+      const res = await pending;
+      expect(res.ok, `status=${status}`).toBe(false);
+      expect(res.status, `status=${status}`).toBe('cancelled');
+    }
+  });
 });

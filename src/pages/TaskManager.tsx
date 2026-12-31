@@ -13,6 +13,7 @@ import type {
   AIAssistantTaskManagerView,
 } from '../types/ai';
 import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
+import { isProjectTask } from '../services/projectRules';
 import { useTaskManagerData } from './task-manager/hooks/useTaskManagerData';
 import { useTaskManagerViewState } from './task-manager/hooks/useTaskManagerViewState';
 import { useTaskManagerDerivedData } from './task-manager/hooks/useTaskManagerDerivedData';
@@ -101,9 +102,15 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     setProjectKindFilter,
     setProjectStatusFilter,
   } = viewState;
+  const prevHasProjectTasksRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (!data.loading && !derived.hasProjectTasks) {
-      if (objectTypeFilter === 'project') {
+    if (data.loading) {
+      return;
+    }
+    const hadProjects = prevHasProjectTasksRef.current;
+    prevHasProjectTasksRef.current = derived.hasProjectTasks;
+    if (!derived.hasProjectTasks) {
+      if (hadProjects === true && objectTypeFilter === 'project') {
         setObjectTypeFilter('all');
       }
       if (projectKindFilter !== null) {
@@ -292,6 +299,13 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   }, [data, handleActionError, message, viewState.logicalDate, viewState.sceneFilter, viewState.timeScopeFilter]);
 
   const handlePostponeTask = useCallback(async (task: Task): Promise<boolean> => {
+    if (
+      isProjectTask(task)
+      || task.dateMode === 'range'
+      || (task.dateMode === 'recurring' && !task.occurrenceMeta)
+    ) {
+      return false;
+    }
     const tomorrow = dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
     const updated = await actions.handleTaskUpdate({
       ...task,

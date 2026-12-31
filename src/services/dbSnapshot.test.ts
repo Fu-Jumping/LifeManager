@@ -305,4 +305,35 @@ describe('dbSnapshot single-flight', () => {
     expect(await readRawDbSnapshot()).toEqual({ tasks: [{ id: 't2' }] });
     expect(dbRead).toHaveBeenCalledTimes(2);
   });
+
+  it('ignores an orphaned __lmRawDbSnapshotError when __lmRawDbSnapshotPromise was already cleared and recovers via dbRead', async () => {
+    const win = window as Window & { __lmRawDbSnapshotError?: unknown };
+    win.__lmRawDbSnapshotError = new Error('orphaned stale boot error');
+    delete window.__lmRawDbSnapshotPromise;
+
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ tasks: [{ id: 'fresh-after-orphan' }] });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(readRawDbSnapshot()).resolves.toEqual({
+      tasks: [{ id: 'fresh-after-orphan' }],
+    });
+    expect(win.__lmRawDbSnapshotError).toBeUndefined();
+    expect(dbRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not cache undefined or non-object snapshots returned by dbRead so immediate retries recover', async () => {
+    const dbRead = vi.fn<() => Promise<unknown>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ tasks: [{ id: 'recovered-immediately' }] });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(readRawDbSnapshot()).resolves.toBeUndefined();
+    await expect(readRawDbSnapshot()).resolves.toBeNull();
+    await expect(readRawDbSnapshot()).resolves.toEqual({
+      tasks: [{ id: 'recovered-immediately' }],
+    });
+    expect(dbRead).toHaveBeenCalledTimes(3);
+  });
 });

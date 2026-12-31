@@ -615,23 +615,39 @@ const mergeFunctionNameDelta = (
   };
 };
 
+const isLengthTruncatedFinishReasonText = (finishReason?: string): boolean => {
+  if (!finishReason) {
+    return false;
+  }
+  const normalized = finishReason.trim().toLowerCase();
+  return normalized === 'length'
+    || normalized === 'max_output_tokens'
+    || normalized === 'max_tokens';
+};
+
 const finalizeToolCallSlots = (
   slots: Iterable<MutableToolCallSlot>,
-): AgentToolCall[] => [...slots]
-  .sort((left, right) => left.index - right.index)
-  .map((slot) => {
-    const parsedArgs = parseToolCallArguments(slot.argumentsRaw);
-    return {
-      id: slot.id,
-      name: slot.name,
-      argumentsRaw: slot.argumentsRaw,
-      ...(parsedArgs.argumentsParsed !== undefined
-        ? { argumentsParsed: parsedArgs.argumentsParsed }
-        : {}),
-      ...(parsedArgs.parseError !== undefined ? { parseError: parsedArgs.parseError } : {}),
-      ...(slot.extraContent ? { extraContent: slot.extraContent } : {}),
-    };
-  });
+  finishReason?: string,
+): AgentToolCall[] => {
+  const truncatedByLength = isLengthTruncatedFinishReasonText(finishReason);
+  return [...slots]
+    .sort((left, right) => left.index - right.index)
+    .map((slot) => {
+      const parsedArgs = truncatedByLength && (!slot.argumentsRaw.trim() || slot.argumentsFromPlaceholder === true)
+        ? { parseError: 'Tool call arguments truncated by output length limit' }
+        : parseToolCallArguments(slot.argumentsRaw);
+      return {
+        id: slot.id,
+        name: slot.name,
+        argumentsRaw: slot.argumentsRaw,
+        ...(parsedArgs.argumentsParsed !== undefined
+          ? { argumentsParsed: parsedArgs.argumentsParsed }
+          : {}),
+        ...(parsedArgs.parseError !== undefined ? { parseError: parsedArgs.parseError } : {}),
+        ...(slot.extraContent ? { extraContent: slot.extraContent } : {}),
+      };
+    });
+};
 
 const extractChatDeltaToolCalls = (payload: unknown): unknown[] | null => {
   if (!isPlainObject(payload) || !Array.isArray(payload.choices) || payload.choices.length === 0) {
@@ -664,7 +680,11 @@ const createChatToolCallAccumulator = () => {
     return created;
   };
 
-  const resolveSlotIndex = (rawIndex: unknown, rawId: string): number => {
+  const resolveSlotIndex = (
+    rawIndex: unknown,
+    rawId: string,
+    incomingName = '',
+  ): number => {
     if (typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0) {
       return rawIndex;
     }
@@ -686,6 +706,16 @@ const createChatToolCallAccumulator = () => {
     if (rawId && lastSlot.id && rawId !== lastSlot.id) {
       return lastSlot.index + 1;
     }
+    if (
+      !rawId
+      && incomingName
+      && lastSlot.name
+      && incomingName !== lastSlot.name
+      && !incomingName.startsWith(lastSlot.name)
+      && lastSlot.argumentsRaw.trim().length > 0
+    ) {
+      return lastSlot.index + 1;
+    }
 
     return lastSlot.index;
   };
@@ -700,7 +730,10 @@ const createChatToolCallAccumulator = () => {
       }
 
       const rawId = typeof item.id === 'string' ? item.id : '';
-      const resolvedIndex = resolveSlotIndex(item.index, rawId);
+      const incomingName = isPlainObject(item.function) && typeof item.function.name === 'string'
+        ? item.function.name
+        : '';
+      const resolvedIndex = resolveSlotIndex(item.index, rawId, incomingName);
       const slot = getOrCreateSlot(resolvedIndex);
 
       let newlyCapturedId: string | undefined;
@@ -712,7 +745,6 @@ const createChatToolCallAccumulator = () => {
       let nameDelta: string | undefined;
       let argumentsDelta: string | undefined;
       if (isPlainObject(item.function)) {
-        const incomingName = typeof item.function.name === 'string' ? item.function.name : '';
         if (incomingName) {
           const merged = mergeFunctionNameDelta(slot.name, incomingName);
           slot.name = merged.nextName;
@@ -741,10 +773,70 @@ const createChatToolCallAccumulator = () => {
     }
   };
 
+  /**
+   * 消费非流式 `message.tool_calls` 完整数组：每个元素独立分配槽位，
+   * 即使服务商省略 `id` 或返回重复 `id`（如 `call_0`）也不会把多个工具调用拼接损坏。
+   */
+  const pushCompleteArray = (
+    items: unknown[],
+    callbacks?: AgentStepStreamCallbacks,
+  ): void => {
+    let nextSlotIndex = slots.size === 0
+      ? 0
+      : Math.max(...slots.keys()) + 1;
+
+    for (const item of items) {
+      if (!isPlainObject(item)) {
+        continue;
+      }
+
+      const rawId = typeof item.id === 'string' ? item.id : '';
+      const resolvedIndex = nextSlotIndex;
+      nextSlotIndex += 1;
+      const slot = getOrCreateSlot(resolvedIndex);
+
+      let newlyCapturedId: string | undefined;
+      if (rawId) {
+        slot.id = rawId;
+        newlyCapturedId = rawId;
+      }
+
+      let nameDelta: string | undefined;
+      let argumentsDelta: string | undefined;
+      if (isPlainObject(item.function)) {
+        const incomingName = typeof item.function.name === 'string' ? item.function.name : '';
+        if (incomingName) {
+          slot.name = incomingName;
+          nameDelta = incomingName;
+        }
+
+        const incomingArguments = typeof item.function.arguments === 'string'
+          ? item.function.arguments
+          : (isPlainObject(item.function.arguments) ? JSON.stringify(item.function.arguments) : '');
+        if (incomingArguments) {
+          slot.argumentsRaw = incomingArguments;
+          argumentsDelta = incomingArguments;
+        }
+      }
+
+      slot.extraContent = mergePlainExtraContent(slot.extraContent, item.extra_content);
+
+      if (newlyCapturedId || nameDelta || argumentsDelta) {
+        callbacks?.onToolCallDelta?.({
+          index: resolvedIndex,
+          ...(newlyCapturedId ? { id: newlyCapturedId } : {}),
+          ...(nameDelta ? { nameDelta } : {}),
+          ...(argumentsDelta ? { argumentsDelta } : {}),
+        });
+      }
+    }
+  };
+
   return {
     pushDeltaArray,
+    pushCompleteArray,
     size: () => slots.size,
-    finalize: () => finalizeToolCallSlots(slots.values()),
+    finalize: (finishReason?: string) => finalizeToolCallSlots(slots.values(), finishReason),
   };
 };
 
@@ -960,8 +1052,17 @@ const createResponsesToolCallTracker = () => {
           slot.argumentsRaw = delta;
           slot.argumentsFromPlaceholder = false;
         } else if (slot.argumentsFromItemAdded && !slot.hasReceivedArgumentDelta) {
-          // 网关在 output_item.added 已给出完整 arguments 时，防止后续重复 delta 双份拼接。
-          if (slot.argumentsRaw === delta || slot.argumentsRaw.startsWith(delta)) {
+          // 网关在 output_item.added 已给出完整 arguments 时：
+          // 1) 单帧整段重放（===）直接跳过；
+          // 2) 分片重放（startsWith 且为前缀）以首个分片重置累加基线，防止后续分片双份拼接。
+          if (slot.argumentsRaw === delta) {
+            slot.hasReceivedArgumentDelta = true;
+            slot.argumentsFromItemAdded = false;
+            return true;
+          }
+          if (slot.argumentsRaw.startsWith(delta)) {
+            slot.argumentsRaw = delta;
+            slot.argumentsFromItemAdded = false;
             slot.hasReceivedArgumentDelta = true;
             return true;
           }
@@ -1016,7 +1117,7 @@ const createResponsesToolCallTracker = () => {
     handleEvent,
     mergeFromOutputItems,
     size: () => slots.length,
-    finalize: () => finalizeToolCallSlots(slots),
+    finalize: (finishReason?: string) => finalizeToolCallSlots(slots, finishReason),
   };
 };
 
@@ -1284,15 +1385,15 @@ const parseNonSseChatAgentStep = (text: string): AgentStepParsedResult => {
 
   const accumulator = createChatToolCallAccumulator();
   if (message && Array.isArray(message.tool_calls)) {
-    accumulator.pushDeltaArray(message.tool_calls);
+    accumulator.pushCompleteArray(message.tool_calls);
   }
 
-  const toolCalls = accumulator.finalize();
-  const messageText = readChatMessageRawText(payload);
-  const reasoning = getChatMessageReasoning(payload);
   const rawFinishReason = isPlainObject(firstChoice)
     ? readNonEmptyString(firstChoice.finish_reason)
     : '';
+  const toolCalls = accumulator.finalize(rawFinishReason);
+  const messageText = readChatMessageRawText(payload);
+  const reasoning = getChatMessageReasoning(payload);
   const finishReason = rawFinishReason || (toolCalls.length > 0 ? 'tool_calls' : 'stop');
   const usage = extractChatUsage(payload);
   const extraContent = message && isPlainObject(message.extra_content)
@@ -1508,23 +1609,16 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       && this.lastMessageFallback
       && Array.isArray(this.lastMessageFallback.tool_calls)
     ) {
-      this.toolCallAccumulator.pushDeltaArray(this.lastMessageFallback.tool_calls, this.callbacks);
+      this.toolCallAccumulator.pushCompleteArray(this.lastMessageFallback.tool_calls, this.callbacks);
     }
-    if (
-      !this.accumulatedText
-      && this.lastMessageFallback
-      && typeof this.lastMessageFallback.content === 'string'
-    ) {
-      this.accumulatedText = this.lastMessageFallback.content;
+    if (!this.accumulatedText && this.lastMessageFallback) {
+      this.accumulatedText = this.readLastMessageFallbackText();
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = mergeReasoningPair(
-        this.lastMessageFallback.reasoning_content,
-        this.lastMessageFallback.reasoning,
-      );
+      this.reasoningText = this.readLastMessageFallbackReasoning();
     }
 
-    const toolCalls = this.toolCallAccumulator.finalize();
+    const toolCalls = this.toolCallAccumulator.finalize(this.finishReason);
     return buildMetricsResult(
       this.accumulatedText,
       this.reasoningText,
@@ -1553,6 +1647,17 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     return '';
   }
 
+  private readLastMessageFallbackReasoning(): string {
+    if (!this.lastMessageFallback) {
+      return '';
+    }
+    const direct = mergeReasoningPair(
+      this.lastMessageFallback.reasoning_content,
+      this.lastMessageFallback.reasoning,
+    );
+    return direct || extractChatContentReasoningArray(this.lastMessageFallback.content);
+  }
+
   finalizePlainText(): PlainTextWithReasoning {
     this.end();
     const nonSsePayload = this.decoder.getNonSsePayload();
@@ -1566,10 +1671,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       this.accumulatedText = this.readLastMessageFallbackText();
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = mergeReasoningPair(
-        this.lastMessageFallback.reasoning_content,
-        this.lastMessageFallback.reasoning,
-      );
+      this.reasoningText = this.readLastMessageFallbackReasoning();
     }
 
     try {
@@ -1605,10 +1707,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       this.accumulatedText = this.readLastMessageFallbackText();
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = mergeReasoningPair(
-        this.lastMessageFallback.reasoning_content,
-        this.lastMessageFallback.reasoning,
-      );
+      this.reasoningText = this.readLastMessageFallbackReasoning();
     }
 
     try {
@@ -1641,7 +1740,8 @@ const parseNonSseResponsesAgentStep = (text: string): AgentStepParsedResult => {
     tracker.mergeFromOutputItems(target.output);
   }
 
-  const toolCalls = tracker.finalize();
+  const preliminaryFinishReason = resolveResponsesFinishReason(payload, tracker.size());
+  const toolCalls = tracker.finalize(preliminaryFinishReason);
   const outputText = extractResponsesAllOutputText(payload);
   const reasoning = getResponsesOutputReasoning(payload);
   const usage = extractResponsesUsage(payload);
@@ -1856,7 +1956,8 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
       this.usage = extractResponsesUsage(this.completedPayload);
     }
 
-    const toolCalls = this.tracker.finalize();
+    const preliminaryFinishReason = resolveResponsesFinishReason(this.completedPayload, this.tracker.size());
+    const toolCalls = this.tracker.finalize(preliminaryFinishReason);
     const finishReason = resolveResponsesFinishReason(this.completedPayload, toolCalls.length);
 
     return buildMetricsResult(

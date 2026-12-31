@@ -113,10 +113,13 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
         dataEpochRef.current += 1;
         setProgressRecords(detail.value as ProgressRecord[]);
       }
-      if (detail.key === 'settings' && detail.value && typeof detail.value === 'object') {
-        dataEpochRef.current += 1;
-        const nextSettings = detail.value as AppSettings;
-        setDayStartHour(normalizeDayStartHour(nextSettings.schedule?.dayStartHour));
+      if (detail.key === 'settings') {
+        const isSettingsObj = Boolean(detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value));
+        if (isSettingsObj || detail.value === null || detail.value === undefined) {
+          dataEpochRef.current += 1;
+          const nextSettings = isSettingsObj ? (detail.value as AppSettings) : null;
+          setDayStartHour(normalizeDayStartHour(nextSettings?.schedule?.dayStartHour));
+        }
       }
     };
 

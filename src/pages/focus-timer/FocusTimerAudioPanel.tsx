@@ -75,10 +75,12 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   const draftVolumeRef = React.useRef(volume);
   const committedVolumeRef = React.useRef(volume);
   const onVolumeChangeRef = React.useRef(onVolumeChange);
+  const onVolumeCommitRef = React.useRef(onVolumeCommit);
 
   React.useEffect(() => {
     onVolumeChangeRef.current = onVolumeChange;
-  }, [onVolumeChange]);
+    onVolumeCommitRef.current = onVolumeCommit;
+  }, [onVolumeChange, onVolumeCommit]);
 
   React.useEffect(() => {
     if (!isSlidingRef.current) {
@@ -90,9 +92,12 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
 
   React.useEffect(() => () => {
     if (isSlidingRef.current || hasPendingSlideCommitRef.current) {
+      const nextVolume = draftVolumeRef.current;
       isSlidingRef.current = false;
       hasPendingSlideCommitRef.current = false;
-      onVolumeChangeRef.current(draftVolumeRef.current, { dragging: false });
+      onVolumeChangeRef.current(nextVolume, { dragging: false });
+      committedVolumeRef.current = nextVolume;
+      void onVolumeCommitRef.current(nextVolume);
     }
   }, []);
 

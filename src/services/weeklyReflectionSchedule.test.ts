@@ -117,4 +117,16 @@ describe('weekly reflection schedule', () => {
       ),
     ).toBe(false);
   });
+
+  it('ignores corrupted letters with invalid or inverted weekStart/weekEnd when checking weekly reminder coverage', () => {
+    const corrupted = createLetter({ weekStart: '', weekEnd: 'invalid' });
+    const inverted = createLetter({ weekStart: '2026-03-20', weekEnd: '2026-03-10' });
+    expect(
+      isWeeklyReflectionDue(
+        { enabled: true, weekday: 'sunday', lastPromptedDate: null },
+        '2026-03-15',
+        [corrupted, inverted],
+      ),
+    ).toBe(true);
+  });
 });

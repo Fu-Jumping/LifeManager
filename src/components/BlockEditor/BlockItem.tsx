@@ -117,13 +117,17 @@ const isSingleLineBlockMarkdown = (text: string): boolean => (
   /^ {0,3}(?:#{1,6}\s|>\s?|[-*+]\s+\[[ xX]\](?:\s|$)|[-*+]\s|\d+[.)]\s|`{3,}|~{3,}|(?:\*\s*){3,}$|(?:-\s*){3,}$|(?:_\s*){3,}$|!\[.*\]\(.+\)$)/.test(text)
 );
 
+const sanitizeTableCellText = (raw: string): string => (
+  String(raw ?? '').replace(/\r?\n/g, ' ')
+);
+
 const serializeTableRowsPreview = (rows: string[][], alignments?: TableAlignment[]): string => {
   if (rows.length === 0) return '';
   const colCount = Math.max(alignments?.length ?? 0, ...rows.map((r) => r.length));
   const formatRow = (row: string[]) => {
     const padded: string[] = [];
     for (let c = 0; c < colCount; c += 1) {
-      padded.push((row[c] ?? '').replace(/\|/g, '\\|'));
+      padded.push(sanitizeTableCellText(row[c] ?? '').replace(/\|/g, '\\|'));
     }
     return `| ${padded.join(' | ')} |`;
   };
@@ -135,6 +139,114 @@ const serializeTableRowsPreview = (rows: string[][], alignments?: TableAlignment
     return '---';
   });
   return [formatRow(rows[0]!), `| ${sep.join(' | ')} |`, ...rows.slice(1).map(formatRow)].join('\n');
+};
+
+interface EditableTableCellProps {
+  as: 'th' | 'td';
+  value: string;
+  align?: TableAlignment;
+  readOnly: boolean;
+  forceSyncVersion: number;
+  onFocusCell: () => void;
+  onCommitCell: (nextValue: string) => void;
+}
+
+const EditableTableCell: React.FC<EditableTableCellProps> = ({
+  as,
+  value,
+  align,
+  readOnly,
+  forceSyncVersion,
+  onFocusCell,
+  onCommitCell,
+}) => {
+  const cellRef = useRef<HTMLTableCellElement | null>(null);
+  const composingRef = useRef(false);
+
+  useEffect(() => {
+    const el = cellRef.current;
+    if (!el || composingRef.current) return;
+    if (el.textContent !== value) {
+      el.textContent = value;
+    }
+  }, [forceSyncVersion, value]);
+
+  const commonProps = {
+    ref: cellRef,
+    style: align ? { textAlign: align } : undefined,
+    contentEditable: !readOnly,
+    suppressContentEditableWarning: true,
+    onFocus: readOnly ? undefined : onFocusCell,
+    onCompositionStart: () => {
+      composingRef.current = true;
+    },
+    onCompositionEnd: (e: React.CompositionEvent<HTMLTableCellElement>) => {
+      composingRef.current = false;
+      if (readOnly) return;
+      const next = sanitizeTableCellText(e.currentTarget.textContent ?? '');
+      if (e.currentTarget.textContent !== next) {
+        e.currentTarget.textContent = next;
+      }
+      onCommitCell(next);
+    },
+    onInput: (e: React.FormEvent<HTMLTableCellElement>) => {
+      const nativeEvent = e.nativeEvent as InputEvent | undefined;
+      if (
+        readOnly
+        || composingRef.current
+        || nativeEvent?.isComposing
+        || nativeEvent?.inputType === 'insertCompositionText'
+      ) {
+        return;
+      }
+      const raw = e.currentTarget.textContent ?? '';
+      const next = sanitizeTableCellText(raw);
+      if (raw !== next) {
+        e.currentTarget.textContent = next;
+      }
+      onCommitCell(next);
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLTableCellElement>) => {
+      if (readOnly) return;
+      if (composingRef.current || isImeComposingEvent(e)) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+      }
+    },
+    onPaste: (e: React.ClipboardEvent<HTMLTableCellElement>) => {
+      if (readOnly) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const plain = sanitizeTableCellText(e.clipboardData?.getData('text/plain') ?? '');
+      const el = cellRef.current;
+      if (!el) return;
+      const sel = window.getSelection();
+      if (
+        sel
+        && sel.rangeCount > 0
+        && el.contains(sel.getRangeAt(0).startContainer)
+        && el.contains(sel.getRangeAt(0).endContainer)
+      ) {
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const textNode = document.createTextNode(plain);
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } else {
+        el.textContent = `${el.textContent ?? ''}${plain}`;
+      }
+      const next = sanitizeTableCellText(el.textContent ?? '');
+      if (el.textContent !== next) {
+        el.textContent = next;
+      }
+      onCommitCell(next);
+    },
+  };
+
+  return as === 'th' ? <th {...commonProps} /> : <td {...commonProps} />;
 };
 
 const getBlockLineMetrics = (el: HTMLElement): {
@@ -517,7 +629,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
         const el = contentRef.current;
         if (!selection || !el || selection.rangeCount === 0) return;
         const range = selection.getRangeAt(0);
-        if (!el.contains(range.startContainer)) return;
+        if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
         range.deleteContents();
         const nl = document.createTextNode('\n');
         range.insertNode(nl);
@@ -534,7 +646,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
         const el = contentRef.current;
         if (!selection || !el || selection.rangeCount === 0) return;
         const range = selection.getRangeAt(0);
-        if (!el.contains(range.startContainer)) return;
+        if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
         range.deleteContents();
         const spaces = document.createTextNode('  ');
         range.insertNode(spaces);
@@ -933,6 +1045,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
               if (!readOnly) updateBlock(block.id, { codeLanguage: e.target.value });
             }}
             onKeyDown={(e) => {
+              if (isImeComposingEvent(e)) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 contentRef.current?.focus();
@@ -965,7 +1078,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
               const sel = window.getSelection();
               if (!el || !sel || sel.rangeCount === 0) return;
               const range = sel.getRangeAt(0);
-              if (!el.contains(range.startContainer)) return;
+              if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
               range.deleteContents();
               const textNode = document.createTextNode(normalized);
               range.insertNode(textNode);
@@ -990,8 +1103,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
     const handleCellInput = (rowIdx: number, colIdx: number, value: string) => {
       if (readOnly) return;
+      const sanitizedValue = sanitizeTableCellText(value);
       const nextRows = rows.map((row, r) => (
-        r === rowIdx ? row.map((cell, c) => (c === colIdx ? value : cell)) : [...row]
+        r === rowIdx ? row.map((cell, c) => (c === colIdx ? sanitizedValue : cell)) : [...row]
       ));
       updateBlock(block.id, {
         tableRows: nextRows,
@@ -1009,16 +1123,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
           <thead>
             <tr>
               {headerRow.map((cell, colIdx) => (
-                <th
+                <EditableTableCell
                   key={`h-${colIdx}`}
-                  style={alignments[colIdx] ? { textAlign: alignments[colIdx]! } : undefined}
-                  contentEditable={!readOnly}
-                  suppressContentEditableWarning
-                  onInput={(e) => handleCellInput(0, colIdx, e.currentTarget.textContent ?? '')}
-                  onFocus={readOnly ? undefined : () => focusBlock(block.id)}
-                >
-                  {cell}
-                </th>
+                  as="th"
+                  value={cell}
+                  align={alignments[colIdx]}
+                  readOnly={readOnly}
+                  forceSyncVersion={forceSyncVersion}
+                  onFocusCell={() => focusBlock(block.id)}
+                  onCommitCell={(nextValue) => handleCellInput(0, colIdx, nextValue)}
+                />
               ))}
             </tr>
           </thead>
@@ -1027,16 +1141,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
               {bodyRows.map((row, bodyIdx) => (
                 <tr key={`r-${bodyIdx}`}>
                   {row.map((cell, colIdx) => (
-                    <td
+                    <EditableTableCell
                       key={`c-${bodyIdx}-${colIdx}`}
-                      style={alignments[colIdx] ? { textAlign: alignments[colIdx]! } : undefined}
-                      contentEditable={!readOnly}
-                      suppressContentEditableWarning
-                      onInput={(e) => handleCellInput(bodyIdx + 1, colIdx, e.currentTarget.textContent ?? '')}
-                      onFocus={readOnly ? undefined : () => focusBlock(block.id)}
-                    >
-                      {cell}
-                    </td>
+                      as="td"
+                      value={cell}
+                      align={alignments[colIdx]}
+                      readOnly={readOnly}
+                      forceSyncVersion={forceSyncVersion}
+                      onFocusCell={() => focusBlock(block.id)}
+                      onCommitCell={(nextValue) => handleCellInput(bodyIdx + 1, colIdx, nextValue)}
+                    />
                   ))}
                 </tr>
               ))}

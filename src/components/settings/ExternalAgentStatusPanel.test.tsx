@@ -444,6 +444,197 @@ describe('ExternalAgentStatusPanel', () => {
     expect(screen.getByText('权限：状态未知')).toBeInTheDocument();
   });
 
+  it('does not display the previous client snippet or path hint while the newly selected client snippet is still generating', async () => {
+    let resolveCodex!: (snippet: GeneratedClientConfigSnippet) => void;
+    const generateMock = vi
+      .fn()
+      .mockResolvedValueOnce(createSnippet('antigravity'))
+      .mockImplementationOnce(
+        () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
+          resolveCodex = resolve;
+        }),
+      );
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus()),
+        externalAgentGenerateClientConfig: generateMock,
+      },
+    });
+
+    render(<ExternalAgentStatusPanel forceExpand />);
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"--client", "antigravity"');
+    });
+
+    // Switch to Codex while Codex snippet generation is still pending
+    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
+
+    expect(screen.getByLabelText('客户端配置预览')).not.toHaveTextContent('"--client", "antigravity"');
+    expect(screen.getByText(/config\.toml/i)).toBeInTheDocument();
+
+    await act(async () => {
+      resolveCodex(createSnippet('codex'));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"--client", "codex"');
+    });
+  });
+
+  it('R4-05: does not show stale previous-scope snippet or copied badge when same client scope changes while regenerating', async () => {
+    let resolveUpdatedScope!: (snippet: GeneratedClientConfigSnippet) => void;
+    const generateMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...createSnippet('antigravity'),
+        scope: 'read',
+        content: '{"scope":"old-read-snippet"}',
+      })
+      .mockImplementationOnce(
+        () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
+          resolveUpdatedScope = resolve;
+        }),
+      );
+
+    const writeTextMock = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGenerateClientConfig: generateMock,
+      },
+    });
+
+    const initialPolicies = createClientPolicies();
+    initialPolicies.antigravity = { ...initialPolicies.antigravity, scope: 'read' };
+    const updatedPolicies = createClientPolicies();
+    updatedPolicies.antigravity = { ...updatedPolicies.antigravity, scope: 'write_r2_trusted_snapshot' };
+
+    const { rerender } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: initialPolicies })}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('old-read-snippet');
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
+    });
+    expect(screen.getByRole('button', { name: /已复制/ })).toBeInTheDocument();
+
+    // Same client's scope updates while new snippet generation is still pending
+    rerender(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: updatedPolicies })}
+      />,
+    );
+
+    expect(screen.getByLabelText('客户端配置预览')).not.toHaveTextContent('old-read-snippet');
+    expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveUpdatedScope({
+        ...createSnippet('antigravity'),
+        scope: 'write_r2_trusted_snapshot',
+        content: '{"scope":"fresh-write-snippet"}',
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('fresh-write-snippet');
+    });
+  });
+
+  it('ignores stale copy completion or error when the same client scope changes while copy is in flight', async () => {
+    const generateMock = vi.fn(async ({ clientId, scopePreset }: { clientId: ExternalClientId; scopePreset?: string }) => ({
+      ...createSnippet(clientId),
+      scope: (scopePreset ?? 'read') as GeneratedClientConfigSnippet['scope'],
+      content: `{"scope":"${scopePreset ?? 'read'}"}`,
+    }));
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGenerateClientConfig: generateMock,
+      },
+    });
+
+    let resolveCopy!: () => void;
+    let rejectCopy!: (error: Error) => void;
+    const onCopyConfig = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveCopy = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectCopy = reject; }));
+
+    const readPolicies = createClientPolicies();
+    readPolicies.antigravity = { ...readPolicies.antigravity, scope: 'read' };
+    const writePolicies = createClientPolicies();
+    writePolicies.antigravity = { ...writePolicies.antigravity, scope: 'write_r2_trusted_snapshot' };
+    const r1Policies = createClientPolicies();
+    r1Policies.antigravity = { ...r1Policies.antigravity, scope: 'write_r1' };
+
+    const { rerender } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: readPolicies })}
+        onCopyConfig={onCopyConfig}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"scope":"read"');
+    });
+
+    // 1. Start copying read snippet, then change same client's scope before copy resolves
+    fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
+    rerender(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: writePolicies })}
+        onCopyConfig={onCopyConfig}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"scope":"write_r2_trusted_snapshot"');
+    });
+
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
+
+    // 2. Start copying write_r2 snippet, then change scope before copy rejects -> no stale error alert
+    fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
+    rerender(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: r1Policies })}
+        onCopyConfig={onCopyConfig}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"scope":"write_r1"');
+    });
+
+    await act(async () => {
+      rejectCopy(new Error('Clipboard blocked'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('displays 可导出图 alongside scope in permission summary when allowExport is enabled without DSTag pills', async () => {
     const policies = createClientPolicies();
     policies.claude = { ...policies.claude, scope: 'read', allowExport: true };

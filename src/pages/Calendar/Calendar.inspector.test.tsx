@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { describe, expect, it, vi } from 'vitest';
@@ -1076,5 +1076,58 @@ describe('CalendarInspector', () => {
 
     fireEvent.click(screen.getByTestId('cal-insp-time-btn'));
     expect(screen.getByTestId('cal-insp-cross-day-badge')).toHaveTextContent('跨换日点');
+  });
+
+  it('R4: ignores stale Task A schedule save settlement after switching to Task B so Task B editor and save lock are preserved', async () => {
+    const taskA: Task = { ...task, id: 'task-race-a', title: '任务A', startTime: '09:00', endTime: '10:00' };
+    const taskB: Task = { ...task, id: 'task-race-b', title: '任务B', startTime: '14:00', endTime: '15:00' };
+    let resolveSaveA!: (value: boolean) => void;
+    let resolveSaveB!: (value: boolean) => void;
+    const onTaskDateTimeUpdate = vi.fn((target: Task) => (
+      target.id === 'task-race-a'
+        ? new Promise<boolean>((resolve) => { resolveSaveA = resolve; })
+        : new Promise<boolean>((resolve) => { resolveSaveB = resolve; })
+    ));
+
+    const { rerender } = renderInspector({
+      selected: { type: 'task', id: 'task-race-a' },
+      weekTasks: [taskA, taskB],
+      allTasks: [taskA, taskB],
+      onTaskDateTimeUpdate,
+    });
+
+    // Start saving Task A time
+    fireEvent.click(screen.getByTestId('cal-insp-time-btn'));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(onTaskDateTimeUpdate).toHaveBeenCalledTimes(1);
+
+    // Switch to Task B before Task A resolves, then start saving Task B
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'task-race-b' },
+      weekTasks: [taskA, taskB],
+      allTasks: [taskA, taskB],
+      onTaskDateTimeUpdate,
+    })} />);
+    fireEvent.click(screen.getByTestId('cal-insp-time-btn'));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(onTaskDateTimeUpdate).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+
+    // Task A resolves while Task B save is still pending -> Task B editor must remain open & locked
+    await act(async () => {
+      resolveSaveA(true);
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('开始时间')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+
+    // Task B resolves -> editor closes cleanly
+    await act(async () => {
+      resolveSaveB(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.queryByLabelText('开始时间')).not.toBeInTheDocument();
+    });
   });
 });

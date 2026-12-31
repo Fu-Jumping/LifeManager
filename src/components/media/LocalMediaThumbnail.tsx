@@ -22,19 +22,31 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
 }) => {
   const thumbnailUrl = useAuthorizedLocalMediaThumbnailUrl(source, size);
   const imgRef = React.useRef<HTMLImageElement | null>(null);
-  const [hasError, setHasError] = React.useState(false);
-  const [isLoaded, setIsLoaded] = React.useState(false);
+  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = React.useState<string | null>(null);
+
+  const hasError = Boolean(thumbnailUrl) && failedUrl === thumbnailUrl;
+  const isLoaded = Boolean(thumbnailUrl) && !hasError && loadedUrl === thumbnailUrl;
+
+  const handleLoad = React.useCallback(() => {
+    if (thumbnailUrl) {
+      setLoadedUrl(thumbnailUrl);
+    }
+  }, [thumbnailUrl]);
+
   const handleError = React.useCallback(() => {
-    setHasError(true);
-    setIsLoaded(false);
-  }, []);
+    if (thumbnailUrl) {
+      setFailedUrl(thumbnailUrl);
+      setLoadedUrl((prev) => (prev === thumbnailUrl ? null : prev));
+    }
+  }, [thumbnailUrl]);
 
   React.useEffect(() => {
-    setHasError(false);
-    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
-      setIsLoaded(true);
+    setFailedUrl((prev) => (prev === thumbnailUrl ? prev : null));
+    if (thumbnailUrl && imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoadedUrl(thumbnailUrl);
     } else {
-      setIsLoaded(false);
+      setLoadedUrl((prev) => (prev === thumbnailUrl ? prev : null));
     }
   }, [thumbnailUrl]);
 
@@ -70,13 +82,14 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
 
       {!hasError && thumbnailUrl && (
         <img
+          key={thumbnailUrl}
           ref={imgRef}
           src={thumbnailUrl}
           alt={alt}
           loading="lazy"
           decoding="async"
           draggable={false}
-          onLoad={() => setIsLoaded(true)}
+          onLoad={handleLoad}
           onError={handleError}
           style={{
             width: '100%',

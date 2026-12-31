@@ -576,4 +576,87 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
   });
+
+  it('does not cache stale notes readDir result when notesMutationVersion bumps mid-flight', async () => {
+    const { clearLocalRefCatalogCache, loadLocalRefCatalog } = await import('./aiLocalRefs');
+    const { dispatchNotesChanged } = await import('../../services/notes');
+    clearLocalRefCatalogCache();
+
+    let resolveFirst!: (val: unknown) => void;
+    const firstGate = new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+    const readDir = vi
+      .fn()
+      .mockImplementationOnce(() => firstGate)
+      .mockResolvedValueOnce({
+        success: true,
+        data: [{ key: 'fresh.md', title: 'fresh.md', isLeaf: true, type: 'file', mtimeMs: 200 }],
+      });
+    const prevNotesApi = window.notesAPI;
+    window.notesAPI = { ...(prevNotesApi ?? {}), readDir } as typeof window.notesAPI;
+
+    try {
+      const pendingFirst = loadLocalRefCatalog('2026-12-27', { now: 1000 });
+      await waitFor(() => {
+        expect(readDir).toHaveBeenCalledTimes(1);
+      });
+      dispatchNotesChanged();
+      resolveFirst({
+        success: true,
+        data: [{ key: 'stale.md', title: 'stale.md', isLeaf: true, type: 'file', mtimeMs: 100 }],
+      });
+      await pendingFirst;
+
+      const second = await loadLocalRefCatalog('2026-12-27', { now: 2000 });
+      expect(readDir).toHaveBeenCalledTimes(2);
+      expect(second.some((item) => item.kind === 'note' && item.title === 'fresh')).toBe(true);
+    } finally {
+      window.notesAPI = prevNotesApi;
+      clearLocalRefCatalogCache();
+    }
+  });
+
+  it('dismisses ChatInfoBar popover on focus transition to external controls and sets tabIndex=-1 on AtRefPopover options', async () => {
+    const reads = [
+      {
+        id: 'read-1',
+        toolName: 'records.query',
+        label: '查询本地记录',
+        detail: '读取 2 条任务',
+        timestamp: '2026-12-27T08:00:00.000Z',
+      },
+    ];
+    render(
+      <div>
+        <ChatInfoBar contextReads={reads} />
+        <button type="button" data-testid="external-focus-target">外部按钮</button>
+        <ComposerBar
+          {...makeComposerProps({
+            attachedRefs: [],
+            onAttachedRefsChange: vi.fn(),
+            logicalToday: '2026-12-27',
+          })}
+        />
+      </div>,
+    );
+
+    const ctxTrigger = screen.getByTestId('ai-ctx-trigger');
+    fireEvent.click(ctxTrigger);
+    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
+
+    // Moving focus outside ChatInfoBar must close the popover so it cannot coexist with composer popovers
+    const externalBtn = screen.getByTestId('external-focus-target');
+    fireEvent.focusIn(externalBtn);
+    expect(screen.queryByTestId('ai-context-pop')).toBeNull();
+
+    // AtRefPopover options keep tabIndex=-1 so search input retains keyboard focus and active index stays clamped
+    fireEvent.click(screen.getByTestId('ai-composer-at-trigger'));
+    await waitFor(() => {
+      expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
+    });
+    for (const opt of screen.getAllByRole('option')) {
+      expect(opt).toHaveAttribute('tabindex', '-1');
+    }
+  });
 });

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  isBlockedExportDirectory,
   normalizeImageExportDir,
   normalizeSavedImageExtension,
   resolveAvailableImagePath,
@@ -485,6 +486,59 @@ describe('saveImageToDefaultPath', () => {
         error: '导出图片数据编码无效',
         errorMessage: '导出图片数据编码无效',
       });
+    }
+  });
+
+  it('allows macOS realpath-resolved os.tmpdir() (/private/var/folders/...) while keeping /private/var blocked', () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', {
+      value: 'darwin',
+      configurable: true,
+    });
+    const tmpdirSpy = vi.spyOn(os, 'tmpdir').mockReturnValue('/var/folders/ab/cdef/T');
+    const realpathSpy = vi.spyOn(fs, 'realpathSync').mockReturnValue('/private/var/folders/ab/cdef/T');
+
+    try {
+      expect(isBlockedExportDirectory('/var/folders/ab/cdef/T/exports')).toBe(false);
+      expect(isBlockedExportDirectory('/private/var/folders/ab/cdef/T/exports')).toBe(false);
+      expect(isBlockedExportDirectory('/private/var/db')).toBe(true);
+      expect(isBlockedExportDirectory('/System/Library')).toBe(true);
+    } finally {
+      tmpdirSpy.mockRestore();
+      realpathSpy.mockRestore();
+      if (origPlatform) {
+        Object.defineProperty(process, 'platform', origPlatform);
+      }
+    }
+  });
+
+  it('still blocks exporting into userDataDir when userDataDir resides inside os.tmpdir() on non-Windows platforms', () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', {
+      value: 'darwin',
+      configurable: true,
+    });
+    const tmpdirSpy = vi.spyOn(os, 'tmpdir').mockReturnValue('/var/folders/ab/cdef/T');
+    const realpathSpy = vi.spyOn(fs, 'realpathSync').mockImplementation((target) => {
+      const text = String(target);
+      if (text.startsWith('/var/folders/')) {
+        return `/private${text}`;
+      }
+      return text;
+    });
+
+    try {
+      const userDataDir = '/var/folders/ab/cdef/T/isolated-userdata';
+      expect(isBlockedExportDirectory('/var/folders/ab/cdef/T/isolated-userdata', userDataDir)).toBe(true);
+      expect(isBlockedExportDirectory('/var/folders/ab/cdef/T/isolated-userdata/exports', userDataDir)).toBe(true);
+      expect(isBlockedExportDirectory('/private/var/folders/ab/cdef/T/isolated-userdata/exports', userDataDir)).toBe(true);
+      expect(isBlockedExportDirectory('/var/folders/ab/cdef/T/other-exports', userDataDir)).toBe(false);
+    } finally {
+      tmpdirSpy.mockRestore();
+      realpathSpy.mockRestore();
+      if (origPlatform) {
+        Object.defineProperty(process, 'platform', origPlatform);
+      }
     }
   });
 });

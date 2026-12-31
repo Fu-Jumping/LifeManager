@@ -101,6 +101,33 @@ const SELECT_POPUP_STYLES = {
 
 const MIN_HOUR_PROGRESS_VALUE = 0.02;
 
+function clampRecurringInterval(interval: unknown): number {
+  if (typeof interval !== 'number' || !Number.isFinite(interval)) {
+    return 1;
+  }
+  return Math.min(MAX_RECURRING_INTERVAL, Math.max(1, Math.floor(interval)));
+}
+
+function normalizeRecurringByDay(byDay: unknown): number[] {
+  if (!Array.isArray(byDay)) {
+    return [];
+  }
+  return Array.from(
+    new Set(
+      byDay
+        .map((day) => {
+          if (typeof day !== 'number' && typeof day !== 'string') return null;
+          if (typeof day === 'string' && day.trim() === '') return null;
+          const parsed = Number(day);
+          if (!Number.isInteger(parsed)) return null;
+          const normalized = parsed === 7 ? 0 : parsed;
+          return normalized >= 0 && normalized <= 6 ? normalized : null;
+        })
+        .filter((day): day is number => day !== null),
+    ),
+  );
+}
+
 function resolveTodayDayjs(logicalToday?: string, dayStartHour?: number): dayjs.Dayjs {
   const parsed = logicalToday ? parseStrictDateInput(logicalToday) : null;
   if (parsed) {
@@ -113,15 +140,21 @@ function deriveAutoProjectStatus(
   value: TaskDateValue | undefined,
   today: dayjs.Dayjs,
   dayStartHour?: number,
+  taskTimeSpent?: number,
 ): ProjectStatus {
   if (value?.dateMode === 'progress' && value.progressConfig) {
+    const resolvedTimeSpent = value.resetTimeSpent
+      ? 0
+      : (typeof taskTimeSpent === 'number' && Number.isFinite(taskTimeSpent)
+          ? Math.max(0, Math.round(taskTimeSpent))
+          : 0);
     return getProjectStatus(
       {
         id: '__project-preview__',
         title: '项目预览',
         status: 'todo',
         isDailyPlan: false,
-        timeSpent: 0,
+        timeSpent: resolvedTimeSpent,
         createdAt: today.toISOString(),
         updatedAt: today.toISOString(),
         dateMode: 'progress',
@@ -157,6 +190,7 @@ function resolveFormProgressMetrics(
   previousValue?: TaskDateValue,
   taskTimeSpent?: number,
   resetTimeSpent?: boolean,
+  today?: dayjs.Dayjs,
 ): {
   isTimeMinute: boolean;
   currentBase: number;
@@ -167,6 +201,7 @@ function resolveFormProgressMetrics(
   const progressUnit = rawUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
   const progressTotal = values.progressTotal || 0;
   const isTimeMinute = progressType === 'time' && progressUnit !== DAY_UNIT;
+  const isDayUnit = progressUnit === DAY_UNIT;
   const totalBase = isTimeMinute
     ? toMinutes(progressTotal, progressUnit)
     : progressTotal;
@@ -184,9 +219,13 @@ function resolveFormProgressMetrics(
       ? Math.max(0, Math.round(taskTimeSpent))
       : fallbackPrevCount;
   const effectiveReset = resetTimeSpent ?? previousValue?.resetTimeSpent ?? false;
+  const beforeStartDay =
+    isDayUnit && Boolean(today && values.progressStart && today.isBefore(values.progressStart, 'day'));
   const currentBase = isTimeMinute
     ? (effectiveReset ? 0 : knownMinutes)
-    : (values.progressCurrent || 0);
+    : beforeStartDay
+      ? 0
+      : (values.progressCurrent || 0);
 
   return {
     isTimeMinute,
@@ -210,6 +249,7 @@ function deriveProjectStatusFromForm(
     previousValue,
     taskTimeSpent,
     resetTimeSpent,
+    today,
   );
 
   if (totalBase > 0 && currentBase >= totalBase) {
@@ -260,11 +300,13 @@ function toFormValues(
   value: TaskDateValue | undefined,
   today: dayjs.Dayjs,
   dayStartHour?: number,
+  taskTimeSpent?: number,
 ): FormValues {
   const mode: DateMode = value?.dateMode || 'single';
   const progress = value?.progressConfig;
   const projectKind = value?.projectMeta?.kind || (value?.endDate ? 'stage' : 'continuous');
-  const projectStatus = value?.projectMeta?.status || deriveAutoProjectStatus(value, today, dayStartHour);
+  const projectStatus =
+    value?.projectMeta?.status || deriveAutoProjectStatus(value, today, dayStartHour, taskTimeSpent);
   const projectStatusLocked =
     value?.projectStatusLocked ?? Boolean(value?.projectMeta?.manualStatus);
   const progressType = progress?.type || 'count';
@@ -286,8 +328,8 @@ function toFormValues(
     rangeEnd: (value?.endDate ? parseStrictDateInput(value.endDate) : null) ?? undefined,
     recurringStart: (value?.startDate ? parseStrictDateInput(value.startDate) : null) ?? (mode === 'recurring' ? today : undefined),
     recurringFrequency: value?.recurringRule?.frequency || 'daily',
-    recurringInterval: Math.max(1, Math.floor(value?.recurringRule?.interval || 1)),
-    recurringByDay: value?.recurringRule?.byDay || [],
+    recurringInterval: clampRecurringInterval(value?.recurringRule?.interval),
+    recurringByDay: normalizeRecurringByDay(value?.recurringRule?.byDay),
     recurringUntil: (value?.recurringRule?.until ? parseStrictDateInput(value.recurringRule.until) : null) ?? undefined,
     projectKind,
     projectStatus,
@@ -326,14 +368,15 @@ function fromFormValues(
   }
 
   if (mode === 'recurring') {
+    const normalizedByDay = normalizeRecurringByDay(values.recurringByDay);
     return {
       dateMode: 'recurring',
       startDate: dateStr(values.recurringStart),
       recurringRule: {
         frequency: values.recurringFrequency || 'daily',
-        interval: Math.max(1, Math.floor(values.recurringInterval || 1)),
-        ...(values.recurringFrequency === 'weekly' && values.recurringByDay?.length
-          ? { byDay: values.recurringByDay }
+        interval: clampRecurringInterval(values.recurringInterval),
+        ...(values.recurringFrequency === 'weekly' && normalizedByDay.length > 0
+          ? { byDay: normalizedByDay }
           : {}),
         ...(values.recurringUntil ? { until: dateStr(values.recurringUntil) } : {}),
       },
@@ -471,6 +514,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
   );
   const todayDayjsRef = useRef(todayDayjs);
   const dayStartHourRef = useRef(dayStartHour);
+  const taskTimeSpentRef = useRef(taskTimeSpent);
   const knownTimeSpentMinutes =
     typeof taskTimeSpent === 'number' && Number.isFinite(taskTimeSpent)
       ? Math.max(0, Math.round(taskTimeSpent))
@@ -479,7 +523,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
   useEffect(() => {
     todayDayjsRef.current = todayDayjs;
     dayStartHourRef.current = dayStartHour;
-  }, [dayStartHour, todayDayjs]);
+    taskTimeSpentRef.current = taskTimeSpent;
+  }, [dayStartHour, taskTimeSpent, todayDayjs]);
 
   useEffect(() => {
     if (!open) {
@@ -549,7 +594,12 @@ const TaskDateConfigModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (!open) return;
-    const nextFormValues = toFormValues(valueRef.current, todayDayjsRef.current, dayStartHourRef.current);
+    const nextFormValues = toFormValues(
+      valueRef.current,
+      todayDayjsRef.current,
+      dayStartHourRef.current,
+      taskTimeSpentRef.current,
+    );
     prevIsTimeMinuteRef.current =
       nextFormValues.dateMode === 'progress'
       && nextFormValues.progressType === 'time'
@@ -620,7 +670,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
       <Form
         form={form}
         layout="vertical"
-        initialValues={toFormValues(value, todayDayjs, dayStartHour)}
+        initialValues={toFormValues(value, todayDayjs, dayStartHour, taskTimeSpent)}
         className="task-date-config-paper"
         onValuesChange={(changedValues, allValues) => {
           if (changedValues.projectStatus !== undefined || changedValues.projectStatusLocked !== undefined) {
@@ -1094,6 +1144,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                               value,
                               taskTimeSpent,
                               resetTimeSpentRef.current ?? resetTimeSpent,
+                              todayDayjs,
                             );
                             if (totalBase > 0 && currentBase >= totalBase) {
                               return Promise.reject(new Error(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE));
@@ -1108,8 +1159,18 @@ const TaskDateConfigModal: React.FC<Props> = ({
                         data-testid="project-status-select"
                         classNames={SELECT_POPUP_CLASS_NAMES}
                         styles={SELECT_POPUP_STYLES}
-                        onChange={() => {
+                        onChange={(nextStatus: ProjectStatus) => {
                           setFieldValue('projectStatusLocked', true);
+                          if (lastStableSnapshotRef.current) {
+                            lastStableSnapshotRef.current = {
+                              ...lastStableSnapshotRef.current,
+                              values: {
+                                ...lastStableSnapshotRef.current.values,
+                                projectStatus: nextStatus,
+                                projectStatusLocked: true,
+                              },
+                            };
+                          }
                         }}
                       >
                         <Option value="not_started">未开始</Option>

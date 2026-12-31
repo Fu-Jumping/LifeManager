@@ -10,8 +10,8 @@ import './chatRichContent.css';
  * execCommand 兜底，成功后短暂显示「已复制」。
  */
 
-/** 徽标显示名（保留 html / svg 等准确标签，避免全部显示为 xml）。 */
-const LANGUAGE_DISPLAY_LABELS: Record<string, string> = {
+/** 徽标显示名（保留 html / svg 等准确标签，避免全部显示为 xml）；使用 null 原型避免 __proto__/constructor 命中原型链崩溃。 */
+const LANGUAGE_DISPLAY_LABELS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   javascript: 'javascript',
   js: 'javascript',
   jsx: 'jsx',
@@ -67,10 +67,10 @@ const LANGUAGE_DISPLAY_LABELS: Record<string, string> = {
   text: 'text',
   plaintext: 'text',
   txt: 'text',
-};
+});
 
-/** 高亮引擎语法别名映射。 */
-const LANGUAGE_HIGHLIGHT_ALIASES: Record<string, string> = {
+/** 高亮引擎语法别名映射（使用 null 原型避免 __proto__/constructor 命中原型链）。 */
+const LANGUAGE_HIGHLIGHT_ALIASES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   javascript: 'javascript',
   js: 'javascript',
   jsx: 'javascript',
@@ -126,7 +126,7 @@ const LANGUAGE_HIGHLIGHT_ALIASES: Record<string, string> = {
   text: 'plaintext',
   plaintext: 'plaintext',
   txt: 'plaintext',
-};
+});
 
 type HljsCore = HLJSApi;
 

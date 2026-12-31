@@ -73,8 +73,8 @@ const isFullSettingsSnapshot = (candidate: unknown): candidate is AppSettings =>
   );
 };
 
-// 整体替换而不按字段合并的对象键（例如验证快照对象本身需要完整替换或设为 null）
-const ATOMIC_PATCH_KEYS = new Set(['lastValidation']);
+// 整体替换而不按字段合并的对象键（例如验证快照对象或自定义问候语字典需要完整替换）
+const ATOMIC_PATCH_KEYS = new Set(['lastValidation', 'greetings']);
 
 const mergePlainObjectPatches = (
   prev: Record<string, unknown>,
@@ -102,7 +102,7 @@ const mergeSettingsPatches = (
     : mergePlainObjectPatches({}, next as Record<string, unknown>) as AppSettingsPatch
 );
 
-const CLEARABLE_EMPTY_STRING_PATHS = new Set(['general.exportPath', 'ai.baseUrl', 'ai.model']);
+const CLEARABLE_EMPTY_STRING_PATHS = new Set(['general.avatar', 'general.exportPath', 'ai.baseUrl', 'ai.model']);
 
 const applyPlainObjectOptimistic = (
   base: Record<string, unknown>,
@@ -337,8 +337,12 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     const allowUnmounted = Boolean(options?.allowUnmounted);
     const epoch = sessionEpochRef.current;
     let priorOk = true;
-    if (writeQueueRef.current) {
-      priorOk = await writeQueueRef.current;
+    while (writeQueueRef.current) {
+      const awaitedOk = await writeQueueRef.current;
+      priorOk = priorOk && awaitedOk;
+      if (epoch !== sessionEpochRef.current || (!allowUnmounted && !mountedRef.current)) {
+        return priorOk;
+      }
     }
 
     if (epoch !== sessionEpochRef.current || (!allowUnmounted && !mountedRef.current)) {

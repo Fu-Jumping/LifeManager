@@ -80,7 +80,7 @@ const parseTemplateMarkdownBlocks = (markdown: string): TemplateBlockNode[] => {
       continue;
     }
 
-    const headingMatch = /^(#{1,4})\s*(.*)$/.exec(line);
+    const headingMatch = /^(#{1,4})(?:\s+(.*)|\s*)$/.exec(line);
     if (headingMatch && headingMatch[1]) {
       flushLists();
       const level = Math.min(4, Math.max(1, headingMatch[1].length)) as 1 | 2 | 3 | 4;
@@ -752,19 +752,9 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
           let newBlock: HTMLElement;
           let targetContent: HTMLElement;
           if (todoRow) {
-            newBlock = document.createElement('div');
-            newBlock.className = 'lm-htpl-todo';
-            const toggle = document.createElement('button');
-            toggle.type = 'button';
-            toggle.className = 'lm-htpl-todo__toggle';
-            toggle.setAttribute('data-htpl-todo-toggle', '1');
-            toggle.setAttribute('contenteditable', 'false');
-            toggle.setAttribute('aria-pressed', 'false');
-            const textSpan = document.createElement('span');
-            textSpan.className = 'lm-htpl-todo__text';
-            newBlock.appendChild(toggle);
-            newBlock.appendChild(textSpan);
-            targetContent = textSpan;
+            newBlock = createTodoElement(false, '', context, false);
+            targetContent = newBlock.querySelector('.lm-htpl-todo__text') as HTMLElement;
+            targetContent.textContent = '';
           } else if (listItem) {
             newBlock = document.createElement('li');
             targetContent = newBlock;
@@ -878,9 +868,14 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
 
       if (event.key === 'Tab') {
         event.preventDefault();
+        const el = editorRef.current;
         const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0);
+        if (el && sel && sel.rangeCount > 0) {
+          const rawRange = sel.getRangeAt(0);
+          if (!el.contains(rawRange.startContainer) || !el.contains(rawRange.endContainer)) {
+            return;
+          }
+          const range = resolveSafeInsertRange(el, rawRange);
           const spaces = document.createTextNode('  ');
           range.deleteContents();
           range.insertNode(spaces);
@@ -1020,7 +1015,9 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       if (!el || !plain) return;
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
-      insertPlainTextWithTokens(el, sel.getRangeAt(0), plain);
+      const rawRange = sel.getRangeAt(0);
+      if (!el.contains(rawRange.startContainer) || !el.contains(rawRange.endContainer)) return;
+      insertPlainTextWithTokens(el, rawRange, plain);
     };
 
     const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
@@ -1120,8 +1117,15 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
               rememberRange();
               emitChange();
             }}
-            onInput={() => {
-              if (composingRef.current) return;
+            onInput={(e) => {
+              const nativeEvent = e.nativeEvent as InputEvent | undefined;
+              if (
+                composingRef.current
+                || nativeEvent?.isComposing
+                || nativeEvent?.inputType === 'insertCompositionText'
+              ) {
+                return;
+              }
               rememberRange();
               emitChange();
             }}

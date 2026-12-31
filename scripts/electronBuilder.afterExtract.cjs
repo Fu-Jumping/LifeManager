@@ -15,6 +15,8 @@ const REQUIRED_ENTRIES = [
   'locales',
 ];
 
+const RETRYABLE_STAT_CODES = new Set(['ENOENT', 'EBUSY', 'EACCES', 'EPERM']);
+
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const statEntry = async (targetPath) => {
@@ -24,13 +26,15 @@ const statEntry = async (targetPath) => {
       exists: true,
       isDirectory: stat.isDirectory(),
       size: stat.size,
+      code: null,
     };
   } catch (error) {
-    if (error && error.code === 'ENOENT') {
+    if (error && RETRYABLE_STAT_CODES.has(error.code)) {
       return {
         exists: false,
         isDirectory: false,
         size: -1,
+        code: error.code,
       };
     }
 
@@ -109,9 +113,21 @@ module.exports = async (context) => {
     previous = current;
   }
 
+  if (stablePolls >= STABLE_POLLS_REQUIRED) {
+    if (stablePolls > 1) {
+      console.log(
+        `[electron-builder afterExtract] waited ${Date.now() - start}ms for unpacked files to stabilize.`,
+      );
+    }
+    return;
+  }
+
   const details = REQUIRED_ENTRIES.map((entry) => {
     const current = previous.get(entry);
-    return `${entry}=${current?.exists ? `${current.isDirectory ? 'dir' : current.size}` : 'missing'}`;
+    if (current?.exists) {
+      return `${entry}=${current.isDirectory ? 'dir' : current.size}`;
+    }
+    return `${entry}=${current?.code && current.code !== 'ENOENT' ? current.code : 'missing'}`;
   }).join(', ');
 
   throw new Error(

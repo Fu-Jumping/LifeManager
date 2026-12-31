@@ -160,4 +160,39 @@ describe('networkSafety (LLM-02 / LLM-03 / LLM-04 / LLM-25)', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('never fires a duplicate fallback request when an error occurs after response headers have already arrived', async () => {
+    let requestCount = 0;
+    const server = http.createServer((_req, res) => {
+      requestCount += 1;
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': '1000' });
+      res.write('partial');
+      setTimeout(() => {
+        res.socket?.destroy();
+      }, 15);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      server.close();
+      throw new Error('Failed to start test HTTP server');
+    }
+
+    try {
+      const response = await fetchWithPinnedDns(
+        `http://midstream-drop.local:${address.port}/post`,
+        { method: 'POST', body: '{"hello":"world"}' },
+        [
+          { address: '127.0.0.1', family: 4 },
+          { address: '127.0.0.1', family: 4 },
+        ],
+      );
+      expect(response.status).toBe(200);
+      await expect(response.text()).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(requestCount).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

@@ -2,10 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const openExternalMock = vi.fn(async () => undefined);
+let mockIsPackaged = false;
 
 vi.mock('electron', () => ({
   app: {
-    isPackaged: false,
+    get isPackaged() {
+      return mockIsPackaged;
+    },
     getAppPath: () => process.cwd(),
   },
   shell: {
@@ -15,6 +18,7 @@ vi.mock('electron', () => ({
 
 describe('windowNavigationGuard (AUD-103)', () => {
   afterEach(() => {
+    mockIsPackaged = false;
     openExternalMock.mockClear();
     vi.useRealTimers();
   });
@@ -90,5 +94,86 @@ describe('windowNavigationGuard (AUD-103)', () => {
     vi.advanceTimersByTime(2100);
     handlers.windowOpen?.({ url: 'https://example.com/after-cooldown' });
     expect(openExternalMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('rejects control chars, embedded credentials, empty/flag mailto, and dangerous schemes while forwarding normalized URLs to openExternal', async () => {
+    const {
+      attachWindowNavigationGuards,
+      normalizeAllowedExternalUrl,
+      resolveDefaultAllowedNavigationTargets,
+    } = await import('./windowNavigationGuard');
+
+    expect(normalizeAllowedExternalUrl('https://example.com/path?q=1')).toBe('https://example.com/path?q=1');
+    expect(normalizeAllowedExternalUrl('  https://example.com/ok  ')).toBe('https://example.com/ok');
+    expect(normalizeAllowedExternalUrl('mailto:hello@example.com')).toBe('mailto:hello@example.com');
+
+    for (const badUrl of [
+      '',
+      '   ',
+      'file:///C:/Windows/win.ini',
+      'javascript:alert(1)',
+      'smb://host/share/file',
+      'https://user:pass@example.com/secret',
+      'https://user@example.com/',
+      'https://example.com/\r\nSet-Cookie: a=1',
+      'https://example.com/\tbad',
+      'https://example.com/\0null',
+      'mailto:',
+      'mailto:   ',
+      'mailto:-o',
+      `https://example.com/${'a'.repeat(4100)}`,
+    ]) {
+      expect(normalizeAllowedExternalUrl(badUrl)).toBeNull();
+    }
+
+    const handlers: {
+      windowOpen: ((details: { url: string }) => { action: string }) | null;
+    } = { windowOpen: null };
+    const mockWin = {
+      webContents: {
+        getURL: () => 'file:///C:/app/dist/index.html',
+        setWindowOpenHandler: (fn: (details: { url: string }) => { action: string }) => {
+          handlers.windowOpen = fn;
+        },
+        on: vi.fn(),
+      },
+    };
+    attachWindowNavigationGuards(mockWin as any, { allowExternalOpen: true });
+
+    handlers.windowOpen?.({ url: 'https://example.com/\r\ninjected' });
+    handlers.windowOpen?.({ url: 'https://user:pass@example.com/' });
+    handlers.windowOpen?.({ url: 'mailto:-flag' });
+    expect(openExternalMock).not.toHaveBeenCalled();
+
+    handlers.windowOpen?.({ url: '  https://example.com/clean  ' });
+    expect(openExternalMock).toHaveBeenCalledTimes(1);
+    expect(openExternalMock).toHaveBeenCalledWith('https://example.com/clean');
+
+    // Packaged mode must ignore VITE_DEV_SERVER_URL; unpackaged mode must only allow loopback http(s) dev URLs
+    const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
+    try {
+      process.env.VITE_DEV_SERVER_URL = 'https://evil.example:9999';
+      mockIsPackaged = true;
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('https://evil.example:9999')).toBe(false);
+
+      mockIsPackaged = false;
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('https://evil.example:9999')).toBe(false);
+
+      process.env.VITE_DEV_SERVER_URL = 'http://127.0.0.1:5173';
+      mockIsPackaged = true;
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('http://127.0.0.1:5173')).toBe(false);
+
+      mockIsPackaged = false;
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('http://127.0.0.1:5173')).toBe(true);
+
+      process.env.VITE_DEV_SERVER_URL = 'file:///C:/evil/index.html';
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.size).toBe(0);
+    } finally {
+      if (prevDevUrl === undefined) {
+        delete process.env.VITE_DEV_SERVER_URL;
+      } else {
+        process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+      }
+    }
   });
 });

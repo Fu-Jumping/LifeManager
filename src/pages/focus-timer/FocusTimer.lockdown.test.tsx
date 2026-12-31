@@ -550,4 +550,56 @@ describe('FocusTimer 整页锁定联动回归（竞态、水合与本地导入�
     expect(onOpenEmergencyUnlock).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('focus-fullscreen-scene')).toBeInTheDocument();
   });
+
+  it('番茄休息暂解但仍处于首分钟反悔期时展示“取消锁定”并允许打开反悔期取消弹窗不自动关闭', async () => {
+    const env = setupFocusTimerEnv();
+    env.focusSession.emit(
+      createFocusSessionSnapshot({
+        status: 'running',
+        mode: 'pomodoro',
+        hasStarted: true,
+        isActive: true,
+        selection: { type: 'custom', label: '番茄学习' },
+        cycle: {
+          phase: 'shortBreak',
+          roundInSet: 1,
+          setIndex: 1,
+          roundsPerSet: 4,
+          totalSets: 1,
+          completedFocusRounds: 1,
+          plannedFocusRounds: 4,
+        },
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => {
+      env.emitLock({
+        ...createInactiveFocusLockSnapshot(),
+        active: true,
+        enforcing: false,
+        mode: 'work-focus',
+        phase: 'break-paused',
+        graceRemainingSeconds: 28,
+        seq: 1,
+      });
+    });
+
+    const triggerBtn = screen.getByTestId('focus-lock-emergency-trigger');
+    expect(triggerBtn).toHaveTextContent('取消锁定');
+    fireEvent.click(triggerBtn);
+
+    expect(await screen.findByTestId('focus-lock-unlock-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-unlock-grace-only')).toBeInTheDocument();
+  });
 });

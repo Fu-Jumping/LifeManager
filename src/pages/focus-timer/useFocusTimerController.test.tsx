@@ -785,4 +785,14 @@ describe('useFocusTimerController', () => {
       await Promise.all([first, second]);
     });
   });
+
+  it('falls back to stopwatch mode safely when localStorage.getItem throws', () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('SecurityError', 'SecurityError');
+    });
+
+    const { result } = renderController(taskSelection);
+    expect(result.current.state.mode).toBe('stopwatch');
+    getItemSpy.mockRestore();
+  });
 });

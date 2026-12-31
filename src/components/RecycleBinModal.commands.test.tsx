@@ -247,4 +247,39 @@ describe('RecycleBinModal command wiring', () => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('keeps the newly clicked delete confirmation open when switching directly between recycle bin items', async () => {
+    renderRecycleBinModal();
+
+    fireEvent.click(await screen.findByTestId('recycle-bin-delete-deleted-task'));
+    expect(await screen.findByText('确定彻底删除吗？')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('recycle-bin-delete-deleted-project'));
+    const confirmButtons = await screen.findAllByRole('button', { name: '确认彻底删除' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(permanentlyDeleteTaskMock).toHaveBeenCalledWith('deleted-project');
+    });
+  });
+
+  it('disables close button while a restore mutation is in flight and clears spinner on completion', async () => {
+    let resolveRestore!: (val: { changed: boolean; tasks: never[] }) => void;
+    restoreDeletedTaskMock.mockImplementationOnce(
+      () => new Promise<{ changed: boolean; tasks: never[] }>((resolve) => {
+        resolveRestore = resolve;
+      }),
+    );
+
+    renderRecycleBinModal();
+    const restoreBtn = await screen.findByTestId('recycle-bin-restore-deleted-task');
+    fireEvent.click(restoreBtn);
+
+    expect(screen.getByRole('button', { name: '关闭回收站' })).toBeDisabled();
+
+    resolveRestore({ changed: true, tasks: [] });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '关闭回收站' })).not.toBeDisabled();
+    });
+  });
 });

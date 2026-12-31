@@ -77,10 +77,14 @@ describe('overlayScrollbarEngine', () => {
     expect(tiny?.size).toBe(28);
   });
 
-  it('maps pointer drag delta back to clamped scroll position', () => {
+  it('maps pointer drag delta back to clamped scroll position and guards zero-travel/non-finite inputs', () => {
     expect(computeScrollPositionFromPointerDelta(0, 50, 200, 1000, 3, 28)).toBeGreaterThan(200);
     expect(computeScrollPositionFromPointerDelta(0, -100, 200, 1000, 3, 28)).toBe(0);
     expect(computeScrollPositionFromPointerDelta(700, 500, 200, 1000, 3, 28)).toBe(800);
+    // When trackSize <= minThumbSize (maxOffset === 0), dragging must not teleport scroll position
+    expect(computeScrollPositionFromPointerDelta(25, 5, 32, 100, 3, 28)).toBe(25);
+    expect(computeScrollPositionFromPointerDelta(Number.NaN, 10, 200, 1000, 3, 28)).toBe(0);
+    expect(computeScrollPositionFromPointerDelta(10, Number.POSITIVE_INFINITY, 200, 1000, 3, 28)).toBe(0);
   });
 
   it('ignores excluded horizontal strips, settings-nav, health-rail__list, and data-overlay-scrollbar=none', () => {
@@ -177,6 +181,19 @@ describe('overlayScrollbarEngine', () => {
     modalWrap.appendChild(innerScroll);
 
     expect(findScrollableTarget(leaf, 'y')).toBe(innerScroll);
+
+    // Lower open modal still stops ancestor walk at its own modal wrap instead of leaking to outer page scroller
+    const topModalWrap = document.createElement('div');
+    topModalWrap.className = 'ant-modal-wrap';
+    topModalWrap.style.zIndex = '1100';
+    mockBoxMetrics(topModalWrap, { clientHeight: 600, scrollHeight: 600 });
+    document.body.appendChild(topModalWrap);
+    expect(findScrollableTarget(modalChild, 'y')).toBeNull();
+
+    // Closing modal wraps (.paper-modal-wrap--closing) are ignored as blocking overlays
+    topModalWrap.classList.add('paper-modal-wrap--closing');
+    modalWrap.classList.add('paper-modal-wrap--closing');
+    expect(findScrollableTarget(modalChild, 'y')).toBe(outer);
   });
 });
 
@@ -360,5 +377,246 @@ describe('GlobalOverlayScrollbars', () => {
     const rootRule = indexCss.match(/#root\s*\{([^}]*)\}/);
     expect(rootRule).not.toBeNull();
     expect(rootRule?.[1] ?? '').not.toMatch(/z-index\s*:/);
+  });
+
+  it('clears stuck thumb dragging state on window blur or lostpointercapture so tracks auto-hide again', () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }} />
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    const thumbY = getByTestId('overlay-scrollbar-thumb-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 100 });
+    Object.defineProperty(thumbY, 'setPointerCapture', { configurable: true, value: vi.fn() });
+    Object.defineProperty(thumbY, 'hasPointerCapture', { configurable: true, value: () => false });
+
+    act(() => {
+      fireEvent.scroll(scroller);
+      fireEvent.pointerDown(thumbY, { pointerId: 1, clientY: 20 });
+    });
+    expect(trackY).toHaveClass('is-dragging');
+
+    // Window blur without pointerUp must release drag state and resume hide timer
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(trackY).not.toHaveClass('is-dragging');
+
+    act(() => {
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+
+    // lostpointercapture without pointerUp must also release drag state cleanly
+    act(() => {
+      fireEvent.scroll(scroller);
+      fireEvent.pointerDown(thumbY, { pointerId: 2, clientY: 20 });
+    });
+    expect(trackY).toHaveClass('is-dragging');
+
+    act(() => {
+      fireEvent(thumbY, new Event('lostpointercapture', { bubbles: true }));
+    });
+    expect(trackY).not.toHaveClass('is-dragging');
+  });
+
+  it('clears hovered state on window blur and hidden visibility so hovered/dragged tracks auto-hide, and tolerates setPointerCapture errors', () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }} />
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    const thumbY = getByTestId('overlay-scrollbar-thumb-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 100 });
+    Object.defineProperty(thumbY, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn(() => {
+        throw new DOMException('NotFoundError');
+      }),
+    });
+
+    // Hover track + drag thumb (even if setPointerCapture throws), then Alt-Tab (window blur)
+    act(() => {
+      fireEvent.scroll(scroller);
+      fireEvent.pointerEnter(trackY);
+      fireEvent.pointerDown(thumbY, { pointerId: 7, clientY: 30 });
+    });
+    expect(trackY).toHaveClass('is-visible');
+    expect(trackY).toHaveClass('is-dragging');
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-dragging');
+    expect(trackY).not.toHaveClass('is-visible');
+
+    // Hover track only, then document becomes hidden -> must clear hover and auto-hide
+    const origVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    try {
+      act(() => {
+        fireEvent.scroll(scroller);
+        fireEvent.pointerEnter(trackY);
+      });
+      expect(trackY).toHaveClass('is-visible');
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+      });
+      expect(trackY).not.toHaveClass('is-visible');
+    } finally {
+      if (origVisibility) {
+        Object.defineProperty(document, 'visibilityState', origVisibility);
+      } else {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      }
+    }
+  });
+
+  it('does not clip position:fixed scrollers against non-containing-block overflow:hidden ancestors, and resets drag state when target becomes non-scrollable', async () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="clip-parent" style={{ overflow: 'hidden' }}>
+          <div data-testid="fixed-scroller" style={{ position: 'fixed', overflowY: 'auto' }} />
+        </div>
+        <div data-testid="other-scroller" style={{ overflowY: 'auto' }}>
+          <span data-testid="other-child">other</span>
+        </div>
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const clipParent = getByTestId('clip-parent');
+    const fixedScroller = getByTestId('fixed-scroller');
+    const otherScroller = getByTestId('other-scroller');
+    const otherChild = getByTestId('other-child');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    const thumbY = getByTestId('overlay-scrollbar-thumb-y');
+
+    // Clip parent sits at y=0..100, while fixed scroller sits at y=200..500 outside clip parent's box
+    mockBoxMetrics(clipParent, {
+      clientHeight: 100,
+      scrollHeight: 100,
+      rect: { top: 0, bottom: 100, left: 0, right: 400, width: 400, height: 100 },
+    });
+    mockBoxMetrics(fixedScroller, {
+      clientHeight: 300,
+      scrollHeight: 1200,
+      scrollTop: 80,
+      rect: { top: 200, bottom: 500, left: 0, right: 400, width: 400, height: 300 },
+    });
+    mockBoxMetrics(otherScroller, {
+      clientHeight: 300,
+      scrollHeight: 1000,
+      scrollTop: 0,
+      rect: { top: 0, bottom: 300, left: 0, right: 400, width: 400, height: 300 },
+    });
+    Object.defineProperty(thumbY, 'setPointerCapture', { configurable: true, value: vi.fn() });
+
+    // Fixed scroller escapes non-transformed overflow:hidden parent -> track must become visible
+    act(() => {
+      fireEvent.scroll(fixedScroller);
+    });
+    expect(trackY).toHaveClass('is-visible');
+
+    // Start dragging thumb, then shrink fixedScroller content so scrollHeight === clientHeight
+    act(() => {
+      fireEvent.pointerDown(thumbY, { pointerId: 11, clientY: 220 });
+    });
+    expect(trackY).toHaveClass('is-dragging');
+
+    mockBoxMetrics(fixedScroller, {
+      clientHeight: 300,
+      scrollHeight: 300,
+      scrollTop: 0,
+      rect: { top: 200, bottom: 500, left: 0, right: 400, width: 400, height: 300 },
+    });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+      vi.advanceTimersByTime(20);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+    expect(trackY).not.toHaveClass('is-dragging');
+
+    // Because isDragging was cleanly reset, hovering another scroller immediately reveals its scrollbar
+    act(() => {
+      fireEvent.pointerMove(otherChild);
+      vi.advanceTimersByTime(20);
+    });
+    expect(trackY).toHaveClass('is-visible');
+  });
+
+  it('does not trigger forced-layout re-renders on unrelated DOM mutations once scrollbars have faded out, while still cleaning disconnected targets', async () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <span data-testid="child">content</span>
+        </div>
+        <div data-testid="stream-host" />
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const streamHost = getByTestId('stream-host');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 50 });
+
+    // Reveal then let fade out (axis.target remains set, track is no longer visible)
+    act(() => {
+      fireEvent.scroll(scroller);
+    });
+    expect(trackY).toHaveClass('is-visible');
+
+    act(() => {
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+
+    const rectSpy = vi.spyOn(scroller, 'getBoundingClientRect');
+    rectSpy.mockClear();
+
+    // Unrelated addedNodes & removedNodes mutations while hidden must NOT re-render/measure scroller
+    const tokenEl = document.createElement('span');
+    tokenEl.textContent = 'streaming token';
+    await act(async () => {
+      streamHost.appendChild(tokenEl);
+      await Promise.resolve();
+      vi.advanceTimersByTime(50);
+    });
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      streamHost.removeChild(tokenEl);
+      await Promise.resolve();
+      vi.advanceTimersByTime(50);
+    });
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    // Once visually active again, addedNodes DOES re-sync the visible scrollbar
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 120 });
+    act(() => {
+      fireEvent.scroll(scroller);
+    });
+    expect(trackY).toHaveClass('is-visible');
+    rectSpy.mockClear();
+
+    const activeToken = document.createElement('span');
+    await act(async () => {
+      streamHost.appendChild(activeToken);
+      await Promise.resolve();
+      vi.advanceTimersByTime(50);
+    });
+    expect(rectSpy).toHaveBeenCalled();
   });
 });

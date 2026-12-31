@@ -561,7 +561,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const effectiveLabelColumnWidth = clampGanttLabelWidth(labelColumnWidth, viewportWidth);
   const [isResizing, setIsResizing] = useState(false);
-  const hasUserChangedRangeRef = useRef(false);
+  const rangeModeRef = useRef<'auto' | 'today' | 'manual'>('auto');
   const prevFilterFocusKeyRef = useRef(filterFocusKey);
   const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour;
   const startOfWeek = settings?.schedule?.startOfWeek;
@@ -630,12 +630,24 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   useEffect(() => {
     if (filterFocusKey !== prevFilterFocusKeyRef.current) {
       prevFilterFocusKeyRef.current = filterFocusKey;
-      hasUserChangedRangeRef.current = false;
+      rangeModeRef.current = 'auto';
       setStartDate(parseStrictDateInput(initialStartDateKey) ?? todayDate);
       return;
     }
 
-    if (hasUserChangedRangeRef.current || startDate.format('YYYY-MM-DD') === initialStartDateKey) {
+    if (rangeModeRef.current === 'manual') {
+      return;
+    }
+
+    if (rangeModeRef.current === 'today') {
+      const targetTodayStart = getDefaultGanttStartDate(todayDate);
+      if (startDate.format('YYYY-MM-DD') !== targetTodayStart.format('YYYY-MM-DD')) {
+        setStartDate(targetTodayStart);
+      }
+      return;
+    }
+
+    if (startDate.format('YYYY-MM-DD') === initialStartDateKey) {
       return;
     }
 
@@ -643,7 +655,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   }, [filterFocusKey, initialStartDateKey, startDate, todayDate]);
 
   const setUserStartDate = (nextStartDate: dayjs.Dayjs | ((current: dayjs.Dayjs) => dayjs.Dayjs)) => {
-    hasUserChangedRangeRef.current = true;
+    rangeModeRef.current = 'manual';
     setStartDate((current) => (
       typeof nextStartDate === 'function' ? nextStartDate(current) : nextStartDate
     ));
@@ -918,16 +930,29 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       }
     }
 
+    const isPointerDriven = typeof pointerId === 'number';
     const updateWidth = (clientX: number) => {
       const nextWidth = clampGanttLabelWidth(startWidth + (clientX - startX), viewportWidth);
       setLabelColumnWidth(nextWidth);
     };
 
-    const onPointerMove = (moveEvent: PointerEvent) => updateWidth(moveEvent.clientX);
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (isPointerDriven && typeof moveEvent.pointerId === 'number' && moveEvent.pointerId !== pointerId) {
+        return;
+      }
+      updateWidth(moveEvent.clientX);
+    };
+    const onPointerEnd = (endEvent: PointerEvent) => {
+      if (isPointerDriven && typeof endEvent.pointerId === 'number' && endEvent.pointerId !== pointerId) {
+        return;
+      }
+      stopResize();
+    };
     const onMouseMove = (moveEvent: MouseEvent) => updateWidth(moveEvent.clientX);
 
     const stopResize = () => {
-      if (typeof pointerId === 'number') {
+      target.removeEventListener('lostpointercapture', stopResize);
+      if (isPointerDriven) {
         try {
           if (target.hasPointerCapture?.(pointerId)) {
             target.releasePointerCapture?.(pointerId);
@@ -938,8 +963,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       }
       setIsResizing(false);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', stopResize);
-      window.removeEventListener('pointercancel', stopResize);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', stopResize);
       window.removeEventListener('blur', stopResize);
@@ -956,11 +981,16 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     };
 
     resizeCleanupRef.current = stopResize;
+    if (isPointerDriven) {
+      target.addEventListener('lostpointercapture', stopResize);
+    }
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', stopResize);
-    window.addEventListener('pointercancel', stopResize);
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', stopResize);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+    if (!isPointerDriven) {
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', stopResize);
+    }
     window.addEventListener('blur', stopResize);
     window.addEventListener('keydown', onKeyDown);
   };
@@ -1000,7 +1030,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           intent="solid"
           aria-label="今天"
           onClick={() => {
-            hasUserChangedRangeRef.current = false;
+            rangeModeRef.current = 'today';
             setStartDate(getDefaultGanttStartDate(todayDate));
           }}
         >

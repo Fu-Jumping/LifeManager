@@ -3075,6 +3075,371 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     expect(cliErr).toContain('startup boom');
   });
 
+  it('mcpStdioProxy strips UTF-8 BOM and sends DELETE /mcp when stdin closes abruptly without end', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-proxy-bom-close-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(
+      discoveryPath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 47833,
+        host: '127.0.0.1',
+        mode: 'headless',
+        token: 'tok-bom-close',
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+      }),
+      'utf8',
+    );
+
+    const methodsSeen: string[] = [];
+    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: 'ok',
+            protocolVersion: '2025-11-25',
+            pid: process.pid,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (init?.method === 'DELETE') {
+        const headers = new Headers(init.headers);
+        methodsSeen.push(`DELETE:${headers.get('mcp-session-id') ?? ''}`);
+        return new Response('', { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string };
+      methodsSeen.push(`POST:${body.method ?? ''}`);
+      return new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { ok: true } }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-abrupt-1' },
+        },
+      );
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let outText = '';
+    let resolveFirstResponse!: () => void;
+    const firstResponseReceived = new Promise<void>((resolve) => {
+      resolveFirstResponse = resolve;
+    });
+    stdout.on('data', (chunk) => {
+      outText += chunk.toString('utf8');
+      if (outText.includes('\n')) {
+        resolveFirstResponse();
+      }
+    });
+
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: stderr,
+    });
+
+    // Leading UTF-8 BOM must be stripped instead of causing JSON-RPC -32700 parse failure
+    stdin.write(`\uFEFF${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`);
+    await firstResponseReceived;
+
+    // Destroy stdin without emitting 'end' -> proxy must exit cleanly and send DELETE /mcp
+    stdin.destroy();
+    await proxyPromise;
+
+    const firstOut = JSON.parse(outText.trim()) as { id: number; result?: { ok?: boolean } };
+    expect(firstOut).toMatchObject({ id: 1, result: { ok: true } });
+    expect(methodsSeen).toContain('POST:initialize');
+    expect(methodsSeen).toContain('DELETE:sess-abrupt-1');
+  });
+
+  it('runCli rejects non-string --args fields and empty numeric flags with exit 2, redacts bridge tokens in errors, and maps new error codes', async () => {
+    const fakeBridge: BridgeDiscoveryRecord = {
+      pid: process.pid,
+      port: 47834,
+      host: '127.0.0.1',
+      mode: 'headless',
+      token: 'lm-super-secret-token-9999',
+      protocolVersion: '2025-11-25',
+      startedAt: NOW_ISO,
+    };
+
+    const runWithCaptured = async (
+      argv: string[],
+      fetchFn?: typeof fetch,
+    ) => {
+      let out = '';
+      let err = '';
+      const code = await runCli(argv, {
+        ensureBridgeOnline: async () => fakeBridge,
+        ...(fetchFn ? { fetchFn } : {}),
+        stdout: (s) => { out += s; },
+        stderr: (s) => { err += s; },
+      });
+      return { code, out, err };
+    };
+
+    // 1. Non-string --args values must return exit 2 instead of crashing with TypeError
+    for (const argv of [
+      ['tasks', 'create', '--args', '{"title":123}'],
+      ['notes', 'search', '--args', '{"query":456}'],
+      ['notes', 'read', '--args', '{"relativePath":789}'],
+      ['notes', 'meta-set', '--args', '{"relativePath":true}'],
+      ['query', '--args', '{"collection":123}'],
+      ['tasks', 'create', '--title', 'Test', '--estimated-time='],
+      ['tasks', 'create', '--title', 'Test', '--estimated-time', '   '],
+      ['tasks', 'list', '--limit='],
+    ]) {
+      const res = await runWithCaptured(argv);
+      expect(res.code, argv.join(' ')).toBe(CLI_EXIT_CODES.INVALID_ARGS);
+    }
+
+    // 2. Non-JSON upstream error echoing secret token must be redacted in both stderr and --json output
+    const leakingFetch = vi.fn(async () =>
+      new Response(
+        'Proxy error with Authorization: Bearer lm-super-secret-token-9999 and token=extra_secret_12345',
+        { status: 500, headers: { 'Content-Type': 'text/plain' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const plainLeak = await runWithCaptured(['status'], leakingFetch);
+    expect(plainLeak.code).toBe(CLI_EXIT_CODES.RUNTIME_ERROR);
+    expect(plainLeak.err).toContain('[REDACTED]');
+    expect(plainLeak.err).not.toContain('lm-super-secret-token-9999');
+    expect(plainLeak.err).not.toContain('extra_secret_12345');
+
+    const jsonLeak = await runWithCaptured(['status', '--json'], leakingFetch);
+    expect(jsonLeak.code).toBe(CLI_EXIT_CODES.RUNTIME_ERROR);
+    expect(jsonLeak.out).toContain('[REDACTED]');
+    expect(jsonLeak.out).not.toContain('lm-super-secret-token-9999');
+    expect(jsonLeak.out).not.toContain('extra_secret_12345');
+
+    // 3. Newly mapped bridge/lease error codes even without 4xx HTTP status
+    const codeMappingCases: Array<{ errorCode: string; expectedExit: number }> = [
+      { errorCode: 'VALIDATION_ERROR', expectedExit: CLI_EXIT_CODES.INVALID_ARGS },
+      { errorCode: 'TOOL_FORBIDDEN', expectedExit: CLI_EXIT_CODES.FORBIDDEN_OR_SCOPE_DENIED },
+      { errorCode: 'BATCH_NOT_OPEN', expectedExit: CLI_EXIT_CODES.CONFLICT_OR_LOCKED },
+    ];
+    for (const item of codeMappingCases) {
+      const res = await runWithCaptured(
+        ['tool', 'task.create', '--args', '{"title":"x"}'],
+        vi.fn(async () =>
+          new Response(
+            JSON.stringify({ ok: false, errorCode: item.errorCode, errorMessage: 'mapped failure' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ) as unknown as typeof fetch,
+      );
+      expect(res.code, item.errorCode).toBe(item.expectedExit);
+    }
+  });
+
+  it('mcpServer returns -32601 for notifications/* requests with id, strips UTF-8 BOM on POST /mcp, cleans up SSE timers on DELETE /mcp, and blocks disabled clients on anonymous GET /mcp', async () => {
+    const { executor, toolBus } = createInMemoryBridgeHarness();
+    let codexEnabled = true;
+    const mcpHandler = createMcpHttpHandler({
+      executor,
+      toolBus,
+      heartbeatIntervalMs: 60_000,
+      resolveClientPolicy: (clientId) => ({
+        clientId,
+        enabled: clientId === 'codex' ? codexEnabled : true,
+        scope: 'write_r2_trusted_snapshot',
+        updatedAt: NOW_ISO,
+      }),
+    });
+
+    const server = http.createServer((req, res) => {
+      const clientHeader = typeof req.headers['x-lm-client-id'] === 'string'
+        ? req.headers['x-lm-client-id']
+        : 'codex';
+      void mcpHandler.handleHttpRequest(req, res, {
+        clientId: clientHeader,
+        scope: 'write_r2_trusted_snapshot',
+        tokenType: 'master',
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    try {
+      // 1. POST /mcp with leading UTF-8 BOM must parse cleanly
+      const initRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-LM-Client-Id': 'codex' },
+        body: `\uFEFF${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}`,
+      });
+      expect(initRes.status).toBe(200);
+      const sessionId = initRes.headers.get('mcp-session-id');
+      expect(sessionId).toBeTruthy();
+
+      // 2. Notification WITHOUT id -> 202 Accepted; notification WITH id -> JSON-RPC -32601 error (never hangs client)
+      const notifyNoId = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sessionId! },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: {} }),
+      });
+      expect(notifyNoId.status).toBe(202);
+
+      const notifyWithId = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sessionId! },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'notifications/cancelled', params: {} }),
+      });
+      expect(notifyWithId.status).toBe(200);
+      const notifyWithIdJson = await notifyWithId.json() as { id: number; error?: { code: number } };
+      expect(notifyWithIdJson.id).toBe(99);
+      expect(notifyWithIdJson.error?.code).toBe(-32601);
+
+      // 3. Open SSE stream bound to session -> DELETE /mcp ends stream and cleans up immediately
+      let deletePromise: Promise<Response> | null = null;
+      const sseEnded = new Promise<void>((resolve) => {
+        const sseReq = http.get(
+          {
+            host: '127.0.0.1',
+            port,
+            path: '/mcp',
+            headers: {
+              Accept: 'text/event-stream',
+              'Mcp-Session-Id': sessionId!,
+              'X-LM-Client-Id': 'codex',
+            },
+          },
+          (sseRes) => {
+            sseRes.once('data', () => {
+              deletePromise = fetch(baseUrl, {
+                method: 'DELETE',
+                headers: { 'Mcp-Session-Id': sessionId!, 'X-LM-Client-Id': 'codex' },
+              });
+            });
+            sseRes.on('end', () => resolve());
+            sseRes.on('close', () => resolve());
+          },
+        );
+        sseReq.on('error', () => resolve());
+      });
+      await sseEnded;
+      expect(deletePromise).not.toBeNull();
+      const delRes = await deletePromise!;
+      expect(delRes.status).toBe(200);
+      expect(mcpHandler.getActiveSessionCount()).toBe(0);
+
+      // 4. Anonymous GET /mcp without Mcp-Session-Id must reject disabled client with 403
+      codexEnabled = false;
+      const disabledSseRes = await fetch(baseUrl, {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream', 'X-LM-Client-Id': 'codex' },
+      });
+      expect(disabledSseRes.status).toBe(403);
+    } finally {
+      mcpHandler.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('mcpHandler.close() ends both session-bound and anonymous open SSE streams cleanly without hanging server shutdown', async () => {
+    const { executor, toolBus } = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor,
+      toolBus,
+      heartbeatIntervalMs: 60_000,
+    });
+
+    const server = http.createServer((req, res) => {
+      void mcpHandler.handleHttpRequest(req, res, {
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        tokenType: 'master',
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    const openSseStream = (headers: Record<string, string>) => {
+      let ended = false;
+      let resolveConnected!: () => void;
+      let resolveEnded!: () => void;
+      const connectedPromise = new Promise<void>((resolve) => {
+        resolveConnected = resolve;
+      });
+      const endedPromise = new Promise<void>((resolve) => {
+        resolveEnded = resolve;
+      });
+      const req = http.get(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/mcp',
+          headers: {
+            Accept: 'text/event-stream',
+            ...headers,
+          },
+        },
+        (res) => {
+          res.once('data', (chunk: Buffer) => {
+            if (chunk.toString('utf8').includes(': connected')) {
+              resolveConnected();
+            }
+          });
+          res.on('end', () => {
+            ended = true;
+            resolveEnded();
+          });
+          res.on('close', () => {
+            resolveEnded();
+          });
+        },
+      );
+      req.on('error', () => {
+        resolveEnded();
+      });
+      return {
+        req,
+        connectedPromise,
+        endedPromise,
+        hasEnded: () => ended,
+      };
+    };
+
+    try {
+      const initRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      expect(initRes.status).toBe(200);
+      const sessionId = initRes.headers.get('mcp-session-id');
+      expect(sessionId).toBeTruthy();
+
+      const boundStream = openSseStream({ 'Mcp-Session-Id': sessionId! });
+      const anonStream = openSseStream({});
+
+      await Promise.all([boundStream.connectedPromise, anonStream.connectedPromise]);
+      expect(boundStream.hasEnded()).toBe(false);
+      expect(anonStream.hasEnded()).toBe(false);
+      expect(mcpHandler.getActiveSessionCount()).toBe(1);
+
+      mcpHandler.close();
+
+      await Promise.all([boundStream.endedPromise, anonStream.endedPromise]);
+      expect(boundStream.hasEnded()).toBe(true);
+      expect(anonStream.hasEnded()).toBe(true);
+      expect(mcpHandler.getActiveSessionCount()).toBe(0);
+    } finally {
+      mcpHandler.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('MC-01: live Hub scope upgrade takes effect on same session when X-LM-Scope was omitted at initialize', async () => {
     const harness = createInMemoryBridgeHarness();
     let liveScope: 'read' | 'write_r2_trusted_snapshot' = 'read';

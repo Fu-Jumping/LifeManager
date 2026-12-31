@@ -458,9 +458,17 @@ export const createAIChatRepository = (
       }
 
       return enqueueFallbackWrite(async () => {
-        const executions = await readAllExecutions();
+        const [executions, proposals, messages] = await Promise.all([
+          readAllExecutions(),
+          readAllProposals(),
+          readAllMessages(),
+        ]);
         const result = applyChatCollectionMutation(
-          { aiActionExecutions: executions },
+          {
+            aiActionExecutions: executions,
+            aiActionProposals: proposals,
+            aiChatMessages: messages,
+          },
           { type: 'saveExecution', execution },
         );
         await writeChangedViaAppRepo(result.changedKeys, result.collections);

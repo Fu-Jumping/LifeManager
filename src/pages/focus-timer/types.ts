@@ -137,6 +137,7 @@ export interface FocusTargetsActions {
 export interface UseFocusTargetsOptions {
   currentDate?: string;
   bridgeHydrated?: boolean;
+  isSelectionLocked?: boolean;
   selection: FocusSelection;
   onSelectionChange: (selection: FocusSelection) => void;
   onRequestStartSelection: (selection: Exclude<FocusSelection, null>) => void;

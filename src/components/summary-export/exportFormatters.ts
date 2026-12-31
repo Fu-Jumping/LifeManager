@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import type { FocusLog } from '../../types';
-import { parseHourMinute, resolveYearWeekNumber } from '../../utils/logicalDate';
+import { diffCalendarDaysUtc, parseHourMinute, resolveYearWeekNumber } from '../../utils/logicalDate';
 import { QUALITY_OPTIONS } from '../Sleep/constants';
 
 export interface DurationParts {
@@ -71,6 +71,10 @@ export const formatRangeFullSpan = (startDate: string, endDate: string): string 
 };
 
 export const computeInclusiveDayCount = (startDate: string, endDate: string): number => {
+  const diff = diffCalendarDaysUtc(startDate, endDate);
+  if (diff !== null) {
+    return Math.max(1, diff + 1);
+  }
   const start = dayjs(startDate).startOf('day');
   const end = dayjs(endDate).startOf('day');
   if (!start.isValid() || !end.isValid()) {

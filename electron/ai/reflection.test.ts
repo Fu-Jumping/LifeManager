@@ -958,4 +958,75 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
       resetAIStreamBridgeForTests();
     }
   });
+
+  it('skips negated claims when demoting mismatched reflection numbers and classifies non-object JSON arrays as invalid-schema', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse(200, {
+        id: 'resp_demote_negated',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'water',
+              text: '本周未达标 2 天，达标 2 天。',
+              dataStatus: 'sufficient',
+              evidence: [],
+            },
+          ],
+          suggestedAction: { title: '下午多喝一杯水' },
+          lastWeekReviewComment: '',
+          encouragement: '稳步前进。',
+        }),
+      }),
+    );
+
+    const res = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack({
+          waterSummary: '本周饮水记录 5 天，达标 3 天，平均摄入量 1800 ml。',
+        }),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.letter.observations[0]?.text).toBe('本周未达标 2 天，达标 N 天。');
+    }
+
+    const arrayRegistry = createProviderRegistry();
+    vi.spyOn(arrayRegistry.get('openai-compatible'), 'parseInput').mockResolvedValueOnce({
+      surface: 'responses',
+      rawResult: '[1,2]',
+    } as never);
+    try {
+      const schemaRes = await generateReflectionLetterWithAI(
+        {
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          currentDate: '2026-03-15',
+          timezone: 'Asia/Shanghai',
+          weekPack: createWeekPack(),
+        },
+        {
+          apiKey: 'sk-openai',
+          registry: arrayRegistry,
+        },
+      );
+      expect(schemaRes.ok).toBe(false);
+      if (!schemaRes.ok) {
+        expect(schemaRes.error?.code).toBe('invalid-schema');
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

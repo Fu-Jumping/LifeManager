@@ -19,7 +19,7 @@ import {
 import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { isActiveSyncEntity, isActiveFocusLog } from '../../utils/syncFilters';
 import { formatLogicalDate, isLogicalToday, isValidCalendarDate, parseHourMinute, resolveYearWeekNumber, toLogicalDayMinutes } from '../../utils/logicalDate';
-import { sumSafePositive } from '../../utils/numberSanitize';
+import { sumSafePositive, toSafePositiveNumber } from '../../utils/numberSanitize';
 import { buildActiveHabitRecordsByHabitMap, calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
 import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
 import { countMarkdownVisibleChars } from '../../utils/markdownPlainText';
@@ -596,13 +596,13 @@ const buildHomeFocus = (
 ): HomeFocusView => {
   const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const logs = data.focusLogs
-    .filter((log) => log.date === currentDate && isActiveFocusLog(log))
+    .filter((log) => log.date === currentDate && isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0)
     .sort((left, right) => toLogicalDayMinutes(left.startTime, dayStartHour) - toLogicalDayMinutes(right.startTime, dayStartHour));
   const totalMinutes = sumSafePositive(logs.map((log) => log.duration));
 
   const yesterdayKey = dayjs(currentDate).subtract(1, 'day').format('YYYY-MM-DD');
   const yesterdayLogs = data.focusLogs.filter(
-    (log) => log.date === yesterdayKey && isActiveFocusLog(log),
+    (log) => log.date === yesterdayKey && isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0,
   );
   const yesterdayTotal = sumSafePositive(yesterdayLogs.map((log) => log.duration));
 

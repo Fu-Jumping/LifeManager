@@ -32,6 +32,7 @@ import {
   mergeConsecutiveFocusLogs,
 } from './exportFocusMath';
 import { ExportMarkdownContent } from './ExportMarkdownContent';
+import { decodeCommonHtmlEntities, stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 
 describe('summary-export core', () => {
   it('provides 12 complete pure hex/rgba palettes without color-mix or color(srgb)', () => {
@@ -250,6 +251,58 @@ describe('summary-export core', () => {
     expect(heatmap).toHaveTextContent('25.05');
     expect(heatmap).toHaveTextContent('26.05');
     expect(heatmap).not.toHaveTextContent('5月');
+  });
+
+  it('renders nested blockquotes, headings, tables, images, and hr inside blockquotes', () => {
+    const palette = getExportPalette('emerald', 'light');
+    render(
+      <ExportMarkdownContent
+        palette={palette}
+        allowExternalImages
+        markdown={[
+          '> ### 引用内标题',
+          '> > 嵌套引用段落',
+          '> ---',
+          '> | 项目 | 状态 |',
+          '> | --- | --- |',
+          '> | 导出 | 完成 |',
+          '> ![引用配图](https://example.com/quoted.png)',
+        ].join('\n')}
+      />,
+    );
+
+    const outerQuote = document.querySelector('blockquote');
+    expect(outerQuote).not.toBeNull();
+    expect(outerQuote?.querySelector('h3')).toHaveTextContent('引用内标题');
+    expect(outerQuote?.querySelector('blockquote')).toHaveTextContent('嵌套引用段落');
+    expect(outerQuote?.querySelector('hr.lm-export-md__hr')).not.toBeNull();
+    expect(outerQuote?.querySelector('table.lm-export-md__table')).toHaveTextContent('完成');
+    const img = outerQuote?.querySelector('img');
+    expect(img).toHaveAttribute('src', 'https://example.com/quoted.png');
+  });
+
+  it('formats odd-hour AreaTrendChart midpoint as .5h instead of rounding up by +30m', () => {
+    const palette = getExportPalette('emerald', 'light');
+    const { container } = render(
+      <AreaTrendChart
+        days={[
+          { date: '2026-04-01', value: 150, label: '04/01' },
+          { date: '2026-04-02', value: 120, label: '04/02' },
+        ]}
+        palette={palette}
+      />,
+    );
+    const svgTexts = Array.from(container.querySelectorAll('svg text')).map((n) => n.textContent);
+    expect(svgTexts).toContain('3h');
+    expect(svgTexts).toContain('1.5h');
+    expect(svgTexts).not.toContain('2h');
+  });
+
+  it('rejects lone UTF-16 surrogates in decodeCommonHtmlEntities and strips balanced-paren image URLs cleanly', () => {
+    expect(decodeCommonHtmlEntities('&#55296; &#xD800; &#xDFFF; &#65;')).toBe('&#55296; &#xD800; &#xDFFF; A');
+    expect(stripMarkdownToPlainText('今天吃了 ![午餐](lifemanager-file://media/photo_(1).png) 真香')).toBe(
+      '今天吃了 [图片：午餐] 真香',
+    );
   });
 
   it('RC-04 & RC-13: renders nested blockquotes with headings, images, tables, and hr, and marks >=4-col tables dense', () => {

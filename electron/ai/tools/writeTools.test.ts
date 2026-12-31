@@ -6,6 +6,7 @@ import { migrateLegacyTaskLogsToRecords } from '../../../src/services/progressRe
 import { resolveTasksForDateRange } from '../../../src/services/recurringTasks';
 import { mergeSettings } from '../../../src/shared/settings';
 import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
+import { executeAgentUndoToken } from './agentUndo';
 import { createWriteTools } from './writeTools';
 
 const NOW_ISO = '2026-12-11T10:00:00.000Z';
@@ -4066,6 +4067,466 @@ describe('writeTools', () => {
         autoCtx,
       );
       expect(busyRes).toMatchObject({ kind: 'blocked', code: 'conflict', recoverable: true });
+
+      // Round 2: reflectionLetter.generate_or_save blocks explicit { ok: false } instead of saving fallback boilerplate
+      const failTools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+        generateReflectionLetter: async () => ({
+          ok: false,
+          error: { message: '模型接口返回异常' },
+        }),
+      });
+      const failRlTool = failTools.find((t) => t.definition.name === 'reflectionLetter.generate_or_save')!;
+      const failRes = await failRlTool.execute(
+        { weekStart: '2026-12-07', weekEnd: '2026-12-13' },
+        autoCtx,
+      );
+      expect(failRes).toMatchObject({
+        kind: 'blocked',
+        code: 'error',
+        message: '模型接口返回异常',
+        recoverable: true,
+      });
+      expect(liveDb.reflectionLetters).toHaveLength(0);
+    });
+
+    it('Round 2 domain guards: rounds decimal habit check-ins, rejects bare monthly frequency, validates task mode transitions & progress bounds, and uses course semester totalWeeks', async () => {
+      const liveDb = createSeedSnapshot();
+      liveDb.habits = [
+        {
+          id: 'h-decimal',
+          title: '每日喝水',
+          type: 'count',
+          goal: 1.6,
+          unit: 'L',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+      liveDb.habitRecords = [
+        {
+          id: 'hr-decimal',
+          habitId: 'h-decimal',
+          date: '2026-12-11',
+          value: 1.4,
+          completed: false,
+          createdAt: '2026-12-11T08:00:00.000Z',
+          updatedAt: '2026-12-11T08:00:00.000Z',
+        },
+      ];
+      liveDb.semesters = [
+        {
+          id: 'sem-cur',
+          name: '2026秋',
+          startDate: '2026-09-01',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-20T00:00:00.000Z',
+        },
+        {
+          id: 'sem-old',
+          name: '2026春',
+          startDate: '2026-02-20',
+          totalWeeks: 20,
+          isCurrent: false,
+          createdAt: '2026-02-01T00:00:00.000Z',
+          updatedAt: '2026-02-01T00:00:00.000Z',
+        },
+      ];
+      liveDb.courses = [
+        {
+          id: 'course-old-sem',
+          name: '数据结构',
+          color: '#10b981',
+          semesterId: 'sem-old',
+          schedule: [{ id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', startWeek: 1, endWeek: 20, weekType: 'all' }],
+          createdAt: '2026-02-01T00:00:00.000Z',
+          updatedAt: '2026-02-01T00:00:00.000Z',
+        },
+      ];
+      liveDb.tasks = [
+        {
+          id: 't-prog-time',
+          title: '听写训练',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-12-01',
+          planDate: '2026-12-01',
+          timeSpent: 120,
+          progressConfig: { type: 'time', total: 300, unit: '分钟', currentCount: 120, logs: [] },
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 't-range',
+          title: '跨天项目',
+          status: 'todo',
+          dateMode: 'range',
+          startDate: '2026-12-10',
+          endDate: '2026-12-15',
+          planDate: '2026-12-10',
+          timeSpent: 0,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+      const mutateDB = async <T,>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => {
+        const draft = structuredClone(liveDb);
+        const { result } = mutator(draft);
+        Object.assign(liveDb, draft);
+        return result;
+      };
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+      });
+      const autoCtx: AgentToolContext = {
+        runId: 'run-r2',
+        sessionId: 'sess-r2',
+        nowIso: NOW_ISO,
+        userInput: 'Round 2 领域工具测试',
+        autoLowRiskWrites: true,
+        allowWellnessWrites: true,
+        approvedToolCallIds: new Set(['call-r2']),
+        currentToolCallId: 'call-r2',
+      };
+
+      const checkInTool = tools.find((t) => t.definition.name === 'habit.checkIn')!;
+      const decRes = await checkInTool.execute(
+        { habitId: 'h-decimal', date: '2026-12-11', value: 0.2, mode: 'increment' },
+        autoCtx,
+      );
+      expect(decRes.kind).toBe('ok');
+      expect(liveDb.habitRecords?.[0]).toMatchObject({ value: 1.6, completed: true });
+
+      const habitCreateTool = tools.find((t) => t.definition.name === 'habit.create')!;
+      expect(habitCreateTool.validateArgs?.({ title: '月结', frequency: 'monthly' })).toMatchObject({ ok: false });
+
+      const taskUpdateTool = tools.find((t) => t.definition.name === 'task.updateFields')!;
+      expect(
+        taskUpdateTool.validateArgs?.({
+          taskId: 't-prog-time',
+          changes: { progressConfig: { type: 'count', total: 1e300, unit: '章' } },
+        }),
+      ).toMatchObject({ ok: false });
+
+      const invalidRecurring = await taskUpdateTool.execute(
+        { taskId: 't-range', changes: { dateMode: 'recurring' } },
+        autoCtx,
+      );
+      expect(invalidRecurring).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const clearedRangeEnd = await taskUpdateTool.execute(
+        { taskId: 't-range', changes: { endDate: null } },
+        autoCtx,
+      );
+      expect(clearedRangeEnd).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const unitSwitchRes = await taskUpdateTool.execute(
+        {
+          taskId: 't-prog-time',
+          changes: { progressConfig: { type: 'count', total: 10, unit: '章' } },
+        },
+        autoCtx,
+      );
+      expect(unitSwitchRes.kind).toBe('ok');
+      const updatedProg = liveDb.tasks.find((t) => t.id === 't-prog-time')!;
+      expect(updatedProg.progressConfig?.currentCount).toBe(0);
+      expect(updatedProg.status).not.toBe('completed');
+
+      const courseUpsertTool = tools.find((t) => t.definition.name === 'course.upsert')!;
+      const courseRes = await courseUpsertTool.execute(
+        {
+          courseId: 'course-old-sem',
+          name: '数据结构',
+          schedule: [{ dayOfWeek: 1, startTime: '08:00', endTime: '09:40', startWeek: 18, weekType: 'all' }],
+        },
+        autoCtx,
+      );
+      expect(courseRes.kind).toBe('ok');
+      expect(liveDb.courses?.find((c) => c.id === 'course-old-sem')?.schedule[0]?.endWeek).toBe(20);
+    });
+
+    it('Round 4: covers water.setAmount overwrite/new-day undo parity, reflectionLetter local-read privacy guard, semester.upsert demoted-current OCC, and focusLog schema parity', async () => {
+      const liveDb = createSeedSnapshot();
+      liveDb.waterRecords = [
+        {
+          id: 'water-2026-12-11',
+          date: '2026-12-11',
+          amount: 500,
+          goal: 2000,
+          goalUpdatedAt: '2026-12-11T09:00:00.000Z',
+          intakes: [
+            {
+              intakeId: 'intake-existing',
+              amount: 500,
+              time: '09:00',
+              createdAt: '2026-12-11T09:00:00.000Z',
+              updatedAt: '2026-12-11T09:00:00.000Z',
+            },
+          ],
+          createdAt: '2026-12-11T09:00:00.000Z',
+          updatedAt: '2026-12-11T09:00:00.000Z',
+        },
+      ];
+      liveDb.semesters = [
+        {
+          id: 'sem-cur',
+          name: '2026秋季',
+          startDate: '2026-09-01',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '2026-09-01T00:00:00.000Z',
+          updatedAt: '2026-09-01T00:00:00.000Z',
+        },
+        {
+          id: 'sem-other',
+          name: '2027春季',
+          startDate: '2027-02-20',
+          totalWeeks: 16,
+          isCurrent: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+
+      const mutateDB = async <T,>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => {
+        const draft = structuredClone(liveDb);
+        const { result } = mutator(draft);
+        Object.assign(liveDb, draft);
+        return result;
+      };
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+      });
+      const findTool = (name: string) => tools.find((t) => t.definition.name === name)!;
+
+      // 1. focusLog.create schema omits scope while focusLog.replace retains scope
+      const createProps = (findTool('focusLog.create').definition.parameters.properties ?? {}) as Record<string, unknown>;
+      const replaceProps = (findTool('focusLog.replace').definition.parameters.properties ?? {}) as Record<string, unknown>;
+      expect(createProps).not.toHaveProperty('scope');
+      expect(replaceProps).toHaveProperty('scope');
+
+      // 2. water.setAmount overwriting an existing intakeId requires approval and restores original amount/time on undo
+      const unapprovedOverwrite = await findTool('water.setAmount').execute(
+        { date: '2026-12-11', intakeId: 'intake-existing', amount: 800, time: '10:30' },
+        {
+          runId: 'run-r4-water',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '改一下那次饮水记录',
+          autoLowRiskWrites: true,
+          currentToolCallId: 'call-water-ow',
+        },
+      );
+      expect(unapprovedOverwrite.kind).toBe('needs_approval');
+      if (unapprovedOverwrite.kind === 'needs_approval') {
+        expect(unapprovedOverwrite.draft.expectedVersions).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ collection: 'waterRecords', entityId: 'water-2026-12-11', date: '2026-12-11' }),
+          ]),
+        );
+      }
+
+      const approvedOverwrite = await findTool('water.setAmount').execute(
+        { date: '2026-12-11', intakeId: 'intake-existing', amount: 800, time: '10:30' },
+        {
+          runId: 'run-r4-water',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '改一下那次饮水记录',
+          autoLowRiskWrites: true,
+          bypassHitlWithSnapshot: true,
+          currentToolCallId: 'call-water-ow-ok',
+        },
+      );
+      expect(approvedOverwrite.kind).toBe('ok');
+      expect(liveDb.waterRecords?.[0]?.intakes).toHaveLength(1);
+      expect(liveDb.waterRecords?.[0]?.amount).toBe(800);
+      expect(liveDb.waterRecords?.[0]?.intakes?.[0]?.amount).toBe(800);
+      if (approvedOverwrite.kind === 'ok') {
+        expect(approvedOverwrite.undoToken).toBeTruthy();
+        const undoRes = await executeAgentUndoToken(
+          { undoToken: approvedOverwrite.undoToken! },
+          { mutateDB, now: () => '2026-12-11T10:05:00.000Z' },
+        );
+        expect(undoRes.ok).toBe(true);
+        expect(liveDb.waterRecords?.[0]?.amount).toBe(500);
+        expect(liveDb.waterRecords?.[0]?.intakes?.[0]).toMatchObject({
+          intakeId: 'intake-existing',
+          amount: 500,
+          time: '09:00',
+        });
+      }
+
+      // 3. water.setAmount on a brand-new day removes the created DailyWater record cleanly on undo (no orphan)
+      const newDayRes = await findTool('water.setAmount').execute(
+        { date: '2026-12-12', amount: 300, time: '08:00' },
+        {
+          runId: 'run-r4-water',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '明天早上喝水 300ml',
+          autoLowRiskWrites: true,
+          currentToolCallId: 'call-water-newday',
+        },
+      );
+      expect(newDayRes.kind).toBe('ok');
+      expect(liveDb.waterRecords?.some((w) => w.date === '2026-12-12')).toBe(true);
+      if (newDayRes.kind === 'ok') {
+        const undoNewDay = await executeAgentUndoToken(
+          { undoToken: newDayRes.undoToken! },
+          { mutateDB, now: () => '2026-12-11T10:06:00.000Z' },
+        );
+        expect(undoNewDay.ok).toBe(true);
+        expect(liveDb.waterRecords?.some((w) => w.date === '2026-12-12' && !w.deletedAt)).toBe(false);
+      }
+
+      // 4. reflectionLetter.generate_or_save (auto-generate mode) enforces allowLocalRecordsRead & outboundPolicy='local-only'
+      liveDb.settings = mergeSettings({ ai: { allowLocalRecordsRead: false } });
+      const blockedNoRead = await findTool('reflectionLetter.generate_or_save').execute(
+        { weekStart: '2026-12-07' },
+        {
+          runId: 'run-r4-letter',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '生成本周回顾信',
+          autoLowRiskWrites: true,
+          bypassHitlWithSnapshot: true,
+          currentToolCallId: 'call-letter-1',
+        },
+      );
+      expect(blockedNoRead).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+      liveDb.settings = mergeSettings({ ai: { allowLocalRecordsRead: true, outboundPolicy: 'local-only' } });
+      const blockedLocalOnly = await findTool('reflectionLetter.generate_or_save').execute(
+        { weekStart: '2026-12-07' },
+        {
+          runId: 'run-r4-letter',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '生成本周回顾信',
+          autoLowRiskWrites: true,
+          bypassHitlWithSnapshot: true,
+          currentToolCallId: 'call-letter-2',
+        },
+      );
+      expect(blockedLocalOnly).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+      // 5. semester.upsert promoting an existing semester captures demoted active semester as side_effect in expectedVersions
+      //    and still blocks tampering the primary target to overwrite the demoted active semester
+      liveDb.settings = mergeSettings({});
+      const promotePending = await findTool('semester.upsert').execute(
+        { semesterId: 'sem-other', name: '2027春季', startDate: '2027-02-20', totalWeeks: 16, isCurrent: true },
+        {
+          runId: 'run-r4-sem',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '把2027春季设为当前学期',
+          autoLowRiskWrites: false,
+          currentToolCallId: 'call-sem-1',
+        },
+      );
+      expect(promotePending.kind).toBe('needs_approval');
+      if (promotePending.kind === 'needs_approval') {
+        expect(promotePending.draft.expectedVersions).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ collection: 'semesters', entityId: 'sem-other' }),
+            expect.objectContaining({ collection: 'semesters', entityId: 'sem-cur', role: 'side_effect' }),
+          ]),
+        );
+        const swappedToDemoted = await findTool('semester.upsert').execute(
+          { semesterId: 'sem-cur', name: '篡改原当前学期', startDate: '2026-09-07', totalWeeks: 16, isCurrent: true },
+          {
+            runId: 'run-r4-sem',
+            sessionId: 'sess-r4',
+            nowIso: NOW_ISO,
+            userInput: '把2027春季设为当前学期',
+            autoLowRiskWrites: false,
+            currentToolCallId: 'call-sem-1',
+            approvedToolCallIds: new Set(['call-sem-1']),
+          },
+        );
+        expect(swappedToDemoted).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+      }
+
+      // 6. semester.upsert matched by name then modified on resume to drop versionRefs -> blocked as version_conflict,
+      //    while side_effect-only drop (new semester unchecking isCurrent) still succeeds
+      const nameMatchedPending = await findTool('semester.upsert').execute(
+        { name: '2027春季', startDate: '2027-02-20', totalWeeks: 18, isCurrent: false },
+        {
+          runId: 'run-r4-sem-swap-empty',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '修改2027春季周数',
+          autoLowRiskWrites: false,
+          currentToolCallId: 'call-sem-name-match',
+        },
+      );
+      expect(nameMatchedPending.kind).toBe('needs_approval');
+      if (nameMatchedPending.kind === 'needs_approval') {
+        expect(nameMatchedPending.draft.expectedVersions).toEqual([
+          expect.objectContaining({ collection: 'semesters', entityId: 'sem-other' }),
+        ]);
+        const droppedToCreatePath = await findTool('semester.upsert').execute(
+          { name: '2027春季新版', startDate: '2028-09-01', totalWeeks: 18, isCurrent: false },
+          {
+            runId: 'run-r4-sem-swap-empty',
+            sessionId: 'sess-r4',
+            nowIso: NOW_ISO,
+            userInput: '修改2027春季周数',
+            autoLowRiskWrites: false,
+            currentToolCallId: 'call-sem-name-match',
+            approvedToolCallIds: new Set(['call-sem-name-match']),
+          },
+        );
+        expect(droppedToCreatePath).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+        expect(liveDb.semesters?.some((s) => s.name === '2027春季新版')).toBe(false);
+      }
+
+      const createCurrentPending = await findTool('semester.upsert').execute(
+        { name: '2028春季', startDate: '2028-02-20', totalWeeks: 16, isCurrent: true },
+        {
+          runId: 'run-r4-sem-sideeffect-drop',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '新建2028春季并设为当前学期',
+          autoLowRiskWrites: false,
+          currentToolCallId: 'call-sem-sideeffect-drop',
+        },
+      );
+      expect(createCurrentPending.kind).toBe('needs_approval');
+      if (createCurrentPending.kind === 'needs_approval') {
+        expect(createCurrentPending.draft.expectedVersions).toEqual([
+          expect.objectContaining({ collection: 'semesters', entityId: 'sem-cur', role: 'side_effect' }),
+        ]);
+        const uncheckedCurrentOnResume = await findTool('semester.upsert').execute(
+          { name: '2028春季', startDate: '2028-02-20', totalWeeks: 16, isCurrent: false },
+          {
+            runId: 'run-r4-sem-sideeffect-drop',
+            sessionId: 'sess-r4',
+            nowIso: NOW_ISO,
+            userInput: '新建2028春季并设为当前学期',
+            autoLowRiskWrites: false,
+            currentToolCallId: 'call-sem-sideeffect-drop',
+            approvedToolCallIds: new Set(['call-sem-sideeffect-drop']),
+          },
+        );
+        expect(uncheckedCurrentOnResume.kind).toBe('ok');
+        expect(liveDb.semesters?.some((s) => s.name === '2028春季' && s.isCurrent === false)).toBe(true);
+      }
     });
   });
 });

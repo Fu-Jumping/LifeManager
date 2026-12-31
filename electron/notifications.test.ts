@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const notificationShow = vi.fn();
 const notificationOn = vi.fn();
+const notificationClose = vi.fn();
+const notificationRemoveAllListeners = vi.fn();
 const notificationClickHandlers: Array<() => void> = [];
 
 vi.mock('electron', () => {
@@ -21,6 +23,14 @@ vi.mock('electron', () => {
       show () {
         return notificationShow();
       }
+
+      close () {
+        return notificationClose();
+      }
+
+      removeAllListeners () {
+        return notificationRemoveAllListeners();
+      }
     },
   };
 
@@ -35,6 +45,8 @@ describe('notification manager', () => {
     vi.useFakeTimers();
     notificationShow.mockClear();
     notificationOn.mockClear();
+    notificationClose.mockClear();
+    notificationRemoveAllListeners.mockClear();
     notificationClickHandlers.length = 0;
   });
 
@@ -398,5 +410,67 @@ describe('notification manager', () => {
     const restartedManager = makeManager();
     restartedManager.tickDailySummaryReminder();
     expect(notificationShow).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores late clicks and ticks after dispose, removes listeners on dispose, and catches getSettings() errors', async () => {
+    const { createNotificationManager } = await import('./notifications');
+    const openPage = vi.fn();
+    let shouldThrowSettings = false;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const manager = createNotificationManager({
+        getSettings: () => {
+          if (shouldThrowSettings) {
+            throw new Error('DB already closed');
+          }
+          return {
+            notifications: {
+              dailySummary: { enabled: true, time: '21:00' },
+              focusReminder: { enabled: true, interval: 120 },
+            },
+          };
+        },
+        openPage,
+        now: () => new Date('2026-03-22T21:00:00'),
+      });
+
+      // Throwing getSettings() must not crash timer tick or focus sync
+      shouldThrowSettings = true;
+      expect(() => manager.tickDailySummaryReminder()).not.toThrow();
+      expect(() =>
+        manager.syncFocusSessionSnapshot({
+          status: 'running',
+          startedAtMs: 1_000,
+          elapsedMs: 120 * 60_000,
+        }),
+      ).not.toThrow();
+      expect(notificationShow).toHaveBeenCalledTimes(0);
+
+      // Show a notification, then dispose before the OS click fires
+      shouldThrowSettings = false;
+      manager.tickDailySummaryReminder();
+      expect(notificationShow).toHaveBeenCalledTimes(1);
+      expect(notificationClickHandlers).toHaveLength(1);
+
+      manager.dispose();
+      expect(notificationRemoveAllListeners).toHaveBeenCalledTimes(1);
+      expect(notificationClose).toHaveBeenCalledTimes(1);
+
+      // Late OS click callback after dispose must NOT invoke openPage
+      notificationClickHandlers[0]?.();
+      expect(openPage).not.toHaveBeenCalled();
+
+      // Post-dispose scheduler/sync calls are no-ops
+      manager.startDailySummaryScheduler();
+      manager.syncFocusSessionSnapshot({
+        status: 'running',
+        startedAtMs: 1_000,
+        elapsedMs: 120 * 60_000,
+      });
+      expect(notificationShow).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

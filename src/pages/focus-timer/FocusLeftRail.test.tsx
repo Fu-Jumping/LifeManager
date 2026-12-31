@@ -87,6 +87,25 @@ describe('FocusLeftRail 快速输入（原型 24098-24100）', () => {
     expect(input.value).toBe('拼音输入');
   });
 
+  it('quick-creates a task on Enter while running without hijacking the active focus selection', async () => {
+    saveTask.mockClear();
+    const setSelection = vi.fn();
+    const onToast = vi.fn();
+    const refreshTargets = vi.fn(async () => void 0);
+    renderRail({ hasStarted: true, setSelection, onToast, refreshTargets });
+
+    const input = screen.getByTestId('focus-quick-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '顺手记个待办' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await vi.waitFor(() => {
+      expect(saveTask).toHaveBeenCalledWith(expect.objectContaining({ title: '顺手记个待办' }));
+      expect(refreshTargets).toHaveBeenCalled();
+    });
+    expect(setSelection).not.toHaveBeenCalled();
+    expect(onToast).toHaveBeenCalledWith('已添加今日任务');
+  });
+
   it('目标二段页签切换触发 setActiveTab', () => {
     const actions = createActions();
     renderRail({ actions });
@@ -169,5 +188,69 @@ describe('useFocusRecentResizer 最近记录分隔线（原型 7929-7944）', ()
 
     fireEvent.dblClick(resizer);
     expect(getByTestId('height')).toHaveTextContent('196');
+  });
+
+  it('损坏的非数字缓存值会在初始化与拖动后自愈并落盘', () => {
+    localStorage.setItem('focusRecentSectionHeight', 'not-a-number');
+
+    const Probe: React.FC = () => {
+      const { height, resizerProps } = useFocusRecentResizer();
+      return (
+        <div>
+          <span data-testid="height">{height}</span>
+          <div data-testid="resizer" {...resizerProps} />
+        </div>
+      );
+    };
+
+    const { getByTestId } = render(<Probe />);
+    expect(getByTestId('height')).toHaveTextContent('196');
+    expect(localStorage.getItem('focusRecentSectionHeight')).toBe('196');
+
+    const resizer = getByTestId('resizer');
+    fireEvent.pointerDown(resizer, { clientY: 220 });
+    fireEvent.pointerMove(window, { clientY: 180 });
+    fireEvent.pointerUp(window);
+
+    expect(getByTestId('height')).toHaveTextContent('236');
+    expect(localStorage.getItem('focusRecentSectionHeight')).toBe('236');
+  });
+
+  it('窗口失焦结束拖动、右键按下不触发拖动，且 localStorage 读取异常时安全回退默认高度', () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage blocked');
+    });
+
+    const Probe: React.FC = () => {
+      const { height, resizerProps } = useFocusRecentResizer();
+      return (
+        <div>
+          <span data-testid="height">{height}</span>
+          <div data-testid="resizer" {...resizerProps} />
+        </div>
+      );
+    };
+
+    try {
+      const { getByTestId } = render(<Probe />);
+      expect(getByTestId('height')).toHaveTextContent('196');
+
+      const resizer = getByTestId('resizer');
+      // 右键按下不得启动拖动
+      fireEvent.pointerDown(resizer, { clientY: 220, button: 2 });
+      fireEvent.pointerMove(window, { clientY: 160 });
+      expect(getByTestId('height')).toHaveTextContent('196');
+
+      // 主键拖动中途窗口 blur 必须立刻结束拖动，后续 pointerMove 不再改高度
+      fireEvent.pointerDown(resizer, { clientY: 220, button: 0 });
+      fireEvent.pointerMove(window, { clientY: 190 });
+      expect(getByTestId('height')).toHaveTextContent('226');
+
+      fireEvent.blur(window);
+      fireEvent.pointerMove(window, { clientY: 140 });
+      expect(getByTestId('height')).toHaveTextContent('226');
+    } finally {
+      getItemSpy.mockRestore();
+    }
   });
 });

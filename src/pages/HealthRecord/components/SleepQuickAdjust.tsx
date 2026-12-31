@@ -24,7 +24,7 @@ export interface SleepQuickAdjustPatch {
   bedTime: string;
   wakeTime: string;
   sleepLatencyMinutes: number;
-  nightAwakenings: number;
+  nightAwakenings?: number;
   duration: number;
 }
 
@@ -99,7 +99,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   const [bedMinutes, setBedMinutes] = useState(() => toTrackMinutes(record.bedTime));
   const [wakeMinutes, setWakeMinutes] = useState(() => toTrackMinutes(record.wakeTime));
   const [latency, setLatency] = useState(() => resolveRoundedLatency(record.sleepLatencyMinutes));
-  const [awakenings, setAwakenings] = useState(() => record.nightAwakenings ?? 0);
+  const [awakenings, setAwakenings] = useState<number | undefined>(() => record.nightAwakenings);
   const [chipEditor, setChipEditor] = useState<SleepChipEditorKind>(null);
   const [chipDraft, setChipDraft] = useState('');
   const [chipError, setChipError] = useState<string | null>(null);
@@ -129,8 +129,8 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     setBedMinutes(nextBed);
     setWakeMinutes(nextWake);
     setLatency(nextLatency);
-    setAwakenings(record.nightAwakenings ?? 0);
-    latestRef.current = { bed: nextBed, wake: nextWake, latency: nextLatency, awakenings: record.nightAwakenings ?? 0 };
+    setAwakenings(record.nightAwakenings);
+    latestRef.current = { bed: nextBed, wake: nextWake, latency: nextLatency, awakenings: record.nightAwakenings };
   }, [chipEditor, dragging, record.bedTime, record.nightAwakenings, record.sleepLatencyMinutes, record.wakeTime]);
 
   const activeBedTime = isOutOfTrack ? record.bedTime : minToHm(bedMinutes);
@@ -162,7 +162,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
       bedTime,
       wakeTime,
       sleepLatencyMinutes: next.latency,
-      nightAwakenings: nextAwakenings ?? awakenings,
+      nightAwakenings: nextAwakenings !== undefined ? nextAwakenings : awakenings,
       duration: nextDuration,
     });
   }, [awakenings, isOutOfTrack, onCommit, record]);
@@ -349,11 +349,12 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
 
   const cycleAwakenings = () => {
     const current = latestRef.current;
-    if (current.awakenings > 4) {
+    const baseAwakenings = current.awakenings ?? 0;
+    if (baseAwakenings > 4) {
       toast?.showToast('夜醒次数超过 4 次，请点击「完整编辑」调整');
       return;
     }
-    const next = current.awakenings >= 4 ? 0 : current.awakenings + 1;
+    const next = baseAwakenings >= 4 ? 0 : baseAwakenings + 1;
     latestRef.current = { ...current, awakenings: next };
     setAwakenings(next);
     commitValues({ bed: current.bed, wake: current.wake, latency: current.latency }, next);
@@ -509,12 +510,12 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
         {renderChipSlot('latency', `入睡耗时 ${latency}m`, 'sleep-latency-chip')}
         <button
           type="button"
-          className={`chip sleep-awake-chip${awakenings >= 2 ? ' is-warn' : ''}`}
+          className={`chip sleep-awake-chip${(awakenings ?? 0) >= 2 ? ' is-warn' : ''}`}
           data-testid="sleep-awakenings-chip"
           title="点击切换夜醒次数"
           onClick={cycleAwakenings}
         >
-          夜醒 {awakenings} 次
+          夜醒 {awakenings ?? 0} 次
         </button>
       </div>
 

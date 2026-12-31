@@ -12,6 +12,7 @@ import {
   localMediaSourceToFilePath,
   type LocalMediaResolveOptions,
 } from '../../utils/urlUtils';
+import { stripYamlFrontmatter } from '../../utils/markdownPlainText';
 import './notes-export-print.css';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
@@ -82,7 +83,7 @@ const hasPaintedExportContent = (container: HTMLElement | null): boolean => {
 };
 
 const markdownStartsWithH1 = (rawMarkdown: string): boolean => {
-  const withoutFm = rawMarkdown.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '');
+  const withoutFm = stripYamlFrontmatter(rawMarkdown);
   return /^#[ \t]+\S/.test(withoutFm.trimStart());
 };
 
@@ -160,6 +161,7 @@ const NotesExportApp: React.FC = () => {
     let disposed = false;
 
     const loadNote = async () => {
+      setIsRendererReady(false);
       if (!filePath) {
         if (disposed) return;
         setStatus('error');
@@ -228,11 +230,8 @@ const NotesExportApp: React.FC = () => {
   useEffect(() => {
     if (status !== 'ready') {
       setIsRendererReady(false);
-      return;
     }
-
-    setIsRendererReady(false);
-  }, [markdown, status]);
+  }, [status]);
 
   useEffect(() => {
     const docEl = document.documentElement;
@@ -342,9 +341,11 @@ const NotesExportApp: React.FC = () => {
       if (cancelled) return;
       observer?.disconnect();
       observer = null;
-      if (hasPaintedExportContent(contentContainerRef.current)) {
+      const containerEl = contentContainerRef.current;
+      const isStillPlaceholder = Boolean(containerEl?.querySelector('[data-export-loading-placeholder="true"]'));
+      if (hasPaintedExportContent(containerEl)) {
         scheduleNotify();
-      } else if ((contentContainerRef.current?.textContent ?? '').trim().length > 0) {
+      } else if (!isStillPlaceholder && (containerEl?.textContent ?? '').trim().length > 0) {
         scheduleNotify();
       } else {
         window.notesExportInternal?.notifyError?.('笔记内容渲染为空，已取消导出空白 PDF');

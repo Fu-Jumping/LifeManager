@@ -5672,5 +5672,420 @@ describe('agentLoop', () => {
       expect(fastCancelRes.usageSummary.completionTokens).toBe(18);
       expect(fastCancelRes.usageSummary.steps).toBe(1);
     });
+
+    it('preserves committed undoTokens on resume catch, carries baseDurationMs on second pause, and merges fast-path length-truncation repair prompt', async () => {
+      // 1. Fast-path length truncation retry merges repair prompt into trailing user message (no adjacent user roles)
+      const fastCapturedMessages: AgentMessage[][] = [];
+      let fastCall = 0;
+      const fastMergeRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-fast-len-merge', input: '你好' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([]),
+          registry: createTestRegistry(async (req) => {
+            fastCapturedMessages.push(req.messages);
+            fastCall += 1;
+            if (fastCall === 1) {
+              return {
+                surface: 'chat-completions',
+                message: 'empty-len',
+                text: '',
+                toolCalls: [],
+                finishReason: 'length',
+              };
+            }
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '你好，我在的！',
+              toolCalls: [],
+              finishReason: 'stop',
+            };
+          }),
+        },
+      );
+      expect(fastMergeRes.ok).toBe(true);
+      expect(fastCapturedMessages).toHaveLength(2);
+      const retryMessages = fastCapturedMessages[1]!;
+      for (let i = 1; i < retryMessages.length; i += 1) {
+        expect(retryMessages[i - 1]!.role === 'user' && retryMessages[i]!.role === 'user').toBe(false);
+      }
+
+      // 2. Resume catch after committed Tier B write preserves workingTrace with undoToken
+      const db = new Database(':memory:');
+      ensureSchema(db);
+      const pendingRunRepo = createAgentPendingRunRepository(db);
+      try {
+        const toolBus = createMockToolBus([CREATE_TASK_TOOL]);
+        const pause1 = await runAgentLoop(
+          createBaseInput({ runId: 'run-resume-catch-undo', input: '帮我新建一个复习任务' }),
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            getSerializableExtraToolDomains: () => ['notes'],
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'call',
+              text: '',
+              toolCalls: [{ id: 'tc-commit-1', name: 'create_task', argumentsRaw: '{"title":"整理高数笔记"}' }],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(pause1.status).toBe('awaiting_approval');
+
+        const crashedResume = await resumeAgentLoop(
+          {
+            runId: 'run-resume-catch-undo',
+            approvedToolCallIds: ['tc-commit-1'],
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            nowIso: '2026-12-11T09:31:00+08:00',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            restoreExtraToolDomains: () => {
+              throw new Error('extra domain restore failed');
+            },
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'unreachable',
+              text: '',
+              toolCalls: [],
+              finishReason: 'stop',
+            })),
+          },
+        );
+        expect(crashedResume.ok).toBe(false);
+        expect(crashedResume.committedMutations).toBe(true);
+        expect(crashedResume.toolTrace).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              toolCallId: 'tc-commit-1',
+              status: 'succeeded',
+              undoToken: 'undo_tc-commit-1',
+            }),
+          ]),
+        );
+
+        // 3. Second Tier B pause preserves baseDurationMs in saved checkpoint usageSummary
+        const pauseFirst = await runAgentLoop(
+          createBaseInput({ runId: 'run-second-pause-dur', input: '帮我连续新建两个任务' }),
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'call-1',
+              text: '',
+              toolCalls: [{ id: 'tc-p1', name: 'create_task', argumentsRaw: '{"title":"任务一"}' }],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(pauseFirst.status).toBe('awaiting_approval');
+
+        const storedFirst = pendingRunRepo.getPendingRun('run-second-pause-dur')!;
+        const parsedFirst = JSON.parse(storedFirst.stateJson) as { usageSummary: { durationMs: number } };
+        parsedFirst.usageSummary.durationMs = 5000;
+        pendingRunRepo.savePendingRun({
+          ...storedFirst,
+          stateJson: JSON.stringify(parsedFirst),
+        });
+
+        const pauseSecond = await resumeAgentLoop(
+          {
+            runId: 'run-second-pause-dur',
+            approvedToolCallIds: ['tc-p1'],
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            nowIso: '2026-12-11T09:31:00+08:00',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'call-2',
+              text: '',
+              toolCalls: [{ id: 'tc-p2', name: 'create_task', argumentsRaw: '{"title":"任务二"}' }],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(pauseSecond.status).toBe('awaiting_approval');
+        const storedSecond = pendingRunRepo.getPendingRun('run-second-pause-dur')!;
+        const parsedSecond = JSON.parse(storedSecond.stateJson) as { usageSummary: { durationMs: number } };
+        expect(parsedSecond.usageSummary.durationMs).toBeGreaterThanOrEqual(5000);
+      } finally {
+        db.close();
+      }
+    });
+
+    it('preserves committedMutations and undoToken when a multi-draft resume batch throws after draft #1 commits', async () => {
+      const db = new Database(':memory:');
+      ensureSchema(db);
+      const pendingRunRepo = createAgentPendingRunRepository(db);
+      try {
+        const toolBus = createMockToolBus([CREATE_TASK_TOOL]);
+        const paused = await runAgentLoop(
+          createBaseInput({ runId: 'run-partial-batch-throw', input: '帮我新建两条待办' }),
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'two-calls',
+              text: '',
+              toolCalls: [
+                { id: 'tc-batch-1', name: 'create_task', argumentsRaw: '{"title":"待办一"}' },
+                { id: 'tc-batch-2', name: 'create_task', argumentsRaw: '{"title":"待办二"}' },
+              ],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(paused.status).toBe('awaiting_approval');
+
+        const throwingModifiedArgs: Record<string, Record<string, unknown>> = {};
+        let getterReadCount = 0;
+        Object.defineProperty(throwingModifiedArgs, 'tc-batch-2', {
+          enumerable: true,
+          get() {
+            getterReadCount += 1;
+            // 第 1 次读取来自 isPlainJsonSerializable，第 2 次来自 hasForbiddenIdentityArgModification，
+            // 第 3 次发生在 tc-batch-1 提交后批内执行 tc-batch-2 时
+            if (getterReadCount > 2) {
+              throw new Error('unexpected mid-batch failure');
+            }
+            return {};
+          },
+        });
+
+        const res = await resumeAgentLoop(
+          {
+            runId: 'run-partial-batch-throw',
+            approvedToolCallIds: ['tc-batch-1', 'tc-batch-2'],
+            modifiedArgsByToolCallId: throwingModifiedArgs,
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            nowIso: '2026-12-11T09:35:00+08:00',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'unreachable',
+              text: '',
+              toolCalls: [],
+              finishReason: 'stop',
+            })),
+          },
+        );
+
+        expect(res.ok).toBe(false);
+        expect(res.committedMutations).toBe(true);
+        expect(res.toolTrace).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              toolCallId: 'tc-batch-1',
+              status: 'succeeded',
+              undoToken: 'undo_tc-batch-1',
+            }),
+          ]),
+        );
+        expect(pendingRunRepo.getPendingRun('run-partial-batch-throw')?.status).not.toBe('awaiting_approval');
+      } finally {
+        db.close();
+      }
+    });
+
+    it('guards responseGuards write/delete detection against 特别/别忘/不要放香菜, strips stray </ds_safety> and cross-chunk blank-line backticks, and preserves extraContent on split settings calls', async () => {
+      const { createProviderSafetyTagStreamFilter, hasExplicitDeleteRequest } = await import('./responseGuards');
+      const { normalizeBatchToolCalls } = await import('./toolMessageFormatting');
+
+      expect(hasExplicitWriteRequest('帮我记一下今天特别累')).toBe(true);
+      expect(hasExplicitDeleteRequest('帮我把昨天特别重要的笔记删掉')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我新建一个待办提醒我明天别忘带伞')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我记住我不吃辣不要放香菜')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我建一个不存在的笔记')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我创建一个不动产清单任务')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我修改这个不清不楚的标题')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我记一下看不清的地方')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我记录一下不建议喝咖啡')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我修改级别记录')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我保存性别记录')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我修改识别记录')).toBe(true);
+      expect(hasExplicitWriteRequest('先别保存，我再想想')).toBe(false);
+      expect(hasExplicitDeleteRequest('千万别把昨晚 23:30-00:00 那段删掉')).toBe(false);
+      expect(hasExplicitDeleteRequest('那就先不删了')).toBe(false);
+
+      const streamSamples: Array<[string, string]> = [
+        ['正常回答</ds_safety>继续', '正常回答继续'],
+        ['`unclosed\n\n<ds_safety>hidden</ds_safety>visible', '`unclosed\n\nvisible'],
+        ['`unclosed\r\n\r\n<ds_safety>hidden</ds_safety>visible', '`unclosed\r\n\r\nvisible'],
+      ];
+      for (const [sample, expected] of streamSamples) {
+        const filter = createProviderSafetyTagStreamFilter();
+        let out = '';
+        for (const ch of sample) {
+          out += filter.push(ch);
+        }
+        out += filter.flush();
+        expect(out).toBe(expected);
+      }
+
+      const splitCalls = normalizeBatchToolCalls(
+        [
+          {
+            id: 'call-mixed',
+            name: 'settings.update_public',
+            argumentsRaw: JSON.stringify({
+              patch: {
+                interface: { colorModePref: 'dark' },
+                ai: { allowWellnessWrites: false },
+              },
+            }),
+            extraContent: { google: { thought_signature: 'sig-123' } },
+          },
+        ],
+        [],
+        0,
+      );
+      expect(splitCalls).toHaveLength(2);
+      expect(splitCalls[0]?.extraContent).toEqual({ google: { thought_signature: 'sig-123' } });
+      expect(splitCalls[1]?.extraContent).toEqual({ google: { thought_signature: 'sig-123' } });
+    });
+
+    it('rejects array modifiedArgs in hasForbiddenIdentityArgModification and bumps maxTokens after length-truncated tool call parseError', async () => {
+      const { hasForbiddenIdentityArgModification } = await import('./checkpointState');
+      const { THINKING_AGENT_STEP_MAX_TOKENS } = await import('../providers/openaiCompatible');
+
+      // 1. Array modifiedArgs must be rejected (never silently allowed past identity guard)
+      const sampleDraft: AgentPendingActionDraft = {
+        toolCallId: 'tc-id-guard',
+        toolName: 'task.updateFields',
+        label: '修改任务',
+        summary: '修改任务标题',
+        riskTier: 'tier_b',
+        args: { taskId: 't-1', title: '原标题' },
+        expectedVersions: [{ collection: 'tasks', entityId: 't-1', expectedUpdatedAt: '2026-12-11T09:00:00.000Z' }],
+        idempotencyKey: 'idem-id-guard',
+      };
+      expect(
+        hasForbiddenIdentityArgModification(
+          sampleDraft,
+          ['t-2'] as unknown as Record<string, unknown>,
+        ),
+      ).toBe(true);
+      expect(
+        hasForbiddenIdentityArgModification(
+          sampleDraft,
+          { taskId: 't-1', title: '新标题' },
+        ),
+      ).toBe(false);
+
+      // 2. Length-truncated tool call with parseError bumps step maxTokens on the repair retry
+      const seenMaxTokens: Array<number | undefined> = [];
+      let callCount = 0;
+      const toolBus = createMockToolBus([
+        {
+          definition: Object.freeze({
+            name: 'notes.create_note',
+            description: '创建笔记',
+            parameters: {
+              type: 'object',
+              properties: {
+                relativePath: { type: 'string' },
+                content: { type: 'string' },
+              },
+              required: ['relativePath', 'content'],
+            },
+          }),
+          riskTier: 'tier_a',
+          readOnly: false,
+          execute: async () => ({
+            kind: 'ok',
+            data: { created: true },
+            summary: '已创建笔记',
+          }),
+        },
+      ]);
+
+      const res = await runAgentLoop(
+        {
+          runId: 'run-trunc-bump',
+          sessionId: 'sess-trunc-bump',
+          assistantMessageId: 'asst-trunc-bump',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          input: '帮我新建一份笔记 a.md',
+          nowIso: '2026-12-11T10:00:00.000Z',
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry: createTestRegistry(async (req) => {
+            seenMaxTokens.push(req.maxTokens);
+            callCount += 1;
+            if (callCount === 1) {
+              return {
+                surface: 'chat-completions',
+                message: 'ok',
+                text: '',
+                finishReason: 'length',
+                toolCalls: [
+                  {
+                    id: 'tc-trunc-1',
+                    name: 'notes.create_note',
+                    argumentsRaw: '{"relativePath":"a.md","content":"半截内容',
+                    parseError: 'Unexpected end of JSON input',
+                  },
+                ],
+              };
+            }
+            if (callCount === 2) {
+              return {
+                surface: 'chat-completions',
+                message: 'ok',
+                text: '',
+                finishReason: 'tool_calls',
+                toolCalls: [
+                  {
+                    id: 'tc-trunc-2',
+                    name: 'notes.create_note',
+                    argumentsRaw: '{"relativePath":"a.md","content":"完整内容"}',
+                    argumentsParsed: { relativePath: 'a.md', content: '完整内容' },
+                  },
+                ],
+              };
+            }
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '已为你新建笔记 a.md。',
+              finishReason: 'stop',
+              toolCalls: [],
+            };
+          }),
+        },
+      );
+
+      expect(res.ok).toBe(true);
+      expect(seenMaxTokens.length).toBeGreaterThanOrEqual(2);
+      expect(seenMaxTokens[1]).toBeGreaterThanOrEqual(THINKING_AGENT_STEP_MAX_TOKENS);
+    });
   });
 });

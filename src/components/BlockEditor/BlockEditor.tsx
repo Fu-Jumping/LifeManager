@@ -3,8 +3,9 @@ import { v4 as uuidv4 } from 'uuid';
 import { parseMarkdown, serializeMarkdown } from '../../utils/markdownUtils';
 import type { Block, BlockType } from '../../utils/markdownUtils';
 import { getPlainTextLengthFromHtml, sanitizeBlockInlineHtml } from '../../utils/htmlSanitize';
-import { filePathToLifeManagerFileUrl } from '../../utils/urlUtils';
+import { filePathToCanonicalLifeManagerUrl, isSafeImageSrc } from '../../utils/urlUtils';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { resolveBlockIdAtDomBoundary } from './blockSelectionBoundary';
 import BlockItem from './BlockItem';
 import Toolbar from './Toolbar';
 import './BlockEditor.css';
@@ -106,6 +107,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const focusTimerRef = useRef<number | null>(null);
   const mergeFocusTimerRef = useRef<number | null>(null);
   const isAddingImageRef = useRef(false);
+  const mountedRef = useRef(true);
+  const externalValueVersionRef = useRef(0);
 
   const pushHistory = useCallback((nextBlocks: Block[], options?: { coalesceTyping?: boolean }) => {
     const now = Date.now();
@@ -155,10 +158,15 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     if (currentSerialized === value && blocksRef.current.length > 0) return;
 
     const parsed = parseMarkdown(value);
+    externalValueVersionRef.current += 1;
     blocksRef.current = parsed;
     setBlocks(parsed);
     setForceSyncVersion((v) => v + 1);
-    pushHistory(parsed);
+    historyRef.current = {
+      stack: [cloneBlocks(parsed)],
+      index: 0,
+      lastTypingTs: 0,
+    };
 
     // Reset stale focusedBlockId when external value rebuilds block UUIDs (MD-21 / TPL-08)
     setFocusedBlockId((prevId) => (
@@ -170,7 +178,9 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   }, [value, pushHistory]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       dragCleanupRef.current?.();
       if (selectionRafIdRef.current !== null) {
         cancelAnimationFrame(selectionRafIdRef.current);
@@ -720,11 +730,12 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     refreshActiveFormats();
   };
 
-  const toLifeManagerFileUrl = (filePath: string) => filePathToLifeManagerFileUrl(filePath);
+  const toLifeManagerFileUrl = (filePath: string) => filePathToCanonicalLifeManagerUrl(filePath);
 
   const handleAddImage = async () => {
-    if (isAddingImageRef.current) return;
+    if (isAddingImageRef.current || readOnly) return;
     isAddingImageRef.current = true;
+    const capturedSessionVersion = externalValueVersionRef.current;
     try {
       const liveBlocks = blocksRef.current;
       let targetId = focusedBlockId && liveBlocks.some((b) => b.id === focusedBlockId)
@@ -738,35 +749,73 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         }
       }
 
-      let urls: string[] = [];
+      let rawUrls: string[] = [];
 
       if (window.electronAPI?.selectMedia) {
         const res = await window.electronAPI.selectMedia({ kind: 'background', mode: 'files' });
+        if (!mountedRef.current || externalValueVersionRef.current !== capturedSessionVersion) {
+          return;
+        }
         if (res.canceled || res.filePaths.length === 0) {
           return;
         }
-        urls = res.filePaths.map(toLifeManagerFileUrl);
+        rawUrls = res.filePaths.map(toLifeManagerFileUrl);
       } else {
         const url = prompt('请输入图片链接：');
-        if (url) urls = [url];
+        if (!mountedRef.current || externalValueVersionRef.current !== capturedSessionVersion) {
+          return;
+        }
+        if (url && url.trim()) {
+          rawUrls = [url.trim()];
+        }
       }
 
+      const urls = rawUrls.filter((candidate) => isSafeImageSrc(candidate));
       if (urls.length === 0 || !targetId) return;
 
-      const firstUrl = urls[0]!;
-      const rest = urls.slice(1);
+      const latestBlocks = blocksRef.current;
+      const targetIndex = latestBlocks.findIndex((b) => b.id === targetId);
+      if (targetIndex < 0) return;
 
-      const currentBlock = blocksRef.current.find((b) => b.id === targetId);
-      // Omit hardcoded English alt="Image" (MD-20)
-      if (currentBlock && !currentBlock.content && currentBlock.type === 'p') {
-        updateBlock(targetId, { type: 'image', src: firstUrl, alt: '' });
+      const currentBlock = latestBlocks[targetIndex]!;
+      const nextBlocks = [...latestBlocks];
+      let lastInsertedId = targetId;
+
+      // Omit hardcoded English alt="Image" (MD-20) and commit multi-image insert atomically as one history entry.
+      if (!currentBlock.content && currentBlock.type === 'p') {
+        nextBlocks[targetIndex] = {
+          ...currentBlock,
+          type: 'image',
+          src: urls[0]!,
+          alt: '',
+        };
+        const tailBlocks: Block[] = urls.slice(1).map((u) => ({
+          id: uuidv4(),
+          type: 'image',
+          content: '',
+          src: u,
+          alt: '',
+        }));
+        if (tailBlocks.length > 0) {
+          nextBlocks.splice(targetIndex + 1, 0, ...tailBlocks);
+          lastInsertedId = tailBlocks[tailBlocks.length - 1]!.id;
+        }
       } else {
-        targetId = addBlock(targetId, 'image', '', { src: firstUrl, alt: '' });
+        const insertedBlocks: Block[] = urls.map((u) => ({
+          id: uuidv4(),
+          type: 'image',
+          content: '',
+          src: u,
+          alt: '',
+        }));
+        nextBlocks.splice(targetIndex + 1, 0, ...insertedBlocks);
+        lastInsertedId = insertedBlocks[insertedBlocks.length - 1]!.id;
       }
 
-      for (const u of rest) {
-        targetId = addBlock(targetId, 'image', '', { src: u, alt: '' });
-      }
+      commitBlocks(nextBlocks, { forceSync: true });
+      requestProgrammaticFocus(lastInsertedId, 'end');
+    } catch (error) {
+      console.error('Failed to add image in BlockEditor:', error);
     } finally {
       isAddingImageRef.current = false;
     }
@@ -917,12 +966,18 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     return endR;
   };
 
+  const resolveBlockIdAtBoundary = (
+    container: Node,
+    offset: number,
+    edge: 'start' | 'end',
+  ): string | null => resolveBlockIdAtDomBoundary(container, offset, edge, getBlockIdFromNode);
+
   const getCrossBlockSelectionInfo = () => {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
     const range = sel.getRangeAt(0);
-    const startId = getBlockIdFromNode(range.startContainer);
-    const endId = getBlockIdFromNode(range.endContainer);
+    const startId = resolveBlockIdAtBoundary(range.startContainer, range.startOffset, 'start');
+    const endId = resolveBlockIdAtBoundary(range.endContainer, range.endOffset, 'end');
     if (!startId || !endId || startId === endId) return null;
     const prevBlocks = blocksRef.current;
     const startIndex = prevBlocks.findIndex((b) => b.id === startId);

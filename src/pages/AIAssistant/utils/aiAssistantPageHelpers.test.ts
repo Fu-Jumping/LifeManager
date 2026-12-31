@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getCircadianWelcomeKey } from './aiAssistantPageHelpers';
+import { createFailedChatTurn, getCircadianWelcomeKey } from './aiAssistantPageHelpers';
 
 describe('aiAssistantPageHelpers — getCircadianWelcomeKey (TM-84)', () => {
   it('uses logical date and weekday for early morning hours when dayStartHour is provided', () => {
@@ -16,5 +16,21 @@ describe('aiAssistantPageHelpers — getCircadianWelcomeKey (TM-84)', () => {
     // 2026-12-26 周六 05:00 -> 已过 dayStartHour=4，切入周六晨间
     const satMorning = new Date(2026, 11, 26, 5, 0, 0);
     expect(getCircadianWelcomeKey(satMorning, 4)).toBe('2026-12-26-1-morning');
+  });
+
+  it('preserves canonical userMessageId and userCreatedAt in createFailedChatTurn during retry failure', () => {
+    const failed = createFailedChatTurn(
+      'sess-retry-1',
+      '重试问题',
+      '网络超时',
+      'msg-assistant-orig',
+      'msg-user-original',
+      '2026-12-26T08:00:00.000Z',
+    );
+    expect(failed.userMessage.id).toBe('msg-user-original');
+    expect(failed.userMessage.createdAt).toBe('2026-12-26T08:00:00.000Z');
+    expect(failed.assistantMessage.id).toBe('msg-assistant-orig');
+    expect(failed.assistantMessage.errorMessage).toBe('网络超时');
+    expect(failed.assistantMessage.status).toBe('failed');
   });
 });

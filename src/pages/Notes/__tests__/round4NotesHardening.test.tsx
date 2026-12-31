@@ -5,6 +5,7 @@ import { message } from 'antd';
 import { CLEAR_HISTORY_COMMAND } from 'lexical';
 import { parseNotesOutline } from '../utils/outline';
 import { isDescendantPath, isExactSamePath } from '../utils/path';
+import { countMarkdownVisibleChars, stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 
 const mdxState = vi.hoisted(() => ({
   setMarkdown: vi.fn(),
@@ -511,6 +512,31 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     expect(alertEl.getAttribute('style') ?? '').not.toContain('--lm-ds-danger-base');
   });
 
+  it('NT-8b: frontmatter validation error alert uses defined --lm-paper-danger without undefined --lm-ds-danger-base', () => {
+    const ref = React.createRef<never>();
+    render(
+      <NotesEditableMdxSurface
+        markdown={'---\ntitle: 测试\n---\n正文内容'}
+        fileName="C:\\notes\\frontmatter-danger.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 / 编辑' }));
+    const yamlEditor = screen.getByRole('textbox', { name: '文档属性头 YAML' });
+    fireEvent.change(yamlEditor, { target: { value: 'title: 测试\n---\ninvalid' } });
+
+    const alertEl = screen.getByRole('alert');
+    expect(alertEl).toHaveTextContent('属性头内部不能包含单独的 --- 或 ... 分隔行');
+    expect(alertEl.getAttribute('style') ?? '').toContain('var(--lm-paper-danger)');
+    expect(alertEl.getAttribute('style') ?? '').not.toContain('--lm-ds-danger-base');
+  });
+
   it('NT-10: clears Lexical undo history when unhiding after markdown changed while hidden in Preview/Source mode', () => {
     mdxState.setMarkdown.mockClear();
     mdxState.dispatchCommand.mockClear();
@@ -651,5 +677,87 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     expect(passedMarkdown).not.toContain('onerror');
     expect(passedMarkdown).not.toContain('outside.png');
     expect(passedMarkdown).not.toContain('<script>');
+  });
+
+  it('Round 3: keeps pasted --- blocks as body markdown, keeps empty frontmatter draft open with validation error, clears draft on remove, and collapses frontmatter panel on file switch', () => {
+    mdxState.insertMarkdown.mockClear();
+    const onChange = vi.fn();
+    const ref = React.createRef<never>();
+    const safeInsertRef: React.MutableRefObject<((md: string) => boolean) | null> = { current: null };
+
+    const { rerender } = render(
+      <NotesEditableMdxSurface
+        markdown={'---\ntitle: 笔记A\n---\n正文A'}
+        fileName="C:\\notes\\a.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        safeInsertMarkdownRef={safeInsertRef}
+        onPasteCapture={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    // 1) Pasting markdown delimited by --- must NOT be split into an lm-frontmatter code block
+    act(() => {
+      safeInsertRef.current?.('---\ntitle: 粘贴片段\n---\n正文片段');
+    });
+    expect(mdxState.insertMarkdown).toHaveBeenCalledTimes(1);
+    expect(String(mdxState.insertMarkdown.mock.calls[0]?.[0] ?? '')).not.toContain('lm-frontmatter');
+
+    // 2) Expanding frontmatter and clearing YAML keeps the textarea open with a validation message
+    fireEvent.click(screen.getByRole('button', { name: '查看 / 编辑' }));
+    const yamlEditor = screen.getByRole('textbox', { name: '文档属性头 YAML' }) as HTMLTextAreaElement;
+    fireEvent.change(yamlEditor, { target: { value: '   ' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('属性头不能为空，如需删除请点击「移除」');
+    expect(screen.getByRole('textbox', { name: '文档属性头 YAML' })).toHaveValue('   ');
+    expect(onChange).not.toHaveBeenCalled();
+
+    // 3) Switching to another note collapses the frontmatter editor and clears draft/error
+    rerender(
+      <NotesEditableMdxSurface
+        markdown={'---\ntitle: 笔记B\n---\n正文B'}
+        fileName="C:\\notes\\b.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        safeInsertMarkdownRef={safeInsertRef}
+        onPasteCapture={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.queryByRole('textbox', { name: '文档属性头 YAML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // 4) Clicking 移除 after an invalid edit clears draft/error and emits body only
+    fireEvent.click(screen.getByRole('button', { name: '查看 / 编辑' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '文档属性头 YAML' }), {
+      target: { value: 'title: 笔记B\n---\nbad' },
+    });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '移除' }));
+    expect(onChange).toHaveBeenCalledWith('正文B');
+    expect(screen.queryByRole('textbox', { name: '文档属性头 YAML' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('Round 4: outline skips YAML # comments inside valid frontmatter while keeping HR-wrapped headings and markdownPlainText preserves HR-wrapped prose', () => {
+    const withCommentFm = parseNotesOutline('---\n# 笔记元数据\ntitle: 周报\n---\n# 正文标题\n## 小节');
+    expect(withCommentFm.map((item) => [item.level, item.text])).toEqual([
+      [1, '正文标题'],
+      [2, '小节'],
+    ]);
+
+    const withHrHeading = parseNotesOutline('---\n# 第一章\n---\n# 第二章');
+    expect(withHrHeading.map((item) => [item.level, item.text])).toEqual([
+      [1, '第一章'],
+      [1, '第二章'],
+    ]);
+
+    const hrProse = '---\n今天去公园散步了\n---\n晚上看电影';
+    expect(stripMarkdownToPlainText(hrProse)).toBe('今天去公园散步了 晚上看电影');
+    expect(countMarkdownVisibleChars(hrProse)).toBe(13);
   });
 });

@@ -214,6 +214,15 @@ export function useAIMemoryCenter(
         optionsRef.current?.onError?.('记忆整理服务不可用');
         return;
       }
+      if (result.skipped) {
+        const skippedMessage = result.reason === 'busy'
+          ? '记忆整理正在进行中，请稍候'
+          : result.reason === 'unavailable'
+            ? '记忆整理服务暂不可用'
+            : '整理沉淀记忆失败，请稍后重试';
+        optionsRef.current?.onError?.(skippedMessage);
+        return;
+      }
       await refreshMemory();
     } catch (error) {
       if (!mountedRef.current) {

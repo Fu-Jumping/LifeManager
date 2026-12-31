@@ -1440,4 +1440,128 @@ describe('memoryTools', () => {
       releaseMemoryConsolidationLock();
     }
   });
+
+  it('enforces backup-in-flight and checkCanWrite guards across all memory write tools', async () => {
+    const { setBackupOperationInFlight } = await import('../../db');
+    const { memoryRepo } = createHarness();
+    const seeded = memoryRepo.addMemoryItem({
+      id: 'mem-guard-1',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '早上学英语',
+      content: '每天八点读半小时英语',
+      validFrom: NOW_ISO,
+    });
+
+    const bus = createAgentToolRegistry(createMemoryTools({ memoryRepo }));
+    const writeCalls: Array<{ name: string; args: Record<string, unknown> }> = [
+      { name: 'memory.save_fact', args: { domain: 'study', title: '晚间复盘', content: '每天十点总结当天收获' } },
+      { name: 'memory.save_commitment', args: { title: '早睡约定', content: '工作日十一点半前熄灯' } },
+      { name: 'memory.forget', args: { memoryId: seeded.id, reason: '测试' } },
+      { name: 'profile.propose_update', args: { fieldKey: 'sleep_target', proposedValue: '23:00', rationale: '测试' } },
+      { name: 'memory.update', args: { memoryId: seeded.id, pinned: true } },
+    ];
+
+    setBackupOperationInFlight(true);
+    try {
+      for (const [idx, call] of writeCalls.entries()) {
+        const res = await bus.executeToolCall(
+          { id: `backup-block-${idx}`, name: call.name, args: call.args },
+          makeContext({ bypassHitlWithSnapshot: true }),
+        );
+        expect(res, call.name).toMatchObject({ kind: 'blocked', code: 'conflict' });
+      }
+    } finally {
+      setBackupOperationInFlight(false);
+    }
+
+    const leaseBlockedBus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        checkCanWrite: () => {
+          throw new Error('外部写租约已占用');
+        },
+      }),
+    );
+    for (const [idx, call] of writeCalls.entries()) {
+      const res = await leaseBlockedBus.executeToolCall(
+        { id: `lease-block-${idx}`, name: call.name, args: call.args },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(res, call.name).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    }
+  });
+
+  it('redacts local journals and weeklyReviews in memory.consolidate when local-records read is disabled or outboundPolicy is local-only', async () => {
+    const { memoryRepo } = createHarness();
+    const seenSnapshots: DBData[] = [];
+    let activeSnapshot = {
+      tasks: [],
+      journals: {
+        '2026-12-10': { date: '2026-12-10', lifeLog: '私密日记正文' },
+      },
+      weeklyReviews: [
+        {
+          id: 'wr-secret-1',
+          startDate: '2026-12-07',
+          endDate: '2026-12-13',
+          content: '私密周复盘内容',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+      settings: {
+        ai: {
+          allowLocalRecordsRead: false,
+          outboundPolicy: 'standard',
+        },
+      },
+    } as unknown as DBData;
+
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        getSnapshot: () => activeSnapshot,
+        consolidateMemories: (input) => {
+          seenSnapshots.push(input.dbData);
+          return {
+            scannedJournals: Object.keys(input.dbData.journals ?? {}).length,
+            scannedReviews: (input.dbData.weeklyReviews ?? []).length,
+            extractedFacts: 0,
+            promotedSemantic: 0,
+            proposedProfileUpdates: 0,
+            archivedByDecay: 0,
+            skippedExcluded: 0,
+            ranAt: NOW_ISO,
+          };
+        },
+      }),
+    );
+
+    const resNoRead = await bus.executeToolCall(
+      { id: 'cons-no-read', name: 'memory.consolidate', args: {} },
+      makeContext(),
+    );
+    expect(resNoRead.kind).toBe('ok');
+    expect(seenSnapshots[0]?.journals).toEqual({});
+    expect(seenSnapshots[0]?.weeklyReviews).toEqual([]);
+
+    activeSnapshot = {
+      ...activeSnapshot,
+      settings: {
+        ...activeSnapshot.settings,
+        ai: {
+          allowLocalRecordsRead: true,
+          outboundPolicy: 'local-only',
+        },
+      },
+    } as unknown as DBData;
+    const resLocalOnly = await bus.executeToolCall(
+      { id: 'cons-local-only', name: 'memory.consolidate', args: {} },
+      makeContext(),
+    );
+    expect(resLocalOnly.kind).toBe('ok');
+    expect(seenSnapshots[1]?.journals).toEqual({});
+    expect(seenSnapshots[1]?.weeklyReviews).toEqual([]);
+  });
 });

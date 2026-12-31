@@ -57,10 +57,15 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
     wrapperClassName,
     onChange,
     onKeyDown,
+    'aria-invalid': ariaInvalid,
     ...rest
   },
   ref
 ) {
+  const isAriaInvalid = ariaInvalid === true || ariaInvalid === 'true';
+  const effectiveStatus: DSInputStatus = status !== 'default'
+    ? status
+    : (isAriaInvalid ? 'error' : 'default');
   const innerRef = React.useRef<HTMLInputElement | null>(null);
   const setRefs = React.useCallback(
     (node: HTMLInputElement | null) => {
@@ -119,7 +124,7 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
       className={[
         'lm-ds-input-wrap',
         `lm-ds-input-wrap--${size}`,
-        status !== 'default' ? `lm-ds-input-wrap--${status}` : '',
+        effectiveStatus !== 'default' ? `lm-ds-input-wrap--${effectiveStatus}` : '',
         disabled ? 'lm-ds-input-wrap--disabled' : '',
         wrapperClassName,
       ]
@@ -131,7 +136,7 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
         ref={setRefs}
         value={currentValue}
         disabled={disabled}
-        aria-invalid={status === 'error' || undefined}
+        aria-invalid={ariaInvalid ?? (effectiveStatus === 'error' || undefined)}
         className={['lm-ds-input-el', className].filter(Boolean).join(' ')}
         onChange={handleChange}
         onKeyDown={(event) => {

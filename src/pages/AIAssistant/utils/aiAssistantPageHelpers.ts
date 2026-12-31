@@ -439,24 +439,36 @@ export const createLocalChatTextMessage = (
   ...(errorMessage ? { errorMessage } : {}),
 });
 
-// 本地兜底失败轮次：assistantMessageId 传入时复用流式占位预指定的正式消息 id，
-// 失败消息原地替换占位（不重挂载）；缺省（非流式轮次）仍由页面生成。
+// 本地兜底失败轮次：assistantMessageId / userMessageId 传入时复用既有正式消息 id，
+// 失败消息原地替换占位（避免重试再次失败时落库产生重复用户消息）；缺省仍由页面生成。
 export const createFailedChatTurn = (
   sessionId: string,
   userText: string,
   failureText: string,
   assistantMessageId?: string,
-) => ({
-  userMessage: createLocalChatTextMessage(sessionId, 'user', userText),
-  assistantMessage: createLocalChatTextMessage(
+  userMessageId?: string,
+  userCreatedAt?: string,
+) => {
+  const userMessage = createLocalChatTextMessage(
     sessionId,
-    'assistant',
-    failureText,
-    'failed',
-    failureText,
-    assistantMessageId,
-  ),
-});
+    'user',
+    userText,
+    'complete',
+    undefined,
+    userMessageId,
+  );
+  return {
+    userMessage: userCreatedAt ? { ...userMessage, createdAt: userCreatedAt } : userMessage,
+    assistantMessage: createLocalChatTextMessage(
+      sessionId,
+      'assistant',
+      failureText,
+      'failed',
+      failureText,
+      assistantMessageId,
+    ),
+  };
+};
 
 export const buildChatClarificationStatusByQuestionId = (
   chatClarifications: AIClarificationState[],

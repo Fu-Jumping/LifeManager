@@ -144,16 +144,38 @@ export const createProviderSafetyTagStreamFilter = (): {
       }
 
       if (inlineBacktickLength > 0) {
+        if (atLineStart && emittedVisible) {
+          if (buf === '\r' && !isFlush) {
+            break;
+          }
+          const leadingNlMatch = /^\r?\n/.exec(buf);
+          if (leadingNlMatch) {
+            const safe = buf.slice(0, leadingNlMatch[0].length);
+            buf = buf.slice(leadingNlMatch[0].length);
+            inlineBacktickLength = 0;
+            out += emitVisible(safe);
+            continue;
+          }
+        }
         const tickIdx = buf.indexOf('`');
-        const blankLineIdx = buf.indexOf('\n\n');
-        if (blankLineIdx >= 0 && (tickIdx < 0 || blankLineIdx < tickIdx)) {
-          const safe = buf.slice(0, blankLineIdx + 2);
-          buf = buf.slice(blankLineIdx + 2);
+        const blankLineMatch = /\r?\n\r?\n/.exec(buf);
+        if (blankLineMatch && (tickIdx < 0 || blankLineMatch.index < tickIdx)) {
+          const endIdx = blankLineMatch.index + blankLineMatch[0].length;
+          const safe = buf.slice(0, endIdx);
+          buf = buf.slice(endIdx);
           inlineBacktickLength = 0;
           out += emitVisible(safe);
           continue;
         }
         if (tickIdx < 0) {
+          if (!isFlush && buf.endsWith('\r')) {
+            const safe = buf.slice(0, -1);
+            buf = '\r';
+            if (safe) {
+              out += emitVisible(safe);
+            }
+            break;
+          }
           out += emitVisible(buf);
           buf = '';
           break;
@@ -181,10 +203,12 @@ export const createProviderSafetyTagStreamFilter = (): {
       }
 
       const openMatch = DS_SAFETY_OPEN_RE.exec(buf);
+      const strayCloseMatch = DS_SAFETY_CLOSE_RE.exec(buf);
       const nlIdx = buf.indexOf('\n');
       const tickIdx = buf.indexOf('`');
       const earliestSpecial = Math.min(
         openMatch ? openMatch.index : Number.POSITIVE_INFINITY,
+        strayCloseMatch ? strayCloseMatch.index : Number.POSITIVE_INFINITY,
         nlIdx >= 0 ? nlIdx : Number.POSITIVE_INFINITY,
         tickIdx >= 0 ? tickIdx : Number.POSITIVE_INFINITY,
       );
@@ -210,14 +234,23 @@ export const createProviderSafetyTagStreamFilter = (): {
         continue;
       }
 
-      if (nlIdx >= 0 && (!openMatch || nlIdx < openMatch.index)) {
+      if (nlIdx >= 0 && nlIdx === earliestSpecial) {
         const lineWithNl = buf.slice(0, nlIdx + 1);
         buf = buf.slice(nlIdx + 1);
         out += emitVisible(lineWithNl);
         continue;
       }
 
-      if (openMatch) {
+      if (strayCloseMatch && strayCloseMatch.index === earliestSpecial) {
+        const before = buf.slice(0, strayCloseMatch.index);
+        if (before) {
+          out += emitVisible(before);
+        }
+        buf = buf.slice(strayCloseMatch.index + strayCloseMatch[0].length);
+        continue;
+      }
+
+      if (openMatch && openMatch.index === earliestSpecial) {
         const before = buf.slice(0, openMatch.index);
         if (before) {
           out += emitVisible(before);
@@ -237,7 +270,12 @@ export const createProviderSafetyTagStreamFilter = (): {
       if (lastLt >= 0) {
         const tail = buf.slice(lastLt).toLowerCase();
         if (
-          ('<ds_safety>'.startsWith(tail) || /^<ds_safety\s[^>]*$/.test(tail))
+          (
+            '<ds_safety>'.startsWith(tail)
+            || /^<ds_safety\s[^>]*$/.test(tail)
+            || '</ds_safety>'.startsWith(tail)
+            || /^<\/ds_safety\s*$/.test(tail)
+          )
           && tail.length <= MAX_SAFETY_OPEN_LOOKAHEAD
         ) {
           const safe = buf.slice(0, lastLt);
@@ -288,7 +326,7 @@ const WRITE_NOUN_MODIFIER_SCRUB_PATTERN =
   /(?:(?:我|你|之前|以前|最近|上次|昨天|今天|前天|刚才|刚刚|已有|历史|本地|当前)?(?:保存|创建|新建|记录|写入|写|修改|改|恢复|删除|删掉|记)的|(?:我|你)?(?:刚才|刚刚|之前|前面)?(?:在[^，。！？\n]{0,12}(?:里|中))?(?:只)?(?:批准|同意|确认|拒绝|取消|驳回)了[^，。！？\n]{0,24}|(?:删除|删掉|新建|创建|修改|恢复|保存)[^，。！？\n]{0,18}(?:我|你)?(?:故意)?(?:拒绝|取消|驳回|没批|未批)了|(?:最近|历史|本地|今天|昨天|所有|全部|这些|那些)?记录(?:中|里|内)|笔记(?:记录)?里|(?:健康|数据|自动)?写入(?:权限|开关|工具|限制)|查(?:一下|查|看|找)[^，。！？\n]{0,12}(?:保存|创建|记录)|(?:记|存|写|建|改|补|录|删)(?:上|好|进|完|掉)?了没|是不是(?:已|已经)[^，。！？\n]{0,10}(?:记|存|写|建|改|补|录|删))/gu;
 
 const WRITE_CLAUSE_NEGATION_PATTERN =
-  /(?:不要|别|不用|不必|先不|先别|暂不|别急着|千万别|(?:那就|那先|那就先|还是|暂且)?不(?:删|改|记|存|建|写|录|动|清|覆盖|导出|生成|出图))(?:帮我|替我|给我|把[^，。！？\n]{0,12})?(?:保存|记录|记(?:任何|东西|下来)?|创建|新建|建|修改|删除|删掉|删|写入|改|打卡|动|编|导出|生成|出图|了)?/u;
+  /(?:(?:不要|(?<![特区告分个类离派送道级性识辨鉴甄错临辞饯永话])别|不用|不必|先不|先别|暂不|别急着|千万别)(?:再|先|直接|随便|乱)?(?:帮我|替我|给我|(?:把|将)[^，。！？\n]{0,24}|去)?(?:保存|记录|记(?:任何|东西|下来|一?[下笔]|到|上|入|住)?|创建|新建|建|修改|删除|删掉|删|写入|写进|写|录入|录|改|打卡|清空|覆盖|重写|替换|恢复|动|编|执行|操作|处理|存|导出|生成|出图)|(?:那就|那先|那就先|还是|暂且)?(?<![看听分搞弄摸认说想猜数记])不(?:删|改(?!善|革|观|良|造|变)|记(?!得|名|仇|恨|清)|存(?!在|活|留|续)|建(?!议|康|全|设)|写|录(?!取|用)|动(?!产|摇|声|弹|用|作|心|容|气|怒|辄)|清(?!楚|晰|不|醒|白|爽|凉|淡|净|闲)|覆盖|导出|生成|出图))/u;
 
 export const isReadOnlyVerificationQuery = (userInput: string): boolean => {
   if (typeof userInput !== 'string' || !userInput.trim()) {

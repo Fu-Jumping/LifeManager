@@ -57,10 +57,15 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       wrapperClassName,
       style,
       onChange,
+      'aria-invalid': ariaInvalid,
       ...rest
     },
     ref
   ) {
+    const isAriaInvalid = ariaInvalid === true || ariaInvalid === 'true';
+    const effectiveStatus: DSInputStatus = status !== 'default'
+      ? status
+      : (isAriaInvalid ? 'error' : 'default');
     const innerRef = React.useRef<HTMLTextAreaElement | null>(null);
     const setRefs = React.useCallback(
       (node: HTMLTextAreaElement | null) => {
@@ -140,7 +145,7 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       <div
         className={[
           'lm-ds-textarea-wrap',
-          status !== 'default' ? `lm-ds-textarea-wrap--${status}` : '',
+          effectiveStatus !== 'default' ? `lm-ds-textarea-wrap--${effectiveStatus}` : '',
           disabled ? 'lm-ds-textarea-wrap--disabled' : '',
           wrapperClassName,
         ]
@@ -151,7 +156,7 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
           ref={setRefs}
           value={currentValue}
           disabled={disabled}
-          aria-invalid={status === 'error' || undefined}
+          aria-invalid={ariaInvalid ?? (effectiveStatus === 'error' || undefined)}
           className={['lm-ds-textarea-el', `lm-ds-textarea-el--${size}`, className]
             .filter(Boolean)
             .join(' ')}

@@ -644,4 +644,59 @@ describe('softCommitments', () => {
     expect(summaries[0]?.statusLabel).not.toBe('recently_met');
     store.close();
   });
+
+  it('scopes morning/evening hints to the bedtime clause so 晚上 11 点前入睡，早上 7 点起床 parses as 23:00', () => {
+    const { store, memoryRepo } = createMemoryTestHarness();
+    const nowIso = '2026-12-11T10:00:00.000Z';
+    try {
+      memoryRepo.addMemoryItem({
+        id: 'sc-sleep-both-clauses',
+        memoryType: 'procedural',
+        domain: 'soft_commitment',
+        title: '早睡早起',
+        content: '早睡早起：晚上 11 点前入睡，早上 7 点起床',
+        validFrom: '2026-12-09T00:00:00.000Z',
+      });
+
+      const lateDb: DBData = {
+        ...store.data,
+        sleepRecords: [
+          {
+            id: 'sl-0330',
+            date: '2026-12-11',
+            bedTime: '03:30',
+            wakeTime: '10:30',
+            duration: 420,
+            quality: 3,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ],
+      };
+      expect(
+        listSoftCommitmentSummaries({ memoryRepo, dbData: lateDb, nowIso })[0]?.statusLabel,
+      ).not.toBe('recently_met');
+
+      const onTimeDb: DBData = {
+        ...store.data,
+        sleepRecords: [
+          {
+            id: 'sl-2245',
+            date: '2026-12-11',
+            bedTime: '22:45',
+            wakeTime: '06:45',
+            duration: 480,
+            quality: 4,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ],
+      };
+      expect(
+        listSoftCommitmentSummaries({ memoryRepo, dbData: onTimeDb, nowIso })[0]?.statusLabel,
+      ).toBe('recently_met');
+    } finally {
+      store.close();
+    }
+  });
 });

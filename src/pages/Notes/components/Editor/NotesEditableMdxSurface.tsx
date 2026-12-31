@@ -312,6 +312,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const [frontmatterDraft, setFrontmatterDraft] = useState<string | null>(null);
   const [frontmatterDraftError, setFrontmatterDraftError] = useState<string | null>(null);
   useEffect(() => {
+    setFrontmatterExpanded(false);
     setFrontmatterDraft(null);
     setFrontmatterDraftError(null);
   }, [effectiveSessionKey]);
@@ -470,7 +471,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
 
     const sanitizedSnippet = normalizeMarkdownForMdxEditor(
       sanitizeMarkdownHtml(markdownToInsert, mediaResolveOptionsRef.current),
-      { preserveComments: true },
+      { preserveComments: true, splitFrontmatter: false },
     );
     if (!sanitizedSnippet && markdownToInsert.trim().length > 0) {
       return true;
@@ -771,6 +772,8 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                 className="notes-frontmatter-banner__btn is-danger"
                 onClick={() => {
                   frontmatterPrefixRef.current = '';
+                  setFrontmatterDraft(null);
+                  setFrontmatterDraftError(null);
                   setFrontmatterExpanded(false);
                   onChange(frontmatterInfo.body);
                 }}
@@ -794,9 +797,14 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                     setFrontmatterDraftError('属性头内部不能包含单独的 --- 或 ... 分隔行，请修改后再保存');
                     return;
                   }
+                  if (nextYaml.trim().length === 0) {
+                    setFrontmatterDraft(nextYaml);
+                    setFrontmatterDraftError('属性头不能为空，如需删除请点击「移除」');
+                    return;
+                  }
                   setFrontmatterDraft(null);
                   setFrontmatterDraftError(null);
-                  const nextPrefix = nextYaml.trim().length > 0 ? `---\n${nextYaml}\n---\n` : '';
+                  const nextPrefix = `---\n${nextYaml}\n---\n`;
                   frontmatterPrefixRef.current = nextPrefix;
                   onChange(`${nextPrefix}${frontmatterInfo.body}`);
                 }}

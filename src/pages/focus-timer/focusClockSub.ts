@@ -4,7 +4,7 @@ import { formatClockTimeByHourCycle } from '../../utils/dateFormatting';
 import type { FocusTimerControllerState, FocusTimerMode } from './types';
 
 const formatClockMMSS = (seconds: number): string => {
-  const safe = Math.max(0, Math.floor(seconds));
+  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
@@ -73,7 +73,10 @@ export const buildFocusClockSub = ({
 
   if (state.mode === 'stopwatch') {
     if (state.isActive) {
-      const totalSeconds = Math.max(0, Math.floor((state.elapsedMs || state.timeSeconds * 1000) / 1000));
+      const rawMs = (typeof state.elapsedMs === 'number' && Number.isFinite(state.elapsedMs) && state.elapsedMs > 0)
+        ? state.elapsedMs
+        : (typeof state.timeSeconds === 'number' && Number.isFinite(state.timeSeconds) ? state.timeSeconds * 1000 : 0);
+      const totalSeconds = Math.max(0, Math.floor(rawMs / 1000));
       const mins = Math.floor(totalSeconds / 60);
       const secs = totalSeconds % 60;
       return mins > 0

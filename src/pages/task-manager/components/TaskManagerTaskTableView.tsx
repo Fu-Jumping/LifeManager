@@ -69,6 +69,7 @@ type ColumnResizeState = {
   startWidth: number;
   target?: HTMLElement;
   pointerId?: number;
+  onLostPointerCapture?: () => void;
 };
 
 const TABLE_HORIZONTAL_PADDING = 48;
@@ -858,10 +859,40 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     };
   }, [frameWidth, horizontalPadding, manualResize, visibleColumns]);
 
+  const stopResizeRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
+    const stopResize = () => {
+      const current = resizeStateRef.current;
+      if (current?.target) {
+        if (current.onLostPointerCapture) {
+          current.target.removeEventListener('lostpointercapture', current.onLostPointerCapture);
+        }
+        if (typeof current.pointerId === 'number') {
+          try {
+            if (current.target.hasPointerCapture?.(current.pointerId)) {
+              current.target.releasePointerCapture?.(current.pointerId);
+            }
+          } catch {
+            // ignore release failures
+          }
+        }
+      }
+      resizeStateRef.current = null;
+      setResizingKey(null);
+    };
+    stopResizeRef.current = stopResize;
+
     const handlePointerMove = (event: PointerEvent) => {
       const resizeState = resizeStateRef.current;
       if (!resizeState) return;
+      if (
+        typeof resizeState.pointerId === 'number'
+        && typeof event.pointerId === 'number'
+        && event.pointerId !== resizeState.pointerId
+      ) {
+        return;
+      }
 
       const column = TASK_MANAGER_TABLE_COLUMNS.find((item) => item.key === resizeState.key);
       if (!column) return;
@@ -882,19 +913,17 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       });
     };
 
-    const stopResize = () => {
-      const current = resizeStateRef.current;
-      if (current?.target && typeof current.pointerId === 'number') {
-        try {
-          if (current.target.hasPointerCapture?.(current.pointerId)) {
-            current.target.releasePointerCapture?.(current.pointerId);
-          }
-        } catch {
-          // ignore release failures
-        }
+    const handlePointerEnd = (event: PointerEvent) => {
+      const resizeState = resizeStateRef.current;
+      if (!resizeState) return;
+      if (
+        typeof resizeState.pointerId === 'number'
+        && typeof event.pointerId === 'number'
+        && event.pointerId !== resizeState.pointerId
+      ) {
+        return;
       }
-      resizeStateRef.current = null;
-      setResizingKey(null);
+      stopResize();
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -902,16 +931,17 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     };
 
     window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', stopResize);
-    window.addEventListener('pointercancel', stopResize);
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
     window.addEventListener('blur', stopResize);
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       stopResize();
+      stopResizeRef.current = null;
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', stopResize);
-      window.removeEventListener('pointercancel', stopResize);
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
       window.removeEventListener('blur', stopResize);
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -934,8 +964,14 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 
     event.preventDefault();
     event.stopPropagation();
+    stopResizeRef.current?.();
+    const target = event.currentTarget;
+    const onLostPointerCapture = () => {
+      stopResizeRef.current?.();
+    };
+    target.addEventListener('lostpointercapture', onLostPointerCapture);
     try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      target.setPointerCapture?.(event.pointerId);
     } catch {
       // ignore pointer capture failures in unsupported environments
     }
@@ -974,8 +1010,9 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       key: column.key,
       startX: event.clientX,
       startWidth: activeWidths[column.key],
-      target: event.currentTarget,
+      target,
       pointerId: event.pointerId,
+      onLostPointerCapture,
     };
     setResizingKey(column.key);
     tableScrollbar.showScrollbar();

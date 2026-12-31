@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { App, Select } from 'antd';
 import { formatDate } from '../../utils/dateFormatting';
 import { getDB } from '../../services/db';
@@ -79,6 +79,15 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
   onCommit,
 }) => {
   const { message } = App.useApp();
+  const mountedRef = useRef(true);
+  const overlapCheckSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      overlapCheckSeqRef.current += 1;
+    };
+  }, []);
   const { schedule } = settings;
   const isChineseFormat = schedule.dateFormat === 'YYYY年MM月DD日';
   const endHourOptions = Array.from({ length: 24 - schedule.startHour }, (_, idx) => {
@@ -149,9 +158,13 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
                 onCommit({
                   schedule: { startOfWeek },
                 }, { immediate: true });
+                const checkSeq = ++overlapCheckSeqRef.current;
                 void (async () => {
                   try {
                     const db = await getDB();
+                    if (!mountedRef.current || overlapCheckSeqRef.current !== checkSeq) {
+                      return;
+                    }
                     const overlaps = findOverlappingSemesterPairs(db?.semesters, startOfWeek);
                     if (overlaps.length > 0) {
                       const [firstA, firstB] = overlaps[0];

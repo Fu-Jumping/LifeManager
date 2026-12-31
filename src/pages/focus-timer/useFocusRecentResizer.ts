@@ -5,9 +5,18 @@ const MIN_HEIGHT = 120;
 const MAX_HEIGHT = 380;
 const DEFAULT_HEIGHT = 196;
 
+const safeReadStorageItem = (key: string): string | null => {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
 const readStoredHeight = (): number => {
   if (typeof window === 'undefined') return DEFAULT_HEIGHT;
-  const stored = Number(window.localStorage.getItem(STORAGE_KEY));
+  const rawStored = safeReadStorageItem(STORAGE_KEY);
+  const stored = rawStored === null ? Number.NaN : Number(rawStored);
   if (!Number.isFinite(stored) || stored <= 0) return DEFAULT_HEIGHT;
   return Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.round(stored)));
 };
@@ -48,28 +57,33 @@ export const useFocusRecentResizer = (): UseFocusRecentResizerResult => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopDragging);
       window.removeEventListener('pointercancel', stopDragging);
+      window.removeEventListener('blur', stopDragging);
     };
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', stopDragging);
     window.addEventListener('pointercancel', stopDragging);
+    window.addEventListener('blur', stopDragging);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopDragging);
       window.removeEventListener('pointercancel', stopDragging);
+      window.removeEventListener('blur', stopDragging);
     };
   }, [isDragging]);
 
   React.useEffect(() => {
     if (isDragging) return;
-    // 非拖动期间的回落同步（初始化与双击重置后落盘）
-    const stored = Number(window.localStorage.getItem(STORAGE_KEY));
-    if (Number.isFinite(stored) && Math.round(stored) !== Math.round(height)) {
+    // 非拖动期间的回落同步（初始化、损坏值自愈与双击重置后落盘）
+    const rawStored = safeReadStorageItem(STORAGE_KEY);
+    const stored = rawStored === null ? Number.NaN : Number(rawStored);
+    if (!Number.isFinite(stored) || Math.round(stored) !== Math.round(height)) {
       try { window.localStorage.setItem(STORAGE_KEY, String(Math.round(height))); } catch { /* ignore quota */ }
     }
   }, [height, isDragging]);
 
   const handlePointerDown = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (typeof event.button === 'number' && event.button !== 0) return;
     event.preventDefault();
     startYRef.current = event.clientY;
     startHeightRef.current = height;

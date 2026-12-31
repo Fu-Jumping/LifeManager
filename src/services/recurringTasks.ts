@@ -351,6 +351,7 @@ export const resolveTasksForDateRange = (
         if (
           status !== 'skipped'
           && isValidCalendarDate(effectiveDate)
+          && !isOccurrenceSuppressedByUntil(task, status, effectiveDate)
           && effectiveDate >= startResolved.ymd
           && effectiveDate <= endResolved.ymd
         ) {
@@ -387,12 +388,7 @@ export const resolveTasksForDateRange = (
       return;
     }
 
-    if (
-      status !== 'completed'
-      && task.recurringRule?.until
-      && isValidCalendarDate(task.recurringRule.until)
-      && occurrence.effectiveDate > task.recurringRule.until
-    ) {
+    if (isOccurrenceSuppressedByUntil(task, status, occurrence.effectiveDate)) {
       return;
     }
 
@@ -407,6 +403,21 @@ export const resolveTasksForDateRange = (
 
   return resolved.sort(compareTaskViews);
 };
+
+function isOccurrenceSuppressedByUntil(
+  task: Task,
+  status: Task['status'] | 'skipped',
+  effectiveDate: string,
+): boolean {
+  const until = task.recurringRule?.until;
+  if (!until) {
+    return false;
+  }
+  if (!isValidCalendarDate(until)) {
+    return true;
+  }
+  return status !== 'completed' && effectiveDate > until;
+}
 
 export const resolveTasksForDate = (
   snapshot: SnapshotLike,
@@ -444,11 +455,17 @@ export const resolveRecurringOccurrenceTask = (
     (item) => item.id === buildTaskOccurrenceRecordId(taskId, occurrenceDate) && !item.deletedAt,
   );
 
-  if (occurrence?.statusOverride === 'skipped') {
+  const status = resolveOccurrenceStatus(task.status, occurrence);
+  if (status === 'skipped') {
     return undefined;
   }
 
-  if (occurrence?.effectiveDate && !isValidCalendarDate(occurrence.effectiveDate)) {
+  const effectiveDate = resolveOccurrenceEffectiveDate(occurrenceDate, occurrence);
+  if (!isValidCalendarDate(effectiveDate)) {
+    return undefined;
+  }
+
+  if (isOccurrenceSuppressedByUntil(task, status, effectiveDate)) {
     return undefined;
   }
 

@@ -7,7 +7,9 @@ import type {
   AgentRouteDecision,
 } from '../../../src/types/aiAgent';
 import { normalizeAIReplyLength } from '../../../src/shared/ai/modelRuntimeSettings';
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
 import { formatLocalDateFromIso, normalizeDayStartHour } from '../../../src/utils/logicalDate';
+import { escapeMemoryPromptControlTags } from '../memory/promptControlTags';
 
 export interface Tier0PerceptionOptions {
   activeViewContext?: AgentActiveViewContext;
@@ -521,8 +523,16 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
     `- 情绪状态: ${emotionLevel}`,
   ];
 
-  const capText = (value: unknown, maxLen = 200): string =>
-    typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+  const capText = (value: unknown, maxLen = 200): string => {
+    if (typeof value !== 'string') {
+      return '';
+    }
+    const singleLine = value.replace(/[\r\n]+/g, ' ').trim();
+    if (!singleLine) {
+      return '';
+    }
+    return escapeMemoryPromptControlTags(truncateUtf16Safe(singleLine, maxLen, ''));
+  };
 
   if (view) {
     const safeRoute = capText(view.route, 120);
@@ -568,7 +578,7 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
       const extraEntries = Object.entries(view.extra).slice(0, 20);
       if (extraEntries.length > 0) {
         const extraText = extraEntries
-          .map(([key, value]) => `${key.slice(0, 64)}=${safeStringifyExtraValue(value).slice(0, 200)}`)
+          .map(([key, value]) => `${capText(key, 64)}=${capText(safeStringifyExtraValue(value), 200)}`)
           .join(', ');
         lines.push(`- 视图附加状态: ${extraText}`);
       }

@@ -931,4 +931,123 @@ describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & Response
     ].join('\n'));
     expect(dedupRespStep.toolCalls[0]?.argumentsRaw).toBe('{"a":1}');
   });
+
+  it('extracts array content text and reasoning parts from lastMessageFallback in ChatCompletionsSseAccumulator.finalizeAgentStep', () => {
+    const acc = new ChatCompletionsSseAccumulator();
+    acc.push([
+      'data: {"choices":[{"message":{"role":"assistant","content":[{"type":"thinking","text":"先分析"},{"type":"text","text":"最终答复"}]},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n'));
+
+    const step = acc.finalizeAgentStep();
+    expect(step.text).toBe('最终答复');
+    expect(step.reasoning).toBe('先分析');
+  });
+
+  it('keeps distinct non-streaming tool_calls separate when ids are missing or duplicated, flags empty args on length truncation, and avoids double-appending multi-chunk Responses delta replays', () => {
+    // 1. Non-streaming message.tool_calls with missing and duplicated IDs must NOT fuse into one call
+    const missingIdStep = parseChatCompletionsAgentStep(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { type: 'function', function: { name: 'task.create', arguments: '{"title":"A"}' } },
+            { type: 'function', function: { name: 'task.create', arguments: '{"title":"B"}' } },
+          ],
+        },
+        finish_reason: 'tool_calls',
+      }],
+    }));
+    expect(missingIdStep.toolCalls).toHaveLength(2);
+    expect(missingIdStep.toolCalls.map((c) => c.argumentsParsed)).toEqual([{ title: 'A' }, { title: 'B' }]);
+
+    const dupIdStep = parseChatCompletionsAgentStep(JSON.stringify({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            { id: 'call_0', type: 'function', function: { name: 'task.create', arguments: '{"title":"X"}' } },
+            { id: 'call_0', type: 'function', function: { name: 'task.create', arguments: '{"title":"Y"}' } },
+          ],
+        },
+        finish_reason: 'tool_calls',
+      }],
+    }));
+    expect(dupIdStep.toolCalls).toHaveLength(2);
+    expect(dupIdStep.toolCalls.map((c) => c.argumentsParsed)).toEqual([{ title: 'X' }, { title: 'Y' }]);
+
+    // 2. Empty arguments under length truncation must surface parseError instead of silently defaulting to {}
+    const truncatedChat = parseChatCompletionsAgentStep([
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c_len","function":{"name":"notes.create_note","arguments":""}}]}}]}',
+      '',
+      'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n'));
+    expect(truncatedChat.toolCalls).toHaveLength(1);
+    expect(truncatedChat.toolCalls[0]?.parseError).toContain('truncated');
+    expect(truncatedChat.toolCalls[0]?.argumentsParsed).toBeUndefined();
+
+    const truncatedResponses = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc_len","call_id":"call_len","type":"function_call","name":"notes.create_note","arguments":""}}',
+      '',
+      'event: response.incomplete',
+      'data: {"response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}',
+      '',
+    ].join('\n'));
+    expect(truncatedResponses.toolCalls).toHaveLength(1);
+    expect(truncatedResponses.toolCalls[0]?.parseError).toContain('truncated');
+    expect(truncatedResponses.toolCalls[0]?.argumentsParsed).toBeUndefined();
+
+    // 3. Responses API output_item.added full args followed by multi-chunk delta replay must not double-append chunk 2
+    const chunkReplayStep = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc_rep","call_id":"call_rep","type":"function_call","name":"ping","arguments":"{\\"a\\":1}"}}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"item_id":"fc_rep","output_index":0,"delta":"{\\"a\\""}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"item_id":"fc_rep","output_index":0,"delta":":1}"}',
+      '',
+      'event: response.completed',
+      'data: {"response":{"status":"completed"}}',
+      '',
+    ].join('\n'));
+    expect(chunkReplayStep.toolCalls).toHaveLength(1);
+    expect(chunkReplayStep.toolCalls[0]?.argumentsRaw).toBe('{"a":1}');
+    expect(chunkReplayStep.toolCalls[0]?.argumentsParsed).toEqual({ a: 1 });
+  });
+
+  it('flags placeholder "{}" arguments on Responses max_output_tokens truncation while allowing normal completed "{}" calls', () => {
+    const truncatedPlaceholder = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc_ph","call_id":"call_ph","type":"function_call","name":"notes.create_note","arguments":"{}"}}',
+      '',
+      'event: response.incomplete',
+      'data: {"response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}',
+      '',
+    ].join('\n'));
+    expect(truncatedPlaceholder.toolCalls).toHaveLength(1);
+    expect(truncatedPlaceholder.toolCalls[0]?.parseError).toContain('truncated');
+    expect(truncatedPlaceholder.toolCalls[0]?.argumentsParsed).toBeUndefined();
+
+    const completedEmptyArgs = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc_ok","call_id":"call_ok","type":"function_call","name":"tasks.list","arguments":"{}"}}',
+      '',
+      'event: response.completed',
+      'data: {"response":{"status":"completed"}}',
+      '',
+    ].join('\n'));
+    expect(completedEmptyArgs.toolCalls).toHaveLength(1);
+    expect(completedEmptyArgs.toolCalls[0]?.parseError).toBeUndefined();
+    expect(completedEmptyArgs.toolCalls[0]?.argumentsParsed).toEqual({});
+  });
 });

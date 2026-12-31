@@ -55,6 +55,9 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
     if (!busy && !localSubmitting) {
       submittingRef.current = false;
     }
+    if (busy || localSubmitting) {
+      isComposingRef.current = false;
+    }
   }, [busy, localSubmitting]);
 
   const effectiveBusy = busy || localSubmitting;
@@ -236,6 +239,9 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
                     isComposingRef.current = true;
                   }}
                   onCompositionEnd={() => {
+                    isComposingRef.current = false;
+                  }}
+                  onBlur={() => {
                     isComposingRef.current = false;
                   }}
                   onChange={(event) => {

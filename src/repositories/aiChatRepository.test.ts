@@ -582,4 +582,27 @@ describe('第 2 批（阶段 4）：定向 IPC 通道分支与并发连续写验
     expect(writeCollections).toHaveBeenCalledTimes(1);
     expect(state.aiActionProposals.some((item) => item.id === 'prop-pending-old')).toBe(true);
   });
+
+  it('enforces cross-session and incognito ownership guards on saveExecution appRepo fallback path', async () => {
+    const { repository } = createRepository({
+      aiChatSessions: [createSession('session-1'), createSession('session-2')],
+      aiChatMessages: [createMessage('msg-1', 'session-1')],
+      aiActionProposals: [createProposal('prop-1', 'session-1', 'msg-1')],
+      aiActionExecutions: [],
+    });
+
+    await expect(
+      repository.saveExecution({
+        ...createExecution('exec-cross', 'prop-1'),
+        sessionId: 'session-2',
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      repository.saveExecution({
+        ...createExecution('exec-incognito', 'prop-1'),
+        sessionId: 'incognito:1',
+      }),
+    ).rejects.toThrow();
+  });
 });

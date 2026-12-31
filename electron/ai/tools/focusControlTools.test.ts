@@ -812,6 +812,19 @@ describe('focusControlTools (real FocusSessionRuntime + zero electron mock)', ()
     expect(runtime.getSnapshot().status).toBe('running');
   });
 
+  it('declares nullable selection type on focus.set_idle_preview schema to match null-clearing contract', () => {
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async () => {},
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    runtimes.push(runtime);
+    const tools = createFocusControlTools({ focusRuntime: runtime });
+    const idlePreview = tools.find((t) => t.definition.name === 'focus.set_idle_preview');
+    const selectionProp = (idlePreview?.definition.parameters.properties as Record<string, { type?: unknown }> | undefined)?.selection;
+    expect(selectionProp?.type).toEqual(['object', 'null']);
+  });
+
   it('RW-03: forwards ctx.externalBatchId to focusRuntime.stop when present and omits it otherwise', async () => {
     const stopSpy = vi.fn(async () => ({
       status: 'idle' as const,

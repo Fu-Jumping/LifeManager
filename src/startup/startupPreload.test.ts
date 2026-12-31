@@ -132,4 +132,102 @@ describe('startupPreload', () => {
     cleanup();
     expect(document.head.querySelector('link[rel="preload"]')).toBeNull();
   });
+
+  it('drains all available concurrency slots when running tasks drop below queued entries concurrency', async () => {
+    const posted: PostedTask[] = [];
+    installImmediateScheduler(posted);
+
+    let releaseFirst: (() => void) | undefined;
+    let releaseSecond: (() => void) | undefined;
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const second = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const started: string[] = [];
+
+    scheduleStartupPreload(async () => {
+      started.push('first');
+      await first;
+    }, { priority: 'background', concurrency: 2 });
+    scheduleStartupPreload(async () => {
+      started.push('second');
+      await second;
+    }, { priority: 'background', concurrency: 2 });
+    scheduleStartupPreload(async () => {
+      started.push('third');
+      await new Promise<void>(() => {});
+    }, { priority: 'background', concurrency: 1 });
+    scheduleStartupPreload(async () => {
+      started.push('fourth');
+      await new Promise<void>(() => {});
+    }, { priority: 'background', concurrency: 2 });
+
+    posted[0]?.callback();
+    posted[1]?.callback();
+    posted[2]?.callback();
+    posted[3]?.callback();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toEqual(['first', 'second']);
+
+    // Releasing first lowers running 2 -> 1; third (concurrency: 1) still waits
+    releaseFirst?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toEqual(['first', 'second']);
+
+    // Releasing second lowers running 1 -> 0; pump() must start BOTH third (0 < 1) and fourth (1 < 2)
+    releaseSecond?.();
+    await vi.waitFor(() => {
+      expect(started).toEqual(['first', 'second', 'third', 'fourth']);
+    });
+  });
+
+  it('honors delayMs when falling back to requestIdleCallback and cancels cleanly', () => {
+    vi.useFakeTimers();
+    const origRic = window.requestIdleCallback;
+    const origCancelRic = window.cancelIdleCallback;
+    const idleCallbacks = new Map<number, IdleRequestCallback>();
+    let nextIdleId = 1;
+    const ricMock = vi.fn((cb: IdleRequestCallback) => {
+      const id = nextIdleId++;
+      idleCallbacks.set(id, cb);
+      return id;
+    });
+    const cancelRicMock = vi.fn((id: number) => {
+      idleCallbacks.delete(id);
+    });
+
+    Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: ricMock });
+    Object.defineProperty(window, 'cancelIdleCallback', { configurable: true, value: cancelRicMock });
+
+    try {
+      const task1 = vi.fn();
+      const cancel1 = scheduleStartupPreload(task1, { priority: 'background', delayMs: 200 });
+      vi.advanceTimersByTime(199);
+      expect(ricMock).not.toHaveBeenCalled();
+
+      // Cancelling before delay elapses prevents requestIdleCallback scheduling
+      cancel1();
+      vi.advanceTimersByTime(50);
+      expect(ricMock).not.toHaveBeenCalled();
+      expect(task1).not.toHaveBeenCalled();
+
+      const task2 = vi.fn();
+      const cancel2 = scheduleStartupPreload(task2, { priority: 'background', delayMs: 200 });
+      vi.advanceTimersByTime(200);
+      expect(ricMock).toHaveBeenCalledTimes(1);
+      expect(ricMock).toHaveBeenCalledWith(expect.any(Function), { timeout: 1 });
+
+      // Cancelling after timer fires cancels the pending idle callback
+      cancel2();
+      expect(cancelRicMock).toHaveBeenCalledWith(1);
+    } finally {
+      Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: origRic });
+      Object.defineProperty(window, 'cancelIdleCallback', { configurable: true, value: origCancelRic });
+      vi.useRealTimers();
+    }
+  });
 });

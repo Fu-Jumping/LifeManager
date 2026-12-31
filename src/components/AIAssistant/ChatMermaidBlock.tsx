@@ -7,7 +7,6 @@ import {
   DANGEROUS_DROP_ELEMENT_TAGS,
   DANGEROUS_STRIP_TAG_ONLY,
   isSafeSanitizedHref,
-  isSafeSanitizedMediaSrc,
 } from '../../utils/htmlSanitize';
 import { CloseIcon } from './aiWorkbenchIcons';
 import { ChatCodeBlock } from './ChatCodeBlock';
@@ -413,6 +412,9 @@ const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
   'autofocus',
   'formaction',
   'action',
+  'src',
+  'srcset',
+  'poster',
   'srcdoc',
   'ping',
   'dynsrc',
@@ -422,8 +424,20 @@ const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
   'seeksegmenttime',
 ]);
 
-const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
-const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*fixed(?:\s*!important)?\s*$/i;
+/** HTML5 中可切换回 HTML/MathML 解析器的 SVG 集成点与媒体标签，在 Mermaid SVG 中一律剥离。 */
+const EXTRA_MERMAID_DROP_ELEMENT_TAGS = new Set<string>([
+  'desc',
+  'math',
+  'img',
+  'video',
+  'audio',
+  'source',
+  'picture',
+  'track',
+]);
+
+const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|(?:-webkit-)?image-set\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
+const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*fixed(?:\s*!\s*important)?\s*$/i;
 const GLOBAL_ROOT_SELECTOR_RE = /^(?:html|body|:root|:host)(?=$|[\s>+~.:#[])/i;
 const UNSAFE_STYLE_TAG_CONTENT_RE = /<|<\/style/i;
 const SAFE_SVG_COLOR_RE = /^[#a-zA-Z0-9(),.\s%-]+$/;
@@ -467,16 +481,101 @@ const splitTopLevelCssSelectors = (selectorList: string): string[] => {
   return parts;
 };
 
+const hasRootSiblingEscapeCombinator = (selector: string, scopeId: string): boolean => {
+  const prefixRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>+~.:#\\[])`, 'i');
+  const match = prefixRe.exec(selector);
+  if (!match) {
+    return false;
+  }
+  let i = match[0].length;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  while (i < selector.length) {
+    const ch = selector[i];
+    if (ch === '/' && selector[i + 1] === '*') {
+      const endComment = selector.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : selector.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(selector, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < selector.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ')' && parenDepth > 0) {
+      parenDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ']' && bracketDepth > 0) {
+      bracketDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0) {
+      if (ch === '+' || ch === '~') {
+        return true;
+      }
+      if (ch === '>') {
+        return false;
+      }
+      if (/\s/.test(ch)) {
+        while (i < selector.length) {
+          if (/\s/.test(selector[i])) {
+            i += 1;
+          } else if (selector[i] === '/' && selector[i + 1] === '*') {
+            const endComment = selector.indexOf('*/', i + 2);
+            i = endComment >= 0 ? endComment + 2 : selector.length;
+          } else {
+            break;
+          }
+        }
+        return selector[i] === '+' || selector[i] === '~';
+      }
+    }
+    i += 1;
+  }
+  return false;
+};
+
+const stripCssComments = (cssText: string): string =>
+  cssText.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+
 const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   const trimmedPrelude = prelude.trim();
   if (!trimmedPrelude) {
     return '';
   }
-  const alreadyScopedRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>+~.:#\\[])`, 'i');
+  const alreadyScopedRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>.:#\\[])`, 'i');
   const scopedSelectors: string[] = [];
   for (const rawSelector of splitTopLevelCssSelectors(prelude)) {
-    const sel = rawSelector.trim();
-    if (!sel || GLOBAL_ROOT_SELECTOR_RE.test(sel) || sel === '*') {
+    const sel = stripCssComments(rawSelector).trim();
+    const decodedSel = stripCssComments(decodeCssBackslashEscapes(sel)).trim();
+    if (
+      !sel
+      || !decodedSel
+      || /^[+~]/.test(sel)
+      || /^[+~]/.test(decodedSel)
+      || GLOBAL_ROOT_SELECTOR_RE.test(sel)
+      || GLOBAL_ROOT_SELECTOR_RE.test(decodedSel)
+      || sel === '*'
+      || decodedSel === '*'
+      || hasRootSiblingEscapeCombinator(sel, scopeId)
+      || hasRootSiblingEscapeCombinator(decodedSel, scopeId)
+    ) {
       continue;
     }
     if (alreadyScopedRe.test(sel)) {
@@ -486,6 +585,38 @@ const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
     }
   }
   return scopedSelectors.join(', ');
+};
+
+const findLastTopLevelSemicolon = (text: string): number => {
+  let lastSemi = -1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '/' && text[i + 1] === '*') {
+      const endComment = text.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : text.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(text, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === ';' && parenDepth === 0 && bracketDepth === 0) {
+      lastSemi = i;
+    }
+    i += 1;
+  }
+  return lastSemi;
 };
 
 const stripDisallowedCssDeclarations = (declText: string): string => {
@@ -539,8 +670,12 @@ const scopeMermaidCssToRoot = (cssBody: string, scopeId: string): string => {
       if (isDropping()) {
         blockStack.push({ mode: 'declarations', drop: true });
       } else if (frame?.mode === 'declarations') {
-        out += `${stripDisallowedCssDeclarations(prelude)}{`;
-        blockStack.push({ mode: 'declarations' });
+        // 禁止声明块内原生 CSS 嵌套规则（如 `& + div`、`body:has(&)`），仅保留嵌套前已分号结束的声明并丢弃嵌套块。
+        const lastSemiIdx = findLastTopLevelSemicolon(prelude);
+        if (lastSemiIdx >= 0) {
+          out += stripDisallowedCssDeclarations(prelude.slice(0, lastSemiIdx + 1));
+        }
+        blockStack.push({ mode: 'declarations', drop: true });
       } else if (frame?.mode === 'keyframes') {
         out += `${prelude}{`;
         blockStack.push({ mode: 'declarations' });
@@ -677,7 +812,7 @@ const sanitizeCssPartAfterDecode = (part: string): string | null => {
 };
 
 const sanitizeMermaidCssText = (cssText: string): string => {
-  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const withoutComments = stripCssComments(cssText);
   const decoded = decodeCssBackslashEscapes(withoutComments);
   if (!/@import|url\s*\(/i.test(decoded) && !DANGEROUS_CSS_PATTERN.test(decoded)) {
     return withoutComments;
@@ -685,7 +820,7 @@ const sanitizeMermaidCssText = (cssText: string): string => {
 
   const sanitizedParts: string[] = [];
   for (const part of withoutComments.split(';')) {
-    const decodedPart = decodeCssBackslashEscapes(part);
+    const decodedPart = stripCssComments(decodeCssBackslashEscapes(part));
     if (/@import/i.test(decodedPart)) {
       const strippedImport = decodedPart.replace(/@import[\s\S]*/i, '').trim();
       if (!strippedImport) {
@@ -693,13 +828,13 @@ const sanitizeMermaidCssText = (cssText: string): string => {
       }
       const nextPart = sanitizeCssPartAfterDecode(strippedImport);
       if (nextPart !== null) {
-        sanitizedParts.push(nextPart);
+        sanitizedParts.push(stripCssComments(nextPart));
       }
       continue;
     }
     const nextPart = sanitizeCssPartAfterDecode(part);
     if (nextPart !== null) {
-      sanitizedParts.push(nextPart);
+      sanitizedParts.push(stripCssComments(nextPart));
     }
   }
   return sanitizedParts.join(';');
@@ -794,7 +929,11 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): stri
         continue;
       }
 
-      if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
+      if (
+        DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower)
+        || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)
+        || EXTRA_MERMAID_DROP_ELEMENT_TAGS.has(tagLower)
+      ) {
         element.remove();
         continue;
       }
@@ -836,20 +975,20 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): stri
       for (const paintAttr of SVG_PAINT_URL_ATTRS) {
         if (!element.hasAttribute(paintAttr)) continue;
         const rawVal = element.getAttribute(paintAttr) ?? '';
-        if (/url\s*\(/i.test(rawVal)) {
-          const cleaned = sanitizeCssUrlCalls(rawVal);
-          if (cleaned === 'none') {
+        const decodedVal = decodeCssBackslashEscapes(rawVal.replace(/\/\*[\s\S]*?\*\//g, ''));
+        if (/(?:-webkit-)?image-set\s*\(/i.test(decodedVal)) {
+          element.removeAttribute(paintAttr);
+          continue;
+        }
+        if (/url\s*\(/i.test(decodedVal)) {
+          const cleaned = sanitizeCssUrlCalls(decodedVal);
+          const remainingWithoutSafe = cleaned
+            .replace(/url\s*\(([^)]*)\)/gi, (full, rawInner: string) => (isSafeCssFragmentUrl(rawInner) ? '' : full));
+          if (cleaned === 'none' || /url\s*\(/i.test(remainingWithoutSafe)) {
             element.removeAttribute(paintAttr);
           } else if (cleaned !== rawVal) {
             element.setAttribute(paintAttr, cleaned);
           }
-        }
-      }
-
-      if (element.hasAttribute('src')) {
-        const src = element.getAttribute('src') ?? '';
-        if (!isSafeSanitizedMediaSrc(src)) {
-          element.removeAttribute('src');
         }
       }
 

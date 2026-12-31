@@ -1,3 +1,4 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -297,11 +298,33 @@ const resolveArgsObjectFromFlags = async (
   return { ok: true, value: {} };
 };
 
+const MAX_RAW_ERROR_SNIPPET_CHARS = 512;
+
+const redactSecretsInText = (
+  text: string,
+  knownSecrets: readonly (string | undefined)[],
+): string => {
+  let output = text;
+  for (const secret of knownSecrets) {
+    const trimmed = secret?.trim();
+    if (trimmed && trimmed.length >= 6) {
+      output = output.split(trimmed).join('[REDACTED]');
+    }
+  }
+  output = output
+    .replace(/(Bearer\s+)([^\s"'`,;)}\]]+)/gi, '$1[REDACTED]')
+    .replace(/("?(?:token|apiKey|api_key|bearerToken)"?\s*[:=]\s*"?)([A-Za-z0-9._~+/=-]{8,})/gi, '$1[REDACTED]');
+  return output;
+};
+
 const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCode => {
   const normalized = (errorCode ?? '').toUpperCase();
 
   if (
     normalized === 'INVALID_ARGS'
+    || normalized === 'VALIDATION_ERROR'
+    || normalized === 'INVALID_JSON'
+    || normalized === 'INVALID_BODY'
     || normalized === 'NOT_FOUND'
     || normalized === 'BATCH_NOT_FOUND'
     || httpStatus === 400
@@ -328,8 +351,13 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
     || normalized === 'SCOPE_INSUFFICIENT'
     || normalized === 'EXPORT_SCOPE_REQUIRED'
     || normalized === 'CLIENT_DISABLED'
+    || normalized === 'CLIENT_MISMATCH'
     || normalized === 'PERMISSION_DENIED'
     || normalized === 'TOOL_NOT_ALLOWED'
+    || normalized === 'TOOL_FORBIDDEN'
+    || normalized === 'MISSING_TOKEN'
+    || normalized === 'INVALID_TOKEN'
+    || normalized === 'REVOKED_TOKEN'
     || normalized === 'FORBIDDEN'
     || normalized === 'UNAUTHORIZED'
     || httpStatus === 401
@@ -342,8 +370,14 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
     || normalized === 'FOCUS_LOCK_ACTIVE'
     || normalized === 'LEASE_BUSY'
     || normalized === 'LEASE_CONFLICT'
+    || normalized === 'LEASE_NOT_ACTIVE'
     || normalized === 'POST_BATCH_CONFLICT'
     || normalized === 'VERSION_CONFLICT'
+    || normalized === 'BATCH_ALREADY_EXISTS'
+    || normalized === 'BATCH_NOT_OPEN'
+    || normalized === 'BATCH_ALREADY_UNDONE'
+    || normalized === 'DUPLICATE_IDEMPOTENCY'
+    || normalized === 'CONFLICT'
     || normalized === 'SQLITE_BUSY'
     || normalized === 'SQLITE_LOCKED'
     || httpStatus === 409
@@ -441,7 +475,15 @@ const callBridgeJson = async <T>(
     try {
       parsed = JSON.parse(text);
     } catch {
-      parsed = { ok: false, errorCode: 'INVALID_RESPONSE', errorMessage: text };
+      const trimmedText = text.trim();
+      const snippet = trimmedText.length > MAX_RAW_ERROR_SNIPPET_CHARS
+        ? `${trimmedText.slice(0, MAX_RAW_ERROR_SNIPPET_CHARS)}...`
+        : trimmedText;
+      parsed = {
+        ok: false,
+        errorCode: 'INVALID_RESPONSE',
+        errorMessage: redactSecretsInText(snippet, [bridge.token]),
+      };
     }
   }
   return { status: response.status, data: parsed as T };
@@ -462,6 +504,20 @@ export const runCli = async (
   const jsonMode = hasBoolFlag(flags, 'json');
   const dryRun = hasBoolFlag(flags, 'dry-run');
 
+  const sensitiveValues: Array<string | undefined> = [getStringFlag(flags, 'token')];
+  const rememberSecret = (secret: string | undefined): void => {
+    if (secret && secret.trim().length >= 6 && !sensitiveValues.includes(secret)) {
+      sensitiveValues.push(secret);
+    }
+  };
+  const ensureOnlineTracked = async (
+    options?: BridgeConnectionOptions,
+  ): Promise<BridgeDiscoveryRecord> => {
+    const bridge = await ensureOnline(options);
+    rememberSecret(bridge.token);
+    return bridge;
+  };
+
   const emitJson = (payload: unknown): void => {
     stdout(`${JSON.stringify(payload, null, 2)}\n`);
   };
@@ -471,10 +527,17 @@ export const runCli = async (
     code: CliExitCode,
     extra: Record<string, unknown> = {},
   ): CliExitCode => {
+    const safeMessage = redactSecretsInText(message, sensitiveValues);
+    const safeExtra: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(extra)) {
+      safeExtra[key] = typeof value === 'string'
+        ? redactSecretsInText(value, sensitiveValues)
+        : value;
+    }
     if (jsonMode) {
-      emitJson({ ok: false, exitCode: code, errorMessage: message, ...extra });
+      emitJson({ ok: false, exitCode: code, errorMessage: safeMessage, ...safeExtra });
     } else {
-      stderr(`${message}\n`);
+      stderr(`${safeMessage}\n`);
     }
     return code;
   };
@@ -561,7 +624,7 @@ export const runCli = async (
       });
     }
     try {
-      const bridge = await ensureOnline(connectionOptions);
+      const bridge = await ensureOnlineTracked(connectionOptions);
       const force = hasBoolFlag(flags, 'force');
       const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, '/v1/batch/undo', {
         method: 'POST',
@@ -700,7 +763,8 @@ export const runCli = async (
       return CLI_EXIT_CODES.SUCCESS;
     } catch (error) {
       // mcp-stdio 的 stdout 是 MCP 协议通道，即使传入 --json 启动失败也必须只写 stderr。
-      stderr(`${error instanceof Error ? error.message : String(error)}\n`);
+      const message = error instanceof Error ? error.message : String(error);
+      stderr(`${redactSecretsInText(message, sensitiveValues)}\n`);
       return CLI_EXIT_CODES.RUNTIME_ERROR;
     }
   }
@@ -712,7 +776,7 @@ export const runCli = async (
   ): Promise<CliExitCode> => {
     let bridge: BridgeDiscoveryRecord;
     try {
-      bridge = await ensureOnline(connectionOptions);
+      bridge = await ensureOnlineTracked(connectionOptions);
     } catch (error) {
       return emitError(
         error instanceof Error ? error.message : String(error),
@@ -779,7 +843,7 @@ export const runCli = async (
     const flagErr = validateCommandFlags('status');
     if (flagErr !== null) return flagErr;
     try {
-      const bridge = await ensureOnline(connectionOptions);
+      const bridge = await ensureOnlineTracked(connectionOptions);
       const res = await callBridgeJson<Record<string, unknown>>(bridge, '/v1/status', {
         method: 'GET',
         fetchFn,
@@ -820,7 +884,13 @@ export const runCli = async (
     if (!parsedArgs.ok) {
       return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
     }
-    const collection = getStringFlag(flags, 'collection') ?? (parsedArgs.value.collection as string | undefined) ?? 'tasks';
+    const rawCollection = getStringFlag(flags, 'collection') ?? parsedArgs.value.collection ?? 'tasks';
+    if (typeof rawCollection !== 'string' || !rawCollection.trim()) {
+      return emitError('--collection 必须为非空字符串', CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+    const collection = rawCollection.trim();
     const dateStart = getStringFlag(flags, 'date-start');
     const dateEnd = getStringFlag(flags, 'date-end');
     const keyword = getStringFlag(flags, 'keyword') ?? getStringFlag(flags, 'search');
@@ -839,7 +909,8 @@ export const runCli = async (
         : {}),
     };
     if (limitRaw !== undefined) {
-      const limit = Number(limitRaw);
+      const limitTrimmed = limitRaw.trim();
+      const limit = limitTrimmed === '' ? Number.NaN : Number(limitTrimmed);
       if (!Number.isInteger(limit) || limit <= 0) {
         return emitError('--limit 必须为正整数', CLI_EXIT_CODES.INVALID_ARGS, {
           errorCode: 'INVALID_ARGS',
@@ -883,7 +954,7 @@ export const runCli = async (
       });
     }
     try {
-      const bridge = await ensureOnline(connectionOptions);
+      const bridge = await ensureOnlineTracked(connectionOptions);
       if (sub === 'begin') {
         const summary = getStringFlag(flags, 'summary') ?? 'CLI batch';
         const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, '/v1/batch/begin', {
@@ -989,7 +1060,8 @@ export const runCli = async (
         ...(date ? { dateRange: { start: date, end: date } } : {}),
       };
       if (limitRaw !== undefined) {
-        const limit = Number(limitRaw);
+        const limitTrimmed = limitRaw.trim();
+        const limit = limitTrimmed === '' ? Number.NaN : Number(limitTrimmed);
         if (!Number.isInteger(limit) || limit <= 0) {
           return emitError('--limit 必须为正整数', CLI_EXIT_CODES.INVALID_ARGS, {
             errorCode: 'INVALID_ARGS',
@@ -1001,8 +1073,8 @@ export const runCli = async (
     }
 
     if (sub === 'create') {
-      const title = getStringFlag(flags, 'title') ?? (parsedArgs.value.title as string | undefined);
-      if (!title || !title.trim()) {
+      const rawTitle = getStringFlag(flags, 'title') ?? parsedArgs.value.title;
+      if (typeof rawTitle !== 'string' || !rawTitle.trim()) {
         return emitError('tasks create 必须提供 --title', CLI_EXIT_CODES.INVALID_ARGS, {
           errorCode: 'INVALID_ARGS',
         });
@@ -1013,14 +1085,15 @@ export const runCli = async (
       const estRaw = getStringFlag(flags, 'estimated-time');
       const args: Record<string, unknown> = {
         ...parsedArgs.value,
-        title: title.trim(),
+        title: rawTitle.trim(),
         ...(planDate ? { planDate } : {}),
         ...(quadrant ? { quadrant } : {}),
         ...(scene ? { scene } : {}),
         ...(flags.has('daily-plan') ? { isDailyPlan: hasBoolFlag(flags, 'daily-plan') } : {}),
       };
       if (estRaw !== undefined) {
-        const est = Number(estRaw);
+        const estTrimmed = estRaw.trim();
+        const est = estTrimmed === '' ? Number.NaN : Number(estTrimmed);
         if (!Number.isFinite(est) || est < 0) {
           return emitError('--estimated-time 必须为非负数字', CLI_EXIT_CODES.INVALID_ARGS, {
             errorCode: 'INVALID_ARGS',
@@ -1091,8 +1164,8 @@ export const runCli = async (
     }
 
     if (sub === 'search') {
-      const query = getStringFlag(flags, 'query') ?? (parsedArgs.value.query as string | undefined);
-      if (!query || !query.trim()) {
+      const rawQuery = getStringFlag(flags, 'query') ?? parsedArgs.value.query;
+      if (typeof rawQuery !== 'string' || !rawQuery.trim()) {
         return emitError('notes search 需要 --query', CLI_EXIT_CODES.INVALID_ARGS, {
           errorCode: 'INVALID_ARGS',
         });
@@ -1100,10 +1173,11 @@ export const runCli = async (
       const limitRaw = getStringFlag(flags, 'limit');
       const args: Record<string, unknown> = {
         ...parsedArgs.value,
-        query: query.trim(),
+        query: rawQuery.trim(),
       };
       if (limitRaw !== undefined) {
-        const limit = Number(limitRaw);
+        const limitTrimmed = limitRaw.trim();
+        const limit = limitTrimmed === '' ? Number.NaN : Number(limitTrimmed);
         if (!Number.isInteger(limit) || limit <= 0) {
           return emitError('--limit 必须为正整数', CLI_EXIT_CODES.INVALID_ARGS, {
             errorCode: 'INVALID_ARGS',
@@ -1115,23 +1189,23 @@ export const runCli = async (
     }
 
     if (sub === 'read') {
-      const relPath =
-        getStringFlag(flags, 'path') ?? (parsedArgs.value.relativePath as string | undefined);
-      if (!relPath || !relPath.trim()) {
+      const rawRelPath =
+        getStringFlag(flags, 'path') ?? parsedArgs.value.relativePath;
+      if (typeof rawRelPath !== 'string' || !rawRelPath.trim()) {
         return emitError('notes read 需要 --path <相对路径>', CLI_EXIT_CODES.INVALID_ARGS, {
           errorCode: 'INVALID_ARGS',
         });
       }
       return executeBridgeTool('notes.read', {
         ...parsedArgs.value,
-        relativePath: relPath.trim(),
+        relativePath: rawRelPath.trim(),
       });
     }
 
     if (sub === 'meta-set') {
-      const relPath =
-        getStringFlag(flags, 'path') ?? (parsedArgs.value.relativePath as string | undefined);
-      if (!relPath || !relPath.trim()) {
+      const rawRelPath =
+        getStringFlag(flags, 'path') ?? parsedArgs.value.relativePath;
+      if (typeof rawRelPath !== 'string' || !rawRelPath.trim()) {
         return emitError('notes meta-set 需要 --path <相对路径>', CLI_EXIT_CODES.INVALID_ARGS, {
           errorCode: 'INVALID_ARGS',
         });
@@ -1140,7 +1214,7 @@ export const runCli = async (
       const starredRaw = getStringFlag(flags, 'starred');
       const args: Record<string, unknown> = {
         ...parsedArgs.value,
-        relativePath: relPath.trim(),
+        relativePath: rawRelPath.trim(),
       };
       if (tagsRaw !== undefined) {
         args.tags = tagsRaw
@@ -1229,14 +1303,27 @@ export const runCli = async (
   });
 };
 
+const normalizeEntryFilePath = (filePath: string): string => {
+  const resolved = path.resolve(filePath);
+  let canonical = resolved;
+  try {
+    canonical = fsSync.realpathSync(resolved);
+  } catch {
+    canonical = resolved;
+  }
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? canonical.toLowerCase()
+    : canonical;
+};
+
 const isDirectEntryExecution = (): boolean => {
   const argv1 = process.argv[1];
   if (!argv1) {
     return false;
   }
   try {
-    const currentFile = path.resolve(fileURLToPath(import.meta.url));
-    const entryFile = path.resolve(argv1);
+    const currentFile = normalizeEntryFilePath(fileURLToPath(import.meta.url));
+    const entryFile = normalizeEntryFilePath(argv1);
     return currentFile === entryFile;
   } catch {
     return false;
@@ -1249,7 +1336,8 @@ if (isDirectEntryExecution()) {
       process.exitCode = code;
     })
     .catch((error) => {
-      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`${redactSecretsInText(message, [])}\n`);
       process.exitCode = CLI_EXIT_CODES.RUNTIME_ERROR;
     });
 }

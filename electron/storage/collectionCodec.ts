@@ -343,12 +343,20 @@ export interface JournalRow {
   payload: string;
 }
 
-/** journals 日期键对象映射 → 行序列（键为日期，payload 为日记对象原文）。 */
+export const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+/** journals 日期键对象映射 → 行序列（键为日期，payload 为日记对象原文；过滤原型污染危险键）。 */
 export const encodeJournals = (map: DBData['journals'] | undefined): JournalRow[] =>
-  Object.entries(map ?? {}).map(([date, journal]) => ({
-    date,
-    payload: JSON.stringify(journal),
-  }));
+  Object.entries(map ?? {})
+    .filter(([date]) => !DANGEROUS_OBJECT_KEYS.has(date))
+    .map(([date, journal]) => ({
+      date,
+      payload: JSON.stringify(journal),
+    }));
 
 /** journals 行序列 → 日期键对象映射（键取行主键 date；单行损坏时跳过并记录错误）。 */
 export const decodeJournals = (
@@ -357,6 +365,17 @@ export const decodeJournals = (
 ): DBData['journals'] => {
   const map: DBData['journals'] = {};
   for (const row of rows) {
+    if (DANGEROUS_OBJECT_KEYS.has(row.date)) {
+      console.error(`[collectionCodec] Skipping unsafe journal key (date=${row.date})`);
+      onCorruptRow?.({
+        table: 'journals',
+        key: row.date,
+        rawPayload: row.payload,
+        error: `Unsafe object key: ${row.date}`,
+        detectedAt: new Date().toISOString(),
+      });
+      continue;
+    }
     try {
       const parsed = JSON.parse(row.payload) as unknown;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -398,7 +417,7 @@ export interface SettingsKvRow {
 export const encodeSettings = (settings: AppSettings | undefined): SettingsKvRow[] => {
   if (settings === undefined) return [];
   return Object.entries(settings)
-    .filter(([, value]) => value !== undefined)
+    .filter(([key, value]) => !DANGEROUS_OBJECT_KEYS.has(key) && value !== undefined)
     .map(([key, value]) => ({ key, value: JSON.stringify(value) }));
 };
 
@@ -411,6 +430,17 @@ export const decodeSettings = (
 
   const settings: Record<string, unknown> = {};
   for (const row of rows) {
+    if (DANGEROUS_OBJECT_KEYS.has(row.key)) {
+      console.error(`[collectionCodec] Skipping unsafe settings key (key=${row.key})`);
+      onCorruptRow?.({
+        table: 'settings_kv',
+        key: row.key,
+        rawPayload: row.value,
+        error: `Unsafe object key: ${row.key}`,
+        detectedAt: new Date().toISOString(),
+      });
+      continue;
+    }
     try {
       settings[row.key] = JSON.parse(row.value) as unknown;
     } catch (error) {

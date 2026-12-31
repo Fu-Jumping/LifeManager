@@ -25,7 +25,13 @@ const showError = (message) => {
   }
 };
 
+let isBusy = false;
+let statusRequestSeq = 0;
+let tokenEdited = false;
+let portEdited = false;
+
 const setBusy = (busy) => {
+  isBusy = busy;
   if (saveBtn) saveBtn.disabled = busy;
   if (refreshBtn) refreshBtn.disabled = busy;
 };
@@ -74,7 +80,10 @@ const sendBackgroundMessage = (payload) =>
     });
   });
 
-const handleResponse = (resp) => {
+const handleResponse = (resp, reqSeq) => {
+  if (reqSeq !== statusRequestSeq) {
+    return;
+  }
   if (!resp || resp.ok === false) {
     showError(resp?.error || '同步状态失败，请重试。');
     return;
@@ -84,17 +93,34 @@ const handleResponse = (resp) => {
   }
 };
 
+tokenInput?.addEventListener('input', () => {
+  tokenEdited = true;
+});
+
+customPortInput?.addEventListener('input', () => {
+  portEdited = true;
+});
+
 const hydrate = async () => {
-  const stored = await chrome.storage.local.get(['pairingToken', 'customPort', 'guardStatus']);
-  if (typeof stored.pairingToken === 'string' && stored.pairingToken) {
-    tokenInput.value = stored.pairingToken;
+  const reqSeq = ++statusRequestSeq;
+  try {
+    const stored = await chrome.storage.local.get(['pairingToken', 'customPort', 'guardStatus']);
+    if (!tokenEdited && tokenInput && typeof stored.pairingToken === 'string' && stored.pairingToken) {
+      tokenInput.value = stored.pairingToken;
+    }
+    if (!portEdited && customPortInput && typeof stored.customPort === 'number' && stored.customPort > 0) {
+      customPortInput.value = String(stored.customPort);
+    }
+    if (reqSeq === statusRequestSeq) {
+      renderStatus(stored.guardStatus);
+    }
+    const resp = await sendBackgroundMessage({ type: 'SYNC_NOW' });
+    handleResponse(resp, reqSeq);
+  } catch {
+    if (reqSeq === statusRequestSeq) {
+      showError('读取本地扩展配置失败，请重试。');
+    }
   }
-  if (customPortInput && typeof stored.customPort === 'number' && stored.customPort > 0) {
-    customPortInput.value = String(stored.customPort);
-  }
-  renderStatus(stored.guardStatus);
-  const resp = await sendBackgroundMessage({ type: 'SYNC_NOW' });
-  handleResponse(resp);
 };
 
 chrome.storage.onChanged?.addListener?.((changes, areaName) => {
@@ -105,6 +131,8 @@ chrome.storage.onChanged?.addListener?.((changes, areaName) => {
 
 tokenForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (isBusy) return;
+  const reqSeq = ++statusRequestSeq;
   const token = tokenInput.value.trim();
   const rawPort = customPortInput ? customPortInput.value.trim() : '';
   let customPort = null;
@@ -115,7 +143,7 @@ tokenForm.addEventListener('submit', async (event) => {
   }
 
   if (rawPort !== '') {
-    if (!/^\d{1,5}$/.test(rawPort)) {
+    if (!/^[1-9]\d{0,4}$/.test(rawPort)) {
       showError('自定义本地端口必须为 1–65535 之间的整数。');
       return;
     }
@@ -130,17 +158,19 @@ tokenForm.addEventListener('submit', async (event) => {
   setBusy(true);
   try {
     const resp = await sendBackgroundMessage({ type: 'SAVE_TOKEN', token, customPort });
-    handleResponse(resp);
+    handleResponse(resp, reqSeq);
   } finally {
     setBusy(false);
   }
 });
 
 refreshBtn.addEventListener('click', async () => {
+  if (isBusy) return;
+  const reqSeq = ++statusRequestSeq;
   setBusy(true);
   try {
     const resp = await sendBackgroundMessage({ type: 'SYNC_NOW' });
-    handleResponse(resp);
+    handleResponse(resp, reqSeq);
   } finally {
     setBusy(false);
   }

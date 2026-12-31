@@ -68,6 +68,22 @@ export const resolveOverdueRecurringOccurrences = (
   return Array.from(emitted.values());
 };
 
+const resolveValidOccurrenceDate = (task: Task): string | undefined => {
+  if (!task.occurrenceMeta) {
+    return undefined;
+  }
+  const effective = typeof task.occurrenceMeta.effectiveDate === 'string'
+    ? task.occurrenceMeta.effectiveDate.trim()
+    : '';
+  if (effective && isValidCalendarDate(effective)) {
+    return effective;
+  }
+  const occurrence = typeof task.occurrenceMeta.occurrenceDate === 'string'
+    ? task.occurrenceMeta.occurrenceDate.trim()
+    : '';
+  return occurrence && isValidCalendarDate(occurrence) ? occurrence : undefined;
+};
+
 const isTaskScheduledOnDay = (
   task: Task,
   targetDate: string,
@@ -76,7 +92,7 @@ const isTaskScheduledOnDay = (
   dayStartHour?: number,
 ): boolean => {
   if (task.occurrenceMeta) {
-    const effectiveDate = task.occurrenceMeta.effectiveDate ?? task.occurrenceMeta.occurrenceDate;
+    const effectiveDate = resolveValidOccurrenceDate(task);
     return effectiveDate === targetDate;
   }
 
@@ -127,13 +143,13 @@ export function matchesTaskTimeScope(
       const range = getProjectEffectiveRange(task, resolvedDate, dayStartHour);
       return !range.startDate && !range.endDate;
     }
-    return (
-      !task.occurrenceMeta?.occurrenceDate &&
-      !task.occurrenceMeta?.effectiveDate &&
-      !task.planDate &&
-      !task.startDate &&
-      !task.endDate
-    );
+    if (task.occurrenceMeta) {
+      if (resolveValidOccurrenceDate(task)) {
+        return false;
+      }
+    }
+    const bounds = resolveTaskDateBounds(task);
+    return !bounds.singleDate && !bounds.startDate && !bounds.endDate;
   }
 
   if (scope === 'today') {
@@ -148,7 +164,7 @@ export function matchesTaskTimeScope(
   if (scope === 'week') {
     const weekEnd = dayjs(resolvedDate).add(6, 'day').format('YYYY-MM-DD');
     if (task.occurrenceMeta) {
-      const effectiveDate = task.occurrenceMeta.effectiveDate ?? task.occurrenceMeta.occurrenceDate;
+      const effectiveDate = resolveValidOccurrenceDate(task);
       return Boolean(effectiveDate && effectiveDate >= resolvedDate && effectiveDate <= weekEnd);
     }
 
@@ -192,7 +208,7 @@ export function matchesTaskTimeScope(
   }
 
   if (task.occurrenceMeta) {
-    const effectiveDate = task.occurrenceMeta.effectiveDate ?? task.occurrenceMeta.occurrenceDate;
+    const effectiveDate = resolveValidOccurrenceDate(task);
     return Boolean(effectiveDate && effectiveDate < resolvedDate);
   }
 
@@ -210,7 +226,7 @@ export function matchesTaskTimeScope(
 
   const bounds = resolveTaskDateBounds(task);
   if (bounds.mode === 'range') {
-    const deadlineDate = bounds.endDate || task.planDate || bounds.startDate;
+    const deadlineDate = bounds.endDate || bounds.singleDate || bounds.startDate;
     return Boolean(deadlineDate && deadlineDate < resolvedDate);
   }
 

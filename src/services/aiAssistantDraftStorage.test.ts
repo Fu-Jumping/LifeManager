@@ -734,4 +734,76 @@ describe('aiAssistantDraftStorage', () => {
     expect(findLocalAIAssistantDraftBySessionId('legacy-s1')?.snapshot.chatComposerText).toBe('旧版草稿');
     expect(window.localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBe(legacyV1);
   });
+
+  it('clears orphaned clarificationSelections when stripping regenerable snapshots after QuotaExceededError', () => {
+    const scopeKey = 'draft-scope-quota';
+    const originalSetItem = Storage.prototype.setItem;
+    let callCount = 0;
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === AI_ASSISTANT_DRAFT_STORAGE_KEY && callCount === 0) {
+        callCount += 1;
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      }
+      return originalSetItem.call(this, key, value);
+    });
+
+    try {
+      const persisted = writeLocalAIAssistantDraft(
+        createSnapshot({
+          input: '',
+          chatComposerText: '',
+          recallQuery: '',
+          coachInput: '',
+          clarificationThread: { baseInput: '', followUps: [] },
+          clarificationSelections: { q1: ['opt1'] },
+          parseResult: {
+            ok: true,
+            providerPreset: 'openai',
+            providerKind: 'openai-compatible',
+            normalizedBaseUrl: 'https://api.openai.com/v1',
+            normalizedModel: 'gpt-4o',
+            surface: 'chat-completions',
+            readiness: 'green',
+            parsedAt: '2026-12-27T01:00:00.000Z',
+            latencyMs: 10,
+            message: 'ok',
+            error: null,
+            warnings: [],
+            parsed: {
+              clarifications: [],
+              clarificationQuestions: [
+                {
+                  id: 'q1',
+                  question: 'Q',
+                  selectionMode: 'single',
+                  options: [{ id: 'opt1', label: 'A', contextAppend: 'A' }],
+                },
+              ],
+              tasks: [],
+              taskUpdates: [],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              focusCandidates: [],
+              dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: null,
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          },
+        }),
+        scopeKey,
+      );
+      expect(persisted).toBe(false);
+      expect(readLocalAIAssistantDraft(scopeKey)).toBeNull();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
 });

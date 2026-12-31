@@ -460,127 +460,128 @@ describe('journal library backend', () => {
     expect(afterStart.todayDate).toBe('2026-06-05');
   });
 
-  describe('reconcileJournalLibraryMirror', () => {
-    const createVirtualFs = (initialFiles: Record<string, string>, initialDirs: string[] = []) => {
-      const files = new Map<string, string>(
-        Object.entries(initialFiles).map(([p, content]) => [path.resolve(p), content]),
-      );
-      const dirs = new Set<string>(initialDirs.map((d) => path.resolve(d)));
-      for (const filePath of files.keys()) {
-        let cur = path.dirname(filePath);
-        while (cur && !dirs.has(cur)) {
-          dirs.add(cur);
-          const parent = path.dirname(cur);
-          if (parent === cur) break;
-          cur = parent;
+  const createVirtualFs = (initialFiles: Record<string, string>, initialDirs: string[] = []) => {
+    const files = new Map<string, string>(
+      Object.entries(initialFiles).map(([p, content]) => [path.resolve(p), content]),
+    );
+    const dirs = new Set<string>(initialDirs.map((d) => path.resolve(d)));
+    for (const filePath of files.keys()) {
+      let cur = path.dirname(filePath);
+      while (cur && !dirs.has(cur)) {
+        dirs.add(cur);
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+      }
+    }
+
+    fsMock.access.mockImplementation(async (targetPath: string) => {
+      const resolved = path.resolve(targetPath);
+      if (!files.has(resolved) && !dirs.has(resolved)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+    });
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      const resolved = path.resolve(filePath);
+      if (!files.has(resolved)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return files.get(resolved)!;
+    });
+
+    fsMock.mkdir.mockImplementation(async (dirPath: string) => {
+      let cur = path.resolve(dirPath);
+      while (cur) {
+        dirs.add(cur);
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+      }
+    });
+
+    fsMock.writeFile.mockImplementation(async (filePath: string, content: string) => {
+      const resolved = path.resolve(filePath);
+      dirs.add(path.dirname(resolved));
+      files.set(resolved, content);
+    });
+
+    fsMock.rename.mockImplementation(async (srcPath: string, destPath: string) => {
+      const src = path.resolve(srcPath);
+      const dest = path.resolve(destPath);
+      if (!files.has(src)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+      const content = files.get(src)!;
+      files.delete(src);
+      dirs.add(path.dirname(dest));
+      files.set(dest, content);
+    });
+
+    fsMock.unlink.mockImplementation(async (filePath: string) => {
+      const resolved = path.resolve(filePath);
+      if (!files.has(resolved)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+      files.delete(resolved);
+    });
+
+    fsMock.rmdir.mockImplementation(async (dirPath: string) => {
+      const resolved = path.resolve(dirPath);
+      for (const f of files.keys()) {
+        if (path.dirname(f) === resolved) {
+          throw new Error('ENOTEMPTY');
         }
       }
-
-      fsMock.access.mockImplementation(async (targetPath: string) => {
-        const resolved = path.resolve(targetPath);
-        if (!files.has(resolved) && !dirs.has(resolved)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
+      for (const d of dirs) {
+        if (d !== resolved && path.dirname(d) === resolved) {
+          throw new Error('ENOTEMPTY');
         }
-      });
+      }
+      dirs.delete(resolved);
+    });
 
-      fsMock.readFile.mockImplementation(async (filePath: string) => {
-        const resolved = path.resolve(filePath);
-        if (!files.has(resolved)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
+    fsMock.readdir.mockImplementation(async (dirPath: string) => {
+      const resolved = path.resolve(dirPath);
+      if (!dirs.has(resolved)) {
+        throw new Error('ENOENT');
+      }
+      const entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }> = [];
+      for (const d of dirs) {
+        if (d !== resolved && path.dirname(d) === resolved) {
+          entries.push({
+            name: path.basename(d),
+            isDirectory: () => true,
+            isFile: () => false,
+          });
         }
-        return files.get(resolved)!;
-      });
+      }
+      for (const f of files.keys()) {
+        if (path.dirname(f) === resolved) {
+          entries.push({
+            name: path.basename(f),
+            isDirectory: () => false,
+            isFile: () => true,
+          });
+        }
+      }
+      return entries;
+    });
 
-      fsMock.mkdir.mockImplementation(async (dirPath: string) => {
-        let cur = path.resolve(dirPath);
-        while (cur) {
-          dirs.add(cur);
-          const parent = path.dirname(cur);
-          if (parent === cur) break;
-          cur = parent;
-        }
-      });
+    return { files, dirs };
+  };
 
-      fsMock.writeFile.mockImplementation(async (filePath: string, content: string) => {
-        const resolved = path.resolve(filePath);
-        dirs.add(path.dirname(resolved));
-        files.set(resolved, content);
-      });
+  const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 
-      fsMock.rename.mockImplementation(async (srcPath: string, destPath: string) => {
-        const src = path.resolve(srcPath);
-        const dest = path.resolve(destPath);
-        if (!files.has(src)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
-        }
-        const content = files.get(src)!;
-        files.delete(src);
-        dirs.add(path.dirname(dest));
-        files.set(dest, content);
-      });
-
-      fsMock.unlink.mockImplementation(async (filePath: string) => {
-        const resolved = path.resolve(filePath);
-        if (!files.has(resolved)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
-        }
-        files.delete(resolved);
-      });
-
-      fsMock.rmdir.mockImplementation(async (dirPath: string) => {
-        const resolved = path.resolve(dirPath);
-        for (const f of files.keys()) {
-          if (path.dirname(f) === resolved) {
-            throw new Error('ENOTEMPTY');
-          }
-        }
-        for (const d of dirs) {
-          if (d !== resolved && path.dirname(d) === resolved) {
-            throw new Error('ENOTEMPTY');
-          }
-        }
-        dirs.delete(resolved);
-      });
-
-      fsMock.readdir.mockImplementation(async (dirPath: string) => {
-        const resolved = path.resolve(dirPath);
-        if (!dirs.has(resolved)) {
-          throw new Error('ENOENT');
-        }
-        const entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }> = [];
-        for (const d of dirs) {
-          if (d !== resolved && path.dirname(d) === resolved) {
-            entries.push({
-              name: path.basename(d),
-              isDirectory: () => true,
-              isFile: () => false,
-            });
-          }
-        }
-        for (const f of files.keys()) {
-          if (path.dirname(f) === resolved) {
-            entries.push({
-              name: path.basename(f),
-              isDirectory: () => false,
-              isFile: () => true,
-            });
-          }
-        }
-        return entries;
-      });
-
-      return { files, dirs };
-    };
-
-    const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+  describe('reconcileJournalLibraryMirror', () => {
 
     it('removes stale mirror files, prunes empty month/year dirs, and writes expected visible entries', async () => {
       const mod = await import('./journalLibrary');
@@ -1379,5 +1380,101 @@ describe('journal library backend', () => {
     } finally {
       assertNoBackupInFlightMock.mockReset();
     }
+  });
+
+  it('getRelativeWithinJournalRoot handles darwin/win32 case-insensitive roots without sibling collisions and stays case-sensitive on linux', async () => {
+    const mod = await import('./journalLibrary');
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        '/users/alice/Journals/2026/2026-03/2026-03-18.md',
+        '/Users/Alice/Journals',
+        'darwin',
+      ),
+    ).toBe('2026/2026-03/2026-03-18.md');
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        '/users/alice/Journals-extra/2026/2026-03/2026-03-18.md',
+        '/Users/Alice/Journals',
+        'darwin',
+      ),
+    ).toBeNull();
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        'c:\\users\\alice\\Journals\\2026\\2026-03\\2026-03-18.md',
+        'C:\\Users\\Alice\\Journals',
+        'win32',
+      ),
+    ).toBe('2026\\2026-03\\2026-03-18.md');
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        '/users/alice/Journals/2026/2026-03/2026-03-18.md',
+        '/Users/Alice/Journals',
+        'linux',
+      ),
+    ).toBeNull();
+  });
+
+  it('detects and backs up case-colliding .MD journal files alongside canonical .md and strips dangerous prototype keys on write', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+    const root = path.resolve('C:\\Documents\\青竹\\Journals');
+    const canonicalPath = path.join(root, '2026', '2026-04', '2026-04-01.md');
+    const upperExtPath = path.join(root, '2026', '2026-04', '2026-04-01.MD');
+
+    const vfs = createVirtualFs(
+      {
+        [path.join(root, '.lifemanager-mirror-meta.json')]: JSON.stringify({
+          version: 1,
+          files: {
+            '2026/2026-04/2026-04-01.md': {
+              sha256: sha256('权威日记正文'),
+              updatedAt: '2026-04-01T00:00:00.000Z',
+            },
+          },
+        }),
+        [canonicalPath]: '权威日记正文',
+        [upperExtPath]: '大写扩展名冲突文件',
+      },
+      [root],
+    );
+
+    journalsState.data.journals = {
+      '2026-04-01': { date: '2026-04-01', lifeLog: '权威日记正文', showInLibrary: true },
+    };
+
+    const readDirHandler = handlers.get('journal-library:read-dir')!;
+    const dirRes = await readDirHandler(mainEv);
+    expect(dirRes.success).toBe(true);
+    expect(dirRes.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'unrecognized-file',
+          date: '2026-04-01',
+          filePath: upperExtPath,
+        }),
+      ]),
+    );
+
+    const reconcileRes = await mod.reconcileJournalLibraryMirror(root, journalsState.data.journals);
+    expect(reconcileRes.removedFiles).toBe(1);
+    expect(vfs.files.has(upperExtPath)).toBe(false);
+    expect(vfs.files.get(canonicalPath)).toBe('权威日记正文');
+    const collisionConflict = reconcileRes.conflicts?.find((c) => c.filePath === upperExtPath);
+    expect(collisionConflict?.backupPath).toBeTruthy();
+    expect(vfs.files.get(path.resolve(collisionConflict!.backupPath!))).toBe('大写扩展名冲突文件');
+
+    // Dangerous prototype keys present in journals map must be stripped during write-file
+    journalsState.data.journals = JSON.parse(
+      '{"__proto__":{"date":"__proto__","lifeLog":"bad"},"constructor":{"date":"constructor","lifeLog":"bad"},"2026-04-01":{"date":"2026-04-01","lifeLog":"权威日记正文","showInLibrary":true}}',
+    );
+    const writeHandler = handlers.get('journal-library:write-file')!;
+    const writeRes = await writeHandler(
+      mainEv,
+      canonicalPath,
+      '更新后的安全正文',
+    );
+    expect(writeRes.success).toBe(true);
+    expect(Object.getPrototypeOf(journalsState.data.journals)).toBe(Object.prototype);
+    expect(Object.keys(journalsState.data.journals)).toEqual(['2026-04-01']);
   });
 });

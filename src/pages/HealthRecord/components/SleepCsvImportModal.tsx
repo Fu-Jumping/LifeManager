@@ -31,16 +31,24 @@ const MAX_PREVIEW_ROWS = 200;
 const getColumnOptions = (headers: string[]) =>
   headers.map((header) => ({ label: header, value: header }));
 
-const buildInitialMapping = (headers: string[]): SleepImportColumnMapping => ({
-  date: headers.find((item) => /日期|date/i.test(item)) ?? '',
-  bedTime: headers.find((item) => /入睡|开始|bed|start/i.test(item)) ?? '',
-  wakeTime: headers.find((item) => /起床|醒|结束|wake|end/i.test(item)) ?? '',
-  quality: headers.find((item) => /质量|评分|score|quality/i.test(item)),
-  memo: headers.find((item) => /备注|memo|note/i.test(item)),
-  sleepLatencyMinutes: headers.find((item) => /入睡耗时|latency/i.test(item)),
-  nightAwakenings: headers.find((item) => /夜醒|清醒|awaken/i.test(item)),
-  wakeEnergy: headers.find((item) => /精力|energy/i.test(item)),
-});
+const buildInitialMapping = (headers: string[]): SleepImportColumnMapping => {
+  const sleepLatencyMinutes = headers.find((item) => /入睡耗时|latency/i.test(item));
+  const nightAwakenings = headers.find((item) => /夜醒|清醒|awaken/i.test(item));
+  const wakeEnergy = headers.find((item) => /精力|energy/i.test(item));
+  const metricColumns = new Set(
+    [sleepLatencyMinutes, nightAwakenings, wakeEnergy].filter((value): value is string => Boolean(value)),
+  );
+  return {
+    date: headers.find((item) => /日期|date/i.test(item)) ?? '',
+    bedTime: headers.find((item) => !metricColumns.has(item) && /入睡|开始|bed|start/i.test(item) && !/耗时|latency/i.test(item)) ?? '',
+    wakeTime: headers.find((item) => !metricColumns.has(item) && /起床|醒|结束|wake|end/i.test(item) && !/夜醒|次数|精力|awaken|energy/i.test(item)) ?? '',
+    quality: headers.find((item) => /质量|评分|score|quality/i.test(item)),
+    memo: headers.find((item) => /备注|memo|note/i.test(item)),
+    sleepLatencyMinutes,
+    nightAwakenings,
+    wakeEnergy,
+  };
+};
 
 interface SleepCsvImportModalProps {
   open: boolean;

@@ -62,6 +62,25 @@ export const ChatInfoBar = ({
         setPopOpen(false);
       }
     };
+    const handleFocusOut = (event: FocusEvent) => {
+      const nextTarget = event.relatedTarget;
+      if (
+        nextTarget instanceof Node
+        && anchorRef.current
+        && !anchorRef.current.contains(nextTarget)
+      ) {
+        setPopOpen(false);
+      }
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      if (
+        event.target instanceof Node
+        && anchorRef.current
+        && !anchorRef.current.contains(event.target)
+      ) {
+        setPopOpen(false);
+      }
+    };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || isImeComposingEvent(event)) {
         return;
@@ -70,14 +89,19 @@ export const ChatInfoBar = ({
         return;
       }
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       setPopOpen(false);
       triggerRef.current?.focus();
     };
+    const anchorNode = anchorRef.current;
     document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('focusin', handleFocusIn);
+    anchorNode?.addEventListener('focusout', handleFocusOut);
     window.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('focusin', handleFocusIn);
+      anchorNode?.removeEventListener('focusout', handleFocusOut);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [popOpen]);

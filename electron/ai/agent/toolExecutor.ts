@@ -776,6 +776,7 @@ export const executeApprovedPendingDrafts = async (params: {
   deps: AgentLoopDeps;
   effectiveSignal: AbortSignal | undefined;
   emitDelta: DeltaEmitter;
+  onWriteCommitted?: () => void;
 }): Promise<ExecuteApprovedDraftsResult> => {
   const {
     pendingActions,
@@ -787,6 +788,7 @@ export const executeApprovedPendingDrafts = async (params: {
     deps,
     effectiveSignal,
     emitDelta,
+    onWriteCommitted,
   } = params;
   const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
   const approvalOutcomeLines: string[] = [];
@@ -863,6 +865,7 @@ export const executeApprovedPendingDrafts = async (params: {
         || (Array.isArray(res.outcome.mutatedCollections) && res.outcome.mutatedCollections.length > 0)
       ) {
         anyWriteSucceeded = true;
+        onWriteCommitted?.();
       }
       approvalOutcomeLines.push(`- 已批准并执行成功：${formatToolDisplayName(draft.toolName)}（${res.outcome.summary || '已完成'}）`);
       if (res.abortedAfterCommit || effectiveSignal?.aborted) {

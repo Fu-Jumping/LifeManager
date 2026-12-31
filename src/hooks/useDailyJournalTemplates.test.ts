@@ -92,4 +92,51 @@ describe('useDailyJournalTemplates (LM-084)', () => {
     expect(result.current.store.defaultTemplateId).toBe('tpl-B');
     expect(result.current.lastError).toBeNull();
   });
+
+  it('ignores intermediate DB_UPDATED_EVENT and JOURNAL_TEMPLATES_CHANGED_EVENT broadcasts while queued saves are still in flight', async () => {
+    const storeA = makeStore('A');
+    const storeB = makeStore('B');
+
+    let resolveA!: (value: { ok: true; store: JournalTemplateStore }) => void;
+    let resolveB!: (value: { ok: true; store: JournalTemplateStore }) => void;
+    persistMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveA = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveB = resolve; }));
+
+    const { result } = renderHook(() => useDailyJournalTemplates(null, { skipInitialLoad: true }));
+
+    let promiseA!: Promise<boolean>;
+    let promiseB!: Promise<boolean>;
+    act(() => {
+      promiseA = result.current.saveStore(storeA);
+      promiseB = result.current.saveStore(storeB);
+    });
+    expect(result.current.store.defaultTemplateId).toBe('tpl-B');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Save A commits and triggers stale DB/custom broadcasts while Save B is still queued
+    loadMock.mockReturnValue(storeA);
+    resolveMock.mockReturnValue({ store: storeA, needsDbMigration: false });
+    await act(async () => {
+      resolveA({ ok: true, store: storeA });
+      window.dispatchEvent(new CustomEvent('lifemanager:journal-templates-changed', { detail: storeA }));
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'settings' } }));
+      await promiseA;
+    });
+
+    // Optimistic state for queued Save B must NOT regress to Save A
+    expect(result.current.store.defaultTemplateId).toBe('tpl-B');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveB({ ok: true, store: storeB });
+      await promiseB;
+    });
+    expect(result.current.store.defaultTemplateId).toBe('tpl-B');
+  });
 });

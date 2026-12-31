@@ -463,4 +463,52 @@ describe('reflection letter commands', () => {
     const sorted = await commands.listActiveReflectionLetters();
     expect(sorted.map((item) => item.id)).toEqual(['letter-new', 'letter-a', 'letter-b']);
   });
+
+  it('preserves previousConfirmedTaskId across 3rd-generation regeneration when gen-2 was rewritten without a new task', async () => {
+    let store: ReflectionLetter[] = [
+      {
+        id: 'letter-gen2',
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T12:00:00.000Z',
+        observations: [],
+        suggestedAction: {
+          title: '第二版建议',
+          status: 'rewritten',
+          rewrittenTitle: '改写但未建新任务',
+          previousConfirmedTaskId: 'task-from-gen1',
+        },
+        encouragement: '加油',
+        privacyLevel: 'S1-local',
+        derivedFrom: [],
+        createdAt: '2026-03-15T12:00:00.000Z',
+        updatedAt: '2026-03-15T13:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => store,
+        writeAll: async (next) => {
+          store = next;
+          return store;
+        },
+      },
+      createId: () => 'letter-gen3',
+    });
+
+    const saved = await commands.saveReflectionLetter(
+      {
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T14:00:00.000Z',
+        observations: [],
+        suggestedAction: { title: '第三版建议' },
+        encouragement: '继续努力',
+        derivedFrom: [],
+      },
+      '2026-03-15T14:00:00.000Z',
+    );
+    expect(saved.letter.suggestedAction.previousConfirmedTaskId).toBe('task-from-gen1');
+  });
 });

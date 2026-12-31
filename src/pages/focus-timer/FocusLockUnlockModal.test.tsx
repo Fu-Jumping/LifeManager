@@ -404,4 +404,186 @@ describe('FocusLockUnlockModal', () => {
       challengeId: 'ch-delayed',
     }));
   });
+
+  it('retains pointer capture on hold button after pointerDown and releases it on pointerUp', async () => {
+    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 5 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    const holdBtn = screen.getByTestId('focus-unlock-hold-btn') as HTMLButtonElement;
+    const capturedIds = new Set<number>();
+    const setPointerCapture = vi.fn((id: number) => {
+      capturedIds.add(id);
+    });
+    const hasPointerCapture = vi.fn((id: number) => capturedIds.has(id));
+    const releasePointerCapture = vi.fn((id: number) => {
+      capturedIds.delete(id);
+    });
+    Object.defineProperty(holdBtn, 'setPointerCapture', { configurable: true, value: setPointerCapture });
+    Object.defineProperty(holdBtn, 'hasPointerCapture', { configurable: true, value: hasPointerCapture });
+    Object.defineProperty(holdBtn, 'releasePointerCapture', { configurable: true, value: releasePointerCapture });
+
+    await act(async () => {
+      fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 7 });
+      await Promise.resolve();
+    });
+
+    // pointerDown 后指针捕获必须保持生效，不得被 beginHoldSequence 内的 clearHoldTimer 立即释放
+    expect(setPointerCapture).toHaveBeenCalledWith(7);
+    expect(releasePointerCapture).not.toHaveBeenCalled();
+    expect(capturedIds.has(7)).toBe(true);
+
+    await act(async () => {
+      fireEvent.pointerUp(holdBtn, { pointerId: 7 });
+      await Promise.resolve();
+    });
+
+    expect(releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(capturedIds.has(7)).toBe(false);
+  });
+
+  it('does not let unrelated pointer events cancel an active keyboard hold or a captured primary pointer hold', async () => {
+    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+
+    const { unmount } = render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    const holdBtn = screen.getByTestId('focus-unlock-hold-btn') as HTMLButtonElement;
+    const capturedIds = new Set<number>();
+    Object.defineProperty(holdBtn, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.add(id)),
+    });
+    Object.defineProperty(holdBtn, 'hasPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.has(id)),
+    });
+    Object.defineProperty(holdBtn, 'releasePointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.delete(id)),
+    });
+
+    // 1. 键盘长按期间鼠标移出按钮（pointerLeave）不得中断长按
+    await act(async () => {
+      fireEvent.keyDown(holdBtn, { key: ' ' });
+      vi.advanceTimersByTime(1_000);
+      fireEvent.pointerLeave(holdBtn);
+      vi.advanceTimersByTime(2_100);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // 2. 指针 7 按住期间另一触点（pointerId: 9）松开不得中断指针 7 的长按
+    onConfirmUnlock.mockClear();
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+    const secondHoldBtn = screen.getByTestId('focus-unlock-hold-btn') as HTMLButtonElement;
+    Object.defineProperty(secondHoldBtn, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.add(id)),
+    });
+    Object.defineProperty(secondHoldBtn, 'hasPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.has(id)),
+    });
+    Object.defineProperty(secondHoldBtn, 'releasePointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.delete(id)),
+    });
+
+    await act(async () => {
+      fireEvent.pointerDown(secondHoldBtn, { button: 0, pointerId: 7 });
+      vi.advanceTimersByTime(1_000);
+      // 另一触点按下与抬起均不得重置或中断指针 7 的长按
+      fireEvent.pointerDown(secondHoldBtn, { button: 0, pointerId: 9 });
+      fireEvent.pointerUp(window, { pointerId: 9 });
+      vi.advanceTimersByTime(2_100);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+
+    // 3. Space 长按期间按下并松开 Enter 不得重置或取消 Space 长按
+    onConfirmUnlock.mockClear();
+    const { unmount: unmountThird } = render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+    const holdBtns = screen.getAllByTestId('focus-unlock-hold-btn');
+    const thirdHoldBtn = holdBtns[holdBtns.length - 1]!;
+    await act(async () => {
+      fireEvent.keyDown(thirdHoldBtn, { key: ' ' });
+      vi.advanceTimersByTime(1_500);
+      fireEvent.keyDown(thirdHoldBtn, { key: 'Enter' });
+      fireEvent.keyUp(thirdHoldBtn, { key: 'Enter' });
+      vi.advanceTimersByTime(1_600);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+    unmountThird();
+  });
+
+  it('shows 1-minute grace cancel UI during break-paused when graceRemainingSeconds > 0', async () => {
+    const onConfirmUnlock = vi.fn(async () => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+    const onClose = vi.fn();
+
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({
+          phase: 'break-paused',
+          enforcing: false,
+          graceRemainingSeconds: 25,
+          emergencyUnlockMode: 'cooldown_reason',
+        })}
+        onClose={onClose}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    expect(screen.getByText(/首分钟无责反悔期（剩余 25 秒）/)).toBeInTheDocument();
+    expect(screen.getByTestId('focus-unlock-grace-only')).toBeInTheDocument();
+    expect(screen.queryByTestId('focus-unlock-reason-input')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('focus-unlock-grace-only'));
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'grace',
+      stopFocusAfterUnlock: false,
+    }));
+  });
 });

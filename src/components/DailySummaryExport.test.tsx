@@ -374,6 +374,94 @@ describe('DailySummaryExport', () => {
     expect(imgs[1].getAttribute('alt')).toBe('标题图');
   });
 
+  it('stops waiting after the 2s image fallback timeout instead of looping forever when an image stays incomplete', () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    const offsetHeightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        const colKey = (this as HTMLElement).getAttribute?.('data-column-key');
+        if (colKey === 'left') return 400;
+        if (colKey === 'right') return 420;
+        return 100;
+      },
+    });
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete');
+    Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+      configurable: true,
+      get: () => false,
+    });
+
+    try {
+      render(
+        <DailySummaryExport
+          {...baseProps}
+          tasks={[
+            {
+              id: 't-1',
+              title: '今日任务',
+              status: 'completed',
+              isDailyPlan: true,
+              planDate: '2026-03-18',
+              timeSpent: 0,
+              createdAt: '2026-03-18T08:00:00.000Z',
+              updatedAt: '2026-03-18T08:00:00.000Z',
+            },
+          ]}
+          journal={'今日记录\n\n![慢图](https://example.com/stalled.png)'}
+        />,
+      );
+
+      const initial2sCalls = setTimeoutSpy.mock.calls.filter((call) => call[1] === 2000).length;
+      expect(initial2sCalls).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(6_000);
+      });
+
+      const final2sCalls = setTimeoutSpy.mock.calls.filter((call) => call[1] === 2000).length;
+      expect(final2sCalls).toBe(1);
+    } finally {
+      if (offsetHeightDesc) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeightDesc);
+      } else {
+        delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+      }
+      if (completeDesc) {
+        Object.defineProperty(HTMLImageElement.prototype, 'complete', completeDesc);
+      } else {
+        delete (HTMLImageElement.prototype as { complete?: boolean }).complete;
+      }
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('Round 4: renders water progress with default 2000 ml fallback instead of 未记录 when waterRecord.goal is 0', () => {
+    render(
+      <DailySummaryExport
+        {...baseProps}
+        waterRecord={{
+          id: 'w-missing-goal',
+          date: '2026-03-18',
+          amount: 1500,
+          goal: 0,
+          goalUpdatedAt: '2026-03-18T08:00:00.000Z',
+          intakes: [],
+          createdAt: '2026-03-18T08:00:00.000Z',
+          updatedAt: '2026-03-18T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    const dietSection = document.querySelector('[data-section-id="diet"]') as HTMLElement;
+    expect(dietSection.textContent).not.toContain('未记录');
+    expect(dietSection.textContent).toContain('1,500');
+    expect(dietSection.textContent).toContain('2,000 ml');
+    expect(dietSection.textContent).toContain('75%');
+  });
+
   it('DC-09 & DC-14 & DC-16#4 & RC-13: handles water goal fallback, 3-col KPI hide, invalid focus startTime caption, deduplicated sleep tags, and Markdown table wide sheet', () => {
     const { container } = render(
       <DailySummaryExport

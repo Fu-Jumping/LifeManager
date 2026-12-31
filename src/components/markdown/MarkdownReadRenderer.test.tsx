@@ -705,5 +705,125 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
         expect(onRendered).toHaveBeenCalledTimes(1);
       });
     });
+
+    it('renders inline KaTeX after currency $10 and preserves body text after unclosed $$ in fallback mode', () => {
+      mockControl.mode = 'normal';
+      const { container } = render(
+        <MarkdownReadRenderer
+          markdown="Price is $10 and formula is $x+1$"
+          variant="app"
+        />,
+      );
+      expect(container.querySelector('.lm-katex-inline[data-katex-rendered="true"]')).not.toBeNull();
+      expect(container.textContent).toContain('$10');
+
+      mockControl.mode = 'error-on-render';
+      const { container: fbContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n$$\n后续正文不应被未闭合公式吞掉'}
+          variant="app"
+        />,
+      );
+      expect(fbContainer.querySelector('.lm-katex-block')).toBeNull();
+      expect(fbContainer.textContent).toContain('后续正文不应被未闭合公式吞掉');
+    });
+
+    it('renders inline KaTeX with escaped \\$ and trailing \\\\$ in both primary MDX and fallback modes, and does not misclassify leading horizontal rules as frontmatter', () => {
+      mockControl.mode = 'normal';
+      const { container } = render(
+        <MarkdownReadRenderer
+          markdown={'价格公式 $\\text{\\$5} + x$ 与换行公式 $a \\\\$ 后续正文'}
+          variant="app"
+        />,
+      );
+      const renderedInline = container.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]');
+      expect(renderedInline.length).toBe(2);
+      expect(container.textContent).toContain('后续正文');
+
+      mockControl.mode = 'error-on-render';
+      const { container: fbContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n公式 $a \\\\$ 后续普通文字'}
+          variant="app"
+        />,
+      );
+      expect(fbContainer.querySelector('.lm-katex-inline[data-katex-rendered="true"]')).not.toBeNull();
+      expect(fbContainer.textContent).toContain('后续普通文字');
+
+      mockControl.mode = 'normal';
+      const { container: hrContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'---\n# 第一章\n正文段落\n---\n# 第二章'}
+          variant="app"
+        />,
+      );
+      expect(hrContainer.textContent).toContain('第一章');
+      expect(hrContainer.textContent).not.toContain('属性头格式异常');
+      expect(hrContainer.textContent).not.toContain('文档属性');
+    });
+
+    it('Round 4: preserves YAML frontmatter containing # comments, guards escaped display/fallback math, and keeps HR-wrapped prose in NotesExportApp header check', async () => {
+      // 1) Valid YAML frontmatter with a `# comment` line must still be parsed as frontmatter
+      mockControl.mode = 'normal';
+      const { container: fmContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'---\n# 笔记元数据\ntitle: 周报\n---\n正文段落'}
+          variant="app"
+        />,
+      );
+      expect(fmContainer.querySelector('dl.markdown-read-frontmatter[aria-label="文档属性头"]')).not.toBeNull();
+      expect(fmContainer.textContent).toContain('周报');
+      expect(fmContainer.textContent).not.toContain('---');
+      expect(fmContainer.textContent).not.toContain('# 笔记元数据');
+
+      // 2) Escaped `\$$notDisplay\$$` must not render as display/inline math, while empty `$$  $$x+1$$` still renders `$$x+1$$`
+      const { container: mathContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'\\$$notDisplay\\$$ 与 $$  $$x+1$$'}
+          variant="app"
+        />,
+      );
+      const displayNodes = mathContainer.querySelectorAll('.lm-katex-display[data-katex-rendered="true"]');
+      expect(displayNodes.length).toBe(1);
+      expect(mathContainer.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]').length).toBe(0);
+      expect(mathContainer.textContent).toContain('notDisplay');
+
+      // 3) Fallback mode escapes `\$` so `\$x+1$` stays literal instead of rendering KaTeX
+      mockControl.mode = 'error-on-render';
+      const { container: fbMathContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n字面量 \\$x+1$ 与真公式 $y+2$'}
+          variant="app"
+        />,
+      );
+      expect(fbMathContainer.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]').length).toBe(1);
+      expect(fbMathContainer.textContent).toContain('$x+1$');
+
+      // 4) NotesExportApp must NOT treat HR-wrapped prose as frontmatter (keeps filename H1 header)
+      mockControl.mode = 'normal';
+      window.history.pushState({}, '', '/?notes-export=1&filePath=C%3A%5Cnotes%5Cdiary.md');
+      notesReadFileMock.mockResolvedValue({
+        success: true,
+        content: '---\n今天去公园散步了\n---\n# 第二部分',
+      });
+      render(<NotesExportApp />);
+      expect(await screen.findByRole('heading', { level: 1, name: 'diary' })).toBeInTheDocument();
+    });
+
+    it('keeps escaped \\$$x+1$ without a closing $$ literal in renderKatexMathInContainer instead of rendering inline math', () => {
+      mockControl.mode = 'normal';
+      const { container } = render(
+        <MarkdownReadRenderer
+          markdown={'字面量 \\$$x+1$ 与合法行内公式 $y+2$'}
+          variant="app"
+        />,
+      );
+
+      const inlineNodes = container.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]');
+      const displayNodes = container.querySelectorAll('.lm-katex-display[data-katex-rendered="true"]');
+      expect(displayNodes.length).toBe(0);
+      expect(inlineNodes.length).toBe(1);
+      expect(container.textContent).toContain('$$x+1$');
+    });
   });
 });

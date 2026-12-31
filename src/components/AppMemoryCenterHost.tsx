@@ -31,10 +31,12 @@ const AppMemoryCenterHost: React.FC<AppMemoryCenterHostProps> = ({
       return undefined;
     }
     let cancelled = false;
+    let requestSeq = 0;
     const syncDayStartHour = () => {
+      const seq = ++requestSeq;
       void readSettingsSnapshot()
         .then((settings) => {
-          if (!cancelled) {
+          if (!cancelled && seq === requestSeq) {
             setResolvedDayStartHour(settings.schedule?.dayStartHour ?? 0);
           }
         })

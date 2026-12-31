@@ -500,7 +500,7 @@ export const parseSkillMarkdown = (
     category: frontmatter.category,
     composability: frontmatter.composability,
     description,
-    ...(allowedTools && allowedTools.length > 0 ? { allowedTools } : {}),
+    ...(allowedTools !== undefined ? { allowedTools } : {}),
     references: normalizedReferences,
   };
 
@@ -570,20 +570,30 @@ const scanSkillReferences = (skillDir: string, skillFolderName?: string): string
     if (!fs.existsSync(refsDir)) {
       return [];
     }
-    const refsStat = fs.statSync(refsDir);
+    const realSkillDir = fs.realpathSync(skillDir);
+    const realRefsDir = fs.realpathSync(refsDir);
+    if (!isWithinDirectory(realRefsDir, realSkillDir)) {
+      return [];
+    }
+    const refsStat = fs.statSync(realRefsDir);
     if (!refsStat.isDirectory()) {
       return [];
     }
 
-    const entries = fs.readdirSync(refsDir, { withFileTypes: true });
+    const entries = fs.readdirSync(realRefsDir, { withFileTypes: true });
     const files: string[] = [];
     for (const entry of entries) {
       if (entry.name.startsWith('.')) {
         continue;
       }
-      const fullPath = path.join(refsDir, entry.name);
+      const fullPath = path.join(realRefsDir, entry.name);
       try {
-        if (fs.statSync(fullPath).isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        const realEntry = fs.realpathSync(fullPath);
+        if (
+          isWithinDirectory(realEntry, realRefsDir)
+          && fs.statSync(realEntry).isFile()
+          && entry.name.toLowerCase().endsWith('.md')
+        ) {
           files.push(entry.name);
         }
       } catch {
@@ -637,6 +647,7 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
     };
   }
 
+  const realRootDir = fs.realpathSync(rootDir);
   const skills: LoadedSkillRecord[] = [];
   const seenNames = new Set<string>();
 
@@ -644,12 +655,20 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
     const skillDir = path.join(rootDir, entry.name);
     const skillFilePath = path.join(skillDir, 'SKILL.md');
     try {
-      if (!fs.existsSync(skillFilePath) || !fs.statSync(skillFilePath).isFile()) {
+      const realSkillDir = fs.realpathSync(skillDir);
+      if (!isWithinDirectory(realSkillDir, realRootDir)) {
+        continue;
+      }
+      if (!fs.existsSync(skillFilePath)) {
+        continue;
+      }
+      const realSkillFile = fs.realpathSync(skillFilePath);
+      if (!isWithinDirectory(realSkillFile, realSkillDir) || !fs.statSync(realSkillFile).isFile()) {
         continue;
       }
 
-      const rawMarkdown = fs.readFileSync(skillFilePath, 'utf8');
-      const references = scanSkillReferences(skillDir, entry.name);
+      const rawMarkdown = fs.readFileSync(realSkillFile, 'utf8');
+      const references = scanSkillReferences(realSkillDir, entry.name);
       const parsed = parseSkillMarkdown(rawMarkdown, entry.name, references);
 
       if (seenNames.has(parsed.summary.name)) {
@@ -746,8 +765,11 @@ export const loadSkillBody = (
 };
 
 const isWithinDirectory = (candidate: string, parentDir: string): boolean => {
-  const rel = path.relative(parentDir, candidate);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const normalizedParent = caseInsensitive ? parentDir.toLowerCase() : parentDir;
+  const normalizedCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
+  const rel = path.relative(normalizedParent, normalizedCandidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
 /**
@@ -843,9 +865,15 @@ export const readSkillReference = (
       };
     }
 
+    const realRootDir = fs.realpathSync(catalog.rootDir);
+    const realSkillDir = fs.realpathSync(skill.skillDir);
     const realRefsDir = fs.realpathSync(refsDir);
     const realCandidate = fs.realpathSync(candidatePath);
-    if (!isWithinDirectory(realCandidate, realRefsDir)) {
+    if (
+      !isWithinDirectory(realSkillDir, realRootDir)
+      || !isWithinDirectory(realRefsDir, realSkillDir)
+      || !isWithinDirectory(realCandidate, realRefsDir)
+    ) {
       return {
         ok: false,
         code: 'path_denied',
@@ -953,7 +981,7 @@ const recomputeAllowedToolsFromCatalog = (
       continue;
     }
     const declared = record.summary.allowedTools;
-    if (Array.isArray(declared) && declared.length > 0) {
+    if (Array.isArray(declared)) {
       anyDeclaredGuardrail = true;
       const declaredSet = new Set(declared);
       if (recomputed === null) {
@@ -1139,7 +1167,7 @@ export const activateSkillInRun = (
 
   let nextAllowedTools = state.effectiveAllowedTools;
   const declaredTools = skill.summary.allowedTools;
-  if (Array.isArray(declaredTools) && declaredTools.length > 0) {
+  if (Array.isArray(declaredTools)) {
     const declaredSet = new Set(declaredTools);
     if (nextAllowedTools === null) {
       nextAllowedTools = declaredSet;

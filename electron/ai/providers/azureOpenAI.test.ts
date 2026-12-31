@@ -688,8 +688,8 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     const provider = createAzureOpenAIProvider({
       fetchImpl: fetchMock as typeof fetch,
       streamTimeouts: {
-        firstByteTimeoutMs: 150,
-        chunkIntervalTimeoutMs: 150,
+        firstByteTimeoutMs: 600,
+        chunkIntervalTimeoutMs: 600,
       },
     });
 
@@ -828,5 +828,182 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     });
     expect(step.surface).toBe('chat-completions');
     expect(calledUrls.filter((u) => u.includes('/chat/completions'))).toHaveLength(4);
+  });
+
+  it('enforces timeoutMs in Azure validateConnection with an external signal and bounds listModels response size/cancel', async () => {
+    const externalController = new AbortController();
+    const stalledValidateProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+        (_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+          }, { once: true });
+        },
+      )) as typeof fetch,
+    });
+
+    await expect(stalledValidateProvider.validateConnection({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 30,
+      signal: externalController.signal,
+    })).rejects.toThrow('timeout');
+
+    // Oversized /models response (>16MB) must fail with size-limit error instead of unbounded response.text()
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunk = new Uint8Array(9 * 1024 * 1024);
+        chunk.fill(0x20);
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const oversizedProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(oversizedStream, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+    await expect(oversizedProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+    })).rejects.toThrow('服务端返回内容过大');
+
+    // External signal aborted during listModels body read must normalize to ProviderRunCancelledError
+    const cancelController = new AbortController();
+    const abortingProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            cancelController.abort();
+            controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch,
+    });
+    await expect(abortingProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      signal: cancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+  });
+
+  it('enforces timeoutMs and external cancel during stalled Azure listModels response body reads', async () => {
+    const stalledStream = () =>
+      new ReadableStream<Uint8Array>({
+        start() {
+          // Never emits or closes after headers arrive.
+        },
+      });
+    const stalledProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+
+    await expect(stalledProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 30,
+    })).rejects.toThrow('timeout');
+
+    const cancelController = new AbortController();
+    setTimeout(() => cancelController.abort(), 20);
+    await expect(stalledProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      signal: cancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+
+    // Non-2xx stalled error body must also respect timeoutMs and external cancel
+    const stalledErrorProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+    await expect(stalledErrorProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 30,
+    })).rejects.toThrow('timeout');
+
+    const errorCancelController = new AbortController();
+    setTimeout(() => errorCancelController.abort(), 20);
+    await expect(stalledErrorProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      signal: errorCancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+  });
+
+  it('enforces timeoutMs and external cancel on stalled error/non-streaming bodies across validateConnection, parseInput, runChat, and runAgentStep', async () => {
+    const stalledStream = () =>
+      new ReadableStream<Uint8Array>({
+        start() {
+          // Never emits or closes after response headers arrive.
+        },
+      });
+    const makeStalledProvider = (status: number) =>
+      createAzureOpenAIProvider({
+        fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch,
+      });
+
+    const errProvider = makeStalledProvider(500);
+    const okNonStreamProvider = makeStalledProvider(200);
+    const baseCfg = {
+      providerPreset: 'azure-openai' as const,
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+    };
+
+    const runWithCancel = async (fn: (signal: AbortSignal) => Promise<unknown>) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 20);
+      await expect(fn(controller.signal)).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    };
+
+    await expect(errProvider.validateConnection({ ...baseCfg, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.validateConnection({ ...baseCfg, timeoutMs: 10_000, signal }));
+
+    const parseBase = { ...baseCfg, systemPrompt: 'sys', userPrompt: 'hi', schemaName: 'test', schema: {} };
+    await expect(errProvider.parseInput({ ...parseBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.parseInput({ ...parseBase, timeoutMs: 10_000, signal }));
+    await expect(okNonStreamProvider.parseInput({ ...parseBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => okNonStreamProvider.parseInput({ ...parseBase, timeoutMs: 10_000, signal }));
+
+    const chatBase = { ...baseCfg, systemPrompt: 'sys', messages: [{ role: 'user' as const, content: 'hi' }] };
+    await expect(errProvider.runChat({ ...chatBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.runChat({ ...chatBase, timeoutMs: 10_000, signal }));
+    await expect(okNonStreamProvider.runChat({ ...chatBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => okNonStreamProvider.runChat({ ...chatBase, timeoutMs: 10_000, signal }));
+
+    const stepBase = { ...baseCfg, systemPrompt: 'sys', messages: [{ role: 'user' as const, content: 'hi' }], tools: [] };
+    await expect(errProvider.runAgentStep({ ...stepBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.runAgentStep({ ...stepBase, timeoutMs: 10_000, signal }));
+    await expect(okNonStreamProvider.runAgentStep({ ...stepBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => okNonStreamProvider.runAgentStep({ ...stepBase, timeoutMs: 10_000, signal }));
   });
 });

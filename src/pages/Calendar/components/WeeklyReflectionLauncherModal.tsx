@@ -100,9 +100,10 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const launchRef = useRef(false);
     const scheduleSavingRef = useRef(false);
     const refreshSeqRef = useRef(0);
+    const modalSessionRef = useRef(0);
     const actionModalLetterRef = useRef<ReflectionLetter | null>(null);
     const actionModalOpenRef = useRef(false);
-    const conflictConfirmRef = useRef<{ destroy: () => void } | null>(null);
+    const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const forceUndoInFlightRef = useRef(false);
 
     useEffect(() => {
@@ -136,24 +137,32 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 return;
             }
             setLetters(nextLetters);
-            if (opts?.externalSync && actionModalOpenRef.current && actionModalLetterRef.current) {
+            if (actionModalOpenRef.current && actionModalLetterRef.current) {
                 const openingLetter = actionModalLetterRef.current;
                 const latest = nextLetters.find((item) => item.id === openingLetter.id);
                 if (!latest) {
                     setActionModalOpen(false);
                     setSelectedLetterId(null);
-                    setActionError('这份复盘已被删除，已为你刷新最新列表');
+                    if (opts?.externalSync) {
+                        setActionError('这份复盘已被删除，已为你刷新最新列表');
+                    }
                 } else if (
-                    latest.generatedAt !== openingLetter.generatedAt
-                    || latest.updatedAt !== openingLetter.updatedAt
-                    || latest.suggestedAction.status !== 'suggested'
+                    latest.suggestedAction.status !== 'suggested'
+                    || (
+                        opts?.externalSync
+                        && (latest.generatedAt !== openingLetter.generatedAt || latest.updatedAt !== openingLetter.updatedAt)
+                    )
                 ) {
                     setActionModalOpen(false);
-                    setActionError(
-                        latest.generatedAt !== openingLetter.generatedAt
-                            ? '本周复盘已被重新生成替换，已为你刷新最新复盘'
-                            : '这份复盘的行动状态已在其他地方更新，已为你刷新列表',
-                    );
+                    if (opts?.externalSync) {
+                        setActionError(
+                            latest.generatedAt !== openingLetter.generatedAt
+                                ? '本周复盘已被重新生成替换，已为你刷新最新复盘'
+                                : '这份复盘的行动状态已在其他地方更新，已为你刷新列表',
+                        );
+                    }
+                } else if (latest !== openingLetter) {
+                    actionModalLetterRef.current = latest;
                 }
             }
         } catch (error) {
@@ -169,6 +178,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
 
     useEffect(() => {
         if (!visible) {
+            modalSessionRef.current += 1;
             refreshSeqRef.current += 1;
             setLoading(true);
             setSettingsLoading(false);
@@ -179,6 +189,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             setActionBusy(false);
             return;
         }
+        const session = ++modalSessionRef.current;
         let alive = true;
         setLoading(true);
         setSettingsLoading(true);
@@ -227,6 +238,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
         return () => {
             alive = false;
+            if (modalSessionRef.current === session) {
+                modalSessionRef.current += 1;
+            }
             refreshSeqRef.current += 1;
             window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
             conflictConfirmRef.current?.destroy();
@@ -251,7 +265,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const selectedLetter = letters.find((letter) => letter.id === selectedLetterId) ?? null;
 
     const handleLaunch = () => {
-        if (!onOpenAIAssistant || loading || launchRef.current) {
+        if (!onOpenAIAssistant || loading || actionBusyRef.current || launchRef.current) {
             return;
         }
         launchRef.current = true;
@@ -288,6 +302,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         if (!finalTitle) {
             return;
         }
+        const session = modalSessionRef.current;
         actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
@@ -301,6 +316,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     nowIso: new Date().toISOString(),
                 },
             );
+            if (session !== modalSessionRef.current) {
+                return;
+            }
             if (!result.ok) {
                 setActionError(toAppUserFriendlyError(result.reason, '保存任务未完成'));
                 await refreshLetters();
@@ -309,10 +327,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             setActionModalOpen(false);
             await refreshLetters();
         } catch (error) {
-            setActionError(toAppUserFriendlyError(error, '保存任务失败'));
+            if (session === modalSessionRef.current) {
+                setActionError(toAppUserFriendlyError(error, '保存任务失败'));
+            }
         } finally {
-            actionBusyRef.current = false;
-            setActionBusy(false);
+            if (session === modalSessionRef.current) {
+                actionBusyRef.current = false;
+                setActionBusy(false);
+            }
         }
     };
 
@@ -321,6 +343,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         if (!actionModalOpen || !targetLetter || actionBusyRef.current || actionBusy) {
             return;
         }
+        const session = modalSessionRef.current;
         actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
@@ -334,6 +357,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     updatedAt: targetLetter.updatedAt,
                 },
             );
+            if (session !== modalSessionRef.current) {
+                return;
+            }
             if (!result?.changed) {
                 setActionError(
                     result?.reason === 'not_found'
@@ -346,10 +372,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             setActionModalOpen(false);
             await refreshLetters();
         } catch (error) {
-            setActionError(toAppUserFriendlyError(error, '更新行动状态失败'));
+            if (session === modalSessionRef.current) {
+                setActionError(toAppUserFriendlyError(error, '更新行动状态失败'));
+            }
         } finally {
-            actionBusyRef.current = false;
-            setActionBusy(false);
+            if (session === modalSessionRef.current) {
+                actionBusyRef.current = false;
+                setActionBusy(false);
+            }
         }
     };
 
@@ -358,6 +388,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         if (!targetLetter || actionBusyRef.current || actionBusy) {
             return;
         }
+        const session = modalSessionRef.current;
         actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
@@ -368,10 +399,16 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 undefined,
                 { dayStartHour: resolvedDayStartHour },
             );
+            if (session !== modalSessionRef.current) {
+                return;
+            }
             if (!result.ok) {
                 if (result.conflict) {
                     keepBusyForConfirm = true;
                     const releaseBusy = () => {
+                        if (session !== modalSessionRef.current) {
+                            return;
+                        }
                         actionBusyRef.current = false;
                         forceUndoInFlightRef.current = false;
                         setActionBusy(false);
@@ -386,6 +423,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         okType: 'danger',
                         cancelText: '取消',
                         onCancel: () => {
+                            if (forceUndoInFlightRef.current) {
+                                return Promise.reject();
+                            }
                             conflictConfirmRef.current = null;
                             releaseBusy();
                         },
@@ -396,25 +436,36 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                             }
                         },
                         onOk: async () => {
-                            if (forceUndoInFlightRef.current) {
+                            if (forceUndoInFlightRef.current || session !== modalSessionRef.current) {
                                 return;
                             }
                             forceUndoInFlightRef.current = true;
                             actionBusyRef.current = true;
                             setActionBusy(true);
                             setActionError(null);
+                            conflictConfirmRef.current?.update?.({
+                                closable: false,
+                                maskClosable: false,
+                                keyboard: false,
+                                cancelButtonProps: { disabled: true },
+                            });
                             try {
                                 const forceResult = await undoReflectionLetterAction(
                                     targetLetter,
                                     undefined,
                                     { force: true, dayStartHour: resolvedDayStartHour },
                                 );
+                                if (session !== modalSessionRef.current) {
+                                    return;
+                                }
                                 if (!forceResult.ok) {
                                     setActionError(toAppUserFriendlyError(forceResult.reason, '撤销未完成'));
                                 }
                                 await refreshLetters();
                             } catch (error) {
-                                setActionError(toAppUserFriendlyError(error, '撤销失败'));
+                                if (session === modalSessionRef.current) {
+                                    setActionError(toAppUserFriendlyError(error, '撤销失败'));
+                                }
                             } finally {
                                 releaseBusy();
                             }
@@ -428,9 +479,11 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             }
             await refreshLetters();
         } catch (error) {
-            setActionError(toAppUserFriendlyError(error, '撤销失败'));
+            if (session === modalSessionRef.current) {
+                setActionError(toAppUserFriendlyError(error, '撤销失败'));
+            }
         } finally {
-            if (!keepBusyForConfirm) {
+            if (!keepBusyForConfirm && session === modalSessionRef.current) {
                 actionBusyRef.current = false;
                 setActionBusy(false);
             }
@@ -486,7 +539,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 <div className="calendar-reflection-launcher__footer">
                     <DSButton
                         icon={<FigmaIcon name="assistant" size={16} />}
-                        disabled={!onOpenAIAssistant || loading}
+                        disabled={!onOpenAIAssistant || loading || actionBusy}
                         onClick={handleLaunch}
                         data-testid="weekly-reflection-launch-conversation"
                     >
@@ -495,7 +548,11 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     <DSButton
                         mode="outlined"
                         icon={<FigmaIcon name="history" size={16} />}
-                        onClick={onOpenHandwrittenReview}
+                        disabled={actionBusy}
+                        onClick={() => {
+                            if (actionBusyRef.current) return;
+                            onOpenHandwrittenReview();
+                        }}
                         data-testid="weekly-reflection-open-handwritten"
                     >
                         打开手写周回顾

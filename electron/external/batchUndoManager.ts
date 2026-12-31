@@ -18,6 +18,7 @@ import {
 import {
   NOTES_META_DIR,
   NOTES_META_FILE,
+  getRelativeWithinRoot,
   readNotesMetaFromRoot,
   type NotesLibraryMeta,
 } from '../shared/notesFsCore';
@@ -181,15 +182,8 @@ const extractInternalArtifactPathsFromNoteUndoToken = (rawToken: string): string
   return results;
 };
 
-const isPathWithinDir = (targetPath: string, baseDir: string): boolean => {
-  const resolvedBase = path.resolve(baseDir);
-  const resolvedTarget = path.resolve(targetPath);
-  const rel = path.relative(resolvedBase, resolvedTarget);
-  return (
-    rel === ''
-    || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
-  );
-};
+const isPathWithinDir = (targetPath: string, baseDir: string): boolean =>
+  getRelativeWithinRoot(targetPath, baseDir) !== null;
 
 const normalizePathDedupKey = (targetPath: string): string => {
   const resolved = path.resolve(targetPath);
@@ -259,8 +253,8 @@ const resolveScopedNoteBackupPath = async (
   const candidate = path.isAbsolute(trimmed)
     ? path.resolve(trimmed)
     : path.resolve(resolvedRoot, trimmed);
-  const rel = path.relative(resolvedRoot, candidate);
-  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+  const rel = getRelativeWithinRoot(candidate, resolvedRoot);
+  if (!rel) {
     return null;
   }
   try {

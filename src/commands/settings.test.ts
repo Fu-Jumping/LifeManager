@@ -459,5 +459,70 @@ describe('settings commands', () => {
         enableWebSearch: false,
       });
     });
+
+    it('emits explicit empty-string clear for general.avatar and replaces general.greetings across SQLite JSON round-trip', async () => {
+      let storedSettingsJson = JSON.stringify(
+        mergeSettings({
+          general: {
+            username: '小满',
+            avatar: 'data:image/png;base64,custom-avatar',
+            greetings: { morning: '自定义早安' },
+          },
+        }),
+      );
+
+      const dbRead = vi.fn(async () => ({
+        settings: mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch),
+      }));
+      const dbUpdate = vi.fn(async (key: string, value: unknown) => {
+        if (key === 'settings') {
+          const current = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+          const next = normalizeSettings(
+            mergeSettingsPatch(current, value as AppSettingsPatch),
+          ).settings;
+          storedSettingsJson = JSON.stringify(next);
+        }
+        return {
+          settings: mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch),
+        };
+      });
+
+      (window as { electronAPI?: unknown }).electronAPI = {
+        dbRead,
+        dbUpdate,
+      };
+      resetRawDbSnapshotForTests();
+
+      const commands = createSettingsCommands();
+
+      // Partial patch with avatar: '' and greetings: {} clears both persisted fields
+      const clearedPartial = await commands.saveSettings({
+        general: { avatar: '', greetings: {} },
+      });
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', {
+        general: { avatar: '', greetings: {} },
+      });
+      expect(clearedPartial.settings.general.avatar).toBeUndefined();
+      expect(clearedPartial.settings.general.greetings).toEqual({});
+      const reloadedPartial = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+      expect(reloadedPartial.general.avatar).toBeUndefined();
+      expect(reloadedPartial.general.greetings).toEqual({});
+
+      // Full-settings diff path also emits avatar: '' when clearing populated avatar
+      await commands.saveSettings({
+        general: { avatar: 'data:image/png;base64,second-avatar' },
+      });
+      const currentFull = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+      const resetFull: AppSettings = {
+        ...currentFull,
+        general: { ...currentFull.general, avatar: '' },
+      };
+      const clearedFull = await commands.saveSettings(resetFull);
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', {
+        general: { avatar: '' },
+      });
+      expect(clearedFull.settings.general.avatar).toBeUndefined();
+      expect(mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch).general.avatar).toBeUndefined();
+    });
   });
 });

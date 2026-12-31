@@ -625,22 +625,16 @@ const FocusFloatingWindowApp: React.FC = () => {
 
   React.useEffect(() => {
     let cancelled = false;
+    let receivedLiveSettings = false;
 
     const initialOverride = readInitialTempColorModeOverride();
     tempColorModeOverrideRef.current = initialOverride;
     setTempColorModeOverride(initialOverride);
 
-    void readSettingsSnapshot()
-      .then((settings) => {
-        if (!cancelled) {
-          applySettingsSnapshot(settings, tempColorModeOverrideRef.current);
-        }
-      })
-      .catch(() => undefined);
-
     const unsubscribeDb = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
       invalidateRawDbSnapshot();
       if (payload.key === 'settings') {
+        receivedLiveSettings = true;
         applySettingsSnapshot(payload.value as AppSettings, tempColorModeOverrideRef.current);
       }
     });
@@ -658,6 +652,14 @@ const FocusFloatingWindowApp: React.FC = () => {
       },
     );
 
+    void readSettingsSnapshot()
+      .then((settings) => {
+        if (!cancelled && !receivedLiveSettings) {
+          applySettingsSnapshot(settings, tempColorModeOverrideRef.current);
+        }
+      })
+      .catch(() => undefined);
+
     return () => {
       cancelled = true;
       unsubscribeDb?.();
@@ -667,18 +669,20 @@ const FocusFloatingWindowApp: React.FC = () => {
 
   React.useEffect(() => {
     let cancelled = false;
+    let receivedLiveDisplay = false;
+
+    const unsubscribe = window.electronAPI?.focusFloatingSubscribeDisplaySettings?.((settings) => {
+      receivedLiveDisplay = true;
+      setFloatingDisplaySettings(normalizeFocusFloatingDisplaySettings(settings));
+    });
 
     void window.electronAPI?.focusFloatingGetDisplaySettings?.()
       .then((settings) => {
-        if (!cancelled) {
+        if (!cancelled && !receivedLiveDisplay) {
           setFloatingDisplaySettings(normalizeFocusFloatingDisplaySettings(settings));
         }
       })
       .catch(() => undefined);
-
-    const unsubscribe = window.electronAPI?.focusFloatingSubscribeDisplaySettings?.((settings) => {
-      setFloatingDisplaySettings(normalizeFocusFloatingDisplaySettings(settings));
-    });
 
     return () => {
       cancelled = true;

@@ -142,11 +142,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
         run: |
+          set -euo pipefail
+          shopt -s nullglob
           VERSION=$(node -p "require('./package.json').version")
-          gh release upload "v${VERSION}" \
-            release/${VERSION}/*.dmg \
-            release/${VERSION}/*.zip \
-            release/${VERSION}/*.blockmap \
-            release/${VERSION}/latest-mac.yml \
-            build/macOS-首次打开说明.txt \
-            --clobber
+          ASSETS=("release/${VERSION}"/*.dmg)
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No macOS .dmg artifacts found in release/${VERSION}" >&2
+            exit 1
+          fi
+          ZIPS=("release/${VERSION}"/*.zip)
+          if [ "${#ZIPS[@]}" -eq 0 ]; then
+            echo "No macOS .zip artifacts found in release/${VERSION}" >&2
+            exit 1
+          fi
+          ASSETS+=("${ZIPS[@]}")
+          ASSETS+=("release/${VERSION}"/*.blockmap)
+          if [ -f "release/${VERSION}/latest-mac.yml" ]; then
+            ASSETS+=("release/${VERSION}/latest-mac.yml")
+          fi
+          if [ -f "build/macOS-首次打开说明.txt" ]; then
+            ASSETS+=("build/macOS-首次打开说明.txt")
+          fi
+          gh release upload "v${VERSION}" "${ASSETS[@]}" --clobber

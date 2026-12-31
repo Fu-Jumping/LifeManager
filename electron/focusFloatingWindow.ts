@@ -3,6 +3,7 @@ import type {
   BrowserWindow as ElectronBrowserWindow,
   BrowserWindowConstructorOptions,
   Display,
+  WebContents as ElectronWebContents,
 } from 'electron';
 import type {
   FocusFloatingDisplaySettings,
@@ -389,6 +390,7 @@ export const createFocusFloatingWindowManager = ({
   preloadPath,
 }: FocusFloatingWindowManagerDeps): FocusFloatingWindowManager => {
   let floatingWindow: BrowserWindowLike | null = null;
+  const trackedWebContents = new WeakMap<BrowserWindowLike, ElectronWebContents>();
   let userOpenedInThisRun = false;
   let hiddenForMainFullscreen = false;
   let isMainFullscreen = false;
@@ -748,6 +750,7 @@ export const createFocusFloatingWindowManager = ({
   ) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return null;
 
+    clearNativeResizeCommitTimer();
     const size = clampSize(bounds.width, bounds.height);
     const nextBounds = constrainBoundsToDisplay(
       {
@@ -926,6 +929,9 @@ export const createFocusFloatingWindowManager = ({
         },
       });
       const winWebContents = win.webContents;
+      if (winWebContents) {
+        trackedWebContents.set(win, winWebContents);
+      }
       floatingWindow = win;
       registerAuxiliaryWindowSender(winWebContents, 'focus-floating');
       attachWindowNavigationGuards(win, {
@@ -950,12 +956,14 @@ export const createFocusFloatingWindowManager = ({
         if (floatingWindow === win) {
           floatingWindow = null;
         }
+        userOpenedInThisRun = false;
         hiddenForMainFullscreen = false;
       });
 
       try {
         await loadWindowUrl(win, { focusFloating: '1' });
         if (disposed || win.isDestroyed()) {
+          unregisterAuxiliaryWindowSender(winWebContents);
           if (!win.isDestroyed()) {
             win.destroy();
           }
@@ -971,6 +979,7 @@ export const createFocusFloatingWindowManager = ({
         applyWindowSizeAndBounds({ guardProgrammaticResize: false });
         return win;
       } catch (error) {
+        unregisterAuxiliaryWindowSender(winWebContents);
         if (!win.isDestroyed()) {
           win.destroy();
         }
@@ -1003,16 +1012,21 @@ export const createFocusFloatingWindowManager = ({
     }, options);
   };
 
-  const reconstrainWindow = () => {
+  const reconstrainWindow = (
+    options: { guardProgrammaticResize?: boolean } = { guardProgrammaticResize: false },
+  ) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     pendingReconstrainGuard = {
       size: getCurrentSize(),
       expiresAtMs: performance.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
     };
-    applyWindowSizeAndBounds({ guardProgrammaticResize: false });
+    applyWindowSizeAndBounds(options);
   };
-  screen.on?.('display-removed', reconstrainWindow);
-  screen.on?.('display-metrics-changed', reconstrainWindow);
+  const handleDisplayConfigChanged = () => {
+    reconstrainWindow({ guardProgrammaticResize: true });
+  };
+  screen.on?.('display-removed', handleDisplayConfigChanged);
+  screen.on?.('display-metrics-changed', handleDisplayConfigChanged);
 
   const syncBackgroundColor = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) {
@@ -1119,6 +1133,7 @@ export const createFocusFloatingWindowManager = ({
       return { ...displaySettings };
     },
     updateDisplaySettings: (patch) => {
+      clearNativeResizeCommitTimer();
       displaySettings = mergeFocusFloatingDisplaySettings(displaySettings, patch);
       store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
       notifyDisplaySettingsChanged();
@@ -1238,11 +1253,11 @@ export const createFocusFloatingWindowManager = ({
     dispose: () => {
       disposed = true;
       if (typeof screen.off === 'function') {
-        screen.off('display-removed', reconstrainWindow);
-        screen.off('display-metrics-changed', reconstrainWindow);
+        screen.off('display-removed', handleDisplayConfigChanged);
+        screen.off('display-metrics-changed', handleDisplayConfigChanged);
       } else if (typeof screen.removeListener === 'function') {
-        screen.removeListener('display-removed', reconstrainWindow);
-        screen.removeListener('display-metrics-changed', reconstrainWindow);
+        screen.removeListener('display-removed', handleDisplayConfigChanged);
+        screen.removeListener('display-metrics-changed', handleDisplayConfigChanged);
       }
       const target = floatingWindow;
       floatingWindow = null;
@@ -1250,10 +1265,23 @@ export const createFocusFloatingWindowManager = ({
       clearNativeResizeCommitTimer();
       pendingProgrammaticResize = null;
       pendingReconstrainGuard = null;
-      if (target && !target.isDestroyed()) {
-        unregisterAuxiliaryWindowSender(target.webContents);
-        target.hide();
-        target.destroy?.();
+      if (target) {
+        const cachedWc = trackedWebContents.get(target);
+        if (cachedWc) {
+          unregisterAuxiliaryWindowSender(cachedWc);
+        } else {
+          try {
+            if (!target.isDestroyed() && target.webContents) {
+              unregisterAuxiliaryWindowSender(target.webContents);
+            }
+          } catch {
+            // Electron 已销毁窗口访问 webContents 会抛错
+          }
+        }
+        if (!target.isDestroyed()) {
+          target.hide();
+          target.destroy?.();
+        }
       }
     },
   };

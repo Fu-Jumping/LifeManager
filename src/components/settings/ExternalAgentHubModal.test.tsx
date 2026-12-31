@@ -1041,6 +1041,116 @@ describe('ExternalAgentHubModal', () => {
     }
   });
 
+  it('guards config generation busy state across close/reopen and closes force-abort confirm modal when forceAbortLease rejects', async () => {
+    let resolveFirstGenerate!: (snippet: GeneratedClientConfigSnippet) => void;
+    let resolveSecondGenerate!: (snippet: GeneratedClientConfigSnippet) => void;
+    const generateConfigMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
+          resolveFirstGenerate = resolve;
+        }),
+      )
+      .mockImplementationOnce(
+        () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
+          resolveSecondGenerate = resolve;
+        }),
+      );
+    const forceAbortMock = vi.fn().mockRejectedValueOnce(new Error('abort failed'));
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => undefined) },
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGenerateClientConfig: generateConfigMock,
+        externalAgentForceAbortLease: forceAbortMock,
+      },
+    });
+
+    const initialStatus = createStatus({
+      leaseState: createLeaseState({
+        mode: 'active_write_lease',
+        batchId: 'b-active',
+        clientId: 'claude',
+        clientDisplayName: 'Claude',
+      }),
+    });
+
+    const { rerender } = render(
+      <ExternalAgentHubModal open onClose={vi.fn()} initialTab="clients" initialStatus={initialStatus} />,
+    );
+
+    const claudeGenBtn = screen.getByRole('button', { name: 'Claude 生成并复制配置' });
+    fireEvent.click(claudeGenBtn);
+    expect(claudeGenBtn).toBeDisabled();
+
+    // Close and immediately reopen while first generate is still pending
+    rerender(
+      <ExternalAgentHubModal open={false} onClose={vi.fn()} initialTab="clients" initialStatus={initialStatus} />,
+    );
+    rerender(
+      <ExternalAgentHubModal open onClose={vi.fn()} initialTab="clients" initialStatus={initialStatus} />,
+    );
+
+    const claudeGenBtn2 = screen.getByRole('button', { name: 'Claude 生成并复制配置' });
+    expect(claudeGenBtn2).not.toBeDisabled();
+    fireEvent.click(claudeGenBtn2);
+    expect(claudeGenBtn2).toBeDisabled();
+
+    // Resolving the stale first request must NOT clear the active second request's busy flag
+    await act(async () => {
+      resolveFirstGenerate({
+        clientId: 'claude',
+        displayName: 'Claude Desktop',
+        scope: 'write_r2_trusted_snapshot',
+        group: 'all',
+        format: 'json',
+        fileName: 'claude_desktop_config.json',
+        targetPathHint: '~/claude_desktop_config.json',
+        content: '{"stale":true}',
+        commandPreview: 'node bin/lm.mjs',
+        notes: [],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(claudeGenBtn2).toBeDisabled();
+    expect(screen.queryByText('{"stale":true}')).toBeNull();
+
+    // Resolving the second request finishes cleanly
+    await act(async () => {
+      resolveSecondGenerate({
+        clientId: 'claude',
+        displayName: 'Claude Desktop',
+        scope: 'write_r2_trusted_snapshot',
+        group: 'all',
+        format: 'json',
+        fileName: 'claude_desktop_config.json',
+        targetPathHint: '~/claude_desktop_config.json',
+        content: '{"fresh":true}',
+        commandPreview: 'node bin/lm.mjs',
+        notes: [],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(claudeGenBtn2).not.toBeDisabled();
+    });
+
+    // Switch to spectator tab and trigger force-abort rejection -> confirm modal closes and shows error alert
+    fireEvent.click(screen.getByRole('tab', { name: '实时观战' }));
+    fireEvent.click(await screen.findByRole('button', { name: '强制收回并还原' }));
+    const confirmModal = await screen.findByTestId('external-agent-force-abort-modal');
+    fireEvent.click(within(confirmModal).getByTestId('external-agent-force-abort-confirm'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('external-agent-force-abort-modal')).toBeNull();
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+  });
+
   it('toggles per-client allowExport switch via DSSwitch, persists allowExport, and rolls back on failure', async () => {
     const updatePolicyMock = vi
       .fn()

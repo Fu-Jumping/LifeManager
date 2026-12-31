@@ -120,4 +120,70 @@ describe('NotesExportApp lazy renderer', () => {
       expect(notifyReadyMock).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('still calls notifyReady when cached renderer fires onRendered synchronously in useLayoutEffect on mount', async () => {
+    window.history.pushState({}, '', '/?notes-export=1&filePath=C%3A%5Cnotes%5Csync.md');
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: '# Cached note',
+    });
+
+    vi.doMock('../../components/markdown/MarkdownReadRenderer', async () => {
+      const ReactModule = await import('react');
+      const SyncMockRenderer = ({ markdown, onRendered }: { markdown: string; onRendered?: () => void }) => {
+        ReactModule.useLayoutEffect(() => {
+          onRendered?.();
+        }, [onRendered]);
+        return <div className="markdown-read-prose" data-testid="notes-export-sync-renderer">{markdown}</div>;
+      };
+      return { default: SyncMockRenderer };
+    });
+
+    const { default: NotesExportApp } = await import('./NotesExportApp');
+    render(<NotesExportApp />);
+
+    expect(await screen.findByTestId('notes-export-sync-renderer')).toHaveTextContent('# Cached note');
+    await waitFor(() => {
+      expect(notifyReadyMock).toHaveBeenCalledTimes(1);
+    });
+    expect(notifyErrorMock).not.toHaveBeenCalled();
+  });
+
+  it('calls notifyError instead of notifyReady when export container only contains the loading placeholder after paint wait timeout', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      window.history.pushState({}, '', '/?notes-export=1&filePath=C%3A%5Cnotes%5Cstalled.md');
+      readFileMock.mockResolvedValue({
+        success: true,
+        content: '# Stalled note',
+      });
+
+      vi.doMock('../../components/markdown/MarkdownReadRenderer', async () => {
+        const ReactModule = await import('react');
+        const PlaceholderOnlyRenderer = ({ onRendered }: { onRendered?: () => void }) => {
+          ReactModule.useEffect(() => {
+            onRendered?.();
+          }, [onRendered]);
+          return (
+            <div data-testid="stalled-export-placeholder" data-export-loading-placeholder="true">
+              正在准备导出…
+            </div>
+          );
+        };
+        return { default: PlaceholderOnlyRenderer };
+      });
+
+      const { default: NotesExportApp } = await import('./NotesExportApp');
+      render(<NotesExportApp />);
+
+      expect(await screen.findByTestId('stalled-export-placeholder')).toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(2_200);
+
+      expect(notifyErrorMock).toHaveBeenCalledWith('笔记内容渲染为空，已取消导出空白 PDF');
+      expect(notifyReadyMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -147,7 +147,15 @@ const renderKatexIntoSpan = (expr: string, displayMode: boolean): HTMLSpanElemen
   return span;
 };
 
-const MATH_TOKEN_RE = /(\$\$[\s\S]+?\$\$|(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$)/g;
+const isEscapedByPrecedingBackslashes = (text: string, index: number): boolean => {
+  let slashCount = 0;
+  for (let pos = index - 1; pos >= 0 && text[pos] === '\\'; pos -= 1) {
+    slashCount += 1;
+  }
+  return slashCount % 2 === 1;
+};
+
+const MATH_TOKEN_RE = /(\$\$[\s\S]+?\$\$|\$(?!\$)((?:\\[^\n]|[^$\\\n])+?)\$)/g;
 
 const renderKatexMathInContainer = (root: HTMLElement): void => {
   const prose = root.querySelector<HTMLElement>('.markdown-read-prose');
@@ -181,23 +189,38 @@ const renderKatexMathInContainer = (root: HTMLElement): void => {
       const start = match.index;
       if (full.startsWith('$$') && full.endsWith('$$')) {
         const expr = full.slice(2, -2).trim();
-        if (expr) {
+        if (expr && !isEscapedByPrecedingBackslashes(raw, start)) {
           hasMatch = true;
           if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
           frag.appendChild(renderKatexIntoSpan(expr, true));
           lastIndex = start + full.length;
+        } else if (isEscapedByPrecedingBackslashes(raw, start)) {
+          // 跳过被反斜杠转义的整个 `\$$`，避免第二个 `$` 误作为行内公式起点
+          MATH_TOKEN_RE.lastIndex = start + 2;
+        } else {
+          // 空块 `$$   $$` 后若紧跟合法公式 `$$x+1$$`，从末尾 `$$` 起继续扫描
+          MATH_TOKEN_RE.lastIndex = Math.max(start + 2, start + full.length - 2);
         }
       } else {
         const inner = match[2] ?? '';
+        let matchedInline = false;
         if (isLikelyInlineMathContent(inner)) {
           const nextChar = raw[start + full.length] ?? '';
-          const prevChar = start > 0 ? raw[start - 1] ?? '' : '';
-          if (!/\d/.test(nextChar) && prevChar !== '\\') {
+          if (
+            !/\d/.test(nextChar)
+            && !(start > 0 && raw[start - 1] === '$')
+            && !isEscapedByPrecedingBackslashes(raw, start)
+          ) {
+            matchedInline = true;
             hasMatch = true;
             if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
             frag.appendChild(renderKatexIntoSpan(inner, false));
             lastIndex = start + full.length;
           }
+        }
+        if (!matchedInline) {
+          // 价格如 `$10 and $x+1$` 被误配为候选区间时，仅跳过首个 `$`，避免吞掉后续合法公式的起始 `$`
+          MATH_TOKEN_RE.lastIndex = start + 1;
         }
       }
       match = MATH_TOKEN_RE.exec(raw);
@@ -426,8 +449,8 @@ const renderSafeInlineNodes = (
   while (i < text.length) {
     const ch = text[i]!;
 
-    // 反斜杠转义标点
-    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!<>~|]/.test(text[i + 1]!)) {
+    // 反斜杠转义标点（包含 `$`，确保降级视图中 `\$x+1$` 渲染为字面量而非 KaTeX 公式）
+    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!<>~|$]/.test(text[i + 1]!)) {
       plainBuffer += text[i + 1]!;
       i += 2;
       continue;
@@ -526,10 +549,20 @@ const renderSafeInlineNodes = (
       }
     }
 
-    // 行内数学公式 $...$
+    // 行内数学公式 $...$（支持公式内部转义 \$ 与结尾转义反斜杠 \\$，避免误早停或漏闭合）
     if (ch === '$' && text[i + 1] !== '$' && text[i + 1] && !isWhitespaceChar(text[i + 1]!)) {
-      const closeIdx = text.indexOf('$', i + 1);
-      if (closeIdx > i + 1 && text[closeIdx - 1] !== '\\') {
+      let searchFrom = i + 1;
+      let closeIdx = -1;
+      while (searchFrom < text.length) {
+        const candidate = text.indexOf('$', searchFrom);
+        if (candidate < 0) break;
+        if (!isEscapedByPrecedingBackslashes(text, candidate)) {
+          closeIdx = candidate;
+          break;
+        }
+        searchFrom = candidate + 1;
+      }
+      if (closeIdx > i + 1) {
         const expr = text.slice(i + 1, closeIdx);
         if (isLikelyInlineMathContent(expr) && !/\d/.test(text[closeIdx + 1] ?? '')) {
           flushPlain();
@@ -750,7 +783,7 @@ const renderSafeMarkdownBlocks = (
       continue;
     }
 
-    // 块级数学公式 $$...$$
+    // 块级数学公式 $$...$$（仅在存在配对闭合 $$ 时消费多行，防止单个误输 $$ 吞掉全文）
     if (trimmed.startsWith('$$')) {
       const rest = trimmed.slice(2);
       if (rest.endsWith('$$') && rest.length >= 2) {
@@ -759,21 +792,24 @@ const renderSafeMarkdownBlocks = (
         lineIndex += 1;
         continue;
       }
-      const mathLines: string[] = rest ? [rest] : [];
-      lineIndex += 1;
-      while (lineIndex < lines.length) {
-        const mLine = lines[lineIndex]!;
-        if (mLine.trim().endsWith('$$')) {
-          const tail = mLine.trim().slice(0, -2);
-          if (tail) mathLines.push(tail);
-          lineIndex += 1;
+      let closingLineIdx = -1;
+      for (let probe = lineIndex + 1; probe < lines.length; probe += 1) {
+        if (lines[probe]!.trim().endsWith('$$')) {
+          closingLineIdx = probe;
           break;
         }
-        mathLines.push(mLine);
-        lineIndex += 1;
       }
-      blocks.push(<div key={`fb-math-${blockKey++}`} className="lm-katex-block"><InlineKatex expr={mathLines.join('\n').trim()} displayMode /></div>);
-      continue;
+      if (closingLineIdx > lineIndex) {
+        const mathLines: string[] = rest ? [rest] : [];
+        for (let k = lineIndex + 1; k < closingLineIdx; k += 1) {
+          mathLines.push(lines[k]!);
+        }
+        const tail = lines[closingLineIdx]!.trim().slice(0, -2);
+        if (tail) mathLines.push(tail);
+        lineIndex = closingLineIdx + 1;
+        blocks.push(<div key={`fb-math-${blockKey++}`} className="lm-katex-block"><InlineKatex expr={mathLines.join('\n').trim()} displayMode /></div>);
+        continue;
+      }
     }
 
     // 围栏代码块

@@ -41,6 +41,7 @@ import * as mediaAccessModule from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
+import { resolveTrustedDevServerUrl } from './shared/devServerUrl';
 import {
   assertNoSymlinkSegments,
   assertRealRelativePathSafe,
@@ -64,6 +65,7 @@ import {
   cleanupNotesMetaOnDelete,
   createNotesError,
   decodeUtfTextBuffer,
+  getRelativeWithinRoot,
   isMarkdownFileName,
   isRelativePathOutside,
   mergeNotesMeta,
@@ -100,6 +102,7 @@ export {
   cleanupNotesMetaOnDelete,
   createNotesError,
   decodeUtfTextBuffer,
+  getRelativeWithinRoot,
   isMarkdownFileName,
   isRelativePathOutside,
   mergeNotesMeta,
@@ -300,8 +303,8 @@ const getUndoEntryDir = (root: string, token: string): string => {
   }
   const trashRoot = path.resolve(getUndoTrashRoot(root));
   const entryDir = path.resolve(trashRoot, token.trim());
-  const rel = path.relative(trashRoot, entryDir);
-  if (!rel || isRelativePathOutside(rel) || rel.includes(path.sep)) {
+  const rel = getRelativeWithinRoot(entryDir, trashRoot);
+  if (!rel || rel.includes(path.sep)) {
     throw createNotesError('INVALID_PATH', '无效的撤回凭据');
   }
   return entryDir;
@@ -355,8 +358,8 @@ const copyPathNoSymlinks = async (
   if (!realSource) {
     return false;
   }
-  const relCheck = path.relative(realBoundaryRoot, realSource);
-  if (isRelativePathOutside(relCheck)) {
+  const relCheck = getRelativeWithinRoot(realSource, realBoundaryRoot);
+  if (relCheck === null) {
     return false;
   }
 
@@ -777,8 +780,6 @@ export const writeNotesMeta = async (meta: NotesLibraryMeta): Promise<void> => {
   await writeNotesMetaToRoot(root, meta);
 };
 
-import { resolveTrustedDevServerUrl } from './shared/devServerUrl';
-
 const loadNotesExportWindow = async (
   exportWindow: ElectronBrowserWindow,
   noteFilePath: string,
@@ -1066,7 +1067,9 @@ const registerHandle = (channel: string, handler: Parameters<typeof ipcMain.hand
 const notesRootQueues = new Map<string, Promise<unknown>>();
 const normalizeNotesRootKey = (root: string): string => {
   const resolved = path.resolve(root);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
 };
 
 const isSameNotesRoot = (leftRoot: string, rightRoot: string): boolean =>
@@ -1835,7 +1838,11 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
 
     // 目标尚不存在时，复核其最深已存在父目录的真实路径也在根内且不落入隐藏目录
     let cursor = path.dirname(resolvedCandidate);
-    while (!isRelPathOutside(path.relative(resolvedRoot, cursor)) && cursor !== resolvedRoot) {
+    while (true) {
+      const cursorRel = getRelativeWithinRoot(cursor, resolvedRoot);
+      if (cursorRel === null || cursorRel === '') {
+        break;
+      }
       const parentStat = await fs.lstat(cursor).catch((err) => {
         const code = (err as { code?: string } | null)?.code;
         if (code === 'ENOENT' || code === 'ENOTDIR') return null;
@@ -2202,12 +2209,8 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         if (!realTrashRoot || !realEntryDir) {
           throw createNotesError('NOTE_TARGET_MISSING', '撤回记录已过期或不存在，无法恢复');
         }
-        const entryRelToTrash = path.relative(realTrashRoot, realEntryDir);
-        if (
-          !entryRelToTrash
-          || isRelativePathOutside(entryRelToTrash)
-          || entryRelToTrash.includes(path.sep)
-        ) {
+        const entryRelToTrash = getRelativeWithinRoot(realEntryDir, realTrashRoot);
+        if (!entryRelToTrash || entryRelToTrash.includes(path.sep)) {
           throw createNotesError('INVALID_PATH', '撤回暂存目录越界，已拒绝恢复');
         }
 
@@ -2243,8 +2246,8 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           if (!realPayload) {
             throw createNotesError('NOTE_TARGET_MISSING', '撤回暂存文件已丢失，无法恢复');
           }
-          const payloadRelToEntry = path.relative(realEntryDir, realPayload);
-          if (!payloadRelToEntry || isRelativePathOutside(payloadRelToEntry)) {
+          const payloadRelToEntry = getRelativeWithinRoot(realPayload, realEntryDir);
+          if (!payloadRelToEntry) {
             throw createNotesError('INVALID_PATH', '撤回暂存文件越界，已拒绝恢复');
           }
 
@@ -2676,22 +2679,55 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         throw createNotesError('INVALID_PATH', '请选择有效的文件夹进行导入');
       }
 
+      const isSameOrNestedRealPath = (candidatePath: string, parentPath: string): boolean => {
+        const resolvedCandidate = path.resolve(candidatePath);
+        const resolvedParent = path.resolve(parentPath);
+        if (process.platform === 'win32' || process.platform === 'darwin') {
+          const parentRoot = path.parse(resolvedParent).root;
+          const candidateRoot = path.parse(resolvedCandidate).root;
+          if (parentRoot.toLowerCase() !== candidateRoot.toLowerCase()) {
+            return false;
+          }
+          const parentSegments = resolvedParent.slice(parentRoot.length).split(path.sep).filter(Boolean);
+          const candidateSegments = resolvedCandidate.slice(candidateRoot.length).split(path.sep).filter(Boolean);
+          if (candidateSegments.length < parentSegments.length) {
+            return false;
+          }
+          for (let i = 0; i < parentSegments.length; i += 1) {
+            if (candidateSegments[i]!.toLowerCase() !== parentSegments[i]!.toLowerCase()) {
+              return false;
+            }
+          }
+          return true;
+        }
+        return !isRelPathOutside(path.relative(resolvedParent, resolvedCandidate));
+      };
+
       const realSourceDir = await fs.realpath(resolvedSourceDir).catch(() => resolvedSourceDir);
       const realTargetDir = await fs.realpath(resolvedTargetDir).catch(() => resolvedTargetDir);
-      const targetRelToSource = path.relative(realSourceDir, realTargetDir);
-      if (!isRelPathOutside(targetRelToSource)) {
+      if (isSameOrNestedRealPath(realTargetDir, realSourceDir)) {
         throw createNotesError('INVALID_MOVE_TARGET', '不能将文件夹导入到其自身或子目录中');
       }
 
       const folderBaseName = validateNoteSegmentName(path.basename(resolvedSourceDir));
       const importRootDest = resolvePathInRoot(path.join(resolvedTargetDir, folderBaseName), root);
       assertNotRootOrInternalNotePath(importRootDest, root);
+      const realImportRootDest = await fs.realpath(importRootDest).catch(() =>
+        path.join(realTargetDir, folderBaseName),
+      );
+      if (isSameOrNestedRealPath(realImportRootDest, realSourceDir)) {
+        throw createNotesError('INVALID_MOVE_TARGET', '不能将文件夹导入到其自身或子目录中');
+      }
 
       return await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:import-folder');
         assertNoBackupInFlight();
         await assertSafeNotePathTarget(root, resolvedTargetDir, { allowRoot: true });
         await assertSafeNotePathTarget(root, importRootDest);
+        const existingImportDestStat = await fs.stat(importRootDest).catch(() => null);
+        if (existingImportDestStat && !existingImportDestStat.isDirectory()) {
+          throw createNotesError('TARGET_ALREADY_EXISTS', '目标位置已存在同名文件，无法导入文件夹');
+        }
         await fs.mkdir(importRootDest, { recursive: true });
         const importedPaths: string[] = [];
         let skippedCount = 0;
@@ -2707,8 +2743,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             skippedCount += 1;
             return;
           }
-          const relToSource = path.relative(realSourceDir, realDir);
-          if (isRelPathOutside(relToSource)) {
+          if (!isSameOrNestedRealPath(realDir, realSourceDir)) {
             skippedCount += 1;
             return;
           }
@@ -2742,8 +2777,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               skippedCount += 1;
               continue;
             }
-            const entryRelToSource = path.relative(realSourceDir, realEntry);
-            if (isRelPathOutside(entryRelToSource)) {
+            if (!isSameOrNestedRealPath(realEntry, realSourceDir)) {
               skippedCount += 1;
               continue;
             }
@@ -2760,6 +2794,11 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               const nextDestDir = resolvePathInRoot(path.join(destDir, safeSeg), root);
               assertNotRootOrInternalNotePath(nextDestDir, root);
               await assertSafeNotePathTarget(root, nextDestDir);
+              const existingSubStat = await fs.stat(nextDestDir).catch(() => null);
+              if (existingSubStat && !existingSubStat.isDirectory()) {
+                skippedCount += 1;
+                continue;
+              }
               await fs.mkdir(nextDestDir, { recursive: true });
               await walkImport(srcEntry, nextDestDir, depth + 1);
               continue;

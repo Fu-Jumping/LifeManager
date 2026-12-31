@@ -73,8 +73,8 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     try {
       const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
       if (!mountedRef.current) return;
-      if (sSeq === settingsSeqRef.current && db.settings) {
-        setSettings(db.settings);
+      if (sSeq === settingsSeqRef.current) {
+        setSettings(db.settings ?? null);
       }
       if (cSeq === countdownsSeqRef.current) {
         setCountdowns(sortCountdowns(items, db.settings?.schedule?.dayStartHour));
@@ -100,15 +100,18 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
-      if (detail.key === 'settings' && detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value)) {
-        settingsSeqRef.current += 1;
-        const nextSettings = detail.value as AppSettings;
-        const prevDayStartHour = dayStartHourRef.current;
-        const nextDayStartHour = nextSettings.schedule?.dayStartHour;
-        dayStartHourRef.current = nextDayStartHour;
-        setSettings(nextSettings);
-        if (prevDayStartHour !== nextDayStartHour) {
-          setCountdowns((prev) => sortCountdowns(prev, nextDayStartHour));
+      if (detail.key === 'settings') {
+        const isSettingsObj = Boolean(detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value));
+        if (isSettingsObj || detail.value === null || detail.value === undefined) {
+          settingsSeqRef.current += 1;
+          const nextSettings = isSettingsObj ? (detail.value as AppSettings) : null;
+          const prevDayStartHour = dayStartHourRef.current;
+          const nextDayStartHour = nextSettings?.schedule?.dayStartHour;
+          dayStartHourRef.current = nextDayStartHour;
+          setSettings(nextSettings);
+          if (prevDayStartHour !== nextDayStartHour) {
+            setCountdowns((prev) => sortCountdowns(prev, nextDayStartHour));
+          }
         }
       }
       if (detail.key === 'countdowns' && Array.isArray(detail.value)) {

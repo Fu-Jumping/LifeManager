@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,6 +23,7 @@ const nodeFs = (
 const statisticsConsumedCallbacks: Array<(() => void) | undefined> = [];
 let healthRecordContextTrigger: ((state: { selectedDate: string; activeSection: 'sleep' | 'diet' }) => void) | undefined;
 let latestAIAssistantEntry: any = null;
+let memoryCenterShouldThrow = false;
 const isWeeklyReflectionDueMock = vi.fn<(...args: unknown[]) => boolean>(() => false);
 const markWeeklyReflectionPromptedMock = vi.fn<(...args: unknown[]) => unknown>((schedule: unknown) => schedule);
 
@@ -84,8 +85,37 @@ vi.mock('./pages/AIAssistant', () => ({
 }));
 vi.mock('./components/SplashScreen', () => ({ default: () => <div data-testid="mock-splash-screen" /> }));
 vi.mock('./components/UserOptionsModal', () => ({
-  default: ({ visible, initialTab }: { visible?: boolean; initialTab?: string }) =>
-    visible ? <div data-testid="mock-user-options-modal">{initialTab ?? 'profile'}</div> : null,
+  default: ({
+    visible,
+    initialTab,
+    onOpenMemoryCenter,
+  }: {
+    visible?: boolean;
+    initialTab?: string;
+    onOpenMemoryCenter?: () => void;
+  }) =>
+    visible ? (
+      <>
+        <div data-testid="mock-user-options-modal">{initialTab ?? 'profile'}</div>
+        {onOpenMemoryCenter ? (
+          <button
+            type="button"
+            data-testid="mock-open-memory-center"
+            onClick={onOpenMemoryCenter}
+          >
+            open-memory-center
+          </button>
+        ) : null}
+      </>
+    ) : null,
+}));
+vi.mock('./components/AppMemoryCenterHost', () => ({
+  default: () => {
+    if (memoryCenterShouldThrow) {
+      throw new Error('memory-center-render-crash');
+    }
+    return <div data-testid="mock-memory-center-host" />;
+  },
 }));
 vi.mock('./components/UpdateNotification', () => ({ default: () => null }));
 vi.mock('./startup/startupPreload', async (importOriginal) => ({
@@ -166,6 +196,7 @@ describe('App shell bug fixes', () => {
     statisticsConsumedCallbacks.length = 0;
     healthRecordContextTrigger = undefined;
     latestAIAssistantEntry = null;
+    memoryCenterShouldThrow = false;
     isWeeklyReflectionDueMock.mockReset().mockReturnValue(false);
     markWeeklyReflectionPromptedMock.mockReset().mockImplementation((s) => s);
     dbSubscribedCallbacks.clear();
@@ -1177,6 +1208,128 @@ describe('App shell bug fixes', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true, writable: true });
     }
+  });
+
+  it('portals AppMemoryCenterHost SectionErrorBoundary to document.body and allows dismissing it via 关闭', async () => {
+    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    memoryCenterShouldThrow = true;
+
+    try {
+      render(<App />);
+      await screen.findByTestId('daily-summary-page');
+
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+      const openMemoryBtn = await screen.findByTestId('mock-open-memory-center');
+      fireEvent.click(openMemoryBtn);
+
+      const errorTitle = await screen.findByText('记忆中心暂时无法显示');
+      const alertNode = errorTitle.closest('[role="alert"]');
+      expect(alertNode).not.toBeNull();
+      expect(alertNode?.parentElement).toBe(document.body);
+
+      fireEvent.click(within(alertNode as HTMLElement).getByRole('button', { name: '关闭' }));
+      await waitFor(() => {
+        expect(screen.queryByText('记忆中心暂时无法显示')).not.toBeInTheDocument();
+      });
+    } finally {
+      consoleErrSpy.mockRestore();
+    }
+  });
+
+  it('restores focus to the trigger button when closing the global AI drawer back to the same page', async () => {
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await waitForSidebarMenuToSettle();
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
+    await screen.findByTestId('statistics-page');
+
+    const floatTrigger = await screen.findByTestId('global-ai-float-button');
+    floatTrigger.focus();
+    expect(document.activeElement).toBe(floatTrigger);
+
+    fireEvent.click(floatTrigger);
+    await screen.findByTestId('ai-assistant-page');
+
+    const closeDrawerBtn = screen.getByTestId('ai-drawer-close-button');
+    closeDrawerBtn.focus();
+    await act(async () => {
+      fireEvent.click(closeDrawerBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(floatTrigger);
+    });
+  });
+
+  it('drops stale weekly reflection check results when a newer DB update supersedes an in-flight check', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 3, 23, 10, 0, 0));
+
+    const { getDB } = await import('./services/db');
+    const getDbMock = vi.mocked(getDB);
+
+    let resolveStaleGetDb!: (value: Awaited<ReturnType<typeof getDB>>) => void;
+    const baseDb = {
+      tasks: [],
+      habits: [],
+      reflectionLetters: [] as Array<{ id: string }>,
+      settings: {
+        general: { username: 'User', theme: 'emerald' },
+        schedule: { dayStartHour: 0 },
+        interface: { showSplashScreen: false, closeAction: 'ask', buttonSfxEnabled: true },
+        focus: { sounds: { volume: 50 } },
+        ai: {
+          weeklyReflectionSchedule: { enabled: true, weekday: 4, hour: 1, lastPromptedDate: null },
+        },
+      },
+    } as unknown as Awaited<ReturnType<typeof getDB>>;
+
+    getDbMock
+      .mockImplementationOnce(
+        () => new Promise<Awaited<ReturnType<typeof getDB>>>((resolve) => {
+          resolveStaleGetDb = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        ...baseDb,
+        reflectionLetters: [{ id: 'letter-1' }] as unknown as Awaited<ReturnType<typeof getDB>>['reflectionLetters'],
+      });
+
+    isWeeklyReflectionDueMock.mockImplementation((_schedule: unknown, _today: unknown, letters: unknown) => {
+      return !Array.isArray(letters) || letters.length === 0;
+    });
+
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+
+    // Trigger initial reflection check (call 1 to getDB, stays pending)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    await waitFor(() => {
+      expect(typeof resolveStaleGetDb).toBe('function');
+    });
+
+    // Fire newer DB update indicating a reflection letter was written (call 2 resolves immediately with letter)
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'reflectionLetters' } }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Now resolve the stale earlier getDB with empty reflectionLetters -> must NOT resurrect the banner
+    await act(async () => {
+      resolveStaleGetDb(baseDb);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('weekly-reflection-due-banner')).toBeNull();
   });
 
   it('UI-01 & UI-08: preserves receipt across same-batch rolling_back, restores on conflict/failure, and guards undefined undo result', async () => {

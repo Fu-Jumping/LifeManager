@@ -12,7 +12,11 @@ import {
   writeZipFileFromEntries,
   ZipLimitError,
 } from './zipArchive';
-import { createBackupService } from './backupService';
+import {
+  createBackupService,
+  getRelativeWithinBackupRoot,
+  isPathWithinRoot,
+} from './backupService';
 import { SqliteStore } from '../storage/sqliteStore';
 import { mergeSettings } from '../../src/shared/settings';
 import type { DBData } from '../../src/types';
@@ -456,6 +460,254 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
         },
       });
     } finally {
+      srcStore.close();
+      destStore.close();
+    }
+  });
+
+  it('exports and restores ..-prefixed note filenames (e.g. ..todo.md) and leaves nested .lifemanager directories untouched', async () => {
+    const rootDir = makeTempDir('lm-dotdot-backup-');
+    const srcUser = path.join(rootDir, 'src-user');
+    const srcNotes = path.join(rootDir, 'src-notes');
+    const destUser = path.join(rootDir, 'dest-user');
+    const destNotes = path.join(rootDir, 'dest-notes');
+    fs.mkdirSync(srcUser, { recursive: true });
+    fs.mkdirSync(srcNotes, { recursive: true });
+    fs.mkdirSync(destUser, { recursive: true });
+    fs.mkdirSync(path.join(destNotes, 'sub', '.lifemanager'), { recursive: true });
+
+    const srcStore = SqliteStore.open(path.join(srcUser, 'lifemanager.db'));
+    const destStore = SqliteStore.open(path.join(destUser, 'lifemanager.db'));
+    try {
+      srcStore.data = makeSnapshot('Double Dot Note');
+      await srcStore.write();
+      destStore.data = makeSnapshot('Live Before Restore');
+      await destStore.write();
+
+      fs.writeFileSync(path.join(srcNotes, '..todo.md'), '# Double-dot note', 'utf-8');
+      fs.writeFileSync(path.join(srcNotes, 'normal.md'), '# Normal note', 'utf-8');
+      const nestedMetaPath = path.join(destNotes, 'sub', '.lifemanager', 'note-meta.json');
+      fs.writeFileSync(nestedMetaPath, '{"nested":true}', 'utf-8');
+
+      const srcService = createBackupService({
+        getUserDataDir: () => srcUser,
+        getNotesRoot: () => srcNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => srcStore.getDatabase(),
+        getLegacySnapshot: () => srcStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+      const zipPath = path.join(rootDir, 'dotdot-backup.zip');
+      await srcService.exportBackupPackage({ targetPath: zipPath, rendererPrefs: {} });
+
+      const destService = createBackupService({
+        getUserDataDir: () => destUser,
+        getNotesRoot: () => destNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => destStore.getDatabase(),
+        getLegacySnapshot: () => destStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const inspected = await destService.inspectBackupFile(zipPath);
+      expect(inspected.valid).toBe(true);
+
+      const restored = await destService.restoreBackupFile(zipPath);
+      expect(restored.ok).toBe(true);
+      expect(fs.readFileSync(path.join(destNotes, '..todo.md'), 'utf-8')).toBe('# Double-dot note');
+      expect(fs.readFileSync(path.join(destNotes, 'normal.md'), 'utf-8')).toBe('# Normal note');
+      expect(fs.readFileSync(nestedMetaPath, 'utf-8')).toBe('{"nested":true}');
+    } finally {
+      srcStore.close();
+      destStore.close();
+    }
+  });
+
+  it('getRelativeWithinBackupRoot matches case-variant roots on darwin and win32 without sibling prefix collisions', () => {
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/Notes/Sub/A.md', 'darwin'),
+    ).toBe('Sub/A.md');
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/notes', 'darwin'),
+    ).toBe('');
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/Notes-other/a.md', 'darwin'),
+    ).toBeNull();
+
+    expect(
+      getRelativeWithinBackupRoot('C:\\Users\\Alice\\Notes', 'c:\\users\\alice\\Notes\\Sub\\A.md', 'win32'),
+    ).toBe('Sub\\A.md');
+    expect(
+      getRelativeWithinBackupRoot('C:\\Users\\Alice\\Notes', 'D:\\Users\\Alice\\Notes\\a.md', 'win32'),
+    ).toBeNull();
+
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/Notes/a.md', 'linux'),
+    ).toBeNull();
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/Users/Alice/Notes/a.md', 'linux'),
+    ).toBe('a.md');
+
+    // isPathWithinRoot must match strict descendants case-insensitively on darwin/win32 and reject root/siblings
+    expect(isPathWithinRoot('/users/alice/Notes/Sub', '/Users/Alice/Notes', 'darwin')).toBe(true);
+    expect(isPathWithinRoot('/users/alice/notes', '/Users/Alice/Notes', 'darwin')).toBe(false);
+    expect(isPathWithinRoot('/users/alice/NotesOther/Sub', '/Users/Alice/Notes', 'darwin')).toBe(false);
+    expect(isPathWithinRoot('c:\\users\\alice\\Notes\\Sub', 'C:\\Users\\Alice\\Notes', 'win32')).toBe(true);
+    expect(isPathWithinRoot('/users/alice/Notes/Sub', '/Users/Alice/Notes', 'linux')).toBe(false);
+  });
+
+  it('aborts restoreBackupFile before DB swap when notesRoot does not exist and its ancestor is not a directory', async () => {
+    const rootDir = makeTempDir('lm-b1a-notes-enoent-parent-');
+    const srcUser = path.join(rootDir, 'src-user');
+    const srcNotes = path.join(rootDir, 'src-notes');
+    const destUser = path.join(rootDir, 'dest-user');
+    const blockerFile = path.join(rootDir, 'not-a-directory');
+    const unusableNotesRoot = path.join(blockerFile, 'nested', 'notes');
+
+    fs.mkdirSync(srcUser, { recursive: true });
+    fs.mkdirSync(srcNotes, { recursive: true });
+    fs.mkdirSync(destUser, { recursive: true });
+    fs.writeFileSync(blockerFile, 'regular file blocking directory creation', 'utf-8');
+
+    const srcStore = SqliteStore.open(path.join(srcUser, 'lifemanager.db'));
+    const destStore = SqliteStore.open(path.join(destUser, 'lifemanager.db'));
+    try {
+      srcStore.data = makeSnapshot('Source Backup Task');
+      await srcStore.write();
+      destStore.data = makeSnapshot('Live Dest Task');
+      await destStore.write();
+      fs.writeFileSync(path.join(srcNotes, 'hello.md'), '# Hello', 'utf-8');
+
+      const srcService = createBackupService({
+        getUserDataDir: () => srcUser,
+        getNotesRoot: () => srcNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => srcStore.getDatabase(),
+        getLegacySnapshot: () => srcStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+      const zipPath = path.join(rootDir, 'backup.zip');
+      await srcService.exportBackupPackage({ targetPath: zipPath, rendererPrefs: {} });
+
+      const swapMainSqliteFile = vi.fn(async () => {});
+      const destService = createBackupService({
+        getUserDataDir: () => destUser,
+        getNotesRoot: () => unusableNotesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => destStore.getDatabase(),
+        getLegacySnapshot: () => destStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile,
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      await expect(destService.restoreBackupFile(zipPath)).rejects.toThrow(/笔记目标路径所在父目录不可用/);
+      expect(swapMainSqliteFile).not.toHaveBeenCalled();
+    } finally {
+      srcStore.close();
+      destStore.close();
+    }
+  });
+
+  it('aborts restoreBackupFile before DB swap when no existing ancestor directory exists up to filesystem root', async () => {
+    const rootDir = makeTempDir('lm-b1a-notes-no-root-');
+    const srcUser = path.join(rootDir, 'src-user');
+    const srcNotes = path.join(rootDir, 'src-notes');
+    const destUser = path.join(rootDir, 'dest-user');
+    const missingDriveNotesRoot = path.join(rootDir, 'virtual-unmounted', 'nested', 'notes');
+
+    fs.mkdirSync(srcUser, { recursive: true });
+    fs.mkdirSync(srcNotes, { recursive: true });
+    fs.mkdirSync(destUser, { recursive: true });
+
+    const srcStore = SqliteStore.open(path.join(srcUser, 'lifemanager.db'));
+    const destStore = SqliteStore.open(path.join(destUser, 'lifemanager.db'));
+    const origLstat = fs.promises.lstat.bind(fs.promises);
+    const lstatSpy = vi.spyOn(fs.promises, 'lstat');
+    try {
+      srcStore.data = makeSnapshot('Source Backup Task');
+      await srcStore.write();
+      destStore.data = makeSnapshot('Live Dest Task');
+      await destStore.write();
+      fs.writeFileSync(path.join(srcNotes, 'hello.md'), '# Hello', 'utf-8');
+
+      const srcService = createBackupService({
+        getUserDataDir: () => srcUser,
+        getNotesRoot: () => srcNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => srcStore.getDatabase(),
+        getLegacySnapshot: () => srcStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+      const zipPath = path.join(rootDir, 'backup.zip');
+      await srcService.exportBackupPackage({ targetPath: zipPath, rendererPrefs: {} });
+
+      // Simulate an unmounted drive / inaccessible filesystem root where every ancestor lstat returns ENOENT.
+      const resolvedMissingRoot = path.resolve(missingDriveNotesRoot);
+      const ancestorChain = new Set<string>();
+      for (let cursor = resolvedMissingRoot; ; ) {
+        ancestorChain.add(cursor);
+        const parent = path.dirname(cursor);
+        if (parent === cursor) break;
+        cursor = parent;
+      }
+      lstatSpy.mockImplementation(async (targetPath, opts) => {
+        if (typeof targetPath === 'string' && ancestorChain.has(path.resolve(targetPath))) {
+          const err = new Error(`ENOENT: no such file or directory, lstat '${targetPath}'`) as NodeJS.ErrnoException;
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return origLstat(targetPath, opts);
+      });
+
+      const swapMainSqliteFile = vi.fn(async () => {});
+      const destService = createBackupService({
+        getUserDataDir: () => destUser,
+        getNotesRoot: () => missingDriveNotesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => destStore.getDatabase(),
+        getLegacySnapshot: () => destStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile,
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      await expect(destService.restoreBackupFile(zipPath)).rejects.toThrow(/根目录不存在或不可访问/);
+      expect(swapMainSqliteFile).not.toHaveBeenCalled();
+    } finally {
+      lstatSpy.mockRestore();
       srcStore.close();
       destStore.close();
     }

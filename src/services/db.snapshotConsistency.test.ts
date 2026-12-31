@@ -308,4 +308,26 @@ describe('T03-05: snapshot invalidation before writes, 26-key normalization, and
       expect.arrayContaining(['tasks', 'progressRecords', 'taskOccurrences']),
     );
   });
+
+  it('R4: tolerates synchronous throws and async rejections from dbGetGenerations during getDB and migration writes', async () => {
+    const seeded = {
+      tasks: [{ id: 't-gen-safe' }],
+      settings: DEFAULT_SETTINGS,
+    };
+    const dbRead = vi.fn().mockResolvedValue(seeded);
+    const dbGetGenerations = vi.fn()
+      .mockImplementationOnce(() => {
+        throw new Error('sync ipc bridge error');
+      })
+      .mockRejectedValueOnce(new Error('async ipc bridge error'));
+    const dbUpdate = vi.fn().mockResolvedValue(seeded);
+    (window as any).electronAPI = { dbRead, dbGetGenerations, dbUpdate };
+
+    const loaded = await getDB();
+    expect(loaded.tasks).toEqual([{ id: 't-gen-safe' }]);
+
+    resetRawDbSnapshotForTests();
+    const loadedAfterAsyncReject = await getDB();
+    expect(loadedAfterAsyncReject.tasks).toEqual([{ id: 't-gen-safe' }]);
+  });
 });

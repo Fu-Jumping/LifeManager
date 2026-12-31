@@ -65,15 +65,51 @@ export const isMarkdownFileName = (name: string): boolean => {
 export const isRelativePathOutside = (relativePath: string): boolean =>
   relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
 
-const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedTarget = path.resolve(targetPath);
-  const relativePath = path.relative(resolvedRoot, resolvedTarget);
-  return relativePath === '' || !isRelativePathOutside(relativePath);
+const isCaseInsensitivePlatform = (platform: NodeJS.Platform = process.platform) =>
+  platform === 'win32' || platform === 'darwin';
+
+export const getRelativeWithinRoot = (
+  candidatePath: string,
+  rootPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null => {
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
+  const resolvedCandidate = pathImpl.resolve(candidatePath);
+  const resolvedRoot = pathImpl.resolve(rootPath);
+  if (isCaseInsensitivePlatform(platform)) {
+    const rootPrefix = pathImpl.parse(resolvedRoot).root;
+    const candidatePrefix = pathImpl.parse(resolvedCandidate).root;
+    if (rootPrefix.toLowerCase() !== candidatePrefix.toLowerCase()) {
+      return null;
+    }
+    const rootSegments = resolvedRoot.slice(rootPrefix.length).split(pathImpl.sep).filter(Boolean);
+    const candidateSegments = resolvedCandidate
+      .slice(candidatePrefix.length)
+      .split(pathImpl.sep)
+      .filter(Boolean);
+    if (candidateSegments.length < rootSegments.length) {
+      return null;
+    }
+    for (let i = 0; i < rootSegments.length; i += 1) {
+      if (candidateSegments[i]!.toLowerCase() !== rootSegments[i]!.toLowerCase()) {
+        return null;
+      }
+    }
+    return candidateSegments.slice(rootSegments.length).join(pathImpl.sep);
+  }
+  const relativePath = pathImpl.relative(resolvedRoot, resolvedCandidate);
+  if (
+    relativePath === '..'
+    || relativePath.startsWith(`..${pathImpl.sep}`)
+    || pathImpl.isAbsolute(relativePath)
+  ) {
+    return null;
+  }
+  return relativePath;
 };
 
-const isCaseInsensitivePlatform = () =>
-  process.platform === 'win32' || process.platform === 'darwin';
+const isPathWithinRoot = (targetPath: string, rootPath: string): boolean =>
+  getRelativeWithinRoot(targetPath, rootPath) !== null;
 
 const isSameResolvedPath = (leftPath: string, rightPath: string): boolean => {
   const resolvedLeft = path.resolve(leftPath);
@@ -92,12 +128,13 @@ export const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolea
   return resolvedSource !== resolvedTarget && resolvedSource.toLowerCase() === resolvedTarget.toLowerCase();
 };
 
-const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
-  const resolvedCandidate = path.resolve(candidatePath);
-  const resolvedParent = path.resolve(parentPath);
-  const relativePath = path.relative(resolvedParent, resolvedCandidate);
-  return relativePath !== '' && !isRelativePathOutside(relativePath);
+const getRelativeIfNested = (candidatePath: string, parentPath: string): string | null => {
+  const relativePath = getRelativeWithinRoot(candidatePath, parentPath);
+  return relativePath !== null && relativePath !== '' ? relativePath : null;
 };
+
+const isNestedPath = (candidatePath: string, parentPath: string): boolean =>
+  getRelativeIfNested(candidatePath, parentPath) !== null;
 
 const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
 const WINDOWS_RESERVED_DEVICE_STEM_RE =
@@ -145,15 +182,15 @@ export const assertNotRootOrInternalNotePath = (
 ): void => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(resolvedPath);
-  const relativePath = path.relative(resolvedRoot, resolvedTarget);
+  const relativePath = getRelativeWithinRoot(resolvedTarget, resolvedRoot);
+  if (relativePath === null) {
+    throw createNotesError('INVALID_PATH', 'Path is outside notes root');
+  }
   if (relativePath === '') {
     if (!options?.allowRoot) {
       throw createNotesError('INVALID_PATH', '不能直接操作笔记根目录');
     }
     return;
-  }
-  if (isRelativePathOutside(relativePath)) {
-    throw createNotesError('INVALID_PATH', 'Path is outside notes root');
   }
   const segments = relativePath.split(path.sep);
   if (segments.some((seg) => seg.startsWith('.'))) {
@@ -199,8 +236,8 @@ export const assertNoSymlinkSegmentsInRootSync = (
   }
   const resolvedRoot = path.resolve(rootPath);
   const resolvedCandidate = path.resolve(candidatePath);
-  const relativePath = path.relative(resolvedRoot, resolvedCandidate);
-  if (isRelativePathOutside(relativePath)) {
+  const relativePath = getRelativeWithinRoot(resolvedCandidate, resolvedRoot);
+  if (relativePath === null) {
     throw createNotesError('INVALID_PATH', 'Path is outside notes root');
   }
   if (!relativePath) {
@@ -262,11 +299,11 @@ export const resolvePathInRoot = (inputPath: string, rootPath: string): string =
       if (!isPathWithinRoot(realAncestor, realRoot)) {
         throw createNotesError('INVALID_PATH', 'Path is outside notes root');
       }
-      const lexicalRel = path.relative(resolvedRoot, candidate);
+      const lexicalRel = getRelativeWithinRoot(candidate, resolvedRoot) ?? '';
       const lexicalHasHiddenSegment =
         lexicalRel !== '' && lexicalRel.split(path.sep).some((seg) => seg.startsWith('.'));
       if (!lexicalHasHiddenSegment) {
-        const realRel = path.relative(realRoot, realAncestor);
+        const realRel = getRelativeWithinRoot(realAncestor, realRoot) ?? '';
         if (realRel !== '' && realRel.split(path.sep).some((seg) => seg.startsWith('.'))) {
           throw createNotesError('INVALID_PATH', '不能访问或修改笔记内部系统目录');
         }
@@ -291,7 +328,7 @@ export const resolveAndValidateTargetPath = (rawTargetPath: string, rootPath: st
 
   const resolvedRoot = path.resolve(rootPath);
   const safeTargetPath = resolvePathInRoot(rawTargetPath, resolvedRoot);
-  const relativePath = path.relative(resolvedRoot, safeTargetPath);
+  const relativePath = getRelativeWithinRoot(safeTargetPath, resolvedRoot);
   if (!relativePath) {
     throw createNotesError('INVALID_PATH', '名称不能为空');
   }
@@ -712,12 +749,15 @@ export const migrateNotesMetaOnPathChange = async (
       if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
         nextDocs[path.relative(root, newAbsPath)] = entry;
         changed = true;
-      } else if (isNestedPath(resolvedKey, oldAbsPath)) {
-        const relocatedAbs = path.join(newAbsPath, path.relative(oldAbsPath, resolvedKey));
-        nextDocs[path.relative(root, relocatedAbs)] = entry;
-        changed = true;
       } else {
-        nextDocs[key] = entry;
+        const nestedRel = getRelativeIfNested(resolvedKey, oldAbsPath);
+        if (nestedRel !== null) {
+          const relocatedAbs = path.join(newAbsPath, nestedRel);
+          nextDocs[path.relative(root, relocatedAbs)] = entry;
+          changed = true;
+        } else {
+          nextDocs[key] = entry;
+        }
       }
     }
 

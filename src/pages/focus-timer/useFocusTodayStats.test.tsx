@@ -29,11 +29,13 @@ describe('buildFocusTodayStats', () => {
     expect(stats).toEqual({ totalCount: 3, todayCount: 2, todayMinutes: 75 });
   });
 
-  it('忽略已删除或时长为 0 的记录', () => {
+  it('忽略已删除、非有限值或时长为 0 的记录', () => {
     const stats = buildFocusTodayStats(
       [
         buildLog({ deletedAt: '2026-12-06T10:00:00.000Z', duration: 30 }),
         buildLog({ duration: 0 }),
+        buildLog({ duration: Number.POSITIVE_INFINITY }),
+        buildLog({ duration: Number.NaN }),
         buildLog({ duration: 20 }),
       ],
       '2026-12-06',

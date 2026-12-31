@@ -390,4 +390,146 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     expect(await screen.findByText(/目标数值不能小于 0\.01/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
   });
+
+  it('preserves unsaved edits across logicalTodayStr rollover, deduplicates weekly days, and avoids false dirty prompt on reversible switches', async () => {
+    const onCancel = vi.fn();
+    const onSave = vi.fn();
+
+    const { rerender } = render(
+      <AntdApp>
+        <HabitForm
+          visible
+          onCancel={onCancel}
+          onSave={onSave}
+          logicalTodayStr="2026-05-10"
+        />
+      </AntdApp>,
+    );
+
+    const titleInput = screen.getByPlaceholderText('例如：早起、阅读、喝水');
+    fireEvent.change(titleInput, { target: { value: '午夜未保存草稿' } });
+
+    // Midnight rollover updates logicalTodayStr while modal remains open -> draft must stay intact
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible
+          onCancel={onCancel}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+        />
+      </AntdApp>,
+    );
+    expect(screen.getByPlaceholderText('例如：早起、阅读、喝水')).toHaveValue('午夜未保存草稿');
+
+    // Reversible frequency switch daily -> custom -> daily on untouched form should NOT trigger dirty prompt
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible={false}
+          onCancel={onCancel}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+        />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible
+          onCancel={onCancel}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+        />
+      </AntdApp>,
+    );
+    const comboboxes = screen.getAllByRole('combobox');
+    await selectAntdOption(comboboxes[1], '自定义间隔');
+    await selectAntdOption(screen.getAllByRole('combobox')[1], '每日');
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('放弃未保存的修改？')).not.toBeInTheDocument();
+
+    // Legacy duplicate weekly days [7, 1, 0, 1] are normalized & deduplicated to [0, 1] on save
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible={false}
+          onCancel={onCancel}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+        />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible
+          onCancel={onCancel}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+          initialValues={{
+            id: 'h-legacy-days',
+            title: '周频习惯',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'weekly', days: [7, 1, 0, 1] },
+            archived: false,
+            createdAt: '2026-05-01T00:00:00.000Z',
+          }}
+        />
+      </AntdApp>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          frequency: { type: 'weekly', days: [0, 1], interval: undefined },
+        }),
+      );
+    });
+  });
+
+  it('R4: ignores null/empty/boolean garbage in weekly frequency.days instead of coercing to Sunday/Monday', async () => {
+    const onSave = vi.fn(async () => undefined);
+    const { rerender } = render(
+      <AntdApp>
+        <HabitForm
+          visible={false}
+          onCancel={vi.fn()}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+        />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <HabitForm
+          visible
+          onCancel={vi.fn()}
+          onSave={onSave}
+          logicalTodayStr="2026-05-11"
+          initialValues={{
+            id: 'h-garbage-days',
+            title: '周二习惯',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'weekly', days: [null, '', false, true, 2] as any },
+            archived: false,
+            createdAt: '2026-05-01T00:00:00.000Z',
+          }}
+        />
+      </AntdApp>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          frequency: { type: 'weekly', days: [2], interval: undefined },
+        }),
+      );
+    });
+  });
 });

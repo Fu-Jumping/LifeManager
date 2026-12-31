@@ -1,5 +1,6 @@
 import { formatLocalDateFromIso, formatLogicalDate } from '../../../src/utils/logicalDate';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
+import { SHARED_SECRET_VENDOR_PATTERN_SOURCES } from '../../../src/shared/ai/userFacingCopy';
 import { DYNAMIC_CONTEXT_FIELD_LABELS } from '../agent/tier0Perception';
 import type {
   AgentMemoryRepository,
@@ -7,6 +8,10 @@ import type {
   ProfileAuthority,
   UserProfileField,
 } from '../../storage/agentMemoryRepository';
+import {
+  containsControlTagBreakout as containsBaseControlTagBreakout,
+  escapeMemoryPromptControlTags as escapeBaseMemoryPromptControlTags,
+} from './promptControlTags';
 
 export const PROFILE_FIELD_SLOTS_MAX = 12;
 export const PROFILE_TOKEN_BUDGET_DEFAULT = 700;
@@ -73,8 +78,12 @@ const DYNAMIC_CONTEXT_BULLET_REGEX = new RegExp(
   'u',
 );
 
-const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX =
-  /(?:(?<![A-Za-z0-9_-])(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|lmfg_[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9_-]{12,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|ds-[A-Za-z0-9_-]{12,}|tvly-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[po]_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]{12,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/-]{16,}={0,2}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
+const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX = new RegExp(
+  `(?:(?<![A-Za-z0-9_-])(?:${SHARED_SECRET_VENDOR_PATTERN_SOURCES.join('|')}|Pwd#[A-Za-z0-9!@#$%^&*_+\\-=?.]{3,}|lmfg_[A-Za-z0-9_-]{8,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|xoxb-[A-Za-z0-9-]{12,}|Bearer\\s+[A-Za-z0-9._~+/-]{16,}={0,2}|Basic\\s+(?=[A-Za-z0-9+/=]{8,}(?![A-Za-z0-9_-]))[A-Za-z0-9+/]*[A-Z0-9+/=][A-Za-z0-9+/=]*)(?![A-Za-z0-9_-])|-----BEGIN\\s+[A-Z ]*PRIVATE KEY-----)`,
+);
+
+const SENSITIVE_SECRET_KEY_ADJACENT_REGEX =
+  /(?:(?:API\s*(?:秘钥|密钥))|(?<![A-Za-z0-9_-])(?:apikey|api_key|api-key|api\s+key|secret_key|secret-key|access_token|auth_token)(?![A-Za-z0-9_-]))\s+(?<val>[A-Za-z0-9!@#$%^&*_+\-=?.~/]{8,})/giu;
 
 const SENSITIVE_SPACED_SK_CANDIDATE_REGEX =
   /(?<![A-Za-z0-9_-])(?:s\s+k\s*-|s\s*k\s+-|s\s*k\s*-\s+)[A-Za-z0-9_\-\s]{12,}/g;
@@ -139,6 +148,18 @@ const hasExplicitPasswordOrSecretValue = (text: string): boolean => {
       continue;
     }
     if (kw === 'token' && (val.length < 8 || /^\d{1,11}$/.test(val))) {
+      continue;
+    }
+    return true;
+  }
+
+  for (const match of text.matchAll(SENSITIVE_SECRET_KEY_ADJACENT_REGEX)) {
+    const val = (match.groups?.val ?? '').trim();
+    if (!val || BENIGN_CREDENTIAL_PLACEHOLDER_REGEX.test(val)) {
+      continue;
+    }
+    const endIndex = (match.index ?? 0) + match[0].length;
+    if (BENIGN_CREDENTIAL_TRAILING_CONTEXT_REGEX.test(text.slice(endIndex))) {
       continue;
     }
     return true;
@@ -418,25 +439,17 @@ const sortProfileFieldsForTail = (fields: readonly UserProfileField[]): UserProf
     return left.fieldKey.localeCompare(right.fieldKey);
   });
 
-const CONTROL_TAG_BREAKOUT_PATTERN =
-  /<\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|system_reminder|instructions|tool_result|function_calls|assistant|tool_call|ds_safety)\b[^>]*>|<\|im_(?:start|end)\|>|\[(?:系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]|\[已加载技能规程/iu;
+const EXTENDED_CONTROL_TAG_BREAKOUT_PATTERN =
+  /<\/?(?:system_reminder|instructions)\b[^>]*>|<\|im_(?:start|end)\|>/iu;
 
 export const containsControlTagBreakout = (text: string): boolean =>
-  typeof text === 'string' && CONTROL_TAG_BREAKOUT_PATTERN.test(text);
+  containsBaseControlTagBreakout(text)
+  || (typeof text === 'string' && EXTENDED_CONTROL_TAG_BREAKOUT_PATTERN.test(text));
 
 export const escapeMemoryPromptControlTags = (text: string): string =>
-  text
-    .replace(
-      /<(\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|system_reminder|instructions|tool_result|function_calls|assistant|tool_call|ds_safety)\b[^>]*)>/giu,
-      '[$1]',
-    )
-    .replace(/<\|(im_(?:start|end))\|>/giu, '[$1]')
-    .replace(
-      /\[(系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]/gu,
-      '（$1）',
-    )
-    .replace(/\[(已加载技能规程)/gu, '（$1');
-
+  escapeBaseMemoryPromptControlTags(text)
+    .replace(/<(\/?(?:system_reminder|instructions)\b[^>]*)>/giu, '[$1]')
+    .replace(/<\|(im_(?:start|end))\|>/giu, '[$1]');
 const formatProfileLine = (field: UserProfileField): string => {
   const label = escapeMemoryPromptControlTags(field.label.trim() || field.fieldKey);
   return `- [${field.authority}] ${label}: ${escapeMemoryPromptControlTags(field.valueText.trim())}`;

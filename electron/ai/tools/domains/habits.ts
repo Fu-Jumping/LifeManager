@@ -484,12 +484,10 @@ export const createHabitWriteTools = (
             const targetIdx = existingIdx >= 0 ? existingIdx : fallbackDeletedIdx;
             const prev = targetIdx >= 0 ? records[targetIdx] : undefined;
             const activePrev = existingIdx >= 0 ? records[existingIdx] : undefined;
-            const nextValue = Math.min(
-              MAX_SAFE_PROGRESS_VALUE,
-              mode === 'increment'
-                ? Math.max(0, (activePrev?.value ?? 0) + inputValue)
-                : inputValue,
-            );
+            const rawNextValue = mode === 'increment'
+              ? Math.max(0, Math.round(((activePrev?.value ?? 0) + inputValue) * 1_000_000) / 1_000_000)
+              : inputValue;
+            const nextValue = Math.min(MAX_SAFE_PROGRESS_VALUE, rawNextValue);
             const completed = nextValue >= habit.goal;
 
             const resolvedNote = args.note !== undefined

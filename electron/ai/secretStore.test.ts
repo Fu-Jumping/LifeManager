@@ -345,4 +345,36 @@ describe('AI secret store', () => {
     expect(() => secretStore.saveApiKey('sk-中文密钥')).toThrow('可见英文/ASCII');
     expect(() => secretStore.saveApiKey('sk-“fullwidth”')).toThrow('可见英文/ASCII');
   });
+
+  it('preserves unbound legacy key when clearing an independent preset slot and keeps secretVersion monotonic', () => {
+    const persistentStore = createMemoryStore();
+    const secretStore = createAiSecretStore({
+      persistentStore,
+      safeStorageImpl: {
+        isEncryptionAvailable: () => true,
+        encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
+        decryptString: (value: Buffer) => value.toString('utf-8').replace(/^enc:/, ''),
+      },
+    });
+
+    // Save an unbound legacy key, then save an isolated openai preset key
+    secretStore.saveApiKey('sk-legacy-shared');
+    secretStore.saveApiKey('sk-openai-only', {
+      providerPreset: 'openai',
+      endpointKey: 'https://api.openai.com/v1',
+    });
+
+    const clearedOpenAi = secretStore.clearApiKey('openai');
+    expect(clearedOpenAi.hasKey).toBe(false);
+    expect(clearedOpenAi.secretVersion).toBeGreaterThanOrEqual(2);
+    // Unbound legacy key must remain intact for other presets that rely on legacy fallback
+    expect(secretStore.readApiKey('zhipu')).toBe('sk-legacy-shared');
+
+    // Clearing a legacy-backed preset (no own preset slot) clears legacy and keeps secretVersion monotonic (never 1 -> 0)
+    const beforeLegacyClear = secretStore.getStatus('zhipu').secretVersion;
+    const clearedLegacy = secretStore.clearApiKey('zhipu');
+    expect(clearedLegacy.hasKey).toBe(false);
+    expect(clearedLegacy.secretVersion).toBeGreaterThan(beforeLegacyClear);
+    expect(secretStore.readApiKey('zhipu')).toBeNull();
+  });
 });

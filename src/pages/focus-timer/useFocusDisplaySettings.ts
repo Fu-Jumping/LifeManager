@@ -111,7 +111,12 @@ export const useFocusDisplaySettings = (
     if (migrationAttemptedRef.current) return;
     migrationAttemptedRef.current = true;
 
-    const legacyValue = localStorage.getItem(LEGACY_FOCUS_DISPLAY_SETTINGS_KEY);
+    let legacyValue: string | null = null;
+    try {
+      legacyValue = localStorage.getItem(LEGACY_FOCUS_DISPLAY_SETTINGS_KEY);
+    } catch {
+      return;
+    }
     if (!legacyValue) return;
 
     let parsedLegacyValue: unknown = {};
@@ -124,7 +129,11 @@ export const useFocusDisplaySettings = (
     const migratedSettings = normalizeLegacyFocusDisplaySettings(parsedLegacyValue);
     void persistDisplaySettings(migratedSettings)
       .then(() => {
-        localStorage.removeItem(LEGACY_FOCUS_DISPLAY_SETTINGS_KEY);
+        try {
+          localStorage.removeItem(LEGACY_FOCUS_DISPLAY_SETTINGS_KEY);
+        } catch {
+          // 忽略存储受限环境异常
+        }
       })
       .catch(() => undefined);
   }, [persistDisplaySettings]);

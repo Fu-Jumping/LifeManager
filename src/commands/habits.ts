@@ -75,6 +75,73 @@ const normalizeHabitGoal = (goal: unknown, type?: Habit['type']): number => {
   return normalized >= MIN_HABIT_GOAL ? normalized : 1;
 };
 
+const parseStrictDayNumber = (
+  day: unknown,
+  options: { allowSevenAsZero?: boolean; min: number; max: number },
+): number | null => {
+  if (typeof day !== 'number' && typeof day !== 'string') {
+    return null;
+  }
+  if (typeof day === 'string' && day.trim() === '') {
+    return null;
+  }
+  const parsed = Number(day);
+  if (!Number.isInteger(parsed)) {
+    return null;
+  }
+  const normalized = options.allowSevenAsZero && parsed === 7 ? 0 : parsed;
+  if (normalized < options.min || normalized > options.max) {
+    return null;
+  }
+  return normalized;
+};
+
+const normalizeHabitFrequency = (frequency: Habit['frequency']): Habit['frequency'] => {
+  if (!frequency) {
+    return { type: 'daily' };
+  }
+  if (frequency.type === 'weekly') {
+    const days = Array.isArray(frequency.days)
+      ? Array.from(
+          new Set(
+            frequency.days
+              .map((day) => parseStrictDayNumber(day, { allowSevenAsZero: true, min: 0, max: 6 }))
+              .filter((day): day is number => day !== null),
+          ),
+        ).sort((a, b) => a - b)
+      : undefined;
+    return {
+      type: 'weekly',
+      ...(days && days.length > 0 ? { days } : {}),
+    };
+  }
+  if (frequency.type === 'monthly') {
+    const days = Array.isArray(frequency.days)
+      ? Array.from(
+          new Set(
+            frequency.days
+              .map((day) => parseStrictDayNumber(day, { min: 1, max: 31 }))
+              .filter((day): day is number => day !== null),
+          ),
+        ).sort((a, b) => a - b)
+      : undefined;
+    return {
+      type: 'monthly',
+      ...(days && days.length > 0 ? { days } : {}),
+    };
+  }
+  if (frequency.type === 'custom') {
+    const interval = typeof frequency.interval === 'number' && Number.isFinite(frequency.interval) && frequency.interval >= 1
+      ? Math.min(3650, Math.floor(frequency.interval))
+      : undefined;
+    return {
+      type: 'custom',
+      ...(interval !== undefined ? { interval } : {}),
+    };
+  }
+  return { type: 'daily' };
+};
+
 export const createHabitCommands = (
   deps: {
     habitRepository?: HabitRepository;
@@ -103,11 +170,14 @@ export const createHabitCommands = (
   ): Habit => ({
     ...(existingHabit ?? {}),
     ...habit,
-    goal: normalizeHabitGoal(habit.goal, habit.type ?? existingHabit?.type),
+    frequency: normalizeHabitFrequency(habit.frequency ?? existingHabit?.frequency),
+    goal: normalizeHabitGoal(habit.goal ?? existingHabit?.goal, habit.type ?? existingHabit?.type),
     archived: habit.archived ?? existingHabit?.archived ?? false,
     createdAt: habit.createdAt ?? existingHabit?.createdAt ?? nowIso,
     updatedAt: nowIso,
-    deletedAt: habit.deletedAt ?? existingHabit?.deletedAt ?? null,
+    deletedAt: habit.deletedAt !== undefined
+      ? habit.deletedAt
+      : (existingHabit?.deletedAt ?? null),
   });
 
   return {
@@ -145,7 +215,12 @@ export const createHabitCommands = (
 
         const existing =
           (sanitizedInputId
-            ? records.find((record) => record.id === sanitizedInputId)
+            ? records.find(
+                (record) =>
+                  record.id === sanitizedInputId
+                  && record.habitId === input.habitId
+                  && record.date === input.date,
+              )
             : undefined)
           ?? findActiveHabitRecord(records, input.habitId, input.date)
           ?? [...records]
@@ -174,7 +249,9 @@ export const createHabitCommands = (
               deletedAt: null,
             }
           : {
-              id: sanitizedInputId ?? uuidv4(),
+              id: sanitizedInputId && !records.some((item) => item.id === sanitizedInputId)
+                ? sanitizedInputId
+                : uuidv4(),
               habitId: input.habitId,
               date: input.date,
               value: safeValue,
@@ -185,9 +262,25 @@ export const createHabitCommands = (
               deletedAt: null,
             };
 
-        const nextRecords = existing
-          ? records.map((item) => (item.id === existing.id ? record : item))
-          : [...records, record];
+        const mappedRecords = records.map((item) => {
+          if (existing && item.id === existing.id) {
+            return record;
+          }
+          if (
+            !item.deletedAt
+            && item.habitId === input.habitId
+            && item.date === input.date
+            && item.id !== record.id
+          ) {
+            return {
+              ...item,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          }
+          return item;
+        });
+        const nextRecords = existing ? mappedRecords : [...mappedRecords, record];
 
         await repository.writeHabitRecords(nextRecords);
 
@@ -269,9 +362,25 @@ export const createHabitCommands = (
               deletedAt: null,
             };
 
-        const nextRecords = fallbackExisting
-          ? records.map((item) => (item.id === fallbackExisting.id ? record : item))
-          : [...records, record];
+        const mappedRecords = records.map((item) => {
+          if (fallbackExisting && item.id === fallbackExisting.id) {
+            return record;
+          }
+          if (
+            !item.deletedAt
+            && item.habitId === input.habitId
+            && item.date === input.date
+            && item.id !== record.id
+          ) {
+            return {
+              ...item,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          }
+          return item;
+        });
+        const nextRecords = fallbackExisting ? mappedRecords : [...mappedRecords, record];
 
         await repository.writeHabitRecords(nextRecords);
 

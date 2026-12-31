@@ -563,6 +563,29 @@ describe('captureElementToPngDataUrl', () => {
     expect(html2canvasMock).not.toHaveBeenCalled();
   });
 
+  it('rejects with ExportCancelledError and skips warning toast when element disconnects mid-capture', async () => {
+    const { registerGlobalToastHandler } = await import('../services/globalToast');
+    const toastSpy = vi.fn();
+    const unregisterToast = registerGlobalToastHandler(toastSpy);
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+
+    try {
+      html2canvasMock.mockImplementationOnce(async () => {
+        element.remove();
+        return { width: 0, height: 0, toDataURL: () => '' };
+      });
+
+      await expect(captureElementToPngDataUrl(element, { frameCount: 1 })).rejects.toBeInstanceOf(
+        ExportCancelledError,
+      );
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      element.remove();
+      unregisterToast();
+    }
+  });
+
   it('RC-01: does not lock pre-strip height when failed images are hidden in auto-height mode and re-validates limits in onclone', async () => {
     window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
       callback(16);

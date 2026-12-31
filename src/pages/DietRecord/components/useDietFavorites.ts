@@ -98,6 +98,7 @@ export const useDietFavorites = ({
   const [dbDayStartHour, setDbDayStartHour] = useState(0);
   const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
   const fetchSeqRef = useRef(0);
+  const renamingIdRef = useRef<string | null>(null);
   const addingRef = useRef(false);
   const renamingRef = useRef(false);
   const removingIdsRef = useRef<Set<string>>(new Set());
@@ -113,6 +114,14 @@ export const useDietFavorites = ({
       const nextDayStartHour = db.settings?.schedule?.dayStartHour ?? 0;
       const activeFavorites = (db.dietFavorites ?? []).filter(isActiveSyncEntity);
       setFavorites(sortDietFavorites(activeFavorites));
+      if (
+        renamingIdRef.current
+        && !activeFavorites.some((item) => item.id === renamingIdRef.current)
+      ) {
+        renamingIdRef.current = null;
+        setRenamingId(null);
+        setRenameValue('');
+      }
       setActiveDietRecords((db.dietRecords ?? []).filter(isActiveSyncEntity));
       setDbDayStartHour(nextDayStartHour);
     } catch (error) {
@@ -183,13 +192,10 @@ export const useDietFavorites = ({
     addingRef.current = true;
     try {
       const db = await getDB();
-      const existingInState = favorites.find(
-        (favorite) => !favorite.deletedAt && normalizeFavoriteNameKey(favorite.name) === targetKey,
-      );
       const existingInDb = (db.dietFavorites ?? []).find(
         (favorite) => !favorite.deletedAt && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
-      if (existingInState || existingInDb) {
+      if (existingInDb) {
         showToast('这道菜已经在常吃列表里了');
         return false;
       }
@@ -219,10 +225,11 @@ export const useDietFavorites = ({
     } finally {
       addingRef.current = false;
     }
-  }, [favorites, fetchFavorites, message, showToast]);
+  }, [fetchFavorites, message, showToast]);
 
   /** 重命名（现状能力保留，决策 H-8）。 */
   const beginRename = useCallback((favorite: DietFavorite) => {
+    renamingIdRef.current = favorite.id;
     setRenamingId(favorite.id);
     setRenameValue(favorite.name);
   }, []);
@@ -238,6 +245,7 @@ export const useDietFavorites = ({
       return;
     }
     if (nextName === favorite.name) {
+      renamingIdRef.current = null;
       setRenamingId(null);
       setRenameValue('');
       return;
@@ -246,13 +254,10 @@ export const useDietFavorites = ({
     setRenaming(true);
     try {
       const db = await getDB();
-      const hasDuplicateInState = favorites.some(
-        (item) => item.id !== favorite.id && !item.deletedAt && normalizeFavoriteNameKey(item.name) === nextKey,
-      );
       const hasDuplicateInDb = (db.dietFavorites ?? []).some(
         (item) => item.id !== favorite.id && !item.deletedAt && normalizeFavoriteNameKey(item.name) === nextKey,
       );
-      if (hasDuplicateInState || hasDuplicateInDb) {
+      if (hasDuplicateInDb) {
         showToast('这道菜已经在常吃列表里了');
         return;
       }
@@ -268,6 +273,7 @@ export const useDietFavorites = ({
         { rejectIfDeleted: true, rejectIfDuplicateName: true },
       );
       message.success('常吃已重命名');
+      renamingIdRef.current = null;
       setRenamingId(null);
       setRenameValue('');
     } catch (error) {
@@ -277,6 +283,7 @@ export const useDietFavorites = ({
       }
       if (error instanceof Error && error.message.includes('已被删除')) {
         showToast('该常吃项已被删除');
+        renamingIdRef.current = null;
         setRenamingId(null);
         setRenameValue('');
         return;
@@ -287,9 +294,10 @@ export const useDietFavorites = ({
       renamingRef.current = false;
       setRenaming(false);
     }
-  }, [favorites, message, renameValue, showToast]);
+  }, [message, renameValue, showToast]);
 
   const cancelRename = useCallback(() => {
+    renamingIdRef.current = null;
     setRenamingId(null);
     setRenameValue('');
   }, []);

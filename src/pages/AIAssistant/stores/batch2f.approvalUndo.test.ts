@@ -605,7 +605,33 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     expect(mocks.saveExecution).toHaveBeenCalledTimes(1);
     expect(onSurfaceSync).toHaveBeenCalledTimes(1);
     expect(onMemoryChanged).toHaveBeenCalledTimes(1);
-    // A-FE-14: 成功提示同步脱敏
+    // 切换至无痕上下文后不再向新上下文弹出旧会话的撤销轻提示
+    expect(onWriteFeedback).not.toHaveBeenCalled();
+
+    // A-FE-14: 同上下文撤销成功提示同步脱敏本机路径
+    const execSanitize = makeExecution('exec-afe14', '2026-12-28T10:00:00.500Z', '脱敏测试');
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({
+      ok: true,
+      message: '已撤销，路径 C:\\Users\\alice\\secret.md',
+    });
+    const sameContextHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-afe14',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [execSanitize],
+        findExecutionById: (id) => (id === execSanitize.id ? execSanitize : undefined),
+        isExecutionPersisted: () => true,
+        onExecutionUndone,
+        onWriteFeedback,
+        onSurfaceSync,
+        onMemoryChanged,
+      }),
+    );
+    await act(async () => {
+      await sameContextHook.result.current.handleUndoExecution(execSanitize.id);
+    });
     expect(onWriteFeedback).toHaveBeenLastCalledWith({
       type: 'success',
       text: expect.not.stringContaining('C:\\Users\\alice\\secret.md'),
@@ -723,5 +749,276 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
       await statusHook.result.current.handleRejectAgentRun('run-term-1');
     });
     expect(statusHook.result.current.pendingRuns).toHaveLength(0);
+  });
+
+  it('prevents cross-session pending run and undo/inspector leakage when switching sessions mid-turn', async () => {
+    mocks.rejectAgentRun.mockReset();
+    mocks.rejectAgentRun.mockResolvedValue({ ok: true, runId: 'run-incog-a', status: 'rejected' });
+
+    // 1. upsertPendingRun rejects cross-session regular runs (without rejecting backend) and rejects orphaned incognito runs
+    const approvalHook = renderHook(
+      ({ activeSessionId, incognito }: { activeSessionId: string; incognito: boolean }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-cross-session',
+          activeSessionId,
+          incognito,
+          isSurfaceActive: true,
+          findExecutionById: () => undefined,
+          onExecutionUndone: vi.fn(),
+          onWriteFeedback: vi.fn(),
+        }),
+      { initialProps: { activeSessionId: 'session-B', incognito: false } },
+    );
+
+    act(() => {
+      approvalHook.result.current.upsertPendingRun(makePendingRun('run-from-session-1'), false);
+    });
+    expect(approvalHook.result.current.pendingRuns).toHaveLength(0);
+    expect(mocks.rejectAgentRun).not.toHaveBeenCalled();
+
+    approvalHook.rerender({ activeSessionId: 'incognito:session-B', incognito: true });
+    act(() => {
+      approvalHook.result.current.upsertPendingRun(
+        { ...makePendingRun('run-incog-a'), sessionId: 'incognito:session-A' },
+        true,
+      );
+    });
+    expect(approvalHook.result.current.pendingRuns).toHaveLength(0);
+    expect(mocks.rejectAgentRun).toHaveBeenCalledWith({ runId: 'run-incog-a' });
+
+    // 2. useAgentTurnRunner does not open inspector or enqueue undo actions into Session B when Session A turn resolves after switch
+    let activeSessionId = 'session-1';
+    let resolveTurn!: (val: unknown) => void;
+    mocks.runAgentTurnThroughBridge.mockReset();
+    mocks.runAgentTurnThroughBridge.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveTurn = resolve;
+      }),
+    );
+
+    const openInspector = vi.fn();
+    const enqueueUndoableActions = vi.fn();
+    const upsertPendingRun = vi.fn();
+
+    const makeSessionObj = (id: string) => ({
+      id,
+      title: id,
+      topicKey: `source:${id}`,
+      activeDate: '2026-12-28',
+      createdAt: '2026-12-28T10:00:00.000Z',
+      updatedAt: '2026-12-28T10:00:00.000Z',
+      lastMessageAt: '2026-12-28T10:00:00.000Z',
+      messageCount: 0,
+      archivedAt: null,
+      pinned: false,
+      pinnedAt: null,
+    });
+
+    const sessionStoreStub = {
+      get chatSession() {
+        return makeSessionObj(activeSessionId);
+      },
+      incognito: false,
+      sessions: [makeSessionObj('session-1'), makeSessionObj('session-2')],
+      getSnapshot: () => ({
+        state: {
+          activeSession: null,
+          incognito: false,
+          composerText: '',
+          activeQuickMode: null,
+          messages: [],
+          clarifications: [],
+          executions: [],
+          persistedExecutions: [],
+          chatToolState: { webSearch: false, webSearchEnabled: false, complexModeEnabled: false },
+        },
+        chatSession: makeSessionObj(activeSessionId),
+        chatTopicKey: `source:${activeSessionId}`,
+        activeChatModel: 'gpt-4o',
+        chatRuntimeSettings: {
+          providerPreset: 'openai',
+          model: 'gpt-4o',
+          modelSource: 'default',
+          reasoningEffort: 'medium',
+          replyLength: 'detailed',
+          streamingEnabled: false,
+        },
+        activeEntryContext: null,
+        effectiveActiveDate: '2026-12-28',
+        options: { dayStartHour: 0, logicalToday: '2026-12-28' },
+      }),
+      setComposerText: vi.fn(),
+      clearSentComposerDraft: vi.fn(),
+      updateMessages: vi.fn(),
+      patchMessage: vi.fn(),
+      prependExecutions: vi.fn(),
+      applyClarifications: vi.fn(),
+      openInspector,
+      persistSessionPatch: vi.fn(async () => makeSessionObj(activeSessionId)),
+      emitSurfaceSync: vi.fn(),
+      refreshSessionsAndExecutions: vi.fn(async () => undefined),
+      markSyncTriggeredThisTurn: vi.fn(),
+      runSerializedSessionWrite: vi.fn(async (_sid: string, fn: () => Promise<unknown>) => fn()),
+      isSessionDeletingOrDeleted: () => false,
+    } as unknown as AIChatSessionStore;
+
+    const approvalStoreStub = {
+      pendingRuns: [],
+      pendingApprovalDraftsByRunId: {},
+      setPendingRuns: vi.fn(),
+      upsertPendingRun,
+      removePendingRun: vi.fn(),
+      clearRunConflict: vi.fn(),
+      clearRunDraft: vi.fn(),
+      enqueueUndoableActions,
+      resetTransientState: vi.fn(),
+    } as unknown as ReturnType<typeof useAgentApprovalAndUndo>;
+
+    const runnerHook = renderHook(() =>
+      useAgentTurnRunner({
+        ownerId: 'runner-cross-session',
+        sessionStore: sessionStoreStub,
+        approvalStore: approvalStoreStub,
+        settings: {
+          ai: {
+            providerPreset: 'openai',
+            baseUrl: 'https://api.example.com/v1',
+            model: 'gpt-4o',
+            enableStreaming: false,
+            allowWellnessWrites: true,
+          },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+        } as any,
+        secretStatus: {
+          configured: true,
+          source: 'safeStorage',
+          canPersist: true,
+          secretVersion: 1,
+        } as any,
+        providerPresetId: 'openai',
+        normalizedBaseUrl: 'https://api.example.com/v1',
+        streamingEnabled: false,
+        onWriteFeedback: vi.fn(),
+      }),
+    );
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = runnerHook.result.current.sendMessage('跨会话测试');
+    });
+    await waitFor(() => expect(resolveTurn).toBeDefined());
+
+    // Simulate user switching to session-2 while session-1 turn is still in flight
+    activeSessionId = 'session-2';
+
+    const crossResult: AgentRunResult = {
+      ok: true,
+      status: 'awaiting_approval',
+      runId: 'run-cross-1',
+      sessionId: 'session-1',
+      assistantMessageId: 'assistant-cross-1',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '请确认写入',
+      toolTrace: [
+        {
+          toolCallId: 'tc-cross-1',
+          toolName: 'task.create',
+          step: 1,
+          riskTier: 'tier_a',
+          status: 'succeeded',
+          argumentSummary: '任务 A',
+          resultSummary: '已创建任务 A',
+          undoToken: 'tok-cross-1',
+          durationMs: 10,
+        },
+      ],
+      usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 10 },
+    };
+
+    await act(async () => {
+      resolveTurn({
+        userMessage: {
+          id: 'u-cross-1',
+          sessionId: 'session-1',
+          role: 'user',
+          text: '跨会话测试',
+          blocks: [{ kind: 'text', text: '跨会话测试' }],
+          createdAt: '2026-12-28T10:00:00.000Z',
+          status: 'complete',
+        },
+        assistantMessage: {
+          id: 'assistant-cross-1',
+          sessionId: 'session-1',
+          role: 'assistant',
+          text: '请确认写入',
+          blocks: [{ kind: 'text', text: '请确认写入' }],
+          createdAt: '2026-12-28T10:00:00.000Z',
+          status: 'complete',
+        },
+        pendingRun: makePendingRun('run-cross-1'),
+        result: crossResult,
+      });
+      await sendPromise;
+    });
+
+    expect(openInspector).not.toHaveBeenCalled();
+    expect(enqueueUndoableActions).not.toHaveBeenCalled();
+  });
+
+  it('guards cross-session undo completion against stale context writes and reports owner undo busy state', async () => {
+    const { isOwnerUndoBusy } = await import('./aiSessionBusyRegistry');
+    const exec1 = makeExecution('exec-cross-undo', '2026-12-28T10:00:00.000Z', '跨会话撤销');
+    let resolveUndo!: (val: { ok: boolean; message: string }) => void;
+    mocks.undoAgentActionViaBridge.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUndo = resolve;
+      }),
+    );
+
+    const onExecutionUndone = vi.fn();
+    const onWriteFeedback = vi.fn();
+    const onMemoryChanged = vi.fn();
+    const onSurfaceSync = vi.fn();
+
+    const { result, rerender } = renderHook(
+      ({ sessionId }: { sessionId: string }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-cross-undo',
+          activeSessionId: sessionId,
+          incognito: false,
+          isSurfaceActive: true,
+          sessionExecutions: [exec1],
+          findExecutionById: (id) => (id === exec1.id ? exec1 : undefined),
+          onExecutionUndone,
+          onWriteFeedback,
+          onMemoryChanged,
+          onSurfaceSync,
+        }),
+      { initialProps: { sessionId: 'session-a' } },
+    );
+
+    let undoPromise!: Promise<unknown>;
+    act(() => {
+      undoPromise = result.current.handleUndoExecution(exec1.id);
+    });
+    expect(isOwnerUndoBusy('owner-cross-undo')).toBe(true);
+
+    // Switch session while undo IPC is still in flight
+    rerender({ sessionId: 'session-b' });
+
+    await act(async () => {
+      resolveUndo({ ok: true, message: '已撤销' });
+      await undoPromise;
+    });
+
+    expect(isOwnerUndoBusy('owner-cross-undo')).toBe(false);
+    // Still records original Session A execution for persisted cache/retry sync, while suppressing stale Session B toast
+    expect(onExecutionUndone).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exec-cross-undo', sessionId: 'session-1', undoAvailable: false }),
+      true,
+    );
+    expect(onWriteFeedback).not.toHaveBeenCalled();
   });
 });

@@ -207,4 +207,29 @@ describe('TaskInfoModal', () => {
     expect(screen.getByText('每周（周一、周日）')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除任务' })).toBeInTheDocument();
   });
+
+  it('does not show false success when postponing a task that was already deleted from DB', async () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const deletedTask = (window as any).__test_db__.tasks[0];
+    (window as any).__test_db__.tasks = [{ ...deletedTask, deletedAt: new Date().toISOString() }];
+    const onClose = vi.fn();
+    const onChanged = vi.fn();
+
+    render(
+      <TaskInfoModal
+        open
+        task={deletedTask}
+        todayDate={today}
+        onClose={onClose}
+        onEdit={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '推迟到明天' }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText('已推迟到明天')).not.toBeInTheDocument();
+  });
 });

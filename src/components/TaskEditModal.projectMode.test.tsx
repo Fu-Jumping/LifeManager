@@ -1330,4 +1330,37 @@ describe('TaskEditModal project mode', () => {
     expect((window as any).__test_db__.tasks[0].timeSpent).toBe(0);
     expect((window as any).__test_db__.focusLogs[0].taskId).toBeUndefined();
   });
+
+  it('validates 23:59 -> 24:00 toggle synchronously via endIs24HourRef without false same-time error', async () => {
+    const onSuccess = vi.fn();
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          initialDate="2026-05-15"
+          initialStartTime="23:59"
+          initialEndTime="23:59"
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), {
+      target: { value: '午夜前冲刺' },
+    });
+    const end24Checkbox = screen.getByRole('checkbox', { name: '结束为 24:00' });
+    fireEvent.click(end24Checkbox);
+
+    await waitFor(() => {
+      expect(screen.queryByText('结束时间不能与开始时间相同')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+    expect((window as any).__test_db__.tasks[0].startTime).toBe('23:59');
+    expect((window as any).__test_db__.tasks[0].endTime).toBe('24:00');
+  });
 });

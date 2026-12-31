@@ -31,8 +31,6 @@ import {
   fetchWithPinnedDns,
   formatSafeErrorSnippet,
   isRedirectStatus,
-  readBoundedJson,
-  readBoundedText,
   resolveAndAssertSafeUrl,
   validateAiProviderBaseUrl,
   type HostLookupFn,
@@ -44,7 +42,11 @@ import {
   createLinkedAbortSignal,
   isByteStringHeaderError,
   joinEndpointPath,
+  parseErrorMessage as transportParseErrorMessage,
   postJson as transportPostJson,
+  readBoundedJsonBody,
+  throwIfRunCancelled,
+  type ReadBoundedJsonBodyOptions,
 } from './providers/httpTransport';
 
 const MAX_VALIDATION_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -142,27 +144,8 @@ const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
 const parseErrorMessage = async (
   response: Response,
   apiKey?: string | null,
-): Promise<string> => {
-  try {
-    const raw = await readBoundedText(response, 64 * 1024);
-    try {
-      const data = JSON.parse(raw) as {
-        error?: { message?: string };
-        message?: string;
-      };
-      const candidate = data.error?.message?.trim()
-        || data.message?.trim()
-        || raw.trim()
-        || response.statusText
-        || 'Unknown provider error';
-      return formatSafeErrorSnippet(candidate, [apiKey]);
-    } catch {
-      return formatSafeErrorSnippet(raw || response.statusText || 'Unknown provider error', [apiKey]);
-    }
-  } catch {
-    return response.statusText || 'Unknown provider error';
-  }
-};
+  options?: ReadBoundedJsonBodyOptions,
+): Promise<string> => transportParseErrorMessage(response, apiKey, options);
 
 const postJson = async (
   fetchImpl: typeof fetch,
@@ -171,12 +154,14 @@ const postJson = async (
   body: Record<string, unknown>,
   timeoutMs: number,
   surface: AIConnectionValidationResult['surface'],
-  options?: { externalSignal?: AbortSignal; lookupHost?: HostLookupFn },
+  options?: { externalSignal?: AbortSignal; signalOverride?: AbortSignal; lookupHost?: HostLookupFn },
 ): Promise<Response> => {
-  const linked = createLinkedAbortSignal(
-    createAbortSignal(timeoutMs),
-    options?.externalSignal,
-  );
+  const linked = options?.signalOverride
+    ? { signal: options.signalOverride, dispose: () => {} }
+    : createLinkedAbortSignal(
+        createAbortSignal(timeoutMs),
+        options?.externalSignal,
+      );
   try {
     return await transportPostJson(
       fetchImpl,
@@ -267,6 +252,16 @@ const buildProbeFailureCheck = (
   return buildUnverifiedProbeCheck(label, '网络探测失败');
 };
 
+const isExternalCancellation = (
+  error: unknown,
+  externalSignal?: AbortSignal,
+  budgetSignal?: AbortSignal,
+): boolean =>
+  Boolean(
+    externalSignal?.aborted
+    || (error instanceof ProviderRunCancelledError && !budgetSignal?.aborted),
+  );
+
 const probeStreamingCapability = async (
   adapter: AIProviderAdapter,
   request: {
@@ -275,10 +270,16 @@ const probeStreamingCapability = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    externalSignal?: AbortSignal;
+    budgetSignal?: AbortSignal;
     deadlineAt: number;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
+    throwIfRunCancelled(request.externalSignal);
+    if (request.budgetSignal?.aborted) {
+      throw new Error('timeout');
+    }
     const budgetMs = remainingBudgetMs(request.deadlineAt, VALIDATION_STREAM_PROBE_DEADLINE_MS);
     const parseReq = {
       providerPreset: request.providerPreset,
@@ -310,7 +311,14 @@ const probeStreamingCapability = async (
       ? createCapabilityCheck(true, 'verified', '已通过最小流式响应探测')
       : buildUnsupportedProbeCheck('流式输出', '返回内容不符合预期');
   } catch (error) {
-    return buildProbeFailureCheck('流式输出', error, request.apiKey);
+    if (isExternalCancellation(error, request.externalSignal, request.budgetSignal)) {
+      throw new ProviderRunCancelledError();
+    }
+    const normalizedErr =
+      error instanceof ProviderRunCancelledError && request.budgetSignal?.aborted
+        ? new Error('timeout')
+        : error;
+    return buildProbeFailureCheck('流式输出', normalizedErr, request.apiKey);
   }
 };
 
@@ -322,10 +330,16 @@ const probeChineseStableCapability = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    externalSignal?: AbortSignal;
+    budgetSignal?: AbortSignal;
     deadlineAt: number;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
+    throwIfRunCancelled(request.externalSignal);
+    if (request.budgetSignal?.aborted) {
+      throw new Error('timeout');
+    }
     const budgetMs = remainingBudgetMs(request.deadlineAt, VALIDATION_STREAM_PROBE_DEADLINE_MS);
     const result = await adapter.parseInput({
       providerPreset: request.providerPreset,
@@ -356,7 +370,14 @@ const probeChineseStableCapability = async (
       ? createCapabilityCheck(true, 'verified', '已通过最小中文输出探测')
       : buildUnsupportedProbeCheck('中文稳定性', '返回内容没有稳定落在中文文本');
   } catch (error) {
-    return buildProbeFailureCheck('中文稳定性', error, request.apiKey);
+    if (isExternalCancellation(error, request.externalSignal, request.budgetSignal)) {
+      throw new ProviderRunCancelledError();
+    }
+    const normalizedErr =
+      error instanceof ProviderRunCancelledError && request.budgetSignal?.aborted
+        ? new Error('timeout')
+        : error;
+    return buildProbeFailureCheck('中文稳定性', normalizedErr, request.apiKey);
   }
 };
 
@@ -369,10 +390,12 @@ const probeResponsesToolCalling = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    externalSignal?: AbortSignal;
     lookupHost?: HostLookupFn;
     deadlineAt: number;
   },
   maxOutputTokens: number,
+  signalOverride?: AbortSignal,
 ): Promise<Response> =>
   postJson(
     fetchImpl,
@@ -407,7 +430,11 @@ const probeResponsesToolCalling = async (
     },
     remainingBudgetMs(request.deadlineAt, VALIDATION_TIMEOUT_MS),
     'responses',
-    { externalSignal: request.signal, lookupHost: request.lookupHost },
+    {
+      externalSignal: request.externalSignal,
+      signalOverride,
+      lookupHost: request.lookupHost,
+    },
   );
 
 const probeChatCompletionsToolCalling = async (
@@ -419,11 +446,13 @@ const probeChatCompletionsToolCalling = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    externalSignal?: AbortSignal;
     lookupHost?: HostLookupFn;
     deadlineAt: number;
   },
   maxTokens: number,
   forbidRequiredToolChoice: boolean,
+  signalOverride?: AbortSignal,
 ): Promise<Response> =>
   postJson(
     fetchImpl,
@@ -466,15 +495,20 @@ const probeChatCompletionsToolCalling = async (
     },
     remainingBudgetMs(request.deadlineAt, VALIDATION_TIMEOUT_MS),
     'chat-completions',
-    { externalSignal: request.signal, lookupHost: request.lookupHost },
+    {
+      externalSignal: request.externalSignal,
+      signalOverride,
+      lookupHost: request.lookupHost,
+    },
   );
 
 const readToolProbeMatchedOnSurface = async (
   response: Response,
   surface: AIConnectionValidationResult['surface'],
+  bodyOptions?: ReadBoundedJsonBodyOptions,
 ): Promise<boolean> => {
   if (surface === 'responses') {
-    const data = await readBoundedJson(response, MAX_VALIDATION_RESPONSE_BYTES) as {
+    const data = await readBoundedJsonBody(response, MAX_VALIDATION_RESPONSE_BYTES, bodyOptions) as {
       output?: unknown[];
     };
     const output = Array.isArray(data.output) ? data.output : [];
@@ -485,7 +519,7 @@ const readToolProbeMatchedOnSurface = async (
     });
   }
 
-  const data = await readBoundedJson(response, MAX_VALIDATION_RESPONSE_BYTES) as {
+  const data = await readBoundedJsonBody(response, MAX_VALIDATION_RESPONSE_BYTES, bodyOptions) as {
     choices?: Array<{
       message?: {
         tool_calls?: Array<{
@@ -514,11 +548,22 @@ const probeToolCallingCapability = async (
     model: string;
     apiKey: string;
     signal?: AbortSignal;
+    externalSignal?: AbortSignal;
+    budgetSignal?: AbortSignal;
     lookupHost?: HostLookupFn;
     deadlineAt: number;
   },
 ): Promise<AIProviderCapabilityCheck> => {
+  const probeTimeoutMs = remainingBudgetMs(request.deadlineAt, VALIDATION_TIMEOUT_MS);
+  const linked = createLinkedAbortSignal(
+    createAbortSignal(probeTimeoutMs),
+    request.signal,
+  );
   try {
+    throwIfRunCancelled(request.externalSignal);
+    if (request.budgetSignal?.aborted) {
+      throw new Error('timeout');
+    }
     const profile = resolveAgentModelToolProfile(
       request.providerPreset,
       request.model,
@@ -533,12 +578,13 @@ const probeToolCallingCapability = async (
       ? 'chat-completions'
       : 'responses';
     let response = targetSurface === 'responses'
-      ? await probeResponsesToolCalling(fetchImpl, request, maxTokens)
+      ? await probeResponsesToolCalling(fetchImpl, request, maxTokens, linked.signal)
       : await probeChatCompletionsToolCalling(
           fetchImpl,
           request,
           maxTokens,
           Boolean(profile.forbidToolChoiceRequiredWhenThinking),
+          linked.signal,
         );
     let actualSurface = targetSurface;
 
@@ -555,24 +601,44 @@ const probeToolCallingCapability = async (
         request,
         maxTokens,
         Boolean(profile.forbidToolChoiceRequiredWhenThinking),
+        linked.signal,
       );
       actualSurface = 'chat-completions';
     }
 
+    const bodyOptions: ReadBoundedJsonBodyOptions = {
+      signal: linked.signal,
+      externalSignal: request.externalSignal,
+    };
+
     if (!response.ok) {
+      const errorMessage = await parseErrorMessage(response, request.apiKey, bodyOptions);
+      throwIfRunCancelled(request.externalSignal);
+      if (linked.signal?.aborted) {
+        throw new Error('timeout');
+      }
       throw new ProviderValidationHttpError(
         response.status,
-        await parseErrorMessage(response, request.apiKey),
+        errorMessage,
         actualSurface,
       );
     }
 
-    const hasFunctionCall = await readToolProbeMatchedOnSurface(response, actualSurface);
+    const hasFunctionCall = await readToolProbeMatchedOnSurface(response, actualSurface, bodyOptions);
     return hasFunctionCall
       ? createCapabilityCheck(true, 'verified', '已通过最小工具调用探测')
       : buildUnsupportedProbeCheck('工具调用', '响应里没有返回预期的函数调用');
   } catch (error) {
-    return buildProbeFailureCheck('工具调用', error, request.apiKey);
+    if (isExternalCancellation(error, request.externalSignal, request.budgetSignal)) {
+      throw new ProviderRunCancelledError();
+    }
+    const normalizedErr =
+      error instanceof ProviderRunCancelledError && request.budgetSignal?.aborted
+        ? new Error('timeout')
+        : error;
+    return buildProbeFailureCheck('工具调用', normalizedErr, request.apiKey);
+  } finally {
+    linked.dispose();
   }
 };
 
@@ -587,14 +653,24 @@ const runOfficialCapabilityProbes = async (
     apiKey: string;
     fetchImpl: typeof fetch;
     signal?: AbortSignal;
+    externalSignal?: AbortSignal;
+    budgetSignal?: AbortSignal;
     lookupHost?: HostLookupFn;
     deadlineAt: number;
   },
-): Promise<OfficialCapabilityProbeChecks> => ({
-  toolCalling: await probeToolCallingCapability(request.fetchImpl, request),
-  streaming: await probeStreamingCapability(adapter, request),
-  chineseStable: await probeChineseStableCapability(adapter, request),
-});
+): Promise<OfficialCapabilityProbeChecks> => {
+  throwIfRunCancelled(request.externalSignal);
+  const toolCalling = await probeToolCallingCapability(request.fetchImpl, request);
+  throwIfRunCancelled(request.externalSignal);
+  const streaming = await probeStreamingCapability(adapter, request);
+  throwIfRunCancelled(request.externalSignal);
+  const chineseStable = await probeChineseStableCapability(adapter, request);
+  return {
+    toolCalling,
+    streaming,
+    chineseStable,
+  };
+};
 
 const buildCapabilityChecks = (
   providerPreset: AIConnectionValidationInput['providerPreset'],
@@ -1099,11 +1175,15 @@ export const validateAIConnection = async (
         );
       }
     } catch (error) {
-      if (deps.signal?.aborted || error instanceof ProviderRunCancelledError) {
+      if (isExternalCancellation(error, deps.signal, budgetSignal)) {
         throw new ProviderRunCancelledError();
       }
+      const normalizedErr =
+        error instanceof ProviderRunCancelledError && budgetSignal?.aborted
+          ? new Error('timeout')
+          : error;
       const probeFailure = normalizeThrownError(
-        error,
+        normalizedErr,
         {
           ...input,
           baseUrl: normalizedBaseUrl,
@@ -1162,6 +1242,8 @@ export const validateAIConnection = async (
         apiKey,
         fetchImpl,
         signal: linkedBudget.signal,
+        externalSignal: deps.signal,
+        budgetSignal,
         lookupHost: deps.lookupHost,
         deadlineAt,
       })
@@ -1254,8 +1336,12 @@ export const validateAIConnection = async (
         apiKey,
       );
     }
+    const normalizedErr =
+      error instanceof ProviderRunCancelledError && budgetSignal?.aborted
+        ? new Error('timeout')
+        : error;
     return normalizeThrownError(
-      error,
+      normalizedErr,
       {
         ...input,
         baseUrl: normalizedBaseUrl,

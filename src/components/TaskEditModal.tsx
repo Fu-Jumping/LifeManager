@@ -28,6 +28,7 @@ import { IconLabel } from './generated-icons/IconLabel';
 import PcColorSwatchField from './PcDialogControls';
 import { DSButton, DSCheckbox, DSInput, DSSegmented, DSTag } from './design-system';
 import { MAX_TASK_TITLE_LENGTH, sanitizeTaskTitle } from '../shared/taskTitle';
+import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -120,6 +121,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const initialTimeRangeRef = useRef<{ startTime?: string; endTime?: string }>({});
   const timeRangeDirtyRef = useRef(false);
   const [endIs24Hour, setEndIs24Hour] = useState(false);
+  const endIs24HourRef = useRef(false);
+  const updateEndIs24Hour = (next: boolean) => {
+    endIs24HourRef.current = next;
+    setEndIs24Hour(next);
+  };
   const watchedTimeRange = Form.useWatch('timeRange', form) as [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined;
   const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
   const { currentTheme } = useTheme();
@@ -158,7 +164,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     };
   }, [dayStartHour, visible]);
 
-  const notifyMessage = (type: 'success' | 'error', text: string) => {
+  const notifyMessage = (type: 'success' | 'error' | 'warning', text: string) => {
     const fn = appMessage?.[type];
     if (typeof fn === 'function') {
       fn(text);
@@ -188,7 +194,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       timeModeRef.current = 'all_day';
       initialTimeRangeRef.current = {};
       timeRangeDirtyRef.current = false;
-      setEndIs24Hour(false);
+      updateEndIs24Hour(false);
       hasUserChangedColorRef.current = false;
       hasUserChangedDateRef.current = false;
       prevDateModeRef.current = undefined;
@@ -217,7 +223,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       timeModeRef.current = nextTimeMode;
       initialTimeRangeRef.current = { startTime: task.startTime, endTime: task.endTime };
       timeRangeDirtyRef.current = false;
-      setEndIs24Hour(task.endTime === '24:00');
+      updateEndIs24Hour(task.endTime === '24:00');
       setTimeMode(nextTimeMode);
       const syncedProgressConfig =
         task.dateMode === 'progress'
@@ -258,7 +264,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       timeModeRef.current = nextTimeMode;
       initialTimeRangeRef.current = { startTime: initialStartTime, endTime: initialEndTime };
       timeRangeDirtyRef.current = false;
-      setEndIs24Hour(initialEndTime === '24:00');
+      updateEndIs24Hour(initialEndTime === '24:00');
       setTimeMode(nextTimeMode);
       form.setFieldsValue({
         color: getDefaultTaskColorForTheme(currentThemeRef.current),
@@ -446,7 +452,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           endTime = initialTimeRangeRef.current.endTime;
         } else {
           startTime = values.timeRange[0].format('HH:mm');
-          endTime = endIs24Hour ? '24:00' : values.timeRange[1].format('HH:mm');
+          endTime = endIs24HourRef.current ? '24:00' : values.timeRange[1].format('HH:mm');
         }
       }
 
@@ -521,7 +527,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             effectiveDayStartHour,
             currentTask,
           );
-          await saveTask(nextTask, nowIso);
+          const saveResult = await saveTask(nextTask, nowIso);
+          if (saveResult?.changed === false) {
+            notifyMessage('warning', '该重复日程已失效或已被跳过');
+            onCancel();
+            return;
+          }
         } else {
           const prevUnitType: ProgressUnitType | null = isProjectTask(task)
             ? getUnitTypeForTask(task)
@@ -533,7 +544,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           const existingMinutes = Math.round(task.timeSpent || 0);
           let shouldResetTimeSpent = false;
 
-          if (prevUnitType !== nextUnitType && (prevUnitType === 'minute' || nextUnitType === 'minute') && existingMinutes > 0) {
+          if (nextUnitType === 'minute' && dateConfig?.resetTimeSpent === true && existingMinutes > 0) {
+            shouldResetTimeSpent = true;
+          } else if (prevUnitType !== nextUnitType && (prevUnitType === 'minute' || nextUnitType === 'minute') && existingMinutes > 0) {
             if (nextUnitType === 'minute' && typeof dateConfig?.resetTimeSpent === 'boolean') {
               shouldResetTimeSpent = dateConfig.resetTimeSpent;
             } else if (nextUnitType === 'minute') {
@@ -656,7 +669,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       const formErr = error as { errorFields?: unknown } | null;
       if (!formErr?.errorFields) {
         console.error('Operation failed:', error);
-        notifyMessage('error', '操作失败，请重试');
+        notifyMessage('error', toAppUserFriendlyError(error, '操作失败，请重试'));
       }
     } finally {
       submittingRef.current = false;
@@ -946,11 +959,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                     { value: 'time', label: '指定时间' },
                   ]}
                   value={timeMode}
+                  disabled={isSaving}
                   onChange={(value) => {
                     timeModeRef.current = value;
                     timeRangeDirtyRef.current = true;
                     if (value === 'all_day') {
-                      setEndIs24Hour(false);
+                      updateEndIs24Hour(false);
                     }
                     setTimeMode(value);
                   }}
@@ -971,7 +985,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                               return Promise.resolve();
                             }
                             const startMinutes = rangeValue[0].hour() * 60 + rangeValue[0].minute();
-                            const endMinutes = endIs24Hour
+                            const endMinutes = endIs24HourRef.current
                               ? 1440
                               : (rangeValue[1].hour() * 60 + rangeValue[1].minute());
                             if (endMinutes === startMinutes) {
@@ -988,7 +1002,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                         order={false}
                         onChange={() => {
                           timeRangeDirtyRef.current = true;
-                          setEndIs24Hour(false);
+                          updateEndIs24Hour(false);
                           formDirtyRef.current = true;
                         }}
                         classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
@@ -1001,7 +1015,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                         onChange={(checked) => {
                           timeRangeDirtyRef.current = true;
                           formDirtyRef.current = true;
-                          setEndIs24Hour(checked);
+                          updateEndIs24Hour(checked);
                           if (checked) {
                             const currentRange = form.getFieldValue('timeRange') as [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined;
                             if (currentRange?.[0]) {

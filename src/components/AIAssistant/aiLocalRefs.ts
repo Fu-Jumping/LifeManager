@@ -288,7 +288,9 @@ export const loadLocalRefCatalog = async (
           }
           return left.ref.title.localeCompare(right.ref.title);
         });
-        notesDirCache = { fetchedAt: now, version: getNotesMutationVersion(), entries: noteEntries };
+        if (getNotesMutationVersion() === currentNotesVersion) {
+          notesDirCache = { fetchedAt: now, version: currentNotesVersion, entries: noteEntries };
+        }
         for (const entry of noteEntries) {
           refs.push(entry.ref);
         }

@@ -66,10 +66,21 @@ export const resolveReflectionActionPlanDate = (
 export const findPreviousReflectionLetter = (
   letters: ReflectionLetter[] | undefined,
   windowStart: string,
-): ReflectionLetter | undefined =>
-  (letters ?? [])
-    .filter((letter) => isActiveLetter(letter) && letter.weekEnd < windowStart)
+): ReflectionLetter | undefined => {
+  if (!isValidCalendarDate(windowStart)) {
+    return undefined;
+  }
+  return (letters ?? [])
+    .filter(
+      (letter) =>
+        isActiveLetter(letter)
+        && isValidCalendarDate(letter.weekStart)
+        && isValidCalendarDate(letter.weekEnd)
+        && letter.weekStart <= letter.weekEnd
+        && letter.weekEnd < windowStart,
+    )
     .reduce<ReflectionLetter | undefined>(
       (latest, letter) => (!latest || letter.weekEnd > latest.weekEnd ? letter : latest),
       undefined,
     );
+};

@@ -7,6 +7,7 @@ const rawDisplayTimeParam = params.get('displayTime') || '';
 const rawFocusModeParam = params.get('focusMode') || '';
 const rawFocusStatusParam = params.get('focusStatus') || '';
 
+const badgeEl = document.querySelector('.badge');
 const focusLabelEl = document.getElementById('focus-label');
 const reasonTextEl = document.getElementById('reason-text');
 const ruleRowEl = document.getElementById('rule-row');
@@ -15,11 +16,39 @@ const countdownBoxEl = document.getElementById('countdown-box');
 const countdownLabelEl = document.getElementById('countdown-label');
 const countdownValueEl = document.getElementById('countdown-value');
 
+const STALE_STATUS_SYNC_THRESHOLD_MS = 45_000;
+const MAX_STATUS_CLOCK_DRIFT_MS = 24 * 60 * 60 * 1000;
+const SYNC_REQUEST_MIN_GAP_MS = 3_000;
+
+const defaultTitle = document.title || '专注锁定中 · 青竹';
+const defaultBadgeText = badgeEl?.textContent || '青竹 专注锁定生效中';
+let lockedReasonText = reasonTextEl?.textContent || '该网站当前位于专注锁定规则内，暂时无法访问。';
+let lockedRuleRowVisible = true;
+let lastSyncRequestMonoMs = -Infinity;
+
 const getMonotonicMs = () => (
   typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
     : Date.now()
 );
+
+const requestStatusSync = () => {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+    return;
+  }
+  const nowMono = getMonotonicMs();
+  if (nowMono - lastSyncRequestMonoMs < SYNC_REQUEST_MIN_GAP_MS) {
+    return;
+  }
+  lastSyncRequestMonoMs = nowMono;
+  try {
+    chrome.runtime.sendMessage({ type: 'SYNC_NOW' }, () => {
+      void chrome.runtime?.lastError;
+    });
+  } catch {
+    // 忽略扩展上下文不可用异常
+  }
+};
 
 const formatDuration = (totalSeconds, isStopwatch = false) => {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -106,6 +135,7 @@ const renderTimerTick = () => {
   countdownValueEl.textContent = formatDuration(remaining, false);
   if (remaining <= 0) {
     stopCountdownTimer();
+    requestStatusSync();
   }
 };
 
@@ -145,11 +175,18 @@ const applyLiveGuardStatus = (status) => {
   if (status.enforcing === false) {
     stopCountdownTimer();
     activeTimer = null;
+    document.title = '专注锁定已解除 · 青竹';
+    if (badgeEl) {
+      badgeEl.textContent = '专注锁定已解除';
+    }
     if (focusLabelEl) {
       focusLabelEl.textContent = '专注锁定已解除';
     }
     if (reasonTextEl) {
       reasonTextEl.textContent = '当前专注锁定已解除，你可以返回原页面继续浏览。';
+    }
+    if (ruleRowEl) {
+      ruleRowEl.style.display = 'none';
     }
     if (countdownBoxEl && countdownValueEl) {
       countdownBoxEl.hidden = false;
@@ -160,23 +197,54 @@ const applyLiveGuardStatus = (status) => {
     }
     return true;
   }
-  if (typeof status.focusLabel === 'string' && status.focusLabel.trim() && focusLabelEl) {
-    focusLabelEl.textContent = status.focusLabel.trim();
+
+  if (status.enforcing !== true) return false;
+
+  document.title = defaultTitle;
+  if (badgeEl) {
+    badgeEl.textContent = defaultBadgeText;
   }
-  if (!status.enforcing) return false;
+  if (reasonTextEl) {
+    reasonTextEl.textContent = lockedReasonText;
+  }
+  if (ruleRowEl) {
+    ruleRowEl.style.display = lockedRuleRowVisible ? '' : 'none';
+  }
+  if (focusLabelEl) {
+    const liveFocusLabel = typeof status.focusLabel === 'string' ? status.focusLabel.trim() : '';
+    focusLabelEl.textContent = liveFocusLabel || label;
+  }
   let baseSeconds = null;
   if (typeof status.remainingSeconds === 'number' && Number.isFinite(status.remainingSeconds) && status.remainingSeconds >= 0) {
     baseSeconds = status.remainingSeconds;
   } else if (typeof status.displayTime === 'string') {
     baseSeconds = parseDisplayTimeSeconds(status.displayTime);
   }
-  if (baseSeconds === null) return false;
+  if (baseSeconds === null) {
+    if (countdownBoxEl && countdownValueEl && !activeTimer) {
+      countdownBoxEl.hidden = true;
+      countdownValueEl.textContent = '';
+    }
+    return false;
+  }
 
   const focusMode = typeof status.focusMode === 'string' ? status.focusMode : '';
   const focusStatus = typeof status.focusStatus === 'string' ? status.focusStatus : 'running';
-  const elapsedSec = focusStatus !== 'paused' && typeof status.updatedAtMs === 'number' && Number.isFinite(status.updatedAtMs)
-    ? Math.max(0, Math.floor((Date.now() - status.updatedAtMs) / 1000))
-    : 0;
+  let elapsedSec = 0;
+  if (typeof status.updatedAtMs === 'number' && Number.isFinite(status.updatedAtMs)) {
+    const rawDeltaMs = Date.now() - status.updatedAtMs;
+    if (rawDeltaMs < 0 || rawDeltaMs > MAX_STATUS_CLOCK_DRIFT_MS) {
+      // 系统时钟跳变或超长休眠恢复的陈旧快照：避免直接算错倒计时，并立刻触发后台检活
+      requestStatusSync();
+    } else {
+      if (rawDeltaMs >= STALE_STATUS_SYNC_THRESHOLD_MS) {
+        requestStatusSync();
+      }
+      if (focusStatus !== 'paused') {
+        elapsedSec = Math.floor(rawDeltaMs / 1000);
+      }
+    }
+  }
   const adjustedSeconds = focusMode === 'stopwatch'
     ? Math.max(0, Math.floor(baseSeconds) + elapsedSec)
     : Math.max(0, Math.floor(baseSeconds) - elapsedSec);
@@ -189,8 +257,9 @@ if (focusLabelEl) {
 }
 
 if (mode === 'whitelist') {
+  lockedReasonText = '当前已开启「网站白名单模式」，仅允许访问白名单与学习例外中的网站。';
   if (reasonTextEl) {
-    reasonTextEl.textContent = '当前已开启「网站白名单模式」，仅允许访问白名单与学习例外中的网站。';
+    reasonTextEl.textContent = lockedReasonText;
   }
   if (ruleValueEl) {
     ruleValueEl.textContent = '不在白名单内';
@@ -200,6 +269,7 @@ if (mode === 'whitelist') {
     ruleValueEl.textContent = rule;
   }
 } else if (ruleRowEl) {
+  lockedRuleRowVisible = false;
   ruleRowEl.style.display = 'none';
 }
 
@@ -248,3 +318,6 @@ document.getElementById('btn-back')?.addEventListener('click', () => {
 document.getElementById('btn-close')?.addEventListener('click', () => {
   window.close();
 });
+
+window.addEventListener('pagehide', stopCountdownTimer);
+window.addEventListener('beforeunload', stopCountdownTimer);

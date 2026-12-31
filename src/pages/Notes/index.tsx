@@ -452,6 +452,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const isDeletingFolderRef = useRef(false);
   const isUndoingDeleteRef = useRef(false);
   const notesToastTimerRef = useRef<number | null>(null);
+  const notesToastSeqRef = useRef(0);
   const deleteConfirmRef = useRef<{ destroy: () => void } | null>(null);
   const prevRootPathForSearchRef = useRef(rootPath);
   const editorSessionIdRef = useRef(0);
@@ -1215,13 +1216,24 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   }, []);
 
+  const clearNotesToast = useCallback(() => {
+    notesToastSeqRef.current += 1;
+    if (notesToastTimerRef.current !== null) {
+      window.clearTimeout(notesToastTimerRef.current);
+      notesToastTimerRef.current = null;
+    }
+    setNotesToast(null);
+  }, []);
+
   const showNotesToast = useCallback((text: string, undoToken?: string) => {
+    const seq = ++notesToastSeqRef.current;
     if (notesToastTimerRef.current !== null) {
       window.clearTimeout(notesToastTimerRef.current);
       notesToastTimerRef.current = null;
     }
     setNotesToast({ message: text, undoToken });
     notesToastTimerRef.current = window.setTimeout(() => {
+      if (notesToastSeqRef.current !== seq) return;
       notesToastTimerRef.current = null;
       setNotesToast(null);
     }, 8000);
@@ -1269,22 +1281,27 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const handleUndoDelete = useCallback(async (undoToken: string) => {
     if (isUndoingDeleteRef.current || !undoDelete) return;
     isUndoingDeleteRef.current = true;
-    if (notesToastTimerRef.current !== null) {
-      window.clearTimeout(notesToastTimerRef.current);
-      notesToastTimerRef.current = null;
-    }
-    setNotesToast(null);
+    const capturedEpoch = metaWorkspaceEpochRef.current;
+    clearNotesToast();
+    const toastSeqAtStart = notesToastSeqRef.current;
     try {
       await drainPendingMetaWrites();
       const result = await undoDelete(undoToken);
       if (result.success) {
         await reloadMetaFromDisk();
-        showNotesToast('已撤销删除');
+        if (
+          metaWorkspaceEpochRef.current === capturedEpoch
+          && notesToastSeqRef.current === toastSeqAtStart
+        ) {
+          showNotesToast('已撤销删除');
+        }
       }
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '撤销删除失败'));
     } finally {
       isUndoingDeleteRef.current = false;
     }
-  }, [drainPendingMetaWrites, reloadMetaFromDisk, showNotesToast, undoDelete]);
+  }, [clearNotesToast, drainPendingMetaWrites, messageApi, reloadMetaFromDisk, showNotesToast, undoDelete]);
 
   const createNestedDirectories = async (
     baseDir: string,
@@ -1312,6 +1329,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     return { finalPath: currentPath, expandedPaths };
   };
 
+  const hasOverlappingPendingPath = (candidates: string[]): boolean => {
+    for (const activePath of pendingPathOpsRef.current) {
+      if (candidates.some((item) => isSamePath(item, activePath) || isDescendantPath(item, activePath) || isDescendantPath(activePath, item))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const handleCreateFolderInline = async () => {
     if (inlineFolderCreatingRef.current) {
       return;
@@ -1326,7 +1352,17 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.warning(parsed.error);
       return;
     }
+    const plannedDirPaths: string[] = [];
+    let cursorPath = rootPath;
+    for (const segment of parsed.segments) {
+      cursorPath = joinPath(cursorPath, segment);
+      plannedDirPaths.push(cursorPath);
+    }
+    if (hasOverlappingPendingPath(plannedDirPaths)) {
+      return;
+    }
     inlineFolderCreatingRef.current = true;
+    plannedDirPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     try {
       const displayLabel = parsed.segments.join('/');
       const created = await createNestedDirectories(rootPath, parsed.segments);
@@ -1340,6 +1376,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     } catch (error) {
       messageApi.error(toAppUserFriendlyError(error, '新建文件夹失败'));
     } finally {
+      plannedDirPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
       inlineFolderCreatingRef.current = false;
     }
   };
@@ -1355,25 +1392,44 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return false;
     }
     const dirSegments = type === 'directory' ? parsed.segments : parsed.segments.slice(0, -1);
-    const parentResult = dirSegments.length > 0
-      ? await createNestedDirectories(folderPath, dirSegments)
-      : { finalPath: folderPath, expandedPaths: [folderPath] };
-    if (!parentResult) return false;
-
-    if (type === 'directory') {
-      setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
-      await loadTree();
-      messageApi.success(`已新建文件夹「${parsed.segments.join('/')}」`);
-      return true;
+    const lockPaths: string[] = [];
+    let plannedPath = folderPath;
+    for (const seg of dirSegments) {
+      plannedPath = joinPath(plannedPath, seg);
+      lockPaths.push(plannedPath);
     }
+    const plannedFilePath = type === 'file'
+      ? joinPath(plannedPath, normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]))
+      : null;
+    if (plannedFilePath) {
+      lockPaths.push(plannedFilePath);
+    }
+    if (lockPaths.length > 0 && hasOverlappingPendingPath(lockPaths)) {
+      return false;
+    }
+    lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
+    try {
+      const parentResult = dirSegments.length > 0
+        ? await createNestedDirectories(folderPath, dirSegments)
+        : { finalPath: folderPath, expandedPaths: [folderPath] };
+      if (!parentResult) return false;
 
-    const leafName = normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]);
-    const targetFilePath = joinPath(parentResult.finalPath, leafName);
-    if (hasOverlappingPendingPath([targetFilePath])) return false;
-    const succeeded = await createFile(targetFilePath, 'file');
-    if (succeeded === false) return false;
-    setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
-    return true;
+      if (type === 'directory') {
+        setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
+        await loadTree();
+        messageApi.success(`已新建文件夹「${parsed.segments.join('/')}」`);
+        return true;
+      }
+
+      const leafName = normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]);
+      const targetFilePath = joinPath(parentResult.finalPath, leafName);
+      const succeeded = await createFile(targetFilePath, 'file');
+      if (succeeded === false) return false;
+      setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
+      return true;
+    } finally {
+      lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
+    }
   };
 
   const openCreateModal = (type: 'file' | 'directory', parentPath?: string) => {
@@ -1381,15 +1437,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setCreateParentPath(parentPath || null);
     createForm.setFieldsValue({ name: '' });
     setIsCreateModalOpen(true);
-  };
-
-  const hasOverlappingPendingPath = (candidates: string[]): boolean => {
-    for (const activePath of pendingPathOpsRef.current) {
-      if (candidates.some((item) => isSamePath(item, activePath) || isDescendantPath(item, activePath) || isDescendantPath(activePath, item))) {
-        return true;
-      }
-    }
-    return false;
   };
 
   const affectsActiveFile = (sourcePath: string): boolean => {
@@ -1492,14 +1539,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const parentPath = createParentPath || rootPath;
       const name = createType === 'file' ? normalizeNoteFileName(values.name) : values.name.trim();
       const path = joinPath(parentPath, name);
-      const succeeded = await createFile(path, createType);
-      if (succeeded !== false) {
-        if (createParentPath) {
-          const ancestors = findAncestorKeys(fileTree, createParentPath);
-          setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...ancestors, createParentPath])));
+      if (hasOverlappingPendingPath([path])) {
+        return;
+      }
+      pendingPathOpsRef.current.add(path);
+      try {
+        const succeeded = await createFile(path, createType);
+        if (succeeded !== false) {
+          if (createParentPath) {
+            const ancestors = findAncestorKeys(fileTree, createParentPath);
+            setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...ancestors, createParentPath])));
+          }
+          setCreateParentPath(null);
+          setIsCreateModalOpen(false);
         }
-        setCreateParentPath(null);
-        setIsCreateModalOpen(false);
+      } finally {
+        pendingPathOpsRef.current.delete(path);
       }
     } catch (error) {
       void error;
@@ -1741,7 +1796,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     isSwitchingRootRef.current = true;
     try {
       await metaQueueRef.current.catch(() => undefined);
-      return await setRoot(selectedRoot);
+      const changed = await setRoot(selectedRoot);
+      if (changed) {
+        clearNotesToast();
+      }
+      return changed;
     } finally {
       isSwitchingRootRef.current = false;
     }
@@ -1766,6 +1825,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
       const changed = await switchNotesRoot(selectedRoot);
       if (!changed) return;
+      clearNotesToast();
       setIsWorkspacePanelOpen(false);
       messageApi.success('笔记主文件夹已更新');
     } catch (error) {
@@ -1870,30 +1930,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
 
     if (key === 'set-root') {
-      if (selectingRootRef.current) return;
-      const selectDir = window.electronAPI?.selectDirectory;
-      const selectMedia = window.electronAPI?.selectMedia;
-      if (!selectDir && !selectMedia) {
-        messageApi.error('当前环境不支持切换目录');
-        return;
-      }
-
-      selectingRootRef.current = true;
-      try {
-        const picked = selectDir
-          ? await selectDir({ defaultPath: rootPath || undefined })
-          : await selectMedia!({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
-        const selectedRoot = (picked as { dirPath?: string | null }).dirPath ?? picked.baseDir;
-        if (picked.canceled || !selectedRoot) return;
-
-        const changed = await switchNotesRoot(selectedRoot);
-        if (!changed) return;
-        messageApi.success('笔记主文件夹已更新');
-      } catch (error) {
-        messageApi.error(toAppUserFriendlyError(error, '更换笔记文件夹失败'));
-      } finally {
-        selectingRootRef.current = false;
-      }
+      await handleSwitchWorkspace();
     }
 
     if (key === 'export-pdf') {
@@ -2206,7 +2243,24 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.error('当前环境不支持创建副本');
       return;
     }
+    if (hasOverlappingPendingPath([targetPath])) {
+      return;
+    }
+    const isActiveTarget = Boolean(activeFileRef.current && isSamePath(activeFileRef.current, targetPath));
+    if (isActiveTarget && missingTarget && isSamePath(missingTarget.path, targetPath)) {
+      messageApi.warning('当前笔记文件已在外部删除或移动，请先点击「重建并保存」后再创建副本');
+      return;
+    }
+    if (isActiveTarget && writeConflict && isSamePath(writeConflict.path, targetPath)) {
+      messageApi.warning('当前笔记存在外部修改冲突，请先处理冲突后再创建副本');
+      return;
+    }
+    pendingPathOpsRef.current.add(targetPath);
     try {
+      if (isActiveTarget) {
+        const flushed = await flushPendingSave('duplicate');
+        if (!flushed) return;
+      }
       await drainPendingMetaWrites();
       const res = await notesAPI.duplicate(targetPath);
       if (!res.success) {
@@ -2221,6 +2275,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.success('已创建笔记副本');
     } catch (error) {
       messageApi.error(toAppUserFriendlyError(error, '创建副本失败'));
+    } finally {
+      pendingPathOpsRef.current.delete(targetPath);
     }
   };
 

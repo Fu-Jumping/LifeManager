@@ -328,6 +328,24 @@ export interface AdaptToolSchemaOptions {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const NULLABLE_UNION_BRANCH_KEYWORDS = new Set([
+  'properties',
+  'required',
+  'additionalProperties',
+  'items',
+  'enum',
+  'const',
+  'format',
+  'minItems',
+  'maxItems',
+  'minimum',
+  'maximum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'uniqueItems',
+]);
+
 const adaptSchemaNode = (
   node: unknown,
   options: AdaptToolSchemaOptions,
@@ -347,6 +365,7 @@ const adaptSchemaNode = (
     const stripKeywords = options.stripUnsupportedKeywords === true || strict;
     const allowNullableUnion = options.allowNullableUnion !== false;
     const adapted: Record<string, unknown> = {};
+    let nullableUnionPrimaryBranch: Record<string, unknown> | null = null;
 
     for (const [key, value] of Object.entries(node)) {
       if (stripKeywords && STRICT_UNSUPPORTED_SCHEMA_KEYWORDS.has(key)) {
@@ -356,7 +375,8 @@ const adaptSchemaNode = (
         const types = value.filter((item): item is string => typeof item === 'string');
         const nonNullTypes = types.filter((item) => item !== 'null');
         if (nonNullTypes.length === 1 && types.includes('null')) {
-          adapted.anyOf = [{ type: nonNullTypes[0] }, { type: 'null' }];
+          nullableUnionPrimaryBranch = { type: nonNullTypes[0] };
+          adapted.anyOf = [nullableUnionPrimaryBranch, { type: 'null' }];
         } else if (nonNullTypes.length === 1) {
           adapted.type = nonNullTypes[0];
         } else if (nonNullTypes.length > 1) {
@@ -385,6 +405,22 @@ const adaptSchemaNode = (
       adapted[key] = value;
     }
 
+    if (nullableUnionPrimaryBranch) {
+      for (const siblingKey of Object.keys(adapted)) {
+        if (NULLABLE_UNION_BRANCH_KEYWORDS.has(siblingKey)) {
+          nullableUnionPrimaryBranch[siblingKey] = adapted[siblingKey];
+          delete adapted[siblingKey];
+        }
+      }
+      if (
+        nullableUnionPrimaryBranch.type === 'object'
+        && !isRecord(nullableUnionPrimaryBranch.properties)
+        && strict
+      ) {
+        state.hasOpenObject = true;
+      }
+    }
+
     const nodeType = adapted.type;
     const isObjectNode = nodeType === 'object'
       || (Array.isArray(nodeType) && nodeType.includes('object'));
@@ -392,6 +428,12 @@ const adaptSchemaNode = (
       const hasProperties = isRecord(adapted.properties);
       if (!hasProperties && strict) {
         state.hasOpenObject = true;
+      }
+    } else if (strict && Array.isArray(adapted.anyOf)) {
+      for (const branch of adapted.anyOf) {
+        if (isRecord(branch) && branch.type === 'object' && !isRecord(branch.properties)) {
+          state.hasOpenObject = true;
+        }
       }
     }
 

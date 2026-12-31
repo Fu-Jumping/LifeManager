@@ -481,7 +481,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       const errorName = error !== null && typeof error === 'object' && 'name' in error
         ? (error as { name?: unknown }).name
         : undefined;
-      if (errorName === 'ExportCancelledError') {
+      if (errorName === 'ExportCancelledError' || !mountedRef.current) {
         return;
       }
       console.error(error);

@@ -176,12 +176,14 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const isFutureStart = startDiff !== null && startDiff > 0;
   const isDayProgress = progressMetrics?.isDayProgress ?? config?.unit === '天';
   const maxDays = isDayProgress ? maxDaysInclusive(startDate, effectiveToday) : Infinity;
-  const isBeforeStart = isDayProgress && maxDays === 0;
+  const isBeforeStart = isFutureStart || (isDayProgress && maxDays === 0);
   const reachedDayLimit = isDayProgress && maxDays > 0 && currentBase >= maxDays;
   const isDayBlocked = isBeforeStart || reachedDayLimit;
   const dayBlockedMessage = isBeforeStart ? TEXT.beforeStart : TEXT.dayLimitReached;
   const maxSupplementInput = getMaxProgressInputValue(unit, isTime && !isDayProgress);
-  const maxCountInput = isDayProgress && Number.isFinite(maxDays) ? maxDays : MAX_SAFE_PROGRESS_VALUE;
+  const maxCountInput = isDayProgress && Number.isFinite(maxDays)
+    ? Math.max(currentBase, maxDays)
+    : MAX_SAFE_PROGRESS_VALUE;
   const statusButtonMeta = PROJECT_STATUS_BUTTON_META[projectStatus];
 
   useEffect(() => {
@@ -290,6 +292,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const handleOpenSupplement = () => {
     if (readonly || actingRef.current) return;
     if (!currentTask?.progressConfig) return;
+    if (isBeforeStart) {
+      message.info(TEXT.beforeStart);
+      return;
+    }
     supplementRawTextRef.current = null;
     setSupplementMode('absolute');
     setSupplementValue(currentDisplay);
@@ -339,6 +345,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     const convertedValue = isTimeDuration
       ? toMinutes(submittedValue, unit)
       : submittedValue;
+    if (isTimeDuration && supplementMode === 'delta' && submittedValue !== 0 && convertedValue === 0) {
+      message.warning('增量过小，换算为分钟后为 0，请增大数值');
+      return;
+    }
     const projectedBase = supplementMode === 'absolute'
       ? convertedValue
       : currentBase + convertedValue;
@@ -346,12 +356,16 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       message.warning('扣减后累计进度不能小于 0');
       return;
     }
+    if (isBeforeStart && projectedBase !== currentBase) {
+      message.info(TEXT.beforeStart);
+      return;
+    }
     if (isDayProgress) {
       if (isDayBlocked && projectedBase > currentBase) {
         message.info(dayBlockedMessage);
         return;
       }
-      if (Number.isFinite(maxDays) && projectedBase > maxDays) {
+      if (Number.isFinite(maxDays) && projectedBase > currentBase && projectedBase > maxDays) {
         message.warning(`不能超过当前累计天数上限（${maxDays} 天）`);
         return;
       }
@@ -431,13 +445,19 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       return;
     }
 
+    if (isBeforeStart && nextCount !== currentBase) {
+      message.info(TEXT.beforeStart);
+      resetDraft();
+      return;
+    }
+
     if (isDayProgress) {
       if (isDayBlocked && nextCount > currentBase) {
         message.info(dayBlockedMessage);
         resetDraft();
         return;
       }
-      if (Number.isFinite(maxDays) && nextCount > maxDays) {
+      if (Number.isFinite(maxDays) && nextCount > currentBase && nextCount > maxDays) {
         message.warning(`不能超过当前累计天数上限（${maxDays} 天）`);
         resetDraft();
         return;
@@ -533,6 +553,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       countRawTextRef.current = null;
       return;
     }
+    if (isBeforeStart && candidate !== currentBase) {
+      message.info(TEXT.beforeStart);
+      setCountDraft(currentBase);
+      lastSubmittedCountRef.current = currentBase;
+      countRawTextRef.current = null;
+      return;
+    }
     if (isDayProgress) {
       if (isDayBlocked && candidate > currentBase) {
         message.info(dayBlockedMessage);
@@ -541,7 +568,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         countRawTextRef.current = null;
         return;
       }
-      if (Number.isFinite(maxDays) && candidate > maxDays) {
+      if (Number.isFinite(maxDays) && candidate > currentBase && candidate > maxDays) {
         message.warning(`不能超过当前累计天数上限（${maxDays} 天）`);
         setCountDraft(currentBase);
         lastSubmittedCountRef.current = currentBase;
@@ -711,7 +738,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                     intent="solid"
                     mode="outlined"
                     icon="clock-circle"
-                    disabled={isActing}
+                    title={isBeforeStart ? TEXT.beforeStart : undefined}
+                    disabled={isActing || isBeforeStart}
                     onClick={handleOpenSupplement}
                     data-testid="project-detail-supplement-trigger"
                   >
@@ -725,8 +753,9 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       iconOnly
                       icon="minus"
                       aria-label="减少项目进度"
+                      title={isBeforeStart ? TEXT.beforeStart : undefined}
                       onClick={() => void handleCountQuickChange(currentBase - 1)}
-                      disabled={currentBase <= 0 || isActing}
+                      disabled={currentBase <= 0 || isActing || isBeforeStart}
                     />
                     <InputNumber
                       min={0}
@@ -811,6 +840,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                   { value: 'delta', label: TEXT.editDelta },
                 ]}
                 value={supplementMode}
+                disabled={isActing}
                 onChange={(value) => {
                   supplementRawTextRef.current = null;
                   setSupplementMode(value);
@@ -826,9 +856,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 </div>
                 <InputNumber
                   min={supplementMode === 'absolute' ? 0 : -maxSupplementInput}
-                  max={isDayProgress && supplementMode === 'absolute' && Number.isFinite(maxDays) ? maxDays : maxSupplementInput}
-                  precision={isDayProgress ? 0 : undefined}
+                  max={isDayProgress && supplementMode === 'absolute' && Number.isFinite(maxDays) ? Math.max(currentBase, maxDays) : maxSupplementInput}
+                  precision={unit === '小时' ? undefined : 0}
                   changeOnBlur={false}
+                  disabled={isActing}
                   aria-label={supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                   placeholder={supplementMode === 'delta' ? '请输入增量' : undefined}
                   value={supplementValue}

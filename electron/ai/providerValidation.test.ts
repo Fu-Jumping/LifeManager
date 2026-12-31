@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { createProviderRegistry } from './providerRegistry';
+import { createProviderRegistry, ProviderRunCancelledError } from './providerRegistry';
 import {
   isCloudMetadataOrLinkLocalHost,
   isPrivateOrRestrictedHost,
@@ -878,5 +878,85 @@ describe('AI provider validation', () => {
     expect(azureFallbackRes.ok).toBe(true);
     expect(azureFallbackRes.surface).toBe('chat-completions');
     expect(requestedUrls.some((url) => url.includes('/chat/completions?api-version=2025-01-01-preview'))).toBe(true);
+  });
+
+  it('distinguishes 35s budgetSignal timeout from user external AbortSignal cancellation across primary and official probes', async () => {
+    const budgetController = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      if (ms >= 35_000) {
+        return budgetController.signal;
+      }
+      return new AbortController().signal;
+    });
+
+    try {
+      // 1. Budget timeout during primary validateConnection -> retryable timeout (not user cancellation)
+      const primaryTimeoutRes = await validateAIConnection(
+        {
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+        },
+        {
+          apiKey: 'sk-budget-1',
+          registry: {
+            get: () => ({
+              kind: 'openai-compatible',
+              listModels: vi.fn(),
+              validateConnection: vi.fn(async ({ signal }: { signal?: AbortSignal }) => {
+                budgetController.abort(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }));
+                expect(signal?.aborted).toBe(true);
+                throw new ProviderRunCancelledError();
+              }),
+              parseInput: vi.fn(),
+            }),
+          },
+        },
+      );
+      expect(primaryTimeoutRes.ok).toBe(false);
+      expect(primaryTimeoutRes.error?.code).toBe('timeout');
+      expect(primaryTimeoutRes.error?.retryable).toBe(true);
+      expect(primaryTimeoutRes.error?.message).toBe('连接超时');
+
+      // 2. Real user external signal abort during official capability probes -> cancels cleanly and stops subsequent probes
+      const userController = new AbortController();
+      const freshBudget = new AbortController();
+      timeoutSpy.mockImplementation((ms: number) => (ms >= 35_000 ? freshBudget.signal : new AbortController().signal));
+      const parseSpy = vi.fn(async () => ({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: { ok: true },
+      }));
+      const fetchSpy = vi.fn(async () => {
+        userController.abort();
+        throw Object.assign(new Error('user aborted'), { name: 'AbortError' });
+      });
+
+      const userCancelledRes = await validateAIConnection(
+        {
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+        },
+        {
+          apiKey: 'sk-user-cancel',
+          signal: userController.signal,
+          fetchImpl: fetchSpy as unknown as typeof fetch,
+          registry: {
+            get: () => ({
+              kind: 'openai-compatible',
+              listModels: vi.fn(),
+              validateConnection: vi.fn(async () => ({ surface: 'responses' as const, message: '连接成功' })),
+              parseInput: parseSpy,
+            }),
+          },
+        },
+      );
+      expect(userCancelledRes.ok).toBe(false);
+      expect(userCancelledRes.error?.message).toBe('已取消连接校验');
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });

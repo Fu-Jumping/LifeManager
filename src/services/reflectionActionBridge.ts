@@ -8,6 +8,7 @@ import {
   type UpdateReflectionLetterActionResult,
 } from '../commands/reflectionLetters';
 import { saveTask, softDeleteTask } from '../commands/tasks';
+import { sanitizeTaskTitle } from '../shared/taskTitle';
 import { readRawDbSnapshot } from './dbSnapshot';
 import { readSettingsSnapshot } from './settingsSnapshot';
 
@@ -200,7 +201,7 @@ export const confirmReflectionLetterAction = async (
   if (inFlightLetterActionIds.has(letter.id)) {
     return { ok: false, reason: '正在处理这份复盘的行动，请稍候' };
   }
-  const trimmedTitle = finalTitle.trim();
+  const trimmedTitle = sanitizeTaskTitle(finalTitle);
   if (!trimmedTitle) {
     return { ok: false, reason: '行动内容不能为空，请填写具体行动后再保存' };
   }
@@ -233,7 +234,8 @@ export const confirmReflectionLetterAction = async (
       resolvedDayStartHour = settings?.schedule?.dayStartHour;
     }
 
-    const isRewritten = trimmedTitle !== letter.suggestedAction.title.trim();
+    const normalizedOriginalTitle =
+      sanitizeTaskTitle(letter.suggestedAction.title) || letter.suggestedAction.title.trim();
     const planDate = getReflectionActionPlanDate(letter, resolvedDayStartHour);
     const taskId = createReflectionTaskId();
     const saved = await saveTask(
@@ -253,6 +255,8 @@ export const confirmReflectionLetterAction = async (
       context.nowIso,
     );
     const confirmedTaskId = saved?.task?.id ?? taskId;
+    const persistedTitle = saved?.task?.title?.trim() || trimmedTitle;
+    const isRewritten = persistedTitle !== normalizedOriginalTitle;
 
     const expected: UpdateReflectionLetterActionExpected = {
       status: 'suggested',
@@ -266,7 +270,7 @@ export const confirmReflectionLetterAction = async (
         isRewritten
           ? {
             status: 'rewritten',
-            rewrittenTitle: trimmedTitle,
+            rewrittenTitle: persistedTitle,
             confirmedTaskId,
           }
           : {
@@ -278,16 +282,35 @@ export const confirmReflectionLetterAction = async (
         expected,
       );
     } catch (error) {
-      await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso)).catch(() => undefined);
+      let rolledBack = false;
+      try {
+        const deleteRes = await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso));
+        rolledBack = deleteRes?.changed !== false;
+      } catch {
+        rolledBack = false;
+      }
+      if (!rolledBack) {
+        const causeMsg = error instanceof Error && error.message ? `（${error.message}）` : '';
+        throw new Error(`回写复盘状态失败且自动撤销刚创建的任务未成功${causeMsg}，请在任务列表中手动清理重复任务`);
+      }
       throw error;
     }
     if (!updateResult?.changed) {
-      await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso)).catch(() => undefined);
+      let rolledBack = false;
+      try {
+        const deleteRes = await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso));
+        rolledBack = deleteRes?.changed !== false;
+      } catch {
+        rolledBack = false;
+      }
+      const rollbackSuffix = rolledBack
+        ? '已自动撤销刚创建的任务'
+        : '但自动撤销刚创建的任务失败，请在任务列表中手动清理重复任务';
       return {
         ok: false,
         reason: updateResult?.reason === 'not_found'
-          ? '这份复盘在写入期间已被删除，已自动撤销刚创建的任务'
-          : '这份复盘在写入期间已被更新或替换，已自动撤销刚创建的任务，请刷新后再确认',
+          ? `这份复盘在写入期间已被删除，${rollbackSuffix}`
+          : `这份复盘在写入期间已被更新或替换，${rollbackSuffix}，请刷新后再确认`,
       };
     }
 
@@ -353,6 +376,7 @@ export const undoReflectionLetterAction = async (
             ? letter.suggestedAction.rewrittenTitle
             : letter.suggestedAction.title
         ).trim();
+        const normalizedExpectedTitle = sanitizeTaskTitle(expectedTitle) || expectedTitle;
         let resolvedDayStartHour = options?.dayStartHour;
         if (resolvedDayStartHour === undefined) {
           const settings = await readSettingsSnapshot().catch(() => undefined);
@@ -360,7 +384,7 @@ export const undoReflectionLetterAction = async (
         }
         const expectedPlanDate = getReflectionActionPlanDate(letter, resolvedDayStartHour);
         const modifiedByUser =
-          targetTask.title.trim() !== expectedTitle
+          targetTask.title.trim() !== normalizedExpectedTitle
           || targetTask.status !== 'todo'
           || (Boolean(targetTask.planDate) && targetTask.planDate !== expectedPlanDate)
           || (Boolean(targetTask.updatedAt) && Boolean(letter.updatedAt) && targetTask.updatedAt > letter.updatedAt);
@@ -396,27 +420,37 @@ export const undoReflectionLetterAction = async (
     try {
       await softDeleteTask(confirmedTaskId, undoIso);
     } catch (error) {
-      await Promise.resolve(
-        updateReflectionLetterAction(
-          letter.id,
-          {
-            status: letter.suggestedAction.status,
-            confirmedTaskId,
-            ...(letter.suggestedAction.rewrittenTitle !== undefined
-              ? { rewrittenTitle: letter.suggestedAction.rewrittenTitle }
-              : {}),
-            ...(letter.suggestedAction.actionExecutionId !== undefined
-              ? { actionExecutionId: letter.suggestedAction.actionExecutionId }
-              : {}),
-          },
-          undoIso,
-          {
-            status: 'suggested',
-            updatedAt: updateResult.letter?.updatedAt ?? undoIso,
-            generatedAt: letter.generatedAt,
-          },
-        ),
-      ).catch(() => undefined);
+      let rollbackOk = false;
+      try {
+        const rollbackResult = await Promise.resolve(
+          updateReflectionLetterAction(
+            letter.id,
+            {
+              status: letter.suggestedAction.status,
+              confirmedTaskId,
+              ...(letter.suggestedAction.rewrittenTitle !== undefined
+                ? { rewrittenTitle: letter.suggestedAction.rewrittenTitle }
+                : {}),
+              ...(letter.suggestedAction.actionExecutionId !== undefined
+                ? { actionExecutionId: letter.suggestedAction.actionExecutionId }
+                : {}),
+            },
+            letter.updatedAt,
+            {
+              status: 'suggested',
+              updatedAt: updateResult.letter?.updatedAt ?? undoIso,
+              generatedAt: letter.generatedAt,
+            },
+          ),
+        );
+        rollbackOk = rollbackResult?.changed !== false;
+      } catch {
+        rollbackOk = false;
+      }
+      if (!rollbackOk) {
+        const causeMsg = error instanceof Error && error.message ? `（${error.message}）` : '';
+        throw new Error(`撤销关联任务失败且自动恢复复盘状态未成功${causeMsg}，请刷新列表核对任务与复盘状态`);
+      }
       throw error;
     }
     return { ok: true, taskId: confirmedTaskId };

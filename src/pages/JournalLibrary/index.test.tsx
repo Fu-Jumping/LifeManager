@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
@@ -20,7 +20,7 @@ const upsertEntryMock = vi.fn();
 const saveConflictBackupMock = vi.fn();
 const getMetaMock = vi.fn();
 const updateMetaMock = vi.fn();
-let onChangedCallback: (() => void) | null = null;
+let onChangedListener: ((payload?: { forceReload?: boolean }) => void) | null = null;
 
 vi.mock('../../services/journalLibrary', () => ({
   getJournalLibraryAPI: () => ({
@@ -36,18 +36,21 @@ vi.mock('../../services/journalLibrary', () => ({
     saveConflictBackup: saveConflictBackupMock,
     getMeta: getMetaMock,
     updateMeta: updateMetaMock,
-    onChanged: (cb: () => void) => {
-      onChangedCallback = cb;
+    onChanged: vi.fn((cb: (payload?: { forceReload?: boolean }) => void) => {
+      onChangedListener = cb;
       return () => {
-        if (onChangedCallback === cb) onChangedCallback = null;
+        if (onChangedListener === cb) {
+          onChangedListener = null;
+        }
       };
-    },
+    }),
   }),
 }));
 
 describe('useJournalLibrary NOTES-2 before-quit flush', () => {
   beforeEach(() => {
     resetExternalAgentLeaseStateForTests();
+    onChangedListener = null;
     vi.useFakeTimers();
     localStorage.clear();
     readDirMock.mockReset();
@@ -554,6 +557,271 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     expect(result.current.saveState).toBe('idle');
   });
 
+  it('keeps writeConflict synced when draft reverts to persistedContent and updates persisted version on background onChanged reload', async () => {
+    vi.useRealTimers();
+    const targetPath = 'C:\\Journals\\2026\\2026-03\\2026-03-18.md';
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile(targetPath);
+    });
+
+    // 1) Background onChanged reload must record refreshed updatedAt/sha256 to avoid false conflicts
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '后台同步版本',
+      updatedAt: '2026-03-18T10:02:00.000Z',
+      sha256: 'sha-v2',
+    });
+    expect(onChangedListener).toBeTypeOf('function');
+    act(() => {
+      onChangedListener?.();
+    });
+    await waitFor(() => {
+      expect(result.current.draftContent).toBe('后台同步版本');
+    });
+
+    act(() => {
+      result.current.updateDraft(targetPath, '基于后台版本的新编辑');
+    });
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部并发版本',
+        latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+        latestSha256: 'sha-v3',
+        detectedAt: '2026-03-18T10:05:01.000Z',
+      },
+    });
+
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      targetPath,
+      '基于后台版本的新编辑',
+      { expectedSha256: 'sha-v2', expectedUpdatedAt: '2026-03-18T10:02:00.000Z' },
+    );
+
+    // 2) Reverting draft back to persistedContent during active conflict keeps conflict state & localContent synced
+    act(() => {
+      result.current.updateDraft(targetPath, '后台同步版本');
+    });
+    expect(result.current.saveState).toBe('error');
+    expect(result.current.writeConflict?.localContent).toBe('后台同步版本');
+    expect(getDirtyRendererState().dirtySourceIds).toContain('journal-library-editor');
+
+    // External DB_UPDATED_EVENT must NOT clobber draft while writeConflict is active
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '外部并发版本',
+              updatedAt: '2026-03-18T10:05:00.000Z',
+            },
+          },
+        },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.draftContent).toBe('后台同步版本');
+
+    writeFileMock.mockResolvedValueOnce({
+      success: true,
+      updatedAt: '2026-03-18T10:06:00.000Z',
+      sha256: 'sha-v4',
+    });
+    await act(async () => {
+      await result.current.resolveWriteConflict('overwrite-local');
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      targetPath,
+      '后台同步版本',
+      { forceOverwrite: true },
+    );
+  });
+
+  it('preserves newer in-flight draft on JOURNAL_CONFLICT and clears stale persisted version on DB_UPDATED_EVENT without updatedAt', async () => {
+    vi.useRealTimers();
+    const targetPath = 'C:\\Journals\\2026\\2026-03\\2026-03-18.md';
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile(targetPath);
+    });
+
+    // DB_UPDATED_EVENT updates lifeLog without updatedAt -> stale sha-v1 must be cleared so next save doesn't send old sha256
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '外部无时间戳新版',
+            },
+          },
+        },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.draftContent).toBe('外部无时间戳新版');
+
+    let resolveWrite!: (res: unknown) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWrite = resolve;
+      }),
+    );
+
+    act(() => {
+      result.current.updateDraft(targetPath, '本地编辑 V1');
+    });
+
+    let flushPromise!: Promise<boolean>;
+    act(() => {
+      flushPromise = result.current.flushPendingSave('manual');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // Must not carry stale sha-v1 after external lifeLog update without updatedAt
+    expect(writeFileMock).toHaveBeenCalledWith(targetPath, '本地编辑 V1');
+
+    // User types V2 while V1 write is still in flight
+    act(() => {
+      result.current.updateDraft(targetPath, '本地编辑 V2 最新');
+    });
+
+    await act(async () => {
+      resolveWrite({
+        success: false,
+        code: 'JOURNAL_CONFLICT',
+        error: 'conflict',
+        writeConflict: {
+          kind: 'concurrent-edit',
+          date: '2026-03-18',
+          latestContent: '外部并发版本',
+          latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+          latestSha256: 'sha-v3',
+          detectedAt: '2026-03-18T10:05:01.000Z',
+        },
+      });
+      await flushPromise;
+    });
+
+    expect(result.current.writeConflict?.localContent).toBe('本地编辑 V2 最新');
+    expect(result.current.saveState).toBe('error');
+  });
+
+  it('schedules a follow-up save when user types newer edits during in-flight resolveWriteConflict(overwrite-local)', async () => {
+    vi.useRealTimers();
+    const targetPath = 'C:\\Journals\\2026\\2026-03\\2026-03-18.md';
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile(targetPath);
+    });
+
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部并发版本',
+        latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+        latestSha256: 'sha-v2',
+        detectedAt: '2026-03-18T10:05:01.000Z',
+      },
+    });
+
+    act(() => {
+      result.current.updateDraft(targetPath, '覆盖草稿 V1');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    expect(result.current.writeConflict?.localContent).toBe('覆盖草稿 V1');
+
+    let resolveOverwrite!: (res: { success: boolean; updatedAt: string; sha256: string }) => void;
+    writeFileMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOverwrite = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        success: true,
+        updatedAt: '2026-03-18T10:07:00.000Z',
+        sha256: 'sha-v4',
+      });
+
+    let resolvePromise!: Promise<boolean>;
+    act(() => {
+      resolvePromise = result.current.resolveWriteConflict('overwrite-local');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // User types V2 while overwrite-local is still in flight
+    act(() => {
+      result.current.updateDraft(targetPath, '覆盖期间补写的新版 V2');
+    });
+
+    await act(async () => {
+      resolveOverwrite({
+        success: true,
+        updatedAt: '2026-03-18T10:06:00.000Z',
+        sha256: 'sha-v3',
+      });
+      const ok = await resolvePromise;
+      expect(ok).toBe(true);
+    });
+
+    expect(result.current.saveState).toBe('dirty');
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 420));
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      targetPath,
+      '覆盖期间补写的新版 V2',
+      { expectedSha256: 'sha-v3', expectedUpdatedAt: '2026-03-18T10:06:00.000Z' },
+    );
+    expect(result.current.fileContent).toBe('覆盖期间补写的新版 V2');
+    expect(result.current.saveState).toBe('idle');
+  });
+
   it('UI-02: releases failed unmount dirty claim by ownerToken without clobbering a newly mounted instance', async () => {
     vi.useRealTimers();
     let resolveFirstUnmount!: (res: { success: boolean; code?: string; error?: string }) => void;
@@ -634,7 +902,7 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
       sha256: 'sha-v2',
     });
     await act(async () => {
-      onChangedCallback?.();
+      onChangedListener?.();
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();

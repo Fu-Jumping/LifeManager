@@ -190,6 +190,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     }
   }, [active]);
 
+  useEffect(() => {
+    setCustomPopoverTaskId(null);
+  }, [filter, today]);
+
   const projectTasks = useMemo(
     () => tasks.filter((task) => !task.deletedAt && !task.archived && isProjectTask(task)),
     [tasks],
@@ -770,8 +774,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                             if (rowControlsDisabled) return;
                             if (nextOpen) {
                               openCustomPopover(task);
-                            } else if (customPopoverTaskId === task.id) {
-                              setCustomPopoverTaskId(null);
+                            } else {
+                              setCustomPopoverTaskId((prev) => (prev === task.id ? null : prev));
                             }
                           }}
                           content={(
@@ -824,7 +828,12 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                                     aria-label={`自定义推进数量 ${task.title}`}
                                     onChange={(event) => setCustomAmountDraft(event.target.value)}
                                     onKeyDown={(event) => {
-                                      if (isImeComposingEvent(event)) return;
+                                      if (isImeComposingEvent(event)) {
+                                        if (event.key === 'Enter') {
+                                          event.preventDefault();
+                                        }
+                                        return;
+                                      }
                                       if (event.key === 'Enter') {
                                         event.preventDefault();
                                         handleCustomAdvanceSubmit(task);
@@ -988,6 +997,11 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   aria-label="推进备注（选填）"
                   placeholder={selectedDone ? '该项目已完成' : (selectedDisabledReason ?? '备注（选填），例如：完成第 7 套完形与阅读')}
                   onChange={(event) => setNoteValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (isImeComposingEvent(event) && event.key === 'Enter') {
+                      event.preventDefault();
+                    }
+                  }}
                 />
                 <DSButton
                   htmlType="submit"

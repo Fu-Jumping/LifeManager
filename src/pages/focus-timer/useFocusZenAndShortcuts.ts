@@ -59,10 +59,34 @@ const readShellWidth = (shell: HTMLElement | null): number => {
 const isEditableTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
   return Boolean(
-    target.closest('input, textarea, select, [contenteditable="true"]')
+    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
       || target.isContentEditable,
   );
 };
+
+const SPACE_EXEMPT_CONTROL_SELECTOR = [
+  'button',
+  'a[href]',
+  'summary',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="radio"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="combobox"]',
+  '[role="slider"]',
+].join(', ');
+
+const ARROW_EXEMPT_CONTROL_SELECTOR = [
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[role="radiogroup"]',
+  '[role="tablist"]',
+].join(', ');
 
 const FOCUS_BLOCKING_LAYER_SELECTOR = [
   'dialog[open]',
@@ -332,7 +356,7 @@ export const useFocusZenAndShortcuts = (
 
       if (event.code === 'Space') {
         if (event.repeat) return;
-        if (target instanceof HTMLElement && target.closest('button, [role="button"]')) return;
+        if (target instanceof HTMLElement && target.closest(SPACE_EXEMPT_CONTROL_SELECTOR)) return;
         event.preventDefault();
         if (lockEnforcing) {
           onToast(isActive ? '专注锁定中，无法通过快捷键暂停' : '专注锁定中，请通过界面按钮继续或解锁');
@@ -345,6 +369,7 @@ export const useFocusZenAndShortcuts = (
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         // 决策 F-9：↑↓ 仅作用于自定义倒计时；番茄钟时长仍只读设置页。
         if (mode !== 'custom') return;
+        if (target instanceof HTMLElement && target.closest(ARROW_EXEMPT_CONTROL_SELECTOR)) return;
         event.preventDefault();
         if (hasStarted) {
           onToast('计时进行中不可调整时长');

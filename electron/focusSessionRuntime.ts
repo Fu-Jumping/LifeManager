@@ -193,6 +193,8 @@ const clampProgressPercent = (value: number): number => Math.max(0, Math.min(100
 const PAUSE_SPLIT_GAP_MS = 60_000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const WALL_CLOCK_JUMP_THRESHOLD_MS = 10_000;
+const PRE_SUSPEND_TICK_MAX_DELTA_MS = 2_500;
+const PRE_SUSPEND_TICK_MAX_GAP_MS = 1_500;
 const UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS = 2 * 60_000;
 const MAX_WALL_JUMP_COMPENSATION_MS = 24 * 60 * 60 * 1000;
 
@@ -387,6 +389,8 @@ export const createFocusSessionRuntime = ({
   let lastPhaseMutationReceipt: FocusStopMutationReceipt | null = null;
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
   let inFlightFlushPromise: Promise<number> | null = null;
+  let inFlightStartupRecoveryPromise: Promise<FocusRecoveryOutcome> | null = null;
+  let startupRecoveryGeneration = 0;
   let lastRecoveryWriteMonoMs: number | null = null;
   const effectiveRecoveryIntervalMs = Number.isFinite(recoveryIntervalMs) && recoveryIntervalMs > 0
     ? Math.max(1000, Math.floor(recoveryIntervalMs))
@@ -1069,6 +1073,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       return inFlightFlushPromise;
     }
     const task = (async () => {
+      if (inFlightStartupRecoveryPromise) {
+        await inFlightStartupRecoveryPromise.catch(() => undefined);
+      }
       let flushed = 0;
       try {
         while (pendingPersistFailures.length > 0) {
@@ -1193,6 +1200,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = autoStart ? phaseStartedMonoMs : null;
     lastTickWallMs = autoStart ? phaseStartedWallMs : null;
     lastTickRawMonoMs = autoStart ? phaseStartedRawMonoMs : null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     pausedByPowerSuspend = false;
     didComplete = false;
     resetActiveSegments();
@@ -1256,6 +1265,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = null;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     clearTimer();
 
     // 先把结束瞬间的计时值写入内存态并立刻退出 'running'，防止异步落库期间发生状态竞争。
@@ -1354,6 +1365,14 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       return;
     }
 
+    const completedCycle: FocusCycleState | null = ended.cycle
+      ? (
+        ended.cycle.phase === 'focus'
+          ? { ...ended.cycle, completedFocusRounds: ended.cycle.completedFocusRounds + 1 }
+          : ended.cycle
+      )
+      : null;
+
     const completedSnapshot: FocusSessionSnapshot = {
       ...ended,
       status: 'completed',
@@ -1367,7 +1386,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       progressPercent: 100,
       completedAtMs: completedWallMs,
       lastEvent: 'completed',
-      cycle: ended.cycle ?? null,
+      cycle: completedCycle,
       cumulativeFocusMs: 0,
     };
 
@@ -1462,6 +1481,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = null;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     clearTimer();
     snapshot = {
       ...snapshot,
@@ -1474,10 +1495,77 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     writeRecoveryDraftNow();
   };
 
-  const tick = () => {
+  function handlePowerResume(): void {
+    const currentWallMs = wallNow();
+    const currentRawMonoMs = rawMonoNow();
+    if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
+      const preSuspendWallMs = suspendedAtWallMs;
+      const preSuspendMonoMs = suspendedAtMonoMs + monoSleepOffsetMs;
+      const wallDelta = Math.max(0, currentWallMs - preSuspendWallMs);
+      const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
+      const jumpGapMs = wallDelta - monoDelta;
+      const sleepDurationMs = Math.max(wallDelta, monoDelta);
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
+      // TM-64: 正计时由 onPowerSuspend 自动暂停后，唤醒时补写休眠提示标记
+      if (pausedByPowerSuspend) {
+        pausedByPowerSuspend = false;
+        if (snapshot.status === 'paused' && sleepDurationMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
+          snapshot = {
+            ...snapshot,
+            pendingClockJumpGapMs: sleepDurationMs,
+          };
+          publishComputed('paused');
+          writeRecoveryDraftNow();
+        }
+      }
+      // TM-01: 以实际经过时长 Math.max(wallDelta, monoDelta) 判断长休眠暂停，覆盖 Windows 单调时钟跨休眠递增场景
+      if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch') {
+        const remainingBeforeSleepMs = snapshot.initialTimeSeconds > 0
+          ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preSuspendMonoMs))
+          : Number.POSITIVE_INFINITY;
+        if (
+          sleepDurationMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
+          && (sleepDurationMs >= remainingBeforeSleepMs || sleepDurationMs > MAX_WALL_JUMP_COMPENSATION_MS)
+        ) {
+          pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, sleepDurationMs);
+          return;
+        }
+        if (jumpGapMs > 0 && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
+          monoSleepOffsetMs += jumpGapMs;
+        }
+      }
+      if (snapshot.status === 'running') {
+        lastTickWallMs = currentWallMs;
+        lastTickRawMonoMs = currentRawMonoMs;
+      }
+    } else if (pausedByPowerSuspend) {
+      pausedByPowerSuspend = false;
+    }
+    if (snapshot.status === 'running') {
+      tick();
+    }
+  }
+
+  function tick(): void {
     if (snapshot.status !== 'running') return;
     const currentWallMs = wallNow();
     const currentRawMonoMs = rawMonoNow();
+    if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
+      const suspendWallDelta = Math.max(0, currentWallMs - suspendedAtWallMs);
+      const suspendMonoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
+      const isNormalPreSuspendTick =
+        Math.max(suspendWallDelta, suspendMonoDelta) <= PRE_SUSPEND_TICK_MAX_DELTA_MS
+        && Math.abs(suspendWallDelta - suspendMonoDelta) < PRE_SUSPEND_TICK_MAX_GAP_MS;
+      if (!isNormalPreSuspendTick) {
+        // 唤醒瞬间若定时器早于 powerMonitor.resume 触发（含 3~9.9s 短休眠与长休眠），先走统一唤醒保护，防止丢失短休眠补偿或误自动完结
+        handlePowerResume();
+        return;
+      }
+      // 尚未真正进入休眠前的普通 1s tick：刷新休眠基准，避免把休眠前正常耗时计入休眠跨度
+      suspendedAtWallMs = currentWallMs;
+      suspendedAtMonoMs = currentRawMonoMs;
+    }
     if (lastTickWallMs !== null && lastTickRawMonoMs !== null) {
       const wallDelta = currentWallMs - lastTickWallMs;
       const monoDelta = currentRawMonoMs - lastTickRawMonoMs;
@@ -1537,7 +1625,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       writeRecoveryDraftNow();
     }
     publish(preview);
-  };
+  }
 
   const ensureTimer = () => {
     clearTimer();
@@ -1571,6 +1659,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = null;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
+    pausedByPowerSuspend = false;
     const stopSnapshot = buildSnapshot(stopMonoMs, options.completed ? 'completed' : 'stopped');
     snapshot = stopSnapshot;
     clearTimer();
@@ -1683,23 +1774,28 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
   const startDetailed = async (
     input: FocusSessionStartInput,
   ): Promise<FocusSessionStartDetailedResult> => {
-    while (inFlightStopPromise || inFlightCompletionPromise) {
+    while (inFlightStopPromise || inFlightCompletionPromise || inFlightStartupRecoveryPromise) {
       if (inFlightStopPromise) {
         await inFlightStopPromise.catch(() => undefined);
       }
       if (inFlightCompletionPromise) {
         await inFlightCompletionPromise.catch(() => undefined);
       }
+      if (inFlightStartupRecoveryPromise) {
+        await inFlightStartupRecoveryPromise.catch(() => undefined);
+      }
     }
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
       return { snapshot, didStartNewSession: false };
     }
 
+    let normalizedInitialSeconds = 0;
     if (input.mode !== 'stopwatch') {
       const safeInitial = Number(input.initialTimeSeconds);
-      if (!Number.isFinite(safeInitial) || safeInitial <= 0) {
+      if (!Number.isFinite(safeInitial) || Math.floor(safeInitial) <= 0) {
         throw new Error('非正计时模式下初始时长必须大于 0 秒');
       }
+      normalizedInitialSeconds = Math.floor(safeInitial);
     }
 
     sessionGeneration += 1;
@@ -1715,12 +1811,12 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       ? normalizePomodoroSettings(input.cycle)
       : null;
     cycleConfig = config;
-    focusSecondsForCycle = Math.max(1, input.initialTimeSeconds);
+    focusSecondsForCycle = Math.max(1, normalizedInitialSeconds);
 
     const cycle = config ? buildCycleState(config) : null;
     const initialTimeSeconds = cycle && config
       ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
-      : input.initialTimeSeconds;
+      : normalizedInitialSeconds;
     const startedWallMs = wallNow();
     const startedRawMonoMs = rawMonoNow();
     const startedMonoMs = startedRawMonoMs + monoSleepOffsetMs;
@@ -1729,6 +1825,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = startedMonoMs;
     lastTickWallMs = startedWallMs;
     lastTickRawMonoMs = startedRawMonoMs;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     pausedByPowerSuspend = false;
     elapsedMsSnapshot = 0;
     didComplete = false;
@@ -1859,6 +1957,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       runningSinceMonoMs = null;
       lastTickWallMs = null;
       lastTickRawMonoMs = null;
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
       pausedByPowerSuspend = false;
       clearTimer();
       snapshot = {
@@ -1889,6 +1989,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       runningSinceMonoMs = resumedMonoMs;
       lastTickWallMs = resumedWallMs;
       lastTickRawMonoMs = resumedRawMonoMs;
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
       pausedByPowerSuspend = false;
       const nextRunningSnapshot: FocusSessionSnapshot = {
         ...snapshot,
@@ -1942,6 +2044,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         elapsedMsSnapshot = 0;
         lastTickWallMs = null;
         lastTickRawMonoMs = null;
+        suspendedAtWallMs = null;
+        suspendedAtMonoMs = null;
+        pausedByPowerSuspend = false;
         resetActiveSegments();
         cycleConfig = null;
         focusSecondsForCycle = 0;
@@ -1958,17 +2063,23 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     stop: (options) => stopInternal(options),
     abortForDatabaseChange: async () => {
       sessionGeneration += 1;
+      startupRecoveryGeneration += 1;
       currentPhaseToken = {};
       isPersistingPhase = false;
       lastPhaseMutationReceipt = null;
       userActionDuringCompletion = 'abort';
       pendingPersistFailures = [];
       clearTimer();
-      if (inFlightStopPromise) {
-        await inFlightStopPromise.catch(() => undefined);
-      }
-      if (inFlightCompletionPromise) {
-        await inFlightCompletionPromise.catch(() => undefined);
+      while (inFlightStopPromise || inFlightCompletionPromise || inFlightStartupRecoveryPromise) {
+        if (inFlightStopPromise) {
+          await inFlightStopPromise.catch(() => undefined);
+        }
+        if (inFlightCompletionPromise) {
+          await inFlightCompletionPromise.catch(() => undefined);
+        }
+        if (inFlightStartupRecoveryPromise) {
+          await inFlightStartupRecoveryPromise.catch(() => undefined);
+        }
       }
       pendingPersistFailures = [];
       clearRecoveryDraftNow();
@@ -1995,133 +2106,207 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       }
     },
     restoreOrFlushRecoveryOnStartup: async () => {
+      if (inFlightStartupRecoveryPromise) {
+        return inFlightStartupRecoveryPromise;
+      }
       if (snapshot.status === 'running' || snapshot.status === 'paused' || !recoveryDraftStore) {
         return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
-      let rawDraft: unknown;
-      try {
-        rawDraft = recoveryDraftStore.read();
-      } catch (error) {
-        console.warn('[focusSessionRuntime] Failed to read recovery draft on startup:', error);
-        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
-      }
+      const recoveryGeneration = startupRecoveryGeneration;
+      const isRecoveryAborted = () => recoveryGeneration !== startupRecoveryGeneration;
+      const abortedOutcome = (): FocusRecoveryOutcome => ({
+        recovered: false,
+        persisted: false,
+        deferred: false,
+        activeOutcome: 'none',
+        draft: null,
+      });
 
-      const draft = normalizeRecoveryDraft(rawDraft);
-      if (!draft) {
-        if (rawDraft != null) {
+      const recoveryTask = (async (): Promise<FocusRecoveryOutcome> => {
+        let rawDraft: unknown;
+        try {
+          rawDraft = recoveryDraftStore.read();
+        } catch (error) {
+          console.warn('[focusSessionRuntime] Failed to read recovery draft on startup:', error);
+          return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
+        }
+
+        const draft = normalizeRecoveryDraft(rawDraft);
+        if (!draft) {
+          if (rawDraft != null) {
+            clearRecoveryDraftNow();
+          }
+          return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
+        }
+
+        const queuedItems = draft.pendingPersistFailures ?? [];
+        const activePayload = draft.hasActiveSession !== false
+          ? buildPersistPayloadFromRecoveryDraft(draft)
+          : null;
+
+        if (queuedItems.length === 0 && !activePayload) {
+          clearRecoveryDraftNow();
+          return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
+        }
+
+        const initialPendingSnapshot = pendingPersistFailures.slice();
+        const queuedSignatureCounts = new Map<string, number>();
+        for (const item of queuedItems) {
+          const sig = JSON.stringify(item);
+          queuedSignatureCounts.set(sig, (queuedSignatureCounts.get(sig) ?? 0) + 1);
+        }
+
+        const remainingPending: FocusSessionPersistInput[] = [];
+        let anyQueuePersisted = false;
+        let anyQueueDeferred = false;
+
+        for (const item of queuedItems) {
+          if (isRecoveryAborted()) {
+            return abortedOutcome();
+          }
+          try {
+            await addFocusSession(item);
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
+            anyQueuePersisted = true;
+          } catch (error) {
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
+            let handledByDefer = false;
+            if (onPersistFailed) {
+              try {
+                const handled = await onPersistFailed(item, error);
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
+                if (handled !== false) {
+                  handledByDefer = true;
+                  anyQueueDeferred = true;
+                }
+              } catch (deferError) {
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
+                console.error('[focusSessionRuntime] onPersistFailed threw during startup queue recovery:', deferError);
+              }
+            }
+            if (!handledByDefer) {
+              remainingPending.push(structuredClone(item));
+            }
+          }
+        }
+
+        let activePersisted = false;
+        let activeDeferred = false;
+        let activeUnresolved = false;
+
+        if (isRecoveryAborted()) {
+          return abortedOutcome();
+        }
+
+        if (activePayload) {
+          try {
+            await addFocusSession(activePayload);
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
+            activePersisted = true;
+          } catch (error) {
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
+            if (onPersistFailed) {
+              try {
+                const handled = await onPersistFailed(activePayload, error);
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
+                if (handled !== false) {
+                  activeDeferred = true;
+                }
+              } catch (deferError) {
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
+                console.error('[focusSessionRuntime] onPersistFailed threw during startup recovery:', deferError);
+              }
+            }
+            if (!activeDeferred) {
+              activeUnresolved = true;
+              remainingPending.push(structuredClone(activePayload));
+              console.warn('[focusSessionRuntime] Startup focus recovery persistence failed, queueing for retry:', error);
+            }
+          }
+        }
+
+        if (isRecoveryAborted()) {
+          return abortedOutcome();
+        }
+
+        if (queuedItems.length > 0 || activeUnresolved || remainingPending.length > 0) {
+          const preExistingUnmatched: FocusSessionPersistInput[] = [];
+          for (const item of initialPendingSnapshot) {
+            const sig = JSON.stringify(item);
+            const count = queuedSignatureCounts.get(sig) ?? 0;
+            if (count > 0) {
+              queuedSignatureCounts.set(sig, count - 1);
+            } else {
+              preExistingUnmatched.push(item);
+            }
+          }
+          const concurrentPending = pendingPersistFailures.slice(initialPendingSnapshot.length);
+          pendingPersistFailures = [
+            ...remainingPending.map((item) => structuredClone(item)),
+            ...preExistingUnmatched,
+            ...concurrentPending,
+          ];
+        }
+
+        // 未落盘的恢复片段已纳入 pendingPersistFailures：若已有活跃会话则回写实时草稿，
+        // 否则通过队列信封持久化或清空草稿，不覆盖新开专注的崩溃恢复状态。
+        if (buildLiveRecoveryDraft()) {
+          writeRecoveryDraftNow();
+        } else {
           clearRecoveryDraftNow();
         }
-        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
-      }
 
-      const queuedItems = draft.pendingPersistFailures ?? [];
-      const activePayload = draft.hasActiveSession !== false
-        ? buildPersistPayloadFromRecoveryDraft(draft)
-        : null;
+        const allResolved = !activeUnresolved && remainingPending.length === 0;
+        const persisted = allResolved && (activePersisted || anyQueuePersisted);
+        const deferred = allResolved && !persisted && (activeDeferred || anyQueueDeferred);
 
-      if (queuedItems.length === 0 && !activePayload) {
-        clearRecoveryDraftNow();
-        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
-      }
+        const activeOutcome: FocusRecoveryOutcome['activeOutcome'] = !activePayload
+          ? (draft.hasActiveSession !== false ? 'below-threshold' : 'none')
+          : activePersisted
+            ? 'persisted'
+            : activeDeferred
+              ? 'deferred'
+              : 'failed';
 
-      const remainingPending: FocusSessionPersistInput[] = [];
-      let anyQueuePersisted = false;
-      let anyQueueDeferred = false;
-
-      for (const item of queuedItems) {
-        try {
-          await addFocusSession(item);
-          anyQueuePersisted = true;
-        } catch (error) {
-          let handledByDefer = false;
-          if (onPersistFailed) {
-            try {
-              const handled = await onPersistFailed(item, error);
-              if (handled !== false) {
-                handledByDefer = true;
-                anyQueueDeferred = true;
-              }
-            } catch (deferError) {
-              console.error('[focusSessionRuntime] onPersistFailed threw during startup queue recovery:', deferError);
-            }
-          }
-          if (!handledByDefer) {
-            remainingPending.push(structuredClone(item));
-          }
-        }
-      }
-
-      if (queuedItems.length > 0) {
-        pendingPersistFailures = remainingPending.map((item) => structuredClone(item));
-      }
-
-      let activePersisted = false;
-      let activeDeferred = false;
-      let activeUnresolved = false;
-
-      if (activePayload) {
-        try {
-          await addFocusSession(activePayload);
-          activePersisted = true;
-        } catch (error) {
-          if (onPersistFailed) {
-            try {
-              const handled = await onPersistFailed(activePayload, error);
-              if (handled !== false) {
-                activeDeferred = true;
-              }
-            } catch (deferError) {
-              console.error('[focusSessionRuntime] onPersistFailed threw during startup recovery:', deferError);
-            }
-          }
-          if (!activeDeferred) {
-            activeUnresolved = true;
-            console.warn('[focusSessionRuntime] Startup focus recovery persistence failed, keeping draft:', error);
-          }
-        }
-      }
-
-      if (activeUnresolved) {
-        const updatedDraft: FocusSessionRecoveryDraft = {
-          ...draft,
-          hasActiveSession: true,
+        return {
+          recovered: true,
+          persisted,
+          deferred,
+          activeOutcome,
+          draft,
         };
-        if (remainingPending.length > 0) {
-          updatedDraft.pendingPersistFailures = remainingPending.map((item) => structuredClone(item));
-        } else {
-          delete updatedDraft.pendingPersistFailures;
+      })();
+
+      inFlightStartupRecoveryPromise = recoveryTask;
+      try {
+        return await recoveryTask;
+      } finally {
+        if (inFlightStartupRecoveryPromise === recoveryTask) {
+          inFlightStartupRecoveryPromise = null;
         }
-        try {
-          recoveryDraftStore.write(updatedDraft);
-        } catch (error) {
-          console.warn('[focusSessionRuntime] Failed to write remaining recovery draft on startup:', error);
-        }
-      } else {
-        clearRecoveryDraftNow();
       }
-
-      const allResolved = !activeUnresolved && remainingPending.length === 0;
-      const persisted = allResolved && (activePersisted || anyQueuePersisted);
-      const deferred = allResolved && !persisted && (activeDeferred || anyQueueDeferred);
-
-      const activeOutcome: FocusRecoveryOutcome['activeOutcome'] = !activePayload
-        ? (draft.hasActiveSession !== false ? 'below-threshold' : 'none')
-        : activePersisted
-          ? 'persisted'
-          : activeDeferred
-            ? 'deferred'
-            : 'failed';
-
-      return {
-        recovered: true,
-        persisted,
-        deferred,
-        activeOutcome,
-        draft,
-      };
     },
     flushForShutdown: async () => {
+      if (inFlightStartupRecoveryPromise) {
+        await inFlightStartupRecoveryPromise.catch(() => undefined);
+      }
       let draft = writeRecoveryDraftNow();
       let persisted = false;
       let deferred = false;
@@ -2190,61 +2375,16 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       writeRecoveryDraftNow();
     },
     onPowerResume: () => {
-      const currentWallMs = wallNow();
-      const currentRawMonoMs = rawMonoNow();
-      if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
-        const preSuspendWallMs = suspendedAtWallMs;
-        const preSuspendMonoMs = suspendedAtMonoMs + monoSleepOffsetMs;
-        const wallDelta = Math.max(0, currentWallMs - preSuspendWallMs);
-        const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
-        const jumpGapMs = wallDelta - monoDelta;
-        const sleepDurationMs = Math.max(wallDelta, monoDelta);
-        suspendedAtWallMs = null;
-        suspendedAtMonoMs = null;
-        // TM-64: 正计时由 onPowerSuspend 自动暂停后，唤醒时补写休眠提示标记
-        if (pausedByPowerSuspend) {
-          pausedByPowerSuspend = false;
-          if (snapshot.status === 'paused' && sleepDurationMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
-            snapshot = {
-              ...snapshot,
-              pendingClockJumpGapMs: sleepDurationMs,
-            };
-            publishComputed('paused');
-            writeRecoveryDraftNow();
-          }
-        }
-        // TM-01: 以实际经过时长 Math.max(wallDelta, monoDelta) 判断长休眠暂停，覆盖 Windows 单调时钟跨休眠递增场景
-        if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch') {
-          const remainingBeforeSleepMs = snapshot.initialTimeSeconds > 0
-            ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preSuspendMonoMs))
-            : Number.POSITIVE_INFINITY;
-          if (
-            sleepDurationMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
-            && (sleepDurationMs >= remainingBeforeSleepMs || sleepDurationMs > MAX_WALL_JUMP_COMPENSATION_MS)
-          ) {
-            pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, sleepDurationMs);
-            return;
-          }
-          if (jumpGapMs > 0 && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
-            monoSleepOffsetMs += jumpGapMs;
-          }
-        }
-        if (snapshot.status === 'running') {
-          lastTickWallMs = currentWallMs;
-          lastTickRawMonoMs = currentRawMonoMs;
-        }
-      } else if (pausedByPowerSuspend) {
-        pausedByPowerSuspend = false;
-      }
-      if (snapshot.status === 'running') {
-        tick();
-      }
+      handlePowerResume();
     },
     dispose: () => {
       sessionGeneration += 1;
+      startupRecoveryGeneration += 1;
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
       pausedByPowerSuspend = false;
       lastTickWallMs = null;
       lastTickRawMonoMs = null;

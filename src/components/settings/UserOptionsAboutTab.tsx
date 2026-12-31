@@ -108,7 +108,10 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateFeedback, setUpdateFeedback] = useState<UpdateCheckFeedback | null>(null);
   const isMountedRef = useRef(true);
+  const checkingUpdatesRef = useRef(false);
+  const checkSeqRef = useRef(0);
   const eventResolvedRef = useRef(false);
+  const downloadingVersionRef = useRef<string | null>(null);
   const isForceExpanded = search.isSearching && search.matchesItem('about-shortcuts');
   const shortcutItems = useMemo(() => getShortcutItems(detectMacPlatform()), []);
 
@@ -133,8 +136,10 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
     const cleanupAvailable = api.onUpdateAvailable?.((info) => {
       if (!isMountedRef.current) return;
       eventResolvedRef.current = true;
+      checkingUpdatesRef.current = false;
       setCheckingUpdates(false);
       const cleanVersion = normalizeVersion(info?.version);
+      downloadingVersionRef.current = info?.manualDownloadRequired ? null : (cleanVersion || null);
       setUpdateFeedback({
         tone: 'info',
         text: info?.manualDownloadRequired
@@ -147,9 +152,29 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
       });
     });
 
+    const cleanupDownloadProgress = api.onDownloadProgress?.((progress) => {
+      if (!isMountedRef.current) return;
+      const rawPercent = typeof progress?.percent === 'number' && Number.isFinite(progress.percent)
+        ? Math.min(100, Math.max(0, Math.round(progress.percent)))
+        : null;
+      if (rawPercent === null) return;
+      eventResolvedRef.current = true;
+      checkingUpdatesRef.current = false;
+      setCheckingUpdates(false);
+      const ver = downloadingVersionRef.current;
+      setUpdateFeedback({
+        tone: 'info',
+        text: ver
+          ? `发现新版本 v${ver}，正在后台下载（${rawPercent}%）...`
+          : `正在后台下载更新（${rawPercent}%）...`,
+      });
+    });
+
     const cleanupNotAvailable = api.onUpdateNotAvailable?.(() => {
       if (!isMountedRef.current) return;
       eventResolvedRef.current = true;
+      checkingUpdatesRef.current = false;
+      downloadingVersionRef.current = null;
       setCheckingUpdates(false);
       setUpdateFeedback({
         tone: 'success',
@@ -160,6 +185,8 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
     const cleanupDownloaded = api.onUpdateDownloaded?.((info) => {
       if (!isMountedRef.current) return;
       eventResolvedRef.current = true;
+      checkingUpdatesRef.current = false;
+      downloadingVersionRef.current = null;
       setCheckingUpdates(false);
       const cleanVersion = normalizeVersion(info?.version);
       setUpdateFeedback({
@@ -171,6 +198,8 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
     const cleanupError = api.onUpdateError?.((err) => {
       if (!isMountedRef.current) return;
       eventResolvedRef.current = true;
+      checkingUpdatesRef.current = false;
+      downloadingVersionRef.current = null;
       setCheckingUpdates(false);
       setUpdateFeedback({
         tone: 'danger',
@@ -180,6 +209,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
 
     return () => {
       cleanupAvailable?.();
+      cleanupDownloadProgress?.();
       cleanupNotAvailable?.();
       cleanupDownloaded?.();
       cleanupError?.();
@@ -187,7 +217,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
   }, []);
 
   const handleCheckUpdates = useCallback(async () => {
-    if (checkingUpdates) return;
+    if (checkingUpdatesRef.current) return;
     const checkForUpdates = window.electronAPI?.checkForUpdates;
     if (!checkForUpdates) {
       setUpdateFeedback({
@@ -197,6 +227,8 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
       return;
     }
 
+    const seq = ++checkSeqRef.current;
+    checkingUpdatesRef.current = true;
     eventResolvedRef.current = false;
     setCheckingUpdates(true);
     setUpdateFeedback({
@@ -206,9 +238,8 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
 
     try {
       const result: CheckForUpdatesResult | null | undefined = await checkForUpdates();
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || seq !== checkSeqRef.current) return;
       if (result && result.disabled) {
-        setCheckingUpdates(false);
         setUpdateFeedback({
           tone: 'info',
           text: '当前版本未开启在线更新',
@@ -216,7 +247,6 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
         return;
       }
       if (result && result.ok === false) {
-        setCheckingUpdates(false);
         setUpdateFeedback({
           tone: 'danger',
           text: formatUpdateCheckErrorMessage(result.errorCode, result.error),
@@ -224,7 +254,6 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
         return;
       }
       if (result && result.manualDownloadRequired) {
-        setCheckingUpdates(false);
         const remoteVersion = normalizeVersion(result.updateInfo?.version);
         setUpdateFeedback({
           tone: 'info',
@@ -235,10 +264,10 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
         return;
       }
       if (!eventResolvedRef.current) {
-        setCheckingUpdates(false);
         const remoteVersion = normalizeVersion(result?.updateInfo?.version);
         const currentVersion = normalizeVersion(appVersion);
         if (remoteVersion && currentVersion && remoteVersion !== currentVersion) {
+          downloadingVersionRef.current = remoteVersion;
           setUpdateFeedback({
             tone: 'info',
             text: `发现新版本 v${remoteVersion}，正在准备下载...`,
@@ -251,16 +280,22 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
         }
       }
     } catch (error) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || seq !== checkSeqRef.current) return;
       if (!eventResolvedRef.current) {
-        setCheckingUpdates(false);
         setUpdateFeedback({
           tone: 'danger',
           text: formatUpdateCheckErrorMessage(undefined, error),
         });
       }
+    } finally {
+      if (seq === checkSeqRef.current) {
+        checkingUpdatesRef.current = false;
+        if (isMountedRef.current) {
+          setCheckingUpdates(false);
+        }
+      }
     }
-  }, [appVersion, checkingUpdates]);
+  }, [appVersion]);
 
   const feedbackColor = updateFeedback?.tone === 'danger'
     ? 'var(--lm-paper-danger)'

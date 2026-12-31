@@ -762,4 +762,97 @@ describe('WeekView native drag contracts', () => {
 
     expect(onTaskResize).toHaveBeenCalledExactlyOnceWith('midnight-end-task', '21:45', '24:00');
   });
+
+  it('R4: preserves 24:00 on drag-create to midnight, cancels drag-create on Escape, honors settings dayStartHour on dragover, and guards stale composer rejection', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const data = buildData();
+      data.settings = { schedule: { startHour: 0, endHour: 24, startOfWeek: 1, dayStartHour: 4 } };
+
+      let rejectFirstCreate!: (err: Error) => void;
+      const onQuickCreate = vi.fn()
+        .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirstCreate = reject; }))
+        .mockResolvedValue(undefined);
+
+      const { container } = render(
+        <WeekView
+          date={dayjs('2026-05-04')}
+          data={data}
+          startHour={0}
+          endHour={24}
+          onTaskCheck={vi.fn()}
+          onTaskClick={vi.fn()}
+          onCourseClick={vi.fn()}
+          onTaskDrop={vi.fn()}
+          onQuickCreate={onQuickCreate}
+        />,
+      );
+
+      const lane = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"]')!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({
+        top: 0,
+        left: 0,
+        right: 120,
+        bottom: 24 * 52,
+        width: 120,
+        height: 24 * 52,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      // 1. Dragover uses data.settings.schedule.dayStartHour=4 even when dayStartHour prop is omitted
+      act(() => {
+        const switchEvent = new MouseEvent('dragover', {
+          bubbles: true,
+          cancelable: true,
+          clientY: 3 * 52,
+        });
+        Object.defineProperty(switchEvent, 'dataTransfer', {
+          value: buildDataTransfer('timed-task', 120),
+        });
+        lane.dispatchEvent(switchEvent);
+      });
+      expect(container.querySelector('.cal-ghost.is-drop')?.textContent).toContain('跨换日点');
+
+      // 2. Escape cancels drag-create without opening composer
+      fireEvent.pointerDown(lane, { button: 0, clientY: 10 * 52, pointerId: 1 });
+      fireEvent.pointerMove(window, { clientY: 11 * 52, pointerId: 1 });
+      expect(container.querySelector('.cal-ghost.is-draft')).not.toBeNull();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(container.querySelector('.cal-ghost.is-draft')).toBeNull();
+      expect(container.querySelector('.cal-composer')).toBeNull();
+
+      // 3. Drag-creating 23:45-24:00 emits endTime='24:00' (not '23:59')
+      fireEvent.pointerDown(lane, { button: 0, clientY: 23.75 * 52, pointerId: 2 });
+      fireEvent.pointerMove(window, { clientY: 24 * 52, pointerId: 2 });
+      expect(container.querySelector('.cal-ghost.is-draft')?.textContent).toContain('24:00');
+      fireEvent.pointerUp(window, { clientY: 24 * 52, pointerId: 2 });
+
+      const firstInput = container.querySelector<HTMLInputElement>('.cal-composer input')!;
+      expect(container.querySelector('.cal-composer__hint')?.textContent).toContain('24:00');
+      fireEvent.change(firstInput, { target: { value: '午夜冲刺' } });
+      fireEvent.keyDown(firstInput, { key: 'Enter' });
+      expect(onQuickCreate).toHaveBeenCalledWith(expect.objectContaining({
+        title: '午夜冲刺',
+        date: '2026-05-04',
+        startTime: '23:45',
+        endTime: '24:00',
+      }));
+
+      // 4. Opening a new composer before first async create rejects must NOT be overwritten by the stale catch
+      const plusBtn = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-05"] .cal-allday-plus')!;
+      fireEvent.click(plusBtn);
+      const secondInput = container.querySelector<HTMLInputElement>('.cal-composer input')!;
+      fireEvent.change(secondInput, { target: { value: '新全天事项' } });
+
+      await act(async () => {
+        rejectFirstCreate(new Error('network fail'));
+        await Promise.resolve();
+      });
+      expect(container.querySelector<HTMLInputElement>('.cal-composer input')?.value).toBe('新全天事项');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

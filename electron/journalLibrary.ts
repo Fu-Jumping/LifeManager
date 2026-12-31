@@ -107,6 +107,11 @@ type JournalLibraryErrorCode =
 type JournalLibraryError = Error & { code?: JournalLibraryErrorCode };
 
 const JOURNAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DANGEROUS_JOURNAL_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 const createJournalLibraryError = (code: JournalLibraryErrorCode, message: string): JournalLibraryError => {
   const error = new Error(message) as JournalLibraryError;
@@ -443,8 +448,13 @@ interface MirrorMetaContext {
 const computeMirrorSha256 = (content: string): string =>
   crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 
-const toPosixRelativePath = (rootPath: string, targetPath: string): string =>
-  path.relative(path.resolve(rootPath), path.resolve(targetPath)).replace(/\\/g, '/');
+const toPosixRelativePath = (rootPath: string, targetPath: string): string => {
+  const rel = getRelativeWithinJournalRoot(targetPath, rootPath);
+  if (rel !== null) {
+    return rel.replace(/\\/g, '/');
+  }
+  return path.relative(path.resolve(rootPath), path.resolve(targetPath)).replace(/\\/g, '/');
+};
 
 const getMirrorMetaPath = (rootPath: string): string =>
   path.join(rootPath, JOURNAL_MIRROR_META_FILE);
@@ -659,6 +669,9 @@ const findJournalEntryRecord = (
 const omitCanonicalDateKeys = (journals: JournalMap | undefined, canonicalDate: string): JournalMap => {
   const next: JournalMap = {};
   for (const [storageKey, entry] of Object.entries(journals || {})) {
+    if (DANGEROUS_JOURNAL_KEYS.has(storageKey)) {
+      continue;
+    }
     if (storageKey !== canonicalDate && resolveCanonicalEntryDate(storageKey, entry) === canonicalDate) {
       continue;
     }
@@ -676,12 +689,17 @@ const buildExpectedJournalMap = (journals: Record<string, DailyJournal>): Map<st
   return expectedEntries;
 };
 
+const isCaseSensitiveJournalPlatform = (
+  platform: NodeJS.Platform = process.platform,
+): boolean => platform !== 'win32' && platform !== 'darwin';
+
 const scanUnrecognizedMarkdownFiles = async (
   rootPath: string,
   expectedEntries: Map<string, DailyJournal>,
 ): Promise<JournalMirrorConflict[]> => {
   const conflicts: JournalMirrorConflict[] = [];
   const detectedAt = new Date().toISOString();
+  const caseSensitive = isCaseSensitiveJournalPlatform();
 
   const walk = async (dirPath: string, depth: number): Promise<void> => {
     if (depth > 8) return;
@@ -694,6 +712,9 @@ const scanUnrecognizedMarkdownFiles = async (
     if (!Array.isArray(dirEntries)) return;
 
     const sorted = [...dirEntries].sort((a, b) => a.name.localeCompare(b.name));
+    const exactFileNames = new Set(
+      sorted.filter((entry) => entry.isFile()).map((entry) => entry.name),
+    );
     for (const entry of sorted) {
       if (!entry.name || entry.name.startsWith('.')) continue;
       if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
@@ -713,7 +734,13 @@ const scanUnrecognizedMarkdownFiles = async (
         && mirrorMatch[2] === mirrorMatch[3].slice(0, 7)
         && expectedEntries.has(mirrorMatch[3])
       ) {
-        continue;
+        const canonicalName = `${mirrorMatch[3]}.md`;
+        const isCaseCollision =
+          entry.name !== canonicalName
+          && (caseSensitive || exactFileNames.has(canonicalName));
+        if (!isCaseCollision) {
+          continue;
+        }
       }
 
       const nameDateMatch = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(entry.name);
@@ -896,13 +923,21 @@ export const reconcileJournalLibraryMirror = (
         continue;
       }
 
+      const exactDayFileNames = new Set(
+        dayEntries.filter((entry) => entry.isFile()).map((entry) => entry.name),
+      );
+      const caseSensitive = isCaseSensitiveJournalPlatform();
       for (const dayEntry of dayEntries) {
         if (!dayEntry.isFile()) continue;
         const match = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(dayEntry.name);
         if (!match) continue;
         const fileDate = match[1];
+        const canonicalName = `${fileDate}.md`;
         const isMisplaced = yearEntry.name !== fileDate.slice(0, 4) || monthEntry.name !== fileDate.slice(0, 7);
-        if (!expectedEntries.has(fileDate) || isMisplaced) {
+        const isCaseCollision =
+          dayEntry.name !== canonicalName
+          && (caseSensitive || exactDayFileNames.has(canonicalName));
+        if (!expectedEntries.has(fileDate) || isMisplaced || isCaseCollision) {
           const fullFilePath = path.join(monthDir, dayEntry.name);
           const relPosix = toPosixRelativePath(root, fullFilePath);
           const diskContent = await readDiskTextIfExists(fullFilePath);
@@ -1104,15 +1139,48 @@ export const searchJournalEntries = (
     .slice(0, limit);
 };
 
-const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedTarget = path.resolve(targetPath);
-  const relativePath = path.relative(resolvedRoot, resolvedTarget);
-  return (
-    relativePath === '' ||
-    (relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath))
-  );
+export const getRelativeWithinJournalRoot = (
+  targetPath: string,
+  rootPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null => {
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
+  const resolvedRoot = pathImpl.resolve(rootPath);
+  const resolvedTarget = pathImpl.resolve(targetPath);
+  if (platform === 'win32' || platform === 'darwin') {
+    const rootPrefix = pathImpl.parse(resolvedRoot).root;
+    const targetPrefix = pathImpl.parse(resolvedTarget).root;
+    if (rootPrefix.toLowerCase() !== targetPrefix.toLowerCase()) {
+      return null;
+    }
+    const rootSegments = resolvedRoot.slice(rootPrefix.length).split(pathImpl.sep).filter(Boolean);
+    const targetSegments = resolvedTarget
+      .slice(targetPrefix.length)
+      .split(pathImpl.sep)
+      .filter(Boolean);
+    if (targetSegments.length < rootSegments.length) {
+      return null;
+    }
+    for (let i = 0; i < rootSegments.length; i += 1) {
+      if (targetSegments[i]!.toLowerCase() !== rootSegments[i]!.toLowerCase()) {
+        return null;
+      }
+    }
+    return targetSegments.slice(rootSegments.length).join(pathImpl.sep);
+  }
+  const relativePath = pathImpl.relative(resolvedRoot, resolvedTarget);
+  if (
+    relativePath === '..'
+    || relativePath.startsWith(`..${pathImpl.sep}`)
+    || pathImpl.isAbsolute(relativePath)
+  ) {
+    return null;
+  }
+  return relativePath;
 };
+
+const isPathWithinRoot = (targetPath: string, rootPath: string): boolean =>
+  getRelativeWithinJournalRoot(targetPath, rootPath) !== null;
 
 const findDeepestExistingRealPath = async (
   targetPath: string,
@@ -1141,7 +1209,7 @@ const findDeepestExistingRealPath = async (
           throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
         }
       }
-      if (cursor === normalizedStop) {
+      if (getRelativeWithinJournalRoot(cursor, normalizedStop) === '') {
         return null;
       }
       const parent = path.dirname(cursor);
