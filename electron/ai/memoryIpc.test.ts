@@ -762,4 +762,52 @@ describe('memoryIpc', () => {
       store.close();
     }
   });
+
+  it('accepts expectedDeletedAt: null in ai-memory:restore IPC handler', () => {
+    const store = SqliteStore.open(':memory:');
+    const sqliteDb = store.getDatabase();
+    const repo = createAgentMemoryRepository(sqliteDb);
+    const fixedNow = '2026-12-27T12:00:00.000Z';
+
+    handleMock.mockClear();
+    removeHandlerMock.mockClear();
+    const registered = new Map<string, (...args: unknown[]) => unknown>();
+    handleMock.mockImplementation((channel: string, fn: (...args: unknown[]) => unknown) => {
+      registered.set(channel, fn);
+    });
+
+    setIpcSenderGuardBypassForTests(true);
+    try {
+      const service = setupAIMemory({
+        getSnapshot: () => createEmptyDBData(),
+        getSqliteDatabase: () => sqliteDb,
+        now: () => fixedNow,
+      });
+      const item = repo.addMemoryItem({
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '午后复习',
+        content: '下午两点整理错题',
+        validFrom: fixedNow,
+        actor: 'user',
+      });
+      const softForgot = service.forgetMemoryItem({ id: item.id, soft: true, reason: '测试恢复' });
+      expect(softForgot.ok).toBe(true);
+
+      const restoreHandler = registered.get(AI_MEMORY_IPC_CHANNELS.memoryRestore);
+      expect(restoreHandler).toBeDefined();
+      const restored = restoreHandler!({}, {
+        id: item.id,
+        expectedDeletedAt: null,
+        previousStatus: softForgot.previousStatus,
+        previousInvalidAt: softForgot.previousInvalidAt,
+      }) as { ok: boolean; restored: boolean; error?: string };
+      expect(restored.error).not.toBe('请求参数无效');
+      expect(restored.ok).toBe(true);
+      expect(restored.restored).toBe(true);
+    } finally {
+      resetIpcSenderRegistryForTests();
+      store.close();
+    }
+  });
 });

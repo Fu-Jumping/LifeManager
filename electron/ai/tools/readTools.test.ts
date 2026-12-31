@@ -2263,4 +2263,205 @@ describe('readTools', () => {
       expect(data.total).toBeGreaterThanOrEqual(0);
     }
   });
+
+  it('excludes soft-deleted archived habits, filters deleted-semester courses without dateRange, respects exact-vs-whole-day course exceptions, and matches interval overlap in fallback fulltext search', async () => {
+    const db = buildSampleSnapshot();
+    db.habits = [
+      {
+        id: 'hab-arch-live',
+        title: '旧版晨跑',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: true,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'hab-arch-deleted',
+        title: '已彻底软删的归档习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: true,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-10-02T00:00:00.000Z',
+        deletedAt: '2026-10-02T00:00:00.000Z',
+      },
+    ];
+    db.semesters = [
+      {
+        id: 'sem-deleted',
+        name: '已删除学期',
+        startDate: '2026-09-01',
+        totalWeeks: 16,
+        isCurrent: false,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        deletedAt: '2026-10-01T00:00:00.000Z',
+      },
+      {
+        id: 'sem-active',
+        name: '2026秋季',
+        startDate: '2026-09-07',
+        totalWeeks: 16,
+        isCurrent: true,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    db.courses = [
+      {
+        id: 'course-in-deleted-sem',
+        name: '旧学期线性代数',
+        semesterId: 'sem-deleted',
+        color: '#2563eb',
+        schedule: [{ id: 'sch-del-1', dayOfWeek: 1, startWeek: 1, endWeek: 16, weekType: 'all', startTime: '08:00', endTime: '09:40' }],
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'course-default-sem',
+        name: '高等数学A',
+        semesterId: '',
+        color: '#16a34a',
+        schedule: [{ id: 'sch-act-1', dayOfWeek: 1, startWeek: 1, endWeek: 16, weekType: 'all', startTime: '10:00', endTime: '11:40' }],
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    // 2026-09-07 is Monday week 1; whole-day cancel overridden by exact slot modify keeping same date
+    db.courseExceptions = [
+      {
+        id: 'ex-whole-day-cancel',
+        courseId: 'course-default-sem',
+        originalDate: '2026-09-07',
+        type: 'cancel',
+        createdAt: '2026-09-06T08:00:00.000Z',
+        updatedAt: '2026-09-06T08:00:00.000Z',
+      },
+      {
+        id: 'ex-exact-keep',
+        courseId: 'course-default-sem',
+        originalDate: '2026-09-07',
+        originalStartTime: '10:00',
+        type: 'modify',
+        newDate: '2026-09-07',
+        newStartTime: '10:15',
+        newEndTime: '11:55',
+        createdAt: '2026-09-06T09:00:00.000Z',
+        updatedAt: '2026-09-06T09:00:00.000Z',
+      },
+    ];
+    db.tasks = [
+      ...db.tasks,
+      {
+        id: 'task-span-interval',
+        title: '跨周系统架构精读',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q2',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'range',
+        planDate: '2026-10-01',
+        startDate: '2026-10-01',
+        endDate: '2026-10-20',
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      },
+    ];
+    db.weeklyReviews = [
+      {
+        id: 'wr-span-1',
+        startDate: '2026-10-05',
+        endDate: '2026-10-11',
+        content: '本周深度复盘：系统架构拆解',
+        createdAt: '2026-10-11T10:00:00.000Z',
+        updatedAt: '2026-10-11T10:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    db.reflectionLetters = [
+      {
+        id: 'rl-span-1',
+        weekStart: '2026-10-05',
+        weekEnd: '2026-10-11',
+        generatedAt: '2026-10-11T12:00:00.000Z',
+        observations: [
+          { dimension: 'task', text: '系统架构整理进度稳定', dataStatus: 'sufficient', evidence: [] },
+        ],
+        suggestedAction: { title: '继续巩固系统架构笔记', status: 'suggested' },
+        encouragement: '稳步推进',
+        privacyLevel: 'S1-local',
+        derivedFrom: ['tasks'],
+        createdAt: '2026-10-11T12:00:00.000Z',
+        updatedAt: '2026-10-11T12:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => db, ftsRepo: null }));
+
+    const archivedHabits = await bus.executeToolCall(
+      { id: 'hab-arch-q', name: 'records.query', args: { collection: 'habits', status: 'archived' } },
+      makeContext(),
+    );
+    expect(archivedHabits.kind).toBe('ok');
+    if (archivedHabits.kind === 'ok') {
+      const ids = (archivedHabits.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
+      expect(ids).toEqual(['hab-arch-live']);
+    }
+
+    const coursesNoRange = await bus.executeToolCall(
+      { id: 'course-no-range', name: 'records.query', args: { collection: 'courses' } },
+      makeContext(),
+    );
+    expect(coursesNoRange.kind).toBe('ok');
+    if (coursesNoRange.kind === 'ok') {
+      const ids = (coursesNoRange.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
+      expect(ids).toEqual(['course-default-sem']);
+    }
+
+    const coursesExactOverride = await bus.executeToolCall(
+      {
+        id: 'course-exact-override',
+        name: 'records.query',
+        args: { collection: 'courses', dateRange: { end: '2026-09-07' } },
+      },
+      makeContext(),
+    );
+    expect(coursesExactOverride.kind).toBe('ok');
+    if (coursesExactOverride.kind === 'ok') {
+      const ids = (coursesExactOverride.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
+      expect(ids).toEqual(['course-default-sem']);
+    }
+
+    const intervalSearch = await bus.executeToolCall(
+      {
+        id: 'fts-interval-overlap',
+        name: 'records.search_fulltext',
+        args: {
+          query: '系统架构',
+          startDate: '2026-10-08',
+          endDate: '2026-10-09',
+        },
+      },
+      makeContext(),
+    );
+    expect(intervalSearch.kind).toBe('ok');
+    if (intervalSearch.kind === 'ok') {
+      const results = (intervalSearch.data as { results: Array<{ recordKey: string }> }).results;
+      const recordKeys = results.map((x) => x.recordKey);
+      expect(recordKeys).toContain('task:task-span-interval');
+      expect(recordKeys).toContain('weeklyReview:wr-span-1');
+      expect(recordKeys).toContain('reflectionLetter:rl-span-1');
+    }
+  });
 });

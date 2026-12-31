@@ -5,6 +5,7 @@ import {
   getIsoWeekdayFromDateStr,
   isCourseVisibleInSemester,
   normalizeSemesterTotalWeeks,
+  resolveCourseExceptionsForDate,
   resolveCourseSessionsForDate,
   resolveSemesterForDate,
 } from '../../../src/shared/courseScheduleProjection';
@@ -13,6 +14,7 @@ export {
   DEFAULT_SEMESTER_TOTAL_WEEKS,
   isCourseVisibleInSemester,
   normalizeSemesterTotalWeeks,
+  resolveCourseExceptionsForDate,
   resolveSemesterForDate,
 };
 

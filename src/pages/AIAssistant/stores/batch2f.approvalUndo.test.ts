@@ -940,4 +940,56 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     expect(openInspector).not.toHaveBeenCalled();
     expect(enqueueUndoableActions).not.toHaveBeenCalled();
   });
+
+  it('guards cross-session undo completion against stale context writes and reports owner undo busy state', async () => {
+    const { isOwnerUndoBusy } = await import('./aiSessionBusyRegistry');
+    const exec1 = makeExecution('exec-cross-undo', '2026-12-28T10:00:00.000Z', '跨会话撤销');
+    let resolveUndo!: (val: { ok: boolean; message: string }) => void;
+    mocks.undoAgentActionViaBridge.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUndo = resolve;
+      }),
+    );
+
+    const onExecutionUndone = vi.fn();
+    const onWriteFeedback = vi.fn();
+    const onMemoryChanged = vi.fn();
+    const onSurfaceSync = vi.fn();
+
+    const { result, rerender } = renderHook(
+      ({ sessionId }: { sessionId: string }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-cross-undo',
+          activeSessionId: sessionId,
+          incognito: false,
+          isSurfaceActive: true,
+          sessionExecutions: [exec1],
+          findExecutionById: (id) => (id === exec1.id ? exec1 : undefined),
+          onExecutionUndone,
+          onWriteFeedback,
+          onMemoryChanged,
+          onSurfaceSync,
+        }),
+      { initialProps: { sessionId: 'session-a' } },
+    );
+
+    let undoPromise!: Promise<unknown>;
+    act(() => {
+      undoPromise = result.current.handleUndoExecution(exec1.id);
+    });
+    expect(isOwnerUndoBusy('owner-cross-undo')).toBe(true);
+
+    // Switch session while undo IPC is still in flight
+    rerender({ sessionId: 'session-b' });
+
+    await act(async () => {
+      resolveUndo({ ok: true, message: '已撤销' });
+      await undoPromise;
+    });
+
+    expect(isOwnerUndoBusy('owner-cross-undo')).toBe(false);
+    // Must not overwrite Session B's state or toast stale Session A undo feedback
+    expect(onExecutionUndone).not.toHaveBeenCalled();
+    expect(onWriteFeedback).not.toHaveBeenCalled();
+  });
 });

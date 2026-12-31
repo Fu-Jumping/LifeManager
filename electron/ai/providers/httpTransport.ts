@@ -133,13 +133,16 @@ const sanitizeProviderHttpError = (
 
 /**
  * 读取并解析 provider HTTP 错误响应，强制对 apiKey 与敏感凭据做脱敏截断。
+ * 传入 `options.signal` / `options.externalSignal` 时，在错误体读取阶段同样受超时与取消信号约束，
+ * 避免服务端返回非 2xx 响应头后挂起响应体导致请求永久卡死。
  */
 export const parseErrorMessage = async (
   response: Response,
   apiKey: string | null | undefined,
+  options?: ReadBoundedJsonBodyOptions,
 ): Promise<string> => {
   try {
-    const raw = await readBoundedText(response, MAX_PROVIDER_ERROR_BYTES);
+    const raw = await readBoundedTextWithAbort(response, MAX_PROVIDER_ERROR_BYTES, options);
     try {
       const data = JSON.parse(raw) as {
         error?: { message?: string };
@@ -154,7 +157,16 @@ export const parseErrorMessage = async (
     } catch {
       return formatSafeErrorSnippet(raw || response.statusText || 'Unknown provider error', [apiKey]);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ProviderRunCancelledError || options?.externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
+    if (
+      options?.signal?.aborted
+      || (error instanceof Error && (error.message === 'timeout' || error.name === 'TimeoutError' || error.name === 'AbortError'))
+    ) {
+      throw new Error('timeout');
+    }
     return formatSafeErrorSnippet(response.statusText || 'Unknown provider error', [apiKey]);
   }
 };
@@ -841,38 +853,16 @@ export const postJsonWithStreamSupport = async (
 
 /* ---------- 非流式与单遍流式响应体读取 ---------- */
 
-export const readBoundedBody = async (
-  response: Response,
-  externalSignal?: AbortSignal,
-  maxBytes = MAX_PROVIDER_RESPONSE_BYTES,
-): Promise<string> => {
-  throwIfRunCancelled(externalSignal);
-  let text: string;
-  try {
-    text = await readBoundedText(response, maxBytes);
-  } catch (error) {
-    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-    throw error;
-  }
-  throwIfRunCancelled(externalSignal);
-  return text;
-};
-
 export interface ReadBoundedJsonBodyOptions {
   signal?: AbortSignal;
   externalSignal?: AbortSignal;
 }
 
-export const readBoundedJsonBody = async (
+export const readBoundedTextWithAbort = async (
   response: Response,
   maxBytes = MAX_PROVIDER_RESPONSE_BYTES,
   options?: ReadBoundedJsonBodyOptions,
-): Promise<unknown> => {
+): Promise<string> => {
   const externalSignal = options?.externalSignal;
   const signal = options?.signal;
   throwIfRunCancelled(externalSignal);
@@ -930,6 +920,23 @@ export const readBoundedJsonBody = async (
   }
 
   throwIfRunCancelled(externalSignal);
+  return raw;
+};
+
+export const readBoundedBody = async (
+  response: Response,
+  externalSignal?: AbortSignal,
+  maxBytes = MAX_PROVIDER_RESPONSE_BYTES,
+  signal?: AbortSignal,
+): Promise<string> =>
+  readBoundedTextWithAbort(response, maxBytes, { signal, externalSignal });
+
+export const readBoundedJsonBody = async (
+  response: Response,
+  maxBytes = MAX_PROVIDER_RESPONSE_BYTES,
+  options?: ReadBoundedJsonBodyOptions,
+): Promise<unknown> => {
+  const raw = await readBoundedTextWithAbort(response, maxBytes, options);
   try {
     return JSON.parse(raw) as unknown;
   } catch {

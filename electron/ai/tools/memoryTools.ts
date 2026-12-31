@@ -24,6 +24,7 @@ import {
   runWithMemoryConsolidationLock,
   type ConsolidateOfflineMemoriesInput,
 } from '../memory/sleepTimeConsolidator';
+import { isAttachedRefsBlockedByPermissions } from '../../../src/shared/ai/permissionGuards';
 import {
   formatProfileFieldLabel,
   formatVersionConflictMessage,
@@ -743,7 +744,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         };
       }
 
-      const dbData = deps.getSnapshot?.();
+      const snapshot = deps.getSnapshot?.();
+      const dbData = isAttachedRefsBlockedByPermissions(snapshot?.settings?.ai)
+        ? undefined
+        : snapshot;
       const commitments = listSoftCommitmentSummaries({
         memoryRepo: deps.memoryRepo,
         dbData,

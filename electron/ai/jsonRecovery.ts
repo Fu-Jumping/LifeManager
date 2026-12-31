@@ -211,6 +211,46 @@ const startsLikeJsonArrayValue = (text: string, openIndex: number): boolean => {
   return false;
 };
 
+const startsLikeJsonQuotedArrayElement = (text: string, openIndex: number): boolean => {
+  if (text[openIndex] !== '[' || text[openIndex + 1] !== '"') {
+    return false;
+  }
+  let idx = openIndex + 2;
+  let scanned = 0;
+  let escaped = false;
+  while (idx < text.length && scanned < MAX_JSON_KEY_SCAN_CHARS) {
+    const ch = text[idx];
+    if (escaped) {
+      escaped = false;
+      idx += 1;
+      scanned += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      idx += 1;
+      scanned += 1;
+      continue;
+    }
+    if (ch === '"') {
+      idx += 1;
+      while (
+        idx < text.length
+        && (text[idx] === ' ' || text[idx] === '\t' || text[idx] === '\r' || text[idx] === '\n')
+      ) {
+        idx += 1;
+      }
+      return idx < text.length && (text[idx] === ',' || text[idx] === ']');
+    }
+    if (ch === '\n' || ch === '\r') {
+      return false;
+    }
+    idx += 1;
+    scanned += 1;
+  }
+  return false;
+};
+
 const isJsonRootOpener = (
   text: string,
   entry: { opener: '{' | '['; start: number },
@@ -307,13 +347,19 @@ const scanBalancedJsonSpans = (
     }
 
     if (char === '{' || char === '[') {
-      // 说明文本里被引起来的单个符号字面量（如 `不要输出 "[" 符号`）不是 JSON 根，直接跳过。
+      // 说明文本里被引起来的单个符号字面量（如 `不要输出 "[" 符号`）不是 JSON 根，直接跳过；
+      // 若紧邻引号内实际是完整 JSON 对象/数组开头（如 `输出："{"ok":true}"` 或 `json="["a","b"]"`），则不可跳过。
       if (
         stack.length === 0
         && index > safeFrom
         && index + 1 < text.length
         && text[index - 1] === '"'
         && text[index + 1] === '"'
+        && (
+          char === '{'
+            ? !startsLikeJsonObjectMember(text, index)
+            : !startsLikeJsonQuotedArrayElement(text, index)
+        )
       ) {
         index += 1;
         continue;

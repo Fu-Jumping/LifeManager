@@ -84,4 +84,45 @@ describe('secretStatusUtils', () => {
     };
     expect(resolveSecretStatusForProvider(legacy, 'deepseek')).toEqual(legacy);
   });
+
+  it('drops stale top-level maskedHint/confirmedEndpoint/decryptFailed when clearing the active preset and normalizes preset key casing', () => {
+    const prevWithMetadata: AISecretStatusSnapshot = {
+      ...baseMultiPresetStatus,
+      maskedHint: 'sk-ds****99',
+      decryptFailed: true,
+      presetStatuses: {
+        ...baseMultiPresetStatus.presetStatuses,
+        deepseek: {
+          ...baseMultiPresetStatus.presetStatuses!.deepseek,
+          maskedHint: 'sk-ds****99',
+          decryptFailed: true,
+        },
+      },
+    };
+
+    const merged = mergeAISecretStatusEvent(
+      prevWithMetadata,
+      {
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 3,
+        targetProviderPreset: 'DeepSeek' as AISecretStatusSnapshot['targetProviderPreset'],
+      },
+      'deepseek',
+    );
+
+    expect(merged.status.hasKey).toBe(false);
+    expect(merged.status.maskedHint).toBeUndefined();
+    expect(merged.status.confirmedEndpoint).toBeUndefined();
+    expect(merged.status.decryptFailed).toBeUndefined();
+    expect(resolveSecretStatusForProvider(merged.status, 'DeepSeek' as never)).toMatchObject({
+      hasKey: false,
+      secretVersion: 3,
+    });
+    expect(resolveSecretStatusForProvider(merged.status, 'OpenAI' as never)).toMatchObject({
+      hasKey: true,
+      secretVersion: 1,
+    });
+  });
 });

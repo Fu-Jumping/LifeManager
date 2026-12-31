@@ -202,13 +202,16 @@ const resolveStoredExpectedVersions = (
   if (Array.isArray(fromDeps)) {
     return fromDeps;
   }
+  const fromPending =
+    pendingByKey.get(idempotencyKey)
+    ?? (toolCallId.length > 0 ? pendingByCall.get(`${ctx.runId}:${toolCallId}`) : undefined);
+  if (Array.isArray(fromPending)) {
+    return fromPending;
+  }
   if (Array.isArray(args.expectedVersions)) {
     return args.expectedVersions as AgentExpectedVersion[];
   }
-  return (
-    pendingByKey.get(idempotencyKey)
-    ?? (toolCallId.length > 0 ? pendingByCall.get(`${ctx.runId}:${toolCallId}`) : undefined)
-  );
+  return undefined;
 };
 
 const detectTargetSwap = (

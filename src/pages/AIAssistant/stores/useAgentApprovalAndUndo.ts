@@ -944,6 +944,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     }
 
     // A-FE-08: 在 await 前捕获发起作用域与持久化判定，防止撤销在途切换无痕导致丢失 undoneAt 落盘与同步。
+    const expectedContextGen = locksRef.current.contextGeneration;
     const originIncognito = Boolean(cur.options.incognito);
     const originPersisted =
       !originIncognito
@@ -969,6 +970,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         summary: execution.resultSummary,
       });
       if (!undoRes.ok && undoRes.conflict) {
+        if (locksRef.current.contextGeneration !== expectedContextGen) {
+          return 'conflict';
+        }
         const rawConflictMessage = undoRes.conflictMessage || undoRes.message || '';
         const sanitizedConflictMessage = rawConflictMessage.trim()
           ? toUserFriendlyErrorMessage(
@@ -1019,26 +1023,30 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
           latestRef.current.options.onPersistUndoneExecutionFailed?.(undone);
         }
       }
-      if (recordSyncFailed) {
-        latestRef.current.options.onWriteFeedback({
-          type: 'error',
-          text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
-        });
-      } else {
-        const successText = undoRes.message?.trim()
-          ? toUserFriendlyErrorMessage(redactSensitiveText(undoRes.message), '已撤销该动作')
-          : '已撤销该动作';
-        latestRef.current.options.onWriteFeedback({
-          type: 'success',
-          text: successText,
-        });
+      if (locksRef.current.contextGeneration === expectedContextGen) {
+        if (recordSyncFailed) {
+          latestRef.current.options.onWriteFeedback({
+            type: 'error',
+            text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
+          });
+        } else {
+          const successText = undoRes.message?.trim()
+            ? toUserFriendlyErrorMessage(redactSensitiveText(undoRes.message), '已撤销该动作')
+            : '已撤销该动作';
+          latestRef.current.options.onWriteFeedback({
+            type: 'success',
+            text: successText,
+          });
+        }
       }
       return 'undone';
     } catch (error) {
-      latestRef.current.options.onWriteFeedback({
-        type: 'error',
-        text: toUserFriendlyErrorMessage(error, '撤销失败'),
-      });
+      if (locksRef.current.contextGeneration === expectedContextGen) {
+        latestRef.current.options.onWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(error, '撤销失败'),
+        });
+      }
       return 'failed';
     } finally {
       if (!opts.withinBatch && turnKey) {
@@ -1367,12 +1375,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       if (handedOffToBatch) {
         locksRef.current.batchUndoing = false;
       }
-      const errText = toUserFriendlyErrorMessage(error, '撤销失败');
-      dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: false, errorMessage: errText });
-      latestRef.current.options.onWriteFeedback({
-        type: 'error',
-        text: errText,
-      });
+      if (locksRef.current.contextGeneration === expectedContextGen) {
+        const errText = toUserFriendlyErrorMessage(error, '撤销失败');
+        dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: false, errorMessage: errText });
+        latestRef.current.options.onWriteFeedback({
+          type: 'error',
+          text: errText,
+        });
+      }
     } finally {
       if (!releasedSelfLock) {
         if (turnKey) {

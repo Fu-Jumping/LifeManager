@@ -68,7 +68,8 @@ const ExternalMarkdownImage = ({
   alt: string;
   title?: string;
 }) => {
-  const [loaded, setLoaded] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const loaded = loadedSrc === src;
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -80,13 +81,13 @@ const ExternalMarkdownImage = ({
     const handleNativeClick = (event: MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      setLoaded(true);
+      setLoadedSrc(src);
     };
     el.addEventListener('click', handleNativeClick);
     return () => {
       el.removeEventListener('click', handleNativeClick);
     };
-  }, [loaded]);
+  }, [loaded, src]);
 
   if (loaded) {
     return (

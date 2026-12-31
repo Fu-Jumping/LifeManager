@@ -197,5 +197,10 @@ describe('jsonRecovery', () => {
     expect(
       parseJsonObjectLenient('说明：{例如 "未闭合}，真实输出：{"msg": "say \\"hi\\""}'),
     ).toEqual({ msg: 'say "hi"' });
+
+    // Round 2 re-audit: valid JSON immediately preceded by ASCII quote must not be skipped
+    expect(parseJsonObjectLenient('输出："{"ok":true}"')).toEqual({ ok: true });
+    expect(parseJsonObjectLenient('请参考"{"title":"复盘"}"')).toEqual({ title: '复盘' });
+    expect(parseJsonLenient('json="["a","b"]"')).toEqual(['a', 'b']);
   });
 });

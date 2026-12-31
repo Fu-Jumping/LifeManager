@@ -616,4 +616,46 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
       clearLocalRefCatalogCache();
     }
   });
+
+  it('dismisses ChatInfoBar popover on focus transition to external controls and sets tabIndex=-1 on AtRefPopover options', async () => {
+    const reads = [
+      {
+        toolName: 'records.query',
+        label: '查询本地记录',
+        summary: '读取 2 条任务',
+        count: 1,
+      },
+    ];
+    render(
+      <div>
+        <ChatInfoBar contextReads={reads} />
+        <button type="button" data-testid="external-focus-target">外部按钮</button>
+        <ComposerBar
+          {...makeComposerProps({
+            attachedRefs: [],
+            onAttachedRefsChange: vi.fn(),
+            logicalToday: '2026-12-27',
+          })}
+        />
+      </div>,
+    );
+
+    const ctxTrigger = screen.getByTestId('ai-ctx-trigger');
+    fireEvent.click(ctxTrigger);
+    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
+
+    // Moving focus outside ChatInfoBar must close the popover so it cannot coexist with composer popovers
+    const externalBtn = screen.getByTestId('external-focus-target');
+    fireEvent.focusIn(externalBtn);
+    expect(screen.queryByTestId('ai-context-pop')).toBeNull();
+
+    // AtRefPopover options keep tabIndex=-1 so search input retains keyboard focus and active index stays clamped
+    fireEvent.click(screen.getByTestId('ai-composer-at-trigger'));
+    await waitFor(() => {
+      expect(screen.getAllByRole('option').length).toBeGreaterThan(0);
+    });
+    for (const opt of screen.getAllByRole('option')) {
+      expect(opt).toHaveAttribute('tabindex', '-1');
+    }
+  });
 });

@@ -2060,4 +2060,25 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     );
     expect(dirResumed).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
   });
+
+  it('handles case-insensitive root containment on macOS (darwin) and Windows in notesSecurity helpers', async () => {
+    const {
+      assertRealRelativePathSafe,
+      isWithinRealRoot,
+    } = await import('./notes/notesSecurity');
+
+    expect(isWithinRealRoot('/Users/Alice/Documents/Notes/daily.md', '/users/alice/documents/notes', 'darwin')).toBe(true);
+    expect(isWithinRealRoot('/Users/Alice/Documents/Notes/daily.md', '/users/alice/documents/notes', 'linux')).toBe(false);
+    expect(isWithinRealRoot('C:\\Users\\Alice\\Notes\\daily.md', 'c:\\users\\alice\\notes', 'win32')).toBe(true);
+
+    expect(
+      assertRealRelativePathSafe('/users/alice/documents/notes', '/Users/Alice/Documents/Notes/sub/a.md', 'darwin'),
+    ).toEqual({ ok: true });
+    expect(
+      assertRealRelativePathSafe('/users/alice/documents/notes', '/Users/Alice/Documents/Notes/.lifemanager/trash/a.md', 'darwin'),
+    ).toMatchObject({ ok: false });
+    expect(
+      assertRealRelativePathSafe('/users/alice/documents/notes', '/Users/Alice/Documents/Other/a.md', 'darwin'),
+    ).toMatchObject({ ok: false });
+  });
 });

@@ -591,4 +591,33 @@ describe('ChatMermaidBlock', () => {
     expect(styleText).not.toMatch(/image-set/i);
     expect(styleText).not.toMatch(/#m3\s*\+/);
   });
+
+  it('drops CSS Nesting scope escapes (& + div / body:has(&)) and leading sibling combinators (+ div / ~ *) while keeping safe declarations', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="m4">',
+        '<style>',
+        '#m4 { fill: #222; & + div { display: none; } body:has(&) { opacity: 0; } stroke: #333; }',
+        '+ div { display: none; }',
+        '~ * { visibility: hidden; }',
+        '.safe-label { fill: #444; }',
+        '</style>',
+        '<rect class="safe-label" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+    });
+    render(<ChatMermaidBlock source={'graph TD\nA-->D'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const styleText = document.querySelector('.aiwb-mermaid__canvas style')?.textContent ?? '';
+    expect(styleText).toContain('fill: #222');
+    expect(styleText).toContain('stroke: #333');
+    expect(styleText).toContain('#m4 .safe-label');
+    expect(styleText).not.toContain('& + div');
+    expect(styleText).not.toContain('body:has(&)');
+    expect(styleText).not.toMatch(/#m4\s*[+~]/);
+    expect(styleText).not.toContain('display: none');
+    expect(styleText).not.toContain('visibility: hidden');
+  });
 });

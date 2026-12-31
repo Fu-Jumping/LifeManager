@@ -34,7 +34,12 @@ vi.mock('../../../repositories/aiChatRepository', () => ({
   },
 }));
 
-import { useAgentTurnRunner } from './useAgentTurnRunner';
+import {
+  RUN_HANG_WATCHDOG_TIMEOUT_MS,
+  useAgentTurnRunner,
+} from './useAgentTurnRunner';
+import { acquireSessionUndoBusyLock } from './aiSessionBusyRegistry';
+import type { AIChatMessage } from '../../../types/ai';
 
 const makeStubSettings = (): AppSettings => ({
   ai: {
@@ -291,5 +296,139 @@ describe('useAgentTurnRunner — TM-24 activeViewContext.selectedDate gating', (
       logicalToday: '2026-12-22',
     });
     expect(rolledInput.activeViewContext?.selectedDate).toBeUndefined();
+  });
+
+  it('settles the streaming placeholder on run watchdog timeout and reports owner-level undo busy in isBusy()', async () => {
+    mocks.runAgentTurnThroughBridge.mockReset();
+    mocks.runAgentTurnThroughBridge.mockImplementation(() => new Promise(() => {
+      // Simulate hung bridge that never resolves
+    }));
+
+    let messages: AIChatMessage[] = [];
+    const chatSession = {
+      id: 'incognito-watchdog-session',
+      title: '测试超时会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-22',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'deepseek-chat',
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-22T10:00:00.000Z',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      archivedAt: null,
+    };
+
+    const sessionStoreStub = {
+      chatSession,
+      activeSession: null,
+      messages,
+      executions: [],
+      persistedExecutions: [],
+      clarifications: [],
+      composerText: '测试超时',
+      activeQuickMode: null,
+      activeChatModel: 'deepseek-chat',
+      chatRuntimeSettings: chatSession.runtimeSettings,
+      chatToolState: chatSession.toolState,
+      chatTopicKey: 'source:ai-assistant',
+      incognito: true,
+      activeEntryContext: null,
+      effectiveActiveDate: '2026-12-22',
+      getSnapshot: () => ({
+        state: {
+          activeSession: null,
+          messages,
+          executions: [],
+          persistedExecutions: [],
+          clarifications: [],
+          composerText: '测试超时',
+          activeQuickMode: null,
+          chatToolState: chatSession.toolState,
+          incognito: true,
+        },
+        chatSession,
+        activeEntryContext: null,
+        effectiveActiveDate: '2026-12-22',
+        chatTopicKey: 'source:ai-assistant',
+        chatRuntimeSettings: chatSession.runtimeSettings,
+        activeChatModel: 'deepseek-chat',
+        options: {
+          dayStartHour: 4,
+          logicalToday: '2026-12-22',
+        },
+      }),
+      setComposerText: vi.fn(),
+      clearSentComposerDraft: vi.fn(),
+      updateMessages: vi.fn((updater: (prev: AIChatMessage[]) => AIChatMessage[]) => {
+        messages = updater(messages);
+      }),
+      patchMessage: vi.fn((id: string, updater: (prev: AIChatMessage) => AIChatMessage) => {
+        messages = messages.map((m) => (m.id === id ? updater(m) : m));
+      }),
+      prependExecutions: vi.fn(),
+      applyClarifications: vi.fn(),
+      persistSessionPatch: vi.fn(async () => chatSession),
+      emitSurfaceSync: vi.fn(),
+      markSyncTriggeredThisTurn: vi.fn(),
+      runSerializedSessionWrite: vi.fn(async (_sid: string, fn: () => Promise<unknown>) => fn()),
+      isSessionDeletingOrDeleted: () => false,
+    } as unknown as AIChatSessionStore;
+
+    const approvalStoreStub = {
+      pendingRuns: [],
+      pendingApprovalDraftsByRunId: {},
+      setPendingRuns: vi.fn(),
+      upsertPendingRun: vi.fn(),
+      removePendingRun: vi.fn(),
+      clearRunConflict: vi.fn(),
+      clearRunDraft: vi.fn(),
+      enqueueUndoableActions: vi.fn(),
+      resetTransientState: vi.fn(),
+    } as unknown as AgentApprovalAndUndoStore;
+
+    const onWriteFeedback = vi.fn();
+    const { result, unmount } = renderHook(() => useAgentTurnRunner({
+      ownerId: 'owner-watchdog-test',
+      sessionStore: sessionStoreStub,
+      approvalStore: approvalStoreStub,
+      settings: makeStubSettings(),
+      secretStatus: makeStubSecretStatus(),
+      providerPresetId: 'deepseek',
+      normalizedBaseUrl: 'https://api.deepseek.com',
+      streamingEnabled: true,
+      onWriteFeedback,
+    }));
+
+    // Owner-level cross-session undo lock must surface through isBusy()
+    const releaseUndoLock = acquireSessionUndoBusyLock('other-history-session', 'owner-watchdog-test');
+    expect(result.current.isBusy()).toBe(true);
+    releaseUndoLock();
+    expect(result.current.isBusy()).toBe(false);
+
+    act(() => {
+      void result.current.sendMessage('测试超时');
+    });
+    expect(messages.some((m) => m.role === 'assistant' && m.status === 'streaming')).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(RUN_HANG_WATCHDOG_TIMEOUT_MS + 10);
+    });
+
+    expect(result.current.chatBusy).toBe(false);
+    expect(messages.some((m) => m.status === 'streaming')).toBe(false);
+    const settledAssistant = messages.find((m) => m.role === 'assistant');
+    expect(settledAssistant?.status).toBe('failed');
+    expect(settledAssistant?.text).toContain('超时');
+    unmount();
   });
 });

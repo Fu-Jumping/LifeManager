@@ -2125,5 +2125,29 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
     } as unknown as Response;
     await expect(readBoundedJsonBody(oversizedHeaderRes, 128)).rejects.toThrow('过大');
     expect(cancelMock).toHaveBeenCalledTimes(1);
+
+    // Non-2xx stalled error body must also honor timeoutMs and external cancel
+    const stalledErrorProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+        status: 502,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+    await expect(stalledErrorProvider.listModels({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-ds',
+      timeoutMs: 30,
+    })).rejects.toThrow('timeout');
+
+    const errorCancelController = new AbortController();
+    setTimeout(() => errorCancelController.abort(), 20);
+    await expect(stalledErrorProvider.listModels({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      signal: errorCancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
   });
 });

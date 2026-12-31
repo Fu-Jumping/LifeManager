@@ -17,15 +17,19 @@ const stripStatusEnvelope = (
   return rest;
 };
 
+const normalizePresetKey = (value: string | undefined): string | undefined => {
+  const normalized = value?.trim().toLowerCase();
+  return normalized || undefined;
+};
+
 export const resolveSecretStatusTargetPreset = (
   status: AISecretStatusSnapshot | null | undefined,
 ): string | undefined => {
-  const explicit = status?.targetProviderPreset?.trim();
+  const explicit = normalizePresetKey(status?.targetProviderPreset);
   if (explicit) {
     return explicit;
   }
-  const bound = status?.confirmedEndpoint?.providerPreset?.trim();
-  return bound || undefined;
+  return normalizePresetKey(status?.confirmedEndpoint?.providerPreset);
 };
 
 export const mergeAISecretStatusEvent = (
@@ -40,10 +44,15 @@ export const mergeAISecretStatusEvent = (
   const cleanIncoming = stripStatusEnvelope(incoming);
 
   if (targetPreset) {
-    const nextPresetStatuses: Record<string, AISecretStatusSnapshot> = prev?.presetStatuses
-      ? { ...prev.presetStatuses }
-      : {};
-    if (!prev?.presetStatuses) {
+    const nextPresetStatuses: Record<string, AISecretStatusSnapshot> = {};
+    if (prev?.presetStatuses) {
+      for (const [key, value] of Object.entries(prev.presetStatuses)) {
+        const normalizedKey = normalizePresetKey(key);
+        if (normalizedKey) {
+          nextPresetStatuses[normalizedKey] = value;
+        }
+      }
+    } else {
       const prevBoundPreset = resolveSecretStatusTargetPreset(prev);
       if (prev && prevBoundPreset && prevBoundPreset !== targetPreset) {
         nextPresetStatuses[prevBoundPreset] = stripStatusEnvelope(prev);
@@ -65,11 +74,16 @@ export const mergeAISecretStatusEvent = (
     const prevBoundPreset = resolveSecretStatusTargetPreset(prev);
     const shouldUpdateTopLevel = prevBoundPreset === targetPreset;
     return {
-      status: {
-        ...prev,
-        ...(shouldUpdateTopLevel ? cleanIncoming : {}),
-        presetStatuses: nextPresetStatuses,
-      },
+      status: shouldUpdateTopLevel
+        ? {
+            ...cleanIncoming,
+            ...(prev.targetProviderPreset ? { targetProviderPreset: targetPreset } : {}),
+            presetStatuses: nextPresetStatuses,
+          }
+        : {
+            ...prev,
+            presetStatuses: nextPresetStatuses,
+          },
       needsRefresh: false,
     };
   }
@@ -88,13 +102,16 @@ export const resolveSecretStatusForProvider = (
   if (!status) {
     return null;
   }
-  const normalizedPreset = providerPresetId.trim();
-  if (
-    normalizedPreset
-    && status.presetStatuses
-    && Object.prototype.hasOwnProperty.call(status.presetStatuses, normalizedPreset)
-  ) {
-    return status.presetStatuses[normalizedPreset]!;
+  const normalizedPreset = normalizePresetKey(providerPresetId);
+  if (normalizedPreset && status.presetStatuses) {
+    if (Object.prototype.hasOwnProperty.call(status.presetStatuses, normalizedPreset)) {
+      return status.presetStatuses[normalizedPreset]!;
+    }
+    for (const [key, value] of Object.entries(status.presetStatuses)) {
+      if (normalizePresetKey(key) === normalizedPreset) {
+        return value;
+      }
+    }
   }
 
   if (normalizedPreset) {

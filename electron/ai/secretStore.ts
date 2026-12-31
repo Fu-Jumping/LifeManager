@@ -620,9 +620,39 @@ export const createAiSecretStore = (deps: {
     const normalizedPreset = normalizeProviderPresetKey(providerPreset);
     if (normalizedPreset) {
       const presetSlot = getOrCreatePresetSlot(normalizedPreset);
+      const presetHadIndependentPresence = slotHasAnyPresence(presetSlot);
+      const preClearVersion = getCurrentSecretVersion(resolveSlotForRead(normalizedPreset));
+      const legacyBinding = readConfirmedEndpoint(legacyKeySlot);
+      const legacyExplicitlyBoundToPreset =
+        Boolean(legacyBinding)
+        && normalizeProviderPresetKey(legacyBinding?.providerPreset) === normalizedPreset;
+      const shouldAlsoClearLegacy =
+        isLegacyCompatibleWithPreset(normalizedPreset)
+        && (legacyExplicitlyBoundToPreset || !presetHadIndependentPresence);
+
       const cleared = clearValue(presetSlot);
-      if (isLegacyCompatibleWithPreset(normalizedPreset)) {
-        clearValue(legacyKeySlot);
+      let nextVersion = cleared.secretVersion;
+      if (shouldAlsoClearLegacy) {
+        const legacyCleared = clearValue(legacyKeySlot);
+        nextVersion = Math.max(
+          nextVersion,
+          getNextSecretVersion(preClearVersion),
+          legacyCleared.secretVersion,
+        );
+      }
+      if (nextVersion > cleared.secretVersion) {
+        presetSlot.sessionVersion = nextVersion;
+        if (cleared.storageMode === 'safe-storage') {
+          try {
+            persistentStore?.set(presetSlot.versionKey, nextVersion);
+          } catch {
+            // Ignore version persistence failure while keeping monotonic sessionVersion.
+          }
+        }
+        return {
+          ...cleared,
+          secretVersion: nextVersion,
+        };
       }
       return cleared;
     }

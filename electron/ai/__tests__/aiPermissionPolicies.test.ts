@@ -363,4 +363,153 @@ describe('Wave 0 AI permission policies (A-18) and @ref tail context (A-19)', ()
     expect(captured[0]!.userMessage).toContain('高数期末复习');
     expect(captured[0]!.userMessage).toContain('多元微积分和级数收敛');
   });
+
+  it('prefers stored pending expectedVersions over untrusted args.expectedVersions on Tier B resume', async () => {
+    let db = makeBaseDB();
+    db.tasks = [
+      {
+        id: 'task-occ-1',
+        title: '原始标题',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q1',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single',
+        planDate: '2026-12-27',
+        startDate: '2026-12-27',
+        createdAt: '2026-12-27T08:00:00.000Z',
+        updatedAt: '2026-12-27T08:00:00.000Z',
+      },
+    ];
+    const factory = createDbWriteToolFactory({
+      getSnapshot: () => db,
+      mutateDB: async (mutator) => {
+        const draft = structuredClone(db);
+        const res = mutator(draft);
+        db = draft;
+        return res.result;
+      },
+    });
+    const renameTool = factory.buildWriteTool({
+      name: 'task.rename_test',
+      description: 'rename task',
+      label: '重命名任务',
+      defaultRiskTier: 'tier_b',
+      parameters: { type: 'object', properties: { taskId: { type: 'string' }, title: { type: 'string' } } },
+      validateArgs: (args) => ({ ok: true, normalized: args }),
+      prepare: (args, snapshot) => {
+        const target = snapshot.tasks.find((t) => t.id === args.taskId);
+        if (!target) {
+          return { ok: false, code: 'not_found', message: 'not found' };
+        }
+        return {
+          ok: true,
+          plan: {
+            versionRefs: [{ collection: 'tasks', entityId: target.id }],
+            label: '重命名任务',
+            summary: String(args.title ?? ''),
+            mutate: (draft) => {
+              const t = draft.tasks.find((x) => x.id === args.taskId);
+              if (t) {
+                t.title = String(args.title ?? t.title);
+                t.updatedAt = '2026-12-27T11:00:00.000Z';
+              }
+              return { changedKeys: ['tasks'], data: { ok: true }, summary: 'ok', mutatedCollections: ['tasks'] };
+            },
+          },
+        };
+      },
+    });
+
+    const pending = await renameTool.execute(
+      { taskId: 'task-occ-1', title: '新标题' },
+      makeCtx({ currentToolCallId: 'call-occ-1' }),
+    );
+    expect(pending.kind).toBe('needs_approval');
+
+    // Simulate concurrent user edit after pause
+    db = {
+      ...db,
+      tasks: db.tasks.map((t) => (t.id === 'task-occ-1' ? { ...t, updatedAt: '2026-12-27T09:30:00.000Z' } : t)),
+    };
+
+    // Even if spoofed args.expectedVersions matches the NEW updatedAt, stored pending expectedVersions MUST win and block with version_conflict
+    const resumed = await renameTool.execute(
+      {
+        taskId: 'task-occ-1',
+        title: '新标题',
+        expectedVersions: [{ collection: 'tasks', entityId: 'task-occ-1', expectedUpdatedAt: '2026-12-27T09:30:00.000Z' }],
+      },
+      makeCtx({
+        currentToolCallId: 'call-occ-1',
+        approvedToolCallIds: new Set(['call-occ-1']),
+      }),
+    );
+    expect(resumed).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+  });
+
+  it('suppresses soft-commitment DB journal/weeklyReview scanning when allowLocalRecordsRead=false or outboundPolicy=local-only', async () => {
+    for (const aiPatch of [
+      { allowLocalRecordsRead: false, outboundPolicy: 'query-only' as const },
+      { allowLocalRecordsRead: true, outboundPolicy: 'local-only' as const },
+    ]) {
+      const db = makeBaseDB(aiPatch);
+      db.journals = {
+        '2026-12-26': {
+          date: '2026-12-26',
+          lifeLog: '这周尝试每天晚上十点半关掉手机，绝密个人日志文本',
+          updatedAt: '2026-12-26T22:00:00.000Z',
+        },
+      };
+      db.weeklyReviews = [
+        {
+          id: 'wr-priv-1',
+          startDate: '2026-12-21',
+          endDate: '2026-12-27',
+          content: '下周准备早睡早起，绝密周总结内容',
+          createdAt: '2026-12-27T08:00:00.000Z',
+          updatedAt: '2026-12-27T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ];
+
+      const capturedUsers: string[] = [];
+      const registry = createProviderRegistry();
+      const adapter = registry.get('openai-compatible');
+      vi.spyOn(adapter, 'runAgentStep').mockImplementation(async (params) => {
+        const lastUser = [...params.messages].reverse().find((m) => m.role === 'user');
+        capturedUsers.push(lastUser && 'content' in lastUser ? String(lastUser.content) : '');
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          finishReason: 'stop',
+          text: '收到。',
+          toolCalls: [],
+        };
+      });
+
+      const service = createAIAgentService({
+        getSnapshot: () => db,
+        mutateDB: async (mutator) => mutator(db).result,
+        getSqliteDatabase: () => null,
+        getNotesRoot: () => '.',
+        getApiKey: () => 'sk-test-key-123456',
+        registry,
+      });
+
+      await service.run({
+        sessionId: 'sess-soft-priv',
+        assistantMessageId: 'asst-soft-priv',
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        input: '帮我打个招呼',
+      });
+
+      expect(capturedUsers.join('\n')).not.toContain('绝密个人日志文本');
+      expect(capturedUsers.join('\n')).not.toContain('绝密周总结内容');
+      vi.restoreAllMocks();
+    }
+  });
 });

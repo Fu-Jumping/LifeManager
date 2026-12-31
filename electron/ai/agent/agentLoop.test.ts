@@ -5886,7 +5886,17 @@ describe('agentLoop', () => {
       expect(hasExplicitDeleteRequest('帮我把昨天特别重要的笔记删掉')).toBe(true);
       expect(hasExplicitWriteRequest('帮我新建一个待办提醒我明天别忘带伞')).toBe(true);
       expect(hasExplicitWriteRequest('帮我记住我不吃辣不要放香菜')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我建一个不存在的笔记')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我创建一个不动产清单任务')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我修改这个不清不楚的标题')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我记一下看不清的地方')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我记录一下不建议喝咖啡')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我修改级别记录')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我保存性别记录')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我修改识别记录')).toBe(true);
       expect(hasExplicitWriteRequest('先别保存，我再想想')).toBe(false);
+      expect(hasExplicitDeleteRequest('千万别把昨晚 23:30-00:00 那段删掉')).toBe(false);
+      expect(hasExplicitDeleteRequest('那就先不删了')).toBe(false);
 
       const streamSamples: Array<[string, string]> = [
         ['正常回答</ds_safety>继续', '正常回答继续'],

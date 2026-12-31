@@ -1143,12 +1143,16 @@ export const createAIAgentService = (
           ? 'agent_loop'
           : perception.route;
 
+      const runSnapshot = getSnapshot();
+      const runAiSettings = runSnapshot.settings?.ai;
+      const localRecordsBlocked = isAttachedRefsBlockedByPermissions(runAiSettings);
+
       const tailSections: string[] = [];
       if (!isIncognito && memoryRepo) {
         try {
           const commitments = listSoftCommitmentSummaries({
             memoryRepo,
-            dbData: getSnapshot(),
+            dbData: localRecordsBlocked ? undefined : runSnapshot,
             nowIso: resolvedNowIso,
             includeLocalOnly: false,
           });
@@ -1215,13 +1219,13 @@ export const createAIAgentService = (
       }
 
       const memoryTailContext = tailSections.length > 0 ? tailSections.join('\n\n') : undefined;
-      const runAiSettings = getSnapshot().settings?.ai;
+      const latestRunAiSettings = getSnapshot().settings?.ai ?? runAiSettings;
       // LM-028 (Q2=2): 关闭「允许读取本机记录」或设为「仅本地处理」时，主进程强制二次剥离 attachedRefs。
-      const sanitizedAttachedRefs = isAttachedRefsBlockedByPermissions(runAiSettings)
+      const sanitizedAttachedRefs = isAttachedRefsBlockedByPermissions(latestRunAiSettings)
         ? undefined
         : input.attachedRefs;
       const effectiveWebSearchEnabled = isEffectiveWebSearchEnabled(
-        runAiSettings,
+        latestRunAiSettings,
         bundle.webSearchService,
         input.webSearchEnabled,
       );

@@ -1050,7 +1050,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (isNewConversationShortcut) {
         event.preventDefault();
         dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
-        if (!turnRunner.chatBusy) {
+        if (!turnRunner.isBusy()) {
           const flushed = composerHandleRef.current?.flushDraft();
           handleNewConversation(
             flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
@@ -1253,6 +1253,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return accepted;
   }, [attachedRefs, chrome.settings?.ai, turnRunner]);
 
+  const scheduleDeleteUndoDismiss = useCallback(() => {
+    if (deleteUndoTimerRef.current !== null) {
+      window.clearTimeout(deleteUndoTimerRef.current);
+    }
+    deleteUndoTimerRef.current = window.setTimeout(() => {
+      deleteUndoTimerRef.current = null;
+      setDeletedSessionUndo(null);
+    }, 8000);
+  }, []);
+
   const handleDismissDeleteUndo = useCallback(() => {
     if (deleteUndoTimerRef.current !== null) {
       window.clearTimeout(deleteUndoTimerRef.current);
@@ -1263,7 +1273,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const handleUndoDeleteSession = useCallback(() => {
     const target = deletedSessionUndo;
-    if (!target || restoringDeletedSession) {
+    if (!target || restoringDeletedSession || surfaceBusy || sessionStore.incognito) {
       return;
     }
     if (deleteUndoTimerRef.current !== null) {
@@ -1276,6 +1286,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         if (restored) {
           setDeletedSessionUndo(null);
           showGlobalToast({ type: 'success', content: '已恢复对话', duration: 1.5 });
+        } else {
+          handleWriteFeedback({
+            type: 'error',
+            text: '当前有操作正在进行，请稍后再点击撤销恢复',
+          });
+          scheduleDeleteUndoDismiss();
         }
       })
       .catch((error: unknown) => {
@@ -1283,11 +1299,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           type: 'error',
           text: toUserFriendlyErrorMessage(error, '恢复对话失败，请稍后重试'),
         });
+        scheduleDeleteUndoDismiss();
       })
       .finally(() => {
         setRestoringDeletedSession(false);
       });
-  }, [deletedSessionUndo, handleWriteFeedback, restoringDeletedSession, sessionStore]);
+  }, [
+    deletedSessionUndo,
+    handleWriteFeedback,
+    restoringDeletedSession,
+    scheduleDeleteUndoDismiss,
+    sessionStore,
+    surfaceBusy,
+  ]);
 
   const noticesContent = (chrome.statusError
     || sessionStore.hydrationError
@@ -1896,11 +1920,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           ) : null}
         </div>
       </PaperModal>
-      {deletedSessionUndo ? (
+      {deletedSessionUndo && !sessionStore.incognito ? (
         <ChatToast
           message={`已删除对话「${deletedSessionUndo.title || '新对话'}」`}
           undoLabel="撤销"
-          busy={restoringDeletedSession}
+          busy={restoringDeletedSession || surfaceBusy}
           onUndo={handleUndoDeleteSession}
           onDismiss={handleDismissDeleteUndo}
         />

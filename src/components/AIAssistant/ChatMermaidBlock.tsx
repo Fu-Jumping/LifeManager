@@ -560,7 +560,13 @@ const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   const scopedSelectors: string[] = [];
   for (const rawSelector of splitTopLevelCssSelectors(prelude)) {
     const sel = rawSelector.trim();
-    if (!sel || GLOBAL_ROOT_SELECTOR_RE.test(sel) || sel === '*' || hasRootSiblingEscapeCombinator(sel, scopeId)) {
+    if (
+      !sel
+      || /^[+~]/.test(sel)
+      || GLOBAL_ROOT_SELECTOR_RE.test(sel)
+      || sel === '*'
+      || hasRootSiblingEscapeCombinator(sel, scopeId)
+    ) {
       continue;
     }
     if (alreadyScopedRe.test(sel)) {
@@ -570,6 +576,38 @@ const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
     }
   }
   return scopedSelectors.join(', ');
+};
+
+const findLastTopLevelSemicolon = (text: string): number => {
+  let lastSemi = -1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '/' && text[i + 1] === '*') {
+      const endComment = text.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : text.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(text, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === ';' && parenDepth === 0 && bracketDepth === 0) {
+      lastSemi = i;
+    }
+    i += 1;
+  }
+  return lastSemi;
 };
 
 const stripDisallowedCssDeclarations = (declText: string): string => {
@@ -623,8 +661,12 @@ const scopeMermaidCssToRoot = (cssBody: string, scopeId: string): string => {
       if (isDropping()) {
         blockStack.push({ mode: 'declarations', drop: true });
       } else if (frame?.mode === 'declarations') {
-        out += `${stripDisallowedCssDeclarations(prelude)}{`;
-        blockStack.push({ mode: 'declarations' });
+        // 禁止声明块内原生 CSS 嵌套规则（如 `& + div`、`body:has(&)`），仅保留嵌套前已分号结束的声明并丢弃嵌套块。
+        const lastSemiIdx = findLastTopLevelSemicolon(prelude);
+        if (lastSemiIdx >= 0) {
+          out += stripDisallowedCssDeclarations(prelude.slice(0, lastSemiIdx + 1));
+        }
+        blockStack.push({ mode: 'declarations', drop: true });
       } else if (frame?.mode === 'keyframes') {
         out += `${prelude}{`;
         blockStack.push({ mode: 'declarations' });

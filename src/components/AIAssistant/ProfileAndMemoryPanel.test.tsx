@@ -737,4 +737,64 @@ describe('ProfileAndMemoryPanel', () => {
     expect(screen.getByTestId('ai-memory-item-mem-early')).toHaveTextContent('2026-12-23');
     expect(screen.getByTestId('ai-memory-item-mem-early')).toHaveTextContent('出处（2026-12-23）');
   });
+
+  it('prevents custom profile labels from hijacking reserved keys or colliding across CJK+ASCII labels, and omits undefined expectedDeletedAt on restore', () => {
+    const onUpsertProfile = vi.fn();
+    const onForgetMemory = vi.fn(() => ({
+      ok: true,
+      forgotten: true,
+      previousStatus: 'active' as const,
+      previousInvalidAt: null,
+    }));
+    const onRestoreMemory = vi.fn();
+
+    render(
+      <ProfileAndMemoryPanel
+        snapshot={createMockSnapshot()}
+        onUpsertProfile={onUpsertProfile}
+        onForgetMemory={onForgetMemory}
+        onRestoreMemory={onRestoreMemory}
+      />,
+    );
+
+    // 1. Adding a custom profile with reserved label "nickname" must NOT overwrite reserved fieldKey "nickname"
+    fireEvent.click(screen.getByTestId('ai-profile-add-toggle'));
+    fireEvent.change(screen.getByLabelText('偏好名称'), { target: { value: 'nickname' } });
+    fireEvent.change(screen.getByLabelText('偏好内容'), { target: { value: '仅限自定义展示' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存偏好' }));
+
+    expect(onUpsertProfile).toHaveBeenCalledTimes(1);
+    const reservedCall = onUpsertProfile.mock.calls[0]![0] as { fieldKey: string };
+    expect(reservedCall.fieldKey).not.toBe('nickname');
+    expect(reservedCall.fieldKey).toMatch(/^custom_/);
+
+    // 2. Two distinct mixed CJK + ASCII labels ("英语 A" vs "数学 A") must produce distinct keys
+    fireEvent.click(screen.getByTestId('ai-profile-add-toggle'));
+    fireEvent.change(screen.getByLabelText('偏好名称'), { target: { value: '英语 A' } });
+    fireEvent.change(screen.getByLabelText('偏好内容'), { target: { value: '上午背词汇' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存偏好' }));
+
+    fireEvent.click(screen.getByTestId('ai-profile-add-toggle'));
+    fireEvent.change(screen.getByLabelText('偏好名称'), { target: { value: '数学 A' } });
+    fireEvent.change(screen.getByLabelText('偏好内容'), { target: { value: '下午刷真题' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存偏好' }));
+
+    const keyEn = (onUpsertProfile.mock.calls[1]![0] as { fieldKey: string }).fieldKey;
+    const keyMath = (onUpsertProfile.mock.calls[2]![0] as { fieldKey: string }).fieldKey;
+    expect(keyEn).not.toBe('a');
+    expect(keyMath).not.toBe('a');
+    expect(keyEn).not.toBe(keyMath);
+
+    // 3. Restoring when forget returned no deletedAt must omit expectedDeletedAt rather than passing null
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
+    const mem1 = screen.getByTestId('ai-memory-item-mem-1');
+    fireEvent.click(within(mem1).getByRole('button', { name: '遗忘' }));
+    fireEvent.click(within(screen.getByTestId('ai-memory-forget-confirm-mem-1')).getByRole('button', { name: '确认遗忘' }));
+    fireEvent.click(screen.getByTestId('memory-undo-bar-restore'));
+
+    expect(onRestoreMemory).toHaveBeenCalledTimes(1);
+    const restoreReq = onRestoreMemory.mock.calls[0]![0] as Record<string, unknown>;
+    expect(restoreReq.id).toBe('mem-1');
+    expect('expectedDeletedAt' in restoreReq).toBe(false);
+  });
 });

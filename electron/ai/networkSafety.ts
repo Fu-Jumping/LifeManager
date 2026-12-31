@@ -871,6 +871,7 @@ export const fetchWithPinnedDns = (
         cb(null, first.address, first.family);
       };
 
+      let settled = false;
       let req: http.ClientRequest;
       try {
         req = transport.request(
@@ -886,6 +887,11 @@ export const fetchWithPinnedDns = (
             ...(init.signal ? { signal: init.signal } : {}),
           },
           (res) => {
+            if (settled) {
+              res.destroy();
+              return;
+            }
+            settled = true;
             const responseHeaders = new Headers();
             for (const [key, value] of Object.entries(res.headers)) {
               if (Array.isArray(value)) {
@@ -913,15 +919,23 @@ export const fetchWithPinnedDns = (
           },
         );
       } catch (syncError) {
-        reject(syncError);
+        if (!settled) {
+          settled = true;
+          reject(syncError);
+        }
         return;
       }
 
       req.on('error', (error) => {
+        if (settled) {
+          return;
+        }
         if (allowIpv4Fallback && !init.signal?.aborted && isConnectFallbackCode(error)) {
+          settled = true;
           runAttempt(ipv4FallbackRecords, false);
           return;
         }
+        settled = true;
         reject(error);
       });
       if (init.body !== undefined) {

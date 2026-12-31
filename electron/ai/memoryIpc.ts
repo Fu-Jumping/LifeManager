@@ -624,7 +624,11 @@ export const createAIMemoryService = (
     if (req.reason !== undefined && typeof req.reason !== 'string') {
       return { ok: false, restored: false, error: '恢复原因格式不正确' };
     }
-    if (req.expectedDeletedAt !== undefined && typeof req.expectedDeletedAt !== 'string') {
+    if (
+      req.expectedDeletedAt !== undefined
+      && req.expectedDeletedAt !== null
+      && typeof req.expectedDeletedAt !== 'string'
+    ) {
       return { ok: false, restored: false, error: '删除时间戳格式不正确' };
     }
     if (

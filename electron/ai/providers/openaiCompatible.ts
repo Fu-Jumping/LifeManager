@@ -1066,7 +1066,10 @@ export const createOpenAICompatibleProvider = (deps: {
         );
 
         if (!response.ok) {
-          const errorMessage = await parseErrorMessage(response, request.apiKey);
+          const errorMessage = await parseErrorMessage(response, request.apiKey, {
+            signal: linked.signal,
+            externalSignal: request.signal,
+          });
           throwIfRunCancelled(request.signal);
           if (linked.signal?.aborted) {
             throw new Error('timeout');
