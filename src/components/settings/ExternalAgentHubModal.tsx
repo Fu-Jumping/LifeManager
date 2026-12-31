@@ -168,6 +168,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const busyActionsRef = useRef<Set<string>>(new Set());
   const pendingLeaseStateRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
   const generateSeqRef = useRef(0);
+  const configSeqByClientRef = useRef<Map<ExternalClientId, number>>(new Map());
   const loadingHubRef = useRef(false);
   const pendingReloadRef = useRef(false);
   const mountedRef = useRef(true);
@@ -283,6 +284,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      generateSeqRef.current += 1;
+      configSeqByClientRef.current.clear();
       setFeedback(null);
       setGeneratedSnippet(null);
       setPendingForceUndoBatch(null);
@@ -485,6 +488,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     const api = window.electronAPI;
     if (!api?.externalAgentGenerateClientConfig) return;
     const seq = ++generateSeqRef.current;
+    configSeqByClientRef.current.set(clientId, seq);
     setBusyFlag(configKey, true);
     try {
       let snippet: GeneratedClientConfigSnippet;
@@ -526,7 +530,10 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         });
       }
     } finally {
-      setBusyFlag(configKey, false);
+      if (configSeqByClientRef.current.get(clientId) === seq) {
+        configSeqByClientRef.current.delete(clientId);
+        setBusyFlag(configKey, false);
+      }
     }
   };
 
@@ -641,6 +648,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
     } catch (error) {
       if (!mountedRef.current || !openRef.current) return;
+      setPendingForceAbortOpen(false);
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '强制收回失败'),

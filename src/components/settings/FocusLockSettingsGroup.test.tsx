@@ -412,4 +412,106 @@ describe('FocusLockSettingsGroup', () => {
       expect(screen.getByTestId('focus-lock-feedback')).toHaveTextContent('已重置配对码');
     });
   });
+
+  it('guards pairing rotation against stale initial getPairing, deduplicates extension export clicks, and resets transient state on resetSessionToken change', async () => {
+    let resolveInitialPairing!: (info: {
+      token: string;
+      port: number;
+      preferredPorts: number[];
+      connected: boolean;
+      extensionStatus: { connected: boolean; lastHeartbeatAtMs: number | null; bridgePort: number };
+    }) => void;
+    let resolveExport!: (res: { ok: boolean; exportedDir?: string }) => void;
+
+    const exportMock = vi.fn(
+      () => new Promise<{ ok: boolean; exportedDir?: string }>((resolve) => {
+        resolveExport = resolve;
+      }),
+    );
+
+    window.electronAPI = {
+      focusLockGetExtensionPairing: vi.fn(
+        () => new Promise((resolve) => {
+          resolveInitialPairing = resolve;
+        }),
+      ),
+      focusLockRotateExtensionToken: vi.fn(async () => ({
+        token: 'LM-PAIR-ROTATED',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          bridgePort: 47831,
+        },
+      })),
+      focusLockExportExtension: exportMock,
+    };
+
+    const { rerender } = render(
+      <FocusLockSettingsGroup
+        settings={buildSettings()}
+        search={alwaysMatchSearch}
+        resetSessionToken={1}
+        onCommit={vi.fn()}
+      />,
+    );
+
+    // Rotate before initial pairing resolves
+    fireEvent.click(screen.getByTestId('focus-lock-rotate-token-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-lock-feedback')).toHaveTextContent('已重置配对码');
+    });
+
+    // Reveal token -> should be the rotated token
+    fireEvent.click(screen.getByTestId('focus-lock-toggle-token-btn'));
+    expect(screen.getByTestId('focus-lock-token-input')).toHaveValue('LM-PAIR-ROTATED');
+
+    // Now resolve the slower initial pairing -> must NOT overwrite rotated token
+    await act(async () => {
+      resolveInitialPairing({
+        token: 'LM-PAIR-STALE',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          bridgePort: 47831,
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-lock-token-input')).toHaveValue('LM-PAIR-ROTATED');
+
+    // Double-clicking export button only invokes IPC once and disables the button while exporting
+    const exportBtn = screen.getByTestId('focus-lock-export-ext-btn');
+    fireEvent.click(exportBtn);
+    fireEvent.click(exportBtn);
+    expect(exportMock).toHaveBeenCalledTimes(1);
+    expect(exportBtn).toBeDisabled();
+
+    await act(async () => {
+      resolveExport({ ok: true, exportedDir: 'D:\\Ext' });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(exportBtn).not.toBeDisabled();
+    });
+
+    // Incrementing resetSessionToken hides plaintext token and clears draft inputs & feedback
+    fireEvent.change(screen.getByTestId('focus-lock-app-input'), { target: { value: 'Discord.exe' } });
+    rerender(
+      <FocusLockSettingsGroup
+        settings={buildSettings()}
+        search={alwaysMatchSearch}
+        resetSessionToken={2}
+        onCommit={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('focus-lock-token-input')).toHaveValue('••••••••••••••••');
+    expect(screen.getByTestId('focus-lock-app-input')).toHaveValue('');
+    expect(screen.queryByTestId('focus-lock-feedback')).toBeNull();
+  });
 });

@@ -562,4 +562,75 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       Object.defineProperty(globalThis, 'Audio', { configurable: true, value: OriginalAudio });
     }
   });
+
+  it('does not reset zoom or report success when reset-defaults persistence fails, and preserves newer Tavily draft when prior save settles', async () => {
+    const setZoomFactorMock = vi.fn(async () => 1);
+    let resolveWebSearchSave!: (status: { hasKey: boolean; storageMode: 'safe-storage'; canPersist: boolean; secretVersion: number }) => void;
+    aiSearchSecretSaveMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWebSearchSave = resolve;
+      }),
+    );
+
+    const prevApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI;
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...(prevApi ?? {}),
+      setZoomFactor: setZoomFactorMock,
+      aiSearchSecretSave: aiSearchSecretSaveMock,
+    };
+
+    try {
+      saveSettingsMock.mockRejectedValueOnce(new Error('disk full'));
+      render(
+        <AntdApp>
+          <UserOptionsModalContent visible onClose={() => undefined} initialTab="about" />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: /恢复默认设置/ }));
+      fireEvent.click(await screen.findByTestId('settings-reset-defaults-confirm'));
+
+      await waitFor(() => {
+        expect(saveSettingsMock).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(setZoomFactorMock).not.toHaveBeenCalled();
+      expect(screen.queryByText('已恢复默认设置')).toBeNull();
+
+      // Enable web search section and verify Tavily draft preservation during in-flight save
+      const webSearchSwitch = await screen.findByTestId('ai-web-search-enabled');
+      fireEvent.click(webSearchSwitch);
+      const tavilyInput = await screen.findByTestId('ai-web-search-key');
+      fireEvent.change(tavilyInput, { target: { value: 'tvly-old-key' } });
+      const saveSearchKeyBtn = screen.getByTestId('ai-web-search-key-save');
+      await waitFor(() => {
+        expect(saveSearchKeyBtn).not.toBeDisabled();
+      });
+      fireEvent.click(saveSearchKeyBtn);
+
+      await waitFor(() => {
+        expect(aiSearchSecretSaveMock).toHaveBeenCalledWith('tvly-old-key');
+      });
+
+      // User starts typing a newer key while first save is still pending
+      fireEvent.change(tavilyInput, { target: { value: 'tvly-new-draft' } });
+      await act(async () => {
+        resolveWebSearchSave({
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 1,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(tavilyInput).toHaveValue('tvly-new-draft');
+    } finally {
+      (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = prevApi;
+    }
+  });
 });

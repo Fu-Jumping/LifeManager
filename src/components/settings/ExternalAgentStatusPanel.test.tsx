@@ -443,4 +443,43 @@ describe('ExternalAgentStatusPanel', () => {
     expect(await screen.findByText('只读观战中')).toBeInTheDocument();
     expect(screen.getByText('权限：状态未知')).toBeInTheDocument();
   });
+
+  it('does not display the previous client snippet or path hint while the newly selected client snippet is still generating', async () => {
+    let resolveCodex!: (snippet: GeneratedClientConfigSnippet) => void;
+    const generateMock = vi
+      .fn()
+      .mockResolvedValueOnce(createSnippet('claude'))
+      .mockImplementationOnce(
+        () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
+          resolveCodex = resolve;
+        }),
+      );
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus()),
+        externalAgentGenerateClientConfig: generateMock,
+      },
+    });
+
+    render(<ExternalAgentStatusPanel forceExpand />);
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"client": "claude"');
+    });
+
+    // Switch to Codex while Codex snippet generation is still pending
+    fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
+
+    expect(screen.getByLabelText('客户端配置预览')).not.toHaveTextContent('"client": "claude"');
+    expect(screen.getByText(/config\.toml/i)).toBeInTheDocument();
+
+    await act(async () => {
+      resolveCodex(createSnippet('codex'));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"client": "codex"');
+    });
+  });
 });

@@ -304,9 +304,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const leaseLabel = getLeaseLabel(effectiveStatus?.leaseState);
   const clientMeta = EXTERNAL_CLIENT_META[selectedClient];
 
+  const activeSnippet = snippet?.clientId === selectedClient ? snippet : null;
+
   const previewContent = useMemo(
-    () => snippet?.content ?? buildFallbackConfig(selectedClient, currentScope),
-    [snippet?.content, selectedClient, currentScope],
+    () => activeSnippet?.content ?? buildFallbackConfig(selectedClient, currentScope),
+    [activeSnippet?.content, selectedClient, currentScope],
   );
 
   const clientOptions = useMemo(
@@ -426,7 +428,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
                 <span className="plain-status plain-status--danger">已停用</span>
               ) : null}
               <code className="path-hint">
-                {snippet?.targetPathHint ?? clientMeta.targetPathHint}
+                {activeSnippet?.targetPathHint ?? clientMeta.targetPathHint}
               </code>
             </div>
 

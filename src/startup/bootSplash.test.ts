@@ -282,4 +282,53 @@ describe('native boot splash', () => {
       }
     }
   });
+
+  it('does not paint stale snapshot backgroundColor or colorScheme onto body when live colorMode changed before DOMContentLoaded', () => {
+    const win = window as unknown as { __lmMarkRendererMounted?: () => void };
+    const originalBodyDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'body');
+    const deferredBody = document.createElement('body');
+    let bodyAvailable = false;
+
+    Object.defineProperty(document, 'body', {
+      configurable: true,
+      get: () => (bodyAvailable ? deferredBody : null),
+    });
+
+    try {
+      vi.stubGlobal('electronAPI', {
+        getStartupSnapshot: () => ({
+          theme: 'soil',
+          colorMode: 'dark',
+          colorScheme: 'dark',
+          backgroundColor: '#161513',
+          showSplashScreen: false,
+        }),
+      });
+
+      const inlineScript = extractHeadInlineScript();
+      new Function(inlineScript)();
+      win.__lmMarkRendererMounted?.();
+
+      // Simulate renderer changing documentElement to light mode and clearing inline background/colorScheme
+      // before body had data-color-mode stamped.
+      bodyAvailable = true;
+      document.documentElement.setAttribute('data-color-mode', 'light');
+      document.documentElement.setAttribute('data-theme', 'emerald');
+      document.documentElement.style.backgroundColor = '';
+      document.documentElement.style.colorScheme = '';
+
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+
+      expect(deferredBody.getAttribute('data-color-mode')).toBe('light');
+      expect(deferredBody.getAttribute('data-theme')).toBe('emerald');
+      expect(deferredBody.style.backgroundColor).toBe('');
+      expect(deferredBody.style.colorScheme).toBe('light');
+    } finally {
+      if (originalBodyDescriptor) {
+        Object.defineProperty(document, 'body', originalBodyDescriptor);
+      } else {
+        delete (document as unknown as { body?: unknown }).body;
+      }
+    }
+  });
 });

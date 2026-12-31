@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Popover } from 'antd';
 import type { PopoverProps } from 'antd';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { isOverlayElementVisible } from '../../utils/overlayVisibility';
 import { PAPER_MODAL_FLOATING_PANEL_CLASS } from './paperFloatingPanel';
+import { PaperModalZIndexContext } from './PaperModal';
 import './paper.css';
 
 export { PaperModal } from './PaperModal';
@@ -43,19 +44,64 @@ const parsePopoverZIndex = (element: Element | null): number | null => {
   return null;
 };
 
+const isLeavingOrNonInteractivePopup = (element: Element): boolean => {
+  for (const className of element.classList) {
+    if (className.endsWith('-leave') || className.endsWith('-leave-active')) {
+      return true;
+    }
+  }
+  if (element instanceof HTMLElement && element.style.pointerEvents === 'none') {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    if (window.getComputedStyle(element).pointerEvents === 'none') {
+      return true;
+    }
+  }
+  return false;
+};
+
 const hasHigherOverlayAbovePopover = (ownPopoverEl: Element | null, ownZIndex: number): boolean => {
   if (typeof document === 'undefined') return false;
 
   for (const overlay of document.querySelectorAll(POPOVER_NESTED_POPUP_SELECTOR)) {
-    if (overlay === ownPopoverEl || !isOverlayElementVisible(overlay)) continue;
+    if (
+      overlay === ownPopoverEl
+      || isLeavingOrNonInteractivePopup(overlay)
+      || !isOverlayElementVisible(overlay)
+    ) {
+      continue;
+    }
     const candidateZ = parsePopoverZIndex(overlay);
     if (candidateZ === null || candidateZ >= ownZIndex) {
       return true;
     }
   }
 
+  for (const overlay of document.querySelectorAll('.ant-popover')) {
+    if (
+      overlay === ownPopoverEl
+      || isLeavingOrNonInteractivePopup(overlay)
+      || !isOverlayElementVisible(overlay)
+    ) {
+      continue;
+    }
+    const candidateZ = parsePopoverZIndex(overlay) ?? 1030;
+    if (candidateZ > ownZIndex) {
+      return true;
+    }
+    if (
+      candidateZ === ownZIndex
+      && ownPopoverEl
+      && (ownPopoverEl.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    ) {
+      return true;
+    }
+  }
+
   for (const overlay of document.querySelectorAll(POPOVER_LAYERED_MODAL_SELECTOR)) {
     if (!isOverlayElementVisible(overlay)) continue;
+    if (ownPopoverEl && overlay.contains(ownPopoverEl)) continue;
     const candidateZ = parsePopoverZIndex(overlay);
     if (candidateZ !== null && candidateZ > ownZIndex) {
       return true;
@@ -77,6 +123,8 @@ export const PaperPopover: React.FC<PopoverProps> = ({
 }) => {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const instanceClass = `paper-popover-inst-${uid}`;
+  const parentModalZIndex = useContext(PaperModalZIndexContext);
+  const resolvedZIndex = zIndex ?? (parentModalZIndex != null ? Math.max(1030, parentModalZIndex + 30) : undefined);
   const isControlled = open !== undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = useState<boolean>(Boolean(defaultOpen));
   const isOpen = isControlled ? Boolean(open) : uncontrolledOpen;
@@ -94,18 +142,24 @@ export const PaperPopover: React.FC<PopoverProps> = ({
     onOpenChangeRef.current?.(nextOpen);
   }, [isControlled]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = isOpen;
-    if (isOpen && !wasOpen && typeof document !== 'undefined') {
+    if (!isOpen) {
+      triggerRef.current = null;
+      return;
+    }
+    if (!wasOpen && typeof document !== 'undefined') {
+      const ownPopoverEl = document.querySelector(`.${instanceClass}`);
       const active = document.activeElement;
       triggerRef.current = active instanceof HTMLElement
         && active !== document.body
         && active !== document.documentElement
+        && (!ownPopoverEl || !ownPopoverEl.contains(active))
         ? active
         : null;
     }
-  }, [isOpen]);
+  }, [instanceClass, isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return undefined;
@@ -120,7 +174,7 @@ export const PaperPopover: React.FC<PopoverProps> = ({
       if (ownPopoverEl && !isOverlayElementVisible(ownPopoverEl)) {
         return;
       }
-      const ownZIndex = parsePopoverZIndex(ownPopoverEl) ?? zIndex ?? 1030;
+      const ownZIndex = parsePopoverZIndex(ownPopoverEl) ?? resolvedZIndex ?? 1030;
       if (hasHigherOverlayAbovePopover(ownPopoverEl, ownZIndex)) {
         return;
       }
@@ -157,7 +211,7 @@ export const PaperPopover: React.FC<PopoverProps> = ({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [instanceClass, isControlled, isOpen, zIndex]);
+  }, [instanceClass, isControlled, isOpen, resolvedZIndex]);
 
   const rootClassName = [
     'paper-floating',
@@ -172,7 +226,7 @@ export const PaperPopover: React.FC<PopoverProps> = ({
   return (
     <Popover
       {...props}
-      zIndex={zIndex}
+      zIndex={resolvedZIndex}
       open={isOpen}
       onOpenChange={handleOpenChange}
       className={`paper-popover ${className}`.trim()}

@@ -1232,4 +1232,100 @@ describe('App shell bug fixes', () => {
       consoleErrSpy.mockRestore();
     }
   });
+
+  it('restores focus to the trigger button when closing the global AI drawer back to the same page', async () => {
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await waitForSidebarMenuToSettle();
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
+    await screen.findByTestId('statistics-page');
+
+    const floatTrigger = await screen.findByTestId('global-ai-float-button');
+    floatTrigger.focus();
+    expect(document.activeElement).toBe(floatTrigger);
+
+    fireEvent.click(floatTrigger);
+    await screen.findByTestId('ai-assistant-page');
+
+    const closeDrawerBtn = screen.getByTestId('ai-drawer-close-button');
+    closeDrawerBtn.focus();
+    await act(async () => {
+      fireEvent.click(closeDrawerBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(floatTrigger);
+    });
+  });
+
+  it('drops stale weekly reflection check results when a newer DB update supersedes an in-flight check', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 3, 23, 10, 0, 0));
+
+    const { getDB } = await import('./services/db');
+    const getDbMock = vi.mocked(getDB);
+
+    let resolveStaleGetDb!: (value: Awaited<ReturnType<typeof getDB>>) => void;
+    const baseDb = {
+      tasks: [],
+      habits: [],
+      reflectionLetters: [] as Array<{ id: string }>,
+      settings: {
+        general: { username: 'User', theme: 'emerald' },
+        schedule: { dayStartHour: 0 },
+        interface: { showSplashScreen: false, closeAction: 'ask', buttonSfxEnabled: true },
+        focus: { sounds: { volume: 50 } },
+        ai: {
+          weeklyReflectionSchedule: { enabled: true, weekday: 4, hour: 1, lastPromptedDate: null },
+        },
+      },
+    } as unknown as Awaited<ReturnType<typeof getDB>>;
+
+    getDbMock
+      .mockImplementationOnce(
+        () => new Promise<Awaited<ReturnType<typeof getDB>>>((resolve) => {
+          resolveStaleGetDb = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        ...baseDb,
+        reflectionLetters: [{ id: 'letter-1' }] as unknown as Awaited<ReturnType<typeof getDB>>['reflectionLetters'],
+      });
+
+    isWeeklyReflectionDueMock.mockImplementation((_schedule: unknown, _today: unknown, letters: unknown) => {
+      return !Array.isArray(letters) || letters.length === 0;
+    });
+
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+
+    // Trigger initial reflection check (call 1 to getDB, stays pending)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    await waitFor(() => {
+      expect(typeof resolveStaleGetDb).toBe('function');
+    });
+
+    // Fire newer DB update indicating a reflection letter was written (call 2 resolves immediately with letter)
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'reflectionLetters' } }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Now resolve the stale earlier getDB with empty reflectionLetters -> must NOT resurrect the banner
+    await act(async () => {
+      resolveStaleGetDb(baseDb);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('weekly-reflection-due-banner')).toBeNull();
+  });
 });

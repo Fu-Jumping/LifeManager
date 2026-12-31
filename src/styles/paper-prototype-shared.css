@@ -114,7 +114,7 @@
   box-shadow: none;
 }
 .tm-tablist .tm-tab:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: -2px;
 }
 .tm-tablist .tm-tab:hover { background: transparent; color: var(--lm-paper-text); }
@@ -302,7 +302,7 @@ input[type="range"].paper-slider {
   cursor: pointer;
 }
 input[type="range"].paper-slider:focus-visible {
-  outline: 2px solid var(--slider-fill-color);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 3px;
 }
 @supports not (opacity: progress(1, 0, 100)) {

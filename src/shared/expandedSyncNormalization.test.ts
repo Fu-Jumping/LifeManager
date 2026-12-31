@@ -319,4 +319,86 @@ describe('expandedSyncNormalization optional field stability', () => {
     lowYearDate.setHours(8, 0, 0, 0);
     expect(earlyMorning.dietRecords[1]?.createdAt).toBe(lowYearDate.toISOString());
   });
+
+  it('sanitizes malformed nested tags, course schedules, diet icons, and numeric IDs safely', () => {
+    const normalized = normalizeExpandedSyncCollections({
+      courses: [
+        {
+          id: 101,
+          name: '操作系统',
+          semesterId: 2026,
+          schedule: [null, 'bad-slot', { dayOfWeek: 1, startTime: '08:00', endTime: '09:40' }],
+        },
+      ],
+      semesters: [
+        {
+          id: 2026,
+          name: '2026 春',
+          startDate: '2026-02-23',
+          totalWeeks: 18,
+          isCurrent: true,
+        },
+      ],
+      weeklyReviews: [
+        {
+          id: 77,
+          startDate: '2026-04-13',
+          endDate: '2026-04-19',
+          content: '复盘内容',
+        },
+      ],
+      sleepRecords: [
+        {
+          id: 'sleep-dirty-tags',
+          date: '2026-04-20',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          tags: ['深睡', null, 42, { bad: true }],
+        },
+      ],
+      dietRecords: [
+        {
+          id: 'diet-dirty',
+          date: '2026-04-20',
+          time: '12:00',
+          type: 'lunch',
+          name: '清炒西兰花',
+          tags: ['清淡', null, 99],
+          icons: ['FaLeaf', '', null, 123],
+        },
+        {
+          id: 'diet-bad-icons-type',
+          date: '2026-04-20',
+          time: '18:00',
+          type: 'dinner',
+          name: '粥',
+          tags: [],
+          icons: 'not-an-array',
+        },
+      ],
+      dietFavorites: [
+        {
+          id: 501,
+          name: '燕麦牛奶',
+          icons: ['FaMugHot'],
+          tags: ['早餐', undefined, 0],
+        },
+      ],
+    } as any);
+
+    expect(normalized.courses[0].id).toBe('101');
+    expect(normalized.courses[0].semesterId).toBe('2026');
+    expect(normalized.courses[0].schedule).toEqual([
+      { dayOfWeek: 1, startTime: '08:00', endTime: '09:40' },
+    ]);
+    expect(normalized.semesters[0].id).toBe('2026');
+    expect(normalized.weeklyReviews[0].id).toBe('77');
+    expect(normalized.sleepRecords[0].tags).toEqual(['深睡']);
+    expect(normalized.dietRecords[0].tags).toEqual(['清淡']);
+    expect(normalized.dietRecords[0].icons).toEqual(['FaLeaf']);
+    expect(normalized.dietRecords[1]).not.toHaveProperty('icons');
+    expect(normalized.dietFavorites?.[0].id).toBe('501');
+    expect(normalized.dietFavorites?.[0].tags).toEqual(['早餐']);
+  });
 });

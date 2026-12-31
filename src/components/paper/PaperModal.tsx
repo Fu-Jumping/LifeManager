@@ -531,7 +531,7 @@ const renderHeaderAction = (action: PaperModalAction) => {
   return action.wrapButton ? action.wrapButton(buttonWithTooltip) : buttonWithTooltip;
 };
 
-const PaperModalZIndexContext = createContext<number | null>(null);
+export const PaperModalZIndexContext = createContext<number | null>(null);
 
 export const PaperModal: React.FC<PaperModalProps> = ({
   open,
@@ -581,7 +581,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const needsReobserveRef = useRef(false);
   const parentZIndex = useContext(PaperModalZIndexContext);
   const isMountedRef = useRef(true);
-  const [initialTriggerElement] = useState<HTMLElement | null>(() => (
+  const [initialTriggerElement, setInitialTriggerElement] = useState<HTMLElement | null>(() => (
     open ? captureTriggerElement(null, null) : null
   ));
   const triggerElementRef = useRef<HTMLElement | null>(initialTriggerElement);
@@ -1022,15 +1022,27 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     wasPresentedRef.current = isPresented;
 
     if (!wasPresented || isPresented || open) return;
-    if (!pendingFocusRestoreRef.current) return;
+    if (!pendingFocusRestoreRef.current) {
+      setInitialTriggerElement(null);
+      lastShellRef.current = null;
+      modalWrapRef.current = null;
+      return;
+    }
 
     const trigger = triggerElementRef.current;
     const shell = shellRef.current ?? lastShellRef.current;
     pendingFocusRestoreRef.current = false;
     triggerElementRef.current = null;
+    setInitialTriggerElement(null);
 
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined') {
+      lastShellRef.current = null;
+      modalWrapRef.current = null;
+      return;
+    }
     const modalWrap = shell?.closest('.ant-modal-wrap') ?? modalWrapRef.current;
+    lastShellRef.current = null;
+    modalWrapRef.current = null;
     restorePaperModalFocus(trigger, shell, modalWrap);
   }, [isPresented, open]);
 
@@ -1054,8 +1066,14 @@ export const PaperModal: React.FC<PaperModalProps> = ({
           if (isMountedRef.current) return;
           pendingFocusRestoreRef.current = false;
           triggerElementRef.current = null;
+          lastShellRef.current = null;
+          modalWrapRef.current = null;
           restorePaperModalFocus(trigger, shell, modalWrap);
         });
+      } else {
+        triggerElementRef.current = null;
+        lastShellRef.current = null;
+        modalWrapRef.current = null;
       }
     };
   }, [clearCloseMotionStyle, clearCloseTimer, clearHeightTransitionReadyTimer, clearMeasureFrame]);

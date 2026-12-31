@@ -576,4 +576,88 @@ describe('Paper components', () => {
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
     expect(onModalClose).toHaveBeenCalledTimes(1);
   });
+
+  it('elevates PaperPopover zIndex inside stackLevel=3 PaperModal, respects nested PaperPopovers, and ignores leaving dropdowns on Escape', async () => {
+    const { act } = await import('@testing-library/react');
+    const onModalClose = vi.fn();
+
+    render(
+      <PaperModal open stackLevel={3} title="三层弹窗" onClose={onModalClose}>
+        <PaperPopover
+          trigger="click"
+          destroyOnHidden
+          content={(
+            <div data-testid="outer-popover">
+              外层气泡
+              <PaperPopover
+                trigger="click"
+                destroyOnHidden
+                zIndex={1120}
+                content={<div data-testid="inner-popover">内层气泡</div>}
+              >
+                <button type="button" data-testid="inner-popover-trigger">
+                  打开内层气泡
+                </button>
+              </PaperPopover>
+            </div>
+          )}
+        >
+          <button type="button" data-testid="l3-popover-trigger">
+            打开三层气泡
+          </button>
+        </PaperPopover>
+      </PaperModal>,
+    );
+
+    // Mount a leaving dropdown that should NOT block Escape
+    const leavingDropdown = document.createElement('div');
+    leavingDropdown.className = 'ant-select-dropdown ant-slide-up-leave ant-slide-up-leave-active';
+    leavingDropdown.style.zIndex = '2000';
+    document.body.appendChild(leavingDropdown);
+
+    try {
+      const outerTrigger = screen.getByTestId('l3-popover-trigger');
+      outerTrigger.focus();
+      fireEvent.click(outerTrigger);
+      const outerContent = await screen.findByTestId('outer-popover');
+      const outerPopoverRoot = outerContent.closest('.ant-popover') as HTMLElement | null;
+      expect(outerPopoverRoot).not.toBeNull();
+      expect(Number.parseInt(outerPopoverRoot?.style.zIndex || '0', 10)).toBeGreaterThanOrEqual(1070);
+
+      const innerTrigger = screen.getByTestId('inner-popover-trigger');
+      innerTrigger.focus();
+      fireEvent.click(innerTrigger);
+      expect(await screen.findByTestId('inner-popover')).toBeInTheDocument();
+
+      // First Escape closes only the higher inner popover
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('inner-popover')).toBeNull();
+      }, { timeout: 2500 });
+      expect(screen.getByTestId('outer-popover')).toBeInTheDocument();
+      expect(onModalClose).not.toHaveBeenCalled();
+
+      // Second Escape closes the outer popover (ignoring the leaving dropdown) and restores focus
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('outer-popover')).toBeNull();
+      }, { timeout: 2500 });
+      expect(onModalClose).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(outerTrigger);
+
+      // Third Escape closes the stackLevel=3 modal
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      expect(onModalClose).toHaveBeenCalledTimes(1);
+    } finally {
+      leavingDropdown.remove();
+    }
+  });
 });

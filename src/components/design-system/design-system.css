@@ -78,8 +78,12 @@
 .lm-ds-segmented-item:focus-visible,
 .lm-ds-tag__close:focus-visible,
 .lm-ds-weekly-card:focus-visible {
-  outline: 2px solid var(--lm-ds-theme-base, #34A360);
+  outline: 2px solid var(--lm-ds-theme-on-bg, #1A5C36);
   outline-offset: 2px;
+}
+
+.lm-ds-segmented-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .lm-ds-btn:disabled,
@@ -651,11 +655,14 @@
 }
 
 .lm-ds-input-wrap.lm-ds-input-wrap--error,
-.lm-ds-input-wrap.lm-ds-input-wrap--error:hover:not(.lm-ds-input-wrap--disabled) {
+.lm-ds-input-wrap.lm-ds-input-wrap--error:hover:not(.lm-ds-input-wrap--disabled),
+.ant-form-item-has-error .lm-ds-input-wrap,
+.ant-form-item-has-error .lm-ds-input-wrap:hover:not(.lm-ds-input-wrap--disabled) {
   border-color: var(--lm-ds-error-border-active, #FD442F);
 }
 
-.lm-ds-input-wrap.lm-ds-input-wrap--error:focus-within:not(.lm-ds-input-wrap--disabled) {
+.lm-ds-input-wrap.lm-ds-input-wrap--error:focus-within:not(.lm-ds-input-wrap--disabled),
+.ant-form-item-has-error .lm-ds-input-wrap:focus-within:not(.lm-ds-input-wrap--disabled) {
   border-color: var(--lm-ds-error-border-active, #FD442F);
   box-shadow: 0 0 0 2px var(--lm-ds-error-bg, #FFF3EF);
 }
@@ -712,7 +719,7 @@
 }
 
 .lm-ds-input-clear:focus-visible {
-  outline: 2px solid var(--lm-ds-theme-base, #34A360);
+  outline: 2px solid var(--lm-ds-theme-on-bg, #1A5C36);
   outline-offset: 1px;
 }
 
@@ -749,11 +756,14 @@
 }
 
 .lm-ds-textarea-wrap.lm-ds-textarea-wrap--error,
-.lm-ds-textarea-wrap.lm-ds-textarea-wrap--error:hover:not(.lm-ds-textarea-wrap--disabled) {
+.lm-ds-textarea-wrap.lm-ds-textarea-wrap--error:hover:not(.lm-ds-textarea-wrap--disabled),
+.ant-form-item-has-error .lm-ds-textarea-wrap,
+.ant-form-item-has-error .lm-ds-textarea-wrap:hover:not(.lm-ds-textarea-wrap--disabled) {
   border-color: var(--lm-ds-error-border-active, #FD442F);
 }
 
-.lm-ds-textarea-wrap.lm-ds-textarea-wrap--error:focus-within:not(.lm-ds-textarea-wrap--disabled) {
+.lm-ds-textarea-wrap.lm-ds-textarea-wrap--error:focus-within:not(.lm-ds-textarea-wrap--disabled),
+.ant-form-item-has-error .lm-ds-textarea-wrap:focus-within:not(.lm-ds-textarea-wrap--disabled) {
   border-color: var(--lm-ds-error-border-active, #FD442F);
   box-shadow: 0 0 0 2px var(--lm-ds-error-bg, #FFF3EF);
 }

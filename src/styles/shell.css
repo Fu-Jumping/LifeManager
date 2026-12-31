@@ -179,7 +179,7 @@
 }
 
 .lm-app-shell .sidebar-item:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: -2px;
 }
 
@@ -272,7 +272,7 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
 }
 
 .lm-sidebar-user-hitarea:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 2px;
 }
 
@@ -380,7 +380,7 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
 .lm-sidebar-color-mode-button:focus-visible,
 .lm-sidebar-settings-button:focus-visible,
 .lm-sidebar-collapse-button:focus-visible {
-  outline: 2px solid var(--lm-ds-theme-base, var(--lm-paper-accent));
+  outline: 2px solid var(--lm-ds-theme-on-bg, var(--lm-paper-accent-strong));
   outline-offset: 1px;
 }
 
@@ -517,7 +517,7 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
 
 .window-control-btn:focus-visible,
 .window-control-close:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: -2px;
 }
 

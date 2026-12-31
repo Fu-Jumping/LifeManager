@@ -30,11 +30,12 @@
       }
       document.body.setAttribute('data-color-mode', liveColorMode);
       document.body.classList.toggle('lm-focus-floating-dark', isFocusFloatingView && liveColorMode === 'dark');
-      const liveBackground = root.style.backgroundColor || snapshot.backgroundColor;
+      const sameColorMode = liveColorMode === colorMode;
+      const liveBackground = root.style.backgroundColor || (sameColorMode ? snapshot.backgroundColor : '');
       if (liveBackground) {
         document.body.style.backgroundColor = liveBackground;
       }
-      document.body.style.colorScheme = root.style.colorScheme || snapshot.colorScheme || liveColorMode;
+      document.body.style.colorScheme = root.style.colorScheme || (sameColorMode ? snapshot.colorScheme : '') || liveColorMode;
     };
 
     if (document.body) {

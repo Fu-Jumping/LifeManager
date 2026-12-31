@@ -88,6 +88,10 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   const [liveZoomFactor, setLiveZoomFactor] = useState<number>(() =>
     normalizeUiZoomFactor(settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR),
   );
+  const confirmedZoomFactorRef = useRef<number>(
+    normalizeUiZoomFactor(settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR),
+  );
+  const pendingOptimisticZoomRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
   const zoomRequestSeqRef = useRef(0);
 
@@ -99,19 +103,30 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   }, []);
 
   useEffect(() => {
-    setLiveZoomFactor(
-      normalizeUiZoomFactor(settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR),
+    const normalized = normalizeUiZoomFactor(
+      settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR,
     );
+    if (
+      pendingOptimisticZoomRef.current === null
+      || Math.abs(pendingOptimisticZoomRef.current - normalized) >= 0.005
+    ) {
+      pendingOptimisticZoomRef.current = null;
+      confirmedZoomFactorRef.current = normalized;
+    }
+    setLiveZoomFactor(normalized);
   }, [settings.interface.uiZoomFactor]);
 
   useEffect(() => {
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
     let mounted = true;
+    const initSeq = zoomRequestSeqRef.current;
 
     if (api?.getZoomFactor) {
       void api.getZoomFactor().then((factor) => {
-        if (!mounted || typeof factor !== 'number') return;
+        if (!mounted || zoomRequestSeqRef.current !== initSeq || typeof factor !== 'number') return;
         const normalized = normalizeUiZoomFactor(factor);
+        pendingOptimisticZoomRef.current = null;
+        confirmedZoomFactorRef.current = normalized;
         setLiveZoomFactor(normalized);
         onExternalZoomChange?.(normalized);
       }).catch(() => undefined);
@@ -120,6 +135,8 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     const dispose = api?.onZoomChanged?.(({ factor }) => {
       zoomRequestSeqRef.current += 1;
       const normalized = normalizeUiZoomFactor(factor);
+      pendingOptimisticZoomRef.current = null;
+      confirmedZoomFactorRef.current = normalized;
       setLiveZoomFactor(normalized);
       onExternalZoomChange?.(normalized);
     });
@@ -133,21 +150,33 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   }, [onExternalZoomChange]);
 
   const applyZoomFactor = (nextFactor: number) => {
-    const prevFactor = liveZoomFactor;
     const normalized = normalizeUiZoomFactor(
       Math.round(Math.max(MIN_ZOOM_FACTOR, Math.min(MAX_ZOOM_FACTOR, nextFactor)) * 100) / 100,
     );
     const reqSeq = ++zoomRequestSeqRef.current;
+    pendingOptimisticZoomRef.current = normalized;
     setLiveZoomFactor(normalized);
     onExternalZoomChange?.(normalized);
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
     const promise = api?.setZoomFactor?.(normalized, { silent: true });
-    if (promise && typeof promise.catch === 'function') {
-      void promise.catch(() => {
-        if (!isMountedRef.current || zoomRequestSeqRef.current !== reqSeq) return;
-        setLiveZoomFactor(prevFactor);
-        onExternalZoomChange?.(prevFactor);
-      });
+    if (promise && typeof promise.then === 'function') {
+      void promise.then(
+        () => {
+          if (!isMountedRef.current || zoomRequestSeqRef.current !== reqSeq) return;
+          pendingOptimisticZoomRef.current = null;
+          confirmedZoomFactorRef.current = normalized;
+        },
+        () => {
+          if (!isMountedRef.current || zoomRequestSeqRef.current !== reqSeq) return;
+          pendingOptimisticZoomRef.current = null;
+          const fallbackFactor = confirmedZoomFactorRef.current;
+          setLiveZoomFactor(fallbackFactor);
+          onExternalZoomChange?.(fallbackFactor);
+        },
+      );
+    } else {
+      pendingOptimisticZoomRef.current = null;
+      confirmedZoomFactorRef.current = normalized;
     }
   };
 

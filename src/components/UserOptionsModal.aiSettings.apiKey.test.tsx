@@ -617,4 +617,134 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
     });
     expect(screen.getByTestId('ai-validation-status')).toHaveAttribute('data-tone', 'danger');
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('preserves FIFO multi-preset queued API key saves, prompts on close after failed clear, and rolls back secret status on provider switch error', async () => {
+    // 1) Multi-preset FIFO queue: slow save on OpenAI -> switch to DeepSeek & save -> switch to Anthropic & save
+    let resolveOpenAiSave!: (status: AISecretStatus) => void;
+    aiSecretSaveMock
+      .mockImplementationOnce(
+        () => new Promise<AISecretStatus>((resolve) => {
+          resolveOpenAiSave = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({
+        hasKey: true,
+        maskedHint: 'sk-••••ds',
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 2,
+      })
+      .mockResolvedValueOnce({
+        hasKey: true,
+        maskedHint: 'sk-••••an',
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 3,
+      });
+
+    const { unmount } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={vi.fn()} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-openai-1' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch to DeepSeek while OpenAI save is still in flight and enqueue DeepSeek key
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('深度求索'));
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-deepseek-2' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+
+    // Immediately switch to Qwen (通义千问) and enqueue Qwen key (must NOT drop DeepSeek!)
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('通义千问'));
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-qwen-3' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+
+    await act(async () => {
+      resolveOpenAiSave({
+        hasKey: true,
+        maskedHint: 'sk-••••oa',
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledTimes(3);
+    });
+    expect(aiSecretSaveMock.mock.calls[0][0]).toBe('sk-openai-1');
+    expect(aiSecretSaveMock.mock.calls[1][0]).toBe('sk-deepseek-2');
+    expect(aiSecretSaveMock.mock.calls[2][0]).toBe('sk-qwen-3');
+    unmount();
+
+    // 2) Failed API key clear must prompt confirmation on close instead of silently closing
+    resetUserOptionsAiSettingsMocks();
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      maskedHint: 'sk-••••keep',
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 1,
+      presetStatuses: {
+        openai: {
+          hasKey: true,
+          maskedHint: 'sk-••••keep',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 1,
+        },
+        deepseek: {
+          hasKey: false,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 0,
+        },
+      },
+    } as AISecretStatus);
+    aiSecretClearMock.mockRejectedValueOnce(new Error('keychain locked'));
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText(/sk-••••keep/)).toBeInTheDocument();
+
+    // Also verify provider switch rollback when saveSettings rejects
+    userOptionsAiSettingsMocks.saveSettings.mockRejectedValueOnce(new Error('disk readonly'));
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('深度求索'));
+    await waitFor(() => {
+      expect(screen.getByText(/sk-••••keep/)).toBeInTheDocument();
+    });
+
+    // Trigger clear -> rejects -> clicking close must prompt failure confirmation
+    fireEvent.click(await screen.findByTestId('ai-settings-clear-api-key'));
+    const clearModal = await screen.findByTestId('ai-settings-clear-api-key-modal');
+    fireEvent.click(within(clearModal).getByTestId('ai-settings-clear-api-key-confirm'));
+    await waitFor(() => {
+      expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect((await screen.findAllByText('部分设置保存失败，是否仍要关闭？')).length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

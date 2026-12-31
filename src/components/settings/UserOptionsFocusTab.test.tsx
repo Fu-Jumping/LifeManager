@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../services/db';
 import { mergeSettingsWithBase } from '../../shared/settings';
 import { DEFAULT_POMODORO_SETTINGS } from '../../shared/pomodoroSettings';
@@ -78,5 +78,62 @@ describe('UserOptionsFocusTab - pomodoro cycle and reminders', () => {
     expect(screen.getByText('分钟（跳过长休）')).toBeInTheDocument();
     expect(screen.getByText('组（持续循环）')).toBeInTheDocument();
     expect(screen.getByText(/25 分钟 × 4 轮（持续循环）.*跳过长休/)).toBeInTheDocument();
+  });
+
+  it('prevents spurious stepper commits on unchanged blur, Enter double-commit, and boundary arrows, and snaps rejected time draft back on blur', () => {
+    const onCommit = vi.fn();
+    const baseSettings = {
+      ...DEFAULT_SETTINGS,
+      focus: {
+        ...DEFAULT_SETTINGS.focus,
+        pomodoro: {
+          ...DEFAULT_POMODORO_SETTINGS,
+          enabled: true,
+          rounds: 1,
+        },
+      },
+      notifications: {
+        ...DEFAULT_SETTINGS.notifications,
+        dailySummary: {
+          enabled: true,
+          time: '21:00',
+        },
+      },
+    };
+
+    render(
+      <UserOptionsFocusTab
+        settings={baseSettings}
+        search={computeSettingsSearchState('')}
+        onCommit={onCommit}
+      />,
+    );
+
+    const roundsInput = screen.getByLabelText('每组专注轮数');
+    // Unchanged focus + blur must NOT emit a spurious commit
+    fireEvent.focus(roundsInput);
+    fireEvent.blur(roundsInput);
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // ArrowDown at min boundary (rounds=1, min=1) must NOT emit a spurious commit
+    fireEvent.focus(roundsInput);
+    fireEvent.keyDown(roundsInput, { key: 'ArrowDown' });
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // Typing a new valid value and pressing Enter commits debounced once + immediate once (no duplicate blur commit)
+    fireEvent.change(roundsInput, { target: { value: '5' } });
+    fireEvent.keyDown(roundsInput, { key: 'Enter' });
+    fireEvent.blur(roundsInput);
+    const immediateCommits = onCommit.mock.calls.filter(([, opts]) => opts?.immediate === true);
+    expect(immediateCommits).toHaveLength(1);
+    expect(immediateCommits[0][0]).toEqual({ focus: { pomodoro: { rounds: 5 } } });
+
+    // Time input: when parent does not persist (e.g. rejected/reverted), blur snaps back to persisted '21:00'
+    const timeInput = screen.getByLabelText('提醒时间');
+    fireEvent.focus(timeInput);
+    fireEvent.change(timeInput, { target: { value: '22:30' } });
+    expect(timeInput).toHaveValue('22:30');
+    fireEvent.blur(timeInput);
+    expect(timeInput).toHaveValue('21:00');
   });
 });

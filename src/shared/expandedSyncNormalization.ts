@@ -40,6 +40,14 @@ export const MAX_DIET_COST = 100_000;
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const normalizeStringArray = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
+
 const normalizeEntityId = (value: unknown): string | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
@@ -151,7 +159,9 @@ const normalizeCourse = (course: Partial<Course>): Course => {
     teacher: course.teacher,
     color: course.color ?? '#1677ff',
     defaultLocation: course.defaultLocation,
-    schedule: Array.isArray(course.schedule) ? course.schedule : [],
+    schedule: Array.isArray(course.schedule)
+      ? (course.schedule.filter(isPlainRecord) as Course['schedule'])
+      : [],
     semesterId: normalizeEntityId(course.semesterId) ?? '',
     note: typeof course.note === 'string' ? course.note : undefined,
     linkedTaskIds,
@@ -187,7 +197,7 @@ const normalizeCourseException = (
 const normalizeSemester = (semester: Partial<Semester>): Semester => {
   const createdAt = semester.createdAt ?? toDayStartIso(semester.startDate);
   return {
-    id: semester.id ?? '',
+    id: normalizeEntityId(semester.id) ?? '',
     name: semester.name ?? '',
     startDate: semester.startDate ?? '1970-01-01',
     totalWeeks:
@@ -204,7 +214,7 @@ const normalizeSemester = (semester: Partial<Semester>): Semester => {
 const normalizeWeeklyReview = (review: Partial<WeeklyReview>): WeeklyReview => {
   const createdAt = review.createdAt ?? toDayStartIso(review.startDate);
   return omitUndefinedFields({
-    id: review.id ?? '',
+    id: normalizeEntityId(review.id) ?? '',
     startDate: review.startDate ?? '1970-01-01',
     endDate: review.endDate ?? review.startDate ?? '1970-01-01',
     content: review.content ?? '',
@@ -215,9 +225,6 @@ const normalizeWeeklyReview = (review: Partial<WeeklyReview>): WeeklyReview => {
     deletedAt: review.deletedAt ?? null,
   });
 };
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const deduplicateIds = <T extends { id: string }>(prefix: string, items: T[]): T[] => {
   const seen = new Set<string>();
@@ -256,7 +263,7 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
     wakeTime: record.wakeTime ?? '00:00',
     duration,
     quality: normalizeOptionalScale1To5(record.quality) ?? 3,
-    tags: Array.isArray(record.tags) ? record.tags : [],
+    tags: normalizeStringArray(record.tags),
     memo: sanitizeSleepMemo(record.memo),
     sleepLatencyMinutes: sanitizeSleepLatencyForDuration(record.sleepLatencyMinutes, duration),
     nightAwakenings: normalizeOptionalNonNegativeInteger(record.nightAwakenings),
@@ -305,8 +312,8 @@ const normalizeDietRecord = (record: Partial<DietRecord>, dayStartHour = 0): Die
     name: record.name ?? '',
     image: record.image,
     icon: record.icon,
-    icons: record.icons,
-    tags: Array.isArray(record.tags) ? record.tags : [],
+    icons: Array.isArray(record.icons) ? record.icons.filter(isNonEmptyString) : undefined,
+    tags: normalizeStringArray(record.tags),
     feeling: record.feeling,
     cost: normalizeDietCost(record.cost),
     calories: normalizeDietCalories(record.calories),
@@ -332,10 +339,10 @@ const normalizeDietFavorite = (
 ): DietFavorite => {
   const createdAt = favorite.createdAt ?? EPOCH_ISO;
   return omitUndefinedFields({
-    id: favorite.id ?? '',
+    id: normalizeEntityId(favorite.id) ?? '',
     name: favorite.name ?? '',
     icons: resolveDietFavoriteIcons(favorite),
-    tags: Array.isArray(favorite.tags) ? favorite.tags : [],
+    tags: normalizeStringArray(favorite.tags),
     feeling: favorite.feeling,
     createdAt,
     updatedAt: favorite.updatedAt ?? favorite.lastUsedAt ?? createdAt,

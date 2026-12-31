@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { DSGhostButton, DSSegmented, FigmaIcon } from '../design-system';
 import type { ColorModePreference, ResolvedThemeMode } from '../../types';
 import type { UserOptionsSectionKey } from './settingsSearch';
@@ -227,9 +227,12 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
   const hintId = useId();
   const [draftText, setDraftText] = useState(() => String(value));
   const [editing, setEditing] = useState(false);
+  const hasPendingDebouncedRef = useRef(false);
+  const skipNextBlurCommitRef = useRef(false);
 
   useEffect(() => {
     if (!editing) {
+      hasPendingDebouncedRef.current = false;
       setDraftText(String(value));
     }
   }, [editing, value]);
@@ -245,14 +248,24 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
     const next = validNumberRe.test(raw) && Number.isFinite(parsed)
       ? clampNumber(parsed, min, max)
       : clampNumber(value, min, max);
+    const hadPendingDebounced = hasPendingDebouncedRef.current;
+    hasPendingDebouncedRef.current = false;
     setDraftText(String(next));
+    if (next === value && !hadPendingDebounced) {
+      return;
+    }
     onCommit(next, immediate);
   };
 
   const handleStep = (delta: number) => {
     if (disabled) return;
     const next = clampNumber(value + delta, min, max);
+    const hadPendingDebounced = hasPendingDebouncedRef.current;
+    hasPendingDebouncedRef.current = false;
     setDraftText(String(next));
+    if (next === value && !hadPendingDebounced) {
+      return;
+    }
     onCommit(next, true);
   };
 
@@ -286,11 +299,16 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
               setDraftText(cleaned);
               const parsed = Number.parseInt(cleaned, 10);
               if (validNumberRe.test(cleaned) && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+                hasPendingDebouncedRef.current = true;
                 onCommit(parsed, false);
               }
             }}
             onBlur={() => {
               setEditing(false);
+              if (skipNextBlurCommitRef.current) {
+                skipNextBlurCommitRef.current = false;
+                return;
+              }
               commitParsed(draftText, true);
             }}
             onKeyDown={(event) => {
@@ -299,6 +317,7 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
               }
               if (event.key === 'Enter') {
                 event.preventDefault();
+                skipNextBlurCommitRef.current = true;
                 setEditing(false);
                 commitParsed(draftText, true);
                 event.currentTarget.blur();

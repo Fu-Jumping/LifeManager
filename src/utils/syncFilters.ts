@@ -7,17 +7,17 @@ type SyncEntity = {
 export const isSoftDeleted = (deletedAt?: string | null): deletedAt is string =>
   typeof deletedAt === 'string' && deletedAt.trim().length > 0;
 
-export const isActiveSyncEntity = <T extends SyncEntity>(item: T): boolean =>
-  !isSoftDeleted(item.deletedAt);
+export const isActiveSyncEntity = <T extends SyncEntity>(item: T | null | undefined): item is T =>
+  Boolean(item && typeof item === 'object') && !isSoftDeleted(item.deletedAt);
 
-export const isActiveHabit = (habit: Habit): boolean =>
-  !habit.archived && !isSoftDeleted(habit.deletedAt);
+export const isActiveHabit = (habit: Habit | null | undefined): habit is Habit =>
+  Boolean(habit && typeof habit === 'object') && !habit.archived && !isSoftDeleted(habit.deletedAt);
 
-export const isActiveHabitRecord = (record: HabitRecord): boolean =>
-  !isSoftDeleted(record.deletedAt);
+export const isActiveHabitRecord = (record: HabitRecord | null | undefined): record is HabitRecord =>
+  Boolean(record && typeof record === 'object') && !isSoftDeleted(record.deletedAt);
 
-export const isActiveFocusLog = (log: FocusLog): boolean =>
-  !isSoftDeleted(log.deletedAt);
+export const isActiveFocusLog = (log: FocusLog | null | undefined): log is FocusLog =>
+  Boolean(log && typeof log === 'object') && !isSoftDeleted(log.deletedAt);
 
 export const compareIsoTimestamps = (
   left?: string | null,
@@ -41,9 +41,12 @@ export const findActiveHabitRecord = (
   habitId: string,
   date: string,
 ): HabitRecord | undefined => {
+  if (!Array.isArray(records)) {
+    return undefined;
+  }
   let latest: HabitRecord | undefined;
   for (const record of records) {
-    if (record.habitId !== habitId || record.date !== date || !isActiveHabitRecord(record)) {
+    if (!record || record.habitId !== habitId || record.date !== date || !isActiveHabitRecord(record)) {
       continue;
     }
     if (!latest || compareIsoTimestamps(record.updatedAt, latest.updatedAt) >= 0) {
