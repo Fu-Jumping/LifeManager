@@ -2,9 +2,19 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-29
+最后更新时间：2026-12-31
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。旧 `greenhouse.css`、`greenhouse-modal`、`figma-greenhouse`、`daily-summary-garden`、`generated-ui-assets` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
+
+## 青竹本地产品介绍页
+
+- 直接打开 [website/index.html](../../website/index.html)。静态站独立于桌面端，页面结构与内嵌图标见该文件，样式见 `website/site.css`，首屏放大镜、导航和导览见 `website/site.js`。
+- 首屏下方的 AI 助手使用 `website/assistant.css` 和 `website/assistant.js`，三段模拟对话随页面滚动依次展示改计划、查专注、读日记。向上滚动可返回前一段，视口高度不足时按顺序排开。示例使用虚构记录，不发模型请求。
+- 功能探索与总结长图见 `website/features.css` 与 `website/features.js`。周历只展示任务拖动改期，看板摘取普通任务的完成与恢复，番茄钟只演示一轮阅读。周历和看板中的「整理访谈笔记」共用完成状态。核对 `src/pages/Calendar/components/WeekView/index.tsx`、`src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx`、`src/pages/focus-timer/FocusCanvas.tsx` 与 `FocusControlButtons.tsx`。
+- `website/assets/` 中只放发布所需的本地图片。品牌与图标取自 `public/logo-128.webp` 和 `src/assets/figma-icons/iconRegistry.ts`。首屏整窗实拍为 `daily.webp`，导览还使用 `calendar.webp`、`tasks.webp` 和 `focus.webp`。导出长图用 `summary-daily.png` 和 `summary-weekly.png`。完整桌面始终使用实拍，局部操作允许抽象。
+- 桌面界面变更后，先在根目录运行 `npx.cmd vite build`，再运行 `node scripts/visual-qa/website-capture.mjs`。脚本启动本地构建的 Electron 客户端，验证新建的临时用户目录后，向隔离库写入虚构样例。从 1600 × 1000 的应用窗口按默认缩放截取四张图，使用 ImageMagick 无损转为 WebP。每日总结用应用自带按钮展开侧栏，后三张使用紧凑侧栏。发布前使用目标版本重拍并核对。
+- 使用同一构建运行 `node scripts/visual-qa/website-capture.mjs --summaries` 只更新两张真实 PNG，不覆盖四张桌面图。每日图从首页导出弹窗保存，周图从周历「本周概览 → 打开本周总结 → 打开手写周回顾 → 导出本周」保存。锚定 2026-12-30，周图使用所在自然周的最后一天 2027-01-03，使「导出本周」包含 12 月 28 日至 1 月 3 日。导出前复核临时用户和导出目录，导出后检查图头、日记、页脚与尺寸。
+- 根目录运行 `node scripts/visual-qa/website-check.mjs`。在本地文件上验证截图与比例、导览、AI 双向滚动切换和改期反馈、四个功能片段的模拟鼠标循环、手动接管、周历触控与键盘操作、看板联动、计时、每日与每周长图完整展开、窄屏、减少动态效果及中文。检查总结区没有下载和局部翻页入口。Edge 另运行 `artifacts/visual-qa/website/edge-loop-report.json` 对应的本地服务回归，观察桌面与手机上的指针落点和循环状态。报告及截图在 `artifacts/visual-qa/website/`。
 
 ## 1. 我想改导航或页面入口
 

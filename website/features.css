@@ -1,0 +1,283 @@
+/* 功能片段。仅呈现正在讲的动作。 */
+#features, #features article { overflow: clip }
+#features article:nth-child(even) { background: var(--paper) }
+#features .split { padding-block: clamp(78px,8.2vw,128px) }
+.feature-copy { position: relative; z-index: 1 }
+.feature-copy p a { color: var(--green-hover); text-decoration: underline; text-underline-offset: 4px }
+.feature-copy p a:hover { color: #164626 }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.sample { position: relative; isolation: isolate; width: 100%; max-width: 580px; margin-inline: auto }
+.sample::before {
+  content: ""; position: absolute; inset: -24% -19%; z-index: -1;
+  pointer-events: none; background: radial-gradient(closest-side, #dcecc199, transparent);
+}
+@media (min-width: 941px) {
+  .reverse { grid-template-columns: minmax(0,1fr) 40% }
+  .reverse .feature-copy { grid-row: 1; grid-column: 2 }
+}
+
+/* 只摘周历的三列和四小时，保留当日高亮、日期、时间线和任务时长。 */
+.week {
+  --rail: 60px; --header: 69px; --hour: 86px;
+  color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums;
+  scroll-margin-top: max(20px, (100dvh - var(--nav) - 420px) / 2);
+}
+.week::before {
+  inset: -26%;
+  background: radial-gradient(ellipse 42% 46% at 42% 48%,#f2dfa169,transparent),
+              radial-gradient(ellipse 40% 42% at 60% 57%,#bad88ba3,transparent);
+}
+.week::after {
+  content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 20px;
+  background: #fffefc; border: 1px solid #ffffff;
+  box-shadow: 0 0 0 1px #342f1f19, 0 30px 65px -23px #373d242e, 0 4px 12px #2b251e0b;
+}
+.week-head { display: flex; height: var(--header); padding-left: var(--rail) }
+.week-head div { flex: 1; display: grid; justify-items: center; align-content: center; gap: 2px; color: var(--muted); font-size: 13px }
+.week-head b { color: var(--ink); font-size: 17px; line-height: 30px; width: 32px; text-align: center }
+.week-head .today { background: #f3f8ed; color: var(--green-strong); font-weight: 600 }
+.today b { border-radius: 9px; color: white; background: var(--green) }
+.week-body { position: relative; display: flex; border-top: 1px solid #e3e1d9; padding-bottom: 2px }
+.hours { flex: none; width: var(--rail); font: 12px/1.5 "Segoe UI",sans-serif; font-variant-numeric: tabular-nums; color: #6b6d64; text-align: right }
+.hours span { height: var(--hour); display: block; padding: 4px 10px 0 0 }
+#week-grid {
+  flex: 1; position: relative; border-bottom-right-radius: 19px;
+  background:
+    linear-gradient(to right, var(--line) 1px, transparent 1px) 0 0 / calc(100% / 3) 100%,
+    linear-gradient(transparent 49%, #1b1c1a0b 49%, #1b1c1a0b 50%, transparent 50%, transparent calc(100% - 1px), var(--line) calc(100% - 1px)) 0 0 / 100% var(--hour),
+    linear-gradient(90deg,transparent 33.333%,#f3f8ed 33.333% 66.666%,transparent 66.666%);
+}
+.appointment {
+  position: absolute; display: flex; flex-direction: column; align-items: start; justify-content: start;
+  gap: 4px; text-align: left; line-height: 1.4; padding: 10px 9px; border-radius: 8px;
+  width: calc(100% / 3 - 8px); border: 1px solid var(--edge);
+  top: calc(var(--slot) * 6.25% + 2px); left: calc(var(--day) * 100% / 3 + 4px);
+  height: calc(var(--duration) * 6.25% - 4px);
+}
+.appointment b { display: flex; gap: 6px; align-items: center; font-weight: 550 }
+.appointment b::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 4px; border: 1px solid var(--edge); background: #ffffff98 }
+.appointment time, .appointment span { font-size: 12px; color: #5b5c51 }
+.photos { --day: 0; --slot: 8; --duration: 6; --edge: #e9c6b3; background: #fdf1e9 }
+.report { --day: 1; --slot: 10; --duration: 4; --edge: #e1cf98; background: #fcf6e3 }
+.review { --day: 2; --slot: 6; --duration: 8; --edge: #d5c4c3; background: #f7f0ef }
+#move-event {
+  --day: 1; --slot: 2; --duration: 6; --edge: #6c9a58; z-index: 2;
+  background: linear-gradient(130deg,#f5fbed,#e0f0d1); border-color: var(--edge);
+  cursor: grab; user-select: none; touch-action: none; color: #254f28;
+  box-shadow: 0 9px 20px -5px #49662c2d, 0 2px 4px #3548250f;
+}
+#move-event time { color: #386038 }
+#move-event .icon { align-self: end; margin-top: auto; color: #47733d }
+#move-event:hover, #move-event.dragging { --edge: var(--green-hover); box-shadow: 0 12px 22px -4px #3651253a }
+#move-event.dragging { cursor: grabbing; opacity: .88; transform: scale(1.035) }
+#move-event.finished b { color: #5a6950; text-decoration: line-through }
+#move-event.finished b::before { background: var(--green) url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='m3 8 3 3 7-7' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E") center/contain no-repeat }
+
+/* 看板仅保留普通任务的待办与完成两态。 */
+.board { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: stretch }
+.board::before { background: radial-gradient(ellipse 36% 42% at 36% 57%,#d1e3b584,transparent), radial-gradient(ellipse 34% 42% at 66% 45%,#f4daa362,transparent) }
+.lane {
+  min-height: 356px; background: #f1efeb; border: 1px solid #e0dcd2;
+  border-radius: 17px; box-shadow: 0 20px 44px -19px #4038212b, 0 2px 4px #2b251e08;
+}
+.lane h3 {
+  height: 59px; padding-inline: 17px; background: #fffefb; border-radius: 16px 16px 0 0;
+  border-bottom: 1px solid var(--line); gap: 8px;
+}
+.lane h3 span {
+  display: inline-grid; place-items: center; min-width: 29px; height: 24px; margin-left: auto;
+  background: white; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; font-weight: 500;
+}
+.lane h3 .icon { color: var(--ochre); width: 18px; height: 18px }
+.lane:has(#done-tasks) h3 .icon { color: var(--green) }
+.lane > div { display: grid; gap: 10px; padding: 11px }
+.board-card {
+  --tag: var(--green-hover); background: #fff; padding: 13px 12px 14px 15px;
+  border: 1px solid var(--line); border-radius: 12px; position: relative;
+  box-shadow: 0 3px 5px #2b251e08; font-size: 15px;
+}
+.board-card.life { --tag: #8e5d2d }
+.board-card b { position: relative; display: block; padding: 4px 34px 0 12px; font-weight: 600; min-height: 43px; line-height: 1.4; word-break: keep-all }
+.board-card b::before { content: ""; position: absolute; inset: 3px auto 0 0; width: 3px; background: #579251; border-radius: 2px }
+.life b::before { background: #d99a48 }
+.board-card button {
+  position: absolute; top: 9px; right: 9px; width: 35px; height: 35px; color: #51554a;
+  border: 1px solid #dedcd3; border-radius: 9px; background: #fffefb;
+}
+.board-card button:hover, #done-tasks button { color: var(--green-hover); background: var(--green-soft); border-color: var(--green-line) }
+.board-card button::after { content: ""; position: absolute; inset: -6px }
+#done-tasks button:hover { background: #dcefcf }
+#done-tasks b { color: #696b61; text-decoration: line-through }
+.board-card span { display: block; font-size: 13px; margin-top: 9px; color: var(--tag); font-weight: 500 }
+.board-card small {
+  display: inline-block; font-size: 12px; line-height: 1.6; background: var(--subtle); color: var(--muted);
+  border: 1px solid var(--line); border-radius: 14px; padding: 1px 9px; margin-top: 7px;
+}
+/* 三项都移到一列时，省去重复的状态，避免下一区域跟着跳动。 */
+.lane > div:has(> :nth-child(3)) .board-card { padding-block: 7px }
+.lane > div:has(> :nth-child(3)) .board-card small { display: none }
+.lane > div:has(> :nth-child(3)) .board-card span { margin-top: 3px }
+
+/* 专注时钟只摘当前目标、环心和本轮操作。 */
+.pomodoro { display: grid; justify-items: center; gap: 20px; font-variant-numeric: tabular-nums }
+.pomodoro::before { background: radial-gradient(closest-side,#bbd99394,#e1edc574 53%,transparent 90%) }
+.focus-target {
+  display: flex; align-items: center; gap: 9px; padding: 8px 14px;
+  background: var(--paper); border: 1px solid #dedcd3; color: var(--ink); font-size: 14px; font-weight: 600; border-radius: 10px;
+}
+.focus-target .icon { width: 17px; height: 17px; color: var(--green-hover) }
+.focus-target span { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 400; color: var(--muted) }
+.focus-target span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ochre) }
+.dial { width: min(304px,84%); aspect-ratio: 1; display: grid; justify-items: center; align-content: center; position: relative; border-radius: 50%; background: #ffffffe0; box-shadow: 0 18px 52px -14px #4d6c3028 }
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); stroke-width: 6; stroke: #e6eddd; fill: none }
+#remaining-ring { stroke: var(--green); stroke-dasharray: 1 1; stroke-linecap: round }
+#focus-time { font: 700 clamp(52px,5.2vw,68px)/1.2 "Segoe UI",sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.03em }
+#focus-status { position: absolute; top: 62%; font-size: 13px; color: var(--muted); white-space: nowrap }
+.focus-controls { display: flex; gap: 10px }
+.focus-controls button { height: 44px; border-radius: 10px; border: 1px solid #dad9cf; min-width: 44px; background: white }
+#toggle-focus { min-width: 142px; font-size: 15px; font-weight: 600; color: white; background: var(--green); border-color: var(--green) }
+#toggle-focus:hover { background: var(--green-hover) }
+#toggle-focus .icon { width: 17px; height: 17px; fill: currentColor }
+.running #toggle-focus { background: var(--green-soft); color: var(--green-strong); border-color: var(--green-line) }
+.running #toggle-focus:hover, #reset-focus:hover { background: #dcefcf }
+
+@media (prefers-reduced-motion:no-preference) {
+  #move-event:not(.dragging) { transition: left .32s ease, top .32s ease, box-shadow .22s ease, transform .2s ease }
+  #move-event:hover:not(.dragging) { transform: translateY(-2px) }
+  .running .dial { animation: breathe 5s ease-in-out infinite }
+  @keyframes breathe { 50% { box-shadow: 0 0 0 13px #79a74512, 0 16px 65px -10px #55813935 } }
+  @supports (animation-timeline: view()) {
+    .sample { animation: settle auto linear both; animation-timeline: view(); animation-range: entry 0% entry 65% }
+    @keyframes settle { from { opacity: .48; transform: translateY(28px) } }
+  }
+}
+@media (max-width: 940px) {
+  #features .split { gap: 46px; padding-block: 72px }
+  .feature-copy { max-width: 580px; width: 100%; margin-inline: auto }
+  .feature-mark .icon { width: 35px; height: 35px }
+  .feature-mark { margin-bottom: 10px }
+}
+@media (max-width: 580px) {
+  #features .split { padding-block: 56px; gap: 34px }
+  .week { --header: 56px; --rail: 41px; --hour: 76px; font-size: 12px }
+  .week-head div { font-size: 12px }
+  .week-head b { line-height: 25px; font-size: 15px; width: 26px; border-radius: 7px }
+  .hours { font-size: 10px }
+  .hours span { padding-right: 6px }
+  .appointment { padding: 7px 5px; width: calc(100% / 3 - 4px); left: calc(var(--day) * 100% / 3 + 2px) }
+  .appointment b { display: block; line-height: 1.45 }
+  .appointment b::before { display: inline-block; margin-inline-end: 4px; width: 8px; height: 8px }
+  .appointment time, .appointment span { font-size: 10px; letter-spacing: -.025em }
+  #move-event .icon { width: 16px; height: 16px }
+  .board { gap: 7px }
+  .lane { min-height: 326px; border-radius: 13px }
+  .lane h3 { height: 46px; font-size: 14px; padding-inline: 10px; gap: 5px; border-radius: 12px 12px 0 0 }
+  .lane h3 span { font-size: 12px; height: 21px; min-width: 23px }
+  .lane > div { padding: 6px; gap: 7px }
+  .board-card { padding: 9px; font-size: 14px; border-radius: 9px }
+  .board-card button { top: 6px; right: 5px; width: 32px; height: 32px }
+  .board-card b { padding-inline: 8px 32px; min-height: 44px }
+  .board-card span { font-size: 12px }
+  .focus-target { font-size: 13px; padding-inline: 10px }
+  #focus-status { font-size: 12px }
+}
+@media (max-width: 375px) {
+  .week { --rail: 33px; --hour: 80px }
+  .hours span { padding-right: 3px }
+  .appointment { padding-inline: 3px }
+  .appointment time { letter-spacing: -.05em }
+  .appointment b { font-size: 11px; letter-spacing: -.025em }
+  .appointment b::before { display: none }
+  #move-event.finished b::before { display: block; position: absolute; bottom: 10px; left: 7px; width: 11px; height: 11px }
+  .lane h3 .icon { display: none }
+  .focus-target { gap: 5px }
+}
+
+/* 原始纸张完整显示，阅读时只滚动页面。 */
+#export { background: var(--paper); overflow: clip }
+#export p span { display: inline-block }
+#export .split { padding-block: clamp(62px,6.2vw,96px) }
+.summary-switch { display: flex; position: relative; align-items: center; gap: 25px; margin-top: 21px; width: fit-content }
+.summary-switch [data-summary] {
+  min-height: 44px; font-size: 15px; color: var(--muted); border-bottom: 2px solid #dcd9ce;
+  transition: color .2s, border-color .2s;
+}
+.summary-switch [data-summary]:hover { color: var(--green); border-color: #759d65 }
+.summary-switch [aria-pressed=true] { color: var(--green-strong); border-color: currentColor; font-weight: 600 }
+.sheet { position: relative; isolation: isolate; width: min(95%,455px); margin-inline: auto; aspect-ratio: 2160 / 3420 }
+.sheet::before, .sheet::after {
+  content: ''; position: absolute; z-index: -1; inset: 2% 0 0; border-radius: 6px; background: white;
+  border: 1px solid #e1ded3; box-shadow: 0 8px 18px #2b251e0c; transform: rotate(3.5deg);
+}
+.sheet::after { transform: rotate(-2.5deg); background: #eeecdf }
+#paper { background: var(--paper); border-radius: 6px; box-shadow: 0 31px 66px -22px #453f2630, 0 4px 18px #2b251e14, 0 0 0 1px #2b251e14 }
+#paper img { display: block; width: 100%; height: auto; border-radius: inherit }
+@media (prefers-reduced-motion: no-preference) {
+  #paper img { animation: reveal-sheet .35s cubic-bezier(.2,.8,.25,1) }
+  @keyframes reveal-sheet { from { transform: translateY(-9px) scale(.982); opacity: .42 } }
+}
+@media (max-width: 940px) {
+  #export .split { gap: 36px }
+  .summary-switch { margin-top: 14px }
+}
+@media (max-width: 580px) {
+  #export .split { padding-block: 48px 56px; gap: 26px }
+  #export .feature-mark { display: none }
+}
+
+/* 自动演示与实际控件共用坐标。指针尖端对准落点，不接收真实输入。 */
+.demo-cursor {
+  position: absolute; inset: 0 auto auto 0; z-index: 4; pointer-events: none; user-select: none;
+  width: 0; height: 0; opacity: 0;
+}
+.demo-cursor svg {
+  position: absolute; left: -2px; top: -2px; transform-origin: 2px 2px;
+  color: #263b24;
+  filter: drop-shadow(0 2px 2px #26291b42) drop-shadow(0 6px 7px #26291b27);
+  transition: transform .17s cubic-bezier(.2,.75,.3,1);
+}
+.demo-cursor.pressed svg { transform: scale(.8) rotate(-7deg) }
+.demo-cursor.pulse::before {
+  content: ''; position: absolute; border-radius: 50%; inset: -21px; background: #87bf4f40;
+  border: 2px solid #41823b99; animation: click-wave .48s ease-out both;
+}
+@keyframes click-wave { from { transform: scale(.22) } to { transform: scale(1.3); opacity: 0 } }
+.demo-toggle {
+  position: absolute; right: 0; bottom: -46px; border-radius: 50%; width: 32px; height: 32px;
+  color: #565b50; border: 1px solid #3430232d; background: #ffffffbd;
+}
+.demo-toggle::after { content: ''; position: absolute; inset: -6px }
+.demo-toggle:hover, .demo-toggle:focus-visible { color: var(--green-strong); background: white; border-color: var(--green-line) }
+.demo-toggle .icon { width: 16px; height: 16px; fill: currentColor }
+.summary-switch .demo-toggle { right: -56px; bottom: 6px }
+@media (max-width: 580px) {
+  .demo-cursor svg { width: 24px; height: 28px }
+  .demo-toggle { bottom: -42px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-cursor, .demo-toggle { display: none }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-playing] .demo-cursor { transition: opacity .25s ease }
+  .demo-cursor.visible { opacity: 1 }
+  .week[data-playing] #move-event { transition: box-shadow .22s ease; transform: none }
+  #week-grid[data-drop]::before {
+    content: ''; position: absolute; inset: 2px 4px auto auto; width: calc(100% / 3 - 8px);
+    height: calc(37.5% - 4px); border-radius: 8px; box-sizing: border-box;
+    border: 1px dashed #64954c; background: #cce4ab66; animation: show-drop .25s ease both;
+  }
+  #week-grid[data-drop="1"]::before { right: calc(100% / 3 + 4px); top: calc(12.5% + 2px) }
+  @media (max-width: 580px) {
+    #week-grid[data-drop]::before { right: 2px; width: calc(100% / 3 - 4px) }
+    #week-grid[data-drop="1"]::before { right: calc(100% / 3 + 2px) }
+  }
+  @keyframes show-drop { from { opacity: 0 } }
+  #week-grid[data-drop] #move-event { box-shadow: 0 17px 34px -8px #36572c4d; --edge: var(--green-hover) }
+  .board-card button.aimed { color: var(--green-strong); background: var(--green-soft); border-color: #8ab374 }
+  .summary-switch [data-summary].aimed { color: var(--green); border-color: #759d65 }
+  .pomodoro[data-playing].running .dial::after {
+    content: ''; position: absolute; inset: 0; border: 2px solid #639d4270; border-radius: 50%;
+    animation: start-ring 1.25s ease-out both;
+  }
+  @keyframes start-ring { to { transform: scale(1.14); opacity: 0 } }
+}

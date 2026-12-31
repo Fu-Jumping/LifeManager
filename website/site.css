@@ -1,0 +1,271 @@
+/* 青竹 · 本地产品体验 */
+:root {
+  /* 与桌面端的浅色纸面和默认强调色对齐。 */
+  color-scheme: light;
+  --page: #fffefa;
+  --paper: #fbf9f6;
+  --subtle: #f6f3ee;
+  --ink: #1b1c1a;
+  --muted: #64645c;
+  --line: #e7e4dc;
+  --green: #247d4a;
+  --green-hover: #1e6b3f;
+  --green-strong: #1a5c36;
+  --green-soft: #eaf4e5;
+  --green-line: #a8c99b;
+  --ochre: #ac7436;
+  --title-gradient: linear-gradient(112deg, var(--green-strong), #358341 56%, #719737);
+  --nav: 74px;
+  accent-color: var(--green);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--page);
+  scroll-padding-block-start: calc(var(--nav) + 16px);
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+body, p, h1, h2, h3, ul { margin: 0 }
+a { color: inherit; text-decoration: none }
+button, input, textarea, select { font: inherit; color: inherit }
+button, select, summary { cursor: pointer }
+button { border: 0; padding: 0; background: none }
+button, a, input, select, summary { -webkit-tap-highlight-color: transparent }
+button, a, summary { touch-action: manipulation }
+button, .btn, .brand, .utilities, footer a, .transport, .choices, .viewer-tools {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+}
+[hidden] { display: none !important }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 3px }
+::selection { background: #d5ebbe; color: #203c23 }
+.icon { width: 20px; height: 20px; flex: none; fill: none }
+.symbols, .skip:not(:focus) { position: absolute; overflow: hidden; width: 0; height: 0 }
+.skip:focus { position: fixed; z-index: 8; background: white; padding: 12px }
+.btn, .round {
+  border: 1px solid transparent;
+  border-radius: 100px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+  transition: background-color .2s, box-shadow .2s, border-color .2s;
+}
+.btn { min-height: 50px; padding: 0 26px; font-size: 16px }
+.btn .icon { width: 19px; height: 19px }
+.btn.small { min-height: 38px; padding-inline: 18px; font-size: 14px; gap: 7px }
+.btn.small .icon { width: 17px; height: 17px }
+.black { background: var(--ink); color: white }
+.black:hover { background: #393b34 }
+.green { color: white; background: var(--green) linear-gradient(160deg,#79a64426,transparent 78%); box-shadow: inset 0 1px 2px #ffffff47, 0 5px 14px #36642521, 0 1px 2px #202f181f }
+.green:hover { background-color: var(--green-hover); box-shadow: 0 7px 22px #36642530 }
+.light, .round { background: #ffffffed; border-color: #dcdad1; box-shadow: 0 2px 4px #2b251e0a }
+.light:hover, .round:hover { border-color: #a9ab9f; background: var(--paper) }
+.icon-btn, .round { width: 35px; height: 35px; flex: none }
+.round { width: 44px; height: 44px }
+.icon-btn { color: var(--muted); border-radius: 9px }
+.icon-btn:hover { color: var(--ink); background: #1b1c1a0e }
+
+/* 导航 */
+.mast {
+  position: sticky; top: 0; z-index: 5; background: var(--page);
+  border-bottom: 1px solid transparent;
+}
+.nav-wrap, .section { width: min(1160px, 89%); margin-inline: auto }
+.nav-wrap { height: var(--nav); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center }
+.brand { justify-self: start; font-size: 23px; font-weight: 700; letter-spacing: -.05em; gap: 10px }
+.brand img { display: block; object-fit: contain }
+#links { display: flex; align-items: center; gap: clamp(28px,3.2vw,50px) }
+#links a { position: relative; font-size: 14px; font-weight: 500; line-height: 40px; color: #4e5048 }
+#links a:hover, #links a[aria-current] { color: var(--ink) }
+#links a[aria-current] { font-weight: 650 }
+#links a[aria-current]::after { content:""; position:absolute; inset: auto 40% 1px; height: 3px; border-radius:99px; background: var(--green) }
+.utilities { justify-self: end; gap: 21px }
+.github { display: inline-flex; align-items: center; gap: 8px; height: 40px; font-size: 15px; font-weight: 600 }
+.github:hover, footer a:hover { color: var(--green) }
+#menu-toggle { display: none }
+
+/* 首屏的光带与窗口分别运动。 */
+.hero { position: relative; isolation: isolate; overflow: clip; padding: clamp(56px,5.1vw,94px) 0 82px }
+.intro { text-align: center; padding: 0 20px }
+h1, h2, h3 { text-wrap: balance }
+.intro h1 { font-size: clamp(3.1rem,1.2rem + 4.1vw,5.55rem); font-weight: 700; line-height: 1.2; letter-spacing: -.018em }
+.intro h1 span {
+  color: var(--green);
+  background: var(--title-gradient);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.intro p span { display: inline-block }
+.intro p { color: var(--muted); margin: 23px auto 0; font-size: clamp(1rem,.78rem + .48vw,1.25rem); letter-spacing: .02em; line-height: 1.7; text-wrap: balance }
+.actions { margin-top: 31px; display: flex; justify-content: center; gap: 15px }
+#watch .icon, #playback .icon { fill: currentColor; width: 17px; height: 17px }
+#try { gap: 13px }
+.ribbons {
+  position: absolute; z-index: -1; pointer-events: none;
+  top: clamp(72px,9vw,160px); height: clamp(640px,60vw,1000px); left: -4%; width: 108%;
+  background: radial-gradient(ellipse 68% 47% at 48% 58%, #cee9b78c, transparent),
+    radial-gradient(ellipse 50% 47% at 86% 58%, #f5e3aa76, transparent);
+}
+#silk { mask-image: linear-gradient(transparent, black 12%, black 67%, transparent 95%); width: 100%; height: 100%; display: block; transition: transform .95s cubic-bezier(.18,.7,.22,1) }
+.stage { width: min(1160px, 81%); margin: clamp(54px, 4.25vw, 76px) auto 0; perspective: 1600px; outline: 0 }
+.bezel {
+  background: linear-gradient(130deg,#ffffffcc, #ffffff66 35%,#fff9 80%,#ffffff);
+  padding: 8px; border: 1px solid #ffffffdb; border-radius: 25px;
+  box-shadow: 0 42px 80px -25px #3b452b30, 0 12px 35px #332c2114, 0 0 0 1px #45452b14;
+}
+.player, footer .section {
+  display: flex; align-items: center; justify-content: space-between;
+}
+h3 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 630; letter-spacing: -.02em }
+h3 .icon { color: var(--green); width: 21px; height: 21px }
+
+/* 实景浏览、功能布局与常见问题 */
+.section { max-width: 1090px }
+main > .section, .split { padding-block: clamp(64px,8vw,128px) }
+.section h2 { font-size: clamp(2rem,1.4rem + 2.2vw,3.75rem); letter-spacing: -.02em; line-height: 1.24 }
+.preview { display: block; position: relative; width: 100%; border-radius: 14px }
+#hero-zoom { border-radius: 16px; box-shadow: 0 0 0 1px #33302420 }
+.lens { pointer-events: none; position: absolute; top: 0; left: 0; width: 206px; height: 206px; border-radius: 50%; background-color: white; background-repeat: no-repeat; box-shadow: 0 0 0 3px white, 0 6px 30px #2b251e40, inset 0 0 12px #2b251e14 }
+.preview img { display: block; width: 100%; height: auto; aspect-ratio: 1.6; border-radius: inherit; touch-action: pan-y pinch-zoom }
+.feature-copy p, details p { color: var(--muted); line-height: 1.85; text-wrap: pretty }
+.split { display: grid; grid-template-columns: 40% minmax(0,1fr); gap: 8%; align-items: center }
+.feature-mark { display: inline-flex; margin-bottom: 16px; color: var(--green) }
+.feature-mark .icon { width: 44px; height: 44px }
+.feature-copy p { max-width: 23em; margin-top: 24px; font-size: 17px }
+#faq { align-items: start; grid-template-columns: 30% minmax(0,1fr) }
+details { border-bottom: 1px solid var(--line) }
+summary { font-weight: 600; font-size: 18px; padding: 24px 0; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 16px }
+summary::-webkit-details-marker { display: none }
+summary:hover { color: var(--green) }
+summary::after { content: "+"; font: 300 24px/1 "Segoe UI",sans-serif }
+details[open] summary::after { content: "−" }
+details p { padding: 0 32px 25px 0 }
+footer { border-top: 1px solid var(--line) }
+footer .section { padding-block: 40px; gap: 28px; align-items: center; font-size: 14px }
+footer .brand { margin-right: auto; font-size: 20px }
+footer a:not(.brand) { color: var(--muted); min-height: 36px }
+footer .icon { width: 16px; height: 16px }
+
+/* 原生弹窗 */
+dialog { border: none; background: white; padding: 0; color: inherit; border-radius: 23px; box-shadow: 0 28px 110px #0003; max-width: calc(100% - 32px); max-height: 91dvh }
+dialog:modal { overscroll-behavior: contain }
+dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior: contain }
+#viewer { width: min(96%, 1320px, calc((92dvh - 166px) * 1.6)); max-height: 96dvh; border-radius: 18px }
+.viewer-tools { padding: 8px 12px; display: flex; gap: 4px }
+#viewer-title { margin-right: auto; font-size: 16px; font-weight: 600; margin-left: 5px }
+#actual { width: auto; padding-inline: 9px; gap: 4px; font-size: 13px; background: var(--subtle); color: var(--ink) }
+#actual:hover { background: #ebe7de }
+.photo { max-height: calc(92dvh - 166px); overflow: auto; overscroll-behavior: contain }
+#full-shot { width: 100%; height: auto; display: block; touch-action: pan-y pinch-zoom; cursor: zoom-in }
+.photo.actual #full-shot { width: 1600px; max-width: none; touch-action: auto; cursor: zoom-out }
+.player { gap: 18px; padding: 16px 20px 0 }
+.player p { font-size: 14px; line-height: 1.6; text-wrap: pretty }
+.transport { flex: none }
+#playback { color: white; background: var(--ink); border-color: transparent }
+#playback:hover { background: var(--green) }
+.timeline { display: flex; gap: 8px; margin: 4px 20px 9px }
+.timeline button { height: 27px; flex: 1; align-items: center }
+.timeline button::before { content: ""; height: 4px; width: 100%; background: var(--line); border-radius: 20px }
+.timeline button:hover::before { background: var(--green-line) }
+.timeline button[aria-current]::before { background: var(--green) }
+
+/* 可见状态优先，动效只增强交互。 */
+@media (prefers-reduced-motion:no-preference) {
+  :root { scroll-behavior: smooth }
+  .btn, .round, .btn .icon { transition: transform .23s, box-shadow .23s, background-color .2s, border-color .2s }
+  .btn:hover, .round:enabled:hover { transform: translateY(-2px) }
+  .btn:active, .round:active { transform: scale(.97) }
+  a.btn:hover .icon { transform: translateX(3px) }
+  dialog[open], details[open] p, .intro { animation: rise .52s cubic-bezier(.2,.7,.2,1) }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px) } }
+  @keyframes land { from { transform: translateY(16px) } to { transform: none } }
+  @keyframes drift { to { transform: translateY(80px) scale(1.05) } }
+  @keyframes border-in { to { border-color: var(--line) } }
+  @supports ((animation-timeline:scroll()) and (animation-range:0% 100%)) {
+    .mast { animation: border-in auto linear both; animation-timeline: scroll(); animation-range: 0 64px }
+    @media (min-width: 801px) {
+      .stage .bezel { animation: land auto linear both; animation-timeline: scroll(); animation-range: 0 320px }
+      .ribbons { animation: drift auto linear both; animation-timeline: scroll(); animation-range: 0 700px }
+    }
+  }
+}
+@media (max-width: 1100px) {
+  .stage { width: 87% }
+  .split { gap: 5% }
+}
+@media (max-width: 940px) {
+  .utilities { gap: 10px }
+  #links { gap: 23px }
+  .split, #faq { grid-template-columns: minmax(0,1fr); gap: 32px }
+  .feature-copy p { max-width: none }
+  .hero { padding-bottom: 52px }
+  .intro p { max-width: 32em }
+}
+@media (max-width: 800px) {
+  :root { --nav: 62px }
+  .nav-wrap { grid-template-columns: 1fr auto }
+  .brand { font-size: 20px; gap: 7px }
+  .brand img { width: 30px; height: 30px }
+  #menu-toggle { display: flex }
+  #menu-toggle span { width: 20px; height: 10px; border-block: 1.6px solid currentColor }
+  #menu-toggle[aria-expanded=true] span { transform: rotate(-15deg) }
+  #links { display: none; position: absolute; top: var(--nav); inset-inline: 0; background: var(--page); padding: 12px 5.5% 20px; box-shadow: 0 24px 35px #2b251e14 }
+  #links.open { display: grid; gap: 2px }
+  #links a { padding-inline: 12px; line-height: 46px; border-radius: 8px }
+  #links a[aria-current] { background: var(--green-soft) }
+  #links a::after { display: none }
+  .stage { width: 94% }
+  .intro h1 { font-size: clamp(2rem, .5rem + 5.9vw,3.4rem) }
+  .intro p { max-width: 23em }
+  .bezel {
+    padding: 5px; border-radius: 22px;
+    box-shadow: 0 22px 42px -18px #3b452b36, 0 6px 15px #332c2110, 0 0 0 1px #45452b14;
+  }
+  .hero { padding-top: 56px }
+  .ribbons { top: 110px; height: 520px; mask-image: linear-gradient(black 70%, transparent 96%) }
+}
+@media (max-width: 700px) {
+  h3 { font-size: 15px }
+  #hero-zoom { border-radius: 8px }
+  .bezel { border-radius: 14px }
+  .feature-copy p { font-size: 15px; margin-top: 16px }
+  summary { font-size: 16px }
+  details p { padding-right: 4px; font-size: 14px }
+  footer .section { gap: 14px; padding-block: 28px; font-size: 13px }
+  footer a { gap: 4px }
+  #viewer { width: calc(100% - 16px); max-width: none }
+  .photo.actual { max-height: calc(96dvh - 246px) }
+  .player { flex-direction: column; align-items: stretch; padding: 16px 14px 0; gap: 10px }
+  .player p { min-height: 4.8em }
+  .timeline { margin: 6px 14px 10px }
+  .viewer-tools { font-size: 14px; padding: 6px 9px }
+}
+@media (max-width: 480px) {
+  .utilities { gap: 6px }
+  .github { padding-inline: 9px; font-size: 14px }
+  .intro { padding: 0 12px }
+  .intro h1 { font-size: clamp(1.75rem, .5rem + 7.55vw, 2.75rem) }
+  .intro p { font-size: 15px; margin-top: 20px; padding-inline: 6px; max-width: 22em }
+  .actions { gap: 10px; margin-top: 24px }
+  .actions .btn { padding: 0 20px; font-size: 14px; min-height: 46px }
+  .stage { margin-top: 46px }
+  .ribbons { top: 127px; height: 461px }
+}
+@media (max-width: 375px) {
+  .actions .btn { padding: 0 16px }
+}
+@media (max-height: 530px) {
+  #viewer { width: min(92%, 1120px) }
+  .photo { max-height: 62dvh }
+  .photo:not(.actual) #full-shot { max-height: 62dvh; width: auto; max-width: 100%; margin-inline: auto; object-fit: contain }
+  .player { padding-top: 4px; flex-direction: row; align-items: center }
+  .player p { min-height: 0; font-size: 13px }
+  .timeline { margin-block: 0 3px }
+}
+@media (forced-colors: active) {
+  .intro h1 span { -webkit-text-fill-color: currentColor }
+  .ribbons, .aurora { visibility: hidden }
+}
