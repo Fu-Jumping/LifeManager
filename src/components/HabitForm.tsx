@@ -30,11 +30,13 @@ const TIME_OF_DAY_OPTIONS: Array<{ value: 'any' | 'morning' | 'afternoon' | 'eve
 const TimeOfDaySegmented: React.FC<{
     value?: 'any' | 'morning' | 'afternoon' | 'evening';
     onChange?: (value: 'any' | 'morning' | 'afternoon' | 'evening') => void;
-}> = ({ value = 'any', onChange }) => (
+    disabled?: boolean;
+}> = ({ value = 'any', onChange, disabled = false }) => (
     <DSSegmented
         options={TIME_OF_DAY_OPTIONS}
         value={value}
         onChange={(next) => onChange?.(next)}
+        disabled={disabled}
         fixedWidth
         aria-label="建议时段"
         className="habit-form__time-of-day"
@@ -54,21 +56,59 @@ const PRESET_COLORS = [
     { color: '#fa8c16', name: '落日橙' },
 ];
 
-const serializeHabitFormValues = (values: Record<string, unknown>) => JSON.stringify({
-    title: typeof values.title === 'string' ? values.title : '',
-    type: values.type ?? 'boolean',
-    goal: values.goal ?? 1,
-    unit: typeof values.unit === 'string' ? values.unit : '',
-    frequencyType: values.frequencyType ?? 'daily',
-    frequencyDays: Array.isArray(values.frequencyDays) ? values.frequencyDays : [],
-    frequencyInterval: values.frequencyInterval ?? null,
-    startDate:
-        values.startDate && typeof (values.startDate as dayjs.Dayjs).format === 'function'
-            ? (values.startDate as dayjs.Dayjs).format('YYYY-MM-DD')
-            : (typeof values.startDate === 'string' ? values.startDate : ''),
-    timeOfDay: values.timeOfDay ?? 'any',
-    color: values.color ?? '#10b981',
-});
+const normalizeHabitFrequencyDays = (
+    frequencyType: Habit['frequency']['type'] | undefined,
+    days: unknown,
+): number[] | undefined => {
+    if (!Array.isArray(days)) return undefined;
+    if (frequencyType === 'weekly') {
+        const normalized = Array.from(
+            new Set(
+                days
+                    .map((day) => (day === 7 ? 0 : Number(day)))
+                    .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+            ),
+        ).sort((a, b) => a - b);
+        return normalized.length > 0 ? normalized : undefined;
+    }
+    if (frequencyType === 'monthly') {
+        const normalized = Array.from(
+            new Set(
+                days
+                    .map((day) => Number(day))
+                    .filter((day) => Number.isInteger(day) && day >= 1 && day <= 31),
+            ),
+        ).sort((a, b) => a - b);
+        return normalized.length > 0 ? normalized : undefined;
+    }
+    return undefined;
+};
+
+const serializeHabitFormValues = (values: Record<string, unknown>) => {
+    const type = values.type ?? 'boolean';
+    const frequencyType = (values.frequencyType ?? 'daily') as Habit['frequency']['type'];
+    const isNumeric = type === 'count' || type === 'time';
+    return JSON.stringify({
+        title: typeof values.title === 'string' ? values.title : '',
+        type,
+        goal: isNumeric ? (values.goal ?? 1) : 1,
+        unit: isNumeric ? (typeof values.unit === 'string' ? values.unit : '') : '',
+        frequencyType,
+        frequencyDays:
+            frequencyType === 'weekly' || frequencyType === 'monthly'
+                ? (normalizeHabitFrequencyDays(frequencyType, values.frequencyDays) ?? [])
+                : [],
+        frequencyInterval: frequencyType === 'custom' ? (values.frequencyInterval ?? null) : null,
+        startDate:
+            frequencyType === 'custom'
+                ? (values.startDate && typeof (values.startDate as dayjs.Dayjs).format === 'function'
+                    ? (values.startDate as dayjs.Dayjs).format('YYYY-MM-DD')
+                    : (typeof values.startDate === 'string' ? values.startDate : ''))
+                : '',
+        timeOfDay: values.timeOfDay ?? 'any',
+        color: values.color ?? '#10b981',
+    });
+};
 
 const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues, logicalTodayStr, dayStartHour = 0 }) => {
     const { modal } = App.useApp();
@@ -77,52 +117,66 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
     const submittingRef = useRef(false);
     const [snapshotHabit, setSnapshotHabit] = useState<Habit | null>(initialValues ?? null);
     const initialSnapshotRef = useRef<string>('');
+    const initializedKeyRef = useRef<string | null>(null);
     const discardConfirmOpenRef = useRef(false);
     const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
     const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
     const resolvedLogicalToday = logicalTodayStr || formatLogicalDate(undefined, dayStartHour);
+    const resolvedLogicalTodayRef = useRef(resolvedLogicalToday);
     const displayHabit = visible ? (initialValues ?? null) : snapshotHabit;
     const isEditing = Boolean(displayHabit);
 
     useEffect(() => {
-        if (visible) {
-            submittingRef.current = false;
-            setSubmitting(false);
-            discardConfirmOpenRef.current = false;
-            setSnapshotHabit(initialValues ?? null);
-            form.resetFields();
-            const parsedStartDate = initialValues?.startDate
-                ? parseStrictDateInput(initialValues.startDate)
-                : (initialValues?.frequency?.type === 'custom'
-                    ? parseStrictDateInput(resolvedLogicalToday)
-                    : null);
-            const nextValues = initialValues
-                ? {
-                    ...initialValues,
-                    timeOfDay: initialValues.timeOfDay ?? 'any',
-                    color: initialValues.color ?? '#10b981',
-                    frequencyType: initialValues.frequency?.type ?? 'daily',
-                    frequencyDays: initialValues.frequency?.days,
-                    frequencyInterval: initialValues.frequency?.interval,
-                    startDate: parsedStartDate ?? undefined,
-                }
-                : {
-                    title: '',
-                    type: 'boolean',
-                    goal: 1,
-                    unit: '次',
-                    frequencyType: 'daily',
-                    frequencyDays: undefined,
-                    frequencyInterval: undefined,
-                    startDate: undefined,
-                    timeOfDay: 'any',
-                    color: '#10b981',
-                };
-            form.setFieldsValue(nextValues);
-            initialSnapshotRef.current = serializeHabitFormValues(nextValues);
+        resolvedLogicalTodayRef.current = resolvedLogicalToday;
+    }, [resolvedLogicalToday]);
+
+    useEffect(() => {
+        if (!visible) {
+            initializedKeyRef.current = null;
+            return;
         }
-    }, [visible, initialValues, form, resolvedLogicalToday]);
+        const initKey = initialValues?.id ?? '__new__';
+        if (initializedKeyRef.current === initKey) {
+            return;
+        }
+        initializedKeyRef.current = initKey;
+        submittingRef.current = false;
+        setSubmitting(false);
+        discardConfirmOpenRef.current = false;
+        setSnapshotHabit(initialValues ?? null);
+        form.resetFields();
+        const frequencyType = initialValues?.frequency?.type ?? 'daily';
+        const parsedStartDate = initialValues?.startDate
+            ? parseStrictDateInput(initialValues.startDate)
+            : (frequencyType === 'custom'
+                ? parseStrictDateInput(resolvedLogicalTodayRef.current)
+                : null);
+        const nextValues = initialValues
+            ? {
+                ...initialValues,
+                timeOfDay: initialValues.timeOfDay ?? 'any',
+                color: initialValues.color ?? '#10b981',
+                frequencyType,
+                frequencyDays: normalizeHabitFrequencyDays(frequencyType, initialValues.frequency?.days),
+                frequencyInterval: initialValues.frequency?.interval,
+                startDate: parsedStartDate ?? undefined,
+            }
+            : {
+                title: '',
+                type: 'boolean',
+                goal: 1,
+                unit: '次',
+                frequencyType: 'daily',
+                frequencyDays: undefined,
+                frequencyInterval: undefined,
+                startDate: undefined,
+                timeOfDay: 'any',
+                color: '#10b981',
+            };
+        form.setFieldsValue(nextValues);
+        initialSnapshotRef.current = serializeHabitFormValues(nextValues);
+    }, [visible, initialValues, form]);
 
     const handleOk = async () => {
         if (!visible || submittingRef.current) return;
@@ -161,7 +215,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 unit: typeof values.unit === 'string' ? values.unit.trim() : (values.unit ?? ''),
                 frequency: {
                     type: frequencyType,
-                    days: frequencyType === 'weekly' || frequencyType === 'monthly' ? values.frequencyDays : undefined,
+                    days: frequencyType === 'weekly' || frequencyType === 'monthly'
+                        ? normalizeHabitFrequencyDays(frequencyType, values.frequencyDays)
+                        : undefined,
                     interval: frequencyType === 'custom' ? values.frequencyInterval : undefined,
                 },
                 ...(resolvedStartDate ? { startDate: resolvedStartDate } : {}),
@@ -481,7 +537,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 </div>
 
                 <Form.Item name="timeOfDay" label="建议时段">
-                    <TimeOfDaySegmented />
+                    <TimeOfDaySegmented disabled={submitting} />
                 </Form.Item>
             </Form>
         </PaperModal>

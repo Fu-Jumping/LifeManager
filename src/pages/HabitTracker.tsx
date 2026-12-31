@@ -323,7 +323,11 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     setPendingCheckInKeys(new Set(pendingCheckInsRef.current));
     try {
       const existingRecord = getRecord(habit.id, targetDate);
-      const nextValue = value ?? (existingRecord?.completed ? 0 : habit.goal);
+      const effectiveGoal =
+        habit.type === 'boolean' || typeof habit.goal !== 'number' || !Number.isFinite(habit.goal) || habit.goal < 0.01
+          ? 1
+          : habit.goal;
+      const nextValue = value ?? (existingRecord?.completed ? 0 : effectiveGoal);
       const result = await upsertHabitRecord({
         id: existingRecord?.id,
         habitId: habit.id,

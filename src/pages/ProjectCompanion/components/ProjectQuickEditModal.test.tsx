@@ -649,4 +649,28 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
     await waitFor(() => expect(onKindChangedClose).toHaveBeenCalledTimes(1));
   });
+
+  it('disables QuickEditStepper inputs and +/- buttons while save is in flight', async () => {
+    let resolveWrite: (() => void) | null = null;
+    dbWriteSpy.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWrite = () => resolve(mockDb);
+      }),
+    );
+
+    renderModal(projectTask);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '增加目标总量' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '减少目标总量' })).toBeDisabled();
+      expect(screen.getByLabelText('目标总量')).toBeDisabled();
+      expect(screen.getByRole('button', { name: '增加单步步长' })).toBeDisabled();
+    });
+
+    resolveWrite?.();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '增加目标总量' })).not.toBeDisabled();
+    });
+  });
 });

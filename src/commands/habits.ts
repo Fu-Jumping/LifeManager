@@ -75,6 +75,52 @@ const normalizeHabitGoal = (goal: unknown, type?: Habit['type']): number => {
   return normalized >= MIN_HABIT_GOAL ? normalized : 1;
 };
 
+const normalizeHabitFrequency = (frequency: Habit['frequency']): Habit['frequency'] => {
+  if (!frequency) {
+    return { type: 'daily' };
+  }
+  if (frequency.type === 'weekly') {
+    const days = Array.isArray(frequency.days)
+      ? Array.from(
+          new Set(
+            frequency.days
+              .map((day) => (day === 7 ? 0 : Number(day)))
+              .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+          ),
+        ).sort((a, b) => a - b)
+      : undefined;
+    return {
+      type: 'weekly',
+      ...(days && days.length > 0 ? { days } : {}),
+    };
+  }
+  if (frequency.type === 'monthly') {
+    const days = Array.isArray(frequency.days)
+      ? Array.from(
+          new Set(
+            frequency.days
+              .map((day) => Number(day))
+              .filter((day) => Number.isInteger(day) && day >= 1 && day <= 31),
+          ),
+        ).sort((a, b) => a - b)
+      : undefined;
+    return {
+      type: 'monthly',
+      ...(days && days.length > 0 ? { days } : {}),
+    };
+  }
+  if (frequency.type === 'custom') {
+    const interval = typeof frequency.interval === 'number' && Number.isFinite(frequency.interval) && frequency.interval >= 1
+      ? Math.min(3650, Math.floor(frequency.interval))
+      : undefined;
+    return {
+      type: 'custom',
+      ...(interval !== undefined ? { interval } : {}),
+    };
+  }
+  return { type: 'daily' };
+};
+
 export const createHabitCommands = (
   deps: {
     habitRepository?: HabitRepository;
@@ -103,6 +149,7 @@ export const createHabitCommands = (
   ): Habit => ({
     ...(existingHabit ?? {}),
     ...habit,
+    frequency: normalizeHabitFrequency(habit.frequency ?? existingHabit?.frequency),
     goal: normalizeHabitGoal(habit.goal, habit.type ?? existingHabit?.type),
     archived: habit.archived ?? existingHabit?.archived ?? false,
     createdAt: habit.createdAt ?? existingHabit?.createdAt ?? nowIso,

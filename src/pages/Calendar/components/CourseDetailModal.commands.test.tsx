@@ -796,4 +796,69 @@ describe('CourseDetailModal command wiring', () => {
     );
     expect(await screen.findByText('隔周周日研讨')).toBeInTheDocument();
   });
+
+  it('skips saving empty note when no note exists and uses getProjectStatus for project task checkbox state', async () => {
+    const onRefresh = vi.fn();
+    render(
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-empty-note',
+            name: 'Probability',
+            color: '#1677ff',
+            linkedTaskIds: ['proj-full'],
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-empty-note',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[
+            {
+              id: 'proj-full',
+              title: '满进度项目作业',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              dateMode: 'progress',
+              startDate: '2026-03-01',
+              progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 10 },
+              projectMeta: { kind: 'continuous', status: 'in_progress' },
+              createdAt: '2026-03-01T00:00:00.000Z',
+              updatedAt: '2026-03-16T00:00:00.000Z',
+            },
+          ]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={onRefresh}
+        />
+      </AntdApp>,
+    );
+
+    // Project task with 10/10 progress renders checked via getProjectStatus even when raw task.status is 'todo'
+    const projectToggle = await screen.findByTestId('course-detail-task-toggle-proj-full');
+    expect(projectToggle).toBeChecked();
+
+    // Opening empty note editor and saving blank note must be a quiet no-op
+    fireEvent.click(screen.getByTestId('course-detail-note-edit'));
+    fireEvent.click(screen.getByTestId('course-detail-note-save'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('course-detail-note-save')).not.toBeInTheDocument();
+    });
+    expect(saveCourseExceptionMock).not.toHaveBeenCalled();
+    expect(softDeleteCourseExceptionMock).not.toHaveBeenCalled();
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
 });

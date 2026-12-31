@@ -573,5 +573,32 @@ describe('filterTaskManagerTasks', () => {
     expect(matchesTaskTimeScope(malformedOnly, 'today', '2026-05-10')).toBe(false);
     expect(matchesTaskTimeScope(malformedStartValidPlan, 'unscheduled', '2026-05-10')).toBe(false);
     expect(matchesTaskTimeScope(malformedStartValidPlan, 'today', '2026-05-10')).toBe(true);
+
+    const malformedOccurrence = makeTask({
+      id: 'rec-bad-occ:2026-05-10',
+      dateMode: 'single',
+      startDate: '2026-02-31',
+      planDate: 'not-a-date',
+      occurrenceMeta: {
+        taskId: 'rec-bad-occ',
+        occurrenceDate: '2026-02-30',
+        effectiveDate: '2026-02-31',
+        source: 'resolved-recurring-occurrence',
+      },
+    });
+    expect(matchesTaskTimeScope(malformedOccurrence, 'unscheduled', '2026-05-10')).toBe(true);
+    expect(matchesTaskTimeScope(malformedOccurrence, 'today', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(malformedOccurrence, 'week', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(malformedOccurrence, 'overdue', '2026-05-10')).toBe(false);
+
+    const malformedRange = makeTask({
+      id: 'range-bad',
+      dateMode: 'range',
+      startDate: '2026-02-31',
+      endDate: '2026-02-31',
+      planDate: '0000-bad',
+    });
+    expect(matchesTaskTimeScope(malformedRange, 'unscheduled', '2026-05-10')).toBe(true);
+    expect(matchesTaskTimeScope(malformedRange, 'overdue', '2026-05-10')).toBe(false);
   });
 });

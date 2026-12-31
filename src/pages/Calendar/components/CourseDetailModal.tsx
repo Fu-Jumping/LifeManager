@@ -9,7 +9,7 @@ import {
 } from '../../../commands/calendar';
 import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { setTaskCompleted } from '../../../commands/tasks';
-import { isProjectTask, resolveProjectStartDate } from '../../../services/projectRules';
+import { getProjectStatus, isProjectTask, resolveProjectStartDate } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatLogicalDate } from '../../../utils/logicalDate';
@@ -221,10 +221,15 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       return;
     }
 
+    const nextNote = noteContent.trim();
+    if (!currentNote && !nextNote) {
+      setIsEditingNote(false);
+      return;
+    }
+
     savingNoteRef.current = true;
     try {
       setLoading(true);
-      const nextNote = noteContent.trim();
 
       if (currentNote) {
         if (!nextNote) {
@@ -236,7 +241,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
             deletedAt: null,
           });
         }
-      } else if (nextNote) {
+      } else {
         await saveCourseException({
           id: uuidv4(),
           courseId: course.id,
@@ -492,7 +497,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
               {courseTasks.length > 0 ? (
                 <ul className="course-detail-task-list">
                   {courseTasks.map((task) => {
-                    const done = task.status === 'completed';
+                    const done = isProjectTask(task)
+                      ? getProjectStatus(task, formatLogicalDate(undefined, dayStartHour), dayStartHour) === 'completed'
+                      : task.status === 'completed';
                     const isUnmatchedRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
                     const taskTimeLabel = task.startTime && task.endTime
                       ? `${formatCalendarTime(task.startTime, timeFormat)} - ${formatCalendarTime(task.endTime, timeFormat)}`

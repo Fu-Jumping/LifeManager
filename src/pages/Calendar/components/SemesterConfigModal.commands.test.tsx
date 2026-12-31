@@ -375,4 +375,58 @@ describe('SemesterConfigModal command wiring', () => {
       );
     });
   });
+
+  it('switches form target away when the edited semester is externally removed from semesters prop', async () => {
+    const sem1 = {
+      id: 'sem-ext-1',
+      name: '2025 秋',
+      startDate: '2025-09-01',
+      totalWeeks: 18,
+      isCurrent: false,
+      createdAt: '2025-09-01T00:00:00.000Z',
+      updatedAt: '2025-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const sem2 = {
+      id: 'sem-ext-2',
+      name: '2026 春',
+      startDate: '2026-02-23',
+      totalWeeks: 18,
+      isCurrent: true,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <SemesterConfigModal
+          visible
+          semesters={[sem1, sem2]}
+          currentSemester={sem2}
+          viewedSemester={sem1}
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByDisplayValue('2025 秋')).toBeInTheDocument();
+
+    // External update removes sem1 while modal stays open
+    rerender(
+      <AntdApp>
+        <SemesterConfigModal
+          visible
+          semesters={[sem2]}
+          currentSemester={sem2}
+          viewedSemester={sem2}
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByDisplayValue('2026 春')).toBeInTheDocument();
+  });
 });

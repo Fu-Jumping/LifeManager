@@ -482,15 +482,24 @@ export const createTaskProgressCommands = (
 
         let progressRecordsChanged = false;
         let nextProgressRecords = progressRecords;
-        if (input.cleanupMismatchedProgressRecords && latestTask) {
+        if ((input.cleanupMismatchedProgressRecords || input.clearFocusLogTaskLinks) && latestTask) {
           const prevUnitType = isProjectTask(latestTask) ? getUnitTypeForTask(latestTask) : null;
           const nextUnitType = isProjectTask(normalizedTask) ? getUnitTypeForTask(normalizedTask) : null;
-          if (prevUnitType !== nextUnitType) {
+          const shouldClearMismatched = Boolean(
+            input.cleanupMismatchedProgressRecords && prevUnitType !== nextUnitType,
+          );
+          const shouldClearMinuteLedger = Boolean(
+            input.clearFocusLogTaskLinks && nextUnitType === 'minute',
+          );
+          if (shouldClearMismatched || shouldClearMinuteLedger) {
             nextProgressRecords = progressRecords.map((record) => {
               if (record.taskId !== normalizedTask.id || record.deletedAt) {
                 return record;
               }
-              if (nextUnitType !== null && record.unitType === nextUnitType) {
+              const isResetMinuteRecord = shouldClearMinuteLedger && record.unitType === 'minute';
+              const isMismatchedRecord =
+                shouldClearMismatched && (nextUnitType === null || record.unitType !== nextUnitType);
+              if (!isResetMinuteRecord && !isMismatchedRecord) {
                 return record;
               }
               progressRecordsChanged = true;

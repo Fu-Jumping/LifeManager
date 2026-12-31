@@ -194,6 +194,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const fetchSeqRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
   const checkingTaskIdsRef = useRef<Set<string>>(new Set());
+  const deletingTaskIdsRef = useRef<Set<string>>(new Set());
   const togglingSkipKeysRef = useRef<Set<string>>(new Set());
   const [togglingSkipKeys, setTogglingSkipKeys] = useState<Set<string>>(() => new Set());
   const updatingCourseIdsRef = useRef<Set<string>>(new Set());
@@ -835,9 +836,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleTaskDelete = async (task: Task) => {
+    if (deletingTaskIdsRef.current.has(task.id)) return;
+    deletingTaskIdsRef.current.add(task.id);
     const isRecurringOccurrence = Boolean(task.occurrenceMeta);
     try {
-      await softDeleteTask(task.id);
+      const result = await softDeleteTask(task.id);
+      if (!result.changed) return;
       setSelection({ type: 'summary' });
       setRightOpen(false);
       await fetchData();
@@ -845,6 +849,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '删除日程失败，请稍后重试'));
+    } finally {
+      deletingTaskIdsRef.current.delete(task.id);
     }
   };
 
@@ -1815,7 +1821,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           />
         ) : null}
 
-        {isCourseDetailModalVisible ? (
+        {isCourseDetailModalVisible ? (() => {
+          const liveDetailCourse = detailCourse
+            ? (data.courses.find((item) => item.id === detailCourse.id && !item.deletedAt) ?? detailCourse)
+            : null;
+          const liveDetailSchedule = liveDetailCourse && detailSchedule
+            ? (liveDetailCourse.schedule.find((slot) => slot.id === detailSchedule.id) ?? detailSchedule)
+            : detailSchedule;
+          return (
           <CourseDetailModal
             visible={isCourseDetailModalVisible}
             onCancel={() => {
@@ -1825,8 +1838,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               setDetailDate(null);
               setDetailOriginalDate(null);
             }}
-            course={detailCourse}
-            schedule={detailSchedule}
+            course={liveDetailCourse}
+            schedule={liveDetailSchedule}
             date={detailDate}
             originalDate={detailOriginalDate}
             exceptions={data.courseExceptions || []}
@@ -1837,6 +1850,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             timeFormat={timeFormat}
             onEditCourse={(course) => {
               setIsCourseDetailModalVisible(false);
+              setDetailCourse(null);
+              setDetailSchedule(null);
+              setDetailDate(null);
+              setDetailOriginalDate(null);
               setEditingCourse(course);
               setIsCourseEditModalVisible(true);
             }}
@@ -1850,7 +1867,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             }}
             onRefresh={fetchData}
           />
-        ) : null}
+          );
+        })() : null}
 
         {isSemesterConfigModalVisible ? (
           <SemesterConfigModal

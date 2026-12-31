@@ -170,6 +170,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [endTimeDraft, setEndTimeDraft] = useState('');
   const [timeEditError, setTimeEditError] = useState<string | null>(null);
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const savingScheduleRef = useRef(false);
   const courseNoteId = useId();
   const skipTitleBlurRef = useRef(false);
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
@@ -528,6 +529,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     setTaskTitle(task?.title ?? '');
     setEditingField(null);
     setTimeEditError(null);
+    savingScheduleRef.current = false;
     setSavingSchedule(false);
   }, [task?.id, task?.title]);
 
@@ -830,7 +832,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         setTimeEditError('请选择有效日期');
         return;
       }
-      if (!onTaskDateTimeUpdate || savingSchedule) return;
+      if (!onTaskDateTimeUpdate || savingScheduleRef.current) return;
+      savingScheduleRef.current = true;
       setSavingSchedule(true);
       try {
         const res = await onTaskDateTimeUpdate(task, { date: dateDraft });
@@ -839,6 +842,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           setTimeEditError(null);
         }
       } finally {
+        savingScheduleRef.current = false;
         setSavingSchedule(false);
       }
     };
@@ -861,7 +865,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         setTimeEditError('任务时长需至少 15 分钟');
         return;
       }
-      if (!onTaskDateTimeUpdate || savingSchedule) return;
+      if (!onTaskDateTimeUpdate || savingScheduleRef.current) return;
+      savingScheduleRef.current = true;
       setSavingSchedule(true);
       try {
         const res = await onTaskDateTimeUpdate(task, {
@@ -874,6 +879,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           setTimeEditError(null);
         }
       } finally {
+        savingScheduleRef.current = false;
         setSavingSchedule(false);
       }
     };

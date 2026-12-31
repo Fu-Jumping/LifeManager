@@ -1,9 +1,21 @@
 import type { Task } from '../types';
 import { clampDaysCount } from '../utils/dayCountProgress';
+import { diffCalendarDaysUtc, parseStrictDateInput } from '../utils/logicalDate';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
 import { resolveProjectStartDate } from './projectRules';
 
 const DAY_UNIT = '天';
+
+const isCalendarDateBefore = (targetDate: string, startDate?: string): boolean => {
+  if (!startDate) return false;
+  const diff = diffCalendarDaysUtc(startDate, targetDate);
+  if (diff !== null) {
+    return diff < 0;
+  }
+  const target = parseStrictDateInput(targetDate);
+  const start = parseStrictDateInput(startDate);
+  return Boolean(target && start && target.isBefore(start, 'day'));
+};
 
 export interface TaskProgressMetrics {
   unit: string;
@@ -40,7 +52,7 @@ export const resolveTaskProgressMetrics = (
   const persistedDays = Number.isFinite(Number(config.currentCount))
     ? Math.max(0, Math.round(Number(config.currentCount)))
     : 0;
-  const beforeStart = isDayProgress && Boolean(startDate && asOfDate < startDate);
+  const beforeStart = isDayProgress && isCalendarDateBefore(asOfDate, startDate);
   const exceedsLogicalDateSpan = isDayProgress
     && !beforeStart
     && persistedDays > clampDaysCount(persistedDays, startDate, asOfDate);

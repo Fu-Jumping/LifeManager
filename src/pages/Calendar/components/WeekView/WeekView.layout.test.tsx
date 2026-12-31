@@ -1366,4 +1366,100 @@ describe('WeekView prototype layout', () => {
       expect(triggers[0]).not.toHaveClass('ant-popover-open');
     });
   });
+
+  it('clears openOverlapClusterKey when the active overlap cluster disappears and ignores secondary pointers or cancels resize on Escape', async () => {
+    const dataWithCluster = buildData();
+    dataWithCluster.tasks = [
+      { id: 'cl-1', title: '重叠甲', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'cl-2', title: '重叠乙', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'cl-3', title: '重叠丙', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+    ];
+    const dataWithoutCluster = buildData();
+    dataWithoutCluster.tasks = dataWithCluster.tasks.slice(0, 1);
+
+    const onTaskResize = vi.fn();
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const trigger = screen.getByTestId('calendar-overlap-trigger');
+    fireEvent.click(trigger);
+    await waitFor(() => {
+      expect(trigger).toHaveClass('ant-popover-open');
+    });
+
+    // Cluster disappears (e.g. tasks removed / layer hidden), then reappears -> popover must stay closed
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithoutCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+    expect(screen.queryByTestId('calendar-overlap-trigger')).toBeNull();
+
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+    expect(screen.getByTestId('calendar-overlap-trigger')).not.toHaveClass('ant-popover-open');
+
+    // Secondary pointerId ignored during resize; Escape cancels cleanly
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithoutCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+    const bottomHandle = container.querySelector<HTMLElement>('.cal-ev__resize[data-resize="bottom"]')!;
+    const makePointerEvt = (type: string, clientY: number, pointerId: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      return ev;
+    };
+    bottomHandle.dispatchEvent(makePointerEvt('pointerdown', 100, 1));
+    expect(document.body).toHaveClass('is-cal-resizing');
+
+    // Secondary pointerup (pointerId=2) must NOT end active resize
+    window.dispatchEvent(makePointerEvt('pointerup', 160, 2));
+    expect(document.body).toHaveClass('is-cal-resizing');
+    expect(onTaskResize).not.toHaveBeenCalled();
+
+    // Escape cancels resize cleanly without calling onTaskResize
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.body).not.toHaveClass('is-cal-resizing');
+    expect(onTaskResize).not.toHaveBeenCalled();
+  });
 });

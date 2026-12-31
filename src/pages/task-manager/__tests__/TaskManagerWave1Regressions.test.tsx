@@ -1088,4 +1088,65 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('flushes pending debounced title edits before closing or opening full edit in TaskManagerInspectorPanel and preserves X->Y->X diffs in useTaskManagerActions', async () => {
+    const baseTask = buildTask({ id: 'insp-flush', title: '原始标题', planDate: '2026-06-20', startDate: '2026-06-20' });
+    const onTaskUpdate = vi.fn(() => true);
+    const onClose = vi.fn();
+    const onEdit = vi.fn();
+
+    render(
+      <TaskManagerInspectorPanel
+        task={baseTask}
+        logicalDate="2026-06-20"
+        onClose={onClose}
+        onEdit={onEdit}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const titleInput = screen.getByRole('textbox', { name: '任务标题' });
+    fireEvent.change(titleInput, { target: { value: '草稿新标题' } });
+    // Immediately click full edit before 450ms debounce fires -> must flush draft & pass updated task
+    fireEvent.click(screen.getByTestId('task-manager-inspector-full-edit'));
+    expect(onTaskUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'insp-flush', title: '草稿新标题' }));
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 'insp-flush', title: '草稿新标题' }));
+    cleanup();
+
+    // Sequential X -> Y -> X updates before React re-render must not drop the second write
+    let currentTasks = [buildTask({ id: 'seq-1', title: 'X' })];
+    const setTasks = vi.fn((next: Task[]) => {
+      currentTasks = next;
+    });
+    vi.mocked(patchTask).mockImplementation(async (taskId, updater) => {
+      const latest = currentTasks.find((t) => t.id === taskId)!;
+      const updated = updater(latest)!;
+      const next = currentTasks.map((t) => (t.id === taskId ? updated : t));
+      return { changed: true, task: updated, tasks: next };
+    });
+
+    const { result } = renderHook(() =>
+      useTaskManagerActions({
+        tasks: currentTasks,
+        setTasks,
+        logicalDate: '2026-06-20',
+      }),
+    );
+
+    const ok1 = await result.current.handleTaskUpdate(buildTask({ id: 'seq-1', title: 'Y' }));
+    expect(ok1).toBe(true);
+    expect(currentTasks[0].title).toBe('Y');
+
+    // Call second update X -> Y -> X without rerendering hook first
+    const ok2 = await result.current.handleTaskUpdate(buildTask({ id: 'seq-1', title: 'X' }));
+    expect(ok2).toBe(true);
+    expect(currentTasks[0].title).toBe('X');
+
+    // Returns false when patchTask reports changed: false (e.g., deleted task)
+    vi.mocked(patchTask).mockResolvedValueOnce({ changed: false, task: undefined, tasks: [] });
+    const deletedOk = await result.current.handleTaskUpdate(buildTask({ id: 'seq-1', title: 'Z' }));
+    expect(deletedOk).toBe(false);
+  });
 });

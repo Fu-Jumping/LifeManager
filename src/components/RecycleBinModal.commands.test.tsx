@@ -262,4 +262,24 @@ describe('RecycleBinModal command wiring', () => {
       expect(permanentlyDeleteTaskMock).toHaveBeenCalledWith('deleted-project');
     });
   });
+
+  it('disables close button while a restore mutation is in flight and clears spinner on completion', async () => {
+    let resolveRestore: ((val: { changed: boolean; tasks: unknown[] }) => void) | null = null;
+    restoreDeletedTaskMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveRestore = resolve;
+      }),
+    );
+
+    renderRecycleBinModal();
+    const restoreBtn = await screen.findByTestId('recycle-bin-restore-deleted-task');
+    fireEvent.click(restoreBtn);
+
+    expect(screen.getByRole('button', { name: '关闭回收站' })).toBeDisabled();
+
+    resolveRestore?.({ changed: true, tasks: [] });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '关闭回收站' })).not.toBeDisabled();
+    });
+  });
 });

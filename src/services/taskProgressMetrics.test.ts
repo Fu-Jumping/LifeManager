@@ -119,4 +119,17 @@ describe('resolveTaskProgressMetrics', () => {
       percent: 0,
     });
   });
+
+  it('compares calendar days rather than raw strings when startDate includes an ISO timestamp', () => {
+    const isoStartDayTask = buildProgressTask({
+      startDate: '2026-03-10T08:00:00.000Z',
+      progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 1 },
+    });
+
+    expect(resolveTaskProgressMetrics(isoStartDayTask, '2026-03-10')).toMatchObject({
+      currentBase: 1,
+      currentDisplay: 1,
+      percent: 10,
+    });
+  });
 });

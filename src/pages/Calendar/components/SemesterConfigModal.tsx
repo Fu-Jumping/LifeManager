@@ -88,7 +88,9 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     resolveActiveSemesters(semesters, currentSemester),
   );
   const [editingSemesterId, setEditingSemesterId] = useState<string | null>(null);
+  const editingSemesterIdRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
+  const mutatingRef = useRef(false);
   const prevVisibleRef = useRef(false);
 
   const activeSemesters = useMemo(
@@ -98,6 +100,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
 
   const fillFormForSemester = (target?: Semester) => {
     if (target) {
+      editingSemesterIdRef.current = target.id;
       setEditingSemesterId(target.id);
       form.setFieldsValue({
         name: target.name,
@@ -108,6 +111,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       return;
     }
 
+    editingSemesterIdRef.current = null;
     setEditingSemesterId(null);
     form.resetFields();
     form.setFieldsValue({
@@ -133,6 +137,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
 
     if (becameVisible) {
       submittingRef.current = false;
+      mutatingRef.current = false;
       setLoading(false);
       setMutatingId(null);
 
@@ -141,6 +146,12 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         ?? nextActive.find((item) => item.isCurrent)
         ?? nextActive[0];
       fillFormForSemesterRef.current(initialTarget);
+    } else if (
+      editingSemesterIdRef.current
+      && !nextActive.some((item) => item.id === editingSemesterIdRef.current)
+    ) {
+      const nextSelected = nextActive.find((item) => item.isCurrent) ?? nextActive[0];
+      fillFormForSemesterRef.current(nextSelected);
     }
   }, [visible, semesters, currentSemester, viewedSemester, startOfWeek, dayStartHour]);
 
@@ -159,6 +170,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       }
     }
 
+    editingSemesterIdRef.current = null;
     setEditingSemesterId(null);
     form.resetFields();
     form.setFieldsValue({
@@ -175,7 +187,8 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
   };
 
   const handleSetCurrent = async (semester: Semester) => {
-    if (loading || mutatingId || semester.isCurrent) return;
+    if (submittingRef.current || mutatingRef.current || loading || mutatingId || semester.isCurrent) return;
+    mutatingRef.current = true;
     setMutatingId(semester.id);
     try {
       const result = typeof setCurrentSemester === 'function'
@@ -203,12 +216,14 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       console.error(error);
       message.error(toAppUserFriendlyError(error, '切换当前学期失败'));
     } finally {
+      mutatingRef.current = false;
       setMutatingId(null);
     }
   };
 
   const handleDeleteSemester = async (semester: Semester) => {
-    if (loading || mutatingId) return;
+    if (submittingRef.current || mutatingRef.current || loading || mutatingId) return;
+    mutatingRef.current = true;
     setMutatingId(semester.id);
     try {
       const result = await softDeleteSemester(semester.id);
@@ -232,12 +247,13 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       console.error(error);
       message.error(toAppUserFriendlyError(error, '删除学期失败'));
     } finally {
+      mutatingRef.current = false;
       setMutatingId(null);
     }
   };
 
   const handleOk = async () => {
-    if (!visible || submittingRef.current || mutatingId) return;
+    if (!visible || submittingRef.current || mutatingRef.current || mutatingId) return;
     submittingRef.current = true;
     setLoading(true);
     let succeeded = false;

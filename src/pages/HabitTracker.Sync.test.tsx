@@ -686,5 +686,14 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
       expect(toastSpy).toHaveBeenCalledWith('已取消「历史零目标习惯」打卡');
     });
     expect(toastSpy).not.toHaveBeenCalledWith('已完成「历史零目标习惯」打卡');
+
+    // Re-checking in an unchecked legacy goal=0 habit must write effective goal 1 instead of 0
+    const checkInBtn = await screen.findByRole('button', { name: /完成历史零目标习惯打卡/ });
+    fireEvent.click(checkInBtn);
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledWith('已完成「历史零目标习惯」打卡');
+    });
+    expect((window as any).__test_db__.habitRecords[0].value).toBe(1);
+    expect((window as any).__test_db__.habitRecords[0].completed).toBe(true);
   });
 });

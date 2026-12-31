@@ -969,4 +969,48 @@ describe('WeeklyReviewModal sync semantics', () => {
     expect(screen.getByText('3h')).toBeInTheDocument();
     expect(screen.getByText('50%')).toBeInTheDocument();
   });
+
+  it('clears discarded draft immediately on week switch so concurrent DB_UPDATED_EVENT cannot resurrect Week A draft onto Week B', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    let resolveWeekBRead: ((val: any) => void) | null = null;
+    (window as any).electronAPI.dbRead
+      .mockResolvedValueOnce(baseDb)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveWeekBRead = resolve;
+        }),
+      );
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    fireEvent.change(editor, { target: { value: 'Week A discarded draft' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+    const discardBtn = await screen.findByRole('button', { name: '直接切换' });
+    fireEvent.click(discardBtn);
+
+    // Trigger concurrent DB_UPDATED_EVENT while Week B is still loading
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'all' } }));
+    });
+
+    await act(async () => {
+      resolveWeekBRead?.(baseDb);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('weekly-review-editor')).not.toHaveValue('Week A discarded draft');
+    });
+  });
 });

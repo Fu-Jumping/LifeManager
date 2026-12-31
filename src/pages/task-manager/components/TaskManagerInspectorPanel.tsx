@@ -104,6 +104,13 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const updateQueueRef = useRef<Promise<unknown> | null>(null);
   const titleDebounceRef = useRef<number | null>(null);
   const descDebounceRef = useRef<number | null>(null);
+  const onTaskUpdateRef = useRef(onTaskUpdate);
+  const onTaskRefreshRef = useRef(onTaskRefresh);
+
+  useEffect(() => {
+    onTaskUpdateRef.current = onTaskUpdate;
+    onTaskRefreshRef.current = onTaskRefresh;
+  }, [onTaskRefresh, onTaskUpdate]);
 
   const clearAutoSaveTimers = () => {
     if (titleDebounceRef.current !== null) {
@@ -139,6 +146,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     prevTaskIdRef.current = nextId;
 
     if (!task) {
+      clearAutoSaveTimers();
       latestTaskRef.current = null;
       updateQueueRef.current = null;
       estDirtyRef.current = false;
@@ -281,7 +289,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     const execute = (): Promise<boolean> | boolean => {
       let maybeUpdate: boolean | void | Promise<boolean | void>;
       try {
-        maybeUpdate = onTaskUpdate(resolvedNextTask);
+        maybeUpdate = onTaskUpdateRef.current(resolvedNextTask);
       } catch (error) {
         rollbackIfStillCurrent();
         console.error('Failed to update task:', error);
@@ -303,7 +311,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             return false;
           }
           if (resolvedNextTask.occurrenceMeta) {
-            await onTaskRefresh();
+            await onTaskRefreshRef.current();
           }
           return true;
         })
@@ -412,11 +420,38 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     }
   };
 
+  const flushPendingDrafts = (): Task => {
+    clearAutoSaveTimers();
+    const baseline = latestTaskRef.current ?? task;
+    if (isRecurringTemplate || actingRef.current) {
+      return baseline;
+    }
+    const merged = mergePendingDrafts(baseline);
+    const changed =
+      merged.title !== baseline.title
+      || merged.description !== baseline.description
+      || merged.estimatedTime !== baseline.estimatedTime;
+    if (changed) {
+      void runTaskUpdate(() => merged);
+    }
+    return merged;
+  };
+
+  const handleRequestClose = () => {
+    flushPendingDrafts();
+    onClose();
+  };
+
+  const handleRequestEdit = () => {
+    const merged = flushPendingDrafts();
+    onEdit(merged);
+  };
+
   const handleToggleComplete = () => {
     if (isRecurringTemplate || actingRef.current) return;
     const baseTask = latestTaskRef.current ?? task;
     const baseCompleted = projectTask
-      ? projectStatus === 'completed'
+      ? getProjectStatus(baseTask, logicalDate, dayStartHour) === 'completed'
       : baseTask.status === 'completed';
     if (projectTask && baseCompleted && hasProjectReachedTarget(baseTask, logicalDate, dayStartHour)) {
       notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
@@ -603,7 +638,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     if (hasVisibleAntdOverlay()) return;
     event.preventDefault();
     event.stopPropagation();
-    onClose();
+    handleRequestClose();
   };
 
   const kindBadge = projectTask
@@ -630,7 +665,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             type="button"
             className="task-manager-inspector__full-edit-btn"
             data-testid="task-manager-inspector-full-edit"
-            onClick={() => onEdit(task)}
+            onClick={handleRequestEdit}
           >
             <FigmaIcon name="edit" size={13} />
             <span>完整编辑</span>
@@ -641,7 +676,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             data-testid="task-manager-inspector-close"
             aria-label="收起详情栏"
             title="收起详情栏（点击空白处或按 Esc）"
-            onClick={onClose}
+            onClick={handleRequestClose}
           >
             <FigmaIcon name="close" size={14} />
           </button>
@@ -825,7 +860,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                   type="button"
                   className="task-manager-inspector__date-range-btn"
                   data-testid="task-manager-inspector-project-date"
-                  onClick={() => onEdit(task)}
+                  onClick={handleRequestEdit}
                 >
                   <span>{getProjectDateSummary(task, logicalDate, dayStartHour) || '设置项目日期'}</span>
                   <FigmaIcon name="edit" size={12} />
@@ -834,7 +869,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 <button
                   type="button"
                   className="task-manager-inspector__date-range-btn"
-                  onClick={() => onEdit(task)}
+                  onClick={handleRequestEdit}
                 >
                   <span>{task.startDate} ~ {task.endDate}</span>
                   <FigmaIcon name="edit" size={12} />
@@ -843,7 +878,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 <button
                   type="button"
                   className="task-manager-inspector__date-range-btn"
-                  onClick={() => onEdit(task)}
+                  onClick={handleRequestEdit}
                 >
                   <span>{formatRecurringSummary(task)}</span>
                   <FigmaIcon name="edit" size={12} />

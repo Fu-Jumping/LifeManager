@@ -52,8 +52,10 @@ function hasProgressRegressedSinceCompletion(
 }
 
 export function resolveProjectStartDate(task: Task, dayStartHour = 0): string | undefined {
-  if (task.startDate) return task.startDate;
-  if (task.planDate) return task.planDate;
+  const validStartDate = task.startDate ? parseStrictDateInput(task.startDate)?.format('YYYY-MM-DD') : undefined;
+  if (validStartDate) return validStartDate;
+  const validPlanDate = task.planDate ? parseStrictDateInput(task.planDate)?.format('YYYY-MM-DD') : undefined;
+  if (validPlanDate) return validPlanDate;
   if (!task.createdAt) return undefined;
   const resolved = formatLocalDateFromIso(task.createdAt, dayStartHour);
   return resolved || undefined;
@@ -246,10 +248,12 @@ export function syncProjectTask(
   }
 
   if (reopened) {
+    nextMeta.completedAt = undefined;
     nextMeta.reopenedAt = effectiveDate;
     nextMeta.completionSource = undefined;
     delete nextMeta.completedProgressSnapshot;
   } else if (prevStatus === 'completed' && nextStatus !== 'completed') {
+    nextMeta.completedAt = undefined;
     nextMeta.completionSource = undefined;
     delete nextMeta.completedProgressSnapshot;
   }

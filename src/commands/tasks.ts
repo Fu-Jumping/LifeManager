@@ -13,7 +13,7 @@ import { sanitizeTaskTitle } from '../shared/taskTitle';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
 import { computeNonFocusProgressDeltaWhileDeleted } from '../services/progressRecords';
-import { syncProjectTask } from '../services/projectRules';
+import { isProjectTask, syncProjectTask } from '../services/projectRules';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import { isActiveFocusLog } from '../utils/syncFilters';
@@ -359,8 +359,25 @@ export const createTaskCommands = (
     tasks: Task[],
     taskId: string,
   ): Task | undefined => tasks.find(
-    (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
+    (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt && !task.archived,
   );
+
+  const assertOccurrenceDateWithinUntil = (
+    baseTask: Task,
+    effectiveDate: string | undefined,
+    status: Task['status'] | undefined,
+  ): void => {
+    if (!effectiveDate) {
+      return;
+    }
+    const until = baseTask.recurringRule?.until;
+    if (!until || !isValidCalendarDate(until)) {
+      return;
+    }
+    if (status !== 'completed' && effectiveDate > until) {
+      throw new Error(`重复日程不能调整到截止日期（${until}）之后`);
+    }
+  };
 
   const applyRecurringOccurrenceUpdateUnlocked = async (
     snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> & { settings?: DBData['settings'] },
@@ -515,7 +532,7 @@ export const createTaskCommands = (
     let updatedTask: Task | undefined;
 
     const nextTasks = tasks.map((task) => {
-      if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
+      if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring' || isProjectTask(task)) {
         return task;
       }
 
@@ -668,6 +685,7 @@ export const createTaskCommands = (
         if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
           throw new Error('重复日程日期格式无效');
         }
+        assertOccurrenceDateWithinUntil(baseTask, effectiveDate, task.status ?? existingRecord?.statusOverride ?? 'todo');
         const sanitizedTitle = sanitizeTaskTitle(task.title) || baseTask.title;
         const nextRecord: TaskOccurrenceRecord = {
           ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
@@ -770,6 +788,7 @@ export const createTaskCommands = (
     if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
       throw new Error('重复日程日期格式无效');
     }
+    assertOccurrenceDateWithinUntil(baseTask, effectiveDate, nextTask.status ?? existingRecord?.statusOverride ?? 'todo');
     const sanitizedTitle =
       typeof nextTask.title === 'string'
         ? (sanitizeTaskTitle(nextTask.title) || baseTask.title)
@@ -892,12 +911,15 @@ export const createTaskCommands = (
     const hasScenePatch = Object.prototype.hasOwnProperty.call(patch, 'scene');
     const hasQuadrantPatch = Object.prototype.hasOwnProperty.call(patch, 'quadrant');
     const isRecurringTemplate = existingTask.dateMode === 'recurring' && !existingTask.occurrenceMeta;
+    const isProject = isProjectTask(existingTask);
     const nextPlanDate = isRecurringTemplate
       ? existingTask.planDate
       : (hasPlanDatePatch ? patch.planDate : existingTask.planDate);
     const nextStatus = isRecurringTemplate
       ? 'todo'
-      : (patch.status ?? existingTask.status);
+      : isProject
+        ? existingTask.status
+        : (patch.status ?? existingTask.status);
     const nextTitle = patch.title !== undefined
       ? (sanitizeTaskTitle(patch.title) || existingTask.title)
       : existingTask.title;
@@ -1161,7 +1183,7 @@ export const createTaskCommands = (
         target.snapshot,
         target.baseTask,
         target.currentOccurrenceTask,
-        (_baseTask, occurrenceTask, existingRecord) => {
+        (baseTask, occurrenceTask, existingRecord) => {
           const { effectiveDate: _removed, ...restExisting } = existingRecord ?? {};
           const nextEffectiveDate =
             planDate && planDate !== occurrenceTask.occurrenceMeta?.occurrenceDate
@@ -1170,6 +1192,7 @@ export const createTaskCommands = (
           if (nextEffectiveDate && !isValidCalendarDate(nextEffectiveDate)) {
             throw new Error('重复日程日期格式无效');
           }
+          assertOccurrenceDateWithinUntil(baseTask, nextEffectiveDate, occurrenceTask.status);
           return {
             ...restExisting,
             ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),

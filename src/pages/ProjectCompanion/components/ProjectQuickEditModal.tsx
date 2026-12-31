@@ -104,6 +104,7 @@ interface QuickEditStepperProps {
   max?: number;
   delta?: number;
   allowDecimal?: boolean;
+  disabled?: boolean;
   ariaLabel: string;
   onStepDelta: (name: NumberFieldName, delta: number, min: number, max: number) => void;
   onDraftChange: (name: NumberFieldName, nextDraft: string) => void;
@@ -118,6 +119,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
   max = MAX_SAFE_PROGRESS_VALUE,
   delta = 1,
   allowDecimal = false,
+  disabled = false,
   ariaLabel,
   onStepDelta,
   onDraftChange,
@@ -128,6 +130,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       type="button"
       className="pc-stepper__btn"
       aria-label={`减少${ariaLabel}`}
+      disabled={disabled}
       onClick={() => onStepDelta(name, -delta, min, max)}
     >
       <FigmaIcon name="minus" size={12} aria-hidden />
@@ -140,6 +143,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       step={allowDecimal ? 'any' : '1'}
       value={draft ?? (value !== undefined && value !== null ? String(value) : '')}
       aria-label={ariaLabel}
+      disabled={disabled}
       onChange={(event) => onDraftChange(name, event.target.value)}
       onBlur={() => onCommit(name, min, max)}
       onKeyDown={(event) => {
@@ -154,6 +158,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       type="button"
       className="pc-stepper__btn"
       aria-label={`增加${ariaLabel}`}
+      disabled={disabled}
       onClick={() => onStepDelta(name, delta, min, max)}
     >
       <FigmaIcon name="plus" size={12} aria-hidden />
@@ -863,6 +868,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               max={maxStepperValue}
               delta={totalDec}
               allowDecimal={isHourUnit}
+              disabled={saving || deleting}
               ariaLabel="目标总量"
               onStepDelta={handleStepDelta}
               onDraftChange={handleDraftChange}
@@ -885,6 +891,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               max={maxStepperValue}
               delta={stepDec}
               allowDecimal={isHourUnit}
+              disabled={saving || deleting}
               ariaLabel="单步步长"
               onStepDelta={handleStepDelta}
               onDraftChange={handleDraftChange}

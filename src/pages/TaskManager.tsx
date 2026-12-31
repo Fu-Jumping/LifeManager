@@ -101,9 +101,15 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     setProjectKindFilter,
     setProjectStatusFilter,
   } = viewState;
+  const prevHasProjectTasksRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (!data.loading && !derived.hasProjectTasks) {
-      if (objectTypeFilter === 'project') {
+    if (data.loading) {
+      return;
+    }
+    const hadProjects = prevHasProjectTasksRef.current;
+    prevHasProjectTasksRef.current = derived.hasProjectTasks;
+    if (!derived.hasProjectTasks) {
+      if (hadProjects === true && objectTypeFilter === 'project') {
         setObjectTypeFilter('all');
       }
       if (projectKindFilter !== null) {

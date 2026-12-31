@@ -2193,4 +2193,115 @@ describe('task commands', () => {
     expect(noisyRes.task?.title).toBe('精读第 5 篇');
     expect(occurrences.find((o) => o.id === 'rec-title-sanitize:2026-06-11')?.titleOverride).toBe('精读第 5 篇');
   });
+
+  it('rejects rescheduling uncompleted recurring occurrences past until, ignores archived recurring templates, and blocks direct status writes on project tasks', async () => {
+    const boundedRec: Task = {
+      id: 'rec-until',
+      title: '有截止日的重复任务',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-06-10' },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const archivedRec: Task = {
+      id: 'rec-archived',
+      title: '已归档重复任务',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      archived: true,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const projectTask: Task = {
+      id: 'proj-status-guard',
+      title: '项目状态隔离',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let tasks: Task[] = [boundedRec, archivedRec, projectTask];
+    let occurrences: any[] = [];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          return { tasks, taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    await expect(
+      commands.setTaskPlanDate('rec-until:2026-06-09', '2026-06-12', '2026-06-09T08:00:00.000Z'),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+    await expect(
+      commands.patchTask(
+        'rec-until:2026-06-09',
+        (latest) => ({ ...latest, planDate: '2026-06-12', startDate: '2026-06-12' }),
+        '2026-06-09T08:00:00.000Z',
+      ),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+    await expect(
+      commands.saveTask(
+        {
+          ...boundedRec,
+          id: 'rec-until:2026-06-09',
+          dateMode: 'single',
+          planDate: '2026-06-12',
+          startDate: '2026-06-12',
+          recurringRule: undefined,
+          occurrenceMeta: {
+            taskId: 'rec-until',
+            occurrenceDate: '2026-06-09',
+            effectiveDate: '2026-06-12',
+            source: 'resolved-recurring-occurrence',
+          },
+        },
+        '2026-06-09T08:00:00.000Z',
+      ),
+    ).rejects.toThrow('重复日程不能调整到截止日期（2026-06-10）之后');
+
+    const archivedRes = await commands.setTaskCompleted('rec-archived:2026-06-09', true, '2026-06-09T08:00:00.000Z');
+    expect(archivedRes.changed).toBe(false);
+
+    const completeProj = await commands.setTaskCompleted('proj-status-guard', true, '2026-06-09T08:00:00.000Z');
+    expect(completeProj.changed).toBe(false);
+    expect(tasks.find((t) => t.id === 'proj-status-guard')?.status).toBe('todo');
+
+    const patchProjStatus = await commands.updateTaskFields(
+      'proj-status-guard',
+      { status: 'completed', title: '项目新标题' },
+      '2026-06-09T08:00:00.000Z',
+    );
+    expect(patchProjStatus.changed).toBe(true);
+    expect(patchProjStatus.task?.title).toBe('项目新标题');
+    expect(patchProjStatus.task?.status).toBe('todo');
+  });
 });

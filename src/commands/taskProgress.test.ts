@@ -1368,4 +1368,66 @@ describe('task progress commands', () => {
     ).rejects.toThrow('progress write failed');
     expect(tasks[0].progressConfig?.type).toBe('time');
   });
+
+  it('soft-deletes active minute progressRecords when clearFocusLogTaskLinks resets a minute project even without unitType change', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'proj-min-reset',
+        title: '时长清零重算',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 90,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'time', total: 180, unit: '分钟', currentCount: 90 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let records: ProgressRecord[] = [
+      {
+        id: 'rec-min-manual',
+        taskId: 'proj-min-reset',
+        date: '2026-05-02',
+        unitType: 'minute',
+        delta: 30,
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+    ];
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    await commands.commitTaskEditWithProgressReconcile(
+      {
+        taskId: 'proj-min-reset',
+        cleanupMismatchedProgressRecords: true,
+        clearFocusLogTaskLinks: true,
+        buildNextTask: (latest) => ({
+          ...latest!,
+          timeSpent: 0,
+          progressConfig: { type: 'time', total: 180, unit: '分钟', currentCount: 0 },
+        }),
+      },
+      '2026-05-10T10:00:00.000Z',
+    );
+
+    expect(tasks[0].timeSpent).toBe(0);
+    expect(records[0].deletedAt).toBe('2026-05-10T10:00:00.000Z');
+  });
 });

@@ -2,19 +2,19 @@ import type { DSTagColor } from '../components/design-system';
 import type { TaskQuadrant, TaskScene } from './constants';
 
 const TASK_SCENE_TEXT_COLOR_VARS: Record<TaskScene, string> = {
-  life: 'var(--lm-task-scene-life, #2A8851)',
+  life: 'var(--lm-task-scene-life, #1E6B3F)',
   study: 'var(--lm-task-scene-study, #0C54DB)',
   internship: 'var(--lm-task-scene-internship, #0F766E)',
-  club: 'var(--lm-task-scene-club, #C56906)',
+  club: 'var(--lm-task-scene-club, #A64D00)',
   self_growth: 'var(--lm-task-scene-self-growth, #7B55D9)',
-  finance: 'var(--lm-task-scene-finance, #A16207)',
+  finance: 'var(--lm-task-scene-finance, #854D0E)',
 };
 
 const TASK_QUADRANT_TEXT_COLOR_VARS: Record<TaskQuadrant, string> = {
   q1: 'var(--lm-ds-tag-red-fg, #D92E22)',
   q2: 'var(--lm-ds-tag-blue-fg, #0C54DB)',
-  q3: 'var(--lm-ds-tag-yellow-fg, #C56906)',
-  q4: 'var(--lm-ds-tag-green-fg, #2A8851)',
+  q3: 'var(--lm-ds-tag-yellow-fg, #9D5600)',
+  q4: 'var(--lm-ds-tag-green-fg, #1E6B3F)',
   someday: 'var(--lm-ds-tag-grey-fg, #5E5E5C)',
 };
 

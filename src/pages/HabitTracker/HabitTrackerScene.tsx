@@ -60,8 +60,26 @@ const habitTypeLabel: Record<Habit['type'], string> = {
 };
 
 const formatHabitFrequency = (habit: Habit) => {
-  if (habit.frequency?.type === 'weekly') return `每周 ${habit.frequency.days?.length || 1} 天`;
-  if (habit.frequency?.type === 'monthly') return `每月 ${habit.frequency.days?.length || 1} 天`;
+  if (habit.frequency?.type === 'weekly') {
+    const uniqueDays = Array.isArray(habit.frequency.days)
+      ? new Set(
+          habit.frequency.days
+            .map((day) => (day === 7 ? 0 : Number(day)))
+            .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+        ).size
+      : 0;
+    return `每周 ${uniqueDays || 1} 天`;
+  }
+  if (habit.frequency?.type === 'monthly') {
+    const uniqueDays = Array.isArray(habit.frequency.days)
+      ? new Set(
+          habit.frequency.days
+            .map((day) => Number(day))
+            .filter((day) => Number.isInteger(day) && day >= 1 && day <= 31),
+        ).size
+      : 0;
+    return `每月 ${uniqueDays || 1} 天`;
+  }
   if (habit.frequency?.type === 'custom') return `每 ${habit.frequency.interval || 1} 天`;
   return '每日';
 };

@@ -732,4 +732,49 @@ describe('habit commands', () => {
     expect(restored.habit.deletedAt).toBeNull();
     expect(habitsStore[0].deletedAt).toBeNull();
   });
+
+  it('normalizes and deduplicates weekly/monthly frequency.days in saveHabit', async () => {
+    let habitsStore: Habit[] = [];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habitsStore,
+        writeHabits: async (next) => {
+          habitsStore = next;
+          return next;
+        },
+        readHabitRecords: async () => [],
+        writeHabitRecords: async (next) => next,
+      },
+    });
+
+    const weeklyRes = await commands.saveHabit(
+      {
+        id: 'h-freq-weekly',
+        title: '周频去重',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'weekly', days: [7, 1, 0, 1, 9, -1] },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+      },
+      '2026-05-01T08:00:00.000Z',
+    );
+    expect(weeklyRes.habit.frequency).toEqual({ type: 'weekly', days: [0, 1] });
+
+    const monthlyRes = await commands.saveHabit(
+      {
+        id: 'h-freq-monthly',
+        title: '月频去重',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'monthly', days: [15, 1, 15, 0, 32] },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+      },
+      '2026-05-01T08:00:00.000Z',
+    );
+    expect(monthlyRes.habit.frequency).toEqual({ type: 'monthly', days: [1, 15] });
+  });
 });
