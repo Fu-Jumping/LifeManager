@@ -933,6 +933,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
               if (!readOnly) updateBlock(block.id, { codeLanguage: e.target.value });
             }}
             onKeyDown={(e) => {
+              if (isImeComposingEvent(e)) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 contentRef.current?.focus();

@@ -277,4 +277,21 @@ describe('summary-export core', () => {
     const img = outerQuote?.querySelector('img');
     expect(img).toHaveAttribute('src', 'https://example.com/quoted.png');
   });
+
+  it('formats odd-hour AreaTrendChart midpoint as .5h instead of rounding up by +30m', () => {
+    const palette = getExportPalette('emerald', 'light');
+    const { container } = render(
+      <AreaTrendChart
+        days={[
+          { date: '2026-04-01', value: 150, label: '04/01' },
+          { date: '2026-04-02', value: 120, label: '04/02' },
+        ]}
+        palette={palette}
+      />,
+    );
+    const svgTexts = Array.from(container.querySelectorAll('svg text')).map((n) => n.textContent);
+    expect(svgTexts).toContain('3h');
+    expect(svgTexts).toContain('1.5h');
+    expect(svgTexts).not.toContain('2h');
+  });
 });

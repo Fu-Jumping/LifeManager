@@ -290,7 +290,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
   const remainMl = Math.max(0, goal - amount);
   const remainCups = Math.ceil(remainMl / WATER_CUP_ML);
   const cupCount = Math.max(1, Math.ceil(goal / WATER_CUP_ML));
-  const filledCups = Math.min(cupCount, Math.round(amount / WATER_CUP_ML));
+  const filledCups = amount >= goal ? cupCount : Math.min(cupCount, Math.round(amount / WATER_CUP_ML));
   const renderedCupCount = Math.min(MAX_WATER_CUPS_DISPLAY, cupCount);
 
   const activeIntakes = sortActiveIntakesDesc(displayedRecord);
@@ -520,7 +520,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
           : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
         const currentCupCount = Math.max(1, Math.ceil(defaultGoal / WATER_CUP_ML));
         const cupIndex = Math.max(1, Math.ceil(targetMl / WATER_CUP_ML));
-        const currentFilledCups = Math.min(currentCupCount, Math.round(currentAmount / WATER_CUP_ML));
+        const currentFilledCups = currentAmount >= defaultGoal
+          ? currentCupCount
+          : Math.min(currentCupCount, Math.round(currentAmount / WATER_CUP_ML));
         const isClickingTopLitCup =
           currentAmount === targetMl
           || (
@@ -571,15 +573,15 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       return Promise.resolve();
     }
     return enqueueWaterMutation(async () => {
-      const db = await getDB();
-      const { settingGoal, recordInDb, record: dbRecord } = resolveDbWaterState(db, targetDate);
-      const current = getLoadedRecordSnapshot(targetDate) ?? dbRecord;
-      const newestIntake = sortActiveIntakesDesc(current)[0];
-      if (!newestIntake) return;
-      const defaultGoal = recordInDb
-        ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
-        : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
       try {
+        const db = await getDB();
+        const { settingGoal, recordInDb, record: dbRecord } = resolveDbWaterState(db, targetDate);
+        const current = getLoadedRecordSnapshot(targetDate) ?? dbRecord;
+        const newestIntake = sortActiveIntakesDesc(current)[0];
+        if (!newestIntake) return;
+        const defaultGoal = recordInDb
+          ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
+          : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
         const { changed, record } = await softDeleteWaterIntake(
           {
             date: targetDate,

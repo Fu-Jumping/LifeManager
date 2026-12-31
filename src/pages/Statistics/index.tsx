@@ -82,8 +82,10 @@ const STATISTICS_RELEVANT_DB_KEYS = new Set<keyof DBData>([
   'progressRecords',
   'sleepRecords',
   'dietRecords',
+  'dietFavorites',
   'waterRecords',
   'journals',
+  'weeklyReviews',
   'reflectionLetters',
   'settings',
   'dailyStats',
@@ -254,6 +256,10 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       weeklySummaryExportComponentRef.current = module.default;
     }
 
+    if (!mountedRef.current) {
+      return null;
+    }
+
     flushSync(() => {
       setActiveExportRequest(request);
     });
@@ -332,17 +338,27 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         );
       }
 
+      if (!mountedRef.current) {
+        return;
+      }
+
       const exportFileName = buildStatisticsExportFileName(rangeType, exportTarget.fileNameToken);
       const exportElement = await ensureExportTargetReady({
         rangeType,
         exportTemplate: exportTarget.exportTemplate,
         effectiveRange: exportTarget.effectiveRange,
       });
+      if (!mountedRef.current || !exportElement) {
+        return;
+      }
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
       loadingClose?.();
       loadingClose = null;
+      if (!mountedRef.current) {
+        return;
+      }
       flushSync(() => {
         setActiveExportRequest(null);
       });
@@ -359,7 +375,9 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
           const settingsResult = await updateDeviceSettings({
             general: { exportPath: dir },
           });
-          setData((prev) => (prev ? { ...prev, settings: settingsResult.settings } : prev));
+          if (mountedRef.current) {
+            setData((prev) => (prev ? { ...prev, settings: settingsResult.settings } : prev));
+          }
         };
 
         await runExportWithDefaultPath({
@@ -394,7 +412,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       const errorName = error !== null && typeof error === 'object' && 'name' in error
         ? (error as { name?: unknown }).name
         : undefined;
-      if (errorName === 'ExportCancelledError') {
+      if (errorName === 'ExportCancelledError' || !mountedRef.current) {
         return;
       }
       console.error(error);
@@ -407,11 +425,13 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       loadingClose?.();
       loadingClose = null;
       exportingRef.current = false;
-      setIsExporting(false);
-      flushSync(() => {
-        setActiveExportRequest(null);
-      });
-      setExportModalOpen(false);
+      if (mountedRef.current) {
+        setIsExporting(false);
+        flushSync(() => {
+          setActiveExportRequest(null);
+        });
+        setExportModalOpen(false);
+      }
     }
   }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
 
@@ -741,9 +761,22 @@ const HiddenExportArea: React.FC<{
         }
 
         const taskFocusByDate = focusMinutesByTaskAndDate.get(task.id);
-        const trend = dailyFocus.map((day) => (
-          day.date > effectiveEndStr ? 0 : (taskFocusByDate?.get(day.date) ?? 0)
-        ));
+        const manualMinutesByDate = new Map<string, number>();
+        (progressRecordsByTaskId.get(task.id) ?? []).forEach((record) => {
+          if (record.unitType !== 'minute' || record.source === 'focus') {
+            return;
+          }
+          manualMinutesByDate.set(
+            record.date,
+            (manualMinutesByDate.get(record.date) ?? 0) + record.delta,
+          );
+        });
+        const trend = dailyFocus.map((day) => {
+          if (day.date > effectiveEndStr) return 0;
+          const focusMin = taskFocusByDate?.get(day.date) ?? 0;
+          const manualMin = manualMinutesByDate.get(day.date) ?? 0;
+          return Math.max(0, focusMin + manualMin);
+        });
         return { ...task, trend };
       });
 

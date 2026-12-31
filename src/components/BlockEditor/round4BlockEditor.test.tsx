@@ -89,4 +89,24 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
     }
     expect(container.querySelector('.image-block')).toBeTruthy();
   });
+
+  it('ignores IME composition Enter in code block language input without stealing focus', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <BlockEditor value={'```ts\nconst a = 1;\n```'} onChange={onChange} />,
+    );
+    const langInput = screen.getByLabelText('代码块语言') as HTMLInputElement;
+    const codeEl = container.querySelector('.block-code') as HTMLElement;
+    expect(langInput).toBeTruthy();
+    expect(codeEl).toBeTruthy();
+
+    langInput.focus();
+    const focusSpy = vi.spyOn(codeEl, 'focus');
+
+    fireEvent.keyDown(langInput, { key: 'Enter', isComposing: true, keyCode: 229 });
+    expect(focusSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(langInput, { key: 'Enter', isComposing: false, keyCode: 13 });
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+  });
 });

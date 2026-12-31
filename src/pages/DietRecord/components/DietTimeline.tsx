@@ -32,7 +32,7 @@ interface DietTimelineProps {
   todayText?: string;
   dayStartHour?: number;
   onEditRecord?: (record: DietRecord) => void;
-  onFavoriteRecord?: (record: DietRecord) => void;
+  onFavoriteRecord?: (record: DietRecord) => void | Promise<void>;
   onFillSlot?: (mealType: MealType, time: string) => void;
   showSkeletons?: boolean;
 }

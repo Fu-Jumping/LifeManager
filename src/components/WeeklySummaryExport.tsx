@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
-import { formatLogicalDate } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import {
@@ -140,7 +140,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
   const effectiveProgressDate = useMemo(() => {
-    const resolvedToday = logicalToday ?? formatLogicalDate(new Date(), dayStartHour);
+    const resolvedToday = logicalToday && isValidCalendarDate(logicalToday)
+      ? logicalToday
+      : formatLogicalDate(new Date(), dayStartHour);
     return endDate > resolvedToday ? resolvedToday : endDate;
   }, [dayStartHour, endDate, logicalToday]);
 

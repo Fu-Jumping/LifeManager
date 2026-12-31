@@ -202,4 +202,84 @@ describe('HomeTemplateStudioModal & HomeTemplateApplyModal (real TemplateRichEdi
     expect(screen.queryByTestId('home-template-item-tpl-alpha')).not.toBeInTheDocument();
     expect(screen.getByTestId('home-template-item-tpl-beta')).toBeInTheDocument();
   });
+
+  it('composes overlapping mutations on latest intended store without resurrecting deleted templates or dropping edits', async () => {
+    const savedStores: JournalTemplateStore[] = [];
+    let resolveFirst!: (ok: boolean) => void;
+    let resolveSecond!: (ok: boolean) => void;
+    const onSaveStore = vi.fn<(nextStore: JournalTemplateStore) => Promise<boolean>>()
+      .mockImplementationOnce((nextStore) => {
+        savedStores.push(nextStore);
+        return new Promise<boolean>((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce((nextStore) => {
+        savedStores.push(nextStore);
+        return new Promise<boolean>((resolve) => {
+          resolveSecond = resolve;
+        });
+      });
+
+    const initialStore: JournalTemplateStore = {
+      version: 2,
+      customTemplates: [
+        {
+          id: 'tpl-alpha',
+          name: '模板甲',
+          content: '## {{date}}\n- 甲',
+          isPreset: false,
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+        {
+          id: 'tpl-beta',
+          name: '模板乙',
+          content: '## {{date}}\n- 乙',
+          isPreset: false,
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+      ],
+      defaultTemplateId: null,
+      autoApplyOnNewDay: false,
+    };
+
+    render(
+      <AntdApp>
+        <HomeTemplateStudioModal
+          open
+          store={initialStore}
+          context={SAMPLE_TEMPLATE_CONTEXT}
+          targetDate="2026-12-20"
+          contextKind="daily"
+          initialActiveTemplateId="tpl-alpha"
+          onSaveStore={onSaveStore}
+          onApplyTemplate={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    // Edit tpl-alpha and kick off save #1 (in flight)
+    const nameInput = await screen.findByTestId('home-template-name-input');
+    fireEvent.change(nameInput, { target: { value: '模板甲-已修改' } });
+    fireEvent.click(screen.getByTestId('home-template-save-btn'));
+    expect(onSaveStore).toHaveBeenCalledTimes(1);
+
+    // While save #1 is still in flight, delete tpl-beta -> save #2 must preserve tpl-alpha's new name AND remove tpl-beta
+    fireEvent.click(screen.getByTestId('home-template-delete-tpl-beta'));
+    fireEvent.click(screen.getByTestId('home-template-delete-confirm-tpl-beta'));
+    expect(onSaveStore).toHaveBeenCalledTimes(2);
+
+    expect(savedStores[1]!.customTemplates.map((t) => t.id)).toEqual(['tpl-alpha']);
+    expect(savedStores[1]!.customTemplates[0]!.name).toBe('模板甲-已修改');
+
+    await act(async () => {
+      resolveFirst(true);
+      resolveSecond(true);
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('home-template-item-tpl-beta')).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-template-item-tpl-alpha')).toHaveTextContent('模板甲-已修改');
+  });
 });

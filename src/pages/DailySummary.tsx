@@ -329,6 +329,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     localContent: string;
     conflict: JournalWriteConflict;
   } | null>(null);
+  const resolvingJournalConflictRef = useRef(false);
   const prevExternalLeaseBlockedRef = useRef(externalLeaseBlocked);
   const currentDateRef = useRef('');
   const mountedRef = useRef(true);
@@ -631,11 +632,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 clearTimeout(pendingEntry.timer);
               }
               pendingJournalSaveRef.current.delete(journal.date);
-              saveUnsavedJournalDraft(journal);
+              const latestLocalJournal =
+                pendingEntry?.journal
+                ?? (dataRef.current?.journals[journal.date]?.lifeLog !== undefined
+                  ? dataRef.current.journals[journal.date]
+                  : journal);
+              saveUnsavedJournalDraft(latestLocalJournal);
               markRendererDirty('daily-summary-journal', '今日记录');
               syncJournalWriteConflict({
                 date: journal.date,
-                localContent: journal.lifeLog,
+                localContent: latestLocalJournal.lifeLog,
                 conflict: result.writeConflict,
               });
               message.warning('今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
@@ -1515,66 +1521,71 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const handleResolveJournalConflict = useCallback(
     async (choice: 'keep-external' | 'overwrite-local') => {
       const current = journalWriteConflictRef.current;
-      if (!current) return;
+      if (!current || resolvingJournalConflictRef.current) return;
+      resolvingJournalConflictRef.current = true;
       const targetDate = current.date;
       const localContent = current.localContent;
 
-      if (choice === 'keep-external') {
-        if (localContent !== current.conflict.latestContent) {
-          try {
-            await getJournalLibraryAPI().saveConflictBackup?.({
-              date: targetDate,
-              content: localContent,
-              label: 'daily-summary-local-draft',
-            });
-          } catch (backupError) {
-            console.warn('[daily-summary] failed to backup discarded local draft:', backupError);
+      try {
+        if (choice === 'keep-external') {
+          if (localContent !== current.conflict.latestContent) {
+            try {
+              await getJournalLibraryAPI().saveConflictBackup?.({
+                date: targetDate,
+                content: localContent,
+                label: 'daily-summary-local-draft',
+              });
+            } catch (backupError) {
+              console.warn('[daily-summary] failed to backup discarded local draft:', backupError);
+            }
           }
+          const existing = dataRef.current?.journals[targetDate];
+          const nextExternalJournal: DailyJournal = {
+            ...(existing ?? { date: targetDate }),
+            date: targetDate,
+            lifeLog: current.conflict.latestContent,
+            updatedAt: current.conflict.latestUpdatedAt ?? new Date().toISOString(),
+          };
+          const pendingEntry = pendingJournalSaveRef.current.get(targetDate);
+          if (pendingEntry?.timer) {
+            clearTimeout(pendingEntry.timer);
+          }
+          pendingJournalSaveRef.current.delete(targetDate);
+          syncJournalWriteConflict(null);
+          lastPersistedJournalByDateRef.current[targetDate] = nextExternalJournal;
+          removeUnsavedJournalDraft(targetDate);
+          patchData((prev) => ({
+            ...prev,
+            journals: {
+              ...prev.journals,
+              [targetDate]: nextExternalJournal,
+            },
+          }));
+          clearRendererDirtyIfClean();
+          message.success('已保留外部新版，原草稿已另存至冲突备份');
+          return;
         }
+
         const existing = dataRef.current?.journals[targetDate];
-        const nextExternalJournal: DailyJournal = {
+        const overwriteJournal: DailyJournal = {
           ...(existing ?? { date: targetDate }),
           date: targetDate,
-          lifeLog: current.conflict.latestContent,
-          updatedAt: current.conflict.latestUpdatedAt ?? new Date().toISOString(),
+          lifeLog: localContent,
+          updatedAt: new Date().toISOString(),
         };
-        const pendingEntry = pendingJournalSaveRef.current.get(targetDate);
-        if (pendingEntry?.timer) {
-          clearTimeout(pendingEntry.timer);
-        }
-        pendingJournalSaveRef.current.delete(targetDate);
         syncJournalWriteConflict(null);
-        lastPersistedJournalByDateRef.current[targetDate] = nextExternalJournal;
-        removeUnsavedJournalDraft(targetDate);
-        patchData((prev) => ({
-          ...prev,
-          journals: {
-            ...prev.journals,
-            [targetDate]: nextExternalJournal,
-          },
-        }));
-        clearRendererDirtyIfClean();
-        message.success('已保留外部新版，原草稿已另存至冲突备份');
-        return;
-      }
-
-      const existing = dataRef.current?.journals[targetDate];
-      const overwriteJournal: DailyJournal = {
-        ...(existing ?? { date: targetDate }),
-        date: targetDate,
-        lifeLog: localContent,
-        updatedAt: new Date().toISOString(),
-      };
-      syncJournalWriteConflict(null);
-      try {
-        const res = await persistJournalEntry(overwriteJournal, { forceOverwrite: true });
-        if (res?.success) {
-          message.success('已用当前草稿覆盖保存，外部旧版已保留在冲突备份中');
+        try {
+          const res = await persistJournalEntry(overwriteJournal, { forceOverwrite: true });
+          if (res?.success) {
+            message.success('已用当前草稿覆盖保存，外部旧版已保留在冲突备份中');
+          }
+        } catch (error) {
+          console.error('Failed to overwrite journal conflict:', error);
+          syncJournalWriteConflict(current);
+          message.error('覆盖保存失败，请重试');
         }
-      } catch (error) {
-        console.error('Failed to overwrite journal conflict:', error);
-        syncJournalWriteConflict(current);
-        message.error('覆盖保存失败，请重试');
+      } finally {
+        resolvingJournalConflictRef.current = false;
       }
     },
     [clearRendererDirtyIfClean, message, patchData, persistJournalEntry, syncJournalWriteConflict],
@@ -1797,6 +1808,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       import('../utils/exportRender'),
     ]);
 
+    if (!mountedRef.current) {
+      return null;
+    }
+
     flushSync(() => {
       setShowExportContent(true);
     });
@@ -1821,15 +1836,24 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           ? ensureLocalMediaAuthorized(activeMealImages).catch(() => undefined)
           : Promise.resolve(),
       ]);
+      if (!mountedRef.current) {
+        return;
+      }
       const [exportElement, { buildExportHtml2CanvasOptions, captureElementToPngDataUrl }] = await Promise.all([
         ensureExportTargetReady(),
         import('../utils/exportCapture'),
       ]);
+      if (!mountedRef.current || !exportElement) {
+        return;
+      }
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
       loadingClose?.();
       loadingClose = null;
+      if (!mountedRef.current) {
+        return;
+      }
       flushSync(() => {
         setShowExportContent(false);
       });
@@ -1882,7 +1906,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
     } catch (err) {
       const errorName = err !== null && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined;
-      if (errorName === 'ExportCancelledError') {
+      if (errorName === 'ExportCancelledError' || !mountedRef.current) {
         return;
       }
       console.error(err);
@@ -1893,12 +1917,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
     } finally {
       isProcessingRef.current = false;
-      setExportingDate(null);
       loadingClose?.();
       loadingClose = null;
-      flushSync(() => {
-        setShowExportContent(false);
-      });
+      if (mountedRef.current) {
+        setExportingDate(null);
+        flushSync(() => {
+          setShowExportContent(false);
+        });
+      }
     }
   }, [currentDate, ensureExportTargetReady, flushJournalSave, message, modal, patchData]);
 

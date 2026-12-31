@@ -705,5 +705,27 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
         expect(onRendered).toHaveBeenCalledTimes(1);
       });
     });
+
+    it('renders inline KaTeX after currency $10 and preserves body text after unclosed $$ in fallback mode', () => {
+      mockControl.mode = 'normal';
+      const { container } = render(
+        <MarkdownReadRenderer
+          markdown="Price is $10 and formula is $x+1$"
+          variant="app"
+        />,
+      );
+      expect(container.querySelector('.lm-katex-inline[data-katex-rendered="true"]')).not.toBeNull();
+      expect(container.textContent).toContain('$10');
+
+      mockControl.mode = 'error-on-render';
+      const { container: fbContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n$$\n后续正文不应被未闭合公式吞掉'}
+          variant="app"
+        />,
+      );
+      expect(fbContainer.querySelector('.lm-katex-block')).toBeNull();
+      expect(fbContainer.textContent).toContain('后续正文不应被未闭合公式吞掉');
+    });
   });
 });

@@ -488,4 +488,99 @@ describe('waterModel', () => {
     });
     expect(oversized.amount).toBe(20_000);
   });
+
+  it('does not resurrect intakes from a soft-deleted DailyWater row and folds duplicate same-date records before mutating', async () => {
+    const mod = await import('./waterModel');
+
+    const softDeletedDay = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-05-01',
+      date: '2026-05-01',
+      goal: 2000,
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T09:00:00.000Z',
+      deletedAt: '2026-05-01T09:00:00.000Z',
+      intakes: [
+        {
+          intakeId: 'old-1000',
+          time: '08:30',
+          amount: 1000,
+          createdAt: '2026-05-01T08:30:00.000Z',
+          updatedAt: '2026-05-01T08:30:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    // Adding +200 mL to a soft-deleted day must start from 0 -> 200 mL, NOT resurrect old 1000 -> 1200 mL
+    const added = mod.addWaterIntakeToRecords(
+      [softDeletedDay],
+      { date: '2026-05-01', amount: 200, time: '10:00' },
+      { nowIso: '2026-05-01T10:00:00.000Z' },
+    );
+    expect(added.record.deletedAt).toBeNull();
+    expect(added.record.amount).toBe(200);
+
+    // Setting water goal on a soft-deleted day must not resurrect old 1000 mL
+    const goalUpdated = mod.setWaterGoalOnRecords(
+      [softDeletedDay],
+      { date: '2026-05-01', goal: 2500 },
+      { nowIso: '2026-05-01T10:05:00.000Z' },
+    );
+    expect(goalUpdated.record.deletedAt).toBeNull();
+    expect(goalUpdated.record.goal).toBe(2500);
+    expect(goalUpdated.record.amount).toBe(0);
+
+    // buildSetDailyWaterAmountRecords with target === old deleted amount (1000) must NOT no-op leaving record deleted
+    const setAmount = mod.buildSetDailyWaterAmountRecords(
+      [softDeletedDay],
+      { date: '2026-05-01', targetAmount: 1000, time: '11:00' },
+      { nowIso: '2026-05-01T11:00:00.000Z' },
+    );
+    expect(setAmount.changed).toBe(true);
+    expect(setAmount.record.deletedAt).toBeNull();
+    expect(setAmount.record.amount).toBe(1000);
+
+    // Duplicate same-date records (older first, newer second): adding +200 mL must fold both records instead of dropping the newer 1400 mL record
+    const olderDup = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-05-02:old',
+      date: '2026-05-02',
+      goal: 2000,
+      updatedAt: '2026-05-02T08:00:00.000Z',
+      intakes: [
+        {
+          intakeId: 'dup-old',
+          time: '08:00',
+          amount: 200,
+          createdAt: '2026-05-02T08:00:00.000Z',
+          updatedAt: '2026-05-02T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+    const newerDup = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-05-02:new',
+      date: '2026-05-02',
+      goal: 2500,
+      goalUpdatedAt: '2026-05-02T12:00:00.000Z',
+      updatedAt: '2026-05-02T12:00:00.000Z',
+      intakes: [
+        {
+          intakeId: 'dup-new',
+          time: '12:00',
+          amount: 1400,
+          createdAt: '2026-05-02T12:00:00.000Z',
+          updatedAt: '2026-05-02T12:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+    const mergedAdd = mod.addWaterIntakeToRecords(
+      [olderDup, newerDup],
+      { date: '2026-05-02', amount: 200, time: '14:00' },
+      { nowIso: '2026-05-02T14:00:00.000Z' },
+    );
+    expect(mergedAdd.records).toHaveLength(1);
+    expect(mergedAdd.record.amount).toBe(1800);
+    expect(mergedAdd.record.goal).toBe(2500);
+  });
 });

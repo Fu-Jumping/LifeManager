@@ -678,8 +678,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       }
       if (mountedRef.current && entrySessionGenRef.current === capturedGen) {
         resetCreateFlow();
+        onSaved?.(result.record);
       }
-      onSaved?.(result.record);
     } catch (error) {
       console.error('Failed to save diet record:', error);
       if (mountedRef.current) {
@@ -698,11 +698,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       return;
     }
 
+    const capturedGen = entrySessionGenRef.current;
     savingFavoriteRef.current = true;
     setSavingFavorite(true);
     try {
       const values = await form.validateFields(['name']).catch(() => null);
-      if (!values) {
+      if (!values || !mountedRef.current || entrySessionGenRef.current !== capturedGen) {
         return;
       }
 
@@ -714,6 +715,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       }
 
       const db = await getDB();
+      if (!mountedRef.current || entrySessionGenRef.current !== capturedGen) {
+        return;
+      }
       const activeId = effectiveActiveFavorite?.id;
       const hasDuplicateInState = favoritesApi.favorites.some(
         (favorite) =>
@@ -753,7 +757,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       const result = effectiveActiveFavorite
         ? await saveDietFavorite(favorite, nowIso, { rejectIfDeleted: true, rejectIfDuplicateName: true })
         : await saveDietFavorite(favorite, nowIso, { rejectIfDuplicateName: true });
-      message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
+      if (mountedRef.current) {
+        message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
+      }
+      if (!mountedRef.current || entrySessionGenRef.current !== capturedGen) {
+        skipNextFavoriteHydrateIdRef.current = null;
+        return;
+      }
       if (!isUpdatingExistingFavorite) {
         skipNextFavoriteHydrateIdRef.current = result.record.id;
       }
@@ -776,6 +786,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       onFavoriteSaved?.(result.record);
     } catch (error) {
       skipNextFavoriteHydrateIdRef.current = null;
+      if (!mountedRef.current) {
+        return;
+      }
       if (isDietFavoriteDuplicateNameError(error)) {
         showToast('这道菜已经在常吃列表里了');
         return;
@@ -784,7 +797,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       message.error('保存常吃失败');
     } finally {
       savingFavoriteRef.current = false;
-      setSavingFavorite(false);
+      if (mountedRef.current) {
+        setSavingFavorite(false);
+      }
     }
   };
 

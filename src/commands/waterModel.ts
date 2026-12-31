@@ -421,19 +421,19 @@ const replaceWaterRecord = (
   return [...others, nextRecord].sort((left, right) => left.date.localeCompare(right.date));
 };
 
-export const addWaterIntakeToRecords = (
+const resolveBaseWaterRecord = (
   records: DailyWater[],
-  input: { date: string; amount: number; time?: string; intakeId?: string },
-  options?: { defaultGoal?: number; nowIso?: string },
-): { records: DailyWater[]; record: DailyWater; intake: WaterIntake } => {
-  const nowIso = options?.nowIso ?? new Date().toISOString();
-  const defaultGoal = options?.defaultGoal ?? 2000;
-  const existing = records.find((record) => record.date === input.date);
-  const base = existing
-    ? normalizeDailyWaterRecord(existing, defaultGoal)
-    : normalizeDailyWaterRecord(
+  date: string,
+  defaultGoal: number,
+  nowIso: string,
+  options?: { clearSoftDeletedIntakes?: boolean },
+): { base: DailyWater; wasSoftDeleted: boolean } => {
+  const matching = records.filter((record) => record.date === date);
+  if (matching.length === 0) {
+    return {
+      base: normalizeDailyWaterRecord(
         {
-          date: input.date,
+          date,
           goal: defaultGoal,
           goalUpdatedAt: nowIso,
           createdAt: nowIso,
@@ -441,7 +441,53 @@ export const addWaterIntakeToRecords = (
           intakes: [],
         },
         defaultGoal,
-      );
+      ),
+      wasSoftDeleted: false,
+    };
+  }
+
+  let merged = normalizeDailyWaterRecord(matching[0]!, defaultGoal);
+  for (let i = 1; i < matching.length; i += 1) {
+    merged = mergeWaterRecords(merged, matching[i]!, defaultGoal);
+  }
+
+  const wasSoftDeleted = isSoftDeleted(merged.deletedAt);
+  if (!wasSoftDeleted || !options?.clearSoftDeletedIntakes) {
+    return { base: merged, wasSoftDeleted };
+  }
+
+  const tombstoneAt = merged.deletedAt ?? nowIso;
+  const tombstonedIntakes = merged.intakes.map((intake) => (
+    isSoftDeleted(intake.deletedAt)
+      ? intake
+      : {
+          ...intake,
+          updatedAt: maxIso(intake.updatedAt, tombstoneAt),
+          deletedAt: tombstoneAt,
+        }
+  ));
+  return {
+    base: normalizeDailyWaterRecord(
+      {
+        ...merged,
+        intakes: tombstonedIntakes,
+      },
+      defaultGoal,
+    ),
+    wasSoftDeleted: true,
+  };
+};
+
+export const addWaterIntakeToRecords = (
+  records: DailyWater[],
+  input: { date: string; amount: number; time?: string; intakeId?: string },
+  options?: { defaultGoal?: number; nowIso?: string },
+): { records: DailyWater[]; record: DailyWater; intake: WaterIntake } => {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const defaultGoal = options?.defaultGoal ?? 2000;
+  const { base } = resolveBaseWaterRecord(records, input.date, defaultGoal, nowIso, {
+    clearSoftDeletedIntakes: true,
+  });
   const intake: WaterIntake = {
     intakeId: input.intakeId ?? createRuntimeWaterIntakeId(input.date, nowIso),
     time: normalizeTime(input.time ?? formatLocalClockTime(nowIso)),
@@ -478,20 +524,9 @@ export const setWaterGoalOnRecords = (
   const nowIso = options?.nowIso ?? new Date().toISOString();
   const defaultGoal = options?.defaultGoal ?? 2000;
   const safeGoal = normalizeWaterGoal(input.goal, defaultGoal);
-  const existing = records.find((record) => record.date === input.date);
-  const base = existing
-    ? normalizeDailyWaterRecord(existing, defaultGoal)
-    : normalizeDailyWaterRecord(
-        {
-          date: input.date,
-          goal: safeGoal,
-          goalUpdatedAt: nowIso,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          intakes: [],
-        },
-        defaultGoal,
-      );
+  const { base } = resolveBaseWaterRecord(records, input.date, safeGoal, nowIso, {
+    clearSoftDeletedIntakes: true,
+  });
   const record = normalizeDailyWaterRecord(
     {
       ...base,
@@ -521,20 +556,7 @@ export const softDeleteWaterIntakeFromRecords = (
 } => {
   const nowIso = options?.nowIso ?? new Date().toISOString();
   const defaultGoal = options?.defaultGoal ?? 2000;
-  const existing = records.find((record) => record.date === input.date);
-  const base = existing
-    ? normalizeDailyWaterRecord(existing, defaultGoal)
-    : normalizeDailyWaterRecord(
-        {
-          date: input.date,
-          goal: defaultGoal,
-          goalUpdatedAt: nowIso,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          intakes: [],
-        },
-        defaultGoal,
-      );
+  const { base } = resolveBaseWaterRecord(records, input.date, defaultGoal, nowIso);
 
   let changed = false;
   let deletedIntake: WaterIntake | undefined;
@@ -587,20 +609,9 @@ export const restoreWaterIntakeToRecords = (
 } => {
   const nowIso = options?.nowIso ?? new Date().toISOString();
   const defaultGoal = options?.defaultGoal ?? 2000;
-  const existing = records.find((record) => record.date === input.date);
-  const base = existing
-    ? normalizeDailyWaterRecord(existing, defaultGoal)
-    : normalizeDailyWaterRecord(
-        {
-          date: input.date,
-          goal: defaultGoal,
-          goalUpdatedAt: nowIso,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          intakes: [],
-        },
-        defaultGoal,
-      );
+  const { base } = resolveBaseWaterRecord(records, input.date, defaultGoal, nowIso, {
+    clearSoftDeletedIntakes: true,
+  });
 
   let changed = false;
   let restoredIntake: WaterIntake | undefined;
@@ -676,20 +687,9 @@ export const buildSetDailyWaterAmountRecords = (
   const nowIso = options?.nowIso ?? new Date().toISOString();
   const defaultGoal = options?.defaultGoal ?? DEFAULT_WATER_GOAL_ML;
   const targetAmount = normalizeWaterAmount(input.targetAmount, 0);
-  const existing = records.find((record) => record.date === input.date);
-  const base = existing
-    ? normalizeDailyWaterRecord(existing, defaultGoal)
-    : normalizeDailyWaterRecord(
-        {
-          date: input.date,
-          goal: defaultGoal,
-          goalUpdatedAt: nowIso,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          intakes: [],
-        },
-        defaultGoal,
-      );
+  const { base } = resolveBaseWaterRecord(records, input.date, defaultGoal, nowIso, {
+    clearSoftDeletedIntakes: true,
+  });
 
   const currentAmount = base.amount;
   if (currentAmount === targetAmount) {

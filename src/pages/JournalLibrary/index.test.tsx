@@ -653,4 +653,84 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
       { forceOverwrite: true },
     );
   });
+
+  it('preserves newer in-flight draft on JOURNAL_CONFLICT and clears stale persisted version on DB_UPDATED_EVENT without updatedAt', async () => {
+    vi.useRealTimers();
+    const targetPath = 'C:\\Journals\\2026\\2026-03\\2026-03-18.md';
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile(targetPath);
+    });
+
+    // DB_UPDATED_EVENT updates lifeLog without updatedAt -> stale sha-v1 must be cleared so next save doesn't send old sha256
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '外部无时间戳新版',
+            },
+          },
+        },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.draftContent).toBe('外部无时间戳新版');
+
+    let resolveWrite!: (res: unknown) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWrite = resolve;
+      }),
+    );
+
+    act(() => {
+      result.current.updateDraft(targetPath, '本地编辑 V1');
+    });
+
+    let flushPromise!: Promise<boolean>;
+    act(() => {
+      flushPromise = result.current.flushPendingSave('manual');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // Must not carry stale sha-v1 after external lifeLog update without updatedAt
+    expect(writeFileMock).toHaveBeenCalledWith(targetPath, '本地编辑 V1');
+
+    // User types V2 while V1 write is still in flight
+    act(() => {
+      result.current.updateDraft(targetPath, '本地编辑 V2 最新');
+    });
+
+    await act(async () => {
+      resolveWrite({
+        success: false,
+        code: 'JOURNAL_CONFLICT',
+        error: 'conflict',
+        writeConflict: {
+          kind: 'concurrent-edit',
+          date: '2026-03-18',
+          latestContent: '外部并发版本',
+          latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+          latestSha256: 'sha-v3',
+          detectedAt: '2026-03-18T10:05:01.000Z',
+        },
+      });
+      await flushPromise;
+    });
+
+    expect(result.current.writeConflict?.localContent).toBe('本地编辑 V2 最新');
+    expect(result.current.saveState).toBe('error');
+  });
 });

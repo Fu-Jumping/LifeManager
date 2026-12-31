@@ -451,6 +451,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const isDeletingFolderRef = useRef(false);
   const isUndoingDeleteRef = useRef(false);
   const notesToastTimerRef = useRef<number | null>(null);
+  const notesToastSeqRef = useRef(0);
   const deleteConfirmRef = useRef<{ destroy: () => void } | null>(null);
   const prevRootPathForSearchRef = useRef(rootPath);
   const editorSessionIdRef = useRef(0);
@@ -1214,13 +1215,24 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   }, []);
 
+  const clearNotesToast = useCallback(() => {
+    notesToastSeqRef.current += 1;
+    if (notesToastTimerRef.current !== null) {
+      window.clearTimeout(notesToastTimerRef.current);
+      notesToastTimerRef.current = null;
+    }
+    setNotesToast(null);
+  }, []);
+
   const showNotesToast = useCallback((text: string, undoToken?: string) => {
+    const seq = ++notesToastSeqRef.current;
     if (notesToastTimerRef.current !== null) {
       window.clearTimeout(notesToastTimerRef.current);
       notesToastTimerRef.current = null;
     }
     setNotesToast({ message: text, undoToken });
     notesToastTimerRef.current = window.setTimeout(() => {
+      if (notesToastSeqRef.current !== seq) return;
       notesToastTimerRef.current = null;
       setNotesToast(null);
     }, 8000);
@@ -1268,22 +1280,25 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const handleUndoDelete = useCallback(async (undoToken: string) => {
     if (isUndoingDeleteRef.current || !undoDelete) return;
     isUndoingDeleteRef.current = true;
-    if (notesToastTimerRef.current !== null) {
-      window.clearTimeout(notesToastTimerRef.current);
-      notesToastTimerRef.current = null;
-    }
-    setNotesToast(null);
+    const capturedEpoch = metaWorkspaceEpochRef.current;
+    clearNotesToast();
+    const toastSeqAtStart = notesToastSeqRef.current;
     try {
       await drainPendingMetaWrites();
       const result = await undoDelete(undoToken);
       if (result.success) {
         await reloadMetaFromDisk();
-        showNotesToast('已撤销删除');
+        if (
+          metaWorkspaceEpochRef.current === capturedEpoch
+          && notesToastSeqRef.current === toastSeqAtStart
+        ) {
+          showNotesToast('已撤销删除');
+        }
       }
     } finally {
       isUndoingDeleteRef.current = false;
     }
-  }, [drainPendingMetaWrites, reloadMetaFromDisk, showNotesToast, undoDelete]);
+  }, [clearNotesToast, drainPendingMetaWrites, reloadMetaFromDisk, showNotesToast, undoDelete]);
 
   const createNestedDirectories = async (
     baseDir: string,
@@ -1765,6 +1780,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
       const changed = await switchNotesRoot(selectedRoot);
       if (!changed) return;
+      clearNotesToast();
       setIsWorkspacePanelOpen(false);
       messageApi.success('笔记主文件夹已更新');
     } catch (error) {

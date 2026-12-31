@@ -440,4 +440,53 @@ describe('Notes & JournalLibrary early-dec parity (A-14..A-17, B-12..B-15)', () 
     expect(screen.getByRole('button', { name: '中号字' })).toHaveTextContent('中');
     expect(screen.getByRole('button', { name: '大号字' })).toHaveTextContent('大');
   });
+
+  it('preserves newer delete undo toast when an earlier undoDelete settles later', async () => {
+    let resolveFirstUndo!: (res: { success: boolean; restoredPath: string; restoredCount: number }) => void;
+    undoDeleteMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFirstUndo = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <NotesPage />
+      </AntdApp>,
+    );
+
+    // 1) First folder delete -> shows undo toast with tok-keep-1
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'folder' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /删除/ }));
+    const dialog1 = await screen.findByTestId('notes-del-folder-dialog');
+    fireEvent.click(within(dialog1).getByRole('button', { name: /仅删文件夹，笔记移至根目录保留/ }));
+    const toast = await screen.findByTestId('notes-toast');
+    expect(toast).toBeVisible();
+
+    // 2) Click Undo -> undoDelete('tok-keep-1') is now in flight
+    fireEvent.click(within(toast).getByRole('button', { name: '撤销' }));
+    await waitFor(() => {
+      expect(undoDeleteMock).toHaveBeenCalledWith('tok-keep-1');
+    });
+
+    // 3) While first undo is in flight, a second delete occurs and shows a fresh undo toast (tok-keep-2)
+    deleteFolderKeepNotesMock.mockResolvedValueOnce({ success: true, movedCount: 1, undoToken: 'tok-keep-2' });
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'folder' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /删除/ }));
+    const dialog2 = await screen.findByTestId('notes-del-folder-dialog');
+    fireEvent.click(within(dialog2).getByRole('button', { name: /仅删文件夹，笔记移至根目录保留/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId('notes-toast')).toBeVisible();
+      expect(within(screen.getByTestId('notes-toast')).getByRole('button', { name: '撤销' })).toBeInTheDocument();
+    });
+
+    // 4) Earlier undoDelete resolves -> must NOT overwrite the newer undo toast with plain "已撤销删除"
+    readMetaMock.mockClear();
+    resolveFirstUndo({ success: true, restoredPath: 'C:\\notes\\folder', restoredCount: 1 });
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalled();
+    });
+    expect(screen.getByTestId('notes-toast')).not.toHaveTextContent('已撤销删除');
+    expect(within(screen.getByTestId('notes-toast')).getByRole('button', { name: '撤销' })).toBeInTheDocument();
+  });
 });

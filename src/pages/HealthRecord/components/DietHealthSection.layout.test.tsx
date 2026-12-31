@@ -665,4 +665,59 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
       );
     });
   });
+
+  it('does not overwrite editingRecord or activeFavorite when saveDietFavorite resolves after date switch or new edit', async () => {
+    let resolveFavorite!: (value: { record: DietFavorite; records: DietFavorite[]; created: boolean }) => void;
+    saveDietFavoriteMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFavorite = resolve;
+      }),
+    );
+
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-diet-workspace');
+    fireEvent.click(screen.getByTestId('mock-fav-2026-05-10'));
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch date and enter edit mode before the earlier favorite save completes
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={dayjs('2026-05-11')} />
+        </HealthToastProvider>
+      </App>,
+    );
+    fireEvent.click(screen.getByTestId('mock-edit-2026-05-11'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', 'd1');
+
+    await act(async () => {
+      resolveFavorite({
+        record: {
+          id: 'fav-late',
+          name: '燕麦粥',
+          icons: [],
+          tags: [],
+          createdAt: '2026-05-10T00:00:00.000Z',
+          updatedAt: '2026-05-10T00:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+        records: [],
+        created: true,
+      });
+    });
+
+    // Stale favorite completion must NOT clear editingRecord or inject old activeFavorite
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', 'd1');
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-active-fav-id', '');
+  });
 });

@@ -654,5 +654,63 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
       const sanitized = sanitizeMarkdownHtml(indented);
       expect(sanitized).not.toContain('evil-after-indent');
     });
+
+    it('blocks Round 2 XSS vectors: identifier-prefixed tags, backslash/multiline links, null-byte entities, CSS hex escapes, SVG use/feImage/animateColor, and reserved UI classes', () => {
+      // Identifier-prefixed raw HTML tags must still be sanitized while TS generics stay intact
+      expect(sanitizeMarkdownHtml('a<img src=x onerror=alert(1)>')).toBe('a');
+      expect(sanitizeMarkdownHtml('x<details open ontoggle=alert(1)>hi</details>')).toBe('x<details open>hi</details>');
+      expect(sanitizeMarkdownHtml('x<a href="javascript:alert(1)">click</a>')).toBe('x<a>click</a>');
+      expect(sanitizeMarkdownHtml('返回值 Array<string> 和 Map<string, number>')).toBe('返回值 Array<string> 和 Map<string, number>');
+
+      // Backslash-escaped protocol colon, multiline link destinations, and null-byte entities
+      expect(sanitizeMarkdownHtml('[click](javascript\\:alert(1))')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](\njavascript:alert(1)\n)')).toBe('click');
+      expect(sanitizeMarkdownHtml('[click](java&#0;script:alert(1))')).toBe('click');
+      expect(sanitizeMarkdownHtml('[ref]:\n  javascript:alert(1)')).toBe('[ref]:\n  #');
+      expect(sanitizeMarkdownHtml('[ref]: javascript\\:alert(1)')).toBe('[ref]: #');
+      expect(isSafeSanitizedHref('java&#0;script:alert(1)')).toBe(false);
+
+      // CSS hex / double-backslash escapes & image-set()
+      expect(sanitizeInlineStyle('color: red; border: \\\\75rl(https://evil.com/x.png)')).toBeNull();
+      expect(sanitizeInlineStyle('color: red; width: \\65xpression(alert(1))')).toBeNull();
+      expect(sanitizeInlineStyle('color: red; border: \\75 rl(https://evil.com/x.png)')).toBeNull();
+      expect(sanitizeInlineStyle('background-color: image-set(url(https://evil.com/a.png) 1x)')).toBeNull();
+
+      // SVG dangerous elements and external <use> hrefs
+      expect(sanitizeMarkdownHtml('<feImage href="https://evil.com/x.svg"></feImage>')).not.toContain('evil.com');
+      expect(sanitizeMarkdownHtml('<animateColor onbegin="alert(1)" />')).not.toMatch(/animateColor/i);
+      const useSanitized = sanitizeMarkdownHtml('<use href="https://evil.com/sprite.svg#x"></use><use href="#local-id"></use>');
+      expect(useSanitized).not.toContain('evil.com');
+      expect(useSanitized).toContain('href="#local-id"');
+
+      // DOM sanitizer must reject external <use href="https://..."> while keeping local #fragment
+      const svgHost = document.createElement('div');
+      svgHost.innerHTML = [
+        '<svg>',
+        '<use href="https://evil.com/sprite.svg#p"></use>',
+        '<use xlink:href="https://evil.com/sprite.svg#q"></use>',
+        '<use href="#safe-local"></use>',
+        '<desc><img src="https://evil.com/track.png" /></desc>',
+        '<feImage href="https://evil.com/f.svg"></feImage>',
+        '<animateColor onbegin="alert(1)"></animateColor>',
+        '</svg>',
+      ].join('');
+      sanitizeHtmlDomTree(svgHost);
+      const uses = svgHost.querySelectorAll('use');
+      expect(uses[0]).not.toHaveAttribute('href');
+      expect(uses[1]).not.toHaveAttribute('xlink:href');
+      expect(uses[2]).toHaveAttribute('href', '#safe-local');
+      expect(svgHost.querySelector('desc')).toBeNull();
+      expect(svgHost.querySelector('feImage')).toBeNull();
+      expect(svgHost.querySelector('animateColor')).toBeNull();
+
+      // Reserved editor UI classes must be stripped from user HTML so they cannot spoof interactive UI containers
+      const spoofedUi = sanitizeMarkdownHtml('<div class="cm-search cm-panels codeMirrorToolbar tableEditor safe-cls">ok</div>');
+      expect(spoofedUi).not.toContain('cm-search');
+      expect(spoofedUi).not.toContain('cm-panels');
+      expect(spoofedUi).not.toContain('codeMirrorToolbar');
+      expect(spoofedUi).not.toContain('tableEditor');
+      expect(spoofedUi).toContain('class="safe-cls"');
+    });
   });
 });

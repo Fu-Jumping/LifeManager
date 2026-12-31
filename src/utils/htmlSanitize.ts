@@ -5,14 +5,49 @@ import {
   type LocalMediaResolveOptions,
 } from './urlUtils';
 
+const isWhitespaceCode = (code: number): boolean => (
+  code === 32 || (code >= 9 && code <= 13) || code === 160
+);
+
+const isAsciiAlphaCode = (code: number): boolean => (
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+);
+
+const isTagNameCharCode = (code: number): boolean => (
+  isAsciiAlphaCode(code)
+  || (code >= 48 && code <= 57)
+  || code === 45 // '-'
+  || code === 58 // ':'
+);
+
+const isAttrNameCharCode = (code: number): boolean => (
+  isTagNameCharCode(code)
+  || code === 95 // '_'
+  || code === 46 // '.'
+);
+
 const stripAsciiControlChars = (value: string, stripWhitespace = false): string => {
-  let out = '';
+  let firstBad = -1;
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if ((code >= 0 && code <= 31) || code === 127) {
+    if (
+      code <= 31
+      || code === 127
+      || (stripWhitespace && (isWhitespaceCode(code) || (code > 127 && /\s/.test(value[i]!))))
+    ) {
+      firstBad = i;
+      break;
+    }
+  }
+  if (firstBad < 0) return value;
+
+  let out = value.slice(0, firstBad);
+  for (let i = firstBad; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || code === 127) {
       continue;
     }
-    if (stripWhitespace && /\s/.test(value[i]!)) {
+    if (stripWhitespace && (isWhitespaceCode(code) || (code > 127 && /\s/.test(value[i]!)))) {
       continue;
     }
     out += value[i]!;
@@ -33,6 +68,7 @@ export const DANGEROUS_DROP_ELEMENT_TAGS = new Set<string>([
   'noscript',
   'template',
   'foreignobject',
+  'desc',
   'title',
   'head',
   'textarea',
@@ -41,9 +77,12 @@ export const DANGEROUS_DROP_ELEMENT_TAGS = new Set<string>([
   'optgroup',
   'datalist',
   'animate',
+  'animatecolor',
   'set',
   'animatetransform',
   'animatemotion',
+  'discard',
+  'feimage',
   'handler',
   'noembed',
   'noframes',
@@ -132,7 +171,18 @@ const SAFE_INLINE_STYLE_PROPERTIES = new Set<string>([
   'vertical-align',
 ]);
 
-const DANGEROUS_STYLE_VALUE_RE = /url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding|javascript\s*:|vbscript\s*:/i;
+const DANGEROUS_STYLE_VALUE_RE = /url\s*\(|image-set\s*\(|-webkit-image-set\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding|javascript\s*:|vbscript\s*:|data\s*:/i;
+const SAFE_HREF_SCHEME_PREFIX_RE = /^(?:https?|mailto):/i;
+const SAFE_SVG_LOCAL_FRAGMENT_RE = /^#[a-zA-Z0-9_.:-]+$/;
+const MARKDOWN_BACKSLASH_PUNCT_RE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
+const EXECUTABLE_UNCLOSED_DROP_TAGS = new Set<string>([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'applet',
+]);
 
 const NAMED_HTML_ENTITIES: Record<string, string> = {
   amp: '&',
@@ -153,12 +203,14 @@ export const decodeHtmlEntities = (value: string): string => {
     (full, hex: string | undefined, dec: string | undefined, named: string | undefined) => {
       if (hex) {
         const code = Number.parseInt(hex, 16);
+        if (code === 0) return '\0';
         return Number.isFinite(code) && code > 0 && code <= 0x10ffff
           ? String.fromCodePoint(code)
           : full;
       }
       if (dec) {
         const code = Number.parseInt(dec, 10);
+        if (code === 0) return '\0';
         return Number.isFinite(code) && code > 0 && code <= 0x10ffff
           ? String.fromCodePoint(code)
           : full;
@@ -187,11 +239,25 @@ const isExplicitlyDangerousProtocol = (rawValue: string): boolean => {
   return true;
 };
 
+const unescapeMarkdownBackslashPunctuation = (rawValue: string): string => (
+  rawValue.includes('\\') ? rawValue.replace(MARKDOWN_BACKSLASH_PUNCT_RE, '$1') : rawValue
+);
+
+const isSafeSvgLocalFragmentHref = (rawHref?: string | null): boolean => {
+  const normalized = normalizeUrlForSafetyCheck(String(rawHref ?? ''));
+  return SAFE_SVG_LOCAL_FRAGMENT_RE.test(normalized);
+};
+
 export const isSafeSanitizedHref = (rawHref?: string | null): boolean => {
   const normalized = normalizeUrlForSafetyCheck(String(rawHref ?? ''));
   if (!normalized) return false;
+  if (normalized.charCodeAt(0) === 35) return true;
   const collapsed = stripAsciiControlChars(normalized, true);
   if (UNSAFE_PROTOCOL_SNIFF_RE.test(collapsed)) {
+    return false;
+  }
+  // 仅 http:/https:/mailto: 可通过 isSafeExternalLinkUrl，先做前缀快筛避免对无效字符串批量抛 new URL() 异常。
+  if (!SAFE_HREF_SCHEME_PREFIX_RE.test(normalized)) {
     return false;
   }
   return isSafeExternalLinkUrl(normalized);
@@ -214,6 +280,37 @@ export const isSafeSanitizedMediaSrc = (
   return isSafeImageSrc(resolved);
 };
 
+const decodeCssEscapes = (value: string): string => {
+  if (!value.includes('\\')) return value;
+  return value.replace(
+    /\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|([^\r\n\f]))/g,
+    (full, hex: string | undefined, escaped: string | undefined) => {
+      if (hex) {
+        const code = Number.parseInt(hex, 16);
+        if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+          return String.fromCodePoint(code);
+        }
+        return '';
+      }
+      return escaped ?? full;
+    },
+  );
+};
+
+const normalizeCssForSafetyCheck = (rawStyle: string): string => {
+  let current = stripAsciiControlChars(decodeHtmlEntities(rawStyle));
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = stripAsciiControlChars(
+      decodeCssEscapes(current.replace(/\/\*[\s\S]*?\*\//g, '')),
+    );
+    if (next === current) {
+      return next;
+    }
+    current = next;
+  }
+  return current;
+};
+
 export const sanitizeInlineStyle = (
   rawStyle?: string | null,
   allowedProperties: Set<string> = SAFE_INLINE_STYLE_PROPERTIES,
@@ -221,9 +318,7 @@ export const sanitizeInlineStyle = (
   const raw = String(rawStyle ?? '').trim();
   if (!raw) return null;
 
-  const cleaned = decodeHtmlEntities(raw)
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\\([0-9a-fA-F]{1,6}\s?|.)/g, '$1');
+  const cleaned = normalizeCssForSafetyCheck(raw);
 
   if (DANGEROUS_STYLE_VALUE_RE.test(cleaned)) {
     return null;
@@ -237,7 +332,7 @@ export const sanitizeInlineStyle = (
     const val = part.slice(colonIdx + 1).trim();
     if (!prop || !val) continue;
     if (!allowedProperties.has(prop)) continue;
-    if (DANGEROUS_STYLE_VALUE_RE.test(val)) continue;
+    if (val.includes('\\') || val.includes('/*') || DANGEROUS_STYLE_VALUE_RE.test(val)) continue;
     safeDeclarations.push(`${prop}: ${val}`);
   }
 
@@ -276,11 +371,6 @@ interface ParsedHtmlTag {
   endIndex: number;
 }
 
-const isTagNameChar = (ch: string): boolean => /[a-zA-Z0-9:-]/.test(ch);
-const isAttrNameChar = (ch: string): boolean => /[a-zA-Z0-9_.:-]/.test(ch);
-const isAsciiAlpha = (ch: string): boolean => /[a-zA-Z]/.test(ch);
-const isAsciiIdentChar = (ch: string): boolean => /[a-zA-Z0-9_]/.test(ch);
-
 const parseHtmlTagAt = (
   input: string,
   startIndex: number,
@@ -288,35 +378,36 @@ const parseHtmlTagAt = (
   failedAttrPosCache?: Set<number>,
   unclosedBracePositions?: Set<number>,
 ): ParsedHtmlTag | null => {
-  if (input[startIndex] !== '<') return null;
-
-  // 排除泛型表达式如 Array<string>
-  if (startIndex > 0 && isAsciiIdentChar(input[startIndex - 1]!)) {
-    return null;
-  }
+  const len = input.length;
+  if (input.charCodeAt(startIndex) !== 60 /* '<' */) return null;
 
   let pos = startIndex + 1;
   let isClosing = false;
-  if (input[pos] === '/') {
+  if (pos < len && input.charCodeAt(pos) === 47 /* '/' */) {
     isClosing = true;
     pos += 1;
   }
 
-  if (pos >= input.length || !isAsciiAlpha(input[pos]!)) {
+  if (pos >= len || !isAsciiAlphaCode(input.charCodeAt(pos))) {
     return null;
   }
 
   const nameStart = pos;
-  while (pos < input.length && isTagNameChar(input[pos]!)) {
+  while (pos < len && isTagNameCharCode(input.charCodeAt(pos))) {
     pos += 1;
   }
   const tagName = input.slice(nameStart, pos);
 
-  if (pos >= input.length || pos > lastGtIdx) {
+  if (pos >= len || pos > lastGtIdx) {
     return null;
   }
-  const afterName = input[pos]!;
-  if (!/[\s/>]/.test(afterName)) {
+  const afterNameCode = input.charCodeAt(pos);
+  if (
+    afterNameCode !== 62 /* '>' */
+    && afterNameCode !== 47 /* '/' */
+    && !isWhitespaceCode(afterNameCode)
+    && !(afterNameCode > 127 && /\s/.test(input[pos]!))
+  ) {
     return null;
   }
 
@@ -332,32 +423,41 @@ const parseHtmlTagAt = (
     return null;
   };
 
-  while (pos < input.length) {
+  while (pos < len) {
     if (pos > lastGtIdx || failedAttrPosCache?.has(pos)) {
       return fail();
     }
     visitedAttrPositions.push(pos);
 
-    while (pos < input.length && /[\s/]/.test(input[pos]!)) {
-      if (input[pos] === '/' && input[pos + 1] === '>') {
-        selfClosing = true;
-        return {
-          tagName,
-          isClosing,
-          selfClosing,
-          attributes,
-          endIndex: pos + 2,
-        };
+    while (pos < len) {
+      const code = input.charCodeAt(pos);
+      if (code === 47 /* '/' */) {
+        if (pos + 1 < len && input.charCodeAt(pos + 1) === 62 /* '>' */) {
+          selfClosing = true;
+          return {
+            tagName,
+            isClosing,
+            selfClosing,
+            attributes,
+            endIndex: pos + 2,
+          };
+        }
+        pos += 1;
+        continue;
       }
-      pos += 1;
+      if (isWhitespaceCode(code) || (code > 127 && /\s/.test(input[pos]!))) {
+        pos += 1;
+        continue;
+      }
+      break;
     }
 
-    if (pos >= input.length || pos > lastGtIdx || failedAttrPosCache?.has(pos)) {
+    if (pos >= len || pos > lastGtIdx || failedAttrPosCache?.has(pos)) {
       return fail();
     }
     visitedAttrPositions.push(pos);
 
-    if (input[pos] === '>') {
+    if (input.charCodeAt(pos) === 62 /* '>' */) {
       return {
         tagName,
         isClosing,
@@ -368,41 +468,51 @@ const parseHtmlTagAt = (
     }
 
     const attrStart = pos;
-    if (!isAttrNameChar(input[pos]!)) {
+    if (!isAttrNameCharCode(input.charCodeAt(pos))) {
       // 跳过异常符号避免死循环
       pos += 1;
       continue;
     }
 
-    while (pos < input.length && isAttrNameChar(input[pos]!)) {
+    while (pos < len && isAttrNameCharCode(input.charCodeAt(pos))) {
       pos += 1;
     }
     const attrName = input.slice(attrStart, pos);
 
-    while (pos < input.length && /\s/.test(input[pos]!)) {
-      pos += 1;
+    while (pos < len) {
+      const code = input.charCodeAt(pos);
+      if (isWhitespaceCode(code) || (code > 127 && /\s/.test(input[pos]!))) {
+        pos += 1;
+      } else {
+        break;
+      }
     }
 
-    if (pos >= input.length || pos > lastGtIdx) {
+    if (pos >= len || pos > lastGtIdx) {
       return fail();
     }
 
-    if (input[pos] !== '=') {
+    if (input.charCodeAt(pos) !== 61 /* '=' */) {
       attributes.push({
         name: attrName,
         value: null,
         quote: '',
-        raw: input.slice(attrStart, pos).trim(),
+        raw: attrName,
       });
       continue;
     }
 
     pos += 1; // skip '='
-    while (pos < input.length && /\s/.test(input[pos]!)) {
-      pos += 1;
+    while (pos < len) {
+      const code = input.charCodeAt(pos);
+      if (isWhitespaceCode(code) || (code > 127 && /\s/.test(input[pos]!))) {
+        pos += 1;
+      } else {
+        break;
+      }
     }
 
-    if (pos >= input.length || pos > lastGtIdx) {
+    if (pos >= len || pos > lastGtIdx) {
       return fail();
     }
 
@@ -432,23 +542,23 @@ const parseHtmlTagAt = (
       pos += 1;
       const valStart = pos;
       let depth = 1;
-      let inStr: string | null = null;
-      while (pos < input.length && pos < lastGtIdx && depth > 0) {
-        const ch = input[pos]!;
-        if (inStr) {
-          if (ch === '\\' && pos + 1 < input.length) {
+      let inStr = 0;
+      while (pos < len && pos < lastGtIdx && depth > 0) {
+        const code = input.charCodeAt(pos);
+        if (inStr !== 0) {
+          if (code === 92 /* '\\' */ && pos + 1 < len) {
             pos += 2;
             continue;
           }
-          if (ch === inStr) {
-            inStr = null;
+          if (code === inStr) {
+            inStr = 0;
           }
-        } else if (ch === '"' || ch === "'" || ch === '`') {
-          inStr = ch;
-        } else if (ch === '{') {
+        } else if (code === 34 /* '"' */ || code === 39 /* "'" */ || code === 96 /* '`' */) {
+          inStr = code;
+        } else if (code === 123 /* '{' */) {
           depth += 1;
           braceStack.push(pos);
-        } else if (ch === '}') {
+        } else if (code === 125 /* '}' */) {
           depth -= 1;
           braceStack.pop();
           if (depth === 0) {
@@ -477,8 +587,12 @@ const parseHtmlTagAt = (
     }
 
     const valStart = pos;
-    while (pos < input.length && !/[\s>]/.test(input[pos]!)) {
-      if (input[pos] === '/' && input[pos + 1] === '>') {
+    while (pos < len) {
+      const code = input.charCodeAt(pos);
+      if (code === 62 /* '>' */ || isWhitespaceCode(code) || (code > 127 && /\s/.test(input[pos]!))) {
+        break;
+      }
+      if (code === 47 /* '/' */ && pos + 1 < len && input.charCodeAt(pos + 1) === 62 /* '>' */) {
         break;
       }
       pos += 1;
@@ -497,26 +611,27 @@ const parseHtmlTagAt = (
 
 const findClosingTagStart = (input: string, fromIndex: number, tagNameLower: string): number => {
   const len = input.length;
-  for (let i = fromIndex; i < len; i += 1) {
-    if (input[i] !== '<' || input[i + 1] !== '/') {
-      continue;
-    }
-    let pos = i + 2;
-    while (pos < len && /\s/.test(input[pos]!)) {
+  let i = fromIndex;
+  while (i < len) {
+    const lt = input.indexOf('</', i);
+    if (lt < 0) return -1;
+    let pos = lt + 2;
+    while (pos < len && isWhitespaceCode(input.charCodeAt(pos))) {
       pos += 1;
     }
     const nameStart = pos;
-    while (pos < len && isTagNameChar(input[pos]!)) {
+    while (pos < len && isTagNameCharCode(input.charCodeAt(pos))) {
       pos += 1;
     }
-    if (input.slice(nameStart, pos).toLowerCase() === tagNameLower) {
-      while (pos < len && /\s/.test(input[pos]!)) {
+    if (pos > nameStart && input.slice(nameStart, pos).toLowerCase() === tagNameLower) {
+      while (pos < len && isWhitespaceCode(input.charCodeAt(pos))) {
         pos += 1;
       }
-      if (input[pos] === '>') {
-        return i;
+      if (pos < len && input.charCodeAt(pos) === 62 /* '>' */) {
+        return lt;
       }
     }
+    i = lt + 2;
   }
   return -1;
 };
@@ -528,6 +643,8 @@ const findClosingTagEnd = (input: string, closingTagStart: number): number => {
 
 const RESERVED_UI_CLASS_TOKENS = new Set<string>([
   'cm-editor',
+  'cm-search',
+  'cm-panels',
   'mdxeditor-toolbar',
 ]);
 
@@ -535,6 +652,8 @@ const isReservedUiClassToken = (token: string): boolean => (
   RESERVED_UI_CLASS_TOKENS.has(token)
   || token.includes('imagePlaceholder')
   || token.includes('editImageToolbar')
+  || token.includes('codeMirrorToolbar')
+  || token.includes('tableEditor')
 );
 
 const stripReservedUiClasses = (rawClassValue: string): { cleaned: string; changed: boolean } => {
@@ -587,7 +706,12 @@ const sanitizeTagAttributes = (
     const attrVal = attr.value ?? '';
 
     if (attrLower === 'href' || attrLower === 'xlink:href') {
-      if (!isSafeSanitizedHref(attrVal)) {
+      const safeHref = tagNameLower === 'use'
+        ? isSafeSvgLocalFragmentHref(attrVal)
+        : tagNameLower === 'image'
+          ? isSafeSanitizedMediaSrc(attrVal, mediaResolveOptions)
+          : isSafeSanitizedHref(attrVal);
+      if (!safeHref) {
         changed = true;
         continue;
       }
@@ -699,103 +823,151 @@ const rebuildHtmlTag = (tag: ParsedHtmlTag, kept: ParsedTagAttribute[]): string 
 };
 
 const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
-  let out = '';
-  let i = 0;
-  const len = segment.length;
-  const lastGtIdx = segment.lastIndexOf('>');
-  const lastCloseBracketIdx = segment.lastIndexOf(']');
-  const lastCloseParenIdx = segment.lastIndexOf(')');
+  const hasLt = segment.includes('<');
+  const hasOpenBracket = segment.includes('[');
+  if (!hasLt && !hasOpenBracket) {
+    return segment;
+  }
 
-  // Pre-match '[' -> ']' and '(' -> ')' per line in a single O(N) pass so unclosed brackets/parens stay linear.
+  const len = segment.length;
+  const lastGtIdx = hasLt ? segment.lastIndexOf('>') : -1;
+  const hasInlineLinkCandidate = hasOpenBracket && segment.includes('](');
+  const lastCloseBracketIdx = hasInlineLinkCandidate ? segment.lastIndexOf(']') : -1;
+  const lastCloseParenIdx = hasInlineLinkCandidate ? segment.lastIndexOf(')') : -1;
+
+  // Pre-match '[' -> ']' and '(' -> ')' per paragraph (cleared on blank lines) in a single O(N) pass.
   let matchingCloseBracket: Map<number, number> | null = null;
   let matchingCloseParen: Map<number, number> | null = null;
-  if (lastCloseBracketIdx >= 0 && segment.includes('[')) {
+  if (hasInlineLinkCandidate && lastCloseBracketIdx >= 0) {
     matchingCloseBracket = new Map<number, number>();
     const bracketStack: number[] = [];
     const parenStack: number[] = [];
-    if (lastCloseParenIdx >= 0 && segment.includes('(')) {
+    if (lastCloseParenIdx >= 0) {
       matchingCloseParen = new Map<number, number>();
     }
+    let lineHasNonSpace = false;
     for (let j = 0; j < len; j += 1) {
-      const c = segment[j]!;
-      if (c === '\\' && j + 1 < len) {
+      const code = segment.charCodeAt(j);
+      if (code === 92 /* '\\' */ && j + 1 < len) {
+        lineHasNonSpace = true;
         j += 1;
         continue;
       }
-      if (c === '\n') {
-        bracketStack.length = 0;
-        parenStack.length = 0;
+      if (code === 10 /* '\n' */) {
+        if (!lineHasNonSpace) {
+          bracketStack.length = 0;
+          parenStack.length = 0;
+        }
+        lineHasNonSpace = false;
         continue;
       }
-      if (c === '[') {
+      if (code !== 32 && code !== 9 && code !== 13) {
+        lineHasNonSpace = true;
+      }
+      if (code === 91 /* '[' */) {
         bracketStack.push(j);
-      } else if (c === ']' && bracketStack.length > 0) {
+      } else if (code === 93 /* ']' */ && bracketStack.length > 0) {
         matchingCloseBracket.set(bracketStack.pop()!, j);
       } else if (matchingCloseParen) {
-        if (c === '(') {
+        if (code === 40 /* '(' */) {
           parenStack.push(j);
-        } else if (c === ')' && parenStack.length > 0) {
+        } else if (code === 41 /* ')' */ && parenStack.length > 0) {
           matchingCloseParen.set(parenStack.pop()!, j);
         }
       }
     }
   }
 
+  let outParts: string[] | null = null;
+  let lastEmit = 0;
+  let i = 0;
+
   while (i < len) {
-    const ch = segment[i]!;
+    if (!hasInlineLinkCandidate) {
+      if (lastGtIdx < 0 || i >= lastGtIdx) {
+        break;
+      }
+      const nextLt = segment.indexOf('<', i);
+      if (nextLt < 0 || nextLt >= lastGtIdx) {
+        break;
+      }
+      i = nextLt;
+    } else {
+      const code = segment.charCodeAt(i);
+      if (code !== 60 /* '<' */ && code !== 91 /* '[' */ && code !== 33 /* '!' */) {
+        const nextLt = hasLt && i < lastGtIdx ? segment.indexOf('<', i + 1) : -1;
+        const nextBr = i < lastCloseBracketIdx ? segment.indexOf('[', i + 1) : -1;
+        let nextStop = len;
+        if (nextLt >= 0 && nextLt < nextStop) nextStop = nextLt;
+        if (nextBr >= 0) {
+          const candidate = nextBr > i && segment.charCodeAt(nextBr - 1) === 33 /* '!' */ ? nextBr - 1 : nextBr;
+          if (candidate < nextStop) nextStop = candidate;
+        }
+        i = nextStop;
+        continue;
+      }
+    }
+
+    const code = segment.charCodeAt(i);
 
     // 自动链接 <javascript:...> / <vbscript:...> / <data:...>
-    if (ch === '<' && i < lastGtIdx) {
+    if (code === 60 /* '<' */ && i < lastGtIdx) {
       let closeAngle = i + 1;
-      while (
-        closeAngle < len
-        && segment[closeAngle] !== '>'
-        && segment[closeAngle] !== '<'
-        && segment[closeAngle] !== '\n'
-      ) {
+      while (closeAngle < len) {
+        const c = segment.charCodeAt(closeAngle);
+        if (c === 62 /* '>' */ || c === 60 /* '<' */ || c === 10 /* '\n' */) {
+          break;
+        }
         closeAngle += 1;
       }
-      if (closeAngle > i + 1 && closeAngle < len && segment[closeAngle] === '>') {
+      if (closeAngle > i + 1 && closeAngle < len && segment.charCodeAt(closeAngle) === 62 /* '>' */) {
         const inner = segment.slice(i + 1, closeAngle);
         if (isExplicitlyDangerousProtocol(inner)) {
+          if (!outParts) outParts = [];
+          if (i > lastEmit) outParts.push(segment.slice(lastEmit, i));
           i = closeAngle + 1;
+          lastEmit = i;
           continue;
         }
       }
     }
 
     // Markdown 图片 ![alt](url) 与链接 [label](url)
-    const isImage = ch === '!' && segment[i + 1] === '[';
-    if ((isImage || ch === '[') && i < lastCloseBracketIdx) {
+    const isImage = code === 33 /* '!' */ && i + 1 < len && segment.charCodeAt(i + 1) === 91 /* '[' */;
+    if (hasInlineLinkCandidate && (isImage || code === 91 /* '[' */) && i < lastCloseBracketIdx) {
       const openBracket = isImage ? i + 1 : i;
       const closeBracket = matchingCloseBracket?.get(openBracket) ?? -1;
 
-      if (closeBracket > openBracket && segment[closeBracket + 1] === '(') {
+      if (closeBracket > openBracket && closeBracket + 1 < len && segment.charCodeAt(closeBracket + 1) === 40 /* '(' */) {
         const openParen = closeBracket + 1;
         let pos = closeBracket + 2;
-        while (pos < len && (segment[pos] === ' ' || segment[pos] === '\t')) {
-          pos += 1;
+        while (pos < len) {
+          const c = segment.charCodeAt(pos);
+          if (c === 32 || c === 9 || c === 10 || c === 13) {
+            pos += 1;
+          } else {
+            break;
+          }
         }
         let target = '';
         let closeParen = -1;
 
-        if (segment[pos] === '<' && pos < lastGtIdx) {
+        if (pos < len && segment.charCodeAt(pos) === 60 /* '<' */ && pos < lastGtIdx) {
           let endAngle = pos + 1;
-          while (
-            endAngle < len
-            && segment[endAngle] !== '>'
-            && segment[endAngle] !== '<'
-            && segment[endAngle] !== '\n'
-          ) {
+          while (endAngle < len) {
+            const c = segment.charCodeAt(endAngle);
+            if (c === 62 /* '>' */ || c === 60 /* '<' */ || c === 10 /* '\n' */) {
+              break;
+            }
             endAngle += 1;
           }
-          if (endAngle > pos && endAngle < len && segment[endAngle] === '>') {
+          if (endAngle > pos && endAngle < len && segment.charCodeAt(endAngle) === 62 /* '>' */) {
             target = segment.slice(pos + 1, endAngle).trim();
             let tail = endAngle + 1;
-            while (tail < len && segment[tail] !== ')' && segment[tail] !== '\n') {
+            while (tail < len && segment.charCodeAt(tail) !== 41 /* ')' */ && segment.charCodeAt(tail) !== 10 /* '\n' */) {
               tail += 1;
             }
-            if (segment[tail] === ')') {
+            if (tail < len && segment.charCodeAt(tail) === 41 /* ')' */) {
               closeParen = tail;
             }
           }
@@ -805,12 +977,12 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
             closeParen = matchedParen;
             let firstSpace = -1;
             for (let scan = pos; scan < closeParen; scan += 1) {
-              const c = segment[scan]!;
-              if (c === '\\' && scan + 1 < closeParen) {
+              const c = segment.charCodeAt(scan);
+              if (c === 92 /* '\\' */ && scan + 1 < closeParen) {
                 scan += 1;
                 continue;
               }
-              if (c === ' ' || c === '\t') {
+              if (c === 32 || c === 9 || c === 10 || c === 13) {
                 firstSpace = scan;
                 break;
               }
@@ -819,26 +991,71 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
           }
         }
 
-        if (closeParen > closeBracket + 1 && target && isExplicitlyDangerousProtocol(target)) {
+        if (
+          closeParen > closeBracket + 1
+          && target
+          && isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(target))
+        ) {
           const label = segment.slice(openBracket + 1, closeBracket);
-          out += label;
+          if (!outParts) outParts = [];
+          if (i > lastEmit) outParts.push(segment.slice(lastEmit, i));
+          outParts.push(label);
           i = closeParen + 1;
+          lastEmit = i;
           continue;
         }
       }
     }
 
-    out += ch;
     i += 1;
   }
 
-  // 清理引用式链接定义中的危险协议：[ref]: javascript:alert(1)
+  let out: string;
+  if (outParts) {
+    if (lastEmit < len) outParts.push(segment.slice(lastEmit));
+    out = outParts.join('');
+  } else {
+    out = segment;
+  }
+
+  if (!out.includes(']:')) {
+    return out;
+  }
+
+  // 清理引用式链接定义中的危险协议（含反斜杠转义与换行后的目标）：[ref]: javascript:alert(1)
   return out.replace(
-    /^([ \t]{0,3}\[[^\]]+\]:[ \t]*)<?([^\s>\n]+)>?([^\n]*)$/gm,
+    /^([ \t]{0,3}\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?)<?([^\s>\n]+)>?([^\n]*)$/gm,
     (full, prefix: string, url: string, rest: string) => (
-      isExplicitlyDangerousProtocol(url) ? `${prefix}#${rest}` : full
+      isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(url)) ? `${prefix}#${rest}` : full
     ),
   );
+};
+
+const extractUnclosedTagNameLowerAt = (input: string, startIndex: number): string | null => {
+  const len = input.length;
+  let pos = startIndex + 1;
+  if (pos < len && input.charCodeAt(pos) === 47 /* '/' */) {
+    pos += 1;
+  }
+  if (pos >= len || !isAsciiAlphaCode(input.charCodeAt(pos))) {
+    return null;
+  }
+  const nameStart = pos;
+  while (pos < len && isTagNameCharCode(input.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos < len) {
+    const nextCode = input.charCodeAt(pos);
+    if (
+      nextCode !== 47 /* '/' */
+      && nextCode !== 62 /* '>' */
+      && !isWhitespaceCode(nextCode)
+      && !(nextCode > 127 && /\s/.test(input[pos]!))
+    ) {
+      return null;
+    }
+  }
+  return input.slice(nameStart, pos).toLowerCase();
 };
 
 const sanitizeNonCodeMarkdownOnce = (
@@ -846,40 +1063,49 @@ const sanitizeNonCodeMarkdownOnce = (
   mediaResolveOptions?: LocalMediaResolveOptions,
 ): string => {
   const withSafeLinks = sanitizeMarkdownLinksAndAutolinks(segment);
-  let out = '';
-  let i = 0;
+  const firstLt = withSafeLinks.indexOf('<');
+  if (firstLt < 0) {
+    return withSafeLinks;
+  }
+
   const len = withSafeLinks.length;
   const lastGtIdx = withSafeLinks.lastIndexOf('>');
   const failedAttrPosCache = new Set<number>();
   const unclosedBracePositions = new Set<number>();
+  let outParts: string[] | null = null;
+  let lastEmit = 0;
+  let i = firstLt;
+
+  const pushChange = (start: number, replacement?: string) => {
+    if (!outParts) outParts = [];
+    if (start > lastEmit) {
+      outParts.push(withSafeLinks.slice(lastEmit, start));
+    }
+    if (replacement) {
+      outParts.push(replacement);
+    }
+  };
 
   while (i < len) {
     const nextLt = withSafeLinks.indexOf('<', i);
     if (nextLt < 0) {
-      out += withSafeLinks.slice(i);
       break;
     }
-    if (nextLt > i) {
-      out += withSafeLinks.slice(i, nextLt);
-      i = nextLt;
-    }
+    i = nextLt;
 
     const parsed = i <= lastGtIdx
       ? parseHtmlTagAt(withSafeLinks, i, lastGtIdx, failedAttrPosCache, unclosedBracePositions)
       : null;
     if (!parsed) {
       // 检查未闭合的高危前缀（例如 `<script>alert(1)` 缺少闭合标签或 `<input autofocus onfocus=alert(1)` 缺少 `>`）
-      const unclosedMatch = /^<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>]|$)/.exec(withSafeLinks.slice(i, i + 128));
-      if (unclosedMatch) {
-        const tagLower = unclosedMatch[1]!.toLowerCase();
-        if (MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
-          // 仅转义未闭合起始尖括号，保留同一行与后续正文，避免 `<title` / `<select` 等普通文本截断文档
-          out += '&lt;';
-          i += 1;
-          continue;
-        }
+      const tagLower = extractUnclosedTagNameLowerAt(withSafeLinks, i);
+      if (tagLower && (MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower))) {
+        // 仅转义未闭合起始尖括号，保留同一行与后续正文，避免 `<title` / `<select` 等普通文本截断文档
+        pushChange(i, '&lt;');
+        i += 1;
+        lastEmit = i;
+        continue;
       }
-      out += withSafeLinks[i]!;
       i += 1;
       continue;
     }
@@ -888,59 +1114,78 @@ const sanitizeNonCodeMarkdownOnce = (
 
     if (MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower)) {
       if (parsed.isClosing || parsed.selfClosing) {
+        pushChange(i);
         i = parsed.endIndex;
+        lastEmit = i;
         continue;
       }
       const closeStart = findClosingTagStart(withSafeLinks, parsed.endIndex, tagLower);
       if (closeStart >= 0) {
+        pushChange(i);
         i = findClosingTagEnd(withSafeLinks, closeStart);
+        lastEmit = i;
       } else {
         // 未闭合的高危标签：仅在真正危险的可执行容器（script/style/iframe/object/embed/applet）上丢弃当前行；
         // 对普通文档/模板里常见词（如 <title>、<select>、<template>、<set>）仅转义起始 `<`，绝不静默删空后半篇全文。
-        const executableTags = new Set(['script', 'style', 'iframe', 'object', 'embed', 'applet']);
-        if (executableTags.has(tagLower)) {
+        if (EXECUTABLE_UNCLOSED_DROP_TAGS.has(tagLower)) {
+          pushChange(i);
           const lineEnd = withSafeLinks.indexOf('\n', parsed.endIndex);
           i = lineEnd >= 0 ? lineEnd : len;
+          lastEmit = i;
         } else {
-          out += '&lt;';
+          pushChange(i, '&lt;');
           i += 1;
+          lastEmit = i;
         }
       }
       continue;
     }
 
     if (DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
+      pushChange(i);
       i = parsed.endIndex;
+      lastEmit = i;
       continue;
     }
 
     if (parsed.isClosing) {
-      out += withSafeLinks.slice(i, parsed.endIndex);
       i = parsed.endIndex;
       continue;
     }
 
     const { changed, kept, dropTag } = sanitizeTagAttributes(tagLower, parsed.attributes, mediaResolveOptions);
     if (dropTag) {
+      pushChange(i);
       i = parsed.endIndex;
+      lastEmit = i;
       continue;
     }
 
     if (changed) {
-      out += rebuildHtmlTag(parsed, kept);
+      pushChange(i, rebuildHtmlTag(parsed, kept));
+      i = parsed.endIndex;
+      lastEmit = i;
     } else {
-      out += withSafeLinks.slice(i, parsed.endIndex);
+      i = parsed.endIndex;
     }
-    i = parsed.endIndex;
   }
 
-  return out;
+  if (!outParts) {
+    return withSafeLinks;
+  }
+  if (lastEmit < len) {
+    outParts.push(withSafeLinks.slice(lastEmit));
+  }
+  return outParts.join('');
 };
 
 const sanitizeNonCodeMarkdownSegment = (
   segment: string,
   mediaResolveOptions?: LocalMediaResolveOptions,
 ): string => {
+  if (!segment.includes('<') && !segment.includes('[')) {
+    return segment;
+  }
   let current = segment;
   for (let pass = 0; pass < 5; pass += 1) {
     const next = sanitizeNonCodeMarkdownOnce(current, mediaResolveOptions);
@@ -1001,16 +1246,20 @@ export const transformMarkdownOutsideCode = (
     const lastGtIdx = skipHtmlTags ? plainBuffer.lastIndexOf('>') : -1;
     const failedAttrPosCache = new Set<number>();
     const unclosedBracePositions = new Set<number>();
+    const bufLen = plainBuffer.length;
+    let nextTickCache = plainBuffer.indexOf('`');
+    let nextLtCache = skipHtmlTags && lastGtIdx >= 0 ? plainBuffer.indexOf('<') : -1;
+    let nextBsCache = plainBuffer.indexOf('\\');
     let cursor = 0;
     let nonCode = '';
-    while (cursor < plainBuffer.length) {
-      const ch = plainBuffer[cursor]!;
-      if (ch === '\\' && cursor + 1 < plainBuffer.length) {
+    while (cursor < bufLen) {
+      const chCode = plainBuffer.charCodeAt(cursor);
+      if (chCode === 92 /* '\\' */ && cursor + 1 < bufLen) {
         nonCode += plainBuffer.slice(cursor, cursor + 2);
         cursor += 2;
         continue;
       }
-      if (skipHtmlTags && ch === '<' && cursor <= lastGtIdx) {
+      if (skipHtmlTags && chCode === 60 /* '<' */ && cursor <= lastGtIdx) {
         const parsed = parseHtmlTagAt(
           plainBuffer,
           cursor,
@@ -1024,9 +1273,9 @@ export const transformMarkdownOutsideCode = (
           continue;
         }
       }
-      if (ch === '`') {
+      if (chCode === 96 /* '`' */) {
         let ticks = 1;
-        while (cursor + ticks < plainBuffer.length && plainBuffer[cursor + ticks] === '`') {
+        while (cursor + ticks < bufLen && plainBuffer.charCodeAt(cursor + ticks) === 96) {
           ticks += 1;
         }
         const positions = runsByLength.get(ticks);
@@ -1055,13 +1304,20 @@ export const transformMarkdownOutsideCode = (
         cursor += ticks;
         continue;
       }
-      const nextTick = plainBuffer.indexOf('`', cursor + 1);
-      const nextLt = skipHtmlTags && cursor <= lastGtIdx ? plainBuffer.indexOf('<', cursor + 1) : -1;
-      const nextBs = plainBuffer.indexOf('\\', cursor + 1);
-      let nextStop = plainBuffer.length;
-      if (nextTick >= 0 && nextTick < nextStop) nextStop = nextTick;
-      if (nextLt >= 0 && nextLt < nextStop) nextStop = nextLt;
-      if (nextBs >= 0 && nextBs < nextStop) nextStop = nextBs;
+      const searchFrom = cursor + 1;
+      if (nextTickCache >= 0 && nextTickCache < searchFrom) {
+        nextTickCache = plainBuffer.indexOf('`', searchFrom);
+      }
+      if (nextLtCache >= 0 && nextLtCache < searchFrom) {
+        nextLtCache = searchFrom <= lastGtIdx ? plainBuffer.indexOf('<', searchFrom) : -1;
+      }
+      if (nextBsCache >= 0 && nextBsCache < searchFrom) {
+        nextBsCache = plainBuffer.indexOf('\\', searchFrom);
+      }
+      let nextStop = bufLen;
+      if (nextTickCache >= 0 && nextTickCache < nextStop) nextStop = nextTickCache;
+      if (nextLtCache >= 0 && nextLtCache < nextStop) nextStop = nextLtCache;
+      if (nextBsCache >= 0 && nextBsCache < nextStop) nextStop = nextBsCache;
       nonCode += plainBuffer.slice(cursor, nextStop);
       cursor = nextStop;
     }
@@ -1212,9 +1468,7 @@ const isCodeMirrorInternalLayoutNode = (element: HTMLElement): boolean => (
 );
 
 const hasDangerousInlineStyleValue = (rawStyle: string): boolean => {
-  const cleaned = decodeHtmlEntities(rawStyle)
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\\([0-9a-fA-F]{1,6}\s?|.)/g, '$1');
+  const cleaned = normalizeCssForSafetyCheck(rawStyle);
   return DANGEROUS_STYLE_VALUE_RE.test(cleaned);
 };
 
@@ -1282,15 +1536,27 @@ const sanitizeDomElements = (
       continue;
     }
 
-    if (element.hasAttribute('href')) {
-      const href = element.getAttribute('href') || '';
-      if (!isSafeSanitizedHref(href)) {
-        element.removeAttribute('href');
-        element.removeAttribute('target');
-        element.removeAttribute('rel');
-      } else if (tagLower === 'a') {
+    for (const attr of Array.from(element.attributes)) {
+      const nameLower = attr.name.toLowerCase();
+      const localLower = (attr.localName || attr.name).toLowerCase();
+      if (nameLower !== 'href' && nameLower !== 'xlink:href' && localLower !== 'href') {
+        continue;
+      }
+      const hrefVal = attr.value || '';
+      const isSafe = tagLower === 'use'
+        ? isSafeSvgLocalFragmentHref(hrefVal)
+        : tagLower === 'image'
+          ? isSafeSanitizedMediaSrc(hrefVal, mediaResolveOptions)
+          : isSafeSanitizedHref(hrefVal);
+      if (!isSafe) {
+        element.removeAttributeNode(attr);
+        if (nameLower === 'href') {
+          element.removeAttribute('target');
+          element.removeAttribute('rel');
+        }
+      } else if (tagLower === 'a' && nameLower === 'href') {
         try {
-          const parsed = new URL(href.trim());
+          const parsed = new URL(hrefVal.trim());
           if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
             element.setAttribute('target', '_blank');
             element.setAttribute('rel', 'noopener noreferrer');
@@ -1298,13 +1564,6 @@ const sanitizeDomElements = (
         } catch {
           // # 锚点无需 target
         }
-      }
-    }
-
-    if (element.hasAttribute('xlink:href')) {
-      const xlinkHref = element.getAttribute('xlink:href') || '';
-      if (!isSafeSanitizedHref(xlinkHref)) {
-        element.removeAttribute('xlink:href');
       }
     }
 
@@ -1508,7 +1767,14 @@ const sanitizeMdxAttributes = (
     }
 
     if (attrLower === 'href' || attrLower === 'xlink:href') {
-      if (strVal !== null && isSafeSanitizedHref(strVal)) {
+      const safeHref = strVal !== null && (
+        tagLower === 'use'
+          ? isSafeSvgLocalFragmentHref(strVal)
+          : tagLower === 'image'
+            ? isSafeSanitizedMediaSrc(strVal, mediaResolveOptions)
+            : isSafeSanitizedHref(strVal)
+      );
+      if (safeHref) {
         kept.push(attr);
       }
       continue;
@@ -1622,7 +1888,7 @@ export const createSafeMdxHtmlPlugin = (
           }
 
           const tagLower = String(mdastNode.name ?? '').toLowerCase();
-          if (ALL_DANGEROUS_DOM_TAGS.has(tagLower)) {
+          if (ALL_DANGEROUS_DOM_TAGS.has(tagLower) || MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower)) {
             return;
           }
 
@@ -1646,7 +1912,7 @@ export const createSafeMdxHtmlPlugin = (
             editor.registerNodeTransform(GenericHTMLNodeClass, (node) => {
               const resolveOptions = getResolveOptions();
               const tagLower = String(node.getTag?.() ?? '').toLowerCase();
-              if (ALL_DANGEROUS_DOM_TAGS.has(tagLower)) {
+              if (ALL_DANGEROUS_DOM_TAGS.has(tagLower) || MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower)) {
                 node.remove?.();
                 return;
               }

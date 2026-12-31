@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import WeeklySummaryExport from './WeeklySummaryExport';
 import { ThemeContext, type ThemeContextType } from '../context/ThemeContext';
 import { getExportPalette } from './summary-export/exportThemeTokens';
@@ -190,5 +190,48 @@ describe('WeeklySummaryExport', () => {
     // 截止日 2026-05-10 晚于 logicalToday(2026-05-06)，不得显示逾期文案
     expect(screen.queryByText(/逾期/)).not.toBeInTheDocument();
     expect(screen.getByText('2026-05-04 ~ 2026-05-10')).toBeInTheDocument();
+  });
+
+  it('ignores invalid logicalToday and falls back to current logical date for day-progress metrics', () => {
+    const RealDate = Date;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new RealDate(2026, 4, 6, 12, 0, 0));
+
+    try {
+      render(
+        <WeeklySummaryExport
+          startDate="2026-05-04"
+          endDate="2026-05-10"
+          logicalToday="0000-invalid"
+          stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+          dailyFocus={[]}
+          tagDistribution={[]}
+          habits={[]}
+          reviewContent=""
+          nextWeekPlan=""
+          progressTasks={[
+            {
+              id: 'proj-day',
+              title: '每日背词',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              dateMode: 'progress',
+              startDate: '2026-05-04',
+              endDate: '2026-05-10',
+              createdAt: '2026-05-04T00:00:00.000Z',
+              updatedAt: '2026-05-06T00:00:00.000Z',
+              progressConfig: { type: 'count', total: 7, unit: '天', currentCount: 3 },
+              projectMeta: { kind: 'stage', status: 'in_progress' },
+            },
+          ]}
+        />,
+      );
+
+      expect(screen.getByText('3 / 7 天')).toBeInTheDocument();
+      expect(screen.getByText('43%')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

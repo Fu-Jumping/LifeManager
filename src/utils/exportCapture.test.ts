@@ -562,4 +562,27 @@ describe('captureElementToPngDataUrl', () => {
     await expect(captureElementToPngDataUrl(detached)).rejects.toBeInstanceOf(ExportCancelledError);
     expect(html2canvasMock).not.toHaveBeenCalled();
   });
+
+  it('rejects with ExportCancelledError and skips warning toast when element disconnects mid-capture', async () => {
+    const { registerGlobalToastHandler } = await import('../services/globalToast');
+    const toastSpy = vi.fn();
+    const unregisterToast = registerGlobalToastHandler(toastSpy);
+    const element = document.createElement('div');
+    document.body.appendChild(element);
+
+    try {
+      html2canvasMock.mockImplementationOnce(async () => {
+        element.remove();
+        return { width: 0, height: 0, toDataURL: () => '' };
+      });
+
+      await expect(captureElementToPngDataUrl(element, { frameCount: 1 })).rejects.toBeInstanceOf(
+        ExportCancelledError,
+      );
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      element.remove();
+      unregisterToast();
+    }
+  });
 });

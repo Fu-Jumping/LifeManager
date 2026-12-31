@@ -649,7 +649,7 @@ export const AreaTrendChart: React.FC<{
       </defs>
       {[0, maxVal / 2, maxVal].map((v) => {
         const y = padT + plotH - (v / maxVal) * plotH;
-        const lbl = v >= 60 ? `${(v / 60).toFixed(0)}h` : `${Math.round(v)}m`;
+        const lbl = v >= 60 ? `${(v / 60).toFixed(v % 60 === 0 ? 0 : 1)}h` : `${Math.round(v)}m`;
         return (
           <g key={v}>
             <line

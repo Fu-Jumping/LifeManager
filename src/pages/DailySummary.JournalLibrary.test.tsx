@@ -910,4 +910,84 @@ describe('DailySummary journal library integration', () => {
       }));
     });
   });
+
+  it('preserves newer edits typed while an in-flight save hits JOURNAL_CONFLICT', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    let resolveInFlight!: (res: unknown) => void;
+    upsertEntryMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveInFlight = resolve;
+      }),
+    );
+
+    // V1 starts saving after 400ms debounce
+    fireEvent.change(editor, { target: { value: '草稿 V1' } });
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+    }, { timeout: 5000 });
+
+    // User keeps typing V2 while V1 save is still in flight
+    fireEvent.change(editor, { target: { value: '草稿 V2 最新输入' } });
+
+    // V1 settles with JOURNAL_CONFLICT -> conflict snapshot must preserve V2, NOT roll back to V1
+    await act(async () => {
+      resolveInFlight({
+        success: false,
+        code: 'JOURNAL_CONFLICT',
+        error: 'conflict',
+        writeConflict: {
+          kind: 'concurrent-edit',
+          date: '2026-03-18',
+          latestContent: '外部修改版本',
+          latestUpdatedAt: '2026-03-18T12:00:05.000Z',
+          latestSha256: 'sha-ext-v2',
+          detectedAt: '2026-03-18T12:00:06.000Z',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByTestId('home-journal-conflict-bar')).toBeInTheDocument();
+
+    // External broadcast arrives -> editor must keep V2, not revert to V1
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'journals',
+            value: {
+              '2026-03-18': {
+                date: '2026-03-18',
+                lifeLog: '外部修改版本',
+                updatedAt: '2026-03-18T12:00:05.000Z',
+              },
+            },
+          },
+        }),
+      );
+    });
+    expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('草稿 V2 最新输入');
+
+    upsertEntryMock.mockResolvedValueOnce({
+      success: true,
+      journal: { date: '2026-03-18', lifeLog: '草稿 V2 最新输入' },
+      journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '草稿 V2 最新输入' } },
+      filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+    });
+    fireEvent.click(screen.getByTestId('home-journal-conflict-overwrite'));
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        date: '2026-03-18',
+        lifeLog: '草稿 V2 最新输入',
+        forceOverwrite: true,
+      }));
+    });
+  });
 });
