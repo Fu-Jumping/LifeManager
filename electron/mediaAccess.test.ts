@@ -525,4 +525,19 @@ describe('media access helpers', () => {
     expect(remaining.files.map((f) => f.path)).toEqual([path.resolve(externalPng)]);
     clearSessionAuthorizedMediaFiles();
   });
+
+  it('isPathAllowedByRoots matches case-variant roots on darwin without sibling prefix collisions and stays case-sensitive on linux', () => {
+    expect(
+      isPathAllowedByRoots('/users/alice/Pictures/photo.png', ['/Users/Alice/Pictures'], 'darwin'),
+    ).toBe(true);
+    expect(
+      isPathAllowedByRoots('/users/alice/Pictures2/photo.png', ['/Users/Alice/Pictures'], 'darwin'),
+    ).toBe(false);
+    expect(
+      isPathAllowedByRoots('/users/alice/Pictures/photo.png', ['/Users/Alice/Pictures'], 'linux'),
+    ).toBe(false);
+    expect(
+      isPathAllowedByRoots('/Users/Alice/Pictures/photo.png', ['/Users/Alice/Pictures'], 'linux'),
+    ).toBe(true);
+  });
 });

@@ -1230,5 +1230,34 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       expect(await fs.readFile(dotDotNotePath, 'utf-8')).toBe('# Original double-dot note');
       expect(fsSync.existsSync(path.join(notesRoot, 'extra.md'))).toBe(false);
     });
+
+    it('only treats root .lifemanager as internal metadata and leaves nested sub/.lifemanager untouched on capture and restore', async () => {
+      const userDataDir = await createTempDir('lm-snap-nested-meta-user-');
+      const notesRoot = await createTempDir('lm-snap-nested-meta-notes-');
+      const normalNotePath = path.join(notesRoot, 'a.md');
+      const nestedMetaPath = path.join(notesRoot, 'sub', '.lifemanager', 'note-meta.json');
+      const nestedTrashPath = path.join(notesRoot, 'sub', '.lifemanager', 'trash', 'kept.md');
+      await fs.mkdir(path.dirname(nestedTrashPath), { recursive: true });
+      await fs.writeFile(normalNotePath, '# Original note', 'utf-8');
+      await fs.writeFile(nestedMetaPath, '{"nested":true}', 'utf-8');
+      await fs.writeFile(nestedTrashPath, '# Keep nested trash', 'utf-8');
+
+      const service = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+      });
+      // Root has no .lifemanager/note-meta.json; nested sub/.lifemanager must NOT trigger ENOENT
+      await expect(
+        service.captureSnapshot({ batchId: 'nested-meta-batch', capturedAt: '2026-12-26T07:00:00.000Z' }),
+      ).resolves.toBeDefined();
+
+      await fs.writeFile(normalNotePath, '# Mutated note', 'utf-8');
+
+      const restored = await service.restoreSnapshot('nested-meta-batch', { force: true });
+      expect(restored.ok).toBe(true);
+      expect(await fs.readFile(normalNotePath, 'utf-8')).toBe('# Original note');
+      expect(await fs.readFile(nestedMetaPath, 'utf-8')).toBe('{"nested":true}');
+      expect(await fs.readFile(nestedTrashPath, 'utf-8')).toBe('# Keep nested trash');
+    });
   });
 });

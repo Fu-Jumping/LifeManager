@@ -372,16 +372,21 @@ export const buildFtsMatchQuery = (
   }
 
   if (groupClauses.length === 0) {
-    // 若全部输入均为超长无空格纯非汉字词（含有效 word-like 片段），截断首词保底；纯标点则返回 null。
-    const fallbackWord = sanitized
-      .split(/\s+/)
-      .find(
-        (chunk) =>
-          chunk.length > 0
-          && collectWordLikeSegments(chunk).length > 0,
-      );
-    if (!fallbackWord) return null;
-    const truncated = fallbackWord.slice(0, MAX_SINGLE_NON_HANZI_TOKEN_LENGTH).toLowerCase();
+    // 若全部输入均为超长无空格纯非汉字词（含有效 word-like 片段），提取首个 word-like 片段并按码点截断保底；纯标点则返回 null。
+    let fallbackSegment: string | null = null;
+    for (const chunk of sanitized.split(/\s+/)) {
+      if (chunk.length === 0) continue;
+      const firstWord = collectWordLikeSegments(chunk)[0];
+      if (firstWord) {
+        fallbackSegment = firstWord;
+        break;
+      }
+    }
+    if (!fallbackSegment) return null;
+    const truncated = Array.from(fallbackSegment)
+      .slice(0, MAX_SINGLE_NON_HANZI_TOKEN_LENGTH)
+      .join('')
+      .toLowerCase();
     return truncated.length > 0 ? quoteFtsToken(truncated) : null;
   }
 

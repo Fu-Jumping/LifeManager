@@ -64,6 +64,7 @@ import {
   cleanupNotesMetaOnDelete,
   createNotesError,
   decodeUtfTextBuffer,
+  getRelativeWithinRoot,
   isMarkdownFileName,
   isRelativePathOutside,
   mergeNotesMeta,
@@ -100,6 +101,7 @@ export {
   cleanupNotesMetaOnDelete,
   createNotesError,
   decodeUtfTextBuffer,
+  getRelativeWithinRoot,
   isMarkdownFileName,
   isRelativePathOutside,
   mergeNotesMeta,
@@ -782,15 +784,17 @@ const loadNotesExportWindow = async (
   noteFilePath: string,
   notesRoot: string,
 ) => {
-  if (process.env.VITE_DEV_SERVER_URL) {
+  if (app?.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
     const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
-    exportUrl.search = new URLSearchParams({
-      'notes-export': '1',
-      filePath: noteFilePath,
-      rootPath: notesRoot,
-    }).toString();
-    await exportWindow.loadURL(exportUrl.toString());
-    return;
+    if (exportUrl.protocol === 'http:' || exportUrl.protocol === 'https:') {
+      exportUrl.search = new URLSearchParams({
+        'notes-export': '1',
+        filePath: noteFilePath,
+        rootPath: notesRoot,
+      }).toString();
+      await exportWindow.loadURL(exportUrl.toString());
+      return;
+    }
   }
 
   await exportWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
@@ -1060,7 +1064,9 @@ const registerHandle = (channel: string, handler: Parameters<typeof ipcMain.hand
 const notesRootQueues = new Map<string, Promise<unknown>>();
 const normalizeNotesRootKey = (root: string): string => {
   const resolved = path.resolve(root);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
 };
 
 const isSameNotesRoot = (leftRoot: string, rightRoot: string): boolean =>
@@ -1829,7 +1835,11 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
 
     // 目标尚不存在时，复核其最深已存在父目录的真实路径也在根内且不落入隐藏目录
     let cursor = path.dirname(resolvedCandidate);
-    while (!isRelPathOutside(path.relative(resolvedRoot, cursor)) && cursor !== resolvedRoot) {
+    while (true) {
+      const cursorRel = getRelativeWithinRoot(cursor, resolvedRoot);
+      if (cursorRel === null || cursorRel === '') {
+        break;
+      }
       const parentStat = await fs.lstat(cursor).catch((err) => {
         const code = (err as { code?: string } | null)?.code;
         if (code === 'ENOENT' || code === 'ENOTDIR') return null;
@@ -2727,8 +2737,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             skippedCount += 1;
             return;
           }
-          const relToSource = path.relative(realSourceDir, realDir);
-          if (isRelPathOutside(relToSource)) {
+          if (!isSameOrNestedRealPath(realDir, realSourceDir)) {
             skippedCount += 1;
             return;
           }
@@ -2762,8 +2771,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               skippedCount += 1;
               continue;
             }
-            const entryRelToSource = path.relative(realSourceDir, realEntry);
-            if (isRelPathOutside(entryRelToSource)) {
+            if (!isSameOrNestedRealPath(realEntry, realSourceDir)) {
               skippedCount += 1;
               continue;
             }

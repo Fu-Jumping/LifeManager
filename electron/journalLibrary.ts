@@ -443,8 +443,13 @@ interface MirrorMetaContext {
 const computeMirrorSha256 = (content: string): string =>
   crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 
-const toPosixRelativePath = (rootPath: string, targetPath: string): string =>
-  path.relative(path.resolve(rootPath), path.resolve(targetPath)).replace(/\\/g, '/');
+const toPosixRelativePath = (rootPath: string, targetPath: string): string => {
+  const rel = getRelativeWithinJournalRoot(targetPath, rootPath);
+  if (rel !== null) {
+    return rel.replace(/\\/g, '/');
+  }
+  return path.relative(path.resolve(rootPath), path.resolve(targetPath)).replace(/\\/g, '/');
+};
 
 const getMirrorMetaPath = (rootPath: string): string =>
   path.join(rootPath, JOURNAL_MIRROR_META_FILE);
@@ -1104,15 +1109,48 @@ export const searchJournalEntries = (
     .slice(0, limit);
 };
 
-const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedTarget = path.resolve(targetPath);
-  const relativePath = path.relative(resolvedRoot, resolvedTarget);
-  return (
-    relativePath === '' ||
-    (relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath))
-  );
+export const getRelativeWithinJournalRoot = (
+  targetPath: string,
+  rootPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null => {
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
+  const resolvedRoot = pathImpl.resolve(rootPath);
+  const resolvedTarget = pathImpl.resolve(targetPath);
+  if (platform === 'win32' || platform === 'darwin') {
+    const rootPrefix = pathImpl.parse(resolvedRoot).root;
+    const targetPrefix = pathImpl.parse(resolvedTarget).root;
+    if (rootPrefix.toLowerCase() !== targetPrefix.toLowerCase()) {
+      return null;
+    }
+    const rootSegments = resolvedRoot.slice(rootPrefix.length).split(pathImpl.sep).filter(Boolean);
+    const targetSegments = resolvedTarget
+      .slice(targetPrefix.length)
+      .split(pathImpl.sep)
+      .filter(Boolean);
+    if (targetSegments.length < rootSegments.length) {
+      return null;
+    }
+    for (let i = 0; i < rootSegments.length; i += 1) {
+      if (targetSegments[i]!.toLowerCase() !== rootSegments[i]!.toLowerCase()) {
+        return null;
+      }
+    }
+    return targetSegments.slice(rootSegments.length).join(pathImpl.sep);
+  }
+  const relativePath = pathImpl.relative(resolvedRoot, resolvedTarget);
+  if (
+    relativePath === '..'
+    || relativePath.startsWith(`..${pathImpl.sep}`)
+    || pathImpl.isAbsolute(relativePath)
+  ) {
+    return null;
+  }
+  return relativePath;
 };
+
+const isPathWithinRoot = (targetPath: string, rootPath: string): boolean =>
+  getRelativeWithinJournalRoot(targetPath, rootPath) !== null;
 
 const findDeepestExistingRealPath = async (
   targetPath: string,
@@ -1141,7 +1179,7 @@ const findDeepestExistingRealPath = async (
           throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
         }
       }
-      if (cursor === normalizedStop) {
+      if (getRelativeWithinJournalRoot(cursor, normalizedStop) === '') {
         return null;
       }
       const parent = path.dirname(cursor);

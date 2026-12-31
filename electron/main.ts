@@ -796,6 +796,7 @@ const revealMainWindow = (): RestoreMainWindowResult => {
 type NotificationTargetPage = 'daily-summary' | 'focus-timer';
 
 const revealPageInMainWindow = (page: NotificationTargetPage) => {
+  if (isAppQuitting || isQuitPipelineInFlight) return;
   const { window: targetWindow, recreated } = revealMainWindow();
   if (!targetWindow || targetWindow.isDestroyed()) return;
 
@@ -820,6 +821,7 @@ const revealPageInMainWindow = (page: NotificationTargetPage) => {
 };
 
 const revealFocusTimerInMainWindow = (options?: { openUnlockModal?: boolean }) => {
+  if (isAppQuitting || isQuitPipelineInFlight) return;
   const openUnlockModal = options?.openUnlockModal === true;
   if (!openUnlockModal) {
     revealPageInMainWindow('focus-timer');
@@ -911,7 +913,8 @@ function registerWindowIpc () {
       return;
     }
     const window = BrowserWindow.fromWebContents(event.sender);
-    window?.minimize();
+    if (!window || window.isDestroyed()) return;
+    window.minimize();
   });
 
   ipcMain.on('window-control:toggle-maximize', (event) => {
@@ -924,17 +927,18 @@ function registerWindowIpc () {
       return;
     }
     const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || window.isDestroyed()) return;
     if (
-      window?.isFullScreen?.()
+      window.isFullScreen?.()
       && focusLockCoordinator
       && !focusLockCoordinator.getGateDecision('exit-fullscreen', { mainWindowFullscreen: true }).allowed
     ) {
       return;
     }
-    if (window?.isMaximized()) {
+    if (window.isMaximized()) {
       window.unmaximize();
     } else {
-      window?.maximize();
+      window.maximize();
     }
   });
 
@@ -954,7 +958,8 @@ function registerWindowIpc () {
       return;
     }
     const window = BrowserWindow.fromWebContents(event.sender);
-    window?.close();
+    if (!window || window.isDestroyed()) return;
+    window.close();
   });
 
   ipcMain.handle('window-control:set-fullscreen', (event, enabled?: boolean) => {
@@ -2596,8 +2601,22 @@ function createWindow () {
 
   markMainStartupTrace('lm:main:renderer-load-start');
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    void win.loadURL(process.env.VITE_DEV_SERVER_URL).catch((e) => {
+  const devServerUrl = (() => {
+    if (app.isPackaged === true || !process.env.VITE_DEV_SERVER_URL) {
+      return null;
+    }
+    try {
+      const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
+      return parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:'
+        ? parsedDev.toString()
+        : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  if (devServerUrl) {
+    void win.loadURL(devServerUrl).catch((e) => {
       console.error('Failed to load VITE_DEV_SERVER_URL', e);
     });
     // Open the DevTools.
@@ -3670,6 +3689,7 @@ const setupExternalAgentRuntime = () => {
           toolName,
           args,
           readOnly: tool.readOnly || tool.riskTier === 'read',
+          riskTier: tool.riskTier,
         });
       }
       return defaultClassifyToolRisk(toolName, args);
@@ -3732,6 +3752,11 @@ if (acquiredSingleInstanceLock) {
       break;
     } catch (error) {
       console.error('[Startup] Fatal database initialization error:', error);
+      if (isHeadlessBridgeMode) {
+        removeBridgeStartingFile();
+        app.quit();
+        return;
+      }
       const userDataPath = app.getPath('userData');
       const errorDetail = error instanceof Error ? error.message : String(error);
       let actionResponse: number | undefined;
@@ -3852,9 +3877,12 @@ if (acquiredSingleInstanceLock) {
     }
 
     let devServerOrigin: string | null = null;
-    if (process.env.VITE_DEV_SERVER_URL) {
+    if (app.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
       try {
-        devServerOrigin = new URL(process.env.VITE_DEV_SERVER_URL).origin;
+        const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
+        if (parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:') {
+          devServerOrigin = parsedDev.origin;
+        }
       } catch {
         devServerOrigin = null;
       }
@@ -3945,6 +3973,11 @@ if (acquiredSingleInstanceLock) {
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
       callback(false);
     });
+  }
+  if (typeof session?.defaultSession?.setPermissionCheckHandler === 'function') {
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => (
+      permission === 'clipboard-sanitized-write'
+    ));
   }
   registerWindowIpc();
   registerFocusIpc();
@@ -4781,10 +4814,6 @@ if (acquiredSingleInstanceLock) {
       }
 
       if (!finalTeardownDrained) {
-        mcpHttpHandler?.close();
-        mcpHttpHandler = null;
-        const serverToStopForUpdate = externalBridgeServer;
-        externalBridgeServer = null;
         const drainTasks: Array<Promise<unknown>> = [];
         const invokeDrainTask = (fn: () => unknown) => {
           try {
@@ -4798,9 +4827,6 @@ if (acquiredSingleInstanceLock) {
         }
         if (typeof drainJournalMirrorQueue === 'function') {
           invokeDrainTask(() => drainJournalMirrorQueue());
-        }
-        if (serverToStopForUpdate && typeof serverToStopForUpdate.stop === 'function') {
-          invokeDrainTask(() => serverToStopForUpdate.stop());
         }
         if (drainTasks.length > 0) {
           let teardownTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -4826,6 +4852,13 @@ if (acquiredSingleInstanceLock) {
       isInstallingUpdate = false;
       quitAndInstallInFlight = false;
       isQuitPipelineInFlight = false;
+      backupShutdownDrained = false;
+      focusQuitConfirmed = false;
+      focusPendingPersistenceDrained = false;
+      externalShutdownDrained = false;
+      rendererShutdownFlushed = false;
+      zoomShutdownFlushed = false;
+      closeActionShutdownDrained = false;
       finalTeardownDrained = false;
       trayManager?.cancelQuit();
       return {
@@ -5452,7 +5485,8 @@ if (acquiredSingleInstanceLock) {
           }),
         );
 
-      const [realFixedRoots, realGrantRoots, realGrantFiles] = await Promise.all([
+      const [realUserDataDir, realFixedRoots, realGrantRoots, realGrantFiles] = await Promise.all([
+        fs.promises.realpath(userDataDir).catch(() => userDataDir),
         Promise.all(
           fixedMediaRoots.map(async (root) => {
             try {
@@ -5469,7 +5503,7 @@ if (acquiredSingleInstanceLock) {
         !isMediaRequestAuthorized(realResolved, {
           roots: realFixedRoots,
           grants: { roots: realGrantRoots, files: realGrantFiles },
-          userDataDir,
+          userDataDir: realUserDataDir,
           allowSvgFromRoots: false,
         })
       ) {
@@ -6270,6 +6304,8 @@ if (acquiredSingleInstanceLock) {
         void Promise.allSettled(drainTasks);
       }
       finalTeardownDrained = true;
+    } else if (serverToStop && typeof serverToStop.stop === 'function') {
+      void Promise.resolve(serverToStop.stop()).catch(() => undefined);
     }
   });
 

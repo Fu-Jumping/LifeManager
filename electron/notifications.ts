@@ -90,6 +90,7 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     return typeof persisted === 'string' && persisted.length > 0 ? persisted : null;
   })();
   let dailyTimer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
   let lastFocusReminderKey: string | null = null;
   let lastCycleReminderIndex = 0;
   let lastCycleCumulativeMs = 0;
@@ -99,7 +100,17 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   let lastNonCycleIntervalMs: number | null = null;
   const activeNotifications = new Set<Electron.Notification>();
 
+  const safeGetSettings = (): { ok: true; value: SettingsShape | null | undefined } | { ok: false } => {
+    try {
+      return { ok: true, value: options.getSettings() };
+    } catch (error) {
+      console.error('[notifications] Failed to read settings:', error);
+      return { ok: false };
+    }
+  };
+
   const showNotification = ({ title, body, page }: NotificationPayload) => {
+    if (disposed) return;
     let notification: Electron.Notification | null = null;
     try {
       if (typeof Notification?.isSupported === 'function' && !Notification.isSupported()) {
@@ -118,6 +129,7 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
 
       currentNotification.on('click', () => {
         cleanupNotification();
+        if (disposed) return;
         options.openPage(page);
       });
       currentNotification.on('close', () => {
@@ -138,7 +150,10 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   };
 
   const tickDailySummaryReminder = () => {
-    const settings = options.getSettings();
+    if (disposed) return;
+    const settingsResult = safeGetSettings();
+    if (!settingsResult.ok) return;
+    const settings = settingsResult.value;
     const enabled = settings?.notifications?.dailySummary?.enabled ?? true;
     const targetTime = settings?.notifications?.dailySummary?.time ?? '21:00';
     if (!enabled) return;
@@ -181,8 +196,9 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   };
 
   const resolveFocusIntervalMs = (intervalMinutes?: number): number => {
+    const settingsResult = intervalMinutes === undefined ? safeGetSettings() : null;
     const configuredMinutes = intervalMinutes
-      ?? options.getSettings()?.notifications?.focusReminder?.interval
+      ?? (settingsResult?.ok ? settingsResult.value?.notifications?.focusReminder?.interval : undefined)
       ?? DEFAULT_FOCUS_REMINDER_INTERVAL_MINUTES;
     const safeMinutes = typeof configuredMinutes === 'number'
       && Number.isFinite(configuredMinutes)
@@ -192,8 +208,12 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     return safeMinutes * 60 * 1000;
   };
 
-  const isFocusReminderEnabled = (enabled?: boolean): boolean =>
-    enabled ?? options.getSettings()?.notifications?.focusReminder?.enabled ?? true;
+  const isFocusReminderEnabled = (enabled?: boolean): boolean => {
+    if (enabled !== undefined) return enabled;
+    const settingsResult = safeGetSettings();
+    if (!settingsResult.ok) return false;
+    return settingsResult.value?.notifications?.focusReminder?.enabled ?? true;
+  };
 
   const getFocusSessionKey = (startedAtMs: number | null): string => (
     typeof startedAtMs === 'number' && Number.isFinite(startedAtMs)
@@ -205,6 +225,7 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     payload: FocusSessionReminderPayload,
     overrides: { enabled?: boolean; intervalMinutes?: number } = {},
   ) => {
+    if (disposed) return;
     if (payload.status !== 'running') {
       if (payload.status === 'idle' || payload.status === 'completed') {
         lastFocusReminderKey = null;
@@ -318,20 +339,25 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   };
 
   const startDailySummaryScheduler = () => {
-    if (dailyTimer) return;
+    if (disposed || dailyTimer) return;
     tickDailySummaryReminder();
     dailyTimer = setIntervalFn(() => {
       tickDailySummaryReminder();
     }, DAILY_TICK_MS);
+    (dailyTimer as { unref?: () => void } | null)?.unref?.();
   };
 
   const dispose = () => {
+    disposed = true;
     if (dailyTimer) {
       clearIntervalFn(dailyTimer);
       dailyTimer = null;
     }
     for (const notification of activeNotifications) {
       try {
+        if (typeof notification.removeAllListeners === 'function') {
+          notification.removeAllListeners();
+        }
         if (typeof notification.close === 'function') {
           notification.close();
         }

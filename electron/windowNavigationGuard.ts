@@ -23,12 +23,50 @@ export interface WindowNavigationGuardOptions {
   rejectAuxiliaryQueryParams?: boolean;
 }
 
-const isAllowedExternalUrl = (rawUrl: string): boolean => {
+const MAX_EXTERNAL_URL_LENGTH = 4096;
+
+const hasAsciiControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const normalizeAllowedExternalUrl = (rawUrl: string): string | null => {
+  if (typeof rawUrl !== 'string') {
+    return null;
+  }
+  if (rawUrl.length === 0 || rawUrl.length > MAX_EXTERNAL_URL_LENGTH || hasAsciiControlChar(rawUrl)) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
   try {
-    const parsed = new URL(rawUrl);
-    return SAFE_EXTERNAL_PROTOCOLS.has(parsed.protocol);
+    const parsed = new URL(trimmed);
+    if (!SAFE_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+      return null;
+    }
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      if (!parsed.hostname || parsed.username || parsed.password) {
+        return null;
+      }
+      return parsed.href;
+    }
+    if (parsed.protocol === 'mailto:') {
+      const recipient = parsed.pathname.trim();
+      if (!recipient || recipient.startsWith('-')) {
+        return null;
+      }
+      return parsed.href;
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
 };
 
@@ -172,9 +210,12 @@ export const resolveDefaultAllowedNavigationTargets = (
       // 忽略无效 origin 配置
     }
   }
-  if (process.env.VITE_DEV_SERVER_URL) {
+  if (electron.app?.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
     try {
-      allowedOrigins.add(new URL(process.env.VITE_DEV_SERVER_URL).origin);
+      const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
+      if (parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:') {
+        allowedOrigins.add(parsedDev.origin);
+      }
     } catch {
       // 忽略无效开发服务器 URL
     }
@@ -230,17 +271,18 @@ const openExternalSafely = (
   rawUrl: string,
   canOpenExternal: (url: string) => boolean,
 ): void => {
-  if (!isAllowedExternalUrl(rawUrl)) {
+  const safeUrl = normalizeAllowedExternalUrl(rawUrl);
+  if (!safeUrl) {
     return;
   }
-  if (!canOpenExternal(rawUrl)) {
+  if (!canOpenExternal(safeUrl)) {
     return;
   }
   const openExternal = electron.shell?.openExternal;
   if (typeof openExternal !== 'function') {
     return;
   }
-  void openExternal(rawUrl).catch((error) => {
+  void openExternal(safeUrl).catch((error) => {
     console.warn('[windowNavigationGuard] Failed to open external URL:', error);
   });
 };

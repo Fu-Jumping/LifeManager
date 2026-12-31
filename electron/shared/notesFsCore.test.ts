@@ -8,6 +8,7 @@ import {
   assertWritableNoteTarget,
   buildFileTree,
   cleanupNotesMetaOnDelete,
+  getRelativeWithinRoot,
   isMarkdownFileName,
   migrateNotesMetaOnPathChange,
   readNotesMetaFromRoot,
@@ -258,5 +259,17 @@ describe('pure node notesFsCore (zero electron mock)', () => {
     } finally {
       await fs.rm(rootDir, { recursive: true, force: true });
     }
+  });
+
+  it('getRelativeWithinRoot handles darwin/win32 case-insensitive roots without sibling collisions and stays case-sensitive on linux', () => {
+    expect(getRelativeWithinRoot('/Users/Alice/Notes/Sub/A.md', '/users/alice/notes', 'darwin')).toBe('Sub/A.md');
+    expect(getRelativeWithinRoot('/Users/Alice/Notes', '/users/alice/notes', 'darwin')).toBe('');
+    expect(getRelativeWithinRoot('/Users/Alice/Notes-extra/A.md', '/users/alice/notes', 'darwin')).toBeNull();
+
+    expect(getRelativeWithinRoot('C:\\Users\\Alice\\Notes\\Sub\\A.md', 'c:\\users\\alice\\notes', 'win32')).toBe('Sub\\A.md');
+    expect(getRelativeWithinRoot('D:\\Users\\Alice\\Notes\\A.md', 'C:\\Users\\Alice\\Notes', 'win32')).toBeNull();
+
+    expect(getRelativeWithinRoot('/Users/Alice/Notes/A.md', '/users/alice/notes', 'linux')).toBeNull();
+    expect(getRelativeWithinRoot('/Users/Alice/Notes/A.md', '/Users/Alice/Notes', 'linux')).toBe('A.md');
   });
 });

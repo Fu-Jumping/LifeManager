@@ -12,7 +12,7 @@ import {
   writeZipFileFromEntries,
   ZipLimitError,
 } from './zipArchive';
-import { createBackupService } from './backupService';
+import { createBackupService, getRelativeWithinBackupRoot } from './backupService';
 import { SqliteStore } from '../storage/sqliteStore';
 import { mergeSettings } from '../../src/shared/settings';
 import type { DBData } from '../../src/types';
@@ -529,5 +529,31 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
       srcStore.close();
       destStore.close();
     }
+  });
+
+  it('getRelativeWithinBackupRoot matches case-variant roots on darwin and win32 without sibling prefix collisions', () => {
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/Notes/Sub/A.md', 'darwin'),
+    ).toBe('Sub/A.md');
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/notes', 'darwin'),
+    ).toBe('');
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/Notes-other/a.md', 'darwin'),
+    ).toBeNull();
+
+    expect(
+      getRelativeWithinBackupRoot('C:\\Users\\Alice\\Notes', 'c:\\users\\alice\\Notes\\Sub\\A.md', 'win32'),
+    ).toBe('Sub\\A.md');
+    expect(
+      getRelativeWithinBackupRoot('C:\\Users\\Alice\\Notes', 'D:\\Users\\Alice\\Notes\\a.md', 'win32'),
+    ).toBeNull();
+
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/users/alice/Notes/a.md', 'linux'),
+    ).toBeNull();
+    expect(
+      getRelativeWithinBackupRoot('/Users/Alice/Notes', '/Users/Alice/Notes/a.md', 'linux'),
+    ).toBe('a.md');
   });
 });

@@ -246,7 +246,7 @@ const collectNoteFilesForSnapshot = async (
   const files: string[] = [];
   let hasNoteMeta = false;
 
-  const walk = async (dirPath: string): Promise<void> => {
+  const walk = async (dirPath: string, depth: number): Promise<void> => {
     const names = await fs.readdir(dirPath);
     names.sort((left, right) => left.localeCompare(right));
     for (const name of names) {
@@ -260,7 +260,7 @@ const collectNoteFilesForSnapshot = async (
       }
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -275,7 +275,7 @@ const collectNoteFilesForSnapshot = async (
           try {
             const trashStat = await fs.lstat(trashDir);
             if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
-              await walk(trashDir);
+              await walk(trashDir, depth + 1);
             }
           } catch {
             // trash dir not present
@@ -283,7 +283,7 @@ const collectNoteFilesForSnapshot = async (
           continue;
         }
         if (name.startsWith('.')) continue;
-        await walk(fullPath);
+        await walk(fullPath, depth + 1);
         continue;
       }
       if (stat.isFile()) {
@@ -293,7 +293,7 @@ const collectNoteFilesForSnapshot = async (
     }
   };
 
-  await walk(notesRoot);
+  await walk(notesRoot, 0);
   return { files, hasNoteMeta };
 };
 
@@ -329,7 +329,7 @@ const cleanNotesDirectory = async (notesRoot: string): Promise<void> => {
         continue;
       }
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (isRoot && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           if (await pathExists(metaPath)) {
             await fs.unlink(metaPath);

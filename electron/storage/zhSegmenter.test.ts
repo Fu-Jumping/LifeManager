@@ -207,4 +207,15 @@ describe('zhSegmenter', () => {
     const andCompound = buildFtsMatchQuery('睡眠质量', { termOperator: 'AND' });
     expect(andCompound).toBe('"睡眠" AND "质量"');
   });
+
+  it('extracts word-like segment and preserves astral surrogate pairs when falling back on >128-char non-Hanzi tokens', () => {
+    const punctuatedOversized = `${'.'.repeat(130)}${'a'.repeat(130)}`;
+    expect(buildFtsMatchQuery(punctuatedOversized)).toBe(`"${'a'.repeat(128)}"`);
+
+    // 127 ASCII chars + astral mathematical bold '𝐚' (U+1D41A, 2 UTF-16 code units) + 'b' -> length 130 > 128
+    const astralOversized = `${'a'.repeat(127)}\u{1D41A}b`;
+    const astralQuery = buildFtsMatchQuery(astralOversized);
+    expect(astralQuery).toBe(`"${'a'.repeat(127)}\u{1D41A}"`);
+    expect(astralQuery).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
 });

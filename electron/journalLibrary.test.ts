@@ -1380,4 +1380,36 @@ describe('journal library backend', () => {
       assertNoBackupInFlightMock.mockReset();
     }
   });
+
+  it('getRelativeWithinJournalRoot handles darwin/win32 case-insensitive roots without sibling collisions and stays case-sensitive on linux', async () => {
+    const mod = await import('./journalLibrary');
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        '/users/alice/Journals/2026/2026-03/2026-03-18.md',
+        '/Users/Alice/Journals',
+        'darwin',
+      ),
+    ).toBe('2026/2026-03/2026-03-18.md');
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        '/users/alice/Journals-extra/2026/2026-03/2026-03-18.md',
+        '/Users/Alice/Journals',
+        'darwin',
+      ),
+    ).toBeNull();
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        'c:\\users\\alice\\Journals\\2026\\2026-03\\2026-03-18.md',
+        'C:\\Users\\Alice\\Journals',
+        'win32',
+      ),
+    ).toBe('2026\\2026-03\\2026-03-18.md');
+    expect(
+      mod.getRelativeWithinJournalRoot(
+        '/users/alice/Journals/2026/2026-03/2026-03-18.md',
+        '/Users/Alice/Journals',
+        'linux',
+      ),
+    ).toBeNull();
+  });
 });

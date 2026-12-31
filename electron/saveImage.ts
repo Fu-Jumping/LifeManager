@@ -292,6 +292,15 @@ const isWithinDirectory = (candidateDir: string, rootDir: string): boolean => {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(rel));
 };
 
+const safeRealpathSync = (targetPath: string): string | null => {
+  try {
+    const resolved = fs.realpathSync(targetPath);
+    return typeof resolved === 'string' && resolved.length > 0 ? resolved : null;
+  } catch {
+    return null;
+  }
+};
+
 export const isBlockedExportDirectory = (
   candidateDir: string,
   userDataDir?: string,
@@ -299,18 +308,31 @@ export const isBlockedExportDirectory = (
   if (!candidateDir || candidateDir.includes('\0') || isUncOrNetworkPath(candidateDir)) {
     return true;
   }
+  if (typeof userDataDir === 'string' && userDataDir.trim().length > 0) {
+    if (isWithinDirectory(candidateDir, userDataDir)) {
+      return true;
+    }
+    const realUserDataDir = safeRealpathSync(userDataDir);
+    if (realUserDataDir && isWithinDirectory(candidateDir, realUserDataDir)) {
+      return true;
+    }
+    const realCandidateDir = safeRealpathSync(candidateDir);
+    if (
+      realCandidateDir
+      && (isWithinDirectory(realCandidateDir, userDataDir)
+        || (realUserDataDir !== null && isWithinDirectory(realCandidateDir, realUserDataDir)))
+    ) {
+      return true;
+    }
+  }
   if (process.platform !== 'win32') {
     const tmpRoot = os.tmpdir();
     if (isWithinDirectory(candidateDir, tmpRoot)) {
       return false;
     }
-    try {
-      const realTmpRoot = fs.realpathSync(tmpRoot);
-      if (realTmpRoot && isWithinDirectory(candidateDir, realTmpRoot)) {
-        return false;
-      }
-    } catch {
-      // Ignore realpathSync failure on tmpdir and fall through to sensitive-path check.
+    const realTmpRoot = safeRealpathSync(tmpRoot);
+    if (realTmpRoot && isWithinDirectory(candidateDir, realTmpRoot)) {
+      return false;
     }
   }
   return isSensitiveMediaPath(candidateDir, {
