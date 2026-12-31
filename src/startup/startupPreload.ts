@@ -30,22 +30,27 @@ const normalizeConcurrency = (value: number | undefined): number => (
 
 const pump = (priority: StartupPreloadPriority): void => {
   const queue = queuedTasks[priority];
-  if (queue.length === 0) return;
+  while (queue.length > 0) {
+    const nextEntry = queue[0];
+    if (!nextEntry || nextEntry.cancelled) {
+      queue.shift();
+      continue;
+    }
+    if (runningTaskCounts[priority] >= nextEntry.concurrency) {
+      return;
+    }
 
-  const nextEntry = queue[0];
-  if (!nextEntry || nextEntry.cancelled || runningTaskCounts[priority] >= nextEntry.concurrency) {
-    return;
+    queue.shift();
+    nextEntry.cancelled = true;
+    runningTaskCounts[priority] += 1;
+    void Promise.resolve()
+      .then(() => nextEntry.task())
+      .catch(() => undefined)
+      .finally(() => {
+        runningTaskCounts[priority] -= 1;
+        pump(priority);
+      });
   }
-
-  queue.shift();
-  runningTaskCounts[priority] += 1;
-  void Promise.resolve()
-    .then(() => nextEntry.task())
-    .catch(() => undefined)
-    .finally(() => {
-      runningTaskCounts[priority] -= 1;
-      pump(priority);
-    });
 };
 
 const scheduleTaskOnHost = (
@@ -75,8 +80,20 @@ const scheduleTaskOnHost = (
   }
 
   if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    if (delayMs > 0) {
+      let idleCallbackId: number | null = null;
+      const timerId = window.setTimeout(() => {
+        idleCallbackId = window.requestIdleCallback(task);
+      }, delayMs);
+      return () => {
+        window.clearTimeout(timerId);
+        if (idleCallbackId !== null) {
+          window.cancelIdleCallback(idleCallbackId);
+        }
+      };
+    }
     const idleCallbackId = window.requestIdleCallback(task, {
-      timeout: Math.max(1, delayMs || 1),
+      timeout: 1,
     });
     return () => window.cancelIdleCallback(idleCallbackId);
   }

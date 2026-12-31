@@ -561,4 +561,85 @@ describe('ThemeProvider startup theme bootstrap', () => {
       vi.useRealTimers();
     }
   });
+
+  it('releases appearancePersistInFlightRef when persist:false cancels during an in-flight save so subsequent DB updates still sync', async () => {
+    const { act, fireEvent } = await import('@testing-library/react');
+    const settingsCommands = await import('../commands/settings');
+    const { dispatchDBUpdated } = await import('../services/dbEvents');
+
+    let resolveSave: (() => void) | null = null;
+    const saveSettingsSpy = vi.spyOn(settingsCommands, 'saveSettings').mockImplementationOnce(
+      () => new Promise<Awaited<ReturnType<typeof settingsCommands.saveSettings>>>((resolve) => {
+        resolveSave = () => resolve({} as Awaited<ReturnType<typeof settingsCommands.saveSettings>>);
+      }),
+    );
+
+    const CancelRaceProbe = () => {
+      const { setAppearanceMode } = useTheme();
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="persist-dark-btn"
+            onClick={() => void setAppearanceMode('dark')}
+          >
+            persist-dark
+          </button>
+          <button
+            type="button"
+            data-testid="preview-light-btn"
+            onClick={() => void setAppearanceMode('light', { persist: false })}
+          >
+            preview-light
+          </button>
+        </div>
+      );
+    };
+
+    vi.useFakeTimers();
+    try {
+      const view = render(
+        <ThemeProvider>
+          <CancelRaceProbe />
+        </ThemeProvider>,
+      );
+
+      // Trigger persisted save and advance past 200ms debounce so saveSettings is in-flight
+      fireEvent.click(view.getByTestId('persist-dark-btn'));
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(saveSettingsSpy).toHaveBeenCalledTimes(1);
+
+      // Simulate Settings modal preview (persist: false) cancelling pending patch while save is in-flight
+      fireEvent.click(view.getByTestId('preview-light-btn'));
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+
+      // Settle the in-flight save; appearancePersistInFlightRef must reset to false
+      await act(async () => {
+        resolveSave?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Subsequent external DB settings updates must NOT be ignored
+      act(() => {
+        dispatchDBUpdated('settings', {
+          general: { theme: 'sunset' },
+          interface: { colorModePref: 'dark', themeAccent: 'sunset', themeTimeAuto: false },
+          schedule: { startOfWeek: 1 },
+        } as unknown as import('../types').AppSettings);
+      });
+
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+      expect(document.documentElement).toHaveAttribute('data-theme', 'sunset');
+    } finally {
+      saveSettingsSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

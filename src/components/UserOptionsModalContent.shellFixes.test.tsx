@@ -425,4 +425,46 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     expect(modal).toHaveTextContent('以下内容会被保留');
     expect(modal).toHaveTextContent('已保存的 API 密钥');
   });
+
+  it('clears custom avatar with empty string and resets greetings while preserving exportPath when confirming reset defaults', async () => {
+    const baseDb = await getDBMock();
+    getDBMock.mockResolvedValue({
+      ...baseDb,
+      settings: {
+        ...baseDb.settings,
+        general: {
+          ...baseDb.settings.general,
+          username: '自定义昵称',
+          avatar: 'data:image/png;base64,custom-avatar',
+          greetings: { morning: '自定义早安' },
+          exportPath: 'D:\\KeepExportDir',
+        },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="about" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    await waitFor(() => expect(usernameInput).toHaveValue('自定义昵称'));
+
+    fireEvent.click(screen.getByRole('button', { name: /恢复默认设置/ }));
+    const confirmBtn = await screen.findByTestId('settings-reset-defaults-confirm');
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          general: expect.objectContaining({
+            avatar: '',
+            greetings: {},
+            exportPath: 'D:\\KeepExportDir',
+          }),
+        }),
+      );
+    });
+  });
 });

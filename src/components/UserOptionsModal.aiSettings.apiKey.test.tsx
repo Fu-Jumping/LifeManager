@@ -11,6 +11,7 @@ import {
 } from '../test/userOptionsAiSettingsMocks';
 import {
   flushAiKeyAutosave,
+  openAiProviderDropdown,
   renderAiSettingsModal,
 } from '../test/userOptionsAiSettingsHarness';
 import UserOptionsModal from './UserOptionsModal';
@@ -396,4 +397,59 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
     expect(await screen.findByText(/暂时无法解密/)).toBeInTheDocument();
     expect(screen.queryByText('当前设备尚未保存 API Key。')).not.toBeInTheDocument();
   });
+
+  it('passes active providerPreset when clearing API key and preserves other providers presetStatuses', async () => {
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      maskedHint: 'sk-••••oa',
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 2,
+      confirmedEndpoint: {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      },
+      presetStatuses: {
+        openai: {
+          hasKey: true,
+          maskedHint: 'sk-••••oa',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 2,
+          confirmedEndpoint: {
+            providerPreset: 'openai',
+            endpointKey: 'https://api.openai.com/v1',
+          },
+        },
+        deepseek: {
+          hasKey: true,
+          maskedHint: 'sk-••••ds',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 1,
+          confirmedEndpoint: {
+            providerPreset: 'deepseek',
+            endpointKey: 'https://api.deepseek.com/v1',
+          },
+        },
+      },
+    } as AISecretStatus);
+
+    await renderAiSettingsModal();
+    expect(await screen.findByText(/sk-••••oa/)).toBeInTheDocument();
+
+    // Clear OpenAI key -> must target 'openai' specifically
+    fireEvent.click(await screen.findByTestId('ai-settings-clear-api-key'));
+    const clearModal = await screen.findByTestId('ai-settings-clear-api-key-modal');
+    fireEvent.click(within(clearModal).getByTestId('ai-settings-clear-api-key-confirm'));
+
+    await waitFor(() => {
+      expect(aiSecretClearMock).toHaveBeenCalledWith('openai');
+    });
+
+    // Switching to DeepSeek in the same modal session must still reflect DeepSeek's saved key status
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('深度求索'));
+    expect(await screen.findByText(/sk-••••ds/)).toBeInTheDocument();
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

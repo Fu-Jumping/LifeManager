@@ -966,14 +966,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             didWriteSecret = true;
 
             if (req.forceClear) {
-              const nextStatus = await aiSecretStore.clear();
-              aiRootSecretStatusRef.current = nextStatus;
+              const nextStatus = await aiSecretStore.clear(targetBinding.providerPreset);
+              const prevRoot = aiRootSecretStatusRef.current;
+              const mergedPresetStatuses = {
+                ...(prevRoot?.presetStatuses ?? {}),
+                [targetBinding.providerPreset]: nextStatus,
+              };
+              const nextRootStatus: AISecretStatusWithMeta = {
+                ...nextStatus,
+                presetStatuses: mergedPresetStatuses,
+              };
+              aiRootSecretStatusRef.current = nextRootStatus;
               aiKeyPendingForceClearRef.current = false;
               aiKeyClearedInSessionRef.current = true;
               confirmedKeyEndpointRef.current = null;
               hydratedAiEndpointRef.current = null;
               if (visibleRef.current) {
-                setAiSecretStatus(resolvePresetSecretStatus(nextStatus, targetBinding.providerPreset));
+                setAiSecretStatus(resolvePresetSecretStatus(nextRootStatus, targetBinding.providerPreset));
                 updateAiEndpointNeedsKeyConfirm(false);
               }
               if (aiKeyDraftRef.current === req.value || !pendingAiKeyWriteRef.current) {
@@ -1970,6 +1979,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     commitSettings({
       general: {
         ...DEFAULT_SETTINGS.general,
+        avatar: '',
         exportPath: currentExportPath,
       },
       companion: {

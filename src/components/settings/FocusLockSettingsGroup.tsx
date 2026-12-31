@@ -27,6 +27,7 @@ import {
   SettingsSegmentedRadio,
   SettingsStepper,
 } from './SettingsControls';
+import { copyTextSafely } from './clipboardUtils';
 import type { SettingsSearchMatchState } from './settingsSearch';
 import type { CommitSettingsOptions } from './useSettingsAutosave';
 
@@ -320,11 +321,15 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   const handleCopyToken = async () => {
     if (!pairing?.token) return;
     try {
-      await navigator.clipboard.writeText(pairing.token);
-      setFeedback('已复制浏览器伴侣插件配对码，请粘贴到插件弹窗中完成连接。');
+      await copyTextSafely(pairing.token);
+      if (mountedRef.current) {
+        setFeedback('已复制浏览器伴侣插件配对码，请粘贴到插件弹窗中完成连接。');
+      }
     } catch {
-      setShowToken(true);
-      setFeedback('复制失败，请手动选中下方配对码复制。');
+      if (mountedRef.current) {
+        setShowToken(true);
+        setFeedback('复制失败，请手动选中下方配对码复制。');
+      }
     }
   };
 
@@ -537,7 +542,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
             data-testid="focus-lock-app-input"
             onChange={(event) => setAppInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
                 addAppRule(appInput);
               }
@@ -637,7 +642,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
             data-testid="focus-lock-site-input"
             onChange={(event) => setSiteInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
                 addSiteRule(siteInput);
               }
@@ -696,7 +701,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
               data-testid="focus-lock-exception-input"
               onChange={(event) => setExceptionInput(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                   event.preventDefault();
                   addExceptionRule(exceptionInput);
                 }

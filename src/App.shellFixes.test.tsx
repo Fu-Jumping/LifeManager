@@ -23,6 +23,7 @@ const nodeFs = (
 const statisticsConsumedCallbacks: Array<(() => void) | undefined> = [];
 let healthRecordContextTrigger: ((state: { selectedDate: string; activeSection: 'sleep' | 'diet' }) => void) | undefined;
 let latestAIAssistantEntry: any = null;
+let memoryCenterShouldThrow = false;
 const isWeeklyReflectionDueMock = vi.fn<(...args: unknown[]) => boolean>(() => false);
 const markWeeklyReflectionPromptedMock = vi.fn<(...args: unknown[]) => unknown>((schedule: unknown) => schedule);
 
@@ -84,8 +85,37 @@ vi.mock('./pages/AIAssistant', () => ({
 }));
 vi.mock('./components/SplashScreen', () => ({ default: () => <div data-testid="mock-splash-screen" /> }));
 vi.mock('./components/UserOptionsModal', () => ({
-  default: ({ visible, initialTab }: { visible?: boolean; initialTab?: string }) =>
-    visible ? <div data-testid="mock-user-options-modal">{initialTab ?? 'profile'}</div> : null,
+  default: ({
+    visible,
+    initialTab,
+    onOpenMemoryCenter,
+  }: {
+    visible?: boolean;
+    initialTab?: string;
+    onOpenMemoryCenter?: () => void;
+  }) =>
+    visible ? (
+      <>
+        <div data-testid="mock-user-options-modal">{initialTab ?? 'profile'}</div>
+        {onOpenMemoryCenter ? (
+          <button
+            type="button"
+            data-testid="mock-open-memory-center"
+            onClick={onOpenMemoryCenter}
+          >
+            open-memory-center
+          </button>
+        ) : null}
+      </>
+    ) : null,
+}));
+vi.mock('./components/AppMemoryCenterHost', () => ({
+  default: () => {
+    if (memoryCenterShouldThrow) {
+      throw new Error('memory-center-render-crash');
+    }
+    return <div data-testid="mock-memory-center-host" />;
+  },
 }));
 vi.mock('./components/UpdateNotification', () => ({ default: () => null }));
 vi.mock('./startup/startupPreload', async (importOriginal) => ({
@@ -166,6 +196,7 @@ describe('App shell bug fixes', () => {
     statisticsConsumedCallbacks.length = 0;
     healthRecordContextTrigger = undefined;
     latestAIAssistantEntry = null;
+    memoryCenterShouldThrow = false;
     isWeeklyReflectionDueMock.mockReset().mockReturnValue(false);
     markWeeklyReflectionPromptedMock.mockReset().mockImplementation((s) => s);
     dbSubscribedCallbacks.clear();
@@ -1173,6 +1204,32 @@ describe('App shell bug fixes', () => {
       expect(localStorage.getItem('sidebarCollapsed')).toBe('true');
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true, writable: true });
+    }
+  });
+
+  it('portals AppMemoryCenterHost SectionErrorBoundary to document.body and allows dismissing it via 关闭', async () => {
+    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    memoryCenterShouldThrow = true;
+
+    try {
+      render(<App />);
+      await screen.findByTestId('daily-summary-page');
+
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+      const openMemoryBtn = await screen.findByTestId('mock-open-memory-center');
+      fireEvent.click(openMemoryBtn);
+
+      const errorTitle = await screen.findByText('记忆中心暂时无法显示');
+      const alertNode = errorTitle.closest('[role="alert"]');
+      expect(alertNode).not.toBeNull();
+      expect(alertNode?.parentElement).toBe(document.body);
+
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      await waitFor(() => {
+        expect(screen.queryByText('记忆中心暂时无法显示')).not.toBeInTheDocument();
+      });
+    } finally {
+      consoleErrSpy.mockRestore();
     }
   });
 });

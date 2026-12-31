@@ -3172,10 +3172,13 @@ const AppInner: React.FC = () => {
       </SectionErrorBoundary>
       {isAppMemoryCenterOpen ? (
         <SectionErrorBoundary
+          portalFallback
           resetKeys={[isAppMemoryCenterOpen]}
           onReset={resetLazyRetries}
           title="记忆中心暂时无法显示"
           description="记忆与画像加载出错，点击重新加载试一下。"
+          secondaryActionLabel="关闭"
+          onSecondaryAction={() => setIsAppMemoryCenterOpen(false)}
           style={{
             position: 'fixed',
             bottom: 24,

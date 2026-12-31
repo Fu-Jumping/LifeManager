@@ -361,4 +361,49 @@ describe('GlobalOverlayScrollbars', () => {
     expect(rootRule).not.toBeNull();
     expect(rootRule?.[1] ?? '').not.toMatch(/z-index\s*:/);
   });
+
+  it('clears stuck thumb dragging state on window blur or lostpointercapture so tracks auto-hide again', () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }} />
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    const thumbY = getByTestId('overlay-scrollbar-thumb-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 100 });
+    Object.defineProperty(thumbY, 'setPointerCapture', { configurable: true, value: vi.fn() });
+    Object.defineProperty(thumbY, 'hasPointerCapture', { configurable: true, value: () => false });
+
+    act(() => {
+      fireEvent.scroll(scroller);
+      fireEvent.pointerDown(thumbY, { pointerId: 1, clientY: 20 });
+    });
+    expect(trackY).toHaveClass('is-dragging');
+
+    // Window blur without pointerUp must release drag state and resume hide timer
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(trackY).not.toHaveClass('is-dragging');
+
+    act(() => {
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+
+    // lostpointercapture without pointerUp must also release drag state cleanly
+    act(() => {
+      fireEvent.scroll(scroller);
+      fireEvent.pointerDown(thumbY, { pointerId: 2, clientY: 20 });
+    });
+    expect(trackY).toHaveClass('is-dragging');
+
+    act(() => {
+      fireEvent(thumbY, new Event('lostpointercapture', { bubbles: true }));
+    });
+    expect(trackY).not.toHaveClass('is-dragging');
+  });
 });

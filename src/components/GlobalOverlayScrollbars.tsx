@@ -648,6 +648,17 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       }
     };
 
+    const handleWindowBlur = () => {
+      for (const key of ALL_AXIS_KEYS) {
+        const { axis, track } = getAxisElements(key);
+        if (axis.isDragging) {
+          axis.isDragging = false;
+          track?.classList.remove('is-dragging');
+          scheduleHide(key);
+        }
+      }
+    };
+
     const handleResize = () => {
       pointerCacheRef.current = null;
       scheduleRender();
@@ -682,6 +693,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     document.addEventListener('animationend', handleTransitionOrAnimationEnd, { capture: true, passive: true });
     document.documentElement.addEventListener('pointerleave', handlePointerLeave);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
       mutationObserver?.disconnect();
@@ -695,6 +707,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       document.removeEventListener('animationend', handleTransitionOrAnimationEnd, { capture: true });
       document.documentElement.removeEventListener('pointerleave', handlePointerLeave);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('blur', handleWindowBlur);
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -738,6 +751,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('page:y')}
             onPointerUp={handleThumbPointerEnd('page:y')}
             onPointerCancel={handleThumbPointerEnd('page:y')}
+            onLostPointerCapture={handleThumbPointerEnd('page:y')}
           />
         </div>
         <div
@@ -755,6 +769,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('page:x')}
             onPointerUp={handleThumbPointerEnd('page:x')}
             onPointerCancel={handleThumbPointerEnd('page:x')}
+            onLostPointerCapture={handleThumbPointerEnd('page:x')}
           />
         </div>
       </div>
@@ -780,6 +795,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('modal:y')}
             onPointerUp={handleThumbPointerEnd('modal:y')}
             onPointerCancel={handleThumbPointerEnd('modal:y')}
+            onLostPointerCapture={handleThumbPointerEnd('modal:y')}
           />
         </div>
         <div
@@ -797,6 +813,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('modal:x')}
             onPointerUp={handleThumbPointerEnd('modal:x')}
             onPointerCancel={handleThumbPointerEnd('modal:x')}
+            onLostPointerCapture={handleThumbPointerEnd('modal:x')}
           />
         </div>
       </div>

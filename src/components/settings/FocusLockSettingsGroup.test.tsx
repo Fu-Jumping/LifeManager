@@ -273,4 +273,85 @@ describe('FocusLockSettingsGroup', () => {
     expect(screen.getByTestId('focus-lock-feedback').textContent).toContain('128');
     expect(onCommit).not.toHaveBeenCalled();
   });
+
+  it('ignores Enter during IME composition on rule inputs and falls back safely when copying pairing token', async () => {
+    const onCommit = vi.fn();
+    const originalClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const originalExecCommandDesc = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    const execCommandSpy = vi.fn(() => true);
+
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async () => {
+          throw new Error('clipboard denied');
+        }),
+      },
+    });
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: execCommandSpy,
+    });
+    (window as { electronAPI?: unknown }).electronAPI = {
+      focusLockGetExtensionPairing: vi.fn(async () => ({
+        token: 'LM-PAIR-FALLBACK-TOKEN',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          bridgePort: 47831,
+        },
+      })),
+    };
+
+    try {
+      render(
+        <FocusLockSettingsGroup
+          settings={buildSettings()}
+          search={alwaysMatchSearch}
+          onCommit={onCommit}
+        />,
+      );
+
+      const appInput = screen.getByTestId('focus-lock-app-input');
+      const siteInput = screen.getByTestId('focus-lock-site-input');
+      const exceptionInput = screen.getByTestId('focus-lock-exception-input');
+
+      fireEvent.change(appInput, { target: { value: 'WeChat.exe' } });
+      fireEvent.keyDown(appInput, { key: 'Enter', keyCode: 229 });
+      fireEvent.change(siteInput, { target: { value: 'bilibili.com' } });
+      fireEvent.keyDown(siteInput, { key: 'Enter', keyCode: 229 });
+      fireEvent.change(exceptionInput, { target: { value: 'bilibili.com/video/BV1xx' } });
+      fireEvent.keyDown(exceptionInput, { key: 'Enter', keyCode: 229 });
+
+      expect(onCommit).not.toHaveBeenCalled();
+
+      // Normal Enter submits cleanly
+      fireEvent.keyDown(appInput, { key: 'Enter', keyCode: 13 });
+      expect(onCommit).toHaveBeenCalledTimes(1);
+
+      // Copy token falls back to execCommand via copyTextSafely when navigator.clipboard rejects
+      const copyBtn = await screen.findByTestId('focus-lock-copy-token-btn');
+      await waitFor(() => expect(copyBtn).not.toBeDisabled());
+      fireEvent.click(copyBtn);
+
+      await waitFor(() => {
+        expect(execCommandSpy).toHaveBeenCalledWith('copy');
+        expect(screen.getByTestId('focus-lock-feedback').textContent).toContain('已复制浏览器伴侣插件配对码');
+      });
+    } finally {
+      if (originalClipboardDesc) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboardDesc);
+      } else {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+      }
+      if (originalExecCommandDesc) {
+        Object.defineProperty(document, 'execCommand', originalExecCommandDesc);
+      } else {
+        delete (document as unknown as { execCommand?: unknown }).execCommand;
+      }
+    }
+  });
 });

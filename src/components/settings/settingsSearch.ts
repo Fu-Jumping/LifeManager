@@ -43,7 +43,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'focus',
       label: '专注与提醒',
       icon: 'clock-circle',
-      keywords: '专注 提醒 默认时长 番茄钟 循环 轮数 组数 间隔休息 长休息 手动补录 专注锁定 锁机 离屏锁屏 工作防分心 黑名单 白名单 紧急解锁 冷静 长按 浏览器插件 每日总结提醒 久坐提醒 每周复盘 周复盘 周日',
+      keywords: '专注 提醒 默认时长 番茄钟 循环 轮数 组数 间隔休息 长休息 手动补录 专注锁定 锁机 离屏锁屏 工作防分心 黑名单 白名单 紧急解锁 提前解锁 解锁记录 冷静 长按 浏览器插件 每日总结提醒 久坐提醒 每周复盘 周复盘 周日',
     },
   ],
   [
@@ -51,7 +51,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'ai',
       label: 'AI 助手',
       icon: 'sparkle',
-      keywords: 'AI 助手 模型 服务商 提供商 Base URL 接口地址 DeepSeek OpenAI Gemini Qwen Kimi 硅基流动 智谱 中转 API Key 密钥 测试连接 流式输出 健康记录 回复篇幅 联网搜索 Tavily 外部桌面 协同 MCP Antigravity Claude Codex WorkBuddy Z Code',
+      keywords: 'AI 助手 模型 模型接入 对话体验 权限 服务商 提供商 Base URL 接口地址 DeepSeek OpenAI Gemini Qwen Kimi 硅基流动 智谱 中转 API Key 密钥 测试连接 连接测试 流式输出 逐字显示 健康记录 回复篇幅 联网搜索 Tavily 外部桌面 协同 MCP Antigravity Claude Codex WorkBuddy Z Code',
     },
   ],
   [
@@ -65,7 +65,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'about',
       label: '关于',
       icon: 'info',
-      keywords: '关于 版本 青竹 Qingzhu qingzhuapp.cn 官网 官方网站 LifeManager 版权 理念 快捷键 Ctrl Esc 键盘 Fu-Jumping GitHub 仓库 源码',
+      keywords: '关于 版本 检查更新 更新 青竹 Qingzhu qingzhuapp.cn 官网 官方网站 LifeManager 版权 理念 快捷键 Ctrl Cmd Esc Space 键盘 Fu-Jumping GitHub 仓库 源码',
     },
   ],
 ];
@@ -146,17 +146,17 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   { id: 'notify-weekly-reflection', section: 'focus', group: 'reminders', keywords: '专注与提醒 定时提醒 每周复盘提醒 每周复盘 周复盘 周回顾 复盘 提醒 每周五 每周六 每周日 每周一 周五 周六 周日 周一' },
 
   // AI 助手
-  { id: 'ai-provider', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型连接 模型 服务商 提供商 接口地址 Base URL 深度求索 deepseek openai gemini 通义千问 qwen dashscope kimi moonshot 硅基流动 siliconflow 智谱 zhipu glm azure 中转接口 new-api 自定义兼容接口 拉取列表 可用模型' },
-  { id: 'ai-key', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型连接 接口密钥 API Key 密钥 加密 保存 清除' },
-  { id: 'ai-validate', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型连接 测试连接 验证 状态 连接失败 正常 连接' },
-  { id: 'ai-stream', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 流式输出 逐字 显示 回复' },
-  { id: 'ai-wellness', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 健康记录 写入 权限 睡眠 饮食 饮水' },
-  { id: 'ai-auto-low-risk', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 自动执行 低风险 修改 权限' },
-  { id: 'ai-local-read', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 读取 本机记录 数据 权限' },
-  { id: 'ai-notes-readonly', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 笔记 只读 保护 权限' },
-  { id: 'ai-outbound-policy', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 联网 外发 策略 隐私 仅本地 仅搜索词 发前确认' },
-  { id: 'ai-memory-center', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 打开记忆中心 记忆中心 个人画像 记忆 管理' },
-  { id: 'ai-reply-length', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 回复篇幅 风格 简洁 中等 详尽' },
+  { id: 'ai-provider', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型接入 模型连接 模型 服务商 提供商 接口地址 Base URL 深度求索 deepseek openai gemini 通义千问 qwen dashscope kimi moonshot 硅基流动 siliconflow 智谱 zhipu glm azure 中转接口 new-api 自定义兼容接口 拉取列表 可用模型' },
+  { id: 'ai-key', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型接入 模型连接 接口密钥 API Key 密钥 加密 保存 清除' },
+  { id: 'ai-validate', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型接入 模型连接 连接测试 测试连接 验证 状态 连接失败 正常 连接' },
+  { id: 'ai-stream', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 流式输出 逐字显示回复 逐字显示 逐字 显示 回复' },
+  { id: 'ai-wellness', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 健康记录 写入 权限 睡眠 饮食 饮水' },
+  { id: 'ai-auto-low-risk', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 自动执行 低风险 修改 权限' },
+  { id: 'ai-local-read', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 读取 本机记录 数据 权限' },
+  { id: 'ai-notes-readonly', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 笔记 只读 保护 权限' },
+  { id: 'ai-outbound-policy', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 联网 外发 策略 隐私 仅本地 仅搜索词 发前确认' },
+  { id: 'ai-memory-center', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 打开记忆中心 记忆中心 个人画像 记忆 管理' },
+  { id: 'ai-reply-length', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话体验与权限 对话体验 对话与记忆 回复篇幅 风格 简洁 中等 详尽' },
   { id: 'ai-web-search', section: 'ai', group: 'ai-web-search', keywords: 'AI 助手 联网搜索 tavily 搜索 密钥 网页 接口地址' },
   { id: 'ai-external-agent', section: 'ai', group: 'ai-external-agent', keywords: 'AI 助手 外部桌面 AI 协同 外部桌面 MCP 配置 Antigravity Claude Code Codex WorkBuddy Z Code 观战 审计 客户端' },
 
@@ -169,15 +169,15 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
 
   // 专注锁定
   { id: 'focus-lock-mode', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 锁机 默认锁定模式 离屏锁屏 工作防分心 锁定' },
-  { id: 'focus-lock-unlock', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 紧急解锁 冷静 倒计时 放弃原因 长按 5秒 60秒 反悔期 安全阀' },
+  { id: 'focus-lock-unlock', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 紧急解锁 提前解锁 解锁记录 最近提前解锁记录 冷静 倒计时 放弃原因 长按 5秒 60秒 反悔期 安全阀' },
   { id: 'focus-lock-break', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 番茄钟 休息 暂时解锁 短休 长休' },
   { id: 'focus-lock-apps', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 桌面软件 拦截 黑名单 白名单 微信 QQ Steam 最小化 遮罩' },
   { id: 'focus-lock-sites', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 网站 拦截 黑名单 白名单 B站 微博 小红书 抖音 知乎 学习例外 路径' },
   { id: 'focus-lock-extension', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 浏览器 小插件 伴侣插件 Chrome Edge 配对码 导出 无痕' },
 
   // 关于
-  { id: 'about-info', section: 'about', group: 'about-info', keywords: '关于 应用信息 版本 青竹 Qingzhu qingzhuapp.cn 官网 官方网站 LifeManager 版权 理念 应用信息 Fu-Jumping GitHub 仓库 源码' },
-  { id: 'about-shortcuts', section: 'about', group: 'about-shortcuts', keywords: '关于 常用快捷键 查看全部常用快捷键 打开设置中心 搜索设置项 放大 缩小 恢复默认缩放 关闭当前弹窗 快捷键 键盘 Ctrl 缩放 Esc 打开设置 搜索 110% / 逗号 , + - 0' },
+  { id: 'about-info', section: 'about', group: 'about-info', keywords: '关于 应用信息 版本 检查更新 更新 青竹 Qingzhu qingzhuapp.cn 官网 官方网站 LifeManager 版权 理念 应用信息 Fu-Jumping GitHub 仓库 源码' },
+  { id: 'about-shortcuts', section: 'about', group: 'about-shortcuts', keywords: '关于 常用快捷键 查看全部常用快捷键 打开设置中心 搜索设置项 放大 缩小 恢复默认缩放 搜索笔记 日记 搜索历史对话 历史对话 新建对话 开始 暂停专注 关闭当前弹窗 快捷键 键盘 Ctrl Cmd Shift Space 缩放 Esc 打开设置 搜索 110% / 逗号 , + - 0 F K N' },
   { id: 'about-reset-defaults', section: 'about', group: 'about-reset', keywords: '关于 偏好重置 恢复默认 恢复默认设置 重置偏好 默认设置' },
 ];
 

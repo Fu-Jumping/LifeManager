@@ -657,6 +657,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [activeTempOverride, syncTempOverrideToMain]);
 
   const flushAppearancePersist = useCallback(async () => {
+    if (appearancePersistInFlightRef.current) {
+      return;
+    }
     const patch = pendingAppearancePatchRef.current;
     const generalThemePatch = pendingGeneralThemeRef.current;
     if (Object.keys(patch).length === 0 && generalThemePatch === undefined) {
@@ -709,9 +712,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       void error;
     } finally {
-      if (seq === appearanceSeqRef.current) {
-        appearancePersistInFlightRef.current = false;
-      }
+      appearancePersistInFlightRef.current = false;
       if (
         (Object.keys(pendingAppearancePatchRef.current).length > 0 || pendingGeneralThemeRef.current !== undefined)
         && appearancePersistTimerRef.current === null
