@@ -66,6 +66,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   const holdButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const activePointerIdRef = React.useRef<number | null>(null);
   const holdTriggerSourceRef = React.useRef<'pointer' | 'keyboard' | null>(null);
+  const holdTriggerKeyRef = React.useRef<string | null>(null);
 
   const cooldownStartMonoRef = React.useRef<number | null>(null);
   const cooldownTimerRef = React.useRef<number | null>(null);
@@ -155,6 +156,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     }
     holdStartRef.current = null;
     holdTriggerSourceRef.current = null;
+    holdTriggerKeyRef.current = null;
     releaseHoldPointerCapture();
     setHolding(false);
   }, [releaseHoldPointerCapture]);
@@ -372,10 +374,12 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
 
   const beginHoldSequence = React.useCallback((
     pointerCapture?: { target: HTMLButtonElement; pointerId: number },
+    keyboardKey?: string,
   ) => {
-    if (submittingRef.current || holdTriggeredRef.current) return;
+    if (submittingRef.current || holdTriggeredRef.current || holdTriggerSourceRef.current !== null) return;
     clearHoldTimer();
     holdTriggerSourceRef.current = pointerCapture ? 'pointer' : 'keyboard';
+    holdTriggerKeyRef.current = pointerCapture ? null : (keyboardKey ?? null);
     if (pointerCapture && typeof pointerCapture.pointerId === 'number') {
       try {
         pointerCapture.target.setPointerCapture?.(pointerCapture.pointerId);
@@ -427,6 +431,9 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
 
   const handleHoldPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (typeof event.button === 'number' && event.button !== 0) {
+      return;
+    }
+    if (holdTriggerSourceRef.current !== null) {
       return;
     }
     beginHoldSequence({
@@ -577,13 +584,16 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
               onPointerCancel={handleHoldPointerEventCancel}
               onBlur={cancelHold}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
                   event.preventDefault();
-                  beginHoldSequence();
+                  beginHoldSequence(undefined, event.key);
                 }
               }}
               onKeyUp={(event) => {
                 if (event.key === ' ' || event.key === 'Enter') {
+                  if (holdTriggerSourceRef.current !== 'keyboard') return;
+                  if (holdTriggerKeyRef.current !== null && event.key !== holdTriggerKeyRef.current) return;
                   event.preventDefault();
                   cancelHold();
                 }

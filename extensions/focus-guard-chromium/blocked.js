@@ -26,6 +26,12 @@ let lockedReasonText = reasonTextEl?.textContent || '该网站当前位于专注
 let lockedRuleRowVisible = true;
 let lastSyncRequestMonoMs = -Infinity;
 
+const getMonotonicMs = () => (
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+);
+
 const requestStatusSync = () => {
   if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
     return;
@@ -43,12 +49,6 @@ const requestStatusSync = () => {
     // 忽略扩展上下文不可用异常
   }
 };
-
-const getMonotonicMs = () => (
-  typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
-);
 
 const formatDuration = (totalSeconds, isStopwatch = false) => {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -198,6 +198,8 @@ const applyLiveGuardStatus = (status) => {
     return true;
   }
 
+  if (status.enforcing !== true) return false;
+
   document.title = defaultTitle;
   if (badgeEl) {
     badgeEl.textContent = defaultBadgeText;
@@ -208,17 +210,23 @@ const applyLiveGuardStatus = (status) => {
   if (ruleRowEl) {
     ruleRowEl.style.display = lockedRuleRowVisible ? '' : 'none';
   }
-  if (typeof status.focusLabel === 'string' && status.focusLabel.trim() && focusLabelEl) {
-    focusLabelEl.textContent = status.focusLabel.trim();
+  if (focusLabelEl) {
+    const liveFocusLabel = typeof status.focusLabel === 'string' ? status.focusLabel.trim() : '';
+    focusLabelEl.textContent = liveFocusLabel || label;
   }
-  if (!status.enforcing) return false;
   let baseSeconds = null;
   if (typeof status.remainingSeconds === 'number' && Number.isFinite(status.remainingSeconds) && status.remainingSeconds >= 0) {
     baseSeconds = status.remainingSeconds;
   } else if (typeof status.displayTime === 'string') {
     baseSeconds = parseDisplayTimeSeconds(status.displayTime);
   }
-  if (baseSeconds === null) return false;
+  if (baseSeconds === null) {
+    if (countdownBoxEl && countdownValueEl && !activeTimer) {
+      countdownBoxEl.hidden = true;
+      countdownValueEl.textContent = '';
+    }
+    return false;
+  }
 
   const focusMode = typeof status.focusMode === 'string' ? status.focusMode : '';
   const focusStatus = typeof status.focusStatus === 'string' ? status.focusStatus : 'running';

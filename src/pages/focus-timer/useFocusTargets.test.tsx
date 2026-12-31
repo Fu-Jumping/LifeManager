@@ -451,4 +451,50 @@ describe('useFocusTargets', () => {
     expect(onSelectionChange).not.toHaveBeenCalledWith(null);
     r2.unmount();
   });
+
+  it('clears archived task selections when idle, skips clearing while session selection is locked, and ignores archived initial task hydration', async () => {
+    const archivedTask = createTask({ id: 'archived-task', title: '已归档任务', archived: true });
+    const onSelectionChange = vi.fn();
+
+    // 1. 空闲态选中已归档任务 -> 自动清空
+    const idleHook = renderTargets(createDb({ tasks: [archivedTask] }), {
+      selection: { type: 'task', taskId: 'archived-task', label: '已归档任务' },
+      onSelectionChange,
+    });
+    await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith(null));
+    idleHook.unmount();
+
+    // 2. 计时进行中（isSelectionLocked=true）任务被删/归档 -> 不得清空选区，防止与控制器快照同步形成死循环；结束后立即清空
+    onSelectionChange.mockClear();
+    const lockedSelection: FocusSelection = { type: 'task', taskId: 'archived-task', label: '已归档任务' };
+    getDBMock.mockResolvedValue(createDb({ tasks: [archivedTask] }));
+    const { result, rerender, unmount } = renderHook(
+      ({ isSelectionLocked }: { isSelectionLocked: boolean }) => useFocusTargets({
+        currentDate,
+        selection: lockedSelection,
+        isSelectionLocked,
+        onSelectionChange,
+        onRequestStartSelection: vi.fn(),
+        rejectExternalStartIfBusy: vi.fn(() => false),
+        onOpenTaskDetail: vi.fn(),
+      }),
+      { initialProps: { isSelectionLocked: true } },
+    );
+    await waitFor(() => expect(result.current.state.dbLoaded).toBe(true));
+    expect(onSelectionChange).not.toHaveBeenCalled();
+
+    rerender({ isSelectionLocked: false });
+    await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith(null));
+    unmount();
+
+    // 3. focus_initial_task 指向已归档任务时不得启动
+    localStorage.setItem('focus_initial_task', JSON.stringify(archivedTask));
+    const onRequestStartSelection = vi.fn();
+    const hydrationHook = renderTargets(createDb({ tasks: [archivedTask] }), {
+      onRequestStartSelection,
+    });
+    await waitFor(() => expect(hydrationHook.result.current.state.dbLoaded).toBe(true));
+    expect(onRequestStartSelection).not.toHaveBeenCalled();
+    hydrationHook.unmount();
+  });
 });

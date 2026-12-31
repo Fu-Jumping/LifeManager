@@ -115,6 +115,18 @@ export const registerFocusLockIpc = (deps: RegisterFocusLockIpcDeps): void => {
     ) {
       throw new Error('紧急解锁方式无效');
     }
+    if (req.challengeId !== undefined && req.challengeId !== null && typeof req.challengeId !== 'string') {
+      throw new Error('紧急解锁挑战 ID 参数无效');
+    }
+    if (req.reason !== undefined && req.reason !== null && typeof req.reason !== 'string') {
+      throw new Error('紧急解锁原因格式无效');
+    }
+    if (req.stopFocusAfterUnlock !== undefined && typeof req.stopFocusAfterUnlock !== 'boolean') {
+      throw new Error('紧急解锁结束计时选项无效');
+    }
+    if (req.saveFocus !== undefined && typeof req.saveFocus !== 'boolean') {
+      throw new Error('紧急解锁保存选项无效');
+    }
     const coordinator = deps.getCoordinator();
     if (!coordinator) {
       throw new Error('专注锁定模块尚未初始化');
@@ -136,10 +148,15 @@ export const registerFocusLockIpc = (deps: RegisterFocusLockIpcDeps): void => {
   });
 
   handleMainOrOverlay('focus-lock:reveal-main', (_event, rawOptions?: unknown) => {
+    if (
+      rawOptions !== undefined
+      && rawOptions !== null
+      && (typeof rawOptions !== 'object' || Array.isArray(rawOptions))
+    ) {
+      throw new Error('唤起主窗口参数无效');
+    }
     const openUnlockModal = Boolean(
       rawOptions
-      && typeof rawOptions === 'object'
-      && !Array.isArray(rawOptions)
       && (rawOptions as { openUnlockModal?: unknown }).openUnlockModal === true,
     );
     deps.revealMainFocusWindow(openUnlockModal ? { openUnlockModal: true } : undefined);

@@ -334,10 +334,9 @@ export const useFocusTimerMedia = ({
 
   React.useEffect(() => {
     const audio = audioRef.current;
-    const loadedSource = loadedAudioSourceRef.current;
     return () => {
       mountedRef.current = false;
-      releaseAudioHandle(audio ?? loadedSource.element);
+      releaseAudioHandle(audio);
     };
   }, [releaseAudioHandle]);
 
@@ -724,10 +723,16 @@ export const useFocusTimerMedia = ({
     try {
       const result = await window.electronAPI.selectMedia({ kind, mode, defaultPath });
       if (!mountedRef.current || !result || result.canceled) return;
-      rememberAuthorizedLocalMedia(result.filePaths);
+      const validPaths = Array.isArray(result.filePaths)
+        ? result.filePaths.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : [];
+      const baseDir = typeof result.baseDir === 'string' ? result.baseDir : null;
+      if (validPaths.length > 0) {
+        rememberAuthorizedLocalMedia(validPaths);
+      }
       const importResult = kind === 'background'
-        ? addBackgroundsFromPaths(result.filePaths, result.baseDir)
-        : addNoisesFromPaths(result.filePaths, result.baseDir);
+        ? addBackgroundsFromPaths(validPaths, baseDir)
+        : addNoisesFromPaths(validPaths, baseDir);
       onImportFeedback(kind === 'background' ? '背景图导入结果' : '背景音导入结果', importResult.added, importResult.skipped);
     } catch (error) {
       if (!mountedRef.current) return;

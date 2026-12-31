@@ -124,6 +124,69 @@ export const resolveBundledFocusExtensionDir = async (
   return null;
 };
 
+const resolveCanonicalComparePath = async (targetPath: string): Promise<string> => {
+  const resolved = path.resolve(targetPath);
+  const normalizeForPlatform = (value: string): string => (
+    process.platform === 'win32' || process.platform === 'darwin'
+      ? value.toLowerCase()
+      : value
+  );
+  try {
+    return normalizeForPlatform(await fs.realpath(resolved));
+  } catch {
+    const parent = path.dirname(resolved);
+    if (parent !== resolved) {
+      try {
+        const realParent = await fs.realpath(parent);
+        return normalizeForPlatform(path.join(realParent, path.basename(resolved)));
+      } catch {
+        // 目标父目录尚未创建时退回绝对路径比较
+      }
+    }
+    return normalizeForPlatform(resolved);
+  }
+};
+
+const isSameOrSubPath = (candidate: string, baseDir: string): boolean => {
+  if (candidate === baseDir) return true;
+  const rel = path.relative(baseDir, candidate);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+const assertSafeExportDir = async (targetDir: string): Promise<void> => {
+  try {
+    const stat = await fs.lstat(targetDir);
+    if (stat.isSymbolicLink()) {
+      throw new Error('导出目标路径是符号链接，出于安全原因已拒绝写入。');
+    }
+    if (!stat.isDirectory()) {
+      throw new Error('导出目标路径已存在同名文件，请换一个文件夹后再试。');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
+};
+
+const assertSafeExportFile = async (filePath: string, displayName: string): Promise<void> => {
+  try {
+    const stat = await fs.lstat(filePath);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`目标目录中的 ${displayName} 是符号链接，出于安全原因已拒绝覆盖。`);
+    }
+    if (!stat.isFile()) {
+      throw new Error(`目标目录中的 ${displayName} 不是常规文件，无法覆盖写入。`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
+};
+
 const resolveExportTargetDir = (selectedDir: string): string => {
   const resolvedSelected = path.resolve(selectedDir);
   const selectedBase = path.basename(resolvedSelected).toLowerCase();
@@ -182,7 +245,27 @@ export const exportFocusLockExtensionBundle = async (
     );
 
     const targetDir = resolveExportTargetDir(selection.filePaths[0]!);
+    const [canonicalSourceDir, canonicalTargetDir] = await Promise.all([
+      resolveCanonicalComparePath(sourceDir),
+      resolveCanonicalComparePath(targetDir),
+    ]);
+    if (isSameOrSubPath(canonicalTargetDir, canonicalSourceDir)) {
+      return {
+        ok: false,
+        error: '不能直接导出到应用内置插件目录中，请选择其他文件夹。',
+      };
+    }
+
+    await assertSafeExportDir(targetDir);
     await fs.mkdir(targetDir, { recursive: true });
+
+    for (const { fileName } of filePayloads) {
+      await assertSafeExportFile(path.join(targetDir, fileName), fileName);
+    }
+    await assertSafeExportFile(
+      path.join(targetDir, FOCUS_LOCK_EXTENSION_README_NAME),
+      FOCUS_LOCK_EXTENSION_README_NAME,
+    );
 
     for (const { fileName, content } of filePayloads) {
       await fs.writeFile(path.join(targetDir, fileName), content);
@@ -220,7 +303,7 @@ export const exportFocusLockExtensionBundle = async (
       ? `已更新插件文件，并保留了文件夹内的 ${preservedEntries.length} 个其他条目（未删除）：${preservedEntries.join('、')}`
       : undefined;
 
-    void deps.shell.openPath(targetDir).catch(() => undefined);
+    void Promise.resolve(deps.shell.openPath(targetDir)).catch(() => undefined);
 
     return {
       ok: true,

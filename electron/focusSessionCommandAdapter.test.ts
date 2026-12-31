@@ -924,6 +924,22 @@ describe('focus session command adapter', () => {
       action: 'add',
       log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', content: 123 as any },
     })).toThrow(/笔记内容/);
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', taskId: 123 as any },
+    })).toThrow(/任务 ID/);
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', habitId: {} as any },
+    })).toThrow(/习惯 ID/);
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', sessionId: [] as any },
+    })).toThrow(/会话 ID/);
+    expect(() => validateFocusLogMutateRequest({
+      action: 'add',
+      log: { date: '2026-12-26', startTime: '09:00', endTime: '09:30', duration: 30, tag: '合法', isConcurrent: 'true' as any },
+    })).toThrow(/并发标记/);
   });
 
   it('TM-07: preserves exact startAtMs/endAtMs on single continuous session across dayStartHour and DST fall-back', async () => {

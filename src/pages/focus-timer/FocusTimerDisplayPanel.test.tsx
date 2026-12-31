@@ -226,4 +226,27 @@ describe('FocusTimerDisplayPanel', () => {
     expect(props.onFloatingWidthChange).toHaveBeenCalledWith(230);
     expect(props.onFloatingHeightChange).toHaveBeenCalledWith(76);
   });
+
+  it('commits slider draft on window pointerup outside slider wrapper so subsequent prop updates are not frozen', async () => {
+    const props = {
+      ...defaultProps,
+      onFloatingWidthChange: vi.fn(),
+    };
+    const { default: FocusTimerDisplayPanel } = await import('./FocusTimerDisplayPanel');
+
+    const { rerender } = render(<FocusTimerDisplayPanel {...props} />);
+    const [widthSlider] = screen.getAllByLabelText('mock-slider');
+
+    await act(async () => {
+      fireEvent.change(widthSlider, { target: { value: '300' } });
+      window.dispatchEvent(new Event('pointerup'));
+      await Promise.resolve();
+    });
+
+    expect(props.onFloatingWidthChange).toHaveBeenCalledWith(300);
+
+    // 之后外部预设变更（如切到紧凑版式 220px）必须立即同步到滑块
+    rerender(<FocusTimerDisplayPanel {...props} floatingWidth={220} />);
+    expect(screen.getAllByLabelText('mock-slider')[0]).toHaveValue(220);
+  });
 });

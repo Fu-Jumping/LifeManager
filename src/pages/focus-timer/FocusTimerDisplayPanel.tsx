@@ -101,6 +101,19 @@ const SizeControl: React.FC<SizeControlProps> = ({
     commitValue(draftValueRef.current, { snapSliderEndpoint: true });
   }, [commitValue]);
 
+  React.useEffect(() => {
+    if (!isSliding) return undefined;
+    const handleGlobalPointerEnd = () => {
+      commitDraftValue();
+    };
+    window.addEventListener('pointerup', handleGlobalPointerEnd);
+    window.addEventListener('pointercancel', handleGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerEnd);
+      window.removeEventListener('pointercancel', handleGlobalPointerEnd);
+    };
+  }, [commitDraftValue, isSliding]);
+
   const getSingleValue = (nextValue: number | number[] | null): number | null => {
     if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
       return nextValue;
@@ -125,7 +138,10 @@ const SizeControl: React.FC<SizeControlProps> = ({
       return;
     }
 
+    isSlidingRef.current = false;
     setIsSliding(false);
+    setDraftValue(committedValueRef.current);
+    draftValueRef.current = committedValueRef.current;
   };
 
   const handleInputChange = (nextValue: number | null) => {

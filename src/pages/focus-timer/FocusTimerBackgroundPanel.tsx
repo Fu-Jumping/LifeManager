@@ -176,6 +176,10 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
     const inferredUnit = intervalSeconds < 60 || intervalSeconds % 60 !== 0 ? 'sec' : 'min';
     return clampCustomUnitValue(inferredUnit === 'min' ? intervalSeconds / 60 : intervalSeconds);
   });
+  const [customInputValue, setCustomInputValue] = React.useState<number | null>(() => {
+    const inferredUnit = intervalSeconds < 60 || intervalSeconds % 60 !== 0 ? 'sec' : 'min';
+    return clampCustomUnitValue(inferredUnit === 'min' ? intervalSeconds / 60 : intervalSeconds);
+  });
 
   React.useEffect(() => {
     if (bgMode === 'static') {
@@ -189,7 +193,9 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
     const nextValue = customUnit === 'min'
       ? Math.max(1, Math.round(intervalSeconds / 60))
       : intervalSeconds;
-    setCustomValue(clampCustomUnitValue(nextValue));
+    const clamped = clampCustomUnitValue(nextValue);
+    setCustomValue(clamped);
+    setCustomInputValue(clamped);
   }, [customUnit, intervalSeconds]);
 
   const isCustomRotate = bgMode === 'random_timer' && (customRotateSelected || !isKnownPreset);
@@ -197,6 +203,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   const applyCustomInterval = (nextVal: number, unit: 'sec' | 'min') => {
     const safeVal = clampCustomUnitValue(nextVal);
     setCustomValue(safeVal);
+    setCustomInputValue(safeVal);
     onBgTimerIntervalChange(unit === 'min' ? safeVal : safeVal / 60);
   };
 
@@ -224,6 +231,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
       : customValue * 60;
     const safeVal = clampCustomUnitValue(converted);
     setCustomValue(safeVal);
+    setCustomInputValue(safeVal);
     onBgTimerIntervalChange(nextUnit === 'min' ? safeVal : safeVal / 60);
   };
 
@@ -325,12 +333,22 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
                 max={999}
                 precision={0}
                 step={1}
-                value={customValue}
+                value={customInputValue}
                 aria-label="自定义轮播间隔"
                 controls={false}
                 onChange={(value) => {
-                  const raw = typeof value === 'number' && Number.isFinite(value) ? value : 10;
-                  applyCustomInterval(raw, customUnit);
+                  if (value === null) {
+                    setCustomInputValue(null);
+                    return;
+                  }
+                  if (typeof value === 'number' && Number.isFinite(value)) {
+                    applyCustomInterval(value, customUnit);
+                  }
+                }}
+                onBlur={() => {
+                  if (customInputValue === null) {
+                    setCustomInputValue(customValue);
+                  }
                 }}
               />
               <button

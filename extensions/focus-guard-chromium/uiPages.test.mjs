@@ -86,6 +86,32 @@ describe('focus-guard-chromium blocked.js & popup.js', () => {
     expect(globalThis.document.getElementById('reason-text')?.textContent).toContain('专注锁定已解除');
     expect(globalThis.document.getElementById('rule-row')?.style.display).toBe('none');
 
+    // 残缺状态对象（enforcing 缺失）不得把已解除页面误改回锁定文案
+    for (const listener of storageListeners) {
+      listener({ guardStatus: { newValue: { state: 'retrying' } } }, 'local');
+    }
+    expect(globalThis.document.querySelector('.badge')?.textContent).toBe('专注锁定已解除');
+    expect(globalThis.document.getElementById('focus-label')?.textContent).toBe('专注锁定已解除');
+
+    // 复锁但 focusLabel 为空且缺少倒计时字段时，必须恢复初始任务标签并隐藏残留的“已解除”倒计时
+    for (const listener of storageListeners) {
+      listener(
+        {
+          guardStatus: {
+            newValue: {
+              enforcing: true,
+              focusLabel: '   ',
+            },
+          },
+        },
+        'local',
+      );
+    }
+    expect(globalThis.document.querySelector('.badge')?.textContent).toBe('青竹 专注锁定生效中');
+    expect(globalThis.document.getElementById('focus-label')?.textContent).toBe('高数');
+    expect(globalThis.document.getElementById('countdown-box')?.hidden).toBe(true);
+    expect(globalThis.document.getElementById('countdown-value')?.textContent).toBe('');
+
     // 下一轮复锁（enforcing: true）-> 必须完整恢复锁定态徽章、标题、原因和命中规则行
     for (const listener of storageListeners) {
       listener(

@@ -339,6 +339,7 @@ export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: strin
 };
 
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const ALL_NUMERIC_HOST_RE = /^\d+(?:\.\d+)*$/;
 const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
 
 const isValidPortSuffix = (portSuffix: string): boolean => {
@@ -412,7 +413,7 @@ export const isAllowedSiteHostname = (hostname: string): boolean => {
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
     return parseCanonicalIpv6Literal(hostname) !== null;
   }
-  if (IPV4_LITERAL_RE.test(hostname)) {
+  if (IPV4_LITERAL_RE.test(hostname) || ALL_NUMERIC_HOST_RE.test(hostname)) {
     return isValidIpv4Literal(hostname);
   }
   const labels = hostname.split('.');

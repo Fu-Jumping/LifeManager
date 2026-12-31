@@ -87,6 +87,25 @@ describe('FocusLeftRail 快速输入（原型 24098-24100）', () => {
     expect(input.value).toBe('拼音输入');
   });
 
+  it('quick-creates a task on Enter while running without hijacking the active focus selection', async () => {
+    saveTask.mockClear();
+    const setSelection = vi.fn();
+    const onToast = vi.fn();
+    const refreshTargets = vi.fn(async () => void 0);
+    renderRail({ hasStarted: true, setSelection, onToast, refreshTargets });
+
+    const input = screen.getByTestId('focus-quick-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '顺手记个待办' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await vi.waitFor(() => {
+      expect(saveTask).toHaveBeenCalledWith(expect.objectContaining({ title: '顺手记个待办' }));
+      expect(refreshTargets).toHaveBeenCalled();
+    });
+    expect(setSelection).not.toHaveBeenCalled();
+    expect(onToast).toHaveBeenCalledWith('已添加今日任务');
+  });
+
   it('目标二段页签切换触发 setActiveTab', () => {
     const actions = createActions();
     renderRail({ actions });

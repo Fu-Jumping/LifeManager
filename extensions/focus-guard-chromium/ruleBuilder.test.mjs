@@ -255,9 +255,13 @@ describe('focus-guard-chromium ruleBuilder', () => {
   });
 
   it('显式默认端口 :443 与 :80 使用端口精确 regexFilter，避免 DNR 与 JS 匹配口径分叉，同时拦截末尾根点 FQDN 与非法 IP 字面量', () => {
-    // 1. 非法 IPv4 八位组与非法 IPv6 拒绝，合法 IPv6 规范化
+    // 1. 非法 IPv4 八位组、超长/残缺纯数字主机名与非法 IPv6 拒绝，合法 IPv6 规范化
     expect(buildUrlFilter('999.999.999.999')).toBeNull();
     expect(buildUrlFilter('01.02.03.04')).toBeNull();
+    expect(buildUrlFilter('127.0.0.1000')).toBeNull();
+    expect(buildUrlFilter('192.168.1.9999')).toBeNull();
+    expect(buildUrlFilter('1.2')).toBeNull();
+    expect(buildUrlFilter('1.2.3.4.5')).toBeNull();
     expect(buildUrlFilter('[not-ipv6]')).toBeNull();
     expect(buildUrlFilter('[2001:0db8::1]:8443/app')).toBe('||[2001:db8::1]:8443/app^');
 
@@ -314,6 +318,10 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(re443.test('https://example.com/study')).toBe(true);
     expect(re443.test('https://www.example.com/study/ch1')).toBe(true);
     expect(re443.test('https://example.com:443/study')).toBe(true);
+    expect(re443.test('https://example.com./study')).toBe(true);
+    expect(re443.test('https://www.example.com.:443/study')).toBe(true);
+    expect(re443.test('https://example.com../study')).toBe(false);
+    expect(re443.test('https://example.com.evil.com/study')).toBe(false);
     expect(re443.test('http://example.com/study')).toBe(false);
     expect(re443.test('https://example.com:8080/study')).toBe(false);
     expect(re443.test('http://example.com:8080/study')).toBe(false);
@@ -323,6 +331,7 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(re80.test('http://intranet.example.com/feed')).toBe(true);
     expect(re80.test('http://sub.intranet.example.com/feed/1')).toBe(true);
     expect(re80.test('http://intranet.example.com:80/feed')).toBe(true);
+    expect(re80.test('http://intranet.example.com./feed')).toBe(true);
     expect(re80.test('https://intranet.example.com/feed')).toBe(false);
     expect(re80.test('http://intranet.example.com:8080/feed')).toBe(false);
 

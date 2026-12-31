@@ -12,7 +12,10 @@ export interface FocusTodayStats {
   todayMinutes: number;
 }
 
-const isValidFocusLog = (log: FocusLog): boolean => isActiveFocusLog(log) && Number(log.duration) > 0;
+const isValidFocusLog = (log: FocusLog): boolean => {
+  const duration = Number(log.duration);
+  return isActiveFocusLog(log) && Number.isFinite(duration) && duration > 0;
+};
 
 export const buildFocusTodayStats = (focusLogs: FocusLog[], todayKey: string): FocusTodayStats => {
   let totalCount = 0;

@@ -377,8 +377,9 @@ export const createFocusLockCoordinator = (
     if (active) {
       throw new Error('当前已处于专注锁定中，禁止重复上锁或切换锁定模式');
     }
+    let focusSnap: FocusSessionSnapshot | null = null;
     if (deps.getFocusSnapshot) {
-      const focusSnap = deps.getFocusSnapshot();
+      focusSnap = deps.getFocusSnapshot();
       if (!focusSnap || focusSnap.status !== 'running') {
         throw new Error('请先开始专注计时，再启用专注锁定');
       }
@@ -387,13 +388,18 @@ export const createFocusLockCoordinator = (
     const ts = now();
     const mono = monotonicNow();
     const graceMs = activeSettings.gracePeriodSeconds * 1000;
+    const isBreakPhase = Boolean(
+      focusSnap?.cycle
+      && (focusSnap.cycle.phase === 'shortBreak' || focusSnap.cycle.phase === 'longBreak'),
+    );
+    const startBreakPaused = isBreakPhase && activeSettings.pauseDuringBreak;
     active = true;
     mode = requestedMode;
     startedAtMs = ts;
     graceEndsAtMs = ts + graceMs;
     graceEndsAtMonoMs = mono + graceMs;
     hasEnteredLocked = graceMs <= 0;
-    phase = graceMs > 0 ? 'grace' : 'locked';
+    phase = startBreakPaused ? 'break-paused' : (graceMs > 0 ? 'grace' : 'locked');
     activeChallenge = null;
     blockedAppPrompt = null;
     blockedHitCount = 0;
@@ -595,7 +601,8 @@ export const createFocusLockCoordinator = (
     const currentNow = now();
     const currentMono = monotonicNow();
     const inGrace = isCurrentlyInGrace();
-    let resolvedReason = (request.reason ?? '').trim();
+    const rawReason = typeof request.reason === 'string' ? request.reason.trim() : '';
+    let resolvedReason = rawReason.length > 2000 ? rawReason.slice(0, 2000) : rawReason;
 
     if (request.method === 'grace') {
       if (!inGrace) {

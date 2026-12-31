@@ -433,4 +433,71 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
     silentDestroyManager.dispose();
     manager.dispose();
   });
+
+  it('does not throw when accessing webContents on an already-destroyed overlay window and still unregisters the cached sender', async () => {
+    const primary = makeDisplay(1, 0);
+    const secondary = makeDisplay(2, 1920);
+    const capturedSenders: Array<{ getURL: () => string; isDestroyed: () => boolean }> = [];
+    let shouldRejectLoad = false;
+
+    class StrictDestroyedOverlayWindow extends FakeOverlayWindow {
+      private readonly rawWebContents = this.webContents;
+
+      constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+        super(opts);
+        this.rawWebContents.getURL = vi.fn(() => '');
+        capturedSenders.push(this.rawWebContents);
+        Object.defineProperty(this, 'webContents', {
+          configurable: true,
+          get: () => {
+            if (this.destroyed) {
+              throw new TypeError('Object has been destroyed');
+            }
+            return this.rawWebContents;
+          },
+        });
+      }
+    }
+
+    let createdWin: StrictDestroyedOverlayWindow | null = null;
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends StrictDestroyedOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWin = this;
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: async () => {
+        if (createdWin) {
+          // 模拟加载期间窗口被系统销毁且不派发 closed 事件
+          createdWin.destroyed = true;
+        }
+        if (shouldRejectLoad) {
+          throw new Error('destroyed during load');
+        }
+      },
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    await expect(manager.syncSecondaryOffscreenOverlays(true)).resolves.toBeUndefined();
+    expect(resolveWindowSenderRole(capturedSenders[0]!)).toBe('unknown');
+
+    shouldRejectLoad = true;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(manager.syncSecondaryOffscreenOverlays(true)).resolves.toBeUndefined();
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(resolveWindowSenderRole(capturedSenders[1]!)).toBe('unknown');
+
+    manager.dispose();
+  });
 });

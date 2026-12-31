@@ -40,7 +40,10 @@ const ACHIEVEMENT_DEFINITIONS: Array<Omit<FocusAchievementView, 'unlocked' | 'pr
   },
 ];
 
-const isValidFocusLog = (log: FocusLog): boolean => isActiveFocusLog(log) && Number(log.duration) > 0;
+const isValidFocusLog = (log: FocusLog): boolean => {
+  const duration = Number(log.duration);
+  return isActiveFocusLog(log) && Number.isFinite(duration) && duration > 0;
+};
 
 const getLogEndTimestampMs = (log: FocusLog, dayStartHour: number): number => {
   const endTime = log.endTime || log.startTime;

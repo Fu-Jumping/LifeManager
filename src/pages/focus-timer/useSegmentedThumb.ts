@@ -16,10 +16,16 @@ export const useSegmentedThumb = (
     if (!container) return;
     const tab = container.querySelectorAll<HTMLButtonElement>('.tm-tab')[activeIndex];
     if (!tab) return;
-    setThumbStyle({
-      transform: `translateX(${tab.offsetLeft - 4}px)`,
-      inlineSize: tab.offsetWidth,
-    });
+    const nextTransform = `translateX(${tab.offsetLeft - 4}px)`;
+    const nextInlineSize = tab.offsetWidth;
+    setThumbStyle((prev) => (
+      prev.transform === nextTransform && prev.inlineSize === nextInlineSize
+        ? prev
+        : {
+            transform: nextTransform,
+            inlineSize: nextInlineSize,
+          }
+    ));
   }, [activeIndex, containerRef]);
 
   React.useLayoutEffect(() => {
@@ -33,7 +39,7 @@ export const useSegmentedThumb = (
     let cancelled = false;
     void document.fonts?.ready?.then(() => {
       if (!cancelled) sync();
-    });
+    }, () => undefined);
     return () => {
       cancelled = true;
       observer?.disconnect();

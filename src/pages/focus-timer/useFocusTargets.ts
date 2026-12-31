@@ -92,6 +92,22 @@ const selectionFromHabit = (habit: Habit): Exclude<FocusSelection, null> => ({
   label: habit.title,
 });
 
+const safeStorageGetItem = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const safeStorageRemoveItem = (key: string): void => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // 忽略存储受限环境异常
+  }
+};
+
 const parseStoredJson = <T extends { id?: unknown; title?: unknown }>(raw: string | null): T | null => {
   if (!raw) return null;
   try {
@@ -108,6 +124,7 @@ const parseStoredJson = <T extends { id?: unknown; title?: unknown }>(raw: strin
 export const useFocusTargets = ({
   currentDate,
   bridgeHydrated = true,
+  isSelectionLocked = false,
   selection,
   onSelectionChange,
   onRequestStartSelection,
@@ -249,9 +266,9 @@ export const useFocusTargets = ({
   );
 
   React.useEffect(() => {
-    if (!dbLoaded || !selection) return;
+    if (!dbLoaded || !selection || isSelectionLocked) return;
 
-    // 选区清理只针对「来源条目已不存在 / 已删除」；非今日但仍在库中的任务允许
+    // 选区清理只针对「来源条目已不存在 / 已删除 / 已归档」；非今日但仍在库中的任务允许
     // 经左栏「显示全部未完成任务」范围继续作为专注目标（原型 rail 范围切换）。
     if (selection.type === 'task') {
       if (selection.taskId.startsWith('course-focus-')) {
@@ -260,7 +277,7 @@ export const useFocusTargets = ({
         const taskMap = new Map(tasks.map((task) => [task.id, task]));
         const resolvedTaskId = resolveFocusTaskTargetId(selection.taskId, taskMap);
         const sourceTask = resolvedTaskId ? taskMap.get(resolvedTaskId) : undefined;
-        if (!sourceTask || sourceTask.deletedAt) {
+        if (!sourceTask || sourceTask.deletedAt || sourceTask.archived) {
           onSelectionChange(null);
         }
       }
@@ -271,7 +288,7 @@ export const useFocusTargets = ({
         onSelectionChange(null);
       }
     }
-  }, [dbLoaded, habits, onSelectionChange, selection, tasks]);
+  }, [dbLoaded, habits, isSelectionLocked, onSelectionChange, selection, tasks]);
 
   const requestStartSelection = React.useCallback((nextSelection: Exclude<FocusSelection, null>) => {
     if (rejectExternalStartIfBusy()) return;
@@ -459,18 +476,18 @@ export const useFocusTargets = ({
   React.useEffect(() => {
     const handleStartFocusTask = (event: Event) => {
       const task = (event as CustomEvent).detail as Task | undefined;
-      if (!task) return;
+      if (!task || task.deletedAt || task.archived) return;
       requestStartSelection(selectionFromTask(task));
-      localStorage.removeItem('focus_initial_task');
-      localStorage.removeItem('pendingFocusTaskId');
+      safeStorageRemoveItem('focus_initial_task');
+      safeStorageRemoveItem('pendingFocusTaskId');
     };
 
     const handleStartFocusHabit = (event: Event) => {
       const habit = (event as CustomEvent).detail as Habit | undefined;
-      if (!habit) return;
+      if (!habit || !isActiveHabit(habit)) return;
       requestStartSelection(selectionFromHabit(habit));
-      localStorage.removeItem('focus_initial_habit');
-      localStorage.removeItem('pendingFocusHabitId');
+      safeStorageRemoveItem('focus_initial_habit');
+      safeStorageRemoveItem('pendingFocusHabitId');
     };
 
     window.addEventListener('focus-timer-start-task', handleStartFocusTask);
@@ -485,8 +502,8 @@ export const useFocusTargets = ({
   React.useEffect(() => {
     if (!dbLoaded || !bridgeHydrated) return;
 
-    const rawInitialTask = localStorage.getItem('focus_initial_task');
-    const pendingTaskId = localStorage.getItem('pendingFocusTaskId');
+    const rawInitialTask = safeStorageGetItem('focus_initial_task');
+    const pendingTaskId = safeStorageGetItem('pendingFocusTaskId');
     if (rawInitialTask || pendingTaskId) {
       const parsedTask = parseStoredJson<Task>(rawInitialTask);
       const targetTaskId = pendingTaskId || parsedTask?.id || (rawInitialTask && !rawInitialTask.trim().startsWith('{') ? rawInitialTask : null);
@@ -495,21 +512,21 @@ export const useFocusTargets = ({
           ? todayTasks.find((item) => item.id === targetTaskId || item.sourceTask.id === targetTaskId)?.sourceTask
           : undefined)
         ?? (targetTaskId
-          ? tasks.find((item) => !item.deletedAt && item.id === targetTaskId)
+          ? tasks.find((item) => !item.deletedAt && !item.archived && item.id === targetTaskId)
           : undefined)
-        ?? (parsedTask && !parsedTask.deletedAt ? parsedTask : undefined)
+        ?? (parsedTask && !parsedTask.deletedAt && !parsedTask.archived ? parsedTask : undefined)
       );
 
-      localStorage.removeItem('focus_initial_task');
-      localStorage.removeItem('pendingFocusTaskId');
+      safeStorageRemoveItem('focus_initial_task');
+      safeStorageRemoveItem('pendingFocusTaskId');
       if (matchedTask) {
         requestStartSelection(selectionFromTask(matchedTask));
         return;
       }
     }
 
-    const rawInitialHabit = localStorage.getItem('focus_initial_habit');
-    const pendingHabitId = localStorage.getItem('pendingFocusHabitId');
+    const rawInitialHabit = safeStorageGetItem('focus_initial_habit');
+    const pendingHabitId = safeStorageGetItem('pendingFocusHabitId');
     if (rawInitialHabit || pendingHabitId) {
       const parsedHabit = parseStoredJson<Habit>(rawInitialHabit);
       const targetHabitId = pendingHabitId || parsedHabit?.id || (rawInitialHabit && !rawInitialHabit.trim().startsWith('{') ? rawInitialHabit : null);
@@ -523,8 +540,8 @@ export const useFocusTargets = ({
         ?? (parsedHabit && isActiveHabit(parsedHabit) ? parsedHabit : undefined)
       );
 
-      localStorage.removeItem('focus_initial_habit');
-      localStorage.removeItem('pendingFocusHabitId');
+      safeStorageRemoveItem('focus_initial_habit');
+      safeStorageRemoveItem('pendingFocusHabitId');
       if (matchedHabit) {
         requestStartSelection(selectionFromHabit(matchedHabit));
       }

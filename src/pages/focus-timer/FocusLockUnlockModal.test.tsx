@@ -520,10 +520,35 @@ describe('FocusLockUnlockModal', () => {
     await act(async () => {
       fireEvent.pointerDown(secondHoldBtn, { button: 0, pointerId: 7 });
       vi.advanceTimersByTime(1_000);
+      // 另一触点按下与抬起均不得重置或中断指针 7 的长按
+      fireEvent.pointerDown(secondHoldBtn, { button: 0, pointerId: 9 });
       fireEvent.pointerUp(window, { pointerId: 9 });
       vi.advanceTimersByTime(2_100);
       await Promise.resolve();
     });
     expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+
+    // 3. Space 长按期间按下并松开 Enter 不得重置或取消 Space 长按
+    onConfirmUnlock.mockClear();
+    const { unmount: unmountThird } = render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+    const holdBtns = screen.getAllByTestId('focus-unlock-hold-btn');
+    const thirdHoldBtn = holdBtns[holdBtns.length - 1]!;
+    await act(async () => {
+      fireEvent.keyDown(thirdHoldBtn, { key: ' ' });
+      vi.advanceTimersByTime(1_500);
+      fireEvent.keyDown(thirdHoldBtn, { key: 'Enter' });
+      fireEvent.keyUp(thirdHoldBtn, { key: 'Enter' });
+      vi.advanceTimersByTime(1_600);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+    unmountThird();
   });
 });

@@ -348,6 +348,24 @@ describe('focusLogForm', () => {
       endTime: '00:00',
       duration: 60,
     });
+
+    // dayStartHour > 0 且仅填凌晨结束时间（01:00 < 04:00）并勾选跨午夜时，不得双重 +1 天导致跳到次日
+    const logicalEarlyMorningEndOnly = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-10',
+        endTime: '01:00',
+        duration: 90,
+        tag: '熬夜结束补录',
+        allowCrossMidnight: true,
+      },
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+    expect(logicalEarlyMorningEndOnly).toMatchObject({
+      date: '2026-04-10',
+      startTime: '23:30',
+      endTime: '01:00',
+      duration: 90,
+    });
   });
 
   it('TM-33: treats 24-hour full-day slices (startTime === endTime) as +1 day for conflicts and future checks', () => {

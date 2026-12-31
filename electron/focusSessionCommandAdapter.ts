@@ -947,6 +947,18 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   if (raw.content !== undefined && typeof raw.content !== 'string') {
     throw new Error('专注笔记内容格式无效');
   }
+  if (raw.taskId !== undefined && typeof raw.taskId !== 'string') {
+    throw new Error('专注关联任务 ID 格式无效');
+  }
+  if (raw.habitId !== undefined && typeof raw.habitId !== 'string') {
+    throw new Error('专注关联习惯 ID 格式无效');
+  }
+  if (raw.sessionId !== undefined && typeof raw.sessionId !== 'string') {
+    throw new Error('专注会话 ID 格式无效');
+  }
+  if (raw.isConcurrent !== undefined && typeof raw.isConcurrent !== 'boolean') {
+    throw new Error('专注并发标记格式无效');
+  }
   if (raw.startAtMs !== undefined && (typeof raw.startAtMs !== 'number' || !Number.isFinite(raw.startAtMs))) {
     throw new Error('专注开始时间戳无效');
   }

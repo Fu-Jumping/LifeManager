@@ -13,6 +13,7 @@ const SITE_PATTERN_ILLEGAL_RE = /[|^*\s]/;
 const ASCII_PRINTABLE_RE = /^[\x21-\x7E]+$/;
 const DNR_RESERVED_RE = /[|^*]/;
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const ALL_NUMERIC_HOST_RE = /^\d+(?:\.\d+)*$/;
 const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
 const LOCAL_ALLOW_FILTERS = ['||127.0.0.1^', '||localhost^', '||[::1]^'];
 
@@ -108,7 +109,7 @@ const isAllowedSiteHostname = (hostname) => {
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
     return parseCanonicalIpv6Literal(hostname) !== null;
   }
-  if (IPV4_LITERAL_RE.test(hostname)) {
+  if (IPV4_LITERAL_RE.test(hostname) || ALL_NUMERIC_HOST_RE.test(hostname)) {
     return isValidIpv4Literal(hostname);
   }
   const labels = hostname.split('.');
@@ -411,7 +412,7 @@ const escapeRegexLiteral = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
 const buildDefaultPortRegexFilter = (parsed) => {
   const isIpLiteral = IPV4_LITERAL_RE.test(parsed.host) || parsed.host.startsWith('[');
   const escapedHost = escapeRegexLiteral(parsed.host);
-  const hostExpr = isIpLiteral ? escapedHost : `(?:[^/?#@:]+\\.)?${escapedHost}`;
+  const hostExpr = isIpLiteral ? escapedHost : `(?:[^/?#@:]+\\.)?${escapedHost}\\.?`;
   const authorityExpr = parsed.port === '443'
     ? `^(?:https://${hostExpr}(?::443)?|http://${hostExpr}:443)`
     : `^(?:http://${hostExpr}(?::80)?|https://${hostExpr}:80)`;

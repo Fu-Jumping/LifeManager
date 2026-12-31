@@ -652,4 +652,52 @@ describe('FocusLockCoordinator', () => {
     expect(coordinator.beginUnlockChallenge('grace')).toBeNull();
     coordinator.dispose();
   });
+
+  it('starts directly in break-paused without enforcing flash when armed during a pomodoro break with pauseDuringBreak=true', () => {
+    const enforcingTransitions: Array<{ enforcing: boolean; phase: string }> = [];
+    const breakSnap = makeFocusSnap({
+      status: 'running',
+      statusLabel: '休息中',
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    });
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        pauseDuringBreak: true,
+        gracePeriodSeconds: 30,
+      }),
+      getFocusSnapshot: () => breakSnap,
+      onEnforcingChanged: (s) => enforcingTransitions.push({ enforcing: s.enforcing, phase: s.phase }),
+    });
+
+    const armed = coordinator.armLock('offscreen');
+    expect(armed.active).toBe(true);
+    expect(armed.phase).toBe('break-paused');
+    expect(armed.enforcing).toBe(false);
+    expect(enforcingTransitions.some((t) => t.enforcing)).toBe(false);
+
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      status: 'running',
+      statusLabel: '专注中',
+      cycle: {
+        phase: 'focus',
+        roundInSet: 2,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().enforcing).toBe(true);
+    coordinator.dispose();
+  });
 });
