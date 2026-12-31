@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
@@ -19,6 +19,7 @@ const upsertEntryMock = vi.fn();
 const saveConflictBackupMock = vi.fn();
 const getMetaMock = vi.fn();
 const updateMetaMock = vi.fn();
+let onChangedListener: (() => void) | null = null;
 
 vi.mock('../../services/journalLibrary', () => ({
   getJournalLibraryAPI: () => ({
@@ -34,12 +35,21 @@ vi.mock('../../services/journalLibrary', () => ({
     saveConflictBackup: saveConflictBackupMock,
     getMeta: getMetaMock,
     updateMeta: updateMetaMock,
+    onChanged: vi.fn((cb: () => void) => {
+      onChangedListener = cb;
+      return () => {
+        if (onChangedListener === cb) {
+          onChangedListener = null;
+        }
+      };
+    }),
   }),
 }));
 
 describe('useJournalLibrary NOTES-2 before-quit flush', () => {
   beforeEach(() => {
     resetExternalAgentLeaseStateForTests();
+    onChangedListener = null;
     vi.useFakeTimers();
     localStorage.clear();
     readDirMock.mockReset();
@@ -544,5 +554,103 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     );
     expect(result.current.writeConflict).toBeNull();
     expect(result.current.saveState).toBe('idle');
+  });
+
+  it('keeps writeConflict synced when draft reverts to persistedContent and updates persisted version on background onChanged reload', async () => {
+    vi.useRealTimers();
+    const targetPath = 'C:\\Journals\\2026\\2026-03\\2026-03-18.md';
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile(targetPath);
+    });
+
+    // 1) Background onChanged reload must record refreshed updatedAt/sha256 to avoid false conflicts
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '后台同步版本',
+      updatedAt: '2026-03-18T10:02:00.000Z',
+      sha256: 'sha-v2',
+    });
+    expect(onChangedListener).toBeTypeOf('function');
+    act(() => {
+      onChangedListener?.();
+    });
+    await waitFor(() => {
+      expect(result.current.draftContent).toBe('后台同步版本');
+    });
+
+    act(() => {
+      result.current.updateDraft(targetPath, '基于后台版本的新编辑');
+    });
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部并发版本',
+        latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+        latestSha256: 'sha-v3',
+        detectedAt: '2026-03-18T10:05:01.000Z',
+      },
+    });
+
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      targetPath,
+      '基于后台版本的新编辑',
+      { expectedSha256: 'sha-v2', expectedUpdatedAt: '2026-03-18T10:02:00.000Z' },
+    );
+
+    // 2) Reverting draft back to persistedContent during active conflict keeps conflict state & localContent synced
+    act(() => {
+      result.current.updateDraft(targetPath, '后台同步版本');
+    });
+    expect(result.current.saveState).toBe('error');
+    expect(result.current.writeConflict?.localContent).toBe('后台同步版本');
+    expect(getDirtyRendererState().dirtySourceIds).toContain('journal-library-editor');
+
+    // External DB_UPDATED_EVENT must NOT clobber draft while writeConflict is active
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '外部并发版本',
+              updatedAt: '2026-03-18T10:05:00.000Z',
+            },
+          },
+        },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.draftContent).toBe('后台同步版本');
+
+    writeFileMock.mockResolvedValueOnce({
+      success: true,
+      updatedAt: '2026-03-18T10:06:00.000Z',
+      sha256: 'sha-v4',
+    });
+    await act(async () => {
+      await result.current.resolveWriteConflict('overwrite-local');
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      targetPath,
+      '后台同步版本',
+      { forceOverwrite: true },
+    );
   });
 });

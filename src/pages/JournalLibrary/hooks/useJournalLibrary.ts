@@ -1033,6 +1033,16 @@ export const useJournalLibrary = () => {
 
       syncDraftContent(content);
 
+      if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, path)) {
+        syncWriteConflict({
+          ...writeConflictRef.current,
+          localContent: content,
+        });
+        setSaveState('error');
+        markRendererDirty('journal-library-editor', '日记库');
+        return true;
+      }
+
       const pathKey = normalizePathKey(path);
       const activeWriteMatches = Boolean(
         currentWriteRef.current && isSamePath(currentWriteRef.current.path, path),
@@ -1055,7 +1065,7 @@ export const useJournalLibrary = () => {
       scheduleSave(path, content);
       return true;
     },
-    [clearSaveTimer, scheduleSave, syncDraftContent],
+    [clearSaveTimer, scheduleSave, syncDraftContent, syncWriteConflict],
   );
 
   const search = useCallback(
@@ -1276,6 +1286,7 @@ export const useJournalLibrary = () => {
         }
 
         const isClean =
+          !writeConflictRef.current &&
           draftContentRef.current === persistedContentRef.current &&
           pendingSaveRef.current.size === 0 &&
           !currentWritePromiseRef.current;
@@ -1304,6 +1315,7 @@ export const useJournalLibrary = () => {
           const isStaleLifeLog = confirmedMs !== null && incomingMs !== null && incomingMs < confirmedMs;
           if (
             !isStaleLifeLog &&
+            !writeConflictRef.current &&
             activeFileRef.current &&
             isSamePath(activeFileRef.current, currentPath) &&
             draftContentRef.current === persistedContentRef.current &&
@@ -1334,6 +1346,7 @@ export const useJournalLibrary = () => {
         }
 
         const stillClean =
+          !writeConflictRef.current &&
           draftContentRef.current === persistedContentRef.current &&
           pendingSaveRef.current.size === 0 &&
           !currentWritePromiseRef.current;
@@ -1370,7 +1383,8 @@ export const useJournalLibrary = () => {
           }
           const currentPath = activeFileRef.current;
           const isClean =
-            draftContentRef.current === persistedContentRef.current
+            !writeConflictRef.current
+            && draftContentRef.current === persistedContentRef.current
             && pendingSaveRef.current.size === 0
             && !currentWritePromiseRef.current;
           if (!currentPath || !isClean) return;
@@ -1390,6 +1404,7 @@ export const useJournalLibrary = () => {
           if (
             openRequestIdRef.current !== openSeqBefore
             || refreshSeq !== externalRefreshSeqRef.current
+            || writeConflictRef.current
             || !activeFileRef.current
             || !isSamePath(activeFileRef.current, currentPath)
             || draftContentRef.current !== persistedContentRef.current
@@ -1403,6 +1418,12 @@ export const useJournalLibrary = () => {
           if (fileResult.content !== persistedContentRef.current) {
             syncDraftContent(fileResult.content);
             syncPersistedContent(fileResult.content);
+          }
+          if (fileResult.updatedAt || fileResult.sha256) {
+            recordPersistedVersion(currentPath, {
+              updatedAt: fileResult.updatedAt,
+              sha256: fileResult.sha256,
+            });
           }
           setSaveState('idle');
         } catch {

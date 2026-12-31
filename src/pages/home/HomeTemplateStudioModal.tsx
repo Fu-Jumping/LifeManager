@@ -100,6 +100,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   const draftContentRef = useRef(draftContent);
   const dirtyRef = useRef(hasUnsavedDraft);
   const draftRevisionRef = useRef(0);
+  const storeMutationSeqRef = useRef(0);
 
   useEffect(() => {
     workingStoreRef.current = workingStore;
@@ -149,6 +150,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
+      storeMutationSeqRef.current += 1;
       clearAutoSaveTimer();
       isClosingFlushRef.current = false;
       setWorkingStore(store);
@@ -181,6 +183,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       }
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
+      storeMutationSeqRef.current += 1;
       clearAutoSaveTimer();
       isClosingFlushRef.current = false;
       setConfirmDeleteId(null);
@@ -238,8 +241,12 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       content: contentToSave,
     });
 
+    const mutationSeq = ++storeMutationSeqRef.current;
     setSaveStatus('saving');
     const ok = await commitStore(nextStore);
+    if (mutationSeq !== storeMutationSeqRef.current) {
+      return ok;
+    }
     if (!ok) {
       setSaveStatus('error');
       notifyError('模板保存失败，请检查只读状态或重试');
@@ -307,8 +314,12 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       if (!saved) return;
     }
     const { store: updatedStore, created } = createCustomTemplate(workingStoreRef.current);
+    const mutationSeq = ++storeMutationSeqRef.current;
     setSaveStatus('saving');
     const ok = await commitStore(updatedStore);
+    if (mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
       setSaveStatus('error');
       notifyError('新建模板失败，请重试');
@@ -342,8 +353,12 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     }
     const duplicated = duplicateJournalTemplate(workingStoreRef.current, sourceId);
     if (!duplicated) return;
+    const mutationSeq = ++storeMutationSeqRef.current;
     setSaveStatus('saving');
     const ok = await commitStore(duplicated.store);
+    if (mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
       setSaveStatus('error');
       notifyError('复制模板失败，请重试');
@@ -374,8 +389,12 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     const target = workingStoreRef.current.customTemplates.find((item) => item.id === templateId);
     clearAutoSaveTimer();
     const nextStore = deleteCustomTemplate(workingStoreRef.current, templateId);
+    const mutationSeq = ++storeMutationSeqRef.current;
     setSaveStatus('saving');
     const ok = await commitStore(nextStore);
+    if (mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
       setSaveStatus('error');
       notifyError('删除模板失败，请重试');
@@ -414,7 +433,11 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
         workingStoreRef.current.defaultTemplateId === targetId ? null : workingStoreRef.current.defaultTemplateId
       ),
     };
+    const mutationSeq = ++storeMutationSeqRef.current;
     const ok = await commitStore(nextStore);
+    if (mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
       setSaveStatus('error');
       notifyError('设置默认模板失败，请重试');
@@ -441,7 +464,11 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       ...workingStoreRef.current,
       autoApplyOnNewDay: checked,
     };
+    const mutationSeq = ++storeMutationSeqRef.current;
     const ok = await commitStore(nextStore);
+    if (mutationSeq !== storeMutationSeqRef.current) {
+      return;
+    }
     if (!ok) {
       setSaveStatus('error');
       notifyError('更新自动套用开关失败，请重试');
@@ -478,6 +505,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       name: normalizedName,
       content: draftContentRef.current,
     });
+    const mutationSeq = ++storeMutationSeqRef.current;
 
     let maybeResult: boolean | Promise<boolean>;
     try {
@@ -494,6 +522,9 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
       void maybeResult
         .then((ok) => {
           isClosingFlushRef.current = false;
+          if (mutationSeq !== storeMutationSeqRef.current) {
+            return;
+          }
           if (!ok) {
             setSaveStatus('error');
             notifyError('保存失败，未关闭模板库以免丢稿');
@@ -509,6 +540,9 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
         })
         .catch(() => {
           isClosingFlushRef.current = false;
+          if (mutationSeq !== storeMutationSeqRef.current) {
+            return;
+          }
           setSaveStatus('error');
           notifyError('保存失败，未关闭模板库以免丢稿');
         });

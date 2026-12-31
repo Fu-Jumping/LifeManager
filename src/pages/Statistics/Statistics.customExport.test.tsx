@@ -337,6 +337,7 @@ describe('Statistics custom export', () => {
         expect(capturedWeeklyProps.at(-1)).toEqual(
           expect.objectContaining({
             dayStartHour: 4,
+            logicalToday: '2026-04-12',
             sleepStats: expect.objectContaining({
               avgDuration: 450,
               avgQuality: 4,
@@ -838,6 +839,7 @@ describe('Statistics custom export', () => {
           expect(capturedWeeklyProps.length).toBeGreaterThan(0);
         });
 
+        expect(capturedWeeklyProps.at(-1)?.logicalToday).toBe('2026-04-13');
         expect(capturedWeeklyProps.at(-1)!.aiReflection).toEqual({
           observations: [
             {

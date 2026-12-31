@@ -511,6 +511,31 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     expect(alertEl.getAttribute('style') ?? '').not.toContain('--lm-ds-danger-base');
   });
 
+  it('NT-8b: frontmatter validation error alert uses defined --lm-paper-danger without undefined --lm-ds-danger-base', () => {
+    const ref = React.createRef<never>();
+    render(
+      <NotesEditableMdxSurface
+        markdown={'---\ntitle: 测试\n---\n正文内容'}
+        fileName="C:\\notes\\frontmatter-danger.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '查看 / 编辑' }));
+    const yamlEditor = screen.getByRole('textbox', { name: '文档属性头 YAML' });
+    fireEvent.change(yamlEditor, { target: { value: 'title: 测试\n---\ninvalid' } });
+
+    const alertEl = screen.getByRole('alert');
+    expect(alertEl).toHaveTextContent('属性头内部不能包含单独的 --- 或 ... 分隔行');
+    expect(alertEl.getAttribute('style') ?? '').toContain('var(--lm-paper-danger)');
+    expect(alertEl.getAttribute('style') ?? '').not.toContain('--lm-ds-danger-base');
+  });
+
   it('NT-10: clears Lexical undo history when unhiding after markdown changed while hidden in Preview/Source mode', () => {
     mdxState.setMarkdown.mockClear();
     mdxState.dispatchCommand.mockClear();

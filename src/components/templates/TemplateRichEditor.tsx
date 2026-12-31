@@ -752,19 +752,9 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
           let newBlock: HTMLElement;
           let targetContent: HTMLElement;
           if (todoRow) {
-            newBlock = document.createElement('div');
-            newBlock.className = 'lm-htpl-todo';
-            const toggle = document.createElement('button');
-            toggle.type = 'button';
-            toggle.className = 'lm-htpl-todo__toggle';
-            toggle.setAttribute('data-htpl-todo-toggle', '1');
-            toggle.setAttribute('contenteditable', 'false');
-            toggle.setAttribute('aria-pressed', 'false');
-            const textSpan = document.createElement('span');
-            textSpan.className = 'lm-htpl-todo__text';
-            newBlock.appendChild(toggle);
-            newBlock.appendChild(textSpan);
-            targetContent = textSpan;
+            newBlock = createTodoElement(false, '', context, false);
+            targetContent = newBlock.querySelector('.lm-htpl-todo__text') as HTMLElement;
+            targetContent.textContent = '';
           } else if (listItem) {
             newBlock = document.createElement('li');
             targetContent = newBlock;

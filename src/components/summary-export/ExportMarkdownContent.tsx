@@ -1126,7 +1126,7 @@ export const ExportMarkdownContent: React.FC<{
 }) => {
   const blocks = React.useMemo(() => parseExportBlocks(markdown), [markdown]);
 
-  const elements = blocks.map((block): React.ReactNode => {
+  const renderBlock = (block: ParsedBlock, depth = 0): React.ReactNode => {
     switch (block.kind) {
       case 'spacer':
         return <div className="lm-export-md__spacer" key={block.key} />;
@@ -1152,40 +1152,17 @@ export const ExportMarkdownContent: React.FC<{
         return <h6 key={block.key}>{content}</h6>;
       }
       case 'blockquote': {
+        if (depth >= 8) {
+          return (
+            <blockquote key={block.key}>
+              <p>{renderParagraphLines(block.rawLines, `${block.key}-p`, baseDir)}</p>
+            </blockquote>
+          );
+        }
         const innerBlocks = parseExportBlocks(block.rawLines.join('\n'), `${block.key}-bq`);
         return (
           <blockquote key={block.key}>
-            {innerBlocks.map((inner) => {
-              if (inner.kind === 'spacer') {
-                return null;
-              }
-              if (inner.kind === 'paragraph') {
-                return (
-                  <p key={inner.key}>
-                    {renderParagraphLines(inner.lines, inner.key, baseDir)}
-                  </p>
-                );
-              }
-              if (inner.kind === 'list') {
-                return renderParsedList(inner.list, palette, baseDir);
-              }
-              if (inner.kind === 'code') {
-                return (
-                  <pre className="lm-export-md__pre" key={inner.key}>
-                    <code>{inner.code}</code>
-                  </pre>
-                );
-              }
-              return (
-                <ExportMarkdownContent
-                  key={inner.key}
-                  markdown={inner.kind === 'heading' ? inner.text : ''}
-                  palette={palette}
-                  baseDir={baseDir}
-                  compact
-                />
-              );
-            })}
+            {innerBlocks.map((inner) => (inner.kind === 'spacer' ? null : renderBlock(inner, depth + 1)))}
           </blockquote>
         );
       }
@@ -1248,7 +1225,9 @@ export const ExportMarkdownContent: React.FC<{
           </p>
         );
     }
-  });
+  };
+
+  const elements = blocks.map((block) => renderBlock(block, 0));
 
   const classes = [
     'lm-export-md',

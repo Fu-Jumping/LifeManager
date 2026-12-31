@@ -875,7 +875,13 @@ const HiddenExportArea: React.FC<{
       start.format('YYYY-MM-DD'),
       end.format('YYYY-MM-DD'),
     );
-    return <WeeklySummaryExportComponent {...exportProps} aiReflection={aiReflection} />;
+    return (
+      <WeeklySummaryExportComponent
+        {...exportProps}
+        aiReflection={aiReflection}
+        logicalToday={logicalToday}
+      />
+    );
   };
 
   return (

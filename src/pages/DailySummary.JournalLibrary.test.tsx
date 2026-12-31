@@ -825,4 +825,89 @@ describe('DailySummary journal library integration', () => {
       expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('日记库先保存的新版');
     });
   });
+
+  it('preserves local draft across DB_UPDATED_EVENT and window focus while JOURNAL_CONFLICT is active without retry spam', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    upsertEntryMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部修改版本',
+        latestUpdatedAt: '2026-03-18T12:00:05.000Z',
+        latestSha256: 'sha-ext-2',
+        backupPath: 'C:\\Journals\\.conflicts\\2026-03-18.conflict-2.md',
+        detectedAt: '2026-03-18T12:00:06.000Z',
+      },
+    });
+
+    fireEvent.change(editor, { target: { value: '不能丢失的本地草稿' } });
+    expect(await screen.findByTestId('home-journal-conflict-bar', {}, { timeout: 5000 })).toBeInTheDocument();
+
+    upsertEntryMock.mockClear();
+
+    // External journal broadcast arrives while conflict banner is still open -> local draft must survive
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'journals',
+            value: {
+              '2026-03-18': {
+                date: '2026-03-18',
+                lifeLog: '外部修改版本',
+                updatedAt: '2026-03-18T12:00:05.000Z',
+              },
+            },
+          },
+        }),
+      );
+    });
+    expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('不能丢失的本地草稿');
+
+    // Window focus triggers fetchData() -> must neither overwrite local draft nor re-submit conflicted draft
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      buildDB({
+        journals: {
+          '2026-03-18': {
+            date: '2026-03-18',
+            lifeLog: '外部修改版本',
+            updatedAt: '2026-03-18T12:00:05.000Z',
+          },
+        },
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+
+    expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('不能丢失的本地草稿');
+    expect(upsertEntryMock).not.toHaveBeenCalled();
+
+    // Clicking "覆盖为当前草稿" writes the preserved local draft (not the external content)
+    upsertEntryMock.mockResolvedValueOnce({
+      success: true,
+      journal: { date: '2026-03-18', lifeLog: '不能丢失的本地草稿' },
+      journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '不能丢失的本地草稿' } },
+      filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+    });
+    fireEvent.click(screen.getByTestId('home-journal-conflict-overwrite'));
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
+        date: '2026-03-18',
+        lifeLog: '不能丢失的本地草稿',
+        forceOverwrite: true,
+      }));
+    });
+  });
 });

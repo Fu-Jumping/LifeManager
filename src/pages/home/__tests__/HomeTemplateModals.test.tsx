@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import HomeTemplateStudioModal from '../HomeTemplateStudioModal';
 import HomeTemplateApplyModal from '../HomeTemplateApplyModal';
@@ -127,5 +127,79 @@ describe('HomeTemplateStudioModal & HomeTemplateApplyModal (real TemplateRichEdi
     expect(onAppend).toHaveBeenCalledTimes(1);
     fireEvent.click(replaceBtn);
     expect(onReplace).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resurrect a deleted template when an earlier in-flight save settles afterwards', async () => {
+    let resolveEarlierSave!: (ok: boolean) => void;
+    let resolveDeleteSave!: (ok: boolean) => void;
+    const onSaveStore = vi.fn<(nextStore: JournalTemplateStore) => Promise<boolean>>()
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+        resolveEarlierSave = resolve;
+      }))
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+        resolveDeleteSave = resolve;
+      }));
+
+    const initialStore: JournalTemplateStore = {
+      version: 2,
+      customTemplates: [
+        {
+          id: 'tpl-alpha',
+          name: '工作复盘模板',
+          content: '## {{date}}\n- 专注：{{focusDuration}}',
+          isPreset: false,
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+        {
+          id: 'tpl-beta',
+          name: '读书摘记模板',
+          content: '## {{date}}\n> 一句话',
+          isPreset: false,
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        },
+      ],
+      defaultTemplateId: 'tpl-alpha',
+      autoApplyOnNewDay: false,
+    };
+
+    render(
+      <AntdApp>
+        <HomeTemplateStudioModal
+          open
+          store={initialStore}
+          context={SAMPLE_TEMPLATE_CONTEXT}
+          targetDate="2026-12-20"
+          contextKind="daily"
+          initialActiveTemplateId="tpl-alpha"
+          onSaveStore={onSaveStore}
+          onApplyTemplate={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const nameInput = await screen.findByTestId('home-template-name-input');
+    fireEvent.change(nameInput, { target: { value: '改名中的模板' } });
+    fireEvent.click(screen.getByTestId('home-template-save-btn'));
+    expect(onSaveStore).toHaveBeenCalledTimes(1);
+
+    // Delete tpl-alpha while the first save is still in flight
+    fireEvent.click(screen.getByTestId('home-template-delete-tpl-alpha'));
+    fireEvent.click(screen.getByTestId('home-template-delete-confirm-tpl-alpha'));
+    expect(onSaveStore).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveDeleteSave(true);
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('home-template-item-tpl-alpha')).not.toBeInTheDocument();
+
+    // Stale first save settles afterwards -> must NOT resurrect tpl-alpha
+    await act(async () => {
+      resolveEarlierSave(true);
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('home-template-item-tpl-alpha')).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-template-item-tpl-beta')).toBeInTheDocument();
   });
 });

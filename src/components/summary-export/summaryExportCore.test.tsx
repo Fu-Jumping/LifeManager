@@ -250,4 +250,31 @@ describe('summary-export core', () => {
     expect(heatmap).toHaveTextContent('26.05');
     expect(heatmap).not.toHaveTextContent('5月');
   });
+
+  it('renders nested blockquotes, headings, tables, images, and hr inside blockquotes', () => {
+    const palette = getExportPalette('emerald', 'light');
+    render(
+      <ExportMarkdownContent
+        palette={palette}
+        markdown={[
+          '> ### 引用内标题',
+          '> > 嵌套引用段落',
+          '> ---',
+          '> | 项目 | 状态 |',
+          '> | --- | --- |',
+          '> | 导出 | 完成 |',
+          '> ![引用配图](https://example.com/quoted.png)',
+        ].join('\n')}
+      />,
+    );
+
+    const outerQuote = document.querySelector('blockquote');
+    expect(outerQuote).not.toBeNull();
+    expect(outerQuote?.querySelector('h3')).toHaveTextContent('引用内标题');
+    expect(outerQuote?.querySelector('blockquote')).toHaveTextContent('嵌套引用段落');
+    expect(outerQuote?.querySelector('hr.lm-export-md__hr')).not.toBeNull();
+    expect(outerQuote?.querySelector('table.lm-export-md__table')).toHaveTextContent('完成');
+    const img = outerQuote?.querySelector('img');
+    expect(img).toHaveAttribute('src', 'https://example.com/quoted.png');
+  });
 });

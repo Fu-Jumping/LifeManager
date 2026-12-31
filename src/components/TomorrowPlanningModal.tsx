@@ -160,7 +160,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       console.error('Failed to fetch tomorrow planning tasks:', error);
       messageRef.current.error?.('加载任务失败，请重试');
     } finally {
-      if (isVisibleRef.current) {
+      if (requestId === fetchRequestIdRef.current && isVisibleRef.current) {
         setSettingsFetched(true);
       }
     }

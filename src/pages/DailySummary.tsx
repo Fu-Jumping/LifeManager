@@ -558,6 +558,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         merged[date] = entry.journal;
       });
 
+      const activeConflict = journalWriteConflictRef.current;
+      if (activeConflict) {
+        const existing = merged[activeConflict.date] ?? dataRef.current?.journals[activeConflict.date];
+        merged[activeConflict.date] = {
+          ...(existing ?? { date: activeConflict.date }),
+          date: activeConflict.date,
+          lifeLog: activeConflict.localContent,
+        };
+      }
+
       return merged;
     },
     [],
@@ -908,6 +918,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         } else if (
           !pendingJournalSaveRef.current.has(draft.date)
           && !inFlightJournalSavesRef.current.has(draft.date)
+          && journalWriteConflictRef.current?.date !== draft.date
         ) {
           pendingJournalSaveRef.current.set(draft.date, { journal: draft });
           markRendererDirty('daily-summary-journal', '今日记录');
@@ -1506,7 +1517,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       const current = journalWriteConflictRef.current;
       if (!current) return;
       const targetDate = current.date;
-      const localContent = dataRef.current?.journals[targetDate]?.lifeLog ?? current.localContent;
+      const localContent = current.localContent;
 
       if (choice === 'keep-external') {
         if (localContent !== current.conflict.latestContent) {
