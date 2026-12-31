@@ -1211,5 +1211,157 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       mkdirSpy.mockRestore();
       unlinkSpy.mockRestore();
     });
+
+    it('captures and restores notes whose filenames start with double dots (..todo.md)', async () => {
+      const userDataDir = await createTempDir('lm-snap-dotdot-user-');
+      const notesRoot = await createTempDir('lm-snap-dotdot-notes-');
+      const dotDotNotePath = path.join(notesRoot, '..todo.md');
+      await fs.writeFile(dotDotNotePath, '# Original double-dot note', 'utf-8');
+
+      const service = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+      });
+      await service.captureSnapshot({ batchId: 'dotdot-batch', capturedAt: '2026-12-26T06:00:00.000Z' });
+
+      await fs.writeFile(dotDotNotePath, '# Mutated content', 'utf-8');
+      await fs.writeFile(path.join(notesRoot, 'extra.md'), '# Extra', 'utf-8');
+
+      const restored = await service.restoreSnapshot('dotdot-batch', { force: true });
+      expect(restored.ok).toBe(true);
+      expect(restored.restoredNotes).toBe(true);
+      expect(await fs.readFile(dotDotNotePath, 'utf-8')).toBe('# Original double-dot note');
+      expect(fsSync.existsSync(path.join(notesRoot, 'extra.md'))).toBe(false);
+    });
+
+    it('only treats root .lifemanager as internal metadata and leaves nested sub/.lifemanager untouched on capture and restore', async () => {
+      const userDataDir = await createTempDir('lm-snap-nested-meta-user-');
+      const notesRoot = await createTempDir('lm-snap-nested-meta-notes-');
+      const normalNotePath = path.join(notesRoot, 'a.md');
+      const nestedMetaPath = path.join(notesRoot, 'sub', '.lifemanager', 'note-meta.json');
+      const nestedTrashPath = path.join(notesRoot, 'sub', '.lifemanager', 'trash', 'kept.md');
+      await fs.mkdir(path.dirname(nestedTrashPath), { recursive: true });
+      await fs.writeFile(normalNotePath, '# Original note', 'utf-8');
+      await fs.writeFile(nestedMetaPath, '{"nested":true}', 'utf-8');
+      await fs.writeFile(nestedTrashPath, '# Keep nested trash', 'utf-8');
+
+      const service = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+      });
+      // Root has no .lifemanager/note-meta.json; nested sub/.lifemanager must NOT trigger ENOENT
+      await expect(
+        service.captureSnapshot({ batchId: 'nested-meta-batch', capturedAt: '2026-12-26T07:00:00.000Z' }),
+      ).resolves.toBeDefined();
+
+      await fs.writeFile(normalNotePath, '# Mutated note', 'utf-8');
+
+      const restored = await service.restoreSnapshot('nested-meta-batch', { force: true });
+      expect(restored.ok).toBe(true);
+      expect(await fs.readFile(normalNotePath, 'utf-8')).toBe('# Original note');
+      expect(await fs.readFile(nestedMetaPath, 'utf-8')).toBe('{"nested":true}');
+      expect(await fs.readFile(nestedTrashPath, 'utf-8')).toBe('# Keep nested trash');
+    });
+
+    it('returns SNAPSHOT_CORRUPTED without touching live notes when declared SQLite or JSON DB snapshot file is missing', async () => {
+      // 1. SQLite-backed snapshot missing lifemanager.db
+      const userDataDir1 = await createTempDir('lm-snap-missing-sqlite-user-');
+      const notesRoot1 = await createTempDir('lm-snap-missing-sqlite-notes-');
+      const dbPath1 = path.join(userDataDir1, 'live.db');
+      const liveSqlite = new Database(dbPath1);
+      liveSqlite.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+      await fs.writeFile(path.join(notesRoot1, 'a.md'), '# Original note', 'utf-8');
+
+      const swapMainSqliteFile = vi.fn(async () => undefined);
+      try {
+        const service1 = createExternalSnapshotService({
+          getUserDataDir: () => userDataDir1,
+          getSqliteDatabase: () => liveSqlite,
+          swapMainSqliteFile,
+          getNotesRoot: () => notesRoot1,
+        });
+        const captured1 = await service1.captureSnapshot({
+          batchId: 'missing-sqlite-batch',
+          capturedAt: '2026-12-30T08:00:00.000Z',
+        });
+
+        expect(captured1.snapshotDir).toBeTruthy();
+        await fs.writeFile(path.join(notesRoot1, 'a.md'), '# Live edited note', 'utf-8');
+        await fs.rm(path.join(captured1.snapshotDir!, 'lifemanager.db'), { force: true });
+
+        const res1 = await service1.restoreSnapshot('missing-sqlite-batch', { force: true });
+        expect(res1.ok).toBe(false);
+        expect(res1.errorCode).toBe('SNAPSHOT_CORRUPTED');
+        expect(res1.restoredDb).toBe(false);
+        expect(res1.restoredNotes).toBe(false);
+        expect(swapMainSqliteFile).not.toHaveBeenCalled();
+        expect(await fs.readFile(path.join(notesRoot1, 'a.md'), 'utf-8')).toBe('# Live edited note');
+      } finally {
+        liveSqlite.close();
+      }
+
+      // 2. JSON-only snapshot missing db-snapshot.json
+      const userDataDir2 = await createTempDir('lm-snap-missing-json-user-');
+      const notesRoot2 = await createTempDir('lm-snap-missing-json-notes-');
+      await fs.writeFile(path.join(notesRoot2, 'b.md'), '# Original json note', 'utf-8');
+      const setDBData = vi.fn(async () => undefined);
+      const service2 = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir2,
+        getDBData: () => createEmptyDBData(),
+        setDBData,
+        getNotesRoot: () => notesRoot2,
+      });
+      const captured2 = await service2.captureSnapshot({
+        batchId: 'missing-json-batch',
+        capturedAt: '2026-12-30T09:00:00.000Z',
+      });
+
+      expect(captured2.snapshotDir).toBeTruthy();
+      await fs.writeFile(path.join(notesRoot2, 'b.md'), '# Live json edited', 'utf-8');
+      await fs.rm(path.join(captured2.snapshotDir!, 'db-snapshot.json'), { force: true });
+
+      const res2 = await service2.restoreSnapshot('missing-json-batch', { force: true });
+      expect(res2.ok).toBe(false);
+      expect(res2.errorCode).toBe('SNAPSHOT_CORRUPTED');
+      expect(res2.restoredDb).toBe(false);
+      expect(res2.restoredNotes).toBe(false);
+      expect(setDBData).not.toHaveBeenCalled();
+      expect(await fs.readFile(path.join(notesRoot2, 'b.md'), 'utf-8')).toBe('# Live json edited');
+
+      // 3. SQLite-only snapshot (hasSqliteBackup=true, hasJsonSnapshot=false) missing lifemanager.db
+      // must STILL fail closed with SNAPSHOT_CORRUPTED even when neither SQLite dep is injected.
+      const userDataDir3 = await createTempDir('lm-snap-missing-sqlite-nodeps-user-');
+      const notesRoot3 = await createTempDir('lm-snap-missing-sqlite-nodeps-notes-');
+      const dbPath3 = path.join(userDataDir3, 'live.db');
+      const liveSqlite3 = new Database(dbPath3);
+      liveSqlite3.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+      await fs.writeFile(path.join(notesRoot3, 'c.md'), '# Original note c', 'utf-8');
+      try {
+        const captureSvc3 = createExternalSnapshotService({
+          getUserDataDir: () => userDataDir3,
+          getSqliteDatabase: () => liveSqlite3,
+          getNotesRoot: () => notesRoot3,
+        });
+        const captured3 = await captureSvc3.captureSnapshot({
+          batchId: 'missing-sqlite-nodeps-batch',
+          capturedAt: '2026-12-30T10:00:00.000Z',
+        });
+        await fs.writeFile(path.join(notesRoot3, 'c.md'), '# Live edited note c', 'utf-8');
+        await fs.rm(path.join(captured3.snapshotDir!, 'lifemanager.db'), { force: true });
+
+        const restoreSvcNoSqliteDeps = createExternalSnapshotService({
+          getUserDataDir: () => userDataDir3,
+          getNotesRoot: () => notesRoot3,
+        });
+        const res3 = await restoreSvcNoSqliteDeps.restoreSnapshot('missing-sqlite-nodeps-batch', { force: true });
+        expect(res3.ok).toBe(false);
+        expect(res3.errorCode).toBe('SNAPSHOT_CORRUPTED');
+        expect(res3.restoredDb).toBe(false);
+        expect(res3.restoredNotes).toBe(false);
+        expect(await fs.readFile(path.join(notesRoot3, 'c.md'), 'utf-8')).toBe('# Live edited note c');
+      } finally {
+        liveSqlite3.close();
+      }
+    });
   });
 });

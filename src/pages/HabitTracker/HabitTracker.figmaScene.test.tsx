@@ -692,4 +692,171 @@ describe('HabitTracker paper scene', () => {
       ).toBe(true);
     });
   });
+
+  it('keeps the second numeric habit popover open when switching directly from another open numeric popover', async () => {
+    const onCheckIn = vi.fn();
+    const waterHabit: Habit = {
+      id: 'habit-water-switch',
+      title: '喝水',
+      type: 'count',
+      goal: 8,
+      unit: '杯',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+
+    render(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[habit2, waterHabit]}
+          records={[]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => undefined}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '修改晚间复盘进度' }));
+    expect(await screen.findByRole('spinbutton', { name: '晚间复盘数值' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '修改喝水进度' }));
+    const waterInput = (await screen.findByRole('spinbutton', { name: '喝水数值' })) as HTMLInputElement;
+    expect(waterInput).toBeInTheDocument();
+
+    fireEvent.change(waterInput, { target: { value: '6' } });
+    const waterPopover = waterInput.closest('.progress-task-inline-editor-paper') as HTMLElement;
+    fireEvent.click(within(waterPopover).getByRole('button', { name: '确定' }));
+    expect(onCheckIn).toHaveBeenCalledWith(waterHabit, 6);
+  });
+
+  it('closes and resets numeric popover when selectedDate or activeTab changes, and avoids floating-point drift on decimal habits', async () => {
+    const onCheckIn = vi.fn();
+    const decimalHabit: Habit = {
+      id: 'habit-decimal',
+      title: '精准补水',
+      type: 'count',
+      goal: 0.25,
+      unit: '升',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+    const decRecord: HabitRecord = {
+      id: 'rec-dec',
+      habitId: decimalHabit.id,
+      date: '2026-08-17',
+      value: 0.14,
+      completed: false,
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[decimalHabit]}
+          records={[decRecord]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={(_id, date) => (date.isSame(dayjs('2026-08-17'), 'day') ? decRecord : undefined)}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    // 小数进度 +1 不出现 1.1400000000000001 漂移
+    fireEvent.click(screen.getByRole('button', { name: '增加精准补水进度' }));
+    expect(onCheckIn).toHaveBeenCalledWith(decimalHabit, 1.14);
+
+    // 打开数值浮层并修改后切换日期，再切回原日期时浮层应保持关闭而非带出旧日期草稿
+    fireEvent.click(screen.getByRole('button', { name: '修改精准补水进度' }));
+    const input = (await screen.findByRole('spinbutton', { name: '精准补水数值' })) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '0.2' } });
+
+    rerender(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[decimalHabit]}
+          records={[decRecord]}
+          selectedDate={dayjs('2026-08-16')}
+          activeTab="dashboard"
+          active
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={(_id, date) => (date.isSame(dayjs('2026-08-17'), 'day') ? decRecord : undefined)}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      const triggerBtn = screen.getByRole('button', { name: '修改精准补水进度' });
+      expect(triggerBtn).not.toHaveClass('ant-popover-open');
+    });
+
+    // 3 位小数展示不被 toFixed(2) 误舍入为 0.13
+    const precisionRecord: HabitRecord = {
+      id: 'rec-dec-3',
+      habitId: decimalHabit.id,
+      date: '2026-08-17',
+      value: 0.125,
+      completed: false,
+    };
+    rerender(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[decimalHabit]}
+          records={[precisionRecord]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => precisionRecord}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByTestId('habit-scene-card-habit-decimal')).toHaveTextContent('0.125 / 0.25 升');
+  });
 });

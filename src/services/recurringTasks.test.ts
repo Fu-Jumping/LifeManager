@@ -598,5 +598,83 @@ describe('recurringTasks', () => {
       { startDate: '2026-05-11', endDate: '2026-05-15' },
     );
     expect(resolved.map((item) => item.id)).toEqual(['bounded-rec:2026-05-08']);
+
+    // Range covering BOTH occurrenceDate (05-09) and effectiveDate (05-12) must also suppress uncompleted past-until
+    const wideResolved = resolveTasksForDateRange(
+      {
+        tasks: [bounded],
+        taskOccurrences: [
+          {
+            id: 'bounded-rec:2026-05-09',
+            taskId: 'bounded-rec',
+            occurrenceDate: '2026-05-09',
+            effectiveDate: '2026-05-12',
+            statusOverride: 'todo',
+            createdAt: '2026-05-09T08:00:00.000Z',
+            updatedAt: '2026-05-09T08:00:00.000Z',
+          },
+          {
+            id: 'bounded-rec:2026-05-08',
+            taskId: 'bounded-rec',
+            occurrenceDate: '2026-05-08',
+            effectiveDate: '2026-05-13',
+            statusOverride: 'completed',
+            createdAt: '2026-05-08T08:00:00.000Z',
+            updatedAt: '2026-05-08T08:00:00.000Z',
+          },
+        ],
+      },
+      { startDate: '2026-05-08', endDate: '2026-05-15' },
+    );
+    expect(wideResolved.some((item) => item.id === 'bounded-rec:2026-05-09')).toBe(false);
+    expect(wideResolved.some((item) => item.id === 'bounded-rec:2026-05-08')).toBe(true);
+
+    // Direct detail resolution matches range suppression
+    expect(
+      resolveRecurringOccurrenceTask(
+        {
+          tasks: [bounded],
+          taskOccurrences: [
+            {
+              id: 'bounded-rec:2026-05-09',
+              taskId: 'bounded-rec',
+              occurrenceDate: '2026-05-09',
+              effectiveDate: '2026-05-12',
+              statusOverride: 'todo',
+              createdAt: '2026-05-09T08:00:00.000Z',
+              updatedAt: '2026-05-09T08:00:00.000Z',
+            },
+          ],
+        },
+        'bounded-rec',
+        '2026-05-09',
+      ),
+    ).toBeUndefined();
+
+    // Invalid until suppresses rescheduled occurrences in both range and direct lookup
+    const invalidUntilTask = createTask({
+      id: 'bad-until-rec',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-02-30' },
+    });
+    const invalidUntilSnapshot = {
+      tasks: [invalidUntilTask],
+      taskOccurrences: [
+        {
+          id: 'bad-until-rec:2026-05-02',
+          taskId: 'bad-until-rec',
+          occurrenceDate: '2026-05-02',
+          effectiveDate: '2026-05-03',
+          statusOverride: 'todo' as const,
+          createdAt: '2026-05-02T08:00:00.000Z',
+          updatedAt: '2026-05-02T08:00:00.000Z',
+        },
+      ],
+    };
+    expect(
+      resolveTasksForDateRange(invalidUntilSnapshot, { startDate: '2026-05-01', endDate: '2026-05-05' }),
+    ).toEqual([]);
+    expect(resolveRecurringOccurrenceTask(invalidUntilSnapshot, 'bad-until-rec', '2026-05-02')).toBeUndefined();
   });
 });

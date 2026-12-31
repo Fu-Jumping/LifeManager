@@ -12,7 +12,14 @@ import {
 
 const readFileMock = vi.fn();
 const readDirMock = vi.fn<() => Promise<{ success: boolean; data: Array<Record<string, unknown>>; rootPath: string }>>(async () => ({ success: true, data: [], rootPath: 'C:\\notes' }));
-const writeFileMock = vi.fn<() => Promise<{ success: boolean; code?: string; error?: string; mtimeMs?: number }>>(async () => ({ success: true }));
+const writeFileMock = vi.fn<() => Promise<{
+  success: boolean;
+  code?: string;
+  error?: string;
+  mtimeMs?: number;
+  sha256?: string;
+  conflict?: Record<string, unknown>;
+}>>(async () => ({ success: true }));
 const createMock = vi.fn(async () => ({ success: true }));
 const renameMock = vi.fn(async () => ({ success: true }));
 const deleteMock = vi.fn(async () => ({ success: true }));
@@ -1153,6 +1160,158 @@ describe('useFileSystem', () => {
     } finally {
       (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
     }
+  });
+
+  it('preserves newer in-flight draft and cancels pending debounce on NOTE_EXTERNAL_CONFLICT', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始笔记',
+      sha256: 'sha-init',
+      mtimeMs: 1000,
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    let resolveWrite!: (res: {
+      success: boolean;
+      code?: string;
+      error?: string;
+      mtimeMs?: number;
+      sha256?: string;
+      conflict?: Record<string, unknown>;
+    }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWrite = resolve;
+      }),
+    );
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', '笔记草稿 V1');
+    });
+
+    let flushPromise!: Promise<boolean>;
+    act(() => {
+      flushPromise = result.current.flushPendingSave('manual');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // User keeps typing V2 while V1 writeFile is in flight
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', '笔记草稿 V2 最新');
+    });
+
+    await act(async () => {
+      resolveWrite({
+        success: false,
+        code: 'NOTE_EXTERNAL_CONFLICT',
+        error: 'conflict',
+        conflict: {
+          kind: 'external-modified',
+          filePath: 'C:\\notes\\a.md',
+          diskContent: '外部修改版本',
+          diskSha256: 'sha-ext',
+          diskMtimeMs: 2000,
+          detectedAt: '2026-12-30T10:00:00.000Z',
+        },
+      });
+      await flushPromise;
+    });
+
+    expect(result.current.writeConflict?.localContent).toBe('笔记草稿 V2 最新');
+    expect(result.current.saveState).toBe('error');
+
+    // Waiting past debounce window must NOT trigger a duplicate write attempt while conflict is unresolved
+    writeFileMock.mockClear();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 420));
+    });
+    expect(writeFileMock).not.toHaveBeenCalled();
+  });
+
+  it('schedules a follow-up save when user types newer edits during in-flight resolveWriteConflict(overwrite-local)', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '初始笔记',
+      sha256: 'sha-init',
+      mtimeMs: 1000,
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'NOTE_EXTERNAL_CONFLICT',
+      error: 'conflict',
+      conflict: {
+        kind: 'external-modified',
+        filePath: 'C:\\notes\\a.md',
+        diskContent: '外部修改版本',
+        diskSha256: 'sha-ext',
+        diskMtimeMs: 2000,
+        detectedAt: '2026-12-30T10:00:00.000Z',
+      },
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', '本地覆盖版本 V1');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    expect(result.current.writeConflict?.localContent).toBe('本地覆盖版本 V1');
+
+    let resolveOverwrite!: (res: { success: boolean; mtimeMs?: number; sha256?: string }) => void;
+    writeFileMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOverwrite = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ success: true, mtimeMs: 3100, sha256: 'sha-v2' });
+
+    let resolvePromise!: Promise<boolean>;
+    act(() => {
+      resolvePromise = result.current.resolveWriteConflict('overwrite-local');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // User types newer edit V2 while overwrite-local IPC is still in flight
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', '本地覆盖期间新输入的 V2');
+    });
+
+    await act(async () => {
+      resolveOverwrite({ success: true, mtimeMs: 3000, sha256: 'sha-v1' });
+      const ok = await resolvePromise;
+      expect(ok).toBe(true);
+    });
+
+    expect(result.current.saveState).toBe('dirty');
+
+    // Follow-up debounced save persists V2 automatically
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 420));
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      'C:\\notes\\a.md',
+      '本地覆盖期间新输入的 V2',
+      { expectedSha256: 'sha-v1', expectedMtimeMs: 3000 },
+    );
+    expect(result.current.persistedContent).toBe('本地覆盖期间新输入的 V2');
+    expect(result.current.saveState).toBe('idle');
   });
 
   it('UI-02: releases unmounted owner dirty claim even when unmount write fails without clobbering a newly mounted instance', async () => {

@@ -123,7 +123,7 @@ describe('Batch 2F AUD-117: storage SecurityError guard & draft storage bounds/e
       'scope-clean',
     );
 
-    const setItemSpy = vi.spyOn(window.localStorage, 'setItem');
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
     const draft = readLocalAIAssistantDraft('scope-clean');
     expect(draft?.chatComposerText).toBe('clean v2 draft');
     expect(setItemSpy).not.toHaveBeenCalled();
@@ -137,14 +137,14 @@ describe('Batch 2F AUD-117: storage SecurityError guard & draft storage bounds/e
       );
     }
 
-    const originalSetItem = window.localStorage.setItem.bind(window.localStorage);
+    const originalSetItem = Storage.prototype.setItem;
     let failFirstWrite = true;
-    vi.spyOn(window.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
       if (failFirstWrite) {
         failFirstWrite = false;
         throw new DOMException('QuotaExceededError', 'QuotaExceededError');
       }
-      originalSetItem(key, value);
+      originalSetItem.call(this, key, value);
     });
 
     const recovered = writeLocalAIAssistantDraft(
@@ -158,7 +158,7 @@ describe('Batch 2F AUD-117: storage SecurityError guard & draft storage bounds/e
     ) as { scopes: Record<string, AIAssistantLocalDraftSnapshot> };
     expect(Object.keys(envelopeAfterRetry.scopes).length).toBeLessThan(7);
 
-    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('QuotaExceededError', 'QuotaExceededError');
     });
     const failedAll = writeLocalAIAssistantDraft(

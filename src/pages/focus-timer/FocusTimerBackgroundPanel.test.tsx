@@ -143,4 +143,33 @@ describe('FocusTimerBackgroundPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '增加轮播间隔' }));
     expect(onBgTimerIntervalChange).toHaveBeenLastCalledWith(2);
   });
+
+  it('does not overwrite custom interval with 10 when cleared via backspace and restores valid value on blur', () => {
+    const onBgTimerIntervalChange = vi.fn();
+    render(
+      <FocusTimerBackgroundPanel
+        backgrounds={[{ id: 'bg-1', name: 'bg.png', path: 'file:///D:/Focus/bg.png', isCustom: true }]}
+        currentBg="bg-1"
+        bgMode="random_timer"
+        bgTimerInterval={45 / 60}
+        onBgModeChange={() => void 0}
+        onBgTimerIntervalChange={onBgTimerIntervalChange}
+        onImportFiles={() => void 0}
+        onImportFolder={() => void 0}
+        onClearBackground={() => void 0}
+        onSelectBackground={() => void 0}
+        onRemoveBackground={() => void 0}
+        makeThumbUrl={(src) => src}
+      />,
+    );
+
+    const input = screen.getByLabelText('自定义轮播间隔') as HTMLInputElement;
+    expect(input.value).toBe('45');
+
+    fireEvent.change(input, { target: { value: '' } });
+    expect(onBgTimerIntervalChange).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+    expect(input.value).toBe('45');
+  });
 });

@@ -97,4 +97,51 @@ describe('TomorrowPlanningModal Wave 1 (A-04)', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onOpenTaskManager).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores rapid double-click on carry-over button via synchronous in-flight guard', async () => {
+    const todayTask = {
+      id: 't-today-dbl',
+      title: '防重复顺延任务',
+      status: 'todo' as const,
+      scene: 'work' as const,
+      quadrant: 'q1' as const,
+      dateMode: 'single' as const,
+      planDate: '2026-12-27',
+      isDailyPlan: true,
+      createdAt: '2026-12-27T01:00:00.000Z',
+    };
+    getDBMock.mockResolvedValue({
+      tasks: [todayTask],
+      taskOccurrences: [],
+      settings: { schedule: { dayStartHour: 0, startOfWeek: 1 } },
+    });
+
+    let resolveCarry!: (val: { tasks: unknown[] }) => void;
+    setTaskPlanDateMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveCarry = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <TomorrowPlanningModal
+          visible
+          targetDate="2026-12-28"
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const carryBtn = await screen.findByTestId('tomorrow-plan-carry-btn');
+    await waitFor(() => expect(carryBtn).not.toBeDisabled());
+
+    fireEvent.click(carryBtn);
+    fireEvent.click(carryBtn);
+    expect(setTaskPlanDateMock).toHaveBeenCalledTimes(1);
+
+    resolveCarry({ tasks: [{ ...todayTask, planDate: '2026-12-28' }] });
+    await waitFor(() => expect(setTaskPlanDateMock).toHaveBeenCalledTimes(1));
+  });
 });

@@ -364,12 +364,36 @@ const computeTaskAndProgressMutation = (
       changed = true;
     }
 
+    if (
+      candidate.dateMode === 'progress'
+      && candidate.progressConfig?.type === 'time'
+      && candidate.progressConfig.unit !== DAY_UNIT
+      && candidate.progressConfig.currentCount !== nextTimeSpent
+    ) {
+      candidate = {
+        ...candidate,
+        progressConfig: {
+          ...candidate.progressConfig,
+          currentCount: nextTimeSpent,
+        },
+      };
+      changed = true;
+    }
+
     if (isFocusDayProgressTask(candidate)) {
-      const nextCurrentCount = clampDaysCount(
-        Math.max(0, sumTaskProgress(candidate.id, updatedProgressRecords, 'day')),
-        resolveProjectStartDate(candidate, dayStartHour),
-        currentDate,
-      );
+      const oldRecordedDays = Math.max(0, sumTaskProgress(candidate.id, existingProgressRecords, 'day'));
+      const newRecordedDays = Math.max(0, sumTaskProgress(candidate.id, updatedProgressRecords, 'day'));
+      const currentDays = Number.isFinite(Number(candidate.progressConfig?.currentCount))
+        ? Math.max(0, Math.round(Number(candidate.progressConfig?.currentCount)))
+        : 0;
+      const baseDays = Math.max(0, currentDays - oldRecordedDays);
+      const rawNextDays = Math.max(0, baseDays + newRecordedDays);
+      const nextCurrentCount = newRecordedDays < oldRecordedDays
+        ? rawNextDays
+        : Math.max(
+            currentDays,
+            clampDaysCount(rawNextDays, resolveProjectStartDate(candidate, dayStartHour), currentDate),
+          );
       if (candidate.progressConfig?.currentCount !== nextCurrentCount) {
         candidate = {
           ...candidate,
@@ -439,10 +463,13 @@ const computeHabitRecordsMutation = (
     const nextValue = baseValue + (newEntry?.duration || 0);
 
     if (nextValue <= 0) {
-      if (currentRecord) {
+      const hasAnyActiveForHabitDate = updatedHabitRecords.some(
+        (record) => record.habitId === habitId && record.date === date && !record.deletedAt,
+      );
+      if (hasAnyActiveForHabitDate) {
         changed = true;
         updatedHabitRecords = updatedHabitRecords.map((record) =>
-          record.id === currentRecord.id
+          record.habitId === habitId && record.date === date && !record.deletedAt
             ? {
                 ...record,
                 updatedAt: nowIso,
@@ -456,19 +483,25 @@ const computeHabitRecordsMutation = (
 
     const completed = habit ? nextValue >= habit.goal : currentRecord?.completed || false;
     if (currentRecord) {
-      changed = true;
-      updatedHabitRecords = updatedHabitRecords.map((record) =>
-        record.id === currentRecord.id
-          ? {
-              ...record,
-              value: nextValue,
-              completed,
-              createdAt: record.createdAt || nowIso,
-              updatedAt: nowIso,
-              deletedAt: record.deletedAt ?? null,
-            }
-          : record,
-      );
+      if (
+        currentRecord.value !== nextValue
+        || currentRecord.completed !== completed
+        || !currentRecord.createdAt
+      ) {
+        changed = true;
+        updatedHabitRecords = updatedHabitRecords.map((record) =>
+          record.id === currentRecord.id
+            ? {
+                ...record,
+                value: nextValue,
+                completed,
+                createdAt: record.createdAt || nowIso,
+                updatedAt: nowIso,
+                deletedAt: record.deletedAt ?? null,
+              }
+            : record,
+        );
+      }
     } else if (deletedRecord) {
       changed = true;
       updatedHabitRecords = updatedHabitRecords.map((record) =>

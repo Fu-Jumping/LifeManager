@@ -286,7 +286,7 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
 .recharts-wrapper [tabindex]:focus-visible,
 [class^='recharts-']:focus-visible,
 [class*=' recharts-']:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 2px;
 }
 

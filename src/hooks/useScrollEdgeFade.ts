@@ -48,6 +48,8 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
   const ref = useRef<T | null>(null);
   const rafRef = useRef<number | null>(null);
   const syncHandlerRef = useRef<(() => void) | null>(null);
+  const attachedRootRef = useRef<T | null>(null);
+  const detachAttachedRef = useRef<(() => void) | null>(null);
 
   const resolveTarget = useCallback((): HTMLElement | null => {
     const root = ref.current;
@@ -82,12 +84,15 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
     scheduleSync();
   }, [scheduleSync]);
 
-  useEffect(() => {
-    const root = ref.current;
-    if (!root) {
-      return undefined;
+  const detachCurrent = useCallback(() => {
+    if (detachAttachedRef.current) {
+      detachAttachedRef.current();
+      detachAttachedRef.current = null;
     }
+    attachedRootRef.current = null;
+  }, []);
 
+  const attachRoot = useCallback((root: T): (() => void) => {
     let boundTarget: HTMLElement | null = null;
     let boundFirstChild: Element | null = null;
     let resizeObserver: ResizeObserver | null = null;
@@ -189,8 +194,28 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
     };
   }, [resolveTarget, scheduleSync, threshold]);
 
+  useEffect(() => {
+    detachCurrent();
+    const root = ref.current;
+    if (root) {
+      attachedRootRef.current = root;
+      detachAttachedRef.current = attachRoot(root);
+    }
+    return () => {
+      detachCurrent();
+    };
+  }, [attachRoot, detachCurrent]);
+
   const prevDepsRef = useRef<DependencyList | null>(null);
   useEffect(() => {
+    const currentRoot = ref.current;
+    if (currentRoot !== attachedRootRef.current) {
+      detachCurrent();
+      if (currentRoot) {
+        attachedRootRef.current = currentRoot;
+        detachAttachedRef.current = attachRoot(currentRoot);
+      }
+    }
     const prev = prevDepsRef.current;
     const changed =
       prev === null

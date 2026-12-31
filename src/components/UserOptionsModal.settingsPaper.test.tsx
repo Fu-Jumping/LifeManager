@@ -160,7 +160,11 @@ describe('UserOptionsModal 纸面迁移合同', () => {
     expect(css).toMatch(/\.settings-paper-confirm-root\s+\.ant-modal-confirm-btns\s+\.ant-btn-dangerous:disabled[\s\S]*opacity:\s*0\.48\s*!important/);
     expect(IGNORED_SCROLLBAR_SELECTOR).toContain('.settings-nav');
 
-    for (const query of ['通用', '外观', '时间与日程', '专注与提醒', 'AI 助手', '数据与备份', '关于', '短休息', '深度求索', '200%', '50%', '110%', '拉取列表', '24小时制', '逗号', '/']) {
+    for (const query of [
+      '通用', '外观', '时间与日程', '专注与提醒', 'AI 助手', '数据与备份', '关于',
+      '短休息', '深度求索', '200%', '50%', '110%', '拉取列表', '24小时制', '逗号', '/',
+      '模型接入', '连接测试', '对话体验', '逐字显示', '检查更新', '提前解锁', '解锁记录', '历史对话',
+    ]) {
       const result = computeSettingsSearchState(query);
       expect(result.totalMatches, `搜索词 "${query}" 应命中设置项`).toBeGreaterThan(0);
     }

@@ -509,7 +509,7 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
       document.body.classList.add('lm-focus-floating-dark');
 
       let overrideListener: ((val: { colorMode: 'light' | 'dark'; pref: 'schedule' | 'system' } | null) => void) | null = null;
-      let dbListener: ((payload: { key: keyof DBData; value: unknown }) => void) | null = null;
+      const dbListeners = new Set<(payload: { key: keyof DBData; value: unknown }) => void>();
 
       const darkSystemSettings = createBaseSettings({
         interface: { ...DEFAULT_SETTINGS.interface, colorModePref: 'system', themeAccent: 'emerald' },
@@ -534,9 +534,10 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
         },
         dbRead: vi.fn(async () => createBaseDb(darkSystemSettings)),
         dbSubscribeUpdated: (cb) => {
-          dbListener = cb as typeof dbListener;
+          const typedCb = cb as (payload: { key: keyof DBData; value: unknown }) => void;
+          dbListeners.add(typedCb);
           return () => {
-            dbListener = null;
+            dbListeners.delete(typedCb);
           };
         },
         focusSessionGetSnapshot: vi.fn(async () => null),
@@ -578,12 +579,13 @@ describe('Wave 2 Batch 2B — Settings, Theme & Multi-Window Appearance', () => 
 
       // Switch settings to explicit light -> class is removed
       await act(async () => {
-        dbListener?.({
-          key: 'settings',
+        const nextPayload = {
+          key: 'settings' as const,
           value: createBaseSettings({
             interface: { ...DEFAULT_SETTINGS.interface, colorModePref: 'light', themeAccent: 'emerald' },
           }),
-        });
+        };
+        dbListeners.forEach((listener) => listener(nextPayload));
       });
       expect(document.documentElement.getAttribute('data-color-mode')).toBe('light');
       expect(document.documentElement.classList.contains('lm-focus-floating-dark')).toBe(false);

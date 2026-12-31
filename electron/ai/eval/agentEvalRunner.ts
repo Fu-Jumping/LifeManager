@@ -127,7 +127,11 @@ const seedTempNotes = (
   for (const [relativePath, content] of Object.entries(notes)) {
     const resolved = path.resolve(notesRoot, relativePath);
     const relativeCheck = path.relative(notesRoot, resolved);
-    if (relativeCheck.startsWith('..') || path.isAbsolute(relativeCheck)) {
+    if (
+      relativeCheck === '..'
+      || relativeCheck.startsWith(`..${path.sep}`)
+      || path.isAbsolute(relativeCheck)
+    ) {
       throw new Error(`Invalid seed note path outside temp root: ${relativePath}`);
     }
     mkdirSync(path.dirname(resolved), { recursive: true });

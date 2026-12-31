@@ -24,6 +24,7 @@ import {
   runWithMemoryConsolidationLock,
   type ConsolidateOfflineMemoriesInput,
 } from '../memory/sleepTimeConsolidator';
+import { isAttachedRefsBlockedByPermissions } from '../../../src/shared/ai/permissionGuards';
 import {
   formatProfileFieldLabel,
   formatVersionConflictMessage,
@@ -744,7 +745,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         };
       }
 
-      const dbData = deps.getSnapshot?.();
+      const snapshot = deps.getSnapshot?.();
+      const dbData = isAttachedRefsBlockedByPermissions(snapshot?.settings?.ai)
+        ? undefined
+        : snapshot;
       const commitments = listSoftCommitmentSummaries({
         memoryRepo: deps.memoryRepo,
         dbData,
@@ -811,13 +815,17 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!deps.memoryRepo) {
             return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
           }
+          const writeBlocked = checkMemoryWriteAllowed(deps, 'memory.forget', ctx);
+          if (writeBlocked) {
+            return writeBlocked;
+          }
           if (!memoryIdRes.ok) {
             return blockedOutcome('validation_error', memoryIdRes.error, true);
           }
           if (!reasonRes.ok) {
             return blockedOutcome('validation_error', reasonRes.error, true);
           }
-          return checkMemoryWriteAllowed(deps, 'memory.forget', ctx);
+          return null;
         },
         verifyResumeOcc: ({ storedExpectedVersions }) => verifyMemoryResumeOcc(storedExpectedVersions),
         prepare: async (approved) => {
@@ -1494,7 +1502,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                 if (blockedBeforeWrite) {
                   return blockedBeforeWrite;
                 }
-                const dbData: DBData = deps.getSnapshot?.() ?? {
+                const liveSnapshot = deps.getSnapshot?.();
+                const localRecordsBlocked = isAttachedRefsBlockedByPermissions(
+                  liveSnapshot?.settings?.ai,
+                );
+                const emptyDbData: DBData = {
                   tasks: [],
                   habits: [],
                   habitRecords: [],
@@ -1508,7 +1520,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   sleepRecords: [],
                   dietRecords: [],
                   waterRecords: [],
+                  ...(liveSnapshot?.settings ? { settings: liveSnapshot.settings } : {}),
                 };
+                const dbData: DBData = localRecordsBlocked
+                  ? emptyDbData
+                  : (liveSnapshot ?? emptyDbData);
 
                 const consolidateFn = deps.consolidateMemories ?? consolidateOfflineMemories;
                 const lockedRun = runWithMemoryConsolidationLock(() =>

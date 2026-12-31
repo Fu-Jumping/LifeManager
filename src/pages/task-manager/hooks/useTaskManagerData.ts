@@ -42,9 +42,7 @@ export function useTaskManagerData({
       }
       setTaskOccurrences(dbData.taskOccurrences || []);
       setProgressRecords(dbData.progressRecords || []);
-      if (dbData?.settings) {
-        setSettings(dbData.settings);
-      }
+      setSettings(dbData?.settings ?? null);
       hasLoadedOnceRef.current = true;
       setLoadError(false);
     } catch (error) {
@@ -91,7 +89,13 @@ export function useTaskManagerData({
       ) {
         fetchSeqRef.current += 1;
       }
-      if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
+      if (detail.key === 'settings') {
+        const nextSettings =
+          detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value)
+            ? (detail.value as AppSettings)
+            : null;
+        setSettings(nextSettings);
+      }
       if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
       if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
         setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);

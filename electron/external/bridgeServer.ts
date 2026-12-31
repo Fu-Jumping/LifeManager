@@ -1224,14 +1224,15 @@ function applyFocusLockCorsHeaders(
   };
 
   let stopped = false;
+  let stopEpoch = 0;
   let startingServer: http.Server | null = null;
   let startPromise: Promise<StartedBridgeInfo> | null = null;
   let abortPendingListen: (() => void) | null = null;
 
   return {
-    start: () => {
+    start: async () => {
       if (httpServer && boundPort !== null && startedAt !== null) {
-        return Promise.resolve({
+        return {
           port: boundPort,
           host: '127.0.0.1',
           baseUrl: `http://127.0.0.1:${boundPort}`,
@@ -1239,13 +1240,39 @@ function applyFocusLockCorsHeaders(
           discoveryPath,
           startedAt,
           mode,
-        });
+        };
       }
+
+      const callerEpoch = stopEpoch;
+
+      while (startPromise && stopped) {
+        await startPromise.catch(() => undefined);
+      }
+
+      if (stopEpoch !== callerEpoch) {
+        throw new Error('External bridge server stopped before startup finished.');
+      }
+
+      if (httpServer && boundPort !== null && startedAt !== null) {
+        return {
+          port: boundPort,
+          host: '127.0.0.1',
+          baseUrl: `http://127.0.0.1:${boundPort}`,
+          token: authManager.getMasterToken(),
+          discoveryPath,
+          startedAt,
+          mode,
+        };
+      }
+
       if (startPromise) {
         return startPromise;
       }
 
       stopped = false;
+      const myEpoch = callerEpoch;
+      const isAbortedByStop = () => stopped || myEpoch !== stopEpoch;
+
       const pendingStart = (async (): Promise<StartedBridgeInfo> => {
         const server = http.createServer((req, res) => {
           void handleRequest(req, res).catch((err: unknown) => {
@@ -1304,39 +1331,49 @@ function applyFocusLockCorsHeaders(
 
         const listenOnPort = (targetPort: number): Promise<void> =>
           new Promise<void>((resolve, reject) => {
-            if (stopped) {
+            if (isAbortedByStop()) {
               reject(new Error('External bridge server stopped before startup finished.'));
               return;
             }
             const swallowLateError = () => undefined;
-            const onError = (err: Error) => {
-              abortPendingListen = null;
+            function cleanup() {
+              if (abortPendingListen === abortThisListen) {
+                abortPendingListen = null;
+              }
+              server.off('error', onError);
               server.off('listening', onListening);
+              server.off('close', onClose);
+            }
+            function onError(err: Error) {
+              cleanup();
               reject(err);
-            };
-            const onListening = () => {
-              abortPendingListen = null;
-              server.off('error', onError);
+            }
+            function onListening() {
+              cleanup();
               resolve();
-            };
-            abortPendingListen = () => {
-              abortPendingListen = null;
-              server.off('listening', onListening);
-              server.off('error', onError);
+            }
+            function onClose() {
+              cleanup();
+              reject(new Error('External bridge server stopped before startup finished.'));
+            }
+            function abortThisListen() {
+              cleanup();
               server.once('error', swallowLateError);
               reject(new Error('External bridge server stopped before startup finished.'));
-            };
+            }
+            abortPendingListen = abortThisListen;
             server.once('error', onError);
             server.once('listening', onListening);
+            server.once('close', onClose);
             server.listen(targetPort, '127.0.0.1');
           });
 
+        let bound = false;
         try {
           let lastError: unknown;
-          let bound = false;
           for (const candidatePort of portsToTry) {
-            if (stopped) {
-              throw new Error('External bridge server stopped before startup finished.');
+            if (isAbortedByStop()) {
+              break;
             }
             try {
               await listenOnPort(candidatePort);
@@ -1344,8 +1381,8 @@ function applyFocusLockCorsHeaders(
               break;
             } catch (err) {
               lastError = err;
-              if (stopped) {
-                throw err;
+              if (isAbortedByStop()) {
+                break;
               }
               const code = (err as NodeJS.ErrnoException | undefined)?.code;
               if (candidatePort !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) {
@@ -1353,6 +1390,15 @@ function applyFocusLockCorsHeaders(
               }
               throw err;
             }
+          }
+          if (isAbortedByStop()) {
+            if (bound) {
+              await new Promise<void>((resolve) => {
+                server.closeAllConnections?.();
+                server.close(() => resolve());
+              });
+            }
+            throw new Error('External bridge server stopped before startup finished.');
           }
           if (!bound) {
             throw lastError ?? new Error('Failed to bind external bridge server port.');
@@ -1368,7 +1414,7 @@ function applyFocusLockCorsHeaders(
           startingServer = null;
         }
 
-        if (stopped) {
+        if (isAbortedByStop()) {
           await new Promise<void>((resolve) => {
             server.closeAllConnections?.();
             server.close(() => resolve());
@@ -1422,6 +1468,7 @@ function applyFocusLockCorsHeaders(
 
     stop: async () => {
       stopped = true;
+      stopEpoch += 1;
       const abortListen = abortPendingListen;
       abortPendingListen = null;
       abortListen?.();

@@ -36,7 +36,7 @@ describe('Batch 2G — Modern Web CSS, Focus Management & Accessibility', () => 
 
       expect(indexCss).not.toMatch(/svg:focus,\s*svg:focus-visible\s*\{[^}]*outline:\s*none\s*!important/s);
       expect(indexCss).toMatch(/\.recharts-wrapper[\s\S]*:focus:not\(:focus-visible\)/);
-      expect(indexCss).toMatch(/\.recharts-[\s\S]*:focus-visible\s*\{[^}]*var\(--lm-paper-accent\)/s);
+      expect(indexCss).toMatch(/\.recharts-[\s\S]*:focus-visible\s*\{[^}]*var\(--lm-paper-accent(?:-strong)?\)/s);
     });
   });
 

@@ -1025,4 +1025,135 @@ describe('focus commands', () => {
     expect(resolveFocusTaskTargetId('import:123', taskMap)).toBe('import:123');
     expect(resolveFocusTaskTargetId('import:123:2026-05-01', taskMap)).toBe('import:123');
   });
+
+  it('preserves baseline days on day-unit progress tasks, syncs currentCount on minute-unit progress tasks, and tombstones duplicate active habit records', async () => {
+    const dayBaselineTask: Task = {
+      id: 'task-day-base',
+      title: '30天英语打卡',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      dateMode: 'progress',
+      startDate: '2026-03-01',
+      progressConfig: { type: 'time', total: 30, unit: '天', currentCount: 5 },
+    } as Task;
+    const minuteProgressTask: Task = {
+      id: 'task-min',
+      title: '高数刷题120分钟',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 20,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      dateMode: 'progress',
+      startDate: '2026-03-01',
+      progressConfig: { type: 'time', total: 120, unit: '分钟', currentCount: 20 },
+    } as Task;
+    const timeHabit: Habit = {
+      id: 'habit-dup',
+      title: '阅读',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const snapshot: DBData = {
+      tasks: [dayBaselineTask, minuteProgressTask],
+      habits: [timeHabit],
+      habitRecords: [
+        {
+          id: 'hr-old',
+          habitId: 'habit-dup',
+          date: '2026-03-19',
+          value: 15,
+          completed: false,
+          createdAt: '2026-03-19T08:00:00.000Z',
+          updatedAt: '2026-03-19T08:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'hr-new',
+          habitId: 'habit-dup',
+          date: '2026-03-19',
+          value: 25,
+          completed: false,
+          createdAt: '2026-03-19T09:00:00.000Z',
+          updatedAt: '2026-03-19T09:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      focusLogs: [
+        {
+          id: 'focus-dup-habit',
+          date: '2026-03-19',
+          startTime: '09:00',
+          endTime: '09:25',
+          duration: 25,
+          tag: '阅读',
+          habitId: 'habit-dup',
+          createdAt: '2026-03-19T09:00:00.000Z',
+          updatedAt: '2026-03-19T09:25:00.000Z',
+        },
+      ],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [{ date: '2026-03-19', focusDuration: 25 }],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+
+    const deps = createBaseDeps(snapshot);
+    let seq = 0;
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => `r4-focus-${++seq}`,
+      now: () => '2026-03-19T12:00:00.000Z',
+    });
+
+    // 1. 天数型任务已有 5 天基线进度，新增 1 次专注应累加为 6 天而非清空成 1 天
+    await commands.addFocusSession({
+      date: '2026-03-19',
+      startTime: '10:00',
+      endTime: '10:30',
+      duration: 30,
+      tag: '英语专注',
+      taskId: 'task-day-base',
+    });
+    const tasksAfterDay = (deps.taskRepo.writeAll as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as Task[];
+    expect(tasksAfterDay.find((t) => t.id === 'task-day-base')?.progressConfig?.currentCount).toBe(6);
+
+    // 2. 分钟型时间进度任务应同步更新 timeSpent 与 progressConfig.currentCount
+    await commands.addFocusSession({
+      date: '2026-03-19',
+      startTime: '11:00',
+      endTime: '11:30',
+      duration: 30,
+      tag: '高数刷题',
+      taskId: 'task-min',
+    });
+    const tasksAfterMin = (deps.taskRepo.writeAll as ReturnType<typeof vi.fn>).mock.calls[1]?.[0] as Task[];
+    expect(tasksAfterMin.find((t) => t.id === 'task-min')).toMatchObject({
+      timeSpent: 50,
+      progressConfig: expect.objectContaining({ currentCount: 50 }),
+    });
+
+    // 3. 删除关联计时习惯的专注记录时，同日重复活跃 HabitRecord 须全部软删不留孤儿
+    await commands.deleteFocusSession('focus-dup-habit');
+    const writtenHabits = (deps.habitRepo.writeHabitRecords as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as HabitRecord[];
+    expect(writtenHabits.filter((r) => r.habitId === 'habit-dup' && r.date === '2026-03-19' && !r.deletedAt)).toHaveLength(0);
+  });
 });

@@ -900,5 +900,48 @@ describe('aiAgentBridge', () => {
         warnings: ['本地数据正在保存中，请稍后再试。'],
       });
     });
+
+    it('guards non-finite toolTrace durationMs in computeOffsetIso and trims runId when subscribing in resumeAgentRunThroughBridge', async () => {
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'u-nan-dur',
+        assistantMessageId: 'a-nan-dur',
+        userText: '测试 NaN 时长',
+        createdAt: NOW,
+        result: createBaseRunResult({
+          toolTrace: [
+            {
+              toolCallId: 'tc-nan',
+              toolName: 'tasks.list',
+              step: 0,
+              riskTier: 'read',
+              status: 'succeeded',
+              argumentSummary: '',
+              startedAt: NOW,
+              durationMs: Number.NaN,
+            },
+          ],
+        }),
+      });
+      const toolBlock = mapped.assistantMessage.blocks.find((b) => b.kind === 'tool-call');
+      expect(toolBlock?.kind).toBe('tool-call');
+      if (toolBlock?.kind === 'tool-call') {
+        expect(toolBlock.toolCalls[0]?.finishedAt).toBe(NOW);
+      }
+
+      const subscribedRunIds: string[] = [];
+      const aiStreamSubscribe = vi.fn((runId: string) => {
+        subscribedRunIds.push(runId);
+        return () => {};
+      });
+      const aiAgentResume = vi.fn().mockResolvedValue(createBaseRunResult({ runId: 'run-trimmed' }));
+      setMockElectronAPI({ aiStreamSubscribe, aiAgentResume });
+
+      await resumeAgentRunThroughBridge({
+        input: { runId: '  run-trimmed  ', providerPreset: 'openai' },
+        streamHandle: { isCancelled: () => false, onDelta: vi.fn() },
+      });
+      expect(subscribedRunIds).toEqual(['run-trimmed']);
+    });
   });
 });

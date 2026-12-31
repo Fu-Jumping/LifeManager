@@ -1179,4 +1179,105 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await waitFor(() => expect(nameInput.value).toBe('牛奶'));
     expect(screen.getByTestId('diet-type-chip-dinner')).toHaveClass('is-on');
   });
+
+  it('does not invoke stale onSaved or onFavoriteSaved after date switches mid-flight', async () => {
+    let resolveMealSave!: (val: { record: DietRecord; records: DietRecord[]; created: boolean }) => void;
+    saveDietRecordMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveMealSave = resolve;
+      }),
+    );
+
+    const onSaved = vi.fn();
+    const onFavoriteSaved = vi.fn();
+    const view = renderCard({
+      date: '2026-03-01',
+      onSaved,
+      onFavoriteSaved,
+    });
+
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '在途提交餐' } });
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch date while meal save is still in flight
+    view.rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard
+            date="2026-03-02"
+            onSaved={onSaved}
+            onFavoriteSaved={onFavoriteSaved}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await act(async () => {
+      resolveMealSave({
+        record: {
+          id: 'stale-meal-1',
+          date: '2026-03-01',
+          time: '12:00',
+          type: 'lunch',
+          name: '在途提交餐',
+          icons: [],
+          tags: [],
+          createdAt: '2026-03-01T12:00:00.000Z',
+          updatedAt: '2026-03-01T12:00:00.000Z',
+          deletedAt: null,
+        },
+        records: [],
+        created: true,
+      });
+      await Promise.resolve();
+    });
+    expect(onSaved).not.toHaveBeenCalled();
+
+    // Same session guard for handleSaveFavorite when date switches mid-flight
+    let resolveFavSave!: (val: { record: DietFavorite; records: DietFavorite[]; created: boolean }) => void;
+    saveDietFavoriteMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFavSave = resolve;
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '在途收藏菜' } });
+    fireEvent.click(screen.getByTestId('diet-save-fav'));
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledTimes(1);
+    });
+
+    view.rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard
+            date="2026-03-03"
+            onSaved={onSaved}
+            onFavoriteSaved={onFavoriteSaved}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await act(async () => {
+      resolveFavSave({
+        record: {
+          id: 'stale-fav-1',
+          name: '在途收藏菜',
+          icons: [],
+          tags: [],
+          createdAt: '2026-03-02T12:00:00.000Z',
+          updatedAt: '2026-03-02T12:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+        records: [],
+        created: true,
+      });
+      await Promise.resolve();
+    });
+    expect(onFavoriteSaved).not.toHaveBeenCalled();
+  });
 });

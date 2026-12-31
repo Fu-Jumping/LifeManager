@@ -177,4 +177,30 @@ describe('jsonRecovery', () => {
       content: '请参考：\n```ts\nconst x = 1;\n```',
     });
   });
+
+  it('recovers outer JSON behind stray prose { with >24 inner spans, avoids O(N^2) stack scans, and handles prose "[" and escaped quotes after placeholder quotes', () => {
+    const deepPayload = `说明 { 占位符未闭合，真实数据如下：${JSON.stringify({
+      tasks: Array.from({ length: 12 }, (_, idx) => ({ id: idx, tags: [] })),
+    })}`;
+    const recoveredObj = parseJsonObjectLenient(deepPayload) as { tasks: Array<{ id: number }> };
+    expect(recoveredObj.tasks).toHaveLength(12);
+    const recoveredAny = parseJsonLenient(deepPayload) as { tasks: Array<{ id: number }> };
+    expect(recoveredAny.tasks).toHaveLength(12);
+
+    const dosStart = performance.now();
+    expect(() =>
+      parseJsonObjectLenient(`x${'{'.repeat(20_000)}{"a":${'""'.repeat(15_000)}`),
+    ).toThrow();
+    expect(performance.now() - dosStart).toBeLessThan(250);
+
+    expect(parseJsonLenient('说明：不要输出 "[" 符号，结果：{"ok": true}')).toEqual({ ok: true });
+    expect(
+      parseJsonObjectLenient('说明：{例如 "未闭合}，真实输出：{"msg": "say \\"hi\\""}'),
+    ).toEqual({ msg: 'say "hi"' });
+
+    // Round 2 re-audit: valid JSON immediately preceded by ASCII quote must not be skipped
+    expect(parseJsonObjectLenient('输出："{"ok":true}"')).toEqual({ ok: true });
+    expect(parseJsonObjectLenient('请参考"{"title":"复盘"}"')).toEqual({ title: '复盘' });
+    expect(parseJsonLenient('json="["a","b"]"')).toEqual(['a', 'b']);
+  });
 });

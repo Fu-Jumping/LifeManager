@@ -401,7 +401,7 @@ export const getDB = async (): Promise<DBData> => {
     const [rawSnapshot, fetchedGenSnap] = await Promise.all([
       readRawDbSnapshot(),
       dbGetGenerationsFn
-        ? Promise.resolve(dbGetGenerationsFn()).catch(() => undefined)
+        ? Promise.resolve().then(() => dbGetGenerationsFn()).catch(() => undefined)
         : Promise.resolve(undefined),
     ]);
     genSnap = fetchedGenSnap;
@@ -535,7 +535,9 @@ export const getDB = async (): Promise<DBData> => {
         invalidateRawDbSnapshot();
         const [freshRaw, genSnap] = await Promise.all([
           window.electronAPI.dbRead(),
-          window.electronAPI.dbGetGenerations?.(),
+          window.electronAPI.dbGetGenerations
+            ? Promise.resolve().then(() => window.electronAPI.dbGetGenerations?.()).catch(() => undefined)
+            : Promise.resolve(undefined),
         ]);
         if (!freshRaw || typeof freshRaw !== 'object') {
           return undefined;

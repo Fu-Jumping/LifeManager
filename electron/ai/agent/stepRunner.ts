@@ -464,10 +464,10 @@ export const executeFastPathStep = async (params: {
       lengthTruncatedRetries += 1;
       if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
       fastMaxTokensOverride = THINKING_AGENT_STEP_MAX_TOKENS;
-      activeFastMessages = [
-        ...activeFastMessages,
-        { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION },
-      ];
+      activeFastMessages = appendUserPromptMerging(
+        activeFastMessages,
+        LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION,
+      );
       continue;
     }
 
@@ -923,6 +923,15 @@ export const executeAgentSteps = async (
     }
 
     const normalizedToolCalls = normalizeBatchToolCalls(stepResult.toolCalls, state.toolTrace, step);
+    if (
+      isLengthTruncatedFinishReason(stepResult.finishReason)
+      && normalizedToolCalls.some((call) => Boolean(call.parseError))
+    ) {
+      state.stepMaxTokensOverride = Math.max(
+        state.stepMaxTokensOverride ?? 0,
+        THINKING_AGENT_STEP_MAX_TOKENS,
+      );
+    }
     const assistantMessage: Extract<AgentMessage, { role: 'assistant' }> = {
       role: 'assistant',
       content: stepResult.text,

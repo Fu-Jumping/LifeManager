@@ -403,9 +403,23 @@ export const createWellnessCommands = (
     }
     const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
     const created = existingIndex < 0;
-    const nextRecords = created
+    const isActiveSave = !isSoftDeleted(normalizedRecord.deletedAt) && Boolean(normalizedRecord.date);
+    const mapped = created
       ? [...records, normalizedRecord]
       : records.map((item, index) => (index === existingIndex ? normalizedRecord : item));
+    const nextRecords = isActiveSave
+      ? mapped.map((item) => (
+          item.id !== normalizedRecord.id
+          && item.date === normalizedRecord.date
+          && !isSoftDeleted(item.deletedAt)
+            ? {
+                ...item,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              }
+            : item
+        ))
+      : mapped;
 
     await wellnessRepo.writeSleepRecords(nextRecords);
 
@@ -429,12 +443,17 @@ export const createWellnessCommands = (
     }
 
     const nextRecords = [...existingRecords];
+    const originallyDeletedIds = new Set(
+      existingRecords
+        .filter((item) => isSoftDeleted(item.deletedAt))
+        .map((item) => item.id),
+    );
     const savedRecords: SleepRecord[] = [];
     let mutated = false;
 
     recordsToSave.forEach((record) => {
       const byIdIndex = nextRecords.findIndex((item) => item.id === record.id);
-      if (byIdIndex >= 0 && isSoftDeleted(nextRecords[byIdIndex].deletedAt) && !isSoftDeleted(record.deletedAt)) {
+      if (byIdIndex >= 0 && originallyDeletedIds.has(record.id) && !isSoftDeleted(record.deletedAt)) {
         // 严禁通过批量保存复活并发软删除的睡眠记录。
         return;
       }
@@ -453,6 +472,33 @@ export const createWellnessCommands = (
         nextRecords.push(normalizedRecord);
       }
     });
+
+    // 与 saveSleepRecord 保持一致：写入活跃记录后退役同日其余活跃影子副本，防止后续删除/读取时复活旧副本。
+    if (mutated && savedRecords.length > 0) {
+      const winnerByDate = new Map<string, string>();
+      savedRecords.forEach((saved) => {
+        if (!isSoftDeleted(saved.deletedAt) && saved.date) {
+          winnerByDate.set(saved.date, saved.id);
+        }
+      });
+      if (winnerByDate.size > 0) {
+        for (let idx = 0; idx < nextRecords.length; idx += 1) {
+          const candidate = nextRecords[idx];
+          const winnerId = candidate.date ? winnerByDate.get(candidate.date) : undefined;
+          if (
+            winnerId
+            && candidate.id !== winnerId
+            && !isSoftDeleted(candidate.deletedAt)
+          ) {
+            nextRecords[idx] = {
+              ...candidate,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          }
+        }
+      }
+    }
 
     if (mutated) {
       await wellnessRepo.writeSleepRecords(nextRecords);
@@ -477,13 +523,37 @@ export const createWellnessCommands = (
       options,
     );
 
+    let finalRecords = nextRecords;
     if (savedRecords.length > 0) {
-      await wellnessRepo.writeSleepRecords(nextRecords);
+      const winnerByDate = new Map<string, string>();
+      savedRecords.forEach((saved) => {
+        if (!isSoftDeleted(saved.deletedAt) && saved.date) {
+          winnerByDate.set(saved.date, saved.id);
+        }
+      });
+      if (winnerByDate.size > 0) {
+        finalRecords = nextRecords.map((candidate) => {
+          const winnerId = candidate.date ? winnerByDate.get(candidate.date) : undefined;
+          if (
+            winnerId
+            && candidate.id !== winnerId
+            && !isSoftDeleted(candidate.deletedAt)
+          ) {
+            return {
+              ...candidate,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          }
+          return candidate;
+        });
+      }
+      await wellnessRepo.writeSleepRecords(finalRecords);
     }
 
     return {
       savedRecords,
-      records: nextRecords,
+      records: finalRecords,
       result,
     };
   });
@@ -535,23 +605,40 @@ export const createWellnessCommands = (
   ): Promise<SoftDeleteResult<SleepRecord>> => enqueueCollectionOp('sleepRecords', () =>
     runGuardedWellnessOp('sleepRecords', async (write) => {
       const records = await wellnessRepo.readSleepRecords();
+      const target = records.find((record) => record.id === recordId);
+      if (!target || isSoftDeleted(target.deletedAt)) {
+        return {
+          changed: false,
+          record: target,
+          records,
+        };
+      }
+
+      const targetDate = target.date;
       let changed = false;
       let updatedRecord: SleepRecord | undefined;
 
       const nextRecords = records.map((record) => {
-        if (record.id !== recordId) {
+        const isTarget = record.id === recordId;
+        const isShadowDuplicate = Boolean(targetDate) && record.date === targetDate && !isSoftDeleted(record.deletedAt);
+        if (!isTarget && !isShadowDuplicate) {
           return record;
         }
 
-        updatedRecord = isSoftDeleted(record.deletedAt)
+        const nextRecord = isSoftDeleted(record.deletedAt)
           ? record
           : {
               ...record,
               updatedAt: nowIso,
               deletedAt: nowIso,
             };
-        changed = !isSoftDeleted(record.deletedAt);
-        return updatedRecord;
+        if (!isSoftDeleted(record.deletedAt)) {
+          changed = true;
+        }
+        if (isTarget) {
+          updatedRecord = nextRecord;
+        }
+        return nextRecord;
       });
 
       if (changed) {

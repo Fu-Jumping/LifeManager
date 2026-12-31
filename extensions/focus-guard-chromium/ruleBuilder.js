@@ -13,8 +13,19 @@ const SITE_PATTERN_ILLEGAL_RE = /[|^*\s]/;
 const ASCII_PRINTABLE_RE = /^[\x21-\x7E]+$/;
 const DNR_RESERVED_RE = /[|^*]/;
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-const PORT_SUFFIX_RE = /^:\d{1,5}$/;
+const ALL_NUMERIC_HOST_RE = /^\d+(?:\.\d+)*$/;
+const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
 const LOCAL_ALLOW_FILTERS = ['||127.0.0.1^', '||localhost^', '||[::1]^'];
+export const DEFAULT_MAX_SESSION_RULES = 5000;
+export const DEFAULT_MAX_REGEX_RULES = 1000;
+
+const isValidPortSuffix = (portSuffix) => {
+  if (!portSuffix) return true;
+  const match = PORT_SUFFIX_RE.exec(portSuffix);
+  if (!match) return false;
+  const portNum = Number(match[1]);
+  return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
+};
 
 const hasControlChar = (value) => {
   for (let i = 0; i < value.length; i += 1) {
@@ -28,6 +39,14 @@ const hasControlChar = (value) => {
 
 const canonicalizePercentHex = (value) =>
   value.replace(/%[0-9a-fA-F]{2}/g, (match) => match.toUpperCase());
+
+const stripTrailingRootDot = (hostname) => {
+  const lower = hostname.toLowerCase();
+  if (lower.endsWith('.') && !lower.endsWith('..') && !lower.startsWith('[')) {
+    return lower.slice(0, -1);
+  }
+  return lower;
+};
 
 const stripLeadingWww = (hostname) => {
   const lower = hostname.toLowerCase();
@@ -44,7 +63,7 @@ const splitHostAndPort = (rawHost) => {
     if (closeIdx === -1) return null;
     const hostname = rawHost.slice(0, closeIdx + 1);
     const portSuffix = rawHost.slice(closeIdx + 1);
-    if (portSuffix && !PORT_SUFFIX_RE.test(portSuffix)) return null;
+    if (!isValidPortSuffix(portSuffix)) return null;
     return { hostname, portSuffix };
   }
   const colonIdx = rawHost.indexOf(':');
@@ -56,22 +75,47 @@ const splitHostAndPort = (rawHost) => {
   }
   const hostname = rawHost.slice(0, colonIdx);
   const portSuffix = rawHost.slice(colonIdx);
-  if (!PORT_SUFFIX_RE.test(portSuffix)) return null;
+  if (!isValidPortSuffix(portSuffix)) return null;
   return { hostname, portSuffix };
+};
+
+const isValidIpv4Literal = (hostname) => {
+  if (!IPV4_LITERAL_RE.test(hostname)) return false;
+  return hostname.split('.').every((part) => {
+    const num = Number(part);
+    return Number.isInteger(num) && num >= 0 && num <= 255 && String(num) === part;
+  });
+};
+
+const parseCanonicalIpv6Literal = (hostname) => {
+  if (!hostname.startsWith('[') || !hostname.endsWith(']') || hostname.length <= 2) {
+    return null;
+  }
+  try {
+    const parsed = new URL(`https://${hostname}`);
+    return parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
+      ? parsed.hostname
+      : null;
+  } catch {
+    return null;
+  }
 };
 
 const isAllowedSiteHostname = (hostname) => {
   if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
     return false;
   }
+  if (/[@\\/?#]/.test(hostname)) {
+    return false;
+  }
   if (hostname === 'localhost') {
     return true;
   }
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
-    return hostname.length > 2;
+    return parseCanonicalIpv6Literal(hostname) !== null;
   }
-  if (IPV4_LITERAL_RE.test(hostname)) {
-    return true;
+  if (IPV4_LITERAL_RE.test(hostname) || ALL_NUMERIC_HOST_RE.test(hostname)) {
+    return isValidIpv4Literal(hostname);
   }
   const labels = hostname.split('.');
   return labels.length >= 2 && labels.every((label) => label.length > 0);
@@ -102,7 +146,9 @@ const preprocessRawPattern = (raw) => {
   if (!hostParts) {
     return '';
   }
-  const hostname = stripLeadingWww(hostParts.hostname);
+  const rawHostname = stripLeadingWww(hostParts.hostname);
+  const canonicalIpv6 = rawHostname.startsWith('[') ? parseCanonicalIpv6Literal(rawHostname) : null;
+  const hostname = canonicalIpv6 ?? rawHostname;
   if (!isAllowedSiteHostname(hostname)) {
     return '';
   }
@@ -115,6 +161,20 @@ const preprocessRawPattern = (raw) => {
     return `${host}${cleanPath || '/'}${query}`;
   }
   return `${host}${cleanPath}`;
+};
+
+const extractExplicitPort = (normalizedPattern) => {
+  const authorityEnd = normalizedPattern.search(/[/?]/);
+  const authority = authorityEnd === -1 ? normalizedPattern : normalizedPattern.slice(0, authorityEnd);
+  if (authority.startsWith('[')) {
+    const closeIdx = authority.indexOf(']');
+    if (closeIdx === -1) return '';
+    const suffix = authority.slice(closeIdx + 1);
+    return suffix.startsWith(':') ? suffix.slice(1) : '';
+  }
+  const colonIdx = authority.lastIndexOf(':');
+  if (colonIdx === -1) return '';
+  return authority.slice(colonIdx + 1);
 };
 
 export const parsePattern = (raw) => {
@@ -137,13 +197,16 @@ export const parsePattern = (raw) => {
     return null;
   }
 
-  const port = parsed.port || '';
+  // WHATWG URL 会剥离 https 默认端口 443：port 保留显式 443 供 JS 精确匹配，
+  // DNR urlFilter 仍保持省略默认 443（浏览器网络请求规范化 URL 不含 :443）避免误伤例外放行。
+  const dnrPort = parsed.port || '';
+  const port = dnrPort || extractExplicitPort(preprocessed);
   const query = canonicalizePercentHex(parsed.search === '?' ? '' : parsed.search);
   const rawPathname = canonicalizePercentHex(parsed.pathname);
   const strippedPath = rawPathname.replace(/\/+$/, '');
   const pathPrefix = query ? (strippedPath || '/') : strippedPath;
 
-  const normalized = `${host}${port ? `:${port}` : ''}${pathPrefix}${query}`;
+  const normalized = `${host}${dnrPort ? `:${dnrPort}` : ''}${pathPrefix}${query}`;
   if (!ASCII_PRINTABLE_RE.test(normalized) || DNR_RESERVED_RE.test(normalized)) {
     return null;
   }
@@ -247,7 +310,7 @@ export const doesUrlMatchPattern = (rawUrl, rawPattern) => {
     return false;
   }
 
-  const targetHost = stripLeadingWww(parsedUrl.hostname);
+  const targetHost = stripLeadingWww(stripTrailingRootDot(parsedUrl.hostname));
   if (!matchesHost(targetHost, parsedRule.host)) {
     return false;
   }
@@ -275,7 +338,7 @@ export const evaluateUrlAgainstLockState = (rawUrl, state) => {
     return { blocked: false };
   }
 
-  const hostLower = parsedUrl.hostname.toLowerCase();
+  const hostLower = stripTrailingRootDot(parsedUrl.hostname);
   if (
     hostLower === 'localhost'
     || hostLower === '127.0.0.1'
@@ -341,13 +404,88 @@ const extractCountdownParams = (state) => {
   if (typeof state?.displayTime === 'string' && state.displayTime.trim()) {
     params.displayTime = state.displayTime.trim();
   }
+  if (typeof state?.focusMode === 'string' && state.focusMode.trim()) {
+    params.focusMode = state.focusMode.trim();
+  }
+  if (typeof state?.focusStatus === 'string' && state.focusStatus.trim()) {
+    params.focusStatus = state.focusStatus.trim();
+  }
   return params;
 };
 
-export const buildSessionRules = (state, blockedPageUrl) => {
+const escapeRegexLiteral = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 为显式默认端口（:443 / :80）构造纯 ASCII 的 RE2 兼容 regexFilter：
+ * 浏览器网络请求会剥离默认端口（https://example.com/ 与 http://example.com/），
+ * 若直接退化为 ||example.com^ 会误伤其他端口（如 :8080 / :80），而 ||example.com:80^ 又无法命中规范化 HTTP 请求。
+ */
+const buildDefaultPortRegexFilter = (parsed) => {
+  const isIpLiteral = IPV4_LITERAL_RE.test(parsed.host) || parsed.host.startsWith('[');
+  const escapedHost = escapeRegexLiteral(parsed.host);
+  const hostExpr = isIpLiteral ? escapedHost : `(?:[^/?#@:]+\\.)?${escapedHost}\\.?`;
+  const authorityExpr = parsed.port === '443'
+    ? `^(?:https://${hostExpr}(?::443)?|http://${hostExpr}:443)`
+    : `^(?:http://${hostExpr}(?::80)?|https://${hostExpr}:80)`;
+
+  let pathAndQueryExpr;
+  if (parsed.query) {
+    const escapedPath = escapeRegexLiteral(parsed.pathPrefix || '/');
+    const pathExpr = parsed.pathPrefix === '/' ? '/+' : `${escapedPath}/*`;
+    pathAndQueryExpr = `${pathExpr}${escapeRegexLiteral(parsed.query)}(?:[&#]|$)`;
+  } else if (parsed.pathPrefix) {
+    pathAndQueryExpr = `${escapeRegexLiteral(parsed.pathPrefix)}(?:[/?#]|$)`;
+  } else {
+    pathAndQueryExpr = '(?:[/?#]|$)';
+  }
+
+  const regexFilter = `${authorityExpr}${pathAndQueryExpr}`;
+  if (!ASCII_PRINTABLE_RE.test(regexFilter)) {
+    return null;
+  }
+  return regexFilter;
+};
+
+const buildDnrRuleCondition = (parsed) => {
+  if (parsed.port === '443' || parsed.port === '80') {
+    const regexFilter = buildDefaultPortRegexFilter(parsed);
+    if (!regexFilter) return null;
+    return {
+      regexFilter,
+      isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
+      resourceTypes: ['main_frame'],
+    };
+  }
+  const urlFilter = `||${parsed.normalized}^`;
+  if (!ASCII_PRINTABLE_RE.test(urlFilter)) {
+    return null;
+  }
+  return {
+    urlFilter,
+    isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
+    resourceTypes: ['main_frame'],
+  };
+};
+
+const normalizeRuleLimit = (value, fallback) => (
+  typeof value === 'number' && Number.isFinite(value) && value >= 1
+    ? Math.floor(value)
+    : fallback
+);
+
+const getConditionDedupKey = (condition) => (
+  condition.regexFilter
+    ? `re:${condition.isUrlFilterCaseSensitive ? '1' : '0'}:${condition.regexFilter}`
+    : `uf:${condition.isUrlFilterCaseSensitive ? '1' : '0'}:${condition.urlFilter}`
+);
+
+export const buildSessionRules = (state, blockedPageUrl, options = {}) => {
   if (!state || !state.enforcing || state.mode === 'off') {
     return [];
   }
+
+  const maxSessionRules = normalizeRuleLimit(options.maxSessionRules, DEFAULT_MAX_SESSION_RULES);
+  const maxRegexRules = normalizeRuleLimit(options.maxRegexRules, DEFAULT_MAX_REGEX_RULES);
 
   const listMode = state.siteListMode === 'whitelist' ? 'whitelist' : 'blacklist';
   const enabledRules = Array.isArray(state.siteRules)
@@ -370,15 +508,33 @@ export const buildSessionRules = (state, blockedPageUrl) => {
 
   const rules = [];
   let nextId = 1;
+  let regexRuleCount = 0;
   const focusLabel = typeof state.focusLabel === 'string' && state.focusLabel.trim()
     ? state.focusLabel.trim()
     : '专注进行中';
   const countdownParams = extractCountdownParams(state);
 
-  // 1. 本地开发服务与主软件桥接地址永久放行（带 `^` 边界符，防止 localhost.evil.com 绕过）
-  for (const localFilter of LOCAL_ALLOW_FILTERS) {
+  const tryPushRule = (ruleWithoutId, reserveSlots = 0) => {
+    if (rules.length + 1 + reserveSlots > maxSessionRules) {
+      return false;
+    }
+    const isRegex = Boolean(ruleWithoutId.condition?.regexFilter);
+    if (isRegex && regexRuleCount + 1 > maxRegexRules) {
+      return false;
+    }
     rules.push({
       id: nextId++,
+      ...ruleWithoutId,
+    });
+    if (isRegex) {
+      regexRuleCount += 1;
+    }
+    return true;
+  };
+
+  // 1. 本地开发服务与主软件桥接地址永久放行（带 `^` 边界符，防止 localhost.evil.com 绕过）
+  for (const localFilter of LOCAL_ALLOW_FILTERS) {
+    tryPushRule({
       priority: 100,
       action: { type: 'allow' },
       condition: {
@@ -393,28 +549,42 @@ export const buildSessionRules = (state, blockedPageUrl) => {
   // 注意：Chrome MV3 DNR urlFilter 按字面子串匹配，对带多个查询参数的网址存在参数顺序敏感限制
   // （例如 ?a=1&v=AbCdEf 与 ?v=AbCdEf&a=1）；重排参数后的精确放行/拦截由 background.js 依赖
   // evaluateUrlAgainstLockState（基于 URLSearchParams 忽略参数顺序）扫描标签页与 SPA 路由兜底完成。
+  const seenExceptionKeys = new Set();
+  let droppedAllowRule = false;
+  const whitelistReserve = listMode === 'whitelist' ? 1 : 0;
+
   for (const { parsed } of enabledExceptions) {
-    const urlFilter = `||${parsed.normalized}^`;
-    rules.push({
-      id: nextId++,
-      priority: 50,
-      action: { type: 'allow' },
-      condition: {
-        urlFilter,
-        isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
-        resourceTypes: ['main_frame'],
+    const condition = buildDnrRuleCondition(parsed);
+    if (!condition) continue;
+    const dedupKey = getConditionDedupKey(condition);
+    if (seenExceptionKeys.has(dedupKey)) continue;
+    seenExceptionKeys.add(dedupKey);
+    const pushed = tryPushRule(
+      {
+        priority: 50,
+        action: { type: 'allow' },
+        condition,
       },
-    });
+      whitelistReserve,
+    );
+    if (!pushed) {
+      droppedAllowRule = true;
+    }
   }
+
+  const seenSiteKeys = new Set();
 
   if (listMode === 'blacklist') {
     for (const { item, parsed } of enabledRules) {
-      const urlFilter = `||${parsed.normalized}^`;
+      const condition = buildDnrRuleCondition(parsed);
+      if (!condition) continue;
+      const dedupKey = getConditionDedupKey(condition);
+      if (seenSiteKeys.has(dedupKey)) continue;
+      seenSiteKeys.add(dedupKey);
       const displayRule = (typeof item.label === 'string' && item.label.trim())
         || (typeof item.pattern === 'string' && item.pattern.trim())
         || parsed.normalized;
-      rules.push({
-        id: nextId++,
+      tryPushRule({
         priority: 10,
         action: {
           type: 'redirect',
@@ -427,11 +597,7 @@ export const buildSessionRules = (state, blockedPageUrl) => {
             }),
           },
         },
-        condition: {
-          urlFilter,
-          isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
-          resourceTypes: ['main_frame'],
-        },
+        condition,
       });
     }
     return rules;
@@ -439,38 +605,46 @@ export const buildSessionRules = (state, blockedPageUrl) => {
 
   // 白名单模式：放行名单内站点 + 其余 http/https 主文档页面重定向到专注提示页
   for (const { parsed } of enabledRules) {
-    const urlFilter = `||${parsed.normalized}^`;
-    rules.push({
-      id: nextId++,
-      priority: 20,
-      action: { type: 'allow' },
+    const condition = buildDnrRuleCondition(parsed);
+    if (!condition) continue;
+    const dedupKey = getConditionDedupKey(condition);
+    if (seenSiteKeys.has(dedupKey)) continue;
+    seenSiteKeys.add(dedupKey);
+    const pushed = tryPushRule(
+      {
+        priority: 20,
+        action: { type: 'allow' },
+        condition,
+      },
+      whitelistReserve,
+    );
+    if (!pushed) {
+      droppedAllowRule = true;
+    }
+  }
+
+  // 白名单防误锁安全阀：若因超出 Chrome DNR 会话规则或正则规则上限而被迫截断了任一条放行规则，
+  // 绝不下发全站兜底重定向，避免把原本在白名单/学习例外内的站点误锁（由标签页评估兜底）。
+  if (!droppedAllowRule) {
+    tryPushRule({
+      priority: 1,
+      action: {
+        type: 'redirect',
+        redirect: {
+          url: buildBlockedPageUrl(blockedPageUrl, {
+            mode: 'whitelist',
+            label: focusLabel,
+            ...countdownParams,
+          }),
+        },
+      },
       condition: {
-        urlFilter,
-        isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
+        urlFilter: '|http',
+        isUrlFilterCaseSensitive: false,
         resourceTypes: ['main_frame'],
       },
     });
   }
-
-  rules.push({
-    id: nextId++,
-    priority: 1,
-    action: {
-      type: 'redirect',
-      redirect: {
-        url: buildBlockedPageUrl(blockedPageUrl, {
-          mode: 'whitelist',
-          label: focusLabel,
-          ...countdownParams,
-        }),
-      },
-    },
-    condition: {
-      urlFilter: '|http',
-      isUrlFilterCaseSensitive: false,
-      resourceTypes: ['main_frame'],
-    },
-  });
 
   return rules;
 };

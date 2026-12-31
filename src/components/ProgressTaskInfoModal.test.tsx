@@ -625,4 +625,85 @@ describe('ProgressTaskInfoModal', () => {
       vi.useRealTimers();
     }
   });
+
+  it('allows decreasing ahead-of-logical-date day projects and blocks future-start count/time projects with clear feedback', async () => {
+    const aheadDayTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-day-ahead',
+      startDate: '2026-05-09',
+      progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 5 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+    (window as any).__test_db__.tasks = [aheadDayTask];
+    const onChanged = vi.fn();
+
+    const { rerender } = render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={aheadDayTask}
+          todayDate="2026-05-10"
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+
+    // maxDays = 2, currentBase = 5 -> decreasing from 5 to 4 must succeed
+    fireEvent.click(screen.getByRole('button', { name: '减少项目进度' }));
+    await waitFor(() => {
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+    expect((window as any).__test_db__.tasks[0].progressConfig.currentCount).toBe(4);
+
+    // Future-start count project disables + with 项目尚未开始 tooltip
+    const futureCountTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-future-count',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+      projectMeta: { kind: 'continuous', status: 'not_started' },
+    };
+    rerender(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={futureCountTask}
+          todayDate="2026-05-10"
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+    const plusBtn = screen.getByRole('button', { name: '增加项目进度' });
+    expect(plusBtn).toBeDisabled();
+    expect(plusBtn).toHaveAttribute('title', '项目尚未开始');
+
+    // Future-start time project disables supplement trigger with 项目尚未开始 tooltip
+    const futureTimeTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-future-time',
+      startDate: '2026-06-01',
+      timeSpent: 0,
+      progressConfig: { type: 'time', total: 10, unit: '小时', currentCount: 0 },
+      projectMeta: { kind: 'continuous', status: 'not_started' },
+    };
+    rerender(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={futureTimeTask}
+          todayDate="2026-05-10"
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+    const suppBtn = screen.getByTestId('project-detail-supplement-trigger');
+    expect(suppBtn).toBeDisabled();
+    expect(suppBtn).toHaveAttribute('title', '项目尚未开始');
+  });
 });

@@ -338,6 +338,7 @@ describe('Statistics custom export', () => {
         expect(capturedWeeklyProps.at(-1)).toEqual(
           expect.objectContaining({
             dayStartHour: 4,
+            logicalToday: '2026-04-12',
             sleepStats: expect.objectContaining({
               avgDuration: 450,
               avgQuality: 4,
@@ -839,6 +840,7 @@ describe('Statistics custom export', () => {
           expect(capturedWeeklyProps.length).toBeGreaterThan(0);
         });
 
+        expect(capturedWeeklyProps.at(-1)?.logicalToday).toBe('2026-04-13');
         expect(capturedWeeklyProps.at(-1)!.aiReflection).toEqual({
           observations: [
             {
@@ -855,6 +857,173 @@ describe('Statistics custom export', () => {
           windowEnd: '2026-04-12',
           isExactMatch: true,
         });
+      } finally {
+        getDbSpy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('includes manual minute progressRecords alongside focusLogs in time-project sparklines without double-counting focus source', async () => {
+    const RealDate = Date;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new RealDate(2026, 3, 12, 12, 0, 0));
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      baseDb.tasks = [
+        {
+          id: 'proj-time-mix',
+          title: '算法专项',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'progress',
+          startDate: '2026-04-01',
+          progressConfig: { type: 'time', total: 10, currentCount: 2, unit: '小时' },
+          projectMeta: { kind: 'continuous', status: 'in_progress' },
+          timeSpent: 90,
+          createdAt: '2026-04-01T08:00:00.000Z',
+          updatedAt: '2026-04-07T08:00:00.000Z',
+        },
+      ];
+      baseDb.focusLogs = [
+        {
+          id: 'fl-1',
+          taskId: 'proj-time-mix',
+          date: '2026-04-06',
+          startTime: '09:00',
+          endTime: '09:45',
+          duration: 45,
+          tag: '学习',
+          createdAt: '2026-04-06T09:45:00.000Z',
+          updatedAt: '2026-04-06T09:45:00.000Z',
+        },
+      ];
+      baseDb.progressRecords = [
+        {
+          id: 'pr-focus-dup',
+          taskId: 'proj-time-mix',
+          date: '2026-04-06',
+          unitType: 'minute',
+          delta: 45,
+          source: 'focus',
+          createdAt: '2026-04-06T09:45:00.000Z',
+          updatedAt: '2026-04-06T09:45:00.000Z',
+        },
+        {
+          id: 'pr-manual-add',
+          taskId: 'proj-time-mix',
+          date: '2026-04-06',
+          unitType: 'minute',
+          delta: 15,
+          source: 'manual',
+          createdAt: '2026-04-06T10:00:00.000Z',
+          updatedAt: '2026-04-06T10:00:00.000Z',
+        },
+        {
+          id: 'pr-manual-only',
+          taskId: 'proj-time-mix',
+          date: '2026-04-07',
+          unitType: 'minute',
+          delta: 30,
+          source: 'manual',
+          createdAt: '2026-04-07T10:00:00.000Z',
+          updatedAt: '2026-04-07T10:00:00.000Z',
+        },
+        {
+          id: 'pr-deleted',
+          taskId: 'proj-time-mix',
+          date: '2026-04-08',
+          unitType: 'minute',
+          delta: 25,
+          source: 'manual',
+          createdAt: '2026-04-08T10:00:00.000Z',
+          updatedAt: '2026-04-08T10:00:00.000Z',
+          deletedAt: '2026-04-08T11:00:00.000Z',
+        },
+      ];
+
+      render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(capturedWeeklyProps.length).toBeGreaterThan(0);
+      });
+
+      const project = capturedWeeklyProps.at(-1)!.progressTasks.find(
+        (task: { id: string }) => task.id === 'proj-time-mix',
+      );
+      expect(project?.trend).toEqual([60, 30, 0, 0, 0, 0, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reloads data on weeklyReviews and dietFavorites DB_UPDATED_EVENT and aborts cleanly when unmounted mid-export', async () => {
+    const RealDate = Date;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new RealDate(2026, 3, 12, 12, 0, 0));
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      const getDbSpy = vi.spyOn(dbService, 'getDB').mockResolvedValue(baseDb);
+
+      let resolveCapture!: (value: string) => void;
+      captureElementToPngDataUrlMock.mockImplementationOnce(
+        () => new Promise<string>((resolve) => {
+          resolveCapture = resolve;
+        }),
+      );
+
+      try {
+        const view = render(
+          <App>
+            <Statistics />
+          </App>,
+        );
+
+        await waitFor(() => {
+          expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+        });
+        const initialCalls = getDbSpy.mock.calls.length;
+
+        window.dispatchEvent(new CustomEvent(dbService.DB_UPDATED_EVENT, { detail: { key: 'weeklyReviews' } }));
+        await waitFor(() => {
+          expect(getDbSpy.mock.calls.length).toBeGreaterThan(initialCalls);
+        });
+        const afterReviewCalls = getDbSpy.mock.calls.length;
+
+        window.dispatchEvent(new CustomEvent(dbService.DB_UPDATED_EVENT, { detail: { key: 'dietFavorites' } }));
+        await waitFor(() => {
+          expect(getDbSpy.mock.calls.length).toBeGreaterThan(afterReviewCalls);
+        });
+
+        fireEvent.click(screen.getByTestId('statistics-export-button'));
+        fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+        await waitFor(() => {
+          expect(captureElementToPngDataUrlMock).toHaveBeenCalledTimes(1);
+        });
+
+        view.unmount();
+        resolveCapture('data:image/png;base64,late');
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(runExportWithDefaultPathMock).not.toHaveBeenCalled();
       } finally {
         getDbSpy.mockRestore();
       }

@@ -49,6 +49,25 @@ interface QuickFormValues {
 
 type NumberFieldName = 'total' | 'step';
 
+const serializeQuickFormSnapshot = (
+  values: Partial<QuickFormValues>,
+  drafts?: Partial<Record<NumberFieldName, string>>,
+): string => JSON.stringify({
+  title: typeof values.title === 'string' ? values.title : '',
+  kind: values.kind ?? '计数推进',
+  unit: typeof values.unit === 'string' ? values.unit : '',
+  total: drafts?.total !== undefined
+    ? drafts.total
+    : (values.total !== undefined && values.total !== null ? String(values.total) : ''),
+  step: drafts?.step !== undefined
+    ? drafts.step
+    : (values.step !== undefined && values.step !== null ? String(values.step) : ''),
+  endDate: dayjs.isDayjs(values.endDate) && values.endDate.isValid()
+    ? values.endDate.format('YYYY-MM-DD')
+    : null,
+  color: typeof values.color === 'string' ? values.color : '',
+});
+
 const MIN_STEPPER_VALUE = 1;
 const MIN_HOUR_STEPPER_VALUE = fromMinutes(1, '小时');
 const STRICT_INTEGER_PATTERN = /^[+-]?\d+$/;
@@ -85,6 +104,7 @@ interface QuickEditStepperProps {
   max?: number;
   delta?: number;
   allowDecimal?: boolean;
+  disabled?: boolean;
   ariaLabel: string;
   onStepDelta: (name: NumberFieldName, delta: number, min: number, max: number) => void;
   onDraftChange: (name: NumberFieldName, nextDraft: string) => void;
@@ -99,6 +119,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
   max = MAX_SAFE_PROGRESS_VALUE,
   delta = 1,
   allowDecimal = false,
+  disabled = false,
   ariaLabel,
   onStepDelta,
   onDraftChange,
@@ -109,6 +130,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       type="button"
       className="pc-stepper__btn"
       aria-label={`减少${ariaLabel}`}
+      disabled={disabled}
       onClick={() => onStepDelta(name, -delta, min, max)}
     >
       <FigmaIcon name="minus" size={12} aria-hidden />
@@ -121,6 +143,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       step={allowDecimal ? 'any' : '1'}
       value={draft ?? (value !== undefined && value !== null ? String(value) : '')}
       aria-label={ariaLabel}
+      disabled={disabled}
       onChange={(event) => onDraftChange(name, event.target.value)}
       onBlur={() => onCommit(name, min, max)}
       onKeyDown={(event) => {
@@ -135,6 +158,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       type="button"
       className="pc-stepper__btn"
       aria-label={`增加${ariaLabel}`}
+      disabled={disabled}
       onClick={() => onStepDelta(name, delta, min, max)}
     >
       <FigmaIcon name="plus" size={12} aria-hidden />
@@ -166,6 +190,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const timeSpentConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
+  const initialFormSnapshotRef = useRef<string | null>(null);
   const [snapshotTask, setSnapshotTask] = useState<Task | null>(task ?? null);
   const [numberDrafts, setNumberDrafts] = useState<Partial<Record<NumberFieldName, string>>>({});
   const numberDraftsRef = useRef<Partial<Record<NumberFieldName, string>>>({});
@@ -209,7 +234,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           ? '天'
           : (config?.unit || '套');
       const fallbackStep = unit === '分钟' ? 30 : 1;
-      form.setFieldsValue({
+      const initialValues: QuickFormValues = {
         title: task.title,
         kind,
         unit,
@@ -217,11 +242,13 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         step: initialStepRef.current ?? fallbackStep,
         endDate: task.endDate ? dayjs(task.endDate) : undefined,
         color: task.color || PROJECT_SWATCH_COLORS[0].color,
-      });
+      };
+      form.setFieldsValue(initialValues);
+      initialFormSnapshotRef.current = serializeQuickFormSnapshot(initialValues);
       prevTimeUnitRef.current = normalizeTimeUnit(unit);
     } else {
       // 原型联动默认（原型行 33992-34000）：计数 → 套/1/10；先重置表单再显式清空标题等字段。
-      form.setFieldsValue({
+      const initialValues: QuickFormValues = {
         title: '',
         kind: '计数推进',
         unit: '套',
@@ -229,13 +256,16 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         step: 1,
         endDate: undefined,
         color: PROJECT_SWATCH_COLORS[0].color,
-      });
+      };
+      form.setFieldsValue(initialValues);
+      initialFormSnapshotRef.current = serializeQuickFormSnapshot(initialValues);
       prevTimeUnitRef.current = '分钟';
     }
   }, [form, open, task]);
 
   // 推进方式联动默认（原型行 33992-34000）。覆盖 Form.Item 注入 onChange 时需自行写回 kind 值。
   const handleKindChange = (kind: ProjectAdvanceKind) => {
+    formDirtyRef.current = true;
     numberDraftsRef.current = {};
     setNumberDrafts({});
     const defaults = kindDefaults(kind);
@@ -259,6 +289,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       form.setFieldValue('unit', nextUnit);
       return;
     }
+    formDirtyRef.current = true;
     const maxVal = getMaxStepperValue('时长累计', nextUnit);
     const rawTotal = Number(form.getFieldValue('total'));
     const rawStep = Number(form.getFieldValue('step'));
@@ -601,6 +632,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         }
         succeeded = true;
         formDirtyRef.current = false;
+        initialFormSnapshotRef.current = null;
         onSaved(clampedStep, result.task?.id);
       } else {
         const result = await saveProjectTaskModeUpdate({
@@ -632,6 +664,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         });
         succeeded = true;
         formDirtyRef.current = false;
+        initialFormSnapshotRef.current = null;
         onSaved(clampedStep, result.task?.id);
       }
     } catch (error) {
@@ -678,6 +711,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       timeSpentConfirmRef.current?.destroy();
       timeSpentConfirmRef.current = null;
       formDirtyRef.current = false;
+      initialFormSnapshotRef.current = null;
     }
   }, [open]);
 
@@ -688,9 +722,22 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     timeSpentConfirmRef.current = null;
   }, []);
 
+  const hasUnsavedChanges = () => {
+    if (!formDirtyRef.current) return false;
+    const initialSnapshot = initialFormSnapshotRef.current;
+    if (!initialSnapshot) return true;
+    const currentSnapshot = serializeQuickFormSnapshot(
+      form.getFieldsValue(true) as Partial<QuickFormValues>,
+      numberDraftsRef.current,
+    );
+    return currentSnapshot !== initialSnapshot;
+  };
+
   const confirmBeforeClose = () => {
     if (savingRef.current || deletingRef.current || timeSpentConfirmRef.current) return false;
-    if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
+    // AntD 6 中 form.setFieldsValue 初始化会标记 fieldsTouched，
+    // 因此不能依赖 form.isFieldsTouched()，改用显式修改标记与初始快照比对。
+    if (!hasUnsavedChanges()) return true;
     if (!discardConfirmRef.current) {
       discardConfirmRef.current = modal.confirm({
         title: '尚未保存修改，是否直接关闭？',
@@ -701,6 +748,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         onOk: () => {
           discardConfirmRef.current = null;
           formDirtyRef.current = false;
+          initialFormSnapshotRef.current = null;
           onClose();
         },
         onCancel: () => {
@@ -820,6 +868,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               max={maxStepperValue}
               delta={totalDec}
               allowDecimal={isHourUnit}
+              disabled={saving || deleting}
               ariaLabel="目标总量"
               onStepDelta={handleStepDelta}
               onDraftChange={handleDraftChange}
@@ -842,6 +891,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               max={maxStepperValue}
               delta={stepDec}
               allowDecimal={isHourUnit}
+              disabled={saving || deleting}
               ariaLabel="单步步长"
               onStepDelta={handleStepDelta}
               onDraftChange={handleDraftChange}

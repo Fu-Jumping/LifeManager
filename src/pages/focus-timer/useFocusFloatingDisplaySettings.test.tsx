@@ -395,4 +395,42 @@ describe('useFocusFloatingDisplaySettings', () => {
       height: 128,
     });
   });
+
+  it('does not let a delayed initial load overwrite a newer live broadcast received first', async () => {
+    const initialLoad = createDeferred<FocusFloatingDisplaySettings>();
+    const liveBroadcast = normalizeFocusFloatingDisplaySettings({
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    });
+    const staleInitial = normalizeFocusFloatingDisplaySettings({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+      focusFloatingGetDisplaySettings: vi.fn(() => initialLoad.promise),
+      focusFloatingSubscribeDisplaySettings: vi.fn((callback) => {
+        displayListener = callback;
+        return unsubscribe;
+      }),
+    };
+
+    const { result } = renderHook(() => useFocusFloatingDisplaySettings());
+
+    act(() => {
+      displayListener?.(liveBroadcast);
+    });
+    expect(result.current.displaySettings).toEqual(liveBroadcast);
+
+    await act(async () => {
+      initialLoad.resolve(staleInitial);
+      await initialLoad.promise;
+      await Promise.resolve();
+    });
+
+    expect(result.current.displaySettings).toEqual(liveBroadcast);
+  });
 });

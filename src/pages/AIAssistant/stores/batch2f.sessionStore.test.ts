@@ -205,7 +205,7 @@ describe('Batch 2F AUD-069 & AUD-117: useAIChatSessionStore rollback & draft per
     await waitFor(() => expect(result.current.activeSession?.id).toBe('session-1'));
 
     const setItemSpy = vi
-      .spyOn(window.localStorage, 'setItem')
+      .spyOn(Storage.prototype, 'setItem')
       .mockImplementation(() => {
         throw new DOMException('QuotaExceededError', 'QuotaExceededError');
       });
@@ -239,7 +239,7 @@ describe('Batch 2F AUD-069 & AUD-117: useAIChatSessionStore rollback & draft per
     });
 
     // Subsequent failure triggers error feedback again.
-    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('QuotaExceededError', 'QuotaExceededError');
     });
     act(() => {

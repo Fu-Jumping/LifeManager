@@ -11,7 +11,13 @@ import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { ensureSchema } from '../../storage/schema';
 import { executeAgentUndoToken } from './agentUndo';
 import { verifyExpectedVersions } from './hitlGate';
-import { classifyNotesFsError, createNotesTools, MAX_NOTE_FILE_BYTES, renameWithRetry } from './notesTools';
+import {
+  classifyNotesFsError,
+  createNotesTools,
+  isWithinResolvedRoot,
+  MAX_NOTE_FILE_BYTES,
+  renameWithRetry,
+} from './notesTools';
 import { executeNotesUndoToken } from './notesUndo';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
@@ -807,7 +813,9 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       expect(data.trashMethod).toBe('controlled_trash');
       expect(data.deletedNotePaths).toEqual(['archive/sub/beta.md']);
       expect(data.previousMetaDocs).toHaveProperty('archive/sub/beta.md');
-      expect(await fs.readFile(data.trashPath, 'utf8')).toBe('# Alpha\n初版内容');
+      expect(path.isAbsolute(data.trashPath)).toBe(false);
+      expect(data.trashPath).toMatch(/^\.lifemanager\/trash\/[^/]+\/archive\/sub\/beta\.md$/);
+      expect(await fs.readFile(path.join(rootDir, data.trashPath), 'utf8')).toBe('# Alpha\n初版内容');
     }
     await expect(fs.access(path.join(rootDir, 'archive', 'sub', 'beta.md'))).rejects.toThrow();
     expect(ftsRepo.searchNotes({ query: '初版内容' })).toEqual([]);
@@ -1965,5 +1973,114 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     } finally {
       manifestRenameSpy.mockRestore();
     }
+  });
+
+  it('passes Tier B OCC resume verification for case-only notes.rename and isolates onNotesMutated errors in notes.create_dir', async () => {
+    await fs.writeFile(path.join(rootDir, 'case-note.md'), '# 大小写测试', 'utf8');
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        onNotesMutated: () => {
+          throw new Error('watcher notification failed');
+        },
+      }),
+    );
+
+    const renameDraft = await bus.executeToolCall(
+      { id: 'tc-case-rename', name: 'notes.rename', args: { sourcePath: 'case-note.md', targetPath: 'Case-Note.md' } },
+      makeContext(),
+    );
+    expect(renameDraft.kind).toBe('needs_approval');
+
+    const renameResumed = await bus.executeToolCall(
+      { id: 'tc-case-rename', name: 'notes.rename', args: { sourcePath: 'case-note.md', targetPath: 'Case-Note.md' } },
+      makeContext({ approvedToolCallIds: new Set(['tc-case-rename']) }),
+    );
+    expect(renameResumed.kind).toBe('ok');
+    const entriesAfterRename = await fs.readdir(rootDir);
+    expect(entriesAfterRename).toContain('Case-Note.md');
+
+    const createDirRes = await bus.executeToolCall(
+      { id: 'tc-create-dir-notify', name: 'notes.create_dir', args: { relativePath: 'safe-folder' } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(createDirRes.kind).toBe('ok');
+    if (createDirRes.kind === 'ok') {
+      expect(createDirRes.undoToken).toBeTruthy();
+    }
+  });
+
+  it('catches NoteFileTooLargeError in notes.soft_delete verifyResumeOcc and allows ..-prefixed basenames inside root', async () => {
+    expect(isWithinResolvedRoot(path.join(rootDir, '..todo.md'), rootDir)).toBe(true);
+    expect(isWithinResolvedRoot(path.join(rootDir, '..', 'escape.md'), rootDir)).toBe(false);
+
+    const targetPath = path.join(rootDir, 'grow-before-delete.md');
+    await fs.writeFile(targetPath, '# 初始小文件', 'utf8');
+    const bus = createAgentToolRegistry(createNotesTools({ getNotesRoot: () => rootDir }));
+
+    const draft = await bus.executeToolCall(
+      { id: 'tc-del-large', name: 'notes.soft_delete', args: { relativePath: 'grow-before-delete.md' } },
+      makeContext(),
+    );
+    expect(draft.kind).toBe('needs_approval');
+    if (draft.kind !== 'needs_approval') {
+      throw new Error('expected needs_approval');
+    }
+
+    // Grow single file beyond MAX_NOTE_FILE_BYTES between pause and resume -> blocked cleanly without uncaught error
+    await fs.writeFile(targetPath, Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x61));
+
+    const resumed = await bus.executeToolCall(
+      { id: 'tc-del-large', name: 'notes.soft_delete', args: { relativePath: 'grow-before-delete.md' } },
+      makeContext({
+        approvedToolCallIds: new Set(['tc-del-large']),
+        expectedVersions: draft.draft.expectedVersions,
+        customOccToken: draft.draft.customOccToken,
+      }),
+    );
+    expect(resumed).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    // Directory soft_delete: adding a new >5MB file into an approved directory exercises computePathTreeFingerprint's NoteFileTooLargeError catch
+    const folderPath = path.join(rootDir, 'grow-dir-before-delete');
+    await fs.mkdir(folderPath, { recursive: true });
+    const dirDraft = await bus.executeToolCall(
+      { id: 'tc-del-large-dir', name: 'notes.soft_delete', args: { relativePath: 'grow-dir-before-delete' } },
+      makeContext(),
+    );
+    expect(dirDraft.kind).toBe('needs_approval');
+    if (dirDraft.kind !== 'needs_approval') {
+      throw new Error('expected needs_approval');
+    }
+    await fs.writeFile(path.join(folderPath, 'huge.md'), Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x61));
+    const dirResumed = await bus.executeToolCall(
+      { id: 'tc-del-large-dir', name: 'notes.soft_delete', args: { relativePath: 'grow-dir-before-delete' } },
+      makeContext({
+        approvedToolCallIds: new Set(['tc-del-large-dir']),
+        expectedVersions: dirDraft.draft.expectedVersions,
+        customOccToken: dirDraft.draft.customOccToken,
+      }),
+    );
+    expect(dirResumed).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+  });
+
+  it('handles case-insensitive root containment on macOS (darwin) and Windows in notesSecurity helpers', async () => {
+    const {
+      assertRealRelativePathSafe,
+      isWithinRealRoot,
+    } = await import('./notes/notesSecurity');
+
+    expect(isWithinRealRoot('/Users/Alice/Documents/Notes/daily.md', '/users/alice/documents/notes', 'darwin')).toBe(true);
+    expect(isWithinRealRoot('/Users/Alice/Documents/Notes/daily.md', '/users/alice/documents/notes', 'linux')).toBe(false);
+    expect(isWithinRealRoot('C:\\Users\\Alice\\Notes\\daily.md', 'c:\\users\\alice\\notes', 'win32')).toBe(true);
+
+    expect(
+      assertRealRelativePathSafe('/users/alice/documents/notes', '/Users/Alice/Documents/Notes/sub/a.md', 'darwin'),
+    ).toEqual({ ok: true });
+    expect(
+      assertRealRelativePathSafe('/users/alice/documents/notes', '/Users/Alice/Documents/Notes/.lifemanager/trash/a.md', 'darwin'),
+    ).toMatchObject({ ok: false });
+    expect(
+      assertRealRelativePathSafe('/users/alice/documents/notes', '/Users/Alice/Documents/Other/a.md', 'darwin'),
+    ).toMatchObject({ ok: false });
   });
 });

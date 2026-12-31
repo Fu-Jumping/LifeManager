@@ -5,6 +5,7 @@ import {
   DEFAULT_FOCUS_LOCK_SETTINGS,
   type FocusLockEarlyExitEntry,
   type FocusLockSettings,
+  type FocusLockSnapshot,
 } from '../../src/shared/focusLockTypes';
 import { createFocusLockCoordinator } from './coordinator';
 
@@ -528,5 +529,239 @@ describe('FocusLockCoordinator', () => {
     expect(unlocked.ok).toBe(true);
     expect(Array.from(entries[0]?.selectionLabel ?? '').length).toBe(80);
     coordinator.dispose();
+  });
+
+  it('invalidates active unlock challenge when entering break-paused so it cannot be replayed after re-locking', async () => {
+    let nowMs = 1_000_000;
+    let monoMs = 10_000;
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        pauseDuringBreak: true,
+        gracePeriodSeconds: 30,
+        emergencyUnlockMode: 'cooldown_reason',
+        cooldownSeconds: 60,
+        minReasonLength: 12,
+      }),
+      getFocusSnapshot: () => makeFocusSnap(),
+      now: () => nowMs,
+      monotonicNow: () => monoMs,
+    });
+
+    coordinator.armLock('offscreen');
+    monoMs += 35_000;
+    nowMs += 35_000;
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
+    const preBreakChallenge = coordinator.beginUnlockChallenge('cooldown_reason');
+    expect(preBreakChallenge).not.toBeNull();
+
+    // 进入番茄休息暂解：必须立即清空旧解锁挑战
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      statusLabel: '休息中',
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('break-paused');
+
+    // 5 分钟休息结束进入第 2 轮复锁：休息前签发的 challengeId 必须被拒绝
+    monoMs += 5 * 60_000;
+    nowMs += 5 * 60_000;
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      status: 'running',
+      statusLabel: '专注中',
+      cycle: {
+        phase: 'focus',
+        roundInSet: 2,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
+    const replayResult = await coordinator.requestEmergencyUnlock({
+      method: 'cooldown_reason',
+      challengeId: preBreakChallenge!.challengeId,
+      reason: '尝试复用休息前签发的冷静解锁凭证',
+    });
+    expect(replayResult.ok).toBe(false);
+    expect(coordinator.getSnapshot().enforcing).toBe(true);
+    coordinator.dispose();
+  });
+
+  it('rejects issuing unlock challenges during break-paused and invalidates grace-issued challenges upon entering locked', async () => {
+    let nowMs = 2_000_000;
+    let monoMs = 20_000;
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        pauseDuringBreak: true,
+        gracePeriodSeconds: 30,
+        emergencyUnlockMode: 'cooldown_reason',
+        cooldownSeconds: 60,
+        minReasonLength: 12,
+      }),
+      getFocusSnapshot: () => makeFocusSnap(),
+      now: () => nowMs,
+      monotonicNow: () => monoMs,
+    });
+
+    // 1. 反悔期内预签发的 cooldown_reason 挑战在进入 locked 后必须作废，不得绕过冷静期
+    coordinator.armLock('offscreen');
+    expect(coordinator.getSnapshot().phase).toBe('grace');
+    const preLockChallenge = coordinator.beginUnlockChallenge('cooldown_reason');
+    expect(preLockChallenge).not.toBeNull();
+
+    monoMs += 70_000;
+    nowMs += 70_000;
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
+    const graceReplay = await coordinator.requestEmergencyUnlock({
+      method: 'cooldown_reason',
+      challengeId: preLockChallenge!.challengeId,
+      reason: '尝试用反悔期预签发的凭证直接绕过冷静期',
+    });
+    expect(graceReplay.ok).toBe(false);
+    expect(coordinator.getSnapshot().enforcing).toBe(true);
+
+    // 2. 进入番茄休息暂解（break-paused）期间，禁止签发任何解锁挑战
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      statusLabel: '休息中',
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('break-paused');
+    expect(coordinator.beginUnlockChallenge('cooldown_reason')).toBeNull();
+    expect(coordinator.beginUnlockChallenge('hold_5s')).toBeNull();
+    expect(coordinator.beginUnlockChallenge('grace')).toBeNull();
+    coordinator.dispose();
+  });
+
+  it('starts directly in break-paused without enforcing flash when armed during a pomodoro break with pauseDuringBreak=true', () => {
+    const enforcingTransitions: Array<{ enforcing: boolean; phase: string }> = [];
+    const breakSnap = makeFocusSnap({
+      status: 'running',
+      statusLabel: '休息中',
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    });
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        pauseDuringBreak: true,
+        gracePeriodSeconds: 30,
+      }),
+      getFocusSnapshot: () => breakSnap,
+      onEnforcingChanged: (s) => enforcingTransitions.push({ enforcing: s.enforcing, phase: s.phase }),
+    });
+
+    const armed = coordinator.armLock('offscreen');
+    expect(armed.active).toBe(true);
+    expect(armed.phase).toBe('break-paused');
+    expect(armed.enforcing).toBe(false);
+    expect(enforcingTransitions.some((t) => t.enforcing)).toBe(false);
+
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      status: 'running',
+      statusLabel: '专注中',
+      cycle: {
+        phase: 'focus',
+        roundInSet: 2,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().enforcing).toBe(true);
+    coordinator.dispose();
+  });
+
+  it('tracks graceRemainingSeconds, ticks to expiry, and honors grace unlock during break-paused without flashing enforcing', async () => {
+    vi.useFakeTimers();
+    try {
+      let nowMs = 5_000_000;
+      let monoMs = 50_000;
+      const snapshots: FocusLockSnapshot[] = [];
+      const breakSnap = makeFocusSnap({
+        status: 'running',
+        statusLabel: '休息中',
+        cycle: {
+          phase: 'shortBreak',
+          roundInSet: 1,
+          setIndex: 1,
+          roundsPerSet: 4,
+          totalSets: 1,
+          completedFocusRounds: 1,
+          plannedFocusRounds: 4,
+        },
+      });
+      const coordinator = createFocusLockCoordinator({
+        getSettings: () => ({
+          ...DEFAULT_FOCUS_LOCK_SETTINGS,
+          pauseDuringBreak: true,
+          gracePeriodSeconds: 30,
+        }),
+        getFocusSnapshot: () => breakSnap,
+        onSnapshotChanged: (snap) => snapshots.push(snap),
+        now: () => nowMs,
+        monotonicNow: () => monoMs,
+        setInterval: global.setInterval,
+        clearInterval: global.clearInterval,
+      });
+
+      const armed = coordinator.armLock('offscreen');
+      expect(armed.phase).toBe('break-paused');
+      expect(armed.enforcing).toBe(false);
+      expect(armed.graceRemainingSeconds).toBe(30);
+
+      // 推进 10s：break-paused 期间倒计时正常递减且仍支持 grace 无责取消
+      nowMs += 10_000;
+      monoMs += 10_000;
+      vi.advanceTimersByTime(10_000);
+      expect(coordinator.getSnapshot().phase).toBe('break-paused');
+      expect(coordinator.getSnapshot().enforcing).toBe(false);
+      expect(coordinator.getSnapshot().graceRemainingSeconds).toBe(20);
+
+      // 再推进 20s 到期：停止倒计时并清零 graceRemainingSeconds，但仍保持 break-paused（不误切 locked）
+      nowMs += 20_000;
+      monoMs += 20_000;
+      vi.advanceTimersByTime(20_000);
+      expect(coordinator.getSnapshot().phase).toBe('break-paused');
+      expect(coordinator.getSnapshot().enforcing).toBe(false);
+      expect(coordinator.getSnapshot().graceRemainingSeconds).toBe(0);
+      expect(snapshots.some((s) => s.enforcing)).toBe(false);
+
+      const lateGrace = await coordinator.requestEmergencyUnlock({ method: 'grace' });
+      expect(lateGrace.ok).toBe(false);
+      coordinator.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

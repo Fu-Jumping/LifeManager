@@ -17,12 +17,15 @@ import {
   fetchWithPinnedDns,
   formatSafeErrorSnippet,
   isRedirectStatus,
-  readBoundedJson,
-  readBoundedText,
   resolveAndAssertSafeUrl,
+  resolveProxyConfigForUrl,
   type HostLookupFn,
   type ResolvedHostAddress,
 } from './networkSafety';
+import {
+  readBoundedJsonBody,
+  readBoundedTextWithAbort,
+} from './providers/httpTransport';
 
 const MAX_WEB_SEARCH_BYTES = 2 * 1024 * 1024;
 const MAX_RESULT_TITLE_CHARS = 200;
@@ -325,38 +328,67 @@ export const createAIWebSearchService = (
     }
 
     const endpoint = config.endpoint?.trim() || AI_WEB_SEARCH_DEFAULT_ENDPOINT;
-    let pinnedAddresses: readonly ResolvedHostAddress[] = [];
-    if (shouldRunDnsGuard) {
-      try {
-        pinnedAddresses = await resolveAndAssertSafeUrl(endpoint, {
-          mode: 'web-search',
-          lookupHost: deps.lookupHost,
-        });
-      } catch (error) {
-        return buildErrorSearchResult(
-          'error',
-          'forbidden',
-          false,
-          formatSafeErrorSnippet(
-            error instanceof Error ? error.message : '联网搜索地址不安全，已拦截请求。',
-            [apiKey],
-          ),
-        );
-      }
-      if (signal?.aborted) {
-        return buildCancelledSearchResult();
-      }
-    }
-
     const linked = createLinkedAbortSignal(createAbortSignal(15_000), signal);
     const serializedBody = JSON.stringify({
       api_key: apiKey,
       query,
       max_results: 5,
     });
-    const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
     let payload: unknown;
     try {
+      let pinnedAddresses: readonly ResolvedHostAddress[] = [];
+      if (shouldRunDnsGuard) {
+        try {
+          pinnedAddresses = await resolveAndAssertSafeUrl(endpoint, {
+            mode: 'web-search',
+            lookupHost: deps.lookupHost,
+            timeoutMs: 15_000,
+            signal: linked.signal,
+          });
+        } catch (error) {
+          if (isAIRunCancelledError(error, signal)) {
+            return buildCancelledSearchResult();
+          }
+          const isTimeout = error instanceof Error
+            && (error.name === 'TimeoutError' || error.name === 'AbortError' || error.message === 'timeout');
+          if (isTimeout) {
+            return buildErrorSearchResult(
+              'error',
+              'timeout',
+              true,
+              '联网搜索域名解析超时，请稍后重试。',
+            );
+          }
+          return buildErrorSearchResult(
+            'error',
+            'forbidden',
+            false,
+            formatSafeErrorSnippet(
+              error instanceof Error ? error.message : '联网搜索地址不安全，已拦截请求。',
+              [apiKey],
+            ),
+          );
+        }
+        if (signal?.aborted) {
+          return buildCancelledSearchResult();
+        }
+      }
+
+      let effectiveFetch = fetchImpl;
+      let usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
+      if (fetchImpl === globalThis.fetch) {
+        const proxyConfig = await resolveProxyConfigForUrl(endpoint, { signal: linked.signal });
+        if (signal?.aborted) {
+          return buildCancelledSearchResult();
+        }
+        if (proxyConfig.useProxy) {
+          usePinnedFetch = false;
+          if (proxyConfig.netFetch) {
+            effectiveFetch = proxyConfig.netFetch;
+          }
+        }
+      }
+
       const response = usePinnedFetch
         ? await fetchWithPinnedDns(
             endpoint,
@@ -370,7 +402,7 @@ export const createAIWebSearchService = (
             },
             pinnedAddresses,
           )
-        : await fetchImpl(endpoint, {
+        : await effectiveFetch(endpoint, {
             method: 'POST',
             redirect: 'manual',
             headers: {
@@ -396,11 +428,25 @@ export const createAIWebSearchService = (
       }
 
       if (!response.ok) {
-        const errorText = await readBoundedText(response, 64 * 1024).catch(() => '');
+        const errorText = await readBoundedTextWithAbort(response, 64 * 1024, {
+          signal: linked.signal,
+          externalSignal: signal,
+        }).catch((readErr) => {
+          if (
+            isAIRunCancelledError(readErr, signal)
+            || (readErr instanceof Error && readErr.message === 'timeout')
+          ) {
+            throw readErr;
+          }
+          return '';
+        });
         return mapWebSearchHttpStatusError(response.status, apiKey, errorText);
       }
 
-      payload = await readBoundedJson(response, MAX_WEB_SEARCH_BYTES);
+      payload = await readBoundedJsonBody(response, MAX_WEB_SEARCH_BYTES, {
+        signal: linked.signal,
+        externalSignal: signal,
+      });
       if (signal?.aborted) {
         return buildCancelledSearchResult();
       }

@@ -1736,5 +1736,101 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
       });
       pump.clearTimer();
     });
+
+    it('coerces non-string replace-final-reply payloads and flushes retained prior-step reasoning on step-scoped reset', () => {
+      const flushed: { snapshot: ReturnType<ReturnType<typeof createStreamDeltaPump>['getSnapshot']> | null } = {
+        snapshot: null,
+      };
+      const pump = createStreamDeltaPump({
+        shouldIgnore: () => false,
+        onFlush: (snapshot) => {
+          flushed.snapshot = snapshot;
+        },
+      });
+
+      const longReasoning = '前序步骤思考'.repeat(40);
+      pump.handleEvent({
+        runId: 'r-step-reset',
+        kind: 'reasoning-delta',
+        payload: longReasoning,
+        at: NOW,
+        stepIndex: 0,
+      });
+      pump.handleEvent({
+        runId: 'r-step-reset',
+        kind: 'reset',
+        payload: '',
+        at: NOW,
+        stepIndex: 1,
+      });
+      expect(flushed.snapshot?.thinking).toBe(longReasoning);
+
+      expect(() => {
+        pump.handleEvent({
+          runId: 'r-step-reset',
+          kind: 'replace-final-reply',
+          payload: null as unknown as string,
+          at: NOW,
+          stepIndex: 1,
+        });
+      }).not.toThrow();
+      expect(flushed.snapshot?.text).toBe('');
+      pump.clearTimer();
+    });
+  });
+
+  it('ignores clearContext completion if session switched via hydrate mid-flight', async () => {
+    let releaseClear: () => void = () => {};
+    const clearGate = new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    const sessionA = { ...session, id: 'session-clear-a' };
+    const sessionB = { ...session, id: 'session-clear-b', title: '新会话B' };
+    const msgA = {
+      id: 'msg-a1',
+      sessionId: sessionA.id,
+      role: 'user' as const,
+      createdAt: NOW,
+      status: 'complete' as const,
+      text: '会话A消息',
+      blocks: [{ kind: 'text' as const, text: '会话A消息' }],
+    };
+    const msgB = {
+      id: 'msg-b1',
+      sessionId: sessionB.id,
+      role: 'user' as const,
+      createdAt: NOW,
+      status: 'complete' as const,
+      text: '会话B消息',
+      blocks: [{ kind: 'text' as const, text: '会话B消息' }],
+    };
+    const { result } = renderHook(() => useAIChatController({
+      initialSession: sessionA,
+      initialMessages: [msgA],
+      runtimeSettings,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      streamingEnabled: false,
+      onSendMessage: vi.fn(),
+      onClearContext: vi.fn(async () => {
+        await clearGate;
+      }),
+    }));
+
+    let clearPromise: Promise<void> | null = null;
+    act(() => {
+      clearPromise = result.current.clearContext();
+    });
+
+    act(() => {
+      result.current.hydrate({ session: sessionB, messages: [msgB], executions: [] });
+    });
+
+    await act(async () => {
+      releaseClear();
+      await clearPromise;
+    });
+
+    expect(result.current.activeSession?.id).toBe(sessionB.id);
+    expect(result.current.messages[0]?.contextExcluded).not.toBe(true);
   });
 });

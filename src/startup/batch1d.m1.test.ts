@@ -124,4 +124,32 @@ describe('Batch 1D M1 — Chunk isolation, font subsetting, and offline HTML/fon
       expect(content, `${relPath} must not reference Google Sans Flex`).not.toContain('Google Sans Flex');
     }
   });
+
+  it('R4: keeps sync-figma-icons stripFillOpacity/iconEntries parity, multi-arch startup build checks, and safe release.yml packaging', () => {
+    const syncScript = readRepoFile('scripts/sync-figma-icons.mjs');
+    expect(syncScript).toContain('iconEntries.ts');
+    for (const iconName of [
+      'chevron-down',
+      'success',
+      'sparkle',
+      'calendar',
+      'clock',
+      'timer',
+      'repeat',
+      'utensils',
+      'calendar-week-illustration',
+      'weekly-summary-illustration',
+    ]) {
+      expect(syncScript).toMatch(new RegExp(`'${iconName}':\\s*\\{[^}]*stripFillOpacity:\\s*true`));
+    }
+
+    const verifyScript = readRepoFile('scripts/verify-startup-build.mjs');
+    expect(verifyScript).toContain('findUnpackedResourcesDirs');
+    expect(verifyScript).toContain('MAX_ASAR_HEADER_BYTES');
+
+    const releaseYml = readRepoFile('.github/workflows/release.yml');
+    const heapMatches = releaseYml.match(/NODE_OPTIONS:\s*'--max-old-space-size=4096'/g) ?? [];
+    expect(heapMatches).toHaveLength(2);
+    expect(releaseYml).toContain('shopt -s nullglob');
+  });
 });

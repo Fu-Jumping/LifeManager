@@ -19,6 +19,7 @@ import type { CommitSettingsOptions } from './useSettingsAutosave';
 interface UserOptionsFocusTabProps {
   settings: AppSettings;
   search: SettingsSearchMatchState;
+  resetSessionToken?: number;
   sectionRef?: (node: HTMLElement | null) => void;
   onCommit: (patch: AppSettingsPatch | null, options?: CommitSettingsOptions) => void;
 }
@@ -56,6 +57,7 @@ const WEEKLY_DAY_OPTIONS: ReadonlyArray<{ value: ReflectionScheduleWeekday; labe
 const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
   settings,
   search,
+  resetSessionToken,
   sectionRef,
   onCommit,
 }) => {
@@ -91,11 +93,9 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
     : '21:00';
   const [notifyTimeDraft, setNotifyTimeDraft] = React.useState(normalizedDailySummaryTime);
   const notifyTimeFocusedRef = React.useRef(false);
-  const notifyTimeDirtyRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!notifyTimeFocusedRef.current) {
-      notifyTimeDirtyRef.current = false;
       setNotifyTimeDraft(normalizedDailySummaryTime);
     }
   }, [normalizedDailySummaryTime]);
@@ -103,7 +103,6 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
   React.useEffect(() => {
     if (!dailySummaryNotify.enabled) {
       notifyTimeFocusedRef.current = false;
-      notifyTimeDirtyRef.current = false;
       setNotifyTimeDraft(normalizedDailySummaryTime);
     }
   }, [dailySummaryNotify.enabled, normalizedDailySummaryTime]);
@@ -337,6 +336,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
       <FocusLockSettingsGroup
         settings={settings}
         search={search}
+        resetSessionToken={resetSessionToken}
         onCommit={onCommit}
       />
 
@@ -362,7 +362,6 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                   }}
                   onChange={(event) => {
                     const nextTime = event.target.value;
-                    notifyTimeDirtyRef.current = true;
                     setNotifyTimeDraft(nextTime);
                     if (!TIME_HH_MM_RE.test(nextTime)) return;
                     onCommit({
@@ -371,13 +370,9 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                       },
                     }, { immediate: true });
                   }}
-                  onBlur={(event) => {
+                  onBlur={() => {
                     notifyTimeFocusedRef.current = false;
-                    const currentVal = event.currentTarget.value;
-                    if (!TIME_HH_MM_RE.test(currentVal) || !notifyTimeDirtyRef.current) {
-                      notifyTimeDirtyRef.current = false;
-                      setNotifyTimeDraft(normalizedDailySummaryTime);
-                    }
+                    setNotifyTimeDraft(normalizedDailySummaryTime);
                   }}
                 />
               ) : null}

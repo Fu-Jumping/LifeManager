@@ -1,9 +1,11 @@
 // @vitest-environment node
+import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createZipBuffer,
   DEFAULT_MAX_ZIP_ENTRIES,
@@ -446,6 +448,188 @@ describe('zipArchive', () => {
       const restoredBufStat = await fs.stat(extractedBufFile);
       expect(Math.abs(restoredStat.mtimeMs - fileMtime.getTime())).toBeLessThanOrEqual(2000);
       expect(Math.abs(restoredBufStat.mtimeMs - bufMtime.getTime())).toBeLessThanOrEqual(2000);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects same-size in-place file mutation during streaming useStored fallback instead of writing a mismatched CRC32', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-zip-stored-crc-'));
+    const sourceFile = path.join(dir, 'incompressible.bin');
+    const zipPath = path.join(dir, 'archive.zip');
+    const originalBytes = crypto.randomBytes(4096);
+    await fs.writeFile(sourceFile, originalBytes);
+
+    const origCreateReadStream = fsSync.createReadStream.bind(fsSync);
+    let sourceReadCount = 0;
+    const readStreamSpy = vi
+      .spyOn(fsSync, 'createReadStream')
+      .mockImplementation((targetPath, options) => {
+        if (path.resolve(String(targetPath)) === path.resolve(sourceFile)) {
+          sourceReadCount += 1;
+          if (sourceReadCount === 2) {
+            const mutated = Buffer.from(originalBytes);
+            mutated[0] ^= 0xff;
+            fsSync.writeFileSync(sourceFile, mutated);
+          }
+        }
+        return origCreateReadStream(targetPath, options);
+      });
+
+    try {
+      await expect(
+        writeZipFileFromEntries(zipPath, [{ name: 'notes/incompressible.bin', filePath: sourceFile }]),
+      ).rejects.toThrow(/File content changed while archiving ZIP entry/);
+      expect(sourceReadCount).toBe(2);
+      expect(fsSync.existsSync(zipPath)).toBe(false);
+    } finally {
+      readStreamSpy.mockRestore();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects crafted central directory size mismatches before allocating oversized buffers', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-zip-cd-bounds-'));
+    const buildBogusCdZip = (totalEntries: number, cdSize: number): Buffer => {
+      const buf = Buffer.alloc(cdSize + 22);
+      const eocdPos = cdSize;
+      buf.writeUInt32LE(0x06054b50, eocdPos);
+      buf.writeUInt16LE(0, eocdPos + 4);
+      buf.writeUInt16LE(0, eocdPos + 6);
+      buf.writeUInt16LE(totalEntries, eocdPos + 8);
+      buf.writeUInt16LE(totalEntries, eocdPos + 10);
+      buf.writeUInt32LE(cdSize, eocdPos + 12);
+      buf.writeUInt32LE(0, eocdPos + 16);
+      buf.writeUInt16LE(0, eocdPos + 20);
+      return buf;
+    };
+
+    try {
+      const zeroEntriesNonZeroCd = buildBogusCdZip(0, 64);
+      expect(() => readZipBuffer(zeroEntriesNonZeroCd)).toThrow(/non-empty central directory/i);
+      const zeroPath = path.join(dir, 'zero-nonzero.zip');
+      await fs.writeFile(zeroPath, zeroEntriesNonZeroCd);
+      await expect(readZipIndexFromFile(zeroPath)).rejects.toThrow(/non-empty central directory/i);
+
+      const tooSmallCd = buildBogusCdZip(1, 20);
+      expect(() => readZipBuffer(tooSmallCd)).toThrow(/smaller than minimum/i);
+      const smallPath = path.join(dir, 'too-small.zip');
+      await fs.writeFile(smallPath, tooSmallCd);
+      await expect(readZipIndexFromFile(smallPath)).rejects.toThrow(/smaller than minimum/i);
+
+      // 1 entry can never exceed 46 + 3 * 65535 = 196651 bytes in central directory
+      const inflatedCd = buildBogusCdZip(1, 250_000);
+      expect(() => readZipBuffer(inflatedCd)).toThrow(/exceeds plausible limit/i);
+      const inflatedPath = path.join(dir, 'inflated-cd.zip');
+      await fs.writeFile(inflatedPath, inflatedCd);
+      await expect(readZipIndexFromFile(inflatedPath)).rejects.toThrow(/exceeds plausible limit/i);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects file/directory path prefix collisions across create, write, read, and index while allowing normal directory entries', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-zip-path-conflict-'));
+    const buildRawMultiEntryZip = (items: ReadonlyArray<{ name: string; content: Buffer }>): Buffer => {
+      const localParts: Buffer[] = [];
+      const cdParts: Buffer[] = [];
+      let offset = 0;
+      for (const item of items) {
+        const nameBuf = Buffer.from(item.name, 'utf8');
+        const crc = zlib.crc32(item.content) >>> 0;
+        const local = Buffer.alloc(30 + nameBuf.length + item.content.length);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0x0800, 6);
+        local.writeUInt16LE(0, 8);
+        local.writeUInt32LE(crc, 14);
+        local.writeUInt32LE(item.content.length, 18);
+        local.writeUInt32LE(item.content.length, 22);
+        local.writeUInt16LE(nameBuf.length, 26);
+        local.writeUInt16LE(0, 28);
+        nameBuf.copy(local, 30);
+        item.content.copy(local, 30 + nameBuf.length);
+        localParts.push(local);
+
+        const cd = Buffer.alloc(46 + nameBuf.length);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE((3 << 8) | 20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt16LE(0x0800, 8);
+        cd.writeUInt16LE(0, 10);
+        cd.writeUInt32LE(crc, 16);
+        cd.writeUInt32LE(item.content.length, 20);
+        cd.writeUInt32LE(item.content.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        nameBuf.copy(cd, 46);
+        cdParts.push(cd);
+
+        offset += local.length;
+      }
+      const cdOffset = offset;
+      const cdBuf = Buffer.concat(cdParts);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(items.length, 8);
+      eocd.writeUInt16LE(items.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(cdOffset, 16);
+      return Buffer.concat([...localParts, cdBuf, eocd]);
+    };
+
+    try {
+      expect(() =>
+        createZipBuffer([
+          { name: 'notes/sub', data: Buffer.from('file') },
+          { name: 'notes/sub/doc.md', data: Buffer.from('nested') },
+        ]),
+      ).toThrow(/file\/directory path conflict/i);
+
+      expect(() =>
+        createZipBuffer([
+          { name: 'notes/sub/doc.md', data: Buffer.from('nested') },
+          { name: 'notes/SUB', data: Buffer.from('case conflict file') },
+        ]),
+      ).toThrow(/file\/directory path conflict/i);
+
+      await expect(
+        writeZipFileFromEntries(path.join(dir, 'conflict-write.zip'), [
+          { name: 'notes/sub', data: Buffer.from('file') },
+          { name: 'notes/sub/doc.md', data: Buffer.from('nested') },
+        ]),
+      ).rejects.toThrow(/file\/directory path conflict/i);
+
+      // Crafted archives with file + child file or directory entry + same-named file must be rejected on read/index
+      const rawFileVsChild = buildRawMultiEntryZip([
+        { name: 'notes/sub', content: Buffer.from('file') },
+        { name: 'notes/sub/doc.md', content: Buffer.from('nested') },
+      ]);
+      expect(() => readZipBuffer(rawFileVsChild)).toThrow(/file\/directory path conflict/i);
+      const fileVsChildPath = path.join(dir, 'raw-file-child.zip');
+      await fs.writeFile(fileVsChildPath, rawFileVsChild);
+      await expect(readZipIndexFromFile(fileVsChildPath)).rejects.toThrow(/file\/directory path conflict/i);
+
+      const rawDirVsFile = buildRawMultiEntryZip([
+        { name: 'notes/sub/', content: Buffer.alloc(0) },
+        { name: 'notes/SUB', content: Buffer.from('file') },
+      ]);
+      expect(() => readZipBuffer(rawDirVsFile)).toThrow(/file\/directory path conflict/i);
+      const dirVsFilePath = path.join(dir, 'raw-dir-file.zip');
+      await fs.writeFile(dirVsFilePath, rawDirVsFile);
+      await expect(readZipIndexFromFile(dirVsFilePath)).rejects.toThrow(/file\/directory path conflict/i);
+
+      // Normal explicit directory entry + child file remains valid
+      const rawValidWithDir = buildRawMultiEntryZip([
+        { name: 'notes/sub/', content: Buffer.alloc(0) },
+        { name: 'notes/sub/doc.md', content: Buffer.from('ok') },
+      ]);
+      const parsed = readZipBuffer(rawValidWithDir);
+      expect(parsed.get('notes/sub/doc.md')?.toString('utf8')).toBe('ok');
+      const validPath = path.join(dir, 'raw-valid-dir.zip');
+      await fs.writeFile(validPath, rawValidWithDir);
+      const indexed = await readZipIndexFromFile(validPath);
+      expect(indexed.entries.has('notes/sub/doc.md')).toBe(true);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

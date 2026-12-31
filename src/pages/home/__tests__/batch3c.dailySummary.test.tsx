@@ -235,6 +235,71 @@ describe('Batch 3C — Daily Summary & Home', () => {
       expect(texts[3]).toMatch(/^1\.\s/);
       expect(texts[4]).toMatch(/^2\.\s/);
     });
+
+    it('uses defined Paper tokens for hr, code, and table blocks in HomeJournalCard preview', () => {
+      render(
+        <HomeJournalCard
+          modalOpen
+          view={{
+            value: [
+              '---',
+              '```ts',
+              'const x = 1;',
+              '```',
+              '| 列1 | 列2 |',
+              '| --- | --- |',
+              '| 值1 | 值2 |',
+            ].join('\n'),
+            chars: 20,
+            updatedLabel: '10:00',
+          }}
+          onChange={() => undefined}
+          onExpand={() => undefined}
+          onExport={() => undefined}
+          onClear={() => undefined}
+          onTemplate={() => undefined}
+        />,
+      );
+
+      const preview = screen.getByTestId('home-journal-preview');
+      const hr = preview.querySelector('hr');
+      const pre = preview.querySelector('pre');
+      const th = preview.querySelector('th');
+      const td = preview.querySelector('td');
+      expect(hr?.getAttribute('style') ?? '').toContain('var(--lm-paper-line)');
+      expect(pre?.getAttribute('style') ?? '').toContain('var(--lm-paper-surface-subtle)');
+      expect(pre?.getAttribute('style') ?? '').toContain('var(--lm-paper-line)');
+      expect(th?.getAttribute('style') ?? '').toContain('var(--lm-paper-surface-subtle)');
+      expect(th?.getAttribute('style') ?? '').toContain('var(--lm-paper-line)');
+      expect(td?.getAttribute('style') ?? '').toContain('var(--lm-paper-line)');
+      expect(preview.innerHTML).not.toContain('--lm-paper-line-soft');
+      expect(preview.innerHTML).not.toContain('--lm-paper-inset-bg');
+    });
+
+    it('counts visible Markdown characters consistently inside expanded HomeJournalModal', async () => {
+      dbState.current = createEmptyDb({
+        journals: {
+          [ANCHOR_DATE]: {
+            date: ANCHOR_DATE,
+            lifeLog: '**加粗**',
+            updatedAt: '2026-12-26T09:00:00.000Z',
+          },
+        },
+      });
+
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      const expandBtn = await screen.findByTestId('home-journal-expand');
+      fireEvent.click(expandBtn);
+
+      const modal = await screen.findByTestId('home-journal-modal');
+      expect(modal).toHaveTextContent('2 字');
+      expect(modal).not.toHaveTextContent('6 字');
+    });
   });
 
   describe('AUD-235: formatHomeClock validation & buildHomeSummaryModel invalid currentDate guard', () => {
@@ -320,6 +385,81 @@ describe('Batch 3C — Daily Summary & Home', () => {
       await waitFor(() => {
         expect(screen.queryByTestId('tomorrow-plan-loading')).not.toBeInTheDocument();
       });
+    });
+
+    it('ignores stale first fetchTasks finally when reopened before slow request settles', async () => {
+      vi.setSystemTime(new Date('2026-12-26T02:00:00'));
+
+      let resolveFirst: ((db: DBData) => void) | null = null;
+      let resolveSecond: ((db: DBData) => void) | null = null;
+      getDbMock
+        .mockImplementationOnce(
+          () => new Promise<DBData>((resolve) => {
+            resolveFirst = resolve;
+          }),
+        )
+        .mockImplementationOnce(
+          () => new Promise<DBData>((resolve) => {
+            resolveSecond = resolve;
+          }),
+        );
+
+      const { rerender } = render(
+        <AntdApp>
+          <TomorrowPlanningModal
+            visible
+            onCancel={() => undefined}
+            onSuccess={() => undefined}
+          />
+        </AntdApp>,
+      );
+
+      expect(screen.getByTestId('tomorrow-plan-loading')).toBeInTheDocument();
+
+      // Close and quickly reopen while the first getDB() call is still pending
+      rerender(
+        <AntdApp>
+          <TomorrowPlanningModal
+            visible={false}
+            onCancel={() => undefined}
+            onSuccess={() => undefined}
+          />
+        </AntdApp>,
+      );
+      rerender(
+        <AntdApp>
+          <TomorrowPlanningModal
+            visible
+            onCancel={() => undefined}
+            onSuccess={() => undefined}
+          />
+        </AntdApp>,
+      );
+
+      expect(screen.getByTestId('tomorrow-plan-loading')).toBeInTheDocument();
+
+      // Stale first request settles -> must NOT prematurely exit loading before second request finishes
+      await act(async () => {
+        resolveFirst?.(createEmptyDb({
+          settings: mergeSettings({ schedule: { dayStartHour: 0 } }),
+        }));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByTestId('tomorrow-plan-loading')).toBeInTheDocument();
+      expect(screen.queryByText(/2026-12-27/)).not.toBeInTheDocument();
+
+      // Fresh second request settles with dayStartHour: 4 -> displays logical tomorrow (2026-12-26)
+      await act(async () => {
+        resolveSecond?.(createEmptyDb({
+          settings: mergeSettings({ schedule: { dayStartHour: 4 } }),
+        }));
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('tomorrow-plan-loading')).not.toBeInTheDocument();
+      });
+      expect(screen.getByText('明日计划 (2026-12-26)')).toBeInTheDocument();
     });
 
     it('syncs on DB_UPDATED_EVENT, handles same-day/degenerate range tasks without pool duplication, and resets nested modal on close', async () => {

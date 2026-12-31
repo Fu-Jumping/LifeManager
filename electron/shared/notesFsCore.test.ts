@@ -8,6 +8,7 @@ import {
   assertWritableNoteTarget,
   buildFileTree,
   cleanupNotesMetaOnDelete,
+  getRelativeWithinRoot,
   isMarkdownFileName,
   migrateNotesMetaOnPathChange,
   readNotesMetaFromRoot,
@@ -171,6 +172,36 @@ describe('pure node notesFsCore (zero electron mock)', () => {
       await expect(
         assertValidMoveTarget(projectDir, path.join(rootDir, 'Project')),
       ).resolves.toBeUndefined();
+
+      // Sibling directory sharing the same name prefix must NOT be falsely rejected as nested
+      const siblingDir = path.join(rootDir, 'project-extra');
+      await fs.mkdir(siblingDir, { recursive: true });
+      await expect(
+        assertValidMoveTarget(projectDir, path.join(siblingDir, 'moved-project')),
+      ).resolves.toBeUndefined();
+
+      // Case-insensitive nested metadata migration and deletion must preserve suffix casing without ../ escape
+      await writeNotesMetaToRoot(rootDir, {
+        version: 1,
+        docs: {
+          'project/Sub/DeepNote.md': { tags: ['重点'], starred: true },
+        },
+      });
+      await migrateNotesMetaOnPathChange(
+        rootDir,
+        path.join(rootDir, 'Project'),
+        path.join(rootDir, 'Archive', 'Renamed'),
+      );
+      const migrated = await readNotesMetaFromRoot(rootDir);
+      expect(migrated.docs['project/Sub/DeepNote.md']).toBeUndefined();
+      expect(migrated.docs[path.join('Archive', 'Renamed', 'Sub', 'DeepNote.md')]).toEqual({
+        tags: ['重点'],
+        starred: true,
+      });
+
+      await cleanupNotesMetaOnDelete(rootDir, path.join(rootDir, 'archive', 'renamed'));
+      const cleaned = await readNotesMetaFromRoot(rootDir);
+      expect(cleaned.docs[path.join('Archive', 'Renamed', 'Sub', 'DeepNote.md')]).toBeUndefined();
     }
   });
 
@@ -228,5 +259,17 @@ describe('pure node notesFsCore (zero electron mock)', () => {
     } finally {
       await fs.rm(rootDir, { recursive: true, force: true });
     }
+  });
+
+  it('getRelativeWithinRoot handles darwin/win32 case-insensitive roots without sibling collisions and stays case-sensitive on linux', () => {
+    expect(getRelativeWithinRoot('/Users/Alice/Notes/Sub/A.md', '/users/alice/notes', 'darwin')).toBe('Sub/A.md');
+    expect(getRelativeWithinRoot('/Users/Alice/Notes', '/users/alice/notes', 'darwin')).toBe('');
+    expect(getRelativeWithinRoot('/Users/Alice/Notes-extra/A.md', '/users/alice/notes', 'darwin')).toBeNull();
+
+    expect(getRelativeWithinRoot('C:\\Users\\Alice\\Notes\\Sub\\A.md', 'c:\\users\\alice\\notes', 'win32')).toBe('Sub\\A.md');
+    expect(getRelativeWithinRoot('D:\\Users\\Alice\\Notes\\A.md', 'C:\\Users\\Alice\\Notes', 'win32')).toBeNull();
+
+    expect(getRelativeWithinRoot('/Users/Alice/Notes/A.md', '/users/alice/notes', 'linux')).toBeNull();
+    expect(getRelativeWithinRoot('/Users/Alice/Notes/A.md', '/Users/Alice/Notes', 'linux')).toBe('A.md');
   });
 });

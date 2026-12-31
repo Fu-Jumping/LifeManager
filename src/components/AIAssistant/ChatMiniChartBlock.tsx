@@ -85,6 +85,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const FORBIDDEN_MINI_CHART_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf']);
+const isForbiddenMiniChartKey = (key: string): boolean =>
+  FORBIDDEN_MINI_CHART_KEYS.has(key) || key in Object.prototype;
 const MAX_MINI_CHART_TITLE_LENGTH = 120;
 const MAX_MINI_CHART_SUBTITLE_LENGTH = 240;
 const MAX_MINI_CHART_KEY_LENGTH = 64;
@@ -104,7 +106,7 @@ const parseSeriesItem = (item: unknown): AgentMiniChartSeries | null => {
     return null;
   }
   const trimmedKey = item.key.trim();
-  if (trimmedKey.length > MAX_MINI_CHART_KEY_LENGTH || FORBIDDEN_MINI_CHART_KEYS.has(trimmedKey)) {
+  if (trimmedKey.length > MAX_MINI_CHART_KEY_LENGTH || isForbiddenMiniChartKey(trimmedKey)) {
     return null;
   }
   if (typeof item.label !== 'string' || item.label.trim().length === 0) {
@@ -157,9 +159,9 @@ const parseDataRecord = (
   if (entries.length > MAX_MINI_CHART_ROW_KEYS) {
     return null;
   }
-  const normalized: Record<string, string | number | null> = {};
+  const normalized = Object.create(null) as Record<string, string | number | null>;
   for (const [key, value] of entries) {
-    if (FORBIDDEN_MINI_CHART_KEYS.has(key)) {
+    if (isForbiddenMiniChartKey(key)) {
       continue;
     }
     if (key.length > MAX_MINI_CHART_KEY_LENGTH) {
@@ -259,7 +261,7 @@ export const parseAgentMiniChartSpec = (
   }
 
   const trimmedXKey = parsed.xKey.trim();
-  if (trimmedXKey.length > MAX_MINI_CHART_KEY_LENGTH || FORBIDDEN_MINI_CHART_KEYS.has(trimmedXKey)) {
+  if (trimmedXKey.length > MAX_MINI_CHART_KEY_LENGTH || isForbiddenMiniChartKey(trimmedXKey)) {
     return null;
   }
   const series: AgentMiniChartSeries[] = [];
@@ -569,13 +571,19 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
 /**
  * AI 对话内置 Recharts 迷你图表卡片：支持折线/柱状图、副标题、样本天数徽标、空数据兜底与异常隔离。
  */
-export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => (
-  <SectionErrorBoundary
-    resetKey={`${spec.kind}:${spec.title}:${spec.xKey}:${spec.series.map((item) => item.key).join(',')}:${spec.data.length}`}
-    title="图表暂时无法显示"
-    description="这份图表数据格式有异常，暂时无法画出来。"
-    retryLabel="重新加载"
-  >
-    <ChatMiniChartBlockInner spec={spec} />
-  </SectionErrorBoundary>
-);
+export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => {
+  const safeSeriesKey = Array.isArray(spec?.series)
+    ? spec.series.map((item) => (item && typeof item.key === 'string' ? item.key : '')).join(',')
+    : '';
+  const safeDataLength = Array.isArray(spec?.data) ? spec.data.length : 0;
+  return (
+    <SectionErrorBoundary
+      resetKey={`${spec?.kind ?? ''}:${spec?.title ?? ''}:${spec?.xKey ?? ''}:${safeSeriesKey}:${safeDataLength}`}
+      title="图表暂时无法显示"
+      description="这份图表数据格式有异常，暂时无法画出来。"
+      retryLabel="重新加载"
+    >
+      <ChatMiniChartBlockInner spec={spec} />
+    </SectionErrorBoundary>
+  );
+};

@@ -100,6 +100,8 @@ describe('useFocusRecords', () => {
     const invalidLogs = [
       createFocusLog(101, { duration: 0 }),
       createFocusLog(102, { deletedAt: '2026-05-27T20:00:00.000Z' }),
+      createFocusLog(103, { duration: Number.POSITIVE_INFINITY }),
+      createFocusLog(104, { duration: Number.NaN }),
     ];
 
     const { result } = renderRecords([...validLogs, ...invalidLogs]);

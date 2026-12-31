@@ -671,6 +671,15 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
   color: var(--lm-paper-danger) !important;
 }
 
+html[data-color-mode='dark'] body:has(.task-manager-page-root) .ant-message-notice-content:has(> .ant-message-error) {
+  background: color-mix(in srgb, var(--lm-paper-danger) 16%, var(--lm-paper-surface-elevated)) !important;
+}
+
+html[data-color-mode='dark'] body:has(.task-manager-page-root) .ant-message-error,
+html[data-color-mode='dark'] body:has(.task-manager-page-root) .ant-message-error .anticon {
+  color: var(--lm-paper-danger-strong) !important;
+}
+
 .progress-task-inline-editor-paper {
   display: grid;
   min-width: 220px;

@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, within, act } from '@testing-library/react';
+import { render, screen, fireEvent, within, act, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import '@testing-library/jest-dom';
 import HabitTracker from './HabitTracker';
+import { ProjectCompanionToastContext } from './ProjectCompanion/pcToastContext';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 
 Object.defineProperty(window, 'matchMedia', {
@@ -638,5 +639,61 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
     // 本周为 5/4–5/10（7 天），但习惯 5/6 才创建 -> 分母应为 5 天（5/6–5/10）而非 7 天，即 3 / 5（60%）
     expect(screen.getAllByText(/3 \/ 5/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/60/).length).toBeGreaterThan(0);
+  });
+
+  it('uses persisted record.completed for check-in toast so unchecking a legacy goal=0 habit does not toast completed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 8, 12, 0, 0));
+
+    (window as any).__test_db__.habits = [
+      {
+        id: 'h-zero-goal',
+        title: '历史零目标习惯',
+        type: 'boolean',
+        goal: 0,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-01T08:00:00.000Z',
+      },
+    ];
+    (window as any).__test_db__.habitRecords = [
+      {
+        id: 'rec-zero-goal',
+        habitId: 'h-zero-goal',
+        date: '2026-05-08',
+        value: 1,
+        completed: true,
+        createdAt: '2026-05-08T08:00:00.000Z',
+        updatedAt: '2026-05-08T08:00:00.000Z',
+      },
+    ];
+
+    const toastSpy = vi.fn();
+    render(
+      <AntdApp>
+        <ProjectCompanionToastContext.Provider value={toastSpy}>
+          <HabitTracker active />
+        </ProjectCompanionToastContext.Provider>
+      </AntdApp>,
+    );
+
+    const cancelBtn = await screen.findByRole('button', { name: /取消历史零目标习惯打卡/ });
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledWith('已取消「历史零目标习惯」打卡');
+    });
+    expect(toastSpy).not.toHaveBeenCalledWith('已完成「历史零目标习惯」打卡');
+
+    // Re-checking in an unchecked legacy goal=0 habit must write effective goal 1 instead of 0
+    const checkInBtn = await screen.findByRole('button', { name: /完成历史零目标习惯打卡/ });
+    fireEvent.click(checkInBtn);
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledWith('已完成「历史零目标习惯」打卡');
+    });
+    expect((window as any).__test_db__.habitRecords[0].value).toBe(1);
+    expect((window as any).__test_db__.habitRecords[0].completed).toBe(true);
   });
 });

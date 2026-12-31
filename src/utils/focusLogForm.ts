@@ -343,10 +343,8 @@ export function buildFocusLogDraftFromForm(
 
     const [year, month, day] = date.split('-').map(Number);
     let endDate = dayjs(buildLocalDate(year, month - 1, day));
-    if (dateKind === 'logical' && parsedEnd.totalMinutes < dayStartHour * 60) {
-      endDate = endDate.add(1, 'day');
-    }
-    if (shouldAdvanceEndDay) {
+    const alreadyNextPhysicalDay = dateKind === 'logical' && parsedEnd.totalMinutes < dayStartHour * 60;
+    if (alreadyNextPhysicalDay || shouldAdvanceEndDay) {
       endDate = endDate.add(1, 'day');
     }
     endAt = resolveLogicalDateTime(

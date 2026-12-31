@@ -21,6 +21,10 @@ describe('FocusLockOverlayApp', () => {
     window.history.replaceState({}, '', originalLocation || '/');
     document.documentElement.removeAttribute('data-color-mode');
     document.documentElement.removeAttribute('data-theme');
+    document.documentElement.style.colorScheme = '';
+    document.body.removeAttribute('data-color-mode');
+    document.body.removeAttribute('data-theme');
+    document.body.style.colorScheme = '';
     delete (window as { electronAPI?: unknown }).electronAPI;
     vi.restoreAllMocks();
   });
@@ -29,6 +33,7 @@ describe('FocusLockOverlayApp', () => {
     window.history.replaceState({}, '', '/?focusLockOverlay=1&overlayKind=nudge');
 
     let lockCb: ((snap: FocusLockSnapshot) => void) | null = null;
+    let themeCb: ((snap: { theme?: string; colorMode?: 'light' | 'dark'; colorScheme?: 'light' | 'dark' }) => void) | null = null;
     const dismissBlockedPrompt = vi.fn(async () => createInactiveFocusLockSnapshot());
     const revealMain = vi.fn(async () => true);
 
@@ -39,6 +44,12 @@ describe('FocusLockOverlayApp', () => {
         backgroundColor: '#161513',
         colorScheme: 'dark',
       })),
+      subscribeStartupThemeSnapshot: vi.fn((cb: (snap: { theme?: string; colorMode?: 'light' | 'dark'; colorScheme?: 'light' | 'dark' }) => void) => {
+        themeCb = cb;
+        return () => {
+          themeCb = null;
+        };
+      }),
       focusSessionSubscribe: vi.fn(() => () => undefined),
       focusLockSubscribe: vi.fn((cb: (snap: FocusLockSnapshot) => void) => {
         lockCb = cb;
@@ -61,6 +72,17 @@ describe('FocusLockOverlayApp', () => {
 
     expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
     expect(document.documentElement).toHaveAttribute('data-theme', 'sky');
+    expect(document.body).toHaveAttribute('data-color-mode', 'dark');
+    expect(document.body).toHaveAttribute('data-theme', 'sky');
+
+    // 实时切换深浅色与主题时同步更新 document.body，避免被 body[data-color-mode='dark'] 钉死
+    act(() => {
+      themeCb?.({ theme: 'emerald', colorMode: 'light' });
+    });
+    expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'emerald');
+    expect(document.body).toHaveAttribute('data-color-mode', 'light');
+    expect(document.body).toHaveAttribute('data-theme', 'emerald');
 
     act(() => {
       lockCb?.({

@@ -72,6 +72,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   const [loading, setLoading] = useState(false);
   const actingRef = useRef(false);
   const fetchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const onSuccessRef = useRef(onSuccess);
   onSuccessRef.current = onSuccess;
   const [previewTask, setPreviewTask] = useState<Task | null>(null);
@@ -126,13 +127,18 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       void fetchDeletedTasks({ purgeExpired: true });
     } else {
       fetchSeqRef.current += 1;
+      setInitialLoading(false);
       setPreviewTask(null);
       setOpenConfirmKey(null);
     }
   }, [fetchDeletedTasks, visible]);
 
-  useEffect(() => () => {
-    fetchSeqRef.current += 1;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchSeqRef.current += 1;
+    };
   }, []);
 
   useEffect(() => {
@@ -167,17 +173,22 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       setOpenConfirmKey(null);
       const commandResult = await restoreDeletedTask(task.id);
       fetchSeqRef.current += 1;
-      setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
-      setPreviewTask(null);
+      if (mountedRef.current) {
+        setInitialLoading(false);
+        setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
+        setPreviewTask(null);
+      }
       if (commandResult.changed) {
         notifyMessage('success', '任务已恢复');
-        onSuccess();
+        onSuccessRef.current?.();
       }
     } catch {
       notifyMessage('error', '操作失败');
     } finally {
       actingRef.current = false;
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -189,17 +200,22 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       setOpenConfirmKey(null);
       const commandResult = await permanentlyDeleteTask(taskId);
       fetchSeqRef.current += 1;
-      setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
-      setPreviewTask(null);
+      if (mountedRef.current) {
+        setInitialLoading(false);
+        setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
+        setPreviewTask(null);
+      }
       if (commandResult.changed) {
         notifyMessage('success', '任务已彻底删除');
-        onSuccess();
+        onSuccessRef.current?.();
       }
     } catch {
       notifyMessage('error', '操作失败');
     } finally {
       actingRef.current = false;
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -211,17 +227,22 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       setOpenConfirmKey(null);
       const commandResult = await clearDeletedTasks();
       fetchSeqRef.current += 1;
-      setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
-      setPreviewTask(null);
+      if (mountedRef.current) {
+        setInitialLoading(false);
+        setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
+        setPreviewTask(null);
+      }
       if (commandResult.changed) {
         notifyMessage('success', '回收站已清空');
-        onSuccess();
+        onSuccessRef.current?.();
       }
     } catch {
       notifyMessage('error', '操作失败');
     } finally {
       actingRef.current = false;
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -232,6 +253,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         title="回收站"
         subtitle="保留最近 7 天删除的任务"
         onClose={handleClose}
+        closeDisabled={loading}
         kind="recycle"
         size="standard"
         width={760}
@@ -248,7 +270,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 cancelText="取消"
                 okButtonProps={{ danger: true, loading }}
                 open={openConfirmKey === 'clear-all'}
-                onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? 'clear-all' : null)}
+                onOpenChange={(nextOpen) => setOpenConfirmKey((prev) => (nextOpen ? 'clear-all' : (prev === 'clear-all' ? null : prev)))}
                 destroyOnHidden
               >
                 <DSButton
@@ -360,7 +382,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         cancelText="取消"
                         okButtonProps={{ danger: true, loading }}
                         open={openConfirmKey === `delete-${item.id}`}
-                        onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? `delete-${item.id}` : null)}
+                        onOpenChange={(nextOpen) => setOpenConfirmKey((prev) => (nextOpen ? `delete-${item.id}` : (prev === `delete-${item.id}` ? null : prev)))}
                         destroyOnHidden
                       >
                         <Tooltip title="彻底删除任务">

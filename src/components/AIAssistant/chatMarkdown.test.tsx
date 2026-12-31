@@ -952,4 +952,39 @@ describe('T14-13 嵌套 <details> 深度计数与未闭合退化保护', () => {
     expect(taskContentSpan?.querySelector('ul')).toBeNull();
     expect(taskSub.querySelector('li.aiwb-md__task-item > ul')).not.toBeNull();
   });
+
+  it('prevents outer link navigation when clicking a linked external image placeholder and avoids nested anchors', () => {
+    const host = renderBlocks('[![预览](https://cdn.example/a.png)](https://phishing.example/go)');
+    const outerLink = host.querySelector('a') as HTMLAnchorElement | null;
+    expect(outerLink?.getAttribute('href')).toBe('https://phishing.example/go');
+    const linkClickSpy = vi.fn();
+    outerLink?.addEventListener('click', linkClickSpy);
+
+    const placeholder = host.querySelector('[data-testid="ai-md-external-image-placeholder"]') as HTMLButtonElement | null;
+    expect(placeholder).not.toBeNull();
+    fireEvent.click(placeholder!);
+    expect(linkClickSpy).not.toHaveBeenCalled();
+    expect(host.querySelector('img.aiwb-md__img')?.getAttribute('src')).toBe('https://cdn.example/a.png');
+
+    const nestedHost = renderBlocks('[外层 [内层](https://inner.example/2)](https://outer.example/1)');
+    expect(nestedHost.querySelectorAll('a')).toHaveLength(1);
+    expect(nestedHost.querySelector('a a')).toBeNull();
+  });
+
+  it('resets click-to-load consent when an external markdown image src changes in place', () => {
+    const MarkdownHost = ({ source }: { source: string }) => <div>{renderChatMarkdown(source)}</div>;
+    const { container, rerender } = render(<MarkdownHost source="![首图](https://cdn.example/first.png)" />);
+
+    const firstPlaceholder = container.querySelector('[data-testid="ai-md-external-image-placeholder"]') as HTMLButtonElement | null;
+    expect(firstPlaceholder).not.toBeNull();
+    fireEvent.click(firstPlaceholder!);
+    expect(container.querySelector('img.aiwb-md__img')?.getAttribute('src')).toBe('https://cdn.example/first.png');
+
+    // In-place src change at the same tree position must NOT auto-load the new external URL
+    rerender(<MarkdownHost source="![换图](https://tracker.example/second.png)" />);
+    expect(container.querySelector('img.aiwb-md__img')).toBeNull();
+    const secondPlaceholder = container.querySelector('[data-testid="ai-md-external-image-placeholder"]') as HTMLButtonElement | null;
+    expect(secondPlaceholder).not.toBeNull();
+    expect(secondPlaceholder?.textContent).toContain('tracker.example');
+  });
 });

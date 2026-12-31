@@ -140,15 +140,8 @@ export const useFocusFloatingDisplaySettings =
     React.useEffect(() => {
       const api = getElectronAPI();
       let cancelled = false;
+      let receivedLive = false;
       const initialLoadSequence = updateSequenceRef.current;
-
-      void api?.focusFloatingGetDisplaySettings?.()
-        .then((settings) => {
-          if (!cancelled && updateSequenceRef.current === initialLoadSequence) {
-            setDisplaySettings(settings);
-          }
-        })
-        .catch(() => undefined);
 
       const unsubscribe = api?.focusFloatingSubscribeDisplaySettings?.((settings) => {
         const nextSettings = normalizeFocusFloatingDisplaySettings(settings);
@@ -156,6 +149,7 @@ export const useFocusFloatingDisplaySettings =
 
         if (pendingUpdate) {
           if (isSameFloatingDisplaySettings(nextSettings, pendingUpdate.optimisticSettings)) {
+            receivedLive = true;
             pendingUpdateRef.current = null;
             forgetStaleBroadcastGuard(nextSettings);
             setDisplaySettings(nextSettings);
@@ -167,8 +161,17 @@ export const useFocusFloatingDisplaySettings =
           return;
         }
 
+        receivedLive = true;
         setDisplaySettings(nextSettings);
       });
+
+      void api?.focusFloatingGetDisplaySettings?.()
+        .then((settings) => {
+          if (!cancelled && !receivedLive && updateSequenceRef.current === initialLoadSequence) {
+            setDisplaySettings(settings);
+          }
+        })
+        .catch(() => undefined);
 
       return () => {
         cancelled = true;

@@ -237,6 +237,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const leasePushSeqRef = useRef(0);
   const latestPushedLeaseRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
   const generateSeqRef = useRef(0);
+  const configSeqByClientRef = useRef<Map<ExternalClientId, number>>(new Map());
   const autoOpenedTargetRef = useRef<ExternalClientConfigTargetId | null>(null);
   const loadingHubRef = useRef(false);
   const pendingReloadRef = useRef(false);
@@ -364,11 +365,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      generateSeqRef.current += 1;
+      configSeqByClientRef.current.clear();
       setFeedback(null);
       setGeneratedSnippet(null);
       setInstallPlan(null);
       setDiagnosticsResult(null);
       setPendingForceUndoBatch(null);
+      setPendingForceUndoMessage(null);
       setPendingForceAbortOpen(false);
       autoOpenedTargetRef.current = null;
       latestPushedLeaseRef.current = null;
@@ -824,6 +828,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     const api = window.electronAPI;
     if (!api?.externalAgentGenerateClientConfig) return;
     const seq = ++generateSeqRef.current;
+    configSeqByClientRef.current.set(clientId, seq);
     setBusyFlag(configKey, true);
     try {
       const currentPolicy = status?.clientPolicies?.[clientId];
@@ -876,7 +881,10 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         });
       }
     } finally {
-      setBusyFlag(configKey, false);
+      if (configSeqByClientRef.current.get(clientId) === seq) {
+        configSeqByClientRef.current.delete(clientId);
+        setBusyFlag(configKey, false);
+      }
     }
   };
 

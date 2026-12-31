@@ -683,4 +683,208 @@ describe('habit commands', () => {
     const valid = await commands.upsertHabitRecord({ habitId: habit.id, date: '2026-05-09', value: 1 }, earlyAmMay10);
     expect(valid.record.date).toBe('2026-05-09');
   });
+
+  it('clears existing deletedAt tombstone when saveHabit explicitly passes deletedAt: null, while preserving tombstone when omitted', async () => {
+    let habitsStore: Habit[] = [
+      {
+        id: 'habit-tombstone',
+        title: '冥想',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: true,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-08T08:00:00.000Z',
+        deletedAt: '2026-05-08T08:00:00.000Z',
+      },
+    ];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habitsStore,
+        writeHabits: async (next) => {
+          habitsStore = next;
+          return next;
+        },
+        readHabitRecords: async () => [],
+        writeHabitRecords: async (next) => next,
+      },
+    });
+
+    const preserved = await commands.saveHabit(
+      {
+        ...habitsStore[0],
+        deletedAt: undefined,
+        title: '冥想（仍软删）',
+      },
+      '2026-05-09T08:00:00.000Z',
+    );
+    expect(preserved.habit.deletedAt).toBe('2026-05-08T08:00:00.000Z');
+
+    const restored = await commands.saveHabit(
+      {
+        ...habitsStore[0],
+        archived: false,
+        deletedAt: null,
+      },
+      '2026-05-10T08:00:00.000Z',
+    );
+    expect(restored.habit.deletedAt).toBeNull();
+    expect(habitsStore[0].deletedAt).toBeNull();
+  });
+
+  it('normalizes and deduplicates weekly/monthly frequency.days in saveHabit', async () => {
+    let habitsStore: Habit[] = [];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habitsStore,
+        writeHabits: async (next) => {
+          habitsStore = next;
+          return next;
+        },
+        readHabitRecords: async () => [],
+        writeHabitRecords: async (next) => next,
+      },
+    });
+
+    const weeklyRes = await commands.saveHabit(
+      {
+        id: 'h-freq-weekly',
+        title: '周频去重',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'weekly', days: [7, 1, 0, 1, 9, -1] },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+      },
+      '2026-05-01T08:00:00.000Z',
+    );
+    expect(weeklyRes.habit.frequency).toEqual({ type: 'weekly', days: [0, 1] });
+
+    const monthlyRes = await commands.saveHabit(
+      {
+        id: 'h-freq-monthly',
+        title: '月频去重',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'monthly', days: [15, 1, 15, 0, 32] },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+      },
+      '2026-05-01T08:00:00.000Z',
+    );
+    expect(monthlyRes.habit.frequency).toEqual({ type: 'monthly', days: [1, 15] });
+  });
+
+  it('R4: rejects null/empty/boolean frequency.days coercion, preserves existing goal on partial saveHabit, guards mismatched record id, and deduplicates duplicate active habitRecords', async () => {
+    let habitsStore: Habit[] = [
+      {
+        id: 'h-count',
+        title: '喝水',
+        type: 'count',
+        goal: 8,
+        unit: '杯',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'h-other',
+        title: '阅读',
+        type: 'count',
+        goal: 30,
+        unit: '分钟',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    let recordsStore: HabitRecord[] = [
+      {
+        id: 'rec-other-habit',
+        habitId: 'h-other',
+        date: '2026-05-10',
+        value: 20,
+        completed: false,
+        createdAt: '2026-05-10T07:00:00.000Z',
+        updatedAt: '2026-05-10T07:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'rec-dup-1',
+        habitId: 'h-count',
+        date: '2026-05-10',
+        value: 2,
+        completed: false,
+        createdAt: '2026-05-10T07:00:00.000Z',
+        updatedAt: '2026-05-10T07:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'rec-dup-2',
+        habitId: 'h-count',
+        date: '2026-05-10',
+        value: 3,
+        completed: false,
+        createdAt: '2026-05-10T07:05:00.000Z',
+        updatedAt: '2026-05-10T07:05:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habitsStore,
+        writeHabits: async (next) => {
+          habitsStore = next;
+          return next;
+        },
+        readHabitRecords: async () => recordsStore,
+        writeHabitRecords: async (next) => {
+          recordsStore = next;
+          return next;
+        },
+      },
+    });
+
+    // 1. Garbage values in frequency.days must NOT coerce null/''/false -> 0 or true -> 1; '7' maps to 0
+    const savedFreq = await commands.saveHabit(
+      {
+        ...habitsStore[0],
+        goal: undefined as any,
+        frequency: { type: 'weekly', days: [null, '', false, true, '7', '2'] as any },
+      },
+      '2026-05-10T08:00:00.000Z',
+    );
+    expect(savedFreq.habit.frequency).toEqual({ type: 'weekly', days: [0, 2] });
+    expect(savedFreq.habit.goal).toBe(8);
+
+    // 2. Passing another habit's record id does not overwrite that other habit's record,
+    //    and duplicate active records for (h-count, 2026-05-10) are deduplicated
+    const upserted = await commands.upsertHabitRecord(
+      {
+        id: 'rec-other-habit',
+        habitId: 'h-count',
+        date: '2026-05-10',
+        value: 5,
+      },
+      '2026-05-10T09:00:00.000Z',
+    );
+    expect(upserted.record.habitId).toBe('h-count');
+    expect(recordsStore.find((r) => r.id === 'rec-other-habit')).toMatchObject({
+      habitId: 'h-other',
+      value: 20,
+      deletedAt: null,
+    });
+    const activeForCount = recordsStore.filter(
+      (r) => r.habitId === 'h-count' && r.date === '2026-05-10' && !r.deletedAt,
+    );
+    expect(activeForCount).toHaveLength(1);
+    expect(activeForCount[0].value).toBe(5);
+  });
 });

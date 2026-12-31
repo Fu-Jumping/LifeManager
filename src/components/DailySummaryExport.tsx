@@ -2,7 +2,6 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import homeV1Assets from '../assets/home-v1/homeV1AssetManifest';
-import { DEFAULT_WATER_GOAL_ML } from '../commands/waterModel';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
@@ -31,6 +30,7 @@ import { isHabitDueOnDate } from '../utils/habitSchedule';
 import { toLogicalDayMinutes } from '../utils/logicalDate';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import { sumSafePositive, toSafeFiniteNonNegative, toSafePositiveNumber } from '../utils/numberSanitize';
+import { resolvePositiveWaterGoal } from '../commands/waterModel';
 import { ExportDurationValue, ExportPosterFooter, ExportPosterShell } from './summary-export/ExportPosterShell';
 import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
 import {
@@ -390,7 +390,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           ...Array.from(rightEl.querySelectorAll('img')),
         ].filter((img) => Boolean(img.getAttribute('src')) && !img.complete);
 
-    if (pendingImages.length > 0) {
+    if (pendingImages.length > 0 && !imageWaitTimedOutRef.current) {
       let settled = false;
       let remaining = pendingImages.length;
       const triggerRemeasure = (timedOut: boolean) => {
@@ -545,11 +545,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     const rawWaterGoal = toSafePositiveNumber(waterRecord?.goal);
     const safeWaterAmount = toSafeFiniteNonNegative(waterRecord?.amount);
     const hasWater = Boolean(waterRecord && (rawWaterGoal > 0 || safeWaterAmount > 0));
-    const safeWaterGoal = rawWaterGoal > 0 ? rawWaterGoal : DEFAULT_WATER_GOAL_ML;
-    const waterPct = hasWater
+    const safeWaterGoal = hasWater ? resolvePositiveWaterGoal(waterRecord?.goal) : 0;
+    const waterPct = hasWater && safeWaterGoal > 0
       ? Math.round((safeWaterAmount / safeWaterGoal) * 100)
       : 0;
-    const filledCups = hasWater
+    const filledCups = hasWater && safeWaterGoal > 0
       ? Math.min(10, Math.max(0, Math.round((safeWaterAmount / safeWaterGoal) * 10)))
       : 0;
     const isTwoCol = todayMeals.length === 4;

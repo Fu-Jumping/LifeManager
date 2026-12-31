@@ -225,6 +225,7 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
         <div className="lm-home-journal__modal-editor" data-testid="home-journal-modal-editor">
           <Suspense fallback={<div className="lm-home-journal__loading">正在准备编辑器…</div>}>
             <MarkdownEditor
+              key={targetDate ?? 'default'}
               value={value}
               onChange={(next) => onChange(next ?? '')}
               placeholder="记录今天发生的趣事、感悟..."

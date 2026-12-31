@@ -15,7 +15,7 @@ import {
 import { truncateUtf16Safe } from '../shared/textTruncate';
 import { buildTaskRangeSummary } from './recurringTaskRangeSummary';
 import { sumSafePositive, toSafePositiveNumber } from '../utils/numberSanitize';
-import { isValidCalendarDate } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, isValidCalendarDate } from '../utils/logicalDate';
 
 export type {
   WeeklyReflectionPack,
@@ -23,7 +23,8 @@ export type {
   ReflectionPackDomain,
 };
 
-const roundCoverage = (ratio: number): number => Math.round(ratio * 100) / 100;
+const roundCoverage = (ratio: number): number =>
+  Math.min(1, Math.max(0, Math.round(ratio * 100) / 100));
 
 const countDistinctDaysInWeek = (dates: string[], weekStart: string, weekEnd: string): number =>
   new Set(
@@ -185,10 +186,18 @@ const resolveLastWeekReflection = (
   snapshot: DBData,
   weekStart: string,
 ): ReflectionLetter | undefined => {
+  if (!isValidCalendarDate(weekStart)) {
+    return undefined;
+  }
   // 上一份复盘 = 窗口终点严格早于当前窗口起点的最近一封（窗口不重叠）；
   // 对自然周存量信与旧的 weekStart 比较等价，滚动窗口下可排除与本次窗口重叠的近期信。
   const activeLetters = (snapshot.reflectionLetters ?? []).filter(
-    (letter) => !letter.deletedAt && letter.weekEnd < weekStart,
+    (letter) =>
+      !letter.deletedAt
+      && isValidCalendarDate(letter.weekStart)
+      && isValidCalendarDate(letter.weekEnd)
+      && letter.weekStart <= letter.weekEnd
+      && letter.weekEnd < weekStart,
   );
 
   return activeLetters.reduce<ReflectionLetter | undefined>(
@@ -306,7 +315,7 @@ const REFLECTION_EXCLUSION_CUE_PATTERN =
   /(别提|别写|不要提|不要写|不要出现|别出现|不要包括|别包括|不要涉及|不要复盘|不提|排除|忽略|跳过)/g;
 
 const REFLECTION_WHITELIST_PATTERN =
-  /(?:只|仅)(?:看|写|提|复盘|分析|聊|保留|关注|统计)([^。！？；，,\n]+)/g;
+  /(?:只|仅)(?:看|写|提|复盘|分析|聊|保留|关注|统计)(?![了过完着])([^。！？；，,\n]+)/g;
 
 const REFLECTION_SCOPE_RESET_PATTERN =
   /(?:但是|不过|可是|而是|只要|但|而|另外|顺便|顺带|(?:，|,)\s*(?=(?:正常(?:写|看|提|复盘|分析|保留)?|照常|保留|只(?:看|写|提|复盘|分析|聊|保留|关注|统计)|仅(?:看|写|提|复盘|分析|聊|保留|关注|统计)|重点(?:看|写|提|复盘|分析)|可以(?:提|写|聊|复盘)|多聊聊|聊聊|分析一下|帮我看)))/;
@@ -458,18 +467,27 @@ export const buildWeeklyReflectionPack = (
   const includeJournalExcerpts = options.includeJournalExcerpts === true;
   const excludedDomains = Array.from(new Set(options.excludedDomains ?? []));
   const excludedSet = new Set<ReflectionPackDomain>(excludedDomains);
+  const hasValidWindow =
+    isValidCalendarDate(weekStart)
+    && isValidCalendarDate(weekEnd)
+    && weekStart <= weekEnd;
+  const windowSpanDays = hasValidWindow
+    ? Math.max(1, (diffCalendarDaysUtc(weekStart, weekEnd) ?? 6) + 1)
+    : 7;
 
-  const rangeTasks = excludedSet.has('task')
+  const rangeTasks = (!hasValidWindow || excludedSet.has('task'))
     ? { total: 0, completed: 0, skipped: 0 }
     : buildTaskRangeSummary(snapshot, { startDate: weekStart, endDate: weekEnd });
   const taskCompletionRate = rangeTasks.total > 0
     ? Math.round((rangeTasks.completed / rangeTasks.total) * 100)
     : 0;
 
-  const weekFocusLogs = excludedSet.has('focus')
+  const weekFocusLogs = (!hasValidWindow || excludedSet.has('focus'))
     ? []
     : (snapshot.focusLogs ?? []).filter(
       (log) => !log.deletedAt
+        && typeof log.date === 'string'
+        && isValidCalendarDate(log.date)
         && log.date >= weekStart
         && log.date <= weekEnd
         && toSafePositiveNumber(log.duration) > 0,
@@ -478,24 +496,26 @@ export const buildWeeklyReflectionPack = (
   const focusDays = new Set(weekFocusLogs.map((log) => log.date)).size;
 
   const activeHabitIds = new Set(
-    excludedSet.has('habit')
+    (!hasValidWindow || excludedSet.has('habit'))
       ? []
       : (snapshot.habits ?? [])
         .filter((habit) => !habit.deletedAt && !habit.archived)
         .map((habit) => habit.id),
   );
-  const weekHabitRecords = excludedSet.has('habit')
+  const weekHabitRecords = (!hasValidWindow || excludedSet.has('habit'))
     ? []
     : (snapshot.habitRecords ?? []).filter(
       (record) => !record.deletedAt
         && activeHabitIds.has(record.habitId)
         && record.completed
+        && typeof record.date === 'string'
+        && isValidCalendarDate(record.date)
         && record.date >= weekStart
         && record.date <= weekEnd,
     );
   const habitDays = new Set(weekHabitRecords.map((record) => record.date)).size;
 
-  const journalEntries = excludedSet.has('journal')
+  const journalEntries = (!hasValidWindow || excludedSet.has('journal'))
     ? []
     : Object.entries(snapshot.journals ?? {})
       .filter(
@@ -524,13 +544,13 @@ export const buildWeeklyReflectionPack = (
   };
   const sleepSummary = excludedSet.has('sleep')
     ? { summary: REFLECTION_EXCLUDED_DOMAIN_MARKER }
-    : summarizeSleepTrend(snapshot.sleepRecords ?? [], weekEnd, undefined, trendOptions);
+    : summarizeSleepTrend(hasValidWindow ? (snapshot.sleepRecords ?? []) : [], weekEnd, undefined, trendOptions);
   const waterSummary = excludedSet.has('water')
     ? { summary: REFLECTION_EXCLUDED_DOMAIN_MARKER }
-    : summarizeWaterTrend(snapshot.waterRecords ?? [], weekEnd, undefined, trendOptions);
+    : summarizeWaterTrend(hasValidWindow ? (snapshot.waterRecords ?? []) : [], weekEnd, undefined, trendOptions);
   const dietSummary = excludedSet.has('diet')
     ? { summary: REFLECTION_EXCLUDED_DOMAIN_MARKER }
-    : summarizeDietTrend(snapshot.dietRecords ?? [], weekEnd, undefined, trendOptions);
+    : summarizeDietTrend(hasValidWindow ? (snapshot.dietRecords ?? []) : [], weekEnd, undefined, trendOptions);
 
   const memoryCardTitles = (snapshot.aiMemoryCards ?? [])
     .filter((card) => card.status === 'active' && !card.deletedAt)
@@ -571,27 +591,27 @@ export const buildWeeklyReflectionPack = (
   }
 
   const coverage: AIReflectionCoverage = {
-    task: excludedSet.has('task') ? 0 : roundCoverage(rangeTasks.total > 0 ? 1 : 0),
-    focus: excludedSet.has('focus') ? 0 : roundCoverage(focusDays / 7),
-    sleep: excludedSet.has('sleep')
+    task: (!hasValidWindow || excludedSet.has('task')) ? 0 : roundCoverage(rangeTasks.total > 0 ? 1 : 0),
+    focus: (!hasValidWindow || excludedSet.has('focus')) ? 0 : roundCoverage(focusDays / windowSpanDays),
+    sleep: (!hasValidWindow || excludedSet.has('sleep'))
       ? 0
       : roundCoverage(
         countDistinctDaysInWeek(
           (snapshot.sleepRecords ?? []).filter((record) => !record.deletedAt).map((record) => record.date),
           weekStart,
           weekEnd,
-        ) / 7,
+        ) / windowSpanDays,
       ),
-    diet: excludedSet.has('diet')
+    diet: (!hasValidWindow || excludedSet.has('diet'))
       ? 0
       : roundCoverage(
         countDistinctDaysInWeek(
           (snapshot.dietRecords ?? []).filter((record) => !record.deletedAt).map((record) => record.date),
           weekStart,
           weekEnd,
-        ) / 7,
+        ) / windowSpanDays,
       ),
-    water: excludedSet.has('water')
+    water: (!hasValidWindow || excludedSet.has('water'))
       ? 0
       : roundCoverage(
         countDistinctDaysInWeek(
@@ -600,10 +620,10 @@ export const buildWeeklyReflectionPack = (
             .map((record) => record.date),
           weekStart,
           weekEnd,
-        ) / 7,
+        ) / windowSpanDays,
       ),
-    habit: excludedSet.has('habit') ? 0 : roundCoverage(habitDays / 7),
-    journal: excludedSet.has('journal') ? 0 : roundCoverage(journalEntries.length / 7),
+    habit: (!hasValidWindow || excludedSet.has('habit')) ? 0 : roundCoverage(habitDays / windowSpanDays),
+    journal: (!hasValidWindow || excludedSet.has('journal')) ? 0 : roundCoverage(journalEntries.length / windowSpanDays),
   };
 
   const derivedFrom: string[] = [];

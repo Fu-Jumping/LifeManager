@@ -323,7 +323,11 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     setPendingCheckInKeys(new Set(pendingCheckInsRef.current));
     try {
       const existingRecord = getRecord(habit.id, targetDate);
-      const nextValue = value ?? (existingRecord?.completed ? 0 : habit.goal);
+      const effectiveGoal =
+        habit.type === 'boolean' || typeof habit.goal !== 'number' || !Number.isFinite(habit.goal) || habit.goal < 0.01
+          ? 1
+          : habit.goal;
+      const nextValue = value ?? (existingRecord?.completed ? 0 : effectiveGoal);
       const result = await upsertHabitRecord({
         id: existingRecord?.id,
         habitId: habit.id,
@@ -332,9 +336,9 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
       });
       recordsSeqRef.current += 1;
       setRecords(result.records);
-      if (nextValue + 1e-9 >= habit.goal) {
+      if (result.record.completed) {
         showPcToast(`已完成「${habit.title}」打卡`);
-      } else if (nextValue > 0) {
+      } else if (result.record.value > 0) {
         showPcToast(`已记录「${habit.title}」进度`);
       } else {
         showPcToast(`已取消「${habit.title}」打卡`);

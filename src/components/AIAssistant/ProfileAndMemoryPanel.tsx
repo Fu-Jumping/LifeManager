@@ -4,6 +4,7 @@ import { ChevronDownIcon, CloseIcon, PenLineIcon, PinIcon, PinOffIcon, ShieldIco
 import {
   formatProfileCategoryLabel,
   formatProfileFieldLabel,
+  PROFILE_FIELD_LABELS,
 } from '../../shared/ai/userFacingCopy';
 import { formatLocalDateFromIso } from '../../utils/logicalDate';
 import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
@@ -151,32 +152,38 @@ const formatDisplayDate = (isoOrDate: string, dayStartHour?: number): string => 
   return trimmed;
 };
 
+const isReservedProfileFieldKey = (key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(PROFILE_FIELD_LABELS, key);
+
 const buildProfileFieldKey = (
   category: string,
   label: string,
   existingFields: readonly UserProfileFieldView[],
 ): string => {
   const existingKeys = new Set(existingFields.map((item) => item.fieldKey));
-  const asciiSlug = label
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
+  const trimmedLabel = label.trim();
+  const isPureAsciiLabel = /^[\x20-\x7e]+$/.test(trimmedLabel);
+  const asciiSlug = isPureAsciiLabel
+    ? trimmedLabel
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+    : '';
 
-  let baseKey = asciiSlug;
+  let baseKey = asciiSlug && !isReservedProfileFieldKey(asciiSlug) ? asciiSlug : '';
   if (!baseKey) {
     let hash = 2166136261;
-    const raw = `${category}:${label.trim()}`;
+    const raw = `${category}:${trimmedLabel}`;
     for (let i = 0; i < raw.length; i += 1) {
       hash ^= raw.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
     }
-    baseKey = `${category}_${(hash >>> 0).toString(16)}`;
+    baseKey = `custom_${category}_${(hash >>> 0).toString(16)}`;
   }
 
   let candidate = baseKey;
   let suffix = 2;
-  while (existingKeys.has(candidate)) {
+  while (existingKeys.has(candidate) || isReservedProfileFieldKey(candidate)) {
     candidate = `${baseKey}_${suffix}`;
     suffix += 1;
   }
@@ -1551,7 +1558,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         () =>
                           onRestoreMemory({
                             id: target.id,
-                            expectedDeletedAt: target.deletedAt ?? null,
+                            ...(target.deletedAt ? { expectedDeletedAt: target.deletedAt } : {}),
                             previousStatus: target.previousStatus,
                             previousInvalidAt: target.previousInvalidAt ?? null,
                           }),

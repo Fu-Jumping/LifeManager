@@ -74,6 +74,20 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
   const volumeCommittedRef = useRef<number>(Math.round(settings.focus.sounds.volume ?? 50));
   const hasPendingSliderCommitRef = useRef(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => () => {
+    const audio = previewAudioRef.current;
+    previewAudioRef.current = null;
+    if (!audio) return;
+    try {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    } catch {
+      // 忽略无音频设备或 JSDOM 环境异常
+    }
+  }, []);
   const [greetingPreview, setGreetingPreview] = useState<{
     greeting: string;
     supportingText: string;
@@ -181,7 +195,13 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
   const handlePreviewSound = () => {
     if (isVolumeDisabled) return;
     try {
-      const audio = new Audio(resolveAppAssetUrl('sounds/bell.wav'));
+      let audio = previewAudioRef.current;
+      if (!audio) {
+        audio = new Audio(resolveAppAssetUrl('sounds/bell.wav'));
+        previewAudioRef.current = audio;
+      } else {
+        audio.pause();
+      }
       audio.volume = clampAudioVolume(volumeDraft, 50);
       audio.currentTime = 0;
       audio.play().catch(() => void 0);

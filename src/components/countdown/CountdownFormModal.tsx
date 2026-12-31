@@ -278,12 +278,13 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
                 locale={zhCN.DatePicker}
                 placeholder="选择时间"
                 classNames={datePickerClassNames}
-                disabled={isAllDay}
+                disabled={saving || isAllDay}
               />
             </Form.Item>
           </div>
           <Form.Item name="isAllDay" valuePropName="checked" noStyle>
             <DSCheckbox
+              disabled={saving}
               onChange={(checked) => {
                 setIsAllDay(checked);
                 if (checked) {
@@ -301,7 +302,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
             </DSCheckbox>
           </Form.Item>
           <Form.Item name="repeatYearly" valuePropName="checked" style={{ marginTop: 8, marginBottom: 0 }}>
-            <DSCheckbox>
+            <DSCheckbox disabled={saving}>
               每年重复（按周年顺延）
             </DSCheckbox>
           </Form.Item>

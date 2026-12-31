@@ -351,4 +351,12 @@ describe('replyStylePolish', () => {
     expect(runStreamInChunks(doc, [1])).toBe(polished);
     expect(runStreamInChunks(doc, [3, 2, 5])).toBe(polished);
   });
+
+  it('rolls back quote-attribution em-dash even before an unclosed backtick so backtick is not dropped', () => {
+    const sample = '「书」——鲁迅`后面超过十二个字的句子呢';
+    const polished = polishAssistantReplyStyle(sample);
+    expect(polished).toContain('`');
+    expect(runStreamInChunks(sample, [1])).toBe(polished);
+    expect(runStreamInChunks(sample, [3, 2])).toBe(polished);
+  });
 });

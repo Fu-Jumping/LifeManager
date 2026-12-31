@@ -990,4 +990,32 @@ describe('Batch 1B M6 black-box wiring in electron/main.ts', () => {
       args: ['--foo'],
     });
   });
+
+  it('does not treat a promoted headless-to-GUI instance as still headless during later quit', async () => {
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    process.argv = ['LifeManager.exe', '--headless-bridge', '--foo'];
+
+    await import('./main');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+
+    // Promote from headless to GUI via second-instance
+    capturedSecondInstanceHandler?.(['LifeManager.exe'], 'D:\\work');
+    await vi.waitFor(() => {
+      expect(browserWindowInstances.length).toBeGreaterThan(0);
+    });
+
+    const beforeQuit = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+      | ((e: { preventDefault: () => void }) => void)
+      | undefined;
+    const willQuit = appMock.on.mock.calls.find(([e]) => e === 'will-quit')?.[1] as (() => void) | undefined;
+
+    appMock.relaunch.mockClear();
+    beforeQuit!({ preventDefault: vi.fn() });
+    capturedSecondInstanceHandler?.(['LifeManager.exe'], 'D:\\work');
+    willQuit!();
+
+    expect(appMock.relaunch).not.toHaveBeenCalled();
+  });
 });

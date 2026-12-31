@@ -28,7 +28,7 @@ import type {
   TaskStatus,
 } from '../../../src/types';
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
-import { toMinutes } from '../../../src/utils/progressTime';
+import { MAX_SAFE_PROGRESS_VALUE, toMinutes } from '../../../src/utils/progressTime';
 import { resolveLogicalTodayDate } from './readTools';
 import type { AgentToolContext, AgentToolExecutionOutcome } from './toolContract';
 
@@ -389,12 +389,18 @@ export const normalizeHabitFrequency = (
 ): { ok: true; value: Habit['frequency'] } | { ok: false; error: string } => {
   if (typeof raw === 'string') {
     const trimmed = raw.trim().toLowerCase();
-    if (trimmed === 'daily' || trimmed === 'monthly') {
-      return { ok: true, value: { type: trimmed } };
+    if (trimmed === 'daily') {
+      return { ok: true, value: { type: 'daily' } };
+    }
+    if (trimmed === 'monthly') {
+      return {
+        ok: false,
+        error: `${toolName} monthly 频率需以对象提供具体日期（如 { type: "monthly", days: [1, 15] }）`,
+      };
     }
   }
   if (!isPlainRecord(raw)) {
-    return { ok: false, error: `${toolName} frequency 必须为对象（如 { type: "daily" } 或 { type: "weekly", days: [1,3,5] }）` };
+    return { ok: false, error: `${toolName} frequency 必须为对象（如 { type: "daily" }、{ type: "weekly", days: [1,3,5] } 或 { type: "monthly", days: [1,15] }）` };
   }
   const fType = raw.type;
   if (typeof fType !== 'string' || !(VALID_HABIT_FREQUENCIES as readonly string[]).includes(fType)) {
@@ -743,8 +749,16 @@ export const validateProgressConfig = (
   }
 
   const total = value.total;
-  if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) {
-    return { ok: false, error: 'progressConfig.total 必须为大于 0 的数字' };
+  if (
+    typeof total !== 'number'
+    || !Number.isFinite(total)
+    || total <= 0
+    || total > MAX_SAFE_PROGRESS_VALUE
+  ) {
+    return {
+      ok: false,
+      error: `progressConfig.total 必须为 0..${MAX_SAFE_PROGRESS_VALUE} 之间的正数`,
+    };
   }
 
   const rawUnit = value.unit;
@@ -766,6 +780,15 @@ export const validateProgressConfig = (
     if (!(VALID_TIME_PROGRESS_UNITS as readonly string[]).includes(unit)) {
       return { ok: false, error: 'time 类型的 progressConfig.unit 仅支持 分钟 / 小时 / 天' };
     }
+    if (unit !== '天') {
+      const totalMinutes = toMinutes(total, unit);
+      if (!Number.isFinite(totalMinutes) || totalMinutes > MAX_SAFE_PROGRESS_VALUE) {
+        return {
+          ok: false,
+          error: `progressConfig.total 换算为分钟后超过安全上限（${MAX_SAFE_PROGRESS_VALUE}）`,
+        };
+      }
+    }
   } else {
     unit = trimmedUnit ?? '次';
   }
@@ -776,8 +799,21 @@ export const validateProgressConfig = (
       typeof value.currentCount !== 'number'
       || !Number.isFinite(value.currentCount)
       || value.currentCount < 0
+      || value.currentCount > MAX_SAFE_PROGRESS_VALUE
     ) {
-      return { ok: false, error: 'progressConfig.currentCount 必须为非负数字' };
+      return {
+        ok: false,
+        error: `progressConfig.currentCount 必须为 0..${MAX_SAFE_PROGRESS_VALUE} 之间的非负数字`,
+      };
+    }
+    if (type === 'time' && unit !== '天') {
+      const currentMinutes = toMinutes(value.currentCount, unit);
+      if (!Number.isFinite(currentMinutes) || currentMinutes > MAX_SAFE_PROGRESS_VALUE) {
+        return {
+          ok: false,
+          error: `progressConfig.currentCount 换算为分钟后超过安全上限（${MAX_SAFE_PROGRESS_VALUE}）`,
+        };
+      }
     }
     currentCount = value.currentCount;
   }
@@ -812,6 +848,14 @@ export const validateMergedTaskUpdate = (
     return { ok: false, error: '转为 progress 模式必须提供 progressConfig（含 type、total、unit）' };
   }
 
+  if (
+    effectiveDateMode === 'recurring'
+    && changes.recurringRule === undefined
+    && !target.recurringRule
+  ) {
+    return { ok: false, error: '转为 recurring 模式必须提供有效的 recurringRule' };
+  }
+
   const effectiveStartDate =
     changes.startDate !== undefined
       ? (changes.startDate as string | undefined)
@@ -827,6 +871,10 @@ export const validateMergedTaskUpdate = (
         : effectiveDateMode === 'single' || effectiveDateMode === 'recurring'
           ? undefined
           : target.endDate;
+
+  if (effectiveDateMode === 'range' && !effectiveEndDate) {
+    return { ok: false, error: 'range 模式任务必须保留有效的 endDate' };
+  }
 
   if (effectiveStartDate && effectiveEndDate && effectiveEndDate < effectiveStartDate) {
     return { ok: false, error: 'endDate 不能早于 startDate' };
@@ -926,10 +974,16 @@ export const applyTaskChangesToRecord = (
               : fallbackSpent;
         }
       } else {
+        const prevUnitKind = prevCfg
+          ? (prevCfg.type === 'time' ? (prevCfg.unit === '天' ? 'day' : 'minute') : 'count')
+          : null;
+        const nextUnitKind = incomingProgressConfig.type === 'time'
+          ? (incomingProgressConfig.unit === '天' ? 'day' : 'minute')
+          : 'count';
         resolvedCurrentCount =
           incomingProgressConfig.currentCount !== undefined
             ? incomingProgressConfig.currentCount
-            : (prevCfg?.currentCount ?? 0);
+            : (prevUnitKind === nextUnitKind ? (prevCfg?.currentCount ?? 0) : 0);
       }
       nextTask.progressConfig = {
         type: incomingProgressConfig.type,

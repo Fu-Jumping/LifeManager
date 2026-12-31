@@ -540,19 +540,28 @@ const prepareMealThumbCrops = (
     try {
       const side = Math.max(92, Math.min(256, Math.min(img.naturalWidth, img.naturalHeight)));
       const canvas = document.createElement('canvas');
-      canvas.width = side;
-      canvas.height = side;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const cropSize = Math.min(img.naturalWidth, img.naturalHeight);
-      const sx = (img.naturalWidth - cropSize) / 2;
-      const sy = (img.naturalHeight - cropSize) / 2;
-      ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, side, side);
-      const dataUrl = canvas.toDataURL('image/png');
-      const cropId = `thumb-${index}`;
-      img.setAttribute(EXPORT_THUMB_CROP_ATTR, cropId);
-      croppedThumbs.set(cropId, dataUrl);
-      markedThumbs.push(img);
+      try {
+        canvas.width = side;
+        canvas.height = side;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const cropSize = Math.min(img.naturalWidth, img.naturalHeight);
+        const sx = (img.naturalWidth - cropSize) / 2;
+        const sy = (img.naturalHeight - cropSize) / 2;
+        ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, side, side);
+        const dataUrl = canvas.toDataURL('image/png');
+        const cropId = `thumb-${index}`;
+        img.setAttribute(EXPORT_THUMB_CROP_ATTR, cropId);
+        croppedThumbs.set(cropId, dataUrl);
+        markedThumbs.push(img);
+      } finally {
+        try {
+          canvas.width = 0;
+          canvas.height = 0;
+        } catch {
+          // 兼容只读或简化的测试桩对象
+        }
+      }
     } catch {
       // Ignore CORS taint; existing taint fallback handles recovery.
     }
@@ -628,7 +637,8 @@ export const captureElementToPngDataUrl = (
 
   let captureId: string | null = null;
   const markedFailedImages: HTMLImageElement[] = [];
-  const { croppedThumbs, markedThumbs } = prepareMealThumbCrops(element, failedImages);
+  let croppedThumbs = new Map<string, string>();
+  let markedThumbs: HTMLImageElement[] = [];
   const baseHtml2canvasOptions: Html2CanvasOptions = {
     ...html2canvasOptions,
     ...(captureHeight > 0 && (html2canvasOptions.height !== undefined || dynamicHeight > 0)
@@ -767,6 +777,10 @@ export const captureElementToPngDataUrl = (
 
   const restoreDocumentBackground = freezeDocumentBackground();
   try {
+    const preparedThumbs = prepareMealThumbCrops(element, failedImages);
+    croppedThumbs = preparedThumbs.croppedThumbs;
+    markedThumbs = preparedThumbs.markedThumbs;
+
     if (exportHost) {
       captureId = `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       element.setAttribute(EXPORT_CAPTURE_TARGET_ATTR, captureId);
@@ -783,9 +797,26 @@ export const captureElementToPngDataUrl = (
     });
 
     const { default: html2canvas } = await import('html2canvas');
+    if (!element.isConnected) {
+      throw new ExportCancelledError();
+    }
     const renderCanvasToPng = async (stripMode: ImageStripMode, scaleOverride = safeScale): Promise<string> => {
+      if (!element.isConnected) {
+        throw new ExportCancelledError();
+      }
       const captureOptions = buildCaptureOptions(stripMode, scaleOverride);
       const canvas = await html2canvas(element, captureOptions);
+      if (!element.isConnected) {
+        if (canvas) {
+          try {
+            canvas.width = 0;
+            canvas.height = 0;
+          } catch {
+            // 兼容只读或简化的测试桩对象
+          }
+        }
+        throw new ExportCancelledError();
+      }
       if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
         throw new ExportTooLargeError();
       }
@@ -834,6 +865,9 @@ export const captureElementToPngDataUrl = (
     };
 
     const notifyIfSkippedImages = () => {
+      if (!element.isConnected) {
+        return;
+      }
       if (skippedNonBundledImages.size > 0) {
         let localCount = 0;
         let remoteCount = 0;
@@ -862,6 +896,9 @@ export const captureElementToPngDataUrl = (
       notifyIfSkippedImages();
       return dataUrl;
     } catch (error) {
+      if (!element.isConnected) {
+        throw new ExportCancelledError();
+      }
       if (!isImageOrTaintExportError(error) || !element.querySelector('img')) {
         throw error;
       }

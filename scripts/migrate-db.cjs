@@ -123,7 +123,8 @@ const V2_FTS_SHADOW_PREFIXES = [
   'fts_notes_',
 ];
 
-const V2_OPTIONAL_TABLES = new Set(['agent_committed_idempotency']);
+const V2_OPTIONAL_TABLES = new Set(['agent_committed_idempotency', 'fts_record_ranges']);
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** 库内应有的逻辑物理表名全集（v1 27 张 + v2 9 张 = 36 张）。 */
 const EXPECTED_TABLES = new Set([
@@ -206,16 +207,18 @@ const loadBetterSqlite3 = () => {
 const resolveBaseDir = () => {
   if (process.env.APPDATA) return process.env.APPDATA;
   if (process.platform === 'win32') return path.join(os.homedir(), 'AppData', 'Roaming');
+  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support');
   return process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
 };
 
 /**
  * 探测两种拼法并按物理路径去重。
  * 返回 [{ physicalDir, spellings: ['lifemanager', 'LifeManager'] }]；
- * Windows 大小写不敏感时两种拼法归并为同一物理目录（spellings 保留两个）。
+ * Windows/macOS 大小写不敏感时两种拼法归并为同一物理目录（spellings 保留两个）。
  */
 const probeAppDataDirs = (baseDir) => {
-  const found = new Map(); // lower(realpath) -> { physicalDir, spellings[] }
+  const found = new Map();
+  const isCaseInsensitiveFs = process.platform === 'win32' || process.platform === 'darwin';
   for (const name of CANDIDATE_DIR_NAMES) {
     const candidate = path.join(baseDir, name);
     let realPath;
@@ -224,7 +227,7 @@ const probeAppDataDirs = (baseDir) => {
     } catch {
       continue; // 该拼法不存在
     }
-    const key = realPath.toLowerCase();
+    const key = isCaseInsensitiveFs ? realPath.toLowerCase() : realPath;
     if (!found.has(key)) {
       found.set(key, { physicalDir: realPath, spellings: [] });
     }
@@ -241,7 +244,8 @@ const inspectJsonFile = (filePath) => {
   const stat = fs.statSync(filePath);
   console.log(`  - db.json（旧版整文件 JSON 存储）: 存在（${formatBytes(stat.size)}，修改于 ${formatMtime(stat.mtime)}）`);
   try {
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const rawText = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    const data = JSON.parse(rawText);
     if (!isPlainObject(data)) {
       console.log('      [警告] 文件可解析但顶层不是 JSON 对象，跳过逐集合计数。');
       return;
@@ -593,6 +597,11 @@ const loadSnapshotReadonly = (db) => {
   rawCounts.journals = db.prepare('SELECT COUNT(*) AS c FROM "journals"').get().c;
   snapshot.journals = {};
   for (const row of db.prepare('SELECT date, payload FROM "journals" ORDER BY date').all()) {
+    if (DANGEROUS_OBJECT_KEYS.has(row.date)) {
+      skippedRows += 1;
+      console.warn(`[警告] 跳过非法日记键 journals (date=${row.date})`);
+      continue;
+    }
     try {
       const parsed = JSON.parse(row.payload);
       if (isPlainObject(parsed)) {
@@ -614,6 +623,11 @@ const loadSnapshotReadonly = (db) => {
   if (settingRows.length > 0) {
     snapshot.settings = {};
     for (const row of settingRows) {
+      if (DANGEROUS_OBJECT_KEYS.has(row.key)) {
+        skippedRows += 1;
+        console.warn(`[警告] 跳过非法设置键 settings_kv (key=${row.key})`);
+        continue;
+      }
       try {
         snapshot.settings[row.key] = JSON.parse(row.value);
       } catch (error) {
@@ -647,7 +661,12 @@ const runDump = (outPathArg, dbOverride) => {
   // —— 定位源库 ——
   let sqlitePath;
   if (dbOverride) {
-    sqlitePath = path.resolve(dbOverride);
+    const resolvedOverride = path.resolve(dbOverride);
+    if (fs.existsSync(resolvedOverride) && fs.statSync(resolvedOverride).isDirectory()) {
+      sqlitePath = path.join(resolvedOverride, SQLITE_FILE);
+    } else {
+      sqlitePath = resolvedOverride;
+    }
   } else {
     const baseDir = resolveBaseDir();
     if (!baseDir) {
@@ -729,19 +748,30 @@ const runDump = (outPathArg, dbOverride) => {
     console.log('meta 表不可读（继续导出集合数据）');
   }
 
-  // —— 原子写出 + 校验 ——
+  // —— 先校验后原子落盘：避免损坏或不完整快照覆盖目标文件 ——
+  let verifyOk = true;
+  if (skippedRows > 0) {
+    console.error(`[错误] 校验失败: 读取源库时跳过了 ${skippedRows} 条损坏或非法记录，导出结果不完整。`);
+    verifyOk = false;
+  }
+  for (const collection of DB_COLLECTIONS) {
+    if (counts[collection] !== rawCounts[collection]) {
+      console.error(`[错误] 校验失败: ${collection} 源库行数 ${rawCounts[collection]} != 解析计数 ${counts[collection]}`);
+      verifyOk = false;
+    }
+  }
+  if (!verifyOk) return 1;
+
   const outPath = outPathArg
     ? path.resolve(outPathArg)
     : path.resolve(process.cwd(), `lifemanager-dump-${formatMtime(new Date()).replace(/[^0-9]/g, '')}.json`);
   const json = JSON.stringify(snapshot, null, 2);
+  const outDir = path.dirname(outPath);
   const tempOutPath = path.join(
-    path.dirname(outPath),
+    outDir,
     `.${path.basename(outPath)}.${process.pid}.${Date.now()}.tmp`,
   );
-  try {
-    fs.writeFileSync(tempOutPath, json, 'utf8');
-    fs.renameSync(tempOutPath, outPath);
-  } catch (error) {
+  const cleanupTempOut = () => {
     try {
       if (fs.existsSync(tempOutPath)) {
         fs.rmSync(tempOutPath, { force: true });
@@ -749,24 +779,21 @@ const runDump = (outPathArg, dbOverride) => {
     } catch {
       // Best-effort cleanup of temp file.
     }
+  };
+  try {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(tempOutPath, json, 'utf8');
+  } catch (error) {
+    cleanupTempOut();
     console.error(`[错误] 写出失败: ${outPath} — ${(error && error.message) || error}`);
     return 1;
   }
 
-  // 校验：写出文件可重新解析，无跳过损坏行，且与原表 COUNT(*) 及内存快照逐集合计数一致
-  let verifyOk = true;
-  if (skippedRows > 0) {
-    console.error(`[错误] 校验失败: 读取源库时跳过了 ${skippedRows} 条损坏或非法记录，导出结果不完整。`);
-    verifyOk = false;
-  }
+  // 回读临时文件校验：确认落盘内容可重新解析且逐集合计数一致后，再原子替换目标文件
   try {
-    const roundTrip = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    const roundTrip = JSON.parse(fs.readFileSync(tempOutPath, 'utf8'));
     const roundTripCounts = countSnapshot(roundTrip);
     for (const collection of DB_COLLECTIONS) {
-      if (counts[collection] !== rawCounts[collection]) {
-        console.error(`[错误] 校验失败: ${collection} 源库行数 ${rawCounts[collection]} != 解析计数 ${counts[collection]}`);
-        verifyOk = false;
-      }
       if (roundTripCounts[collection] !== counts[collection]) {
         console.error(`[错误] 校验失败: ${collection} 导出计数 ${roundTripCounts[collection]} != 源库计数 ${counts[collection]}`);
         verifyOk = false;
@@ -776,7 +803,18 @@ const runDump = (outPathArg, dbOverride) => {
     console.error(`[错误] 校验失败: 导出文件无法重新解析 — ${(error && error.message) || error}`);
     verifyOk = false;
   }
-  if (!verifyOk) return 1;
+  if (!verifyOk) {
+    cleanupTempOut();
+    return 1;
+  }
+
+  try {
+    fs.renameSync(tempOutPath, outPath);
+  } catch (error) {
+    cleanupTempOut();
+    console.error(`[错误] 写出失败: ${outPath} — ${(error && error.message) || error}`);
+    return 1;
+  }
 
   const dumpMd5 = md5File(outPath);
   const outStat = fs.statSync(outPath);

@@ -1559,7 +1559,7 @@ export const isPathAllowedByRoots = (
       return true;
     }
 
-    if (platform === 'win32') {
+    if (platform === 'win32' || platform === 'darwin') {
       const normalizedRoot = root.toLowerCase().replace(/[\\/]+$/, '');
       const normalizedTarget = resolved.toLowerCase();
       return normalizedTarget === normalizedRoot || normalizedTarget.startsWith(`${normalizedRoot}${pathImpl.sep}`);

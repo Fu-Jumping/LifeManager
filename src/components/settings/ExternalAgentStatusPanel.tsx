@@ -106,7 +106,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [statusSettled, setStatusSettled] = useState(injectedStatus !== undefined);
   const [selectedClient, setSelectedClient] = useState<ExternalClientId>('antigravity');
   const [detectedTargets, setDetectedTargets] = useState<ExternalClientDetectedTarget[]>([]);
-  const [snippet, setSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
+  const [snippetState, setSnippetState] = useState<{
+    clientId: ExternalClientId;
+    requestedScope: BridgeScope;
+    snippet: GeneratedClientConfigSnippet;
+  } | null>(null);
   const [generatingSnippet, setGeneratingSnippet] = useState(false);
   const [snippetFallbackWarning, setSnippetFallbackWarning] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -253,6 +257,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const currentPolicy = effectiveStatus?.clientPolicies?.[selectedClient];
   const hasKnownPolicy = Boolean(currentPolicy);
   const currentScope: BridgeScope = currentPolicy?.scope ?? 'read';
+  const currentScopeRef = useRef<BridgeScope>(currentScope);
+  currentScopeRef.current = currentScope;
   const currentAllowExport = currentPolicy?.allowExport === true;
   const currentPermissionLabel = hasKnownPolicy
     ? `${SCOPE_LABELS[currentScope]}${currentAllowExport ? ' · 可导出图' : ''}`
@@ -277,7 +283,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-  }, [selectedClient]);
+  }, [selectedClient, currentScope]);
 
   useEffect(() => {
     if (currentPolicy?.enabled !== false) {
@@ -288,7 +294,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   useEffect(() => {
     const injectedSnippet = configSnippets?.[selectedClient];
     if (injectedSnippet) {
-      setSnippet(injectedSnippet);
+      setSnippetState({
+        clientId: selectedClient,
+        requestedScope: currentScope,
+        snippet: injectedSnippet,
+      });
       setGeneratingSnippet(false);
       setSnippetFallbackWarning(null);
       return;
@@ -296,7 +306,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
     const generate = window.electronAPI?.externalAgentGenerateClientConfig;
     if (!generate) {
-      setSnippet(null);
+      setSnippetState(null);
       setGeneratingSnippet(false);
       setSnippetFallbackWarning(
         '桌面端配置生成接口不可用，当前展示为参考模板（使用前请将 bin/lm.mjs 替换为实际绝对路径）',
@@ -319,13 +329,17 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     })
       .then((result) => {
         if (!cancelled) {
-          setSnippet(result);
+          setSnippetState({
+            clientId: selectedClient,
+            requestedScope: currentScope,
+            snippet: result,
+          });
           setSnippetFallbackWarning(null);
         }
       })
       .catch((error) => {
         if (!cancelled) {
-          setSnippet(null);
+          setSnippetState(null);
           setSnippetFallbackWarning(
             toAppUserFriendlyError(error, '实时配置生成失败，当前展示为参考模板'),
           );
@@ -353,9 +367,16 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const leaseLabel = getLeaseLabel(effectiveStatus?.leaseState);
   const clientMeta = EXTERNAL_CLIENT_META[selectedClient];
 
+  const activeSnippet =
+    snippetState
+    && snippetState.clientId === selectedClient
+    && snippetState.requestedScope === currentScope
+      ? snippetState.snippet
+      : null;
+
   const previewContent = useMemo(
-    () => snippet?.content ?? buildFallbackConfig(selectedClient, currentScope),
-    [snippet?.content, selectedClient, currentScope],
+    () => activeSnippet?.content ?? buildFallbackConfig(selectedClient, currentScope),
+    [activeSnippet?.content, selectedClient, currentScope],
   );
 
   const clientOptions = useMemo(
@@ -372,6 +393,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const handleCopy = async () => {
     if (generatingSnippet || copyingRef.current) return;
     const copiedClient = selectedClient;
+    const copiedScope = currentScope;
     copyingRef.current = true;
     setCopyError(null);
     try {
@@ -380,7 +402,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       } else {
         await copyTextSafely(previewContent);
       }
-      if (!mountedRef.current || selectedClientRef.current !== copiedClient) return;
+      if (
+        !mountedRef.current
+        || selectedClientRef.current !== copiedClient
+        || currentScopeRef.current !== copiedScope
+      ) return;
       setCopied(true);
       setCopyWarning(
         currentPolicy?.enabled === false
@@ -393,7 +419,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
         copyTimerRef.current = null;
       }, 1800);
     } catch (error) {
-      if (!mountedRef.current || selectedClientRef.current !== copiedClient) return;
+      if (
+        !mountedRef.current
+        || selectedClientRef.current !== copiedClient
+        || currentScopeRef.current !== copiedScope
+      ) return;
       setCopied(false);
       setCopyWarning(null);
       setCopyError(toAppUserFriendlyError(error, '自动复制失败，请手动复制上方配置'));
@@ -491,7 +521,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
                 <span className="plain-status plain-status--danger">已停用</span>
               ) : null}
               <code className="path-hint">
-                {primaryDetectedTarget?.configPath ?? snippet?.targetPathHint ?? clientMeta.targetPathHint}
+                {primaryDetectedTarget?.configPath ?? activeSnippet?.targetPathHint ?? clientMeta.targetPathHint}
               </code>
             </div>
 

@@ -135,6 +135,19 @@ export const isSessionUndoBusy = (sessionId: string): boolean => {
   return hasAnyOwnerInMap(undoLocksBySession, sid);
 };
 
+export const isOwnerUndoBusy = (ownerId: string): boolean => {
+  const oid = ownerId.trim();
+  if (!oid) {
+    return false;
+  }
+  for (const owners of undoLocksBySession.values()) {
+    if ((owners.get(oid) ?? 0) > 0) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const isSessionBusyAny = (sessionId: string): boolean => {
   const sid = sessionId.trim();
   if (!sid) {

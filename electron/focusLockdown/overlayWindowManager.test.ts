@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Display } from 'electron';
-import { resetIpcSenderRegistryForTests } from '../ipcSenderGuard';
+import {
+  assertTrustedMainOrFocusAuxiliarySender,
+  resetIpcSenderRegistryForTests,
+  resolveWindowSenderRole,
+} from '../ipcSenderGuard';
 import { createOverlayWindowManager, isBlockedOverlayShortcut } from './overlayWindowManager';
 
 class FakeOverlayWindow {
@@ -27,6 +31,7 @@ class FakeOverlayWindow {
   setAlwaysOnTop = vi.fn();
   setVisibleOnAllWorkspaces = vi.fn();
   setClosable = vi.fn();
+  setResizable = vi.fn();
   setBounds = vi.fn((next: { x: number; y: number; width: number; height: number }) => {
     this.bounds = { ...next };
   });
@@ -321,6 +326,178 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
       displayId: 2,
       reason: 'unresponsive',
     });
+
+    manager.dispose();
+  });
+
+  it('temporarily unlocks setResizable around setBounds on display-metrics-changed and unregisters aux sender on loadWindowUrl failure', async () => {
+    const createdWindows: FakeOverlayWindow[] = [];
+    const screenListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+    const primary = makeDisplay(1, 0);
+    let secondary = makeDisplay(2, 1920);
+    let shouldFailLoad = false;
+
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWindows.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+        on: ((event: string, listener: (...args: unknown[]) => void) => {
+          const list = screenListeners.get(event) ?? [];
+          list.push(listener);
+          screenListeners.set(event, list);
+        }) as never,
+        off: ((event: string, listener: (...args: unknown[]) => void) => {
+          const list = screenListeners.get(event) ?? [];
+          screenListeners.set(event, list.filter((fn) => fn !== listener));
+        }) as never,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: async () => {
+        if (shouldFailLoad) {
+          throw new Error('load failed');
+        }
+      },
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    await manager.syncSecondaryOffscreenOverlays(true);
+    const secWin = createdWindows[0]!;
+    secWin.setResizable.mockClear();
+    secWin.setBounds.mockClear();
+
+    // 模拟副屏分辨率/DPI 变化触发 display-metrics-changed -> 必须先临时开启 resizable 再 setBounds 最后锁回 false
+    secondary = {
+      id: 2,
+      bounds: { x: 1920, y: 0, width: 2560, height: 1440 },
+      workArea: { x: 1920, y: 0, width: 2560, height: 1400 },
+    } as Display;
+    for (const fn of screenListeners.get('display-metrics-changed') ?? []) {
+      fn();
+    }
+    await Promise.resolve();
+
+    expect(secWin.setResizable.mock.calls).toEqual([[true], [false]]);
+    expect(secWin.setBounds).toHaveBeenCalledWith({ x: 1920, y: 0, width: 2560, height: 1440 });
+
+    // 加载失败且 destroy 未派发 closed 时，也必须主动注销辅助窗口 sender
+    manager.hideAll();
+    shouldFailLoad = true;
+    const silentDestroyManager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          // 模拟页面尚未完成 loadURL 时的空地址状态，避免 resolveWindowSenderRole 按 URL 回退命中
+          this.webContents.getURL = vi.fn(() => '');
+          this.destroy = vi.fn(() => {
+            // 故意不派发 closed 事件、保持 webContents.isDestroyed() 为 false 以验证显式注销
+          });
+          createdWindows.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: async () => {
+        throw new Error('renderer load rejected');
+      },
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await silentDestroyManager.syncSecondaryOffscreenOverlays(true);
+    } finally {
+      errSpy.mockRestore();
+    }
+    const failedWin = createdWindows[createdWindows.length - 1]!;
+    expect(resolveWindowSenderRole(failedWin.webContents)).toBe('unknown');
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender(
+        { sender: failedWin.webContents, senderFrame: { parent: null } },
+        'focus-lock:get-state',
+      ),
+    ).toThrow(/未授权/);
+
+    silentDestroyManager.dispose();
+    manager.dispose();
+  });
+
+  it('does not throw when accessing webContents on an already-destroyed overlay window and still unregisters the cached sender', async () => {
+    const primary = makeDisplay(1, 0);
+    const secondary = makeDisplay(2, 1920);
+    const capturedSenders: Array<{ getURL: () => string; isDestroyed: () => boolean }> = [];
+    let shouldRejectLoad = false;
+
+    class StrictDestroyedOverlayWindow extends FakeOverlayWindow {
+      private readonly rawWebContents = this.webContents;
+
+      constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+        super(opts);
+        this.rawWebContents.getURL = vi.fn(() => '');
+        capturedSenders.push(this.rawWebContents);
+        Object.defineProperty(this, 'webContents', {
+          configurable: true,
+          get: () => {
+            if (this.destroyed) {
+              throw new TypeError('Object has been destroyed');
+            }
+            return this.rawWebContents;
+          },
+        });
+      }
+    }
+
+    const createdWins: StrictDestroyedOverlayWindow[] = [];
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends StrictDestroyedOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWins.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: async () => {
+        const latestWin = createdWins[createdWins.length - 1];
+        if (latestWin) {
+          // 模拟加载期间窗口被系统销毁且不派发 closed 事件
+          latestWin.destroyed = true;
+        }
+        if (shouldRejectLoad) {
+          throw new Error('destroyed during load');
+        }
+      },
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    await expect(manager.syncSecondaryOffscreenOverlays(true)).resolves.toBeUndefined();
+    expect(resolveWindowSenderRole(capturedSenders[0]!)).toBe('unknown');
+
+    shouldRejectLoad = true;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(manager.syncSecondaryOffscreenOverlays(true)).resolves.toBeUndefined();
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(resolveWindowSenderRole(capturedSenders[1]!)).toBe('unknown');
 
     manager.dispose();
   });

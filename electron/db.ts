@@ -41,7 +41,7 @@ import {
 } from './storage/schema';
 
 export { REQUIRED_SQLITE_SWAP_TABLES };
-import { deduplicateEntityCollections } from './storage/collectionCodec';
+import { DANGEROUS_OBJECT_KEYS, deduplicateEntityCollections } from './storage/collectionCodec';
 import {
   isSqliteBusyOrLockedError,
   isSqliteCorruptError,
@@ -268,7 +268,7 @@ const normalizeJournal = (
   fallbackIso: string,
 ): DailyJournal => ({
   date: dateKey,
-  lifeLog: journal.lifeLog,
+  lifeLog: typeof journal.lifeLog === 'string' ? journal.lifeLog : '',
   ...(journal.showInLibrary !== undefined ? { showInLibrary: journal.showInLibrary } : {}),
   ...(typeof journal.mood === 'string' && journal.mood.trim() ? { mood: journal.mood.trim() } : {}),
   ...(typeof journal.starred === 'boolean' ? { starred: journal.starred } : {}),
@@ -626,7 +626,7 @@ const normalizeSnapshot = (
     journals: isJournalMap(snapshot.journals)
       ? Object.fromEntries(
           Object.entries(snapshot.journals)
-            .filter(([, journal]) => isPlainObject(journal))
+            .filter(([date, journal]) => !DANGEROUS_OBJECT_KEYS.has(date) && isPlainObject(journal))
             .map(([date, journal]) => [date, normalizeJournal(date, journal as unknown as DailyJournal, metadataFallbackIso)]),
         )
       : {},
@@ -754,7 +754,7 @@ export const normalizeUpdatedCollections = (
       nextDraft.journals = isJournalMap(nextDraft.journals)
         ? Object.fromEntries(
             Object.entries(nextDraft.journals)
-              .filter(([, journal]) => isPlainObject(journal))
+              .filter(([date, journal]) => !DANGEROUS_OBJECT_KEYS.has(date) && isPlainObject(journal))
               .map(([date, journal]) => [
                 date,
                 normalizeJournal(date, journal as unknown as DailyJournal, metadataFallbackIso),
@@ -996,10 +996,16 @@ const mergeCollectionValueOnConflict = <K extends keyof DBData>(
   if (key === 'journals') {
     const existingMap: DBData['journals'] = isJournalMap(existingValue) ? existingValue : {};
     const incomingMap = isPlainObject(incomingValue) ? incomingValue : {};
-    const merged: DBData['journals'] = { ...existingMap };
+    const merged: DBData['journals'] = {};
+    for (const [dateKey, entry] of Object.entries(existingMap)) {
+      if (DANGEROUS_OBJECT_KEYS.has(dateKey)) continue;
+      merged[dateKey] = entry;
+    }
     for (const [dateKey, entry] of Object.entries(incomingMap)) {
-      if (!isPlainObject(entry)) continue;
-      const existingEntry = existingMap[dateKey];
+      if (DANGEROUS_OBJECT_KEYS.has(dateKey) || !isPlainObject(entry)) continue;
+      const existingEntry = Object.prototype.hasOwnProperty.call(merged, dateKey)
+        ? merged[dateKey]
+        : undefined;
       if (!existingEntry || compareTimestampDesc(entry.updatedAt, existingEntry.updatedAt)) {
         merged[dateKey] = entry as unknown as DailyJournal;
       }
@@ -1513,11 +1519,15 @@ export const swapMainSqliteFile = async (
               rollbackError = new Error(`原数据库文件缺失，无法重新打开：${sqlitePath}`);
             }
           }
+        } else if (previousDb) {
+          db = previousDb;
         }
       } catch (caughtRollbackError) {
         rollbackError = caughtRollbackError;
         if (closedPreviousDb) {
           db = null;
+        } else if (previousDb) {
+          db = previousDb;
         }
         console.error('[DB Swap] Failed to restore previous database after error:', caughtRollbackError);
       }

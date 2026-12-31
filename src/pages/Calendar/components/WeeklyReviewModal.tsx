@@ -1,5 +1,5 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
-import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useCallback, useState, useEffect, useRef, useMemo } from 'react';
 import { Typography, Space, Row, Col, Tabs, Divider, Tooltip, Popconfirm, App } from 'antd';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
@@ -146,6 +146,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const loadingRef = useRef(false);
     const savingRef = useRef(false);
     const exportingRef = useRef(false);
+    const launchingAiRef = useRef(false);
     const loadSeqRef = useRef(0);
     const dirtyConfirmOpenRef = useRef(false);
     const dirtyConfirmRef = useRef<{ destroy: () => void } | null>(null);
@@ -215,6 +216,25 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         [data?.weeklyReviews, endStr, startStr],
     );
 
+    const syncContent = useCallback((next: string) => {
+        contentRef.current = next;
+        setContent(next);
+    }, []);
+    const syncNextWeekPlanNotes = useCallback((next: string) => {
+        nextWeekPlanNotesRef.current = next;
+        setNextWeekPlanNotes(next);
+    }, []);
+    const resetDraftState = useCallback(() => {
+        reviewIdRef.current = null;
+        setReviewId(null);
+        initialContentRef.current = '';
+        contentRef.current = '';
+        setContent('');
+        initialNextWeekPlanNotesRef.current = '';
+        nextWeekPlanNotesRef.current = '';
+        setNextWeekPlanNotes('');
+    }, []);
+
     const isReadOnlyRef = useRef(isReadOnly);
     isReadOnlyRef.current = isReadOnly;
     const navigateWeekRef = useRef<(nextViewStart: dayjs.Dayjs) => void>(() => {});
@@ -224,12 +244,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const propStartChanged = propStartStr !== prevPropStartStrRef.current;
         if (visible) {
             if (becameVisible) {
+                launchingAiRef.current = false;
                 setCurrentViewStart(startDate);
             } else if (propStartChanged) {
                 const currentlyDirty =
                     contentRef.current !== initialContentRef.current
                     || nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current;
                 if (!currentlyDirty || isReadOnlyRef.current) {
+                    resetDraftState();
                     setCurrentViewStart(startDate);
                 } else {
                     navigateWeekRef.current(startDate);
@@ -238,7 +260,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         }
         prevVisibleRef.current = visible;
         prevPropStartStrRef.current = propStartStr;
-    }, [visible, propStartStr, startDate]);
+    }, [visible, propStartStr, startDate, resetDraftState]);
 
     const messageRef = useRef(message);
     messageRef.current = message;
@@ -252,9 +274,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             dirtyConfirmRef.current?.destroy();
             dirtyConfirmRef.current = null;
             dirtyConfirmOpenRef.current = false;
+            launchingAiRef.current = false;
+            resetDraftState();
+            setIsTaskModalVisible(false);
+            setEditingTask(null);
+            setViewingTask(null);
             clearRendererDirty('weekly-review');
         }
-    }, [visible, startStr]); // Reload when view changes
+    }, [visible, startStr, resetDraftState]); // Reload when view changes
 
     useEffect(() => {
         mountedRef.current = true;
@@ -270,6 +297,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             dirtyConfirmRef.current?.destroy();
             dirtyConfirmRef.current = null;
             dirtyConfirmOpenRef.current = false;
+            launchingAiRef.current = false;
             clearRendererDirty('weekly-review');
         };
     }, []);
@@ -297,10 +325,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     setReviewId(nextReviewId);
                     const nextContent = existing?.content ?? '';
                     const nextNotes = parseNextWeekPlanNotes(existing?.nextWeekPlan);
-                    setContent(nextContent);
                     initialContentRef.current = nextContent;
-                    setNextWeekPlanNotes(nextNotes);
+                    syncContent(nextContent);
                     initialNextWeekPlanNotesRef.current = nextNotes;
+                    syncNextWeekPlanNotes(nextNotes);
                 } else if (prevReviewId !== nextReviewId) {
                     reviewIdRef.current = nextReviewId;
                     setReviewId(nextReviewId);
@@ -329,7 +357,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         };
         window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
         return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
-    }, [endStr, startStr, visible]);
+    }, [endStr, startStr, syncContent, syncNextWeekPlanNotes, visible]);
 
     useEffect(() => {
         contentRef.current = content;
@@ -381,14 +409,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
             if (!shouldPreserveContentDraft) {
                 const nextContent = existingReview?.content ?? '';
-                setContent(nextContent);
                 initialContentRef.current = nextContent;
+                syncContent(nextContent);
             }
 
             if (!shouldPreservePlanNotesDraft) {
                 const nextNotes = parseNextWeekPlanNotes(existingReview?.nextWeekPlan);
-                setNextWeekPlanNotes(nextNotes);
                 initialNextWeekPlanNotesRef.current = nextNotes;
+                syncNextWeekPlanNotes(nextNotes);
             }
         } catch (error) {
             if (seq !== loadSeqRef.current) return;
@@ -524,13 +552,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         try {
             const result = await softDeleteTask(taskId);
             if (!result.changed) return;
-            await loadData({ preserveDraft: true }); // Refresh tasks without clobbering unsaved review text
+            if (visibleRef.current) {
+                await loadData({ preserveDraft: true }); // Refresh tasks without clobbering unsaved review text
+            }
         } catch (error) {
             console.error(error);
-            message.error('删除任务失败，请重试');
+            if (mountedRef.current) {
+                message.error('删除任务失败，请重试');
+            }
         } finally {
             pendingTaskIdsRef.current.delete(taskId);
-            setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+            if (mountedRef.current) {
+                setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+            }
         }
     };
 
@@ -568,19 +602,25 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         });
                     }
                 }
-                if (result.changed) {
+                if (result.changed && visibleRef.current) {
                     await loadData({ preserveDraft: true });
                 }
                 return;
             }
             await setTaskCompleted(taskId, checked);
-            await loadData({ preserveDraft: true });
+            if (visibleRef.current) {
+                await loadData({ preserveDraft: true });
+            }
         } catch (error) {
             console.error(error);
-            message.error('更新任务状态失败，请重试');
+            if (mountedRef.current) {
+                message.error('更新任务状态失败，请重试');
+            }
         } finally {
             pendingTaskIdsRef.current.delete(taskId);
-            setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+            if (mountedRef.current) {
+                setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+            }
         }
     };
 
@@ -634,6 +674,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             }
 
             loadSeqRef.current += 1;
+            if (!mountedRef.current) {
+                return true;
+            }
             setData(current => current ? {
                 ...current,
                 weeklyReviews: result.reviews,
@@ -649,7 +692,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 initialContentRef.current = result.review.content; // Update baseline to saved content
                 initialNextWeekPlanNotesRef.current = savedNotes;
                 if (nextWeekPlanNotesRef.current === submittedNotes) {
-                    setNextWeekPlanNotes(savedNotes);
+                    syncNextWeekPlanNotes(savedNotes);
                 }
             }
             message.success(recreatedAfterDelete ? '原记录已被外部删除，已为您新建本周回顾' : '保存成功');
@@ -658,13 +701,17 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             return true;
         } catch (error) {
             console.error(error);
-            message.error(toAppUserFriendlyError(error, '保存失败，请稍后重试'));
+            if (mountedRef.current) {
+                message.error(toAppUserFriendlyError(error, '保存失败，请稍后重试'));
+            }
             return false;
         } finally {
             savingRef.current = false;
             loadingRef.current = false;
-            setSaving(false);
-            setLoading(false);
+            if (mountedRef.current) {
+                setSaving(false);
+                setLoading(false);
+            }
         }
     };
 
@@ -689,12 +736,78 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const navigateWeek = (nextViewStart: dayjs.Dayjs) => {
         if (savingRef.current || exportingRef.current) return;
         if (!isDirty || isReadOnly) {
+            resetDraftState();
             setCurrentViewStart(nextViewStart);
             return;
         }
         if (dirtyConfirmOpenRef.current) return;
+        const originStartStr = currentStartStrRef.current;
         dirtyConfirmOpenRef.current = true;
-        const confirmModal = modal.confirm({
+        let confirmModal: ReturnType<typeof modal.confirm> | null = null;
+        const renderFooter = (isSaving: boolean) => (
+            <Space>
+                <DSButton
+                    mode="outlined"
+                    disabled={isSaving}
+                    onClick={() => {
+                        if (savingRef.current) return;
+                        closeDirtyConfirm();
+                    }}
+                >
+                    继续编辑
+                </DSButton>
+                <DSButton
+                    intent="danger"
+                    mode="outlined"
+                    disabled={isSaving}
+                    onClick={() => {
+                        if (savingRef.current) return;
+                        closeDirtyConfirm();
+                        resetDraftState();
+                        setCurrentViewStart(nextViewStart);
+                    }}
+                >
+                    直接切换
+                </DSButton>
+                <DSButton
+                    loading={isSaving}
+                    disabled={isSaving}
+                    onClick={async () => {
+                        if (savingRef.current) return;
+                        confirmModal?.update?.({
+                            closable: false,
+                            maskClosable: false,
+                            keyboard: false,
+                            footer: renderFooter(true),
+                        });
+                        let switched = false;
+                        try {
+                            const saved = await handleSave();
+                            if (saved && mountedRef.current && visibleRef.current && currentStartStrRef.current === originStartStr) {
+                                switched = true;
+                                closeDirtyConfirm();
+                                resetDraftState();
+                                setCurrentViewStart(nextViewStart);
+                            }
+                        } catch {
+                            // handleSave 已提示错误，保留确认弹窗供重试或取消
+                        } finally {
+                            if (!switched && mountedRef.current && dirtyConfirmRef.current === confirmModal) {
+                                confirmModal?.update?.({
+                                    closable: true,
+                                    maskClosable: true,
+                                    keyboard: true,
+                                    footer: renderFooter(false),
+                                });
+                            }
+                        }
+                    }}
+                >
+                    保存并切换
+                </DSButton>
+            </Space>
+        );
+        confirmModal = modal.confirm({
             title: '未保存的内容',
             content: '您有未保存的复盘或下周计划补充内容，是否保存后再切换周次？',
             closable: true,
@@ -703,49 +816,16 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             rootClassName: 'calendar-paper-confirm-root',
             className: 'calendar-paper-confirm',
             onCancel: () => {
+                if (savingRef.current) return Promise.reject();
                 closeDirtyConfirm();
             },
             afterClose: () => {
-                dirtyConfirmRef.current = null;
-                dirtyConfirmOpenRef.current = false;
+                if (dirtyConfirmRef.current === confirmModal) {
+                    dirtyConfirmRef.current = null;
+                    dirtyConfirmOpenRef.current = false;
+                }
             },
-            footer: (
-                <Space>
-                    <DSButton
-                        mode="outlined"
-                        onClick={() => {
-                            closeDirtyConfirm();
-                        }}
-                    >
-                        继续编辑
-                    </DSButton>
-                    <DSButton
-                        intent="danger"
-                        mode="outlined"
-                        onClick={() => {
-                            closeDirtyConfirm();
-                            setCurrentViewStart(nextViewStart);
-                        }}
-                    >
-                        直接切换
-                    </DSButton>
-                    <DSButton
-                        onClick={async () => {
-                            try {
-                                const saved = await handleSave();
-                                if (saved) {
-                                    closeDirtyConfirm();
-                                    setCurrentViewStart(nextViewStart);
-                                }
-                            } catch {
-                                // handleSave 已提示错误，保留确认弹窗供重试或取消
-                            }
-                        }}
-                    >
-                        保存并切换
-                    </DSButton>
-                </Space>
-            ),
+            footer: renderFooter(false),
         });
         dirtyConfirmRef.current = confirmModal;
     };
@@ -755,8 +835,71 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         if (savingRef.current || exportingRef.current) return false;
         if (isDirty && !isReadOnly) {
             if (dirtyConfirmOpenRef.current) return false;
+            const originStartStr = currentStartStrRef.current;
             dirtyConfirmOpenRef.current = true;
-            const confirmModal = modal.confirm({
+            let confirmModal: ReturnType<typeof modal.confirm> | null = null;
+            const renderFooter = (isSaving: boolean) => (
+                <Space>
+                    <DSButton
+                        mode="outlined"
+                        disabled={isSaving}
+                        onClick={() => {
+                            if (savingRef.current) return;
+                            closeDirtyConfirm();
+                        }}
+                    >
+                        继续编辑
+                    </DSButton>
+                    <DSButton
+                        intent="danger"
+                        mode="outlined"
+                        disabled={isSaving}
+                        onClick={() => {
+                            if (savingRef.current) return;
+                            closeDirtyConfirm();
+                            onCancel();
+                        }}
+                    >
+                        直接关闭
+                    </DSButton>
+                    <DSButton
+                        loading={isSaving}
+                        disabled={isSaving}
+                        onClick={async () => {
+                            if (savingRef.current) return;
+                            confirmModal?.update?.({
+                                closable: false,
+                                maskClosable: false,
+                                keyboard: false,
+                                footer: renderFooter(true),
+                            });
+                            let closed = false;
+                            try {
+                                const saved = await handleSave();
+                                if (saved && mountedRef.current && visibleRef.current && currentStartStrRef.current === originStartStr) {
+                                    closed = true;
+                                    closeDirtyConfirm();
+                                    onCancel();
+                                }
+                            } catch {
+                                // handleSave 已提示错误，保留确认弹窗供重试或取消
+                            } finally {
+                                if (!closed && mountedRef.current && dirtyConfirmRef.current === confirmModal) {
+                                    confirmModal?.update?.({
+                                        closable: true,
+                                        maskClosable: true,
+                                        keyboard: true,
+                                        footer: renderFooter(false),
+                                    });
+                                }
+                            }
+                        }}
+                    >
+                        保存并关闭
+                    </DSButton>
+                </Space>
+            );
+            confirmModal = modal.confirm({
                 title: '未保存的内容',
                 content: '您有未保存的复盘或下周计划补充内容，是否保存？',
                 closable: true,
@@ -765,49 +908,16 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 rootClassName: 'calendar-paper-confirm-root',
                 className: 'calendar-paper-confirm',
                 onCancel: () => {
+                    if (savingRef.current) return Promise.reject();
                     closeDirtyConfirm();
                 },
                 afterClose: () => {
-                    dirtyConfirmRef.current = null;
-                    dirtyConfirmOpenRef.current = false;
+                    if (dirtyConfirmRef.current === confirmModal) {
+                        dirtyConfirmRef.current = null;
+                        dirtyConfirmOpenRef.current = false;
+                    }
                 },
-                footer: (
-                    <Space>
-                        <DSButton
-                            mode="outlined"
-                            onClick={() => {
-                                closeDirtyConfirm();
-                            }}
-                        >
-                            继续编辑
-                        </DSButton>
-                        <DSButton
-                            intent="danger"
-                            mode="outlined"
-                            onClick={() => {
-                                closeDirtyConfirm();
-                                onCancel();
-                            }}
-                        >
-                            直接关闭
-                        </DSButton>
-                        <DSButton
-                            onClick={async () => {
-                                try {
-                                    const saved = await handleSave();
-                                    if (saved) {
-                                        closeDirtyConfirm();
-                                        onCancel();
-                                    }
-                                } catch {
-                                    // handleSave 已提示错误，保留确认弹窗供重试或取消
-                                }
-                            }}
-                        >
-                            保存并关闭
-                        </DSButton>
-                    </Space>
-                ),
+                footer: renderFooter(false),
             });
             dirtyConfirmRef.current = confirmModal;
             return false;
@@ -833,7 +943,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     }, []);
 
     const handleExport = async () => {
-        if (exportingRef.current || loading) return;
+        if (exportingRef.current || loading || loadingRef.current || savingRef.current || !dataRef.current) return;
         if (isFutureWeek) {
             message.warning(futureWeekExportWarning);
             return;
@@ -856,7 +966,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             // XV-01：导出前强刷主进程权威 DB 快照，并保留未保存的手写周回顾/下周计划草稿
             invalidateRawDbSnapshot();
             const freshDb = await getDB();
-            if (!mountedRef.current || abortController.signal.aborted) {
+            if (!mountedRef.current || !visibleRef.current || abortController.signal.aborted) {
                 return;
             }
 
@@ -872,10 +982,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 setReviewId(nextReviewId);
                 const nextContent = freshMatchingViewReview?.content ?? '';
                 const nextNotes = parseNextWeekPlanNotes(freshMatchingViewReview?.nextWeekPlan);
-                setContent(nextContent);
                 initialContentRef.current = nextContent;
-                setNextWeekPlanNotes(nextNotes);
+                syncContent(nextContent);
                 initialNextWeekPlanNotesRef.current = nextNotes;
+                syncNextWeekPlanNotes(nextNotes);
             }
 
             const freshDayStartHour = dayStartHour ?? freshDb.settings?.schedule?.dayStartHour;
@@ -934,12 +1044,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             await authorizeLocalMarkdownMedia(
                 `${exportPayload.reviewContent}\n${exportPayload.nextWeekPlan}`,
             ).catch(() => undefined);
-            if (!mountedRef.current || abortController.signal.aborted) {
+            if (!mountedRef.current || !visibleRef.current || abortController.signal.aborted) {
                 return;
             }
 
             const exportElement = await ensureExportTargetReady(exportPayload);
-            if (!exportElement || !mountedRef.current || abortController.signal.aborted) {
+            if (!exportElement || !mountedRef.current || !visibleRef.current || abortController.signal.aborted) {
                 return;
             }
 
@@ -1052,29 +1162,49 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const weekTitle = isCurrentWeek ? '本周总结' : '该周总结';
 
     const handleContinueInAIAssistant = async () => {
-        if (!onOpenAIAssistant || savingRef.current || exportingRef.current) {
+        if (
+            !onOpenAIAssistant
+            || !dataRef.current
+            || loadingRef.current
+            || savingRef.current
+            || exportingRef.current
+            || launchingAiRef.current
+        ) {
             return;
         }
-        if (isDirty && !isReadOnly) {
-            const saved = await handleSave();
-            if (!saved) {
-                return;
+        launchingAiRef.current = true;
+        let launched = false;
+        try {
+            if (isDirty && !isReadOnly) {
+                const saved = await handleSave();
+                if (!saved || !mountedRef.current || !visibleRef.current) {
+                    return;
+                }
+            }
+            const latestContent = contentRef.current.trim();
+            const latestPlanDocument = isReadOnly && currentViewReview?.nextWeekPlan?.trim()
+                ? currentViewReview.nextWeekPlan.trim()
+                : buildNextWeekPlanDocument(nextWeekTasks, nextWeekPlanNotesRef.current);
+            const reviewSummary = latestContent
+                ? `复盘正文已写 ${latestContent.length} 字`
+                : '复盘正文暂为空';
+            const planSummary = latestPlanDocument
+                ? `下周计划已整理 ${nextWeekTasks.length} 项任务`
+                : '下周计划暂为空';
+            onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
+                activeDate: startStr,
+                contextSummary: `周回顾周期：${startStr} 至 ${endStr}；本周专注 ${formattedFocusTime}，任务完成率 ${stats.completionRate}%（${stats.completedTasks}/${stats.totalTasks}），习惯打卡 ${stats.habitCount} 次；${reviewSummary}；${planSummary}`,
+                sourceState: {
+                    weekStartDate: startStr,
+                },
+            }));
+            onCancel();
+            launched = true;
+        } finally {
+            if (!launched) {
+                launchingAiRef.current = false;
             }
         }
-        const reviewSummary = content.trim()
-            ? `复盘正文已写 ${content.trim().length} 字`
-            : '复盘正文暂为空';
-        const planSummary = previewNextWeekPlanDocument
-            ? `下周计划已整理 ${nextWeekTasks.length} 项任务`
-            : '下周计划暂为空';
-        onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
-            activeDate: startStr,
-            contextSummary: `周回顾周期：${startStr} 至 ${endStr}；本周专注 ${formattedFocusTime}，任务完成率 ${stats.completionRate}%（${stats.completedTasks}/${stats.totalTasks}），习惯打卡 ${stats.habitCount} 次；${reviewSummary}；${planSummary}`,
-            sourceState: {
-                weekStartDate: startStr,
-            },
-        }));
-        onCancel();
     };
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
@@ -1135,7 +1265,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 <div className="calendar-paper-review-footer">
                     <Space>
                         {!isReadOnly && (
-                            <DSButton intent="themed" mode="primary" icon="save" onClick={handleSave} loading={loading} disabled={loading || saving || exporting}>
+                            <DSButton intent="themed" mode="primary" icon="save" onClick={handleSave} loading={loading} disabled={loading || saving || exporting || !data}>
                                 保存
                             </DSButton>
                         )}
@@ -1150,7 +1280,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                     data-testid="weekly-review-export-button"
                                     icon="download"
                                     loading={exporting}
-                                    disabled={exporting || saving || loading || isFutureWeek}
+                                    disabled={exporting || saving || loading || !data || isFutureWeek}
                                     onClick={handleExport}
                                 >
                                     {exportButtonText}
@@ -1176,7 +1306,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 size="sm"
                                 icon="assistant"
                                 data-testid="weekly-review-open-ai-button"
-                                disabled={loading || saving || exporting}
+                                disabled={loading || saving || exporting || !data}
                                 onClick={() => void handleContinueInAIAssistant()}
                             >
                                 在 AI 助手中继续复盘
@@ -1218,7 +1348,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                 if (isReadOnlyRef.current || loadingRef.current || savingRef.current || !dataRef.current) {
                                                     return;
                                                 }
-                                                setContent(val || '');
+                                                syncContent(val || '');
                                             }}
                                             placeholder={isReadOnly ? "未填写复盘内容" : "记录本周的成就、反思与感悟..."}
                                             height={400}
@@ -1393,7 +1523,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                     if (isReadOnlyRef.current || loadingRef.current || savingRef.current || !dataRef.current) {
                                                         return;
                                                     }
-                                                    setNextWeekPlanNotes(event.target.value);
+                                                    syncNextWeekPlanNotes(event.target.value);
                                                 }}
                                                 placeholder="补充下周的文字安排、提醒或整体节奏..."
                                                 rows={4}

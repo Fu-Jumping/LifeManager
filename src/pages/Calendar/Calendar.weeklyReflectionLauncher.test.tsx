@@ -615,4 +615,85 @@ describe('CalendarPage weekly reflection launcher', () => {
       expect(screen.getByTestId('weekly-reflection-undo-action')).toBeEnabled();
     });
   });
+
+  it('disables footer launch/review buttons during actionBusy and blocks conflict-cancel from releasing busy while force-undo is in flight', async () => {
+    const letter = createLetter({
+      id: 'letter-force-undo',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-15T12:00:00.000Z',
+      suggestedAction: {
+        title: '早睡打卡',
+        status: 'confirmed',
+        confirmedTaskId: 'task-modified-2',
+      },
+    });
+    listActiveReflectionLettersMock.mockResolvedValue([letter]);
+    (window as any).electronAPI.dbRead.mockResolvedValue(
+      buildCalendarDb({
+        tasks: [
+          {
+            id: 'task-modified-2',
+            title: '手动改名后的任务',
+            status: 'todo',
+            planDate: '2026-03-16',
+            startDate: '2026-03-16',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-03-15T12:00:00.000Z',
+            updatedAt: '2026-03-15T13:00:00.000Z',
+          },
+        ],
+      }),
+    );
+
+    let resolveSoftDelete!: (val: { changed: boolean }) => void;
+    softDeleteTaskMock.mockImplementationOnce(
+      () => new Promise<{ changed: boolean }>((resolve) => {
+        resolveSoftDelete = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-force-undo'));
+    fireEvent.click(await screen.findByTestId('weekly-reflection-undo-action'));
+
+    expect((await screen.findAllByText('任务已被手动修改，确认强制撤销？')).length).toBeGreaterThan(0);
+    // Footer buttons are disabled while conflict confirm holds actionBusy
+    expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '打开手写周回顾' })).toBeDisabled();
+
+    // Start force-undo, then verify confirm cancel is disabled and dialog stays open while softDeleteTask is pending
+    const confirmEl = document.querySelector<HTMLElement>('.calendar-paper-confirm')!;
+    fireEvent.click(within(confirmEl).getByRole('button', { name: '仍要撤销' }));
+    await waitFor(() => {
+      expect(softDeleteTaskMock).toHaveBeenCalledWith('task-modified-2', expect.any(String));
+    });
+
+    const cancelBtn = within(confirmEl).getByRole('button', { name: /取\s*消/ });
+    expect(cancelBtn).toBeDisabled();
+    fireEvent.click(cancelBtn);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.querySelector('.calendar-paper-confirm')).toBeInTheDocument();
+    expect(screen.getByTestId('weekly-reflection-undo-action')).toBeDisabled();
+    expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeDisabled();
+
+    resolveSoftDelete({ changed: true });
+    await waitFor(() => {
+      expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
+        'letter-force-undo',
+        expect.objectContaining({ status: 'suggested' }),
+        expect.any(String),
+        expect.any(Object),
+      );
+    });
+  });
 });

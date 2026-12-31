@@ -127,6 +127,9 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   }, []);
 
   const favoriteFetchSeqRef = useRef(0);
+  const composerSessionGenRef = useRef(0);
+  const selectedDateTextRef = useRef(selectedDateText);
+  selectedDateTextRef.current = selectedDateText;
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -154,6 +157,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   }, [syncActiveFavoriteWithList]);
 
   useEffect(() => {
+    composerSessionGenRef.current += 1;
     setEditingRecord(null);
     setActiveFavorite(null);
     setPrefilledSlot(null);
@@ -251,6 +255,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   );
 
   const handleEditTimelineRecord = (record: DietRecord) => {
+    composerSessionGenRef.current += 1;
     setEditingRecord(record);
     setActiveFavorite(null);
     // 编辑表单（页面顶部快速记录区）进入编辑态后，内容区滚回顶部，保证表单可见。
@@ -261,6 +266,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
 
   const handleFavoriteRecord = async (record: DietRecord) => {
     if (favoritingRecordIdsRef.current.has(record.id)) return;
+    const capturedSessionGen = composerSessionGenRef.current;
+    const capturedDate = selectedDateTextRef.current;
     favoritingRecordIdsRef.current.add(record.id);
     try {
       const db = await getDB();
@@ -298,11 +305,18 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         existingFavorite ? { rejectIfDeleted: true } : undefined,
       );
 
-      setActiveFavorite(result.record);
-      setEditingRecord(null);
+      if (!mountedRef.current) return;
+      if (
+        composerSessionGenRef.current === capturedSessionGen
+        && selectedDateTextRef.current === capturedDate
+      ) {
+        setActiveFavorite(result.record);
+        setEditingRecord(null);
+      }
       showToast(existingFavorite ? '常吃已更新' : '已加入常吃');
     } catch (error) {
       console.error('Failed to favorite diet record:', error);
+      if (!mountedRef.current) return;
       const errorMessage = error instanceof Error ? error.message : '';
       if (errorMessage.includes('已被删除')) {
         message.error('该常吃项已被删除，请重新添加');
@@ -359,6 +373,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             activeFavorite={activeFavorite}
             prefilledSlot={prefilledSlot}
             onSaved={() => {
+              composerSessionGenRef.current += 1;
               setEditingRecord(null);
               setActiveFavorite(null);
               setPrefilledSlot(null);
@@ -380,11 +395,18 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
               });
             }}
             onApplyFavorite={(favorite) => {
+              composerSessionGenRef.current += 1;
               setActiveFavorite({ ...favorite });
               setEditingRecord(null);
             }}
-            onCancelEdit={() => setEditingRecord(null)}
-            onClearFavorite={() => setActiveFavorite(null)}
+            onCancelEdit={() => {
+              composerSessionGenRef.current += 1;
+              setEditingRecord(null);
+            }}
+            onClearFavorite={() => {
+              composerSessionGenRef.current += 1;
+              setActiveFavorite(null);
+            }}
           />
 
           <section
@@ -436,9 +458,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                     todayText={resolvedTodayText}
                     dayStartHour={effectiveDayStartHour}
                     onEditRecord={handleEditTimelineRecord}
-                    onFavoriteRecord={(record) => {
-                      void handleFavoriteRecord(record);
-                    }}
+                    onFavoriteRecord={handleFavoriteRecord}
                   />
                 </div>
               ) : (
@@ -451,9 +471,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                         todayText={resolvedTodayText}
                         dayStartHour={effectiveDayStartHour}
                         onEditRecord={handleEditTimelineRecord}
-                        onFavoriteRecord={(record) => {
-                          void handleFavoriteRecord(record);
-                        }}
+                        onFavoriteRecord={handleFavoriteRecord}
                       />
                     </div>
                   ))}
@@ -466,10 +484,9 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                 dayStartHour={effectiveDayStartHour}
                 showSkeletons
                 onEditRecord={handleEditTimelineRecord}
-                onFavoriteRecord={(record) => {
-                  void handleFavoriteRecord(record);
-                }}
+                onFavoriteRecord={handleFavoriteRecord}
                 onFillSlot={(mealType, time) => {
+                  composerSessionGenRef.current += 1;
                   setEditingRecord(null);
                   setActiveFavorite(null);
                   setPrefilledSlot({ mealType, time, nonce: ++prefillNonceRef.current });
@@ -492,6 +509,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
           date={selectedDateText}
           activeFavoriteId={activeFavorite?.id ?? null}
           onApplyFavorite={(favorite) => {
+            composerSessionGenRef.current += 1;
             setActiveFavorite({ ...favorite });
             setEditingRecord(null);
             window.dispatchEvent(new CustomEvent(HEALTH_RECORD_SCROLL_TOP_EVENT));

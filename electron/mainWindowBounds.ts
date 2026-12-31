@@ -259,17 +259,44 @@ export const reconcileMainWindowDisplayBounds = (
     : null;
 
   const initialBounds = typeof win.getBounds === 'function' ? win.getBounds() : null;
-  const matchedDisplay =
+  const fallbackDisplay =
+    (isValidRect(primaryDisplay?.workArea) ? primaryDisplay : null)
+    ?? (Array.isArray(displays)
+      ? displays.find((display) => isValidRect(display?.workArea)) ?? null
+      : null);
+  const rawMatchedDisplay =
     initialBounds
     && isValidRect(initialBounds)
     && typeof screenApi?.getDisplayMatching === 'function'
       ? screenApi.getDisplayMatching(initialBounds)
       : null;
-  const minSizeWorkArea = isValidRect(matchedDisplay?.workArea)
-    ? matchedDisplay.workArea
-    : isValidRect(primaryDisplay?.workArea)
-      ? primaryDisplay.workArea
+  const matchedDisplayIsPresent = Boolean(
+    rawMatchedDisplay
+    && (displays.length === 0
+      || rawMatchedDisplay.id === undefined
+      || displays.some((display) => display?.id === rawMatchedDisplay.id)),
+  );
+  const matchedDisplay = matchedDisplayIsPresent ? rawMatchedDisplay : null;
+  const visibleAreaForInitial =
+    initialBounds && isValidRect(initialBounds) && Array.isArray(displays)
+      ? pickBestVisibleDisplayArea(initialBounds, displays)
       : null;
+  const isMaximized = Boolean(win.isMaximized?.());
+  const maximizedDisplayStillPresent =
+    isMaximized && initialBounds && isValidRect(initialBounds)
+      ? isMaximizedWindowDisplayPresent(initialBounds, displays, screenApi ?? undefined)
+      : false;
+  const minSizeWorkArea =
+    (isMaximized
+      ? (maximizedDisplayStillPresent && isValidRect(matchedDisplay?.workArea)
+          ? matchedDisplay.workArea
+          : fallbackDisplay?.workArea ?? null)
+      : (visibleAreaForInitial
+          ?? (isValidRect(fallbackDisplay?.workArea)
+            ? fallbackDisplay.workArea
+            : isValidRect(matchedDisplay?.workArea)
+              ? matchedDisplay.workArea
+              : null)));
 
   if (minSizeWorkArea && typeof win.setMinimumSize === 'function') {
     const { minWidth, minHeight } = computeConstrainedMainWindowMinSize(
@@ -285,11 +312,14 @@ export const reconcileMainWindowDisplayBounds = (
   }
   const bounds = initialBounds;
 
-  if (win.isMaximized?.()) {
-    if (isMaximizedWindowDisplayPresent(bounds, displays, screenApi ?? undefined)) {
+  if (isMaximized) {
+    if (maximizedDisplayStillPresent) {
       return { adjusted: false, action: 'none' };
     }
-    const reanchorBounds = computeConstrainedMainWindowBounds(bounds, [], primaryDisplay);
+    if (!fallbackDisplay || !isValidRect(fallbackDisplay.workArea)) {
+      return { adjusted: false, action: 'none' };
+    }
+    const reanchorBounds = computeConstrainedMainWindowBounds(bounds, [], fallbackDisplay);
     win.unmaximize?.();
     win.setBounds?.(reanchorBounds);
     win.maximize?.();

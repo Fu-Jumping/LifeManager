@@ -301,6 +301,9 @@ const sendJsonResponse = (
   payload: unknown,
   headers: Record<string, string> = {},
 ): void => {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -316,6 +319,9 @@ const sendSseJsonResponse = (
   payload: unknown,
   headers: Record<string, string> = {},
 ): void => {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   res.writeHead(statusCode, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -612,7 +618,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         cleanup();
       }
       if (!stream.writableEnded && !stream.destroyed) {
-        stream.end();
+        try {
+          stream.end();
+        } catch {
+          // Ignore stream end errors on already closing connections.
+        }
       }
     }
     session.sseStreams.clear();
@@ -719,7 +729,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
 
     if (method.startsWith('notifications/')) {
-      return { response: null };
+      return {
+        response: hasId ? jsonRpcError(rpcId, -32601, `不支持的通知请求方法: ${method}`) : null,
+      };
     }
 
     if (!hasId) {
@@ -1619,6 +1631,15 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             return;
           }
         }
+      } else if (
+        typeof deps.resolveClientPolicy === 'function'
+        && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(clientId)
+      ) {
+        const policy = deps.resolveClientPolicy(clientId as ExternalClientId);
+        if (policy && !policy.enabled) {
+          sendJsonResponse(res, 403, { ok: false, error: `客户端 ${clientId} 已被禁用` });
+          return;
+        }
       }
 
       if (activeSseStreams.size >= MAX_GLOBAL_SSE_STREAMS) {
@@ -1672,13 +1693,21 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         } else {
           activeSseByClient.set(clientSseKey, remaining);
         }
+        req.off?.('close', cleanup);
+        res.off?.('close', cleanup);
+        res.off?.('finish', cleanup);
+        res.off?.('error', cleanup);
       };
       sseCleanups.set(res, cleanup);
 
       ttlTimer = setTimeout(() => {
         cleanup();
         if (!res.writableEnded && !res.destroyed) {
-          res.end();
+          try {
+            res.end();
+          } catch {
+            // Ignore stream end errors on TTL expiration.
+          }
         }
       }, MAX_SSE_STREAM_TTL_MS);
       ttlTimer.unref?.();
@@ -1699,6 +1728,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
       req.on('close', cleanup);
       res.on('close', cleanup);
+      res.on('finish', cleanup);
       res.on('error', cleanup);
       return;
     }
@@ -1735,7 +1765,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(rawBody);
+      const normalizedBody = rawBody.charCodeAt(0) === 0xfeff ? rawBody.slice(1) : rawBody;
+      parsed = JSON.parse(normalizedBody);
     } catch {
       sendJsonResponse(res, 400, jsonRpcError(null, -32700, 'JSON 解析失败'));
       return;
@@ -1836,11 +1867,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
 
     if (responses.length === 0) {
-      res.writeHead(202, {
-        'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
-        ...responseHeaders,
-      });
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        res.writeHead(202, {
+          'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+          ...responseHeaders,
+        });
+        res.end();
+      }
       return;
     }
 
@@ -1858,6 +1891,12 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
   };
 
   const close = () => {
+    const streamsToEnd = new Set<ServerResponse>(activeSseStreams);
+    for (const [stream, cleanup] of Array.from(sseCleanups.entries())) {
+      streamsToEnd.add(stream);
+      cleanup();
+    }
+    sseCleanups.clear();
     for (const timer of heartbeatTimers) {
       clearInterval(timer);
     }
@@ -1865,11 +1904,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     for (const sessionId of Array.from(sessions.keys())) {
       closeSession(sessionId);
     }
-    for (const stream of Array.from(activeSseStreams)) {
-      const cleanup = sseCleanups.get(stream);
-      if (cleanup) {
-        cleanup();
-      }
+    for (const stream of streamsToEnd) {
       if (!stream.writableEnded && !stream.destroyed) {
         try {
           stream.end();
@@ -1880,7 +1915,6 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
     activeSseStreams.clear();
     activeSseByClient.clear();
-    sseCleanups.clear();
   };
 
   return {

@@ -500,4 +500,45 @@ describe('CountdownTimer', () => {
       document.body.removeChild(host);
     }
   });
+
+  it('resets dayStartHour when DB_UPDATED_EVENT clears settings to null', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 10, 2, 0, 0));
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      countdowns: [
+        {
+          id: 'c-reset-settings',
+          title: '设置清空节点',
+          targetDate: '2026-05-10',
+          isAllDay: true,
+          category: 'Work',
+          createdAt: '2026-05-01',
+        },
+      ],
+      settings: {
+        ...defaultSettings,
+        schedule: { dayStartHour: 4 },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <CountdownTimer />
+      </AntdApp>,
+    );
+
+    const row = await screen.findByTestId('countdown-record-c-reset-settings');
+    expect(row.textContent).toContain('1天后');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: { key: 'settings', value: null },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('countdown-record-c-reset-settings').textContent).not.toContain('1天后');
+    });
+  });
 });

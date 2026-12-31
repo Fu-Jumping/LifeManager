@@ -11,7 +11,10 @@ import {
   resolveProjectStartDate,
   syncProjectTask,
 } from '../services/projectRules';
-import { reconcileRecurringOccurrencesForTaskChange } from '../shared/recurringOccurrenceReconcile';
+import {
+  hasRecurringScheduleChanged,
+  reconcileRecurringOccurrencesForTaskChange,
+} from '../shared/recurringOccurrenceReconcile';
 import { resolveFocusTaskTargetId } from './focus';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
@@ -466,15 +469,24 @@ export const createTaskProgressCommands = (
 
         let progressRecordsChanged = false;
         let nextProgressRecords = progressRecords;
-        if (input.cleanupMismatchedProgressRecords && latestTask) {
+        if ((input.cleanupMismatchedProgressRecords || input.clearFocusLogTaskLinks) && latestTask) {
           const prevUnitType = isProjectTask(latestTask) ? getUnitTypeForTask(latestTask) : null;
           const nextUnitType = isProjectTask(normalizedTask) ? getUnitTypeForTask(normalizedTask) : null;
-          if (prevUnitType !== nextUnitType) {
+          const shouldClearMismatched = Boolean(
+            input.cleanupMismatchedProgressRecords && prevUnitType !== nextUnitType,
+          );
+          const shouldClearMinuteLedger = Boolean(
+            input.clearFocusLogTaskLinks && nextUnitType === 'minute',
+          );
+          if (shouldClearMismatched || shouldClearMinuteLedger) {
             nextProgressRecords = progressRecords.map((record) => {
               if (record.taskId !== normalizedTask.id || record.deletedAt) {
                 return record;
               }
-              if (nextUnitType !== null && record.unitType === nextUnitType) {
+              const isResetMinuteRecord = shouldClearMinuteLedger && record.unitType === 'minute';
+              const isMismatchedRecord =
+                shouldClearMismatched && (nextUnitType === null || record.unitType !== nextUnitType);
+              if (!isResetMinuteRecord && !isMismatchedRecord) {
                 return record;
               }
               progressRecordsChanged = true;
@@ -500,6 +512,36 @@ export const createTaskProgressCommands = (
           });
           nextTaskOccurrences = reconciledOcc.nextTaskOccurrences;
           taskOccurrencesChanged = reconciledOcc.changed;
+
+          // R4: 缩短 until 时一并清理早于 logicalToday 的未完成超期调期实例（已完成历史打卡仍保留）
+          if (
+            latestTask.dateMode === 'recurring'
+            && !latestTask.occurrenceMeta
+            && !normalizedTask.occurrenceMeta
+            && normalizedTask.dateMode === 'recurring'
+            && normalizedTask.recurringRule?.until
+            && isValidCalendarDate(normalizedTask.recurringRule.until)
+            && hasRecurringScheduleChanged(latestTask, normalizedTask)
+          ) {
+            const shortenedUntil = normalizedTask.recurringRule.until;
+            nextTaskOccurrences = nextTaskOccurrences.map((record) => {
+              if (
+                record.deletedAt
+                || record.taskId !== normalizedTask.id
+                || !record.effectiveDate
+                || record.effectiveDate <= shortenedUntil
+                || record.statusOverride === 'completed'
+              ) {
+                return record;
+              }
+              taskOccurrencesChanged = true;
+              return {
+                ...record,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+            });
+          }
         }
 
         let focusLogsChanged = false;

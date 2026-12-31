@@ -598,6 +598,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
         ) : (
           <Suspense fallback={<div className="lm-home-journal__loading">正在准备编辑器…</div>}>
             <MarkdownEditor
+              key={targetDate ?? 'default'}
               value={view.value}
               onChange={(value) => onChange(value ?? '')}
               placeholder="记录今天发生的趣事、感悟..."

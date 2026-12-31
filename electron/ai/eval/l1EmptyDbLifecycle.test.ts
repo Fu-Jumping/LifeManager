@@ -539,12 +539,11 @@ describe('L1 Offline Empty-DB Lifecycle & Protocol Gate (13 suites)', () => {
     const restored = await h.exec('water.restore_intake', { date: ANCHOR_DATE, intakeId });
     expect(restored.kind).toBe('ok');
 
-    // Undo original add reverts both intake and goal
+    // Undo original add on an empty day cleanly removes the newly created DailyWater record (no orphan 0ml day)
     if (add.kind === 'ok') {
       const u = await h.undo(add.undoToken!);
       expect(u.ok).toBe(true);
-      expect(h.getDb().waterRecords.find((w) => w.date === ANCHOR_DATE)?.goal).toBe(2000);
-      expect(h.getDb().waterRecords.find((w) => w.date === ANCHOR_DATE)?.amount).toBe(0);
+      expect(h.getDb().waterRecords.find((w) => w.date === ANCHOR_DATE && !w.deletedAt)).toBeUndefined();
     }
 
     // water.set_goal with syncGlobalDefault updates & undoes global setting

@@ -370,4 +370,56 @@ describe('useAIMemoryCenter', () => {
 
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it('surfaces user-facing errors and skips snapshot refresh when consolidateMemory returns skipped status', async () => {
+    const aiMemoryGetSnapshot = vi.fn().mockResolvedValue(createSnapshot());
+    const aiMemoryConsolidate = vi
+      .fn()
+      .mockResolvedValueOnce({
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: NOW,
+        skipped: true,
+        reason: 'busy',
+      })
+      .mockResolvedValueOnce({
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: NOW,
+        skipped: true,
+        reason: 'unavailable',
+      });
+
+    setMockElectronAPI({ aiMemoryGetSnapshot, aiMemoryConsolidate });
+    const onError = vi.fn();
+    const { result } = renderHook(() => useAIMemoryCenter({ onError }));
+
+    await waitFor(() => {
+      expect(result.current.memoryLoading).toBe(false);
+    });
+    expect(aiMemoryGetSnapshot).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.consolidateMemory();
+    });
+    await act(async () => {
+      await result.current.consolidateMemory();
+    });
+
+    expect(aiMemoryGetSnapshot).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls.map(([msg]) => msg)).toEqual([
+      '记忆整理正在进行中，请稍候',
+      '记忆整理服务暂不可用',
+    ]);
+  });
 });

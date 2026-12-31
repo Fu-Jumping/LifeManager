@@ -450,4 +450,40 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     expect(screen.getByText('未选择任何文件')).toBeInTheDocument();
     expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
   });
+
+  it('auto-maps bedTime and wakeTime cleanly without colliding with metric columns (awakenings / 入睡耗时 / 夜醒次数 / 起床精力)', async () => {
+    render(
+      <App>
+        <SleepCsvImportModal open onClose={vi.fn()} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+
+    const metricHeaderCsv = [
+      '日期,入睡耗时,入睡时刻,夜醒次数,起床精力,起床时刻',
+      '2026-05-09,15,23:15,2,4,07:05',
+    ].join('\n');
+    await loadCsv(metricHeaderCsv);
+
+    await waitFor(() => {
+      expect(document.querySelector('.sleep-csv-mapping-grid')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId('sleep-csv-build-preview'));
+    expect(await screen.findByTestId('sleep-csv-import-preview')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
+    await waitFor(() => {
+      expect(importSleepCsvBatchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(importSleepCsvBatchMock.mock.calls[0][0][0]).toMatchObject({
+      date: '2026-05-09',
+      bedTime: '23:15',
+      wakeTime: '07:05',
+      sleepLatencyMinutes: 15,
+      nightAwakenings: 2,
+      wakeEnergy: 4,
+    });
+  });
 });

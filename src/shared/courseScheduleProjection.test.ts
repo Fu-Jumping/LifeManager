@@ -272,4 +272,184 @@ describe('courseScheduleProjection', () => {
     expect(sundaySessions[1]?.course.id).toBe('c-sun');
     expect(sundaySessions[1]?.startTime).toBe('19:00');
   });
+
+  it('preserves cross-day modify(newDate) into a post-semester make-up week even when another semester has isCurrent=true', () => {
+    const spring = makeSemester({
+      id: 'spring-2026',
+      startDate: '2026-02-23',
+      totalWeeks: 16,
+      isCurrent: false,
+    });
+    const autumn = makeSemester({
+      id: 'autumn-2026',
+      startDate: '2026-09-07',
+      totalWeeks: 16,
+      isCurrent: true,
+    });
+    const deletedSemester = makeSemester({
+      id: 'deleted-sem',
+      startDate: '2026-02-23',
+      totalWeeks: 16,
+      isCurrent: false,
+      deletedAt: '2026-05-01T00:00:00.000Z',
+    });
+
+    const springCourse = makeCourse({
+      id: 'c-spring',
+      name: '春季编译原理',
+      semesterId: 'spring-2026',
+      schedule: [
+        makeSchedule({ id: 'mon-1', dayOfWeek: 1, startTime: '08:00', endTime: '09:30', startWeek: 1, endWeek: 16 }),
+      ],
+    });
+    const springEmptyCourse = makeCourse({
+      id: 'c-spring-empty',
+      name: '春季临时补课',
+      semesterId: 'spring-2026',
+      schedule: [],
+    });
+    const deletedSemCourse = makeCourse({
+      id: 'c-deleted-sem',
+      name: '已删学期课',
+      semesterId: 'deleted-sem',
+      schedule: [
+        makeSchedule({ id: 'mon-del', dayOfWeek: 1, startTime: '10:00', endTime: '11:30', startWeek: 1, endWeek: 16 }),
+      ],
+    });
+
+    const exceptions: CourseException[] = [
+      makeException({
+        id: 'ex-makeup',
+        courseId: 'c-spring',
+        originalDate: '2026-06-08', // spring Week 16 Monday
+        originalStartTime: '08:00',
+        type: 'modify',
+        newDate: '2026-06-15', // post-semester make-up week (outside both semesters)
+        newStartTime: '14:00',
+        newEndTime: '15:30',
+        newLocation: '补课教室 302',
+      }),
+      makeException({
+        id: 'ex-makeup-empty',
+        courseId: 'c-spring-empty',
+        originalDate: '2026-06-08',
+        type: 'modify',
+        newDate: '2026-06-15',
+        newStartTime: '16:00',
+        newEndTime: '17:00',
+      }),
+      makeException({
+        id: 'ex-deleted-sem',
+        courseId: 'c-deleted-sem',
+        originalDate: '2026-06-08',
+        originalStartTime: '10:00',
+        type: 'modify',
+        newDate: '2026-06-15',
+        newStartTime: '18:00',
+        newEndTime: '19:30',
+      }),
+    ];
+
+    // 1) AI / auto-semester single-date projection on make-up week
+    const dailySessions = resolveCourseSessionsForDate({
+      courses: [springCourse, springEmptyCourse, deletedSemCourse],
+      dateStr: '2026-06-15',
+      courseExceptions: exceptions,
+      semesters: [spring, autumn, deletedSemester],
+      startOfWeek: 1,
+    });
+    expect(dailySessions.map((s) => s.course.id)).toEqual(['c-spring', 'c-spring-empty']);
+    expect(dailySessions[0]).toMatchObject({
+      dateStr: '2026-06-15',
+      originalDate: '2026-06-08',
+      startTime: '14:00',
+      endTime: '15:30',
+      location: '补课教室 302',
+      isRescheduledIn: true,
+    });
+
+    // 2) Calendar WeekView projection passing fallback currentSemester=autumn + full semesters list
+    const weekSessions = resolveCourseSessionsForWeek({
+      courses: [springCourse, springEmptyCourse, deletedSemCourse],
+      weekDates: ['2026-06-15', '2026-06-16', '2026-06-17', '2026-06-18', '2026-06-19', '2026-06-20', '2026-06-21'],
+      courseExceptions: exceptions,
+      semester: autumn,
+      semesters: [spring, autumn, deletedSemester],
+      startOfWeek: 1,
+    });
+    expect(weekSessions.map((s) => s.course.id)).toEqual(['c-spring', 'c-spring-empty']);
+
+    // 3) Strict explicit semesterOverride WITHOUT semesters list continues to isolate non-matching semester courses
+    const strictOverrideSessions = resolveCourseSessionsForDate({
+      courses: [springCourse],
+      dateStr: '2026-06-15',
+      courseExceptions: exceptions,
+      semester: autumn,
+      startOfWeek: 1,
+    });
+    expect(strictOverrideSessions).toHaveLength(0);
+  });
+
+  it('honors explicit semester: null for rescheduled-in sessions even when semesters is passed, and trims whitespace-only exception overrides', () => {
+    const sem: Semester = {
+      id: 'sem-1',
+      name: '2026 春',
+      startDate: '2026-03-02',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const oddOnlyCourse = makeCourse({
+      id: 'c-odd',
+      name: '单周实验',
+      semesterId: 'sem-1',
+      defaultLocation: '默认教室A101',
+      schedule: [
+        {
+          id: 's-odd',
+          dayOfWeek: 1,
+          startTime: '08:00',
+          endTime: '09:40',
+          location: '常规实验室B201',
+          weekType: 'odd',
+          startWeek: 1,
+          endWeek: 16,
+        },
+      ],
+    });
+    // 2026-03-09 is Week 2 (even week in sem-1); under forced no-semester view (semester: null),
+    // rescheduled-in sessions must also ignore semester odd/even filtering, and whitespace overrides fall back cleanly.
+    const movedWithWhitespace = makeException({
+      id: 'ex-ws',
+      courseId: 'c-odd',
+      originalDate: '2026-03-09',
+      originalStartTime: '08:00',
+      type: 'modify',
+      newDate: '2026-03-10',
+      newStartTime: '   ',
+      newEndTime: '   ',
+      newLocation: '   ',
+    });
+
+    const sessions = resolveCourseSessionsForWeek({
+      courses: [oddOnlyCourse],
+      weekDates: ['2026-03-09', '2026-03-10', '2026-03-11', '2026-03-12', '2026-03-13', '2026-03-14', '2026-03-15'],
+      courseExceptions: [movedWithWhitespace],
+      semester: null,
+      semesters: [sem],
+      startOfWeek: 1,
+    });
+
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({
+      dateStr: '2026-03-10',
+      originalDate: '2026-03-09',
+      startTime: '08:00',
+      endTime: '09:40',
+      location: '常规实验室B201',
+      isRescheduledIn: true,
+    });
+  });
 });

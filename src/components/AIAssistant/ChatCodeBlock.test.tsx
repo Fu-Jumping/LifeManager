@@ -199,4 +199,14 @@ describe('ChatCodeBlock 语法高亮（highlight.js 异步加载）', () => {
       vi.resetModules();
     }
   });
+
+  it('does not crash or resolve Object.prototype keys when code-fence language is __proto__ or constructor', () => {
+    const protoView = render(<ChatCodeBlock code="const x = 1;" language="__proto__" closed={false} />);
+    expect(protoView.container.querySelector('.aiwb-codeblock__lang')?.textContent).toBe('__proto__');
+    protoView.unmount();
+
+    const ctorView = render(<ChatCodeBlock code="const y = 2;" language="constructor" />);
+    expect(ctorView.container.querySelector('.aiwb-codeblock__lang')?.textContent).toBe('constructor');
+    ctorView.unmount();
+  });
 });

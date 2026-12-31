@@ -41,13 +41,19 @@ export const FocusBackgroundBackdrop: React.FC<FocusBackgroundBackdropProps> = (
   const requestIdRef = React.useRef(0);
   const baseUrlRef = React.useRef<string | null>(baseUrl);
   const incomingUrlRef = React.useRef<string | null>(incomingUrl);
+  const incomingVisibleRef = React.useRef<boolean>(incomingVisible);
+  const exitingUrlRef = React.useRef<string | null>(exitingUrl);
   const mountedRef = React.useRef(true);
   const rafIdsRef = React.useRef<number[]>([]);
   const timersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const hasMountedRef = React.useRef(false);
 
-  baseUrlRef.current = baseUrl;
-  incomingUrlRef.current = incomingUrl;
+  React.useLayoutEffect(() => {
+    baseUrlRef.current = baseUrl;
+    incomingUrlRef.current = incomingUrl;
+    incomingVisibleRef.current = incomingVisible;
+    exitingUrlRef.current = exitingUrl;
+  }, [baseUrl, incomingUrl, incomingVisible, exitingUrl]);
 
   const clearScheduled = React.useCallback(() => {
     for (const rafId of rafIdsRef.current) {
@@ -84,7 +90,9 @@ export const FocusBackgroundBackdrop: React.FC<FocusBackgroundBackdropProps> = (
 
     // 情况 1：照片 → 纯纸面
     if (!normalizedUrl) {
-      const currentShown = incomingUrlRef.current ?? baseUrlRef.current;
+      const currentShown = (incomingVisibleRef.current && incomingUrlRef.current)
+        ? incomingUrlRef.current
+        : baseUrlRef.current;
       setIncomingUrl(null);
       setIncomingVisible(false);
       if (!currentShown) {
@@ -120,19 +128,21 @@ export const FocusBackgroundBackdrop: React.FC<FocusBackgroundBackdropProps> = (
     }
 
     // 情况 2：目标与当前已落定图一致且无过渡
-    if (normalizedUrl === baseUrlRef.current && !incomingUrlRef.current && !exitingUrl) {
+    if (normalizedUrl === baseUrlRef.current && !incomingUrlRef.current && !exitingUrlRef.current) {
       return;
     }
 
-    // 情况 3：切换至新图片（A→B 或 纸面→B）——先清理可能残留的退出层，保留当前已落定底层
-    if (exitingUrl) {
+    // 情况 3：切换至新图片（A→B 或 纸面→B）——先清理可能残留的退出层，仅在顶层已开始淡入时才提升为底层，避免未显现图突闪
+    if (exitingUrlRef.current) {
       setExitingUrl(null);
       setExitingActive(false);
     }
 
-    const promotedBase = incomingUrlRef.current;
+    const promotedBase = incomingVisibleRef.current ? incomingUrlRef.current : null;
     if (promotedBase) {
       setBaseUrl(promotedBase);
+    }
+    if (incomingUrlRef.current) {
       setIncomingUrl(null);
       setIncomingVisible(false);
     }
@@ -175,7 +185,6 @@ export const FocusBackgroundBackdrop: React.FC<FocusBackgroundBackdropProps> = (
         }, reducedMotion ? REDUCED_SETTLE_MS : FADE_SETTLE_MS);
         timersRef.current.push(rafFallback, settleTimer);
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clearScheduled, normalizedUrl]);
 
   const handleIncomingTransitionEnd = React.useCallback((event: React.TransitionEvent<HTMLDivElement>) => {

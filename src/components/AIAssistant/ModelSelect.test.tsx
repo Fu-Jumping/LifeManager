@@ -450,4 +450,31 @@ describe('ModelSelect', () => {
       rectSpy.mockRestore();
     }
   });
+
+  it('does not hijack Enter or Space on focused provider shortcut buttons inside .aiwb-model-menu__providers', () => {
+    const onChange = vi.fn();
+    const onOpenProviderSettings = vi.fn();
+    render(
+      <ModelSelect
+        model="Qwen/Qwen3-8B"
+        options={options}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        providerPreset="openai"
+        onOpenProviderSettings={onOpenProviderSettings}
+        onChange={onChange}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    openMenu();
+    const providerButtons = document.querySelectorAll('.aiwb-model-menu__providers button');
+    expect(providerButtons.length).toBeGreaterThan(0);
+    const targetBtn = providerButtons[0] as HTMLButtonElement;
+    targetBtn.focus();
+    fireEvent.keyDown(targetBtn, { key: 'Enter' });
+    fireEvent.keyDown(targetBtn, { key: ' ' });
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

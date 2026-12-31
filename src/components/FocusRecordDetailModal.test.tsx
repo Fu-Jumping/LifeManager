@@ -1010,4 +1010,89 @@ describe('FocusRecordDetailModal', () => {
 
     expect(await within(dialog).findByText('请输入专注内容', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
+
+  it('destroys stale multi-slice delete confirm on record switch and preserves existing duration when clearing one time field', async () => {
+    const destroyConfirm = vi.fn();
+    const confirmSpy = vi.fn(() => ({ destroy: destroyConfirm }));
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: vi.fn(), success: vi.fn() } as any,
+      modal: { confirm: confirmSpy } as any,
+      notification: {} as any,
+    });
+
+    const sliceA1 = {
+      id: 'slice-a1',
+      sessionId: 'sess-a',
+      date: '2026-03-19',
+      startTime: '23:30',
+      endTime: '00:00',
+      duration: 90,
+      tag: '记录A',
+    };
+    const sliceA2 = {
+      id: 'slice-a2',
+      sessionId: 'sess-a',
+      date: '2026-03-20',
+      startTime: '00:00',
+      endTime: '00:30',
+      duration: 30,
+      tag: '记录A',
+    };
+    const recordB = {
+      id: 'record-b',
+      date: '2026-03-20',
+      startTime: '10:00',
+      endTime: '11:30',
+      duration: 90,
+      tag: '记录B',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [sliceA1, sliceA2, recordB],
+    });
+
+    try {
+      const { rerender } = render(
+        <AntdApp>
+          <FocusRecordDetailModal visible onCancel={vi.fn()} onSuccess={vi.fn()} record={sliceA1} />
+        </AntdApp>,
+      );
+
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => {
+        expect(within(dialog).getByText('仅修改当前时段，另一跨夜段保持独立')).toBeInTheDocument();
+      });
+
+      // 打开多段删除确认弹窗后直接切换 record -> 必须销毁旧确认弹窗避免误删旧记录
+      fireEvent.click(within(dialog).getByRole('button', { name: /删\s*除/ }));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <AntdApp>
+          <FocusRecordDetailModal visible onCancel={vi.fn()} onSuccess={vi.fn()} record={recordB} />
+        </AntdApp>,
+      );
+      expect(destroyConfirm).toHaveBeenCalled();
+
+      // 编辑已有 90 分钟记录时清空结束时间，不得把原时长静默改写为 30 分钟
+      const reopened = await screen.findByRole('dialog');
+      await waitFor(() => {
+        expect(within(reopened).getByRole('spinbutton')).toHaveValue('90');
+      });
+      const timeInputs = within(reopened).getAllByPlaceholderText('选择时间');
+      const endPicker = timeInputs[1]?.closest('.ant-picker');
+      const endClearBtn = endPicker?.querySelector('.ant-picker-clear') as HTMLElement | null;
+      expect(endClearBtn).not.toBeNull();
+      fireEvent.mouseDown(endClearBtn!);
+      fireEvent.mouseUp(endClearBtn!);
+      fireEvent.click(endClearBtn!);
+      await waitFor(() => {
+        expect(timeInputs[1]).toHaveValue('');
+      });
+      expect(within(reopened).getByRole('spinbutton')).toHaveValue('90');
+    } finally {
+      useAppSpy.mockRestore();
+    }
+  });
 });

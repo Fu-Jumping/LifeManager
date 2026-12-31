@@ -100,6 +100,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const [isCarryingOver, setIsCarryingOver] = useState(false);
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const isSavingTaskRef = useRef(false);
+  const isCarryingOverRef = useRef(false);
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
   const fetchRequestIdRef = useRef(0);
   const isVisibleRef = useRef(visible);
@@ -160,7 +161,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       console.error('Failed to fetch tomorrow planning tasks:', error);
       messageRef.current.error?.('加载任务失败，请重试');
     } finally {
-      if (isVisibleRef.current) {
+      if (requestId === fetchRequestIdRef.current && isVisibleRef.current) {
         setSettingsFetched(true);
       }
     }
@@ -285,10 +286,11 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   }, [planAnchorDate, startOfWeek, taskOccurrences, tasks]);
 
   const handleCarryOverTodayUnfinished = async () => {
-    if (isCarryingOver || isWaitingForSettings || todayUnfinishedTasks.length === 0) {
+    if (isCarryingOverRef.current || isCarryingOver || isWaitingForSettings || todayUnfinishedTasks.length === 0) {
       return;
     }
     const candidates = [...todayUnfinishedTasks];
+    isCarryingOverRef.current = true;
     setIsCarryingOver(true);
     candidates.forEach((task) => pendingTaskIdsRef.current.add(task.id));
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
@@ -328,6 +330,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         message.error('顺延失败，请重试');
       }
     } finally {
+      isCarryingOverRef.current = false;
       setIsCarryingOver(false);
       setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
@@ -338,7 +341,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
 
     if (!destination) return;
 
-    if (source.droppableId === destination.droppableId) {
+    if (source.droppableId === destination.droppableId || isWaitingForSettings) {
       return;
     }
 
@@ -371,7 +374,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   };
 
   const handleAddTask = async () => {
-    if (!isAddTaskOpenRef.current || isSavingTaskRef.current) return;
+    if (!isAddTaskOpenRef.current || isSavingTaskRef.current || isWaitingForSettings) return;
     isSavingTaskRef.current = true;
     setIsSavingTask(true);
 
@@ -473,7 +476,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   };
 
   const handleAddToPlan = async (taskId: string) => {
-    if (pendingTaskIdsRef.current.has(taskId)) return;
+    if (isWaitingForSettings || pendingTaskIdsRef.current.has(taskId)) return;
     pendingTaskIdsRef.current.add(taskId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
@@ -695,7 +698,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         open={visible}
         subtitle="整理明天任务池与计划"
         closeDisabled={hasPendingMutation}
-        onBeforeClose={() => pendingTaskIdsRef.current.size === 0 && !isSavingTaskRef.current && !isCarryingOver}
+        onBeforeClose={() => pendingTaskIdsRef.current.size === 0 && !isSavingTaskRef.current && !isCarryingOverRef.current}
         onClose={onCancel}
         kind="detail"
         size="wide"
@@ -741,7 +744,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
               loading={pendingTaskIds.size > 0}
               disabled={hasPendingMutation}
               onClick={() => {
-                if (pendingTaskIdsRef.current.size > 0 || isSavingTaskRef.current) return;
+                if (pendingTaskIdsRef.current.size > 0 || isSavingTaskRef.current || isCarryingOverRef.current) return;
                 onSuccess();
               }}
             >

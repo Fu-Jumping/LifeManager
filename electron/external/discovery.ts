@@ -144,14 +144,10 @@ function isValidLoopbackHost(host: unknown): host is string {
   return ALLOWED_LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
-export function readBridgeDiscoveryFile(
-  discoveryPath: string,
+export function parseBridgeDiscoveryRecord(
+  raw: string,
 ): BridgeDiscoveryRecord | null {
   try {
-    if (!fs.existsSync(discoveryPath)) {
-      return null;
-    }
-    const raw = fs.readFileSync(discoveryPath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<BridgeDiscoveryRecord> | null;
     if (!parsed || typeof parsed !== 'object') {
       return null;
@@ -188,6 +184,20 @@ export function readBridgeDiscoveryFile(
         ? { userDataDir: parsed.userDataDir }
         : {}),
     };
+  } catch {
+    return null;
+  }
+}
+
+export function readBridgeDiscoveryFile(
+  discoveryPath: string,
+): BridgeDiscoveryRecord | null {
+  try {
+    if (!fs.existsSync(discoveryPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(discoveryPath, 'utf8');
+    return parseBridgeDiscoveryRecord(raw);
   } catch {
     return null;
   }

@@ -193,6 +193,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     reveal,
   } = useJournalLibrary();
 
+  const activeFileRef = useRef<string | null>(activeFile);
+  activeFileRef.current = activeFile;
+  const fileContentRef = useRef<string>(fileContent);
+  fileContentRef.current = fileContent;
+
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -241,6 +246,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const sidebarWidthRef = useRef(sidebarWidth);
   const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
   const todayActionLockRef = useRef(false);
+  const savingTemplateRef = useRef(false);
   const treeScrollbar = useTransientScrollbar();
 
   const refreshDbSnapshot = useCallback(async (): Promise<DBData | null> => {
@@ -681,11 +687,21 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       )
         ? chosenTemplate.content
         : await resolveTemplateForDate(chosenTemplate.content, targetDate);
-      if (targetContent.trim().length === 0) {
-        executeApplyJournalTemplate(targetFile, targetContent, resolvedContent, 'replace');
+
+      // 异步读取模板变量期间若用户已切换日记，放弃本次套用；若仍在当前日记，读取最新草稿避免静默覆盖新输入。
+      const latestActiveFile = activeFileRef.current;
+      if (latestActiveFile && !isSamePath(latestActiveFile, targetFile)) {
         return;
       }
-      if (targetContent === resolvedContent) {
+      const latestContent = latestActiveFile && isSamePath(latestActiveFile, targetFile)
+        ? fileContentRef.current
+        : targetContent;
+
+      if (latestContent.trim().length === 0) {
+        executeApplyJournalTemplate(targetFile, latestContent, resolvedContent, 'replace');
+        return;
+      }
+      if (latestContent === resolvedContent) {
         messageApi.info('当前内容已与模板一致');
         return;
       }
@@ -695,7 +711,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         targetDate,
         templateName: chosenTemplate.name,
         resolvedContent,
-        existingContent: targetContent,
+        existingContent: latestContent,
       });
     },
     [executeApplyJournalTemplate, messageApi, resolveTemplateForDate, resolvedTodayDate, templateStore],
@@ -810,22 +826,27 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   }), [activeFile, fileContent, openFile, openTemplateApplyFlow, reveal, updateJournalMeta]);
 
   const handleSaveTemplate = async () => {
-    if (!activeFile) return;
+    if (!activeFile || savingTemplateRef.current) return;
     if (!fileContent.trim()) {
       messageApi.warning('当前日记正文为空，无法保存为空模板');
       return;
     }
-    const { store: nextStore, created } = createCustomTemplate(templateStore, {
-      name: `${activeJournalDate || resolvedTodayDate} 日记模板`,
-      content: fileContent,
-    });
-    const ok = await saveTemplateStore(nextStore);
-    if (!ok) {
-      messageApi.error('保存日记模板失败，请稍后重试');
-      return;
+    savingTemplateRef.current = true;
+    try {
+      const { store: nextStore, created } = createCustomTemplate(templateStore, {
+        name: `${activeJournalDate || resolvedTodayDate} 日记模板`,
+        content: fileContent,
+      });
+      const ok = await saveTemplateStore(nextStore);
+      if (!ok) {
+        messageApi.error('保存日记模板失败，请稍后重试');
+        return;
+      }
+      messageApi.success(`已存为新模板「${created.name}」`);
+      handleOpenTemplateStudio(activeFile, created.id);
+    } finally {
+      savingTemplateRef.current = false;
     }
-    messageApi.success(`已存为新模板「${created.name}」`);
-    handleOpenTemplateStudio(activeFile, created.id);
   };
 
   const handleCreateTodayJournal = async () => {
@@ -1730,10 +1751,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         onAppend={() => {
           if (!pendingTemplateApply) return;
           const payload = pendingTemplateApply;
+          const latestExisting = activeFile && isSamePath(activeFile, payload.targetFile)
+            ? fileContent
+            : payload.existingContent;
           setPendingTemplateApply(null);
           executeApplyJournalTemplate(
             payload.targetFile,
-            payload.existingContent,
+            latestExisting,
             payload.resolvedContent,
             'append',
           );
@@ -1741,10 +1765,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         onReplace={() => {
           if (!pendingTemplateApply) return;
           const payload = pendingTemplateApply;
+          const latestExisting = activeFile && isSamePath(activeFile, payload.targetFile)
+            ? fileContent
+            : payload.existingContent;
           setPendingTemplateApply(null);
           executeApplyJournalTemplate(
             payload.targetFile,
-            payload.existingContent,
+            latestExisting,
             payload.resolvedContent,
             'replace',
           );

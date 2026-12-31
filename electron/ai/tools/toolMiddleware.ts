@@ -203,16 +203,19 @@ const resolveStoredExpectedVersions = (
   if (Array.isArray(fromDeps)) {
     return fromDeps;
   }
+  const fromPending =
+    pendingByKey.get(idempotencyKey)
+    ?? (toolCallId.length > 0 ? pendingByCall.get(`${ctx.runId}:${toolCallId}`) : undefined);
+  if (Array.isArray(fromPending)) {
+    return fromPending;
+  }
   if (Array.isArray(args.expectedVersions)) {
     return args.expectedVersions as AgentExpectedVersion[];
   }
-  return (
-    pendingByKey.get(idempotencyKey)
-    ?? (toolCallId.length > 0 ? pendingByCall.get(`${ctx.runId}:${toolCallId}`) : undefined)
-  );
+  return undefined;
 };
 
-const detectTargetSwap = (
+const detectTargetSwapInVersionSet = (
   storedExpectedVersions: readonly AgentExpectedVersion[],
   currentExpectedVersions: readonly AgentExpectedVersion[],
 ): boolean => {
@@ -242,6 +245,21 @@ const detectTargetSwap = (
       || (currentVer.expectedContentHash !== undefined && currentVer.expectedContentHash !== null)
     );
   });
+};
+
+const detectTargetSwap = (
+  storedExpectedVersions: readonly AgentExpectedVersion[],
+  currentExpectedVersions: readonly AgentExpectedVersion[],
+): boolean => {
+  const storedPrimary = storedExpectedVersions.filter((item) => item.role !== 'side_effect');
+  const currentPrimary = currentExpectedVersions.filter((item) => item.role !== 'side_effect');
+  if (storedPrimary.length > 0 && currentPrimary.length === 0) {
+    return true;
+  }
+  return (
+    detectTargetSwapInVersionSet(storedPrimary, currentPrimary)
+    || detectTargetSwapInVersionSet(storedExpectedVersions, currentExpectedVersions)
+  );
 };
 
 const isApprovedContext = (
@@ -431,7 +449,11 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
 
       const expectedVersions = captureExpectedVersions(effectiveSnapshot, plan.versionRefs);
 
-      if (approved && storedExpectedVersions !== undefined && plan.versionRefs.length > 0) {
+      if (
+        approved
+        && storedExpectedVersions !== undefined
+        && (plan.versionRefs.length > 0 || storedExpectedVersions.length > 0)
+      ) {
         if (detectTargetSwap(storedExpectedVersions, expectedVersions)) {
           return blockedOutcome(
             'version_conflict',
@@ -766,7 +788,11 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
           ? 'tier_b'
           : 'tier_a';
 
-      if (approved && storedExpectedVersions !== undefined && plan.expectedVersions.length > 0) {
+      if (
+        approved
+        && storedExpectedVersions !== undefined
+        && (plan.expectedVersions.length > 0 || storedExpectedVersions.length > 0)
+      ) {
         if (detectTargetSwap(storedExpectedVersions, plan.expectedVersions)) {
           return blockedOutcome(
             'version_conflict',

@@ -905,4 +905,148 @@ describe('sleepTimeConsolidator', () => {
       store.close();
     }
   });
+
+  it('prevents ReDoS, blocks privacy-protected slot profile proposals, ignores chat forget/questions & invalid calendar dates, and keeps forgotten caffeine_habit suppressed', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const fixedNow = '2026-12-15T10:00:00.000Z';
+
+    try {
+      // 1. ReDoS boundedness (< 250ms on adversarial 30KB clause)
+      const redosStart = performance.now();
+      consolidateOfflineMemories({
+        dbData: createEmptyDBData({
+          journals: {
+            '2026-12-10': { date: '2026-12-10', lifeLog: `美式12点后${'不喝'.repeat(15_000)}` },
+          },
+        }),
+        memoryRepo: repo,
+        nowIso: fixedNow,
+      });
+      expect(performance.now() - redosStart).toBeLessThan(250);
+
+      // 2. Privacy-protected slot memory (local_only) must skip proposeProfileRevision and count skippedExcluded
+      repo.addMemoryItem({
+        id: 'mem-private-sleep',
+        memoryType: 'semantic',
+        domain: 'sleep',
+        title: '私密睡眠目标',
+        content: '23:30 前入睡',
+        tags: ['slot:sleep_target', '睡眠'],
+        privacyLevel: 'local_only',
+        authority: 'user_explicit',
+        validFrom: '2026-12-01T00:00:00.000Z',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+      });
+      const privRes = consolidateOfflineMemories({
+        dbData: createEmptyDBData({
+          journals: {
+            '2026-12-10': { date: '2026-12-10', lifeLog: '今晚 23:00 睡觉。' },
+            '2026-12-11': { date: '2026-12-11', lifeLog: '今晚 23:00 睡觉。' },
+            '2026-12-12': { date: '2026-12-12', lifeLog: '今晚 23:00 睡觉。' },
+          },
+        }),
+        memoryRepo: repo,
+        nowIso: fixedNow,
+      });
+      expect(privRes.promotedSemantic).toBe(0);
+      expect(privRes.proposedProfileUpdates).toBe(0);
+      expect(privRes.skippedExcluded).toBe(1);
+      expect(repo.listProfileProposals('pending')).toHaveLength(0);
+
+      // 3. Chat questions/hypotheticals/forget directives and invalid calendar dates must not promote
+      const chatRes = consolidateOfflineMemories({
+        dbData: createEmptyDBData({
+          journals: {
+            '2026-02-31': { date: '2026-02-31', lifeLog: '每天早上 06:00 起床。' },
+          },
+          aiChatMessages: [
+            { id: 'c1', sessionId: 's1', role: 'user', status: 'complete', text: '如果我每天早上06:00起床会怎样？', createdAt: '2026-12-10T09:00:00.000Z' },
+            { id: 'c2', sessionId: 's1', role: 'user', status: 'complete', text: '忘掉早上06:00起床的记忆', createdAt: '2026-12-11T09:00:00.000Z' },
+            { id: 'c3', sessionId: 's1', role: 'user', status: 'complete', text: '查一下我是不是早上06:00起床？', createdAt: '2026-12-12T09:00:00.000Z' },
+          ] as unknown as DBData['aiChatMessages'],
+        }),
+        memoryRepo: repo,
+        nowIso: fixedNow,
+      });
+      expect(chatRes.promotedSemantic).toBe(0);
+      expect(chatRes.proposedProfileUpdates).toBe(0);
+
+      // 4. Forgotten inline caffeine_habit stays suppressed during consolidation of prior journals
+      const cafItem = repo.addMemoryItem({
+        id: 'mem-caf-inline',
+        memoryType: 'semantic',
+        domain: 'diet',
+        title: '咖啡因与饮品习惯',
+        content: '每天喝美式咖啡',
+        tags: ['slot:caffeine_habit', '饮食', '咖啡因'],
+        validFrom: '2026-12-10T00:00:00.000Z',
+        createdAt: '2026-12-10T00:00:00.000Z',
+        lastConfirmedAt: '2026-12-10T00:00:00.000Z',
+      });
+      repo.forgetMemoryItem(cafItem.id, { actor: 'user', reason: '不再需要', nowIso: '2026-12-13T10:00:00.000Z' });
+      const cafRes = consolidateOfflineMemories({
+        dbData: createEmptyDBData({
+          journals: {
+            '2026-12-10': { date: '2026-12-10', lifeLog: '上午喝了一杯冰美式。' },
+            '2026-12-11': { date: '2026-12-11', lifeLog: '上午喝了一杯无糖美式。' },
+            '2026-12-12': { date: '2026-12-12', lifeLog: '上午喝了一杯黑咖啡美式。' },
+          },
+        }),
+        memoryRepo: repo,
+        nowIso: fixedNow,
+      });
+      expect(cafRes.promotedSemantic).toBe(0);
+      expect(cafRes.proposedProfileUpdates).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('excludes user-deleted (archivedAt), legacy deletedAt, and incognito chat sessions from offline memory consolidation', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const fixedNow = '2026-12-15T10:00:00.000Z';
+
+    try {
+      const archivedAndIncognitoRes = consolidateOfflineMemories({
+        dbData: createEmptyDBData({
+          aiChatSessions: [
+            {
+              id: 'sess-archived',
+              title: '已删除会话',
+              createdAt: '2026-12-09T09:00:00.000Z',
+              updatedAt: '2026-12-12T09:00:00.000Z',
+              archivedAt: '2026-12-13T09:00:00.000Z',
+            },
+            {
+              id: 'sess-incognito-flag',
+              title: '无痕会话',
+              createdAt: '2026-12-09T09:00:00.000Z',
+              updatedAt: '2026-12-12T09:00:00.000Z',
+              incognito: true,
+            },
+          ] as unknown as DBData['aiChatSessions'],
+          aiChatMessages: [
+            { id: 'ma1', sessionId: 'sess-archived', role: 'user', status: 'complete', text: '我每天晚上 23:00 睡觉。', createdAt: '2026-12-10T09:00:00.000Z' },
+            { id: 'ma2', sessionId: 'sess-archived', role: 'user', status: 'complete', text: '我每天晚上 23:00 睡觉。', createdAt: '2026-12-11T09:00:00.000Z' },
+            { id: 'ma3', sessionId: 'sess-archived', role: 'user', status: 'complete', text: '我每天晚上 23:00 睡觉。', createdAt: '2026-12-12T09:00:00.000Z' },
+            { id: 'mi1', sessionId: 'sess-incognito-flag', role: 'user', status: 'complete', text: '我上午喝一杯无糖美式。', createdAt: '2026-12-10T09:00:00.000Z' },
+            { id: 'mi2', sessionId: 'sess-incognito-flag', role: 'user', status: 'complete', text: '我上午喝一杯无糖美式。', createdAt: '2026-12-11T09:00:00.000Z' },
+            { id: 'mi3', sessionId: 'sess-incognito-flag', role: 'user', status: 'complete', text: '我上午喝一杯无糖美式。', createdAt: '2026-12-12T09:00:00.000Z' },
+          ] as unknown as DBData['aiChatMessages'],
+        }),
+        memoryRepo: repo,
+        nowIso: fixedNow,
+      });
+
+      expect(archivedAndIncognitoRes.promotedSemantic).toBe(0);
+      expect(archivedAndIncognitoRes.proposedProfileUpdates).toBe(0);
+      expect(repo.searchMemories({ status: 'active' })).toHaveLength(0);
+      expect(repo.listProfileProposals('pending')).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
 });

@@ -74,6 +74,10 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = React.memo(({
   const [quickValue, setQuickValue] = React.useState('');
   const quickInputRef = React.useRef<HTMLInputElement | null>(null);
   const quickSubmittingRef = React.useRef(false);
+  const hasStartedRef = React.useRef(hasStarted);
+  React.useEffect(() => {
+    hasStartedRef.current = hasStarted;
+  }, [hasStarted]);
   const isTasksTab = targets.activeTab === 'tasks';
   const tablistRef = React.useRef<HTMLDivElement | null>(null);
   const tabThumbStyle = useSegmentedThumb(tablistRef, isTasksTab ? 0 : 1);
@@ -141,7 +145,11 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = React.memo(({
         updatedAt: nowIso,
       });
       await refreshTargets();
-      setSelection({ type: 'task', taskId: result.task.id, label: value });
+      if (!hasStartedRef.current) {
+        setSelection({ type: 'task', taskId: result.task.id, label: value });
+      } else {
+        onToast('已添加今日任务');
+      }
       void quickInputRef.current?.focus();
     } catch (error) {
       console.error('Quick create focus task failed:', error);

@@ -89,7 +89,12 @@ describe('focusLockTypes', () => {
     expect(isSystemExemptProcess('SystemUIServer')).toBe(true);
     expect(isSystemExemptProcess('com.apple.systemuiserver')).toBe(true);
     expect(isSystemExemptProcess('UserNotificationCenter')).toBe(true);
+    expect(isSystemExemptProcess('com.apple.UserNotificationCenter')).toBe(true);
     expect(isSystemExemptProcess('screencaptureui')).toBe(true);
+    expect(isSystemExemptProcess('com.apple.screencaptureui')).toBe(true);
+    expect(isSystemExemptProcess('CoreServicesUIAgent')).toBe(true);
+    expect(isSystemExemptProcess('com.apple.coreservices.uiagent')).toBe(true);
+    expect(isSystemExemptProcess('SearchUI.exe')).toBe(true);
 
     const whitelistSettings = {
       appListMode: 'whitelist' as const,
@@ -173,6 +178,30 @@ describe('focusLockTypes', () => {
     expect(normalizeSitePattern('127.0.0.1:4190')).toBe('127.0.0.1:4190');
     expect(normalizeSitePattern('[::1]:5173')).toBe('[::1]:5173');
     expect(normalizeSitePattern('例子.测试')).toBe('例子.测试');
+
+    // Reject out-of-range or non-canonical ports while keeping 1..65535
+    expect(normalizeSitePattern('example.com:1')).toBe('example.com:1');
+    expect(normalizeSitePattern('example.com:65535')).toBe('example.com:65535');
+    expect(normalizeSitePattern('example.com:0')).toBe('');
+    expect(normalizeSitePattern('example.com:0080')).toBe('');
+    expect(normalizeSitePattern('example.com:65536')).toBe('');
+    expect(normalizeSitePattern('example.com:99999')).toBe('');
+    expect(normalizeSitePattern('[::1]:0')).toBe('');
+    expect(normalizeSitePattern('[::1]:99999')).toBe('');
+
+    // Reject invalid IPv4 octets, malformed numeric hostnames, / invalid IPv6 literals and canonicalize valid IPv6
+    expect(normalizeSitePattern('999.999.999.999')).toBe('');
+    expect(normalizeSitePattern('256.0.0.1')).toBe('');
+    expect(normalizeSitePattern('01.02.03.04')).toBe('');
+    expect(normalizeSitePattern('127.0.0.1000')).toBe('');
+    expect(normalizeSitePattern('192.168.1.9999')).toBe('');
+    expect(normalizeSitePattern('1.2')).toBe('');
+    expect(normalizeSitePattern('1.2.3.4.5')).toBe('');
+    expect(normalizeSitePattern('[not-ipv6]')).toBe('');
+    expect(normalizeSitePattern('[2001:0db8::1]:8443/app')).toBe('[2001:db8::1]:8443/app');
+    expect(normalizeSitePattern('user@evil.com')).toBe('');
+    expect(normalizeSitePattern('evil.com@good.com')).toBe('');
+    expect(normalizeSitePattern('foo\\bar.com')).toBe('');
   });
 
   it('deduplicates site rules case-insensitively on host while preserving distinct path/query casing', () => {

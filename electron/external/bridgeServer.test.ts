@@ -1544,6 +1544,100 @@ describe('createHeadlessBridgeLifecycle', () => {
     }
   });
 
+  it('coalesces concurrent start() calls onto a single socket and aborts fallback binding if stop() runs mid-start', async () => {
+    const userDataDir = makeTempDir('lm-bridge-concurrent-start-');
+    const server = createExternalBridgeServer({
+      userDataDir,
+      executor: createStubExecutor(),
+    });
+
+    const [first, second] = await Promise.all([server.start(), server.start()]);
+    expect(first.port).toBe(second.port);
+    expect(first.baseUrl).toBe(second.baseUrl);
+    expect(first.startedAt).toBe(second.startedAt);
+    await server.stop();
+    expect(server.getPort()).toBeNull();
+
+    // Verify stop() called immediately during preferredPorts fallback does not bind a fallback port
+    const blocker = http.createServer((_req, res) => res.end('ok'));
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', () => resolve()));
+    const blockerAddr = blocker.address();
+    const occupiedPort = typeof blockerAddr === 'object' && blockerAddr ? blockerAddr.port : 0;
+    try {
+      const server2 = createExternalBridgeServer({
+        userDataDir: makeTempDir('lm-bridge-stop-mid-start-'),
+        preferredPorts: [occupiedPort, 0],
+        executor: createStubExecutor(),
+      });
+      const startAttempt = server2.start();
+      const stopAttempt = server2.stop();
+      await expect(startAttempt).rejects.toThrow(/stopped before startup finished/i);
+      await stopAttempt;
+      expect(server2.getPort()).toBeNull();
+
+      // Round 3 diff re-audit (#150 #2): start() #2 waiting for start() #1 abort must NOT start after stop() #2 runs
+      const server3 = createExternalBridgeServer({
+        userDataDir: makeTempDir('lm-bridge-stop2-epoch-'),
+        preferredPorts: [occupiedPort, 0],
+        executor: createStubExecutor(),
+      });
+      const start1 = server3.start();
+      const stop1 = server3.stop();
+      const start2 = server3.start();
+      const stop2 = server3.stop();
+      await expect(start1).rejects.toThrow(/stopped before startup finished/i);
+      await expect(start2).rejects.toThrow(/stopped before startup finished/i);
+      await Promise.all([stop1, stop2]);
+      expect(server3.getPort()).toBeNull();
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
+
+  it('rejects /v1/batch/begin, /commit, and /undo with 403 GROUP_FORBIDDEN when client has empty allowedGroups', async () => {
+    const authManager = createBridgeAuthManager();
+    authManager.updateClientPolicy('codex', {
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: [],
+    });
+    const issued = authManager.issueClientToken('codex', {
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: [],
+    });
+    const executor = createStubExecutor();
+    const server = createExternalBridgeServer({
+      userDataDir: makeTempDir('lm-bridge-empty-groups-batch-'),
+      authManager,
+      executor,
+    });
+    const started = await server.start();
+    try {
+      for (const endpoint of ['/v1/batch/begin', '/v1/batch/commit', '/v1/batch/undo']) {
+        const res = await sendRawHttpRequest({
+          port: started.port,
+          method: 'POST',
+          path: endpoint,
+          headers: {
+            Host: `127.0.0.1:${started.port}`,
+            Authorization: `Bearer ${issued.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ batchId: 'b-1', summary: 'blocked batch' }),
+        });
+        expect(res.statusCode, endpoint).toBe(403);
+        expect(JSON.parse(res.body)).toMatchObject({
+          ok: false,
+          errorCode: 'GROUP_FORBIDDEN',
+        });
+      }
+      expect(executor.beginBatch).not.toHaveBeenCalled();
+      expect(executor.commitBatch).not.toHaveBeenCalled();
+      expect(executor.undoBatch).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('allows body-claimed client allowExport when header X-LM-Client-Id is absent, while intersecting dual clientIds', async () => {
     const executor = createStubExecutor();
     const authManager = createBridgeAuthManager({

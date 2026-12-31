@@ -1014,4 +1014,29 @@ describe('xmlReactFallback', () => {
     expect(strayTickOut.join('')).not.toContain('秘密独白');
     expect(strayTickOut.join('')).toContain('可见回答');
   });
+
+  it('tracks JSON string boundaries for fenced and chained bare <invoke> tool calls containing literal </invoke>', () => {
+    const fencedAndChained = [
+      '前文。',
+      '```xml',
+      '<invoke name="tool_call">{"name":"notes.write","arguments":{"content":"示例 </invoke> 文本"}}</invoke>',
+      '<invoke name="tool_call">{"name":"notes.append","arguments":{"content":"第二段 </invoke> 文本"}}</invoke>',
+      '```',
+      '后文。',
+    ].join('\n');
+
+    const streamed: string[] = [];
+    const filter = createXmlToolTagStreamFilter((chunk) => streamed.push(chunk));
+    for (let i = 0; i < fencedAndChained.length; i += 4) {
+      filter.push(fencedAndChained.slice(i, i + 4));
+    }
+    filter.flush();
+    const visible = streamed.join('');
+    expect(visible).toContain('前文。');
+    expect(visible).toContain('后文。');
+    expect(visible).not.toContain('notes.write');
+    expect(visible).not.toContain('notes.append');
+    expect(visible).not.toContain('</invoke>');
+    expect(visible).not.toContain('```');
+  });
 });

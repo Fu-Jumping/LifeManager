@@ -193,7 +193,9 @@ describe('Wave 2 time logic regressions (TM-14, TM-17, TM-42, TM-44, TM-45, TM-4
         />
       </AntdApp>,
     );
-    expect(screen.getByTitle('项目尚未开始，暂不能打卡')).toBeDisabled();
+    const blockedButtons = screen.getAllByTitle('项目尚未开始，暂不能打卡');
+    expect(blockedButtons).toHaveLength(2);
+    blockedButtons.forEach((btn) => expect(btn).toBeDisabled());
   });
 
   it('TM-72: resets Gantt user range lock on clicking 今天 so subsequent logicalDate rollover advances range', () => {

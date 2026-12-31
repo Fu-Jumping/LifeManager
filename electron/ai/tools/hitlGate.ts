@@ -33,6 +33,7 @@ export interface ExpectedVersionRef {
   collection: keyof DBData;
   entityId: string;
   date?: string;
+  role?: 'primary' | 'side_effect';
 }
 
 export interface VersionConflict {
@@ -240,7 +241,7 @@ const lookupCollectionVersion = (
   const found =
     items.find((item) => item.id === entityId && isActiveEntity(item))
     ?? (collection === 'habits'
-      ? items.find((item) => item.id === entityId && isActiveEntity(item) && item.archived === true)
+      ? items.find((item) => item.id === entityId && item.archived === true)
       : undefined);
   if (!found) {
     return { exists: false, version: null };
@@ -269,6 +270,7 @@ export const captureExpectedVersions = (
       collection: String(ref.collection),
       entityId,
       ...(ref.date ? { date: ref.date } : {}),
+      ...(ref.role ? { role: ref.role } : {}),
       expectedUpdatedAt: lookup.version,
       ...(lookup.contentHash !== undefined ? { expectedContentHash: lookup.contentHash } : {}),
     };

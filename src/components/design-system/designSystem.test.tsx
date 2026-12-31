@@ -481,4 +481,117 @@ describe('Figma design system library', () => {
     const out = execFileSync('node', ['scripts/verify-icon-clipping.mjs'], { encoding: 'utf8' });
     expect(out).toContain('Icon clipping verification passed');
   });
+
+  it('DSSegmented advances from focused tab when value is undefined or disabled, and ignores modifier combos and IME composition', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <DSSegmented
+        value={undefined}
+        onChange={onChange}
+        options={[
+          { value: 'a', label: '项 A' },
+          { value: 'b', label: '项 B', disabled: true },
+          { value: 'c', label: '项 C' },
+        ]}
+        aria-label="未选定切换"
+      />,
+    );
+
+    const tablist = screen.getByRole('tablist', { name: '未选定切换' });
+    const tabA = screen.getByRole('tab', { name: '项 A' });
+    const tabC = screen.getByRole('tab', { name: '项 C' });
+
+    tabA.focus();
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabC);
+    expect(onChange).toHaveBeenLastCalledWith('c');
+
+    // Modifier combos and IME composition must not hijack navigation
+    onChange.mockClear();
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft', altKey: true });
+    fireEvent.keyDown(tablist, { key: 'Home', ctrlKey: true });
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft', isComposing: true });
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft', keyCode: 229 });
+    expect(onChange).not.toHaveBeenCalled();
+
+    // When value matches a disabled option, ArrowRight from focused tab A must advance to tab C
+    rerender(
+      <DSSegmented
+        value="b"
+        onChange={onChange}
+        options={[
+          { value: 'a', label: '项 A' },
+          { value: 'b', label: '项 B', disabled: true },
+          { value: 'c', label: '项 C' },
+        ]}
+        aria-label="未选定切换"
+      />,
+    );
+    tabA.focus();
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabC);
+    expect(onChange).toHaveBeenCalledWith('c');
+  });
+
+  it('reflects Form aria-invalid into DSInput/DSTextarea error styling, enforces high-contrast focus/scene tokens, and removes 0.7 opacity from 10 single-tone Figma icons', () => {
+    const { container } = render(
+      <div>
+        <DSInput aria-label="表单错误输入" aria-invalid="true" />
+        <DSInput aria-label="显式警告输入" status="warning" aria-invalid="true" />
+        <DSTextarea aria-label="表单错误多行" aria-invalid={true} />
+      </div>,
+    );
+
+    const errInput = screen.getByRole('textbox', { name: '表单错误输入' });
+    expect(errInput).toHaveAttribute('aria-invalid', 'true');
+    expect(errInput.closest('.lm-ds-input-wrap')).toHaveClass('lm-ds-input-wrap--error');
+
+    const warnInput = screen.getByRole('textbox', { name: '显式警告输入' });
+    expect(warnInput.closest('.lm-ds-input-wrap')).toHaveClass('lm-ds-input-wrap--warning');
+
+    const errTextarea = screen.getByRole('textbox', { name: '表单错误多行' });
+    expect(errTextarea).toHaveAttribute('aria-invalid', 'true');
+    expect(errTextarea.closest('.lm-ds-textarea-wrap')).toHaveClass('lm-ds-textarea-wrap--error');
+
+    const readLocalFile = (relPath: string): string => (
+      RAW_SOURCES[`/${relPath}`]
+      ?? (
+        process as unknown as {
+          getBuiltinModule: (moduleName: 'fs') => {
+            readFileSync: (path: string, encoding: 'utf8') => string;
+          };
+        }
+      ).getBuiltinModule('fs').readFileSync(relPath, 'utf8')
+    );
+
+    const dsCss = readLocalFile('src/components/design-system/design-system.css');
+    expect(dsCss).toContain('.ant-form-item-has-error .lm-ds-input-wrap');
+    expect(dsCss).toContain('.ant-form-item-has-error .lm-ds-textarea-wrap');
+    expect(dsCss).toMatch(/\.lm-ds-segmented-item:focus-visible\s*\{[^}]*outline-offset:\s*-2px/);
+    expect(dsCss).toContain('outline: 2px solid var(--lm-ds-theme-on-bg, #1A5C36);');
+
+    const figmaTokens = readLocalFile('src/styles/figma-tokens.css');
+    expect(figmaTokens).toContain('--lm-ds-warning-base-active: #C87308;');
+    expect(figmaTokens).toContain('--lm-task-scene-life: #1E6B3F;');
+    expect(figmaTokens).toContain('--lm-task-scene-club: #A64D00;');
+    expect(figmaTokens).toContain('--lm-task-scene-finance: #854D0E;');
+    expect(figmaTokens).toContain('--lm-ds-theme-border-active: var(--lm-paper-accent-strong);');
+
+    const singleToneIcons = [
+      'chevron-down',
+      'success',
+      'sparkle',
+      'calendar',
+      'clock',
+      'timer',
+      'repeat',
+      'utensils',
+      'calendar-week-illustration',
+      'weekly-summary-illustration',
+    ] as const;
+    for (const iconName of singleToneIcons) {
+      expect(FIGMA_ICON_REGISTRY[iconName].inner).not.toContain('fill-opacity="0.7"');
+    }
+    expect(container).toBeTruthy();
+  });
 });

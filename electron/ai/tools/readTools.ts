@@ -14,6 +14,7 @@ import {
   getIsoWeekdayForRead,
   isCourseVisibleInSemester,
   normalizeSemesterTotalWeeks,
+  resolveCourseExceptionsForDate,
   resolveScheduledCoursesForDate,
   resolveSemesterForDate,
   selectActiveSemesterForRead,
@@ -437,11 +438,43 @@ const matchesDateRange = (
   }
 };
 
+const courseBelongsToDeletedSemester = (
+  course: Course,
+  semesters: readonly Semester[] | undefined,
+): boolean => {
+  const semId = typeof course.semesterId === 'string' ? course.semesterId.trim() : '';
+  if (!semId || semId === 'default') {
+    return false;
+  }
+  const list = semesters ?? [];
+  const hasActiveMatch = list.some((sem) => sem.id === semId && isNotDeleted(sem));
+  if (hasActiveMatch) {
+    return false;
+  }
+  return list.some((sem) => sem.id === semId && !isNotDeleted(sem));
+};
+
+const getSemesterWeek1Bounds = (
+  semester: Semester,
+  startOfWeek: 0 | 1,
+): { week1Start: string; semEnd: string; effectiveTotalWeeks: number } => {
+  const effectiveTotalWeeks = normalizeSemesterTotalWeeks(semester.totalWeeks);
+  const semStartWeekday = getIsoWeekdayForRead(semester.startDate);
+  const semStartOffset = ((semStartWeekday === 7 ? 0 : semStartWeekday) - startOfWeek + 7) % 7;
+  const week1Start = addDays(semester.startDate, -semStartOffset);
+  const semEnd = addDays(week1Start, effectiveTotalWeeks * 7 - 1);
+  return { week1Start, semEnd, effectiveTotalWeeks };
+};
+
 const courseMatchesDateSpan = (
   course: Course,
   snapshot: DBData,
   range?: { start?: string; end?: string },
+  includeDeleted = false,
 ): boolean => {
+  if (!includeDeleted && courseBelongsToDeletedSemester(course, snapshot.semesters)) {
+    return false;
+  }
   if (!range || (!range.start && !range.end)) {
     return true;
   }
@@ -459,13 +492,47 @@ const courseMatchesDateSpan = (
   }
 
   const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-  const courseSemester = (snapshot.semesters ?? []).find(
-    (sem) => isNotDeleted(sem) && sem.id === course.semesterId && isValidIsoDate(sem.startDate),
+  const allSemesters = snapshot.semesters ?? [];
+  const activeSemesters = allSemesters.filter((sem) => isNotDeleted(sem) && isValidIsoDate(sem.startDate));
+  const explicitSemId = typeof course.semesterId === 'string' ? course.semesterId.trim() : '';
+  const isDefaultSemesterCourse = !explicitSemId || explicitSemId === 'default';
+  const courseSemester = !isDefaultSemesterCourse
+    ? activeSemesters.find((sem) => sem.id === explicitSemId)
+    : undefined;
+
+  let candidateSemesters: Semester[];
+  if (courseSemester) {
+    candidateSemesters = [courseSemester];
+  } else if (isDefaultSemesterCourse && activeSemesters.length > 0) {
+    const overlapping = activeSemesters.filter((sem) => {
+      const { week1Start, semEnd } = getSemesterWeek1Bounds(sem, startOfWeek);
+      return (!rangeStart || semEnd >= rangeStart) && (!rangeEnd || week1Start <= rangeEnd);
+    });
+    if (overlapping.length > 0) {
+      candidateSemesters = overlapping;
+    } else {
+      const anchorDate = rangeStart ?? rangeEnd;
+      const resolved = (anchorDate ? resolveSemesterForDate(activeSemesters, anchorDate, startOfWeek) : undefined)
+        ?? selectActiveSemesterForRead(activeSemesters);
+      candidateSemesters = resolved ? [resolved] : [];
+    }
+  } else {
+    const anchorDate = rangeStart ?? rangeEnd;
+    const fallback = (anchorDate ? resolveSemesterForDate(activeSemesters, anchorDate, startOfWeek) : undefined)
+      ?? selectActiveSemesterForRead(activeSemesters);
+    candidateSemesters = fallback ? [fallback] : [];
+  }
+
+  const visibleSemesters = candidateSemesters.filter((sem) =>
+    isCourseVisibleInSemester(course, sem, allSemesters),
   );
-  const semesterOverride = courseSemester
-    ?? (rangeStart ? resolveSemesterForDate(snapshot.semesters ?? [], rangeStart, startOfWeek) : undefined)
-    ?? selectActiveSemesterForRead(snapshot.semesters ?? []);
-  if (!isCourseVisibleInSemester(course, semesterOverride, snapshot.semesters ?? [])) {
+  if (candidateSemesters.length > 0 && visibleSemesters.length === 0) {
+    return false;
+  }
+  if (
+    candidateSemesters.length === 0
+    && !isCourseVisibleInSemester(course, null, allSemesters)
+  ) {
     return false;
   }
 
@@ -498,57 +565,49 @@ const courseMatchesDateSpan = (
   }
 
   const isSlotMovedAwayOnDate = (slotStartTime: string, date: string): boolean => {
-    const slotExs = activeExceptions.filter((ex) => {
-      if (ex.originalDate !== date) return false;
-      const origStart = typeof ex.originalStartTime === 'string' ? ex.originalStartTime.trim() : '';
-      return !origStart || origStart === slotStartTime;
-    });
-    const cancelEx = [...slotExs].reverse().find((ex) => ex.type === 'cancel');
-    const modifyEx = [...slotExs].reverse().find((ex) => ex.type === 'modify');
+    const resolved = resolveCourseExceptionsForDate(activeExceptions, course.id, date, slotStartTime);
     return Boolean(
-      !cancelEx
-      && modifyEx?.newDate
-      && isValidIsoDate(modifyEx.newDate)
-      && modifyEx.newDate !== date,
+      !resolved.cancel
+      && resolved.modify?.newDate
+      && isValidIsoDate(resolved.modify.newDate)
+      && resolved.modify.newDate !== date,
     );
   };
 
-  // 2) 对常规排课做数学区间求交（消除 62 天硬截断）。
-  if (semesterOverride) {
-    const effectiveTotalWeeks = normalizeSemesterTotalWeeks(semesterOverride.totalWeeks);
-    const semStartWeekday = getIsoWeekdayForRead(semesterOverride.startDate);
-    const semStartOffset = ((semStartWeekday === 7 ? 0 : semStartWeekday) - startOfWeek + 7) % 7;
-    const week1Start = addDays(semesterOverride.startDate, -semStartOffset);
+  // 2) 对常规排课做数学区间求交（消除 62 天硬截断），并覆盖多学期跨区间或仅指定 end 的查询。
+  if (visibleSemesters.length > 0) {
+    for (const sem of visibleSemesters) {
+      const { week1Start, effectiveTotalWeeks } = getSemesterWeek1Bounds(sem, startOfWeek);
+      for (const slot of course.schedule) {
+        const slotStartWeek = Math.max(1, Math.floor(slot.startWeek));
+        const slotEndWeek = Math.min(effectiveTotalWeeks, Math.floor(slot.endWeek));
+        if (slotStartWeek > slotEndWeek) continue;
 
-    for (const slot of course.schedule) {
-      const slotStartWeek = Math.max(1, Math.floor(slot.startWeek));
-      const slotEndWeek = Math.min(effectiveTotalWeeks, Math.floor(slot.endWeek));
-      if (slotStartWeek > slotEndWeek) continue;
+        const dayOffset = ((slot.dayOfWeek - startOfWeek) + 7) % 7;
+        let minWeek = slotStartWeek;
+        if (rangeStart) {
+          const delta = diffDays(week1Start, rangeStart);
+          if (delta === null) continue;
+          minWeek = Math.max(minWeek, Math.ceil((delta - dayOffset) / 7) + 1);
+        }
+        let maxWeek = slotEndWeek;
+        if (rangeEnd) {
+          const delta = diffDays(week1Start, rangeEnd);
+          if (delta === null) continue;
+          maxWeek = Math.min(maxWeek, Math.floor((delta - dayOffset) / 7) + 1);
+        }
+        if (minWeek > maxWeek) continue;
 
-      const dayOffset = ((slot.dayOfWeek - startOfWeek) + 7) % 7;
-      let minWeek = slotStartWeek;
-      if (rangeStart) {
-        const delta = diffDays(week1Start, rangeStart);
-        if (delta === null) continue;
-        minWeek = Math.max(minWeek, Math.ceil((delta - dayOffset) / 7) + 1);
-      }
-      let maxWeek = slotEndWeek;
-      if (rangeEnd) {
-        const delta = diffDays(week1Start, rangeEnd);
-        if (delta === null) continue;
-        maxWeek = Math.min(maxWeek, Math.floor((delta - dayOffset) / 7) + 1);
-      }
-      if (minWeek > maxWeek) continue;
+        const step = slot.weekType === 'all' ? 1 : 2;
+        let firstWeek = minWeek;
+        if (slot.weekType === 'odd' && firstWeek % 2 === 0) firstWeek += 1;
+        if (slot.weekType === 'even' && firstWeek % 2 !== 0) firstWeek += 1;
 
-      const step = slot.weekType === 'all' ? 1 : 2;
-      let firstWeek = minWeek;
-      if (slot.weekType === 'odd' && firstWeek % 2 === 0) firstWeek += 1;
-      if (slot.weekType === 'even' && firstWeek % 2 !== 0) firstWeek += 1;
-
-      for (let week = firstWeek; week <= maxWeek; week += step) {
-        const occDate = addDays(week1Start, (week - 1) * 7 + dayOffset);
-        if (inRange(occDate) && !isSlotMovedAwayOnDate(slot.startTime, occDate)) {
-          return true;
+        for (let week = firstWeek; week <= maxWeek; week += step) {
+          const occDate = addDays(week1Start, (week - 1) * 7 + dayOffset);
+          if (inRange(occDate) && !isSlotMovedAwayOnDate(slot.startTime, occDate)) {
+            return true;
+          }
         }
       }
     }
@@ -991,6 +1050,7 @@ const fallbackSearchSnapshotRecords = (
     recordKey: string;
     sourceType: FtsRecordSourceType;
     recordDate: string;
+    recordEndDate: string;
     title: string;
     rawText: string;
   }
@@ -1007,6 +1067,7 @@ const fallbackSearchSnapshotRecords = (
         recordKey: `journal:${recordDate}`,
         sourceType: 'journal',
         recordDate,
+        recordEndDate: recordDate,
         title: journal.mood ? `日记 ${recordDate} (${journal.mood})` : `日记 ${recordDate}`,
         rawText,
       });
@@ -1018,13 +1079,24 @@ const fallbackSearchSnapshotRecords = (
       if (!task || !isNotDeleted(task)) continue;
       const rawText = [task.title ?? '', task.description ?? ''].filter((s) => s.trim()).join('\n');
       if (!rawText) continue;
-      const recordDate = task.planDate
-        || task.startDate
-        || (task.createdAt ? formatLocalDateFromIso(task.createdAt, snapshot.settings?.schedule?.dayStartHour) : '');
+      const span = getTaskAnchorSpan(task);
+      const recordDate = span?.start
+        ?? (task.createdAt ? formatLocalDateFromIso(task.createdAt, snapshot.settings?.schedule?.dayStartHour) : '');
+      let recordEndDate = span?.end ?? recordDate;
+      if (isProjectTask(task) && !task.endDate && recordDate) {
+        if (task.status === 'completed' || task.projectMeta?.status === 'completed') {
+          recordEndDate = task.projectMeta?.completedAt && task.projectMeta.completedAt >= recordDate
+            ? task.projectMeta.completedAt
+            : recordDate;
+        } else if (!task.archived) {
+          recordEndDate = '9999-12-31';
+        }
+      }
       docs.push({
         recordKey: `task:${task.id}`,
         sourceType: 'task',
         recordDate,
+        recordEndDate: recordEndDate && recordEndDate >= recordDate ? recordEndDate : recordDate,
         title: task.title ?? '',
         rawText,
       });
@@ -1036,10 +1108,13 @@ const fallbackSearchSnapshotRecords = (
       if (!review || !isNotDeleted(review)) continue;
       const rawText = [review.content ?? '', review.nextWeekPlan ?? ''].filter((s) => s.trim()).join('\n');
       if (!rawText) continue;
+      const recordDate = review.startDate ?? '';
+      const recordEndDate = review.endDate && review.endDate >= recordDate ? review.endDate : recordDate;
       docs.push({
         recordKey: `weeklyReview:${review.id}`,
         sourceType: 'weeklyReview',
-        recordDate: review.startDate ?? '',
+        recordDate,
+        recordEndDate,
         title: `周复盘 ${review.startDate} ~ ${review.endDate}`,
         rawText,
       });
@@ -1051,10 +1126,13 @@ const fallbackSearchSnapshotRecords = (
       if (!letter || !isNotDeleted(letter)) continue;
       const rawText = extractReflectionLetterText(letter);
       if (!rawText) continue;
+      const recordDate = letter.weekStart ?? '';
+      const recordEndDate = letter.weekEnd && letter.weekEnd >= recordDate ? letter.weekEnd : recordDate;
       docs.push({
         recordKey: `reflectionLetter:${letter.id}`,
         sourceType: 'reflectionLetter',
-        recordDate: letter.weekStart ?? '',
+        recordDate,
+        recordEndDate,
         title: `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`,
         rawText,
       });
@@ -1063,7 +1141,7 @@ const fallbackSearchSnapshotRecords = (
 
   const scored: FtsRecordSearchResult[] = [];
   for (const doc of docs) {
-    if (options.startDate && (!doc.recordDate || doc.recordDate < options.startDate)) {
+    if (options.startDate && (!doc.recordEndDate || doc.recordEndDate < options.startDate)) {
       continue;
     }
     if (options.endDate && (!doc.recordDate || doc.recordDate > options.endDate)) {
@@ -1308,12 +1386,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
                 && (
                   includeDeleted
                   || isNotDeleted(entry)
-                  || (collection === 'habits' && status === 'archived' && (entry as Record<string, unknown>).archived === true)
+                  // 归档习惯在 UI (archiveHabit) 与 AI 工具 (habit.archive) 中均同时写入 archived: true 与 deletedAt，
+                  // 查询 status='archived' 时必须返回真实已归档习惯，同时仍屏蔽非归档的普通软删记录。
+                  || (collection === 'habits' && status === 'archived' && (entry as { archived?: unknown }).archived === true)
                 )
               ))
               .filter((item) => (
                 collection === 'courses'
-                  ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
+                  ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange, includeDeleted)
                   : matchesDateRange(collection, item, dateRange, dayStartHour, startOfWeek)
               ));
       const filtered = baseItems
@@ -2778,7 +2858,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             return false;
           }
           const sess = sessionMap.get(msg.sessionId);
-          if (sess && ((sess as { deletedAt?: string | null }).deletedAt || (sess as { incognito?: boolean }).incognito === true)) {
+          if (
+            sess
+            && (
+              (sess as { deletedAt?: string | null }).deletedAt
+              || Boolean(sess.archivedAt)
+              || (sess as { incognito?: boolean }).incognito === true
+            )
+          ) {
             return false;
           }
           if (sessionIdFilter && msg.sessionId !== sessionIdFilter) {

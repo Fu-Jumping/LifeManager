@@ -118,9 +118,9 @@ export const createReflectionLetterCommands = (
               || targetLetter.suggestedAction.status === 'rewritten'
             ),
           );
-          const carriedPreviousConfirmedTaskId = hasLinkedTask
-            ? targetLetter?.suggestedAction.confirmedTaskId
-            : targetLetter?.suggestedAction.previousConfirmedTaskId;
+          const carriedPreviousConfirmedTaskId =
+            targetLetter?.suggestedAction.confirmedTaskId
+            ?? targetLetter?.suggestedAction.previousConfirmedTaskId;
           const previousTaskNotice = '本周前一版复盘已写入过任务，确认新行动前可在任务管理中核对';
           const baseNote = input.suggestedAction.note;
           const shouldAttachPreviousTaskNotice = hasLinkedTask || Boolean(carriedPreviousConfirmedTaskId);

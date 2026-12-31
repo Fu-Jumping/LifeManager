@@ -374,17 +374,60 @@ const enqueueSaveImage = <T>(task: () => Promise<T>): Promise<T> => {
   return next;
 };
 
-const isBlockedExportDirectory = (
+const isWithinDirectory = (candidateDir: string, rootDir: string): boolean => {
+  const pathImpl = process.platform === 'win32' ? path.win32 : path.posix;
+  const resolvedRoot = pathImpl.resolve(rootDir);
+  const resolvedCandidate = pathImpl.resolve(candidateDir);
+  const normRoot = process.platform === 'win32' || process.platform === 'darwin'
+    ? resolvedRoot.toLowerCase()
+    : resolvedRoot;
+  const normCandidate = process.platform === 'win32' || process.platform === 'darwin'
+    ? resolvedCandidate.toLowerCase()
+    : resolvedCandidate;
+  const rel = pathImpl.relative(normRoot, normCandidate);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(rel));
+};
+
+const safeRealpathSync = (targetPath: string): string | null => {
+  try {
+    const resolved = fs.realpathSync(targetPath);
+    return typeof resolved === 'string' && resolved.length > 0 ? resolved : null;
+  } catch {
+    return null;
+  }
+};
+
+export const isBlockedExportDirectory = (
   candidateDir: string,
   userDataDir?: string,
 ): boolean => {
   if (!candidateDir || candidateDir.includes('\0') || isUncOrNetworkPath(candidateDir)) {
     return true;
   }
+  if (typeof userDataDir === 'string' && userDataDir.trim().length > 0) {
+    if (isWithinDirectory(candidateDir, userDataDir)) {
+      return true;
+    }
+    const realUserDataDir = safeRealpathSync(userDataDir);
+    if (realUserDataDir && isWithinDirectory(candidateDir, realUserDataDir)) {
+      return true;
+    }
+    const realCandidateDir = safeRealpathSync(candidateDir);
+    if (
+      realCandidateDir
+      && (isWithinDirectory(realCandidateDir, userDataDir)
+        || (realUserDataDir !== null && isWithinDirectory(realCandidateDir, realUserDataDir)))
+    ) {
+      return true;
+    }
+  }
   if (process.platform !== 'win32') {
-    const tmpRoot = path.resolve(os.tmpdir());
-    const relToTmp = path.relative(tmpRoot, path.resolve(candidateDir));
-    if (relToTmp === '' || (relToTmp !== '..' && !relToTmp.startsWith(`..${path.sep}`) && !path.isAbsolute(relToTmp))) {
+    const tmpRoot = os.tmpdir();
+    if (isWithinDirectory(candidateDir, tmpRoot)) {
+      return false;
+    }
+    const realTmpRoot = safeRealpathSync(tmpRoot);
+    if (realTmpRoot && isWithinDirectory(candidateDir, realTmpRoot)) {
       return false;
     }
   }

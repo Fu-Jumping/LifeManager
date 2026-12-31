@@ -20,6 +20,7 @@ import {
 import { notesCodeMirrorExtensions } from '../../pages/Notes/components/Editor/notesCodeMirrorExtensions';
 import { createLocalImagePreviewHandler } from './localImagePreview';
 import { isSafeExternalLinkUrl, type LocalMediaResolveOptions } from '../../utils/urlUtils';
+import { isYamlFrontmatterLines } from '../../utils/markdownPlainText';
 
 export const markdownCodeBlockLanguages: Record<string, string> = {
   '': 'Plain text',
@@ -384,13 +385,26 @@ export const splitMarkdownFrontmatter = (markdown: string): ParsedFrontmatterRes
 
   if (!yamlContent.trim()) {
     return {
-      hasFrontmatter: true,
-      rawBlock,
-      yamlContent,
-      body,
+      hasFrontmatter: false,
+      rawBlock: '',
+      yamlContent: '',
+      body: source,
       isValidYamlObject: false,
       entries: [],
-      error: '属性头为空',
+      error: null,
+    };
+  }
+
+  const lines = yamlContent.split(/\r?\n/);
+  if (!isYamlFrontmatterLines(lines)) {
+    return {
+      hasFrontmatter: false,
+      rawBlock: '',
+      yamlContent: '',
+      body: source,
+      isValidYamlObject: false,
+      entries: [],
+      error: null,
     };
   }
 
@@ -461,23 +475,98 @@ const restoreMathFromMdx = (expr: string): string => (
     .replace(/\\\\([{}&\]^>])/g, '\\$1')
 );
 
+const isEscapedDollarAt = (text: string, index: number): boolean => {
+  let slashCount = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) {
+    slashCount += 1;
+  }
+  return slashCount % 2 === 1;
+};
+
 const protectMathSegments = (
   segment: string,
   transformer: (expr: string) => string,
 ): { text: string; slots: string[] } => {
+  if (!segment.includes('$')) {
+    return { text: segment, slots: [] };
+  }
   const slots: string[] = [];
-  const stash = (full: string, open: string, expr: string, close: string): string => {
+  const stash = (open: string, expr: string, close: string): string => {
     const idx = slots.length;
     slots.push(`${open}${transformer(expr)}${close}`);
     return `\uE000LM_MATH_${idx}\uE001`;
   };
-  let text = segment.replace(/\$\$([\s\S]*?)\$\$/g, (full, expr: string) => (
-    stash(full, '$$', expr, '$$')
-  ));
-  text = text.replace(/(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g, (full, expr: string) => (
-    stash(full, '$', expr, '$')
-  ));
-  return { text, slots };
+
+  let out = '';
+  let i = 0;
+  const len = segment.length;
+  while (i < len) {
+    const dollarIdx = segment.indexOf('$', i);
+    if (dollarIdx < 0) {
+      out += segment.slice(i);
+      break;
+    }
+    if (dollarIdx > i) {
+      out += segment.slice(i, dollarIdx);
+    }
+    if (isEscapedDollarAt(segment, dollarIdx)) {
+      if (segment[dollarIdx + 1] === '$') {
+        out += '$$';
+        i = dollarIdx + 2;
+      } else {
+        out += '$';
+        i = dollarIdx + 1;
+      }
+      continue;
+    }
+    if (segment[dollarIdx + 1] === '$') {
+      let closeIdx = -1;
+      let scan = dollarIdx + 2;
+      while (scan < len - 1) {
+        const nextPair = segment.indexOf('$$', scan);
+        if (nextPair < 0) break;
+        if (!isEscapedDollarAt(segment, nextPair)) {
+          closeIdx = nextPair;
+          break;
+        }
+        scan = nextPair + 1;
+      }
+      if (closeIdx > dollarIdx + 2 && segment.slice(dollarIdx + 2, closeIdx).trim().length > 0) {
+        out += stash('$$', segment.slice(dollarIdx + 2, closeIdx), '$$');
+        i = closeIdx + 2;
+        continue;
+      }
+      out += '$$';
+      i = dollarIdx + 2;
+      continue;
+    }
+
+    // Inline math `$...$`: single line, skip escaped `\$`, allow trailing even-backslash `\\$`.
+    let closeIdx = -1;
+    for (let j = dollarIdx + 1; j < len; j += 1) {
+      const ch = segment[j];
+      if (ch === '\n' || ch === '\r') break;
+      if (ch === '$' && !isEscapedDollarAt(segment, j)) {
+        if (segment[j + 1] === '$') break;
+        closeIdx = j;
+        break;
+      }
+    }
+    if (closeIdx > dollarIdx + 1) {
+      const expr = segment.slice(dollarIdx + 1, closeIdx);
+      const nextChar = segment[closeIdx + 1] ?? '';
+      if (!/^\s|\s$/.test(expr) && !/\d/.test(nextChar)) {
+        out += stash('$', expr, '$');
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    out += '$';
+    i = dollarIdx + 1;
+  }
+
+  return { text: out, slots };
 };
 
 const unprotectMathSegments = (text: string, slots: string[]): string => (
@@ -682,11 +771,22 @@ const convertReferenceLinks = (markdown: string): string => {
  */
 export const normalizeMarkdownForMdxEditor = (
   markdown: string,
-  options: { preserveComments?: boolean } = {},
+  options: { preserveComments?: boolean; splitFrontmatter?: boolean } = {},
 ): string => {
   if (!markdown) return markdown;
   const preserveComments = options.preserveComments !== false;
-  const fm = splitMarkdownFrontmatter(markdown);
+  const shouldSplitFrontmatter = options.splitFrontmatter !== false;
+  const fm = shouldSplitFrontmatter
+    ? splitMarkdownFrontmatter(markdown)
+    : {
+        hasFrontmatter: false,
+        rawBlock: '',
+        yamlContent: '',
+        body: markdown,
+        isValidYamlObject: false,
+        entries: [],
+        error: null,
+      };
   let workingBody = fm.body;
   let prefix = '';
 

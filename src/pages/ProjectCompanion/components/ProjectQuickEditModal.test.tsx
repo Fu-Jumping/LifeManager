@@ -609,4 +609,68 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(mockDb.tasks[0].timeSpent).toBe(120);
     expect(mockDb.tasks[0].progressConfig?.type).toBe('count');
   });
+
+  it('closes untouched create and edit modals without unsaved-changes confirmation, and prompts on real kind switch', async () => {
+    // 1. 新建态未修改直接取消：不弹未保存确认框
+    const { onClose: onCreateClose } = renderModal(null);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onCreateClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+    cleanup();
+
+    // 2. 编辑态未修改直接取消：不弹未保存确认框
+    const { onClose: onEditClose } = renderModal(projectTask);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onEditClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+    cleanup();
+
+    // 3. 修改名称再改回原值：不弹未保存确认框
+    const { onClose: onRevertedClose } = renderModal(projectTask);
+    const titleInput = screen.getByLabelText('名称');
+    fireEvent.change(titleInput, { target: { value: '临时改动' } });
+    fireEvent.change(titleInput, { target: { value: projectTask.title } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onRevertedClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+    cleanup();
+
+    // 4. 仅切换推进方式下拉框后点取消：弹出未保存确认框
+    const { onClose: onKindChangedClose } = renderModal(projectTask);
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.mouseDown(kindInput);
+    fireEvent.click(await screen.findByText('天数坚持'));
+    await waitFor(() => {
+      expect((screen.getByLabelText('单位') as HTMLInputElement).value).toBe('天');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect(onKindChangedClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
+    await waitFor(() => expect(onKindChangedClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('disables QuickEditStepper inputs and +/- buttons while save is in flight', async () => {
+    let rejectWrite!: (err: Error) => void;
+    dbWriteSpy.mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        rejectWrite = reject;
+      }),
+    );
+
+    renderModal(projectTask);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '增加目标总量' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '减少目标总量' })).toBeDisabled();
+      expect(screen.getByLabelText('目标总量')).toBeDisabled();
+      expect(screen.getByRole('button', { name: '增加单步步长' })).toBeDisabled();
+    });
+
+    rejectWrite(new Error('save failed'));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '增加目标总量' })).not.toBeDisabled();
+    });
+  });
 });

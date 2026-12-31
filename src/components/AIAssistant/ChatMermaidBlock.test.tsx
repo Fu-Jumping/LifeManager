@@ -567,4 +567,88 @@ describe('ChatMermaidBlock', () => {
       expect(mermaidRender).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('strips SVG desc/math HTML integration points, image-set(), escaped paint URLs, spaced !important fixed, and sibling scope escape', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="m3">',
+        '<style>#m3 + div { color: red; } .node { position: fixed ! important; cursor: image-set("https://tracker.example/c.png" 1x), auto; }</style>',
+        '<desc><img src="https://tracker.example/p.png" srcset="https://tracker.example/p2.png 1x" /></desc>',
+        '<rect filter="u\\72 l(https://tracker.example/f.svg#x)" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+    });
+    render(<ChatMermaidBlock source={'graph TD\nA-->C'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const canvas = document.querySelector('.aiwb-mermaid__canvas')!;
+    expect(canvas.innerHTML).not.toContain('tracker.example');
+    expect(canvas.querySelector('desc')).toBeNull();
+    expect(canvas.querySelector('img')).toBeNull();
+    const styleText = canvas.querySelector('style')?.textContent ?? '';
+    expect(styleText).not.toMatch(/position\s*:\s*fixed/i);
+    expect(styleText).not.toMatch(/image-set/i);
+    expect(styleText).not.toMatch(/#m3\s*\+/);
+  });
+
+  it('drops CSS Nesting scope escapes (& + div / body:has(&)) and leading sibling combinators (+ div / ~ *) while keeping safe declarations', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="m4">',
+        '<style>',
+        '#m4 { fill: #222; & + div { display: none; } body:has(&) { opacity: 0; } stroke: #333; }',
+        '+ div { display: none; }',
+        '~ * { visibility: hidden; }',
+        '.safe-label { fill: #444; }',
+        '</style>',
+        '<rect class="safe-label" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+    });
+    render(<ChatMermaidBlock source={'graph TD\nA-->D'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const styleText = document.querySelector('.aiwb-mermaid__canvas style')?.textContent ?? '';
+    expect(styleText).toContain('fill: #222');
+    expect(styleText).toContain('stroke: #333');
+    expect(styleText).toContain('#m4 .safe-label');
+    expect(styleText).not.toContain('& + div');
+    expect(styleText).not.toContain('body:has(&)');
+    expect(styleText).not.toMatch(/#m4\s*[+~]/);
+    expect(styleText).not.toContain('display: none');
+    expect(styleText).not.toContain('visibility: hidden');
+  });
+
+  it('strips CSS comments and backslash-escaped comment/root/combinator bypasses before scoping selectors', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="m5">',
+        '<style>',
+        '/*x*/ + div { display: none; }',
+        '/*x*/ ~ body { opacity: 0; }',
+        '/*x*/ body { background: red; }',
+        '\\2f\\2a x\\2a\\2f + div { filter: url(#a); visibility: hidden; }',
+        '\\62 ody { color: purple; }',
+        '.node-ok { fill: #123456; }',
+        '</style>',
+        '<rect class="node-ok" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+    });
+    render(<ChatMermaidBlock source={'graph TD\nA-->E'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const styleText = document.querySelector('.aiwb-mermaid__canvas style')?.textContent ?? '';
+    expect(styleText).toContain('#m5 .node-ok');
+    expect(styleText).toContain('fill: #123456');
+    expect(styleText).not.toContain('display: none');
+    expect(styleText).not.toContain('opacity: 0');
+    expect(styleText).not.toContain('background: red');
+    expect(styleText).not.toContain('visibility: hidden');
+    expect(styleText).not.toContain('color: purple');
+    expect(styleText).not.toMatch(/#m5\s*[+~]/);
+  });
 });

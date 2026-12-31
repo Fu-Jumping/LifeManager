@@ -295,4 +295,83 @@ describe('useFocusTimerMedia', () => {
     expect(result.current.isPlayingNoise).toBe(false);
     expect(result.current.isMuted).toBe(false);
   });
+
+  it('calls audio.play() on track switch even when paused stays false across src reassignment, and tolerates localStorage read failure', async () => {
+    localStorage.setItem(
+      'customNoises',
+      JSON.stringify([
+        { id: 'noise-1', name: 'rain.mp3', path: 'E:\\Audio\\rain.mp3', isCustom: true },
+        { id: 'noise-2', name: 'wind.mp3', path: 'E:\\Audio\\wind.mp3', isCustom: true },
+      ]),
+    );
+
+    const { result } = renderHook(() => useFocusTimerMedia({
+      initialVolume: 50,
+      onError: vi.fn(),
+      onImportFeedback: vi.fn(),
+    }));
+
+    await waitFor(() => {
+      expect(result.current.noises).toHaveLength(2);
+    });
+
+    const assignedSrc: string[] = [];
+    const stickyAudio = {
+      currentTime: 0,
+      loop: false,
+      paused: true,
+      volume: 1,
+      muted: false,
+      error: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      pause: vi.fn(() => {
+        stickyAudio.paused = true;
+      }),
+      play: vi.fn(async () => {
+        stickyAudio.paused = false;
+      }),
+      removeAttribute: vi.fn(),
+      load: vi.fn(),
+      get src() {
+        return assignedSrc.at(-1) ?? '';
+      },
+      set src(value: string) {
+        assignedSrc.push(value);
+        // 故意不重置 paused，模拟 src 切换后 paused 尚未同步翻转的宿主实现
+      },
+    };
+
+    act(() => {
+      result.current.audioRef.current = stickyAudio as unknown as HTMLAudioElement;
+      result.current.playNoise('noise-1');
+    });
+    await waitFor(() => {
+      expect(stickyAudio.play).toHaveBeenCalledTimes(1);
+    });
+    expect(stickyAudio.paused).toBe(false);
+
+    act(() => {
+      result.current.playNoise('noise-2');
+    });
+    await waitFor(() => {
+      expect(stickyAudio.play).toHaveBeenCalledTimes(2);
+    });
+    expect(assignedSrc).toHaveLength(2);
+
+    // localStorage.getItem 抛错时不崩溃
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled');
+    });
+    try {
+      const { result: isolated } = renderHook(() => useFocusTimerMedia({
+        initialVolume: 40,
+        onError: vi.fn(),
+        onImportFeedback: vi.fn(),
+      }));
+      expect(isolated.current.volume).toBe(40);
+    } finally {
+      getItemSpy.mockRestore();
+    }
+  });
 });

@@ -33,15 +33,17 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
       return undefined;
     }
     let cancelled = false;
+    let requestSeq = 0;
     const syncDayStartHour = () => {
+      const currentSeq = ++requestSeq;
       void readSettingsSnapshot()
         .then((settings) => {
-          if (!cancelled) {
+          if (!cancelled && currentSeq === requestSeq) {
             setSettingsDayStartHour(settings.schedule?.dayStartHour ?? 0);
           }
         })
         .catch(() => {
-          if (!cancelled) {
+          if (!cancelled && currentSeq === requestSeq) {
             setSettingsDayStartHour((prev) => prev ?? 0);
           }
         });

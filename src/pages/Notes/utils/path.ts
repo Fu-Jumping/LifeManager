@@ -1,9 +1,13 @@
 const WINDOWS_DRIVE_PATTERN = /^[A-Za-z]:/;
+const WINDOWS_DRIVE_ROOT_PATTERN = /^[A-Za-z]:[\\/]+$/;
 
 const trimTrailingSeparators = (pathValue: string): string => {
   if (!pathValue) return '';
-  if (pathValue === '/' || WINDOWS_DRIVE_PATTERN.test(pathValue) && pathValue.length === 3 && pathValue.endsWith('\\')) {
-    return pathValue;
+  if (/^\/+$/.test(pathValue)) {
+    return '/';
+  }
+  if (WINDOWS_DRIVE_ROOT_PATTERN.test(pathValue)) {
+    return `${pathValue.slice(0, 2)}\\`;
   }
   return pathValue.replace(/[\\/]+$/, '');
 };
@@ -79,15 +83,25 @@ export const getBasename = (pathValue: string): string => {
 
 export const getDirname = (pathValue: string): string => {
   const normalized = trimTrailingSeparators(pathValue);
+  if (normalized === '/' || WINDOWS_DRIVE_ROOT_PATTERN.test(normalized)) {
+    return normalized;
+  }
   const index = Math.max(normalized.lastIndexOf('\\'), normalized.lastIndexOf('/'));
   if (index < 0) return '';
   if (index === 0) return normalized[0];
-  return normalized.slice(0, index);
+  const dir = normalized.slice(0, index);
+  if (/^[A-Za-z]:$/.test(dir)) {
+    return `${dir}${normalized[index]}`;
+  }
+  return dir;
 };
 
 export const joinPath = (basePath: string, childName: string): string => {
   const separator = getPathSeparator(basePath);
   const base = trimTrailingSeparators(basePath);
+  if (base.endsWith(separator)) {
+    return `${base}${childName}`;
+  }
   return `${base}${separator}${childName}`;
 };
 
@@ -140,7 +154,10 @@ export const rewritePathPrefix = (pathValue: string, oldPrefix: string, newPrefi
   const separator = getPathSeparator(pathValue);
   const normalizedPath = trimTrailingSeparators(pathValue).replace(/[\\/]+/g, separator);
   const normalizedOldPrefix = trimTrailingSeparators(oldPrefix).replace(/[\\/]+/g, separator);
-  const relativePath = normalizedPath.slice(normalizedOldPrefix.length + 1);
+  const sliceStart = normalizedOldPrefix.endsWith(separator)
+    ? normalizedOldPrefix.length
+    : normalizedOldPrefix.length + 1;
+  const relativePath = normalizedPath.slice(sliceStart);
   return joinPath(trimTrailingSeparators(newPrefix), relativePath);
 };
 

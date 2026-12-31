@@ -9,6 +9,7 @@ import { canonicalizeJsonValue } from '../ai/toolSchemaFreeze';
 import {
   NOTES_META_DIR,
   NOTES_META_FILE,
+  getRelativeWithinRoot,
   readNotesMetaFromRoot,
 } from '../shared/notesFsCore';
 import {
@@ -217,8 +218,8 @@ const resolveSafeSnapshotNotePath = (baseDir: string, relPosix: string): string 
   }
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, ...segments);
-  const relCheck = path.relative(resolvedBase, resolvedTarget);
-  if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+  const relCheck = getRelativeWithinRoot(resolvedTarget, resolvedBase);
+  if (!relCheck) {
     throw new Error(`快照笔记路径超出目标目录范围：${relPosix}`);
   }
   return resolvedTarget;
@@ -382,7 +383,7 @@ const collectNoteFilesForSnapshot = async (
   const directories: string[] = [];
   let hasNoteMeta = false;
 
-  const walk = async (dirPath: string): Promise<void> => {
+  const walk = async (dirPath: string, depth: number): Promise<void> => {
     const names = await fs.readdir(dirPath);
     names.sort((left, right) => left.localeCompare(right));
     for (const name of names) {
@@ -400,7 +401,7 @@ const collectNoteFilesForSnapshot = async (
       }
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -418,7 +419,7 @@ const collectNoteFilesForSnapshot = async (
           try {
             const trashStat = await fs.lstat(trashDir);
             if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
-              await walk(trashDir);
+              await walk(trashDir, depth + 1);
             }
           } catch (error) {
             const code = (error as NodeJS.ErrnoException)?.code ?? '';
@@ -431,7 +432,7 @@ const collectNoteFilesForSnapshot = async (
         if (name.startsWith('.')) continue;
         const relDirPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
         directories.push(relDirPosix);
-        await walk(fullPath);
+        await walk(fullPath, depth + 1);
         continue;
       }
       if (stat.isFile()) {
@@ -441,7 +442,7 @@ const collectNoteFilesForSnapshot = async (
     }
   };
 
-  await walk(notesRoot);
+  await walk(notesRoot, 0);
   directories.sort((left, right) => left.localeCompare(right));
   return { files, directories, hasNoteMeta };
 };
@@ -478,7 +479,7 @@ const cleanNotesDirectory = async (notesRoot: string): Promise<void> => {
         continue;
       }
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (isRoot && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           if (await pathExists(metaPath)) {
             await fs.unlink(metaPath);
@@ -1319,16 +1320,29 @@ export const createExternalSnapshotService = (
     }
 
     const needsJsonSnapshot =
-      hasJsonSnapshotFile
+      manifest.hasJsonSnapshot
       && Boolean(deps.setDBData)
       && !(hasSqliteBackupFile && deps.swapMainSqliteFile);
 
     let preParsedDb: DBData | null = null;
     if (needsJsonSnapshot) {
+      if (!hasJsonSnapshotFile) {
+        return {
+          ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: `快照数据库文件缺失（${DB_JSON_SNAPSHOT_FILE}），已中止恢复以保护现有数据`,
+        };
+      }
       const dbRes = await readJsonObjectSafe<DBData>(jsonSnapshotPath, '快照数据库文件');
       if (!dbRes.ok) {
         return {
           ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
           batchId: safeBatchId,
           restoredDb: false,
           restoredNotes: false,
@@ -1850,11 +1864,11 @@ export const createExternalSnapshotService = (
               if (!rollbackRootReal) return;
               let cursor = path.resolve(startDir);
               const resolvedStop = path.resolve(notesRoot);
-              while (cursor !== resolvedStop) {
-                const rel = path.relative(resolvedStop, cursor);
-                if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-                  break;
-                }
+              for (
+                let rel = getRelativeWithinRoot(cursor, resolvedStop);
+                rel;
+                rel = getRelativeWithinRoot(cursor, resolvedStop)
+              ) {
                 try {
                   const stat = await fs.lstat(cursor);
                   if (stat.isSymbolicLink() || !stat.isDirectory()) break;

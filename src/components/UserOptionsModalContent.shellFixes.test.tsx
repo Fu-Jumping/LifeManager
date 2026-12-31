@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,7 @@ vi.mock('../services/db', async () => {
     getDB: getDBMock,
     clearAllData: clearAllDataMock,
     replaceAllData: replaceAllDataMock,
+    consumeLastDBCleanupWarnings: vi.fn(() => []),
   };
 });
 
@@ -424,5 +425,276 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     expect(modal).toHaveTextContent('每日总结栏目开关');
     expect(modal).toHaveTextContent('以下内容会被保留');
     expect(modal).toHaveTextContent('已保存的 API 密钥');
+  });
+
+  it('clears custom avatar with empty string and resets greetings while preserving exportPath when confirming reset defaults', async () => {
+    const baseDb = await getDBMock();
+    getDBMock.mockResolvedValue({
+      ...baseDb,
+      settings: {
+        ...baseDb.settings,
+        general: {
+          ...baseDb.settings.general,
+          username: '自定义昵称',
+          avatar: 'data:image/png;base64,custom-avatar',
+          greetings: { morning: '自定义早安' },
+          exportPath: 'D:\\KeepExportDir',
+        },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="about" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    await waitFor(() => expect(usernameInput).toHaveValue('自定义昵称'));
+
+    fireEvent.click(screen.getByRole('button', { name: /恢复默认设置/ }));
+    const confirmBtn = await screen.findByTestId('settings-reset-defaults-confirm');
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          general: expect.objectContaining({
+            avatar: '',
+            greetings: {},
+            exportPath: 'D:\\KeepExportDir',
+          }),
+        }),
+      );
+    });
+  });
+
+  it('reuses a single Audio instance for sound preview and cleans it up on unmount, drops stale schedule overlap warnings, and revokes export Blob URL on click error', async () => {
+    const audioInstances: Array<{
+      pause: ReturnType<typeof vi.fn>;
+      play: ReturnType<typeof vi.fn>;
+      load: ReturnType<typeof vi.fn>;
+      removeAttribute: ReturnType<typeof vi.fn>;
+      volume: number;
+      currentTime: number;
+    }> = [];
+    const OriginalAudio = globalThis.Audio;
+    const MockAudio = vi.fn(function MockAudioCtor() {
+      const inst = {
+        pause: vi.fn(),
+        play: vi.fn(() => Promise.resolve()),
+        load: vi.fn(),
+        removeAttribute: vi.fn(),
+        volume: 1,
+        currentTime: 0,
+      };
+      audioInstances.push(inst);
+      return inst;
+    });
+    Object.defineProperty(globalThis, 'Audio', { configurable: true, value: MockAudio });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURLMock = vi.fn(() => 'blob:mock-export');
+    const revokeObjectURLMock = vi.fn();
+    URL.createObjectURL = createObjectURLMock;
+    URL.revokeObjectURL = revokeObjectURLMock;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(() => {
+      throw new Error('click failed');
+    });
+
+    try {
+      const { unmount } = render(
+        <AntdApp>
+          <UserOptionsModalContent visible onClose={() => undefined} initialTab="profile" />
+        </AntdApp>,
+      );
+
+      // 1) Sound preview reuses one Audio instance across rapid clicks and releases on unmount
+      const previewBtn = await screen.findByRole('button', { name: '试听' });
+      fireEvent.click(previewBtn);
+      fireEvent.click(previewBtn);
+      expect(audioInstances).toHaveLength(1);
+      expect(audioInstances[0].pause).toHaveBeenCalledTimes(1);
+      expect(audioInstances[0].play).toHaveBeenCalledTimes(2);
+
+      // 2) Stale startOfWeek semester overlap check dropped when user toggles rapidly back
+      let resolveFirstDb!: (value: unknown) => void;
+      const baseDb = await getDBMock();
+      getDBMock
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          resolveFirstDb = resolve;
+        }))
+        .mockResolvedValueOnce({ ...baseDb, semesters: [] });
+
+      const sundayTab = screen.getByRole('tab', { name: '周日' });
+      const mondayTab = screen.getByRole('tab', { name: '周一' });
+      fireEvent.click(sundayTab);
+      fireEvent.click(mondayTab);
+
+      await act(async () => {
+        resolveFirstDb({
+          ...baseDb,
+          semesters: [
+            { id: 's1', name: '春季学期', startDate: '2026-03-01', totalWeeks: 4 },
+            { id: 's2', name: '重叠学期', startDate: '2026-03-10', totalWeeks: 4 },
+          ],
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.queryByText(/日期区间出现重叠/)).toBeNull();
+
+      // 3) Legacy JSON export revokes Blob URL in finally even if anchor click throws
+      const exportBtn = screen.getByRole('button', { name: /导出完整备份/ });
+      fireEvent.click(exportBtn);
+      await waitFor(() => {
+        expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:mock-export');
+      });
+
+      unmount();
+      expect(audioInstances[0].pause).toHaveBeenCalledTimes(2);
+      expect(audioInstances[0].removeAttribute).toHaveBeenCalledWith('src');
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      Object.defineProperty(globalThis, 'Audio', { configurable: true, value: OriginalAudio });
+    }
+  });
+
+  it('does not reset zoom or report success when reset-defaults persistence fails, and preserves newer Tavily draft when prior save settles', async () => {
+    const setZoomFactorMock = vi.fn(async () => 1);
+    let resolveWebSearchSave!: (status: { hasKey: boolean; storageMode: 'safe-storage'; canPersist: boolean; secretVersion: number }) => void;
+    aiSearchSecretSaveMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveWebSearchSave = resolve;
+      }),
+    );
+
+    const prevApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI;
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...(prevApi ?? {}),
+      setZoomFactor: setZoomFactorMock,
+      aiSearchSecretSave: aiSearchSecretSaveMock,
+    };
+
+    try {
+      saveSettingsMock.mockRejectedValueOnce(new Error('disk full'));
+      render(
+        <AntdApp>
+          <UserOptionsModalContent visible onClose={() => undefined} initialTab="about" />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: /恢复默认设置/ }));
+      fireEvent.click(await screen.findByTestId('settings-reset-defaults-confirm'));
+
+      await waitFor(() => {
+        expect(saveSettingsMock).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(setZoomFactorMock).not.toHaveBeenCalled();
+      expect(screen.queryByText('已恢复默认设置')).toBeNull();
+
+      // Enable web search section and verify Tavily draft preservation during in-flight save
+      const webSearchSwitch = await screen.findByTestId('ai-web-search-enabled');
+      fireEvent.click(webSearchSwitch);
+      const tavilyInput = await screen.findByTestId('ai-web-search-key');
+      fireEvent.change(tavilyInput, { target: { value: 'tvly-old-key' } });
+      const saveSearchKeyBtn = screen.getByTestId('ai-web-search-key-save');
+      await waitFor(() => {
+        expect(saveSearchKeyBtn).not.toBeDisabled();
+      });
+      fireEvent.click(saveSearchKeyBtn);
+
+      await waitFor(() => {
+        expect(aiSearchSecretSaveMock).toHaveBeenCalledWith('tvly-old-key');
+      });
+
+      // User starts typing a newer key while first save is still pending
+      fireEvent.change(tavilyInput, { target: { value: 'tvly-new-draft' } });
+      await act(async () => {
+        resolveWebSearchSave({
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 1,
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(tavilyInput).toHaveValue('tvly-new-draft');
+    } finally {
+      (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = prevApi;
+    }
+  });
+
+  it('R4-04: locks clear-data confirmation while clearAllData is in flight and tolerates localStorage.removeItem errors without false failure', async () => {
+    let resolveClear!: (value: Record<string, unknown>) => void;
+    clearAllDataMock.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>((resolve) => {
+        resolveClear = resolve;
+      }),
+    );
+
+    const removeItemSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('storage disabled', 'SecurityError');
+    });
+    const origSetTimeout = window.setTimeout;
+    const reloadTimerIds: number[] = [];
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout').mockImplementation(((
+      fn: TimerHandler,
+      delay?: number,
+      ...args: unknown[]
+    ) => {
+      const id = origSetTimeout(fn, delay, ...args) as unknown as number;
+      if (delay === 1000) {
+        reloadTimerIds.push(id);
+      }
+      return id;
+    }) as typeof window.setTimeout);
+
+    try {
+      render(
+        <AntdApp>
+          <UserOptionsModalContent visible onClose={() => undefined} initialTab="data" />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: /清除所有数据/ }));
+      const confirmInput = await screen.findByPlaceholderText('删除');
+      const confirmDialog = confirmInput.closest('.ant-modal-confirm') as HTMLElement;
+      fireEvent.change(confirmInput, { target: { value: '删除' } });
+
+      const confirmOkBtn = within(confirmDialog).getByRole('button', { name: '清除数据' });
+      const confirmCancelBtn = within(confirmDialog).getByRole('button', { name: /取\s*消/ });
+      fireEvent.click(confirmOkBtn);
+
+      await waitFor(() => {
+        expect(clearAllDataMock).toHaveBeenCalledTimes(1);
+        expect(confirmCancelBtn).toBeDisabled();
+      });
+
+      await act(async () => {
+        resolveClear({});
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(screen.getByText('所有本地数据已清除')).toBeInTheDocument();
+      });
+      expect(screen.queryByText(/清除数据失败/)).toBeNull();
+    } finally {
+      reloadTimerIds.forEach((id) => window.clearTimeout(id));
+      setTimeoutSpy.mockRestore();
+      removeItemSpy.mockRestore();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import { patchTask, saveTask, softDeleteTask, updateTaskFields } from '../../../commands/tasks';
@@ -10,9 +10,14 @@ import {
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../../../utils/logicalDate';
+import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 
 export const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
+
+const VALID_TASK_STATUSES = new Set<string>(Object.keys(TASK_STATUSES));
+const VALID_TASK_SCENES = new Set<string>(Object.keys(TASK_SCENES));
+const VALID_TASK_QUADRANTS = new Set<string>(Object.keys(TASK_QUADRANTS));
 
 const RECURRING_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
 
@@ -48,18 +53,34 @@ export function useTaskManagerActions({
   onRefreshData,
 }: UseTaskManagerActionsOptions) {
   const updatingTaskIdsRef = useRef<Set<string>>(new Set());
+  const tasksRef = useRef(tasks);
+  const lookupTasksRef = useRef(lookupTasks);
+  useLayoutEffect(() => {
+    tasksRef.current = tasks;
+    lookupTasksRef.current = lookupTasks;
+  }, [lookupTasks, tasks]);
+  const syncTasksState = useCallback((nextTasks: Task[]) => {
+    tasksRef.current = nextTasks;
+    if (lookupTasksRef.current) {
+      const byId = new Map(nextTasks.map((item) => [item.id, item] as const));
+      lookupTasksRef.current = lookupTasksRef.current.map((item) => (
+        !item.occurrenceMeta ? (byId.get(item.id) ?? item) : item
+      ));
+    }
+    setTasks(nextTasks);
+  }, [setTasks]);
   const normalizedDayStartHour = normalizeDayStartHour(dayStartHour);
   const resolveToday = useCallback(
     () => logicalDate || formatLogicalDate(undefined, normalizedDayStartHour),
     [logicalDate, normalizedDayStartHour],
   );
   const findTargetTask = useCallback((taskId: string): Task | undefined => {
-    const matchedLookup = lookupTasks?.find((item) => item.id === taskId);
+    const matchedLookup = lookupTasksRef.current?.find((item) => item.id === taskId);
     if (matchedLookup) {
       return matchedLookup;
     }
 
-    const matchedTask = tasks.find((item) => item.id === taskId);
+    const matchedTask = tasksRef.current.find((item) => item.id === taskId);
     if (matchedTask) {
       return matchedTask;
     }
@@ -74,7 +95,7 @@ export function useTaskManagerActions({
       return undefined;
     }
 
-    const baseTask = tasks.find(
+    const baseTask = tasksRef.current.find(
       (item) => !item.deletedAt && item.id === baseTaskId && item.dateMode === 'recurring',
     );
     if (!baseTask) {
@@ -96,7 +117,7 @@ export function useTaskManagerActions({
         source: 'resolved-recurring-occurrence',
       },
     };
-  }, [lookupTasks, tasks]);
+  }, []);
 
   const handleTaskUpdate = useCallback(async (task: Task): Promise<boolean> => {
     if (task.dateMode === 'recurring') {
@@ -161,8 +182,11 @@ export function useTaskManagerActions({
             onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
             return false;
           }
+          if (!patchResult.changed) {
+            return false;
+          }
           if (patchResult.tasks) {
-            setTasks(patchResult.tasks);
+            syncTasksState(patchResult.tasks);
           }
           return true;
         }
@@ -186,8 +210,11 @@ export function useTaskManagerActions({
           && task.projectMeta === originalTask.projectMeta
         ) {
           const patchResult = await updateTaskFields(task.id, { status: task.status });
+          if (!patchResult.task) {
+            return false;
+          }
           if (patchResult.tasks) {
-            setTasks(patchResult.tasks);
+            syncTasksState(patchResult.tasks);
           }
           return true;
         }
@@ -208,15 +235,21 @@ export function useTaskManagerActions({
           }
           return merged;
         });
+        if (!patchResult.changed) {
+          return false;
+        }
         if (patchResult.tasks) {
-          setTasks(patchResult.tasks);
+          syncTasksState(patchResult.tasks);
         }
         return true;
       }
 
       const result = await saveTask(nextTask);
+      if (result.changed === false) {
+        return false;
+      }
       if (!task.occurrenceMeta) {
-        setTasks(result.tasks);
+        syncTasksState(result.tasks);
       } else {
         await onRefreshData?.();
       }
@@ -228,7 +261,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(task.id);
     }
-  }, [findTargetTask, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks]);
+  }, [findTargetTask, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, syncTasksState]);
 
   const handleDelete = useCallback(async (task: Task): Promise<boolean> => {
     if (updatingTaskIdsRef.current.has(task.id)) {
@@ -241,7 +274,7 @@ export function useTaskManagerActions({
         return false;
       }
       if (result.tasks && !task.occurrenceMeta) {
-        setTasks(result.tasks);
+        syncTasksState(result.tasks);
       }
       if (task.occurrenceMeta) {
         await onRefreshData?.();
@@ -255,7 +288,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(task.id);
     }
-  }, [onDeleteSuccess, onError, onRefreshData, setTasks]);
+  }, [onDeleteSuccess, onError, onRefreshData, syncTasksState]);
 
   const onDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;
@@ -272,13 +305,19 @@ export function useTaskManagerActions({
 
     try {
       if (kanbanGroupBy === 'scene') {
+        if (destination.droppableId !== 'other' && !VALID_TASK_SCENES.has(destination.droppableId)) {
+          return;
+        }
         const nextScene: TaskScene | undefined =
           destination.droppableId === 'other'
             ? undefined
             : (destination.droppableId as TaskScene);
         if (targetTask.occurrenceMeta) {
-          await patchTask(targetTask.id, (latest) => ({ ...latest, scene: nextScene }));
+          const patchResult = await patchTask(targetTask.id, (latest) => ({ ...latest, scene: nextScene }));
           await onRefreshData?.();
+          if (patchResult?.changed === false && !patchResult.task) {
+            onWarning?.('该重复日程已失效或已被跳过');
+          }
           return;
         }
         if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
@@ -287,11 +326,14 @@ export function useTaskManagerActions({
         }
         const patchResult = await updateTaskFields(targetTask.id, { scene: nextScene });
         if (patchResult.tasks) {
-          setTasks(patchResult.tasks);
+          syncTasksState(patchResult.tasks);
         }
         return;
       }
 
+      if (!VALID_TASK_STATUSES.has(destination.droppableId)) {
+        return;
+      }
       const today = resolveToday();
       const newStatus = destination.droppableId as TaskStatus;
 
@@ -342,20 +384,23 @@ export function useTaskManagerActions({
           return;
         }
         if (result.tasks) {
-          setTasks(result.tasks);
+          syncTasksState(result.tasks);
         }
         return;
       }
 
       if (targetTask.occurrenceMeta) {
-        await patchTask(targetTask.id, (latest) => ({ ...latest, status: newStatus }));
+        const patchResult = await patchTask(targetTask.id, (latest) => ({ ...latest, status: newStatus }));
         await onRefreshData?.();
+        if (patchResult?.changed === false && !patchResult.task) {
+          onWarning?.('该重复日程已失效或已被跳过');
+        }
         return;
       }
 
       const patchResult = await updateTaskFields(targetTask.id, { status: newStatus });
       if (patchResult.tasks) {
-        setTasks(patchResult.tasks);
+        syncTasksState(patchResult.tasks);
       }
     } catch (error) {
       console.error('Failed to move task:', error);
@@ -363,7 +408,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [findTargetTask, kanbanGroupBy, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks]);
+  }, [findTargetTask, kanbanGroupBy, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, syncTasksState]);
 
   const onQuadrantDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;
@@ -374,6 +419,9 @@ export function useTaskManagerActions({
       return;
     }
 
+    if (!VALID_TASK_QUADRANTS.has(destination.droppableId)) {
+      return;
+    }
     const newQuadrant = destination.droppableId as TaskQuadrant;
     const targetTask = findTargetTask(draggableId);
     if (!targetTask || updatingTaskIdsRef.current.has(draggableId)) return;
@@ -381,8 +429,11 @@ export function useTaskManagerActions({
 
     try {
       if (targetTask.occurrenceMeta) {
-        await patchTask(targetTask.id, (latest) => ({ ...latest, quadrant: newQuadrant }));
+        const patchResult = await patchTask(targetTask.id, (latest) => ({ ...latest, quadrant: newQuadrant }));
         await onRefreshData?.();
+        if (patchResult?.changed === false && !patchResult.task) {
+          onWarning?.('该重复日程已失效或已被跳过');
+        }
         return;
       }
 
@@ -393,7 +444,7 @@ export function useTaskManagerActions({
 
       const patchResult = await updateTaskFields(targetTask.id, { quadrant: newQuadrant });
       if (patchResult.tasks) {
-        setTasks(patchResult.tasks);
+        syncTasksState(patchResult.tasks);
       }
     } catch (error) {
       console.error('Failed to update task quadrant:', error);
@@ -401,7 +452,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [findTargetTask, onError, onRefreshData, onWarning, setTasks]);
+  }, [findTargetTask, onError, onRefreshData, onWarning, syncTasksState]);
 
   return {
     handleTaskUpdate,

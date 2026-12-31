@@ -325,4 +325,60 @@ describe('toolSchemaFreeze', () => {
     // Source tool parameters stay untouched
     expect((tool.parameters.properties as Record<string, Record<string, unknown>>).tags.minItems).toBe(2);
   });
+
+  it('moves type-specific keywords into the non-null anyOf branch and disables strict for open nullable objects when allowNullableUnion is false', () => {
+    const tool: AgentToolDefinition = {
+      name: 'task.patch_nullable',
+      description: 'Patch nullable fields',
+      strict: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          note: {
+            type: ['string', 'null'],
+            description: 'Optional note',
+            pattern: '^[a-z]+$',
+            format: 'date',
+          },
+          openMeta: {
+            type: ['object', 'null'],
+            description: 'Free-form nullable object',
+          },
+        },
+        required: ['note', 'openMeta'],
+        additionalProperties: false,
+      },
+    };
+
+    const adapted = adaptToolDefinitionForProvider(tool, {
+      allowStrictToolSchema: true,
+      allowNullableUnion: false,
+    });
+    const props = adapted.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(props.note).toEqual({
+      description: 'Optional note',
+      anyOf: [
+        { type: 'string', format: 'date' },
+        { type: 'null' },
+      ],
+    });
+    expect(props.note.pattern).toBeUndefined();
+    expect(props.note.format).toBeUndefined();
+    // openMeta is an open object inside anyOf -> strict must be dropped
+    expect(adapted.strict).toBeUndefined();
+
+    // Non-strict mode retains type-specific keywords inside the non-null branch (not as invalid siblings of anyOf)
+    const adaptedNonStrict = adaptToolDefinitionForProvider(tool, {
+      allowStrictToolSchema: false,
+      allowNullableUnion: false,
+    });
+    const nonStrictProps = adaptedNonStrict.parameters.properties as Record<string, Record<string, unknown>>;
+    expect(nonStrictProps.note).toEqual({
+      description: 'Optional note',
+      anyOf: [
+        { type: 'string', pattern: '^[a-z]+$', format: 'date' },
+        { type: 'null' },
+      ],
+    });
+  });
 });

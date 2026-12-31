@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ReflectionLetter } from '../../types';
+import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import * as settingsSnapshotModule from '../../services/settingsSnapshot';
+import type { AppSettings, ReflectionLetter } from '../../types';
 import ReflectionLetterView from './ReflectionLetterView';
 
 const createSampleLetter = (overrides: Partial<ReflectionLetter> = {}): ReflectionLetter => ({
@@ -196,6 +198,53 @@ describe('ReflectionLetterView and WeeklyReflectionScene tokens', () => {
       );
 
       expect(screen.getByText(/计划日期 2026-04-21/)).toBeInTheDocument();
+    });
+
+    it('ignores stale out-of-order readSettingsSnapshot responses when syncing dayStartHour', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 3, 21, 1, 30, 0));
+
+      let resolveFirst!: (val: AppSettings) => void;
+      let resolveSecond!: (val: AppSettings) => void;
+      const readSpy = vi.spyOn(settingsSnapshotModule, 'readSettingsSnapshot')
+        .mockImplementationOnce(() => new Promise<AppSettings>((resolve) => { resolveFirst = resolve; }))
+        .mockImplementationOnce(() => new Promise<AppSettings>((resolve) => { resolveSecond = resolve; }));
+
+      try {
+        render(
+          <ReflectionLetterView
+            letter={createSampleLetter({
+              weekEnd: '',
+              suggestedAction: {
+                title: '每天提前 15 分钟休息',
+                status: 'suggested',
+              },
+            })}
+            onOpenActionModal={vi.fn()}
+            onUndoAction={vi.fn()}
+          />,
+        );
+
+        // Trigger a newer settings sync before the initial read resolves
+        act(() => {
+          window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings' } }));
+        });
+
+        await act(async () => {
+          resolveSecond({ schedule: { dayStartHour: 5, startOfWeek: 1 } } as AppSettings);
+          await Promise.resolve();
+        });
+        expect(screen.getByText(/计划日期 2026-04-21/)).toBeInTheDocument();
+
+        // Now resolve the older first request with dayStartHour: 0 -> must be ignored!
+        await act(async () => {
+          resolveFirst({ schedule: { dayStartHour: 0, startOfWeek: 1 } } as AppSettings);
+          await Promise.resolve();
+        });
+        expect(screen.getByText(/计划日期 2026-04-21/)).toBeInTheDocument();
+      } finally {
+        readSpy.mockRestore();
+      }
     });
   });
 });

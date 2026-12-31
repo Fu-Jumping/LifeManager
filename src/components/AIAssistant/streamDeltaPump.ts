@@ -432,6 +432,8 @@ export const createStreamDeltaPump = (params: {
           }
         }
         activeStepIndex = Math.max(-1, rawStepIndex - 1);
+        // 同步前序保留步骤尚未追平的思考缓冲，避免取消 rAF 后前序步骤思考文本被截断。
+        syncDisplayedReasoningToTarget();
       } else {
         activeStepIndex = -1;
         targetReasoningByStep.clear();
@@ -459,11 +461,12 @@ export const createStreamDeltaPump = (params: {
 
     if (event.kind === 'replace-final-reply') {
       clearTimer();
-      state.targetText = event.payload;
-      state.displayedText = event.payload;
+      const safeReply = typeof event.payload === 'string' ? event.payload : '';
+      state.targetText = safeReply;
+      state.displayedText = safeReply;
       syncDisplayedReasoningToTarget();
-      leadingFlushDone = event.payload.length > 0;
-      leadingTextFlushDone = event.payload.length > 0;
+      leadingFlushDone = safeReply.length > 0;
+      leadingTextFlushDone = safeReply.length > 0;
       state.dirty = false;
       params.onFlush(buildDisplayedSnapshot());
       return;

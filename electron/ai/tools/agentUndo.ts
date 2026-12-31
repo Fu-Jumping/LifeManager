@@ -548,6 +548,13 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     const groups: Array<{ collection: FingerprintCollectionKey; ids: ReadonlySet<string> }> = [
       { collection, ids },
     ];
+    if (collection === 'habits') {
+      const habitRecordIds = new Set<string>();
+      addRecordIds(habitRecordIds, token.previousHabitRecords, ['id']);
+      if (habitRecordIds.size > 0) {
+        groups.push({ collection: 'habitRecords', ids: habitRecordIds });
+      }
+    }
     if (collection === 'reflectionLetters') {
       const createdTaskIds = new Set<string>();
       addNonEmptyId(createdTaskIds, token.createdTaskId);
@@ -1399,7 +1406,11 @@ export const applyAgentUndoTokenToDraft = (
       return { ok: true, changedKeys: ['courseExceptions'], message: '已撤销课程例外变更' };
     }
 
-    if (collectionKey === 'semesters' && kind === 'snapshot-restore' && Array.isArray(parsed.previousSemesters)) {
+    if (
+      collectionKey === 'semesters'
+      && (kind === 'snapshot-restore' || kind === 'restore-soft-delete')
+      && Array.isArray(parsed.previousSemesters)
+    ) {
       let nextSemesters = draft.semesters ?? [];
       for (const prevSem of parsed.previousSemesters as Semester[]) {
         if (prevSem?.id) nextSemesters = upsertEntityById(nextSemesters, prevSem);
@@ -1457,6 +1468,22 @@ export const applyAgentUndoTokenToDraft = (
           draft[collectionKey] as Array<{ id: string }> | undefined,
           snapshot,
         );
+      }
+      if (
+        collectionKey === 'habits'
+        && Array.isArray(parsed.previousHabitRecords)
+        && parsed.previousHabitRecords.length > 0
+      ) {
+        let nextHabitRecords = draft.habitRecords ?? [];
+        for (const prevRecord of parsed.previousHabitRecords as HabitRecord[]) {
+          if (prevRecord?.id) {
+            nextHabitRecords = upsertEntityById(nextHabitRecords, prevRecord);
+          }
+        }
+        draft.habitRecords = nextHabitRecords;
+        if (!changedKeys.includes('habitRecords')) {
+          changedKeys.push('habitRecords');
+        }
       }
       return {
         ok: true,

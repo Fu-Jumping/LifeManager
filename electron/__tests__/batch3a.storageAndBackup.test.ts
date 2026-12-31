@@ -735,7 +735,7 @@ describe('Wave 3 Batch 3A — Storage, Backup, Notifications & Zoom', () => {
         errorSpy.mockRestore();
       }
 
-      // Trigger focus reminder notification and test dispose() closes active one
+      // Trigger focus reminder notification and verify idle payload resets state for next session
       manager.syncFocusReminderState({
         enabled: true,
         intervalMinutes: 1,
@@ -747,12 +747,7 @@ describe('Wave 3 Batch 3A — Storage, Backup, Notifications & Zoom', () => {
       expect(notificationInstances).toHaveLength(2);
       const secondNotif = notificationInstances[1]!;
 
-      manager.dispose();
-      expect(secondNotif.close).toHaveBeenCalledTimes(1);
-      // First notification already failed/removed, so dispose should not close it
-      expect(notificationInstances[0]!.close).not.toHaveBeenCalled();
-
-      // Reset on idle payload allows firing again on next session
+      // Reset on idle payload allows firing again on next session before dispose
       manager.syncFocusReminderState({
         enabled: true,
         intervalMinutes: 1,
@@ -766,6 +761,31 @@ describe('Wave 3 Batch 3A — Storage, Backup, Notifications & Zoom', () => {
         intervalMinutes: 1,
         isRunning: true,
         startedAtMs: 1_000_000,
+        elapsedMs: 65_000,
+        pageVisible: false,
+      });
+      expect(notificationInstances).toHaveLength(3);
+      const thirdNotif = notificationInstances[2]!;
+
+      // dispose() closes active notifications, skips already-failed ones, and blocks post-dispose triggers
+      manager.dispose();
+      expect(secondNotif.close).toHaveBeenCalledTimes(1);
+      expect(thirdNotif.close).toHaveBeenCalledTimes(1);
+      expect(notificationInstances[0]!.close).not.toHaveBeenCalled();
+
+      manager.syncFocusReminderState({
+        enabled: true,
+        intervalMinutes: 1,
+        isRunning: false,
+        startedAtMs: null,
+        elapsedMs: 0,
+        pageVisible: false,
+      });
+      manager.syncFocusReminderState({
+        enabled: true,
+        intervalMinutes: 1,
+        isRunning: true,
+        startedAtMs: 2_000_000,
         elapsedMs: 65_000,
         pageVisible: false,
       });

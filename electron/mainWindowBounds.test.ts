@@ -192,4 +192,85 @@ describe('mainWindowBounds (AUD-095)', () => {
     });
     expect(setMinimumSize).toHaveBeenCalledWith(800, 500);
   });
+
+  it('derives min size from destination display on monitor unplug, re-anchors negative offscreen bounds, and handles null primaryDisplay for lost maximized windows', () => {
+    const smallPrimary = {
+      id: 1,
+      workArea: { x: 0, y: 0, width: 800, height: 600 },
+      bounds: { x: 0, y: 0, width: 800, height: 640 },
+    };
+    const unpluggedLargeLeft = {
+      id: 99,
+      workArea: { x: -2560, y: 0, width: 2560, height: 1400 },
+      bounds: { x: -2560, y: 0, width: 2560, height: 1440 },
+    };
+
+    // 1. Window on unplugged negative-coordinate large left monitor moves to small primary;
+    // setMinimumSize MUST use smallPrimary (800x600), not stale unpluggedLargeLeft (960x680)
+    const setMinimumSize = vi.fn();
+    const setBounds = vi.fn();
+    const offscreenLeftWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFullScreen: () => false,
+      isMaximized: () => false,
+      getBounds: () => ({ x: -1800, y: 120, width: 1200, height: 800 }),
+      setBounds,
+      setMinimumSize,
+    };
+    const res1 = reconcileMainWindowDisplayBounds(offscreenLeftWin, {
+      getAllDisplays: () => [smallPrimary],
+      getPrimaryDisplay: () => smallPrimary,
+      // Simulate stale getDisplayMatching returning the unplugged monitor
+      getDisplayMatching: () => unpluggedLargeLeft,
+    });
+    expect(res1).toEqual({ adjusted: true, action: 'constrained' });
+    expect(setMinimumSize).toHaveBeenCalledWith(800, 600);
+    expect(setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 800, height: 600 });
+
+    // 2. Lost maximized window when primaryDisplay is null still re-anchors onto remaining live display
+    const remainingDisplay = {
+      id: 3,
+      workArea: { x: 0, y: 0, width: 1440, height: 900 },
+      bounds: { x: 0, y: 0, width: 1440, height: 940 },
+    };
+    const lostMaxWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFullScreen: () => false,
+      isMaximized: () => true,
+      getBounds: () => ({ x: -1928, y: -8, width: 1936, height: 1056 }),
+      setBounds: vi.fn(),
+      setMinimumSize: vi.fn(),
+      unmaximize: vi.fn(),
+      maximize: vi.fn(),
+    };
+    const res2 = reconcileMainWindowDisplayBounds(lostMaxWin, {
+      getAllDisplays: () => [remainingDisplay],
+      getPrimaryDisplay: () => null,
+      getDisplayMatching: () => unpluggedLargeLeft,
+    });
+    expect(res2).toEqual({ adjusted: true, action: 'reanchored-maximized' });
+    expect(lostMaxWin.unmaximize).toHaveBeenCalledTimes(1);
+    expect(lostMaxWin.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1440, height: 900 });
+    expect(lostMaxWin.maximize).toHaveBeenCalledTimes(1);
+
+    // 3. Lost maximized window with zero valid displays does not unmaximize onto ghost bounds
+    const noDisplayMaxWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFullScreen: () => false,
+      isMaximized: () => true,
+      getBounds: () => ({ x: -1928, y: -8, width: 1936, height: 1056 }),
+      setBounds: vi.fn(),
+      unmaximize: vi.fn(),
+      maximize: vi.fn(),
+    };
+    const res3 = reconcileMainWindowDisplayBounds(noDisplayMaxWin, {
+      getAllDisplays: () => [],
+      getPrimaryDisplay: () => null,
+    });
+    expect(res3).toEqual({ adjusted: false, action: 'none' });
+    expect(noDisplayMaxWin.unmaximize).not.toHaveBeenCalled();
+  });
 });

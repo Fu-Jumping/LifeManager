@@ -60,14 +60,32 @@ const habitTypeLabel: Record<Habit['type'], string> = {
 };
 
 const formatHabitFrequency = (habit: Habit) => {
-  if (habit.frequency?.type === 'weekly') return `每周 ${habit.frequency.days?.length || 1} 天`;
-  if (habit.frequency?.type === 'monthly') return `每月 ${habit.frequency.days?.length || 1} 天`;
+  if (habit.frequency?.type === 'weekly') {
+    const uniqueDays = Array.isArray(habit.frequency.days)
+      ? new Set(
+          habit.frequency.days
+            .map((day) => (day === 7 ? 0 : Number(day)))
+            .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+        ).size
+      : 0;
+    return `每周 ${uniqueDays || 1} 天`;
+  }
+  if (habit.frequency?.type === 'monthly') {
+    const uniqueDays = Array.isArray(habit.frequency.days)
+      ? new Set(
+          habit.frequency.days
+            .map((day) => Number(day))
+            .filter((day) => Number.isInteger(day) && day >= 1 && day <= 31),
+        ).size
+      : 0;
+    return `每月 ${uniqueDays || 1} 天`;
+  }
   if (habit.frequency?.type === 'custom') return `每 ${habit.frequency.interval || 1} 天`;
   return '每日';
 };
 
 const formatRecordValue = (value: number) =>
-  Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+  Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
 
 const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   habits,
@@ -101,15 +119,30 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   const manageScrollbar = useTransientScrollbar();
   const [habitFilter, setHabitFilter] = useState<'all' | 'todo' | 'done'>('all');
   const [valuePopoverHabitId, setValuePopoverHabitId] = useState<string | null>(null);
+  const valuePopoverHabitIdRef = useRef<string | null>(null);
   const [valuePopoverInput, setValuePopoverInput] = useState<number | null>(null);
   const valuePopoverRawTextRef = useRef<string | null>(null);
+
+  const setActiveValuePopoverHabitId = (nextId: string | null) => {
+    valuePopoverHabitIdRef.current = nextId;
+    setValuePopoverHabitId(nextId);
+  };
+
+  const selectedDateKey = selectedDate.format('YYYY-MM-DD');
 
   useEffect(() => {
     if (!active) {
       valuePopoverRawTextRef.current = null;
-      setValuePopoverHabitId(null);
+      setActiveValuePopoverHabitId(null);
+      setValuePopoverInput(null);
     }
   }, [active]);
+
+  useEffect(() => {
+    valuePopoverRawTextRef.current = null;
+    setActiveValuePopoverHabitId(null);
+    setValuePopoverInput(null);
+  }, [activeTab, selectedDateKey]);
 
   const logicalToday = useMemo(
     () => (logicalTodayStr ? dayjs(logicalTodayStr) : resolveLogicalDate(undefined, dayStartHour)),
@@ -164,7 +197,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     }
 
     valuePopoverRawTextRef.current = null;
-    setValuePopoverHabitId(null);
+    setActiveValuePopoverHabitId(null);
     void onCheckIn(habit, submittedValue);
   };
 
@@ -365,7 +398,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 aria-label={`增加${habit.title}进度`}
                 onClick={() => {
                   if (isQuickAddDisabled) return;
-                  void onCheckIn(habit, Math.min(MAX_SAFE_PROGRESS_VALUE, currentValue + 1));
+                  const nextValue = Math.min(
+                    MAX_SAFE_PROGRESS_VALUE,
+                    Math.round((currentValue + 1) * 1_000_000) / 1_000_000,
+                  );
+                  void onCheckIn(habit, nextValue);
                 }}
               >
                 +1
@@ -377,11 +414,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 onOpenChange={(nextOpen) => {
                   if (nextOpen && !isMainDisabled) {
                     valuePopoverRawTextRef.current = null;
-                    setValuePopoverHabitId(habit.id);
+                    setActiveValuePopoverHabitId(habit.id);
                     setValuePopoverInput(currentValue);
-                  } else if (!nextOpen && !isMainPending) {
+                  } else if (!nextOpen && !isMainPending && valuePopoverHabitIdRef.current === habit.id) {
                     valuePopoverRawTextRef.current = null;
-                    setValuePopoverHabitId(null);
+                    setActiveValuePopoverHabitId(null);
                   }
                 }}
                 content={(

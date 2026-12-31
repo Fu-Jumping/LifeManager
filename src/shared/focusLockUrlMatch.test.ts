@@ -128,6 +128,14 @@ describe('focusLockUrlMatch', () => {
     expect(doesUrlMatchSiteRule('https://example.com:8443/app', 'example.com:8443')).toBe(true);
     expect(doesUrlMatchSiteRule('https://example.com/app', 'example.com:8443')).toBe(false);
 
+    // Explicit :443 port must remain pinned to port 443 instead of matching HTTP or arbitrary ports
+    expect(parseSitePattern('example.com:443')).toMatchObject({ host: 'example.com', port: '443' });
+    expect(doesUrlMatchSiteRule('https://example.com/app', 'example.com:443')).toBe(true);
+    expect(doesUrlMatchSiteRule('http://example.com/app', 'example.com:443')).toBe(false);
+    expect(doesUrlMatchSiteRule('http://example.com:8080/app', 'example.com:443')).toBe(false);
+    expect(parseSitePattern('example.com:0')).toBeNull();
+    expect(parseSitePattern('example.com:99999')).toBeNull();
+
     expect(parseSitePattern('evil.com|other.com')).toBeNull();
     expect(parseSitePattern('evil.com/*')).toBeNull();
     expect(parseSitePattern('evil.com^test')).toBeNull();
@@ -142,5 +150,29 @@ describe('focusLockUrlMatch', () => {
     expect(parseSitePattern('a..b')).toBeNull();
     expect(doesUrlMatchSiteRule('https://www.com:8080/a/b', 'www.com:8080/a')).toBe(true);
     expect(doesUrlMatchSiteRule('https://anything.com/', 'com')).toBe(false);
+
+    // Trailing-dot FQDN must not bypass blacklist / whitelist / loopback matching
+    const fqdnSettings = {
+      siteListMode: 'blacklist' as const,
+      siteRules: [{ id: 'bili', pattern: 'bilibili.com', enabled: true }],
+      siteAllowExceptions: [{ id: 'course', pattern: 'bilibili.com/video/BV1study', enabled: true }],
+    };
+    expect(evaluateFocusLockUrl('https://bilibili.com./', fqdnSettings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://www.bilibili.com./video/BV1game', fqdnSettings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://www.bilibili.com./video/BV1study?p=1', fqdnSettings).blocked).toBe(false);
+    expect(
+      evaluateFocusLockUrl('http://localhost.:5173/', {
+        siteListMode: 'whitelist',
+        siteRules: [{ id: 'mdn', pattern: 'developer.mozilla.org', enabled: true }],
+        siteAllowExceptions: [],
+      }).blocked,
+    ).toBe(false);
+    expect(
+      evaluateFocusLockUrl('https://localhost.evil.com./', {
+        siteListMode: 'whitelist',
+        siteRules: [{ id: 'mdn', pattern: 'developer.mozilla.org', enabled: true }],
+        siteAllowExceptions: [],
+      }).blocked,
+    ).toBe(true);
   });
 });

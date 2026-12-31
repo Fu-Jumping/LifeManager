@@ -51,7 +51,24 @@ type ClipRect = {
   clipsY: boolean;
 };
 
-function computeAncestorClipRect(target: HTMLElement): ClipRect | null {
+function isFixedContainingBlock(style: CSSStyleDeclaration): boolean {
+  const transform = style.transform?.trim().toLowerCase();
+  if (transform && transform !== 'none') return true;
+  const filter = style.filter?.trim().toLowerCase();
+  if (filter && filter !== 'none') return true;
+  const backdropFilter = (
+    style.backdropFilter
+    ?? (style as unknown as Record<string, string | undefined>).webkitBackdropFilter
+  )?.trim().toLowerCase();
+  if (backdropFilter && backdropFilter !== 'none') return true;
+  const perspective = style.perspective?.trim().toLowerCase();
+  if (perspective && perspective !== 'none') return true;
+  const contain = style.contain?.trim().toLowerCase();
+  if (contain && /\b(?:layout|paint|strict|content)\b/.test(contain)) return true;
+  return false;
+}
+
+function computeAncestorClipRect(target: HTMLElement, targetStyle?: CSSStyleDeclaration): ClipRect | null {
   const docBody = typeof document !== 'undefined' ? document.body : null;
   const isZeroLayoutEnv = docBody ? docBody.getBoundingClientRect().width === 0 : false;
 
@@ -62,9 +79,20 @@ function computeAncestorClipRect(target: HTMLElement): ClipRect | null {
   let clipsX = false;
   let clipsY = false;
 
+  const resolvedTargetStyle = targetStyle ?? window.getComputedStyle(target);
+  let skipUntilFixedContainingBlock = resolvedTargetStyle.position?.trim().toLowerCase() === 'fixed';
+
   let ancestor = target.parentElement;
   while (ancestor && ancestor !== document.documentElement) {
     const style = window.getComputedStyle(ancestor);
+    if (skipUntilFixedContainingBlock) {
+      if (!isFixedContainingBlock(style)) {
+        ancestor = ancestor.parentElement;
+        continue;
+      }
+      skipUntilFixedContainingBlock = false;
+    }
+
     const overflowAll = style.overflow?.trim().toLowerCase();
     const overflowX = style.overflowX?.trim().toLowerCase();
     const overflowY = style.overflowY?.trim().toLowerCase();
@@ -94,6 +122,9 @@ function computeAncestorClipRect(target: HTMLElement): ClipRect | null {
           bottom = Math.min(bottom, aBottom);
         }
       }
+    }
+    if (style.position?.trim().toLowerCase() === 'fixed') {
+      skipUntilFixedContainingBlock = true;
     }
     ancestor = ancestor.parentElement;
   }
@@ -130,6 +161,13 @@ function clearAxisTimer(axis: AxisState): void {
     window.clearTimeout(axis.hideTimer);
     axis.hideTimer = null;
   }
+}
+
+function hideAxisTrack(axis: AxisState, track: HTMLDivElement | null): void {
+  clearAxisTimer(axis);
+  axis.isDragging = false;
+  axis.isHovered = false;
+  hideTrack(track);
 }
 
 export const GlobalOverlayScrollbars: React.FC = () => {
@@ -237,7 +275,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     const target = axis.target;
 
     if (!track || !thumb || !target) {
-      hideTrack(track);
+      hideAxisTrack(axis, track);
       return false;
     }
 
@@ -249,7 +287,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     const rect = target.getBoundingClientRect();
     const { scaleX, scaleY } = getElementScale(target, rect);
     const style = window.getComputedStyle(target);
-    const ancestorClip = computeAncestorClipRect(target);
+    const ancestorClip = computeAncestorClipRect(target, style);
 
     if (layer === 'modal') {
       syncModalLayerZIndex();
@@ -257,7 +295,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
 
     if (axisName === 'y') {
       if (!isElementScrollableY(target, style)) {
-        hideTrack(track);
+        hideAxisTrack(axis, track);
         return false;
       }
       const geom = computeThumbGeometry(
@@ -268,7 +306,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         OVERLAY_SCROLLBAR_MIN_THUMB_SIZE,
       );
       if (!geom) {
-        hideTrack(track);
+        hideAxisTrack(axis, track);
         return false;
       }
       const rawTop = rect.top + target.clientTop * scaleY;
@@ -281,7 +319,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         if (ancestorClip.clipsX) {
           const trackRight = rawLeft + TRACK_THICKNESS;
           if (Math.min(trackRight, ancestorClip.right) <= Math.max(rawLeft, ancestorClip.left)) {
-            hideTrack(track);
+            hideAxisTrack(axis, track);
             return false;
           }
         }
@@ -293,7 +331,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
 
       const clippedHeight = clippedBottom - clippedTop;
       if (clippedHeight <= 0) {
-        hideTrack(track);
+        hideAxisTrack(axis, track);
         return false;
       }
 
@@ -309,7 +347,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     }
 
     if (!isElementScrollableX(target, style)) {
-      hideTrack(track);
+      hideAxisTrack(axis, track);
       return false;
     }
     const geom = computeThumbGeometry(
@@ -320,7 +358,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       OVERLAY_SCROLLBAR_MIN_THUMB_SIZE,
     );
     if (!geom) {
-      hideTrack(track);
+      hideAxisTrack(axis, track);
       return false;
     }
     const rawTop = rect.top + (target.clientTop + target.clientHeight) * scaleY - TRACK_THICKNESS;
@@ -333,7 +371,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       if (ancestorClip.clipsY) {
         const trackBottom = rawTop + TRACK_THICKNESS;
         if (Math.min(trackBottom, ancestorClip.bottom) <= Math.max(rawTop, ancestorClip.top)) {
-          hideTrack(track);
+          hideAxisTrack(axis, track);
           return false;
         }
       }
@@ -345,7 +383,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
 
     const clippedWidth = clippedRight - clippedLeft;
     if (clippedWidth <= 0) {
-      hideTrack(track);
+      hideAxisTrack(axis, track);
       return false;
     }
 
@@ -436,7 +474,11 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     axis.dragScrollSize = axisName === 'y' ? target.scrollHeight : target.scrollWidth;
     clearAxisTimer(axis);
     track?.classList.add('is-visible', 'is-dragging');
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // ignore setPointerCapture errors on synthetic or detached targets
+    }
   }, [clearAxisState, getAxisElements]);
 
   const handleThumbPointerMove = useCallback((key: AxisKey) => (
@@ -534,11 +576,23 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       }
     };
 
+    const isAxisVisuallyActive = (key: AxisKey) => {
+      const { axis, track } = getAxisElements(key);
+      return axis.target !== null && (
+        axis.isDragging
+        || axis.isHovered
+        || Boolean(track?.classList.contains('is-visible'))
+      );
+    };
+
     const scheduleMutationCleanup = () => {
       if (mutationRafRef.current === null) {
         mutationRafRef.current = window.requestAnimationFrame(() => {
           mutationRafRef.current = null;
           clearDisconnectedAxes();
+          if (ALL_AXIS_KEYS.some(isAxisVisuallyActive)) {
+            scheduleRender();
+          }
         });
       }
     };
@@ -648,6 +702,28 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       }
     };
 
+    const releaseActiveInteraction = () => {
+      for (const key of ALL_AXIS_KEYS) {
+        const { axis, track } = getAxisElements(key);
+        if (axis.isDragging || axis.isHovered) {
+          axis.isDragging = false;
+          axis.isHovered = false;
+          track?.classList.remove('is-dragging');
+          scheduleHide(key);
+        }
+      }
+    };
+
+    const handleWindowBlur = () => {
+      releaseActiveInteraction();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        releaseActiveInteraction();
+      }
+    };
+
     const handleResize = () => {
       pointerCacheRef.current = null;
       scheduleRender();
@@ -666,10 +742,13 @@ export const GlobalOverlayScrollbars: React.FC = () => {
           return;
         }
         const hasRemovedNodes = records.some((record) => record.removedNodes.length > 0);
-        if (!hasRemovedNodes) {
-          return;
+        const hasAddedNodes = records.some((record) => record.addedNodes.length > 0);
+        if (
+          (hasRemovedNodes && hasActiveAxis)
+          || (hasAddedNodes && ALL_AXIS_KEYS.some(isAxisVisuallyActive))
+        ) {
+          scheduleMutationCleanup();
         }
-        scheduleMutationCleanup();
       })
       : null;
 
@@ -681,7 +760,9 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     document.addEventListener('transitionend', handleTransitionOrAnimationEnd, { capture: true, passive: true });
     document.addEventListener('animationend', handleTransitionOrAnimationEnd, { capture: true, passive: true });
     document.documentElement.addEventListener('pointerleave', handlePointerLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
       mutationObserver?.disconnect();
@@ -694,7 +775,9 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       document.removeEventListener('transitionend', handleTransitionOrAnimationEnd, { capture: true });
       document.removeEventListener('animationend', handleTransitionOrAnimationEnd, { capture: true });
       document.documentElement.removeEventListener('pointerleave', handlePointerLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('blur', handleWindowBlur);
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -710,7 +793,11 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       pendingPointerTargetRef.current = null;
       pointerCacheRef.current = null;
       for (const key of ALL_AXIS_KEYS) {
-        clearAxisTimer(getAxisElements(key).axis);
+        const { axis } = getAxisElements(key);
+        clearAxisTimer(axis);
+        axis.target = null;
+        axis.isDragging = false;
+        axis.isHovered = false;
       }
     };
   }, [clearAxisState, getAxisElements, revealAxis, scheduleHide, scheduleRender, syncResizeObservers]);
@@ -738,6 +825,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('page:y')}
             onPointerUp={handleThumbPointerEnd('page:y')}
             onPointerCancel={handleThumbPointerEnd('page:y')}
+            onLostPointerCapture={handleThumbPointerEnd('page:y')}
           />
         </div>
         <div
@@ -755,6 +843,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('page:x')}
             onPointerUp={handleThumbPointerEnd('page:x')}
             onPointerCancel={handleThumbPointerEnd('page:x')}
+            onLostPointerCapture={handleThumbPointerEnd('page:x')}
           />
         </div>
       </div>
@@ -780,6 +869,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('modal:y')}
             onPointerUp={handleThumbPointerEnd('modal:y')}
             onPointerCancel={handleThumbPointerEnd('modal:y')}
+            onLostPointerCapture={handleThumbPointerEnd('modal:y')}
           />
         </div>
         <div
@@ -797,6 +887,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
             onPointerMove={handleThumbPointerMove('modal:x')}
             onPointerUp={handleThumbPointerEnd('modal:x')}
             onPointerCancel={handleThumbPointerEnd('modal:x')}
+            onLostPointerCapture={handleThumbPointerEnd('modal:x')}
           />
         </div>
       </div>

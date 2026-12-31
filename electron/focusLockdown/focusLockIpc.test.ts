@@ -242,4 +242,94 @@ describe('registerFocusLockIpc security and channel contract', () => {
 
     coordinator.dispose();
   });
+
+  it('blocks rotating extension pairing token while focus lock is enforcing in both work-focus and offscreen modes', () => {
+    const rotateSpy = vi.fn(() => ({
+      token: 'lmfg_rotated',
+      port: 47831,
+      preferredPorts: [47831],
+      connected: false,
+      extensionStatus: coordinator.getExtensionStatus(),
+    }));
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => DEFAULT_FOCUS_LOCK_SETTINGS,
+      getFocusSnapshot: () => makeFocusSnap('running'),
+    });
+
+    registerFocusLockIpc({
+      getCoordinator: () => coordinator,
+      getFocusStatus: () => 'running',
+      getPairingInfo: () => ({
+        token: 'lmfg_initial',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: coordinator.getExtensionStatus(),
+      }),
+      rotateExtensionToken: rotateSpy,
+      exportExtensionBundle: async () => ({ ok: true }),
+      revealMainFocusWindow: vi.fn(),
+    });
+
+    // 未锁定时允许重置配对码
+    expect(handlers.get('focus-lock:rotate-extension-token')!(mainEvent)).toMatchObject({ token: 'lmfg_rotated' });
+    expect(rotateSpy).toHaveBeenCalledTimes(1);
+
+    // work-focus 锁定生效期间禁止重置配对码（防止扩展收到 401 后清空网站拦截规则绕过锁定）
+    coordinator.armLock('work-focus');
+    expect(() => handlers.get('focus-lock:rotate-extension-token')!(mainEvent)).toThrow(/专注锁定/);
+    expect(rotateSpy).toHaveBeenCalledTimes(1);
+
+    // 解除锁定后恢复允许
+    coordinator.disarmLock();
+    expect(handlers.get('focus-lock:rotate-extension-token')!(mainEvent)).toMatchObject({ token: 'lmfg_rotated' });
+    expect(rotateSpy).toHaveBeenCalledTimes(2);
+
+    // offscreen 锁定生效期间同样禁止
+    coordinator.armLock('offscreen');
+    expect(() => handlers.get('focus-lock:rotate-extension-token')!(mainEvent)).toThrow(/专注锁定/);
+    expect(rotateSpy).toHaveBeenCalledTimes(2);
+
+    coordinator.dispose();
+  });
+
+  it('rejects malformed unlock request fields and non-object reveal-main options', async () => {
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => DEFAULT_FOCUS_LOCK_SETTINGS,
+      getFocusSnapshot: () => makeFocusSnap('running'),
+    });
+
+    registerFocusLockIpc({
+      getCoordinator: () => coordinator,
+      getFocusStatus: () => 'running',
+      getPairingInfo: () => ({
+        token: 'lmfg_initial',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: coordinator.getExtensionStatus(),
+      }),
+      rotateExtensionToken: () => ({
+        token: 'lmfg_rotated',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: coordinator.getExtensionStatus(),
+      }),
+      exportExtensionBundle: async () => ({ ok: true }),
+      revealMainFocusWindow: vi.fn(),
+    });
+
+    const requestUnlock = handlers.get('focus-lock:request-unlock')!;
+    await expect(requestUnlock(mainEvent, { method: 'grace', challengeId: 123 })).rejects.toThrow(/挑战 ID/);
+    await expect(requestUnlock(mainEvent, { method: 'grace', reason: 456 })).rejects.toThrow(/原因/);
+    await expect(requestUnlock(mainEvent, { method: 'grace', stopFocusAfterUnlock: 'true' })).rejects.toThrow(/结束计时/);
+    await expect(requestUnlock(mainEvent, { method: 'grace', saveFocus: 'false' })).rejects.toThrow(/保存选项/);
+
+    const revealMain = handlers.get('focus-lock:reveal-main')!;
+    expect(() => revealMain(overlayEvent, 'invalid')).toThrow(/参数无效/);
+    expect(() => revealMain(overlayEvent, ['invalid'])).toThrow(/参数无效/);
+
+    coordinator.dispose();
+  });
 });

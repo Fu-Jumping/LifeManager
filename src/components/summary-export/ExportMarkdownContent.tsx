@@ -1144,7 +1144,7 @@ const renderParsedList = (
   );
 };
 
-const MAX_BLOCK_RECURSION_DEPTH = 6;
+const MAX_BLOCK_RECURSION_DEPTH = 8;
 
 const renderExportBlocks = (
   blocks: ParsedBlock[],

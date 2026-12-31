@@ -523,9 +523,23 @@ export const normalizeBatchToolCalls = (
       const split = parsed.ok ? splitMixedRiskSettingsPatch(parsed.args) : null;
       if (split) {
         const permId = allocateUniqueToolCallId(`${uniqueId}_perm`);
+        const extraContentProp =
+          call.extraContent !== undefined ? { extraContent: { ...call.extraContent } } : {};
         normalizedToolCalls.push(
-          { id: uniqueId, name: call.name, argumentsRaw: JSON.stringify(split.safeArgs), argumentsParsed: split.safeArgs },
-          { id: permId, name: call.name, argumentsRaw: JSON.stringify(split.permissionArgs), argumentsParsed: split.permissionArgs },
+          {
+            id: uniqueId,
+            name: call.name,
+            argumentsRaw: JSON.stringify(split.safeArgs),
+            argumentsParsed: split.safeArgs,
+            ...extraContentProp,
+          },
+          {
+            id: permId,
+            name: call.name,
+            argumentsRaw: JSON.stringify(split.permissionArgs),
+            argumentsParsed: split.permissionArgs,
+            ...extraContentProp,
+          },
         );
         continue;
       }

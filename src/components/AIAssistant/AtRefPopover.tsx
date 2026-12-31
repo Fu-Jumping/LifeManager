@@ -180,10 +180,16 @@ export const AtRefPopover = ({
         const isFromSearch = event.target === searchRef.current;
         if (event.key === 'ArrowDown') {
           event.preventDefault();
-          setActiveIndex((prev) => (prev + 1) % flatItems.length);
+          setActiveIndex((prev) => {
+            const base = Math.min(Math.max(prev, 0), flatItems.length - 1);
+            return (base + 1) % flatItems.length;
+          });
         } else if (event.key === 'ArrowUp') {
           event.preventDefault();
-          setActiveIndex((prev) => (prev - 1 + flatItems.length) % flatItems.length);
+          setActiveIndex((prev) => {
+            const base = Math.min(Math.max(prev, 0), flatItems.length - 1);
+            return (base - 1 + flatItems.length) % flatItems.length;
+          });
         } else if (event.key === 'Home' && (!isFromSearch || query.length === 0)) {
           event.preventDefault();
           setActiveIndex(0);
@@ -289,6 +295,7 @@ export const AtRefPopover = ({
                         }}
                         type="button"
                         role="option"
+                        tabIndex={-1}
                         aria-selected={isSelected}
                         className="aiwb-at-menu__item"
                         data-testid="ai-at-option"

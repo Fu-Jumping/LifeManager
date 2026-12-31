@@ -306,4 +306,33 @@ describe('CountdownFormModal', () => {
       }));
     });
   });
+
+  it('disables all-day and repeatYearly checkboxes while saving is in flight', async () => {
+    let resolveSave!: () => void;
+    const onSave = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <CountdownFormModal open countdown={null} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('例如：期末考试、纪念日'), { target: { value: '保存锁定测试' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('checkbox', { name: /全天/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /每年重复/ })).toBeDisabled();
+
+    resolveSave();
+    await waitFor(() => {
+      expect(screen.getByRole('checkbox', { name: /全天/ })).not.toBeDisabled();
+    });
+  });
 });

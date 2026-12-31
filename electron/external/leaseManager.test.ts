@@ -1825,6 +1825,116 @@ describe('external leaseManager', () => {
     }
   });
 
+  it('refuses to resurrect heartbeat-expired leases on heartbeat/executeTool/commitBatch and rolls back when commitBatch returns ok:false', async () => {
+    const h = await createLeaseHarness({ heartbeatTtlMs: 30_000, idleTtlMs: 120_000 });
+    let clockMs = 1_000;
+    const lm = createExternalAgentLeaseManager({
+      auditStore: h.auditStore,
+      snapshotService: h.snapshotService,
+      batchUndoManager: h.batchUndoManager,
+      focusDeferralTray: h.focusTray,
+      executeToolCall: h.executeToolCall,
+      getToolMeta: (toolName) => ({ readOnly: toolName === 'tasks.list' }),
+      mutateDB: async (mutator) => {
+        const { result } = mutator(h.store.data);
+        h.store.data = normalizeStoredDBSnapshot(h.store.data);
+        await h.store.write();
+        return result;
+      },
+      getDBData: () => h.store.data,
+      getJournalRoot: () => h.journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+      ftsRepo: h.ftsRepo,
+      heartbeatTtlMs: 30_000,
+      idleTtlMs: 120_000,
+      nowMs: () => clockMs,
+      broadcastAllRefresh: h.broadcastAllRefresh,
+    });
+
+    try {
+      // 1. Heartbeat TTL expires before timer fires -> heartbeat() returns false, executeTool rolls back & returns LEASE_NOT_ACTIVE
+      const b1 = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'heartbeat expiry race',
+      });
+      expect(b1.ok).toBe(true);
+      const write1 = await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: '将要超时的任务' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: b1.batchId },
+      });
+      expect(write1.ok).toBe(true);
+      expect(h.store.data.tasks.some((t) => t.title === '将要超时的任务')).toBe(true);
+
+      // Advance monotonic clock past heartbeat TTL (30s) while still below idle TTL (120s)
+      clockMs += 35_000;
+      expect(lm.heartbeat(b1.batchId)).toBe(false);
+
+      const staleWrite = await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: '过期租约绝不能写入' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: b1.batchId },
+      });
+      expect(staleWrite.ok).toBe(false);
+      expect(staleWrite.errorCode).toBe('LEASE_NOT_ACTIVE');
+      expect(lm.getLeaseState().mode).toBe('idle');
+      expect(h.store.data.tasks.some((t) => t.title === '将要超时的任务')).toBe(false);
+      expect(h.store.data.tasks.some((t) => t.title === '过期租约绝不能写入')).toBe(false);
+
+      // 2. commitBatch after heartbeat TTL expires must roll back instead of committing
+      const b2 = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'expired commit race',
+      });
+      expect(b2.ok).toBe(true);
+      await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: '过期提交前任务' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: b2.batchId },
+      });
+      clockMs += 35_000;
+      const expiredCommit = await lm.commitBatch(b2.batchId, { clientId: 'codex' });
+      expect(expiredCommit.ok).toBe(false);
+      expect(expiredCommit.errorCode).toBe('LEASE_NOT_ACTIVE');
+      expect(lm.getLeaseState().mode).toBe('idle');
+      expect(h.store.data.tasks.some((t) => t.title === '过期提交前任务')).toBe(false);
+
+      // 3. If batchUndoManager.commitBatch returns { ok: false } without throwing, leaseManager must roll back dirty mutations
+      const b3 = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'non-throwing commit failure',
+      });
+      expect(b3.ok).toBe(true);
+      await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: '提交返回失败应回滚' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: b3.batchId },
+      });
+      expect(h.store.data.tasks.some((t) => t.title === '提交返回失败应回滚')).toBe(true);
+
+      const commitSpy = vi.spyOn(h.batchUndoManager, 'commitBatch').mockResolvedValueOnce({
+        ok: false,
+        batchId: b3.batchId,
+        errorCode: 'BATCH_NOT_OPEN',
+        errorMessage: 'simulated non-throwing commit failure',
+      });
+      const failedCommit = await lm.commitBatch(b3.batchId, { clientId: 'codex' });
+      commitSpy.mockRestore();
+
+      expect(failedCommit.ok).toBe(false);
+      expect(failedCommit.errorCode).toBe('BATCH_NOT_OPEN');
+      expect(lm.getLeaseState().mode).toBe('idle');
+      expect(h.store.data.tasks.some((t) => t.title === '提交返回失败应回滚')).toBe(false);
+    } finally {
+      lm.dispose();
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
+
   it('AUD-001: blocks external undoBatch with FOCUS_LOCKED during both offscreen and distraction lock modes', async () => {
     const {
       auditStore,

@@ -159,4 +159,73 @@ describe('scripts/migrate-db.cjs (T03-09)', () => {
     expect(Array.isArray(parsedDump.tasks)).toBe(true);
     expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp'))).toEqual([]);
   });
+
+  it('allows fts_record_ranges without warnings, supports --db <dir> + BOM db.json + nested dump path, and preserves existing outPath on corrupt dump', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const dir = createTempDir('lm-migrate-script-r3-');
+    const dbPath = path.join(dir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.close();
+
+    // 1. fts_record_ranges optional table + UTF-8 BOM db.json in --db <dir>
+    const raw = new Database(dbPath);
+    try {
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS fts_record_ranges (
+          record_type TEXT PRIMARY KEY,
+          start_date TEXT NOT NULL,
+          end_date TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    } finally {
+      raw.close();
+    }
+    fs.writeFileSync(
+      path.join(dir, 'db.json'),
+      `\uFEFF${JSON.stringify({ tasks: [{ id: 'bom-task' }] })}`,
+      'utf8',
+    );
+
+    const statusRes = spawnSync(process.execPath, [scriptPath, '--db', dir], { encoding: 'utf8' });
+    expect(statusRes.status).toBe(0);
+    const statusOut = `${statusRes.stdout}\n${statusRes.stderr}`;
+    expect(statusOut).not.toContain('发现非预期表');
+    expect(statusOut).not.toContain('预期清单之外的表');
+    expect(statusOut).toContain('tasks = 1');
+
+    // 2. --db <dir> --dump-json <nested/new/dir/out.json> creates parent directory and dumps cleanly
+    const nestedOutPath = path.join(dir, 'nested', 'sub', 'dump.json');
+    const dumpRes = spawnSync(
+      process.execPath,
+      [scriptPath, '--db', dir, '--dump-json', nestedOutPath],
+      { encoding: 'utf8' },
+    );
+    expect(dumpRes.status).toBe(0);
+    expect(fs.existsSync(nestedOutPath)).toBe(true);
+    expect(Array.isArray(JSON.parse(fs.readFileSync(nestedOutPath, 'utf8')).tasks)).toBe(true);
+
+    // 3. Corrupt DB dump must NOT overwrite existing outPath or leave .tmp residue
+    const corruptRaw = new Database(dbPath);
+    try {
+      corruptRaw
+        .prepare(
+          `INSERT INTO tasks (ext_id, date, status, type, payload)
+           VALUES ('t-bad', '2026-12-30', 'todo', 'normal', '{broken')`,
+        )
+        .run();
+    } finally {
+      corruptRaw.close();
+    }
+    const protectedOutPath = path.join(dir, 'keep-existing.json');
+    fs.writeFileSync(protectedOutPath, '{"keep":"original"}', 'utf8');
+    const failedDump = spawnSync(
+      process.execPath,
+      [scriptPath, '--db', dir, '--dump-json', protectedOutPath],
+      { encoding: 'utf8' },
+    );
+    expect(failedDump.status).not.toBe(0);
+    expect(fs.readFileSync(protectedOutPath, 'utf8')).toBe('{"keep":"original"}');
+    expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp'))).toEqual([]);
+  });
 });

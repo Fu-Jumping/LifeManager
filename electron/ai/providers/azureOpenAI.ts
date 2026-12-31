@@ -25,6 +25,8 @@ import {
   ProviderValidationHttpError,
 } from '../providerRegistry';
 import {
+  createAbortSignal,
+  createLinkedAbortSignal,
   getJson,
   joinEndpointPath,
   normalizeModelOptions,
@@ -34,6 +36,7 @@ import {
   readAgentStepNonStreamingBody,
   readAgentStepStreamingBody,
   readAndParseStreamingBody,
+  readBoundedJsonBody,
   runWithSurfaceFallback,
   throwIfRunCancelled,
   type StreamTimeoutOptions,
@@ -123,32 +126,45 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
-      const response = await getJson(
-        fetchImpl,
-        joinEndpointPath(request.baseUrl, '/models'),
-        buildAuthHeaders(request.apiKey),
-        request.timeoutMs,
-        'responses',
-        AZURE_REDIRECT_BLOCK_MESSAGE,
-        { externalSignal: request.signal },
+      const linked = createLinkedAbortSignal(
+        createAbortSignal(request.timeoutMs),
+        request.signal,
       );
-
-      if (!response.ok) {
-        throw new ProviderValidationHttpError(
-          response.status,
-          await parseErrorMessage(response, request.apiKey),
-          'responses',
-        );
-      }
-
-      const payload = await response.text();
-      let parsed: unknown;
       try {
-        parsed = JSON.parse(payload);
-      } catch {
-        throw new Error('bad-response');
+        const response = await getJson(
+          fetchImpl,
+          joinEndpointPath(request.baseUrl, '/models'),
+          buildAuthHeaders(request.apiKey),
+          request.timeoutMs,
+          'responses',
+          AZURE_REDIRECT_BLOCK_MESSAGE,
+          { externalSignal: request.signal, signalOverride: linked.signal },
+        );
+
+        if (!response.ok) {
+          const errorMessage = await parseErrorMessage(response, request.apiKey, {
+            signal: linked.signal,
+            externalSignal: request.signal,
+          });
+          throwIfRunCancelled(request.signal);
+          if (linked.signal?.aborted) {
+            throw new Error('timeout');
+          }
+          throw new ProviderValidationHttpError(
+            response.status,
+            errorMessage,
+            'responses',
+          );
+        }
+
+        const parsed = await readBoundedJsonBody(response, undefined, {
+          signal: linked.signal,
+          externalSignal: request.signal,
+        });
+        return normalizeModelOptions(parsed);
+      } finally {
+        linked.dispose();
       }
-      return normalizeModelOptions(parsed);
     },
     validateConnection: async (
       request: ProviderValidationRequest,
@@ -158,24 +174,36 @@ export const createAzureOpenAIProvider = (deps: {
         fallbackSurface: 'chat-completions',
         signal: request.signal,
         execute: async (targetSurface) => {
-          const response = await postJson(
-            fetchImpl,
-            joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
-            buildAuthHeaders(request.apiKey),
-            buildValidationBody(targetSurface, request.model),
-            request.timeoutMs,
-            targetSurface,
+          const linked = createLinkedAbortSignal(
+            createAbortSignal(request.timeoutMs),
             request.signal,
-            request.signal,
-            AZURE_REDIRECT_BLOCK_MESSAGE,
           );
-
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response, request.apiKey),
+          try {
+            const response = await postJson(
+              fetchImpl,
+              joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
+              buildAuthHeaders(request.apiKey),
+              buildValidationBody(targetSurface, request.model),
+              request.timeoutMs,
               targetSurface,
+              linked.signal,
+              request.signal,
+              AZURE_REDIRECT_BLOCK_MESSAGE,
             );
+
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey, {
+                  signal: linked.signal,
+                  externalSignal: request.signal,
+                }),
+                targetSurface,
+              );
+            }
+            void response.body?.cancel?.().catch(() => undefined);
+          } finally {
+            linked.dispose();
           }
         },
       });
@@ -199,7 +227,7 @@ export const createAzureOpenAIProvider = (deps: {
         fallbackSurface: 'chat-completions',
         signal: request.signal,
         execute: async (surface): Promise<StructuredBodyWithReasoning> => {
-          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+          const { response, timeout, requestSignal, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
             fetchImpl,
             joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             buildAuthHeaders(request.apiKey),
@@ -215,7 +243,10 @@ export const createAzureOpenAIProvider = (deps: {
             if (!response.ok) {
               throw new ProviderValidationHttpError(
                 response.status,
-                await parseErrorMessage(response, request.apiKey),
+                await parseErrorMessage(response, request.apiKey, {
+                  signal: requestSignal,
+                  externalSignal: request.signal,
+                }),
                 surface,
               );
             }
@@ -231,7 +262,7 @@ export const createAzureOpenAIProvider = (deps: {
                 { apiKey: request.apiKey, totalDeadlineSignal },
               );
             }
-            return await parseStructuredResult(surface, response, request.signal);
+            return await parseStructuredResult(surface, response, request.signal, requestSignal);
           } catch (error) {
             if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
               throw new ProviderRunCancelledError();
@@ -284,7 +315,7 @@ export const createAzureOpenAIProvider = (deps: {
         fallbackSurface: 'chat-completions',
         signal: request.signal,
         execute: async (surface): Promise<PlainTextWithReasoning> => {
-          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+          const { response, timeout, requestSignal, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
             fetchImpl,
             joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             buildAuthHeaders(request.apiKey),
@@ -308,7 +339,10 @@ export const createAzureOpenAIProvider = (deps: {
             if (!response.ok) {
               throw new ProviderValidationHttpError(
                 response.status,
-                await parseErrorMessage(response, request.apiKey),
+                await parseErrorMessage(response, request.apiKey, {
+                  signal: requestSignal,
+                  externalSignal: request.signal,
+                }),
                 surface,
               );
             }
@@ -324,7 +358,7 @@ export const createAzureOpenAIProvider = (deps: {
                 { apiKey: request.apiKey, totalDeadlineSignal },
               );
             }
-            return await extractChatSurfaceMeta(surface, response, request.signal);
+            return await extractChatSurfaceMeta(surface, response, request.signal, requestSignal);
           } catch (error) {
             if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
               throw new ProviderRunCancelledError();
@@ -360,7 +394,7 @@ export const createAzureOpenAIProvider = (deps: {
               ? buildResponsesAgentBody(request, ctx, useXmlFallback)
               : buildChatAgentBody(request, ctx, useXmlFallback);
 
-            const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+            const { response, timeout, requestSignal, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
               fetchImpl,
               joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
               buildAuthHeaders(request.apiKey),
@@ -376,7 +410,10 @@ export const createAzureOpenAIProvider = (deps: {
               if (!response.ok) {
                 throw new ProviderValidationHttpError(
                   response.status,
-                  await parseErrorMessage(response, request.apiKey),
+                  await parseErrorMessage(response, request.apiKey, {
+                    signal: requestSignal,
+                    externalSignal: request.signal,
+                  }),
                   targetSurface,
                 );
               }
@@ -396,6 +433,7 @@ export const createAzureOpenAIProvider = (deps: {
                     targetSurface,
                     request.signal,
                     request.apiKey,
+                    requestSignal,
                   );
             } catch (error) {
               if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {

@@ -10,6 +10,7 @@ import TaskManagerTodayProgress from '../components/TaskManagerTodayProgress';
 import TaskManagerInspectorPanel from '../components/TaskManagerInspectorPanel';
 import TaskManagerCalendarView from '../components/TaskManagerCalendarView';
 import TaskManagerGanttView from '../components/TaskManagerGanttView';
+import { compareTasksByTime, getTaskTimeValue } from '../taskManagerTableColumns';
 
 vi.mock('../../../commands/taskProgress', () => ({
   applyTaskProgress: vi.fn(async () => ({ changed: true })),
@@ -378,5 +379,56 @@ describe('TaskManager Wave 1 parity (A-09..12, B-06..08)', () => {
     const checkinBtn = screen.getByTestId('task-manager-inspector-checkin');
     expect(checkinBtn).toBeDisabled();
     expect(checkinBtn).toHaveAttribute('title', '项目尚未开始，暂不能打卡');
+  });
+
+  it('ignores malformed calendar dates in compareTasksByTime / getTaskTimeValue and keeps them at bottom in both sort orders', () => {
+    const validEarly = buildTask({ id: 'early', startDate: '2026-06-10', planDate: '2026-06-10' });
+    const validLate = buildTask({ id: 'late', startDate: '2026-06-20', planDate: '2026-06-20' });
+    const fallbackValid = buildTask({ id: 'fallback', dateMode: 'single', startDate: 'invalid-date', planDate: '2026-06-15' });
+    const malformedOnly = buildTask({ id: 'bad', startDate: 'invalid-date', planDate: '2026-02-31', endDate: 'bad' });
+
+    expect(getTaskTimeValue(malformedOnly)).toBe('9999-12-31T99:99');
+    expect(getTaskTimeValue(fallbackValid)).toContain('2026-06-15');
+
+    const ascIds = [malformedOnly, validLate, fallbackValid, validEarly]
+      .sort((a, b) => compareTasksByTime(a, b, 'ascend'))
+      .map((t) => t.id);
+    expect(ascIds).toEqual(['early', 'fallback', 'late', 'bad']);
+
+    const descIds = [malformedOnly, validLate, fallbackValid, validEarly]
+      .sort((a, b) => compareTasksByTime(a, b, 'descend'))
+      .map((t) => t.id);
+    expect(descIds).toEqual(['late', 'fallback', 'early', 'bad']);
+  });
+
+  it('stops table column resize on lostpointercapture and ignores secondary pointer events', () => {
+    render(
+      <AntdApp>
+        <TaskManagerTaskTableView
+          tasks={[buildTask({ id: 'resize-1', title: '列宽测试任务' })]}
+          logicalDate="2026-06-20"
+          onEdit={vi.fn()}
+          onView={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onAddTask={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const tableView = screen.getByTestId('task-manager-table-view');
+    const resizeHandle = screen.getByRole('separator', { name: '调整任务列宽' });
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px');
+
+    fireEvent.pointerDown(resizeHandle, { clientX: 100, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 200, pointerId: 2 });
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px');
+
+    fireEvent.pointerMove(window, { clientX: 140, pointerId: 1 });
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 348px');
+
+    resizeHandle.dispatchEvent(new Event('lostpointercapture'));
+    fireEvent.pointerMove(window, { clientX: 220, pointerId: 1 });
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 348px');
   });
 });

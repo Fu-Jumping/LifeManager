@@ -146,7 +146,12 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       return;
     }
 
-    setLastDurationType('auto');
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+    deleteScopeConfirmRef.current?.destroy();
+    deleteScopeConfirmRef.current = null;
+
+    setLastDurationType(record && typeof record.duration === 'number' && record.duration > 0 ? 'manual' : 'auto');
     submittingRef.current = false;
     setConfirmLoading(false);
     formDirtyRef.current = false;
@@ -618,7 +623,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             <Form.Item
               name="endTime"
               label="结束时间"
-              dependencies={['startTime', 'allowCrossMidnight']}
+              dependencies={['startTime', 'allowCrossMidnight', 'date']}
               rules={[
                 {
                   validator: async (_, value) => {

@@ -3,6 +3,7 @@ import type {
   BrowserWindowConstructorOptions,
   Display,
   Input,
+  WebContents as ElectronWebContents,
 } from 'electron';
 import type { FocusLockBlockedAppEvent, FocusLockSnapshot } from '../../src/shared/focusLockTypes';
 import type { FocusSessionSnapshot } from '../../src/shared/focusSessionTypes';
@@ -105,6 +106,7 @@ export const createOverlayWindowManager = (
 ): OverlayWindowManager => {
   const secondaryOverlays = new Map<number, ElectronBrowserWindow>();
   const blockedAppOverlays = new Map<number, ElectronBrowserWindow>();
+  const trackedWebContents = new WeakMap<ElectronBrowserWindow, ElectronWebContents>();
   let offscreenEnabled = false;
   let blockedAppOverlayActive = false;
   let lastBlockedEvent: FocusLockBlockedAppEvent | null = null;
@@ -112,8 +114,29 @@ export const createOverlayWindowManager = (
   let nudgeGeneration = 0;
   let disposed = false;
 
+  const getTrackedWebContents = (
+    win: ElectronBrowserWindow | null | undefined,
+  ): ElectronWebContents | null => {
+    if (!win) return null;
+    const cached = trackedWebContents.get(win);
+    if (cached) return cached;
+    try {
+      if (!win.isDestroyed()) {
+        return win.webContents ?? null;
+      }
+    } catch {
+      // Electron 中访问已销毁 BrowserWindow 的 webContents 会抛出 Object has been destroyed
+    }
+    return null;
+  };
+
   const destroyWindowForce = (win: ElectronBrowserWindow | null | undefined): void => {
-    if (!win || win.isDestroyed()) return;
+    if (!win) return;
+    const wc = getTrackedWebContents(win);
+    if (wc) {
+      unregisterAuxiliaryWindowSender(wc);
+    }
+    if (win.isDestroyed()) return;
     try {
       win.setClosable?.(true);
     } catch {
@@ -123,6 +146,32 @@ export const createOverlayWindowManager = (
       win.destroy();
     } catch {
       // ignore
+    }
+  };
+
+  const setOverlayBounds = (
+    win: ElectronBrowserWindow,
+    bounds: Display['bounds'],
+  ): void => {
+    // Electron 在 resizable=false 窗口上调用 setBounds 时可能忽略分辨率/DPI 变化带来的宽高更新
+    const canToggleResizable = typeof win.setResizable === 'function';
+    if (canToggleResizable) {
+      try {
+        win.setResizable(true);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      win.setBounds(bounds);
+    } finally {
+      if (canToggleResizable && !win.isDestroyed()) {
+        try {
+          win.setResizable(false);
+        } catch {
+          // ignore
+        }
+      }
     }
   };
 
@@ -161,6 +210,9 @@ export const createOverlayWindowManager = (
     });
 
     const wc = win.webContents;
+    if (wc) {
+      trackedWebContents.set(win, wc);
+    }
     registerAuxiliaryWindowSender(wc, 'focus-lock-overlay');
     attachWindowNavigationGuards(win, {
       allowExternalOpen: false,
@@ -247,10 +299,11 @@ export const createOverlayWindowManager = (
     try {
       await deps.loadWindowUrl(win, { focusLockOverlay: '1', overlayKind: kind });
       if (disposed || win.isDestroyed() || !isStillCurrent()) {
+        unregisterAuxiliaryWindowSender(wc);
         destroyWindowForce(win);
         return null;
       }
-      win.setBounds({ x, y, width, height });
+      setOverlayBounds(win, { x, y, width, height });
       if (kind === 'secondary' && typeof win.showInactive === 'function') {
         win.showInactive();
       } else {
@@ -259,6 +312,7 @@ export const createOverlayWindowManager = (
       return win;
     } catch (error) {
       console.error('[focusLockOverlay] Failed to load overlay window:', error);
+      unregisterAuxiliaryWindowSender(wc);
       destroyWindowForce(win);
       return null;
     }
@@ -326,9 +380,13 @@ export const createOverlayWindowManager = (
       }
       const existing = secondaryOverlays.get(display.id);
       if (existing && !existing.isDestroyed()) {
-        existing.setBounds(display.bounds);
+        setOverlayBounds(existing, display.bounds);
         existing.setAlwaysOnTop(true, 'screen-saver');
-        existing.showInactive?.();
+        if (typeof existing.showInactive === 'function') {
+          existing.showInactive();
+        } else {
+          existing.show();
+        }
         continue;
       }
       const created = await createOverlayWindow(display, 'secondary', isStillCurrent);
@@ -380,7 +438,7 @@ export const createOverlayWindowManager = (
       }
       const existing = blockedAppOverlays.get(display.id);
       if (existing && !existing.isDestroyed()) {
-        existing.setBounds(display.bounds);
+        setOverlayBounds(existing, display.bounds);
         existing.setAlwaysOnTop(true, 'screen-saver');
         existing.show();
         continue;

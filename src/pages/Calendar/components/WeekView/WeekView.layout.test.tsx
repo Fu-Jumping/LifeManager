@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -1252,5 +1252,214 @@ describe('WeekView prototype layout', () => {
     expect(css).toContain('border-inline-end: 1px solid var(--cal-line-soft)');
     expect(css).toContain('#page-calendar .cal-allpill.is-selected');
     expect(css).toContain('overflow-wrap: anywhere');
+  });
+
+  it('groups 3 short visually-overlapping blocks into a +3 cluster popover and closes it upon selecting an item', async () => {
+    const onTaskClick = vi.fn();
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'short-ov-1',
+        title: '十分钟晨会',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '09:00',
+        endTime: '09:10',
+      },
+      {
+        id: 'short-ov-2',
+        title: '十分钟对齐',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '09:10',
+        endTime: '09:20',
+      },
+      {
+        id: 'short-ov-3',
+        title: '十分钟复核',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '09:20',
+        endTime: '09:30',
+      },
+    ];
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={onTaskClick}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByTestId('calendar-overlap-trigger');
+    expect(trigger).toHaveTextContent('+3');
+
+    fireEvent.click(trigger);
+    const popover = await screen.findByTestId('calendar-overlap-popover');
+    expect(within(popover).getByText('十分钟晨会')).toBeInTheDocument();
+    expect(within(popover).getByText('十分钟对齐')).toBeInTheDocument();
+    expect(within(popover).getByText('十分钟复核')).toBeInTheDocument();
+
+    fireEvent.click(within(popover).getByRole('button', { name: /十分钟对齐/ }));
+    expect(onTaskClick).toHaveBeenCalledWith(expect.objectContaining({ id: 'short-ov-2' }));
+
+    await waitFor(() => {
+      expect(trigger).not.toHaveClass('ant-popover-open');
+      const popoverRoot = screen.queryByTestId('calendar-overlap-popover')?.closest('.ant-popover');
+      expect(
+        !popoverRoot
+        || popoverRoot.classList.contains('ant-popover-hidden')
+        || popoverRoot.classList.contains('ant-zoom-big-leave'),
+      ).toBe(true);
+    });
+  });
+
+  it('keeps the second overlap cluster popover open when switching directly from another overlap popover', async () => {
+    const data = buildData();
+    data.tasks = [
+      { id: 'am-1', title: '早间重叠一', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'am-2', title: '早间重叠二', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'am-3', title: '早间重叠三', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'pm-1', title: '午后重叠一', status: 'todo', dateMode: 'single', startDate: '2026-05-05', planDate: '2026-05-05', startTime: '14:00', endTime: '15:00' },
+      { id: 'pm-2', title: '午后重叠二', status: 'todo', dateMode: 'single', startDate: '2026-05-05', planDate: '2026-05-05', startTime: '14:00', endTime: '15:00' },
+      { id: 'pm-3', title: '午后重叠三', status: 'todo', dateMode: 'single', startDate: '2026-05-05', planDate: '2026-05-05', startTime: '14:00', endTime: '15:00' },
+    ];
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const triggers = screen.getAllByTestId('calendar-overlap-trigger');
+    expect(triggers).toHaveLength(2);
+
+    fireEvent.click(triggers[0]);
+    await waitFor(() => {
+      expect(triggers[0]).toHaveClass('ant-popover-open');
+    });
+    const firstPopover = await screen.findByTestId('calendar-overlap-popover');
+    expect(within(firstPopover).getByText('早间重叠一')).toBeInTheDocument();
+
+    fireEvent.click(triggers[1]);
+    await waitFor(() => {
+      expect(triggers[1]).toHaveClass('ant-popover-open');
+      expect(triggers[0]).not.toHaveClass('ant-popover-open');
+    });
+  });
+
+  it('clears openOverlapClusterKey when the active overlap cluster disappears and ignores secondary pointers or cancels resize on Escape', async () => {
+    const dataWithCluster = buildData();
+    dataWithCluster.tasks = [
+      { id: 'cl-1', title: '重叠甲', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'cl-2', title: '重叠乙', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+      { id: 'cl-3', title: '重叠丙', status: 'todo', dateMode: 'single', startDate: '2026-05-04', planDate: '2026-05-04', startTime: '09:00', endTime: '10:00' },
+    ];
+    const dataWithoutCluster = buildData();
+    dataWithoutCluster.tasks = dataWithCluster.tasks.slice(0, 1);
+
+    const onTaskResize = vi.fn();
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const trigger = screen.getByTestId('calendar-overlap-trigger');
+    fireEvent.click(trigger);
+    await waitFor(() => {
+      expect(trigger).toHaveClass('ant-popover-open');
+    });
+
+    // Cluster disappears (e.g. tasks removed / layer hidden), then reappears -> popover must stay closed
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithoutCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+    expect(screen.queryByTestId('calendar-overlap-trigger')).toBeNull();
+
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+    expect(screen.getByTestId('calendar-overlap-trigger')).not.toHaveClass('ant-popover-open');
+
+    // Secondary pointerId ignored during resize; Escape cancels cleanly
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={dataWithoutCluster}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+    const bottomHandle = container.querySelector<HTMLElement>('.cal-ev__resize[data-resize="bottom"]')!;
+    const makePointerEvt = (type: string, clientY: number, pointerId: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      return ev;
+    };
+    bottomHandle.dispatchEvent(makePointerEvt('pointerdown', 100, 1));
+    expect(document.body).toHaveClass('is-cal-resizing');
+
+    // Secondary pointerup (pointerId=2) must NOT end active resize
+    window.dispatchEvent(makePointerEvt('pointerup', 160, 2));
+    expect(document.body).toHaveClass('is-cal-resizing');
+    expect(onTaskResize).not.toHaveBeenCalled();
+
+    // Escape cancels resize cleanly without calling onTaskResize
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.body).not.toHaveClass('is-cal-resizing');
+    expect(onTaskResize).not.toHaveBeenCalled();
   });
 });

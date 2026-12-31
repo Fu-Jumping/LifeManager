@@ -1,5 +1,7 @@
 import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
+import { redactSensitiveText } from '../../../src/shared/ai/userFacingCopy';
 import type { AgentMessage, AgentToolCall, AgentToolDefinition } from '../agentToolTypes';
+import { escapeMemoryPromptControlTags } from '../memory/promptControlTags';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 
 export interface PruneToolObservationsOptions {
@@ -313,8 +315,14 @@ const stripKnownInternalTailBlocks = (text: string): string =>
   text
     .replace(/\[动态运行上下文\](?:\r?\n[ \t]*-[^\n]*)*/gu, '')
     .replace(/\[回复篇幅与表达风格\](?:\r?\n[ \t]*-[^\n]*)*/gu, '')
-    .replace(/\[(?:当前通道说明|联网状态|无痕对话模式)\][^\n]*(?:\r?\n(?![ \t]*\[)(?!\s*$)[^\n]*)*/gu, '')
-    .replace(/\[响应指引\](?:\r?\n(?![ \t]*\[)(?!\s*$)[^\n]*)*/gu, '');
+    .replace(
+      /\[(?:当前通道说明|联网状态|无痕对话模式|响应指引|系统审批状态|技能路由提示|用户显式选择的快捷模式|记忆与画像使用边界)\][^\n]*(?:\r?\n(?![ \t]*\[)(?!\s*$)[^\n]*)*/gu,
+      '',
+    )
+    .replace(
+      /\[(?:用户附带的本机参考资料|已加载技能规程：)[^\n]*(?:\r?\n(?![ \t]*\[)(?!\s*$)[^\n]*)*/gu,
+      '',
+    );
 
 const splitUserBodyAndTailAnchor = (content: string): { body: string; tail: string } => {
   let firstAnchorIdx = -1;
@@ -338,7 +346,9 @@ const truncateSnippet = (text: string | undefined | null, maxChars: number): str
   if (typeof text !== 'string' || !text) {
     return '';
   }
-  const cleaned = stripKnownInternalTailBlocks(text)
+  const cleaned = escapeMemoryPromptControlTags(
+    redactSensitiveText(stripKnownInternalTailBlocks(text)),
+  )
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) {
@@ -542,10 +552,12 @@ const trimMessagesToFitBudget = (
 
   let trimmedAny = false;
   const working: AgentMessage[] = body.map((msg, idx) => {
-    const isLatestAssistant = idx === body.length - 1;
+    const isCurrentTurnAssistant = lastUserIdx >= 0
+      ? idx > lastUserIdx
+      : idx === body.length - 1;
     const stripReasoning = msg.role === 'assistant'
       && Boolean(msg.reasoningContent)
-      && (aggressive || !isLatestAssistant);
+      && (aggressive ? idx !== body.length - 1 : !isCurrentTurnAssistant);
     if (stripReasoning) {
       trimmedAny = true;
     }

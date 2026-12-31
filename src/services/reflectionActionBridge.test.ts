@@ -644,4 +644,86 @@ describe('commands/reflectionLetters expected precondition guard (AIFE-7)', () =
       vi.unstubAllGlobals();
     }
   });
+
+  it('sanitizes multiline action title on confirm so immediate undo succeeds, and restores original letter.updatedAt on undo rollback', async () => {
+    vi.stubGlobal('window', {});
+    try {
+      const letter = createLetter({
+        updatedAt: '2026-03-15T20:00:00.000Z',
+        suggestedAction: {
+          title: '每天 23:30 前放下手机',
+          status: 'suggested',
+        },
+      });
+      listActiveReflectionLettersMock.mockResolvedValueOnce([letter]);
+      saveTaskMock.mockResolvedValueOnce({
+        task: { id: 'task-multiline', title: '每天 23:30 前放下手机' },
+      });
+      updateReflectionLetterActionMock.mockResolvedValueOnce({
+        changed: true,
+        letter: {
+          ...letter,
+          updatedAt: '2026-03-15T20:05:00.000Z',
+          suggestedAction: {
+            title: letter.suggestedAction.title,
+            status: 'confirmed',
+            confirmedTaskId: 'task-multiline',
+          },
+        },
+      });
+
+      const confirmed = await confirmReflectionLetterAction(
+        letter,
+        '每天 23:30 前\n放下手机',
+        { sessionId: 'sess-1', messageId: 'msg-1', nowIso: '2026-03-15T20:05:00.000Z' },
+      );
+      expect(confirmed).toEqual({ ok: true, taskId: 'task-multiline' });
+      expect(saveTaskMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: '每天 23:30 前放下手机' }),
+        '2026-03-15T20:05:00.000Z',
+      );
+
+      // When softDeleteTask throws during undo, rollback must restore original letter.updatedAt
+      const confirmedLetter = createLetter({
+        updatedAt: '2026-03-15T20:05:00.000Z',
+        suggestedAction: {
+          title: '每天 23:30 前\n放下手机',
+          status: 'confirmed',
+          confirmedTaskId: 'task-multiline',
+        },
+      });
+      listActiveReflectionLettersMock.mockResolvedValueOnce([confirmedLetter]);
+      readRawDbSnapshotMock.mockResolvedValueOnce({
+        tasks: [
+          {
+            id: 'task-multiline',
+            title: '每天 23:30 前放下手机',
+            status: 'todo',
+            planDate: '2026-03-16',
+            updatedAt: '2026-03-15T20:05:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      });
+      updateReflectionLetterActionMock
+        .mockResolvedValueOnce({
+          changed: true,
+          letter: { ...confirmedLetter, updatedAt: '2026-03-15T21:00:00.000Z', suggestedAction: { ...confirmedLetter.suggestedAction, status: 'suggested' } },
+        })
+        .mockResolvedValueOnce({ changed: true, letter: confirmedLetter });
+      softDeleteTaskMock.mockRejectedValueOnce(new Error('disk busy'));
+
+      await expect(
+        undoReflectionLetterAction(confirmedLetter, '2026-03-15T21:00:00.000Z'),
+      ).rejects.toThrow('disk busy');
+      expect(updateReflectionLetterActionMock).toHaveBeenLastCalledWith(
+        confirmedLetter.id,
+        expect.objectContaining({ status: 'confirmed', confirmedTaskId: 'task-multiline' }),
+        '2026-03-15T20:05:00.000Z',
+        expect.objectContaining({ status: 'suggested' }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -13,12 +13,13 @@ import {
 } from '../services/recurringTasks';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
+import { hasRecurringScheduleChanged } from '../shared/recurringOccurrenceReconcile';
 import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
 import { sanitizeTaskTitle } from '../shared/taskTitle';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
-import { computeNonFocusProgressDeltaWhileDeleted } from '../services/progressRecords';
-import { syncProjectTask } from '../services/projectRules';
+import { computeNonFocusProgressDeltaWhileDeleted, getUnitTypeForTask } from '../services/progressRecords';
+import { isProjectTask, syncProjectTask } from '../services/projectRules';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import { isActiveFocusLog } from '../utils/syncFilters';
@@ -277,22 +278,6 @@ export const createTaskCommands = (
     }
   };
 
-  const normalizeByDaySignature = (byDay?: number[]): string => (
-    Array.isArray(byDay)
-      ? [...new Set(byDay.map((day) => (day === 7 ? 0 : day)))].sort((a, b) => a - b).join(',')
-      : ''
-  );
-
-  const hasRecurringScheduleChanged = (prev: Task, next: Task): boolean => (
-    (prev.startDate || prev.planDate || '') !== (next.startDate || next.planDate || '')
-    || prev.recurringRule?.frequency !== next.recurringRule?.frequency
-    || Math.max(1, Math.floor(prev.recurringRule?.interval || 1))
-      !== Math.max(1, Math.floor(next.recurringRule?.interval || 1))
-    || (prev.recurringRule?.until ?? '') !== (next.recurringRule?.until ?? '')
-    || normalizeByDaySignature(prev.recurringRule?.byDay)
-      !== normalizeByDaySignature(next.recurringRule?.byDay)
-  );
-
   const cleanupTaskOccurrencesForUpdatedTemplatesUnlocked = async (
     updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
     nowIso: string,
@@ -331,13 +316,10 @@ export const createTaskCommands = (
         ({ normalizedTask }) => normalizedTask.dateMode === 'recurring',
       );
       let startOfWeek: 0 | 1 = 1;
-      let dayStartHour = 0;
       if (needsScheduleContext && typeof appRepo.readSnapshot === 'function') {
         const snapshot = await appRepo.readSnapshot().catch(() => undefined);
         startOfWeek = snapshot?.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-        dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
       }
-      const logicalToday = formatLogicalDate(nowIso, dayStartHour);
 
       let occurrencesChanged = false;
       const nextOccurrences = existingOccurrences.map((record) => {
@@ -383,7 +365,6 @@ export const createTaskCommands = (
           && isValidCalendarDate(nextTemplate.recurringRule.until)
           && record.effectiveDate > nextTemplate.recurringRule.until
           && record.statusOverride !== 'completed'
-          && record.effectiveDate >= logicalToday
         ) {
           occurrencesChanged = true;
           return {
@@ -401,6 +382,77 @@ export const createTaskCommands = (
       }
       try {
         await writeCollectionWithConflictGuard(appRepo, 'taskOccurrences', nextOccurrences, occGen);
+        return;
+      } catch (error) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < 3 && canGuardGen) {
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+
+  const cleanupProgressRecordsForUpdatedTasksUnlocked = async (
+    updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
+    nowIso: string,
+  ): Promise<void> => {
+    if (!canAccessAppRepo || typeof appRepo.writeCollection !== 'function') {
+      return;
+    }
+
+    const cleanupByTaskId = new Map<string, ReturnType<typeof getUnitTypeForTask> | null>();
+    for (const { existingTask, normalizedTask } of updatedPairs) {
+      if (!existingTask || existingTask.occurrenceMeta || normalizedTask.occurrenceMeta) {
+        continue;
+      }
+      if (!isProjectTask(existingTask)) {
+        continue;
+      }
+      if (!isProjectTask(normalizedTask)) {
+        cleanupByTaskId.set(normalizedTask.id, null);
+        continue;
+      }
+      const prevUnitType = getUnitTypeForTask(existingTask);
+      const nextUnitType = getUnitTypeForTask(normalizedTask);
+      if (prevUnitType !== nextUnitType) {
+        cleanupByTaskId.set(normalizedTask.id, nextUnitType);
+      }
+    }
+
+    if (cleanupByTaskId.size === 0) {
+      return;
+    }
+
+    const canGuardGen = !deps.appRepo;
+    for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+      if (attempt > 0) invalidateRawDbSnapshot();
+      const progGen = canGuardGen ? await readCollectionGeneration('progressRecords') : undefined;
+      const existingRecords = await readAppCollection('progressRecords');
+      if (existingRecords.length === 0) {
+        return;
+      }
+
+      let recordsChanged = false;
+      const nextRecords = existingRecords.map((record) => {
+        if (record.deletedAt || !cleanupByTaskId.has(record.taskId)) {
+          return record;
+        }
+        const keepUnitType = cleanupByTaskId.get(record.taskId);
+        if (keepUnitType === null || record.unitType !== keepUnitType) {
+          recordsChanged = true;
+          return {
+            ...record,
+            deletedAt: nowIso,
+          };
+        }
+        return record;
+      });
+
+      if (!recordsChanged) {
+        return;
+      }
+      try {
+        await writeCollectionWithConflictGuard(appRepo, 'progressRecords', nextRecords, progGen);
         return;
       } catch (error) {
         if (isDBGenerationConflictError(error) && attempt + 1 < 3 && canGuardGen) {
@@ -466,8 +518,47 @@ export const createTaskCommands = (
     tasks: Task[],
     taskId: string,
   ): Task | undefined => tasks.find(
-    (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
+    (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt && !task.archived,
   );
+
+  const resolveEffectiveDateForOccurrenceSave = (
+    baseTask: Task,
+    occurrenceDate: string,
+    planDate: string | undefined,
+    existingRecord: TaskOccurrenceRecord | undefined,
+    startOfWeek: 0 | 1,
+  ): string | undefined => {
+    if (planDate && planDate !== occurrenceDate) {
+      return planDate;
+    }
+    if (
+      Boolean(existingRecord?.effectiveDate)
+      && !matchesRecurringTaskOnDate(baseTask, occurrenceDate, { startOfWeek })
+    ) {
+      return occurrenceDate;
+    }
+    return undefined;
+  };
+
+  const assertOccurrenceDateWithinUntil = (
+    baseTask: Task,
+    effectiveDate: string | undefined,
+    status: Task['status'] | undefined,
+  ): void => {
+    const until = baseTask.recurringRule?.until;
+    if (!until) {
+      return;
+    }
+    if (!isValidCalendarDate(until)) {
+      if (status !== 'completed') {
+        throw new Error('重复日程截止日期无效');
+      }
+      return;
+    }
+    if (effectiveDate && status !== 'completed' && effectiveDate > until) {
+      throw new Error(`重复日程不能调整到截止日期（${until}）之后`);
+    }
+  };
 
   const applyRecurringOccurrenceUpdateUnlocked = async (
     snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> & { settings?: DBData['settings'] },
@@ -622,7 +713,7 @@ export const createTaskCommands = (
     let updatedTask: Task | undefined;
 
     const nextTasks = tasks.map((task) => {
-      if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
+      if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring' || isProjectTask(task)) {
         return task;
       }
 
@@ -688,6 +779,8 @@ export const createTaskCommands = (
       const existingRecord = (snapshot.taskOccurrences ?? []).find(
         (item) => item.id === currentOccurrenceTask.id && !item.deletedAt,
       );
+      const resolvedTargetDate = existingRecord?.effectiveDate ?? currentOccurrenceTask.occurrenceMeta!.occurrenceDate;
+      assertOccurrenceDateWithinUntil(target.baseTask, resolvedTargetDate, nextStatus);
       const nextRecord: TaskOccurrenceRecord = {
         ...buildOccurrenceRecordBase(currentOccurrenceTask, nowIso, existingRecord),
         statusOverride: nextStatus,
@@ -733,6 +826,10 @@ export const createTaskCommands = (
       [{ existingTask, normalizedTask }],
       nowIso,
     );
+    await cleanupProgressRecordsForUpdatedTasksUnlocked(
+      [{ existingTask, normalizedTask }],
+      nowIso,
+    );
 
     return {
       task: normalizedTask,
@@ -770,11 +867,34 @@ export const createTaskCommands = (
             changed: false,
           };
         }
-        const effectiveDate =
-          task.planDate && task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
+        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+        const occurrenceDate = task.occurrenceMeta!.occurrenceDate;
+        const existingOccurrenceTask = resolveRecurringOccurrenceTask(
+          snapshot,
+          task.occurrenceMeta!.taskId,
+          occurrenceDate,
+          { startOfWeek },
+        );
+        if (!existingOccurrenceTask) {
+          return {
+            task,
+            tasks: snapshot.tasks,
+            created: false,
+            changed: false,
+          };
+        }
+        const effectiveDate = resolveEffectiveDateForOccurrenceSave(
+          baseTask,
+          occurrenceDate,
+          task.planDate,
+          existingRecord,
+          startOfWeek,
+        );
         if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
           throw new Error('重复日程日期格式无效');
         }
+        const nextStatus = task.status ?? existingRecord?.statusOverride ?? 'todo';
+        assertOccurrenceDateWithinUntil(baseTask, effectiveDate ?? occurrenceDate, nextStatus);
         const sanitizedTitle = sanitizeTaskTitle(task.title) || baseTask.title;
         const nextRecord: TaskOccurrenceRecord = {
           ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
@@ -806,7 +926,6 @@ export const createTaskCommands = (
             : {}),
         };
         const nextRecords = await upsertTaskOccurrenceRecord(nextRecord, { replace: true });
-        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
         const resolvedTask = resolveRecurringOccurrenceTask(
           {
             tasks: snapshot.tasks,
@@ -826,7 +945,7 @@ export const createTaskCommands = (
       });
     }
 
-    return enqueueCollectionOps(['taskOccurrences', 'tasks'], () => {
+    return enqueueCollectionOps(['progressRecords', 'taskOccurrences', 'tasks'], () => {
       invalidateDefaultSnapshot();
       return saveTaskUnlocked(task, nowIso);
     });
@@ -835,7 +954,7 @@ export const createTaskCommands = (
   const saveTasks = (
     tasksToSave: Task[],
     nowIso = new Date().toISOString(),
-  ): Promise<SaveTasksResult> => enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+  ): Promise<SaveTasksResult> => enqueueCollectionOps(['progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const existingTasks = await taskRepo.readAll();
     const nextTasks = [...existingTasks];
@@ -859,6 +978,7 @@ export const createTaskCommands = (
 
     await taskRepo.writeAll(nextTasks);
     await cleanupTaskOccurrencesForUpdatedTemplatesUnlocked(updatedPairs, nowIso);
+    await cleanupProgressRecordsForUpdatedTasksUnlocked(updatedPairs, nowIso);
 
     return {
       tasks: nextTasks,
@@ -870,17 +990,30 @@ export const createTaskCommands = (
     baseTask: Task,
     nextTask: Task,
     nowIso: string,
-    existingRecord?: TaskOccurrenceRecord,
+    existingRecord: TaskOccurrenceRecord | undefined,
+    startOfWeek: 0 | 1,
   ): TaskOccurrenceRecord => {
-    const effectiveDate =
-      nextTask.planDate && nextTask.planDate !== nextTask.occurrenceMeta?.occurrenceDate ? nextTask.planDate : undefined;
+    const occurrenceDate = nextTask.occurrenceMeta!.occurrenceDate;
+    const effectiveDate = resolveEffectiveDateForOccurrenceSave(
+      baseTask,
+      occurrenceDate,
+      nextTask.planDate,
+      existingRecord,
+      startOfWeek,
+    );
     if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
       throw new Error('重复日程日期格式无效');
     }
+    const nextStatus = nextTask.status ?? existingRecord?.statusOverride ?? 'todo';
+    assertOccurrenceDateWithinUntil(baseTask, effectiveDate ?? occurrenceDate, nextStatus);
+    const sanitizedTitle =
+      typeof nextTask.title === 'string'
+        ? (sanitizeTaskTitle(nextTask.title) || baseTask.title)
+        : baseTask.title;
     return {
       ...buildOccurrenceRecordBase(nextTask, nowIso, existingRecord),
       ...(effectiveDate ? { effectiveDate } : {}),
-      ...(nextTask.title !== baseTask.title ? { titleOverride: nextTask.title } : {}),
+      ...(sanitizedTitle !== baseTask.title ? { titleOverride: sanitizedTitle } : {}),
       ...((nextTask.description ?? '') !== (baseTask.description ?? '')
         ? { descriptionOverride: nextTask.description?.length ? nextTask.description : null }
         : {}),
@@ -947,12 +1080,12 @@ export const createTaskCommands = (
   ): Promise<UpdateTaskResult> => {
     const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
     if (!parsedOccurrenceId) {
-      return enqueueCollectionOps(['taskOccurrences', 'tasks'], () =>
+      return enqueueCollectionOps(['progressRecords', 'taskOccurrences', 'tasks'], () =>
         patchTaskRegularUnlocked(taskId, updater, nowIso),
       );
     }
 
-    return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+    return enqueueCollectionOps(['progressRecords', 'taskOccurrences', 'tasks'], async () => {
       const target = await resolveTaskTargetUnlocked(taskId, parsedOccurrenceId);
       if (target.kind === 'regular') {
         return patchTaskRegularUnlocked(taskId, updater, nowIso);
@@ -965,6 +1098,7 @@ export const createTaskCommands = (
         };
       }
 
+      const startOfWeek: 0 | 1 = target.snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       return applyRecurringOccurrenceUpdateUnlocked(
         target.snapshot,
         target.baseTask,
@@ -974,7 +1108,7 @@ export const createTaskCommands = (
           if (!updated) {
             return null;
           }
-          return buildOccurrencePatchRecord(baseTask, updated, nowIso, existingRecord);
+          return buildOccurrencePatchRecord(baseTask, updated, nowIso, existingRecord, startOfWeek);
         },
         nowIso,
         { replace: true },
@@ -995,12 +1129,15 @@ export const createTaskCommands = (
     const hasScenePatch = Object.prototype.hasOwnProperty.call(patch, 'scene');
     const hasQuadrantPatch = Object.prototype.hasOwnProperty.call(patch, 'quadrant');
     const isRecurringTemplate = existingTask.dateMode === 'recurring' && !existingTask.occurrenceMeta;
+    const isProject = isProjectTask(existingTask);
     const nextPlanDate = isRecurringTemplate
       ? existingTask.planDate
       : (hasPlanDatePatch ? patch.planDate : existingTask.planDate);
     const nextStatus = isRecurringTemplate
       ? 'todo'
-      : (patch.status ?? existingTask.status);
+      : isProject
+        ? existingTask.status
+        : (patch.status ?? existingTask.status);
     const nextTitle = patch.title !== undefined
       ? (sanitizeTaskTitle(patch.title) || existingTask.title)
       : existingTask.title;
@@ -1099,6 +1236,7 @@ export const createTaskCommands = (
         };
       }
 
+      const startOfWeek: 0 | 1 = target.snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       return applyRecurringOccurrenceUpdateUnlocked(
         target.snapshot,
         target.baseTask,
@@ -1106,7 +1244,7 @@ export const createTaskCommands = (
         (baseTask, currentOccurrenceTask, existingRecord) => {
           const { nextTask, changed } = applyTaskFieldsPatch(currentOccurrenceTask, patch);
           return changed
-            ? buildOccurrencePatchRecord(baseTask, nextTask, nowIso, existingRecord)
+            ? buildOccurrencePatchRecord(baseTask, nextTask, nowIso, existingRecord, startOfWeek)
             : null;
         },
         nowIso,
@@ -1260,19 +1398,25 @@ export const createTaskCommands = (
         };
       }
 
+      const startOfWeek: 0 | 1 = target.snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       return applyRecurringOccurrenceUpdateUnlocked(
         target.snapshot,
         target.baseTask,
         target.currentOccurrenceTask,
-        (_baseTask, occurrenceTask, existingRecord) => {
+        (baseTask, occurrenceTask, existingRecord) => {
           const { effectiveDate: _removed, ...restExisting } = existingRecord ?? {};
-          const nextEffectiveDate =
-            planDate && planDate !== occurrenceTask.occurrenceMeta?.occurrenceDate
-              ? planDate
-              : undefined;
+          const occurrenceDate = occurrenceTask.occurrenceMeta!.occurrenceDate;
+          const nextEffectiveDate = resolveEffectiveDateForOccurrenceSave(
+            baseTask,
+            occurrenceDate,
+            planDate,
+            existingRecord,
+            startOfWeek,
+          );
           if (nextEffectiveDate && !isValidCalendarDate(nextEffectiveDate)) {
             throw new Error('重复日程日期格式无效');
           }
+          assertOccurrenceDateWithinUntil(baseTask, nextEffectiveDate ?? occurrenceDate, occurrenceTask.status);
           return {
             ...restExisting,
             ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
