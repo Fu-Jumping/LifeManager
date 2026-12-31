@@ -16,7 +16,7 @@ import { atomicWriteFileSafe } from './atomicFile';
 import { resolvePackageRoot, resolvePackagedAppExecutable } from './cliPaths';
 import {
   isProcessAlive,
-  readBridgeDiscoveryFile as readBridgeDiscoveryFileSync,
+  parseBridgeDiscoveryRecord,
   removeBridgeDiscoveryFile,
 } from './discovery';
 import { classifyExternalRisk } from './riskEngine';
@@ -255,7 +255,14 @@ export const resolveDiscoveryFilePath = (
 
 export const readBridgeDiscoveryFile = async (
   discoveryPath: string,
-): Promise<BridgeDiscoveryRecord | null> => readBridgeDiscoveryFileSync(discoveryPath);
+): Promise<BridgeDiscoveryRecord | null> => {
+  try {
+    const raw = await fs.readFile(discoveryPath, 'utf8');
+    return parseBridgeDiscoveryRecord(raw);
+  } catch {
+    return null;
+  }
+};
 
 type BridgeHealthProbeOutcome = 'healthy' | 'timeout' | 'unhealthy';
 
