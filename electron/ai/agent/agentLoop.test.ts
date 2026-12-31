@@ -5934,5 +5934,125 @@ describe('agentLoop', () => {
       expect(splitCalls[0]?.extraContent).toEqual({ google: { thought_signature: 'sig-123' } });
       expect(splitCalls[1]?.extraContent).toEqual({ google: { thought_signature: 'sig-123' } });
     });
+
+    it('rejects array modifiedArgs in hasForbiddenIdentityArgModification and bumps maxTokens after length-truncated tool call parseError', async () => {
+      const { hasForbiddenIdentityArgModification } = await import('./checkpointState');
+      const { THINKING_AGENT_STEP_MAX_TOKENS } = await import('../providers/openaiCompatible');
+
+      // 1. Array modifiedArgs must be rejected (never silently allowed past identity guard)
+      const sampleDraft: AgentPendingActionDraft = {
+        toolCallId: 'tc-id-guard',
+        toolName: 'task.updateFields',
+        label: '修改任务',
+        summary: '修改任务标题',
+        riskTier: 'tier_b',
+        args: { taskId: 't-1', title: '原标题' },
+        expectedVersions: [{ collection: 'tasks', entityId: 't-1', expectedUpdatedAt: '2026-12-11T09:00:00.000Z' }],
+        idempotencyKey: 'idem-id-guard',
+      };
+      expect(
+        hasForbiddenIdentityArgModification(
+          sampleDraft,
+          ['t-2'] as unknown as Record<string, unknown>,
+        ),
+      ).toBe(true);
+      expect(
+        hasForbiddenIdentityArgModification(
+          sampleDraft,
+          { taskId: 't-1', title: '新标题' },
+        ),
+      ).toBe(false);
+
+      // 2. Length-truncated tool call with parseError bumps step maxTokens on the repair retry
+      const seenMaxTokens: Array<number | undefined> = [];
+      let callCount = 0;
+      const toolBus = createMockToolBus([
+        {
+          definition: Object.freeze({
+            name: 'notes.create_note',
+            description: '创建笔记',
+            parameters: {
+              type: 'object',
+              properties: {
+                relativePath: { type: 'string' },
+                content: { type: 'string' },
+              },
+              required: ['relativePath', 'content'],
+            },
+          }),
+          riskTier: 'tier_a',
+          readOnly: false,
+          execute: async () => ({
+            kind: 'ok',
+            data: { created: true },
+            summary: '已创建笔记',
+          }),
+        },
+      ]);
+
+      const res = await runAgentLoop(
+        {
+          runId: 'run-trunc-bump',
+          sessionId: 'sess-trunc-bump',
+          assistantMessageId: 'asst-trunc-bump',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          input: '帮我新建一份笔记 a.md',
+          nowIso: '2026-12-11T10:00:00.000Z',
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry: createTestRegistry(async (req) => {
+            seenMaxTokens.push(req.maxTokens);
+            callCount += 1;
+            if (callCount === 1) {
+              return {
+                surface: 'chat-completions',
+                message: 'ok',
+                text: '',
+                finishReason: 'length',
+                toolCalls: [
+                  {
+                    id: 'tc-trunc-1',
+                    name: 'notes.create_note',
+                    argumentsRaw: '{"relativePath":"a.md","content":"半截内容',
+                    parseError: 'Unexpected end of JSON input',
+                  },
+                ],
+              };
+            }
+            if (callCount === 2) {
+              return {
+                surface: 'chat-completions',
+                message: 'ok',
+                text: '',
+                finishReason: 'tool_calls',
+                toolCalls: [
+                  {
+                    id: 'tc-trunc-2',
+                    name: 'notes.create_note',
+                    argumentsRaw: '{"relativePath":"a.md","content":"完整内容"}',
+                    argumentsParsed: { relativePath: 'a.md', content: '完整内容' },
+                  },
+                ],
+              };
+            }
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '已为你新建笔记 a.md。',
+              finishReason: 'stop',
+              toolCalls: [],
+            };
+          }),
+        },
+      );
+
+      expect(res.ok).toBe(true);
+      expect(seenMaxTokens.length).toBeGreaterThanOrEqual(2);
+      expect(seenMaxTokens[1]).toBeGreaterThanOrEqual(THINKING_AGENT_STEP_MAX_TOKENS);
+    });
   });
 });

@@ -3243,7 +3243,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   return pathDenied(targetSymlinkCheck.reason);
                 }
                 let trashMethod: 'system_trash' | 'controlled_trash' = 'controlled_trash';
-                let trashPath = '';
+                let trashAbsPath = '';
+                let trashRelativePath = '';
                 let trashId = '';
                 const deletedNotePaths = affectedFiles.map((file) => file.relativePath);
                 const deletedAt = deps.now ? deps.now() : ctx.nowIso;
@@ -3253,7 +3254,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 } else {
                   trashId = `${deletedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
                   const bucketDir = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashId);
-                  trashPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
+                  trashAbsPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
+                  trashRelativePath = `${NOTES_META_DIR}/trash/${trashId}/${resolved.relativePath}`;
                   const bucketSymlinkCheck = await assertNoSymlinkSegments(
                     resolved.rootPath,
                     bucketDir,
@@ -3263,12 +3265,12 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   }
                   const trashSymlinkCheck = await assertNoSymlinkSegments(
                     resolved.rootPath,
-                    trashPath,
+                    trashAbsPath,
                   );
                   if (!trashSymlinkCheck.ok) {
                     return pathDenied(trashSymlinkCheck.reason);
                   }
-                  const trashParentDir = path.dirname(trashPath);
+                  const trashParentDir = path.dirname(trashAbsPath);
                   await fs.mkdir(trashParentDir, { recursive: true });
                   const realRoot = await fs.realpath(resolved.rootPath);
                   const realTrashParent = await fs.realpath(trashParentDir);
@@ -3283,7 +3285,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   if (!preDeleteLimitCheck.ok) {
                     return preDeleteLimitCheck.outcome;
                   }
-                  await renameWithRetry(resolved.resolvedPath, trashPath);
+                  await renameWithRetry(resolved.resolvedPath, trashAbsPath);
                   const manifest: NotesTrashManifest = {
                     version: 1,
                     trashId,
@@ -3299,7 +3301,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                       `${JSON.stringify(manifest, null, 2)}\n`,
                     );
                   } catch (manifestError) {
-                    await renameWithRetry(trashPath, resolved.resolvedPath).catch(() => undefined);
+                    await renameWithRetry(trashAbsPath, resolved.resolvedPath).catch(() => undefined);
                     await fs.rm(bucketDir, { recursive: true, force: true }).catch(() => undefined);
                     return {
                       kind: 'blocked',
@@ -3339,7 +3341,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                     targetType: targetStat.isDirectory() ? 'directory' : 'file',
                     trashMethod,
                     ...(trashId ? { trashId } : {}),
-                    trashPath,
+                    trashPath: trashRelativePath,
                     deletedNotePaths,
                     previousMetaDocs,
                   },

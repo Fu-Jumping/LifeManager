@@ -15,12 +15,14 @@ import {
 import { mergeSettingsPatch } from '../../../../src/shared/settings';
 import type {
   AppSettingsPatch,
+  DailyWater,
   DBData,
   DietFavorite,
   DietFeeling,
   DietRecord,
   FoodSource,
   MealType,
+  WaterIntake,
 } from '../../../../src/types';
 import { formatLocalClockTime } from '../../../../src/utils/logicalDate';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
@@ -735,10 +737,13 @@ export const createWellnessWriteTools = (
         ? normalizeDailyWaterRecord(existingDay, defaultGoal).amount
         : 0;
       const incomingIntakeId = typeof args.intakeId === 'string' ? args.intakeId.trim() : '';
-      const existingIntakeAmount = incomingIntakeId && existingDay
-        ? (existingDay.intakes ?? [])
-            .filter((item) => !item.deletedAt && item.intakeId === incomingIntakeId)
-            .reduce((sum, item) => sum + (Number.isFinite(item.amount) && item.amount > 0 ? Math.round(item.amount) : 0), 0)
+      const existingIntake = incomingIntakeId && existingDay
+        ? (existingDay.intakes ?? []).find((item) => !item.deletedAt && item.intakeId === incomingIntakeId)
+        : undefined;
+      const existingIntakeAmount = existingIntake
+        && Number.isFinite(existingIntake.amount)
+        && existingIntake.amount > 0
+        ? Math.round(existingIntake.amount)
         : 0;
       const effectiveBaseAmount = Math.max(0, existingAmount - existingIntakeAmount);
       if (effectiveBaseAmount + Math.round(amount) > MAX_WATER_AMOUNT_ML) {
@@ -755,16 +760,29 @@ export const createWellnessWriteTools = (
       return {
         ok: true,
         plan: {
-          versionRefs: [],
+          versionRefs: existingIntake && existingDay
+            ? [{ collection: 'waterRecords' as const, entityId: existingDay.id, date }]
+            : [],
           targetCount: 1,
-          label: '记录饮水',
-          summary: `记录 ${date} 饮水 ${amount}ml`,
+          overwritesExisting: Boolean(existingIntake),
+          label: existingIntake ? '更新饮水记录' : '记录饮水',
+          summary: existingIntake
+            ? `更新 ${date} 饮水记录为 ${amount}ml`
+            : `记录 ${date} 饮水 ${amount}ml`,
           mutate: (draft, writeNowIso, makeId) => {
             let currentRecords = draft.waterRecords ?? [];
             const prevDayBeforeGoal = currentRecords.find((r) => r.date === date && !r.deletedAt);
+            const prevDaySnapshot = prevDayBeforeGoal ? structuredClone(prevDayBeforeGoal) : null;
             const previousGoal = typeof args.goal === 'number'
               ? (prevDayBeforeGoal?.goal ?? defaultGoal)
               : undefined;
+            const intakeId = (args.intakeId as string | undefined) ?? `water:${date}:intake:${makeId()}`;
+            const overwroteExistingIntake = Boolean(
+              prevDayBeforeGoal
+              && (prevDayBeforeGoal.intakes ?? []).some(
+                (item) => !item.deletedAt && item.intakeId === intakeId,
+              ),
+            );
             if (typeof args.goal === 'number') {
               currentRecords = setWaterGoalOnRecords(
                 currentRecords,
@@ -772,28 +790,76 @@ export const createWellnessWriteTools = (
                 { defaultGoal, nowIso: writeNowIso },
               ).records;
             }
-            const intakeId = (args.intakeId as string | undefined) ?? `water:${date}:intake:${makeId()}`;
+            const existingDayAfterGoal = currentRecords.find((r) => r.date === date && !r.deletedAt);
+            const matchedIntake = existingDayAfterGoal
+              ? (existingDayAfterGoal.intakes ?? []).find((item) => item.intakeId === intakeId)
+              : undefined;
             const time = (args.time as string | undefined)
+              ?? (matchedIntake && !matchedIntake.deletedAt ? matchedIntake.time : undefined)
               ?? normalizeClockTime(formatLocalClockTime(writeNowIso))
               ?? '12:00';
-            const added = addWaterIntakeToRecords(
-              currentRecords,
-              { date, amount, time, intakeId },
-              { defaultGoal, nowIso: writeNowIso },
-            );
-            draft.waterRecords = added.records;
+            let updatedRecord: DailyWater;
+            let updatedIntake: WaterIntake;
+            if (existingDayAfterGoal && matchedIntake) {
+              updatedIntake = {
+                ...matchedIntake,
+                amount,
+                time,
+                updatedAt: writeNowIso,
+                deletedAt: null,
+              };
+              const nextIntakes = (existingDayAfterGoal.intakes ?? []).map((item) =>
+                item.intakeId === intakeId ? updatedIntake : item,
+              );
+              updatedRecord = normalizeDailyWaterRecord(
+                {
+                  ...existingDayAfterGoal,
+                  deletedAt: null,
+                  updatedAt: writeNowIso,
+                  intakes: nextIntakes,
+                },
+                defaultGoal,
+              );
+              draft.waterRecords = currentRecords.map((item) =>
+                item.id === existingDayAfterGoal.id ? updatedRecord : item,
+              );
+            } else {
+              const added = addWaterIntakeToRecords(
+                currentRecords,
+                { date, amount, time, intakeId },
+                { defaultGoal, nowIso: writeNowIso },
+              );
+              draft.waterRecords = added.records;
+              updatedRecord = added.record;
+              updatedIntake = added.intake;
+            }
+
+            // 覆盖已有 intakeId 或首次创建当日记录时使用 snapshot-restore：
+            // 避免覆盖已有明细撤销时把原明细误删，也避免新日期撤销后残留 0ml 空记录。
+            const useSnapshotRestore = overwroteExistingIntake || Boolean(matchedIntake) || !prevDayBeforeGoal;
 
             return {
               changedKeys: ['waterRecords'],
-              data: { record: added.record, intake: added.intake },
-              summary: `已记录 ${date} 饮水 ${added.intake.amount}ml（当日累计 ${added.record.amount}ml）`,
-              undoToken: serializeTypedUndoToken({
-                kind: 'create-rollback',
-                domain: 'waterRecords',
-                date,
-                intakeId: added.intake.intakeId,
-                ...(previousGoal !== undefined ? { previousGoal } : {}),
-              }),
+              data: { record: updatedRecord, intake: updatedIntake },
+              summary: `已${overwroteExistingIntake ? '更新' : '记录'} ${date} 饮水 ${updatedIntake.amount}ml（当日累计 ${updatedRecord.amount}ml）`,
+              undoToken: serializeTypedUndoToken(
+                useSnapshotRestore
+                  ? {
+                      kind: 'snapshot-restore',
+                      domain: 'waterRecords',
+                      date,
+                      recordId: updatedRecord.id,
+                      previousSnapshot: prevDaySnapshot,
+                    }
+                  : {
+                      kind: 'create-rollback',
+                      domain: 'waterRecords',
+                      date,
+                      recordId: updatedRecord.id,
+                      intakeId: updatedIntake.intakeId,
+                      ...(previousGoal !== undefined ? { previousGoal } : {}),
+                    },
+              ),
               mutatedCollections: ['waterRecords'],
             };
           },

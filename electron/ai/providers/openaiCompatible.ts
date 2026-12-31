@@ -1,4 +1,5 @@
 import { getAIProviderPreset } from '../../../src/shared/ai/providerPresets';
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
 import {
   isExplicitAIReasoningEffort,
   type AIExplicitReasoningEffort,
@@ -450,8 +451,9 @@ export const extractChatSurfaceMeta = async (
   surface: AIValidationSurface,
   response: Response,
   externalSignal?: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<PlainTextWithReasoning> => {
-  const text = await readBoundedBody(response, externalSignal);
+  const text = await readBoundedBody(response, externalSignal, undefined, signal);
   return surface === 'responses'
     ? extractResponsesPlainTextWithMeta(text)
     : extractChatPlainTextWithMeta(text);
@@ -475,8 +477,9 @@ export const parseStructuredResult = async (
   surface: AIValidationSurface,
   response: Response,
   externalSignal?: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<StructuredBodyWithReasoning> => {
-  const text = await readBoundedBody(response, externalSignal);
+  const text = await readBoundedBody(response, externalSignal, undefined, signal);
   return surface === 'responses'
     ? parseResponsesStructuredBodyWithMeta(text)
     : parseChatCompletionsStructuredBodyWithMeta(text);
@@ -624,6 +627,34 @@ const parseXmlSafeJsonArguments = (raw: string): unknown => {
   }
 };
 
+/**
+ * 保证回传给模型的历史 `tool_calls[].arguments` 始终是合法 JSON 对象串：
+ * 当上一步因 `finish_reason: length` 截断或模型吐出非法 JSON 时，包装成合法占位对象，
+ * 避免严格 OpenAI / Azure / DeepSeek 网关直接返回 HTTP 400 阻断模型自修复。
+ */
+const serializeHistoryToolCallArguments = (toolCall: {
+  argumentsRaw: string;
+  parseError?: string;
+}): string => {
+  const trimmed = typeof toolCall.argumentsRaw === 'string' ? toolCall.argumentsRaw.trim() : '';
+  if (!trimmed) {
+    return '{}';
+  }
+  if (!toolCall.parseError) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        return toolCall.argumentsRaw;
+      }
+    } catch {
+      // fall through to safe wrapper
+    }
+  }
+  return JSON.stringify({
+    _malformedArguments: truncateUtf16Safe(trimmed, 500, '...'),
+  });
+};
+
 interface XmlFallbackSerializedMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -711,7 +742,7 @@ export const buildResponsesAgentBody = (
             type: 'function_call',
             call_id: toolCall.id,
             name: ctx.toolWireCodec.toWireName(toolCall.name),
-            arguments: toolCall.argumentsRaw,
+            arguments: serializeHistoryToolCallArguments(toolCall),
           });
         }
         continue;
@@ -806,7 +837,7 @@ export const buildChatAgentBody = (
             type: 'function',
             function: {
               name: ctx.toolWireCodec.toWireName(toolCall.name),
-              arguments: toolCall.argumentsRaw,
+              arguments: serializeHistoryToolCallArguments(toolCall),
             },
             ...(ctx.profile.preserveExtraContent && toolCall.extraContent
               ? { extra_content: toolCall.extraContent }
@@ -1125,7 +1156,10 @@ export const createOpenAICompatibleProvider = (deps: {
             if (!response.ok) {
               throw new ProviderValidationHttpError(
                 response.status,
-                await parseErrorMessage(response, request.apiKey),
+                await parseErrorMessage(response, request.apiKey, {
+                  signal: linked.signal,
+                  externalSignal: request.signal,
+                }),
                 targetSurface,
               );
             }
@@ -1160,7 +1194,7 @@ export const createOpenAICompatibleProvider = (deps: {
         fallbackSurface,
         signal: request.signal,
         execute: async (surface): Promise<StructuredBodyWithReasoning> => {
-          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+          const { response, timeout, requestSignal, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
             fetchImpl,
             joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             authHeaders,
@@ -1175,13 +1209,16 @@ export const createOpenAICompatibleProvider = (deps: {
             if (!response.ok) {
               throw new ProviderValidationHttpError(
                 response.status,
-                await parseErrorMessage(response, request.apiKey),
+                await parseErrorMessage(response, request.apiKey, {
+                  signal: requestSignal,
+                  externalSignal: request.signal,
+                }),
                 surface,
               );
             }
 
             if (!timeout) {
-              return await parseStructuredResult(surface, response, request.signal);
+              return await parseStructuredResult(surface, response, request.signal, requestSignal);
             }
 
             return await readAndParseStreamingBody(
@@ -1250,7 +1287,7 @@ export const createOpenAICompatibleProvider = (deps: {
         fallbackSurface,
         signal: request.signal,
         execute: async (surface): Promise<PlainTextWithReasoning> => {
-          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+          const { response, timeout, requestSignal, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
             fetchImpl,
             joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             authHeaders,
@@ -1273,13 +1310,16 @@ export const createOpenAICompatibleProvider = (deps: {
             if (!response.ok) {
               throw new ProviderValidationHttpError(
                 response.status,
-                await parseErrorMessage(response, request.apiKey),
+                await parseErrorMessage(response, request.apiKey, {
+                  signal: requestSignal,
+                  externalSignal: request.signal,
+                }),
                 surface,
               );
             }
 
             if (!timeout) {
-              return await extractChatSurfaceMeta(surface, response, request.signal);
+              return await extractChatSurfaceMeta(surface, response, request.signal, requestSignal);
             }
 
             return await readAndParseStreamingBody(
@@ -1343,7 +1383,7 @@ export const createOpenAICompatibleProvider = (deps: {
                     includeStreamOptions: allowStreamOptions && !streamOptionsUnsupportedCache.has(endpointKey),
                   });
 
-              const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
+              const { response, timeout, requestSignal, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
                 fetchImpl,
                 joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
                 authHeaders,
@@ -1358,7 +1398,10 @@ export const createOpenAICompatibleProvider = (deps: {
                 if (!response.ok) {
                   throw new ProviderValidationHttpError(
                     response.status,
-                    await parseErrorMessage(response, request.apiKey),
+                    await parseErrorMessage(response, request.apiKey, {
+                      signal: requestSignal,
+                      externalSignal: request.signal,
+                    }),
                     targetSurface,
                   );
                 }
@@ -1369,6 +1412,7 @@ export const createOpenAICompatibleProvider = (deps: {
                     targetSurface,
                     request.signal,
                     request.apiKey,
+                    requestSignal,
                   );
                 }
 

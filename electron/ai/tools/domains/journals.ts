@@ -20,6 +20,7 @@ import type {
   WeeklyReview,
 } from '../../../../src/types';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
+import { LOCAL_RECORDS_READ_BLOCKED_MESSAGE } from '../riskPolicy';
 import {
   addDaysIso,
   appendTextBlock,
@@ -920,6 +921,29 @@ export const createJournalWriteTools = (
       const preExisting = (snapshot.reflectionLetters ?? []).find(
         (l) => !l.deletedAt && l.weekStart === weekStart,
       );
+
+      if (!hasFullDirectPayload) {
+        if (snapshot.settings?.ai?.allowLocalRecordsRead === false) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'permission_denied',
+              LOCAL_RECORDS_READ_BLOCKED_MESSAGE,
+              false,
+            ),
+          };
+        }
+        if (snapshot.settings?.ai?.outboundPolicy === 'local-only') {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'permission_denied',
+              '当前外发策略为「仅本地处理」，已拦截自动读取并外发本机记录生成每周回顾信。如需生成，请在输入框「权限与隐私」菜单调整外发策略，或直接提供回顾信正文保存。',
+              false,
+            ),
+          };
+        }
+      }
 
       if (!hasFullDirectPayload && !approved && (preExisting || ctx.isProactiveSuggestion === true)) {
         return {

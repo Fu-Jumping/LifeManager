@@ -1501,7 +1501,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                 if (blockedBeforeWrite) {
                   return blockedBeforeWrite;
                 }
-                const dbData: DBData = deps.getSnapshot?.() ?? {
+                const liveSnapshot = deps.getSnapshot?.();
+                const localRecordsBlocked = isAttachedRefsBlockedByPermissions(
+                  liveSnapshot?.settings?.ai,
+                );
+                const emptyDbData: DBData = {
                   tasks: [],
                   habits: [],
                   habitRecords: [],
@@ -1515,7 +1519,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   sleepRecords: [],
                   dietRecords: [],
                   waterRecords: [],
+                  ...(liveSnapshot?.settings ? { settings: liveSnapshot.settings } : {}),
                 };
+                const dbData: DBData = localRecordsBlocked
+                  ? emptyDbData
+                  : (liveSnapshot ?? emptyDbData);
 
                 const consolidateFn = deps.consolidateMemories ?? consolidateOfflineMemories;
                 const lockedRun = runWithMemoryConsolidationLock(() =>

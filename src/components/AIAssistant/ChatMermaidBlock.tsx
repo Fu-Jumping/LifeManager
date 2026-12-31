@@ -551,6 +551,9 @@ const hasRootSiblingEscapeCombinator = (selector: string, scopeId: string): bool
   return false;
 };
 
+const stripCssComments = (cssText: string): string =>
+  cssText.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+
 const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   const trimmedPrelude = prelude.trim();
   if (!trimmedPrelude) {
@@ -559,13 +562,19 @@ const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   const alreadyScopedRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>.:#\\[])`, 'i');
   const scopedSelectors: string[] = [];
   for (const rawSelector of splitTopLevelCssSelectors(prelude)) {
-    const sel = rawSelector.trim();
+    const sel = stripCssComments(rawSelector).trim();
+    const decodedSel = stripCssComments(decodeCssBackslashEscapes(sel)).trim();
     if (
       !sel
+      || !decodedSel
       || /^[+~]/.test(sel)
+      || /^[+~]/.test(decodedSel)
       || GLOBAL_ROOT_SELECTOR_RE.test(sel)
+      || GLOBAL_ROOT_SELECTOR_RE.test(decodedSel)
       || sel === '*'
+      || decodedSel === '*'
       || hasRootSiblingEscapeCombinator(sel, scopeId)
+      || hasRootSiblingEscapeCombinator(decodedSel, scopeId)
     ) {
       continue;
     }
@@ -803,7 +812,7 @@ const sanitizeCssPartAfterDecode = (part: string): string | null => {
 };
 
 const sanitizeMermaidCssText = (cssText: string): string => {
-  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const withoutComments = stripCssComments(cssText);
   const decoded = decodeCssBackslashEscapes(withoutComments);
   if (!/@import|url\s*\(/i.test(decoded) && !DANGEROUS_CSS_PATTERN.test(decoded)) {
     return withoutComments;
@@ -811,7 +820,7 @@ const sanitizeMermaidCssText = (cssText: string): string => {
 
   const sanitizedParts: string[] = [];
   for (const part of withoutComments.split(';')) {
-    const decodedPart = decodeCssBackslashEscapes(part);
+    const decodedPart = stripCssComments(decodeCssBackslashEscapes(part));
     if (/@import/i.test(decodedPart)) {
       const strippedImport = decodedPart.replace(/@import[\s\S]*/i, '').trim();
       if (!strippedImport) {
@@ -819,13 +828,13 @@ const sanitizeMermaidCssText = (cssText: string): string => {
       }
       const nextPart = sanitizeCssPartAfterDecode(strippedImport);
       if (nextPart !== null) {
-        sanitizedParts.push(nextPart);
+        sanitizedParts.push(stripCssComments(nextPart));
       }
       continue;
     }
     const nextPart = sanitizeCssPartAfterDecode(part);
     if (nextPart !== null) {
-      sanitizedParts.push(nextPart);
+      sanitizedParts.push(stripCssComments(nextPart));
     }
   }
   return sanitizedParts.join(';');

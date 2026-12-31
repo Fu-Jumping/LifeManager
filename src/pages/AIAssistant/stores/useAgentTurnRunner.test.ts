@@ -431,4 +431,152 @@ describe('useAgentTurnRunner — TM-24 activeViewContext.selectedDate gating', (
     expect(settledAssistant?.text).toContain('超时');
     unmount();
   });
+
+  it('reuses canonical userMessageId when retrying a failed turn throws again (no duplicate user message)', async () => {
+    mocks.runAgentTurnThroughBridge.mockReset();
+    mocks.runAgentTurnThroughBridge.mockRejectedValue(new Error('服务端再次报错'));
+
+    const sessionId = 'incognito-retry-dedup-session';
+    const originalUserMsg: AIChatMessage = {
+      id: 'user-msg-orig-1',
+      sessionId,
+      role: 'user',
+      text: '帮我查今天任务',
+      createdAt: '2026-12-22T09:50:00.000Z',
+      status: 'complete',
+      blocks: [{ kind: 'text', text: '帮我查今天任务' }],
+    };
+    const originalFailedAssistantMsg: AIChatMessage = {
+      id: 'asst-msg-fail-1',
+      sessionId,
+      role: 'assistant',
+      text: '首次请求失败',
+      createdAt: '2026-12-22T09:50:05.000Z',
+      status: 'failed',
+      errorMessage: '首次请求失败',
+      blocks: [{ kind: 'warning', warnings: ['首次请求失败'] }],
+    };
+    let messages: AIChatMessage[] = [originalUserMsg, originalFailedAssistantMsg];
+    const chatSession = {
+      id: sessionId,
+      title: '重试去重测试',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-22',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'deepseek-chat',
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-22T09:50:00.000Z',
+      updatedAt: '2026-12-22T09:50:05.000Z',
+      archivedAt: null,
+    };
+
+    const sessionStoreStub = {
+      chatSession,
+      activeSession: null,
+      messages,
+      executions: [],
+      persistedExecutions: [],
+      clarifications: [],
+      composerText: '',
+      activeQuickMode: null,
+      activeChatModel: 'deepseek-chat',
+      chatRuntimeSettings: chatSession.runtimeSettings,
+      chatToolState: chatSession.toolState,
+      chatTopicKey: 'source:ai-assistant',
+      incognito: true,
+      activeEntryContext: null,
+      effectiveActiveDate: '2026-12-22',
+      getSnapshot: () => ({
+        state: {
+          activeSession: null,
+          messages,
+          executions: [],
+          persistedExecutions: [],
+          clarifications: [],
+          composerText: '',
+          activeQuickMode: null,
+          chatToolState: chatSession.toolState,
+          incognito: true,
+        },
+        chatSession,
+        activeEntryContext: null,
+        effectiveActiveDate: '2026-12-22',
+        chatTopicKey: 'source:ai-assistant',
+        chatRuntimeSettings: chatSession.runtimeSettings,
+        activeChatModel: 'deepseek-chat',
+        options: {
+          dayStartHour: 4,
+          logicalToday: '2026-12-22',
+        },
+      }),
+      setComposerText: vi.fn(),
+      clearSentComposerDraft: vi.fn(),
+      updateMessages: vi.fn((updater: (prev: AIChatMessage[]) => AIChatMessage[]) => {
+        messages = updater(messages);
+      }),
+      patchMessage: vi.fn((id: string, updater: (prev: AIChatMessage) => AIChatMessage) => {
+        messages = messages.map((m) => (m.id === id ? updater(m) : m));
+      }),
+      prependExecutions: vi.fn(),
+      applyClarifications: vi.fn(),
+      persistSessionPatch: vi.fn(async () => chatSession),
+      emitSurfaceSync: vi.fn(),
+      markSyncTriggeredThisTurn: vi.fn(),
+      runSerializedSessionWrite: vi.fn(async (_sid: string, fn: () => Promise<unknown>) => fn()),
+      isSessionDeletingOrDeleted: () => false,
+    } as unknown as AIChatSessionStore;
+
+    const approvalStoreStub = {
+      pendingRuns: [],
+      pendingApprovalDraftsByRunId: {},
+      setPendingRuns: vi.fn(),
+      upsertPendingRun: vi.fn(),
+      removePendingRun: vi.fn(),
+      clearRunConflict: vi.fn(),
+      clearRunDraft: vi.fn(),
+      enqueueUndoableActions: vi.fn(),
+      resetTransientState: vi.fn(),
+    } as unknown as AgentApprovalAndUndoStore;
+
+    const { result, unmount } = renderHook(() => useAgentTurnRunner({
+      ownerId: 'owner-retry-dedup',
+      sessionStore: sessionStoreStub,
+      approvalStore: approvalStoreStub,
+      settings: makeStubSettings(),
+      secretStatus: makeStubSecretStatus(),
+      providerPresetId: 'deepseek',
+      normalizedBaseUrl: 'https://api.deepseek.com',
+      streamingEnabled: true,
+      onWriteFeedback: vi.fn(),
+    }));
+
+    await act(async () => {
+      await result.current.sendMessage(originalUserMsg.text, {
+        replaceRetryTarget: {
+          userMessage: originalUserMsg,
+          assistantMessage: originalFailedAssistantMsg,
+        },
+      });
+    });
+
+    const userMessages = messages.filter((m) => m.role === 'user');
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0]?.id).toBe('user-msg-orig-1');
+    expect(userMessages[0]?.createdAt).toBe('2026-12-22T09:50:00.000Z');
+    const assistantMessages = messages.filter((m) => m.role === 'assistant');
+    expect(assistantMessages).toHaveLength(1);
+    expect(assistantMessages[0]?.id).toBe('asst-msg-fail-1');
+    expect(assistantMessages[0]?.status).toBe('failed');
+    unmount();
+  });
 });

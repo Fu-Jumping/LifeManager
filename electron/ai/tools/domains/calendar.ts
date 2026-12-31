@@ -726,10 +726,25 @@ export const createCalendarWriteTools = (
         };
       }
 
+      const willBeCurrent = args.isCurrent !== undefined
+        ? args.isCurrent === true
+        : (existing ? existing.isCurrent : true);
+      const versionRefs: Array<{ collection: 'semesters'; entityId: string }> = [];
+      if (existing) {
+        versionRefs.push({ collection: 'semesters', entityId: existing.id });
+      }
+      if (willBeCurrent) {
+        for (const item of semesters) {
+          if (!item.deletedAt && item.isCurrent && item.id !== existing?.id) {
+            versionRefs.push({ collection: 'semesters', entityId: item.id });
+          }
+        }
+      }
+
       return {
         ok: true,
         plan: {
-          versionRefs: existing ? [{ collection: 'semesters' as const, entityId: existing.id }] : [],
+          versionRefs,
           targetCount: 1,
           label: existing ? '更新学期' : '新建学期',
           summary: `${existing ? '更新' : '创建'}学期「${args.name as string}」`,
@@ -738,6 +753,7 @@ export const createCalendarWriteTools = (
             const liveExisting = existing
               ? list.find((s) => s.id === existing.id && !s.deletedAt)
               : undefined;
+            const liveExistingSnapshot = liveExisting ? structuredClone(liveExisting) : undefined;
             const isCurrent = args.isCurrent !== undefined
               ? args.isCurrent === true
               : (liveExisting ? liveExisting.isCurrent : true);
@@ -754,8 +770,8 @@ export const createCalendarWriteTools = (
             };
 
             const previousSemesters: Semester[] = [];
-            if (liveExisting) {
-              previousSemesters.push(structuredClone(liveExisting));
+            if (liveExistingSnapshot) {
+              previousSemesters.push(liveExistingSnapshot);
             }
             const nextSemesters = list.map((item) => {
               if (item.id === targetId) {
@@ -775,13 +791,13 @@ export const createCalendarWriteTools = (
             return {
               changedKeys: ['semesters'],
               data: { semester },
-              summary: `已${existing ? '更新' : '创建'}学期「${semester.name}」`,
+              summary: `已${liveExistingSnapshot ? '更新' : '创建'}学期「${semester.name}」`,
               undoToken: serializeTypedUndoToken(
-                existing
+                liveExistingSnapshot
                   ? {
                       kind: 'snapshot-restore',
                       domain: 'semesters',
-                      previousSnapshot: existing,
+                      previousSnapshot: liveExistingSnapshot,
                       previousSemesters,
                     }
                   : {

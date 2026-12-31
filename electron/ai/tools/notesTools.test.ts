@@ -813,7 +813,9 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       expect(data.trashMethod).toBe('controlled_trash');
       expect(data.deletedNotePaths).toEqual(['archive/sub/beta.md']);
       expect(data.previousMetaDocs).toHaveProperty('archive/sub/beta.md');
-      expect(await fs.readFile(data.trashPath, 'utf8')).toBe('# Alpha\n初版内容');
+      expect(path.isAbsolute(data.trashPath)).toBe(false);
+      expect(data.trashPath).toMatch(/^\.lifemanager\/trash\/[^/]+\/archive\/sub\/beta\.md$/);
+      expect(await fs.readFile(path.join(rootDir, data.trashPath), 'utf8')).toBe('# Alpha\n初版内容');
     }
     await expect(fs.access(path.join(rootDir, 'archive', 'sub', 'beta.md'))).rejects.toThrow();
     expect(ftsRepo.searchNotes({ query: '初版内容' })).toEqual([]);

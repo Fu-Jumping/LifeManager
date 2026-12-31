@@ -888,7 +888,7 @@ export const createFocusControlTools = (
           initialTimeSeconds: { type: 'number' },
           remainingSeconds: { type: 'number' },
           selection: {
-            type: 'object',
+            type: ['object', 'null'],
             description: '绑定目标：{ type: "task"|"habit"|"custom", taskId?, habitId?, label }（传 null 清空）',
           },
         },

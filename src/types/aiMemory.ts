@@ -177,6 +177,8 @@ export interface MemoryConsolidationResult {
   archivedByDecay: number;
   skippedExcluded: number;
   ranAt: string;
+  skipped?: boolean;
+  reason?: 'busy' | 'unavailable' | 'error';
 }
 
 export interface ProfileFieldMutationResult {

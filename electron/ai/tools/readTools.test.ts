@@ -2264,7 +2264,7 @@ describe('readTools', () => {
     }
   });
 
-  it('excludes soft-deleted archived habits, filters deleted-semester courses without dateRange, respects exact-vs-whole-day course exceptions, and matches interval overlap in fallback fulltext search', async () => {
+  it('returns real archived habits (archived+deletedAt) while excluding non-archived soft-deleted habits, filters deleted-semester courses without dateRange, respects exact-vs-whole-day course exceptions, and matches interval overlap in fallback fulltext search', async () => {
     const db = buildSampleSnapshot();
     db.habits = [
       {
@@ -2281,7 +2281,7 @@ describe('readTools', () => {
       },
       {
         id: 'hab-arch-deleted',
-        title: '已彻底软删的归档习惯',
+        title: '真实归档习惯（archiveHabit / habit.archive）',
         type: 'boolean',
         goal: 1,
         unit: '次',
@@ -2290,6 +2290,18 @@ describe('readTools', () => {
         createdAt: '2026-09-01T00:00:00.000Z',
         updatedAt: '2026-10-02T00:00:00.000Z',
         deletedAt: '2026-10-02T00:00:00.000Z',
+      },
+      {
+        id: 'hab-plain-deleted',
+        title: '未归档但已软删的习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-10-03T00:00:00.000Z',
+        deletedAt: '2026-10-03T00:00:00.000Z',
       },
     ];
     db.semesters = [
@@ -2416,7 +2428,7 @@ describe('readTools', () => {
     expect(archivedHabits.kind).toBe('ok');
     if (archivedHabits.kind === 'ok') {
       const ids = (archivedHabits.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
-      expect(ids).toEqual(['hab-arch-live']);
+      expect(ids).toEqual(['hab-arch-deleted', 'hab-arch-live']);
     }
 
     const coursesNoRange = await bus.executeToolCall(
@@ -2462,6 +2474,60 @@ describe('readTools', () => {
       expect(recordKeys).toContain('task:task-span-interval');
       expect(recordKeys).toContain('weeklyReview:wr-span-1');
       expect(recordKeys).toContain('reflectionLetter:rl-span-1');
+    }
+  });
+
+  it('excludes user-deleted (archivedAt) conversations from chat.search_history results', async () => {
+    const db = buildSampleSnapshot();
+    db.aiChatSessions = [
+      {
+        id: 'sess-active',
+        title: '活跃复盘会话',
+        source: 'drawer',
+        createdAt: '2026-10-17T08:00:00.000Z',
+        updatedAt: '2026-10-17T09:00:00.000Z',
+        archivedAt: null,
+      },
+      {
+        id: 'sess-deleted',
+        title: '用户已删除会话',
+        source: 'drawer',
+        createdAt: '2026-10-16T08:00:00.000Z',
+        updatedAt: '2026-10-16T09:00:00.000Z',
+        archivedAt: '2026-10-16T10:00:00.000Z',
+      },
+    ];
+    db.aiChatMessages = [
+      {
+        id: 'msg-active-1',
+        sessionId: 'sess-active',
+        role: 'user',
+        createdAt: '2026-10-17T08:10:00.000Z',
+        status: 'complete',
+        text: '复盘下量子力学笔记进度',
+        blocks: [{ kind: 'text', text: '复盘下量子力学笔记进度' }],
+      },
+      {
+        id: 'msg-deleted-1',
+        sessionId: 'sess-deleted',
+        role: 'user',
+        createdAt: '2026-10-16T08:10:00.000Z',
+        status: 'complete',
+        text: '量子力学私密草稿',
+        blocks: [{ kind: 'text', text: '量子力学私密草稿' }],
+      },
+    ];
+
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => db, ftsRepo: null }));
+    const res = await bus.executeToolCall(
+      { id: 'chat-search-archived', name: 'chat.search_history', args: { query: '量子力学' } },
+      makeContext({ sessionId: 'sess-other' }),
+    );
+    expect(res.kind).toBe('ok');
+    if (res.kind === 'ok') {
+      const items = (res.data as { items: Array<{ id: string; sessionId: string }> }).items;
+      expect(items.map((h) => h.id)).toEqual(['msg-active-1']);
+      expect(items.map((h) => h.sessionId)).toEqual(['sess-active']);
     }
   });
 });

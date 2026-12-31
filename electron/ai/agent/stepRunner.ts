@@ -923,6 +923,15 @@ export const executeAgentSteps = async (
     }
 
     const normalizedToolCalls = normalizeBatchToolCalls(stepResult.toolCalls, state.toolTrace, step);
+    if (
+      isLengthTruncatedFinishReason(stepResult.finishReason)
+      && normalizedToolCalls.some((call) => Boolean(call.parseError))
+    ) {
+      state.stepMaxTokensOverride = Math.max(
+        state.stepMaxTokensOverride ?? 0,
+        THINKING_AGENT_STEP_MAX_TOKENS,
+      );
+    }
     const assistantMessage: Extract<AgentMessage, { role: 'assistant' }> = {
       role: 'assistant',
       content: stepResult.text,

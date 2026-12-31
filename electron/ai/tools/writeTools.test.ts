@@ -6,6 +6,7 @@ import { migrateLegacyTaskLogsToRecords } from '../../../src/services/progressRe
 import { resolveTasksForDateRange } from '../../../src/services/recurringTasks';
 import { mergeSettings } from '../../../src/shared/settings';
 import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
+import { executeAgentUndoToken } from './agentUndo';
 import { createWriteTools } from './writeTools';
 
 const NOW_ISO = '2026-12-11T10:00:00.000Z';
@@ -4252,6 +4253,200 @@ describe('writeTools', () => {
       );
       expect(courseRes.kind).toBe('ok');
       expect(liveDb.courses?.find((c) => c.id === 'course-old-sem')?.schedule[0]?.endWeek).toBe(20);
+    });
+
+    it('Round 4: covers water.setAmount overwrite/new-day undo parity, reflectionLetter local-read privacy guard, semester.upsert demoted-current OCC, and focusLog schema parity', async () => {
+      const liveDb = createSeedSnapshot();
+      liveDb.waterRecords = [
+        {
+          id: 'water-2026-12-11',
+          date: '2026-12-11',
+          amount: 500,
+          goal: 2000,
+          goalUpdatedAt: '2026-12-11T09:00:00.000Z',
+          intakes: [
+            {
+              intakeId: 'intake-existing',
+              amount: 500,
+              time: '09:00',
+              createdAt: '2026-12-11T09:00:00.000Z',
+              updatedAt: '2026-12-11T09:00:00.000Z',
+            },
+          ],
+          createdAt: '2026-12-11T09:00:00.000Z',
+          updatedAt: '2026-12-11T09:00:00.000Z',
+        },
+      ];
+      liveDb.semesters = [
+        {
+          id: 'sem-cur',
+          name: '2026秋季',
+          startDate: '2026-09-01',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '2026-09-01T00:00:00.000Z',
+          updatedAt: '2026-09-01T00:00:00.000Z',
+        },
+        {
+          id: 'sem-other',
+          name: '2027春季',
+          startDate: '2027-02-20',
+          totalWeeks: 16,
+          isCurrent: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+
+      const mutateDB = async <T,>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => {
+        const draft = structuredClone(liveDb);
+        const { result } = mutator(draft);
+        Object.assign(liveDb, draft);
+        return result;
+      };
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+      });
+      const findTool = (name: string) => tools.find((t) => t.definition.name === name)!;
+
+      // 1. focusLog.create schema omits scope while focusLog.replace retains scope
+      const createProps = (findTool('focusLog.create').definition.parameters.properties ?? {}) as Record<string, unknown>;
+      const replaceProps = (findTool('focusLog.replace').definition.parameters.properties ?? {}) as Record<string, unknown>;
+      expect(createProps).not.toHaveProperty('scope');
+      expect(replaceProps).toHaveProperty('scope');
+
+      // 2. water.setAmount overwriting an existing intakeId requires approval and restores original amount/time on undo
+      const unapprovedOverwrite = await findTool('water.setAmount').execute(
+        { date: '2026-12-11', intakeId: 'intake-existing', amount: 800, time: '10:30' },
+        {
+          runId: 'run-r4-water',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '改一下那次饮水记录',
+          autoLowRiskWrites: true,
+          currentToolCallId: 'call-water-ow',
+        },
+      );
+      expect(unapprovedOverwrite.kind).toBe('needs_approval');
+      if (unapprovedOverwrite.kind === 'needs_approval') {
+        expect(unapprovedOverwrite.draft.expectedVersions).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ collection: 'waterRecords', entityId: 'water-2026-12-11', date: '2026-12-11' }),
+          ]),
+        );
+      }
+
+      const approvedOverwrite = await findTool('water.setAmount').execute(
+        { date: '2026-12-11', intakeId: 'intake-existing', amount: 800, time: '10:30' },
+        {
+          runId: 'run-r4-water',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '改一下那次饮水记录',
+          autoLowRiskWrites: true,
+          bypassHitlWithSnapshot: true,
+          currentToolCallId: 'call-water-ow-ok',
+        },
+      );
+      expect(approvedOverwrite.kind).toBe('ok');
+      expect(liveDb.waterRecords?.[0]?.intakes).toHaveLength(1);
+      expect(liveDb.waterRecords?.[0]?.amount).toBe(800);
+      expect(liveDb.waterRecords?.[0]?.intakes?.[0]?.amount).toBe(800);
+      if (approvedOverwrite.kind === 'ok') {
+        expect(approvedOverwrite.undoToken).toBeTruthy();
+        const undoRes = await executeAgentUndoToken(
+          { undoToken: approvedOverwrite.undoToken! },
+          { mutateDB, now: () => '2026-12-11T10:05:00.000Z' },
+        );
+        expect(undoRes.ok).toBe(true);
+        expect(liveDb.waterRecords?.[0]?.amount).toBe(500);
+        expect(liveDb.waterRecords?.[0]?.intakes?.[0]).toMatchObject({
+          intakeId: 'intake-existing',
+          amount: 500,
+          time: '09:00',
+        });
+      }
+
+      // 3. water.setAmount on a brand-new day removes the created DailyWater record cleanly on undo (no orphan)
+      const newDayRes = await findTool('water.setAmount').execute(
+        { date: '2026-12-12', amount: 300, time: '08:00' },
+        {
+          runId: 'run-r4-water',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '明天早上喝水 300ml',
+          autoLowRiskWrites: true,
+          currentToolCallId: 'call-water-newday',
+        },
+      );
+      expect(newDayRes.kind).toBe('ok');
+      expect(liveDb.waterRecords?.some((w) => w.date === '2026-12-12')).toBe(true);
+      if (newDayRes.kind === 'ok') {
+        const undoNewDay = await executeAgentUndoToken(
+          { undoToken: newDayRes.undoToken! },
+          { mutateDB, now: () => '2026-12-11T10:06:00.000Z' },
+        );
+        expect(undoNewDay.ok).toBe(true);
+        expect(liveDb.waterRecords?.some((w) => w.date === '2026-12-12' && !w.deletedAt)).toBe(false);
+      }
+
+      // 4. reflectionLetter.generate_or_save (auto-generate mode) enforces allowLocalRecordsRead & outboundPolicy='local-only'
+      liveDb.settings = mergeSettings({ ai: { allowLocalRecordsRead: false } });
+      const blockedNoRead = await findTool('reflectionLetter.generate_or_save').execute(
+        { weekStart: '2026-12-07' },
+        {
+          runId: 'run-r4-letter',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '生成本周回顾信',
+          autoLowRiskWrites: true,
+          bypassHitlWithSnapshot: true,
+          currentToolCallId: 'call-letter-1',
+        },
+      );
+      expect(blockedNoRead).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+      liveDb.settings = mergeSettings({ ai: { allowLocalRecordsRead: true, outboundPolicy: 'local-only' } });
+      const blockedLocalOnly = await findTool('reflectionLetter.generate_or_save').execute(
+        { weekStart: '2026-12-07' },
+        {
+          runId: 'run-r4-letter',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '生成本周回顾信',
+          autoLowRiskWrites: true,
+          bypassHitlWithSnapshot: true,
+          currentToolCallId: 'call-letter-2',
+        },
+      );
+      expect(blockedLocalOnly).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+      // 5. semester.upsert promoting an existing semester captures demoted active semester in expectedVersions
+      liveDb.settings = mergeSettings({});
+      const promotePending = await findTool('semester.upsert').execute(
+        { semesterId: 'sem-other', name: '2027春季', startDate: '2027-02-20', totalWeeks: 16, isCurrent: true },
+        {
+          runId: 'run-r4-sem',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '把2027春季设为当前学期',
+          autoLowRiskWrites: false,
+          currentToolCallId: 'call-sem-1',
+        },
+      );
+      expect(promotePending.kind).toBe('needs_approval');
+      if (promotePending.kind === 'needs_approval') {
+        expect(promotePending.draft.expectedVersions).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ collection: 'semesters', entityId: 'sem-other' }),
+            expect.objectContaining({ collection: 'semesters', entityId: 'sem-cur' }),
+          ]),
+        );
+      }
     });
   });
 });

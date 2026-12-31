@@ -1491,4 +1491,77 @@ describe('memoryTools', () => {
       expect(res, call.name).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
     }
   });
+
+  it('redacts local journals and weeklyReviews in memory.consolidate when local-records read is disabled or outboundPolicy is local-only', async () => {
+    const { memoryRepo } = createHarness();
+    const seenSnapshots: DBData[] = [];
+    let activeSnapshot = {
+      tasks: [],
+      journals: {
+        '2026-12-10': { date: '2026-12-10', lifeLog: '私密日记正文' },
+      },
+      weeklyReviews: [
+        {
+          id: 'wr-secret-1',
+          startDate: '2026-12-07',
+          endDate: '2026-12-13',
+          content: '私密周复盘内容',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+      settings: {
+        ai: {
+          allowLocalRecordsRead: false,
+          outboundPolicy: 'standard',
+        },
+      },
+    } as unknown as DBData;
+
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        getSnapshot: () => activeSnapshot,
+        consolidateMemories: (input) => {
+          seenSnapshots.push(input.dbData);
+          return {
+            scannedJournals: Object.keys(input.dbData.journals ?? {}).length,
+            scannedReviews: (input.dbData.weeklyReviews ?? []).length,
+            extractedFacts: 0,
+            promotedSemantic: 0,
+            proposedProfileUpdates: 0,
+            archivedByDecay: 0,
+            skippedExcluded: 0,
+            ranAt: NOW_ISO,
+          };
+        },
+      }),
+    );
+
+    const resNoRead = await bus.executeToolCall(
+      { id: 'cons-no-read', name: 'memory.consolidate', args: {} },
+      makeContext(),
+    );
+    expect(resNoRead.kind).toBe('ok');
+    expect(seenSnapshots[0]?.journals).toEqual({});
+    expect(seenSnapshots[0]?.weeklyReviews).toEqual([]);
+
+    activeSnapshot = {
+      ...activeSnapshot,
+      settings: {
+        ...activeSnapshot.settings,
+        ai: {
+          allowLocalRecordsRead: true,
+          outboundPolicy: 'local-only',
+        },
+      },
+    } as unknown as DBData;
+    const resLocalOnly = await bus.executeToolCall(
+      { id: 'cons-local-only', name: 'memory.consolidate', args: {} },
+      makeContext(),
+    );
+    expect(resLocalOnly.kind).toBe('ok');
+    expect(seenSnapshots[1]?.journals).toEqual({});
+    expect(seenSnapshots[1]?.weeklyReviews).toEqual([]);
+  });
 });

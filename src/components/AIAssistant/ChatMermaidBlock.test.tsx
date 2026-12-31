@@ -620,4 +620,35 @@ describe('ChatMermaidBlock', () => {
     expect(styleText).not.toContain('display: none');
     expect(styleText).not.toContain('visibility: hidden');
   });
+
+  it('strips CSS comments and backslash-escaped comment/root/combinator bypasses before scoping selectors', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="m5">',
+        '<style>',
+        '/*x*/ + div { display: none; }',
+        '/*x*/ ~ body { opacity: 0; }',
+        '/*x*/ body { background: red; }',
+        '\\2f\\2a x\\2a\\2f + div { filter: url(#a); visibility: hidden; }',
+        '\\62 ody { color: purple; }',
+        '.node-ok { fill: #123456; }',
+        '</style>',
+        '<rect class="node-ok" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+    });
+    render(<ChatMermaidBlock source={'graph TD\nA-->E'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const styleText = document.querySelector('.aiwb-mermaid__canvas style')?.textContent ?? '';
+    expect(styleText).toContain('#m5 .node-ok');
+    expect(styleText).toContain('fill: #123456');
+    expect(styleText).not.toContain('display: none');
+    expect(styleText).not.toContain('opacity: 0');
+    expect(styleText).not.toContain('background: red');
+    expect(styleText).not.toContain('visibility: hidden');
+    expect(styleText).not.toContain('color: purple');
+    expect(styleText).not.toMatch(/#m5\s*[+~]/);
+  });
 });

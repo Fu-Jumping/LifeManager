@@ -785,6 +785,7 @@ export const postJsonWithStreamSupport = async (
 ): Promise<{
   response: Response;
   timeout: StreamTimeoutController | null;
+  requestSignal?: AbortSignal;
   totalDeadlineSignal?: AbortSignal;
   disposeSignal: () => void;
 }> => {
@@ -808,7 +809,7 @@ export const postJsonWithStreamSupport = async (
         redirectMessage,
         options,
       );
-      return { response, timeout: null, disposeSignal: linked.dispose };
+      return { response, timeout: null, requestSignal: linked.signal, disposeSignal: linked.dispose };
     } catch (error) {
       linked.dispose();
       throw error;
@@ -843,7 +844,13 @@ export const postJsonWithStreamSupport = async (
       redirectMessage,
       options,
     );
-    return { response, timeout, totalDeadlineSignal, disposeSignal: disposeAll };
+    return {
+      response,
+      timeout,
+      requestSignal: linked.signal,
+      totalDeadlineSignal,
+      disposeSignal: disposeAll,
+    };
   } catch (error) {
     disposeAll();
     timeout.dispose();
@@ -1278,8 +1285,9 @@ export const readAgentStepNonStreamingBody = async (
   surface: AIValidationSurface,
   externalSignal?: AbortSignal,
   apiKey?: string | null,
+  signal?: AbortSignal,
 ): Promise<AgentStepParsedResult> => {
-  const text = await readBoundedBody(response, externalSignal);
+  const text = await readBoundedBody(response, externalSignal, MAX_PROVIDER_RESPONSE_BYTES, signal);
   try {
     return surface === 'responses'
       ? parseResponsesAgentStep(text)

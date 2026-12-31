@@ -2150,4 +2150,146 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       signal: errorCancelController.signal,
     })).rejects.toBeInstanceOf(ProviderRunCancelledError);
   });
+
+  it('enforces timeoutMs and external cancel on stalled error/non-streaming bodies across validateConnection, parseInput, runChat, and runAgentStep', async () => {
+    const stalledStream = () =>
+      new ReadableStream<Uint8Array>({
+        start() {
+          // Never emits or closes after response headers arrive.
+        },
+      });
+    const makeStalledProvider = (status: number) =>
+      createOpenAICompatibleProvider({
+        fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch,
+      });
+
+    const errProvider = makeStalledProvider(502);
+    const okNonStreamProvider = makeStalledProvider(200);
+    const baseCfg = {
+      providerPreset: 'deepseek' as const,
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+    };
+
+    const runWithCancel = async (fn: (signal: AbortSignal) => Promise<unknown>) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 20);
+      await expect(fn(controller.signal)).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    };
+
+    // 1. validateConnection stalled 502 error body
+    await expect(errProvider.validateConnection({ ...baseCfg, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.validateConnection({ ...baseCfg, timeoutMs: 10_000, signal }));
+
+    // 2. parseInput stalled 502 & stalled non-streaming 200
+    const parseBase = { ...baseCfg, systemPrompt: 'sys', userPrompt: 'hi', schemaName: 'test', schema: {} };
+    await expect(errProvider.parseInput({ ...parseBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.parseInput({ ...parseBase, timeoutMs: 10_000, signal }));
+    await expect(okNonStreamProvider.parseInput({ ...parseBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => okNonStreamProvider.parseInput({ ...parseBase, timeoutMs: 10_000, signal }));
+
+    // 3. runChat stalled 502 & stalled non-streaming 200
+    const chatBase = { ...baseCfg, systemPrompt: 'sys', messages: [{ role: 'user' as const, content: 'hi' }] };
+    await expect(errProvider.runChat({ ...chatBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.runChat({ ...chatBase, timeoutMs: 10_000, signal }));
+    await expect(okNonStreamProvider.runChat({ ...chatBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => okNonStreamProvider.runChat({ ...chatBase, timeoutMs: 10_000, signal }));
+
+    // 4. runAgentStep stalled 502 & stalled non-streaming 200
+    const stepBase = {
+      ...baseCfg,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user' as const, content: 'hi' }],
+      tools: [],
+    };
+    await expect(errProvider.runAgentStep({ ...stepBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => errProvider.runAgentStep({ ...stepBase, timeoutMs: 10_000, signal }));
+    await expect(okNonStreamProvider.runAgentStep({ ...stepBase, timeoutMs: 30 })).rejects.toThrow('timeout');
+    await runWithCancel((signal) => okNonStreamProvider.runAgentStep({ ...stepBase, timeoutMs: 10_000, signal }));
+  });
+
+  it('sanitizes truncated/malformed historical tool call arguments into valid JSON for both Chat Completions and Responses repair turns', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      return createJsonResponse(200, {
+        choices: [{ message: { role: 'assistant', content: '已修复并继续' }, finish_reason: 'stop' }],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const historyMessages = [
+      { role: 'user' as const, content: '帮我写笔记' },
+      {
+        role: 'assistant' as const,
+        content: '',
+        toolCalls: [
+          {
+            id: 'call_trunc_1',
+            name: 'notes.create_note',
+            argumentsRaw: '{"relativePath":"a.md","content":"半截内容',
+          },
+          {
+            id: 'call_empty_2',
+            name: 'records.query',
+            argumentsRaw: '',
+          },
+        ],
+      },
+      { role: 'tool' as const, toolCallId: 'call_trunc_1', toolName: 'notes.create_note', content: '{"error":"parse_error"}' },
+      { role: 'tool' as const, toolCallId: 'call_empty_2', toolName: 'records.query', content: '{"error":"parse_error"}' },
+    ];
+
+    // Chat Completions surface (deepseek)
+    await provider.runAgentStep({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      systemPrompt: 'sys',
+      messages: historyMessages,
+      tools: [],
+      timeoutMs: 10_000,
+    });
+
+    const chatAssistantMsg = (capturedBodies[0]?.messages as Array<{ role: string; tool_calls?: Array<{ function?: { arguments?: string } }> }>)
+      .find((m) => m.role === 'assistant');
+    const chatArg1 = chatAssistantMsg?.tool_calls?.[0]?.function?.arguments ?? '';
+    const chatArg2 = chatAssistantMsg?.tool_calls?.[1]?.function?.arguments ?? '';
+    expect(() => JSON.parse(chatArg1)).not.toThrow();
+    expect(JSON.parse(chatArg1)).toMatchObject({ _malformedArguments: '{"relativePath":"a.md","content":"半截内容' });
+    expect(JSON.parse(chatArg2)).toEqual({});
+
+    // Responses API surface (openai)
+    const responsesFetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      return createJsonResponse(200, {
+        status: 'completed',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: '已修复' }] }],
+      });
+    });
+    const openaiProvider = createOpenAICompatibleProvider({ fetchImpl: responsesFetchMock as typeof fetch });
+    await openaiProvider.runAgentStep({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-oa',
+      systemPrompt: 'sys',
+      messages: historyMessages,
+      tools: [],
+      timeoutMs: 10_000,
+    });
+    const respInput = (capturedBodies[1]?.input as Array<{ type?: string; arguments?: string }> ?? [])
+      .filter((item) => item.type === 'function_call');
+    expect(respInput).toHaveLength(2);
+    expect(() => JSON.parse(respInput[0]?.arguments ?? '')).not.toThrow();
+    expect(JSON.parse(respInput[0]?.arguments ?? '')).toMatchObject({
+      _malformedArguments: '{"relativePath":"a.md","content":"半截内容',
+    });
+    expect(JSON.parse(respInput[1]?.arguments ?? '')).toEqual({});
+  });
 });

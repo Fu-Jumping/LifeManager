@@ -185,10 +185,10 @@ export const hasForbiddenIdentityArgModification = (
   draft: AgentPendingActionDraft,
   modifiedArgs: Record<string, unknown> | undefined,
 ): boolean => {
-  if (!modifiedArgs || typeof modifiedArgs !== 'object' || Array.isArray(modifiedArgs)) {
+  if (modifiedArgs === undefined) {
     return false;
   }
-  if (!isPlainJsonSerializable(modifiedArgs)) {
+  if (!isPlainObject(modifiedArgs) || !isPlainJsonSerializable(modifiedArgs)) {
     return true;
   }
   const orig = draft.args ?? {};

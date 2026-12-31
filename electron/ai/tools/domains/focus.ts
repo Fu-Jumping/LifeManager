@@ -46,7 +46,6 @@ export const createFocusWriteTools = (
       habitId: { type: ['string', 'null'] },
       isConcurrent: { type: 'boolean' },
       allowCrossMidnight: { type: 'boolean' },
-      scope: { type: 'string', enum: ['session', 'slice'] },
     }),
     validateArgs: (args) => {
       const startTime = normalizeClockTime(args.startTime);

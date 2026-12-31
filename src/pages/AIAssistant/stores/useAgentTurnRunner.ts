@@ -1861,6 +1861,8 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           text,
           'AI 助手配置尚未加载完成，请稍候重试。',
           assistantMessageId,
+          canonicalUserId,
+          userCreatedAt,
         );
         const taggedFailed = (quickModeSnapshot || attachedRefsSnapshot)
           ? {
@@ -1976,6 +1978,8 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           text,
           toUserFriendlyErrorMessage(error, '回复生成失败，请重试。'),
           assistantMessageId,
+          canonicalUserId,
+          userCreatedAt,
         );
         const taggedFailed = (quickModeSnapshot || attachedRefsSnapshot)
           ? {
