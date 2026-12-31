@@ -947,4 +947,103 @@ describe('FocusFloatingWindowApp', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
     expect(screen.queryByTestId('focus-floating-clock-jump-notice')).not.toBeInTheDocument();
   });
+
+  it('ignores stale initial settings and display-settings fetches after newer live broadcasts arrive', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-06T14:05:09'));
+
+    let resolveInitialSettings!: (value: ReturnType<typeof mergeSettings>) => void;
+    readSettingsSnapshotMock.mockImplementationOnce(
+      () => new Promise<ReturnType<typeof mergeSettings>>((resolve) => {
+        resolveInitialSettings = resolve;
+      }),
+    );
+
+    let resolveInitialFloatingDisplay!: (value: FocusFloatingDisplaySettings) => void;
+    const focusSession = createFocusSessionElectronApiMock(
+      createFocusSessionSnapshot({
+        status: 'running',
+        selection: { type: 'custom', label: '竞态测试' },
+        hasStarted: true,
+        isActive: true,
+        displayTime: '05:09',
+        statusLabel: '专注中',
+        modeStatusLabel: '正计时 · 专注中',
+      }),
+    );
+    const dbUpdatedListeners = new Set<(payload: { key: string; value: unknown }) => void>();
+    const floatingDisplayListeners = new Set<(settings: FocusFloatingDisplaySettings) => void>();
+
+    Object.assign(focusSession.api, {
+      dbSubscribeUpdated: vi.fn((callback: (payload: { key: string; value: unknown }) => void) => {
+        dbUpdatedListeners.add(callback);
+        return () => dbUpdatedListeners.delete(callback);
+      }),
+      focusFloatingGetDisplaySettings: vi.fn(
+        () => new Promise<FocusFloatingDisplaySettings>((resolve) => {
+          resolveInitialFloatingDisplay = resolve;
+        }),
+      ),
+      focusFloatingSubscribeDisplaySettings: vi.fn((callback: (settings: FocusFloatingDisplaySettings) => void) => {
+        floatingDisplayListeners.add(callback);
+        return () => floatingDisplayListeners.delete(callback);
+      }),
+    });
+    (window as { electronAPI?: unknown }).electronAPI = focusSession.api;
+
+    render(<FocusFloatingWindowApp />);
+
+    // 实时广播先于初始拉取返回
+    await act(async () => {
+      dbUpdatedListeners.forEach((listener) =>
+        listener({
+          key: 'settings',
+          value: mergeSettings({
+            focus: {
+              display: {
+                clockMode: 'clock',
+                clockHourCycle: '24h',
+                showClockSeconds: false,
+              },
+            },
+          }),
+        }),
+      );
+      floatingDisplayListeners.forEach((listener) =>
+        listener({
+          layoutPreset: 'bar',
+          showTargetName: false,
+          width: 320,
+          height: 72,
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('14:05')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-floating-window')).toHaveAttribute('data-layout-preset', 'bar');
+
+    // 陈旧的初始拉取稍后返回，不得覆盖实时广播结果
+    await act(async () => {
+      resolveInitialSettings(mergeSettings({
+        focus: {
+          display: {
+            clockMode: 'timer',
+          },
+        },
+      }));
+      resolveInitialFloatingDisplay({
+        layoutPreset: 'standard',
+        showTargetName: true,
+        width: 260,
+        height: 128,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('14:05')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-floating-window')).toHaveAttribute('data-layout-preset', 'bar');
+    expect(screen.queryByTestId('focus-floating-target-text')).not.toBeInTheDocument();
+  });
 });

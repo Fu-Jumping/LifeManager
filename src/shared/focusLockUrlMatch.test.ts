@@ -128,6 +128,14 @@ describe('focusLockUrlMatch', () => {
     expect(doesUrlMatchSiteRule('https://example.com:8443/app', 'example.com:8443')).toBe(true);
     expect(doesUrlMatchSiteRule('https://example.com/app', 'example.com:8443')).toBe(false);
 
+    // Explicit :443 port must remain pinned to port 443 instead of matching HTTP or arbitrary ports
+    expect(parseSitePattern('example.com:443')).toMatchObject({ host: 'example.com', port: '443' });
+    expect(doesUrlMatchSiteRule('https://example.com/app', 'example.com:443')).toBe(true);
+    expect(doesUrlMatchSiteRule('http://example.com/app', 'example.com:443')).toBe(false);
+    expect(doesUrlMatchSiteRule('http://example.com:8080/app', 'example.com:443')).toBe(false);
+    expect(parseSitePattern('example.com:0')).toBeNull();
+    expect(parseSitePattern('example.com:99999')).toBeNull();
+
     expect(parseSitePattern('evil.com|other.com')).toBeNull();
     expect(parseSitePattern('evil.com/*')).toBeNull();
     expect(parseSitePattern('evil.com^test')).toBeNull();

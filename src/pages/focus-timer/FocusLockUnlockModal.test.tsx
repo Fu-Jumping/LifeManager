@@ -404,4 +404,51 @@ describe('FocusLockUnlockModal', () => {
       challengeId: 'ch-delayed',
     }));
   });
+
+  it('retains pointer capture on hold button after pointerDown and releases it on pointerUp', async () => {
+    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 5 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    const holdBtn = screen.getByTestId('focus-unlock-hold-btn') as HTMLButtonElement;
+    const capturedIds = new Set<number>();
+    const setPointerCapture = vi.fn((id: number) => {
+      capturedIds.add(id);
+    });
+    const hasPointerCapture = vi.fn((id: number) => capturedIds.has(id));
+    const releasePointerCapture = vi.fn((id: number) => {
+      capturedIds.delete(id);
+    });
+    Object.defineProperty(holdBtn, 'setPointerCapture', { configurable: true, value: setPointerCapture });
+    Object.defineProperty(holdBtn, 'hasPointerCapture', { configurable: true, value: hasPointerCapture });
+    Object.defineProperty(holdBtn, 'releasePointerCapture', { configurable: true, value: releasePointerCapture });
+
+    await act(async () => {
+      fireEvent.pointerDown(holdBtn, { button: 0, pointerId: 7 });
+      await Promise.resolve();
+    });
+
+    // pointerDown 后指针捕获必须保持生效，不得被 beginHoldSequence 内的 clearHoldTimer 立即释放
+    expect(setPointerCapture).toHaveBeenCalledWith(7);
+    expect(releasePointerCapture).not.toHaveBeenCalled();
+    expect(capturedIds.has(7)).toBe(true);
+
+    await act(async () => {
+      fireEvent.pointerUp(holdBtn, { pointerId: 7 });
+      await Promise.resolve();
+    });
+
+    expect(releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(capturedIds.has(7)).toBe(false);
+  });
 });

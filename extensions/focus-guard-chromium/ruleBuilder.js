@@ -13,8 +13,16 @@ const SITE_PATTERN_ILLEGAL_RE = /[|^*\s]/;
 const ASCII_PRINTABLE_RE = /^[\x21-\x7E]+$/;
 const DNR_RESERVED_RE = /[|^*]/;
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-const PORT_SUFFIX_RE = /^:\d{1,5}$/;
+const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
 const LOCAL_ALLOW_FILTERS = ['||127.0.0.1^', '||localhost^', '||[::1]^'];
+
+const isValidPortSuffix = (portSuffix) => {
+  if (!portSuffix) return true;
+  const match = PORT_SUFFIX_RE.exec(portSuffix);
+  if (!match) return false;
+  const portNum = Number(match[1]);
+  return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
+};
 
 const hasControlChar = (value) => {
   for (let i = 0; i < value.length; i += 1) {
@@ -44,7 +52,7 @@ const splitHostAndPort = (rawHost) => {
     if (closeIdx === -1) return null;
     const hostname = rawHost.slice(0, closeIdx + 1);
     const portSuffix = rawHost.slice(closeIdx + 1);
-    if (portSuffix && !PORT_SUFFIX_RE.test(portSuffix)) return null;
+    if (!isValidPortSuffix(portSuffix)) return null;
     return { hostname, portSuffix };
   }
   const colonIdx = rawHost.indexOf(':');
@@ -56,7 +64,7 @@ const splitHostAndPort = (rawHost) => {
   }
   const hostname = rawHost.slice(0, colonIdx);
   const portSuffix = rawHost.slice(colonIdx);
-  if (!PORT_SUFFIX_RE.test(portSuffix)) return null;
+  if (!isValidPortSuffix(portSuffix)) return null;
   return { hostname, portSuffix };
 };
 
@@ -117,6 +125,20 @@ const preprocessRawPattern = (raw) => {
   return `${host}${cleanPath}`;
 };
 
+const extractExplicitPort = (normalizedPattern) => {
+  const authorityEnd = normalizedPattern.search(/[/?]/);
+  const authority = authorityEnd === -1 ? normalizedPattern : normalizedPattern.slice(0, authorityEnd);
+  if (authority.startsWith('[')) {
+    const closeIdx = authority.indexOf(']');
+    if (closeIdx === -1) return '';
+    const suffix = authority.slice(closeIdx + 1);
+    return suffix.startsWith(':') ? suffix.slice(1) : '';
+  }
+  const colonIdx = authority.lastIndexOf(':');
+  if (colonIdx === -1) return '';
+  return authority.slice(colonIdx + 1);
+};
+
 export const parsePattern = (raw) => {
   const preprocessed = preprocessRawPattern(raw);
   if (!preprocessed) return null;
@@ -137,13 +159,16 @@ export const parsePattern = (raw) => {
     return null;
   }
 
-  const port = parsed.port || '';
+  // WHATWG URL 会剥离 https 默认端口 443：port 保留显式 443 供 JS 精确匹配，
+  // DNR urlFilter 仍保持省略默认 443（浏览器网络请求规范化 URL 不含 :443）避免误伤例外放行。
+  const dnrPort = parsed.port || '';
+  const port = dnrPort || extractExplicitPort(preprocessed);
   const query = canonicalizePercentHex(parsed.search === '?' ? '' : parsed.search);
   const rawPathname = canonicalizePercentHex(parsed.pathname);
   const strippedPath = rawPathname.replace(/\/+$/, '');
   const pathPrefix = query ? (strippedPath || '/') : strippedPath;
 
-  const normalized = `${host}${port ? `:${port}` : ''}${pathPrefix}${query}`;
+  const normalized = `${host}${dnrPort ? `:${dnrPort}` : ''}${pathPrefix}${query}`;
   if (!ASCII_PRINTABLE_RE.test(normalized) || DNR_RESERVED_RE.test(normalized)) {
     return null;
   }

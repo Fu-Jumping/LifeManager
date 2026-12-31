@@ -105,6 +105,23 @@ export const createFocusGuardBackground = ({
   let listenersRegistered = false;
   const recentRedirects = new Map();
 
+  const getElapsedSinceLastSuccessMs = () => {
+    if (lastSuccessMonoMs > 0) {
+      return Math.max(0, monotonicNow() - lastSuccessMonoMs);
+    }
+    if (sessionState.lastSuccessAtMs > 0) {
+      const wallDelta = wallNow() - sessionState.lastSuccessAtMs;
+      if (wallDelta >= 0 && wallDelta <= MAX_RESTART_WALL_JUMP_MS) {
+        return wallDelta;
+      }
+    }
+    return 0;
+  };
+
+  const isHeartbeatCacheExpired = () =>
+    (lastSuccessMonoMs > 0 || sessionState.lastSuccessAtMs > 0)
+    && getElapsedSinceLastSuccessMs() >= DEAD_MAN_TIMEOUT_MS;
+
   const ensureSessionStateLoaded = async () => {
     if (sessionLoadPromise) {
       return sessionLoadPromise;
@@ -578,18 +595,9 @@ export const createFocusGuardBackground = ({
     // 满 3 次或距上次成功超过 45 秒时立刻清空全部规则并置为 disconnected。
     const hadActiveProtection = sessionState.activeRuleCount > 0 || sessionState.lastSuccessAtMs > 0;
     sessionState.consecutiveFailures += 1;
-    let elapsedSinceSuccess = 0;
-    if (lastSuccessMonoMs > 0) {
-      elapsedSinceSuccess = Math.max(0, monotonicNow() - lastSuccessMonoMs);
-    } else if (sessionState.lastSuccessAtMs > 0) {
-      const wallDelta = wallNow() - sessionState.lastSuccessAtMs;
-      if (wallDelta >= 0 && wallDelta <= MAX_RESTART_WALL_JUMP_MS) {
-        elapsedSinceSuccess = wallDelta;
-      }
-    }
     const shouldClearRules = !hadActiveProtection
       || sessionState.consecutiveFailures >= DEAD_MAN_MAX_FAILURES
-      || ((lastSuccessMonoMs > 0 || sessionState.lastSuccessAtMs > 0) && elapsedSinceSuccess >= DEAD_MAN_TIMEOUT_MS);
+      || isHeartbeatCacheExpired();
 
     if (!shouldClearRules) {
       await persistSessionState();
@@ -685,9 +693,13 @@ export const createFocusGuardBackground = ({
   const handleSpaNavigation = async (tabId, url) => {
     if (!isHttpUrl(url)) return;
     await ensureSessionStateLoaded();
-    if (sessionState.lastLockState?.enforcing) {
-      await enforceTabUrl(tabId, url, sessionState.lastLockState);
+    if (!sessionState.lastLockState?.enforcing) return;
+    if (isHeartbeatCacheExpired()) {
+      // 超过 45 秒未收到主程序心跳时先检活，避免主程序已退出仍按过期缓存误拦截 SPA 站内跳转
+      await schedulePoll({ forceNew: false });
+      if (!sessionState.lastLockState?.enforcing) return;
     }
+    await enforceTabUrl(tabId, url, sessionState.lastLockState);
   };
 
   const ensureKeepAliveAlarm = async () => {

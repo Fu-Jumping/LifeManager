@@ -430,6 +430,7 @@ export const createFocusLockCoordinator = (
           hasEnteredLocked = true;
         }
         phase = 'break-paused';
+        activeChallenge = null;
         if (blockedAppPrompt !== null) {
           blockedAppPrompt = null;
           deps.onBlockedAppPromptChanged?.(null);

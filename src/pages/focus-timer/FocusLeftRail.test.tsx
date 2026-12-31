@@ -170,4 +170,30 @@ describe('useFocusRecentResizer 最近记录分隔线（原型 7929-7944）', ()
     fireEvent.dblClick(resizer);
     expect(getByTestId('height')).toHaveTextContent('196');
   });
+
+  it('损坏的非数字缓存值会在初始化与拖动后自愈并落盘', () => {
+    localStorage.setItem('focusRecentSectionHeight', 'not-a-number');
+
+    const Probe: React.FC = () => {
+      const { height, resizerProps } = useFocusRecentResizer();
+      return (
+        <div>
+          <span data-testid="height">{height}</span>
+          <div data-testid="resizer" {...resizerProps} />
+        </div>
+      );
+    };
+
+    const { getByTestId } = render(<Probe />);
+    expect(getByTestId('height')).toHaveTextContent('196');
+    expect(localStorage.getItem('focusRecentSectionHeight')).toBe('196');
+
+    const resizer = getByTestId('resizer');
+    fireEvent.pointerDown(resizer, { clientY: 220 });
+    fireEvent.pointerMove(window, { clientY: 180 });
+    fireEvent.pointerUp(window);
+
+    expect(getByTestId('height')).toHaveTextContent('236');
+    expect(localStorage.getItem('focusRecentSectionHeight')).toBe('236');
+  });
 });

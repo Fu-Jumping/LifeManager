@@ -529,4 +529,72 @@ describe('FocusLockCoordinator', () => {
     expect(Array.from(entries[0]?.selectionLabel ?? '').length).toBe(80);
     coordinator.dispose();
   });
+
+  it('invalidates active unlock challenge when entering break-paused so it cannot be replayed after re-locking', async () => {
+    let nowMs = 1_000_000;
+    let monoMs = 10_000;
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        pauseDuringBreak: true,
+        gracePeriodSeconds: 30,
+        emergencyUnlockMode: 'cooldown_reason',
+        cooldownSeconds: 60,
+        minReasonLength: 12,
+      }),
+      getFocusSnapshot: () => makeFocusSnap(),
+      now: () => nowMs,
+      monotonicNow: () => monoMs,
+    });
+
+    coordinator.armLock('offscreen');
+    monoMs += 35_000;
+    nowMs += 35_000;
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
+    const preBreakChallenge = coordinator.beginUnlockChallenge('cooldown_reason');
+    expect(preBreakChallenge).not.toBeNull();
+
+    // 进入番茄休息暂解：必须立即清空旧解锁挑战
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      statusLabel: '休息中',
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('break-paused');
+
+    // 5 分钟休息结束进入第 2 轮复锁：休息前签发的 challengeId 必须被拒绝
+    monoMs += 5 * 60_000;
+    nowMs += 5 * 60_000;
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      status: 'running',
+      statusLabel: '专注中',
+      cycle: {
+        phase: 'focus',
+        roundInSet: 2,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
+    const replayResult = await coordinator.requestEmergencyUnlock({
+      method: 'cooldown_reason',
+      challengeId: preBreakChallenge!.challengeId,
+      reason: '尝试复用休息前签发的冷静解锁凭证',
+    });
+    expect(replayResult.ok).toBe(false);
+    expect(coordinator.getSnapshot().enforcing).toBe(true);
+    coordinator.dispose();
+  });
 });

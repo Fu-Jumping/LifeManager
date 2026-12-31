@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSessionRules,
   buildUrlFilter,
+  doesUrlMatchPattern,
   evaluateUrlAgainstLockState,
   normalizePattern,
 } from './ruleBuilder.js';
@@ -49,6 +50,9 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(buildUrlFilter('localhost:5173')).toBe('||localhost:5173^');
     expect(buildUrlFilter('127.0.0.1:4190')).toBe('||127.0.0.1:4190^');
     expect(buildUrlFilter('[::1]:5173')).toBe('||[::1]:5173^');
+    expect(buildUrlFilter('example.com:0')).toBeNull();
+    expect(buildUrlFilter('example.com:99999')).toBeNull();
+    expect(buildUrlFilter('https://example.com:443/study')).toBe('||example.com/study^');
   });
 
   it('未处于强制锁定状态时返回空规则数组，确保自动放行', () => {
@@ -222,6 +226,11 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(evaluateUrlAgainstLockState('http://[::1]:5173/', wlState).blocked).toBe(false);
     expect(evaluateUrlAgainstLockState('https://localhost.evil.com/', wlState).blocked).toBe(true);
     expect(evaluateUrlAgainstLockState('chrome://extensions/', wlState).blocked).toBe(false);
+
+    // 显式 :443 端口规则在 JS 匹配中精确限定 443 端口，不误匹配 HTTP 或其他端口
+    expect(doesUrlMatchPattern('https://example.com/study', 'example.com:443/study')).toBe(true);
+    expect(doesUrlMatchPattern('http://example.com/study', 'example.com:443/study')).toBe(false);
+    expect(doesUrlMatchPattern('http://example.com:8080/study', 'example.com:443/study')).toBe(false);
   });
 
   it('LM-062: truncates redirect URL label and rule params to 64 code points', () => {

@@ -1419,4 +1419,41 @@ describe('focus floating window manager', () => {
     expect(win.setBackgroundColor).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR);
     manager.dispose();
   });
+
+  it('cancels pending native resize debounce timer when updateDisplaySettings applies a programmatic preset', async () => {
+    vi.useFakeTimers();
+    try {
+      const manager = createManager();
+      await manager.show();
+      const win = browserWindowInstances[0]!;
+      storeSetMock.mockClear();
+
+      // 原生拖拽触发 resize 防抖定时器（180ms）
+      win.bounds = { x: 1400, y: 760, width: 350, height: 150 };
+      win.contentBounds = { x: 1400, y: 760, width: 350, height: 150 };
+      win.emit('resize');
+
+      // 180ms 内程序化切换为 bar 预设 -> 必须取消挂起的原生防抖定时器
+      manager.updateDisplaySettings({ layoutPreset: 'bar', width: 320, height: 72 });
+      const boundsSetCallsAfterPreset = storeSetMock.mock.calls.filter(
+        ([key]) => key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY,
+      ).length;
+
+      // 推进 300ms：若防抖定时器未被取消会二次触发 persistResizedWindowState 写入 bounds
+      vi.advanceTimersByTime(300);
+      const boundsSetCallsAfterWait = storeSetMock.mock.calls.filter(
+        ([key]) => key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY,
+      ).length;
+      expect(boundsSetCallsAfterWait).toBe(boundsSetCallsAfterPreset);
+      expect(manager.getDisplaySettings()).toEqual({
+        layoutPreset: 'bar',
+        showTargetName: true,
+        width: 320,
+        height: 72,
+      });
+      manager.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

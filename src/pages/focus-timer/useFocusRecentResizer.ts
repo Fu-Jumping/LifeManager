@@ -62,9 +62,10 @@ export const useFocusRecentResizer = (): UseFocusRecentResizerResult => {
 
   React.useEffect(() => {
     if (isDragging) return;
-    // 非拖动期间的回落同步（初始化与双击重置后落盘）
-    const stored = Number(window.localStorage.getItem(STORAGE_KEY));
-    if (Number.isFinite(stored) && Math.round(stored) !== Math.round(height)) {
+    // 非拖动期间的回落同步（初始化、损坏值自愈与双击重置后落盘）
+    const rawStored = window.localStorage.getItem(STORAGE_KEY);
+    const stored = rawStored === null ? Number.NaN : Number(rawStored);
+    if (!Number.isFinite(stored) || Math.round(stored) !== Math.round(height)) {
       try { window.localStorage.setItem(STORAGE_KEY, String(Math.round(height))); } catch { /* ignore quota */ }
     }
   }, [height, isDragging]);

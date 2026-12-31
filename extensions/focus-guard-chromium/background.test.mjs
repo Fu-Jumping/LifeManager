@@ -646,4 +646,68 @@ describe('focus-guard-chromium background', () => {
     expect(mock.localData.guardStatus.state).toBe('disconnected');
     expect(mock.getCurrentRules()).toEqual([]);
   });
+
+  it('超过 45 秒失联后 SPA 站内跳转先检活：主程序已退出时不误拦截并清空规则，主程序仍在线时继续拦截', async () => {
+    let currentTime = 1_000_000;
+    let monoTime = 1_000;
+    let bridgeAlive = true;
+    const tabs = [
+      { id: 2, url: 'https://www.bilibili.com/video/BV1study?p=1' },
+    ];
+    const mock = createMockChrome({
+      localStore: { pairingToken: 'lmfg_spa_deadman_token' },
+      tabs,
+    });
+
+    const fetchImpl = vi.fn(async (url) => {
+      if (bridgeAlive && String(url).includes(':47831/')) {
+        return makeJsonResponse(
+          200,
+          { ok: true, state: makeEnforcingState() },
+          { 'X-LifeManager-Bridge': 'focus-lock' },
+        );
+      }
+      throw new Error('ECONNREFUSED');
+    });
+
+    const bg = createFocusGuardBackground({
+      chromeApi: mock.chromeApi,
+      fetchImpl,
+      now: () => currentTime,
+      monoNow: () => monoTime,
+    });
+    cleanups.push(() => bg.stop());
+    bg.start({ skipInitialPoll: true });
+
+    await bg.pollOnce();
+    expect(mock.getCurrentRules().length).toBeGreaterThan(0);
+
+    // 场景 1：主程序仍在线，但经过 50 秒未轮询后触发 SPA 跳转 -> 刷新心跳并继续拦截
+    currentTime += 50_000;
+    monoTime += 50_000;
+    for (const listener of mock.listeners.onHistoryStateUpdated) {
+      listener({ frameId: 0, tabId: 2, url: 'https://www.bilibili.com/video/BV1distract1' });
+    }
+    await vi.waitFor(() => {
+      expect(mock.spies.tabsUpdate).toHaveBeenCalledTimes(1);
+    });
+    expect(mock.spies.tabsUpdate).toHaveBeenCalledWith(
+      2,
+      expect.objectContaining({ url: expect.stringContaining(`${BLOCKED_BASE_URL}?`) }),
+    );
+
+    // 场景 2：主程序已退出且超过 50 秒未收到心跳后触发 SPA 跳转 -> 先检活并放行，不再按过期缓存重定向
+    bridgeAlive = false;
+    currentTime += 50_000;
+    monoTime += 50_000;
+    mock.spies.tabsUpdate.mockClear();
+    for (const listener of mock.listeners.onHistoryStateUpdated) {
+      listener({ frameId: 0, tabId: 2, url: 'https://www.bilibili.com/video/BV1distract2' });
+    }
+    await vi.waitFor(() => {
+      expect(mock.localData.guardStatus.state).toBe('disconnected');
+      expect(mock.getCurrentRules()).toEqual([]);
+    });
+    expect(mock.spies.tabsUpdate).not.toHaveBeenCalled();
+  });
 });

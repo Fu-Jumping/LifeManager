@@ -1640,4 +1640,78 @@ describe('focus session runtime', () => {
     expect(draft!.segments.length).toBeLessThanOrEqual(500);
     rt4.dispose();
   });
+
+  it('guards against tick() firing before onPowerResume() after suspend on both long Windows sleep and short macOS sleep', async () => {
+    // 1. Windows 长休眠：唤醒时 setInterval(tick) 早于 powerMonitor.resume 触发，绝不能跳过休眠保护误自动完结
+    let wallMs = new Date(2026, 5, 10, 14, 0, 0).getTime();
+    let monoMs = 10_000;
+    const addFocusSession = vi.fn(async () => {});
+    const rt = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rt.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '唤醒竞态长休眠保护' },
+      soundsEnabled: false,
+    });
+
+    wallMs += 60_000;
+    monoMs += 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rt.getSnapshot().elapsedMs).toBe(60_000);
+
+    rt.onPowerSuspend();
+    // 休眠 30 分钟（Windows 单调时钟同步前进），且唤醒瞬间定时器先于 onPowerResume 触发
+    wallMs += 30 * 60_000;
+    monoMs += 30 * 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(rt.getSnapshot().status).toBe('paused');
+    expect(rt.getSnapshot().elapsedMs).toBe(60_000);
+    expect(rt.getSnapshot().pendingClockJumpGapMs).toBe(30 * 60_000);
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    // 迟到的 onPowerResume 应为安全空操作
+    rt.onPowerResume();
+    expect(rt.getSnapshot().status).toBe('paused');
+    expect(rt.getSnapshot().elapsedMs).toBe(60_000);
+    expect(addFocusSession).not.toHaveBeenCalled();
+    rt.dispose();
+
+    // 2. macOS 短休眠（< 剩余时间）：tick 早于 onPowerResume 触发时精确补偿一次，不因迟到 resume 双重补偿
+    let macWallMs = new Date(2026, 5, 10, 15, 0, 0).getTime();
+    let macMonoMs = 20_000;
+    const rtMac = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => macWallMs,
+      monotonicNow: () => macMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtMac.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '唤醒竞态短休眠补偿' },
+      soundsEnabled: false,
+    });
+
+    rtMac.onPowerSuspend();
+    macWallMs += 10 * 60_000;
+    macMonoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rtMac.getSnapshot().status).toBe('running');
+    expect(rtMac.getSnapshot().elapsedMs).toBe(10 * 60_000);
+
+    rtMac.onPowerResume();
+    expect(rtMac.getSnapshot().status).toBe('running');
+    expect(rtMac.getSnapshot().elapsedMs).toBe(10 * 60_000);
+    rtMac.dispose();
+  });
 });

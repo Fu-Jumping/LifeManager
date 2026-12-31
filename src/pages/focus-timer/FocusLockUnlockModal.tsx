@@ -352,9 +352,19 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     };
   }, [cancelHold, holding]);
 
-  const beginHoldSequence = React.useCallback(() => {
+  const beginHoldSequence = React.useCallback((
+    pointerCapture?: { target: HTMLButtonElement; pointerId: number },
+  ) => {
     if (submittingRef.current || holdTriggeredRef.current) return;
     clearHoldTimer();
+    if (pointerCapture && typeof pointerCapture.pointerId === 'number') {
+      try {
+        pointerCapture.target.setPointerCapture?.(pointerCapture.pointerId);
+        activePointerIdRef.current = pointerCapture.pointerId;
+      } catch {
+        activePointerIdRef.current = null;
+      }
+    }
     const attemptSeq = holdAttemptSeqRef.current;
     holdStartRef.current = null;
     setHeldMs(0);
@@ -400,13 +410,10 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     if (typeof event.button === 'number' && event.button !== 0) {
       return;
     }
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-      activePointerIdRef.current = event.pointerId;
-    } catch {
-      activePointerIdRef.current = null;
-    }
-    beginHoldSequence();
+    beginHoldSequence({
+      target: event.currentTarget,
+      pointerId: event.pointerId,
+    });
   };
 
   const holdProgressPercent = Math.min(100, Math.round((heldMs / holdTargetMs) * 100));

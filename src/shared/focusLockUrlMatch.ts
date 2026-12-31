@@ -27,6 +27,20 @@ const stripLeadingWww = (hostname: string): string => {
   return lower;
 };
 
+const extractExplicitPort = (normalizedPattern: string): string => {
+  const authorityEnd = normalizedPattern.search(/[/?]/);
+  const authority = authorityEnd === -1 ? normalizedPattern : normalizedPattern.slice(0, authorityEnd);
+  if (authority.startsWith('[')) {
+    const closeIdx = authority.indexOf(']');
+    if (closeIdx === -1) return '';
+    const suffix = authority.slice(closeIdx + 1);
+    return suffix.startsWith(':') ? suffix.slice(1) : '';
+  }
+  const colonIdx = authority.lastIndexOf(':');
+  if (colonIdx === -1) return '';
+  return authority.slice(colonIdx + 1);
+};
+
 export const parseSitePattern = (rawPattern: string): ParsedSitePattern | null => {
   const normalized = normalizeSitePattern(rawPattern);
   if (!normalized) return null;
@@ -47,7 +61,8 @@ export const parseSitePattern = (rawPattern: string): ParsedSitePattern | null =
     return null;
   }
 
-  const port = parsed.port || '';
+  // WHATWG URL 会剥离 https 默认端口 443，显式回填以避免 example.com:443 退化为全端口通配
+  const port = parsed.port || extractExplicitPort(normalized);
   const query = canonicalizePercentHex(parsed.search === '?' ? '' : parsed.search);
   const rawPathname = canonicalizePercentHex(parsed.pathname);
   const strippedPath = rawPathname.replace(/\/+$/, '');

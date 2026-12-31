@@ -1178,6 +1178,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = autoStart ? phaseStartedMonoMs : null;
     lastTickWallMs = autoStart ? phaseStartedWallMs : null;
     lastTickRawMonoMs = autoStart ? phaseStartedRawMonoMs : null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     pausedByPowerSuspend = false;
     didComplete = false;
     resetActiveSegments();
@@ -1241,6 +1243,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = null;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     clearTimer();
 
     // 先把结束瞬间的计时值写入内存态并立刻退出 'running'，防止异步落库期间发生状态竞争。
@@ -1447,6 +1451,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = null;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     clearTimer();
     snapshot = {
       ...snapshot,
@@ -1459,10 +1465,74 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     writeRecoveryDraftNow();
   };
 
-  const tick = () => {
+  function handlePowerResume(): void {
+    const currentWallMs = wallNow();
+    const currentRawMonoMs = rawMonoNow();
+    if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
+      const preSuspendWallMs = suspendedAtWallMs;
+      const preSuspendMonoMs = suspendedAtMonoMs + monoSleepOffsetMs;
+      const wallDelta = Math.max(0, currentWallMs - preSuspendWallMs);
+      const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
+      const jumpGapMs = wallDelta - monoDelta;
+      const sleepDurationMs = Math.max(wallDelta, monoDelta);
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
+      // TM-64: 正计时由 onPowerSuspend 自动暂停后，唤醒时补写休眠提示标记
+      if (pausedByPowerSuspend) {
+        pausedByPowerSuspend = false;
+        if (snapshot.status === 'paused' && sleepDurationMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
+          snapshot = {
+            ...snapshot,
+            pendingClockJumpGapMs: sleepDurationMs,
+          };
+          publishComputed('paused');
+          writeRecoveryDraftNow();
+        }
+      }
+      // TM-01: 以实际经过时长 Math.max(wallDelta, monoDelta) 判断长休眠暂停，覆盖 Windows 单调时钟跨休眠递增场景
+      if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch') {
+        const remainingBeforeSleepMs = snapshot.initialTimeSeconds > 0
+          ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preSuspendMonoMs))
+          : Number.POSITIVE_INFINITY;
+        if (
+          sleepDurationMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
+          && (sleepDurationMs >= remainingBeforeSleepMs || sleepDurationMs > MAX_WALL_JUMP_COMPENSATION_MS)
+        ) {
+          pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, sleepDurationMs);
+          return;
+        }
+        if (jumpGapMs > 0 && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
+          monoSleepOffsetMs += jumpGapMs;
+        }
+      }
+      if (snapshot.status === 'running') {
+        lastTickWallMs = currentWallMs;
+        lastTickRawMonoMs = currentRawMonoMs;
+      }
+    } else if (pausedByPowerSuspend) {
+      pausedByPowerSuspend = false;
+    }
+    if (snapshot.status === 'running') {
+      tick();
+    }
+  }
+
+  function tick(): void {
     if (snapshot.status !== 'running') return;
     const currentWallMs = wallNow();
     const currentRawMonoMs = rawMonoNow();
+    if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
+      const suspendWallDelta = Math.max(0, currentWallMs - suspendedAtWallMs);
+      const suspendMonoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
+      if (Math.max(suspendWallDelta, suspendMonoDelta) >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
+        // 唤醒瞬间若定时器早于 powerMonitor.resume 触发，先走统一唤醒保护，防止误自动完结睡眠时长
+        handlePowerResume();
+        return;
+      }
+      // 尚未真正进入休眠前的普通 1s tick：刷新休眠基准，避免把休眠前正常耗时计入休眠跨度
+      suspendedAtWallMs = currentWallMs;
+      suspendedAtMonoMs = currentRawMonoMs;
+    }
     if (lastTickWallMs !== null && lastTickRawMonoMs !== null) {
       const wallDelta = currentWallMs - lastTickWallMs;
       const monoDelta = currentRawMonoMs - lastTickRawMonoMs;
@@ -1522,7 +1592,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       writeRecoveryDraftNow();
     }
     publish(preview);
-  };
+  }
 
   const ensureTimer = () => {
     clearTimer();
@@ -1709,6 +1779,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = startedMonoMs;
     lastTickWallMs = startedWallMs;
     lastTickRawMonoMs = startedRawMonoMs;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     pausedByPowerSuspend = false;
     elapsedMsSnapshot = 0;
     didComplete = false;
@@ -1839,6 +1911,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       runningSinceMonoMs = null;
       lastTickWallMs = null;
       lastTickRawMonoMs = null;
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
       pausedByPowerSuspend = false;
       clearTimer();
       snapshot = {
@@ -1869,6 +1943,8 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       runningSinceMonoMs = resumedMonoMs;
       lastTickWallMs = resumedWallMs;
       lastTickRawMonoMs = resumedRawMonoMs;
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
       pausedByPowerSuspend = false;
       const nextRunningSnapshot: FocusSessionSnapshot = {
         ...snapshot,
@@ -2170,61 +2246,15 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       writeRecoveryDraftNow();
     },
     onPowerResume: () => {
-      const currentWallMs = wallNow();
-      const currentRawMonoMs = rawMonoNow();
-      if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
-        const preSuspendWallMs = suspendedAtWallMs;
-        const preSuspendMonoMs = suspendedAtMonoMs + monoSleepOffsetMs;
-        const wallDelta = Math.max(0, currentWallMs - preSuspendWallMs);
-        const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
-        const jumpGapMs = wallDelta - monoDelta;
-        const sleepDurationMs = Math.max(wallDelta, monoDelta);
-        suspendedAtWallMs = null;
-        suspendedAtMonoMs = null;
-        // TM-64: 正计时由 onPowerSuspend 自动暂停后，唤醒时补写休眠提示标记
-        if (pausedByPowerSuspend) {
-          pausedByPowerSuspend = false;
-          if (snapshot.status === 'paused' && sleepDurationMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
-            snapshot = {
-              ...snapshot,
-              pendingClockJumpGapMs: sleepDurationMs,
-            };
-            publishComputed('paused');
-            writeRecoveryDraftNow();
-          }
-        }
-        // TM-01: 以实际经过时长 Math.max(wallDelta, monoDelta) 判断长休眠暂停，覆盖 Windows 单调时钟跨休眠递增场景
-        if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch') {
-          const remainingBeforeSleepMs = snapshot.initialTimeSeconds > 0
-            ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preSuspendMonoMs))
-            : Number.POSITIVE_INFINITY;
-          if (
-            sleepDurationMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
-            && (sleepDurationMs >= remainingBeforeSleepMs || sleepDurationMs > MAX_WALL_JUMP_COMPENSATION_MS)
-          ) {
-            pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, sleepDurationMs);
-            return;
-          }
-          if (jumpGapMs > 0 && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
-            monoSleepOffsetMs += jumpGapMs;
-          }
-        }
-        if (snapshot.status === 'running') {
-          lastTickWallMs = currentWallMs;
-          lastTickRawMonoMs = currentRawMonoMs;
-        }
-      } else if (pausedByPowerSuspend) {
-        pausedByPowerSuspend = false;
-      }
-      if (snapshot.status === 'running') {
-        tick();
-      }
+      handlePowerResume();
     },
     dispose: () => {
       sessionGeneration += 1;
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;
+      suspendedAtWallMs = null;
+      suspendedAtMonoMs = null;
       pausedByPowerSuspend = false;
       lastTickWallMs = null;
       lastTickRawMonoMs = null;

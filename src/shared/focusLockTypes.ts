@@ -339,7 +339,15 @@ export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: strin
 };
 
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-const PORT_SUFFIX_RE = /^:\d{1,5}$/;
+const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
+
+const isValidPortSuffix = (portSuffix: string): boolean => {
+  if (!portSuffix) return true;
+  const match = PORT_SUFFIX_RE.exec(portSuffix);
+  if (!match) return false;
+  const portNum = Number(match[1]);
+  return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
+};
 
 const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: string } | null => {
   if (!rawHost) return null;
@@ -348,7 +356,7 @@ const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: stri
     if (closeIdx === -1) return null;
     const hostname = rawHost.slice(0, closeIdx + 1);
     const portSuffix = rawHost.slice(closeIdx + 1);
-    if (portSuffix && !PORT_SUFFIX_RE.test(portSuffix)) return null;
+    if (!isValidPortSuffix(portSuffix)) return null;
     return { hostname, portSuffix };
   }
   const colonIdx = rawHost.indexOf(':');
@@ -360,7 +368,7 @@ const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: stri
   }
   const hostname = rawHost.slice(0, colonIdx);
   const portSuffix = rawHost.slice(colonIdx);
-  if (!PORT_SUFFIX_RE.test(portSuffix)) return null;
+  if (!isValidPortSuffix(portSuffix)) return null;
   return { hostname, portSuffix };
 };
 

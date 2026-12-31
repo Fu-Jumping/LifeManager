@@ -748,6 +748,7 @@ export const createFocusFloatingWindowManager = ({
   ) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return null;
 
+    clearNativeResizeCommitTimer();
     const size = clampSize(bounds.width, bounds.height);
     const nextBounds = constrainBoundsToDisplay(
       {
@@ -956,6 +957,7 @@ export const createFocusFloatingWindowManager = ({
       try {
         await loadWindowUrl(win, { focusFloating: '1' });
         if (disposed || win.isDestroyed()) {
+          unregisterAuxiliaryWindowSender(winWebContents);
           if (!win.isDestroyed()) {
             win.destroy();
           }
@@ -971,6 +973,7 @@ export const createFocusFloatingWindowManager = ({
         applyWindowSizeAndBounds({ guardProgrammaticResize: false });
         return win;
       } catch (error) {
+        unregisterAuxiliaryWindowSender(winWebContents);
         if (!win.isDestroyed()) {
           win.destroy();
         }
@@ -1119,6 +1122,7 @@ export const createFocusFloatingWindowManager = ({
       return { ...displaySettings };
     },
     updateDisplaySettings: (patch) => {
+      clearNativeResizeCommitTimer();
       displaySettings = mergeFocusFloatingDisplaySettings(displaySettings, patch);
       store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
       notifyDisplaySettingsChanged();

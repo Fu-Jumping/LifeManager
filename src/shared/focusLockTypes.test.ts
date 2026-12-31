@@ -173,6 +173,16 @@ describe('focusLockTypes', () => {
     expect(normalizeSitePattern('127.0.0.1:4190')).toBe('127.0.0.1:4190');
     expect(normalizeSitePattern('[::1]:5173')).toBe('[::1]:5173');
     expect(normalizeSitePattern('例子.测试')).toBe('例子.测试');
+
+    // Reject out-of-range or non-canonical ports while keeping 1..65535
+    expect(normalizeSitePattern('example.com:1')).toBe('example.com:1');
+    expect(normalizeSitePattern('example.com:65535')).toBe('example.com:65535');
+    expect(normalizeSitePattern('example.com:0')).toBe('');
+    expect(normalizeSitePattern('example.com:0080')).toBe('');
+    expect(normalizeSitePattern('example.com:65536')).toBe('');
+    expect(normalizeSitePattern('example.com:99999')).toBe('');
+    expect(normalizeSitePattern('[::1]:0')).toBe('');
+    expect(normalizeSitePattern('[::1]:99999')).toBe('');
   });
 
   it('deduplicates site rules case-insensitively on host while preserving distinct path/query casing', () => {
