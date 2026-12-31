@@ -884,6 +884,15 @@ function applyFocusLockCorsHeaders(
         return;
       }
 
+      if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
+        sendJson(res, 403, {
+          ok: false,
+          errorCode: 'GROUP_FORBIDDEN',
+          errorMessage: `Client "${resolvedAuth.clientId}" has no allowed tool groups and cannot begin a write batch.`,
+        });
+        return;
+      }
+
       deps.onActivity?.({
         method,
         path: pathname,
@@ -928,6 +937,15 @@ function applyFocusLockCorsHeaders(
           ok: false,
           errorCode: 'SCOPE_FORBIDDEN',
           errorMessage: 'Read-only scope cannot commit a write batch.',
+        });
+        return;
+      }
+
+      if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
+        sendJson(res, 403, {
+          ok: false,
+          errorCode: 'GROUP_FORBIDDEN',
+          errorMessage: `Client "${resolvedAuth.clientId}" has no allowed tool groups and cannot commit a write batch.`,
         });
         return;
       }
@@ -978,6 +996,15 @@ function applyFocusLockCorsHeaders(
           ok: false,
           errorCode: 'SCOPE_FORBIDDEN',
           errorMessage: 'Read-only scope cannot undo a write batch.',
+        });
+        return;
+      }
+
+      if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
+        sendJson(res, 403, {
+          ok: false,
+          errorCode: 'GROUP_FORBIDDEN',
+          errorMessage: `Client "${resolvedAuth.clientId}" has no allowed tool groups and cannot undo a write batch.`,
         });
         return;
       }
@@ -1086,8 +1113,14 @@ function applyFocusLockCorsHeaders(
         };
       }
 
+      const callerEpoch = stopEpoch;
+
       while (startPromise && stopped) {
         await startPromise.catch(() => undefined);
+      }
+
+      if (stopEpoch !== callerEpoch) {
+        throw new Error('External bridge server stopped before startup finished.');
       }
 
       if (httpServer && boundPort !== null && startedAt !== null) {
@@ -1107,7 +1140,7 @@ function applyFocusLockCorsHeaders(
       }
 
       stopped = false;
-      const myEpoch = stopEpoch;
+      const myEpoch = callerEpoch;
 
       const currentStart = (async (): Promise<StartedBridgeInfo> => {
         const server = http.createServer((req, res) => {

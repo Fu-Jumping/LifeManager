@@ -136,4 +136,36 @@ describe('db persistence round-trip with real normalizeStoredDBSnapshot and Sqli
       }),
     );
   });
+
+  it('strips dangerous prototype keys from journals and coerces missing lifeLog to empty string on normalization and SQLite round-trip', async () => {
+    const { normalizeStoredDBSnapshot, normalizeUpdatedCollections } = await import('./db');
+    const { SqliteStore } = await import('./storage/sqliteStore');
+
+    const dbPath = path.join(makeTempDir(), 'lifemanager-proto.db');
+    const craftedJournals = JSON.parse(
+      '{"__proto__":{"date":"__proto__","lifeLog":"bad"},"constructor":{"date":"constructor","lifeLog":"bad"},"prototype":{"date":"prototype","lifeLog":"bad"},"2026-12-31":{"date":"2026-12-31","showInLibrary":true}}',
+    );
+
+    const normalized = normalizeStoredDBSnapshot({ journals: craftedJournals });
+    expect(Object.keys(normalized.journals)).toEqual(['2026-12-31']);
+    expect(Object.getPrototypeOf(normalized.journals)).toBe(Object.prototype);
+    expect(normalized.journals['2026-12-31']?.lifeLog).toBe('');
+
+    const partial = normalizeUpdatedCollections(
+      { ...normalized, journals: craftedJournals },
+      ['journals'],
+    );
+    expect(Object.keys(partial.journals)).toEqual(['2026-12-31']);
+    expect(partial.journals['2026-12-31']?.lifeLog).toBe('');
+
+    const store1 = SqliteStore.open(dbPath);
+    store1.data = normalized;
+    await store1.write();
+    store1.close();
+
+    const store2 = SqliteStore.open(dbPath);
+    expect(Object.keys(store2.data.journals)).toEqual(['2026-12-31']);
+    expect(store2.data.journals['2026-12-31']?.lifeLog).toBe('');
+    store2.close();
+  });
 });

@@ -381,6 +381,7 @@ let focusRecoveryStartupPromise: Promise<void> | null = null;
 let pendingPromoteToGuiFromSecondInstance = false;
 let pendingRevealGuiFromSecondInstance = false;
 let pendingGuiRelaunchOnQuit = false;
+let hasPromotedHeadlessToGui = false;
 let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
@@ -399,13 +400,18 @@ let externalBridgeServer: ExternalBridgeServer | null = null;
 let headlessLifecycle: HeadlessBridgeLifecycle | null = null;
 let bridgeStartedAt: string | null = null;
 
+const isEffectivelyHeadlessMode = (): boolean =>
+  headlessLifecycle
+    ? headlessLifecycle.isHeadless()
+    : (isHeadlessBridgeMode && !hasPromotedHeadlessToGui);
+
 // T02-03: 必须先拿到单实例锁再初始化 electron-store 读取 config.json，防止第二个实例与主实例并发读写破坏配置。
 const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
   const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
   if (isAppQuitting || isQuitPipelineInFlight) {
     if (
       !hasHeadlessBridgeFlag(safeCommandLine)
-      && (isHeadlessBridgeMode || headlessLifecycle?.isHeadless() || headlessLifecycle?.isIdleExitTriggered())
+      && (isEffectivelyHeadlessMode() || headlessLifecycle?.isIdleExitTriggered())
     ) {
       pendingGuiRelaunchOnQuit = true;
     }
@@ -489,6 +495,116 @@ const APP_GITHUB_RELEASES_URL = `${APP_GITHUB_REPO_URL}/releases/latest`;
 let cachedMacUnsignedRuntime: boolean | null = null;
 let updateDownloaded = false;
 let lastAvailableUpdateInfo: ElectronUpdateInfo | null = null;
+const registeredAutoUpdaterHandlers: Array<[string, (...args: unknown[]) => void]> = [];
+
+const normalizeVersionForCompare = (version: unknown): string =>
+  typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
+
+const parseSemverParts = (
+  raw: string,
+): { core: [number, number, number]; prerelease: string[] } | null => {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(raw);
+  if (!match) {
+    return null;
+  }
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] ? match[4].split('.') : [],
+  };
+};
+
+export const compareUpdateSemver = (remote: string, current: string): number | null => {
+  const a = parseSemverParts(normalizeVersionForCompare(remote));
+  const b = parseSemverParts(normalizeVersionForCompare(current));
+  if (!a || !b) {
+    return null;
+  }
+  for (let i = 0; i < 3; i += 1) {
+    if (a.core[i]! !== b.core[i]!) {
+      return a.core[i]! > b.core[i]! ? 1 : -1;
+    }
+  }
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+  if (a.prerelease.length === 0) return 1;
+  if (b.prerelease.length === 0) return -1;
+  const maxLen = Math.max(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const segA = a.prerelease[i];
+    const segB = b.prerelease[i];
+    if (segA === undefined) return -1;
+    if (segB === undefined) return 1;
+    const numA = /^\d+$/.test(segA) ? Number(segA) : null;
+    const numB = /^\d+$/.test(segB) ? Number(segB) : null;
+    if (numA !== null && numB !== null) {
+      if (numA !== numB) return numA > numB ? 1 : -1;
+    } else if (numA !== null) {
+      return -1;
+    } else if (numB !== null) {
+      return 1;
+    } else if (segA !== segB) {
+      return segA > segB ? 1 : -1;
+    }
+  }
+  return 0;
+};
+
+const ensureAutoUpdaterListenersRegistered = () => {
+  if (!UPDATES_ENABLED || registeredAutoUpdaterHandlers.length > 0) {
+    return;
+  }
+  const onUpdateAvailable = (info: unknown) => {
+    updateDownloaded = false;
+    const baseInfo = info && typeof info === 'object' ? (info as ElectronUpdateInfo) : {};
+    lastAvailableUpdateInfo = baseInfo;
+    const payload: ElectronUpdateInfo = isMacUnsignedAutoUpdateRuntime()
+      ? {
+          ...baseInfo,
+          manualDownloadRequired: true,
+          downloadUrl: APP_GITHUB_RELEASES_URL,
+        }
+      : baseInfo;
+    safeWebContentsSend(mainWindow, 'update-available', payload);
+  };
+  const onUpdateNotAvailable = (info: unknown) => {
+    updateDownloaded = false;
+    lastAvailableUpdateInfo = null;
+    safeWebContentsSend(mainWindow, 'update-not-available', info);
+  };
+  const onUpdateError = (err: unknown) => {
+    const { message } = classifyUpdateError(err);
+    safeWebContentsSend(mainWindow, 'update-error', message);
+  };
+  const onDownloadProgress = (progressObj: unknown) => {
+    safeWebContentsSend(mainWindow, 'download-progress', progressObj);
+  };
+  const onUpdateDownloaded = (info: unknown) => {
+    updateDownloaded = true;
+    safeWebContentsSend(mainWindow, 'update-downloaded', info);
+  };
+  registeredAutoUpdaterHandlers.push(
+    ['update-available', onUpdateAvailable],
+    ['update-not-available', onUpdateNotAvailable],
+    ['error', onUpdateError],
+    ['download-progress', onDownloadProgress],
+    ['update-downloaded', onUpdateDownloaded],
+  );
+  for (const [eventName, listener] of registeredAutoUpdaterHandlers) {
+    autoUpdater.on(eventName as Parameters<typeof autoUpdater.on>[0], listener);
+  }
+};
+
+const cleanupAutoUpdaterListeners = () => {
+  if (registeredAutoUpdaterHandlers.length === 0) {
+    return;
+  }
+  for (const [eventName, listener] of registeredAutoUpdaterHandlers) {
+    autoUpdater.removeListener?.(
+      eventName as Parameters<typeof autoUpdater.removeListener>[0],
+      listener,
+    );
+  }
+  registeredAutoUpdaterHandlers.length = 0;
+};
 
 const isMacUnsignedAutoUpdateRuntime = (): boolean => {
   if (process.platform !== 'darwin') {
@@ -525,9 +641,6 @@ const isMacUnsignedAutoUpdateRuntime = (): boolean => {
     return true;
   }
 };
-
-const normalizeVersionForCompare = (version: unknown): string =>
-  typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
 
 const classifyUpdateError = (error: unknown): { errorCode: UpdateCheckErrorCode; message: string } => {
   const message = sanitizeErrorTextForRenderer(error, '检查更新失败，请稍后重试');
@@ -2570,49 +2683,7 @@ function createWindow () {
     });
   });
 
-  const autoUpdaterHandlers: Array<[string, (...args: unknown[]) => void]> = [];
-  if (UPDATES_ENABLED) {
-    const onUpdateAvailable = (info: unknown) => {
-      updateDownloaded = false;
-      const baseInfo = info && typeof info === 'object' ? (info as ElectronUpdateInfo) : {};
-      lastAvailableUpdateInfo = baseInfo;
-      const payload: ElectronUpdateInfo = isMacUnsignedAutoUpdateRuntime()
-        ? {
-            ...baseInfo,
-            manualDownloadRequired: true,
-            downloadUrl: APP_GITHUB_RELEASES_URL,
-          }
-        : baseInfo;
-      safeWebContentsSend(win, 'update-available', payload);
-    };
-    const onUpdateNotAvailable = (info: unknown) => {
-      updateDownloaded = false;
-      lastAvailableUpdateInfo = null;
-      safeWebContentsSend(win, 'update-not-available', info);
-    };
-    const onUpdateError = (err: unknown) => {
-      updateDownloaded = false;
-      const { message } = classifyUpdateError(err);
-      safeWebContentsSend(win, 'update-error', message);
-    };
-    const onDownloadProgress = (progressObj: unknown) => {
-      safeWebContentsSend(win, 'download-progress', progressObj);
-    };
-    const onUpdateDownloaded = (info: unknown) => {
-      updateDownloaded = true;
-      safeWebContentsSend(win, 'update-downloaded', info);
-    };
-    autoUpdaterHandlers.push(
-      ['update-available', onUpdateAvailable],
-      ['update-not-available', onUpdateNotAvailable],
-      ['error', onUpdateError],
-      ['download-progress', onDownloadProgress],
-      ['update-downloaded', onUpdateDownloaded],
-    );
-    for (const [eventName, listener] of autoUpdaterHandlers) {
-      autoUpdater.on(eventName as Parameters<typeof autoUpdater.on>[0], listener);
-    }
-  }
+  ensureAutoUpdaterListenersRegistered();
 
   markMainStartupTrace('lm:main:renderer-load-start');
 
@@ -2671,12 +2742,6 @@ function createWindow () {
         screen.removeListener('display-removed', handleDisplayTopologyChange);
         screen.removeListener('display-metrics-changed', handleDisplayTopologyChange);
       }
-    }
-    for (const [eventName, listener] of autoUpdaterHandlers) {
-      autoUpdater.removeListener(
-        eventName as Parameters<typeof autoUpdater.removeListener>[0],
-        listener,
-      );
     }
     if (mainWindow === win) {
       mainWindow = null;
@@ -3631,6 +3696,7 @@ const setupExternalAgentRuntime = () => {
         if (!restored.window || restored.window.isDestroyed?.()) {
           throw new Error('无法创建或恢复主窗口');
         }
+        hasPromotedHeadlessToGui = true;
       } catch (error) {
         if (previousMode === 'headless') {
           externalBridgeServer?.setMode('headless');
@@ -4640,6 +4706,7 @@ if (acquiredSingleInstanceLock) {
     if (!updateCheckInFlight) {
       updateCheckInFlight = (async (): Promise<CheckForUpdatesResult> => {
         try {
+          lastAvailableUpdateInfo = null;
           const rawResult = await Promise.resolve(autoUpdater.checkForUpdates());
           const rawUpdateInfo = rawResult && typeof rawResult === 'object' && 'updateInfo' in rawResult
             ? (rawResult as unknown as { updateInfo?: ElectronUpdateInfo | null }).updateInfo ?? null
@@ -4647,9 +4714,13 @@ if (acquiredSingleInstanceLock) {
           const resolvedUpdateInfo = rawUpdateInfo ?? lastAvailableUpdateInfo;
           const remoteVersion = normalizeVersionForCompare(resolvedUpdateInfo?.version);
           const currentVersion = normalizeVersionForCompare(app.getVersion());
+          const semverCmp =
+            remoteVersion && currentVersion
+              ? compareUpdateSemver(remoteVersion, currentVersion)
+              : null;
           const hasNewerVersion = Boolean(
             lastAvailableUpdateInfo
-            || (remoteVersion && currentVersion && remoteVersion !== currentVersion),
+            || (semverCmp !== null && semverCmp > 0),
           );
           if (macUnsigned && hasNewerVersion) {
             return {
@@ -5859,6 +5930,7 @@ if (acquiredSingleInstanceLock) {
     ) {
       event?.preventDefault?.();
       isQuitPipelineInFlight = false;
+      pendingGuiRelaunchOnQuit = false;
       trayManager?.cancelQuit();
       revealMainWindow();
       return;
@@ -5891,7 +5963,7 @@ if (acquiredSingleInstanceLock) {
           return;
         }
 
-        if (isHeadlessBridgeMode || headlessLifecycle?.isHeadless() || isInstallingUpdate) {
+        if (isEffectivelyHeadlessMode() || isInstallingUpdate) {
           await pendingBackup.then(() => undefined, () => undefined);
           backupShutdownDrained = true;
           backupShutdownDrainInFlight = false;
@@ -5927,11 +5999,13 @@ if (acquiredSingleInstanceLock) {
         }
 
         isQuitPipelineInFlight = false;
+        pendingGuiRelaunchOnQuit = false;
         backupShutdownDrained = false;
         trayManager?.cancelQuit();
       }).catch((error) => {
         console.error('[before-quit] Backup quit confirmation failed:', error);
         isQuitPipelineInFlight = false;
+        pendingGuiRelaunchOnQuit = false;
         backupShutdownDrained = false;
         trayManager?.cancelQuit();
       }).finally(() => {
@@ -5979,6 +6053,7 @@ if (acquiredSingleInstanceLock) {
       }).then(async (result) => {
         if (result.response !== 0) {
           isQuitPipelineInFlight = false;
+          pendingGuiRelaunchOnQuit = false;
           backupShutdownDrained = false;
           externalShutdownDrained = false;
           focusPendingPersistenceDrained = false;
@@ -6005,6 +6080,7 @@ if (acquiredSingleInstanceLock) {
           }).catch(() => ({ response: 1 }));
           if (retryResult.response !== 0) {
             isQuitPipelineInFlight = false;
+            pendingGuiRelaunchOnQuit = false;
             backupShutdownDrained = false;
             externalShutdownDrained = false;
             focusPendingPersistenceDrained = false;
@@ -6020,6 +6096,7 @@ if (acquiredSingleInstanceLock) {
       }).catch((error) => {
         console.error('[before-quit] Focus quit confirmation failed:', error);
         isQuitPipelineInFlight = false;
+        pendingGuiRelaunchOnQuit = false;
         backupShutdownDrained = false;
         externalShutdownDrained = false;
         focusPendingPersistenceDrained = false;
@@ -6168,6 +6245,7 @@ if (acquiredSingleInstanceLock) {
     }
 
     isAppQuitting = true;
+    cleanupAutoUpdaterListeners();
     removeBridgeStartingFile();
     if (typeof cleanupAllExportWindows === 'function') {
       cleanupAllExportWindows();

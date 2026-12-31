@@ -1139,4 +1139,68 @@ describe('main process M4 Wave 2 Batch 2A hardening', () => {
       }
     }
   });
+
+  it('preserves updateDownloaded across subsequent updater errors, keeps updater listeners across window recreation, and compares semver accurately', async () => {
+    const prevMacSigned = process.env.LM_MAC_SIGNED_UPDATES;
+    process.env.LM_MAC_SIGNED_UPDATES = 'true';
+    mockUpdatesEnabled = true;
+
+    try {
+      const mod = await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // 1. Semver comparison distinguishes newer vs equal/older/prerelease versions
+      expect(mod.compareUpdateSemver('2.4.0', '2.3.9')).toBe(1);
+      expect(mod.compareUpdateSemver('2.10.0', '2.9.0')).toBe(1);
+      expect(mod.compareUpdateSemver('2.3.0', '2.4.0')).toBe(-1);
+      expect(mod.compareUpdateSemver('2.4.0', '2.4.0')).toBe(0);
+      expect(mod.compareUpdateSemver('2.4.0-beta.1', '2.4.0')).toBe(-1);
+      expect(mod.compareUpdateSemver('2.4.0', '2.4.0-beta.1')).toBe(1);
+
+      const mainWin = browserWindowInstances[0]!;
+      const updateDownloadedListener = autoUpdaterListeners.get('update-downloaded');
+      const updateErrorListener = autoUpdaterListeners.get('error');
+      expect(updateDownloadedListener).toBeTypeOf('function');
+      expect(updateErrorListener).toBeTypeOf('function');
+
+      // 2. Closing main window must NOT detach autoUpdater listeners (background download still recorded)
+      const closedHandler = mainWin.on.mock.calls.find(([event]) => event === 'closed')?.[1] as
+        | (() => void)
+        | undefined;
+      autoUpdaterMock.removeListener.mockClear();
+      closedHandler?.();
+      expect(autoUpdaterMock.removeListener).not.toHaveBeenCalled();
+
+      // Update finishes downloading while main window is closed, then a later check emits 'error'
+      updateDownloadedListener?.({ version: '3.0.0' });
+      updateErrorListener?.(new Error('ETIMEDOUT transient check error'));
+
+      // Recreate main window via activate and verify update:quit-and-install STILL succeeds
+      const activateListener = appMock.on.mock.calls.find(([e]) => e === 'activate')?.[1] as
+        | (() => void)
+        | undefined;
+      activateListener?.();
+      const recreatedWin = browserWindowInstances[browserWindowInstances.length - 1]!;
+      const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+        | ((e: { sender: unknown }, requestId: string) => void)
+        | undefined;
+      recreatedWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+        if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+          queueMicrotask(() => doneListener?.(mainEvent(recreatedWin), reqId));
+        }
+      });
+
+      const quitAndInstallHandler = getIpcHandler('update:quit-and-install')!;
+      const installRes = await quitAndInstallHandler(mainEvent(recreatedWin));
+      expect(installRes).toEqual({ ok: true });
+      expect(autoUpdaterMock.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevMacSigned === undefined) {
+        delete process.env.LM_MAC_SIGNED_UPDATES;
+      } else {
+        process.env.LM_MAC_SIGNED_UPDATES = prevMacSigned;
+      }
+    }
+  });
 });

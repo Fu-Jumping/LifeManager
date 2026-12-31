@@ -979,6 +979,7 @@ const precheckNotesDirWritableForRestore = async (
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;
     if (code === 'ENOENT') {
+      let foundExistingAncestor = false;
       for (let cursor = path.dirname(path.resolve(notesRoot)); ; ) {
         try {
           const ancestorStat = await fs.lstat(cursor);
@@ -991,6 +992,7 @@ const precheckNotesDirWritableForRestore = async (
             const msg = accessErr instanceof Error ? accessErr.message : String(accessErr);
             throw new Error(`笔记目录所在位置没有写入权限，已取消恢复：${msg}`);
           }
+          foundExistingAncestor = true;
           break;
         } catch (ancestorErr) {
           const ancestorCode = (ancestorErr as NodeJS.ErrnoException | null)?.code;
@@ -1003,6 +1005,9 @@ const precheckNotesDirWritableForRestore = async (
           break;
         }
         cursor = parent;
+      }
+      if (!foundExistingAncestor) {
+        throw new Error(`笔记目标路径所在根目录不存在或不可访问（${notesRoot}），已取消恢复`);
       }
       for (const { destPath, relPosix } of preparedWrites) {
         assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');

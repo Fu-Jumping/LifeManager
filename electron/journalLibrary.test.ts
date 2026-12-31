@@ -1412,4 +1412,68 @@ describe('journal library backend', () => {
       ),
     ).toBeNull();
   });
+
+  it('detects and backs up case-colliding .MD journal files alongside canonical .md and strips dangerous prototype keys on write', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+    const root = path.resolve('C:\\Documents\\青竹\\Journals');
+    const canonicalPath = path.join(root, '2026', '2026-04', '2026-04-01.md');
+    const upperExtPath = path.join(root, '2026', '2026-04', '2026-04-01.MD');
+
+    const vfs = createVirtualFs(
+      {
+        [path.join(root, '.lifemanager-mirror-meta.json')]: JSON.stringify({
+          version: 1,
+          files: {
+            '2026/2026-04/2026-04-01.md': {
+              sha256: sha256('权威日记正文'),
+              updatedAt: '2026-04-01T00:00:00.000Z',
+            },
+          },
+        }),
+        [canonicalPath]: '权威日记正文',
+        [upperExtPath]: '大写扩展名冲突文件',
+      },
+      [root],
+    );
+
+    journalsState.data.journals = {
+      '2026-04-01': { date: '2026-04-01', lifeLog: '权威日记正文', showInLibrary: true },
+    };
+
+    const readDirHandler = handlers.get('journal-library:read-dir')!;
+    const dirRes = await readDirHandler({});
+    expect(dirRes.success).toBe(true);
+    expect(dirRes.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'unrecognized-file',
+          date: '2026-04-01',
+          filePath: upperExtPath,
+        }),
+      ]),
+    );
+
+    const reconcileRes = await mod.reconcileJournalLibraryMirror(root, journalsState.data.journals);
+    expect(reconcileRes.removedFiles).toBe(1);
+    expect(vfs.files.has(upperExtPath)).toBe(false);
+    expect(vfs.files.get(canonicalPath)).toBe('权威日记正文');
+    const collisionConflict = reconcileRes.conflicts?.find((c) => c.filePath === upperExtPath);
+    expect(collisionConflict?.backupPath).toBeTruthy();
+    expect(vfs.files.get(path.resolve(collisionConflict!.backupPath!))).toBe('大写扩展名冲突文件');
+
+    // Dangerous prototype keys present in journals map must be stripped during write-file
+    journalsState.data.journals = JSON.parse(
+      '{"__proto__":{"date":"__proto__","lifeLog":"bad"},"constructor":{"date":"constructor","lifeLog":"bad"},"2026-04-01":{"date":"2026-04-01","lifeLog":"权威日记正文","showInLibrary":true}}',
+    );
+    const writeHandler = handlers.get('journal-library:write-file')!;
+    const writeRes = await writeHandler(
+      { sender: {} },
+      canonicalPath,
+      '更新后的安全正文',
+    );
+    expect(writeRes.success).toBe(true);
+    expect(Object.getPrototypeOf(journalsState.data.journals)).toBe(Object.prototype);
+    expect(Object.keys(journalsState.data.journals)).toEqual(['2026-04-01']);
+  });
 });

@@ -1324,6 +1324,41 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       expect(res2.restoredNotes).toBe(false);
       expect(setDBData).not.toHaveBeenCalled();
       expect(await fs.readFile(path.join(notesRoot2, 'b.md'), 'utf-8')).toBe('# Live json edited');
+
+      // 3. SQLite-only snapshot (hasSqliteBackup=true, hasJsonSnapshot=false) missing lifemanager.db
+      // must STILL fail closed with SNAPSHOT_CORRUPTED even when neither SQLite dep is injected.
+      const userDataDir3 = await createTempDir('lm-snap-missing-sqlite-nodeps-user-');
+      const notesRoot3 = await createTempDir('lm-snap-missing-sqlite-nodeps-notes-');
+      const dbPath3 = path.join(userDataDir3, 'live.db');
+      const liveSqlite3 = new Database(dbPath3);
+      liveSqlite3.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+      await fs.writeFile(path.join(notesRoot3, 'c.md'), '# Original note c', 'utf-8');
+      try {
+        const captureSvc3 = createExternalSnapshotService({
+          getUserDataDir: () => userDataDir3,
+          getSqliteDatabase: () => liveSqlite3,
+          getNotesRoot: () => notesRoot3,
+        });
+        const captured3 = await captureSvc3.captureSnapshot({
+          batchId: 'missing-sqlite-nodeps-batch',
+          capturedAt: '2026-12-30T10:00:00.000Z',
+        });
+        await fs.writeFile(path.join(notesRoot3, 'c.md'), '# Live edited note c', 'utf-8');
+        await fs.rm(path.join(captured3.snapshotDir!, 'lifemanager.db'), { force: true });
+
+        const restoreSvcNoSqliteDeps = createExternalSnapshotService({
+          getUserDataDir: () => userDataDir3,
+          getNotesRoot: () => notesRoot3,
+        });
+        const res3 = await restoreSvcNoSqliteDeps.restoreSnapshot('missing-sqlite-nodeps-batch', { force: true });
+        expect(res3.ok).toBe(false);
+        expect(res3.errorCode).toBe('SNAPSHOT_CORRUPTED');
+        expect(res3.restoredDb).toBe(false);
+        expect(res3.restoredNotes).toBe(false);
+        expect(await fs.readFile(path.join(notesRoot3, 'c.md'), 'utf-8')).toBe('# Live edited note c');
+      } finally {
+        liveSqlite3.close();
+      }
     });
   });
 });

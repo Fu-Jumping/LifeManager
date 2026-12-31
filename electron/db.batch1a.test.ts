@@ -325,6 +325,25 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
         },
       ),
     ).rejects.toThrow(/并发更新冲突/);
+
+    // Stale journals merge-by-id write must strip dangerous prototype keys while merging valid entries
+    const genBeforeJournals = await getGenerations(mainEvent);
+    await updateHandler(mainEvent, 'journals', {
+      '2026-12-26': {
+        date: '2026-12-26',
+        lifeLog: '已有日记',
+        updatedAt: '2026-12-26T10:00:00.000Z',
+      },
+    });
+    const craftedJournals = JSON.parse(
+      '{"__proto__":{"date":"__proto__","lifeLog":"bad","updatedAt":"2026-12-27T00:00:00.000Z"},"constructor":{"date":"constructor","lifeLog":"bad","updatedAt":"2026-12-27T00:00:00.000Z"},"2026-12-27":{"date":"2026-12-27","lifeLog":"新日记","updatedAt":"2026-12-27T00:00:00.000Z"}}',
+    );
+    await updateHandler(mainEvent, 'journals', craftedJournals, {
+      expectedGeneration: genBeforeJournals.collectionGenerations.journals,
+      conflictMode: 'merge-by-id',
+    });
+    expect(Object.keys(dbMod.getMainDB().data.journals).sort()).toEqual(['2026-12-26', '2026-12-27']);
+    expect(Object.getPrototypeOf(dbMod.getMainDB().data.journals)).toBe(Object.prototype);
   });
 
   it('AUD-008: db:replace-all rejects invalid snapshots before destructive hooks, and db:replace-all / db:clear-all run all cleanup hooks & return warnings when v2 cleanup fails', async () => {

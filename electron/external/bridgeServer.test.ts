@@ -1573,8 +1573,67 @@ describe('createHeadlessBridgeLifecycle', () => {
       await expect(startAttempt).rejects.toThrow(/stopped before startup finished/i);
       await stopAttempt;
       expect(server2.getPort()).toBeNull();
+
+      // Round 3 diff re-audit (#150 #2): start() #2 waiting for start() #1 abort must NOT start after stop() #2 runs
+      const server3 = createExternalBridgeServer({
+        userDataDir: makeTempDir('lm-bridge-stop2-epoch-'),
+        preferredPorts: [occupiedPort, 0],
+        executor: createStubExecutor(),
+      });
+      const start1 = server3.start();
+      const stop1 = server3.stop();
+      const start2 = server3.start();
+      const stop2 = server3.stop();
+      await expect(start1).rejects.toThrow(/stopped before startup finished/i);
+      await expect(start2).rejects.toThrow(/stopped before startup finished/i);
+      await Promise.all([stop1, stop2]);
+      expect(server3.getPort()).toBeNull();
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
+
+  it('rejects /v1/batch/begin, /commit, and /undo with 403 GROUP_FORBIDDEN when client has empty allowedGroups', async () => {
+    const authManager = createBridgeAuthManager();
+    authManager.updateClientPolicy('codex', {
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: [],
+    });
+    const issued = authManager.issueClientToken('codex', {
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: [],
+    });
+    const executor = createStubExecutor();
+    const server = createExternalBridgeServer({
+      userDataDir: makeTempDir('lm-bridge-empty-groups-batch-'),
+      authManager,
+      executor,
+    });
+    const started = await server.start();
+    try {
+      for (const endpoint of ['/v1/batch/begin', '/v1/batch/commit', '/v1/batch/undo']) {
+        const res = await sendRawHttpRequest({
+          port: started.port,
+          method: 'POST',
+          path: endpoint,
+          headers: {
+            Host: `127.0.0.1:${started.port}`,
+            Authorization: `Bearer ${issued.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ batchId: 'b-1', summary: 'blocked batch' }),
+        });
+        expect(res.statusCode, endpoint).toBe(403);
+        expect(JSON.parse(res.body)).toMatchObject({
+          ok: false,
+          errorCode: 'GROUP_FORBIDDEN',
+        });
+      }
+      expect(executor.beginBatch).not.toHaveBeenCalled();
+      expect(executor.commitBatch).not.toHaveBeenCalled();
+      expect(executor.undoBatch).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
     }
   });
 });

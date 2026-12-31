@@ -3238,4 +3238,108 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       expect(res.code, item.errorCode).toBe(item.expectedExit);
     }
   });
+
+  it('mcpServer returns -32601 for notifications/* requests with id, strips UTF-8 BOM on POST /mcp, cleans up SSE timers on DELETE /mcp, and blocks disabled clients on anonymous GET /mcp', async () => {
+    const { executor, toolBus } = createInMemoryBridgeHarness();
+    let codexEnabled = true;
+    const mcpHandler = createMcpHttpHandler({
+      executor,
+      toolBus,
+      heartbeatIntervalMs: 60_000,
+      resolveClientPolicy: (clientId) => ({
+        clientId,
+        enabled: clientId === 'codex' ? codexEnabled : true,
+        scope: 'write_r2_trusted_snapshot',
+        updatedAt: NOW_ISO,
+      }),
+    });
+
+    const server = http.createServer((req, res) => {
+      const clientHeader = typeof req.headers['x-lm-client-id'] === 'string'
+        ? req.headers['x-lm-client-id']
+        : 'codex';
+      void mcpHandler.handleHttpRequest(req, res, {
+        clientId: clientHeader,
+        scope: 'write_r2_trusted_snapshot',
+        tokenType: 'master',
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    try {
+      // 1. POST /mcp with leading UTF-8 BOM must parse cleanly
+      const initRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-LM-Client-Id': 'codex' },
+        body: `\uFEFF${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}`,
+      });
+      expect(initRes.status).toBe(200);
+      const sessionId = initRes.headers.get('mcp-session-id');
+      expect(sessionId).toBeTruthy();
+
+      // 2. Notification WITHOUT id -> 202 Accepted; notification WITH id -> JSON-RPC -32601 error (never hangs client)
+      const notifyNoId = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sessionId! },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: {} }),
+      });
+      expect(notifyNoId.status).toBe(202);
+
+      const notifyWithId = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sessionId! },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'notifications/cancelled', params: {} }),
+      });
+      expect(notifyWithId.status).toBe(200);
+      const notifyWithIdJson = await notifyWithId.json() as { id: number; error?: { code: number } };
+      expect(notifyWithIdJson.id).toBe(99);
+      expect(notifyWithIdJson.error?.code).toBe(-32601);
+
+      // 3. Open SSE stream bound to session -> DELETE /mcp ends stream and cleans up immediately
+      let deletePromise: Promise<Response> | null = null;
+      const sseEnded = new Promise<void>((resolve) => {
+        const sseReq = http.get(
+          {
+            host: '127.0.0.1',
+            port,
+            path: '/mcp',
+            headers: {
+              Accept: 'text/event-stream',
+              'Mcp-Session-Id': sessionId!,
+              'X-LM-Client-Id': 'codex',
+            },
+          },
+          (sseRes) => {
+            sseRes.once('data', () => {
+              deletePromise = fetch(baseUrl, {
+                method: 'DELETE',
+                headers: { 'Mcp-Session-Id': sessionId!, 'X-LM-Client-Id': 'codex' },
+              });
+            });
+            sseRes.on('end', () => resolve());
+            sseRes.on('close', () => resolve());
+          },
+        );
+        sseReq.on('error', () => resolve());
+      });
+      await sseEnded;
+      expect(deletePromise).not.toBeNull();
+      const delRes = await deletePromise!;
+      expect(delRes.status).toBe(200);
+      expect(mcpHandler.getActiveSessionCount()).toBe(0);
+
+      // 4. Anonymous GET /mcp without Mcp-Session-Id must reject disabled client with 403
+      codexEnabled = false;
+      const disabledSseRes = await fetch(baseUrl, {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream', 'X-LM-Client-Id': 'codex' },
+      });
+      expect(disabledSseRes.status).toBe(403);
+    } finally {
+      mcpHandler.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

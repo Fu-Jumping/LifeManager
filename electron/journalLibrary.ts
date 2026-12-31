@@ -107,6 +107,11 @@ type JournalLibraryErrorCode =
 type JournalLibraryError = Error & { code?: JournalLibraryErrorCode };
 
 const JOURNAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DANGEROUS_JOURNAL_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 const createJournalLibraryError = (code: JournalLibraryErrorCode, message: string): JournalLibraryError => {
   const error = new Error(message) as JournalLibraryError;
@@ -664,6 +669,9 @@ const findJournalEntryRecord = (
 const omitCanonicalDateKeys = (journals: JournalMap | undefined, canonicalDate: string): JournalMap => {
   const next: JournalMap = {};
   for (const [storageKey, entry] of Object.entries(journals || {})) {
+    if (DANGEROUS_JOURNAL_KEYS.has(storageKey)) {
+      continue;
+    }
     if (storageKey !== canonicalDate && resolveCanonicalEntryDate(storageKey, entry) === canonicalDate) {
       continue;
     }
@@ -681,12 +689,17 @@ const buildExpectedJournalMap = (journals: Record<string, DailyJournal>): Map<st
   return expectedEntries;
 };
 
+const isCaseSensitiveJournalPlatform = (
+  platform: NodeJS.Platform = process.platform,
+): boolean => platform !== 'win32' && platform !== 'darwin';
+
 const scanUnrecognizedMarkdownFiles = async (
   rootPath: string,
   expectedEntries: Map<string, DailyJournal>,
 ): Promise<JournalMirrorConflict[]> => {
   const conflicts: JournalMirrorConflict[] = [];
   const detectedAt = new Date().toISOString();
+  const caseSensitive = isCaseSensitiveJournalPlatform();
 
   const walk = async (dirPath: string, depth: number): Promise<void> => {
     if (depth > 8) return;
@@ -699,6 +712,9 @@ const scanUnrecognizedMarkdownFiles = async (
     if (!Array.isArray(dirEntries)) return;
 
     const sorted = [...dirEntries].sort((a, b) => a.name.localeCompare(b.name));
+    const exactFileNames = new Set(
+      sorted.filter((entry) => entry.isFile()).map((entry) => entry.name),
+    );
     for (const entry of sorted) {
       if (!entry.name || entry.name.startsWith('.')) continue;
       if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
@@ -718,7 +734,13 @@ const scanUnrecognizedMarkdownFiles = async (
         && mirrorMatch[2] === mirrorMatch[3].slice(0, 7)
         && expectedEntries.has(mirrorMatch[3])
       ) {
-        continue;
+        const canonicalName = `${mirrorMatch[3]}.md`;
+        const isCaseCollision =
+          entry.name !== canonicalName
+          && (caseSensitive || exactFileNames.has(canonicalName));
+        if (!isCaseCollision) {
+          continue;
+        }
       }
 
       const nameDateMatch = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(entry.name);
@@ -901,13 +923,21 @@ export const reconcileJournalLibraryMirror = (
         continue;
       }
 
+      const exactDayFileNames = new Set(
+        dayEntries.filter((entry) => entry.isFile()).map((entry) => entry.name),
+      );
+      const caseSensitive = isCaseSensitiveJournalPlatform();
       for (const dayEntry of dayEntries) {
         if (!dayEntry.isFile()) continue;
         const match = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(dayEntry.name);
         if (!match) continue;
         const fileDate = match[1];
+        const canonicalName = `${fileDate}.md`;
         const isMisplaced = yearEntry.name !== fileDate.slice(0, 4) || monthEntry.name !== fileDate.slice(0, 7);
-        if (!expectedEntries.has(fileDate) || isMisplaced) {
+        const isCaseCollision =
+          dayEntry.name !== canonicalName
+          && (caseSensitive || exactDayFileNames.has(canonicalName));
+        if (!expectedEntries.has(fileDate) || isMisplaced || isCaseCollision) {
           const fullFilePath = path.join(monthDir, dayEntry.name);
           const relPosix = toPosixRelativePath(root, fullFilePath);
           const diskContent = await readDiskTextIfExists(fullFilePath);

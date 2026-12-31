@@ -343,14 +343,20 @@ export interface JournalRow {
   payload: string;
 }
 
-/** journals 日期键对象映射 → 行序列（键为日期，payload 为日记对象原文）。 */
-export const encodeJournals = (map: DBData['journals'] | undefined): JournalRow[] =>
-  Object.entries(map ?? {}).map(([date, journal]) => ({
-    date,
-    payload: JSON.stringify(journal),
-  }));
+export const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
-const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** journals 日期键对象映射 → 行序列（键为日期，payload 为日记对象原文；过滤原型污染危险键）。 */
+export const encodeJournals = (map: DBData['journals'] | undefined): JournalRow[] =>
+  Object.entries(map ?? {})
+    .filter(([date]) => !DANGEROUS_OBJECT_KEYS.has(date))
+    .map(([date, journal]) => ({
+      date,
+      payload: JSON.stringify(journal),
+    }));
 
 /** journals 行序列 → 日期键对象映射（键取行主键 date；单行损坏时跳过并记录错误）。 */
 export const decodeJournals = (
@@ -411,7 +417,7 @@ export interface SettingsKvRow {
 export const encodeSettings = (settings: AppSettings | undefined): SettingsKvRow[] => {
   if (settings === undefined) return [];
   return Object.entries(settings)
-    .filter(([, value]) => value !== undefined)
+    .filter(([key, value]) => !DANGEROUS_OBJECT_KEYS.has(key) && value !== undefined)
     .map(([key, value]) => ({ key, value: JSON.stringify(value) }));
 };
 

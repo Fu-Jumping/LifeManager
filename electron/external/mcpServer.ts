@@ -264,6 +264,9 @@ const sendJsonResponse = (
   payload: unknown,
   headers: Record<string, string> = {},
 ): void => {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -279,6 +282,9 @@ const sendSseJsonResponse = (
   payload: unknown,
   headers: Record<string, string> = {},
 ): void => {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   res.writeHead(statusCode, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -476,6 +482,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
   const sessions = new Map<string, McpSessionRecord>();
   const activeSseStreams = new Set<ServerResponse>();
+  const sseCleanupByStream = new Map<ServerResponse, () => void>();
   const heartbeatTimers = new Set<ReturnType<typeof setInterval>>();
 
   const pruneIdleSessions = () => {
@@ -553,9 +560,14 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     if (!session) {
       return false;
     }
-    for (const stream of session.sseStreams) {
-      if (!stream.writableEnded) {
-        stream.end();
+    for (const stream of Array.from(session.sseStreams)) {
+      sseCleanupByStream.get(stream)?.();
+      if (!stream.writableEnded && !stream.destroyed) {
+        try {
+          stream.end();
+        } catch {
+          // Ignore stream end errors on already closing connections.
+        }
       }
     }
     session.sseStreams.clear();
@@ -643,7 +655,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
 
     if (method.startsWith('notifications/')) {
-      return { response: null };
+      return {
+        response: hasId ? jsonRpcError(rpcId, -32601, `不支持的通知请求方法: ${method}`) : null,
+      };
     }
 
     if (!hasId) {
@@ -1530,6 +1544,15 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             return;
           }
         }
+      } else if (
+        typeof deps.resolveClientPolicy === 'function'
+        && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(clientId)
+      ) {
+        const policy = deps.resolveClientPolicy(clientId as ExternalClientId);
+        if (policy && !policy.enabled) {
+          sendJsonResponse(res, 403, { ok: false, error: `客户端 ${clientId} 已被禁用` });
+          return;
+        }
       }
 
       res.writeHead(200, {
@@ -1557,9 +1580,15 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           heartbeatTimers.delete(timer);
           timer = null;
         }
+        sseCleanupByStream.delete(res);
         session?.sseStreams.delete(res);
         activeSseStreams.delete(res);
+        req.off?.('close', cleanup);
+        res.off?.('close', cleanup);
+        res.off?.('finish', cleanup);
+        res.off?.('error', cleanup);
       };
+      sseCleanupByStream.set(res, cleanup);
 
       timer = setInterval(() => {
         if (res.writableEnded || res.destroyed) {
@@ -1577,6 +1606,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
       req.on('close', cleanup);
       res.on('close', cleanup);
+      res.on('finish', cleanup);
       res.on('error', cleanup);
       return;
     }
@@ -1609,7 +1639,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(rawBody);
+      const normalizedBody = rawBody.charCodeAt(0) === 0xfeff ? rawBody.slice(1) : rawBody;
+      parsed = JSON.parse(normalizedBody);
     } catch {
       sendJsonResponse(res, 400, jsonRpcError(null, -32700, 'JSON 解析失败'));
       return;
@@ -1702,11 +1733,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
 
     if (responses.length === 0) {
-      res.writeHead(202, {
-        'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
-        ...responseHeaders,
-      });
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        res.writeHead(202, {
+          'MCP-Protocol-Version': MCP_PROTOCOL_VERSION,
+          ...responseHeaders,
+        });
+        res.end();
+      }
       return;
     }
 
@@ -1724,6 +1757,10 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
   };
 
   const close = () => {
+    for (const cleanup of Array.from(sseCleanupByStream.values())) {
+      cleanup();
+    }
+    sseCleanupByStream.clear();
     for (const timer of heartbeatTimers) {
       clearInterval(timer);
     }

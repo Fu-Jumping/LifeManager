@@ -1062,7 +1062,7 @@ export const createExternalSnapshotService = (
     if (
       manifest.hasSqliteBackup
       && !hasSqliteBackupFile
-      && (Boolean(deps.swapMainSqliteFile) || Boolean(deps.getSqliteDatabase))
+      && (Boolean(deps.swapMainSqliteFile) || Boolean(deps.getSqliteDatabase) || !manifest.hasJsonSnapshot)
     ) {
       return {
         ok: false,

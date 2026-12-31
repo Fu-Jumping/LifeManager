@@ -262,6 +262,22 @@ const extractReflectionLetterRawText = (letter: ReflectionLetter): string => {
   return parts.join('\n');
 };
 
+const resolveTaskDateRange = (
+  task: Task,
+  dayStartHour: number,
+): { recordDate: string; recordEndDate: string } => {
+  const isSpanTask = task.dateMode === 'range' || task.dateMode === 'progress';
+  const recordDate = isSpanTask
+    ? (task.startDate || task.planDate || toLocalDateKey(task.createdAt, dayStartHour))
+    : (task.planDate || task.startDate || toLocalDateKey(task.createdAt, dayStartHour));
+  const rawEndDate = typeof task.endDate === 'string' ? task.endDate.trim() : '';
+  const recordEndDate =
+    isSpanTask && PURE_DATE_RE.test(rawEndDate) && (!recordDate || rawEndDate >= recordDate)
+      ? rawEndDate
+      : recordDate;
+  return { recordDate, recordEndDate };
+};
+
 const collectRecordCandidates = (
   data: Partial<DBData>,
   targetSourceTypes: ReadonlySet<FtsRecordSourceType> | null = null,
@@ -293,16 +309,19 @@ const collectRecordCandidates = (
       if (!task || task.deletedAt) continue;
       const rawText = extractTaskRawText(task);
       if (rawText.length === 0) continue;
-      const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt, dayStartHour);
+      const { recordDate, recordEndDate } = resolveTaskDateRange(task, dayStartHour);
       const title = task.title ?? '';
       docs.push({
         recordKey: `task:${task.id}`,
         sourceType: 'task',
         recordDate,
-        recordEndDate: recordDate,
+        recordEndDate,
         title,
         rawText,
-        contentHash: sha256(['task', recordDate, title, rawText]),
+        contentHash:
+          recordEndDate !== recordDate
+            ? sha256(['task', recordDate, recordEndDate, title, rawText])
+            : sha256(['task', recordDate, title, rawText]),
       });
     }
   }
@@ -626,8 +645,39 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           record_key, source_type, record_date, record_end_date
         ) VALUES (?, ?, ?, ?)
       `);
-      // 平滑回填既有老库中周复盘与回顾信的区间终点，避免未再次 sync 前后半周漏查。
+      // 平滑回填既有老库中跨日任务、周复盘与回顾信的区间终点，避免未再次 sync 前后半段漏查。
       const backfill = db.transaction(() => {
+        if (tableExists('tasks')) {
+          let dayStartHour = 0;
+          if (tableExists('settings_kv')) {
+            try {
+              const scheduleRow = db
+                .prepare(`SELECT value FROM "settings_kv" WHERE key = 'schedule'`)
+                .get() as { value: string } | undefined;
+              if (scheduleRow) {
+                const parsedSchedule = JSON.parse(scheduleRow.value) as { dayStartHour?: unknown };
+                if (typeof parsedSchedule?.dayStartHour === 'number') {
+                  dayStartHour = parsedSchedule.dayStartHour;
+                }
+              }
+            } catch {
+              // ignore malformed settings_kv row during backfill
+            }
+          }
+          const rows = db.prepare('SELECT payload FROM "tasks"').all() as Array<{ payload: string }>;
+          for (const row of rows) {
+            try {
+              const task = JSON.parse(row.payload) as Task;
+              if (!task || task.deletedAt || !task.id) continue;
+              const { recordDate, recordEndDate } = resolveTaskDateRange(task, dayStartHour);
+              if (recordEndDate && recordEndDate !== recordDate) {
+                upsertStmt.run(`task:${task.id}`, 'task', recordDate, recordEndDate);
+              }
+            } catch {
+              // ignore malformed payload during backfill
+            }
+          }
+        }
         if (tableExists('weeklyReviews')) {
           const rows = db.prepare('SELECT payload FROM "weeklyReviews"').all() as Array<{ payload: string }>;
           for (const row of rows) {
@@ -973,6 +1023,27 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           getDeleteRecordRangeStmt().run(staleKey);
         }
         recordRawCache.delete(staleKey);
+      }
+
+      if (hasRangesTable && !db.readonly) {
+        const rangeRows = targetSourceTypes
+          ? (() => {
+              const sourceTypes = [...targetSourceTypes];
+              const placeholders = sourceTypes.map(() => '?').join(', ');
+              return db
+                .prepare(
+                  `SELECT record_key FROM "fts_record_ranges" WHERE source_type IN (${placeholders})`,
+                )
+                .all(...sourceTypes) as Array<{ record_key: string }>;
+            })()
+          : (db
+              .prepare('SELECT record_key FROM "fts_record_ranges"')
+              .all() as Array<{ record_key: string }>);
+        for (const rangeRow of rangeRows) {
+          if (!dedupedByKey.has(rangeRow.record_key)) {
+            getDeleteRecordRangeStmt().run(rangeRow.record_key);
+          }
+        }
       }
 
       return { inserted, updated, skipped, deleted };
@@ -1321,9 +1392,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             if (!task || task.deletedAt) continue;
             const rawText = extractTaskRawText(task);
             if (rawText.length === 0) continue;
-            const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt, dayStartHour);
+            const { recordDate, recordEndDate } = resolveTaskDateRange(task, dayStartHour);
             const title = task.title ?? '';
-            pushCandidate(`task:${task.id}`, 'task', recordDate, title, rawText);
+            pushCandidate(`task:${task.id}`, 'task', recordDate, title, rawText, recordEndDate);
           } catch {
             // Skip malformed row payload.
           }

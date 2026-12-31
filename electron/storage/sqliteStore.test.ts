@@ -1353,5 +1353,16 @@ describe('SqliteStore', () => {
     expect(Object.getPrototypeOf(decodedJournals)).toBe(Object.prototype);
     expect(Object.keys(decodedJournals)).toEqual(['2026-12-30']);
     expect(({} as Record<string, unknown>).pollutedJournal).toBeUndefined();
+
+    // encodeJournals & encodeSettings must also strip dangerous keys before SQLite persistence
+    const craftedJournals = JSON.parse(
+      '{"__proto__":{"date":"__proto__","lifeLog":"bad"},"constructor":{"date":"constructor","lifeLog":"bad"},"prototype":{"date":"prototype","lifeLog":"bad"},"2026-12-30":{"date":"2026-12-30","lifeLog":"ok"}}',
+    ) as DBData['journals'];
+    expect(encodeJournals(craftedJournals).map((row) => row.date)).toEqual(['2026-12-30']);
+
+    const craftedSettings = JSON.parse(
+      '{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":2},"general":{"username":"青竹"}}',
+    ) as AppSettings;
+    expect(encodeSettings(craftedSettings).map((row) => row.key)).toEqual(['general']);
   });
 });
