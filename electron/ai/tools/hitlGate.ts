@@ -33,6 +33,7 @@ export interface ExpectedVersionRef {
   collection: keyof DBData;
   entityId: string;
   date?: string;
+  role?: 'primary' | 'side_effect';
 }
 
 export interface VersionConflict {
@@ -269,6 +270,7 @@ export const captureExpectedVersions = (
       collection: String(ref.collection),
       entityId,
       ...(ref.date ? { date: ref.date } : {}),
+      ...(ref.role ? { role: ref.role } : {}),
       expectedUpdatedAt: lookup.version,
       ...(lookup.contentHash !== undefined ? { expectedContentHash: lookup.contentHash } : {}),
     };

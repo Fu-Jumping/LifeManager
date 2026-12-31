@@ -1383,7 +1383,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
                   || isNotDeleted(entry)
                   // 归档习惯在 UI (archiveHabit) 与 AI 工具 (habit.archive) 中均同时写入 archived: true 与 deletedAt，
                   // 查询 status='archived' 时必须返回真实已归档习惯，同时仍屏蔽非归档的普通软删记录。
-                  || (collection === 'habits' && status === 'archived' && entry.archived === true)
+                  || (collection === 'habits' && status === 'archived' && (entry as { archived?: unknown }).archived === true)
                 )
               ))
               .filter((item) => (

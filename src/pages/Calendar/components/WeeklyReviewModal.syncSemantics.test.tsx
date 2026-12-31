@@ -1068,7 +1068,8 @@ describe('WeeklyReviewModal sync semantics', () => {
     });
 
     await waitFor(() => {
-      expect(document.querySelector('.calendar-paper-confirm')).not.toBeInTheDocument();
+      expect(document.querySelector('.calendar-paper-confirm:not(.ant-zoom-leave)')).toBeNull();
     });
+    expect(await screen.findByText('2026-03-02 - 2026-03-08')).toBeInTheDocument();
   });
 });

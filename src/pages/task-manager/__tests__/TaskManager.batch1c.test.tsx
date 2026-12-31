@@ -221,17 +221,17 @@ describe('TaskManager Batch 1C black-box regressions', () => {
 
       expect(result.current.derived.filteredTasks.some((t) => t.id === expectedOccurrenceId)).toBe(true);
 
-      // 1) 状态分组看板拖拽：todo -> in_progress
+      // 1) 状态分组看板拖拽：todo -> in_review
       await act(async () => {
         await result.current.actions.onDragEnd({
           draggableId: expectedOccurrenceId,
           source: { droppableId: 'todo', index: 0 },
-          destination: { droppableId: 'in_progress', index: 0 },
+          destination: { droppableId: 'in_review', index: 0 },
         } as DropResult);
       });
       expect(patchTask).toHaveBeenLastCalledWith(expectedOccurrenceId, expect.any(Function));
 
-      // 2) 场景分组看板拖拽：study -> work
+      // 2) 场景分组看板拖拽：study -> internship
       act(() => {
         result.current.viewState.setKanbanGroupBy('scene');
       });
@@ -239,7 +239,7 @@ describe('TaskManager Batch 1C black-box regressions', () => {
         await result.current.actions.onDragEnd({
           draggableId: expectedOccurrenceId,
           source: { droppableId: 'study', index: 0 },
-          destination: { droppableId: 'work', index: 0 },
+          destination: { droppableId: 'internship', index: 0 },
         } as DropResult);
       });
       expect(patchTask).toHaveBeenLastCalledWith(expectedOccurrenceId, expect.any(Function));

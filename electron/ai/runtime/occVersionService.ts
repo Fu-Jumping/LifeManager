@@ -274,6 +274,7 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
           collection: version.collection as keyof DBData,
           entityId: version.entityId,
           ...(version.date ? { date: version.date } : {}),
+          ...(version.role ? { role: version.role } : {}),
         },
       ]);
       refreshed.push(captured ?? version);

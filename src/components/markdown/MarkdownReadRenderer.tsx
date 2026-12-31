@@ -195,7 +195,8 @@ const renderKatexMathInContainer = (root: HTMLElement): void => {
           frag.appendChild(renderKatexIntoSpan(expr, true));
           lastIndex = start + full.length;
         } else if (isEscapedByPrecedingBackslashes(raw, start)) {
-          MATH_TOKEN_RE.lastIndex = start + 1;
+          // 跳过被反斜杠转义的整个 `\$$`，避免第二个 `$` 误作为行内公式起点
+          MATH_TOKEN_RE.lastIndex = start + 2;
         } else {
           // 空块 `$$   $$` 后若紧跟合法公式 `$$x+1$$`，从末尾 `$$` 起继续扫描
           MATH_TOKEN_RE.lastIndex = Math.max(start + 2, start + full.length - 2);

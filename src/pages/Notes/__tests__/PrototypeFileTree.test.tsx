@@ -445,6 +445,8 @@ describe('PrototypeFileTree interactions', () => {
     fireEvent.change(renameInput, { target: { value: 'deep-renamed' } });
     fireEvent.keyDown(renameInput, { key: 'Enter' });
     expect(onRenameCommit).toHaveBeenCalledWith('C:\\notes\\work\\sub\\deep.md', 'deep-renamed');
+    await Promise.resolve();
+    await Promise.resolve();
 
     // File drag-move rejection
     const docRow = screen.getByText('deep').closest('.notes-doc-row') as HTMLElement;

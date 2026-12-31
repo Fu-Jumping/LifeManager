@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Popconfirm, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
@@ -113,7 +113,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     onTaskRefreshRef.current = onTaskRefresh;
   }, [onTaskRefresh, onTaskUpdate]);
 
-  const clearAutoSaveTimers = () => {
+  const clearAutoSaveTimers = useCallback(() => {
     if (titleDebounceRef.current !== null) {
       window.clearTimeout(titleDebounceRef.current);
       titleDebounceRef.current = null;
@@ -122,9 +122,9 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       window.clearTimeout(descDebounceRef.current);
       descDebounceRef.current = null;
     }
-  };
+  }, []);
 
-  const mergePendingDraftsForBaseline = (baseTask: Task): Task => {
+  const mergePendingDraftsForBaseline = useCallback((baseTask: Task): Task => {
     if (baseTask.dateMode === 'recurring' && !baseTask.occurrenceMeta) {
       return baseTask;
     }
@@ -147,9 +147,9 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       }
     }
     return merged;
-  };
+  }, []);
 
-  const flushDetachedDraftsForBaseline = (baseline: Task | null) => {
+  const flushDetachedDraftsForBaseline = useCallback((baseline: Task | null) => {
     clearAutoSaveTimers();
     if (!baseline || actingRef.current) {
       return;
@@ -183,11 +183,11 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       .catch((error) => {
         console.error('Failed to flush pending inspector drafts:', error);
       });
-  };
+  }, [clearAutoSaveTimers, mergePendingDraftsForBaseline]);
 
   useEffect(() => () => {
     flushDetachedDraftsForBaseline(latestTaskRef.current);
-  }, []);
+  }, [flushDetachedDraftsForBaseline]);
 
   titleDraftRef.current = titleDraft;
   descDraftRef.current = descDraft;
@@ -248,7 +248,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
         setEstDraft(String(task.estimatedTime ?? 60));
       }
     }
-  }, [task]);
+  }, [flushDetachedDraftsForBaseline, task]);
 
   const projectTask = Boolean(task && isProjectTask(task));
   const isRecurringTemplate = Boolean(task && task.dateMode === 'recurring' && !task.occurrenceMeta);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ProgressRecord, Task } from '../types';
+import type { ProgressRecord, Task, TaskOccurrenceRecord } from '../types';
 import {
   MAX_SAFE_PROGRESS_VALUE,
   fromMinutes,
@@ -1447,7 +1447,7 @@ describe('task progress commands', () => {
         updatedAt: '2026-05-01T00:00:00.000Z',
       },
     ];
-    let taskOccurrences = [
+    let taskOccurrences: TaskOccurrenceRecord[] = [
       {
         id: 'rec-shorten:2026-05-04',
         taskId: 'rec-shorten',

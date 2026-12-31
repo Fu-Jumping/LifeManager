@@ -1300,7 +1300,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     } finally {
       isUndoingDeleteRef.current = false;
     }
-  }, [clearNotesToast, drainPendingMetaWrites, reloadMetaFromDisk, showNotesToast, undoDelete]);
+  }, [clearNotesToast, drainPendingMetaWrites, messageApi, reloadMetaFromDisk, showNotesToast, undoDelete]);
 
   const createNestedDirectories = async (
     baseDir: string,

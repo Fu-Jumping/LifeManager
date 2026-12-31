@@ -510,8 +510,13 @@ const protectMathSegments = (
       out += segment.slice(i, dollarIdx);
     }
     if (isEscapedDollarAt(segment, dollarIdx)) {
-      out += '$';
-      i = dollarIdx + 1;
+      if (segment[dollarIdx + 1] === '$') {
+        out += '$$';
+        i = dollarIdx + 2;
+      } else {
+        out += '$';
+        i = dollarIdx + 1;
+      }
       continue;
     }
     if (segment[dollarIdx + 1] === '$') {

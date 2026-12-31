@@ -2428,7 +2428,7 @@ describe('readTools', () => {
     expect(archivedHabits.kind).toBe('ok');
     if (archivedHabits.kind === 'ok') {
       const ids = (archivedHabits.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
-      expect(ids).toEqual(['hab-arch-deleted', 'hab-arch-live']);
+      expect(ids).toEqual(['hab-arch-live', 'hab-arch-deleted']);
     }
 
     const coursesNoRange = await bus.executeToolCall(

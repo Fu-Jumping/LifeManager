@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AISecretStatus } from '../shared/ai/providerTypes';
+import type { AISecretStatusWithMeta } from '../services/aiSecretStore';
 import UserOptionsAiTab from './settings/UserOptionsAiTab';
 import {
   SLOW_AI_SETTINGS_TEST_TIMEOUT_MS,
@@ -746,8 +747,8 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('R4-01: does not wipe Preset B saved API key when another preset clear is queued or in-flight and user flushes on Preset B', async () => {
-    let resolveOpenAiSave!: (status: AISecretStatus) => void;
-    let resolveQwenClear!: (status: AISecretStatus) => void;
+    let resolveOpenAiSave!: (status: AISecretStatusWithMeta) => void;
+    let resolveQwenClear!: (status: AISecretStatusWithMeta) => void;
 
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
@@ -771,14 +772,14 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
             endpointKey: 'https://api.openai.com/v1',
           },
         },
-        qwen: {
+        'dashscope-qwen': {
           hasKey: true,
           maskedHint: 'sk-••••qw',
           storageMode: 'safe-storage',
           canPersist: true,
           secretVersion: 3,
           confirmedEndpoint: {
-            providerPreset: 'qwen',
+            providerPreset: 'dashscope-qwen',
             endpointKey: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
           },
         },
@@ -794,15 +795,15 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
           },
         },
       },
-    } as AISecretStatus);
+    } as AISecretStatusWithMeta);
 
     aiSecretSaveMock.mockImplementationOnce(
-      () => new Promise<AISecretStatus>((resolve) => {
+      () => new Promise<AISecretStatusWithMeta>((resolve) => {
         resolveOpenAiSave = resolve;
       }),
     );
     aiSecretClearMock.mockImplementationOnce(
-      () => new Promise<AISecretStatus>((resolve) => {
+      () => new Promise<AISecretStatusWithMeta>((resolve) => {
         resolveQwenClear = resolve;
       }),
     );
@@ -853,7 +854,7 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
 
     await waitFor(() => {
       expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
-      expect(aiSecretClearMock).toHaveBeenCalledWith('qwen');
+      expect(aiSecretClearMock).toHaveBeenCalledWith('dashscope-qwen');
     });
 
     await act(async () => {
@@ -881,7 +882,7 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
     let rejectOpenAiSave!: (error: Error) => void;
     aiSecretSaveMock
       .mockImplementationOnce(
-        () => new Promise<AISecretStatus>((_, reject) => {
+        () => new Promise<AISecretStatusWithMeta>((_, reject) => {
           rejectOpenAiSave = reject;
         }),
       )
@@ -891,7 +892,7 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
         storageMode: 'safe-storage',
         canPersist: true,
         secretVersion: 2,
-      });
+      } as AISecretStatusWithMeta);
 
     const onClose = vi.fn();
     render(

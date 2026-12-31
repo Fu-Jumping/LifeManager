@@ -729,14 +729,18 @@ export const createCalendarWriteTools = (
       const willBeCurrent = args.isCurrent !== undefined
         ? args.isCurrent === true
         : (existing ? existing.isCurrent : true);
-      const versionRefs: Array<{ collection: 'semesters'; entityId: string }> = [];
+      const versionRefs: Array<{
+        collection: 'semesters';
+        entityId: string;
+        role?: 'primary' | 'side_effect';
+      }> = [];
       if (existing) {
         versionRefs.push({ collection: 'semesters', entityId: existing.id });
       }
       if (willBeCurrent) {
         for (const item of semesters) {
           if (!item.deletedAt && item.isCurrent && item.id !== existing?.id) {
-            versionRefs.push({ collection: 'semesters', entityId: item.id });
+            versionRefs.push({ collection: 'semesters', entityId: item.id, role: 'side_effect' });
           }
         }
       }

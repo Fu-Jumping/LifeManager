@@ -4425,7 +4425,8 @@ describe('writeTools', () => {
       );
       expect(blockedLocalOnly).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
 
-      // 5. semester.upsert promoting an existing semester captures demoted active semester in expectedVersions
+      // 5. semester.upsert promoting an existing semester captures demoted active semester as side_effect in expectedVersions
+      //    and still blocks tampering the primary target to overwrite the demoted active semester
       liveDb.settings = mergeSettings({});
       const promotePending = await findTool('semester.upsert').execute(
         { semesterId: 'sem-other', name: '2027春季', startDate: '2027-02-20', totalWeeks: 16, isCurrent: true },
@@ -4443,9 +4444,22 @@ describe('writeTools', () => {
         expect(promotePending.draft.expectedVersions).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ collection: 'semesters', entityId: 'sem-other' }),
-            expect.objectContaining({ collection: 'semesters', entityId: 'sem-cur' }),
+            expect.objectContaining({ collection: 'semesters', entityId: 'sem-cur', role: 'side_effect' }),
           ]),
         );
+        const swappedToDemoted = await findTool('semester.upsert').execute(
+          { semesterId: 'sem-cur', name: '篡改原当前学期', startDate: '2026-09-07', totalWeeks: 16, isCurrent: true },
+          {
+            runId: 'run-r4-sem',
+            sessionId: 'sess-r4',
+            nowIso: NOW_ISO,
+            userInput: '把2027春季设为当前学期',
+            autoLowRiskWrites: false,
+            currentToolCallId: 'call-sem-1',
+            approvedToolCallIds: new Set(['call-sem-1']),
+          },
+        );
+        expect(swappedToDemoted).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
       }
     });
   });

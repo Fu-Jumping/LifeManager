@@ -31,6 +31,7 @@ vi.mock('../services/db', async () => {
     getDB: getDBMock,
     clearAllData: clearAllDataMock,
     replaceAllData: replaceAllDataMock,
+    consumeLastDBCleanupWarnings: vi.fn(() => []),
   };
 });
 
@@ -646,13 +647,13 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       throw new DOMException('storage disabled', 'SecurityError');
     });
     const origSetTimeout = window.setTimeout;
-    const reloadTimerIds: Array<ReturnType<typeof window.setTimeout>> = [];
+    const reloadTimerIds: number[] = [];
     const setTimeoutSpy = vi.spyOn(window, 'setTimeout').mockImplementation(((
       fn: TimerHandler,
       delay?: number,
       ...args: unknown[]
     ) => {
-      const id = origSetTimeout(fn, delay, ...args);
+      const id = origSetTimeout(fn, delay, ...args) as unknown as number;
       if (delay === 1000) {
         reloadTimerIds.push(id);
       }
@@ -672,7 +673,7 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       fireEvent.change(confirmInput, { target: { value: '删除' } });
 
       const confirmOkBtn = within(confirmDialog).getByRole('button', { name: '清除数据' });
-      const confirmCancelBtn = within(confirmDialog).getByRole('button', { name: '取消' });
+      const confirmCancelBtn = within(confirmDialog).getByRole('button', { name: /取\s*消/ });
       fireEvent.click(confirmOkBtn);
 
       await waitFor(() => {

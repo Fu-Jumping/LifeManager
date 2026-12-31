@@ -103,7 +103,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const modalSessionRef = useRef(0);
     const actionModalLetterRef = useRef<ReflectionLetter | null>(null);
     const actionModalOpenRef = useRef(false);
-    const conflictConfirmRef = useRef<{ destroy: () => void } | null>(null);
+    const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const forceUndoInFlightRef = useRef(false);
 
     useEffect(() => {

@@ -41,6 +41,7 @@ export interface AgentExpectedVersion {
   expectedContentHash?: string | null;
   notePath?: string;
   date?: string;
+  role?: 'primary' | 'side_effect';
   unrefreshableReason?: 'path_denied' | 'file_too_large' | 'not_file';
 }
 

@@ -460,127 +460,128 @@ describe('journal library backend', () => {
     expect(afterStart.todayDate).toBe('2026-06-05');
   });
 
-  describe('reconcileJournalLibraryMirror', () => {
-    const createVirtualFs = (initialFiles: Record<string, string>, initialDirs: string[] = []) => {
-      const files = new Map<string, string>(
-        Object.entries(initialFiles).map(([p, content]) => [path.resolve(p), content]),
-      );
-      const dirs = new Set<string>(initialDirs.map((d) => path.resolve(d)));
-      for (const filePath of files.keys()) {
-        let cur = path.dirname(filePath);
-        while (cur && !dirs.has(cur)) {
-          dirs.add(cur);
-          const parent = path.dirname(cur);
-          if (parent === cur) break;
-          cur = parent;
+  const createVirtualFs = (initialFiles: Record<string, string>, initialDirs: string[] = []) => {
+    const files = new Map<string, string>(
+      Object.entries(initialFiles).map(([p, content]) => [path.resolve(p), content]),
+    );
+    const dirs = new Set<string>(initialDirs.map((d) => path.resolve(d)));
+    for (const filePath of files.keys()) {
+      let cur = path.dirname(filePath);
+      while (cur && !dirs.has(cur)) {
+        dirs.add(cur);
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+      }
+    }
+
+    fsMock.access.mockImplementation(async (targetPath: string) => {
+      const resolved = path.resolve(targetPath);
+      if (!files.has(resolved) && !dirs.has(resolved)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+    });
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      const resolved = path.resolve(filePath);
+      if (!files.has(resolved)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return files.get(resolved)!;
+    });
+
+    fsMock.mkdir.mockImplementation(async (dirPath: string) => {
+      let cur = path.resolve(dirPath);
+      while (cur) {
+        dirs.add(cur);
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+      }
+    });
+
+    fsMock.writeFile.mockImplementation(async (filePath: string, content: string) => {
+      const resolved = path.resolve(filePath);
+      dirs.add(path.dirname(resolved));
+      files.set(resolved, content);
+    });
+
+    fsMock.rename.mockImplementation(async (srcPath: string, destPath: string) => {
+      const src = path.resolve(srcPath);
+      const dest = path.resolve(destPath);
+      if (!files.has(src)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+      const content = files.get(src)!;
+      files.delete(src);
+      dirs.add(path.dirname(dest));
+      files.set(dest, content);
+    });
+
+    fsMock.unlink.mockImplementation(async (filePath: string) => {
+      const resolved = path.resolve(filePath);
+      if (!files.has(resolved)) {
+        const err = new Error('ENOENT') as Error & { code?: string };
+        err.code = 'ENOENT';
+        throw err;
+      }
+      files.delete(resolved);
+    });
+
+    fsMock.rmdir.mockImplementation(async (dirPath: string) => {
+      const resolved = path.resolve(dirPath);
+      for (const f of files.keys()) {
+        if (path.dirname(f) === resolved) {
+          throw new Error('ENOTEMPTY');
         }
       }
-
-      fsMock.access.mockImplementation(async (targetPath: string) => {
-        const resolved = path.resolve(targetPath);
-        if (!files.has(resolved) && !dirs.has(resolved)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
+      for (const d of dirs) {
+        if (d !== resolved && path.dirname(d) === resolved) {
+          throw new Error('ENOTEMPTY');
         }
-      });
+      }
+      dirs.delete(resolved);
+    });
 
-      fsMock.readFile.mockImplementation(async (filePath: string) => {
-        const resolved = path.resolve(filePath);
-        if (!files.has(resolved)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
+    fsMock.readdir.mockImplementation(async (dirPath: string) => {
+      const resolved = path.resolve(dirPath);
+      if (!dirs.has(resolved)) {
+        throw new Error('ENOENT');
+      }
+      const entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }> = [];
+      for (const d of dirs) {
+        if (d !== resolved && path.dirname(d) === resolved) {
+          entries.push({
+            name: path.basename(d),
+            isDirectory: () => true,
+            isFile: () => false,
+          });
         }
-        return files.get(resolved)!;
-      });
+      }
+      for (const f of files.keys()) {
+        if (path.dirname(f) === resolved) {
+          entries.push({
+            name: path.basename(f),
+            isDirectory: () => false,
+            isFile: () => true,
+          });
+        }
+      }
+      return entries;
+    });
 
-      fsMock.mkdir.mockImplementation(async (dirPath: string) => {
-        let cur = path.resolve(dirPath);
-        while (cur) {
-          dirs.add(cur);
-          const parent = path.dirname(cur);
-          if (parent === cur) break;
-          cur = parent;
-        }
-      });
+    return { files, dirs };
+  };
 
-      fsMock.writeFile.mockImplementation(async (filePath: string, content: string) => {
-        const resolved = path.resolve(filePath);
-        dirs.add(path.dirname(resolved));
-        files.set(resolved, content);
-      });
+  const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 
-      fsMock.rename.mockImplementation(async (srcPath: string, destPath: string) => {
-        const src = path.resolve(srcPath);
-        const dest = path.resolve(destPath);
-        if (!files.has(src)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
-        }
-        const content = files.get(src)!;
-        files.delete(src);
-        dirs.add(path.dirname(dest));
-        files.set(dest, content);
-      });
-
-      fsMock.unlink.mockImplementation(async (filePath: string) => {
-        const resolved = path.resolve(filePath);
-        if (!files.has(resolved)) {
-          const err = new Error('ENOENT') as Error & { code?: string };
-          err.code = 'ENOENT';
-          throw err;
-        }
-        files.delete(resolved);
-      });
-
-      fsMock.rmdir.mockImplementation(async (dirPath: string) => {
-        const resolved = path.resolve(dirPath);
-        for (const f of files.keys()) {
-          if (path.dirname(f) === resolved) {
-            throw new Error('ENOTEMPTY');
-          }
-        }
-        for (const d of dirs) {
-          if (d !== resolved && path.dirname(d) === resolved) {
-            throw new Error('ENOTEMPTY');
-          }
-        }
-        dirs.delete(resolved);
-      });
-
-      fsMock.readdir.mockImplementation(async (dirPath: string) => {
-        const resolved = path.resolve(dirPath);
-        if (!dirs.has(resolved)) {
-          throw new Error('ENOENT');
-        }
-        const entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }> = [];
-        for (const d of dirs) {
-          if (d !== resolved && path.dirname(d) === resolved) {
-            entries.push({
-              name: path.basename(d),
-              isDirectory: () => true,
-              isFile: () => false,
-            });
-          }
-        }
-        for (const f of files.keys()) {
-          if (path.dirname(f) === resolved) {
-            entries.push({
-              name: path.basename(f),
-              isDirectory: () => false,
-              isFile: () => true,
-            });
-          }
-        }
-        return entries;
-      });
-
-      return { files, dirs };
-    };
-
-    const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+  describe('reconcileJournalLibraryMirror', () => {
 
     it('removes stale mirror files, prunes empty month/year dirs, and writes expected visible entries', async () => {
       const mod = await import('./journalLibrary');
@@ -1442,7 +1443,7 @@ describe('journal library backend', () => {
     };
 
     const readDirHandler = handlers.get('journal-library:read-dir')!;
-    const dirRes = await readDirHandler({});
+    const dirRes = await readDirHandler(mainEv);
     expect(dirRes.success).toBe(true);
     expect(dirRes.conflicts).toEqual(
       expect.arrayContaining([
@@ -1468,7 +1469,7 @@ describe('journal library backend', () => {
     );
     const writeHandler = handlers.get('journal-library:write-file')!;
     const writeRes = await writeHandler(
-      { sender: {} },
+      mainEv,
       canonicalPath,
       '更新后的安全正文',
     );

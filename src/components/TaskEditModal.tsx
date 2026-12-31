@@ -164,7 +164,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     };
   }, [dayStartHour, visible]);
 
-  const notifyMessage = (type: 'success' | 'error', text: string) => {
+  const notifyMessage = (type: 'success' | 'error' | 'warning', text: string) => {
     const fn = appMessage?.[type];
     if (typeof fn === 'function') {
       fn(text);

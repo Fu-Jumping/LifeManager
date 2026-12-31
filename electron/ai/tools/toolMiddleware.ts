@@ -214,7 +214,7 @@ const resolveStoredExpectedVersions = (
   return undefined;
 };
 
-const detectTargetSwap = (
+const detectTargetSwapInVersionSet = (
   storedExpectedVersions: readonly AgentExpectedVersion[],
   currentExpectedVersions: readonly AgentExpectedVersion[],
 ): boolean => {
@@ -244,6 +244,21 @@ const detectTargetSwap = (
       || (currentVer.expectedContentHash !== undefined && currentVer.expectedContentHash !== null)
     );
   });
+};
+
+const detectTargetSwap = (
+  storedExpectedVersions: readonly AgentExpectedVersion[],
+  currentExpectedVersions: readonly AgentExpectedVersion[],
+): boolean => {
+  const storedPrimary = storedExpectedVersions.filter((item) => item.role !== 'side_effect');
+  const currentPrimary = currentExpectedVersions.filter((item) => item.role !== 'side_effect');
+  if (storedPrimary.length > 0 && currentPrimary.length === 0) {
+    return true;
+  }
+  return (
+    detectTargetSwapInVersionSet(storedPrimary, currentPrimary)
+    || detectTargetSwapInVersionSet(storedExpectedVersions, currentExpectedVersions)
+  );
 };
 
 const isApprovedContext = (

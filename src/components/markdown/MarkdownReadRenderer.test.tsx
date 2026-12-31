@@ -771,19 +771,21 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
           variant="app"
         />,
       );
-      expect(fmContainer.textContent).toContain('文档属性');
+      expect(fmContainer.querySelector('dl.markdown-read-frontmatter[aria-label="文档属性头"]')).not.toBeNull();
       expect(fmContainer.textContent).toContain('周报');
       expect(fmContainer.textContent).not.toContain('---');
+      expect(fmContainer.textContent).not.toContain('# 笔记元数据');
 
-      // 2) Escaped `\$$x$$` must not render as display math, while empty `$$  $$x+1$$` still renders `$$x+1$$`
+      // 2) Escaped `\$$notDisplay\$$` must not render as display/inline math, while empty `$$  $$x+1$$` still renders `$$x+1$$`
       const { container: mathContainer } = render(
         <MarkdownReadRenderer
-          markdown={'\\$$notDisplay$$ 与 $$  $$x+1$$'}
+          markdown={'\\$$notDisplay\\$$ 与 $$  $$x+1$$'}
           variant="app"
         />,
       );
-      const displayNodes = mathContainer.querySelectorAll('.lm-katex-block[data-katex-rendered="true"]');
+      const displayNodes = mathContainer.querySelectorAll('.lm-katex-display[data-katex-rendered="true"]');
       expect(displayNodes.length).toBe(1);
+      expect(mathContainer.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]').length).toBe(0);
       expect(mathContainer.textContent).toContain('notDisplay');
 
       // 3) Fallback mode escapes `\$` so `\$x+1$` stays literal instead of rendering KaTeX

@@ -1557,7 +1557,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
       today,
     });
 
-    expect(model.focusTagDistribution).toEqual([
+    expect(model.focusDistribution).toEqual([
       { name: '工作', value: 50 },
       { name: '无标签', value: 15 },
     ]);
