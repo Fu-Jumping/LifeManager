@@ -713,8 +713,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                             { required: true, message: '请输入开始周' },
                             {
                               validator(_, value) {
-                                if (value !== undefined && value !== null && !Number.isInteger(value)) {
-                                  return Promise.reject(new Error('周次必须为整数'));
+                                if (value !== undefined && value !== null) {
+                                  if (!Number.isInteger(value)) {
+                                    return Promise.reject(new Error('周次必须为整数'));
+                                  }
+                                  if (value < 1 || value > maxScheduleWeek) {
+                                    return Promise.reject(new Error(`周次范围需在 1–${maxScheduleWeek} 之间`));
+                                  }
                                 }
                                 return Promise.resolve();
                               },
@@ -742,8 +747,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                             { required: true, message: '请输入结束周' },
                             ({ getFieldValue }) => ({
                               validator(_, value) {
-                                if (value !== undefined && value !== null && !Number.isInteger(value)) {
-                                  return Promise.reject(new Error('周次必须为整数'));
+                                if (value !== undefined && value !== null) {
+                                  if (!Number.isInteger(value)) {
+                                    return Promise.reject(new Error('周次必须为整数'));
+                                  }
+                                  if (value < 1 || value > maxScheduleWeek) {
+                                    return Promise.reject(new Error(`周次范围需在 1–${maxScheduleWeek} 之间`));
+                                  }
                                 }
                                 const startWeek = getFieldValue(['schedule', name, 'startWeek']);
                                 if (

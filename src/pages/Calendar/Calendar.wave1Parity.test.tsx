@@ -230,6 +230,38 @@ describe('Calendar Wave 1 parity (A-13, B-09, B-10, B-11)', () => {
     expect(input).toHaveValue('1');
   });
 
+  it('CalCompactStepper reverts partial-prefix non-integer input on blur instead of truncating with parseInt', () => {
+    const onChangeSpy = vi.fn();
+    const Wrapper = () => {
+      const [val, setVal] = React.useState<number | null>(16);
+      return (
+        <CalCompactStepper
+          value={val}
+          onChange={(next) => {
+            onChangeSpy(next);
+            setVal(next);
+          }}
+          min={1}
+          max={20}
+          ariaLabel="周次"
+        />
+      );
+    };
+
+    render(<Wrapper />);
+    const input = screen.getByRole('spinbutton', { name: '周次' });
+
+    fireEvent.change(input, { target: { value: '1.5' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue('16');
+    expect(onChangeSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '12abc' } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue('16');
+    expect(onChangeSpy).not.toHaveBeenCalled();
+  });
+
   it('B-11: CourseEditModal renders PcColorSwatchField preserving custom course color', async () => {
     const course: Course = {
       id: 'c-custom',

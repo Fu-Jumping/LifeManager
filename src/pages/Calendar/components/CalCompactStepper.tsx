@@ -86,6 +86,10 @@ export const CalCompactStepper: React.FC<CalCompactStepperProps> = ({
       onChange?.(null);
       return;
     }
+    if (!/^-?\d+$/.test(trimmed)) {
+      setDraft(numericValue === null ? '' : String(numericValue));
+      return;
+    }
     const parsed = Number.parseInt(trimmed, 10);
     if (!Number.isFinite(parsed)) {
       setDraft(numericValue === null ? '' : String(numericValue));

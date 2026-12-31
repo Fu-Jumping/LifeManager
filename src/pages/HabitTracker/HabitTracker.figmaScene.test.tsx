@@ -692,4 +692,54 @@ describe('HabitTracker paper scene', () => {
       ).toBe(true);
     });
   });
+
+  it('keeps the second numeric habit popover open when switching directly from another open numeric popover', async () => {
+    const onCheckIn = vi.fn();
+    const waterHabit: Habit = {
+      id: 'habit-water-switch',
+      title: '喝水',
+      type: 'count',
+      goal: 8,
+      unit: '杯',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+
+    render(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[habit2, waterHabit]}
+          records={[]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => undefined}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '修改晚间复盘进度' }));
+    expect(await screen.findByRole('spinbutton', { name: '晚间复盘数值' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '修改喝水进度' }));
+    const waterInput = (await screen.findByRole('spinbutton', { name: '喝水数值' })) as HTMLInputElement;
+    expect(waterInput).toBeInTheDocument();
+
+    fireEvent.change(waterInput, { target: { value: '6' } });
+    const waterPopover = waterInput.closest('.progress-task-inline-editor-paper') as HTMLElement;
+    fireEvent.click(within(waterPopover).getByRole('button', { name: '确定' }));
+    expect(onCheckIn).toHaveBeenCalledWith(waterHabit, 6);
+  });
 });

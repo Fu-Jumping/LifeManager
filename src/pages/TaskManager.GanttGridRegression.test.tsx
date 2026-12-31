@@ -263,4 +263,43 @@ describe('TaskManager gantt grid regression', () => {
     const afterStyle = header.getAttribute('style') || '';
     expect(afterStyle).toContain('width: 280px');
   });
+
+  it('keeps the gantt view anchored on today when clicking 今天 while all tasks are outside the default window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 15, 10, 0, 0));
+
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'far-future-task',
+          title: 'Far future task',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'range',
+          startDate: '2026-08-20',
+          endDate: '2026-08-25',
+          createdAt: '2026-05-15T00:00:00.000Z',
+          updatedAt: '2026-05-15T00:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      journals: {},
+    });
+
+    render(<TaskManager />);
+
+    await screen.findByText('Far future task');
+    fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
+
+    const content = await screen.findByTestId('task-gantt-content');
+    expect(content.getAttribute('data-range-start')).not.toBe('2026-05-14');
+
+    const ganttSection = content.closest('.task-manager-gantt') as HTMLElement;
+    fireEvent.click(within(ganttSection).getByRole('button', { name: '今天' }));
+    expect(content).toHaveAttribute('data-range-start', '2026-05-14');
+  });
 });

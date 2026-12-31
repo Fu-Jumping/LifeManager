@@ -31,10 +31,12 @@ export const resolveTaskProgressMetrics = (
   const unit = config.unit || (isTime ? '分钟' : '次');
   const isDayProgress = unit === DAY_UNIT;
   const startDate = resolveProjectStartDate(task, dayStartHour);
-  const totalDisplay = config.total || 0;
-  const totalBase = isTime && !isDayProgress
+  const rawTotalDisplay = Number(config.total);
+  const totalDisplay = Number.isFinite(rawTotalDisplay) && rawTotalDisplay > 0 ? rawTotalDisplay : 0;
+  const rawTotalBase = isTime && !isDayProgress
     ? toMinutes(totalDisplay, unit)
     : totalDisplay;
+  const totalBase = Number.isFinite(rawTotalBase) && rawTotalBase > 0 ? rawTotalBase : 0;
   const persistedDays = Number.isFinite(Number(config.currentCount))
     ? Math.max(0, Math.round(Number(config.currentCount)))
     : 0;
@@ -49,7 +51,7 @@ export const resolveTaskProgressMetrics = (
     : isDayProgress
       ? (beforeStart ? 0 : persistedDays)
       : config.currentCount || 0;
-  const currentBase = Number.isFinite(rawCurrentBase) ? rawCurrentBase : 0;
+  const currentBase = Number.isFinite(rawCurrentBase) && rawCurrentBase > 0 ? rawCurrentBase : 0;
   const currentDisplay = isTime && !isDayProgress
     ? fromMinutes(currentBase, unit)
     : currentBase;

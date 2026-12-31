@@ -247,4 +247,19 @@ describe('RecycleBinModal command wiring', () => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('keeps the newly clicked delete confirmation open when switching directly between recycle bin items', async () => {
+    renderRecycleBinModal();
+
+    fireEvent.click(await screen.findByTestId('recycle-bin-delete-deleted-task'));
+    expect(await screen.findByText('确定彻底删除吗？')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('recycle-bin-delete-deleted-project'));
+    const confirmButtons = await screen.findAllByRole('button', { name: '确认彻底删除' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(permanentlyDeleteTaskMock).toHaveBeenCalledWith('deleted-project');
+    });
+  });
 });

@@ -494,4 +494,37 @@ describe('calendar commands', () => {
       }),
     ).rejects.toThrow();
   });
+
+  it('trims leading and trailing whitespace from course names on save and reconciliation update', async () => {
+    const now = '2026-04-16T08:00:00.000Z';
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+    const baseCourse: Course = {
+      id: 'c-trim',
+      name: '  线性代数  ',
+      color: '#1677ff',
+      schedule: [
+        { id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 16 },
+      ],
+      semesterId: 'sem-1',
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    };
+
+    const saved = await commands.saveCourse(baseCourse, now);
+    expect(saved.course.name).toBe('线性代数');
+    expect(state.courses[0]?.name).toBe('线性代数');
+
+    const updated = await commands.updateCourseWithExceptionReconciliation(
+      { ...saved.course, name: '  高等代数  ' },
+      '2026-04-16T09:00:00.000Z',
+    );
+    expect(updated.course.name).toBe('高等代数');
+    expect(state.courses[0]?.name).toBe('高等代数');
+  });
 });

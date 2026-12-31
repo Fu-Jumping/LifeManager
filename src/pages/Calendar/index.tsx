@@ -83,6 +83,18 @@ const CourseEditModal = lazy(() => import('./components/CourseEditModal'));
 const CourseDetailModal = lazy(() => import('./components/CourseDetailModal'));
 const WeeklyReviewModal = lazy(() => import('./components/WeeklyReviewModal'));
 const WeeklyReflectionLauncherModal = lazy(() => import('./components/WeeklyReflectionLauncherModal'));
+
+const RECURRING_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
+
+const parseCalendarRecurringOccurrenceId = (
+  taskId: string,
+): { baseTaskId: string; occurrenceDate: string } | null => {
+  const match = RECURRING_OCCURRENCE_ID_REGEX.exec(taskId);
+  if (!match) return null;
+  const [, baseTaskId, occurrenceDate] = match;
+  if (!baseTaskId || !isValidCalendarDate(occurrenceDate)) return null;
+  return { baseTaskId, occurrenceDate };
+};
 const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'));
 
 const LAYER_STORAGE_KEY = 'calendarLayerVisibility';
@@ -490,25 +502,26 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const resolveCalendarTask = useCallback((taskId: string): Task | undefined => {
     if (!data) return undefined;
-    if (taskId.includes(':')) {
-      const [baseTaskId, occurrenceDate] = taskId.split(':');
-      if (!baseTaskId || !occurrenceDate) return undefined;
-      return resolveRecurringOccurrenceTask(data, baseTaskId, occurrenceDate);
-    }
-    return data.tasks.find((task) => task.id === taskId);
-  }, [data]);
+    const directTask = data.tasks.find((task) => task.id === taskId && !task.deletedAt);
+    if (directTask) return directTask;
+    const parsed = parseCalendarRecurringOccurrenceId(taskId);
+    if (!parsed) return undefined;
+    return resolveRecurringOccurrenceTask(data, parsed.baseTaskId, parsed.occurrenceDate, {
+      startOfWeek: weekStartDay,
+    });
+  }, [data, weekStartDay]);
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
     if (!data || checkingTaskIdsRef.current.has(taskId)) return;
     const nowIso = new Date().toISOString();
-    const isRecurring = taskId.includes(':');
-    const [baseTaskId, occurrenceDate] = isRecurring ? taskId.split(':') : ['', ''];
+    const targetTask = data.tasks.find((task) => task.id === taskId && !task.deletedAt);
+    const parsedOccurrence = !targetTask ? parseCalendarRecurringOccurrenceId(taskId) : null;
+    const isRecurring = Boolean(parsedOccurrence);
+    const baseTaskId = parsedOccurrence?.baseTaskId ?? '';
+    const occurrenceDate = parsedOccurrence?.occurrenceDate ?? '';
     const optimisticOccurrenceId = isRecurring && baseTaskId && occurrenceDate
       ? buildTaskOccurrenceRecordId(baseTaskId, occurrenceDate)
       : '';
-    const targetTask = !isRecurring
-      ? data.tasks.find((task) => task.id === taskId && !task.deletedAt)
-      : undefined;
     const isTargetProject = Boolean(targetTask && isProjectTask(targetTask));
     let projectReopenStatus: 'in_progress' | 'not_started' = 'in_progress';
 
@@ -736,9 +749,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     }
   };
 
+  const isRecurringTaskRef = (task: Task): boolean => {
+    if (task.occurrenceMeta) return true;
+    if (data?.tasks.some((item) => item.id === task.id && !item.deletedAt)) {
+      return false;
+    }
+    return Boolean(parseCalendarRecurringOccurrenceId(task.id));
+  };
+
   const handleTaskRename = async (task: Task, title: string) => {
     try {
-      if (task.id.includes(':')) {
+      if (isRecurringTaskRef(task)) {
         await patchTask(task.id, (latest) => ({ ...latest, title, updatedAt: new Date().toISOString() }));
       } else {
         await updateTaskFields(task.id, { title });
@@ -753,7 +774,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskSceneChange = async (task: Task, scene: NonNullable<Task['scene']>) => {
     try {
-      if (task.id.includes(':')) {
+      if (isRecurringTaskRef(task)) {
         await patchTask(task.id, (latest) => ({ ...latest, scene, updatedAt: new Date().toISOString() }));
       } else {
         await updateTaskFields(task.id, { scene });
@@ -1083,9 +1104,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     }
     if (selection.type === 'task' && selection.id) {
       const existsInWeek = weekTasks.some((taskItem) => taskItem.id === selection.id && !taskItem.deletedAt);
-      const existsInAll = data.tasks.some((taskItem) => taskItem.id === selection.id && !taskItem.deletedAt);
-      const existsRecurring = selection.id.includes(':') ? Boolean(resolveCalendarTask(selection.id)) : false;
-      if (!existsInWeek && !existsInAll && !existsRecurring) {
+      const existsResolved = Boolean(resolveCalendarTask(selection.id));
+      if (!existsInWeek && !existsResolved) {
         setSelection({ type: 'summary' });
       }
     }
@@ -1105,18 +1125,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       setDetailOriginalDate(null);
     }
     if (editingTask) {
-      const exists = editingTask.id.includes(':')
-        ? Boolean(resolveCalendarTask(editingTask.id))
-        : data.tasks.some((item) => item.id === editingTask.id && !item.deletedAt);
+      const exists = Boolean(resolveCalendarTask(editingTask.id));
       if (!exists) {
         setIsTaskEditModalVisible(false);
         setEditingTask(null);
       }
     }
     if (viewingTask) {
-      const exists = viewingTask.id.includes(':')
-        ? Boolean(resolveCalendarTask(viewingTask.id))
-        : data.tasks.some((item) => item.id === viewingTask.id && !item.deletedAt);
+      const exists = Boolean(resolveCalendarTask(viewingTask.id));
       if (!exists) {
         setViewingTask(null);
       }
@@ -1221,18 +1237,20 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               { startOfWeek: latestWeekStartDay },
             );
           }
-          if (task.id.includes(':')) {
-            const [baseTaskId, occurrenceDate] = task.id.split(':');
-            if (baseTaskId && occurrenceDate) {
-              return resolveRecurringOccurrenceTask(
-                latestDb,
-                baseTaskId,
-                occurrenceDate,
-                { startOfWeek: latestWeekStartDay },
-              );
-            }
+          const directTask = latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt);
+          if (directTask) {
+            return directTask;
           }
-          return latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt);
+          const parsedOccurrence = parseCalendarRecurringOccurrenceId(task.id);
+          if (parsedOccurrence) {
+            return resolveRecurringOccurrenceTask(
+              latestDb,
+              parsedOccurrence.baseTaskId,
+              parsedOccurrence.occurrenceDate,
+              { startOfWeek: latestWeekStartDay },
+            );
+          }
+          return undefined;
         })();
         if (!latestTask) {
           message.warning('该任务已被删除');
@@ -1740,6 +1758,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             initialDate={taskEditInitialDate || currentDate.format('YYYY-MM-DD')}
             initialStartTime={taskEditInitialStartTime}
             initialEndTime={taskEditInitialEndTime}
+            dayStartHour={dayStartHour}
           />
         ) : null}
 
@@ -1763,6 +1782,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               open={!!viewingTask}
               task={viewingTask}
               todayDate={logicalTodayStr}
+              dayStartHour={dayStartHour}
               onClose={() => setViewingTask(null)}
               onEdit={(task) => {
                 setViewingTask(null);

@@ -770,8 +770,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                             if (rowControlsDisabled) return;
                             if (nextOpen) {
                               openCustomPopover(task);
-                            } else if (customPopoverTaskId === task.id) {
-                              setCustomPopoverTaskId(null);
+                            } else {
+                              setCustomPopoverTaskId((prev) => (prev === task.id ? null : prev));
                             }
                           }}
                           content={(

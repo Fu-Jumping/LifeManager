@@ -861,4 +861,45 @@ describe('CourseEditModal command wiring', () => {
     await screen.findByDisplayValue('通识选修');
     expect(screen.queryByTestId('course-edit-week-overflow-warning-0')).not.toBeInTheDocument();
   });
+
+  it('shows inline week-range validation error instead of global save failure when submitting out-of-range weeks without blur', async () => {
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-week-bounds',
+            name: '计算机网络',
+            color: '#10B981',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'slot-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:30',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+            ],
+            createdAt: '2026-05-01T00:00:00.000Z',
+            updatedAt: '2026-05-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('计算机网络');
+    const weekInputs = screen.getAllByRole('spinbutton');
+    fireEvent.change(weekInputs[1], { target: { value: '99' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(await screen.findByText(/周次范围需在 1–\d+ 之间/)).toBeInTheDocument();
+    expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
+    expect(document.querySelector('.ant-message-error')).toBeNull();
+  });
 });

@@ -83,4 +83,40 @@ describe('resolveTaskProgressMetrics', () => {
     });
     expect(resolveTaskProgressMetrics(timeTask, '2026-03-11')?.percent).toBe(99);
   });
+
+  it('sanitizes negative or non-finite totals and progress values to 0', () => {
+    const negativeCountTask = buildProgressTask({
+      progressConfig: { type: 'count', total: -10, unit: '次', currentCount: -4 },
+    });
+    expect(resolveTaskProgressMetrics(negativeCountTask, '2026-03-11')).toMatchObject({
+      totalDisplay: 0,
+      totalBase: 0,
+      currentBase: 0,
+      currentDisplay: 0,
+      percent: 0,
+    });
+
+    const infiniteCountTask = buildProgressTask({
+      progressConfig: { type: 'count', total: Number.POSITIVE_INFINITY, unit: '次', currentCount: Number.NaN },
+    });
+    expect(resolveTaskProgressMetrics(infiniteCountTask, '2026-03-11')).toMatchObject({
+      totalDisplay: 0,
+      totalBase: 0,
+      currentBase: 0,
+      currentDisplay: 0,
+      percent: 0,
+    });
+
+    const negativeTimeTask = buildProgressTask({
+      timeSpent: -30,
+      progressConfig: { type: 'time', total: -2, unit: '小时', currentCount: 0 },
+    });
+    expect(resolveTaskProgressMetrics(negativeTimeTask, '2026-03-11')).toMatchObject({
+      totalDisplay: 0,
+      totalBase: 0,
+      currentBase: 0,
+      currentDisplay: 0,
+      percent: 0,
+    });
+  });
 });

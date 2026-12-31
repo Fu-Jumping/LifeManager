@@ -999,10 +999,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           mode="outlined"
           intent="solid"
           aria-label="今天"
-          onClick={() => {
-            hasUserChangedRangeRef.current = false;
-            setStartDate(getDefaultGanttStartDate(todayDate));
-          }}
+          onClick={() => setUserStartDate(getDefaultGanttStartDate(todayDate))}
         >
           今天
         </DSButton>

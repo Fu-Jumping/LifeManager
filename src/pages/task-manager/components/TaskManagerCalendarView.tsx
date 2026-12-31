@@ -327,7 +327,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         <div className="task-manager-calendar__date-cell task-manager-calendar__date-cell--compact">
           <PaperPopover
             open={popupDate === date}
-            onOpenChange={(nextOpen) => setPopupDate(nextOpen ? date : null)}
+            onOpenChange={(nextOpen) => setPopupDate((prev) => (nextOpen ? date : (prev === date ? null : prev)))}
             trigger="click"
             placement="bottomLeft"
             overlayClassName="task-manager-paper-popover task-manager-date-popup-popover"
@@ -421,7 +421,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         {hiddenCount > 0 ? (
           <PaperPopover
             open={popupDate === date}
-            onOpenChange={(nextOpen) => setPopupDate(nextOpen ? date : null)}
+            onOpenChange={(nextOpen) => setPopupDate((prev) => (nextOpen ? date : (prev === date ? null : prev)))}
             trigger="click"
             placement="bottomLeft"
             overlayClassName="task-manager-paper-popover task-manager-date-popup-popover"

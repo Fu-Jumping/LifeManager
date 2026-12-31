@@ -254,6 +254,7 @@ export const createCalendarCommands = (
     const normalizedCourse = normalizeCourseForSave(
       {
         ...course,
+        name: trimmedName,
         semesterId:
           course.semesterId ??
           existingCourse?.semesterId ??
@@ -472,6 +473,7 @@ export const createCalendarCommands = (
     const normalizedCourse = normalizeCourseForSave(
       {
         ...course,
+        name: course.name.trim(),
         semesterId:
           course.semesterId
           ?? existingCourse?.semesterId
@@ -552,6 +554,9 @@ export const createCalendarCommands = (
     nowIso = new Date().toISOString(),
     options,
   ) => enqueueCollectionOps(['courses', 'courseExceptions'], async () => {
+    if (typeof course?.name !== 'string') {
+      throw new Error('课程名称必须为字符串');
+    }
     const trimmedName = course.name.trim();
     if (!trimmedName) {
       throw new Error('课程名称不能为空');

@@ -171,8 +171,19 @@ vi.mock('./components/WeekView', () => ({
         data-testid="calendar-check-recurring-occ"
         onClick={() => props.onTaskCheck(buildTaskOccurrenceRecordId('recurring-task', '2026-03-16'), true)}
       />
+      <button
+        data-testid="calendar-check-colon-regular"
+        onClick={() => props.onTaskCheck('todo:colon-regular', true)}
+      />
+      <button
+        data-testid="calendar-check-colon-recurring-occ"
+        onClick={() => props.onTaskCheck(buildTaskOccurrenceRecordId('import:101', '2026-03-16'), true)}
+      />
       <div data-testid="calendar-occ-ids">
         {(props.data?.taskOccurrences ?? []).map((o: any) => `${o.id}:${o.statusOverride}`).join(',')}
+      </div>
+      <div data-testid="calendar-task-statuses">
+        {(props.data?.tasks ?? []).map((t: any) => `${t.id}=${t.status}`).join(',')}
       </div>
       <button
         data-testid="calendar-start-focus-progress-stage"
@@ -1131,6 +1142,112 @@ describe('CalendarPage task command wiring', () => {
           endTime: '08:45',
         }));
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('handles regular colon-ID tasks and colon-parent recurring occurrences without mis-splitting IDs', async () => {
+    const colonTasks = [
+      {
+        id: 'todo:colon-regular',
+        title: '带冒号的普通任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single',
+        startDate: '2026-03-16',
+        planDate: '2026-03-16',
+        startTime: '09:00',
+        endTime: '10:00',
+        createdAt: '2026-03-15T00:00:00.000Z',
+        updatedAt: '2026-03-15T00:00:00.000Z',
+      },
+      {
+        id: 'import:101',
+        title: '带冒号的重复模板',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        startDate: '2026-03-15',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        startTime: '11:00',
+        endTime: '12:00',
+        createdAt: '2026-03-15T00:00:00.000Z',
+        updatedAt: '2026-03-15T00:00:00.000Z',
+      },
+    ];
+    dbTasksRef.current = colonTasks;
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      tasks: colonTasks,
+    });
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-check-colon-regular'));
+    await waitFor(() => {
+      expect(setTaskCompletedMock).toHaveBeenCalledWith('todo:colon-regular', true);
+      expect(screen.getByTestId('calendar-task-statuses')).toHaveTextContent('todo:colon-regular=completed');
+    });
+    expect(screen.getByTestId('calendar-occ-ids')).toHaveTextContent('');
+
+    fireEvent.click(screen.getByTestId('calendar-check-colon-recurring-occ'));
+    await waitFor(() => {
+      expect(setTaskCompletedMock).toHaveBeenCalledWith('import:101:2026-03-16', true);
+      expect(screen.getByTestId('calendar-occ-ids')).toHaveTextContent('import:101:2026-03-16:completed');
+    });
+  });
+
+  it('quick-schedules a regular backlog task containing a colon in its ID without false deleted-task warning', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(new Date(2026, 2, 16, 9, 0, 0));
+      const colonBacklogTasks = [
+        {
+          id: 'todo:colon-backlog',
+          title: '带冒号的待排任务',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          planDate: '2026-03-18',
+          startDate: '2026-03-18',
+          estimatedTime: 30,
+          createdAt: '2026-03-15T00:00:00.000Z',
+          updatedAt: '2026-03-15T00:00:00.000Z',
+        },
+      ];
+      dbTasksRef.current = colonBacklogTasks;
+      const baseDb = await (window as any).electronAPI.dbRead();
+      (window as any).electronAPI.dbRead.mockResolvedValue({
+        ...baseDb,
+        tasks: colonBacklogTasks,
+      });
+
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: '快捷排入空档' }));
+      await waitFor(() => {
+        expect(saveTaskMock).toHaveBeenCalledWith(expect.objectContaining({
+          id: 'todo:colon-backlog',
+          startDate: '2026-03-18',
+          planDate: '2026-03-18',
+          startTime: '08:00',
+          endTime: '08:30',
+        }));
+      });
+      expect(screen.queryByText('该任务已被删除')).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

@@ -248,7 +248,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 cancelText="取消"
                 okButtonProps={{ danger: true, loading }}
                 open={openConfirmKey === 'clear-all'}
-                onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? 'clear-all' : null)}
+                onOpenChange={(nextOpen) => setOpenConfirmKey((prev) => (nextOpen ? 'clear-all' : (prev === 'clear-all' ? null : prev)))}
                 destroyOnHidden
               >
                 <DSButton
@@ -360,7 +360,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         cancelText="取消"
                         okButtonProps={{ danger: true, loading }}
                         open={openConfirmKey === `delete-${item.id}`}
-                        onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? `delete-${item.id}` : null)}
+                        onOpenChange={(nextOpen) => setOpenConfirmKey((prev) => (nextOpen ? `delete-${item.id}` : (prev === `delete-${item.id}` ? null : prev)))}
                         destroyOnHidden
                       >
                         <Tooltip title="彻底删除任务">

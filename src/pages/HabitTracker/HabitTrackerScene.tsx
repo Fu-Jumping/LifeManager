@@ -101,13 +101,19 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   const manageScrollbar = useTransientScrollbar();
   const [habitFilter, setHabitFilter] = useState<'all' | 'todo' | 'done'>('all');
   const [valuePopoverHabitId, setValuePopoverHabitId] = useState<string | null>(null);
+  const valuePopoverHabitIdRef = useRef<string | null>(null);
   const [valuePopoverInput, setValuePopoverInput] = useState<number | null>(null);
   const valuePopoverRawTextRef = useRef<string | null>(null);
+
+  const setActiveValuePopoverHabitId = (nextId: string | null) => {
+    valuePopoverHabitIdRef.current = nextId;
+    setValuePopoverHabitId(nextId);
+  };
 
   useEffect(() => {
     if (!active) {
       valuePopoverRawTextRef.current = null;
-      setValuePopoverHabitId(null);
+      setActiveValuePopoverHabitId(null);
     }
   }, [active]);
 
@@ -164,7 +170,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     }
 
     valuePopoverRawTextRef.current = null;
-    setValuePopoverHabitId(null);
+    setActiveValuePopoverHabitId(null);
     void onCheckIn(habit, submittedValue);
   };
 
@@ -377,11 +383,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 onOpenChange={(nextOpen) => {
                   if (nextOpen && !isMainDisabled) {
                     valuePopoverRawTextRef.current = null;
-                    setValuePopoverHabitId(habit.id);
+                    setActiveValuePopoverHabitId(habit.id);
                     setValuePopoverInput(currentValue);
-                  } else if (!nextOpen && !isMainPending) {
+                  } else if (!nextOpen && !isMainPending && valuePopoverHabitIdRef.current === habit.id) {
                     valuePopoverRawTextRef.current = null;
-                    setValuePopoverHabitId(null);
+                    setActiveValuePopoverHabitId(null);
                   }
                 }}
                 content={(
