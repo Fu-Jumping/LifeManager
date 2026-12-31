@@ -48,10 +48,12 @@ export const FocusBackgroundBackdrop: React.FC<FocusBackgroundBackdropProps> = (
   const timersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const hasMountedRef = React.useRef(false);
 
-  baseUrlRef.current = baseUrl;
-  incomingUrlRef.current = incomingUrl;
-  incomingVisibleRef.current = incomingVisible;
-  exitingUrlRef.current = exitingUrl;
+  React.useLayoutEffect(() => {
+    baseUrlRef.current = baseUrl;
+    incomingUrlRef.current = incomingUrl;
+    incomingVisibleRef.current = incomingVisible;
+    exitingUrlRef.current = exitingUrl;
+  }, [baseUrl, incomingUrl, incomingVisible, exitingUrl]);
 
   const clearScheduled = React.useCallback(() => {
     for (const rafId of rafIdsRef.current) {

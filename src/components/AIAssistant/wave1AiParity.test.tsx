@@ -598,6 +598,9 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
 
     try {
       const pendingFirst = loadLocalRefCatalog('2026-12-27', { now: 1000 });
+      await waitFor(() => {
+        expect(readDir).toHaveBeenCalledTimes(1);
+      });
       dispatchNotesChanged();
       resolveFirst({
         success: true,

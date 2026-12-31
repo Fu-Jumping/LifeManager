@@ -481,6 +481,76 @@ const splitTopLevelCssSelectors = (selectorList: string): string[] => {
   return parts;
 };
 
+const hasRootSiblingEscapeCombinator = (selector: string, scopeId: string): boolean => {
+  const prefixRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>+~.:#\\[])`, 'i');
+  const match = prefixRe.exec(selector);
+  if (!match) {
+    return false;
+  }
+  let i = match[0].length;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  while (i < selector.length) {
+    const ch = selector[i];
+    if (ch === '/' && selector[i + 1] === '*') {
+      const endComment = selector.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : selector.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(selector, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < selector.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ')' && parenDepth > 0) {
+      parenDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ']' && bracketDepth > 0) {
+      bracketDepth -= 1;
+      i += 1;
+      continue;
+    }
+    if (parenDepth === 0 && bracketDepth === 0) {
+      if (ch === '+' || ch === '~') {
+        return true;
+      }
+      if (ch === '>') {
+        return false;
+      }
+      if (/\s/.test(ch)) {
+        while (i < selector.length) {
+          if (/\s/.test(selector[i])) {
+            i += 1;
+          } else if (selector[i] === '/' && selector[i + 1] === '*') {
+            const endComment = selector.indexOf('*/', i + 2);
+            i = endComment >= 0 ? endComment + 2 : selector.length;
+          } else {
+            break;
+          }
+        }
+        return selector[i] === '+' || selector[i] === '~';
+      }
+    }
+    i += 1;
+  }
+  return false;
+};
+
 const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   const trimmedPrelude = prelude.trim();
   if (!trimmedPrelude) {
@@ -490,7 +560,7 @@ const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   const scopedSelectors: string[] = [];
   for (const rawSelector of splitTopLevelCssSelectors(prelude)) {
     const sel = rawSelector.trim();
-    if (!sel || GLOBAL_ROOT_SELECTOR_RE.test(sel) || sel === '*') {
+    if (!sel || GLOBAL_ROOT_SELECTOR_RE.test(sel) || sel === '*' || hasRootSiblingEscapeCombinator(sel, scopeId)) {
       continue;
     }
     if (alreadyScopedRe.test(sel)) {

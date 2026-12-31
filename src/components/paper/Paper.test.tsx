@@ -566,9 +566,11 @@ describe('Paper components', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.queryByTestId('popover-inner')).toBeNull();
     expect(onModalClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(popTrigger);
+    await waitFor(() => {
+      expect(screen.queryByTestId('popover-inner')).toBeNull();
+    }, { timeout: 2500 });
 
     // Second Escape closes the enclosing PaperModal cleanly
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });

@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Display } from 'electron';
-import { resetIpcSenderRegistryForTests, resolveWindowSenderRole } from '../ipcSenderGuard';
+import {
+  assertTrustedMainOrFocusAuxiliarySender,
+  resetIpcSenderRegistryForTests,
+  resolveWindowSenderRole,
+} from '../ipcSenderGuard';
 import { createOverlayWindowManager, isBlockedOverlayShortcut } from './overlayWindowManager';
 
 class FakeOverlayWindow {
@@ -390,6 +394,8 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
       BrowserWindowCtor: class extends FakeOverlayWindow {
         constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
           super(opts);
+          // 模拟页面尚未完成 loadURL 时的空地址状态，避免 resolveWindowSenderRole 按 URL 回退命中
+          this.webContents.getURL = vi.fn(() => '');
           this.destroy = vi.fn(() => {
             // 故意不派发 closed 事件、保持 webContents.isDestroyed() 为 false 以验证显式注销
           });
@@ -417,6 +423,12 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
     }
     const failedWin = createdWindows[createdWindows.length - 1]!;
     expect(resolveWindowSenderRole(failedWin.webContents)).toBe('unknown');
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender(
+        { sender: failedWin.webContents, senderFrame: { parent: null } },
+        'focus-lock:get-state',
+      ),
+    ).toThrow(/未授权/);
 
     silentDestroyManager.dispose();
     manager.dispose();

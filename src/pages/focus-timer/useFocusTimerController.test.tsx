@@ -792,7 +792,7 @@ describe('useFocusTimerController', () => {
     });
 
     const { result } = renderController(taskSelection);
-    expect(result.current.mode).toBe('stopwatch');
+    expect(result.current.state.mode).toBe('stopwatch');
     getItemSpy.mockRestore();
   });
 });

@@ -1,4 +1,4 @@
-import { cloneElement, isValidElement, useState } from 'react';
+import { cloneElement, isValidElement, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -69,6 +69,24 @@ const ExternalMarkdownImage = ({
   title?: string;
 }) => {
   const [loaded, setLoaded] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const el = buttonRef.current;
+    if (!el || loaded) {
+      return undefined;
+    }
+    // 在原生 DOM 阶段即阻断冒泡，防止被外层 <a> 包裹时原生 click 监听器或浏览器跳转先于 React 根委托触发。
+    const handleNativeClick = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setLoaded(true);
+    };
+    el.addEventListener('click', handleNativeClick);
+    return () => {
+      el.removeEventListener('click', handleNativeClick);
+    };
+  }, [loaded]);
 
   if (loaded) {
     return (
@@ -89,16 +107,12 @@ const ExternalMarkdownImage = ({
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       className="aiwb-md__img-placeholder"
       data-testid="ai-md-external-image-placeholder"
       aria-label={`外部图片（已拦截，点击加载）：${detailText}`}
       title={title || src}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setLoaded(true);
-      }}
     >
       <span className="aiwb-md__img-placeholder__icon" aria-hidden="true">
         <GlobeIcon size={14} strokeWidth={2} />

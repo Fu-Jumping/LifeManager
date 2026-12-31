@@ -4143,7 +4143,7 @@ describe('writeTools', () => {
           name: '数据结构',
           color: '#10b981',
           semesterId: 'sem-old',
-          schedule: [{ id: 's1', dayOfWeek: 1, startSlot: 1, endSlot: 2, startWeek: 1, endWeek: 20, weekType: 'all' }],
+          schedule: [{ id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', startWeek: 1, endWeek: 20, weekType: 'all' }],
           createdAt: '2026-02-01T00:00:00.000Z',
           updatedAt: '2026-02-01T00:00:00.000Z',
         },
@@ -4209,7 +4209,7 @@ describe('writeTools', () => {
       const habitCreateTool = tools.find((t) => t.definition.name === 'habit.create')!;
       expect(habitCreateTool.validateArgs?.({ title: '月结', frequency: 'monthly' })).toMatchObject({ ok: false });
 
-      const taskUpdateTool = tools.find((t) => t.definition.name === 'task.update')!;
+      const taskUpdateTool = tools.find((t) => t.definition.name === 'task.updateFields')!;
       expect(
         taskUpdateTool.validateArgs?.({
           taskId: 't-prog-time',
@@ -4246,7 +4246,7 @@ describe('writeTools', () => {
         {
           courseId: 'course-old-sem',
           name: '数据结构',
-          schedule: [{ dayOfWeek: 1, startSlot: 1, endSlot: 2, startWeek: 18, weekType: 'all' }],
+          schedule: [{ dayOfWeek: 1, startTime: '08:00', endTime: '09:40', startWeek: 18, weekType: 'all' }],
         },
         autoCtx,
       );

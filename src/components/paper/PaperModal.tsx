@@ -581,14 +581,10 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const needsReobserveRef = useRef(false);
   const parentZIndex = useContext(PaperModalZIndexContext);
   const isMountedRef = useRef(true);
-  const initialTriggerCapturedRef = useRef(false);
-  const triggerElementRef = useRef<HTMLElement | null>(null);
-  if (!initialTriggerCapturedRef.current) {
-    initialTriggerCapturedRef.current = true;
-    if (open) {
-      triggerElementRef.current = captureTriggerElement(null, null);
-    }
-  }
+  const [initialTriggerElement] = useState<HTMLElement | null>(() => (
+    open ? captureTriggerElement(null, null) : null
+  ));
+  const triggerElementRef = useRef<HTMLElement | null>(initialTriggerElement);
   const prevOpenRef = useRef(false);
   const wasPresentedRef = useRef(open);
   const pendingFocusRestoreRef = useRef(false);

@@ -226,8 +226,8 @@ describe('Batch 2C TaskManager (AUD-134, AUD-135, AUD-192, AUD-193, AUD-194)', (
       const handle = screen.getByTestId('task-gantt-label-resize-handle');
       await act(async () => {
         fireEvent.pointerDown(handle, { clientX: 200, pointerId: 1 });
-        fireEvent.pointerMove(window, { clientX: 260 });
-        fireEvent.pointerUp(window);
+        fireEvent.pointerMove(window, { clientX: 260, pointerId: 1 });
+        fireEvent.pointerUp(window, { pointerId: 1 });
       });
 
       const sectionEl = container.querySelector('.task-manager-gantt') as HTMLElement;

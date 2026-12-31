@@ -939,8 +939,17 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
     const invertedPack = buildWeeklyReflectionPack(
       {
         tasks: [],
-        focusLogs: [{ id: 'f-bad', date: '2026-02-30', duration: 25 }],
-        dailyStats: {},
+        focusLogs: [
+          {
+            id: 'f-bad',
+            date: '2026-02-30',
+            startTime: '2026-02-30T09:00:00.000Z',
+            endTime: '2026-02-30T09:25:00.000Z',
+            duration: 25,
+            tag: '学习',
+          },
+        ],
+        dailyStats: [],
         sleepRecords: [
           {
             id: 's-1',
@@ -949,6 +958,9 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
             wakeTime: '07:00',
             duration: 480,
             quality: 4,
+            tags: [],
+            createdAt: '2026-03-01T07:00:00.000Z',
+            updatedAt: '2026-03-01T07:00:00.000Z',
           },
         ],
         dietRecords: [],
@@ -956,6 +968,11 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
         habits: [],
         habitRecords: [],
         journals: {},
+        countdowns: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
       },
       { weekStart: '2026-03-10', weekEnd: '2026-03-01' },
     );
@@ -965,18 +982,29 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
     const fourteenDayPack = buildWeeklyReflectionPack(
       {
         tasks: [],
-        focusLogs: Array.from({ length: 10 }, (_, idx) => ({
-          id: `f-${idx}`,
-          date: `2026-03-${String(idx + 1).padStart(2, '0')}`,
-          duration: 30,
-        })),
-        dailyStats: {},
+        focusLogs: Array.from({ length: 10 }, (_, idx) => {
+          const day = `2026-03-${String(idx + 1).padStart(2, '0')}`;
+          return {
+            id: `f-${idx}`,
+            date: day,
+            startTime: `${day}T09:00:00.000Z`,
+            endTime: `${day}T09:30:00.000Z`,
+            duration: 30,
+            tag: '学习',
+          };
+        }),
+        dailyStats: [],
         sleepRecords: [],
         dietRecords: [],
         waterRecords: [],
         habits: [],
         habitRecords: [],
         journals: {},
+        countdowns: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
       },
       { weekStart: '2026-03-01', weekEnd: '2026-03-14' },
     );

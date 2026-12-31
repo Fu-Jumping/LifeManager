@@ -1,21 +1,22 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { readFileSync } = await import(/* @vite-ignore */ ['node', 'fs'].join(':'));
+const { dirname, join } = await import(/* @vite-ignore */ ['node', 'path'].join(':'));
+const { fileURLToPath } = await import(/* @vite-ignore */ ['node', 'url'].join(':'));
+
 const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname = dirname(__filename);
 
 const extractBodyHtml = (htmlFile) => {
-  const raw = fs.readFileSync(path.join(__dirname, htmlFile), 'utf8');
+  const raw = readFileSync(join(__dirname, htmlFile), 'utf8');
   const match = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(raw);
   return (match ? match[1] : raw).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 };
 
 const blockedHtml = extractBodyHtml('blocked.html');
-const blockedJs = fs.readFileSync(path.join(__dirname, 'blocked.js'), 'utf8');
+const blockedJs = readFileSync(join(__dirname, 'blocked.js'), 'utf8');
 const popupHtml = extractBodyHtml('popup.html');
-const popupJs = fs.readFileSync(path.join(__dirname, 'popup.js'), 'utf8');
+const popupJs = readFileSync(join(__dirname, 'popup.js'), 'utf8');
 
 describe('focus-guard-chromium blocked.js & popup.js', () => {
   beforeEach(() => {

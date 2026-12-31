@@ -151,7 +151,7 @@ describe('Batch 3B AUD-206: AI assistant draft storage & reflection rollback', (
         status: 'confirmed',
         confirmedTaskId: 'task-1',
       });
-      expect(rollbackCall?.[2]).toBe(undoIso);
+      expect(rollbackCall?.[2]).toBe(letter.updatedAt);
       expect(rollbackCall?.[3]).toEqual({
         status: 'suggested',
         updatedAt: expectedUpdatedAt,

@@ -2714,6 +2714,7 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
             {
               id: 'q-ime-1',
               question: '具体时间是？',
+              selectionMode: 'single',
               options: [{ id: 'opt-1', label: '晚上 8 点', contextAppend: '晚上 8 点' }],
             },
           ],
@@ -2725,7 +2726,7 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
       <ChatMessageList
         {...baseProps}
         messages={[message]}
-        chatBusy={false}
+        busy={false}
         onAnswerClarification={onAnswer}
         onInspect={vi.fn()}
       />,
@@ -2739,7 +2740,7 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
       <ChatMessageList
         {...baseProps}
         messages={[message]}
-        chatBusy={true}
+        busy={true}
         onAnswerClarification={onAnswer}
         onInspect={vi.fn()}
       />,
@@ -2748,7 +2749,7 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
       <ChatMessageList
         {...baseProps}
         messages={[message]}
-        chatBusy={false}
+        busy={false}
         onAnswerClarification={onAnswer}
         onInspect={vi.fn()}
       />,

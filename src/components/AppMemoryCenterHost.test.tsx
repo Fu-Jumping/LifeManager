@@ -66,7 +66,7 @@ describe('AppMemoryCenterHost', () => {
 
     // Settings update triggers a newer snapshot read before the initial read finishes
     act(() => {
-      dispatchDBUpdated('settings', {});
+      dispatchDBUpdated('settings', {} as AppSettings);
     });
     expect(readSettingsSnapshotMock).toHaveBeenCalledTimes(2);
 

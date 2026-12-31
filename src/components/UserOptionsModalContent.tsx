@@ -1000,6 +1000,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       }
 
       try {
+        const readPendingAiKeyWrite = (): PendingAiKeyWriteRequest | null => pendingAiKeyWriteRef.current;
         while (pendingAiKeyWriteRef.current) {
           const req = pendingAiKeyWriteRef.current;
           pendingAiKeyWriteRef.current = null;
@@ -1029,7 +1030,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 nextStatus,
               );
               aiRootSecretStatusRef.current = nextRootStatus;
-              if (!pendingAiKeyWriteRef.current?.forceClear) {
+              if (!readPendingAiKeyWrite()?.forceClear) {
                 aiKeyPendingForceClearRef.current = false;
               }
               const activePresetNow = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
@@ -1045,7 +1046,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   updateAiEndpointNeedsKeyConfirm(false);
                 }
               }
-              if (isStillSamePreset && (aiKeyDraftRef.current === req.value || !pendingAiKeyWriteRef.current)) {
+              if (isStillSamePreset && (aiKeyDraftRef.current === req.value || !readPendingAiKeyWrite())) {
                 aiKeyDraftRef.current = '';
                 if (visibleRef.current) {
                   setAiKeyDraft('');
@@ -1075,7 +1076,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               nextStatus,
             );
             aiRootSecretStatusRef.current = nextRootStatus;
-            if (!pendingAiKeyWriteRef.current?.forceClear) {
+            if (!readPendingAiKeyWrite()?.forceClear) {
               aiKeyPendingForceClearRef.current = false;
             }
             const activePresetNow = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
@@ -1084,7 +1085,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               aiKeyClearedInSessionRef.current = false;
               aiKeyTouchedRef.current = false;
               // 写only 输入框：保存成功后立刻清空明文草稿，不留存在 React state / ref。
-              if (aiKeyDraftRef.current === req.value || !pendingAiKeyWriteRef.current) {
+              if (aiKeyDraftRef.current === req.value || !readPendingAiKeyWrite()) {
                 aiKeyDraftRef.current = '';
                 if (visibleRef.current) {
                   setAiKeyDraft('');
@@ -1357,10 +1358,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     resetAiModelDiscoveryState();
     invalidateAiValidationState({ cancelInFlight: true });
     // 切换服务商时清空未保存草稿与上一个服务商的待清除/已清除标记，防止跨服务商串味。
+    const prevConfirmedEndpoint = confirmedKeyEndpointRef.current;
     aiKeyTouchedRef.current = false;
     aiKeyPendingForceClearRef.current = false;
     aiKeyClearedInSessionRef.current = false;
-    confirmedKeyEndpointRef.current = null;
     aiKeyDraftRef.current = '';
     setAiKeyDraft('');
     setAiKeySaveError(null);
@@ -1376,6 +1377,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           providerPreset: nextPresetStatus.confirmedEndpoint.providerPreset as AIProviderPreset,
           endpointKey: normalizeEndpointForComparison(nextPresetStatus.confirmedEndpoint.endpointKey),
         };
+      } else {
+        // 旧版单槽位密钥（无 presetStatuses 独立槽位、无 confirmedEndpoint）：
+        // 保留切换前的已确认端点，使 AUD-027 端点变更确认守卫正常触发而不直接向新接口发请求。
+        const hasDedicatedPresetSlot = Boolean(
+          aiRootSecretStatusRef.current?.presetStatuses
+          && Object.prototype.hasOwnProperty.call(
+            aiRootSecretStatusRef.current.presetStatuses,
+            nextProviderPreset,
+          ),
+        );
+        confirmedKeyEndpointRef.current = hasDedicatedPresetSlot
+          ? null
+          : prevConfirmedEndpoint;
       }
       if (!doesEndpointMatchConfirmedKey(nextProviderPreset, nextBaseUrl)) {
         aiModelDiscoveryHandledKeyRef.current = null;
@@ -1391,6 +1405,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         });
       }
     } else {
+      confirmedKeyEndpointRef.current = null;
       updateAiEndpointNeedsKeyConfirm(false);
     }
   };

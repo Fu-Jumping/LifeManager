@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Popover } from 'antd';
 import type { PopoverProps } from 'antd';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
@@ -83,13 +83,15 @@ export const PaperPopover: React.FC<PopoverProps> = ({
   const triggerRef = useRef<HTMLElement | null>(null);
   const prevOpenRef = useRef(false);
   const onOpenChangeRef = useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
+  useLayoutEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
 
-  const handleOpenChange = useCallback<NonNullable<PopoverProps['onOpenChange']>>((nextOpen, event) => {
+  const handleOpenChange = useCallback<NonNullable<PopoverProps['onOpenChange']>>((nextOpen) => {
     if (!isControlled) {
       setUncontrolledOpen(nextOpen);
     }
-    onOpenChangeRef.current?.(nextOpen, event);
+    onOpenChangeRef.current?.(nextOpen);
   }, [isControlled]);
 
   useEffect(() => {

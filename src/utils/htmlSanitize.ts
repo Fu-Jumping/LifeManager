@@ -1072,12 +1072,13 @@ const sanitizeNonCodeMarkdownOnce = (
   const lastGtIdx = withSafeLinks.lastIndexOf('>');
   const failedAttrPosCache = new Set<number>();
   const unclosedBracePositions = new Set<number>();
-  let outParts: string[] | null = null;
+  const outParts: string[] = [];
+  let hasChanges = false;
   let lastEmit = 0;
   let i = firstLt;
 
   const pushChange = (start: number, replacement?: string) => {
-    if (!outParts) outParts = [];
+    hasChanges = true;
     if (start > lastEmit) {
       outParts.push(withSafeLinks.slice(lastEmit, start));
     }
@@ -1170,7 +1171,7 @@ const sanitizeNonCodeMarkdownOnce = (
     }
   }
 
-  if (!outParts) {
+  if (!hasChanges) {
     return withSafeLinks;
   }
   if (lastEmit < len) {

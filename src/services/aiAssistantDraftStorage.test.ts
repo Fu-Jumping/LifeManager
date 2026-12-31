@@ -757,8 +757,9 @@ describe('aiAssistantDraftStorage', () => {
           input: '',
           chatComposerText: '',
           recallQuery: '',
-          coachQuestion: '',
-          clarificationSelections: { q1: 'opt1' },
+          coachInput: '',
+          clarificationThread: { baseInput: '', followUps: [] },
+          clarificationSelections: { q1: ['opt1'] },
           parseResult: {
             ok: true,
             providerPreset: 'openai',
@@ -770,10 +771,18 @@ describe('aiAssistantDraftStorage', () => {
             parsedAt: '2026-12-27T01:00:00.000Z',
             latencyMs: 10,
             message: 'ok',
+            error: null,
             warnings: [],
             parsed: {
               clarifications: [],
-              clarificationQuestions: [{ id: 'q1', question: 'Q', options: [{ id: 'opt1', label: 'A', contextAppend: 'A' }] }],
+              clarificationQuestions: [
+                {
+                  id: 'q1',
+                  question: 'Q',
+                  selectionMode: 'single',
+                  options: [{ id: 'opt1', label: 'A', contextAppend: 'A' }],
+                },
+              ],
               tasks: [],
               taskUpdates: [],
               dailySummaryDraft: null,

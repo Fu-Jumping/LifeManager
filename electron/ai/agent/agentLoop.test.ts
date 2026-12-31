@@ -5823,10 +5823,17 @@ describe('agentLoop', () => {
         expect(paused.status).toBe('awaiting_approval');
 
         const throwingModifiedArgs: Record<string, Record<string, unknown>> = {};
+        let getterReadCount = 0;
         Object.defineProperty(throwingModifiedArgs, 'tc-batch-2', {
           enumerable: true,
           get() {
-            throw new Error('unexpected mid-batch failure');
+            getterReadCount += 1;
+            // 第 1 次读取来自 isPlainJsonSerializable，第 2 次来自 hasForbiddenIdentityArgModification，
+            // 第 3 次发生在 tc-batch-1 提交后批内执行 tc-batch-2 时
+            if (getterReadCount > 2) {
+              throw new Error('unexpected mid-batch failure');
+            }
+            return {};
           },
         });
 

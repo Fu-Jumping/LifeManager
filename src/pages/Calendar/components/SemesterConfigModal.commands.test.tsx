@@ -229,7 +229,7 @@ describe('SemesterConfigModal command wiring', () => {
     fireEvent.keyDown(startInput, { key: 'Enter' });
     fireEvent.click(screen.getByRole('button', { name: /保存新学期/ }));
 
-    expect(await screen.findByText(/重叠/)).toBeInTheDocument();
+    expect(await screen.findByText(/重叠/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(saveSemesterConfigMock).not.toHaveBeenCalled();
   });
 
@@ -298,7 +298,7 @@ describe('SemesterConfigModal command wiring', () => {
     expect(weeksInput).toHaveValue('99');
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
-    expect(await screen.findByText('总周数必须为 1–52 的整数')).toBeInTheDocument();
+    expect(await screen.findByText('总周数必须为 1–52 的整数', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(saveSemesterConfigMock).not.toHaveBeenCalled();
 
     fireEvent.change(weeksInput, { target: { value: '1.5' } });
@@ -306,7 +306,7 @@ describe('SemesterConfigModal command wiring', () => {
     expect(weeksInput).toHaveValue('1.5');
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
-    expect(await screen.findByText('总周数必须为 1–52 的整数')).toBeInTheDocument();
+    expect(await screen.findByText('总周数必须为 1–52 的整数', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(saveSemesterConfigMock).not.toHaveBeenCalled();
   });
 

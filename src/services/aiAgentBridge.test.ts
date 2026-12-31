@@ -916,6 +916,7 @@ describe('aiAgentBridge', () => {
               step: 0,
               riskTier: 'read',
               status: 'succeeded',
+              argumentSummary: '',
               startedAt: NOW,
               durationMs: Number.NaN,
             },
@@ -938,7 +939,7 @@ describe('aiAgentBridge', () => {
 
       await resumeAgentRunThroughBridge({
         input: { runId: '  run-trimmed  ', providerPreset: 'openai' },
-        streamHandle: { runId: 'run-trimmed', assistantMessageId: 'a-1', onDelta: vi.fn() },
+        streamHandle: { isCancelled: () => false, onDelta: vi.fn() },
       });
       expect(subscribedRunIds).toEqual(['run-trimmed']);
     });

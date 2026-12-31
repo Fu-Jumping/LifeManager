@@ -2190,7 +2190,7 @@ describe('task commands', () => {
       '2026-06-11T09:00:00.000Z',
     );
     expect(noisyRes.changed).toBe(true);
-    expect(noisyRes.task?.title).toBe('精读 第 5 篇');
-    expect(occurrences.find((o) => o.id === 'rec-title-sanitize:2026-06-11')?.titleOverride).toBe('精读 第 5 篇');
+    expect(noisyRes.task?.title).toBe('精读第 5 篇');
+    expect(occurrences.find((o) => o.id === 'rec-title-sanitize:2026-06-11')?.titleOverride).toBe('精读第 5 篇');
   });
 });

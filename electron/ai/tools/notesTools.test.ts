@@ -2025,7 +2025,7 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       throw new Error('expected needs_approval');
     }
 
-    // Grow file beyond MAX_NOTE_FILE_BYTES between pause and resume
+    // Grow single file beyond MAX_NOTE_FILE_BYTES between pause and resume -> blocked cleanly without uncaught error
     await fs.writeFile(targetPath, Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x61));
 
     const resumed = await bus.executeToolCall(
@@ -2036,6 +2036,28 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
         customOccToken: draft.draft.customOccToken,
       }),
     );
-    expect(resumed).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+    expect(resumed).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    // Directory soft_delete: adding a new >5MB file into an approved directory exercises computePathTreeFingerprint's NoteFileTooLargeError catch
+    const folderPath = path.join(rootDir, 'grow-dir-before-delete');
+    await fs.mkdir(folderPath, { recursive: true });
+    const dirDraft = await bus.executeToolCall(
+      { id: 'tc-del-large-dir', name: 'notes.soft_delete', args: { relativePath: 'grow-dir-before-delete' } },
+      makeContext(),
+    );
+    expect(dirDraft.kind).toBe('needs_approval');
+    if (dirDraft.kind !== 'needs_approval') {
+      throw new Error('expected needs_approval');
+    }
+    await fs.writeFile(path.join(folderPath, 'huge.md'), Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x61));
+    const dirResumed = await bus.executeToolCall(
+      { id: 'tc-del-large-dir', name: 'notes.soft_delete', args: { relativePath: 'grow-dir-before-delete' } },
+      makeContext({
+        approvedToolCallIds: new Set(['tc-del-large-dir']),
+        expectedVersions: dirDraft.draft.expectedVersions,
+        customOccToken: dirDraft.draft.customOccToken,
+      }),
+    );
+    expect(dirResumed).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
   });
 });

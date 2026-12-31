@@ -1738,11 +1738,13 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
     });
 
     it('coerces non-string replace-final-reply payloads and flushes retained prior-step reasoning on step-scoped reset', () => {
-      let lastSnapshot: ReturnType<ReturnType<typeof createStreamDeltaPump>['getSnapshot']> | null = null;
+      const flushed: { snapshot: ReturnType<ReturnType<typeof createStreamDeltaPump>['getSnapshot']> | null } = {
+        snapshot: null,
+      };
       const pump = createStreamDeltaPump({
         shouldIgnore: () => false,
         onFlush: (snapshot) => {
-          lastSnapshot = snapshot;
+          flushed.snapshot = snapshot;
         },
       });
 
@@ -1761,7 +1763,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
         at: NOW,
         stepIndex: 1,
       });
-      expect(lastSnapshot?.thinking).toBe(longReasoning);
+      expect(flushed.snapshot?.thinking).toBe(longReasoning);
 
       expect(() => {
         pump.handleEvent({
@@ -1772,7 +1774,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
           stepIndex: 1,
         });
       }).not.toThrow();
-      expect(lastSnapshot?.text).toBe('');
+      expect(flushed.snapshot?.text).toBe('');
       pump.clearTimer();
     });
   });
@@ -1820,7 +1822,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
     });
 
     act(() => {
-      result.current.hydrate({ session: sessionB, messages: [msgB], proposals: [], executions: [] });
+      result.current.hydrate({ session: sessionB, messages: [msgB], executions: [] });
     });
 
     await act(async () => {
@@ -1828,7 +1830,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
       await clearPromise;
     });
 
-    expect(result.current.session.id).toBe(sessionB.id);
-    expect(result.current.messages[0]?.excludedFromContext).not.toBe(true);
+    expect(result.current.activeSession?.id).toBe(sessionB.id);
+    expect(result.current.messages[0]?.contextExcluded).not.toBe(true);
   });
 });
