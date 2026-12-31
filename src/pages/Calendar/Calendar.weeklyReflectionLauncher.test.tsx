@@ -647,9 +647,9 @@ describe('CalendarPage weekly reflection launcher', () => {
       }),
     );
 
-    let resolveSoftDelete: ((val: { changed: boolean }) => void) | null = null;
+    let resolveSoftDelete!: (val: { changed: boolean }) => void;
     softDeleteTaskMock.mockImplementationOnce(
-      () => new Promise((resolve) => {
+      () => new Promise<{ changed: boolean }>((resolve) => {
         resolveSoftDelete = resolve;
       }),
     );
@@ -668,23 +668,28 @@ describe('CalendarPage weekly reflection launcher', () => {
 
     expect((await screen.findAllByText('任务已被手动修改，确认强制撤销？')).length).toBeGreaterThan(0);
     // Footer buttons are disabled while conflict confirm holds actionBusy
-    expect(screen.getByRole('button', { name: '发起本周 AI 复盘对话' })).toBeDisabled();
+    expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeDisabled();
     expect(screen.getByRole('button', { name: '打开手写周回顾' })).toBeDisabled();
 
     // Start force-undo, then attempt to click Cancel while softDeleteTask is still pending
     const confirmEl = document.querySelector<HTMLElement>('.calendar-paper-confirm')!;
     fireEvent.click(within(confirmEl).getByRole('button', { name: '仍要撤销' }));
     await waitFor(() => {
-      expect(softDeleteTaskMock).toHaveBeenCalledWith('task-modified-2');
+      expect(softDeleteTaskMock).toHaveBeenCalledWith('task-modified-2', expect.any(String));
     });
 
     fireEvent.click(within(confirmEl).getByRole('button', { name: /取\s*消/ }));
     expect(screen.getByTestId('weekly-reflection-undo-action')).toBeDisabled();
-    expect(screen.getByRole('button', { name: '发起本周 AI 复盘对话' })).toBeDisabled();
+    expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeDisabled();
 
-    resolveSoftDelete?.({ changed: true });
+    resolveSoftDelete({ changed: true });
     await waitFor(() => {
-      expect(updateReflectionLetterActionMock).toHaveBeenCalledWith('letter-force-undo', expect.objectContaining({ status: 'suggested' }));
+      expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
+        'letter-force-undo',
+        expect.objectContaining({ status: 'suggested' }),
+        expect.any(String),
+        expect.any(Object),
+      );
     });
   });
 });

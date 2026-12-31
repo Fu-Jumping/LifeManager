@@ -932,15 +932,26 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     const el = container as HTMLElement;
     const childCount = el.childNodes.length;
     if (childCount === 0) return null;
-    const clampedIdx = edge === 'start'
+    const extractBlockId = (node: Node | null): string | null => {
+      if (!node) return null;
+      const id = getBlockIdFromNode(node);
+      if (id) return id;
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const allNested = (node as HTMLElement).querySelectorAll?.('[data-block-id]');
+        if (allNested && allNested.length > 0) {
+          const picked = edge === 'start' ? allNested[0] : allNested[allNested.length - 1];
+          return picked?.getAttribute('data-block-id') ?? null;
+        }
+      }
+      return null;
+    };
+    const startIdx = edge === 'start'
       ? Math.min(Math.max(0, offset), childCount - 1)
       : Math.min(Math.max(0, offset - 1), childCount - 1);
-    const candidate = el.childNodes[clampedIdx] ?? null;
-    const candidateId = getBlockIdFromNode(candidate);
-    if (candidateId) return candidateId;
-    if (candidate && candidate.nodeType === Node.ELEMENT_NODE) {
-      const nested = (candidate as HTMLElement).querySelector?.('[data-block-id]') as HTMLElement | null;
-      return nested?.getAttribute('data-block-id') ?? null;
+    const step = edge === 'start' ? 1 : -1;
+    for (let idx = startIdx; idx >= 0 && idx < childCount; idx += step) {
+      const found = extractBlockId(el.childNodes[idx] ?? null);
+      if (found) return found;
     }
     return null;
   };

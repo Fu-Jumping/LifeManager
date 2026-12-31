@@ -226,7 +226,12 @@ export const createFocusLockCoordinator = (
   };
 
   const isCurrentlyInGrace = (): boolean => {
-    if (!active || hasEnteredLocked || phase !== 'grace' || graceEndsAtMonoMs === null) {
+    if (
+      !active
+      || hasEnteredLocked
+      || (phase !== 'grace' && phase !== 'break-paused')
+      || graceEndsAtMonoMs === null
+    ) {
       return false;
     }
     return monotonicNow() < graceEndsAtMonoMs;

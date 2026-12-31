@@ -817,7 +817,7 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
       '覆盖期间补写的新版 V2',
       { expectedSha256: 'sha-v3', expectedUpdatedAt: '2026-03-18T10:06:00.000Z' },
     );
-    expect(result.current.persistedContent).toBe('覆盖期间补写的新版 V2');
+    expect(result.current.fileContent).toBe('覆盖期间补写的新版 V2');
     expect(result.current.saveState).toBe('idle');
   });
 });

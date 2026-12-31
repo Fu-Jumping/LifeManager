@@ -332,10 +332,19 @@ export const resolveCourseSessionsForWeek = (
     const targetSemester = semesterParam !== undefined
       ? semesterParam
       : (resolveSemesterForDate(semesters, ex.newDate, startOfWeek) ?? null);
+    const origSemester = semesters && isValidCalendarDate(ex.originalDate)
+      ? (resolveSemesterForDate(semesters, ex.originalDate, startOfWeek) ?? null)
+      : targetSemester;
     let course = activeCourseById.get(ex.courseId);
-    if (!course && targetSemester !== effectiveSemester) {
+    if (!course) {
       const candidate = courses.find((item) => item.id === ex.courseId);
-      if (candidate && isCourseVisibleInSemester(candidate, targetSemester, semesters)) {
+      if (
+        candidate
+        && (
+          (targetSemester !== effectiveSemester && isCourseVisibleInSemester(candidate, targetSemester, semesters))
+          || (origSemester !== effectiveSemester && isCourseVisibleInSemester(candidate, origSemester, semesters))
+        )
+      ) {
         course = candidate;
       }
     }
@@ -365,7 +374,7 @@ export const resolveCourseSessionsForWeek = (
         location: ex.newLocation || course.defaultLocation || '',
         weekType: 'all',
         startWeek: 1,
-        endWeek: normalizeSemesterTotalWeeks(targetSemester?.totalWeeks),
+        endWeek: normalizeSemesterTotalWeeks((origSemester ?? targetSemester)?.totalWeeks),
       };
       sessions.push({
         course,
@@ -391,9 +400,6 @@ export const resolveCourseSessionsForWeek = (
       weekdayMatchesSchedule(slot.dayOfWeek, origWeekday)
       && courseExceptionMatchesSlot(ex, slot.startTime)
     ));
-    const origSemester = semesters && isValidCalendarDate(ex.originalDate)
-      ? (resolveSemesterForDate(semesters, ex.originalDate, startOfWeek) ?? null)
-      : targetSemester;
     const origWeekNum = resolveSemesterWeekNumForDate(ex.originalDate, origSemester, startOfWeek);
     const matchedOriginSlots = origSemester
       ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, origSemester))

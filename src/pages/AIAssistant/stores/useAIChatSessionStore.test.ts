@@ -664,10 +664,14 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
     const deletedSession = makeSession({
       id: 'sess-deleted-busy',
       title: '被删会话',
-      deletedAt: '2026-12-25T10:00:00.000Z',
+      archivedAt: '2026-12-25T10:00:00.000Z',
     });
-    const restoredSession = { ...deletedSession, deletedAt: null };
-    const saveSessionSpy = vi.spyOn(aiChatRepository, 'saveSession').mockResolvedValue([restoredSession]);
+    const restoredSession = { ...deletedSession, archivedAt: null };
+    let turnBusy = false;
+    const saveSessionSpy = vi.spyOn(aiChatRepository, 'saveSession').mockImplementation(async () => {
+      turnBusy = true;
+      return [restoredSession];
+    });
     vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([restoredSession]);
     vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
     vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
@@ -680,7 +684,7 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
         providerPreset: 'deepseek',
       },
       {
-        isTurnBusy: () => true,
+        isTurnBusy: () => turnBusy,
       },
     );
 
@@ -691,7 +695,7 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
 
     expect(saveSessionSpy).toHaveBeenCalledWith(expect.objectContaining({
       id: 'sess-deleted-busy',
-      deletedAt: null,
+      archivedAt: null,
     }));
     expect(restoredOk).toBe(true);
   });

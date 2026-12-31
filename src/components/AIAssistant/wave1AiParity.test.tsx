@@ -620,10 +620,11 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
   it('dismisses ChatInfoBar popover on focus transition to external controls and sets tabIndex=-1 on AtRefPopover options', async () => {
     const reads = [
       {
+        id: 'read-1',
         toolName: 'records.query',
         label: '查询本地记录',
-        summary: '读取 2 条任务',
-        count: 1,
+        detail: '读取 2 条任务',
+        timestamp: '2026-12-27T08:00:00.000Z',
       },
     ];
     render(

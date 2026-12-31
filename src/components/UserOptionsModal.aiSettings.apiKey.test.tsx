@@ -629,14 +629,12 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
       )
       .mockResolvedValueOnce({
         hasKey: true,
-        maskedHint: 'sk-••••ds',
         storageMode: 'safe-storage',
         canPersist: true,
         secretVersion: 2,
       })
       .mockResolvedValueOnce({
         hasKey: true,
-        maskedHint: 'sk-••••an',
         storageMode: 'safe-storage',
         canPersist: true,
         secretVersion: 3,
@@ -670,7 +668,6 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
     await act(async () => {
       resolveOpenAiSave({
         hasKey: true,
-        maskedHint: 'sk-••••oa',
         storageMode: 'safe-storage',
         canPersist: true,
         secretVersion: 1,

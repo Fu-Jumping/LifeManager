@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import TaskDateConfigModal from './TaskDateConfigModal';
+import { MAX_RECURRING_INTERVAL } from '../services/recurringTasks';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 
 if (!(globalThis as any).ResizeObserver) {
@@ -385,7 +386,7 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
       expect(onChange).toHaveBeenCalledTimes(1);
     });
     expect(onChange.mock.calls[0][0].recurringRule?.byDay).toEqual([0, 1]);
-    expect(onChange.mock.calls[0][0].recurringRule?.interval).toBeLessThanOrEqual(365);
+    expect(onChange.mock.calls[0][0].recurringRule?.interval).toBe(MAX_RECURRING_INTERVAL);
 
     cleanup();
     onChange.mockClear();

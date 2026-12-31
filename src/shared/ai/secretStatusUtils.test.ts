@@ -109,7 +109,6 @@ describe('secretStatusUtils', () => {
         secretVersion: 3,
         targetProviderPreset: 'DeepSeek' as AISecretStatusSnapshot['targetProviderPreset'],
       },
-      'deepseek',
     );
 
     expect(merged.status.hasKey).toBe(false);

@@ -623,8 +623,7 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
         writeSafeStorePrefs: () => {},
       });
 
-      const restored = await destService.restoreBackupFile(zipPath);
-      expect(restored.ok).toBe(false);
+      await expect(destService.restoreBackupFile(zipPath)).rejects.toThrow(/笔记目标路径所在父目录不可用/);
       expect(swapMainSqliteFile).not.toHaveBeenCalled();
     } finally {
       srcStore.close();

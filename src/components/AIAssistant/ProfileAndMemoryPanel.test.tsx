@@ -370,7 +370,7 @@ describe('ProfileAndMemoryPanel', () => {
     fireEvent.click(within(addForm).getByRole('button', { name: '保存偏好' }));
 
     expect(onUpsertProfile).toHaveBeenLastCalledWith({
-      fieldKey: expect.stringMatching(/^focus_/),
+      fieldKey: expect.stringMatching(/^custom_focus_/),
       category: 'focus',
       label: '番茄钟节奏',
       valueText: '45分钟专注 + 10分钟休息',

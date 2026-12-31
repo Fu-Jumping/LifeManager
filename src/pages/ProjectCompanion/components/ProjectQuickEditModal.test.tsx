@@ -651,10 +651,10 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   });
 
   it('disables QuickEditStepper inputs and +/- buttons while save is in flight', async () => {
-    let resolveWrite: (() => void) | null = null;
+    let rejectWrite!: (err: Error) => void;
     dbWriteSpy.mockImplementationOnce(
-      () => new Promise((resolve) => {
-        resolveWrite = () => resolve(mockDb);
+      () => new Promise((_, reject) => {
+        rejectWrite = reject;
       }),
     );
 
@@ -668,7 +668,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
       expect(screen.getByRole('button', { name: '增加单步步长' })).toBeDisabled();
     });
 
-    resolveWrite?.();
+    rejectWrite(new Error('save failed'));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '增加目标总量' })).not.toBeDisabled();
     });

@@ -308,7 +308,7 @@ describe('CountdownFormModal', () => {
   });
 
   it('disables all-day and repeatYearly checkboxes while saving is in flight', async () => {
-    let resolveSave: (() => void) | null = null;
+    let resolveSave!: () => void;
     const onSave = vi.fn(
       () => new Promise<void>((resolve) => {
         resolveSave = resolve;
@@ -330,7 +330,7 @@ describe('CountdownFormModal', () => {
     expect(screen.getByRole('checkbox', { name: /全天/ })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: /每年重复/ })).toBeDisabled();
 
-    resolveSave?.();
+    resolveSave();
     await waitFor(() => {
       expect(screen.getByRole('checkbox', { name: /全天/ })).not.toBeDisabled();
     });

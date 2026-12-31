@@ -448,7 +448,7 @@ describe('ExternalAgentStatusPanel', () => {
     let resolveCodex!: (snippet: GeneratedClientConfigSnippet) => void;
     const generateMock = vi
       .fn()
-      .mockResolvedValueOnce(createSnippet('claude'))
+      .mockResolvedValueOnce(createSnippet('antigravity'))
       .mockImplementationOnce(
         () => new Promise<GeneratedClientConfigSnippet>((resolve) => {
           resolveCodex = resolve;
@@ -465,13 +465,13 @@ describe('ExternalAgentStatusPanel', () => {
 
     render(<ExternalAgentStatusPanel forceExpand />);
     await waitFor(() => {
-      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"client": "claude"');
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"--client", "antigravity"');
     });
 
     // Switch to Codex while Codex snippet generation is still pending
     fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
 
-    expect(screen.getByLabelText('客户端配置预览')).not.toHaveTextContent('"client": "claude"');
+    expect(screen.getByLabelText('客户端配置预览')).not.toHaveTextContent('"--client", "antigravity"');
     expect(screen.getByText(/config\.toml/i)).toBeInTheDocument();
 
     await act(async () => {
@@ -479,7 +479,7 @@ describe('ExternalAgentStatusPanel', () => {
       await Promise.resolve();
     });
     await waitFor(() => {
-      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"client": "codex"');
+      expect(screen.getByLabelText('客户端配置预览')).toHaveTextContent('"--client", "codex"');
     });
   });
 });

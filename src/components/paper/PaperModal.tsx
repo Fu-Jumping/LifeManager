@@ -1,9 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Tooltip } from 'antd';
 import { DSGhostButton, FigmaIcon, type DSGhostButtonProps } from '../design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { isOverlayElementVisible } from '../../utils/overlayVisibility';
 import { paperFloatingPanelClassNames } from './paperFloatingPanel';
+import { PaperModalZIndexContext } from './paperModalContext';
 import './PaperModal.css';
 
 export type PaperModalKind = 'form' | 'detail' | 'recycle';
@@ -530,8 +531,6 @@ const renderHeaderAction = (action: PaperModalAction) => {
 
   return action.wrapButton ? action.wrapButton(buttonWithTooltip) : buttonWithTooltip;
 };
-
-export const PaperModalZIndexContext = createContext<number | null>(null);
 
 export const PaperModal: React.FC<PaperModalProps> = ({
   open,

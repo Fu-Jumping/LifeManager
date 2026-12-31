@@ -11,6 +11,7 @@ import type {
   DBData,
   DietFavorite,
   DietRecord,
+  FoodSource,
   Semester,
   SleepNapSession,
   SleepRecord,
@@ -47,6 +48,9 @@ const normalizeStringArray = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
+
+const normalizeFoodSourceArray = (value: unknown): FoodSource[] =>
+  normalizeStringArray(value) as FoodSource[];
 
 const normalizeEntityId = (value: unknown): string | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -313,7 +317,7 @@ const normalizeDietRecord = (record: Partial<DietRecord>, dayStartHour = 0): Die
     image: record.image,
     icon: record.icon,
     icons: Array.isArray(record.icons) ? record.icons.filter(isNonEmptyString) : undefined,
-    tags: normalizeStringArray(record.tags),
+    tags: normalizeFoodSourceArray(record.tags),
     feeling: record.feeling,
     cost: normalizeDietCost(record.cost),
     calories: normalizeDietCalories(record.calories),
@@ -342,7 +346,7 @@ const normalizeDietFavorite = (
     id: normalizeEntityId(favorite.id) ?? '',
     name: favorite.name ?? '',
     icons: resolveDietFavoriteIcons(favorite),
-    tags: normalizeStringArray(favorite.tags),
+    tags: normalizeFoodSourceArray(favorite.tags),
     feeling: favorite.feeling,
     createdAt,
     updatedAt: favorite.updatedAt ?? favorite.lastUsedAt ?? createdAt,

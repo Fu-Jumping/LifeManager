@@ -4,7 +4,7 @@ import type { PopoverProps } from 'antd';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { isOverlayElementVisible } from '../../utils/overlayVisibility';
 import { PAPER_MODAL_FLOATING_PANEL_CLASS } from './paperFloatingPanel';
-import { PaperModalZIndexContext } from './PaperModal';
+import { PaperModalZIndexContext } from './paperModalContext';
 import './paper.css';
 
 export { PaperModal } from './PaperModal';

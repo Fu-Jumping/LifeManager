@@ -465,7 +465,7 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     vi.mocked(patchTask).mockImplementationOnce(async (taskId, updater) => {
       const latest = { ...futureCompletedProject, id: taskId, timeSpent: 99 };
       const next = updater(latest);
-      return { changed: Boolean(next), task: next ?? latest, tasks: [next ?? latest] };
+      return { changed: Boolean(next), task: next ?? latest, tasks: [next ?? latest, driftedFullProject] };
     });
     await act(async () => {
       const ok = await result.current.handleTaskUpdate({ ...futureCompletedProject, status: 'todo' });
@@ -1120,6 +1120,7 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     const setTasks = vi.fn((next: Task[]) => {
       currentTasks = next;
     });
+    vi.mocked(patchTask).mockReset();
     vi.mocked(patchTask).mockImplementation(async (taskId, updater) => {
       const latest = currentTasks.find((t) => t.id === taskId)!;
       const updated = updater(latest)!;

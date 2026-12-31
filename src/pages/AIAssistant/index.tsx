@@ -1050,7 +1050,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (isNewConversationShortcut) {
         event.preventDefault();
         dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
-        if (!turnRunner.isBusy()) {
+        if (!turnRunnerIsBusy()) {
           const flushed = composerHandleRef.current?.flushDraft();
           handleNewConversation(
             flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
@@ -1075,7 +1075,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleOpenSidebar,
     isDrawerSurface,
     isSurfaceActive,
-    turnRunner.chatBusy,
+    turnRunnerIsBusy,
   ]);
 
   const [welcomeTimeKey, setWelcomeTimeKey] = useState(() => getCircadianWelcomeKey(new Date(), dayStartHour));

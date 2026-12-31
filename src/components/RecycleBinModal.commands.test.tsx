@@ -264,9 +264,9 @@ describe('RecycleBinModal command wiring', () => {
   });
 
   it('disables close button while a restore mutation is in flight and clears spinner on completion', async () => {
-    let resolveRestore: ((val: { changed: boolean; tasks: unknown[] }) => void) | null = null;
+    let resolveRestore!: (val: { changed: boolean; tasks: never[] }) => void;
     restoreDeletedTaskMock.mockImplementationOnce(
-      () => new Promise((resolve) => {
+      () => new Promise<{ changed: boolean; tasks: never[] }>((resolve) => {
         resolveRestore = resolve;
       }),
     );
@@ -277,7 +277,7 @@ describe('RecycleBinModal command wiring', () => {
 
     expect(screen.getByRole('button', { name: '关闭回收站' })).toBeDisabled();
 
-    resolveRestore?.({ changed: true, tasks: [] });
+    resolveRestore({ changed: true, tasks: [] });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '关闭回收站' })).not.toBeDisabled();
     });

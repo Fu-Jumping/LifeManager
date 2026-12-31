@@ -763,7 +763,7 @@ describe('memoryIpc', () => {
     }
   });
 
-  it('accepts expectedDeletedAt: null in ai-memory:restore IPC handler', () => {
+  it('accepts expectedDeletedAt: null in ai-memory:restore IPC handler', async () => {
     const store = SqliteStore.open(':memory:');
     const sqliteDb = store.getDatabase();
     const repo = createAgentMemoryRepository(sqliteDb);
@@ -796,12 +796,12 @@ describe('memoryIpc', () => {
 
       const restoreHandler = registered.get(AI_MEMORY_IPC_CHANNELS.memoryRestore);
       expect(restoreHandler).toBeDefined();
-      const restored = restoreHandler!({}, {
+      const restored = (await restoreHandler!({}, {
         id: item.id,
         expectedDeletedAt: null,
         previousStatus: softForgot.previousStatus,
         previousInvalidAt: softForgot.previousInvalidAt,
-      }) as { ok: boolean; restored: boolean; error?: string };
+      })) as { ok: boolean; restored: boolean; error?: string };
       expect(restored.error).not.toBe('请求参数无效');
       expect(restored.ok).toBe(true);
       expect(restored.restored).toBe(true);

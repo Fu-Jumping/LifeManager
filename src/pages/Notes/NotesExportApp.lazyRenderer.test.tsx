@@ -164,7 +164,11 @@ describe('NotesExportApp lazy renderer', () => {
           ReactModule.useEffect(() => {
             onRendered?.();
           }, [onRendered]);
-          return <div data-export-loading-placeholder="true">正在准备导出…</div>;
+          return (
+            <div data-testid="stalled-export-placeholder" data-export-loading-placeholder="true">
+              正在准备导出…
+            </div>
+          );
         };
         return { default: PlaceholderOnlyRenderer };
       });
@@ -172,9 +176,7 @@ describe('NotesExportApp lazy renderer', () => {
       const { default: NotesExportApp } = await import('./NotesExportApp');
       render(<NotesExportApp />);
 
-      await waitFor(() => {
-        expect(screen.getByText('正在准备导出…')).toBeInTheDocument();
-      });
+      expect(await screen.findByTestId('stalled-export-placeholder')).toBeInTheDocument();
 
       await vi.advanceTimersByTimeAsync(2_200);
 

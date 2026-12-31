@@ -2202,7 +2202,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.error('当前环境不支持创建副本');
       return;
     }
-    if (hasConflictingPathOp([targetPath])) {
+    if (hasOverlappingPendingPath([targetPath])) {
       return;
     }
     const isActiveTarget = Boolean(activeFileRef.current && isSamePath(activeFileRef.current, targetPath));

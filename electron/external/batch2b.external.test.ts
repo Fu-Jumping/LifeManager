@@ -1282,8 +1282,9 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
           capturedAt: '2026-12-30T08:00:00.000Z',
         });
 
+        expect(captured1.snapshotDir).toBeTruthy();
         await fs.writeFile(path.join(notesRoot1, 'a.md'), '# Live edited note', 'utf-8');
-        await fs.rm(path.join(captured1.snapshotDir, 'lifemanager.db'), { force: true });
+        await fs.rm(path.join(captured1.snapshotDir!, 'lifemanager.db'), { force: true });
 
         const res1 = await service1.restoreSnapshot('missing-sqlite-batch', { force: true });
         expect(res1.ok).toBe(false);
@@ -1312,8 +1313,9 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
         capturedAt: '2026-12-30T09:00:00.000Z',
       });
 
+      expect(captured2.snapshotDir).toBeTruthy();
       await fs.writeFile(path.join(notesRoot2, 'b.md'), '# Live json edited', 'utf-8');
-      await fs.rm(path.join(captured2.snapshotDir, 'db-snapshot.json'), { force: true });
+      await fs.rm(path.join(captured2.snapshotDir!, 'db-snapshot.json'), { force: true });
 
       const res2 = await service2.restoreSnapshot('missing-json-batch', { force: true });
       expect(res2.ok).toBe(false);

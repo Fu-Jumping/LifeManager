@@ -131,7 +131,7 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
       <BlockEditor value={'---\n中间段落\n---'} onChange={onChange} />,
     );
 
-    const blocksWrap = container.querySelector('.blocks-list') ?? container.firstElementChild as HTMLElement;
+    const blocksWrap = container.querySelector('.block-editor-content') ?? container.firstElementChild as HTMLElement;
     const range = document.createRange();
     range.selectNodeContents(blocksWrap);
     const sel = window.getSelection();

@@ -431,7 +431,13 @@ describe('FocusLockSettingsGroup', () => {
 
     window.electronAPI = {
       focusLockGetExtensionPairing: vi.fn(
-        () => new Promise((resolve) => {
+        () => new Promise<{
+          token: string;
+          port: number;
+          preferredPorts: number[];
+          connected: boolean;
+          extensionStatus: { connected: boolean; lastHeartbeatAtMs: number | null; bridgePort: number };
+        }>((resolve) => {
           resolveInitialPairing = resolve;
         }),
       ),
@@ -447,7 +453,7 @@ describe('FocusLockSettingsGroup', () => {
         },
       })),
       focusLockExportExtension: exportMock,
-    };
+    } as unknown as typeof window.electronAPI;
 
     const { rerender } = render(
       <FocusLockSettingsGroup

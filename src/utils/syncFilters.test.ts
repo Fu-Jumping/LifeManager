@@ -25,6 +25,8 @@ describe('syncFilters malformed element resilience', () => {
     expect(isActiveHabitRecord(undefined)).toBe(false);
     expect(isActiveFocusLog(null)).toBe(false);
     expect(isActiveFocusLog(undefined)).toBe(false);
+    expect(isActiveFocusLog({ id: 'fl-1', deletedAt: null } as FocusLog)).toBe(true);
+    expect(isActiveFocusLog({ id: 'fl-2', deletedAt: '2026-04-20T00:00:00.000Z' } as FocusLog)).toBe(false);
   });
 
   it('skips null/undefined entries and handles non-array input in findActiveHabitRecord', () => {

@@ -459,12 +459,12 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
       }
     }
 
-    let createdWin: StrictDestroyedOverlayWindow | null = null;
+    const createdWins: StrictDestroyedOverlayWindow[] = [];
     const manager = createOverlayWindowManager({
       BrowserWindowCtor: class extends StrictDestroyedOverlayWindow {
         constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
           super(opts);
-          createdWin = this;
+          createdWins.push(this);
         }
       } as never,
       screen: {
@@ -474,9 +474,10 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
       },
       getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
       loadWindowUrl: async () => {
-        if (createdWin) {
+        const latestWin = createdWins[createdWins.length - 1];
+        if (latestWin) {
           // 模拟加载期间窗口被系统销毁且不派发 closed 事件
-          createdWin.destroyed = true;
+          latestWin.destroyed = true;
         }
         if (shouldRejectLoad) {
           throw new Error('destroyed during load');

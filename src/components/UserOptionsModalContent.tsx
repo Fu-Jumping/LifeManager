@@ -306,6 +306,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
   const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatusWithMeta | null>(null);
   const [aiSecretLoading, setAiSecretLoading] = useState(false);
+  const [aiSecretBusyPreset, setAiSecretBusyPreset] = useState<AIProviderPreset | null>(null);
   const [aiSecretHydrated, setAiSecretHydrated] = useState(false);
   const [aiWebSearchKeyStatus, setAiWebSearchKeyStatus] = useState<AISecretStatus | null>(null);
   const [aiWebSearchKeyDraft, setAiWebSearchKeyDraft] = useState('');
@@ -466,6 +467,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     setDataCounts(null);
     setAiSecretStatus(null);
     setAiSecretLoading(false);
+    setAiSecretBusyPreset(null);
     setAiSecretHydrated(false);
     aiSecretLoadingRef.current = false;
     aiKeyTouchedRef.current = false;
@@ -1063,6 +1065,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
             clearAiKeyStatusResetTimer();
             if (visibleRef.current) {
+              setAiSecretBusyPreset(targetBinding.providerPreset);
               setAiKeySaveError(null);
               setAiKeySaveStatus('saving');
             }
@@ -1190,6 +1193,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         aiSecretLoadingRef.current = false;
         if (visibleRef.current) {
           setAiSecretLoading(false);
+          setAiSecretBusyPreset(null);
           if (allAttemptsSucceeded) {
             setAiKeySaveError(null);
             if (aiKeyDraftRef.current.trim().length > 0) {
@@ -2886,7 +2890,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   sectionRef={(node) => { sectionRefs.current.ai = node; }}
                   aiSecretStatus={aiSecretStatus}
                   aiKeyDraft={aiKeyDraft}
-                  aiSecretLoading={aiSecretLoading}
+                  aiSecretLoading={
+                    aiSecretLoading
+                    && (
+                      aiSecretBusyPreset === null
+                      || aiSecretBusyPreset === (activeSettings.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset)
+                    )
+                  }
                   aiValidationLoading={aiValidationLoading}
                   aiValidationResult={aiValidationResult}
                   aiModelDiscoveryLoading={aiModelDiscoveryLoading}

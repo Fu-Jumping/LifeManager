@@ -605,7 +605,33 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     expect(mocks.saveExecution).toHaveBeenCalledTimes(1);
     expect(onSurfaceSync).toHaveBeenCalledTimes(1);
     expect(onMemoryChanged).toHaveBeenCalledTimes(1);
-    // A-FE-14: 成功提示同步脱敏
+    // 切换至无痕上下文后不再向新上下文弹出旧会话的撤销轻提示
+    expect(onWriteFeedback).not.toHaveBeenCalled();
+
+    // A-FE-14: 同上下文撤销成功提示同步脱敏本机路径
+    const execSanitize = makeExecution('exec-afe14', '2026-12-28T10:00:00.500Z', '脱敏测试');
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({
+      ok: true,
+      message: '已撤销，路径 C:\\Users\\alice\\secret.md',
+    });
+    const sameContextHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-afe14',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [execSanitize],
+        findExecutionById: (id) => (id === execSanitize.id ? execSanitize : undefined),
+        isExecutionPersisted: () => true,
+        onExecutionUndone,
+        onWriteFeedback,
+        onSurfaceSync,
+        onMemoryChanged,
+      }),
+    );
+    await act(async () => {
+      await sameContextHook.result.current.handleUndoExecution(execSanitize.id);
+    });
     expect(onWriteFeedback).toHaveBeenLastCalledWith({
       type: 'success',
       text: expect.not.stringContaining('C:\\Users\\alice\\secret.md'),
@@ -988,8 +1014,11 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     });
 
     expect(isOwnerUndoBusy('owner-cross-undo')).toBe(false);
-    // Must not overwrite Session B's state or toast stale Session A undo feedback
-    expect(onExecutionUndone).not.toHaveBeenCalled();
+    // Still records original Session A execution for persisted cache/retry sync, while suppressing stale Session B toast
+    expect(onExecutionUndone).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exec-cross-undo', sessionId: 'session-1', undoAvailable: false }),
+      true,
+    );
     expect(onWriteFeedback).not.toHaveBeenCalled();
   });
 });

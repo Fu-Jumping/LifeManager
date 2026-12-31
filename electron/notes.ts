@@ -785,6 +785,7 @@ const loadNotesExportWindow = async (
   notesRoot: string,
 ) => {
   if (app?.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
+    let devExportUrl: string | null = null;
     try {
       const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
       if (exportUrl.protocol === 'http:' || exportUrl.protocol === 'https:') {
@@ -793,11 +794,14 @@ const loadNotesExportWindow = async (
           filePath: noteFilePath,
           rootPath: notesRoot,
         }).toString();
-        await exportWindow.loadURL(exportUrl.toString());
-        return;
+        devExportUrl = exportUrl.toString();
       }
     } catch {
       // Malformed VITE_DEV_SERVER_URL: fall back to bundled dist/index.html.
+    }
+    if (devExportUrl) {
+      await exportWindow.loadURL(devExportUrl);
+      return;
     }
   }
 

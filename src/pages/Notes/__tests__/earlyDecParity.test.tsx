@@ -531,7 +531,8 @@ describe('Notes & JournalLibrary early-dec parity (A-14..A-17, B-12..B-15)', () 
 
       // 2) Delete folder shows undo toast, then More menu "更换笔记主文件夹" switches root and clears the stale undo toast
       fireEvent.contextMenu(screen.getByRole('button', { name: 'folder' }));
-      fireEvent.click(await screen.findByRole('menuitem', { name: /删除/ }));
+      const deleteMenuItems = await screen.findAllByRole('menuitem', { name: /删除/ });
+      fireEvent.click(deleteMenuItems[deleteMenuItems.length - 1]!);
       const dialog = await screen.findByTestId('notes-del-folder-dialog');
       fireEvent.click(within(dialog).getByRole('button', { name: /仅删文件夹，笔记移至根目录保留/ }));
       expect(await screen.findByTestId('notes-toast')).toBeVisible();
@@ -543,7 +544,7 @@ describe('Notes & JournalLibrary early-dec parity (A-14..A-17, B-12..B-15)', () 
         expect(selectDirectoryMock).toHaveBeenCalledTimes(1);
         expect(hookState.setRoot).toHaveBeenCalledWith('D:\\vault-next');
       });
-      expect(screen.queryByTestId('notes-toast')).not.toBeInTheDocument();
+      expect(screen.getByTestId('notes-toast')).not.toBeVisible();
     } finally {
       (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
     }

@@ -94,6 +94,11 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   const pendingOptimisticZoomRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
   const zoomRequestSeqRef = useRef(0);
+  const onExternalZoomChangeRef = useRef(onExternalZoomChange);
+
+  useEffect(() => {
+    onExternalZoomChangeRef.current = onExternalZoomChange;
+  }, [onExternalZoomChange]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -128,7 +133,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
         pendingOptimisticZoomRef.current = null;
         confirmedZoomFactorRef.current = normalized;
         setLiveZoomFactor(normalized);
-        onExternalZoomChange?.(normalized);
+        onExternalZoomChangeRef.current?.(normalized);
       }).catch(() => undefined);
     }
 
@@ -138,7 +143,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
       pendingOptimisticZoomRef.current = null;
       confirmedZoomFactorRef.current = normalized;
       setLiveZoomFactor(normalized);
-      onExternalZoomChange?.(normalized);
+      onExternalZoomChangeRef.current?.(normalized);
     });
 
     return () => {
@@ -147,7 +152,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
         dispose();
       }
     };
-  }, [onExternalZoomChange]);
+  }, []);
 
   const applyZoomFactor = (nextFactor: number) => {
     const normalized = normalizeUiZoomFactor(
