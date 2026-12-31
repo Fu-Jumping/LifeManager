@@ -568,7 +568,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         // Tag Distribution
         const tagMap = new Map<string, number>();
         weekLogs.forEach(log => {
-            const tag = log.tag || '无标签';
+            const tag = log.tag?.trim() || '无标签';
             tagMap.set(tag, (tagMap.get(tag) || 0) + toSafePositiveNumber(log.duration));
         });
         const tagDistribution = Array.from(tagMap.entries())
@@ -1159,7 +1159,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         // Tag Distribution
         const tagMap = new Map<string, number>();
         logs.forEach(log => {
-            const tag = log.tag || '无标签';
+            const tag = log.tag?.trim() || '无标签';
             tagMap.set(tag, (tagMap.get(tag) || 0) + toSafePositiveNumber(log.duration));
         });
         const tagDistribution = Array.from(tagMap.entries())

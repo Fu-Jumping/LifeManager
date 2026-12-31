@@ -795,5 +795,75 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
         expect(typeof result).toBe('string');
       }
     });
+
+    it('Final PR fixes: blocks HTML-comment backtick smuggling, cross-blank-line code spans, and blockquote/list/multiline reference-link XSS in linear time', () => {
+      // 1. HTML comments containing backticks must NOT open an inline code span that hides HTML or javascript: links
+      const commentSmuggle = sanitizeMarkdownHtml(
+        '<!-- ` --><img src=x onerror=alert(1)>[click](javascript:alert(1))<!-- ` -->',
+      );
+      expect(commentSmuggle).not.toMatch(/\bonerror\b/i);
+      expect(commentSmuggle).not.toMatch(/javascript:/i);
+      expect(commentSmuggle).not.toMatch(/<img\b/i);
+
+      // Multiline HTML comment crossing a blank line before backtick smuggling
+      const multilineCommentSmuggle = sanitizeMarkdownHtml(
+        '<!-- \n\n ` --><img src=x onerror=alert(1)><!-- ` -->',
+      );
+      expect(multilineCommentSmuggle).not.toMatch(/\bonerror\b/i);
+      expect(multilineCommentSmuggle).not.toMatch(/<img\b/i);
+
+      // 2. Inline code spans MUST NOT cross blank-line paragraph boundaries (CommonMark §6.1)
+      const crossParagraph = sanitizeMarkdownHtml(
+        '`\n\n<script>alert(1)</script><img src=x onerror=alert(1)>\n[click](javascript:alert(1))\n\n`',
+      );
+      expect(crossParagraph).not.toMatch(/<script\b/i);
+      expect(crossParagraph).not.toMatch(/\bonerror\b/i);
+      expect(crossParagraph).not.toMatch(/javascript:/i);
+
+      // Blockquote blank-line boundary also bounds inline code spans
+      const blockquoteCrossParagraph = sanitizeMarkdownHtml(
+        '> `\n>\n> <img src=x onerror=alert(1)>\n>\n> `',
+      );
+      expect(blockquoteCrossParagraph).not.toMatch(/\bonerror\b/i);
+      expect(blockquoteCrossParagraph).not.toMatch(/<img\b/i);
+
+      // Legitimate same-paragraph multi-line inline code span stays untouched
+      const legitimateMultilineCode = '`line 1\n<img src=x onerror=alert(1)>\nline 3`';
+      expect(sanitizeMarkdownHtml(legitimateMultilineCode)).toBe(legitimateMultilineCode);
+
+      // 3. Reference-link definitions inside blockquotes, lists, and with multiline labels
+      expect(sanitizeMarkdownHtml('> [click][x]\n>\n> [x]: javascript:alert(1)')).toBe(
+        '> [click][x]\n>\n> [x]: #',
+      );
+      expect(sanitizeMarkdownHtml('> > [x]: javascript:alert(1)')).toBe('> > [x]: #');
+      expect(sanitizeMarkdownHtml('- [x]: javascript:alert(1)')).toBe('- [x]: #');
+      expect(sanitizeMarkdownHtml('* [x]: javascript:alert(1)')).toBe('* [x]: #');
+      expect(sanitizeMarkdownHtml('+ [x]: javascript:alert(1)')).toBe('+ [x]: #');
+      expect(sanitizeMarkdownHtml('1. [x]: javascript:alert(1)')).toBe('1. [x]: #');
+      expect(sanitizeMarkdownHtml('[click][a\nb]\n\n[a\nb]: javascript:alert(1)')).toBe(
+        '[click][a\nb]\n\n[a\nb]: #',
+      );
+      expect(sanitizeMarkdownHtml('> [a\n> b]: javascript:alert(1)')).toBe('> [a\n> b]: #');
+      expect(sanitizeMarkdownHtml('> [x]:\n> javascript:alert(1)')).toBe('> [x]:\n> #');
+      // Safe https reference definitions remain intact
+      expect(sanitizeMarkdownHtml('> [ok]: https://example.com/docs')).toBe(
+        '> [ok]: https://example.com/docs',
+      );
+
+      // 4. Linear-time performance guard (< 100ms) on adversarial comments, blank lines, and ref-link prefixes
+      for (const payload of [
+        `${'`\n\n'.repeat(10_000)}`,
+        `${'<!-- '.repeat(10_000)}\`<img src=x>\``,
+        `${'> '.repeat(10_000)}x\n`,
+        `${'> [a\n'.repeat(5_000)}`,
+        `${'[a\n'.repeat(5_000)}b`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+    });
   });
 });

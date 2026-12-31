@@ -809,5 +809,21 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       render(<NotesExportApp />);
       expect(await screen.findByRole('heading', { level: 1, name: 'diary' })).toBeInTheDocument();
     });
+
+    it('keeps escaped \\$$x+1$ without a closing $$ literal in renderKatexMathInContainer instead of rendering inline math', () => {
+      mockControl.mode = 'normal';
+      const { container } = render(
+        <MarkdownReadRenderer
+          markdown={'字面量 \\$$x+1$ 与合法行内公式 $y+2$'}
+          variant="app"
+        />,
+      );
+
+      const inlineNodes = container.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]');
+      const displayNodes = container.querySelectorAll('.lm-katex-display[data-katex-rendered="true"]');
+      expect(displayNodes.length).toBe(0);
+      expect(inlineNodes.length).toBe(1);
+      expect(container.textContent).toContain('$$x+1$');
+    });
   });
 });

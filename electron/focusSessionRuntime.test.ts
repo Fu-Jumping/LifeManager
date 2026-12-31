@@ -1880,4 +1880,221 @@ describe('focus session runtime', () => {
     expect(rtPomo.getSnapshot().cycle?.plannedFocusRounds).toBe(1);
     rtPomo.dispose();
   });
+
+  it('serializes startDetailed(), abortForDatabaseChange(), flushPendingPersistence(), and flushForShutdown() against in-flight startup recovery without wiping live drafts or contaminating restored DBs', async () => {
+    // 1. startDetailed() 等待启动恢复完成后再启动新会话，防止旧恢复末尾 clearRecoveryDraftNow() 清掉新专注草稿
+    let savedDraft1: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '启动旧草稿' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 8, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '08:00',
+      elapsedMs: 5 * 60_000,
+      cumulativeFocusMs: 5 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 8, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 8, 5, 0).getTime(),
+      }],
+    };
+    let resolveFirstPersist!: () => void;
+    const firstPersistEntered = new Promise<void>((resolve) => {
+      // resolved inside addFocusSession
+      resolveFirstPersist = resolve;
+    });
+    let releaseFirstPersist!: () => void;
+    const firstPersistGate = new Promise<void>((resolve) => {
+      releaseFirstPersist = resolve;
+    });
+    const rt1 = createFocusSessionRuntime({
+      addFocusSession: async () => {
+        resolveFirstPersist();
+        await firstPersistGate;
+      },
+      recoveryDraftStore: {
+        read: () => savedDraft1,
+        write: (next) => { savedDraft1 = next; },
+        clear: () => { savedDraft1 = null; },
+      },
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const recoveryPromise1 = rt1.restoreOrFlushRecoveryOnStartup();
+    await firstPersistEntered;
+
+    let started = false;
+    const startPromise1 = rt1.startDetailed({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '并发新专注' },
+      soundsEnabled: false,
+    }).then((res) => {
+      started = true;
+      return res;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toBe(false);
+
+    releaseFirstPersist();
+    const [recRes1, startRes1] = await Promise.all([recoveryPromise1, startPromise1]);
+    expect(recRes1.persisted).toBe(true);
+    expect(startRes1.didStartNewSession).toBe(true);
+    expect(savedDraft1).not.toBeNull();
+    expect(savedDraft1?.hasActiveSession).toBe(true);
+    expect(savedDraft1?.selection?.label).toBe('并发新专注');
+    await rt1.stop({ save: false });
+    rt1.dispose();
+
+    // 2. abortForDatabaseChange() 递增恢复代次并等待在途恢复退出，阻断后续 queuedItems / activePayload 写入新库
+    let savedDraft2: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '恢复前的活动草稿' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '09:00',
+      elapsedMs: 10 * 60_000,
+      cumulativeFocusMs: 10 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 9, 10, 0).getTime(),
+      }],
+      pendingPersistFailures: [
+        { date: '2026-06-10', startTime: '08:00', endTime: '08:10', duration: 10, tag: '旧库队列1' },
+        { date: '2026-06-10', startTime: '08:15', endTime: '08:25', duration: 10, tag: '旧库队列2' },
+      ],
+    };
+    let resolveQueueItem1Entered!: () => void;
+    const queueItem1Entered = new Promise<void>((resolve) => {
+      resolveQueueItem1Entered = resolve;
+    });
+    let releaseQueueItem1!: () => void;
+    const queueItem1Gate = new Promise<void>((resolve) => {
+      releaseQueueItem1 = resolve;
+    });
+    const persistedTags2: string[] = [];
+    const onPersistFailed2 = vi.fn(() => true);
+    const rt2 = createFocusSessionRuntime({
+      addFocusSession: async (payload) => {
+        persistedTags2.push(payload.tag);
+        if (payload.tag === '旧库队列1') {
+          resolveQueueItem1Entered();
+          await queueItem1Gate;
+        }
+      },
+      onPersistFailed: onPersistFailed2,
+      recoveryDraftStore: {
+        read: () => savedDraft2,
+        write: (next) => { savedDraft2 = next; },
+        clear: () => { savedDraft2 = null; },
+      },
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const recoveryPromise2 = rt2.restoreOrFlushRecoveryOnStartup();
+    await queueItem1Entered;
+
+    let abortResolved = false;
+    const abortPromise = rt2.abortForDatabaseChange().then((snap) => {
+      abortResolved = true;
+      return snap;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(abortResolved).toBe(false);
+
+    releaseQueueItem1();
+    const [recRes2] = await Promise.all([recoveryPromise2, abortPromise]);
+    expect(abortResolved).toBe(true);
+    expect(recRes2.recovered).toBe(false);
+    expect(persistedTags2).toEqual(['旧库队列1']);
+    expect(onPersistFailed2).not.toHaveBeenCalled();
+    expect(rt2.getPendingPersistenceCount()).toBe(0);
+    expect(savedDraft2).toBeNull();
+    rt2.dispose();
+
+    // 3. flushPendingPersistence() 与 flushForShutdown() 等待启动恢复入队完成后再补写，不遗漏失败项
+    let savedDraft3: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '启动首次失败后关机补写' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 10, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '10:00',
+      elapsedMs: 6 * 60_000,
+      cumulativeFocusMs: 6 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 10, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 10, 6, 0).getTime(),
+      }],
+    };
+    let resolveFailAttemptEntered!: () => void;
+    const failAttemptEntered = new Promise<void>((resolve) => {
+      resolveFailAttemptEntered = resolve;
+    });
+    let releaseFailAttempt!: () => void;
+    const failAttemptGate = new Promise<void>((resolve) => {
+      releaseFailAttempt = resolve;
+    });
+    let attemptCount = 0;
+    const flushedTags3: string[] = [];
+    const rt3 = createFocusSessionRuntime({
+      addFocusSession: async (payload) => {
+        attemptCount += 1;
+        if (attemptCount === 1) {
+          resolveFailAttemptEntered();
+          await failAttemptGate;
+          throw new Error('transient startup busy');
+        }
+        flushedTags3.push(payload.tag);
+      },
+      onPersistFailed: () => false,
+      recoveryDraftStore: {
+        read: () => savedDraft3,
+        write: (next) => { savedDraft3 = next; },
+        clear: () => { savedDraft3 = null; },
+      },
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const recoveryPromise3 = rt3.restoreOrFlushRecoveryOnStartup();
+    await failAttemptEntered;
+    const shutdownPromise3 = rt3.flushForShutdown();
+
+    releaseFailAttempt();
+    const [recRes3, shutdownRes3] = await Promise.all([recoveryPromise3, shutdownPromise3]);
+    expect(recRes3.activeOutcome).toBe('failed');
+    expect(shutdownRes3.flushedPendingCount).toBe(1);
+    expect(flushedTags3).toEqual(['启动首次失败后关机补写']);
+    expect(rt3.getPendingPersistenceCount()).toBe(0);
+    expect(savedDraft3).toBeNull();
+    rt3.dispose();
+  });
 });

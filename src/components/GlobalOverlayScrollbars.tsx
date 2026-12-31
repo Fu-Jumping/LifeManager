@@ -576,12 +576,21 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       }
     };
 
+    const isAxisVisuallyActive = (key: AxisKey) => {
+      const { axis, track } = getAxisElements(key);
+      return axis.target !== null && (
+        axis.isDragging
+        || axis.isHovered
+        || Boolean(track?.classList.contains('is-visible'))
+      );
+    };
+
     const scheduleMutationCleanup = () => {
       if (mutationRafRef.current === null) {
         mutationRafRef.current = window.requestAnimationFrame(() => {
           mutationRafRef.current = null;
           clearDisconnectedAxes();
-          if (ALL_AXIS_KEYS.some((key) => getAxisElements(key).axis.target !== null)) {
+          if (ALL_AXIS_KEYS.some(isAxisVisuallyActive)) {
             scheduleRender();
           }
         });
@@ -732,13 +741,14 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         if (!hasActiveAxis) {
           return;
         }
-        const hasChildListChange = records.some(
-          (record) => record.removedNodes.length > 0 || record.addedNodes.length > 0,
-        );
-        if (!hasChildListChange) {
-          return;
+        const hasRemovedNodes = records.some((record) => record.removedNodes.length > 0);
+        const hasAddedNodes = records.some((record) => record.addedNodes.length > 0);
+        if (
+          (hasRemovedNodes && hasActiveAxis)
+          || (hasAddedNodes && ALL_AXIS_KEYS.some(isAxisVisuallyActive))
+        ) {
+          scheduleMutationCleanup();
         }
-        scheduleMutationCleanup();
       })
       : null;
 

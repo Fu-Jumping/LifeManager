@@ -426,7 +426,7 @@ export const createTaskCommands = (
       return planDate;
     }
     if (
-      existingRecord?.effectiveDate === occurrenceDate
+      Boolean(existingRecord?.effectiveDate)
       && !matchesRecurringTaskOnDate(baseTask, occurrenceDate, { startOfWeek })
     ) {
       return occurrenceDate;
@@ -763,6 +763,20 @@ export const createTaskCommands = (
         }
         const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
         const occurrenceDate = task.occurrenceMeta!.occurrenceDate;
+        const existingOccurrenceTask = resolveRecurringOccurrenceTask(
+          snapshot,
+          task.occurrenceMeta!.taskId,
+          occurrenceDate,
+          { startOfWeek },
+        );
+        if (!existingOccurrenceTask) {
+          return {
+            task,
+            tasks: snapshot.tasks,
+            created: false,
+            changed: false,
+          };
+        }
         const effectiveDate = resolveEffectiveDateForOccurrenceSave(
           baseTask,
           occurrenceDate,

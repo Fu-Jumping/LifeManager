@@ -1757,7 +1757,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
   };
 
   const close = () => {
-    for (const cleanup of Array.from(sseCleanupByStream.values())) {
+    const streamsToEnd = new Set<ServerResponse>(activeSseStreams);
+    for (const [stream, cleanup] of Array.from(sseCleanupByStream.entries())) {
+      streamsToEnd.add(stream);
       cleanup();
     }
     sseCleanupByStream.clear();
@@ -1768,7 +1770,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     for (const sessionId of Array.from(sessions.keys())) {
       closeSession(sessionId);
     }
-    for (const stream of Array.from(activeSseStreams)) {
+    for (const stream of streamsToEnd) {
       if (!stream.writableEnded && !stream.destroyed) {
         try {
           stream.end();

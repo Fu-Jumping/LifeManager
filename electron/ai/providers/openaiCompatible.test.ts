@@ -2166,7 +2166,7 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
         })) as typeof fetch,
       });
 
-    const errProvider = makeStalledProvider(502);
+    const errProvider = makeStalledProvider(500);
     const okNonStreamProvider = makeStalledProvider(200);
     const baseCfg = {
       providerPreset: 'deepseek' as const,
@@ -2181,25 +2181,25 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       await expect(fn(controller.signal)).rejects.toBeInstanceOf(ProviderRunCancelledError);
     };
 
-    // 1. validateConnection stalled 502 error body
+    // 1. validateConnection stalled 500 error body (non-retryable so external-cancel exercises parseErrorMessage)
     await expect(errProvider.validateConnection({ ...baseCfg, timeoutMs: 30 })).rejects.toThrow('timeout');
     await runWithCancel((signal) => errProvider.validateConnection({ ...baseCfg, timeoutMs: 10_000, signal }));
 
-    // 2. parseInput stalled 502 & stalled non-streaming 200
+    // 2. parseInput stalled 500 & stalled non-streaming 200
     const parseBase = { ...baseCfg, systemPrompt: 'sys', userPrompt: 'hi', schemaName: 'test', schema: {} };
     await expect(errProvider.parseInput({ ...parseBase, timeoutMs: 30 })).rejects.toThrow('timeout');
     await runWithCancel((signal) => errProvider.parseInput({ ...parseBase, timeoutMs: 10_000, signal }));
     await expect(okNonStreamProvider.parseInput({ ...parseBase, timeoutMs: 30 })).rejects.toThrow('timeout');
     await runWithCancel((signal) => okNonStreamProvider.parseInput({ ...parseBase, timeoutMs: 10_000, signal }));
 
-    // 3. runChat stalled 502 & stalled non-streaming 200
+    // 3. runChat stalled 500 & stalled non-streaming 200
     const chatBase = { ...baseCfg, systemPrompt: 'sys', messages: [{ role: 'user' as const, content: 'hi' }] };
     await expect(errProvider.runChat({ ...chatBase, timeoutMs: 30 })).rejects.toThrow('timeout');
     await runWithCancel((signal) => errProvider.runChat({ ...chatBase, timeoutMs: 10_000, signal }));
     await expect(okNonStreamProvider.runChat({ ...chatBase, timeoutMs: 30 })).rejects.toThrow('timeout');
     await runWithCancel((signal) => okNonStreamProvider.runChat({ ...chatBase, timeoutMs: 10_000, signal }));
 
-    // 4. runAgentStep stalled 502 & stalled non-streaming 200
+    // 4. runAgentStep stalled 500 & stalled non-streaming 200
     const stepBase = {
       ...baseCfg,
       systemPrompt: 'sys',

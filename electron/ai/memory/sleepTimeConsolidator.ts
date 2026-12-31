@@ -875,7 +875,15 @@ export const consolidateOfflineMemories = (
   const rawSessions = Array.isArray(input.dbData?.aiChatSessions) ? input.dbData.aiChatSessions : [];
   const deletedSessionIds = new Set<string>(
     rawSessions
-      .filter((sess) => sess && typeof sess.id === 'string' && Boolean((sess as unknown as { deletedAt?: unknown })?.deletedAt))
+      .filter((sess) =>
+        sess
+        && typeof sess.id === 'string'
+        && (
+          Boolean((sess as unknown as { deletedAt?: unknown })?.deletedAt)
+          || Boolean(sess.archivedAt)
+          || (sess as unknown as { incognito?: unknown })?.incognito === true
+        ),
+      )
       .map((sess) => sess.id),
   );
   const contextClearedAtBySessionId = new Map<string, string>();

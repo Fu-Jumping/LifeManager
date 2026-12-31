@@ -223,6 +223,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const currentPolicy = effectiveStatus?.clientPolicies?.[selectedClient];
   const hasKnownPolicy = Boolean(currentPolicy);
   const currentScope: BridgeScope = currentPolicy?.scope ?? 'read';
+  const currentScopeRef = useRef<BridgeScope>(currentScope);
+  currentScopeRef.current = currentScope;
 
   useEffect(() => {
     setCopied(false);
@@ -342,6 +344,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const handleCopy = async () => {
     if (generatingSnippet || copyingRef.current) return;
     const copiedClient = selectedClient;
+    const copiedScope = currentScope;
     copyingRef.current = true;
     setCopyError(null);
     try {
@@ -350,7 +353,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       } else {
         await copyTextSafely(previewContent);
       }
-      if (!mountedRef.current || selectedClientRef.current !== copiedClient) return;
+      if (
+        !mountedRef.current
+        || selectedClientRef.current !== copiedClient
+        || currentScopeRef.current !== copiedScope
+      ) return;
       setCopied(true);
       setCopyWarning(
         currentPolicy?.enabled === false
@@ -363,7 +370,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
         copyTimerRef.current = null;
       }, 1800);
     } catch (error) {
-      if (!mountedRef.current || selectedClientRef.current !== copiedClient) return;
+      if (
+        !mountedRef.current
+        || selectedClientRef.current !== copiedClient
+        || currentScopeRef.current !== copiedScope
+      ) return;
       setCopied(false);
       setCopyWarning(null);
       setCopyError(toAppUserFriendlyError(error, '自动复制失败，请手动复制上方配置'));

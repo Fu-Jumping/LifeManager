@@ -383,6 +383,7 @@ export const createFocusSessionRuntime = ({
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
   let inFlightFlushPromise: Promise<number> | null = null;
   let inFlightStartupRecoveryPromise: Promise<FocusRecoveryOutcome> | null = null;
+  let startupRecoveryGeneration = 0;
   let lastRecoveryWriteMonoMs: number | null = null;
   const effectiveRecoveryIntervalMs = Number.isFinite(recoveryIntervalMs) && recoveryIntervalMs > 0
     ? Math.max(1000, Math.floor(recoveryIntervalMs))
@@ -1065,6 +1066,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       return inFlightFlushPromise;
     }
     const task = (async () => {
+      if (inFlightStartupRecoveryPromise) {
+        await inFlightStartupRecoveryPromise.catch(() => undefined);
+      }
       let flushed = 0;
       try {
         while (pendingPersistFailures.length > 0) {
@@ -1750,12 +1754,15 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
   const startDetailed = async (
     input: FocusSessionStartInput,
   ): Promise<FocusSessionStartDetailedResult> => {
-    while (inFlightStopPromise || inFlightCompletionPromise) {
+    while (inFlightStopPromise || inFlightCompletionPromise || inFlightStartupRecoveryPromise) {
       if (inFlightStopPromise) {
         await inFlightStopPromise.catch(() => undefined);
       }
       if (inFlightCompletionPromise) {
         await inFlightCompletionPromise.catch(() => undefined);
+      }
+      if (inFlightStartupRecoveryPromise) {
+        await inFlightStartupRecoveryPromise.catch(() => undefined);
       }
     }
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
@@ -2036,17 +2043,23 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     stop: (options) => stopInternal(options),
     abortForDatabaseChange: async () => {
       sessionGeneration += 1;
+      startupRecoveryGeneration += 1;
       currentPhaseToken = {};
       isPersistingPhase = false;
       lastPhaseMutationReceipt = null;
       userActionDuringCompletion = 'abort';
       pendingPersistFailures = [];
       clearTimer();
-      if (inFlightStopPromise) {
-        await inFlightStopPromise.catch(() => undefined);
-      }
-      if (inFlightCompletionPromise) {
-        await inFlightCompletionPromise.catch(() => undefined);
+      while (inFlightStopPromise || inFlightCompletionPromise || inFlightStartupRecoveryPromise) {
+        if (inFlightStopPromise) {
+          await inFlightStopPromise.catch(() => undefined);
+        }
+        if (inFlightCompletionPromise) {
+          await inFlightCompletionPromise.catch(() => undefined);
+        }
+        if (inFlightStartupRecoveryPromise) {
+          await inFlightStartupRecoveryPromise.catch(() => undefined);
+        }
       }
       pendingPersistFailures = [];
       clearRecoveryDraftNow();
@@ -2080,6 +2093,16 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
+      const recoveryGeneration = startupRecoveryGeneration;
+      const isRecoveryAborted = () => recoveryGeneration !== startupRecoveryGeneration;
+      const abortedOutcome = (): FocusRecoveryOutcome => ({
+        recovered: false,
+        persisted: false,
+        deferred: false,
+        activeOutcome: 'none',
+        draft: null,
+      });
+
       const recoveryTask = (async (): Promise<FocusRecoveryOutcome> => {
         let rawDraft: unknown;
         try {
@@ -2107,24 +2130,46 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
           return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
         }
 
+        const initialPendingSnapshot = pendingPersistFailures.slice();
+        const queuedSignatureCounts = new Map<string, number>();
+        for (const item of queuedItems) {
+          const sig = JSON.stringify(item);
+          queuedSignatureCounts.set(sig, (queuedSignatureCounts.get(sig) ?? 0) + 1);
+        }
+
         const remainingPending: FocusSessionPersistInput[] = [];
         let anyQueuePersisted = false;
         let anyQueueDeferred = false;
 
         for (const item of queuedItems) {
+          if (isRecoveryAborted()) {
+            return abortedOutcome();
+          }
           try {
             await addFocusSession(item);
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
             anyQueuePersisted = true;
           } catch (error) {
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
             let handledByDefer = false;
             if (onPersistFailed) {
               try {
                 const handled = await onPersistFailed(item, error);
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
                 if (handled !== false) {
                   handledByDefer = true;
                   anyQueueDeferred = true;
                 }
               } catch (deferError) {
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
                 console.error('[focusSessionRuntime] onPersistFailed threw during startup queue recovery:', deferError);
               }
             }
@@ -2138,18 +2183,34 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         let activeDeferred = false;
         let activeUnresolved = false;
 
+        if (isRecoveryAborted()) {
+          return abortedOutcome();
+        }
+
         if (activePayload) {
           try {
             await addFocusSession(activePayload);
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
             activePersisted = true;
           } catch (error) {
+            if (isRecoveryAborted()) {
+              return abortedOutcome();
+            }
             if (onPersistFailed) {
               try {
                 const handled = await onPersistFailed(activePayload, error);
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
                 if (handled !== false) {
                   activeDeferred = true;
                 }
               } catch (deferError) {
+                if (isRecoveryAborted()) {
+                  return abortedOutcome();
+                }
                 console.error('[focusSessionRuntime] onPersistFailed threw during startup recovery:', deferError);
               }
             }
@@ -2161,13 +2222,36 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
           }
         }
 
-        if (queuedItems.length > 0 || activeUnresolved) {
-          pendingPersistFailures = remainingPending.map((item) => structuredClone(item));
+        if (isRecoveryAborted()) {
+          return abortedOutcome();
         }
 
-        // 未落盘的恢复片段已纳入 pendingPersistFailures：通过队列信封持久化，
-        // 即使随后开启新专注也不会覆盖丢失，且 flushPendingPersistence / 关机 / 下次启动均可自动补写。
-        clearRecoveryDraftNow();
+        if (queuedItems.length > 0 || activeUnresolved || remainingPending.length > 0) {
+          const preExistingUnmatched: FocusSessionPersistInput[] = [];
+          for (const item of initialPendingSnapshot) {
+            const sig = JSON.stringify(item);
+            const count = queuedSignatureCounts.get(sig) ?? 0;
+            if (count > 0) {
+              queuedSignatureCounts.set(sig, count - 1);
+            } else {
+              preExistingUnmatched.push(item);
+            }
+          }
+          const concurrentPending = pendingPersistFailures.slice(initialPendingSnapshot.length);
+          pendingPersistFailures = [
+            ...remainingPending.map((item) => structuredClone(item)),
+            ...preExistingUnmatched,
+            ...concurrentPending,
+          ];
+        }
+
+        // 未落盘的恢复片段已纳入 pendingPersistFailures：若已有活跃会话则回写实时草稿，
+        // 否则通过队列信封持久化或清空草稿，不覆盖新开专注的崩溃恢复状态。
+        if (buildLiveRecoveryDraft()) {
+          writeRecoveryDraftNow();
+        } else {
+          clearRecoveryDraftNow();
+        }
 
         const allResolved = !activeUnresolved && remainingPending.length === 0;
         const persisted = allResolved && (activePersisted || anyQueuePersisted);
@@ -2200,6 +2284,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       }
     },
     flushForShutdown: async () => {
+      if (inFlightStartupRecoveryPromise) {
+        await inFlightStartupRecoveryPromise.catch(() => undefined);
+      }
       let draft = writeRecoveryDraftNow();
       let persisted = false;
       let deferred = false;
@@ -2272,6 +2359,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     },
     dispose: () => {
       sessionGeneration += 1;
+      startupRecoveryGeneration += 1;
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;

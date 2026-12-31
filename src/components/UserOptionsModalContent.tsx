@@ -1062,9 +1062,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       }
 
       try {
-        const hasPendingForPreset = (preset: AIProviderPreset): boolean =>
-          pendingAiKeyWritesRef.current.some((item) => item.binding.providerPreset === preset);
-
         while (pendingAiKeyWritesRef.current.length > 0) {
           const req = pendingAiKeyWritesRef.current.shift()!;
           const targetBinding = req.binding;
@@ -1111,7 +1108,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               }
               if (
                 isStillSamePreset
-                && (aiKeyDraftRef.current === req.value || !hasPendingForPreset(targetBinding.providerPreset))
+                && aiKeyDraftRef.current === req.value
               ) {
                 aiKeyDraftRef.current = '';
                 if (visibleRef.current) {
@@ -1149,7 +1146,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               aiKeyClearedInSessionRef.current = false;
               aiKeyTouchedRef.current = false;
               // 写only 输入框：保存成功后立刻清空明文草稿，不留存在 React state / ref。
-              if (aiKeyDraftRef.current === req.value || !hasPendingForPreset(targetBinding.providerPreset)) {
+              if (aiKeyDraftRef.current === req.value) {
                 aiKeyDraftRef.current = '';
                 if (visibleRef.current) {
                   setAiKeyDraft('');

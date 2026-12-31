@@ -555,4 +555,68 @@ describe('GlobalOverlayScrollbars', () => {
     });
     expect(trackY).toHaveClass('is-visible');
   });
+
+  it('does not trigger forced-layout re-renders on unrelated DOM mutations once scrollbars have faded out, while still cleaning disconnected targets', async () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <span data-testid="child">content</span>
+        </div>
+        <div data-testid="stream-host" />
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const streamHost = getByTestId('stream-host');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 50 });
+
+    // Reveal then let fade out (axis.target remains set, track is no longer visible)
+    act(() => {
+      fireEvent.scroll(scroller);
+    });
+    expect(trackY).toHaveClass('is-visible');
+
+    act(() => {
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+
+    const rectSpy = vi.spyOn(scroller, 'getBoundingClientRect');
+    rectSpy.mockClear();
+
+    // Unrelated addedNodes & removedNodes mutations while hidden must NOT re-render/measure scroller
+    const tokenEl = document.createElement('span');
+    tokenEl.textContent = 'streaming token';
+    await act(async () => {
+      streamHost.appendChild(tokenEl);
+      await Promise.resolve();
+      vi.advanceTimersByTime(50);
+    });
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      streamHost.removeChild(tokenEl);
+      await Promise.resolve();
+      vi.advanceTimersByTime(50);
+    });
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    // Once visually active again, addedNodes DOES re-sync the visible scrollbar
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 120 });
+    act(() => {
+      fireEvent.scroll(scroller);
+    });
+    expect(trackY).toHaveClass('is-visible');
+    rectSpy.mockClear();
+
+    const activeToken = document.createElement('span');
+    await act(async () => {
+      streamHost.appendChild(activeToken);
+      await Promise.resolve();
+      vi.advanceTimersByTime(50);
+    });
+    expect(rectSpy).toHaveBeenCalled();
+  });
 });

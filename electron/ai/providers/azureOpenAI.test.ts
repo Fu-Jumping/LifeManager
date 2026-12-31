@@ -970,7 +970,7 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
         })) as typeof fetch,
       });
 
-    const errProvider = makeStalledProvider(503);
+    const errProvider = makeStalledProvider(500);
     const okNonStreamProvider = makeStalledProvider(200);
     const baseCfg = {
       providerPreset: 'azure-openai' as const,

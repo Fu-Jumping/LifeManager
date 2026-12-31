@@ -1024,4 +1024,30 @@ describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & Response
     expect(chunkReplayStep.toolCalls[0]?.argumentsRaw).toBe('{"a":1}');
     expect(chunkReplayStep.toolCalls[0]?.argumentsParsed).toEqual({ a: 1 });
   });
+
+  it('flags placeholder "{}" arguments on Responses max_output_tokens truncation while allowing normal completed "{}" calls', () => {
+    const truncatedPlaceholder = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc_ph","call_id":"call_ph","type":"function_call","name":"notes.create_note","arguments":"{}"}}',
+      '',
+      'event: response.incomplete',
+      'data: {"response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}',
+      '',
+    ].join('\n'));
+    expect(truncatedPlaceholder.toolCalls).toHaveLength(1);
+    expect(truncatedPlaceholder.toolCalls[0]?.parseError).toContain('truncated');
+    expect(truncatedPlaceholder.toolCalls[0]?.argumentsParsed).toBeUndefined();
+
+    const completedEmptyArgs = parseResponsesAgentStep([
+      'event: response.output_item.added',
+      'data: {"output_index":0,"item":{"id":"fc_ok","call_id":"call_ok","type":"function_call","name":"tasks.list","arguments":"{}"}}',
+      '',
+      'event: response.completed',
+      'data: {"response":{"status":"completed"}}',
+      '',
+    ].join('\n'));
+    expect(completedEmptyArgs.toolCalls).toHaveLength(1);
+    expect(completedEmptyArgs.toolCalls[0]?.parseError).toBeUndefined();
+    expect(completedEmptyArgs.toolCalls[0]?.argumentsParsed).toEqual({});
+  });
 });

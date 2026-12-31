@@ -934,4 +934,45 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
     expect((await screen.findAllByText('部分设置保存失败，是否仍要关闭？')).length).toBeGreaterThan(0);
     expect(onClose).not.toHaveBeenCalled();
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('preserves a newly typed API Key draft when an earlier in-flight save or clear finishes on the same preset', async () => {
+    let resolveSave!: (status: any) => void;
+    aiSecretSaveMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={vi.fn()} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-old-inflight' } });
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-old-inflight', expect.any(Object));
+    });
+
+    // User types a new unsaved draft before the in-flight save resolves
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-new-typed-draft' } });
+    expect(apiKeyInput).toHaveValue('sk-new-typed-draft');
+
+    await act(async () => {
+      resolveSave({
+        hasKey: true,
+        storageMode: 'safeStorage',
+        decryptFailed: false,
+        presets: { openai: { hasKey: true, storageMode: 'safeStorage', decryptFailed: false } },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(apiKeyInput).toHaveValue('sk-new-typed-draft');
+    expect(screen.getByTestId('settings-save-status')).toHaveTextContent('密钥有未保存更改');
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

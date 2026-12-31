@@ -814,6 +814,13 @@ export const createCalendarCommands = (
     }
     const courseExceptions = await repository.readCourseExceptions();
     const target = courseExceptions.find((item) => item.id === courseExceptionId);
+    if (!target || target.deletedAt) {
+      return {
+        changed: false,
+        courseException: target,
+        courseExceptions,
+      };
+    }
     const targetSlotKey = getExceptionSlotKey(target);
     const shouldDedupeSlot = Boolean(
       target && isSingleSlotExceptionType(target.type),

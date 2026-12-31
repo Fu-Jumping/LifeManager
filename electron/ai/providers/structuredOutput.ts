@@ -633,7 +633,7 @@ const finalizeToolCallSlots = (
   return [...slots]
     .sort((left, right) => left.index - right.index)
     .map((slot) => {
-      const parsedArgs = truncatedByLength && !slot.argumentsRaw.trim()
+      const parsedArgs = truncatedByLength && (!slot.argumentsRaw.trim() || slot.argumentsFromPlaceholder === true)
         ? { parseError: 'Tool call arguments truncated by output length limit' }
         : parseToolCallArguments(slot.argumentsRaw);
       return {

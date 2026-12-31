@@ -17,13 +17,15 @@ import {
   fetchWithPinnedDns,
   formatSafeErrorSnippet,
   isRedirectStatus,
-  readBoundedJson,
-  readBoundedText,
   resolveAndAssertSafeUrl,
   resolveProxyConfigForUrl,
   type HostLookupFn,
   type ResolvedHostAddress,
 } from './networkSafety';
+import {
+  readBoundedJsonBody,
+  readBoundedTextWithAbort,
+} from './providers/httpTransport';
 
 const MAX_WEB_SEARCH_BYTES = 2 * 1024 * 1024;
 const MAX_RESULT_TITLE_CHARS = 200;
@@ -426,11 +428,25 @@ export const createAIWebSearchService = (
       }
 
       if (!response.ok) {
-        const errorText = await readBoundedText(response, 64 * 1024).catch(() => '');
+        const errorText = await readBoundedTextWithAbort(response, 64 * 1024, {
+          signal: linked.signal,
+          externalSignal: signal,
+        }).catch((readErr) => {
+          if (
+            isAIRunCancelledError(readErr, signal)
+            || (readErr instanceof Error && readErr.message === 'timeout')
+          ) {
+            throw readErr;
+          }
+          return '';
+        });
         return mapWebSearchHttpStatusError(response.status, apiKey, errorText);
       }
 
-      payload = await readBoundedJson(response, MAX_WEB_SEARCH_BYTES);
+      payload = await readBoundedJsonBody(response, MAX_WEB_SEARCH_BYTES, {
+        signal: linked.signal,
+        externalSignal: signal,
+      });
       if (signal?.aborted) {
         return buildCancelledSearchResult();
       }

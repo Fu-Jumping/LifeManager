@@ -2452,4 +2452,111 @@ describe('task commands', () => {
     );
     expect(progressRecords[0].deletedAt).toBe('2026-06-15T08:10:00.000Z');
   });
+
+  it('keeps anchored effectiveDate when moving a rescheduled occurrence back to its non-matching occurrenceDate, and prevents saveTask from resurrecting stale recurring occurrences', async () => {
+    const rec1: Task = {
+      id: 't1',
+      title: '周例会',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-05-04',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [3] }, // changed from Monday(1) to Wednesday(3)
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-06T00:00:00.000Z',
+    };
+    const rec2: Task = {
+      id: 't2',
+      title: '周报同步',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-05-04',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [3] }, // changed from Monday(1) to Wednesday(3)
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-06T00:00:00.000Z',
+    };
+
+    let tasks: Task[] = [rec1, rec2];
+    let occurrences: any[] = [
+      // t1:2026-05-04 was rescheduled to 2026-05-05 before template changed to Wednesday(3)
+      {
+        id: 't1:2026-05-04',
+        taskId: 't1',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-05',
+        statusOverride: 'completed',
+        createdAt: '2026-05-04T08:00:00.000Z',
+        updatedAt: '2026-05-05T08:00:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences: occurrences,
+          progressRecords: [],
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as any[];
+          return { tasks, taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    // 1. Moving t1:2026-05-04 back to '2026-05-04' must keep effectiveDate='2026-05-04' so it stays resolvable
+    const movedBack = await commands.setTaskPlanDate('t1:2026-05-04', '2026-05-04', '2026-05-07T09:00:00.000Z');
+    expect(movedBack.changed).toBe(true);
+    expect(occurrences.find((r) => r.id === 't1:2026-05-04')?.effectiveDate).toBe('2026-05-04');
+    expect(movedBack.task?.planDate).toBe('2026-05-04');
+
+    // Also verify saveTask preserves effectiveDate='2026-05-04' on subsequent edit
+    const savedBack = await commands.saveTask(
+      {
+        ...movedBack.task!,
+        title: '周例会（移回周一）',
+        planDate: '2026-05-04',
+      },
+      '2026-05-07T09:05:00.000Z',
+    );
+    expect(savedBack.changed).not.toBe(false);
+    expect(occurrences.find((r) => r.id === 't1:2026-05-04')?.effectiveDate).toBe('2026-05-04');
+    expect(savedBack.task.title).toBe('周例会（移回周一）');
+
+    // 2. saveTask on stale recurring occurrence t2:2026-05-04 (template no longer matches Monday & no existing record)
+    //    must return changed: false and NOT write a ghost TaskOccurrenceRecord
+    const staleOccurrenceTask: Task = {
+      ...rec2,
+      id: 't2:2026-05-04',
+      planDate: '2026-05-06',
+      status: 'completed',
+      occurrenceMeta: {
+        source: 'resolved-recurring-occurrence',
+        taskId: 't2',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-04',
+      },
+    };
+    const staleRes = await commands.saveTask(staleOccurrenceTask, '2026-05-07T09:10:00.000Z');
+    expect(staleRes).toEqual({
+      task: staleOccurrenceTask,
+      tasks,
+      created: false,
+      changed: false,
+    });
+    expect(occurrences.some((r) => r.id === 't2:2026-05-04')).toBe(false);
+  });
 });

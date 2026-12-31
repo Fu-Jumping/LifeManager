@@ -3342,4 +3342,99 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('mcpHandler.close() ends both session-bound and anonymous open SSE streams cleanly without hanging server shutdown', async () => {
+    const { executor, toolBus } = createInMemoryBridgeHarness();
+    const mcpHandler = createMcpHttpHandler({
+      executor,
+      toolBus,
+      heartbeatIntervalMs: 60_000,
+    });
+
+    const server = http.createServer((req, res) => {
+      void mcpHandler.handleHttpRequest(req, res, {
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        tokenType: 'master',
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/mcp`;
+
+    const openSseStream = (headers: Record<string, string>) => {
+      let ended = false;
+      let resolveConnected!: () => void;
+      let resolveEnded!: () => void;
+      const connectedPromise = new Promise<void>((resolve) => {
+        resolveConnected = resolve;
+      });
+      const endedPromise = new Promise<void>((resolve) => {
+        resolveEnded = resolve;
+      });
+      const req = http.get(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/mcp',
+          headers: {
+            Accept: 'text/event-stream',
+            ...headers,
+          },
+        },
+        (res) => {
+          res.once('data', (chunk: Buffer) => {
+            if (chunk.toString('utf8').includes(': connected')) {
+              resolveConnected();
+            }
+          });
+          res.on('end', () => {
+            ended = true;
+            resolveEnded();
+          });
+          res.on('close', () => {
+            resolveEnded();
+          });
+        },
+      );
+      req.on('error', () => {
+        resolveEnded();
+      });
+      return {
+        req,
+        connectedPromise,
+        endedPromise,
+        hasEnded: () => ended,
+      };
+    };
+
+    try {
+      const initRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      expect(initRes.status).toBe(200);
+      const sessionId = initRes.headers.get('mcp-session-id');
+      expect(sessionId).toBeTruthy();
+
+      const boundStream = openSseStream({ 'Mcp-Session-Id': sessionId! });
+      const anonStream = openSseStream({});
+
+      await Promise.all([boundStream.connectedPromise, anonStream.connectedPromise]);
+      expect(boundStream.hasEnded()).toBe(false);
+      expect(anonStream.hasEnded()).toBe(false);
+      expect(mcpHandler.getActiveSessionCount()).toBe(1);
+
+      mcpHandler.close();
+
+      await Promise.all([boundStream.endedPromise, anonStream.endedPromise]);
+      expect(boundStream.hasEnded()).toBe(true);
+      expect(anonStream.hasEnded()).toBe(true);
+      expect(mcpHandler.getActiveSessionCount()).toBe(0);
+    } finally {
+      mcpHandler.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

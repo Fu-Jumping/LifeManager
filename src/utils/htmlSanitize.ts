@@ -822,6 +822,38 @@ const rebuildHtmlTag = (tag: ParsedHtmlTag, kept: ParsedTagAttribute[]): string 
   return attrsStr ? `<${tag.tagName} ${attrsStr}${suffix}` : `<${tag.tagName}${suffix}`;
 };
 
+const collectParagraphBreakOffsets = (text: string): number[] => {
+  const breaks: number[] = [];
+  const len = text.length;
+  let searchFrom = 0;
+  while (searchFrom < len) {
+    const nl = text.indexOf('\n', searchFrom);
+    if (nl < 0) break;
+    let p = nl + 1;
+    while (p < len) {
+      const code = text.charCodeAt(p);
+      if (code === 32 /* ' ' */ || code === 9 /* '\t' */ || code === 62 /* '>' */) {
+        p += 1;
+      } else {
+        break;
+      }
+    }
+    if (
+      p < len
+      && (
+        text.charCodeAt(p) === 10 /* '\n' */
+        || (text.charCodeAt(p) === 13 /* '\r' */ && p + 1 < len && text.charCodeAt(p + 1) === 10)
+      )
+    ) {
+      breaks.push(nl > 0 && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl);
+      searchFrom = p;
+    } else {
+      searchFrom = p > nl ? p : nl + 1;
+    }
+  }
+  return breaks;
+};
+
 const computeInlineCodeSpanEnds = (
   text: string,
   skipHtmlTags: boolean,
@@ -851,11 +883,14 @@ const computeInlineCodeSpanEnds = (
   }
 
   const ptrByLength = new Map<number, number>();
+  const paragraphBreaks = collectParagraphBreakOffsets(text);
+  let paragraphBreakPtr = 0;
   const lastGtIdx = skipHtmlTags ? text.lastIndexOf('>') : -1;
+  const lastCommentCloseIdx = skipHtmlTags ? text.lastIndexOf('-->') : -1;
   const failedAttrPosCache = new Set<number>();
   const unclosedBracePositions = new Set<number>();
   let nextTickCache = text.indexOf('`');
-  let nextLtCache = skipHtmlTags && lastGtIdx >= 0 ? text.indexOf('<') : -1;
+  let nextLtCache = skipHtmlTags ? text.indexOf('<') : -1;
   let nextBsCache = text.indexOf('\\');
   let spans: Map<number, number> | null = null;
   let cursor = 0;
@@ -866,17 +901,31 @@ const computeInlineCodeSpanEnds = (
       cursor += 2;
       continue;
     }
-    if (skipHtmlTags && chCode === 60 /* '<' */ && cursor <= lastGtIdx) {
-      const parsed = parseHtmlTagAt(
-        text,
-        cursor,
-        lastGtIdx,
-        failedAttrPosCache,
-        unclosedBracePositions,
-      );
-      if (parsed) {
-        cursor = parsed.endIndex;
-        continue;
+    if (skipHtmlTags && chCode === 60 /* '<' */) {
+      if (text.startsWith('<!--', cursor)) {
+        if (cursor + 2 <= lastCommentCloseIdx) {
+          const commentClose = text.indexOf('-->', cursor + 2);
+          if (commentClose >= 0) {
+            cursor = commentClose + 3;
+            continue;
+          }
+        }
+        // Unclosed HTML comment extends to end of document: no inline code spans inside.
+        cursor = bufLen;
+        break;
+      }
+      if (cursor <= lastGtIdx) {
+        const parsed = parseHtmlTagAt(
+          text,
+          cursor,
+          lastGtIdx,
+          failedAttrPosCache,
+          unclosedBracePositions,
+        );
+        if (parsed) {
+          cursor = parsed.endIndex;
+          continue;
+        }
       }
     }
     if (chCode === 96 /* '`' */) {
@@ -884,6 +933,15 @@ const computeInlineCodeSpanEnds = (
       while (cursor + ticks < bufLen && text.charCodeAt(cursor + ticks) === 96) {
         ticks += 1;
       }
+      while (
+        paragraphBreakPtr < paragraphBreaks.length
+        && paragraphBreaks[paragraphBreakPtr]! <= cursor
+      ) {
+        paragraphBreakPtr += 1;
+      }
+      const paragraphEnd = paragraphBreakPtr < paragraphBreaks.length
+        ? paragraphBreaks[paragraphBreakPtr]!
+        : bufLen;
       const positions = runsByLength.get(ticks);
       let closeIdx = -1;
       if (positions) {
@@ -891,7 +949,7 @@ const computeInlineCodeSpanEnds = (
         while (ptr < positions.length && positions[ptr]! <= cursor) {
           ptr += 1;
         }
-        if (ptr < positions.length) {
+        if (ptr < positions.length && positions[ptr]! < paragraphEnd) {
           closeIdx = positions[ptr]!;
           ptr += 1;
         }
@@ -911,7 +969,7 @@ const computeInlineCodeSpanEnds = (
       nextTickCache = text.indexOf('`', searchFrom);
     }
     if (nextLtCache >= 0 && nextLtCache < searchFrom) {
-      nextLtCache = searchFrom <= lastGtIdx ? text.indexOf('<', searchFrom) : -1;
+      nextLtCache = skipHtmlTags ? text.indexOf('<', searchFrom) : -1;
     }
     if (nextBsCache >= 0 && nextBsCache < searchFrom) {
       nextBsCache = text.indexOf('\\', searchFrom);
@@ -1317,7 +1375,7 @@ const sanitizeMarkdownLinksAndAutolinks = (
   };
 
   return out.replace(
-    /^([ \t]{0,3}\[(?:\\.|[^\]\\\r\n])+\]:[ \t]*(?:\r?\n[ \t]*)?)(?:<([^<>\r\n]+)>|([^\s<>\r\n]+))([^\r\n]*)$/gm,
+    /^([ \t]{0,3}(?:>[ \t]*|(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[(?:\\.|[^[\]\\\r\n]|\r?\n(?![ \t]*(?:>[ \t]*)*\r?\n))+\]:[ \t]*(?:\r?\n[ \t]{0,3}(?:>[ \t]*)*)?)(?:<([^<>\r\n]+)>|([^\s<>\r\n]+))([^\r\n]*)$/gm,
     (full, prefix: string, angleUrl: string | undefined, bareUrl: string | undefined, rest: string, offset: number) => {
       if (isOffsetInsideCodeSpan(offset)) {
         return full;

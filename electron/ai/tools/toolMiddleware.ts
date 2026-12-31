@@ -448,7 +448,11 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
 
       const expectedVersions = captureExpectedVersions(effectiveSnapshot, plan.versionRefs);
 
-      if (approved && storedExpectedVersions !== undefined && plan.versionRefs.length > 0) {
+      if (
+        approved
+        && storedExpectedVersions !== undefined
+        && (plan.versionRefs.length > 0 || storedExpectedVersions.length > 0)
+      ) {
         if (detectTargetSwap(storedExpectedVersions, expectedVersions)) {
           return blockedOutcome(
             'version_conflict',
@@ -783,7 +787,11 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
           ? 'tier_b'
           : 'tier_a';
 
-      if (approved && storedExpectedVersions !== undefined && plan.expectedVersions.length > 0) {
+      if (
+        approved
+        && storedExpectedVersions !== undefined
+        && (plan.expectedVersions.length > 0 || storedExpectedVersions.length > 0)
+      ) {
         if (detectTargetSwap(storedExpectedVersions, plan.expectedVersions)) {
           return blockedOutcome(
             'version_conflict',

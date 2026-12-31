@@ -206,7 +206,11 @@ const renderKatexMathInContainer = (root: HTMLElement): void => {
         let matchedInline = false;
         if (isLikelyInlineMathContent(inner)) {
           const nextChar = raw[start + full.length] ?? '';
-          if (!/\d/.test(nextChar) && !isEscapedByPrecedingBackslashes(raw, start)) {
+          if (
+            !/\d/.test(nextChar)
+            && !(start > 0 && raw[start - 1] === '$')
+            && !isEscapedByPrecedingBackslashes(raw, start)
+          ) {
             matchedInline = true;
             hasMatch = true;
             if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));

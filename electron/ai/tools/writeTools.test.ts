@@ -4461,6 +4461,72 @@ describe('writeTools', () => {
         );
         expect(swappedToDemoted).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
       }
+
+      // 6. semester.upsert matched by name then modified on resume to drop versionRefs -> blocked as version_conflict,
+      //    while side_effect-only drop (new semester unchecking isCurrent) still succeeds
+      const nameMatchedPending = await findTool('semester.upsert').execute(
+        { name: '2027春季', startDate: '2027-02-20', totalWeeks: 18, isCurrent: false },
+        {
+          runId: 'run-r4-sem-swap-empty',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '修改2027春季周数',
+          autoLowRiskWrites: false,
+          currentToolCallId: 'call-sem-name-match',
+        },
+      );
+      expect(nameMatchedPending.kind).toBe('needs_approval');
+      if (nameMatchedPending.kind === 'needs_approval') {
+        expect(nameMatchedPending.draft.expectedVersions).toEqual([
+          expect.objectContaining({ collection: 'semesters', entityId: 'sem-other' }),
+        ]);
+        const droppedToCreatePath = await findTool('semester.upsert').execute(
+          { name: '2027春季新版', startDate: '2028-09-01', totalWeeks: 18, isCurrent: false },
+          {
+            runId: 'run-r4-sem-swap-empty',
+            sessionId: 'sess-r4',
+            nowIso: NOW_ISO,
+            userInput: '修改2027春季周数',
+            autoLowRiskWrites: false,
+            currentToolCallId: 'call-sem-name-match',
+            approvedToolCallIds: new Set(['call-sem-name-match']),
+          },
+        );
+        expect(droppedToCreatePath).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+        expect(liveDb.semesters?.some((s) => s.name === '2027春季新版')).toBe(false);
+      }
+
+      const createCurrentPending = await findTool('semester.upsert').execute(
+        { name: '2028春季', startDate: '2028-02-20', totalWeeks: 16, isCurrent: true },
+        {
+          runId: 'run-r4-sem-sideeffect-drop',
+          sessionId: 'sess-r4',
+          nowIso: NOW_ISO,
+          userInput: '新建2028春季并设为当前学期',
+          autoLowRiskWrites: false,
+          currentToolCallId: 'call-sem-sideeffect-drop',
+        },
+      );
+      expect(createCurrentPending.kind).toBe('needs_approval');
+      if (createCurrentPending.kind === 'needs_approval') {
+        expect(createCurrentPending.draft.expectedVersions).toEqual([
+          expect.objectContaining({ collection: 'semesters', entityId: 'sem-cur', role: 'side_effect' }),
+        ]);
+        const uncheckedCurrentOnResume = await findTool('semester.upsert').execute(
+          { name: '2028春季', startDate: '2028-02-20', totalWeeks: 16, isCurrent: false },
+          {
+            runId: 'run-r4-sem-sideeffect-drop',
+            sessionId: 'sess-r4',
+            nowIso: NOW_ISO,
+            userInput: '新建2028春季并设为当前学期',
+            autoLowRiskWrites: false,
+            currentToolCallId: 'call-sem-sideeffect-drop',
+            approvedToolCallIds: new Set(['call-sem-sideeffect-drop']),
+          },
+        );
+        expect(uncheckedCurrentOnResume.kind).toBe('ok');
+        expect(liveDb.semesters?.some((s) => s.name === '2028春季' && s.isCurrent === false)).toBe(true);
+      }
     });
   });
 });

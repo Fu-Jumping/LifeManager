@@ -716,12 +716,24 @@ describe('hitlGate', () => {
       }
     });
 
-    it('AI-072: treats archived AND soft-deleted habits as non-existent in captureExpectedVersions/verifyExpectedVersions', async () => {
+    it('AI-072: excludes non-archived soft-deleted habits from OCC while enforcing OCC on real dual-flag archived habits (archived=true + deletedAt)', async () => {
       const snapshot = {
         habits: [
           {
-            id: 'h-archived-deleted',
-            title: '已归档且已软删习惯',
+            id: 'h-soft-deleted',
+            title: '非归档软删习惯',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'daily' },
+            archived: false,
+            createdAt: '2026-10-01T00:00:00.000Z',
+            updatedAt: '2026-10-02T00:00:00.000Z',
+            deletedAt: '2026-10-03T00:00:00.000Z',
+          },
+          {
+            id: 'h-archived-dual-flag',
+            title: '真实双标记归档习惯',
             type: 'boolean',
             goal: 1,
             unit: '次',
@@ -734,26 +746,72 @@ describe('hitlGate', () => {
         ],
       } as unknown as DBData;
 
-      const captured = captureExpectedVersions(snapshot, [
-        { collection: 'habits', entityId: 'h-archived-deleted' },
+      // 1. Non-archived soft-deleted habit is treated as non-existent
+      const capturedDeleted = captureExpectedVersions(snapshot, [
+        { collection: 'habits', entityId: 'h-soft-deleted' },
       ]);
-      expect(captured).toEqual([
-        { collection: 'habits', entityId: 'h-archived-deleted', expectedUpdatedAt: null },
+      expect(capturedDeleted).toEqual([
+        { collection: 'habits', entityId: 'h-soft-deleted', expectedUpdatedAt: null },
       ]);
 
-      const verified = await verifyExpectedVersions({
+      const verifiedDeleted = await verifyExpectedVersions({
         snapshot,
         expectedVersions: [
           {
             collection: 'habits',
-            entityId: 'h-archived-deleted',
+            entityId: 'h-soft-deleted',
             expectedUpdatedAt: '2026-10-02T00:00:00.000Z',
           },
         ],
       });
-      expect(verified.ok).toBe(false);
-      if (!verified.ok) {
-        expect(verified.conflicts[0]?.reason).toBe('missing_or_deleted');
+      expect(verifiedDeleted.ok).toBe(false);
+      if (!verifiedDeleted.ok) {
+        expect(verifiedDeleted.conflicts[0]?.reason).toBe('missing_or_deleted');
+      }
+
+      // 2. Real archived habit (archived: true + deletedAt) captures real version & enforces OCC
+      const capturedArchived = captureExpectedVersions(snapshot, [
+        { collection: 'habits', entityId: 'h-archived-dual-flag' },
+      ]);
+      expect(capturedArchived).toEqual([
+        {
+          collection: 'habits',
+          entityId: 'h-archived-dual-flag',
+          expectedUpdatedAt: '2026-10-02T00:00:00.000Z',
+        },
+      ]);
+
+      const verifiedMatching = await verifyExpectedVersions({
+        snapshot,
+        expectedVersions: capturedArchived,
+      });
+      expect(verifiedMatching.ok).toBe(true);
+
+      const concurrentEditSnapshot = {
+        habits: [
+          {
+            ...(snapshot.habits[1] as object),
+            updatedAt: '2026-10-05T00:00:00.000Z',
+          },
+        ],
+      } as unknown as DBData;
+      const verifiedConflict = await verifyExpectedVersions({
+        snapshot: concurrentEditSnapshot,
+        expectedVersions: capturedArchived,
+      });
+      expect(verifiedConflict.ok).toBe(false);
+      if (!verifiedConflict.ok) {
+        expect(verifiedConflict.conflicts[0]?.reason).toBe('version_mismatch');
+      }
+
+      const hardRemovedSnapshot = { habits: [] } as unknown as DBData;
+      const verifiedRemoved = await verifyExpectedVersions({
+        snapshot: hardRemovedSnapshot,
+        expectedVersions: capturedArchived,
+      });
+      expect(verifiedRemoved.ok).toBe(false);
+      if (!verifiedRemoved.ok) {
+        expect(verifiedRemoved.conflicts[0]?.reason).toBe('missing_or_deleted');
       }
     });
 

@@ -1003,4 +1003,50 @@ describe('sleepTimeConsolidator', () => {
       store.close();
     }
   });
+
+  it('excludes user-deleted (archivedAt), legacy deletedAt, and incognito chat sessions from offline memory consolidation', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const fixedNow = '2026-12-15T10:00:00.000Z';
+
+    try {
+      const archivedAndIncognitoRes = consolidateOfflineMemories({
+        dbData: createEmptyDBData({
+          aiChatSessions: [
+            {
+              id: 'sess-archived',
+              title: '已删除会话',
+              createdAt: '2026-12-09T09:00:00.000Z',
+              updatedAt: '2026-12-12T09:00:00.000Z',
+              archivedAt: '2026-12-13T09:00:00.000Z',
+            },
+            {
+              id: 'sess-incognito-flag',
+              title: '无痕会话',
+              createdAt: '2026-12-09T09:00:00.000Z',
+              updatedAt: '2026-12-12T09:00:00.000Z',
+              incognito: true,
+            },
+          ] as unknown as DBData['aiChatSessions'],
+          aiChatMessages: [
+            { id: 'ma1', sessionId: 'sess-archived', role: 'user', status: 'complete', text: '我每天晚上 23:00 睡觉。', createdAt: '2026-12-10T09:00:00.000Z' },
+            { id: 'ma2', sessionId: 'sess-archived', role: 'user', status: 'complete', text: '我每天晚上 23:00 睡觉。', createdAt: '2026-12-11T09:00:00.000Z' },
+            { id: 'ma3', sessionId: 'sess-archived', role: 'user', status: 'complete', text: '我每天晚上 23:00 睡觉。', createdAt: '2026-12-12T09:00:00.000Z' },
+            { id: 'mi1', sessionId: 'sess-incognito-flag', role: 'user', status: 'complete', text: '我上午喝一杯无糖美式。', createdAt: '2026-12-10T09:00:00.000Z' },
+            { id: 'mi2', sessionId: 'sess-incognito-flag', role: 'user', status: 'complete', text: '我上午喝一杯无糖美式。', createdAt: '2026-12-11T09:00:00.000Z' },
+            { id: 'mi3', sessionId: 'sess-incognito-flag', role: 'user', status: 'complete', text: '我上午喝一杯无糖美式。', createdAt: '2026-12-12T09:00:00.000Z' },
+          ] as unknown as DBData['aiChatMessages'],
+        }),
+        memoryRepo: repo,
+        nowIso: fixedNow,
+      });
+
+      expect(archivedAndIncognitoRes.promotedSemantic).toBe(0);
+      expect(archivedAndIncognitoRes.proposedProfileUpdates).toBe(0);
+      expect(repo.searchMemories({ status: 'active' })).toHaveLength(0);
+      expect(repo.listProfileProposals('pending')).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
 });

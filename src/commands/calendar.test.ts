@@ -638,4 +638,44 @@ describe('calendar commands', () => {
     expect(delCourseRes.changed).toBe(true);
     expect(state.courseExceptions.find((e) => e.id === 'ex-sem2')?.deletedAt).toBe(delCourseAt);
   });
+
+  it('does not delete an active sibling course exception when softDeleteCourseException is called on an already soft-deleted record', async () => {
+    const deletedSibling: CourseException = {
+      id: 'ex-old',
+      courseId: 'course-1',
+      originalDate: '2026-03-09',
+      originalStartTime: '08:00',
+      type: 'cancel',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-02T00:00:00.000Z',
+      deletedAt: '2026-03-02T00:00:00.000Z',
+    };
+    const activeSibling: CourseException = {
+      id: 'ex-new',
+      courseId: 'course-1',
+      originalDate: '2026-03-09',
+      originalStartTime: '08:00',
+      type: 'cancel',
+      createdAt: '2026-03-03T00:00:00.000Z',
+      updatedAt: '2026-03-03T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [],
+      courseExceptions: [deletedSibling, activeSibling],
+      semesters: [],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+
+    const res = await commands.softDeleteCourseException('ex-old', '2026-03-10T08:00:00.000Z');
+    expect(res.changed).toBe(false);
+    expect(res.courseException?.id).toBe('ex-old');
+    expect(state.courseExceptions.find((e) => e.id === 'ex-new')?.deletedAt).toBeNull();
+
+    const missingRes = await commands.softDeleteCourseException('ex-missing', '2026-03-10T08:01:00.000Z');
+    expect(missingRes.changed).toBe(false);
+    expect(missingRes.courseException).toBeUndefined();
+    expect(state.courseExceptions.find((e) => e.id === 'ex-new')?.deletedAt).toBeNull();
+  });
 });
