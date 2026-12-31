@@ -70,6 +70,25 @@ describe('preload debug snapshot gating (AUD-105)', () => {
     process.env.LM_ENABLE_FOCUS_DEBUG = '1';
     await import('./preload');
     expect(exposedApis.electronAPI?.focusFloatingGetDebugSnapshot).toBeTypeOf('function');
+
+    // 4. Packaged file:// WITH spoofed VITE_DEV_SERVER_URL and WITHOUT LM_ENABLE_FOCUS_DEBUG -> still omitted
+    vi.resetModules();
+    delete exposedApis.electronAPI;
+    delete process.env.LM_ENABLE_FOCUS_DEBUG;
+    process.env.VITE_DEV_SERVER_URL = 'https://evil.example:9999';
+    (globalThis as { window?: unknown }).window = {
+      location: { protocol: 'file:', search: '' },
+    };
+    await import('./preload');
+    expect(exposedApis.electronAPI?.focusFloatingGetDebugSnapshot).toBeUndefined();
+
+    vi.resetModules();
+    delete exposedApis.electronAPI;
+    (globalThis as { window?: unknown }).window = {
+      location: { protocol: 'file:', search: '?focusFloating=1' },
+    };
+    await import('./preload');
+    expect(exposedApis.electronAPI?.focusFloatingGetDebugSnapshot).toBeUndefined();
   });
 
   it('forwards optional options to aiAgentListPending (AI-146) and optional binding to aiSecretSave', async () => {

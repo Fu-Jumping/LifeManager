@@ -645,9 +645,20 @@ const terminateSpawnedChildSafely = async (
         stdio: 'ignore',
         windowsHide: true,
       });
+      killer.on?.('error', () => undefined);
       killer.unref?.();
     } catch {
       // 忽略已退出子进程树终止失败
+    }
+  } else {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      try {
+        child.kill?.('SIGKILL');
+      } catch {
+        // 忽略已退出子进程终止失败
+      }
     }
   }
 };
@@ -1120,9 +1131,13 @@ export const runMcpStdioProxy = async (
   };
 
   const forwardLine = async (line: string): Promise<void> => {
+    const cleanedLine = line.startsWith('\uFEFF') ? line.slice(1).trim() : line;
+    if (!cleanedLine) {
+      return;
+    }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(line);
+      parsed = JSON.parse(cleanedLine);
     } catch {
       writeLine(
         JSON.stringify({
@@ -1277,6 +1292,7 @@ export const runMcpStdioProxy = async (
   };
 
   let buffer = '';
+  let bufferBytes = 0;
   let discardingOversizedLine = false;
   let chain = Promise.resolve();
   const decoder = new StringDecoder('utf8');
@@ -1295,7 +1311,60 @@ export const runMcpStdioProxy = async (
 
   try {
     await new Promise<void>((resolve, reject) => {
-      inputStream.on('data', (chunk: Buffer | string) => {
+      let settled = false;
+      const attachProcessSignals = inputStream === process.stdin;
+
+      function cleanupListeners() {
+        inputStream.removeListener('data', onData);
+        inputStream.removeListener('end', onEnd);
+        inputStream.removeListener('close', onClose);
+        inputStream.removeListener('error', onError);
+        if (attachProcessSignals) {
+          process.off('SIGTERM', onSignal);
+          process.off('SIGINT', onSignal);
+        }
+      }
+
+      function finishStream(flushTail: boolean) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanupListeners();
+
+        if (flushTail) {
+          const tail = decoder.end();
+          if (discardingOversizedLine) {
+            buffer = '';
+            bufferBytes = 0;
+            discardingOversizedLine = false;
+          } else {
+            const tailBytes = Buffer.byteLength(tail, 'utf8');
+            if (bufferBytes + tailBytes > MAX_STDIN_BUFFER_BYTES) {
+              buffer = '';
+              bufferBytes = 0;
+              emitOversizedLineError();
+            } else {
+              const remaining = (buffer + tail).trim();
+              buffer = '';
+              bufferBytes = 0;
+              if (remaining) {
+                chain = chain.then(() => forwardLine(remaining));
+              }
+            }
+          }
+        } else {
+          buffer = '';
+          bufferBytes = 0;
+          discardingOversizedLine = false;
+        }
+        chain.then(resolve, reject);
+      }
+
+      function onData(chunk: Buffer | string) {
+        if (settled) {
+          return;
+        }
         let text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
         while (text.length > 0) {
           if (discardingOversizedLine) {
@@ -1311,21 +1380,29 @@ export const runMcpStdioProxy = async (
 
           const nlIdx = text.indexOf('\n');
           if (nlIdx === -1) {
-            buffer += text;
-            text = '';
-            if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+            const textBytes = Buffer.byteLength(text, 'utf8');
+            if (bufferBytes + textBytes > MAX_STDIN_BUFFER_BYTES) {
               buffer = '';
+              bufferBytes = 0;
+              text = '';
               discardingOversizedLine = true;
               emitOversizedLineError();
+              break;
             }
+            buffer += text;
+            bufferBytes += textBytes;
+            text = '';
             break;
           }
 
           const lineSegment = text.slice(0, nlIdx);
           text = text.slice(nlIdx + 1);
+          const segmentBytes = Buffer.byteLength(lineSegment, 'utf8');
+          const totalLineBytes = bufferBytes + segmentBytes;
           const candidateLine = buffer + lineSegment;
           buffer = '';
-          if (Buffer.byteLength(candidateLine, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+          bufferBytes = 0;
+          if (totalLineBytes > MAX_STDIN_BUFFER_BYTES) {
             emitOversizedLineError();
             continue;
           }
@@ -1334,32 +1411,37 @@ export const runMcpStdioProxy = async (
             chain = chain.then(() => forwardLine(rawLine));
           }
         }
-      });
+      }
 
-      inputStream.on('end', () => {
-        const tail = decoder.end();
-        if (discardingOversizedLine) {
-          buffer = '';
-          discardingOversizedLine = false;
-          chain.then(resolve, reject);
+      function onEnd() {
+        finishStream(true);
+      }
+
+      function onClose() {
+        finishStream(false);
+      }
+
+      function onError(err: Error) {
+        if (settled) {
           return;
         }
-        buffer += tail;
-        if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
-          buffer = '';
-          emitOversizedLineError();
-          chain.then(resolve, reject);
-          return;
-        }
-        const remaining = buffer.trim();
-        buffer = '';
-        if (remaining) {
-          chain = chain.then(() => forwardLine(remaining));
-        }
-        chain.then(resolve, reject);
-      });
+        settled = true;
+        cleanupListeners();
+        reject(err);
+      }
 
-      inputStream.on('error', reject);
+      function onSignal() {
+        finishStream(false);
+      }
+
+      inputStream.on('data', onData);
+      inputStream.on('end', onEnd);
+      inputStream.on('close', onClose);
+      inputStream.on('error', onError);
+      if (attachProcessSignals) {
+        process.once('SIGTERM', onSignal);
+        process.once('SIGINT', onSignal);
+      }
     });
   } finally {
     if (mcpSessionId) {

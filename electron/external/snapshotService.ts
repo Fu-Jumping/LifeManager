@@ -10,6 +10,7 @@ import { canonicalizeJsonValue } from '../ai/toolSchemaFreeze';
 import {
   NOTES_META_DIR,
   NOTES_META_FILE,
+  getRelativeWithinRoot,
   readNotesMetaFromRoot,
 } from '../shared/notesFsCore';
 import {
@@ -210,8 +211,8 @@ const resolveSafeSnapshotNotePath = (baseDir: string, relPosix: string): string 
   }
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, ...segments);
-  const relCheck = path.relative(resolvedBase, resolvedTarget);
-  if (!relCheck || relCheck === '..' || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) {
+  const relCheck = getRelativeWithinRoot(resolvedTarget, resolvedBase);
+  if (!relCheck) {
     throw new Error(`快照笔记路径超出目标目录范围：${relPosix}`);
   }
   return resolvedTarget;
@@ -1057,18 +1058,48 @@ export const createExternalSnapshotService = (
     const sqliteBackupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
     const jsonSnapshotPath = path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE);
 
+    const hasSqliteBackupFile = manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath));
+    if (
+      manifest.hasSqliteBackup
+      && !hasSqliteBackupFile
+      && (Boolean(deps.swapMainSqliteFile) || Boolean(deps.getSqliteDatabase))
+    ) {
+      return {
+        ok: false,
+        errorCode: 'SNAPSHOT_CORRUPTED',
+        batchId: safeBatchId,
+        restoredDb: false,
+        restoredNotes: false,
+        reconciledJournals: false,
+        syncedFts: false,
+        errorMessage: `快照数据库备份文件缺失（${SQLITE_BACKUP_FILE}），已中止恢复以保护现有数据`,
+      };
+    }
+
     const needsJsonSnapshot =
       manifest.hasJsonSnapshot
       && Boolean(deps.setDBData)
-      && (await pathExists(jsonSnapshotPath))
-      && !(manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath)) && deps.swapMainSqliteFile);
+      && !(hasSqliteBackupFile && deps.swapMainSqliteFile);
 
     let preParsedDb: DBData | null = null;
     if (needsJsonSnapshot) {
+      if (!(await pathExists(jsonSnapshotPath))) {
+        return {
+          ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: `快照数据库文件缺失（${DB_JSON_SNAPSHOT_FILE}），已中止恢复以保护现有数据`,
+        };
+      }
       const dbRes = await readJsonObjectSafe<DBData>(jsonSnapshotPath, '快照数据库文件');
       if (!dbRes.ok) {
         return {
           ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
           batchId: safeBatchId,
           restoredDb: false,
           restoredNotes: false,
@@ -1180,7 +1211,7 @@ export const createExternalSnapshotService = (
     let preRestoreDbData: DBData | null = null;
     const willRestoreNotes = Boolean(validatedNotesPairs && resolvedNotesRoot);
     const willRestoreDb = Boolean(
-      (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath)))
+      hasSqliteBackupFile
       || (preParsedDb && deps.setDBData),
     );
     if (willRestoreNotes && willRestoreDb) {
@@ -1221,7 +1252,7 @@ export const createExternalSnapshotService = (
     };
 
     try {
-      if (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath))) {
+      if (hasSqliteBackupFile) {
         if (deps.swapMainSqliteFile) {
           await deps.swapMainSqliteFile(sqliteBackupPath);
           restoredDb = true;
@@ -1331,11 +1362,11 @@ export const createExternalSnapshotService = (
             const pruneEmptyParentsSafe = async (startDir: string): Promise<void> => {
               let cursor = path.resolve(startDir);
               const resolvedStop = path.resolve(notesRoot);
-              while (cursor !== resolvedStop) {
-                const rel = path.relative(resolvedStop, cursor);
-                if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-                  break;
-                }
+              for (
+                let rel = getRelativeWithinRoot(cursor, resolvedStop);
+                rel;
+                rel = getRelativeWithinRoot(cursor, resolvedStop)
+              ) {
                 try {
                   const entries = await fs.readdir(cursor);
                   if (entries.length > 0) break;

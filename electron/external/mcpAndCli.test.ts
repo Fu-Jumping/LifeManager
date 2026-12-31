@@ -3072,4 +3072,170 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     expect(cliOut).toBe('');
     expect(cliErr).toContain('startup boom');
   });
+
+  it('mcpStdioProxy strips UTF-8 BOM and sends DELETE /mcp when stdin closes abruptly without end', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-proxy-bom-close-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(
+      discoveryPath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 47833,
+        host: '127.0.0.1',
+        mode: 'headless',
+        token: 'tok-bom-close',
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+      }),
+      'utf8',
+    );
+
+    const methodsSeen: string[] = [];
+    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: 'ok',
+            protocolVersion: '2025-11-25',
+            pid: process.pid,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (init?.method === 'DELETE') {
+        const headers = new Headers(init.headers);
+        methodsSeen.push(`DELETE:${headers.get('mcp-session-id') ?? ''}`);
+        return new Response('', { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string };
+      methodsSeen.push(`POST:${body.method ?? ''}`);
+      return new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { ok: true } }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-abrupt-1' },
+        },
+      );
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let outText = '';
+    let resolveFirstResponse!: () => void;
+    const firstResponseReceived = new Promise<void>((resolve) => {
+      resolveFirstResponse = resolve;
+    });
+    stdout.on('data', (chunk) => {
+      outText += chunk.toString('utf8');
+      if (outText.includes('\n')) {
+        resolveFirstResponse();
+      }
+    });
+
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: stderr,
+    });
+
+    // Leading UTF-8 BOM must be stripped instead of causing JSON-RPC -32700 parse failure
+    stdin.write(`\uFEFF${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`);
+    await firstResponseReceived;
+
+    // Destroy stdin without emitting 'end' -> proxy must exit cleanly and send DELETE /mcp
+    stdin.destroy();
+    await proxyPromise;
+
+    const firstOut = JSON.parse(outText.trim()) as { id: number; result?: { ok?: boolean } };
+    expect(firstOut).toMatchObject({ id: 1, result: { ok: true } });
+    expect(methodsSeen).toContain('POST:initialize');
+    expect(methodsSeen).toContain('DELETE:sess-abrupt-1');
+  });
+
+  it('runCli rejects non-string --args fields and empty numeric flags with exit 2, redacts bridge tokens in errors, and maps new error codes', async () => {
+    const fakeBridge: BridgeDiscoveryRecord = {
+      pid: process.pid,
+      port: 47834,
+      host: '127.0.0.1',
+      mode: 'headless',
+      token: 'lm-super-secret-token-9999',
+      protocolVersion: '2025-11-25',
+      startedAt: NOW_ISO,
+    };
+
+    const runWithCaptured = async (
+      argv: string[],
+      fetchFn?: typeof fetch,
+    ) => {
+      let out = '';
+      let err = '';
+      const code = await runCli(argv, {
+        ensureBridgeOnline: async () => fakeBridge,
+        ...(fetchFn ? { fetchFn } : {}),
+        stdout: (s) => { out += s; },
+        stderr: (s) => { err += s; },
+      });
+      return { code, out, err };
+    };
+
+    // 1. Non-string --args values must return exit 2 instead of crashing with TypeError
+    for (const argv of [
+      ['tasks', 'create', '--args', '{"title":123}'],
+      ['notes', 'search', '--args', '{"query":456}'],
+      ['notes', 'read', '--args', '{"relativePath":789}'],
+      ['notes', 'meta-set', '--args', '{"relativePath":true}'],
+      ['query', '--args', '{"collection":123}'],
+      ['tasks', 'create', '--title', 'Test', '--estimated-time='],
+      ['tasks', 'create', '--title', 'Test', '--estimated-time', '   '],
+      ['tasks', 'list', '--limit='],
+    ]) {
+      const res = await runWithCaptured(argv);
+      expect(res.code, argv.join(' ')).toBe(CLI_EXIT_CODES.INVALID_ARGS);
+    }
+
+    // 2. Non-JSON upstream error echoing secret token must be redacted in both stderr and --json output
+    const leakingFetch = vi.fn(async () =>
+      new Response(
+        'Proxy error with Authorization: Bearer lm-super-secret-token-9999 and token=extra_secret_12345',
+        { status: 500, headers: { 'Content-Type': 'text/plain' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const plainLeak = await runWithCaptured(['status'], leakingFetch);
+    expect(plainLeak.code).toBe(CLI_EXIT_CODES.RUNTIME_ERROR);
+    expect(plainLeak.err).toContain('[REDACTED]');
+    expect(plainLeak.err).not.toContain('lm-super-secret-token-9999');
+    expect(plainLeak.err).not.toContain('extra_secret_12345');
+
+    const jsonLeak = await runWithCaptured(['status', '--json'], leakingFetch);
+    expect(jsonLeak.code).toBe(CLI_EXIT_CODES.RUNTIME_ERROR);
+    expect(jsonLeak.out).toContain('[REDACTED]');
+    expect(jsonLeak.out).not.toContain('lm-super-secret-token-9999');
+    expect(jsonLeak.out).not.toContain('extra_secret_12345');
+
+    // 3. Newly mapped bridge/lease error codes even without 4xx HTTP status
+    const codeMappingCases: Array<{ errorCode: string; expectedExit: number }> = [
+      { errorCode: 'VALIDATION_ERROR', expectedExit: CLI_EXIT_CODES.INVALID_ARGS },
+      { errorCode: 'TOOL_FORBIDDEN', expectedExit: CLI_EXIT_CODES.FORBIDDEN_OR_SCOPE_DENIED },
+      { errorCode: 'BATCH_NOT_OPEN', expectedExit: CLI_EXIT_CODES.CONFLICT_OR_LOCKED },
+    ];
+    for (const item of codeMappingCases) {
+      const res = await runWithCaptured(
+        ['tool', 'task.create', '--args', '{"title":"x"}'],
+        vi.fn(async () =>
+          new Response(
+            JSON.stringify({ ok: false, errorCode: item.errorCode, errorMessage: 'mapped failure' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ) as unknown as typeof fetch,
+      );
+      expect(res.code, item.errorCode).toBe(item.expectedExit);
+    }
+  });
 });

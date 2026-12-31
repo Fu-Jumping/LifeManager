@@ -12,7 +12,11 @@ import {
   writeZipFileFromEntries,
   ZipLimitError,
 } from './zipArchive';
-import { createBackupService, getRelativeWithinBackupRoot } from './backupService';
+import {
+  createBackupService,
+  getRelativeWithinBackupRoot,
+  isPathWithinRoot,
+} from './backupService';
 import { SqliteStore } from '../storage/sqliteStore';
 import { mergeSettings } from '../../src/shared/settings';
 import type { DBData } from '../../src/types';
@@ -555,5 +559,76 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
     expect(
       getRelativeWithinBackupRoot('/Users/Alice/Notes', '/Users/Alice/Notes/a.md', 'linux'),
     ).toBe('a.md');
+
+    // isPathWithinRoot must match strict descendants case-insensitively on darwin/win32 and reject root/siblings
+    expect(isPathWithinRoot('/users/alice/Notes/Sub', '/Users/Alice/Notes', 'darwin')).toBe(true);
+    expect(isPathWithinRoot('/users/alice/notes', '/Users/Alice/Notes', 'darwin')).toBe(false);
+    expect(isPathWithinRoot('/users/alice/NotesOther/Sub', '/Users/Alice/Notes', 'darwin')).toBe(false);
+    expect(isPathWithinRoot('c:\\users\\alice\\Notes\\Sub', 'C:\\Users\\Alice\\Notes', 'win32')).toBe(true);
+    expect(isPathWithinRoot('/users/alice/Notes/Sub', '/Users/Alice/Notes', 'linux')).toBe(false);
+  });
+
+  it('aborts restoreBackupFile before DB swap when notesRoot does not exist and its ancestor is not a directory', async () => {
+    const rootDir = makeTempDir('lm-b1a-notes-enoent-parent-');
+    const srcUser = path.join(rootDir, 'src-user');
+    const srcNotes = path.join(rootDir, 'src-notes');
+    const destUser = path.join(rootDir, 'dest-user');
+    const blockerFile = path.join(rootDir, 'not-a-directory');
+    const unusableNotesRoot = path.join(blockerFile, 'nested', 'notes');
+
+    fs.mkdirSync(srcUser, { recursive: true });
+    fs.mkdirSync(srcNotes, { recursive: true });
+    fs.mkdirSync(destUser, { recursive: true });
+    fs.writeFileSync(blockerFile, 'regular file blocking directory creation', 'utf-8');
+
+    const srcStore = SqliteStore.open(path.join(srcUser, 'lifemanager.db'));
+    const destStore = SqliteStore.open(path.join(destUser, 'lifemanager.db'));
+    try {
+      srcStore.data = makeSnapshot('Source Backup Task');
+      await srcStore.write();
+      destStore.data = makeSnapshot('Live Dest Task');
+      await destStore.write();
+      fs.writeFileSync(path.join(srcNotes, 'hello.md'), '# Hello', 'utf-8');
+
+      const srcService = createBackupService({
+        getUserDataDir: () => srcUser,
+        getNotesRoot: () => srcNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => srcStore.getDatabase(),
+        getLegacySnapshot: () => srcStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+      const zipPath = path.join(rootDir, 'backup.zip');
+      await srcService.exportBackupPackage({ targetPath: zipPath, rendererPrefs: {} });
+
+      const swapMainSqliteFile = vi.fn(async () => {});
+      const destService = createBackupService({
+        getUserDataDir: () => destUser,
+        getNotesRoot: () => unusableNotesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => destStore.getDatabase(),
+        getLegacySnapshot: () => destStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile,
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const restored = await destService.restoreBackupFile(zipPath);
+      expect(restored.ok).toBe(false);
+      expect(swapMainSqliteFile).not.toHaveBeenCalled();
+    } finally {
+      srcStore.close();
+      destStore.close();
+    }
   });
 });

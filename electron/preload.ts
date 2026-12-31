@@ -150,7 +150,6 @@ const isTamperedAuxPreload =
 const isFocusDebugExposed =
   (typeof process !== 'undefined'
     && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
-      || Boolean(process.env?.VITE_DEV_SERVER_URL)
       || Boolean(process.env?.VITEST)))
   || (typeof window !== 'undefined'
     && (window.location?.protocol === 'http:' || window.location?.protocol === 'https:'));

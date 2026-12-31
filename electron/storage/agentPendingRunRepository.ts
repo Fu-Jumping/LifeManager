@@ -63,9 +63,20 @@ const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TERMINAL_RETENTION_DAYS = 30;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-const normalizeUtcIso = (input: string): string => {
-  const ms = Date.parse(input);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : input;
+const normalizeUtcIso = (input: string | undefined, fallbackIso?: string): string => {
+  if (typeof input === 'string' && input.trim().length > 0) {
+    const ms = Date.parse(input);
+    if (Number.isFinite(ms)) {
+      return new Date(ms).toISOString();
+    }
+  }
+  if (typeof fallbackIso === 'string' && fallbackIso.trim().length > 0) {
+    const fallbackMs = Date.parse(fallbackIso);
+    if (Number.isFinite(fallbackMs)) {
+      return new Date(fallbackMs).toISOString();
+    }
+  }
+  return new Date().toISOString();
 };
 
 const computeDefaultExpiresAt = (createdAt: string): string => {
@@ -207,9 +218,9 @@ export const createAgentPendingRunRepository = (
   };
 
   const savePendingRun = (input: SavePendingRunInput): AgentPendingRun => {
-    const createdAt = normalizeUtcIso(input.createdAt ?? new Date().toISOString());
-    const updatedAt = normalizeUtcIso(input.updatedAt ?? createdAt);
-    const expiresAt = normalizeUtcIso(input.expiresAt ?? computeDefaultExpiresAt(createdAt));
+    const createdAt = normalizeUtcIso(input.createdAt);
+    const updatedAt = normalizeUtcIso(input.updatedAt, createdAt);
+    const expiresAt = normalizeUtcIso(input.expiresAt, computeDefaultExpiresAt(createdAt));
     const serializedState =
       typeof input.stateJson === 'string' ? input.stateJson : JSON.stringify(input.stateJson);
     const expectedVersionsJson = JSON.stringify(input.expectedVersions ?? []);
@@ -308,10 +319,14 @@ export const createAgentPendingRunRepository = (
     input: SavePendingRunInput,
     expectedUpdatedAt: string,
   ): TransitionRunStatusResult => {
-    const normalizedExpectedUpdatedAt = normalizeUtcIso(expectedUpdatedAt);
-    const createdAt = normalizeUtcIso(input.createdAt ?? new Date().toISOString());
-    const updatedAt = normalizeUtcIso(input.updatedAt ?? new Date().toISOString());
-    const expiresAt = normalizeUtcIso(input.expiresAt ?? computeDefaultExpiresAt(createdAt));
+    const expectedMs =
+      typeof expectedUpdatedAt === 'string' ? Date.parse(expectedUpdatedAt) : Number.NaN;
+    const normalizedExpectedUpdatedAt = Number.isFinite(expectedMs)
+      ? new Date(expectedMs).toISOString()
+      : expectedUpdatedAt;
+    const createdAt = normalizeUtcIso(input.createdAt);
+    const updatedAt = normalizeUtcIso(input.updatedAt);
+    const expiresAt = normalizeUtcIso(input.expiresAt, computeDefaultExpiresAt(createdAt));
     const serializedState =
       typeof input.stateJson === 'string' ? input.stateJson : JSON.stringify(input.stateJson);
     const expectedVersionsJson = JSON.stringify(input.expectedVersions ?? []);

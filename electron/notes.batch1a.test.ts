@@ -364,4 +364,49 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     expect(loadedUrl).toContain('notes-export=1');
     expect(loadedUrl).toContain(`rootPath=${encodeURIComponent(notesRoot)}`);
   });
+
+  it('falls back to loadFile when VITE_DEV_SERVER_URL is malformed during note PDF export', async () => {
+    const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
+    process.env.VITE_DEV_SERVER_URL = 'not-a-valid-url';
+    try {
+      const mod = await import('./notes');
+      const notePath = path.join(notesRoot, 'fallback.md');
+      fs.writeFileSync(notePath, '# Fallback Export', 'utf-8');
+
+      const parentWin = new BrowserWindowMock({ show: true });
+      const outPdf = path.join(tempBaseDir, 'fallback.pdf');
+      const exportPromise = mod.exportNoteToPdf({
+        sourceWindow: parentWin as any,
+        noteFilePath: notePath,
+        outputPath: outPdf,
+        notesRoot,
+      });
+
+      const exportWin = browserWindowInstances.at(-1)!;
+      const readyListener = listeners.get('notes:export-view-ready');
+      expect(readyListener).toBeTruthy();
+      for (const fn of readyListener ?? []) {
+        fn({ sender: exportWin.webContents });
+      }
+      await exportPromise;
+
+      expect(exportWin.loadURL).not.toHaveBeenCalled();
+      expect(exportWin.loadFile).toHaveBeenCalledWith(
+        expect.stringContaining(path.join('dist', 'index.html')),
+        {
+          query: {
+            'notes-export': '1',
+            filePath: notePath,
+            rootPath: notesRoot,
+          },
+        },
+      );
+    } finally {
+      if (prevDevUrl === undefined) {
+        delete process.env.VITE_DEV_SERVER_URL;
+      } else {
+        process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+      }
+    }
+  });
 });

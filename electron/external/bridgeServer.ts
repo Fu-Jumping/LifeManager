@@ -1068,11 +1068,12 @@ function applyFocusLockCorsHeaders(
   };
 
   let stopped = false;
+  let stopEpoch = 0;
   let startingServer: http.Server | null = null;
+  let startPromise: Promise<StartedBridgeInfo> | null = null;
 
   return {
     start: async () => {
-      stopped = false;
       if (httpServer && boundPort !== null && startedAt !== null) {
         return {
           port: boundPort,
@@ -1085,138 +1086,198 @@ function applyFocusLockCorsHeaders(
         };
       }
 
-      const server = http.createServer((req, res) => {
-        void handleRequest(req, res).catch((err: unknown) => {
-          if (err instanceof HttpRequestBodyError) {
-            if (err.statusCode === 413) {
-              if (!res.headersSent) {
-                res.setHeader('Connection', 'close');
+      while (startPromise && stopped) {
+        await startPromise.catch(() => undefined);
+      }
+
+      if (httpServer && boundPort !== null && startedAt !== null) {
+        return {
+          port: boundPort,
+          host: '127.0.0.1',
+          baseUrl: `http://127.0.0.1:${boundPort}`,
+          token: authManager.getMasterToken(),
+          discoveryPath,
+          startedAt,
+          mode,
+        };
+      }
+
+      if (startPromise) {
+        return startPromise;
+      }
+
+      stopped = false;
+      const myEpoch = stopEpoch;
+
+      const currentStart = (async (): Promise<StartedBridgeInfo> => {
+        const server = http.createServer((req, res) => {
+          void handleRequest(req, res).catch((err: unknown) => {
+            if (err instanceof HttpRequestBodyError) {
+              if (err.statusCode === 413) {
+                if (!res.headersSent) {
+                  res.setHeader('Connection', 'close');
+                }
+                res.once('finish', () => {
+                  req.destroy();
+                });
+                res.once('close', () => {
+                  req.destroy();
+                });
               }
-              res.once('finish', () => {
-                req.destroy();
+              sendJson(res, err.statusCode, {
+                ok: false,
+                errorCode: err.errorCode,
+                errorMessage: err.message,
               });
-              res.once('close', () => {
-                req.destroy();
-              });
+              return;
             }
-            sendJson(res, err.statusCode, {
+            sendJson(res, 500, {
               ok: false,
-              errorCode: err.errorCode,
-              errorMessage: err.message,
+              errorCode: 'INTERNAL_ERROR',
+              errorMessage:
+                err instanceof Error ? err.message : 'Internal bridge server error.',
             });
-            return;
-          }
-          sendJson(res, 500, {
-            ok: false,
-            errorCode: 'INTERNAL_ERROR',
-            errorMessage:
-              err instanceof Error ? err.message : 'Internal bridge server error.',
           });
         });
-      });
-      server.headersTimeout = 15_000;
-      server.requestTimeout = 60_000;
-      server.keepAliveTimeout = 5_000;
-      startingServer = server;
+        server.headersTimeout = 15_000;
+        server.requestTimeout = 60_000;
+        server.keepAliveTimeout = 5_000;
+        startingServer = server;
 
-      const portsToTry: number[] = deps.port !== undefined
-        ? [deps.port]
-        : deps.preferredPorts && deps.preferredPorts.length > 0
-          ? [...deps.preferredPorts, 0]
-          : [0];
+        const portsToTry: number[] = deps.port !== undefined
+          ? [deps.port]
+          : deps.preferredPorts && deps.preferredPorts.length > 0
+            ? [...deps.preferredPorts, 0]
+            : [0];
 
-      const listenOnPort = (targetPort: number): Promise<void> =>
-        new Promise<void>((resolve, reject) => {
-          const onError = (err: Error) => {
-            server.off('listening', onListening);
-            reject(err);
-          };
-          const onListening = () => {
-            server.off('error', onError);
-            resolve();
-          };
-          server.once('error', onError);
-          server.once('listening', onListening);
-          server.listen(targetPort, '127.0.0.1');
-        });
-
-      try {
-        let lastError: unknown;
-        let bound = false;
-        for (const candidatePort of portsToTry) {
-          try {
-            await listenOnPort(candidatePort);
-            bound = true;
-            break;
-          } catch (err) {
-            lastError = err;
-            const code = (err as NodeJS.ErrnoException | undefined)?.code;
-            if (candidatePort !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) {
-              continue;
+        const listenOnPort = (targetPort: number): Promise<void> =>
+          new Promise<void>((resolve, reject) => {
+            function cleanup() {
+              server.off('error', onError);
+              server.off('listening', onListening);
+              server.off('close', onClose);
             }
-            throw err;
+            function onError(err: Error) {
+              cleanup();
+              reject(err);
+            }
+            function onListening() {
+              cleanup();
+              resolve();
+            }
+            function onClose() {
+              cleanup();
+              reject(new Error('External bridge server stopped before startup finished.'));
+            }
+            server.once('error', onError);
+            server.once('listening', onListening);
+            server.once('close', onClose);
+            server.listen(targetPort, '127.0.0.1');
+          });
+
+        const isAbortedByStop = () => stopped || myEpoch !== stopEpoch;
+
+        let bound = false;
+        try {
+          let lastError: unknown;
+          for (const candidatePort of portsToTry) {
+            if (isAbortedByStop()) {
+              break;
+            }
+            try {
+              await listenOnPort(candidatePort);
+              bound = true;
+              break;
+            } catch (err) {
+              lastError = err;
+              if (isAbortedByStop()) {
+                break;
+              }
+              const code = (err as NodeJS.ErrnoException | undefined)?.code;
+              if (candidatePort !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) {
+                continue;
+              }
+              throw err;
+            }
           }
+          if (isAbortedByStop()) {
+            if (bound) {
+              await new Promise<void>((resolve) => {
+                server.closeAllConnections?.();
+                server.close(() => resolve());
+              });
+            }
+            throw new Error('External bridge server stopped before startup finished.');
+          }
+          if (!bound) {
+            throw lastError ?? new Error('Failed to bind external bridge server port.');
+          }
+        } catch (error) {
+          if (startingServer === server) {
+            startingServer = null;
+          }
+          throw error;
         }
-        if (!bound) {
-          throw lastError ?? new Error('Failed to bind external bridge server port.');
-        }
-      } catch (error) {
+
         if (startingServer === server) {
           startingServer = null;
         }
-        throw error;
-      }
 
-      if (startingServer === server) {
-        startingServer = null;
-      }
+        if (isAbortedByStop()) {
+          await new Promise<void>((resolve) => {
+            server.closeAllConnections?.();
+            server.close(() => resolve());
+          });
+          throw new Error('External bridge server stopped before startup finished.');
+        }
 
-      if (stopped) {
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        throw new Error('External bridge server stopped before startup finished.');
-      }
+        const address = server.address() as AddressInfo | null;
+        if (!address || typeof address.port !== 'number') {
+          await new Promise<void>((resolve) => {
+            server.closeAllConnections?.();
+            server.close(() => resolve());
+          });
+          throw new Error('Failed to bind external bridge server to 127.0.0.1.');
+        }
 
-      const address = server.address() as AddressInfo | null;
-      if (!address || typeof address.port !== 'number') {
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        throw new Error('Failed to bind external bridge server to 127.0.0.1.');
-      }
+        httpServer = server;
+        boundPort = address.port;
+        startedAt = new Date().toISOString();
+        try {
+          writeCurrentDiscovery();
+        } catch (error) {
+          httpServer = null;
+          boundPort = null;
+          startedAt = null;
+          await new Promise<void>((resolve) => {
+            server.closeAllConnections?.();
+            server.close(() => resolve());
+          });
+          throw error;
+        }
 
-      httpServer = server;
-      boundPort = address.port;
-      startedAt = new Date().toISOString();
-      try {
-        writeCurrentDiscovery();
-      } catch (error) {
-        httpServer = null;
-        boundPort = null;
-        startedAt = null;
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        throw error;
-      }
+        return {
+          port: boundPort,
+          host: '127.0.0.1',
+          baseUrl: `http://127.0.0.1:${boundPort}`,
+          token: authManager.getMasterToken(),
+          discoveryPath,
+          startedAt,
+          mode,
+        };
+      })().finally(() => {
+        if (startPromise === currentStart) {
+          startPromise = null;
+        }
+      });
 
-      return {
-        port: boundPort,
-        host: '127.0.0.1',
-        baseUrl: `http://127.0.0.1:${boundPort}`,
-        token: authManager.getMasterToken(),
-        discoveryPath,
-        startedAt,
-        mode,
-      };
+      startPromise = currentStart;
+      return currentStart;
     },
 
     stop: async () => {
       stopped = true;
+      stopEpoch += 1;
       const pendingServer = startingServer;
       startingServer = null;
       const serverToClose = httpServer;

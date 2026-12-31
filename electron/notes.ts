@@ -302,8 +302,8 @@ const getUndoEntryDir = (root: string, token: string): string => {
   }
   const trashRoot = path.resolve(getUndoTrashRoot(root));
   const entryDir = path.resolve(trashRoot, token.trim());
-  const rel = path.relative(trashRoot, entryDir);
-  if (!rel || isRelativePathOutside(rel) || rel.includes(path.sep)) {
+  const rel = getRelativeWithinRoot(entryDir, trashRoot);
+  if (!rel || rel.includes(path.sep)) {
     throw createNotesError('INVALID_PATH', '无效的撤回凭据');
   }
   return entryDir;
@@ -357,8 +357,8 @@ const copyPathNoSymlinks = async (
   if (!realSource) {
     return false;
   }
-  const relCheck = path.relative(realBoundaryRoot, realSource);
-  if (isRelativePathOutside(relCheck)) {
+  const relCheck = getRelativeWithinRoot(realSource, realBoundaryRoot);
+  if (relCheck === null) {
     return false;
   }
 
@@ -785,15 +785,19 @@ const loadNotesExportWindow = async (
   notesRoot: string,
 ) => {
   if (app?.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
-    const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
-    if (exportUrl.protocol === 'http:' || exportUrl.protocol === 'https:') {
-      exportUrl.search = new URLSearchParams({
-        'notes-export': '1',
-        filePath: noteFilePath,
-        rootPath: notesRoot,
-      }).toString();
-      await exportWindow.loadURL(exportUrl.toString());
-      return;
+    try {
+      const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
+      if (exportUrl.protocol === 'http:' || exportUrl.protocol === 'https:') {
+        exportUrl.search = new URLSearchParams({
+          'notes-export': '1',
+          filePath: noteFilePath,
+          rootPath: notesRoot,
+        }).toString();
+        await exportWindow.loadURL(exportUrl.toString());
+        return;
+      }
+    } catch {
+      // Malformed VITE_DEV_SERVER_URL: fall back to bundled dist/index.html.
     }
   }
 
@@ -2199,12 +2203,8 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         if (!realTrashRoot || !realEntryDir) {
           throw createNotesError('NOTE_TARGET_MISSING', '撤回记录已过期或不存在，无法恢复');
         }
-        const entryRelToTrash = path.relative(realTrashRoot, realEntryDir);
-        if (
-          !entryRelToTrash
-          || isRelativePathOutside(entryRelToTrash)
-          || entryRelToTrash.includes(path.sep)
-        ) {
+        const entryRelToTrash = getRelativeWithinRoot(realEntryDir, realTrashRoot);
+        if (!entryRelToTrash || entryRelToTrash.includes(path.sep)) {
           throw createNotesError('INVALID_PATH', '撤回暂存目录越界，已拒绝恢复');
         }
 
@@ -2240,8 +2240,8 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           if (!realPayload) {
             throw createNotesError('NOTE_TARGET_MISSING', '撤回暂存文件已丢失，无法恢复');
           }
-          const payloadRelToEntry = path.relative(realEntryDir, realPayload);
-          if (!payloadRelToEntry || isRelativePathOutside(payloadRelToEntry)) {
+          const payloadRelToEntry = getRelativeWithinRoot(realPayload, realEntryDir);
+          if (!payloadRelToEntry) {
             throw createNotesError('INVALID_PATH', '撤回暂存文件越界，已拒绝恢复');
           }
 

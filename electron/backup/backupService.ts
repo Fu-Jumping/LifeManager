@@ -979,6 +979,34 @@ const precheckNotesDirWritableForRestore = async (
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;
     if (code === 'ENOENT') {
+      for (let cursor = path.dirname(path.resolve(notesRoot)); ; ) {
+        try {
+          const ancestorStat = await fs.lstat(cursor);
+          if (ancestorStat.isSymbolicLink() || !ancestorStat.isDirectory()) {
+            throw new Error(`笔记目标路径所在父目录不可用（存在非目录或符号链接：${cursor}），已取消恢复`);
+          }
+          try {
+            await fs.access(cursor, fsConstants.W_OK | fsConstants.R_OK);
+          } catch (accessErr) {
+            const msg = accessErr instanceof Error ? accessErr.message : String(accessErr);
+            throw new Error(`笔记目录所在位置没有写入权限，已取消恢复：${msg}`);
+          }
+          break;
+        } catch (ancestorErr) {
+          const ancestorCode = (ancestorErr as NodeJS.ErrnoException | null)?.code;
+          if (ancestorCode !== 'ENOENT') {
+            throw ancestorErr;
+          }
+        }
+        const parent = path.dirname(cursor);
+        if (parent === cursor) {
+          break;
+        }
+        cursor = parent;
+      }
+      for (const { destPath, relPosix } of preparedWrites) {
+        assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');
+      }
       return;
     }
     throw error;
@@ -1422,11 +1450,13 @@ const pruneOldPreRestoreBackups = async (
   }
 };
 
-const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedTarget = path.resolve(targetPath);
-  const rel = path.relative(resolvedRoot, resolvedTarget);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+export const isPathWithinRoot = (
+  targetPath: string,
+  rootPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  const rel = getRelativeWithinBackupRoot(rootPath, targetPath, platform);
+  return rel !== null && rel !== '';
 };
 
 const pruneEmptyParentDirsUpward = async (

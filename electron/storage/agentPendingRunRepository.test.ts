@@ -285,4 +285,49 @@ describe('agentPendingRunRepository', () => {
 
     db.close();
   });
+
+  it('falls back to valid UTC ISO on malformed nowIso/expiresAt instead of mass-expiring awaiting runs', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    repo.savePendingRun({
+      runId: 'run-future',
+      sessionId: 'sess-iso',
+      assistantMessageId: 'msg-future',
+      stateJson: '{}',
+      createdAt: '2026-12-30T00:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    repo.savePendingRun({
+      runId: 'run-past',
+      sessionId: 'sess-iso',
+      assistantMessageId: 'msg-past',
+      stateJson: '{}',
+      createdAt: '2020-01-01T00:00:00.000Z',
+      expiresAt: '2020-01-02T00:00:00.000Z',
+    });
+
+    // Malformed nowIso must fall back to current UTC ISO rather than comparing '2099-...' <= 'invalid-date'
+    const expiredCount = repo.expireStaleRuns('invalid-date-string');
+    expect(expiredCount).toBe(1);
+    expect(repo.getPendingRun('run-past')?.status).toBe('expired');
+    expect(repo.getPendingRun('run-future')?.status).toBe('awaiting_approval');
+
+    expect(repo.expireStaleRuns('')).toBe(0);
+    expect(repo.getPendingRun('run-future')?.status).toBe('awaiting_approval');
+
+    // Malformed expiresAt in savePendingRun falls back to createdAt + 24h UTC ISO
+    const sanitized = repo.savePendingRun({
+      runId: 'run-bad-exp',
+      sessionId: 'sess-iso',
+      assistantMessageId: 'msg-bad-exp',
+      stateJson: '{}',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      expiresAt: 'not-a-timestamp',
+    });
+    expect(sanitized.expiresAt).toBe('2026-12-21T00:00:00.000Z');
+
+    db.close();
+  });
 });

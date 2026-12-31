@@ -1081,4 +1081,62 @@ describe('main process M4 Wave 2 Batch 2A hardening', () => {
       }
     }
   });
+
+  it('loadRendererWindowUrl ignores VITE_DEV_SERVER_URL when packaged and falls back to loadFile on malformed or non-http URLs', async () => {
+    const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
+    try {
+      // 1. Packaged mode must ignore VITE_DEV_SERVER_URL for auxiliary windows (focusFloating / focusLockOverlay)
+      process.env.VITE_DEV_SERVER_URL = 'https://evil.example:9999';
+      appMock.isPackaged = true;
+      const { loadRendererWindowUrl } = await import('./main');
+      type LoadTargetWindow = Parameters<typeof loadRendererWindowUrl>[0];
+      const packagedWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(packagedWin as unknown as LoadTargetWindow, {
+        focusFloating: '1',
+      });
+      expect(packagedWin.loadURL).not.toHaveBeenCalled();
+      expect(packagedWin.loadFile).toHaveBeenCalledWith('dist/index.html', {
+        query: { focusFloating: '1' },
+      });
+
+      // 2. Unpackaged mode with malformed VITE_DEV_SERVER_URL must not throw and must fall back to loadFile
+      appMock.isPackaged = false;
+      process.env.VITE_DEV_SERVER_URL = 'not a valid url';
+      const malformedWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(malformedWin as unknown as LoadTargetWindow, {
+        focusLockOverlay: '1',
+      });
+      expect(malformedWin.loadURL).not.toHaveBeenCalled();
+      expect(malformedWin.loadFile).toHaveBeenCalledWith('dist/index.html', {
+        query: { focusLockOverlay: '1' },
+      });
+
+      // 3. Unpackaged mode with non-http(s) VITE_DEV_SERVER_URL must fall back to loadFile
+      process.env.VITE_DEV_SERVER_URL = 'file:///C:/evil/index.html';
+      const fileSchemeWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(fileSchemeWin as unknown as LoadTargetWindow, {
+        focusFloating: '1',
+      });
+      expect(fileSchemeWin.loadURL).not.toHaveBeenCalled();
+      expect(fileSchemeWin.loadFile).toHaveBeenCalledWith('dist/index.html', {
+        query: { focusFloating: '1' },
+      });
+
+      // 4. Unpackaged mode with valid http VITE_DEV_SERVER_URL loads dev URL with query params
+      process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
+      const devWin = new BrowserWindowMock({ show: false });
+      await loadRendererWindowUrl(devWin as unknown as LoadTargetWindow, {
+        focusFloating: '1',
+      });
+      expect(devWin.loadURL).toHaveBeenCalledWith('http://localhost:5173/?focusFloating=1');
+      expect(devWin.loadFile).not.toHaveBeenCalled();
+    } finally {
+      appMock.isPackaged = false;
+      if (prevDevUrl === undefined) {
+        delete process.env.VITE_DEV_SERVER_URL;
+      } else {
+        process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+      }
+    }
+  });
 });

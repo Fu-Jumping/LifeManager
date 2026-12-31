@@ -1320,4 +1320,38 @@ describe('SqliteStore', () => {
     expect(idx?.name).toBe('idx_profile_proposals_field_status');
     store.close();
   });
+
+  it('quarantines prototype-polluting keys (__proto__/constructor/prototype) in decodeSettings and decodeJournals', () => {
+    const corruptSettings: Array<{ table: string; key: string; error: string }> = [];
+    const decodedSettings = decodeSettings(
+      [
+        { key: '__proto__', value: '{"pollutedSetting":true}' },
+        { key: 'constructor', value: '{"x":1}' },
+        { key: 'prototype', value: '{"y":2}' },
+        { key: 'general', value: '{"userName":"青竹"}' },
+      ],
+      (info) => corruptSettings.push({ table: info.table, key: info.key, error: info.error }),
+    );
+    expect(corruptSettings.map((item) => item.key)).toEqual(['__proto__', 'constructor', 'prototype']);
+    expect(corruptSettings.every((item) => item.table === 'settings_kv')).toBe(true);
+    expect(Object.getPrototypeOf(decodedSettings)).toBe(Object.prototype);
+    expect(Object.keys(decodedSettings ?? {})).toEqual(['general']);
+    expect(({} as Record<string, unknown>).pollutedSetting).toBeUndefined();
+
+    const corruptJournals: Array<{ table: string; key: string; error: string }> = [];
+    const decodedJournals = decodeJournals(
+      [
+        { date: '__proto__', payload: '{"pollutedJournal":true}' },
+        { date: 'constructor', payload: '{"lifeLog":"bad"}' },
+        { date: 'prototype', payload: '{"lifeLog":"bad"}' },
+        { date: '2026-12-30', payload: '{"date":"2026-12-30","lifeLog":"safe"}' },
+      ],
+      (info) => corruptJournals.push({ table: info.table, key: info.key, error: info.error }),
+    );
+    expect(corruptJournals.map((item) => item.key)).toEqual(['__proto__', 'constructor', 'prototype']);
+    expect(corruptJournals.every((item) => item.table === 'journals')).toBe(true);
+    expect(Object.getPrototypeOf(decodedJournals)).toBe(Object.prototype);
+    expect(Object.keys(decodedJournals)).toEqual(['2026-12-30']);
+    expect(({} as Record<string, unknown>).pollutedJournal).toBeUndefined();
+  });
 });

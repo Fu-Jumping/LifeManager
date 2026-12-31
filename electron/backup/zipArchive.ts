@@ -86,6 +86,26 @@ export const MAX_PKZIP20_ENTRIES = 0xfffe;
 const MAX_PKZIP20_UINT16 = 0xffff;
 const MAX_PKZIP20_UINT32 = 0xfffffffe;
 const MAX_EOCD_SEARCH = 65_535 + 22;
+const MAX_CENTRAL_DIR_BYTES = 64 * 1024 * 1024;
+const MAX_SINGLE_CENTRAL_DIR_ENTRY_BYTES = 46 + 3 * MAX_PKZIP20_UINT16;
+
+const assertValidCentralDirectorySize = (totalEntries: number, cdSize: number): void => {
+  if (totalEntries === 0 && cdSize !== 0) {
+    throw new Error('Invalid ZIP archive: non-empty central directory with zero entries');
+  }
+  if (cdSize < totalEntries * 46) {
+    throw new Error('Invalid ZIP archive: central directory smaller than minimum entry header size');
+  }
+  const maxPlausibleCdBytes = Math.min(
+    MAX_CENTRAL_DIR_BYTES,
+    totalEntries * MAX_SINGLE_CENTRAL_DIR_ENTRY_BYTES,
+  );
+  if (cdSize > maxPlausibleCdBytes) {
+    throw new Error(
+      `Invalid ZIP archive: central directory size (${cdSize}) exceeds plausible limit for ${totalEntries} entries`,
+    );
+  }
+};
 
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 
@@ -202,6 +222,52 @@ const resolveZipLimits = (limits: ZipLimits = {}): { maxEntries: number; maxTota
 });
 
 const toCaseInsensitiveZipKey = (normalizedName: string): string => normalizedName.toLowerCase();
+
+const createZipPathConflictTracker = () => {
+  const fileKeys = new Map<string, string>();
+  const dirKeys = new Map<string, string>();
+
+  const assertAndRegister = (normalizedName: string, isDirectoryEntry: boolean): void => {
+    const lowerPath = toCaseInsensitiveZipKey(normalizedName);
+    const segments = lowerPath.split('/');
+
+    let prefix = '';
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      prefix = i === 0 ? segments[0]! : `${prefix}/${segments[i]!}`;
+      const existingFile = fileKeys.get(prefix);
+      if (existingFile !== undefined) {
+        throw new Error(
+          `Invalid ZIP archive (file/directory path conflict): ${existingFile} <-> ${normalizedName}（归档内同一路径同时作为文件与目录前缀出现）`,
+        );
+      }
+      if (!dirKeys.has(prefix)) {
+        dirKeys.set(prefix, normalizedName);
+      }
+    }
+
+    if (isDirectoryEntry) {
+      const existingFile = fileKeys.get(lowerPath);
+      if (existingFile !== undefined) {
+        throw new Error(
+          `Invalid ZIP archive (file/directory path conflict): ${existingFile} <-> ${normalizedName}/（归档内同一路径同时作为文件与目录出现）`,
+        );
+      }
+      if (!dirKeys.has(lowerPath)) {
+        dirKeys.set(lowerPath, `${normalizedName}/`);
+      }
+    } else {
+      const existingDirUser = dirKeys.get(lowerPath);
+      if (existingDirUser !== undefined) {
+        throw new Error(
+          `Invalid ZIP archive (file/directory path conflict): ${normalizedName} <-> ${existingDirUser}（归档内同一路径同时作为文件与目录前缀出现）`,
+        );
+      }
+      fileKeys.set(lowerPath, normalizedName);
+    }
+  };
+
+  return { assertAndRegister };
+};
 
 const hasControlChars = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
@@ -345,6 +411,7 @@ export const createZipBuffer = (
 
   const seenNames = new Set<string>();
   const seenLowerNames = new Map<string, string>();
+  const pathConflictTracker = createZipPathConflictTracker();
   const validatedEntries: Array<{
     normalizedName: string;
     nameBuf: Buffer;
@@ -366,6 +433,7 @@ export const createZipBuffer = (
         `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
       );
     }
+    pathConflictTracker.assertAndRegister(normalizedName, false);
     seenNames.add(normalizedName);
     seenLowerNames.set(lowerKey, normalizedName);
 
@@ -573,9 +641,11 @@ export const readZipBuffer = (
   if (cdOffset + cdSize > eocdOffset) {
     throw new Error('Invalid ZIP archive: central directory out of bounds');
   }
+  assertValidCentralDirectorySize(totalEntries, cdSize);
 
   const result = new Map<string, Buffer>();
   const seenLowerNames = new Map<string, string>();
+  const pathConflictTracker = createZipPathConflictTracker();
   const payloadRanges: PayloadByteRange[] = [];
   let totalUncompressedBytes = 0;
   let cdPos = cdOffset;
@@ -638,6 +708,7 @@ export const readZipBuffer = (
         );
       }
     }
+    pathConflictTracker.assertAndRegister(normalizedName, isDirectoryEntry);
 
     if (localHeaderOffset + 30 > cdOffset) {
       throw new Error(`Invalid ZIP archive: local header out of bounds for ${normalizedName}`);
@@ -1035,6 +1106,7 @@ export const writeZipFileFromEntries = async (
 
   const seenNames = new Set<string>();
   const seenLowerNames = new Map<string, string>();
+  const pathConflictTracker = createZipPathConflictTracker();
   const validatedEntries: Array<
     | {
       kind: 'buffer';
@@ -1068,6 +1140,7 @@ export const writeZipFileFromEntries = async (
         `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
       );
     }
+    pathConflictTracker.assertAndRegister(normalizedName, false);
     seenNames.add(normalizedName);
     seenLowerNames.set(lowerKey, normalizedName);
 
@@ -1467,6 +1540,7 @@ export const readZipIndexFromFile = async (
     if (cdOffset + cdSize > eocdOffset) {
       throw new Error('Invalid ZIP archive: central directory out of bounds');
     }
+    assertValidCentralDirectorySize(totalEntries, cdSize);
 
     const cdBuf = Buffer.allocUnsafe(cdSize);
     if (cdSize > 0) {
@@ -1475,6 +1549,7 @@ export const readZipIndexFromFile = async (
 
     const entries = new Map<string, ZipArchiveEntryMeta>();
     const seenLowerNames = new Map<string, string>();
+    const pathConflictTracker = createZipPathConflictTracker();
     const payloadRanges: PayloadByteRange[] = [];
     const localHeaderBuf = Buffer.allocUnsafe(30);
     let totalUncompressedBytes = 0;
@@ -1544,6 +1619,7 @@ export const readZipIndexFromFile = async (
           throw new Error(`Unsupported ZIP compression method ${method} for ${normalizedName}`);
         }
       }
+      pathConflictTracker.assertAndRegister(normalizedName, isDirectoryEntry);
 
       if (localHeaderOffset + 30 > cdOffset) {
         throw new Error(`Invalid ZIP archive: local header out of bounds for ${normalizedName}`);

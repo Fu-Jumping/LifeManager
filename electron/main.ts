@@ -1202,12 +1202,27 @@ const broadcastFocusFloatingDisplaySettings = (
   });
 };
 
-const loadRendererWindowUrl = async (
+const resolveSafeDevServerUrl = (): string | null => {
+  if (app.isPackaged === true || !process.env.VITE_DEV_SERVER_URL) {
+    return null;
+  }
+  try {
+    const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
+    return parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:'
+      ? parsedDev.toString()
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const loadRendererWindowUrl = async (
   targetWindow: ElectronBrowserWindow,
   params: Record<string, string>,
 ) => {
-  if (process.env.VITE_DEV_SERVER_URL) {
-    const url = new URL(process.env.VITE_DEV_SERVER_URL);
+  const devServerUrl = resolveSafeDevServerUrl();
+  if (devServerUrl) {
+    const url = new URL(devServerUrl);
     Object.entries(params).forEach(([key, value]) => {
       url.searchParams.set(key, value);
     });
@@ -2601,19 +2616,7 @@ function createWindow () {
 
   markMainStartupTrace('lm:main:renderer-load-start');
 
-  const devServerUrl = (() => {
-    if (app.isPackaged === true || !process.env.VITE_DEV_SERVER_URL) {
-      return null;
-    }
-    try {
-      const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
-      return parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:'
-        ? parsedDev.toString()
-        : null;
-    } catch {
-      return null;
-    }
-  })();
+  const devServerUrl = resolveSafeDevServerUrl();
 
   if (devServerUrl) {
     void win.loadURL(devServerUrl).catch((e) => {

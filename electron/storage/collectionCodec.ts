@@ -350,6 +350,8 @@ export const encodeJournals = (map: DBData['journals'] | undefined): JournalRow[
     payload: JSON.stringify(journal),
   }));
 
+const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** journals 行序列 → 日期键对象映射（键取行主键 date；单行损坏时跳过并记录错误）。 */
 export const decodeJournals = (
   rows: ReadonlyArray<{ date: string; payload: string }>,
@@ -357,6 +359,17 @@ export const decodeJournals = (
 ): DBData['journals'] => {
   const map: DBData['journals'] = {};
   for (const row of rows) {
+    if (DANGEROUS_OBJECT_KEYS.has(row.date)) {
+      console.error(`[collectionCodec] Skipping unsafe journal key (date=${row.date})`);
+      onCorruptRow?.({
+        table: 'journals',
+        key: row.date,
+        rawPayload: row.payload,
+        error: `Unsafe object key: ${row.date}`,
+        detectedAt: new Date().toISOString(),
+      });
+      continue;
+    }
     try {
       const parsed = JSON.parse(row.payload) as unknown;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -411,6 +424,17 @@ export const decodeSettings = (
 
   const settings: Record<string, unknown> = {};
   for (const row of rows) {
+    if (DANGEROUS_OBJECT_KEYS.has(row.key)) {
+      console.error(`[collectionCodec] Skipping unsafe settings key (key=${row.key})`);
+      onCorruptRow?.({
+        table: 'settings_kv',
+        key: row.key,
+        rawPayload: row.value,
+        error: `Unsafe object key: ${row.key}`,
+        detectedAt: new Date().toISOString(),
+      });
+      continue;
+    }
     try {
       settings[row.key] = JSON.parse(row.value) as unknown;
     } catch (error) {

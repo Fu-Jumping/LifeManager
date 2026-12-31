@@ -1259,5 +1259,69 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       expect(await fs.readFile(nestedMetaPath, 'utf-8')).toBe('{"nested":true}');
       expect(await fs.readFile(nestedTrashPath, 'utf-8')).toBe('# Keep nested trash');
     });
+
+    it('returns SNAPSHOT_CORRUPTED without touching live notes when declared SQLite or JSON DB snapshot file is missing', async () => {
+      // 1. SQLite-backed snapshot missing lifemanager.db
+      const userDataDir1 = await createTempDir('lm-snap-missing-sqlite-user-');
+      const notesRoot1 = await createTempDir('lm-snap-missing-sqlite-notes-');
+      const dbPath1 = path.join(userDataDir1, 'live.db');
+      const liveSqlite = new Database(dbPath1);
+      liveSqlite.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)');
+      await fs.writeFile(path.join(notesRoot1, 'a.md'), '# Original note', 'utf-8');
+
+      const swapMainSqliteFile = vi.fn(async () => undefined);
+      try {
+        const service1 = createExternalSnapshotService({
+          getUserDataDir: () => userDataDir1,
+          getSqliteDatabase: () => liveSqlite,
+          swapMainSqliteFile,
+          getNotesRoot: () => notesRoot1,
+        });
+        const captured1 = await service1.captureSnapshot({
+          batchId: 'missing-sqlite-batch',
+          capturedAt: '2026-12-30T08:00:00.000Z',
+        });
+
+        await fs.writeFile(path.join(notesRoot1, 'a.md'), '# Live edited note', 'utf-8');
+        await fs.rm(path.join(captured1.snapshotDir, 'lifemanager.db'), { force: true });
+
+        const res1 = await service1.restoreSnapshot('missing-sqlite-batch', { force: true });
+        expect(res1.ok).toBe(false);
+        expect(res1.errorCode).toBe('SNAPSHOT_CORRUPTED');
+        expect(res1.restoredDb).toBe(false);
+        expect(res1.restoredNotes).toBe(false);
+        expect(swapMainSqliteFile).not.toHaveBeenCalled();
+        expect(await fs.readFile(path.join(notesRoot1, 'a.md'), 'utf-8')).toBe('# Live edited note');
+      } finally {
+        liveSqlite.close();
+      }
+
+      // 2. JSON-only snapshot missing db-snapshot.json
+      const userDataDir2 = await createTempDir('lm-snap-missing-json-user-');
+      const notesRoot2 = await createTempDir('lm-snap-missing-json-notes-');
+      await fs.writeFile(path.join(notesRoot2, 'b.md'), '# Original json note', 'utf-8');
+      const setDBData = vi.fn(async () => undefined);
+      const service2 = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir2,
+        getDBData: () => createEmptyDBData(),
+        setDBData,
+        getNotesRoot: () => notesRoot2,
+      });
+      const captured2 = await service2.captureSnapshot({
+        batchId: 'missing-json-batch',
+        capturedAt: '2026-12-30T09:00:00.000Z',
+      });
+
+      await fs.writeFile(path.join(notesRoot2, 'b.md'), '# Live json edited', 'utf-8');
+      await fs.rm(path.join(captured2.snapshotDir, 'db-snapshot.json'), { force: true });
+
+      const res2 = await service2.restoreSnapshot('missing-json-batch', { force: true });
+      expect(res2.ok).toBe(false);
+      expect(res2.errorCode).toBe('SNAPSHOT_CORRUPTED');
+      expect(res2.restoredDb).toBe(false);
+      expect(res2.restoredNotes).toBe(false);
+      expect(setDBData).not.toHaveBeenCalled();
+      expect(await fs.readFile(path.join(notesRoot2, 'b.md'), 'utf-8')).toBe('# Live json edited');
+    });
   });
 });

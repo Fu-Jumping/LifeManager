@@ -1542,4 +1542,39 @@ describe('createHeadlessBridgeLifecycle', () => {
       await server.stop();
     }
   });
+
+  it('coalesces concurrent start() calls onto a single socket and aborts fallback binding if stop() runs mid-start', async () => {
+    const userDataDir = makeTempDir('lm-bridge-concurrent-start-');
+    const server = createExternalBridgeServer({
+      userDataDir,
+      executor: createStubExecutor(),
+    });
+
+    const [first, second] = await Promise.all([server.start(), server.start()]);
+    expect(first.port).toBe(second.port);
+    expect(first.baseUrl).toBe(second.baseUrl);
+    expect(first.startedAt).toBe(second.startedAt);
+    await server.stop();
+    expect(server.getPort()).toBeNull();
+
+    // Verify stop() called immediately during preferredPorts fallback does not bind a fallback port
+    const blocker = http.createServer((_req, res) => res.end('ok'));
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', () => resolve()));
+    const blockerAddr = blocker.address();
+    const occupiedPort = typeof blockerAddr === 'object' && blockerAddr ? blockerAddr.port : 0;
+    try {
+      const server2 = createExternalBridgeServer({
+        userDataDir: makeTempDir('lm-bridge-stop-mid-start-'),
+        preferredPorts: [occupiedPort, 0],
+        executor: createStubExecutor(),
+      });
+      const startAttempt = server2.start();
+      const stopAttempt = server2.stop();
+      await expect(startAttempt).rejects.toThrow(/stopped before startup finished/i);
+      await stopAttempt;
+      expect(server2.getPort()).toBeNull();
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+  });
 });
