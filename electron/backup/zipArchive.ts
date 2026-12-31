@@ -1331,9 +1331,9 @@ export const writeZipFileFromEntries = async (
         await writeAllToHandle(archiveHandle, extraBuf, localHeaderOffset + 30 + nameBuf.length);
 
         if (useStored) {
-          const copied = await streamFileIntoArchiveHandle(filePath, archiveHandle, payloadOffset, false);
-          if (copied.bytes !== actualSize) {
-            throw new Error(`File size changed while archiving ZIP entry: ${normalizedName}`);
+          const copied = await streamFileIntoArchiveHandle(filePath, archiveHandle, payloadOffset, true);
+          if (copied.bytes !== actualSize || copied.crc32 !== deflatedResult.crc32) {
+            throw new Error(`File content changed while archiving ZIP entry: ${normalizedName}`);
           }
         } else if (deflatedResult.inMemoryChunks !== null) {
           let chunkPos = payloadOffset;

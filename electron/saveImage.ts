@@ -278,7 +278,21 @@ const enqueueSaveImage = <T>(task: () => Promise<T>): Promise<T> => {
   return next;
 };
 
-const isBlockedExportDirectory = (
+const isWithinDirectory = (candidateDir: string, rootDir: string): boolean => {
+  const pathImpl = process.platform === 'win32' ? path.win32 : path.posix;
+  const resolvedRoot = pathImpl.resolve(rootDir);
+  const resolvedCandidate = pathImpl.resolve(candidateDir);
+  const normRoot = process.platform === 'win32' || process.platform === 'darwin'
+    ? resolvedRoot.toLowerCase()
+    : resolvedRoot;
+  const normCandidate = process.platform === 'win32' || process.platform === 'darwin'
+    ? resolvedCandidate.toLowerCase()
+    : resolvedCandidate;
+  const rel = pathImpl.relative(normRoot, normCandidate);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(rel));
+};
+
+export const isBlockedExportDirectory = (
   candidateDir: string,
   userDataDir?: string,
 ): boolean => {
@@ -286,10 +300,17 @@ const isBlockedExportDirectory = (
     return true;
   }
   if (process.platform !== 'win32') {
-    const tmpRoot = path.resolve(os.tmpdir());
-    const relToTmp = path.relative(tmpRoot, path.resolve(candidateDir));
-    if (relToTmp === '' || (relToTmp !== '..' && !relToTmp.startsWith(`..${path.sep}`) && !path.isAbsolute(relToTmp))) {
+    const tmpRoot = os.tmpdir();
+    if (isWithinDirectory(candidateDir, tmpRoot)) {
       return false;
+    }
+    try {
+      const realTmpRoot = fs.realpathSync(tmpRoot);
+      if (realTmpRoot && isWithinDirectory(candidateDir, realTmpRoot)) {
+        return false;
+      }
+    } catch {
+      // Ignore realpathSync failure on tmpdir and fall through to sensitive-path check.
     }
   }
   return isSensitiveMediaPath(candidateDir, {

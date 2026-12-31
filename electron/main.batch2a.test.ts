@@ -878,4 +878,63 @@ describe('main process M4 Wave 2 Batch 2A hardening', () => {
       warnSpy.mockRestore();
     }
   });
+
+  it('update:quit-and-install drains note/journal queues before autoUpdater.quitAndInstall so before-quit does not call preventDefault', async () => {
+    const prevMacSigned = process.env.LM_MAC_SIGNED_UPDATES;
+    process.env.LM_MAC_SIGNED_UPDATES = 'true';
+    mockUpdatesEnabled = true;
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const updateDownloadedListener = autoUpdaterListeners.get('update-downloaded');
+      expect(updateDownloadedListener).toBeTypeOf('function');
+      updateDownloadedListener?.({ version: '2.9.9' });
+
+      const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+        | ((e: { sender: unknown }, requestId: string) => void)
+        | undefined;
+      mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+        if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+          queueMicrotask(() => doneListener?.(mainEvent(mainWin), reqId));
+        }
+      });
+
+      const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+        | ((event: { preventDefault: () => void }) => void)
+        | undefined;
+      expect(beforeQuitListener).toBeTypeOf('function');
+
+      const callOrder: string[] = [];
+      drainNotesRootQueueMock.mockImplementationOnce(async () => {
+        callOrder.push('drainNotes');
+      });
+      drainJournalMirrorQueueMock.mockImplementationOnce(async () => {
+        callOrder.push('drainJournals');
+      });
+
+      const beforeQuitPreventDefault = vi.fn();
+      autoUpdaterMock.quitAndInstall.mockImplementationOnce(() => {
+        callOrder.push('quitAndInstall');
+        beforeQuitListener!({ preventDefault: beforeQuitPreventDefault });
+      });
+
+      const quitAndInstallHandler = getIpcHandler('update:quit-and-install')!;
+      const res = await quitAndInstallHandler(mainEvent(mainWin));
+
+      expect(res).toEqual({ ok: true });
+      expect(callOrder.slice(0, 2).sort()).toEqual(['drainJournals', 'drainNotes']);
+      expect(callOrder[2]).toBe('quitAndInstall');
+      expect(beforeQuitPreventDefault).not.toHaveBeenCalled();
+    } finally {
+      if (prevMacSigned === undefined) {
+        delete process.env.LM_MAC_SIGNED_UPDATES;
+      } else {
+        process.env.LM_MAC_SIGNED_UPDATES = prevMacSigned;
+      }
+    }
+  });
 });

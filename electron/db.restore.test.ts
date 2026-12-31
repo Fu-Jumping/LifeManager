@@ -1040,4 +1040,73 @@ describe('electron db replace-all helpers', () => {
     const currentLive = mod.getMainDB() as unknown as { close?: () => void };
     currentLive.close?.();
   });
+
+  it('swapMainSqliteFile restores previous legacy JSON db handle when pre-commit normalization write fails', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-legacy-rollback-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-legacy-rollback-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const { SqliteStore: FreshSqliteStore } = await import('./storage/sqliteStore');
+    const iso = '2026-12-24T09:00:00.000Z';
+    const candidateDbPath = path.join(srcDir, 'candidate-legacy-rollback.db');
+    const candidateStore = FreshSqliteStore.open(candidateDbPath);
+    candidateStore.data.tasks = [
+      {
+        id: 'candidate-unnormalized-task',
+        title: 'Needs normalization write',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any,
+    ];
+    await candidateStore.write();
+    candidateStore.close();
+
+    const mod = await import('./db');
+    const openSpy = vi.spyOn(FreshSqliteStore, 'open').mockImplementationOnce(() => {
+      throw new Error('SQLITE_UNAVAILABLE: force legacy JSON fallback');
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      await mod.setupDB();
+    } finally {
+      openSpy.mockRestore();
+    }
+
+    expect(mod.getMainSqliteDatabase()).toBeNull();
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'legacy-orig-task',
+        title: 'Legacy Original',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any);
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    const writeSpy = vi
+      .spyOn(FreshSqliteStore.prototype, 'write')
+      .mockRejectedValueOnce(new Error('SQLITE_FULL: normalization write failed'));
+
+    try {
+      await expect(mod.swapMainSqliteFile(candidateDbPath)).rejects.toThrow(
+        /SQLITE_FULL: normalization write failed/,
+      );
+
+      expect(mod.getMainSqliteDatabase()).toBeNull();
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual(['legacy-orig-task']);
+      expect(fs.existsSync(path.join(userDir, 'lifemanager.db'))).toBe(false);
+    } finally {
+      writeSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
 });

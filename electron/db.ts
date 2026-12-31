@@ -1464,11 +1464,15 @@ export const swapMainSqliteFile = async (
               rollbackError = new Error(`原数据库文件缺失，无法重新打开：${sqlitePath}`);
             }
           }
+        } else if (previousDb) {
+          db = previousDb;
         }
       } catch (caughtRollbackError) {
         rollbackError = caughtRollbackError;
         if (closedPreviousDb) {
           db = null;
+        } else if (previousDb) {
+          db = previousDb;
         }
         console.error('[DB Swap] Failed to restore previous database after error:', caughtRollbackError);
       }

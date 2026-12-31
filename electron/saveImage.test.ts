@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  isBlockedExportDirectory,
   normalizeImageExportDir,
   normalizeSavedImageExtension,
   resolveAvailableImagePath,
@@ -403,6 +404,29 @@ describe('saveImageToDefaultPath', () => {
         error: '导出图片数据编码无效',
         errorMessage: '导出图片数据编码无效',
       });
+    }
+  });
+
+  it('allows macOS realpath-resolved os.tmpdir() (/private/var/folders/...) while keeping /private/var blocked', () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', {
+      value: 'darwin',
+      configurable: true,
+    });
+    const tmpdirSpy = vi.spyOn(os, 'tmpdir').mockReturnValue('/var/folders/ab/cdef/T');
+    const realpathSpy = vi.spyOn(fs, 'realpathSync').mockReturnValue('/private/var/folders/ab/cdef/T');
+
+    try {
+      expect(isBlockedExportDirectory('/var/folders/ab/cdef/T/exports')).toBe(false);
+      expect(isBlockedExportDirectory('/private/var/folders/ab/cdef/T/exports')).toBe(false);
+      expect(isBlockedExportDirectory('/private/var/db')).toBe(true);
+      expect(isBlockedExportDirectory('/System/Library')).toBe(true);
+    } finally {
+      tmpdirSpy.mockRestore();
+      realpathSpy.mockRestore();
+      if (origPlatform) {
+        Object.defineProperty(process, 'platform', origPlatform);
+      }
     }
   });
 });

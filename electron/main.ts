@@ -4780,6 +4780,45 @@ if (acquiredSingleInstanceLock) {
         closeActionShutdownDrained = true;
       }
 
+      if (!finalTeardownDrained) {
+        mcpHttpHandler?.close();
+        mcpHttpHandler = null;
+        const serverToStopForUpdate = externalBridgeServer;
+        externalBridgeServer = null;
+        const drainTasks: Array<Promise<unknown>> = [];
+        const invokeDrainTask = (fn: () => unknown) => {
+          try {
+            drainTasks.push(Promise.resolve(fn()));
+          } catch (err) {
+            drainTasks.push(Promise.reject(err));
+          }
+        };
+        if (typeof drainNotesRootQueue === 'function') {
+          invokeDrainTask(() => drainNotesRootQueue());
+        }
+        if (typeof drainJournalMirrorQueue === 'function') {
+          invokeDrainTask(() => drainJournalMirrorQueue());
+        }
+        if (serverToStopForUpdate && typeof serverToStopForUpdate.stop === 'function') {
+          invokeDrainTask(() => serverToStopForUpdate.stop());
+        }
+        if (drainTasks.length > 0) {
+          let teardownTimeoutId: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            Promise.allSettled(drainTasks).then(() => undefined),
+            new Promise<void>((resolve) => {
+              teardownTimeoutId = setTimeout(resolve, FINAL_QUIT_DRAIN_TIMEOUT_MS);
+              teardownTimeoutId.unref?.();
+            }),
+          ]).finally(() => {
+            if (teardownTimeoutId !== null) {
+              clearTimeout(teardownTimeoutId);
+            }
+          });
+        }
+        finalTeardownDrained = true;
+      }
+
       trayManager?.markQuitting();
       autoUpdater.quitAndInstall();
       return { ok: true };
@@ -4787,6 +4826,7 @@ if (acquiredSingleInstanceLock) {
       isInstallingUpdate = false;
       quitAndInstallInFlight = false;
       isQuitPipelineInFlight = false;
+      finalTeardownDrained = false;
       trayManager?.cancelQuit();
       return {
         ok: false,

@@ -2663,22 +2663,55 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         throw createNotesError('INVALID_PATH', '请选择有效的文件夹进行导入');
       }
 
+      const isSameOrNestedRealPath = (candidatePath: string, parentPath: string): boolean => {
+        const resolvedCandidate = path.resolve(candidatePath);
+        const resolvedParent = path.resolve(parentPath);
+        if (process.platform === 'win32' || process.platform === 'darwin') {
+          const parentRoot = path.parse(resolvedParent).root;
+          const candidateRoot = path.parse(resolvedCandidate).root;
+          if (parentRoot.toLowerCase() !== candidateRoot.toLowerCase()) {
+            return false;
+          }
+          const parentSegments = resolvedParent.slice(parentRoot.length).split(path.sep).filter(Boolean);
+          const candidateSegments = resolvedCandidate.slice(candidateRoot.length).split(path.sep).filter(Boolean);
+          if (candidateSegments.length < parentSegments.length) {
+            return false;
+          }
+          for (let i = 0; i < parentSegments.length; i += 1) {
+            if (candidateSegments[i]!.toLowerCase() !== parentSegments[i]!.toLowerCase()) {
+              return false;
+            }
+          }
+          return true;
+        }
+        return !isRelPathOutside(path.relative(resolvedParent, resolvedCandidate));
+      };
+
       const realSourceDir = await fs.realpath(resolvedSourceDir).catch(() => resolvedSourceDir);
       const realTargetDir = await fs.realpath(resolvedTargetDir).catch(() => resolvedTargetDir);
-      const targetRelToSource = path.relative(realSourceDir, realTargetDir);
-      if (!isRelPathOutside(targetRelToSource)) {
+      if (isSameOrNestedRealPath(realTargetDir, realSourceDir)) {
         throw createNotesError('INVALID_MOVE_TARGET', '不能将文件夹导入到其自身或子目录中');
       }
 
       const folderBaseName = validateNoteSegmentName(path.basename(resolvedSourceDir));
       const importRootDest = resolvePathInRoot(path.join(resolvedTargetDir, folderBaseName), root);
       assertNotRootOrInternalNotePath(importRootDest, root);
+      const realImportRootDest = await fs.realpath(importRootDest).catch(() =>
+        path.join(realTargetDir, folderBaseName),
+      );
+      if (isSameOrNestedRealPath(realImportRootDest, realSourceDir)) {
+        throw createNotesError('INVALID_MOVE_TARGET', '不能将文件夹导入到其自身或子目录中');
+      }
 
       return await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:import-folder');
         assertNoBackupInFlight();
         await assertSafeNotePathTarget(root, resolvedTargetDir, { allowRoot: true });
         await assertSafeNotePathTarget(root, importRootDest);
+        const existingImportDestStat = await fs.stat(importRootDest).catch(() => null);
+        if (existingImportDestStat && !existingImportDestStat.isDirectory()) {
+          throw createNotesError('TARGET_ALREADY_EXISTS', '目标位置已存在同名文件，无法导入文件夹');
+        }
         await fs.mkdir(importRootDest, { recursive: true });
         const importedPaths: string[] = [];
         let skippedCount = 0;
@@ -2747,6 +2780,11 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               const nextDestDir = resolvePathInRoot(path.join(destDir, safeSeg), root);
               assertNotRootOrInternalNotePath(nextDestDir, root);
               await assertSafeNotePathTarget(root, nextDestDir);
+              const existingSubStat = await fs.stat(nextDestDir).catch(() => null);
+              if (existingSubStat && !existingSubStat.isDirectory()) {
+                skippedCount += 1;
+                continue;
+              }
               await fs.mkdir(nextDestDir, { recursive: true });
               await walkImport(srcEntry, nextDestDir, depth + 1);
               continue;

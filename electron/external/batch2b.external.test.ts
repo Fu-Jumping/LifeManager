@@ -1208,5 +1208,27 @@ describe('Wave 2 Batch 2B — External Agent / MCP / CLI', () => {
       mkdirSpy.mockRestore();
       unlinkSpy.mockRestore();
     });
+
+    it('captures and restores notes whose filenames start with double dots (..todo.md)', async () => {
+      const userDataDir = await createTempDir('lm-snap-dotdot-user-');
+      const notesRoot = await createTempDir('lm-snap-dotdot-notes-');
+      const dotDotNotePath = path.join(notesRoot, '..todo.md');
+      await fs.writeFile(dotDotNotePath, '# Original double-dot note', 'utf-8');
+
+      const service = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+      });
+      await service.captureSnapshot({ batchId: 'dotdot-batch', capturedAt: '2026-12-26T06:00:00.000Z' });
+
+      await fs.writeFile(dotDotNotePath, '# Mutated content', 'utf-8');
+      await fs.writeFile(path.join(notesRoot, 'extra.md'), '# Extra', 'utf-8');
+
+      const restored = await service.restoreSnapshot('dotdot-batch', { force: true });
+      expect(restored.ok).toBe(true);
+      expect(restored.restoredNotes).toBe(true);
+      expect(await fs.readFile(dotDotNotePath, 'utf-8')).toBe('# Original double-dot note');
+      expect(fsSync.existsSync(path.join(notesRoot, 'extra.md'))).toBe(false);
+    });
   });
 });

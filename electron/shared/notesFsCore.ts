@@ -92,12 +92,33 @@ export const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolea
   return resolvedSource !== resolvedTarget && resolvedSource.toLowerCase() === resolvedTarget.toLowerCase();
 };
 
-const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
+const getRelativeIfNested = (candidatePath: string, parentPath: string): string | null => {
   const resolvedCandidate = path.resolve(candidatePath);
   const resolvedParent = path.resolve(parentPath);
+  if (isCaseInsensitivePlatform()) {
+    const parentRoot = path.parse(resolvedParent).root;
+    const candidateRoot = path.parse(resolvedCandidate).root;
+    if (parentRoot.toLowerCase() !== candidateRoot.toLowerCase()) {
+      return null;
+    }
+    const parentSegments = resolvedParent.slice(parentRoot.length).split(path.sep).filter(Boolean);
+    const candidateSegments = resolvedCandidate.slice(candidateRoot.length).split(path.sep).filter(Boolean);
+    if (candidateSegments.length <= parentSegments.length) {
+      return null;
+    }
+    for (let i = 0; i < parentSegments.length; i += 1) {
+      if (candidateSegments[i]!.toLowerCase() !== parentSegments[i]!.toLowerCase()) {
+        return null;
+      }
+    }
+    return candidateSegments.slice(parentSegments.length).join(path.sep);
+  }
   const relativePath = path.relative(resolvedParent, resolvedCandidate);
-  return relativePath !== '' && !isRelativePathOutside(relativePath);
+  return relativePath !== '' && !isRelativePathOutside(relativePath) ? relativePath : null;
 };
+
+const isNestedPath = (candidatePath: string, parentPath: string): boolean =>
+  getRelativeIfNested(candidatePath, parentPath) !== null;
 
 const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
 const WINDOWS_RESERVED_DEVICE_STEM_RE =
@@ -712,12 +733,15 @@ export const migrateNotesMetaOnPathChange = async (
       if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
         nextDocs[path.relative(root, newAbsPath)] = entry;
         changed = true;
-      } else if (isNestedPath(resolvedKey, oldAbsPath)) {
-        const relocatedAbs = path.join(newAbsPath, path.relative(oldAbsPath, resolvedKey));
-        nextDocs[path.relative(root, relocatedAbs)] = entry;
-        changed = true;
       } else {
-        nextDocs[key] = entry;
+        const nestedRel = getRelativeIfNested(resolvedKey, oldAbsPath);
+        if (nestedRel !== null) {
+          const relocatedAbs = path.join(newAbsPath, nestedRel);
+          nextDocs[path.relative(root, relocatedAbs)] = entry;
+          changed = true;
+        } else {
+          nextDocs[key] = entry;
+        }
       }
     }
 

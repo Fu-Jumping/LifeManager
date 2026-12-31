@@ -832,7 +832,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
     return;
   }
 
-  const walkAndDelete = async (dirPath: string): Promise<void> => {
+  const walkAndDelete = async (dirPath: string, depth: number): Promise<void> => {
     const names = await fs.readdir(dirPath);
     for (const name of names) {
       if (SKIPPED_NOTE_NAMES.has(name)) continue;
@@ -848,7 +848,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
       if (stat.isSymbolicLink()) continue;
 
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -863,7 +863,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
 
         if (name.startsWith('.')) continue;
 
-        await walkAndDelete(fullPath);
+        await walkAndDelete(fullPath, depth + 1);
         continue;
       }
 
@@ -873,7 +873,7 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
     }
   };
 
-  await walkAndDelete(notesRoot);
+  await walkAndDelete(notesRoot, 0);
 };
 
 const checkFileHandleWritable = async (filePath: string): Promise<void> => {
@@ -881,18 +881,22 @@ const checkFileHandleWritable = async (filePath: string): Promise<void> => {
   await handle.close();
 };
 
+const isRelativeOutside = (rel: string): boolean =>
+  rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+
 const isRealPathEqualOrWithin = (
   candidateReal: string,
   rootReal: string,
 ): boolean => {
-  const normCandidate = process.platform === 'win32'
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const normCandidate = caseInsensitive
     ? path.resolve(candidateReal).toLowerCase()
     : path.resolve(candidateReal);
-  const normRoot = process.platform === 'win32'
+  const normRoot = caseInsensitive
     ? path.resolve(rootReal).toLowerCase()
     : path.resolve(rootReal);
   const rel = path.relative(normRoot, normCandidate);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || !isRelativeOutside(rel);
 };
 
 const assertNoSymlinkSegmentsWithinRoot = async (
@@ -903,7 +907,7 @@ const assertNoSymlinkSegmentsWithinRoot = async (
   const resolvedRoot = path.resolve(rootDir);
   const resolvedTarget = path.resolve(targetPath);
   const rel = path.relative(resolvedRoot, resolvedTarget);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  if (isRelativeOutside(rel)) {
     throw new Error(`${label}目标路径越界，已取消恢复：${targetPath}`);
   }
   const rootReal = await fs.realpath(resolvedRoot);
@@ -982,7 +986,7 @@ const precheckNotesDirWritableForRestore = async (
     }
   };
 
-  const walkCheck = async (dirPath: string): Promise<void> => {
+  const walkCheck = async (dirPath: string, depth: number): Promise<void> => {
     await fs.access(dirPath, fsConstants.W_OK);
     const names = await fs.readdir(dirPath);
     for (const name of names) {
@@ -996,7 +1000,7 @@ const precheckNotesDirWritableForRestore = async (
       }
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -1019,7 +1023,7 @@ const precheckNotesDirWritableForRestore = async (
           continue;
         }
         if (name.startsWith('.')) continue;
-        await walkCheck(fullPath);
+        await walkCheck(fullPath, depth + 1);
         continue;
       }
       if (stat.isFile() && isMarkdownFileName(name)) {
@@ -1030,7 +1034,7 @@ const precheckNotesDirWritableForRestore = async (
     }
   };
 
-  await walkCheck(notesRoot);
+  await walkCheck(notesRoot, 0);
 
   for (const { destPath, relPosix } of preparedWrites) {
     assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');
@@ -3238,7 +3242,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             }
           }
 
-          const cleanupExtraNotes = async (dirPath: string): Promise<void> => {
+          const cleanupExtraNotes = async (dirPath: string, depth: number): Promise<void> => {
             let names: string[];
             try {
               names = await fs.readdir(dirPath);
@@ -3256,7 +3260,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               }
               if (stat.isSymbolicLink()) continue;
               if (stat.isDirectory()) {
-                if (name === NOTES_META_DIR) {
+                if (depth === 0 && name === NOTES_META_DIR) {
                   if (!restoredNoteRelSet.has(
                     process.platform === 'win32' || process.platform === 'darwin'
                       ? NOTES_META_POSIX_PATH.toLowerCase()
@@ -3276,7 +3280,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                   continue;
                 }
                 if (name.startsWith('.')) continue;
-                await cleanupExtraNotes(fullPath);
+                await cleanupExtraNotes(fullPath, depth + 1);
                 continue;
               }
               if (stat.isFile() && isMarkdownFileName(name)) {
@@ -3297,7 +3301,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               }
             }
           };
-          await cleanupExtraNotes(notesRootForRollback);
+          await cleanupExtraNotes(notesRootForRollback, 0);
         } catch (notesRollbackError) {
           const notesMsg = notesRollbackError instanceof Error ? notesRollbackError.message : String(notesRollbackError);
           rollbackErrors.push(`笔记回滚失败：${notesMsg}`);

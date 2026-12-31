@@ -460,4 +460,74 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
       destStore.close();
     }
   });
+
+  it('exports and restores ..-prefixed note filenames (e.g. ..todo.md) and leaves nested .lifemanager directories untouched', async () => {
+    const rootDir = makeTempDir('lm-dotdot-backup-');
+    const srcUser = path.join(rootDir, 'src-user');
+    const srcNotes = path.join(rootDir, 'src-notes');
+    const destUser = path.join(rootDir, 'dest-user');
+    const destNotes = path.join(rootDir, 'dest-notes');
+    fs.mkdirSync(srcUser, { recursive: true });
+    fs.mkdirSync(srcNotes, { recursive: true });
+    fs.mkdirSync(destUser, { recursive: true });
+    fs.mkdirSync(path.join(destNotes, 'sub', '.lifemanager'), { recursive: true });
+
+    const srcStore = SqliteStore.open(path.join(srcUser, 'lifemanager.db'));
+    const destStore = SqliteStore.open(path.join(destUser, 'lifemanager.db'));
+    try {
+      srcStore.data = makeSnapshot('Double Dot Note');
+      await srcStore.write();
+      destStore.data = makeSnapshot('Live Before Restore');
+      await destStore.write();
+
+      fs.writeFileSync(path.join(srcNotes, '..todo.md'), '# Double-dot note', 'utf-8');
+      fs.writeFileSync(path.join(srcNotes, 'normal.md'), '# Normal note', 'utf-8');
+      const nestedMetaPath = path.join(destNotes, 'sub', '.lifemanager', 'note-meta.json');
+      fs.writeFileSync(nestedMetaPath, '{"nested":true}', 'utf-8');
+
+      const srcService = createBackupService({
+        getUserDataDir: () => srcUser,
+        getNotesRoot: () => srcNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => srcStore.getDatabase(),
+        getLegacySnapshot: () => srcStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+      const zipPath = path.join(rootDir, 'dotdot-backup.zip');
+      await srcService.exportBackupPackage({ targetPath: zipPath, rendererPrefs: {} });
+
+      const destService = createBackupService({
+        getUserDataDir: () => destUser,
+        getNotesRoot: () => destNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => destStore.getDatabase(),
+        getLegacySnapshot: () => destStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const inspected = await destService.inspectBackupFile(zipPath);
+      expect(inspected.valid).toBe(true);
+
+      const restored = await destService.restoreBackupFile(zipPath);
+      expect(restored.ok).toBe(true);
+      expect(fs.readFileSync(path.join(destNotes, '..todo.md'), 'utf-8')).toBe('# Double-dot note');
+      expect(fs.readFileSync(path.join(destNotes, 'normal.md'), 'utf-8')).toBe('# Normal note');
+      expect(fs.readFileSync(nestedMetaPath, 'utf-8')).toBe('{"nested":true}');
+    } finally {
+      srcStore.close();
+      destStore.close();
+    }
+  });
 });

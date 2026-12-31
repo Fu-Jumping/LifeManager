@@ -1,9 +1,11 @@
 // @vitest-environment node
+import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createZipBuffer,
   DEFAULT_MAX_ZIP_ENTRIES,
@@ -447,6 +449,41 @@ describe('zipArchive', () => {
       expect(Math.abs(restoredStat.mtimeMs - fileMtime.getTime())).toBeLessThanOrEqual(2000);
       expect(Math.abs(restoredBufStat.mtimeMs - bufMtime.getTime())).toBeLessThanOrEqual(2000);
     } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects same-size in-place file mutation during streaming useStored fallback instead of writing a mismatched CRC32', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-zip-stored-crc-'));
+    const sourceFile = path.join(dir, 'incompressible.bin');
+    const zipPath = path.join(dir, 'archive.zip');
+    const originalBytes = crypto.randomBytes(4096);
+    await fs.writeFile(sourceFile, originalBytes);
+
+    const origCreateReadStream = fsSync.createReadStream.bind(fsSync);
+    let sourceReadCount = 0;
+    const readStreamSpy = vi
+      .spyOn(fsSync, 'createReadStream')
+      .mockImplementation((targetPath, options) => {
+        if (path.resolve(String(targetPath)) === path.resolve(sourceFile)) {
+          sourceReadCount += 1;
+          if (sourceReadCount === 2) {
+            const mutated = Buffer.from(originalBytes);
+            mutated[0] ^= 0xff;
+            fsSync.writeFileSync(sourceFile, mutated);
+          }
+        }
+        return origCreateReadStream(targetPath, options);
+      });
+
+    try {
+      await expect(
+        writeZipFileFromEntries(zipPath, [{ name: 'notes/incompressible.bin', filePath: sourceFile }]),
+      ).rejects.toThrow(/File content changed while archiving ZIP entry/);
+      expect(sourceReadCount).toBe(2);
+      expect(fsSync.existsSync(zipPath)).toBe(false);
+    } finally {
+      readStreamSpy.mockRestore();
       await fs.rm(dir, { recursive: true, force: true });
     }
   });

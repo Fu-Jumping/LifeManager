@@ -211,7 +211,7 @@ const resolveSafeSnapshotNotePath = (baseDir: string, relPosix: string): string 
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, ...segments);
   const relCheck = path.relative(resolvedBase, resolvedTarget);
-  if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+  if (!relCheck || relCheck === '..' || relCheck.startsWith(`..${path.sep}`) || path.isAbsolute(relCheck)) {
     throw new Error(`快照笔记路径超出目标目录范围：${relPosix}`);
   }
   return resolvedTarget;
@@ -1333,7 +1333,7 @@ export const createExternalSnapshotService = (
               const resolvedStop = path.resolve(notesRoot);
               while (cursor !== resolvedStop) {
                 const rel = path.relative(resolvedStop, cursor);
-                if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+                if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
                   break;
                 }
                 try {

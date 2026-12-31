@@ -255,4 +255,61 @@ describe('LM-002 notes symlink and junction security boundaries', () => {
     expect(() => resolvePathInRoot(path.join(danglingLink, 'child.md'), notesRoot)).toThrow();
     expect(() => resolvePathInRoot(danglingLink, notesRoot)).toThrow();
   });
+
+  it('blocks notes:import-folder self-import into parent directory and non-directory destination collisions', async () => {
+    const base = makeTempDir('lm-import-folder-self-');
+    const notesRoot = path.join(base, 'notes');
+    const projectsDir = path.join(notesRoot, 'Projects');
+    fs.mkdirSync(projectsDir, { recursive: true });
+    fs.writeFileSync(path.join(projectsDir, 'plan.md'), '# Original Plan', 'utf-8');
+
+    // Also prepare a regular file collision at destination and a valid external merge folder
+    const collidingFile = path.join(notesRoot, 'report.md');
+    fs.writeFileSync(collidingFile, '# Existing File', 'utf-8');
+    const externalCollidingDir = path.join(base, 'report.md');
+    fs.mkdirSync(externalCollidingDir, { recursive: true });
+    fs.writeFileSync(path.join(externalCollidingDir, 'inner.md'), '# Inner', 'utf-8');
+
+    const externalMergeDir = path.join(base, 'Shared');
+    fs.mkdirSync(externalMergeDir, { recursive: true });
+    fs.writeFileSync(path.join(externalMergeDir, 'incoming.md'), '# Incoming', 'utf-8');
+    fs.mkdirSync(path.join(notesRoot, 'Shared'), { recursive: true });
+    fs.writeFileSync(path.join(notesRoot, 'Shared', 'existing.md'), '# Existing', 'utf-8');
+
+    process.env.LM_NOTES_ROOT = notesRoot;
+    const { setupNotesHandlers } = await import('./notes');
+    setupNotesHandlers();
+    const event = await createTrustedMainEvent();
+    const importHandler = handlers.get('notes:import-folder')!;
+
+    // Importing notesRoot/Projects into notesRoot (explicit or default) resolves importRootDest === sourceDir
+    const explicitSelfRes = (await importHandler(event, projectsDir, notesRoot)) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(explicitSelfRes).toMatchObject({ success: false, code: 'INVALID_MOVE_TARGET' });
+
+    const defaultSelfRes = (await importHandler(event, projectsDir)) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(defaultSelfRes).toMatchObject({ success: false, code: 'INVALID_MOVE_TARGET' });
+    expect(fs.readdirSync(projectsDir)).toEqual(['plan.md']);
+
+    // Importing a folder whose destination collides with an existing regular file fails cleanly
+    const fileCollisionRes = (await importHandler(event, externalCollidingDir, notesRoot)) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(fileCollisionRes).toMatchObject({ success: false, code: 'TARGET_ALREADY_EXISTS' });
+    expect(fs.readFileSync(collidingFile, 'utf-8')).toBe('# Existing File');
+
+    // Legitimate external folder merge into an existing same-name directory still succeeds
+    const validMergeRes = (await importHandler(event, externalMergeDir, notesRoot)) as {
+      success: boolean;
+      importedCount?: number;
+    };
+    expect(validMergeRes).toMatchObject({ success: true, importedCount: 1 });
+    expect(fs.readdirSync(path.join(notesRoot, 'Shared')).sort()).toEqual(['existing.md', 'incoming.md']);
+  });
 });
