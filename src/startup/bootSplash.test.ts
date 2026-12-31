@@ -195,4 +195,91 @@ describe('native boot splash', () => {
       vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })));
     });
   });
+
+  it('does not stamp stale __lmRawDbSnapshotError when __lmRawDbSnapshotPromise was already cleared before rejection', async () => {
+    document.body.innerHTML = '<div id="lm-boot-splash"></div><div id="root"></div>';
+    let rejectBoot!: (err: Error) => void;
+    const rawPromise = new Promise<unknown>((_, reject) => {
+      rejectBoot = reject;
+    });
+
+    vi.stubGlobal('electronAPI', {
+      getStartupSnapshot: () => ({
+        theme: 'emerald',
+        colorMode: 'light',
+        colorScheme: 'light',
+        backgroundColor: '#FBF9F6',
+        showSplashScreen: true,
+      }),
+      dbRead: () => rawPromise,
+    });
+
+    const inlineScript = extractHeadInlineScript();
+    new Function(inlineScript)();
+
+    const win = window as unknown as {
+      __lmRawDbSnapshotPromise?: Promise<unknown>;
+      __lmRawDbSnapshotError?: unknown;
+      __lmMarkRendererMounted?: () => void;
+    };
+    win.__lmMarkRendererMounted?.();
+
+    const capturedBootPromise = win.__lmRawDbSnapshotPromise;
+    expect(capturedBootPromise).toBeDefined();
+
+    // Simulate invalidateRawDbSnapshot() clearing the boot promise before it rejects
+    delete win.__lmRawDbSnapshotPromise;
+    delete win.__lmRawDbSnapshotError;
+
+    rejectBoot(new Error('stale-boot-rejection'));
+    await capturedBootPromise;
+
+    expect(win.__lmRawDbSnapshotError).toBeUndefined();
+  });
+
+  it('mirrors live documentElement theme on deferred DOMContentLoaded and never overwrites renderer-set body attributes', () => {
+    const win = window as unknown as { __lmMarkRendererMounted?: () => void };
+    const originalBodyDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'body');
+    const deferredBody = document.createElement('body');
+    let bodyAvailable = false;
+
+    Object.defineProperty(document, 'body', {
+      configurable: true,
+      get: () => (bodyAvailable ? deferredBody : null),
+    });
+
+    try {
+      vi.stubGlobal('electronAPI', {
+        getStartupSnapshot: () => ({
+          theme: 'soil',
+          colorMode: 'dark',
+          colorScheme: 'dark',
+          backgroundColor: '#161513',
+          showSplashScreen: false,
+        }),
+      });
+
+      const inlineScript = extractHeadInlineScript();
+      new Function(inlineScript)();
+      win.__lmMarkRendererMounted?.();
+
+      // Simulate renderer module updating documentElement & body to light before DOMContentLoaded fires
+      bodyAvailable = true;
+      document.documentElement.setAttribute('data-color-mode', 'light');
+      document.documentElement.setAttribute('data-theme', 'emerald');
+      deferredBody.setAttribute('data-color-mode', 'light');
+      deferredBody.setAttribute('data-theme', 'emerald');
+
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+
+      expect(deferredBody.getAttribute('data-color-mode')).toBe('light');
+      expect(deferredBody.getAttribute('data-theme')).toBe('emerald');
+    } finally {
+      if (originalBodyDescriptor) {
+        Object.defineProperty(document, 'body', originalBodyDescriptor);
+      } else {
+        delete (document as unknown as { body?: unknown }).body;
+      }
+    }
+  });
 });

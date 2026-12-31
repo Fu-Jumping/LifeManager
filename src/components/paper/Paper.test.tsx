@@ -43,6 +43,8 @@ describe('Paper components', () => {
 
     expect(paperOverlays).toMatch(/body:has\(\.task-manager-page-root\) \.ant-message-notice-content:has\(> \.ant-message-error\)\s*\{[^}]*background:\s*var\(--lm-paper-danger-soft\)/);
     expect(paperOverlays).toMatch(/body:has\(\.task-manager-page-root\) \.ant-message-error,\s*body:has\(\.task-manager-page-root\) \.ant-message-error \.anticon\s*\{[^}]*color:\s*var\(--lm-paper-danger\)/);
+    expect(paperOverlays).toMatch(/html\[data-color-mode='dark'\] body:has\(\.task-manager-page-root\) \.ant-message-notice-content:has\(> \.ant-message-error\)\s*\{[^}]*background:\s*color-mix\(/);
+    expect(paperOverlays).toMatch(/html\[data-color-mode='dark'\] body:has\(\.task-manager-page-root\) \.ant-message-error,\s*html\[data-color-mode='dark'\] body:has\(\.task-manager-page-root\) \.ant-message-error \.anticon\s*\{[^}]*color:\s*var\(--lm-paper-danger-strong\)/);
   });
 
   it('exposes reading and workbench page landmarks without dropping caller content', () => {
@@ -460,5 +462,116 @@ describe('Paper components', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('yields Escape to equal-zIndex later modals and ignores repeated Escape key events', () => {
+    const onClose = vi.fn();
+    render(
+      <PaperModal open title="底层表单弹窗" onClose={onClose}>
+        内容
+      </PaperModal>,
+    );
+
+    // Equal zIndex=1000 later overlay (e.g. AntD modal.confirm) must take Escape priority
+    const topConfirmWrap = document.createElement('div');
+    topConfirmWrap.className = 'ant-modal-wrap';
+    topConfirmWrap.style.zIndex = '1000';
+    topConfirmWrap.innerHTML = '<div class="ant-modal">确认</div>';
+    document.body.appendChild(topConfirmWrap);
+
+    try {
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      expect(onClose).not.toHaveBeenCalled();
+
+      topConfirmWrap.remove();
+
+      // Held Escape key-repeat must not cascade-close
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27, repeat: true });
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Single Escape closes once no higher/equal later overlay remains
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      topConfirmWrap.remove();
+    }
+  });
+
+  it('captures and restores trigger focus for conditionally-mounted PaperModal under StrictMode', async () => {
+    const { act } = await import('@testing-library/react');
+    const { StrictMode, useState } = await import('react');
+
+    const ConditionalHarness = () => {
+      const [mounted, setMounted] = useState(false);
+      return (
+        <div>
+          <button type="button" data-testid="cond-trigger" onClick={() => setMounted(true)}>
+            打开条件弹窗
+          </button>
+          {mounted ? (
+            <PaperModal open title="条件挂载弹窗" onClose={() => setMounted(false)}>
+              <input data-testid="cond-input" aria-label="条件输入" />
+            </PaperModal>
+          ) : null}
+        </div>
+      );
+    };
+
+    render(
+      <StrictMode>
+        <ConditionalHarness />
+      </StrictMode>,
+    );
+
+    const trigger = screen.getByTestId('cond-trigger');
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const input = await screen.findByTestId('cond-input');
+    input.focus();
+    expect(document.activeElement).toBe(input);
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId('cond-input')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('dismisses PaperPopover on Escape without deadlocking an enclosing PaperModal and restores trigger focus', async () => {
+    const { act } = await import('@testing-library/react');
+    const onModalClose = vi.fn();
+
+    render(
+      <PaperModal open title="含气泡弹窗" onClose={onModalClose}>
+        <PaperPopover trigger="click" destroyOnHidden content={<div data-testid="popover-inner">气泡详情</div>}>
+          <button type="button" data-testid="popover-trigger">
+            打开气泡
+          </button>
+        </PaperPopover>
+      </PaperModal>,
+    );
+
+    const popTrigger = screen.getByTestId('popover-trigger');
+    popTrigger.focus();
+    fireEvent.click(popTrigger);
+    expect(await screen.findByTestId('popover-inner')).toBeInTheDocument();
+
+    // First Escape closes PaperPopover only (does not close PaperModal) and returns focus to trigger
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('popover-inner')).toBeNull();
+    expect(onModalClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(popTrigger);
+
+    // Second Escape closes the enclosing PaperModal cleanly
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27 });
+    expect(onModalClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -20,23 +20,27 @@
     }
     root.style.colorScheme = snapshot.colorScheme || colorMode;
 
-    const applyBodyTheme = () => {
+    const applyBodyTheme = (isDeferred) => {
       if (!document.body) return;
-      if (themeAttr) {
-        document.body.setAttribute('data-theme', themeAttr);
+      if (isDeferred && document.body.hasAttribute('data-color-mode')) return;
+      const liveColorMode = root.getAttribute('data-color-mode') || colorMode;
+      const liveTheme = root.getAttribute('data-theme') || themeAttr;
+      if (liveTheme) {
+        document.body.setAttribute('data-theme', liveTheme);
       }
-      document.body.setAttribute('data-color-mode', colorMode);
-      document.body.classList.toggle('lm-focus-floating-dark', isFocusFloatingView && colorMode === 'dark');
-      if (snapshot.backgroundColor) {
-        document.body.style.backgroundColor = snapshot.backgroundColor;
+      document.body.setAttribute('data-color-mode', liveColorMode);
+      document.body.classList.toggle('lm-focus-floating-dark', isFocusFloatingView && liveColorMode === 'dark');
+      const liveBackground = root.style.backgroundColor || snapshot.backgroundColor;
+      if (liveBackground) {
+        document.body.style.backgroundColor = liveBackground;
       }
-      document.body.style.colorScheme = snapshot.colorScheme || colorMode;
+      document.body.style.colorScheme = root.style.colorScheme || snapshot.colorScheme || liveColorMode;
     };
 
     if (document.body) {
-      applyBodyTheme();
+      applyBodyTheme(false);
     } else {
-      document.addEventListener('DOMContentLoaded', applyBodyTheme, { once: true });
+      document.addEventListener('DOMContentLoaded', () => applyBodyTheme(true), { once: true });
     }
   };
 
@@ -296,11 +300,13 @@
 
   if (!isStandaloneRendererEntry && typeof window.electronAPI?.dbRead === 'function') {
     window.__lmRawDbSnapshotError = undefined;
-    window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead().catch((err) => {
-      window.__lmRawDbSnapshotError = err !== undefined
-        ? err
-        : new Error('Failed to read database snapshot during boot');
+    const bootPromise = (window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead().catch((err) => {
+      if (window.__lmRawDbSnapshotPromise === bootPromise) {
+        window.__lmRawDbSnapshotError = err !== undefined
+          ? err
+          : new Error('Failed to read database snapshot during boot');
+      }
       return undefined;
-    });
+    }));
   }
 })();

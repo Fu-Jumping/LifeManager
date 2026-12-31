@@ -408,7 +408,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [clockTick, setClockTick] = useState<number>(0);
 
   const transitionTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
   const appearanceSeqRef = useRef(0);
+  const appearanceCancelSeqRef = useRef(0);
   const appearancePersistTimerRef = useRef<number | null>(null);
   const pendingAppearancePatchRef = useRef<Partial<AppSettings['interface']>>({});
   const pendingGeneralThemeRef = useRef<AppSettings['general']['theme'] | undefined>(undefined);
@@ -459,6 +461,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const flushAppearancePersistRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
+    mountedRef.current = true;
     const flushOnExit = () => {
       if (appearancePersistTimerRef.current !== null) {
         window.clearTimeout(appearancePersistTimerRef.current);
@@ -473,6 +476,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     window.addEventListener('pagehide', flushOnExit);
     return () => {
+      mountedRef.current = false;
       window.removeEventListener('pagehide', flushOnExit);
       if (transitionTimerRef.current !== null) {
         window.clearTimeout(transitionTimerRef.current);
@@ -666,6 +670,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
     const seq = appearanceSeqRef.current;
+    const cancelSeq = appearanceCancelSeqRef.current;
     pendingAppearancePatchRef.current = {};
     pendingGeneralThemeRef.current = undefined;
     appearancePersistInFlightRef.current = true;
@@ -675,7 +680,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...(Object.keys(patch).length > 0 ? { interface: patch } : {}),
         ...(generalThemePatch !== undefined ? { general: { theme: generalThemePatch } } : {}),
       });
-      if (seq === appearanceSeqRef.current) {
+      if (cancelSeq === appearanceCancelSeqRef.current) {
         lastPersistedSnapshotRef.current = {
           colorModePref: patch.colorModePref ?? lastPersistedSnapshotRef.current.colorModePref,
           themeAccent: isResolvedThemeMode(patch.themeAccent)
@@ -686,11 +691,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
     } catch (error) {
-      if (seq === appearanceSeqRef.current) {
+      if (mountedRef.current && seq === appearanceSeqRef.current) {
         if (isExternalAgentWriteBlocked()) {
           try {
             const persisted = await readSettingsSnapshot();
-            if (persisted && seq === appearanceSeqRef.current) {
+            if (mountedRef.current && persisted && seq === appearanceSeqRef.current) {
               syncFromSettings(persisted);
             }
           } catch {
@@ -714,7 +719,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } finally {
       appearancePersistInFlightRef.current = false;
       if (
-        (Object.keys(pendingAppearancePatchRef.current).length > 0 || pendingGeneralThemeRef.current !== undefined)
+        mountedRef.current
+        && (Object.keys(pendingAppearancePatchRef.current).length > 0 || pendingGeneralThemeRef.current !== undefined)
         && appearancePersistTimerRef.current === null
       ) {
         void flushAppearancePersist();
@@ -750,6 +756,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cancelPendingAppearancePersist = useCallback(
     (keys: Array<keyof AppSettings['interface']>, clearGeneralTheme = false) => {
       appearanceSeqRef.current += 1;
+      appearanceCancelSeqRef.current += 1;
       const nextPatch = { ...pendingAppearancePatchRef.current };
       for (const key of keys) {
         delete nextPatch[key];

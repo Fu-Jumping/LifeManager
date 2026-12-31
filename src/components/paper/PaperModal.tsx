@@ -134,7 +134,11 @@ const isHigherPriorityOverlayVisible = (ownModalWrap: Element | null, ownZIndex:
     if (isLeavingOrNonInteractivePopup(overlay)) {
       continue;
     }
-    if (isOverlayElementVisible(overlay)) {
+    if (!isOverlayElementVisible(overlay)) {
+      continue;
+    }
+    const candidateZ = parseElementZIndex(overlay);
+    if (candidateZ === null || candidateZ >= ownZIndex) {
       return true;
     }
   }
@@ -155,7 +159,15 @@ const isHigherPriorityOverlayVisible = (ownModalWrap: Element | null, ownZIndex:
       continue;
     }
     const candidateZ = parseElementZIndex(overlay);
-    if (candidateZ !== null && candidateZ > ownZIndex) {
+    const resolvedCandidateZ = candidateZ ?? 1000;
+    if (resolvedCandidateZ > ownZIndex) {
+      return true;
+    }
+    if (
+      resolvedCandidateZ === ownZIndex
+      && ownModalWrap
+      && Boolean(ownModalWrap.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ) {
       return true;
     }
   }
@@ -178,7 +190,7 @@ const getEffectiveEntryZIndex = (entry: PaperModalEscEntry): number => {
 };
 
 const handleWindowEscKeyDown = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || event.defaultPrevented) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) {
     return;
   }
   if (
@@ -364,6 +376,18 @@ const findFallbackFocusableElement = (closingShell: HTMLElement | null): HTMLEle
   return null;
 };
 
+const captureTriggerElement = (
+  shell: HTMLElement | null,
+  modalWrap: Element | null,
+): HTMLElement | null => {
+  if (typeof document === 'undefined') return null;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return null;
+  if (active === document.body || active === document.documentElement) return null;
+  if (shell?.contains(active) || modalWrap?.contains(active)) return null;
+  return active;
+};
+
 const restorePaperModalFocus = (
   trigger: HTMLElement | null,
   closingShell: HTMLElement | null,
@@ -543,6 +567,8 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const titleId = useId();
   const bodyScrollbar = useTransientScrollbar();
   const shellRef = useRef<HTMLElement | null>(null);
+  const lastShellRef = useRef<HTMLElement | null>(null);
+  const modalWrapRef = useRef<Element | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
@@ -554,7 +580,15 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const activeMutationObserverRef = useRef<MutationObserver | null>(null);
   const needsReobserveRef = useRef(false);
   const parentZIndex = useContext(PaperModalZIndexContext);
+  const isMountedRef = useRef(true);
+  const initialTriggerCapturedRef = useRef(false);
   const triggerElementRef = useRef<HTMLElement | null>(null);
+  if (!initialTriggerCapturedRef.current) {
+    initialTriggerCapturedRef.current = true;
+    if (open) {
+      triggerElementRef.current = captureTriggerElement(null, null);
+    }
+  }
   const prevOpenRef = useRef(false);
   const wasPresentedRef = useRef(open);
   const pendingFocusRestoreRef = useRef(false);
@@ -728,14 +762,11 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     prevOpenRef.current = open;
 
     if (open) {
-      if (!wasOpen && typeof document !== 'undefined') {
-        const active = document.activeElement;
-        triggerElementRef.current = active instanceof HTMLElement
-          && active !== document.body
-          && active !== document.documentElement
-          && !shellRef.current?.contains(active)
-          ? active
-          : null;
+      if (!wasOpen) {
+        const captured = captureTriggerElement(shellRef.current, modalWrapRef.current);
+        if (captured || !triggerElementRef.current) {
+          triggerElementRef.current = captured;
+        }
       }
       pendingFocusRestoreRef.current = false;
       isClosingRef.current = false;
@@ -752,8 +783,12 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     pendingFocusRestoreRef.current = true;
 
     const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
-    const focusInsideShell = Boolean(activeElement instanceof HTMLElement && shellRef.current?.contains(activeElement));
-    if (focusInsideShell && activeElement instanceof HTMLElement) {
+    const activeModalWrap = shellRef.current?.closest('.ant-modal-wrap') ?? modalWrapRef.current;
+    const focusInsideModal = Boolean(
+      activeElement instanceof HTMLElement
+      && (shellRef.current?.contains(activeElement) || activeModalWrap?.contains(activeElement)),
+    );
+    if (focusInsideModal && activeElement instanceof HTMLElement) {
       activeElement.blur();
     }
 
@@ -821,6 +856,10 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
   const setShellRef = useCallback((node: HTMLElement | null) => {
     shellRef.current = node;
+    if (node) {
+      lastShellRef.current = node;
+      modalWrapRef.current = node.closest('.ant-modal-wrap');
+    }
     if (node && open && isPresented) {
       const dialog = node.closest('[role="dialog"]');
       if (!dialog) return;
@@ -990,34 +1029,39 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     if (!pendingFocusRestoreRef.current) return;
 
     const trigger = triggerElementRef.current;
-    const shell = shellRef.current;
+    const shell = shellRef.current ?? lastShellRef.current;
     pendingFocusRestoreRef.current = false;
     triggerElementRef.current = null;
 
     if (typeof document === 'undefined') return;
-    const modalWrap = shell?.closest('.ant-modal-wrap') ?? null;
+    const modalWrap = shell?.closest('.ant-modal-wrap') ?? modalWrapRef.current;
     restorePaperModalFocus(trigger, shell, modalWrap);
   }, [isPresented, open]);
 
-  useEffect(() => () => {
-    isClosingRef.current = false;
-    clearCloseTimer();
-    clearCloseMotionStyle();
-    clearMeasureFrame();
-    clearHeightTransitionReadyTimer();
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      isClosingRef.current = false;
+      clearCloseTimer();
+      clearCloseMotionStyle();
+      clearMeasureFrame();
+      clearHeightTransitionReadyTimer();
 
-    const shouldRestore = pendingFocusRestoreRef.current || prevOpenRef.current;
-    const trigger = triggerElementRef.current;
-    const shell = shellRef.current;
-    const modalWrap = shell?.closest('.ant-modal-wrap') ?? null;
-    pendingFocusRestoreRef.current = false;
-    triggerElementRef.current = null;
+      const shouldRestore = pendingFocusRestoreRef.current || prevOpenRef.current;
+      const trigger = triggerElementRef.current;
+      const shell = shellRef.current ?? lastShellRef.current;
+      const modalWrap = shell?.closest('.ant-modal-wrap') ?? modalWrapRef.current;
 
-    if (shouldRestore && typeof document !== 'undefined') {
-      queueMicrotask(() => {
-        restorePaperModalFocus(trigger, shell, modalWrap);
-      });
-    }
+      if (shouldRestore && typeof document !== 'undefined') {
+        queueMicrotask(() => {
+          if (isMountedRef.current) return;
+          pendingFocusRestoreRef.current = false;
+          triggerElementRef.current = null;
+          restorePaperModalFocus(trigger, shell, modalWrap);
+        });
+      }
+    };
   }, [clearCloseMotionStyle, clearCloseTimer, clearHeightTransitionReadyTimer, clearMeasureFrame]);
 
   const shellStyle: PaperModalShellStyle | undefined = shellHeight !== 'fixed' && measuredHeight

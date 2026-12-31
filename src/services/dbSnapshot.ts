@@ -135,11 +135,11 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
   const initialInlineError = readInlineRawDbSnapshotError();
 
   if (initialInlineError !== undefined) {
+    clearInlineRawDbSnapshotError(initialInlineError);
     if (inlinePromise) {
       clearInlineRawDbSnapshotPromise(inlinePromise);
+      throw initialInlineError;
     }
-    clearInlineRawDbSnapshotError(initialInlineError);
-    throw initialInlineError;
   }
 
   const snapshotPromise = Promise.resolve(

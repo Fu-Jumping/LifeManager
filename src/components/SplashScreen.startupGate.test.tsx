@@ -204,4 +204,48 @@ describe('SplashScreen startup readiness gate', () => {
     render(<SplashScreen onFinish={vi.fn()} />);
     expect(screen.getByText(/种一棵树最好的时间是十年前，其次是现在。/)).toBeInTheDocument();
   });
+
+  it('exposes dialog overlay semantics, marks decorative artwork hidden, and intercepts Escape in capture phase without firing on repeat or IME composition', async () => {
+    const { hasVisibleOverlay } = await import('../utils/overlayVisibility');
+    const onFinish = vi.fn();
+    const bubbleEscSpy = vi.fn();
+    window.addEventListener('keydown', bubbleEscSpy);
+
+    try {
+      render(<SplashScreen onFinish={onFinish} />);
+
+      const splash = screen.getByTestId('lm-splash-screen');
+      expect(splash).toHaveAttribute('role', 'dialog');
+      expect(splash).toHaveAttribute('aria-modal', 'true');
+      expect(hasVisibleOverlay()).toBe(true);
+
+      const treeSvg = splash.querySelector('.lm-splash-screen__tree-svg');
+      expect(treeSvg).toHaveAttribute('aria-hidden', 'true');
+      const logoImg = splash.querySelector('img');
+      expect(logoImg).toHaveAttribute('alt', '');
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Repeat and IME Escape must not skip splash
+      act(() => {
+        fireEvent.keyDown(window, { key: 'Escape', repeat: true });
+        fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+      });
+      expect(splash).not.toHaveClass('lm-splash-screen--skip-exiting');
+
+      // Normal Escape skips splash and stops propagation before bubble listeners
+      bubbleEscSpy.mockClear();
+      act(() => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+      expect(bubbleEscSpy).not.toHaveBeenCalled();
+      expect(splash).toHaveClass('lm-splash-screen--skip-exiting');
+      expect(splash).toHaveAttribute('aria-hidden', 'true');
+      expect(hasVisibleOverlay()).toBe(false);
+    } finally {
+      window.removeEventListener('keydown', bubbleEscSpy);
+    }
+  });
 });

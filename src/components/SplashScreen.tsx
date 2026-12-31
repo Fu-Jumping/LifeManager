@@ -6,6 +6,7 @@ import { APP_BRAND_NAME } from '../shared/brand';
 import { markStartupTrace } from '../services/startupTrace';
 import { releaseBootSplash } from '../startup/bootSplashBridge';
 import { getStartupReadiness } from '../startup/startupReadiness';
+import { isImeComposingEvent } from '../utils/interactionGuards';
 import './SplashScreen.css';
 
 const appIconUrl = './logo-128.webp';
@@ -83,12 +84,23 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     triggerSkipRef.current = requestSkip;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (
+        event.key !== 'Escape'
+        || finished
+        || exitTimer !== undefined
+        || event.repeat
+        || event.defaultPrevented
+        || isImeComposingEvent(event)
+      ) {
+        return;
+      }
       event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
       requestSkip();
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
 
     const minTimer = window.setTimeout(() => {
       minReached = true;
@@ -120,7 +132,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     return () => {
       finished = true;
       triggerSkipRef.current = () => undefined;
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
       window.clearTimeout(minTimer);
       window.clearTimeout(maxTimer);
       if (exitTimer !== undefined) {
@@ -141,12 +153,18 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
 
   const splashNode = (
     <div
+      role="dialog"
+      aria-modal={!isExiting || undefined}
+      aria-hidden={isExiting || undefined}
+      aria-label={`${APP_BRAND_NAME} 启动画面`}
       data-testid="lm-splash-screen"
       className={`lm-splash-screen${exitClassName}`}
       onClick={handleRequestSkip}
     >
       <div className="lm-splash-screen__tree-stage">
         <svg
+          aria-hidden="true"
+          focusable="false"
           width="200"
           height="200"
           viewBox="0 0 200 200"
@@ -236,7 +254,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               width={48}
               height={48}
               style={{ borderRadius: 12, boxShadow: 'var(--lm-paper-shadow-card)' }}
-              alt="Logo"
+              alt=""
             />
             <Text style={{ fontSize: 24, fontWeight: 600, color: 'var(--lm-paper-text)', letterSpacing: '1px' }}>
               {APP_BRAND_NAME}

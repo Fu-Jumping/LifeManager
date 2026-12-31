@@ -91,8 +91,10 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   const [pairing, setPairing] = React.useState<FocusLockExtensionPairingInfo | null>(null);
   const [showToken, setShowToken] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
+  const [rotatingToken, setRotatingToken] = React.useState(false);
   const [earlyExitLogs, setEarlyExitLogs] = React.useState<FocusLockEarlyExitEntry[]>([]);
   const mountedRef = React.useRef(true);
+  const rotatingTokenRef = React.useRef(false);
   const latestLiveExtStatusRef = React.useRef<FocusLockExtensionStatus | null>(null);
   const lastLockActiveRef = React.useRef(false);
 
@@ -334,6 +336,9 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   };
 
   const handleRotateToken = async () => {
+    if (rotatingTokenRef.current) return;
+    rotatingTokenRef.current = true;
+    setRotatingToken(true);
     try {
       const next = await window.electronAPI?.focusLockRotateExtensionToken?.();
       if (next && mountedRef.current) {
@@ -343,6 +348,11 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
     } catch {
       if (mountedRef.current) {
         setFeedback('重置配对码失败，请重试。');
+      }
+    } finally {
+      rotatingTokenRef.current = false;
+      if (mountedRef.current) {
+        setRotatingToken(false);
       }
     }
   };
@@ -542,7 +552,12 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
             data-testid="focus-lock-app-input"
             onChange={(event) => setAppInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              if (
+                event.key === 'Enter'
+                && !event.nativeEvent.isComposing
+                && event.nativeEvent.keyCode !== 229
+                && event.keyCode !== 229
+              ) {
                 event.preventDefault();
                 addAppRule(appInput);
               }
@@ -642,7 +657,12 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
             data-testid="focus-lock-site-input"
             onChange={(event) => setSiteInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              if (
+                event.key === 'Enter'
+                && !event.nativeEvent.isComposing
+                && event.nativeEvent.keyCode !== 229
+                && event.keyCode !== 229
+              ) {
                 event.preventDefault();
                 addSiteRule(siteInput);
               }
@@ -701,7 +721,12 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
               data-testid="focus-lock-exception-input"
               onChange={(event) => setExceptionInput(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                if (
+                  event.key === 'Enter'
+                  && !event.nativeEvent.isComposing
+                  && event.nativeEvent.keyCode !== 229
+                  && event.keyCode !== 229
+                ) {
                   event.preventDefault();
                   addExceptionRule(exceptionInput);
                 }
@@ -781,6 +806,8 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
               mode="outlined"
               size="sm"
               icon="refresh"
+              loading={rotatingToken}
+              disabled={rotatingToken}
               data-testid="focus-lock-rotate-token-btn"
               onClick={() => void handleRotateToken()}
             >

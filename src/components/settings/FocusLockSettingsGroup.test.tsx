@@ -354,4 +354,62 @@ describe('FocusLockSettingsGroup', () => {
       }
     }
   });
+
+  it('guards handleRotateToken against concurrent double-clicks while rotation is in-flight', async () => {
+    let resolveRotate!: (info: import('../../shared/focusLockTypes').FocusLockExtensionPairingInfo) => void;
+    const rotateMock = vi.fn(
+      () => new Promise<import('../../shared/focusLockTypes').FocusLockExtensionPairingInfo>((resolve) => {
+        resolveRotate = resolve;
+      }),
+    );
+
+    (window as { electronAPI?: unknown }).electronAPI = {
+      focusLockGetExtensionPairing: vi.fn(async () => ({
+        token: 'LM-PAIR-OLD',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          bridgePort: 47831,
+        },
+      })),
+      focusLockRotateExtensionToken: rotateMock,
+    };
+
+    render(
+      <FocusLockSettingsGroup
+        settings={buildSettings()}
+        search={alwaysMatchSearch}
+        onCommit={vi.fn()}
+      />,
+    );
+
+    const rotateBtn = await screen.findByTestId('focus-lock-rotate-token-btn');
+    fireEvent.click(rotateBtn);
+    fireEvent.click(rotateBtn);
+    expect(rotateMock).toHaveBeenCalledTimes(1);
+    expect(rotateBtn).toBeDisabled();
+
+    await act(async () => {
+      resolveRotate({
+        token: 'LM-PAIR-NEW',
+        port: 47831,
+        preferredPorts: [47831],
+        connected: false,
+        extensionStatus: {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          bridgePort: 47831,
+        },
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(rotateBtn).not.toBeDisabled();
+      expect(screen.getByTestId('focus-lock-feedback')).toHaveTextContent('已重置配对码');
+    });
+  });
 });

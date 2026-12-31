@@ -219,6 +219,7 @@ describe('startupPreload', () => {
       const cancel2 = scheduleStartupPreload(task2, { priority: 'background', delayMs: 200 });
       vi.advanceTimersByTime(200);
       expect(ricMock).toHaveBeenCalledTimes(1);
+      expect(ricMock).toHaveBeenCalledWith(expect.any(Function), { timeout: 1 });
 
       // Cancelling after timer fires cancels the pending idle callback
       cancel2();

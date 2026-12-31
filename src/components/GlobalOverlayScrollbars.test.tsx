@@ -406,4 +406,63 @@ describe('GlobalOverlayScrollbars', () => {
     });
     expect(trackY).not.toHaveClass('is-dragging');
   });
+
+  it('clears hovered state on window blur and hidden visibility so hovered/dragged tracks auto-hide, and tolerates setPointerCapture errors', () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }} />
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    const thumbY = getByTestId('overlay-scrollbar-thumb-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 100 });
+    Object.defineProperty(thumbY, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn(() => {
+        throw new DOMException('NotFoundError');
+      }),
+    });
+
+    // Hover track + drag thumb (even if setPointerCapture throws), then Alt-Tab (window blur)
+    act(() => {
+      fireEvent.scroll(scroller);
+      fireEvent.pointerEnter(trackY);
+      fireEvent.pointerDown(thumbY, { pointerId: 7, clientY: 30 });
+    });
+    expect(trackY).toHaveClass('is-visible');
+    expect(trackY).toHaveClass('is-dragging');
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-dragging');
+    expect(trackY).not.toHaveClass('is-visible');
+
+    // Hover track only, then document becomes hidden -> must clear hover and auto-hide
+    const origVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    try {
+      act(() => {
+        fireEvent.scroll(scroller);
+        fireEvent.pointerEnter(trackY);
+      });
+      expect(trackY).toHaveClass('is-visible');
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+      });
+      expect(trackY).not.toHaveClass('is-visible');
+    } finally {
+      if (origVisibility) {
+        Object.defineProperty(document, 'visibilityState', origVisibility);
+      } else {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      }
+    }
+  });
 });

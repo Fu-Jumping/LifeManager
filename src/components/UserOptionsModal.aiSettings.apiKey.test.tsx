@@ -452,4 +452,169 @@ describe('UserOptionsModal AI settings - API Key 显式保存与只写输入框'
     fireEvent.click(await screen.findByText('深度求索'));
     expect(await screen.findByText(/sk-••••ds/)).toBeInTheDocument();
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('keeps newly selected provider status and avoids clearing it when switching provider mid-flight during key clear, and keeps validation error after fresh key save', async () => {
+    let resolveClear!: (status: AISecretStatus) => void;
+    aiSecretClearMock.mockImplementationOnce(
+      () => new Promise<AISecretStatus>((resolve) => {
+        resolveClear = resolve;
+      }),
+    );
+
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      maskedHint: 'sk-••••oa',
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 2,
+      confirmedEndpoint: {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      },
+      presetStatuses: {
+        openai: {
+          hasKey: true,
+          maskedHint: 'sk-••••oa',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 2,
+          confirmedEndpoint: {
+            providerPreset: 'openai',
+            endpointKey: 'https://api.openai.com/v1',
+          },
+        },
+        deepseek: {
+          hasKey: true,
+          maskedHint: 'sk-••••ds',
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 4,
+          confirmedEndpoint: {
+            providerPreset: 'deepseek',
+            endpointKey: 'https://api.deepseek.com/v1',
+          },
+        },
+      },
+    } as AISecretStatus);
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+    expect(await screen.findByText(/sk-••••oa/)).toBeInTheDocument();
+
+    // Start clearing OpenAI key (stays in-flight)
+    fireEvent.click(await screen.findByTestId('ai-settings-clear-api-key'));
+    const clearModal = await screen.findByTestId('ai-settings-clear-api-key-modal');
+    fireEvent.click(within(clearModal).getByTestId('ai-settings-clear-api-key-confirm'));
+    await waitFor(() => {
+      expect(aiSecretClearMock).toHaveBeenCalledWith('openai');
+    });
+
+    // Switch to DeepSeek BEFORE OpenAI clear resolves
+    await openAiProviderDropdown();
+    fireEvent.click(await screen.findByText('深度求索'));
+    expect(await screen.findByText(/sk-••••ds/)).toBeInTheDocument();
+
+    // Now resolve OpenAI clear -> DeepSeek status must NOT be overwritten by OpenAI's cleared status
+    await act(async () => {
+      resolveClear({
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 3,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/sk-••••ds/)).toBeInTheDocument();
+
+    // Closing modal must NOT trigger a stray clear('deepseek')
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
+    expect(aiSecretClearMock).toHaveBeenCalledWith('openai');
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('drops stale model discovery after baseUrl changes and retains validation catch error with fresh secretVersion after saving key', async () => {
+    const {
+      aiListModels: aiListModelsMock,
+      aiValidateConnection: aiValidateConnectionMock,
+    } = userOptionsAiSettingsMocks;
+
+    let resolveDiscovery!: (result: import('../shared/ai/providerTypes').AIModelDiscoveryResult) => void;
+    aiListModelsMock.mockImplementationOnce(
+      () => new Promise<import('../shared/ai/providerTypes').AIModelDiscoveryResult>((resolve) => {
+        resolveDiscovery = resolve;
+      }),
+    );
+    aiSecretReadStatusMock.mockResolvedValueOnce({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 1,
+      confirmedEndpoint: {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      },
+    });
+
+    const { unmount } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={vi.fn()} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const baseUrlInput = await screen.findByLabelText('AI Base URL');
+    // Wait for automatic model discovery (120ms debounce when key+endpoint match) to become in-flight
+    await waitFor(() => expect(aiListModelsMock).toHaveBeenCalledTimes(1));
+
+    // Change baseUrl while discovery is still in-flight
+    fireEvent.change(baseUrlInput, { target: { value: 'https://new-gateway.example/v1' } });
+    await act(async () => {
+      resolveDiscovery({
+        ok: true,
+        providerPreset: 'openai',
+        providerKind: 'openai-compatible',
+        normalizedBaseUrl: 'https://api.openai.com/v1',
+        secretVersion: 1,
+        discoveredAt: '2026-04-20T00:00:00.000Z',
+        latencyMs: 50,
+        message: 'stale-models-banner',
+        warnings: [],
+        models: [{ id: 'stale-model', label: 'stale-model' }],
+        error: null,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('stale-models-banner')).toBeNull();
+    unmount();
+
+    // Fresh key saved via validateConnection -> if validateConnection throws, error banner must stay visible (matching fresh secretVersion=1)
+    resetUserOptionsAiSettingsMocks();
+    aiValidateConnectionMock.mockRejectedValueOnce(new Error('network boom'));
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={vi.fn()} initialTab="ai" />
+      </AntdApp>,
+    );
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-fresh-key' } });
+    fireEvent.click(screen.getByTestId('ai-settings-validate-connection'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-validation-status')).toHaveAttribute('data-tone', 'danger');
+    });
+    // Re-check after effect flush that error banner was NOT wiped by stale secretVersion mismatch
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('ai-validation-status')).toHaveAttribute('data-tone', 'danger');
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

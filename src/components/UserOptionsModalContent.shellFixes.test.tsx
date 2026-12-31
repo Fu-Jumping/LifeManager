@@ -467,4 +467,99 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       );
     });
   });
+
+  it('reuses a single Audio instance for sound preview and cleans it up on unmount, drops stale schedule overlap warnings, and revokes export Blob URL on click error', async () => {
+    const audioInstances: Array<{
+      pause: ReturnType<typeof vi.fn>;
+      play: ReturnType<typeof vi.fn>;
+      load: ReturnType<typeof vi.fn>;
+      removeAttribute: ReturnType<typeof vi.fn>;
+      volume: number;
+      currentTime: number;
+    }> = [];
+    const OriginalAudio = globalThis.Audio;
+    const MockAudio = vi.fn(function MockAudioCtor() {
+      const inst = {
+        pause: vi.fn(),
+        play: vi.fn(() => Promise.resolve()),
+        load: vi.fn(),
+        removeAttribute: vi.fn(),
+        volume: 1,
+        currentTime: 0,
+      };
+      audioInstances.push(inst);
+      return inst;
+    });
+    Object.defineProperty(globalThis, 'Audio', { configurable: true, value: MockAudio });
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURLMock = vi.fn(() => 'blob:mock-export');
+    const revokeObjectURLMock = vi.fn();
+    URL.createObjectURL = createObjectURLMock;
+    URL.revokeObjectURL = revokeObjectURLMock;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(() => {
+      throw new Error('click failed');
+    });
+
+    try {
+      const { unmount } = render(
+        <AntdApp>
+          <UserOptionsModalContent visible onClose={() => undefined} initialTab="profile" />
+        </AntdApp>,
+      );
+
+      // 1) Sound preview reuses one Audio instance across rapid clicks and releases on unmount
+      const previewBtn = await screen.findByRole('button', { name: '试听' });
+      fireEvent.click(previewBtn);
+      fireEvent.click(previewBtn);
+      expect(audioInstances).toHaveLength(1);
+      expect(audioInstances[0].pause).toHaveBeenCalledTimes(1);
+      expect(audioInstances[0].play).toHaveBeenCalledTimes(2);
+
+      // 2) Stale startOfWeek semester overlap check dropped when user toggles rapidly back
+      let resolveFirstDb!: (value: unknown) => void;
+      const baseDb = await getDBMock();
+      getDBMock
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          resolveFirstDb = resolve;
+        }))
+        .mockResolvedValueOnce({ ...baseDb, semesters: [] });
+
+      const sundayTab = screen.getByRole('tab', { name: '周日' });
+      const mondayTab = screen.getByRole('tab', { name: '周一' });
+      fireEvent.click(sundayTab);
+      fireEvent.click(mondayTab);
+
+      await act(async () => {
+        resolveFirstDb({
+          ...baseDb,
+          semesters: [
+            { id: 's1', name: '春季学期', startDate: '2026-03-01', totalWeeks: 4 },
+            { id: 's2', name: '重叠学期', startDate: '2026-03-10', totalWeeks: 4 },
+          ],
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.queryByText(/日期区间出现重叠/)).toBeNull();
+
+      // 3) Legacy JSON export revokes Blob URL in finally even if anchor click throws
+      const exportBtn = screen.getByRole('button', { name: /导出完整备份/ });
+      fireEvent.click(exportBtn);
+      await waitFor(() => {
+        expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:mock-export');
+      });
+
+      unmount();
+      expect(audioInstances[0].pause).toHaveBeenCalledTimes(2);
+      expect(audioInstances[0].removeAttribute).toHaveBeenCalledWith('src');
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      Object.defineProperty(globalThis, 'Audio', { configurable: true, value: OriginalAudio });
+    }
+  });
 });

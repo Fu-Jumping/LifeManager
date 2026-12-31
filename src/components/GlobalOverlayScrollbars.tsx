@@ -436,7 +436,11 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     axis.dragScrollSize = axisName === 'y' ? target.scrollHeight : target.scrollWidth;
     clearAxisTimer(axis);
     track?.classList.add('is-visible', 'is-dragging');
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // ignore setPointerCapture errors on synthetic or detached targets
+    }
   }, [clearAxisState, getAxisElements]);
 
   const handleThumbPointerMove = useCallback((key: AxisKey) => (
@@ -648,14 +652,25 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       }
     };
 
-    const handleWindowBlur = () => {
+    const releaseActiveInteraction = () => {
       for (const key of ALL_AXIS_KEYS) {
         const { axis, track } = getAxisElements(key);
-        if (axis.isDragging) {
+        if (axis.isDragging || axis.isHovered) {
           axis.isDragging = false;
+          axis.isHovered = false;
           track?.classList.remove('is-dragging');
           scheduleHide(key);
         }
+      }
+    };
+
+    const handleWindowBlur = () => {
+      releaseActiveInteraction();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        releaseActiveInteraction();
       }
     };
 
@@ -692,6 +707,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     document.addEventListener('transitionend', handleTransitionOrAnimationEnd, { capture: true, passive: true });
     document.addEventListener('animationend', handleTransitionOrAnimationEnd, { capture: true, passive: true });
     document.documentElement.addEventListener('pointerleave', handlePointerLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('resize', handleResize);
     window.addEventListener('blur', handleWindowBlur);
 
@@ -706,6 +722,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       document.removeEventListener('transitionend', handleTransitionOrAnimationEnd, { capture: true });
       document.removeEventListener('animationend', handleTransitionOrAnimationEnd, { capture: true });
       document.documentElement.removeEventListener('pointerleave', handlePointerLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('blur', handleWindowBlur);
       if (rafRef.current !== null) {

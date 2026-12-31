@@ -642,4 +642,111 @@ describe('ThemeProvider startup theme bootstrap', () => {
       vi.useRealTimers();
     }
   });
+
+  it('retains persisted keys from an earlier succeeded batch when a subsequent queued batch fails, and skips rollback toast after unmount', async () => {
+    const { act, fireEvent } = await import('@testing-library/react');
+    const settingsCommands = await import('../commands/settings');
+    const { registerGlobalToastHandler } = await import('../services/globalToast');
+
+    let resolveFirstSave: (() => void) | null = null;
+    let rejectSecondSave: ((err: Error) => void) | null = null;
+    const saveSettingsSpy = vi.spyOn(settingsCommands, 'saveSettings')
+      .mockImplementationOnce(
+        () => new Promise<Awaited<ReturnType<typeof settingsCommands.saveSettings>>>((resolve) => {
+          resolveFirstSave = () => resolve({} as Awaited<ReturnType<typeof settingsCommands.saveSettings>>);
+        }),
+      )
+      .mockImplementationOnce(
+        () => new Promise<Awaited<ReturnType<typeof settingsCommands.saveSettings>>>((_, reject) => {
+          rejectSecondSave = reject;
+        }),
+      );
+
+    const toastSpy = vi.fn();
+    const unregisterToast = registerGlobalToastHandler(toastSpy);
+
+    const MultiBatchProbe = () => {
+      const { setAppearanceMode, setThemeAccent } = useTheme();
+      return (
+        <div>
+          <button type="button" data-testid="batch-mode-dark" onClick={() => void setAppearanceMode('dark')}>
+            dark
+          </button>
+          <button type="button" data-testid="batch-accent-soil" onClick={() => void setThemeAccent('soil')}>
+            soil
+          </button>
+        </div>
+      );
+    };
+
+    vi.useFakeTimers();
+    try {
+      const view = render(
+        <ThemeProvider>
+          <MultiBatchProbe />
+        </ThemeProvider>,
+      );
+
+      // Batch 1: colorModePref -> dark starts persisting
+      fireEvent.click(view.getByTestId('batch-mode-dark'));
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(saveSettingsSpy).toHaveBeenCalledTimes(1);
+
+      // While batch 1 is in-flight, queue batch 2 (themeAccent -> soil)
+      fireEvent.click(view.getByTestId('batch-accent-soil'));
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+      });
+
+      // Settle batch 1 (succeeded) -> triggers batch 2 immediately
+      await act(async () => {
+        resolveFirstSave?.();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(saveSettingsSpy).toHaveBeenCalledTimes(2);
+
+      // Fail batch 2 -> themeAccent rolls back to initial ('sky'), while already-persisted colorModePref stays 'dark'
+      await act(async () => {
+        rejectSecondSave?.(new Error('disk full'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+      expect(document.documentElement).toHaveAttribute('data-theme', 'sky');
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+
+      // Unmounting while a save is in-flight must not emit post-unmount rollback toasts
+      toastSpy.mockClear();
+      let rejectAfterUnmount: ((err: Error) => void) | null = null;
+      saveSettingsSpy.mockImplementationOnce(
+        () => new Promise<Awaited<ReturnType<typeof settingsCommands.saveSettings>>>((_, reject) => {
+          rejectAfterUnmount = reject;
+        }),
+      );
+      fireEvent.click(view.getByTestId('batch-accent-soil'));
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      view.unmount();
+      await act(async () => {
+        rejectAfterUnmount?.(new Error('late error after unmount'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      unregisterToast();
+      saveSettingsSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

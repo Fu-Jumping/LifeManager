@@ -214,4 +214,54 @@ describe('UserOptionsAboutTab', () => {
       expect(screen.getByTestId('about-update-feedback')).toHaveTextContent('手动下载安装');
     });
   });
+
+  it('prevents duplicate concurrent checkForUpdates calls on rapid double-click and shows live download progress', async () => {
+    let availableCb: ((info: { version?: string }) => void) | undefined;
+    let progressCb: ((progress: { percent?: number }) => void) | undefined;
+    let resolveCheck: ((value: unknown) => void) | undefined;
+
+    const checkForUpdates = vi.fn(
+      () => new Promise((resolve) => {
+        resolveCheck = resolve;
+      }),
+    );
+
+    (window as { electronAPI?: unknown }).electronAPI = {
+      checkForUpdates,
+      onUpdateAvailable: vi.fn((cb) => {
+        availableCb = cb;
+        return () => undefined;
+      }),
+      onDownloadProgress: vi.fn((cb) => {
+        progressCb = cb;
+        return () => undefined;
+      }),
+    };
+
+    render(
+      <UserOptionsAboutTab
+        appIconUrl="/logo.ico"
+        appVersion="2.3.0"
+        coreSpirit="测试精神"
+        search={computeSettingsSearchState('')}
+      />,
+    );
+
+    const checkBtn = screen.getByTestId('about-check-updates-btn');
+    fireEvent.click(checkBtn);
+    fireEvent.click(checkBtn);
+    expect(checkForUpdates).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      availableCb?.({ version: '2.9.0' });
+      progressCb?.({ percent: 64.4 });
+      resolveCheck?.({ ok: true, updateInfo: { version: '2.9.0' } });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('about-update-feedback')).toHaveTextContent('v2.9.0');
+      expect(screen.getByTestId('about-update-feedback')).toHaveTextContent('64%');
+    });
+  });
 });

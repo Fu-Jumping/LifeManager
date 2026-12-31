@@ -81,11 +81,14 @@ const scheduleTaskOnHost = (
 
   if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
     if (delayMs > 0) {
+      let cancelled = false;
       let idleCallbackId: number | null = null;
       const timerId = window.setTimeout(() => {
-        idleCallbackId = window.requestIdleCallback(task);
+        if (cancelled) return;
+        idleCallbackId = window.requestIdleCallback(task, { timeout: 1 });
       }, delayMs);
       return () => {
+        cancelled = true;
         window.clearTimeout(timerId);
         if (idleCallbackId !== null) {
           window.cancelIdleCallback(idleCallbackId);

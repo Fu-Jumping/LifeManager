@@ -481,4 +481,55 @@ describe('Figma design system library', () => {
     const out = execFileSync('node', ['scripts/verify-icon-clipping.mjs'], { encoding: 'utf8' });
     expect(out).toContain('Icon clipping verification passed');
   });
+
+  it('DSSegmented advances from focused tab when value is undefined or disabled, and ignores modifier combos and IME composition', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <DSSegmented
+        value={undefined}
+        onChange={onChange}
+        options={[
+          { value: 'a', label: '项 A' },
+          { value: 'b', label: '项 B', disabled: true },
+          { value: 'c', label: '项 C' },
+        ]}
+        aria-label="未选定切换"
+      />,
+    );
+
+    const tablist = screen.getByRole('tablist', { name: '未选定切换' });
+    const tabA = screen.getByRole('tab', { name: '项 A' });
+    const tabC = screen.getByRole('tab', { name: '项 C' });
+
+    tabA.focus();
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabC);
+    expect(onChange).toHaveBeenLastCalledWith('c');
+
+    // Modifier combos and IME composition must not hijack navigation
+    onChange.mockClear();
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft', altKey: true });
+    fireEvent.keyDown(tablist, { key: 'Home', ctrlKey: true });
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft', isComposing: true });
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft', keyCode: 229 });
+    expect(onChange).not.toHaveBeenCalled();
+
+    // When value matches a disabled option, ArrowRight from focused tab A must advance to tab C
+    rerender(
+      <DSSegmented
+        value="b"
+        onChange={onChange}
+        options={[
+          { value: 'a', label: '项 A' },
+          { value: 'b', label: '项 B', disabled: true },
+          { value: 'c', label: '项 C' },
+        ]}
+        aria-label="未选定切换"
+      />,
+    );
+    tabA.focus();
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(tabC);
+    expect(onChange).toHaveBeenCalledWith('c');
+  });
 });
