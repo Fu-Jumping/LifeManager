@@ -41,6 +41,42 @@ export const createJournalWriteTools = (
 ): AgentRegisteredTool[] => {
   const { deps, buildWriteTool, defineSoftDeleteTool } = factory;
 
+  const normalizeWeeklyReviewRange = (input: {
+    weekStartDate?: string;
+    weekEndDate?: string;
+    fallbackDate: string;
+    startOfWeek: 0 | 1;
+  }):
+    | { ok: true; startDate: string; endDate: string }
+    | { ok: false; message: string } => {
+    const { weekStartDate, weekEndDate, fallbackDate, startOfWeek } = input;
+    if (weekStartDate && weekEndDate) {
+      if (weekEndDate < weekStartDate) {
+        return { ok: false, message: 'weekEndDate 不能早于 weekStartDate' };
+      }
+      const startWeek = getWeekRangeForDate(weekStartDate, startOfWeek);
+      const endWeek = getWeekRangeForDate(weekEndDate, startOfWeek);
+      if (startWeek.startDate !== endWeek.startDate) {
+        return {
+          ok: false,
+          message: `weekStartDate（${weekStartDate}）与 weekEndDate（${weekEndDate}）跨越了多个自然周，请指定同一自然周内的日期。`,
+        };
+      }
+      return {
+        ok: true,
+        startDate: startWeek.startDate,
+        endDate: startWeek.endDate,
+      };
+    }
+    const anchorDate = weekStartDate ?? weekEndDate ?? fallbackDate;
+    const normalized = getWeekRangeForDate(anchorDate, startOfWeek);
+    return {
+      ok: true,
+      startDate: normalized.startDate,
+      endDate: normalized.endDate,
+    };
+  };
+
   const findMatchingWeeklyReviewIndex = (
     list: readonly WeeklyReview[],
     startDate: string,
@@ -447,21 +483,20 @@ export const createJournalWriteTools = (
       }
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-      const fallbackRange = getWeekRangeForDate(
-        resolveDefaultDate(ctx, nowIso, dayStartHour),
+      const fallbackDate = resolveDefaultDate(ctx, nowIso, dayStartHour);
+      const normalizedRange = normalizeWeeklyReviewRange({
+        weekStartDate: args.weekStartDate as string | undefined,
+        weekEndDate: args.weekEndDate as string | undefined,
+        fallbackDate,
         startOfWeek,
-      );
-      const startDate = (args.weekStartDate as string | undefined)
-        ?? (args.weekEndDate
-          ? getWeekRangeForDate(args.weekEndDate as string, startOfWeek).startDate
-          : fallbackRange.startDate);
-      const endDate = (args.weekEndDate as string | undefined) ?? addDaysIso(startDate, 6);
-      if (endDate < startDate) {
+      });
+      if (!normalizedRange.ok) {
         return {
           ok: false,
-          outcome: blockedOutcome('invalid_args', 'weekEndDate 不能早于 weekStartDate', true),
+          outcome: blockedOutcome('invalid_args', normalizedRange.message, true),
         };
       }
+      const { startDate, endDate } = normalizedRange;
       const targetSection = args.targetSection as 'content' | 'nextWeekPlan';
       return {
         ok: true,
@@ -502,7 +537,7 @@ export const createJournalWriteTools = (
             return {
               changedKeys: ['weeklyReviews'],
               data: { review: nextReview },
-              summary: `已追加到 ${startDate} 周回顾`,
+              summary: `已追加到 ${startDate} ~ ${endDate} 周回顾`,
               undoToken: serializeTypedUndoToken(
                 prev
                   ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousSnapshot: prev }
@@ -582,14 +617,12 @@ export const createJournalWriteTools = (
       const reviews = snapshot.weeklyReviews ?? [];
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-      const fallbackRange = getWeekRangeForDate(
-        resolveDefaultDate(ctx, nowIso, dayStartHour),
-        startOfWeek,
-      );
+      const fallbackDate = resolveDefaultDate(ctx, nowIso, dayStartHour);
 
-      let startDate = fallbackRange.startDate;
-      let endDate = fallbackRange.endDate;
+      let startDate = '';
+      let endDate = '';
       let existing: WeeklyReview | undefined;
+      const explicitRecordId = Boolean(args.recordId);
       if (args.recordId) {
         existing = reviews.find((r) => r.id === args.recordId && !r.deletedAt);
         if (!existing) {
@@ -609,19 +642,20 @@ export const createJournalWriteTools = (
         startDate = mergedStart;
         endDate = mergedEnd;
       } else {
-        if (args.weekStartDate) {
-          startDate = args.weekStartDate as string;
-          endDate = (args.weekEndDate as string | undefined) ?? addDaysIso(startDate, 6);
-        } else if (args.weekEndDate) {
-          endDate = args.weekEndDate as string;
-          startDate = getWeekRangeForDate(endDate, startOfWeek).startDate;
-        }
-        if (endDate < startDate) {
+        const normalizedRange = normalizeWeeklyReviewRange({
+          weekStartDate: args.weekStartDate as string | undefined,
+          weekEndDate: args.weekEndDate as string | undefined,
+          fallbackDate,
+          startOfWeek,
+        });
+        if (!normalizedRange.ok) {
           return {
             ok: false,
-            outcome: blockedOutcome('invalid_args', 'weekEndDate 不能早于 weekStartDate', true),
+            outcome: blockedOutcome('invalid_args', normalizedRange.message, true),
           };
         }
+        startDate = normalizedRange.startDate;
+        endDate = normalizedRange.endDate;
         const matchIdx = findMatchingWeeklyReviewIndex(reviews, startDate, endDate);
         existing = matchIdx >= 0 ? reviews[matchIdx] : undefined;
       }
@@ -648,8 +682,12 @@ export const createJournalWriteTools = (
 
             const nextReview: WeeklyReview = {
               id: prev?.id ?? makeId(),
-              startDate: (args.weekStartDate as string | undefined) ?? prev?.startDate ?? startDate,
-              endDate: (args.weekEndDate as string | undefined) ?? prev?.endDate ?? endDate,
+              startDate: explicitRecordId
+                ? ((args.weekStartDate as string | undefined) ?? prev?.startDate ?? startDate)
+                : startDate,
+              endDate: explicitRecordId
+                ? ((args.weekEndDate as string | undefined) ?? prev?.endDate ?? endDate)
+                : endDate,
               content: args.content as string,
               ...(args.nextWeekPlan !== undefined
                 ? { nextWeekPlan: args.nextWeekPlan as string }
@@ -669,7 +707,7 @@ export const createJournalWriteTools = (
             return {
               changedKeys: ['weeklyReviews'],
               data: { review: nextReview },
-              summary: `已替换 ${nextReview.startDate} 的周回顾`,
+              summary: `已替换 ${nextReview.startDate} ~ ${nextReview.endDate} 的周回顾`,
               undoToken: serializeTypedUndoToken(
                 prev
                   ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousSnapshot: prev }

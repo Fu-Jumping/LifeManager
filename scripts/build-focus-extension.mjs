@@ -19,6 +19,10 @@ const REQUIRED_FILES = [
   'popup.html',
   'popup.css',
   'popup.js',
+  'icons/icon-16.png',
+  'icons/icon-32.png',
+  'icons/icon-48.png',
+  'icons/icon-128.png',
 ];
 
 const main = () => {
@@ -49,6 +53,19 @@ const main = () => {
   if (typeof manifest.action?.default_popup === 'string' && manifest.action.default_popup.trim()) {
     manifestReferencedFiles.push(manifest.action.default_popup.trim());
   }
+  const collectIconValues = (iconSpec) => {
+    if (typeof iconSpec === 'string' && iconSpec.trim()) {
+      manifestReferencedFiles.push(iconSpec.trim());
+    } else if (iconSpec && typeof iconSpec === 'object') {
+      for (const val of Object.values(iconSpec)) {
+        if (typeof val === 'string' && val.trim()) {
+          manifestReferencedFiles.push(val.trim());
+        }
+      }
+    }
+  };
+  collectIconValues(manifest.icons);
+  collectIconValues(manifest.action?.default_icon);
   if (Array.isArray(manifest.web_accessible_resources)) {
     for (const entry of manifest.web_accessible_resources) {
       if (Array.isArray(entry?.resources)) {
@@ -85,7 +102,9 @@ const main = () => {
   try {
     fs.mkdirSync(stagingDir, { recursive: true });
     for (const relFile of REQUIRED_FILES) {
-      fs.copyFileSync(path.join(sourceDir, relFile), path.join(stagingDir, relFile));
+      const dest = path.join(stagingDir, relFile);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(path.join(sourceDir, relFile), dest);
     }
     fs.rmSync(targetDir, { recursive: true, force: true });
     fs.renameSync(stagingDir, targetDir);

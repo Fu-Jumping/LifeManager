@@ -47,6 +47,7 @@ export interface WriteToolsDeps {
   getSnapshot: () => DBData;
   mutateDB: <T>(
     mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ctx?: AgentToolContext,
   ) => Promise<T>;
   createId?: () => string;
   now?: () => string;
@@ -511,7 +512,7 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
             mutatedCollections: mutation.mutatedCollections,
           },
         };
-      });
+      }, ctx);
 
       if (outcome.kind === 'ok') {
         pendingExpectedVersionsByKey.delete(idempotencyKey);

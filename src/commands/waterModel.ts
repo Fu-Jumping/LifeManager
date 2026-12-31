@@ -646,6 +646,10 @@ export const restoreWaterIntakeToRecords = (
     nextIntakes.push(restoredIntake);
   }
 
+  if (changed && base.amount + normalizeWaterAmount(restoredIntake.amount, 0) > MAX_WATER_AMOUNT_ML) {
+    throw new WaterDailyLimitExceededError(MAX_WATER_AMOUNT_ML);
+  }
+
   const record = normalizeDailyWaterRecord(
     {
       ...base,

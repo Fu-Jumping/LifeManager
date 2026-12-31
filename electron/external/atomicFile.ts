@@ -53,6 +53,8 @@ export interface AtomicWriteOptions {
  * 跨平台安全原子写盘：使用短随机临时文件名（`.lm-<hex>.tmp`，避免在长路径下叠加原文件名导致超出路径上限），
  * 写入后执行最佳努力 datasync，在 Windows 遭遇瞬时文件锁（EPERM / EACCES / EBUSY）时退避重试，失败时清理残留临时文件。
  */
+const MAX_TEMP_CREATE_ATTEMPTS = 5;
+
 export const atomicWriteFileSafe = async (
   targetPath: string,
   content: string | Buffer,
@@ -61,38 +63,86 @@ export const atomicWriteFileSafe = async (
   if (options?.mode === 0o600) {
     warnIfWindowsSensitivePathOutsideUserRoots(targetPath);
   }
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const suffix = randomBytes(6).toString('hex');
-  const tempPath = path.join(path.dirname(targetPath), `.lm-${suffix}.tmp`);
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+
+  let tempPath: string | null = null;
+  let createdTemp = false;
 
   try {
     if (typeof fs.open === 'function') {
-      const openHandle = await fs.open(tempPath, 'w', options?.mode);
+      let openHandle: Awaited<ReturnType<typeof fs.open>> | null = null;
+      for (let attempt = 0; attempt < MAX_TEMP_CREATE_ATTEMPTS; attempt += 1) {
+        const suffix = randomBytes(6).toString('hex');
+        const candidate = path.join(dir, `.lm-${suffix}.tmp`);
+        try {
+          openHandle = await fs.open(candidate, 'wx', options?.mode);
+          tempPath = candidate;
+          createdTemp = true;
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code ?? '';
+          if (code === 'EEXIST' && attempt + 1 < MAX_TEMP_CREATE_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (!openHandle || !tempPath) {
+        throw new Error('Failed to allocate unique temporary file for atomic write.');
+      }
       try {
         const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
         await openHandle.writeFile(buffer);
         await openHandle.datasync?.().catch(() => undefined);
+        if (options?.mode !== undefined && process.platform !== 'win32') {
+          await openHandle.chmod?.(options.mode).catch(() => undefined);
+        }
       } finally {
         await openHandle.close();
       }
-    } else if (options?.mode !== undefined) {
-      if (typeof content === 'string') {
-        await fs.writeFile(tempPath, content, { encoding: 'utf-8', mode: options.mode });
-      } else {
-        await fs.writeFile(tempPath, content, { mode: options.mode });
-      }
-    } else if (typeof content === 'string') {
-      await fs.writeFile(tempPath, content, 'utf-8');
     } else {
-      await fs.writeFile(tempPath, content);
+      for (let attempt = 0; attempt < MAX_TEMP_CREATE_ATTEMPTS; attempt += 1) {
+        const suffix = randomBytes(6).toString('hex');
+        const candidate = path.join(dir, `.lm-${suffix}.tmp`);
+        try {
+          if (options?.mode !== undefined) {
+            if (typeof content === 'string') {
+              await fs.writeFile(candidate, content, {
+                encoding: 'utf-8',
+                mode: options.mode,
+                flag: 'wx',
+              });
+            } else {
+              await fs.writeFile(candidate, content, { mode: options.mode, flag: 'wx' });
+            }
+          } else if (typeof content === 'string') {
+            await fs.writeFile(candidate, content, { encoding: 'utf-8', flag: 'wx' });
+          } else {
+            await fs.writeFile(candidate, content, { flag: 'wx' });
+          }
+          tempPath = candidate;
+          createdTemp = true;
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code ?? '';
+          if (code === 'EEXIST' && attempt + 1 < MAX_TEMP_CREATE_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (!tempPath) {
+        throw new Error('Failed to allocate unique temporary file for atomic write.');
+      }
+      if (options?.mode !== undefined && process.platform !== 'win32' && typeof fs.chmod === 'function') {
+        await fs.chmod(tempPath, options.mode).catch(() => undefined);
+      }
     }
 
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         await fs.rename(tempPath, targetPath);
-        if (options?.mode !== undefined && process.platform !== 'win32' && typeof fs.chmod === 'function') {
-          await fs.chmod(targetPath, options.mode).catch(() => undefined);
-        }
         return;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException)?.code ?? '';
@@ -105,7 +155,7 @@ export const atomicWriteFileSafe = async (
       }
     }
   } catch (error) {
-    if (typeof fs.rm === 'function') {
+    if (createdTemp && tempPath && typeof fs.rm === 'function') {
       await Promise.resolve(fs.rm(tempPath, { force: true })).catch(() => {});
     }
     throw error;

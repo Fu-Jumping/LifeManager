@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
+import { DSCheckbox, DSInput, DSTag, DSTextarea, FigmaIcon } from '../design-system';
 import { isDateKeyedArgLocked } from '../../shared/ai/dateKeyedLock';
 import {
   CheckIcon,
@@ -176,6 +176,10 @@ const extractEditableFields = (
   args: Record<string, unknown>,
   expectedVersions?: ReadonlyArray<{ collection: string }>,
 ): EditableFieldSpec[] => {
+  // summary.export_image 采用受管目录只读摘要展示，严禁渲染任何任意路径或原始参数输入框。
+  if (toolName === 'summary.export_image') {
+    return [];
+  }
   const fields: EditableFieldSpec[] = [];
   const nestedChanges = isPlainRecord(args.changes) ? args.changes : null;
 
@@ -940,16 +944,85 @@ export const AgentPendingApprovalCard = ({
     }
   };
 
+  const renderExportPreview = (draft: AgentPendingActionDraft) => {
+    const preview = draft.exportPreview;
+    const rawTemplate = typeof draft.args.template === 'string' ? draft.args.template : 'daily';
+    const fallbackTemplateLabels: Record<string, string> = {
+      daily: '每日总结',
+      weekly: '每周总结',
+      monthly: '每月总结',
+      range: '自定义区间总结',
+    };
+    const templateLabel = preview?.templateLabel || fallbackTemplateLabels[rawTemplate] || '总结图片';
+    const rangeLabel =
+      preview?.rangeLabel
+      || (typeof draft.args.date === 'string'
+        ? draft.args.date
+        : typeof draft.args.startDate === 'string' && typeof draft.args.endDate === 'string'
+          ? `${draft.args.startDate} ~ ${draft.args.endDate}`
+          : '');
+    const targetDir = preview?.targetDir || '';
+    const expectedFileName = preview?.expectedFileName || '';
+    const reason = preview?.reason || '';
+
+    return (
+      <div
+        data-testid={`ai-agent-export-preview-${draft.toolCallId}`}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
+          paddingLeft: 24,
+          minWidth: 0,
+          fontSize: 12,
+          color: 'var(--lm-paper-text-secondary)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+          <DSTag color="themed" size="sm">
+            {templateLabel}
+          </DSTag>
+          {rangeLabel ? (
+            <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--lm-paper-text)' }}>
+              {rangeLabel}
+            </span>
+          ) : null}
+        </div>
+        {expectedFileName ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <FigmaIcon name="file-image" size={13} />
+            <span style={{ color: 'var(--lm-paper-text)', fontWeight: 500, overflowWrap: 'anywhere' }}>
+              {expectedFileName}
+            </span>
+          </div>
+        ) : null}
+        {targetDir ? (
+          <div
+            style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}
+            title={targetDir}
+          >
+            <FigmaIcon name="folder-open" size={13} />
+            <span style={{ overflowWrap: 'anywhere' }}>{targetDir}</span>
+          </div>
+        ) : null}
+        {reason ? (
+          <div style={{ color: 'var(--lm-paper-text-tertiary)' }}>{reason}</div>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderDraftRow = (draft: AgentPendingActionDraft) => {
     const checked = selectedSet.has(draft.toolCallId);
     const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
     const edited = editedValuesByToolCallId[draft.toolCallId];
-    const showInlineEditors = !isInlineSummary && specs.length > 0;
+    const isSummaryExportDraft = draft.toolName === 'summary.export_image';
+    const showInlineEditors = !isInlineSummary && !isSummaryExportDraft && specs.length > 0;
     const safeLabel = typeof draft.label === 'string' && draft.label.trim()
       ? draft.label.trim()
       : '待确认操作';
     const trimmedSummary = typeof draft.summary === 'string' ? draft.summary.trim() : '';
-    const showSummary = trimmedSummary.length > 0 && trimmedSummary !== safeLabel;
+    const showSummary = !isSummaryExportDraft && trimmedSummary.length > 0 && trimmedSummary !== safeLabel;
 
     return (
       <div
@@ -985,6 +1058,7 @@ export const AgentPendingApprovalCard = ({
               {safeLabel}
             </span>
           </DSCheckbox>
+          {isSummaryExportDraft ? renderExportPreview(draft) : null}
           {showSummary ? (
             <p
               className="aiwb-card__subtitle"

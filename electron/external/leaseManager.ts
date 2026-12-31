@@ -1,8 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
 import { buildDailyStatsFromFocusLogs } from '../../src/commands/focusDerived';
 import { normalizeDailyWaterRecord } from '../../src/commands/waterModel';
+import { APP_BRAND_NAME } from '../../src/shared/brand';
+import { mergeSettings } from '../../src/shared/settings';
+import {
+  resolveSummaryExportWindow,
+  type SummaryExportTemplate,
+} from '../../src/shared/summaryAggregation';
 import {
   EXTERNAL_CLIENT_IDS,
   EXTERNAL_CLIENT_META,
@@ -47,11 +55,14 @@ import {
 import type { FlushFocusDeferralResult, FocusDeferralTray } from './focusDeferralTray';
 import { DryRunBlockedError } from './dryRunPlanner';
 import {
+  assertExportScopeAllowed,
   assertScopeAllowsExecution,
-  classifyExternalRisk,
+  classifyExternalToolAccess,
   ExternalRiskError,
   inferExternalTargetCount,
 } from './riskEngine';
+import { sanitizeExportFileName, validateExportDirectory } from '../saveImage';
+import { redactSensitiveText } from '../safeMainProcessLogging';
 import {
   createFtsRepoResolver,
   type ExternalSnapshotService,
@@ -66,7 +77,13 @@ export interface ExternalToolMeta {
   targetCount?: number;
 }
 
-export type FocusDeferralPolicy = 'auto' | 'prompt';
+export type FocusDeferralPolicy = 'auto' | 'prompt' | 'confirm';
+
+export interface LeaseFocusLockDecision {
+  allowed: boolean;
+  reason?: string;
+  mode?: string;
+}
 
 export interface LeaseManagerDeps {
   auditStore: ExternalAuditStore;
@@ -83,6 +100,8 @@ export interface LeaseManagerDeps {
     mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
   ) => Promise<T>;
   getDBData?: () => DBData;
+  getUserDataDir?: () => string | undefined;
+  getDefaultManagedExportDir?: () => string;
   getJournalRoot?: () => Promise<string> | string;
   reconcileJournalMirror?: (
     root: string,
@@ -92,6 +111,8 @@ export interface LeaseManagerDeps {
   getFtsRepo?: () => FtsIndexRepository | null;
   ftsRepo?: FtsIndexRepository | null;
   getFocusSnapshot?: () => { status: string };
+  checkFocusLockGate?: () => LeaseFocusLockDecision;
+  checkDestructiveFocusLockGate?: () => LeaseFocusLockDecision;
   hasActiveInternalAgentRun?: () => boolean;
   assertNoBackupInFlight?: () => void;
   focusDeferralPolicy?: FocusDeferralPolicy;
@@ -109,13 +130,35 @@ export interface LeaseManagerDeps {
     idleTimeoutMs: number;
     clientPolicies?: Record<ExternalClientId, BridgeClientPolicy>;
   };
-  broadcastAllRefresh?: () => Promise<void> | void;
+  broadcastAllRefresh?: (options?: {
+    forceNotesReload?: boolean;
+    forceJournalReload?: boolean;
+    reason?: string;
+  }) => Promise<void> | void;
   onLeaseChanged?: (state: ExternalAgentLeaseState) => void;
   onHubUpdated?: () => void;
   now?: () => string;
   nowMs?: () => number;
   createId?: () => string;
 }
+
+const DIRTY_SOURCE_LABELS: Record<string, string> = {
+  'notes-editor': '本地笔记',
+  'journal-library-editor': '日记库',
+  'daily-summary-journal': '今日记录',
+  'settings-center': '设置中心',
+  'weekly-review': '每周回顾',
+  'sleep-health': '睡眠记录',
+};
+
+const formatDirtySourceLabels = (ids: readonly string[]): string =>
+  ids
+    .map((id) => {
+      const normalized = id.trim();
+      return DIRTY_SOURCE_LABELS[normalized] ?? normalized;
+    })
+    .filter(Boolean)
+    .join('、');
 
 export type ExternalAgentLeaseManagerDeps = LeaseManagerDeps;
 
@@ -133,9 +176,11 @@ export interface ForceAbortResult {
 }
 
 export interface ExternalAgentLeaseManager extends ExternalBridgeExecutor {
+  executeExportTool: (request: BridgeExecuteToolRequest) => Promise<BridgeExecuteToolResponse>;
   getLeaseState: () => ExternalAgentLeaseState;
   assertCanHumanEdit: ExternalWriteLeaseGuard;
   isWriteLeaseActive: () => boolean;
+  isActiveExternalBatch: (batchId: string | undefined) => boolean;
   checkCleanSlate: () => Promise<CleanSlateCheckResult>;
   reportDirtyState: (report: DirtyRendererStateReport) => void;
   approveDeferredWrite: (options?: { clientId?: string }) => Promise<BridgeBatchOperationResult>;
@@ -157,6 +202,9 @@ interface PendingDeferredRequest {
 
 const DEFAULT_HEARTBEAT_TTL_MS = 30_000;
 const DEFAULT_IDLE_TTL_MS = 120_000;
+const READ_DRAIN_TIMEOUT_MS = 5_000;
+
+const redactErrorText = (message: string): string => redactSensitiveText(message);
 
 const createIdleLeaseState = (pendingCount = 0, dirtyIds: string[] = []): ExternalAgentLeaseState => ({
   mode: 'idle',
@@ -248,7 +296,46 @@ export const createExternalAgentLeaseManager = (
   let deferredDeadlineMs: number | null = null;
   let disposed = false;
   let transitionQueue: Promise<unknown> = Promise.resolve();
+  let readDrainWaiters: Array<() => void> = [];
   const listeners = new Set<(state: ExternalAgentLeaseState) => void>();
+
+  const notifyReadCountUpdated = () => {
+    if (leaseState.readCountActive <= 0 && readDrainWaiters.length > 0) {
+      const waiters = readDrainWaiters;
+      readDrainWaiters = [];
+      for (const resolve of waiters) {
+        resolve();
+      }
+    }
+  };
+
+  const waitForActiveReadsToDrain = async (
+    timeoutMs = READ_DRAIN_TIMEOUT_MS,
+  ): Promise<boolean> => {
+    if (leaseState.readCountActive <= 0) {
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (drained: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve(drained);
+      };
+      const onDrain = () => finish(true);
+      readDrainWaiters.push(onDrain);
+      timer = setTimeout(() => {
+        readDrainWaiters = readDrainWaiters.filter((fn) => fn !== onDrain);
+        finish(false);
+      }, timeoutMs);
+      timer.unref?.();
+    });
+  };
 
   const serializeTransition = <T>(task: () => Promise<T>): Promise<T> => {
     const run = transitionQueue.then(task, task);
@@ -502,7 +589,7 @@ export const createExternalAgentLeaseManager = (
     leaseState = {
       ...createIdleLeaseState(deps.focusDeferralTray.getPendingCount(), dirtySourceIds),
       readCountActive: leaseState.readCountActive,
-      lastError,
+      lastError: lastError ? redactErrorText(lastError) : null,
     };
     emitLeaseChanged();
   };
@@ -617,6 +704,9 @@ export const createExternalAgentLeaseManager = (
   };
 
   const flushTraySafely = async (): Promise<FlushFocusDeferralResult | null> => {
+    if (checkBackupNotInFlight('')) {
+      return null;
+    }
     try {
       return await deps.focusDeferralTray.flushPendingFocusCompletions();
     } catch {
@@ -651,48 +741,17 @@ export const createExternalAgentLeaseManager = (
     targetList: FocusDeferralItem[],
   ): Promise<void> => {
     for (let pass = 0; pass < 3; pass += 1) {
-      const pendingBefore = deps.focusDeferralTray.getPendingItems();
-      if (pendingBefore.length === 0) {
+      if (deps.focusDeferralTray.getPendingCount() === 0) {
         break;
       }
-      const focusLogIdsBefore = new Set(
-        (deps.getDBData?.()?.focusLogs ?? []).map((item) => item.id),
-      );
       const flushRes = await flushTraySafely();
-      const remainingIds = new Set(
-        (flushRes?.remainingItems ?? deps.focusDeferralTray.getPendingItems()).map(
-          (item) => item.id,
-        ),
-      );
-      const newlyFlushedFromSnapshot: FocusDeferralItem[] = [];
-      for (const item of pendingBefore) {
-        if (!remainingIds.has(item.id)) {
-          newlyFlushedFromSnapshot.push(item);
-        }
+      if (!flushRes) {
+        break;
       }
-      targetList.push(...newlyFlushedFromSnapshot);
-
-      if (
-        flushRes
-        && flushRes.flushedCount > newlyFlushedFromSnapshot.length
-        && deps.getDBData
-      ) {
-        const addedLogs = (deps.getDBData().focusLogs ?? []).filter(
-          (log) => !focusLogIdsBefore.has(log.id),
-        );
-        const extraLogs = addedLogs.slice(newlyFlushedFromSnapshot.length);
-        for (const extraLog of extraLogs) {
-          const { id: _ignoredId, ...focusLogPayload } = extraLog;
-          targetList.push({
-            id: createId(),
-            enqueuedAt: now(),
-            focusLog: structuredClone(focusLogPayload),
-            summary: extraLog.tag || '专注完成',
-          });
-        }
+      if (Array.isArray(flushRes.flushedItems) && flushRes.flushedItems.length > 0) {
+        targetList.push(...flushRes.flushedItems);
       }
-
-      if (!flushRes || flushRes.failedCount > 0) {
+      if (flushRes.failedCount > 0) {
         break;
       }
     }
@@ -732,9 +791,25 @@ export const createExternalAgentLeaseManager = (
     };
     let finalError: string | null = reason;
 
+    let dbRestored = false;
     try {
+      const drained = await waitForActiveReadsToDrain();
+      if (!drained) {
+        console.warn('[LeaseManager] Active read drain timed out before rollback:', targetBatchId);
+      }
       revertRes = await deps.batchUndoManager.rollbackBatch(targetBatchId);
-      await deps.broadcastAllRefresh?.();
+      dbRestored = revertRes.ok || revertRes.errorCode === 'JOURNAL_RECONCILE_FAILED';
+      if (dbRestored) {
+        try {
+          await deps.broadcastAllRefresh?.({
+            forceNotesReload: true,
+            forceJournalReload: true,
+            reason: 'external-rollback',
+          });
+        } catch (refreshError) {
+          console.warn('[LeaseManager] broadcastAllRefresh failed after rollback:', refreshError);
+        }
+      }
       await deps.auditStore.recordAuditEntry({
         id: createId(),
         timestamp: now(),
@@ -744,13 +819,13 @@ export const createExternalAgentLeaseManager = (
         scope: targetScope,
         batchId: targetBatchId,
         outcome: revertRes.ok ? 'ok' : 'failed',
-        summary: reason,
+        summary: redactErrorText(reason),
         durationMs: 0,
         ...(revertRes.ok ? {} : { errorCode: revertRes.errorCode }),
       });
-      finalError = revertRes.ok ? null : (revertRes.errorMessage ?? reason);
+      finalError = revertRes.ok ? null : redactErrorText(revertRes.errorMessage ?? reason);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactErrorText(error instanceof Error ? error.message : String(error));
       revertRes = {
         ok: false,
         batchId: targetBatchId,
@@ -766,9 +841,11 @@ export const createExternalAgentLeaseManager = (
 
     return {
       ok: revertRes.ok,
-      restored: revertRes.ok,
+      restored: dbRestored,
       batchId: targetBatchId,
-      ...(revertRes.ok ? {} : { errorMessage: revertRes.errorMessage }),
+      ...(revertRes.ok
+        ? {}
+        : { errorMessage: revertRes.errorMessage ? redactErrorText(revertRes.errorMessage) : undefined }),
     };
   };
 
@@ -809,6 +886,18 @@ export const createExternalAgentLeaseManager = (
     const initialBackupBlocked = checkBackupNotInFlight(request.batchId);
     if (initialBackupBlocked) {
       return initialBackupBlocked;
+    }
+
+    const initialFocusLock = deps.checkFocusLockGate?.();
+    if (initialFocusLock && initialFocusLock.allowed === false) {
+      return {
+        ok: false,
+        batchId: request.batchId,
+        errorCode: 'FOCUS_LOCK_ACTIVE',
+        errorMessage:
+          initialFocusLock.reason
+          ?? '当前处于严格专注锁定期间，已暂停外部常规写入',
+      };
     }
 
     if (deps.hasActiveInternalAgentRun?.()) {
@@ -857,10 +946,11 @@ export const createExternalAgentLeaseManager = (
     }
 
     const focusPolicy = deps.getFocusDeferralPolicy?.() ?? deps.focusDeferralPolicy ?? 'auto';
+    const requiresFocusPrompt = focusPolicy === 'prompt' || focusPolicy === 'confirm';
     const focusStatus = deps.getFocusSnapshot?.()?.status ?? 'idle';
     if (
       !options?.skipFocusPromptCheck
-      && focusPolicy === 'prompt'
+      && requiresFocusPrompt
       && (focusStatus === 'running' || focusStatus === 'paused')
     ) {
       const startedIso = now();
@@ -906,6 +996,18 @@ export const createExternalAgentLeaseManager = (
       const postLockBackupBlocked = checkBackupNotInFlight(request.batchId);
       if (postLockBackupBlocked) {
         return postLockBackupBlocked;
+      }
+
+      const postLockFocusGate = deps.checkFocusLockGate?.();
+      if (postLockFocusGate && postLockFocusGate.allowed === false) {
+        return {
+          ok: false,
+          batchId: request.batchId,
+          errorCode: 'FOCUS_LOCK_ACTIVE',
+          errorMessage:
+            postLockFocusGate.reason
+            ?? '当前处于严格专注锁定期间，已暂停外部常规写入',
+        };
       }
 
       if (deps.hasActiveInternalAgentRun?.()) {
@@ -1097,8 +1199,9 @@ export const createExternalAgentLeaseManager = (
     const flushedDeferredFocusItems: FocusDeferralItem[] = [];
     try {
       const existingRecord = await deps.batchUndoManager.getBatch(batchId);
+      const hasMutations = !existingRecord || existingRecord.entries.length > 0;
       // 0 变更空批次跳过冗余的全量 DB/FTS5/日记镜像重刷，加快租约释放。
-      if (!existingRecord || existingRecord.entries.length > 0) {
+      if (hasMutations) {
         await runPostBatchReconciliation(existingRecord);
       }
       // SHELL-3: 先排空租约期延后的专注完成记录，再计算批后水印并登记待保留项，
@@ -1111,14 +1214,14 @@ export const createExternalAgentLeaseManager = (
           : undefined,
       );
       if (!commitRes.ok) {
-        const failMsg = commitRes.errorMessage ?? '批次提交失败';
+        const failMsg = redactErrorText(commitRes.errorMessage ?? '批次提交失败');
         const rollbackRes = await rollbackActiveLeaseInternal(
           `批次提交失败，已自动恢复：${failMsg}`,
         ).catch((): ForceAbortResult => {
           resetToIdle(failMsg);
           return { ok: false, restored: false, batchId, errorMessage: failMsg };
         });
-        if (rollbackRes.ok && rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
+        if (rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
           for (const item of flushedDeferredFocusItems) {
             deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
           }
@@ -1146,17 +1249,24 @@ export const createExternalAgentLeaseManager = (
       }
       resetToIdle(null);
       await flushTraySafely();
+      if (commitRes.ok && (hasMutations || flushedDeferredFocusItems.length > 0)) {
+        try {
+          await deps.broadcastAllRefresh?.();
+        } catch (refreshError) {
+          console.warn('[LeaseManager] broadcastAllRefresh failed after batch commit:', refreshError);
+        }
+      }
       deps.onHubUpdated?.();
       return commitRes;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactErrorText(error instanceof Error ? error.message : String(error));
       const rollbackRes = await rollbackActiveLeaseInternal(
         `批次提交校准失败，已自动恢复：${message}`,
       ).catch((): ForceAbortResult => {
         resetToIdle(message);
         return { ok: false, restored: false, batchId, errorMessage: message };
       });
-      if (rollbackRes.ok && rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
+      if (rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
         for (const item of flushedDeferredFocusItems) {
           deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
         }
@@ -1195,6 +1305,22 @@ export const createExternalAgentLeaseManager = (
       const initialBackupBlocked = checkBackupNotInFlight(batchId);
       if (initialBackupBlocked) {
         return initialBackupBlocked;
+      }
+      const isAbortingActiveLease =
+        leaseState.mode === 'active_write_lease' && leaseState.batchId === batchId;
+      // CTR-01: 专注锁定（含严格离屏与防分心模式）期间禁止通过外部批次撤销整库回滚或绕过锁定设置；
+      // 但允许中止并回滚当前已开启且尚未提交的活跃写租约，避免锁定期把活跃租约卡死。
+      if (!isAbortingActiveLease) {
+        const initialFocusLock =
+          deps.checkDestructiveFocusLockGate?.() ?? deps.checkFocusLockGate?.();
+        if (initialFocusLock && !initialFocusLock.allowed) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'FOCUS_LOCKED',
+            errorMessage: initialFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
+          };
+        }
       }
       if (deps.hasActiveInternalAgentRun?.()) {
         return {
@@ -1257,8 +1383,43 @@ export const createExternalAgentLeaseManager = (
       if (preRestoreBackupBlocked) {
         return preRestoreBackupBlocked;
       }
+      const preRestoreFocusLock =
+        deps.checkDestructiveFocusLockGate?.() ?? deps.checkFocusLockGate?.();
+      if (preRestoreFocusLock && !preRestoreFocusLock.allowed) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'FOCUS_LOCKED',
+          errorMessage: preRestoreFocusLock.reason ?? '当前处于专注锁定期间，禁止撤销历史写入批次',
+        };
+      }
+      if (deps.hasActiveInternalAgentRun?.()) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'LEASE_BUSY',
+          errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+        };
+      }
 
-      // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入。
+      const isRecordAlreadyNonUndoable = Boolean(
+        existingRecord
+        && (!existingRecord.undoAvailable
+          || existingRecord.status === 'undone'
+          || existingRecord.status === 'rolled_back'),
+      );
+      if (!options?.force && !isRecordAlreadyNonUndoable && dirtySourceIds.length > 0) {
+        const labels = formatDirtySourceLabels(dirtySourceIds);
+        return {
+          ok: false,
+          batchId,
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+          errorMessage: `检测到「${labels}」存在尚未保存的本地修改，继续撤销将覆盖这些未保存草稿并恢复到该批次执行前的状态。`,
+        };
+      }
+
+      // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入或只读冲突。
       leaseState = {
         ...leaseState,
         mode: 'rolling_back',
@@ -1268,10 +1429,15 @@ export const createExternalAgentLeaseManager = (
       emitLeaseChanged();
 
       try {
+        const drained = await waitForActiveReadsToDrain();
+        if (!drained) {
+          console.warn('[LeaseManager] Active read drain timed out before undo:', batchId);
+        }
         const undoRes = options
           ? await deps.batchUndoManager.undoBatch(batchId, options)
           : await deps.batchUndoManager.undoBatch(batchId);
-        if (undoRes.ok) {
+        const dbRestored = undoRes.ok || undoRes.errorCode === 'JOURNAL_RECONCILE_FAILED';
+        if (dbRestored) {
           const preservedItems = undoRes.preservedDeferredFocusItems ?? [];
           if (preservedItems.length > 0) {
             for (const item of preservedItems) {
@@ -1283,17 +1449,31 @@ export const createExternalAgentLeaseManager = (
               resolveFtsRepo()?.syncRecordsFromSnapshot(latestDb);
             }
           }
-          await deps.broadcastAllRefresh?.();
+          try {
+            await deps.broadcastAllRefresh?.({
+              forceNotesReload: true,
+              forceJournalReload: true,
+              reason: 'external-undo',
+            });
+          } catch (refreshError) {
+            console.warn('[LeaseManager] broadcastAllRefresh failed after undo:', refreshError);
+          }
         }
-        resetToIdle(undoRes.ok ? null : (undoRes.errorMessage ?? null));
+        resetToIdle(
+          undoRes.ok
+            ? null
+            : (undoRes.errorMessage ? redactErrorText(undoRes.errorMessage) : null),
+        );
         await flushTraySafely();
-        if (undoRes.ok) {
+        if (dbRestored) {
           deps.onHubUpdated?.();
         }
         const { preservedDeferredFocusItems: _ignoredPreserved, ...publicUndoRes } = undoRes;
-        return publicUndoRes;
+        return publicUndoRes.errorMessage
+          ? { ...publicUndoRes, errorMessage: redactErrorText(publicUndoRes.errorMessage) }
+          : publicUndoRes;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = redactErrorText(error instanceof Error ? error.message : String(error));
         resetToIdle(message);
         await flushTraySafely();
         deps.onHubUpdated?.();
@@ -1406,12 +1586,448 @@ export const createExternalAgentLeaseManager = (
     }
   };
 
+  const VALID_EXPORT_TEMPLATES = new Set<string>(['daily', 'weekly', 'monthly', 'range']);
+  const EXPORT_TEMPLATE_PREFIX: Record<SummaryExportTemplate, string> = {
+    daily: '每日总结',
+    weekly: '每周总结',
+    monthly: '每月总结',
+    range: '区间总结',
+  };
+  const FORBIDDEN_EXPORT_PATH_KEYS = new Set<string>([
+    'outputpath',
+    'output_path',
+    'dirpath',
+    'dir_path',
+    'filepath',
+    'file_path',
+    'savepath',
+    'save_path',
+    'exportpath',
+    'export_path',
+    'targetdir',
+    'target_dir',
+    'targetpath',
+    'target_path',
+    'outputdir',
+    'output_dir',
+    'dir',
+    'directory',
+    'folder',
+    'path',
+  ]);
+
+  const extractExportAuditMeta = (
+    args: Record<string, unknown>,
+    outcome?: AgentToolExecutionOutcome,
+  ): ExternalAuditEntry['meta'] | undefined => {
+    const meta: NonNullable<ExternalAuditEntry['meta']> = {};
+    const rawTemplate = typeof args.template === 'string' ? args.template.trim() : '';
+    if (VALID_EXPORT_TEMPLATES.has(rawTemplate)) {
+      meta.template = rawTemplate as SummaryExportTemplate;
+    }
+
+    if (outcome?.kind === 'ok' && outcome.data && typeof outcome.data === 'object' && !Array.isArray(outcome.data)) {
+      const data = outcome.data as Record<string, unknown>;
+      const win =
+        data.window && typeof data.window === 'object' && !Array.isArray(data.window)
+          ? (data.window as Record<string, unknown>)
+          : null;
+      const art =
+        data.artifact && typeof data.artifact === 'object' && !Array.isArray(data.artifact)
+          ? (data.artifact as Record<string, unknown>)
+          : null;
+
+      const winTemplate = typeof win?.template === 'string' ? win.template : typeof art?.template === 'string' ? art.template : '';
+      if (VALID_EXPORT_TEMPLATES.has(winTemplate)) {
+        meta.template = winTemplate as SummaryExportTemplate;
+      }
+      if (typeof art?.rangeLabel === 'string' && art.rangeLabel.trim()) {
+        meta.dateRange = art.rangeLabel.trim();
+      } else if (typeof win?.startDate === 'string' && typeof win?.endDate === 'string') {
+        meta.dateRange = win.startDate === win.endDate ? win.startDate : `${win.startDate} ~ ${win.endDate}`;
+      }
+      if (typeof data.resolvedOutputPath === 'string' && data.resolvedOutputPath.trim()) {
+        meta.resolvedOutputPath = data.resolvedOutputPath.trim();
+      } else if (typeof art?.filePath === 'string' && art.filePath.trim()) {
+        meta.resolvedOutputPath = art.filePath.trim();
+      }
+      if (typeof data.byteSize === 'number' && Number.isFinite(data.byteSize)) {
+        meta.byteSize = data.byteSize;
+      } else if (typeof art?.byteSize === 'number' && Number.isFinite(art.byteSize)) {
+        meta.byteSize = art.byteSize;
+      }
+      if (typeof data.sha256 === 'string' && data.sha256.trim()) {
+        meta.sha256 = data.sha256.trim();
+      }
+      if (typeof data.degraded === 'boolean') {
+        meta.degraded = data.degraded;
+      }
+    }
+
+    if (!meta.dateRange) {
+      if (typeof args.date === 'string' && args.date.trim()) {
+        meta.dateRange = args.date.trim();
+      } else if (typeof args.startDate === 'string' && typeof args.endDate === 'string') {
+        meta.dateRange = `${args.startDate.trim()} ~ ${args.endDate.trim()}`;
+      }
+    }
+
+    return Object.keys(meta).length > 0 ? meta : undefined;
+  };
+
+  const executeExportToolInternal = async (
+    request: BridgeExecuteToolRequest,
+    startMs: number,
+  ): Promise<BridgeExecuteToolResponse> => {
+    const riskLevel: ExternalRiskLevel = 'R0';
+
+    try {
+      assertExportScopeAllowed(request.context.allowExport, request.context.scope);
+    } catch (error) {
+      const riskErr = error instanceof ExternalRiskError ? error : null;
+      const errorCode = riskErr?.code ?? 'EXPORT_SCOPE_REQUIRED';
+      const errorMessage =
+        riskErr?.message ?? (error instanceof Error ? error.message : String(error));
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
+        errorCode,
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode,
+        errorMessage,
+      };
+    }
+
+    const backupBlocked = checkBackupNotInFlight('');
+    if (backupBlocked) {
+      const errorMessage = backupBlocked.errorMessage ?? '正在执行备份或恢复操作，请等待完成后再试';
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
+        errorCode: 'LEASE_BUSY',
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode: 'LEASE_BUSY',
+        errorMessage,
+      };
+    }
+
+    if (
+      acquiringWriteLease
+      || leaseState.mode === 'rolling_back'
+      || leaseState.mode === 'active_write_lease'
+    ) {
+      const errorMessage =
+        leaseState.mode === 'rolling_back'
+          ? '当前正在执行快照回退还原，请稍后重试总结图导出'
+          : '当前已有活跃外部写租约正在执行，请待提交完成后再导出总结图';
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
+        errorCode: 'LEASE_BUSY',
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode: 'LEASE_BUSY',
+        errorMessage,
+      };
+    }
+
+    if (request.context.dryRun === true) {
+      const forbiddenKeys = Object.keys(request.args).filter((key) => {
+        if (request.args[key] === undefined) return false;
+        const lower = key.trim().toLowerCase();
+        return (
+          FORBIDDEN_EXPORT_PATH_KEYS.has(lower)
+          || lower.endsWith('path')
+          || lower.endsWith('dir')
+          || lower.endsWith('folder')
+        );
+      });
+      if (forbiddenKeys.length > 0) {
+        const errorMessage = `严禁传入自定义导出路径参数（${forbiddenKeys.join('、')}）`;
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: null,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
+          errorCode: 'invalid_args',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'invalid_args',
+          errorMessage,
+        };
+      }
+
+      const rawTemplate = typeof request.args.template === 'string' ? request.args.template.trim() : '';
+      if (!VALID_EXPORT_TEMPLATES.has(rawTemplate)) {
+        const errorMessage = 'summary.export_image template 必须为 daily / weekly / monthly / range 之一';
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: null,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
+          errorCode: 'invalid_args',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'invalid_args',
+          errorMessage,
+        };
+      }
+      const template = rawTemplate as SummaryExportTemplate;
+      const merged = mergeSettings(deps.getDBData?.()?.settings);
+      const safeNowIso = resolveSafeNowIso(request.context.nowIso, now);
+      const window = resolveSummaryExportWindow({
+        template,
+        date: typeof request.args.date === 'string' ? request.args.date : undefined,
+        startDate: typeof request.args.startDate === 'string' ? request.args.startDate : undefined,
+        endDate: typeof request.args.endDate === 'string' ? request.args.endDate : undefined,
+        now: safeNowIso,
+        dayStartHour: merged.schedule.dayStartHour,
+        startOfWeek: merged.schedule.startOfWeek,
+      });
+
+      if (!window.allowed) {
+        const errorMessage = window.warningMessage || '当前时间范围暂不支持直接导出该模板总结图';
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: null,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
+          errorCode: 'invalid_args',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'invalid_args',
+          errorMessage,
+        };
+      }
+
+      const rawExportPath =
+        typeof merged.general.exportPath === 'string' ? merged.general.exportPath.trim() : '';
+      const dirValidation = rawExportPath
+        ? await validateExportDirectory(rawExportPath, {
+            userDataDir: deps.getUserDataDir?.(),
+            checkWritable: true,
+          })
+        : { ok: false as const };
+      const managedFallbackDir =
+        deps.getDefaultManagedExportDir?.()
+        ?? path.join(os.homedir(), 'Documents', APP_BRAND_NAME, 'Exports');
+      const targetDir = dirValidation.ok ? dirValidation.normalizedDir : managedFallbackDir;
+      const rawPrefix =
+        typeof request.args.fileNamePrefix === 'string' && request.args.fileNamePrefix.trim()
+          ? request.args.fileNamePrefix.trim()
+          : EXPORT_TEMPLATE_PREFIX[template];
+      const expectedFileName = `${sanitizeExportFileName(`${rawPrefix}_${window.fileNameToken || window.startDate}.png`).name}.png`;
+      const expectedOutputPath = path.join(targetDir, expectedFileName);
+      const dateRange =
+        window.startDate === window.endDate
+          ? window.startDate
+          : `${window.startDate} ~ ${window.endDate}`;
+
+      const dryRunSummary: DryRunDiffSummary = {
+        dryRun: true,
+        toolName: request.toolName,
+        riskLevel,
+        willRequireLease: false,
+        affectedCollections: [],
+        affectedPaths: [expectedOutputPath],
+        summary: `预演导出 ${EXPORT_TEMPLATE_PREFIX[template]}（${dateRange}）至 ${expectedOutputPath}（不写入磁盘、不申请写租约）`,
+        diffs: [],
+      };
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: null,
+        outcome: 'dry_run',
+        summary: dryRunSummary.summary,
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
+        meta: {
+          template,
+          dateRange,
+          resolvedOutputPath: expectedOutputPath,
+        },
+      });
+      return {
+        ok: true,
+        toolName: request.toolName,
+        riskLevel,
+        dryRunSummary,
+        undoAvailable: false,
+      };
+    }
+
+    // 专属 export 通道：不签发独占写租约、不进观战锁、不做全库快照，仅持共享读计数。
+    leaseState = {
+      ...leaseState,
+      readCountActive: leaseState.readCountActive + 1,
+    };
+    try {
+      const safeRequestId = resolveSafeNonEmptyString(request.context.requestId);
+      const toolCtx: AgentToolContext = {
+        runId: safeRequestId ?? createId(),
+        sessionId: `external:${request.context.clientId}`,
+        nowIso: resolveSafeNowIso(request.context.nowIso, now),
+        userInput: request.toolName,
+        activeViewContext: request.context.activeViewContext,
+        externalClientId: String(request.context.clientId),
+      };
+      const outcome = await deps.executeToolCall(
+        {
+          id: safeRequestId ?? createId(),
+          name: request.toolName,
+          args: request.args,
+        },
+        toolCtx,
+      );
+      const ok = outcome.kind === 'ok';
+      const auditMeta = extractExportAuditMeta(request.args, outcome);
+      const errorCode = ok
+        ? undefined
+        : outcome.kind === 'blocked'
+          ? outcome.code
+          : 'TOOL_FAILED';
+      const summary = ok
+        ? outcome.summary
+        : outcome.kind === 'blocked'
+          ? outcome.message
+          : '总结图导出失败';
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: null,
+        outcome: ok ? 'ok' : outcome.kind === 'blocked' ? 'blocked' : 'failed',
+        summary,
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
+        ...(errorCode ? { errorCode } : {}),
+        ...(auditMeta ? { meta: auditMeta } : {}),
+      });
+      return {
+        ok,
+        toolName: request.toolName,
+        riskLevel,
+        outcome,
+        ...(ok && typeof outcome.undoToken === 'string' ? { undoToken: outcome.undoToken } : {}),
+        undoAvailable: false,
+        ...(ok
+          ? {}
+          : {
+              errorCode,
+              errorMessage: summary,
+            }),
+      };
+    } catch (error) {
+      const message = redactErrorText(error instanceof Error ? error.message : String(error));
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: null,
+        outcome: 'failed',
+        summary: message,
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
+        errorCode: 'TOOL_EXCEPTION',
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode: 'TOOL_EXCEPTION',
+        errorMessage: message,
+      };
+    } finally {
+      leaseState = {
+        ...leaseState,
+        readCountActive: Math.max(0, leaseState.readCountActive - 1),
+      };
+      notifyReadCountUpdated();
+    }
+  };
+
   const executeTool = async (
     request: BridgeExecuteToolRequest,
   ): Promise<BridgeExecuteToolResponse> => {
     const startMs = watchdogNowMs();
     const meta = deps.getToolMeta?.(request.toolName);
-    const riskLevel: ExternalRiskLevel = classifyExternalRisk({
+    const access = classifyExternalToolAccess({
       toolName: request.toolName,
       args: request.args,
       readOnly: meta?.readOnly,
@@ -1419,6 +2035,7 @@ export const createExternalAgentLeaseManager = (
       overwritesExisting: meta?.overwritesExisting,
       targetCount: inferExternalTargetCount(request.args, meta?.targetCount),
     });
+    const riskLevel: ExternalRiskLevel = access.riskLevel;
 
     if (isInternalOnlyToolName(request.toolName) || meta?.internalOnly === true) {
       const errorMessage = `工具 ${request.toolName} 仅限内置 AI 助手内部使用，不对外部智能体开放`;
@@ -1493,6 +2110,10 @@ export const createExternalAgentLeaseManager = (
         errorCode: 'GROUP_FORBIDDEN',
         errorMessage,
       };
+    }
+
+    if (access.requiresExportScope) {
+      return executeExportToolInternal(request, startMs);
     }
 
     if (
@@ -1671,6 +2292,7 @@ export const createExternalAgentLeaseManager = (
           ...leaseState,
           readCountActive: Math.max(0, leaseState.readCountActive - 1),
         };
+        notifyReadCountUpdated();
       }
     }
 
@@ -1720,6 +2342,20 @@ export const createExternalAgentLeaseManager = (
             errorMessage: `批次 ${explicitBatchId} 持有的写租约已超时并自动回滚`,
           };
         }
+        const batchFocusLock = deps.checkFocusLockGate?.();
+        if (batchFocusLock && batchFocusLock.allowed === false) {
+          return {
+            ok: false,
+            toolName: request.toolName,
+            riskLevel,
+            batchId: explicitBatchId,
+            undoAvailable: false,
+            errorCode: 'FOCUS_LOCK_ACTIVE',
+            errorMessage:
+              batchFocusLock.reason
+              ?? '当前处于严格专注锁定期间，已暂停外部常规写入',
+          };
+        }
         touchToolActivity(explicitBatchId);
       } else {
         targetBatchId = createId();
@@ -1734,9 +2370,14 @@ export const createExternalAgentLeaseManager = (
             ok: false,
             toolName: request.toolName,
             riskLevel,
+            ...(acquired.errorCode === 'DEFERRED_FOCUS_CONFIRMATION_REQUIRED'
+              ? { batchId: targetBatchId }
+              : {}),
             undoAvailable: false,
             errorCode: acquired.errorCode,
-            errorMessage: acquired.errorMessage,
+            errorMessage: acquired.errorMessage
+              ? redactErrorText(acquired.errorMessage)
+              : acquired.errorMessage,
           };
         }
         managedAutoBatch = true;
@@ -1764,7 +2405,7 @@ export const createExternalAgentLeaseManager = (
           toolCtx,
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = redactErrorText(error instanceof Error ? error.message : String(error));
         if (managedAutoBatch) {
           await rollbackActiveLeaseInternal(`单步写入异常回滚：${message}`);
         }
@@ -1995,6 +2636,12 @@ export const createExternalAgentLeaseManager = (
     || leaseState.mode === 'active_write_lease'
     || leaseState.mode === 'rolling_back';
 
+  const isActiveExternalBatch = (batchId: string | undefined): boolean =>
+    typeof batchId === 'string'
+    && batchId.trim().length > 0
+    && leaseState.mode === 'active_write_lease'
+    && leaseState.batchId === batchId.trim();
+
   const reportDirtyState = (report: DirtyRendererStateReport): void => {
     dirtySourceIds = report.isDirty
       ? [...new Set(report.dirtySourceIds.filter((id) => typeof id === 'string' && id.trim().length > 0))]
@@ -2051,12 +2698,18 @@ export const createExternalAgentLeaseManager = (
     disposed = true;
     clearWatchdogs();
     clearDeferredTimer();
+    const waiters = readDrainWaiters;
+    readDrainWaiters = [];
+    for (const resolve of waiters) {
+      resolve();
+    }
     listeners.clear();
   };
 
   return {
     handlesAutoBatch: true,
     executeTool,
+    executeExportTool: (request: BridgeExecuteToolRequest) => executeTool(request),
     beginBatch,
     commitBatch,
     undoBatch,
@@ -2064,6 +2717,7 @@ export const createExternalAgentLeaseManager = (
     getLeaseState,
     assertCanHumanEdit,
     isWriteLeaseActive,
+    isActiveExternalBatch,
     checkCleanSlate,
     reportDirtyState,
     approveDeferredWrite,

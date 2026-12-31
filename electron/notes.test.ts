@@ -440,6 +440,7 @@ describe('electron notes handlers', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringMatching(/^C:\\exports\\\.lm-[0-9a-f]+\.tmp$/),
       Buffer.from('pdf-bytes'),
+      { flag: 'wx' },
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
       expect.stringMatching(/^C:\\exports\\\.lm-[0-9a-f]+\.tmp$/),
@@ -461,7 +462,7 @@ describe('electron notes handlers', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(
       expect.stringContaining('.lifemanager'),
       expect.stringContaining('"学习"'),
-      'utf-8',
+      { encoding: 'utf-8', flag: 'wx' },
     );
 
     fsMock.readFile.mockResolvedValueOnce(JSON.stringify(meta));
@@ -1316,5 +1317,29 @@ describe('electron notes handlers', () => {
     } finally {
       if (prevJournalRoot !== undefined) process.env.LM_JOURNAL_ROOT = prevJournalRoot;
     }
+  });
+
+  it('AUD-027: rejects unversioned notes:write-file overwrite when existing non-empty file differs', async () => {
+    const mod = await import('./notes');
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const mainEvent = { sender: mainSender, senderFrame: { parent: null } };
+    registerMainWindowSender(mainSender);
+    mod.setupNotesHandlers();
+    const root = mod.getNotesRoot();
+    const notePath = `${root}\\restored.md`;
+    fsMock.stat.mockResolvedValue({ isFile: () => true, size: 22, mtimeMs: 100 });
+    fsMock.lstat.mockResolvedValue({ isSymbolicLink: () => false, isFile: () => true, isDirectory: () => false });
+    fsMock.realpath.mockImplementation(async (p: string) => p);
+    fsMock.readFile.mockResolvedValue(Buffer.from('# Restored From Backup', 'utf8'));
+    fsMock.mkdir.mockResolvedValue(undefined);
+    fsMock.writeFile.mockResolvedValue(undefined);
+    fsMock.rename.mockResolvedValue(undefined);
+    const writeHandler = handlers.get('notes:write-file')!;
+    const res = await writeHandler(mainEvent, notePath, '# Stale Renderer Draft');
+    expect(res).toMatchObject({
+      success: false,
+      code: 'NOTE_EXTERNAL_CONFLICT',
+    });
   });
 });

@@ -206,8 +206,8 @@ describe('PrototypeFileTree interactions', () => {
       />,
     );
 
-    // `projects` must stay collapsed after rename
-    expect(screen.getByRole('button', { name: 'projects' })).toHaveAttribute('aria-expanded', 'false');
+    // `projects` must stay collapsed after rename (aria-expanded lives on treeitem, not inner button)
+    expect(screen.getByRole('button', { name: 'projects' }).closest('[role="treeitem"]')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('sub')).not.toBeInTheDocument();
   });
 

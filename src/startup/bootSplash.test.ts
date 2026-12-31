@@ -58,9 +58,22 @@ describe('native boot splash', () => {
 
   it('starts the raw dbRead only for the normal app entry', () => {
     expect(bootScript).toContain("params.get('notes-export') === '1'");
+    expect(bootScript).toContain("params.get('summary-export') === '1'");
     expect(bootScript).toContain("params.get('focusFloating') === '1'");
     expect(bootScript).toContain('window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead()');
     expect(bootScript).toContain('!isStandaloneRendererEntry');
+
+    // Execute boot script in summary-export=1 mode and verify splash hidden + dbRead skipped
+    const dbReadMock = vi.fn();
+    document.body.innerHTML = '<div id="lm-boot-splash"></div><div id="root"></div>';
+    window.history.pushState({}, '', '/?summary-export=1&jobId=sumexp_1');
+    vi.stubGlobal('electronAPI', {
+      dbRead: dbReadMock,
+    });
+    const inlineScript = extractHeadInlineScript();
+    new Function(inlineScript)();
+    expect(document.documentElement.getAttribute('data-lm-boot-hidden')).toBe('true');
+    expect(dbReadMock).not.toHaveBeenCalled();
   });
 
   it('fades out and removes the boot splash after the React splash is mounted', () => {

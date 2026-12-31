@@ -20,6 +20,7 @@ import {
   isPathAllowedByRoots,
   isTrustedMediaSender,
   isTrustedNotesExportSenderUrl,
+  isTrustedSummaryExportSenderUrl,
   listMediaFilesRecursive,
   parseHttpByteRange,
   readAuthorizedMediaRoots,
@@ -254,6 +255,29 @@ describe('media access helpers', () => {
       isTrustedNotesExportSenderUrl(
         'file:///C:/App/dist/index.html%00?notes-export=1',
         { appPath: 'C:\\App', isPackaged: true, platform: 'win32' },
+      ),
+    ).toBe(false);
+
+    // summary-export=1 whitelist role
+    expect(
+      isTrustedMediaSender(12, 3, {
+        allowSummaryExport: true,
+        senderUrl: 'http://localhost:5173/?summary-export=1&jobId=sumexp_1',
+        devServerUrl: 'http://localhost:5173',
+        isMainFrame: true,
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedMediaSender(12, 3, {
+        senderUrl: 'http://localhost:5173/?summary-export=1&jobId=sumexp_1',
+        devServerUrl: 'http://localhost:5173',
+        isMainFrame: true,
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedSummaryExportSenderUrl(
+        'http://localhost:5173/?summary-export=1&notes-export=1',
+        { devServerUrl: 'http://localhost:5173' },
       ),
     ).toBe(false);
   });

@@ -1770,6 +1770,39 @@ describe('agentLoop', () => {
       expect(noOverwriteRes.replyText).not.toContain('系统实际没有完成后台保存操作');
       expect(noOverwriteRes.diagnostics?.fallbackSummaryReason).toBeNull();
 
+      // Case 3 (AI-02): 0-tool-call fake summary image export claim triggers self-repair nudge
+      let exportFakeCalls = 0;
+      const exportFakeRegistry = createTestRegistry(async () => {
+        exportFakeCalls += 1;
+        if (exportFakeCalls === 1) {
+          return {
+            surface: 'responses',
+            message: 'fake-export-claim',
+            text: '已为你导出今天总结图，已保存到默认导出目录。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'honest-export-after-nudge',
+          text: '抱歉，我刚才尚未真正调用导图功能，现在帮你确认导出目录。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const exportRepairRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-ai02-fake-export-repair',
+          input: '帮我导出今天的总结图',
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([waterTool]), pendingRunRepo, registry: exportFakeRegistry },
+      );
+      expect(exportRepairRes.status).toBe('completed');
+      expect(exportFakeCalls).toBe(2);
+      expect(exportRepairRes.replyText).toContain('尚未真正调用导图功能');
+
       db.close();
     });
 

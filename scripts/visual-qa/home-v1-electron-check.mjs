@@ -8,7 +8,15 @@ const isolated = path.resolve('.design/home-v1-userdata');
 const journalRoot = path.join(isolated, 'journals');
 await mkdir(outDir, { recursive: true });
 
-const report = { startedAt: new Date().toISOString(), steps: [], consoleErrors: [], pageErrors: [] };
+const anchorNow = new Date();
+const report = {
+  startedAt: anchorNow.toISOString(),
+  anchorDate: `${anchorNow.getFullYear()}-${String(anchorNow.getMonth() + 1).padStart(2, '0')}-${String(anchorNow.getDate()).padStart(2, '0')}`,
+  anchorWeekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][anchorNow.getDay()],
+  steps: [],
+  consoleErrors: [],
+  pageErrors: [],
+};
 const step = (name, data = {}) => {
   report.steps.push({ name, at: new Date().toISOString(), ...data });
   console.log('[step]', name, JSON.stringify(data));

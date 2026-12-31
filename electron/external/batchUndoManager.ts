@@ -142,6 +142,45 @@ const NOTE_TOKEN_PATH_KEYS = new Set([
 ]);
 
 const SKIPPED_NOTE_BACKUP_NAMES = new Set(['.git', 'node_modules']);
+const SAFE_NOTES_INTERNAL_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const extractInternalArtifactPathsFromNoteUndoToken = (rawToken: string): string[] => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawToken);
+  } catch {
+    return [];
+  }
+  const results: string[] = [];
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 6 || !value || typeof value !== 'object') {
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        visit(item, depth + 1);
+      }
+      return;
+    }
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (key === 'trashId' && typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (SAFE_NOTES_INTERNAL_ID_RE.test(trimmed)) {
+          results.push(path.posix.join(NOTES_META_DIR, 'trash', trimmed));
+        }
+      } else if (key === 'previousContentSnapshotId' && typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (SAFE_NOTES_INTERNAL_ID_RE.test(trimmed)) {
+          results.push(path.posix.join(NOTES_META_DIR, 'undo-snapshots', `${trimmed}.md`));
+        }
+      } else if (entry && typeof entry === 'object') {
+        visit(entry, depth + 1);
+      }
+    }
+  };
+  visit(parsed, 0);
+  return results;
+};
 
 const isPathWithinDir = (targetPath: string, baseDir: string): boolean =>
   getRelativeWithinRoot(targetPath, baseDir) !== null;
@@ -243,6 +282,8 @@ interface ScopedNoteBackupEntry {
 interface ScopedNotesBackup {
   notesRoot: string;
   entries: ScopedNoteBackupEntry[];
+  trashDirExisted: boolean;
+  existingTrashBuckets: string[];
 }
 
 const collectDirectoryFilesForBackup = async (
@@ -311,6 +352,27 @@ const captureScopedNotesBackup = async (
     }
     if (entry.undoToken) {
       candidateRawPaths.push(...extractPathsFromNoteUndoToken(entry.undoToken));
+      candidateRawPaths.push(...extractInternalArtifactPathsFromNoteUndoToken(entry.undoToken));
+    }
+  }
+
+  const trashRootDir = path.join(resolvedRoot, NOTES_META_DIR, 'trash');
+  let trashDirExisted = false;
+  const existingTrashBuckets: string[] = [];
+  try {
+    const trashStat = await fs.lstat(trashRootDir);
+    if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
+      trashDirExisted = true;
+      const bucketNames = await fs.readdir(trashRootDir);
+      for (const name of bucketNames) {
+        if (SAFE_NOTES_INTERNAL_ID_RE.test(name)) {
+          existingTrashBuckets.push(name);
+        }
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
     }
   }
 
@@ -363,6 +425,8 @@ const captureScopedNotesBackup = async (
   return {
     notesRoot: resolvedRoot,
     entries: [...entriesByKey.values()],
+    trashDirExisted,
+    existingTrashBuckets,
   };
 };
 
@@ -390,14 +454,102 @@ const pruneEmptyParentDirs = async (startDir: string, stopRoot: string): Promise
   }
 };
 
+const collectMarkdownRelPathsInDir = async (
+  notesRoot: string,
+  dirPath: string,
+  collected: Set<string>,
+): Promise<void> => {
+  let names: string[];
+  try {
+    names = await fs.readdir(dirPath);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (SKIPPED_NOTE_BACKUP_NAMES.has(name) || name === NOTES_META_DIR) {
+      continue;
+    }
+    const childPath = path.join(dirPath, name);
+    let stat;
+    try {
+      stat = await fs.lstat(childPath);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      await collectMarkdownRelPathsInDir(notesRoot, childPath, collected);
+    } else if (stat.isFile()) {
+      const relPosix = path.relative(notesRoot, childPath).split(path.sep).join('/');
+      if (
+        relPosix
+        && !relPosix.startsWith(`${NOTES_META_DIR}/`)
+        && relPosix.toLowerCase().endsWith('.md')
+      ) {
+        collected.add(relPosix);
+      }
+    }
+  }
+};
+
+const escapeLikePrefix = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+
 const restoreScopedNotesBackup = async (
   backup: ScopedNotesBackup,
   ftsRepo: FtsIndexRepository | null,
+  sqliteDb?: Database.Database | null,
 ): Promise<void> => {
+  const removedMdPaths = new Set<string>();
+  const removedRelPrefixes: string[] = [];
+
   for (const item of backup.entries) {
     if (!item.existed) {
+      const relPosix = path.relative(backup.notesRoot, item.path).split(path.sep).join('/');
+      if (relPosix && !relPosix.startsWith(`${NOTES_META_DIR}/`)) {
+        if (relPosix.toLowerCase().endsWith('.md')) {
+          removedMdPaths.add(relPosix);
+        }
+        try {
+          const stat = await fs.lstat(item.path);
+          if (stat.isDirectory() && !stat.isSymbolicLink()) {
+            removedRelPrefixes.push(relPosix);
+            await collectMarkdownRelPathsInDir(backup.notesRoot, item.path, removedMdPaths);
+          }
+        } catch {
+          // Directory/file may already be absent on disk; still purge prefix from FTS if available
+          removedRelPrefixes.push(relPosix);
+        }
+      }
       await fs.rm(item.path, { recursive: true, force: true });
       await pruneEmptyParentDirs(path.dirname(item.path), backup.notesRoot);
+    }
+  }
+
+  // 删除本次撤销流程中新生成的回收桶，避免残留未跟踪的 trash 目录。
+  const trashRootDir = path.join(backup.notesRoot, NOTES_META_DIR, 'trash');
+  const existingBucketSet = new Set(backup.existingTrashBuckets);
+  try {
+    const trashStat = await fs.lstat(trashRootDir);
+    if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
+      const currentBuckets = await fs.readdir(trashRootDir);
+      for (const bucketName of currentBuckets) {
+        if (!existingBucketSet.has(bucketName)) {
+          const bucketPath = path.join(trashRootDir, bucketName);
+          if (isPathWithinDir(bucketPath, trashRootDir)) {
+            await fs.rm(bucketPath, { recursive: true, force: true });
+          }
+        }
+      }
+      if (!backup.trashDirExisted) {
+        await pruneEmptyParentDirs(trashRootDir, backup.notesRoot);
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
     }
   }
 
@@ -416,6 +568,26 @@ const restoreScopedNotesBackup = async (
 
   if (ftsRepo) {
     try {
+      if (sqliteDb && sqliteDb.open && sqliteTableExists(sqliteDb, 'fts_notes')) {
+        for (const prefix of removedRelPrefixes) {
+          const likePattern = `${escapeLikePrefix(prefix)}/%`;
+          const rows = sqliteDb
+            .prepare(
+              `SELECT note_path FROM "fts_notes" WHERE note_path = ? OR note_path LIKE ? ESCAPE '\\'`,
+            )
+            .all(prefix, likePattern) as Array<{ note_path: string }>;
+          for (const row of rows) {
+            if (typeof row.note_path === 'string' && row.note_path) {
+              removedMdPaths.add(row.note_path);
+            }
+          }
+        }
+      }
+
+      for (const relPath of removedMdPaths) {
+        ftsRepo.removeNoteIndex(relPath);
+      }
+
       const meta: NotesLibraryMeta = await readNotesMetaFromRoot(backup.notesRoot).catch(
         (): NotesLibraryMeta => ({
           version: 1,
@@ -431,9 +603,7 @@ const restoreScopedNotesBackup = async (
         ) {
           continue;
         }
-        if (!item.existed) {
-          ftsRepo.removeNoteIndex(relPosix);
-        } else if (!item.isDirectory && item.content !== undefined) {
+        if (item.existed && !item.isDirectory && item.content !== undefined) {
           const baseName = path.posix.basename(relPosix);
           const title = baseName.toLowerCase().endsWith('.md')
             ? baseName.slice(0, -3)
@@ -642,6 +812,11 @@ const computeBatchUndoAvailable = (
 ): boolean =>
   hasFullSnapshot || (entries.length > 0 && entries.every((entry) => Boolean(entry.undoToken)));
 
+const stripUndoTokensFromEntries = (
+  entries: readonly BatchMutationEntry[],
+): BatchMutationEntry[] =>
+  entries.map(({ undoToken: _ignoredUndoToken, ...rest }) => rest);
+
 export const createBatchUndoManager = (
   deps: BatchUndoManagerDeps,
 ): BatchUndoManager => {
@@ -663,6 +838,24 @@ export const createBatchUndoManager = (
     const snapshotExists = await deps.snapshotService.hasSnapshot(record.batchId);
     if (snapshotExists) {
       return record;
+    }
+    if (deps.auditStore.updateBatchRecord) {
+      const updated = await deps.auditStore.updateBatchRecord(record.batchId, (current) => {
+        if (
+          !current
+          || current.status === 'undone'
+          || current.status === 'rolled_back'
+          || !current.hasFullSnapshot
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          hasFullSnapshot: false,
+          undoAvailable: computeBatchUndoAvailable(false, current.entries),
+        };
+      });
+      return updated ?? record;
     }
     const nextUndoAvailable = computeBatchUndoAvailable(false, record.entries);
     return deps.auditStore.upsertBatchRecord({
@@ -725,6 +918,76 @@ export const createBatchUndoManager = (
     batchId: string,
     input: RecordBatchMutationInput,
   ): Promise<BatchOperationOutcome> => {
+    const buildMutationRecord = (current: BatchUndoRecord): BatchUndoRecord => {
+      const nextEntry: BatchMutationEntry = {
+        seq: current.entries.length + 1,
+        toolName: input.toolName,
+        riskLevel: input.riskLevel,
+        summary: input.summary,
+        ...(input.undoToken ? { undoToken: input.undoToken } : {}),
+        ...(input.mutatedCollections
+          ? { mutatedCollections: [...input.mutatedCollections] }
+          : {}),
+        ...(input.affectedPaths ? { affectedPaths: [...input.affectedPaths] } : {}),
+        executedAt: input.executedAt ?? now(),
+      };
+      const nextEntries = [...current.entries, nextEntry];
+      return {
+        ...current,
+        entries: nextEntries,
+        affectedCollections: mergeUniqueStrings(
+          current.affectedCollections,
+          input.mutatedCollections,
+        ),
+        affectedPaths: mergeUniqueStrings(
+          current.affectedPaths,
+          input.affectedPaths,
+        ),
+        undoAvailable: computeBatchUndoAvailable(current.hasFullSnapshot, nextEntries),
+      };
+    };
+
+    if (deps.auditStore.updateBatchRecord) {
+      let failure: BatchOperationOutcome | null = null;
+      const updated = await deps.auditStore.updateBatchRecord(batchId, (current) => {
+        if (!current) {
+          failure = {
+            ok: false,
+            batchId,
+            errorCode: 'BATCH_NOT_FOUND',
+            errorMessage: `未找到批次 ${batchId}`,
+          };
+          return null;
+        }
+        if (current.status !== 'open') {
+          failure = {
+            ok: false,
+            batchId,
+            errorCode: 'BATCH_NOT_OPEN',
+            errorMessage: `批次 ${batchId} 当前状态为 ${current.status}，无法继续登记变更`,
+          };
+          return current;
+        }
+        return buildMutationRecord(current);
+      });
+      if (failure) {
+        return failure;
+      }
+      if (!updated) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'BATCH_NOT_FOUND',
+          errorMessage: `未找到批次 ${batchId}`,
+        };
+      }
+      return {
+        ok: true,
+        batchId,
+        record: updated,
+      };
+    }
+
     const record = await deps.auditStore.getBatchRecord(batchId);
     if (!record) {
       return {
@@ -743,35 +1006,7 @@ export const createBatchUndoManager = (
       };
     }
 
-    const nextEntry: BatchMutationEntry = {
-      seq: record.entries.length + 1,
-      toolName: input.toolName,
-      riskLevel: input.riskLevel,
-      summary: input.summary,
-      ...(input.undoToken ? { undoToken: input.undoToken } : {}),
-      ...(input.mutatedCollections
-        ? { mutatedCollections: [...input.mutatedCollections] }
-        : {}),
-      ...(input.affectedPaths ? { affectedPaths: [...input.affectedPaths] } : {}),
-      executedAt: input.executedAt ?? now(),
-    };
-
-    const nextEntries = [...record.entries, nextEntry];
-    const nextCollections = mergeUniqueStrings(
-      record.affectedCollections,
-      input.mutatedCollections,
-    );
-    const nextPaths = mergeUniqueStrings(record.affectedPaths, input.affectedPaths);
-    const undoAvailable = computeBatchUndoAvailable(record.hasFullSnapshot, nextEntries);
-
-    const updated = await deps.auditStore.upsertBatchRecord({
-      ...record,
-      entries: nextEntries,
-      affectedCollections: nextCollections,
-      affectedPaths: nextPaths,
-      undoAvailable,
-    });
-
+    const updated = await deps.auditStore.upsertBatchRecord(buildMutationRecord(record));
     return {
       ok: true,
       batchId,
@@ -859,7 +1094,10 @@ export const createBatchUndoManager = (
 
     let preservedDeferredFocusItems: FocusDeferralItem[] | undefined;
     if (hasSnapshotFile && deps.snapshotService) {
-      const restoreOptions = mode === 'rollback' ? { force: true } : options;
+      const restoreOptions: RestoreSnapshotOptions | undefined =
+        mode === 'rollback'
+          ? { force: true, allowDuringFocusLock: true }
+          : options;
       const restoreRes = restoreOptions
         ? await deps.snapshotService.restoreSnapshot(batchId, restoreOptions)
         : await deps.snapshotService.restoreSnapshot(batchId);
@@ -877,6 +1115,7 @@ export const createBatchUndoManager = (
             {
               undoneAt: now(),
               undoAvailable: false,
+              entries: stripUndoTokensFromEntries(record.entries),
             },
           );
           await deps.onRestored?.({ batchId, mode });
@@ -1045,7 +1284,7 @@ export const createBatchUndoManager = (
         const compensationWarnings: string[] = [];
         if (notesBackup && notesTouched) {
           try {
-            await restoreScopedNotesBackup(notesBackup, ftsRepo);
+            await restoreScopedNotesBackup(notesBackup, ftsRepo, liveSqlite);
           } catch (err) {
             const msg = toUserFriendlyErrorMessage(err, '笔记恢复失败');
             console.error('[batchUndoManager] Failed to restore scoped notes backup:', err);
@@ -1224,6 +1463,7 @@ export const createBatchUndoManager = (
           {
             undoneAt: now(),
             undoAvailable: false,
+            entries: stripUndoTokensFromEntries(record.entries),
           },
         );
         await deps.onRestored?.({ batchId, mode });
@@ -1243,6 +1483,7 @@ export const createBatchUndoManager = (
     const updated = await deps.auditStore.markBatchStatus(batchId, nextStatus, {
       undoneAt: now(),
       undoAvailable: false,
+      entries: stripUndoTokensFromEntries(record.entries),
     });
 
     await deps.onRestored?.({ batchId, mode });

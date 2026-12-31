@@ -1,9 +1,11 @@
 import type { ReflectionLetter } from '../types';
 import { appRepository, type AppRepository } from './appRepository';
 
+import type { DBUpdateOptions } from '../types/electronApi';
+
 export interface ReflectionLetterRepository {
   readAll: () => Promise<ReflectionLetter[]>;
-  writeAll: (letters: ReflectionLetter[]) => Promise<ReflectionLetter[]>;
+  writeAll: (letters: ReflectionLetter[], options?: DBUpdateOptions) => Promise<ReflectionLetter[]>;
 }
 
 export const createReflectionLetterRepository = (
@@ -13,8 +15,10 @@ export const createReflectionLetterRepository = (
 
   return {
     readAll: async () => (await appRepo.readCollection('reflectionLetters')) ?? [],
-    writeAll: async (letters) => {
-      await appRepo.writeCollection('reflectionLetters', letters);
+    writeAll: async (letters, options) => {
+      await (options !== undefined
+        ? appRepo.writeCollection('reflectionLetters', letters, options)
+        : appRepo.writeCollection('reflectionLetters', letters));
       return letters;
     },
   };

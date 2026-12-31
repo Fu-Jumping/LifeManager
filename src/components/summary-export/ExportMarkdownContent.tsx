@@ -525,11 +525,51 @@ const findClosingTripleMarker = (text: string, from: number, marker: '*' | '_'):
   return -1;
 };
 
-const resolveExportImageSrc = (rawSrc: string, baseDir?: string): string | null => {
+const ExportAllowExternalImagesContext = React.createContext(false);
+
+const ExportImageElement: React.FC<{
+  rawSrc: string;
+  baseDir?: string;
+  alt: string;
+  title?: string;
+  inline?: boolean;
+}> = ({ rawSrc, baseDir, alt, title, inline = false }) => {
+  const allowExternalImages = React.useContext(ExportAllowExternalImagesContext);
+  const resolvedSrc = resolveExportImageSrc(rawSrc, baseDir, allowExternalImages);
+  if (!resolvedSrc) {
+    if (inline) return <>{alt ? `[图片：${alt}]` : '[图片]'}</>;
+    return null;
+  }
+  if (inline) {
+    return (
+      <img
+        className="lm-export-md__inline-img"
+        src={resolvedSrc}
+        alt={alt}
+        title={title}
+        crossOrigin="anonymous"
+      />
+    );
+  }
+  return (
+    <figure className="lm-export-md__image">
+      <img src={resolvedSrc} alt={alt} title={title} crossOrigin="anonymous" />
+      {alt ? <figcaption>{alt}</figcaption> : null}
+    </figure>
+  );
+};
+
+const resolveExportImageSrc = (
+  rawSrc: string,
+  baseDir?: string,
+  allowExternalImages = false,
+): string | null => {
   const trimmed = rawSrc.trim();
   if (!trimmed) return null;
+  if (!allowExternalImages && /^https?:\/\//i.test(trimmed)) return null;
   const resolved = resolveLocalMediaDisplayUrl(trimmed, baseDir ? { baseDir } : undefined);
   if (!resolved || !isSafeImageSrc(resolved)) return null;
+  if (!allowExternalImages && /^https?:\/\//i.test(resolved)) return null;
   return resolved;
 };
 
@@ -621,22 +661,17 @@ const renderInlineMarkdownNodes = (
       const parsedImg = parseMarkdownLinkOrImageAt(text, cursor, true);
       if (parsedImg) {
         flushPlain();
-        const resolvedImgSrc = resolveExportImageSrc(parsedImg.rawUrl, baseDir);
         const decodedAlt = decodeCommonHtmlEntities(parsedImg.label);
-        if (resolvedImgSrc) {
-          nodes.push(
-            <img
-              key={`${keyPrefix}-img-${tokenIndex}`}
-              className="lm-export-md__inline-img"
-              src={resolvedImgSrc}
-              alt={decodedAlt}
-              title={parsedImg.title}
-              crossOrigin="anonymous"
-            />,
-          );
-        } else {
-          nodes.push(decodedAlt ? `[图片：${decodedAlt}]` : '[图片]');
-        }
+        nodes.push(
+          <ExportImageElement
+            key={`${keyPrefix}-img-${tokenIndex}`}
+            rawSrc={parsedImg.rawUrl}
+            baseDir={baseDir}
+            alt={decodedAlt}
+            title={parsedImg.title}
+            inline
+          />,
+        );
         tokenIndex += 1;
         cursor = parsedImg.endIndex;
         continue;
@@ -1109,27 +1144,18 @@ const renderParsedList = (
   );
 };
 
-export const ExportMarkdownContent: React.FC<{
-  markdown: string;
-  palette: ExportPalette;
-  className?: string;
-  baseDir?: string;
-  compact?: boolean;
-  useInlinePaletteVars?: boolean;
-}> = ({
-  markdown,
-  palette,
-  className,
-  baseDir,
-  compact = false,
-  useInlinePaletteVars = false,
-}) => {
-  const blocks = React.useMemo(() => parseExportBlocks(markdown), [markdown]);
+const MAX_BLOCK_RECURSION_DEPTH = 8;
 
-  const renderBlock = (block: ParsedBlock, depth = 0): React.ReactNode => {
+const renderExportBlocks = (
+  blocks: ParsedBlock[],
+  palette: ExportPalette,
+  baseDir?: string,
+  depth = 0,
+): React.ReactNode[] =>
+  blocks.map((block): React.ReactNode => {
     switch (block.kind) {
       case 'spacer':
-        return <div className="lm-export-md__spacer" key={block.key} />;
+        return depth > 0 ? null : <div className="lm-export-md__spacer" key={block.key} />;
       case 'hr':
         return <hr className="lm-export-md__hr" key={block.key} />;
       case 'code':
@@ -1152,24 +1178,28 @@ export const ExportMarkdownContent: React.FC<{
         return <h6 key={block.key}>{content}</h6>;
       }
       case 'blockquote': {
-        if (depth >= 8) {
+        if (depth >= MAX_BLOCK_RECURSION_DEPTH) {
           return (
             <blockquote key={block.key}>
-              <p>{renderParagraphLines(block.rawLines, `${block.key}-p`, baseDir)}</p>
+              <p>{renderParagraphLines(block.rawLines, `${block.key}-deep`, baseDir)}</p>
             </blockquote>
           );
         }
         const innerBlocks = parseExportBlocks(block.rawLines.join('\n'), `${block.key}-bq`);
         return (
           <blockquote key={block.key}>
-            {innerBlocks.map((inner) => (inner.kind === 'spacer' ? null : renderBlock(inner, depth + 1)))}
+            {renderExportBlocks(innerBlocks, palette, baseDir, depth + 1)}
           </blockquote>
         );
       }
-      case 'table':
+      case 'table': {
+        const colCount = block.headers.length;
+        const tableClass = colCount >= 4
+          ? 'lm-export-md__table lm-export-md__table--dense'
+          : 'lm-export-md__table';
         return (
-          <div className="lm-export-md__table-wrap" key={block.key}>
-            <table className="lm-export-md__table">
+          <div className="lm-export-md__table-wrap" key={block.key} data-col-count={colCount}>
+            <table className={tableClass} data-col-count={colCount}>
               <thead>
                 <tr>
                   {block.headers.map((header, colIdx) => (
@@ -1204,15 +1234,17 @@ export const ExportMarkdownContent: React.FC<{
             </table>
           </div>
         );
+      }
       case 'image': {
-        const resolvedSrc = resolveExportImageSrc(block.src, baseDir);
-        if (!resolvedSrc) return null;
         const decodedAlt = decodeCommonHtmlEntities(block.alt);
         return (
-          <figure className="lm-export-md__image" key={block.key}>
-            <img src={resolvedSrc} alt={decodedAlt} title={block.title} crossOrigin="anonymous" />
-            {decodedAlt ? <figcaption>{decodedAlt}</figcaption> : null}
-          </figure>
+          <ExportImageElement
+            key={block.key}
+            rawSrc={block.src}
+            baseDir={baseDir}
+            alt={decodedAlt}
+            title={block.title}
+          />
         );
       }
       case 'list':
@@ -1225,9 +1257,27 @@ export const ExportMarkdownContent: React.FC<{
           </p>
         );
     }
-  };
+  });
 
-  const elements = blocks.map((block) => renderBlock(block, 0));
+export const ExportMarkdownContent: React.FC<{
+  markdown: string;
+  palette: ExportPalette;
+  className?: string;
+  baseDir?: string;
+  compact?: boolean;
+  useInlinePaletteVars?: boolean;
+  allowExternalImages?: boolean;
+}> = ({
+  markdown,
+  palette,
+  className,
+  baseDir,
+  compact = false,
+  useInlinePaletteVars = false,
+  allowExternalImages = false,
+}) => {
+  const blocks = React.useMemo(() => parseExportBlocks(markdown), [markdown]);
+  const elements = renderExportBlocks(blocks, palette, baseDir, 0);
 
   const classes = [
     'lm-export-md',
@@ -1236,12 +1286,14 @@ export const ExportMarkdownContent: React.FC<{
   ].filter(Boolean).join(' ');
 
   return (
-    <div
-      className={classes}
-      data-color-mode={useInlinePaletteVars ? palette.colorMode : undefined}
-      style={useInlinePaletteVars ? buildExportRootCssVars(palette) : undefined}
-    >
-      {elements}
-    </div>
+    <ExportAllowExternalImagesContext.Provider value={allowExternalImages}>
+      <div
+        className={classes}
+        data-color-mode={useInlinePaletteVars ? palette.colorMode : undefined}
+        style={useInlinePaletteVars ? buildExportRootCssVars(palette) : undefined}
+      >
+        {elements}
+      </div>
+    </ExportAllowExternalImagesContext.Provider>
   );
 };

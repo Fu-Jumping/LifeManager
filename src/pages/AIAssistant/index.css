@@ -3622,7 +3622,6 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 .aiwb-mem-tab {
@@ -4484,6 +4483,43 @@ html[data-color-mode='dark'] .aiwb-memory-panel .aiwb-mem-select-wrap--subtle .a
   line-height: 22px;
 }
 
+.aiwb-startup__unconfigured-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.aiwb-model-menu__external-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: calc(100% - 16px);
+  margin: 0 8px 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--awb-line-strong, var(--lm-paper-line-strong));
+  border-radius: 8px;
+  background: var(--awb-surface, var(--lm-paper-surface));
+  color: var(--awb-text, var(--lm-paper-text));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.aiwb-model-menu__external-btn:hover {
+  background: var(--awb-elevated-hover);
+}
+
+.aiwb-model-menu__external-btn:focus-visible {
+  outline: 2px solid var(--awb-accent-strong, var(--lm-paper-accent-strong));
+  outline-offset: 1px;
+}
+
 .aiwb-startup-suggestions {
   box-sizing: border-box;
   width: 100%;
@@ -5266,7 +5302,6 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
 
 .aiwb-scroll {
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   scrollbar-color: var(--awb-scrollbar-thumb) transparent;
 }
 

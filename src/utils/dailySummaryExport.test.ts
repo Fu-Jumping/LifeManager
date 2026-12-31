@@ -466,4 +466,62 @@ describe('dailySummaryExport', () => {
     expect(result.waterRecord?.amount).toBe(1500);
     expect(result.waterRecord?.goal).toBe(2500);
   });
+
+  it('DC-09 & DC-16: backfills missing/zero water goal and guards invalid targetDate & whitespace focus tags', () => {
+    const dbData: DBData = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [
+        {
+          id: 'f-trim',
+          date: '2026-12-17',
+          startTime: '09:00',
+          endTime: '09:45',
+          duration: 45,
+          tag: '  深度阅读  ',
+        },
+      ],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [
+        {
+          id: 'w-no-goal',
+          date: '2026-12-17',
+          amount: 1500,
+          goal: 0,
+          goalUpdatedAt: '2026-12-17T08:00:00.000Z',
+          intakes: [],
+          createdAt: '2026-12-17T08:00:00.000Z',
+          updatedAt: '2026-12-17T12:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      settings: {
+        general: {},
+        schedule: { startOfWeek: 1, dayStartHour: 0 },
+        focus: {},
+        notifications: {},
+        interface: {},
+        diet: { dailyWaterGoal: 2400 },
+      } as DBData['settings'],
+    };
+
+    const result = buildDailySummaryExportData(dbData, '2026-12-17');
+    expect(result.waterRecord?.amount).toBe(1500);
+    expect(result.waterRecord?.goal).toBe(2400);
+    expect(result.focusLogs[0]?.tag).toBe('深度阅读');
+
+    // Invalid date returns safe empty export data without crashing
+    const invalid = buildDailySummaryExportData(dbData, '2026-02-31');
+    expect(invalid.stats.focus).toBe('0min');
+    expect(invalid.tasks).toEqual([]);
+    expect(invalid.tomorrowTasks).toEqual([]);
+  });
 });

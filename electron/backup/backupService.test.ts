@@ -2212,4 +2212,51 @@ describe('backupService', () => {
     expect(badInspect.valid).toBe(false);
     expect(badInspect.error).toContain('notesIncluded');
   });
+
+  it('AUD-002 & AUD-027: invokes onBeforeDestructiveApply only right before destructive writes and returns notesRestored', async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-backup-hook-'));
+    try {
+      const userDataDir = path.join(rootDir, 'userData');
+      const notesRoot = path.join(rootDir, 'notes');
+      fs.mkdirSync(userDataDir, { recursive: true });
+      fs.mkdirSync(notesRoot, { recursive: true });
+      fs.writeFileSync(path.join(notesRoot, 'a.md'), '# hello', 'utf-8');
+
+      let liveSnapshot = normalizeTestSnapshot({ tasks: [], habits: [], journals: {} });
+      const onBeforeDestructiveApply = vi.fn(async () => {});
+      const service = createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '1.0.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => liveSnapshot,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async (snap) => {
+          liveSnapshot = snap;
+        },
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const exported = await service.exportBackupPackage({ targetPath: path.join(rootDir, 'good.zip') });
+      const badZipPath = path.join(rootDir, 'bad.zip');
+      fs.writeFileSync(badZipPath, Buffer.from('not-a-zip', 'utf-8'));
+
+      await expect(
+        service.restoreBackupFile(badZipPath, { onBeforeDestructiveApply }),
+      ).rejects.toThrow();
+      expect(onBeforeDestructiveApply).not.toHaveBeenCalled();
+
+      expect(exported.filePath).toBeTruthy();
+      const okRes = await service.restoreBackupFile(exported.filePath!, { onBeforeDestructiveApply });
+      expect(okRes.ok).toBe(true);
+      expect(onBeforeDestructiveApply).toHaveBeenCalledTimes(1);
+      expect(okRes.notesRestored).toBe(true);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
 });

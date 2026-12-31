@@ -6,7 +6,12 @@ import type {
   ProgressRecord,
   Task,
 } from '../types';
-import { appRepository, type AppRepository } from '../repositories/appRepository';
+import {
+  appRepository,
+  readCollectionGeneration,
+  writeCollectionWithConflictGuard,
+  type AppRepository,
+} from '../repositories/appRepository';
 import { focusRepository, type FocusRepository } from '../repositories/focusRepository';
 import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
 import { progressRepository, type ProgressRepository } from '../repositories/progressRepository';
@@ -621,9 +626,34 @@ export const createFocusCommands = (
   ) => {
     const mutationNowIso = now();
     const updatedDailyStats = buildDailyStatsFromFocusLogs(nextFocusLogs);
+    const canGuardGen = !deps.appRepo && !deps.focusRepo;
 
-    await focusRepo.writeAll(nextFocusLogs);
-    await appRepo.writeCollection('dailyStats', updatedDailyStats);
+    if (canGuardGen && typeof appRepo.writeCollections === 'function') {
+      const genSnap = typeof window !== 'undefined' && typeof window.electronAPI?.dbGetGenerations === 'function'
+        ? await window.electronAPI.dbGetGenerations()
+        : undefined;
+      const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+      if (genSnap?.collectionGenerations?.focusLogs !== undefined) {
+        expectedGenerations.focusLogs = genSnap.collectionGenerations.focusLogs;
+      }
+      if (genSnap?.collectionGenerations?.dailyStats !== undefined) {
+        expectedGenerations.dailyStats = genSnap.collectionGenerations.dailyStats;
+      }
+      await appRepo.writeCollections(
+        { focusLogs: nextFocusLogs, dailyStats: updatedDailyStats },
+        Object.keys(expectedGenerations).length > 0
+          ? { expectedGenerations, conflictMode: 'reject' }
+          : undefined,
+      );
+    } else {
+      const focusGen = canGuardGen ? await readCollectionGeneration('focusLogs') : undefined;
+      await focusRepo.writeAll(nextFocusLogs);
+      if (canGuardGen && focusGen !== undefined) {
+        await writeCollectionWithConflictGuard(appRepo, 'dailyStats', updatedDailyStats, await readCollectionGeneration('dailyStats'));
+      } else {
+        await appRepo.writeCollection('dailyStats', updatedDailyStats);
+      }
+    }
 
     const hasAffectedTasksHint =
       previousLogs.some((item) => Boolean(item.taskId))

@@ -80,7 +80,10 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           />
         </span>
       </Tooltip>
-      <Tooltip title="加粗 (Ctrl+B)" classNames={toolbarTooltipClassNames}>
+      <Tooltip
+        title={typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent || '') ? '加粗 (⌘B)' : '加粗 (Ctrl+B)'}
+        classNames={toolbarTooltipClassNames}
+      >
         <span>
           <ToolbarActionButton
             ariaLabel="加粗"

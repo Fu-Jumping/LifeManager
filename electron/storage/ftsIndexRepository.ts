@@ -1025,24 +1025,27 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         recordRawCache.delete(staleKey);
       }
 
+      // LIFE-11: 同步收尾清理 fts_record_ranges 中已无对应有效记录的孤立区间行（全量同步对齐 fts_records，增量同步按目标 source_type 清理）。
       if (hasRangesTable && !db.readonly) {
-        const rangeRows = targetSourceTypes
-          ? (() => {
-              const sourceTypes = [...targetSourceTypes];
-              const placeholders = sourceTypes.map(() => '?').join(', ');
-              return db
-                .prepare(
-                  `SELECT record_key FROM "fts_record_ranges" WHERE source_type IN (${placeholders})`,
-                )
-                .all(...sourceTypes) as Array<{ record_key: string }>;
-            })()
-          : (db
-              .prepare('SELECT record_key FROM "fts_record_ranges"')
-              .all() as Array<{ record_key: string }>);
-        for (const rangeRow of rangeRows) {
-          if (!dedupedByKey.has(rangeRow.record_key)) {
-            getDeleteRecordRangeStmt().run(rangeRow.record_key);
+        if (targetSourceTypes) {
+          const sourceTypes = [...targetSourceTypes];
+          if (sourceTypes.length > 0) {
+            const placeholders = sourceTypes.map(() => '?').join(', ');
+            const rangeRows = db
+              .prepare(
+                `SELECT record_key FROM "fts_record_ranges" WHERE source_type IN (${placeholders})`,
+              )
+              .all(...sourceTypes) as Array<{ record_key: string }>;
+            for (const rangeRow of rangeRows) {
+              if (!dedupedByKey.has(rangeRow.record_key)) {
+                getDeleteRecordRangeStmt().run(rangeRow.record_key);
+              }
+            }
           }
+        } else {
+          db.prepare(
+            'DELETE FROM "fts_record_ranges" WHERE record_key NOT IN (SELECT record_key FROM "fts_records")',
+          ).run();
         }
       }
 

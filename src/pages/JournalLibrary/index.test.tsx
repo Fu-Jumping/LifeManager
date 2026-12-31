@@ -8,6 +8,7 @@ import {
   getDirtyRendererState,
   getInflightRendererFlushCount,
   resetExternalAgentLeaseStateForTests,
+  setExternalAgentLeaseState,
   waitForInflightRendererFlushes,
 } from '../../services/externalAgentLeaseState';
 
@@ -19,7 +20,7 @@ const upsertEntryMock = vi.fn();
 const saveConflictBackupMock = vi.fn();
 const getMetaMock = vi.fn();
 const updateMetaMock = vi.fn();
-let onChangedListener: (() => void) | null = null;
+let onChangedListener: ((payload?: { forceReload?: boolean }) => void) | null = null;
 
 vi.mock('../../services/journalLibrary', () => ({
   getJournalLibraryAPI: () => ({
@@ -35,7 +36,7 @@ vi.mock('../../services/journalLibrary', () => ({
     saveConflictBackup: saveConflictBackupMock,
     getMeta: getMetaMock,
     updateMeta: updateMetaMock,
-    onChanged: vi.fn((cb: () => void) => {
+    onChanged: vi.fn((cb: (payload?: { forceReload?: boolean }) => void) => {
       onChangedListener = cb;
       return () => {
         if (onChangedListener === cb) {
@@ -819,5 +820,183 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     );
     expect(result.current.fileContent).toBe('覆盖期间补写的新版 V2');
     expect(result.current.saveState).toBe('idle');
+  });
+
+  it('UI-02: releases failed unmount dirty claim by ownerToken without clobbering a newly mounted instance', async () => {
+    vi.useRealTimers();
+    let resolveFirstUnmount!: (res: { success: boolean; code?: string; error?: string }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFirstUnmount = resolve;
+      }),
+    );
+
+    const first = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await first.result.current.openFile('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+    });
+    act(() => {
+      first.result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', 'first-draft');
+    });
+    first.unmount();
+
+    const second = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await second.result.current.openFile('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+    });
+    act(() => {
+      second.result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', 'second-draft');
+    });
+
+    await act(async () => {
+      resolveFirstUnmount({ success: false, code: 'EXTERNAL_WRITE_LEASE_ACTIVE', error: 'blocked' });
+      await waitForInflightRendererFlushes();
+      await Promise.resolve();
+    });
+    expect(getDirtyRendererState().dirtySourceIds).toContain('journal-library-editor');
+
+    writeFileMock.mockResolvedValueOnce({ success: false, error: 'disk busy' });
+    second.unmount();
+    await act(async () => {
+      await waitForInflightRendererFlushes();
+      await Promise.resolve();
+    });
+    expect(getDirtyRendererState().dirtySourceIds).not.toContain('journal-library-editor');
+  });
+
+  it('UI-04: records persisted version on onChanged reload and accepts earlier restored metadata on DB_UPDATED_EVENT key=all', async () => {
+    vi.useRealTimers();
+    getMetaMock.mockResolvedValue({
+      success: true,
+      meta: {
+        '2026-03-18': { mood: '平静', starred: false, updatedAt: '2026-03-18T10:00:00.000Z' },
+      },
+    });
+    updateMetaMock.mockResolvedValueOnce({
+      success: true,
+      updatedAt: '2026-03-18T10:05:00.000Z',
+    });
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '版本 1',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-v1',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+    });
+
+    // 1) Confirm local meta edit at 10:05
+    await act(async () => {
+      await result.current.updateJournalMeta('2026-03-18', { mood: '开心', starred: true });
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({ mood: '开心', starred: true });
+
+    // 2) onChanged reloads version 2 with sha-v2 -> next save MUST send expectedSha256: 'sha-v2'
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '外部版本 2',
+      updatedAt: '2026-03-18T10:06:00.000Z',
+      sha256: 'sha-v2',
+    });
+    await act(async () => {
+      onChangedListener?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.draftContent).toBe('外部版本 2');
+
+    act(() => {
+      result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', '本地版本 3');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      '本地版本 3',
+      { expectedSha256: 'sha-v2', expectedUpdatedAt: '2026-03-18T10:06:00.000Z' },
+    );
+
+    // 3) DB_UPDATED_EVENT with key='all' (undo/rollback) resets local meta guard and accepts earlier timestamp
+    getMetaMock.mockResolvedValueOnce({
+      success: true,
+      meta: {
+        '2026-03-18': { mood: '平静', starred: false, updatedAt: '2026-03-18T10:00:00.000Z' },
+      },
+    });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'all', value: null } }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({
+      mood: '平静',
+      starred: false,
+      updatedAt: '2026-03-18T10:00:00.000Z',
+    });
+  });
+
+  it('UI-05: exposes isExternalLeaseLocked, guards updateDraft while locked, and reconciles on unlock', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({ success: true, content: '锁定前', updatedAt: '2026-03-18T10:00:00.000Z', sha256: 'sha-a' });
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.openFile('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+    });
+
+    act(() => {
+      setExternalAgentLeaseState({
+        mode: 'active_write_lease',
+        leaseId: 'jl-1',
+        batchId: 'jb-1',
+        clientId: 'claude',
+        clientDisplayName: 'Claude',
+        currentActionSummary: '更新日记',
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+    });
+    expect(result.current.isExternalLeaseLocked).toBe(true);
+    let updated = true;
+    act(() => {
+      updated = result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', '拦截写入');
+    });
+    expect(updated).toBe(false);
+    expect(result.current.draftContent).toBe('锁定前');
+
+    readFileMock.mockResolvedValue({ success: true, content: '解锁后磁盘新版', updatedAt: '2026-03-18T10:02:00.000Z', sha256: 'sha-b' });
+    await act(async () => {
+      setExternalAgentLeaseState({
+        mode: 'idle',
+        leaseId: null,
+        batchId: null,
+        clientId: null,
+        clientDisplayName: null,
+        currentActionSummary: null,
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.isExternalLeaseLocked).toBe(false);
+    expect(result.current.draftContent).toBe('解锁后磁盘新版');
   });
 });

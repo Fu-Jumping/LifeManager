@@ -10,7 +10,6 @@ const buildTaskView = (): HomeTaskView => ({
   title: '写周报',
   completed: false,
   color: '#34a360',
-  tint: '#f0faf4',
   dateLabel: '今天',
   dateTone: 'muted',
   recurring: false,

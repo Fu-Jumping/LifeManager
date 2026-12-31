@@ -40,17 +40,28 @@ export const AI_AGENT_IPC_CHANNELS = {
 } as const;
 
 export type ExternalWriteLeaseGuard = (channel: string) => void;
+export type ActiveExternalBatchChecker = (batchId: string | undefined) => boolean;
 
 let activeAgentService: AIAgentService | null = null;
 let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
+let activeExternalBatchChecker: ActiveExternalBatchChecker | null = null;
 
 export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
   externalWriteLeaseGuard = guard;
 };
 
+export const setActiveExternalBatchChecker = (
+  checker: ActiveExternalBatchChecker | null,
+): void => {
+  activeExternalBatchChecker = checker;
+};
+
 const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
+
+const isActiveExternalBatchFallback = (batchId: string | undefined): boolean =>
+  activeExternalBatchChecker?.(batchId) === true;
 
 const isBackupOperationInFlightSafe = (): boolean => {
   try {
@@ -383,6 +394,7 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
   const effectiveDeps: CreateAIAgentServiceDeps = {
     ...deps,
     checkExternalWriteLease: deps?.checkExternalWriteLease ?? assertNoExternalWriteLease,
+    isActiveExternalBatch: deps?.isActiveExternalBatch ?? isActiveExternalBatchFallback,
   };
   activeAgentService = createAIAgentService(effectiveDeps);
 

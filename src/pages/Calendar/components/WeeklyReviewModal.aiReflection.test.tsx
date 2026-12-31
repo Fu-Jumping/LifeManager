@@ -135,6 +135,9 @@ describe('WeeklyReviewModal B-35 aiReflection export wiring', () => {
       action: '保持早间专注时段',
       actionAccepted: true,
       encouragement: '稳步推进就很棒。',
+      windowStart: '2026-03-09',
+      windowEnd: '2026-03-15',
+      isExactMatch: true,
     });
   });
 });

@@ -237,4 +237,100 @@ describe('clientConfigs', () => {
       }),
     ).toThrow(/回环/);
   });
+
+  it('includes independent export scope guidance in notes and optional X-LM-Export-Scope HTTP header', () => {
+    const defaultSnippet = generateClientConfig({
+      clientId: 'claude',
+      transport: 'http',
+      scopePreset: 'read',
+      bridgeUrl: 'http://127.0.0.1:43120/mcp',
+      bearerToken: 'tok-default',
+    });
+    expect(defaultSnippet.allowExport).toBeUndefined();
+    expect(defaultSnippet.content).not.toContain('X-LM-Export-Scope');
+    expect((defaultSnippet.notes ?? []).join('\n')).toContain('允许导出总结图');
+
+    const exportEnabledSnippet = generateClientConfig({
+      clientId: 'codex',
+      transport: 'http',
+      scopePreset: 'read',
+      allowExport: true,
+      bridgeUrl: 'http://127.0.0.1:43120/mcp',
+      bearerToken: 'tok-exp',
+    });
+    expect(exportEnabledSnippet.allowExport).toBe(true);
+    expect(exportEnabledSnippet.content).toContain('"X-LM-Export-Scope" = "1"');
+    expect((exportEnabledSnippet.notes ?? []).join('\n')).toContain('不锁定桌面端');
+  });
+
+  it('MC-03 & MC-08: forwards --allow-export / --allow-export=false in stdio args and sets Codex startup_timeout_sec = 40', () => {
+    const codexDefault = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'read',
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    expect(codexDefault.content).toContain('startup_timeout_sec = 40');
+    expect(codexDefault.content).not.toContain('--allow-export');
+
+    const codexAllow = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'read',
+      allowExport: true,
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    expect(codexAllow.content).toContain('"--allow-export"');
+    expect(codexAllow.content).not.toContain('--allow-export=false');
+
+    const claudeDeny = generateClientConfig({
+      clientId: 'claude',
+      transport: 'stdio',
+      scopePreset: 'read',
+      allowExport: false,
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    expect(JSON.parse(claudeDeny.content).mcpServers.lifemanager.args).toContain(
+      '--allow-export=false',
+    );
+    const claudeDenyNotes = (claudeDeny.notes ?? []).join('\n');
+    expect(claudeDenyNotes).toContain('客户端权限上限');
+    expect(claudeDenyNotes).toContain('--scope read');
+    expect(claudeDenyNotes).toContain('--allow-export=false');
+    expect(claudeDenyNotes).toContain('重新生成并替换客户端配置');
+    expect(claudeDenyNotes).toContain('调低或关闭权限会实时生效');
+    expect(JSON.parse(claudeDeny.content).mcpServers.lifemanager.args).toContain('read');
+
+    const fullSnippet = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'write_r2_trusted_snapshot',
+      allowExport: true,
+      cliEntryPath: 'D:\\lm\\bin\\lm.mjs',
+    });
+    const fullNotes = (fullSnippet.notes ?? []).join('\n');
+    expect(fullNotes).toContain('无需重新生成配置');
+  });
+
+  it('supports env, Windows commandPreview without double-escaped backslashes, terminalCommand, and electron_node notes', () => {
+    const snippet = generateClientConfig({
+      clientId: 'codex',
+      transport: 'stdio',
+      scopePreset: 'write_r2_trusted_snapshot',
+      command: 'C:\\Program Files\\Qingzhu\\Qingzhu.exe',
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      runtimeMode: 'electron_node',
+      platform: 'win32',
+      cliEntryPath: 'C:\\Program Files\\Qingzhu\\resources\\app.asar.unpacked\\bin\\lm.mjs',
+    });
+    expect(snippet.runtimeMode).toBe('electron_node');
+    expect(snippet.content).toContain('[mcp_servers.lifemanager.env]');
+    expect(snippet.content).toContain('ELECTRON_RUN_AS_NODE = "1"');
+    expect(snippet.commandPreview).toContain('"C:\\Program Files\\Qingzhu\\Qingzhu.exe"');
+    expect(snippet.commandPreview).not.toContain('\\\\Program Files');
+    expect(snippet.terminalCommand).toContain('codex mcp add lifemanager');
+    expect(snippet.terminalCommand).toContain('--env ELECTRON_RUN_AS_NODE=1');
+    expect((snippet.notes ?? []).join('\n')).toContain('无需另外安装 Node.js');
+    expect((snippet.notes ?? []).join('\n')).toContain('导图权限未在配置中写死');
+  });
 });

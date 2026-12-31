@@ -162,7 +162,7 @@ export const isDBValueEqual = (left: unknown, right: unknown): boolean => {
 
 const resolveWindowRoleForDb = (
   sender: ElectronWebContents | null | undefined,
-): 'main' | 'focus-floating' | 'focus-lock-overlay' | 'notes-export' | 'unknown' => {
+): 'main' | 'focus-floating' | 'focus-lock-overlay' | 'notes-export' | 'summary-export' | 'unknown' => {
   if (!sender) {
     return 'unknown';
   }
@@ -181,6 +181,7 @@ const resolveWindowRoleForDb = (
       if (parsed.searchParams.has('focusFloating')) return 'focus-floating';
       if (parsed.searchParams.has('focusLockOverlay')) return 'focus-lock-overlay';
       if (parsed.searchParams.has('notes-export')) return 'notes-export';
+      if (parsed.searchParams.has('summary-export')) return 'summary-export';
     } catch {
       return 'unknown';
     }
@@ -783,6 +784,7 @@ export interface DbLifecycleHooks {
   clearManagedMediaDir?: (options?: { keepSettings?: boolean }) => Promise<void>;
   onDbCollectionsWritten?: (changedKeys: ReadonlyArray<keyof DBData>) => void;
   onSqliteSwapped?: () => void;
+  onSqliteReopened?: () => void;
   onDatabaseCleared?: () => void;
 }
 
@@ -1268,11 +1270,45 @@ export const updateMainDBUiZoomFactor = async (
     return persistedSettings;
   });
 
+export const broadcastDBAllUpdated = (sender: ElectronWebContents | null = null): void => {
+  if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') {
+    return;
+  }
+
+  const targetWindows = BrowserWindow.getAllWindows().filter((window) => {
+    if (!window || window.isDestroyed?.()) return false;
+    const contents = window.webContents;
+    if (!contents || contents.isDestroyed?.()) return false;
+    if (sender && contents === sender) return false;
+    return resolveWindowRoleForDb(contents) === 'main';
+  });
+
+  if (targetWindows.length === 0) {
+    return;
+  }
+
+  const payload = {
+    key: 'all' as const,
+    value: null,
+  };
+
+  targetWindows.forEach((window) => {
+    try {
+      const contents = window.webContents;
+      if (!contents || contents.isDestroyed?.()) return;
+      contents.send(DB_UPDATED_CHANNEL, payload);
+    } catch (error) {
+      console.warn('[DB] broadcastDBAllUpdated failed for window:', error);
+    }
+  });
+};
+
 export const broadcastAllDBCollections = (sender: ElectronWebContents | null = null) => {
   if (!db) return;
   for (const key of DB_COLLECTIONS) {
     broadcastDBUpdated(sender, key, cloneDBValue(db.data[key]));
   }
+  broadcastDBAllUpdated(sender);
 };
 
 export const replaceAllDBData = async (
@@ -1319,6 +1355,7 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
   let probeDb: Database.Database | null = null;
   try {
     probeDb = new Database(sourceDbPath, { readonly: true });
+    probeDb.pragma('trusted_schema = OFF');
     const checkRows = probeDb.pragma('quick_check') as Array<{ quick_check?: string }>;
     const checkOk =
       Array.isArray(checkRows) &&
@@ -1374,11 +1411,17 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
  */
 export const swapMainSqliteFile = async (
   sourceDbPath: string,
-  options?: { allowReopenWhenClosed?: boolean },
+  options?: { allowReopenWhenClosed?: boolean; allowDuringFocusLock?: boolean },
 ): Promise<void> => {
+  if (!options?.allowDuringFocusLock) {
+    assertNotFocusLockedForDestructiveDb('swap-main-sqlite');
+  }
   verifySwapCandidateSqliteFile(sourceDbPath);
 
   await enqueueDBWrite(async () => {
+    if (!options?.allowDuringFocusLock) {
+      assertNotFocusLockedForDestructiveDb('swap-main-sqlite');
+    }
     if (!db && !options?.allowReopenWhenClosed) {
       throw new Error('Database has not been initialized');
     }
@@ -1464,6 +1507,12 @@ export const swapMainSqliteFile = async (
         if (closedPreviousDb) {
           if (hadPreviousFile && fs.existsSync(sqlitePath)) {
             db = SqliteStore.open(sqlitePath);
+            // LIFE-05: 回滚重开原库后仅刷新底层句柄/FTS 缓存，不误触 onSqliteSwapped（保持失败切换契约）。
+            try {
+              dbLifecycleHooks.onSqliteReopened?.();
+            } catch (hookError) {
+              console.error('[DB Swap] onSqliteReopened hook failed after rollback reopen:', hookError);
+            }
           } else {
             db = null;
             if (hadPreviousFile) {
@@ -2069,6 +2118,8 @@ export const setupDB = async () => {
         }
       }
       dbLifecycleHooks.onDatabaseCleared?.();
+      // LIFE-09: db:replace-all 保留媒体目录，替换完成后重新调度孤儿饮食图片清理。
+      dbLifecycleHooks.onDbCollectionsWritten?.(['dietRecords']);
       broadcastAllDBCollections(event?.sender ?? null);
       return warnings.length > 0 ? { ...next, warnings } : next;
     });

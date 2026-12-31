@@ -40,10 +40,14 @@ export type MainProcessFocusPersistInput = Omit<FocusLog, 'id'> & {
   endAtMs?: number;
 };
 
+export interface MainProcessFocusSessionWriteOptions extends FocusSessionWriteOptions {
+  externalBatchId?: string;
+}
+
 export interface MainProcessFocusSessionCommands extends Omit<FocusCommands, 'addFocusSession'> {
   addFocusSession: (
     log: MainProcessFocusPersistInput,
-    writeOptions?: FocusSessionWriteOptions,
+    writeOptions?: MainProcessFocusSessionWriteOptions,
   ) => Promise<FocusStopMutationReceipt | void>;
 }
 
@@ -51,7 +55,7 @@ export interface MainProcessFocusCommandOptions {
   createId?: () => string;
   now?: () => string;
   getDayStartHour?: () => number;
-  deferFocusPersistence?: boolean | (() => boolean);
+  deferFocusPersistence?: boolean | ((writeOptions?: MainProcessFocusSessionWriteOptions) => boolean);
   onDeferFocusSession?: (log: MainProcessFocusPersistInput) => Promise<void> | void;
   assertCanMutate?: (channel: string) => void;
   bypassExternalWriteLeaseGuard?: boolean;
@@ -573,9 +577,9 @@ export const createMainProcessFocusSessionCommands = (
   };
 
   const commands = createFocusCommands(deps);
-  const shouldDeferPersistence = (): boolean => {
+  const shouldDeferPersistence = (writeOptions?: MainProcessFocusSessionWriteOptions): boolean => {
     if (typeof options.deferFocusPersistence === 'function') {
-      return Boolean(options.deferFocusPersistence());
+      return Boolean(options.deferFocusPersistence(writeOptions));
     }
     return Boolean(options.deferFocusPersistence);
   };
@@ -674,8 +678,11 @@ export const createMainProcessFocusSessionCommands = (
 
   return {
     ...commands,
-    addFocusSession: async (log: MainProcessFocusPersistInput, writeOptions?: FocusSessionWriteOptions) => {
-      if (options.onDeferFocusSession && shouldDeferPersistence()) {
+    addFocusSession: async (
+      log: MainProcessFocusPersistInput,
+      writeOptions?: MainProcessFocusSessionWriteOptions,
+    ) => {
+      if (options.onDeferFocusSession && shouldDeferPersistence(writeOptions)) {
         await options.onDeferFocusSession(cloneDBValue(log));
         return;
       }

@@ -258,6 +258,8 @@ const getPersistRetryMeta = (): {
   };
 };
 
+const MAX_MODULE_PERSIST_RETRY_QUEUE = 50;
+
 const upsertModulePersistRetry = (entry: PersistRetryEntry): void => {
   if (isIncognitoChatSessionId(entry.targetSessionId)) {
     return;
@@ -269,6 +271,13 @@ const upsertModulePersistRetry = (entry: PersistRetryEntry): void => {
     modulePersistRetryQueue[existingIdx] = entry;
   } else {
     modulePersistRetryQueue.push(entry);
+    while (modulePersistRetryQueue.length > MAX_MODULE_PERSIST_RETRY_QUEUE) {
+      const dropped = modulePersistRetryQueue.shift();
+      console.warn(
+        '[useAgentTurnRunner] 持久化重试队列已达上限（50），已丢弃最早一条待重试记录：',
+        dropped?.id,
+      );
+    }
   }
   emitPersistRetryChange();
 };
@@ -449,6 +458,59 @@ const mergeResumeStreamBlocks = (
     }
   }
   return [...preservedPreBlocks, ...streamBlocks];
+};
+
+const appendExportArtifactBlocksFromTrace = (
+  blocks: readonly AIChatBlock[],
+  toolTrace: readonly AgentToolTraceItem[] | undefined,
+): AIChatBlock[] => {
+  if (!Array.isArray(toolTrace) || toolTrace.length === 0) {
+    return [...blocks];
+  }
+  const seenIds = new Set<string>();
+  for (const block of blocks) {
+    if (block.kind === 'export-artifact' && block.artifact.artifactId) {
+      seenIds.add(block.artifact.artifactId);
+    }
+  }
+  const extras: AIChatBlock[] = [];
+  for (const item of toolTrace) {
+    const artifact = item?.exportArtifact;
+    const artifactId = typeof artifact?.artifactId === 'string' ? artifact.artifactId.trim() : '';
+    if (item?.status !== 'succeeded' || !artifact || !artifactId || seenIds.has(artifactId)) {
+      continue;
+    }
+    seenIds.add(artifactId);
+    extras.push({ kind: 'export-artifact', artifact });
+  }
+  return extras.length > 0 ? [...blocks, ...extras] : [...blocks];
+};
+
+const preserveEarlierExportArtifactBlocks = (
+  previousBlocks: readonly AIChatBlock[] | undefined,
+  nextBlocks: readonly AIChatBlock[],
+): AIChatBlock[] => {
+  if (!Array.isArray(previousBlocks) || previousBlocks.length === 0) {
+    return [...nextBlocks];
+  }
+  const nextIds = new Set<string>();
+  for (const block of nextBlocks) {
+    if (block.kind === 'export-artifact' && block.artifact.artifactId) {
+      nextIds.add(block.artifact.artifactId);
+    }
+  }
+  const preserved: AIChatBlock[] = [];
+  for (const block of previousBlocks) {
+    if (
+      block.kind === 'export-artifact'
+      && block.artifact.artifactId
+      && !nextIds.has(block.artifact.artifactId)
+    ) {
+      nextIds.add(block.artifact.artifactId);
+      preserved.push(block);
+    }
+  }
+  return preserved.length > 0 ? [...preserved, ...nextBlocks] : [...nextBlocks];
 };
 
 const buildAgentUndoableBundle = (
@@ -2047,7 +2109,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
                 ? `${existingCancelAssistant.text}\n\n${appliedNotice}`
                 : appliedNotice,
               blocks: [
-                ...existingCancelAssistant.blocks.filter((block) => block.kind !== 'warning'),
+                ...appendExportArtifactBlocksFromTrace(
+                  existingCancelAssistant.blocks.filter((block) => block.kind !== 'warning'),
+                  bridgeOut.result.toolTrace,
+                ),
                 { kind: 'warning', warnings: [appliedNotice] },
               ],
             };
@@ -2721,7 +2786,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
                   ? `${prevMsg.text}\n\n${appliedNotice}`
                   : appliedNotice,
                 blocks: [
-                  ...prevMsg.blocks.filter((block) => block.kind !== 'warning'),
+                  ...appendExportArtifactBlocksFromTrace(
+                    prevMsg.blocks.filter((block) => block.kind !== 'warning'),
+                    res.toolTrace,
+                  ),
                   { kind: 'warning', warnings: [appliedNotice] },
                 ],
               };
@@ -2861,9 +2929,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         result: res,
       });
 
-      // 保留原始助手消息元数据（createdAt / quickMode 等），防止 resume 覆写时间戳或模式标记。
+      // 保留原始助手消息元数据（createdAt / quickMode 及既有导图成果卡），防止 resume 覆写时间戳或丢失成果卡。
       const patchedAssistantMessage: AIChatMessage = {
         ...mapped.assistantMessage,
+        blocks: preserveEarlierExportArtifactBlocks(
+          originalAssistantMsg?.blocks,
+          mapped.assistantMessage.blocks,
+        ),
         sessionId: targetSessionId,
         createdAt: originalAssistantMsg?.createdAt ?? mapped.assistantMessage.createdAt,
         streamStatus: undefined,

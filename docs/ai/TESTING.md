@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-30
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -352,6 +352,30 @@ node scripts/visual-qa/paper-modal-height-regression.mjs --phase=after --expect=
 - 25 号「今天还没有日记」弹窗现通过主进程 `ipcMain` 临时 stub 让 `journal-library:upsert-entry` 返回 `{ success: false, error: 'QA simulated failure' }`（仅在该形态期间生效、不落库且清理阶段恢复），三趟均可稳定触发并自动化验收（不再依赖占住 `lifemanager.db` 或替换日记目录）。
 - 自动把关标准（`--phase=after --expect=fixed`）：标题区不超过 84 像素、按钮区没有或不超过 72 像素、内容下方空白带小于 8 像素；上一轮已单独修过的形态与修复前基准相差不超过 2 像素。
 
+### 3.4.4 总结图导出全链路回归、视觉 QA 补盲与打包态冒烟验收（2026-12-29 新增）
+
+总结图导出 39 项全量修复（`AI-01..09` / `XV-01..02` / `DC-01..16` / `RC-01..15`）与内外部 AI 导图能力的定向测试与视觉 QA 入口：
+
+- **共享聚合层与三端跨入口对拍 / 生命周期回归（Renderer + 纯 Node）**：
+  ```powershell
+  npx vitest run src/shared/summaryAggregation src/utils/exportCapture.test.ts src/utils/defaultExportPathFlow.test.ts src/components/summary-export src/pages/Statistics/exportLogic.test.ts src/utils/taskDateVisibility.test.ts src/utils/weeklyReflectionExport.test.ts src/pages/SummaryExport/SummaryExportApp.test.tsx src/components/AIAssistant/ExportArtifactCard.test.tsx --reporter=verbose
+  npx vitest run --environment node src/shared/summaryAggregation/__tests__/summaryAggregation.test.ts --reporter=verbose
+  ```
+- **主进程导图引擎、白名单仓库、AI 导图工具、外部 `allowExport` 与真接线不自锁（Electron）**：
+  ```powershell
+  npx vitest run --config vitest.electron.config.ts electron/export/exportArtifactRegistry.test.ts electron/export/summaryExportService.test.ts electron/ai/tools/summaryTools.test.ts electron/ai/tools/toolCatalogTiers.test.ts electron/ai/tools/riskPolicy.test.ts electron/ai/agent/responseGuards.test.ts electron/external/externalWriteWiring.integration.test.ts electron/external/riskEngine.test.ts electron/external/mcpAndCli.test.ts electron/saveImage.test.ts --reporter=verbose
+  ```
+- **4 套总结长图全场景视觉 QA（`RC-15` 补盲，固定锚定 `ANCHOR_DATE = '2026-12-25'` 星期五）**：
+  ```powershell
+  node scripts/visual-qa/summary-export-v2-check.mjs
+  ```
+  覆盖全部 6 套主题 × 浅/深双态（12 组合）及 5 类补盲场景共 28 场景（餐食缩略图、嵌套二级引用/表/分割线/代码块、6 列宽表、6 张破图克隆重测高度收缩、凌晨 4 点跨零点 `次日2:00` 刻度、`≥100h` 紧凑环图 + `>6` 标签合并「其他」、三态周习惯矩阵 `done`/`missed`/`not_due`、奇数小时 `3h` → `1.5h` 面积图刻度、12 天紧凑矩阵、单点与全零态、`long=2` 降采样 `scale=1`），硬性断言：① `scrollWidth <= 1080`；② 实际 PNG 像素底边非空白内容区比例 ≥ 0.80 且超出页脚底距的纯色空白拖尾 ≤ 48px；③ 全部 SVG `<text>` 不越出所属 `viewBox`；④ `ChillJinshuSong Compact` 字体加载成功；⑤ 报告写入固定锚定日期 `2026-12-25`（输出至 `artifacts/visual-qa/summary-export-v2/report.json`）。
+- **Electron 打包态隔离实机冒烟（固定锚定 `ANCHOR_DATE = '2026-12-25'`，严格隔离 `LM_USER_DATA_DIR` / `LM_JOURNAL_ROOT` 并校验本机 `%APPDATA%\lifemanager` MD5 零变动）**：
+  ```powershell
+  node scripts/visual-qa/summary-export-electron-smoke.mjs
+  ```
+  需先生成 `dist/index.html` 与 `dist-electron/main.js`（`npm run build` 或 `npx vite build`）。实机验证：① 打包态 `file://` 加载 `dist/index.html` 且 `lifemanager-file://` 对 `Origin: file://` 返回正确 `Access-Control-Allow-Origin: file://` + `Vary: Origin`、真实 `file://` 渲染窗发起 CORS `fetch` 通过校验、拒绝第三方非法 Origin 且渲染进程 `<canvas>` 读回零污染；② 外部客户端默认关闭 `allowExport` 被拒（403），开启后通过 `summary-export=1` 独立隐藏窗真实渲染并原子落盘 PNG（校验 PNG 魔数、非全黑非全白、宽度 1080/2160、缩略图有效且 ≤ 48 KiB）；③ 二次同参数导出自动递增 `(2)` 且不覆盖首次 PNG，导出后隐藏窗彻底销毁零泄漏（输出至 `artifacts/visual-qa/summary-export-electron-smoke/report.json`）。
+
 ### 3.5 FocusTimer / 专注悬浮窗
 
 优先看：
@@ -520,6 +544,22 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 需先生成 `dist/`、`dist-electron/main.js`、`dist-cli/lm-cli.mjs`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
   - 端到端：`node scripts/verify/external-agent-stage1-e2e.mjs`（输出 `artifacts/verify/stage1-e2e-report.json`，覆盖 401/403/R3/隐私零泄露、无头自启与 `second-instance` 升 GUI、`--dry-run`、R1+R2 整批撤销、GUI 观战态 + 专注 `FocusDeferralTray` + 一键强制收回还原、5 客户端 `mcp-stdio` 闭环）。
   - 20 轮并发压测：`node scripts/verify/external-agent-stage1-stress.mjs`（输出 `artifacts/verify/stage1-stress-report.json`，覆盖 20 轮并发读 + 写租约 + 整批撤销 + 租约冲突 + 30 秒心跳超时回收、`PRAGMA quick_check === 'ok'`、0 `.corrupt-*` 与 FTS5/日记镜像一致性）。
+- **外部 AI 协作固定真机回归清单（2026-12-30 纳入，提交 `50e0d17c` 独立复核验收通过）**：
+  - 隔离要求：必须在独立临时目录设置 `LM_USER_DATA_DIR` 启动桌面端并连接真实外部 MCP stdio（如 Codex），禁止触碰正式 `%APPDATA%\lifemanager\lifemanager.db`、正式笔记或用户既有客户端配置；测试前后核对正式库 SHA-256 零变动；正式发版前需对安装包重复执行一次同项冒烟验收。
+  - 必测真机场景：
+    1. **未保存草稿快速撤销（防抖期内 `< 320ms`，选择取消）**：编辑器键入后立即点顶部「一键撤销」，必弹「检测到后续新修改」并点明未保存来源；取消后手工修改完整保留并正常自动保存，等待 30 秒以上复查页面显示、磁盘正文与外部客户端读回一致。
+    2. **未保存草稿快速撤销（防抖期内 `< 320ms`，选择覆盖并强制撤销）**：必弹确认框，点击「覆盖并强制撤销」后原页自动恢复批次前原稿，无「未保存」「保存失败」、冲突副本或旧文字回写。
+    3. **正在自动保存中（`saving`）撤销（取消与强制撤销）**：在写盘落定前触发撤销，取消保留手工修改并正常落盘，强制撤销等待在途写盘结束后干净还原原稿，等待 30 秒以上复查无回写与报错。
+    4. **协同中心与设置页配置权限上限提示（只读 + 禁止导图）**：顶部反馈、配置预览区与设置页清晰提示“固定客户端权限上限，后续调高需重新生成并替换配置，调低或关闭实时生效”；原受限客户端连接在桌面端切高权限后，写入与导图仍被拒绝（绝不扩大既有授权）。
+  - 对应定向自动化回归命令：
+    - `npx vitest run --config vitest.electron.config.ts electron/external/leaseManager.test.ts electron/external/clientConfigs.test.ts`
+    - `npx vitest run src/pages/Notes/__tests__/useFileSystem.test.tsx src/pages/JournalLibrary/JournalLibraryWorkspace.test.tsx src/components/SpectatorModeBanner.test.tsx src/components/settings/ExternalAgentHubModal.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/App.shellFixes.test.tsx`
+- **一键外部 AI 检测、安全写入、连通自检与多版本协商回归（2026-12-30 新增）**：
+  - 覆盖范围：`electron/external/clientInstaller.ts`（打包态 `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 运行时优先、开发态探测 `node >= 20` 否则回退 Electron；6 目标检测且拆分 `claude_code` / `claude_desktop`、Antigravity 双路径优选；JSON 深合并保留 Z Code `hooks` / `plugins` / 其他服务；Codex TOML 多行数组解析与重复 `[mcp_servers.lifemanager]` 段去重修复；符号链接拒绝、`.bak-YYYYMMDD-HHmmss` 备份、原子写盘；5 项真实 `/health` + `/mcp` 握手自检且不泄露令牌）、`mcpServer.ts` 多版本协商（`2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`）、`mcpStdioProxy.ts` 立即挂载 `stdin` 与冷启动失败可读中文 JSON-RPC `-32603` 错误、stdio 默认不写死 `--allow-export=false`、AI 助手未配置内置 AI 时的外部 AI 新手入口。
+  - 双隔离真机要求：同时覆盖临时 `LM_USER_DATA_DIR`、`USERPROFILE`、`HOME`、`APPDATA`，在模拟配置目录中验证 Z Code/Codex 预览确认弹窗、`.bak-*` 备份、多行 TOML 保留、一键自检与 `ELECTRON_RUN_AS_NODE=1` 双协议版本（`2024-11-05` / `2025-11-25`）真实握手，测试前后核对正式库与真实客户端配置文件 SHA-256 零变动。
+  - 定向自动化回归命令：
+    - `npx vitest run --config vitest.electron.config.ts electron/external/clientInstaller.test.ts electron/external/clientConfigs.test.ts electron/external/mcpAndCli.test.ts electron/external/__tests__/batch3a.external.test.ts electron/main.test.ts`
+    - `npx vitest run src/components/settings/ExternalAgentHubModal.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/pages/AIAssistant/index.test.tsx`
 
 ### 3.9.4 Wave 3 架构瘦身与单轨收口验证入口（2026-12-24 新增）
 
@@ -675,8 +715,11 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 2. `npm run test`
 3. `npm run build`
 4. 检查 `release/${version}` 产物目录下至少已有桌面端可执行产物与安装包
-5. 当前版本 `2.3.0` 的实际例子是：
-   `release/2.3.0/win-unpacked/LifeManager.exe`
-6. 当前版本 `2.3.0` 的安装包例子是：
-   `release/2.3.0/LifeManager Setup 2.3.0.exe`
+5. 当前版本 `1.0.0` 的 Windows 解包产物例子是：
+   `release/1.0.0/win-unpacked/Qingzhu.exe`
+6. 当前版本 `1.0.0` 的 Windows 安装包命名为：
+   `release/1.0.0/Qingzhu-Setup-1.0.0.exe`
+   macOS 安装包与自动更新压缩包为：
+   `release/1.0.0/Qingzhu-1.0.0-arm64.{dmg,zip}`、`release/1.0.0/Qingzhu-1.0.0-x64.{dmg,zip}`
 7. 最后清理仓库相关残留开发进程后，再跑一次 `npm run dev`
+8. 浏览器伴侣插件测试通过 `npx vitest run extensions/focus-guard-chromium/` 执行（覆盖 `/v1/focus-lock/ping` 身份头探针）；活跃 `scripts/visual-qa/*` 与 `scripts/eval/run-eval-l4.mjs` 均已补齐 `anchorDate` / `anchorWeekday` 冻结锚定字段。

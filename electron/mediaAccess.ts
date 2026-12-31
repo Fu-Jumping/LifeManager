@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AUXILIARY_WINDOW_QUERY_KEYS } from './ipcSenderGuard';
+import { resolveTrustedDevServerOrigin } from './shared/devServerUrl';
 
 export type MediaSelectionKind = 'background' | 'audio';
 
@@ -142,13 +143,19 @@ interface SessionAuthorizedMediaEntry {
 
 const sessionAuthorizedMediaFiles = new Map<string, SessionAuthorizedMediaEntry>();
 
-export const isAllowedAutoMediaExtension = (filePath: string): boolean =>
-  AUTO_ALLOWED_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+export const isAllowedAutoMediaExtension = (filePath: string): boolean => {
+  // SEC-11: 拒绝 Windows NTFS 备用数据流（盘符后出现的冒号）。
+  const afterDrive = filePath.replace(/^[A-Za-z]:/, '');
+  if (afterDrive.includes(':')) return false;
+  return AUTO_ALLOWED_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+};
 
 export const isAllowedLifemanagerMediaExtension = (
   filePath: string,
   options?: { allowSvg?: boolean },
 ): boolean => {
+  const afterDrive = filePath.replace(/^[A-Za-z]:/, '');
+  if (afterDrive.includes(':')) return false;
   const ext = path.extname(filePath).toLowerCase();
   if (options?.allowSvg === false) {
     return AUTO_ALLOWED_MEDIA_EXTENSIONS.has(ext);
@@ -224,6 +231,8 @@ export const getFixedMediaRoots = (paths: { userData: string }, platform: NodeJS
 export interface TrustedMediaSenderOptions {
   /** 允许本地受信任的 `notes-export=1` 导出窗口调用媒体路径授权。 */
   allowNotesExport?: boolean;
+  /** 允许本地受信任的 `summary-export=1` 总结导出隐藏窗调用媒体路径授权。 */
+  allowSummaryExport?: boolean;
   /** IPC 发送方顶层页面地址（例如 `event.sender.getURL()`）。 */
   senderUrl?: string | null;
   /** 是否来自顶层框架（传入 `false` 时拒绝子框架调用）。 */
@@ -254,7 +263,7 @@ const normalizeFilePathForCompare = (
 
 const isAllowedTrustedOriginOrFileUrl = (
   parsed: URL,
-  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'allowSummaryExport' | 'senderUrl' | 'isMainFrame'> = {},
 ): boolean => {
   const platform = options.platform ?? process.platform;
   const pathImpl = getPathImpl(platform);
@@ -275,9 +284,10 @@ const isAllowedTrustedOriginOrFileUrl = (
     const devServerUrl =
       options.devServerUrl !== undefined
         ? options.devServerUrl
-        : options.isPackaged === true
-          ? undefined
-          : process.env.VITE_DEV_SERVER_URL;
+        : resolveTrustedDevServerOrigin(
+            process.env.VITE_DEV_SERVER_URL,
+            options.isPackaged === true,
+          ) ?? undefined;
     if (typeof devServerUrl === 'string' && devServerUrl.trim().length > 0) {
       try {
         const parsedDev = new URL(devServerUrl);
@@ -341,7 +351,7 @@ const isAllowedTrustedOriginOrFileUrl = (
 
 const isTrustedMainAppSenderUrl = (
   rawUrl: string | null | undefined,
-  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'allowSummaryExport' | 'senderUrl' | 'isMainFrame'> = {},
 ): boolean => {
   if (typeof rawUrl !== 'string') {
     return false;
@@ -371,7 +381,7 @@ const isTrustedMainAppSenderUrl = (
 
 export const isTrustedNotesExportSenderUrl = (
   rawUrl: string | null | undefined,
-  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'allowSummaryExport' | 'senderUrl' | 'isMainFrame'> = {},
 ): boolean => {
   if (typeof rawUrl !== 'string') {
     return false;
@@ -410,8 +420,47 @@ export const isTrustedNotesExportSenderUrl = (
 
 export const isNotesExportSenderUrl = (
   rawUrl: string | null | undefined,
-  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'allowSummaryExport' | 'senderUrl' | 'isMainFrame'> = {},
 ): boolean => isTrustedNotesExportSenderUrl(rawUrl, options);
+
+export const isTrustedSummaryExportSenderUrl = (
+  rawUrl: string | null | undefined,
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'allowSummaryExport' | 'senderUrl' | 'isMainFrame'> = {},
+): boolean => {
+  if (typeof rawUrl !== 'string') {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+
+  const exportParams = parsed.searchParams.getAll('summary-export');
+  if (exportParams.length !== 1 || exportParams[0] !== '1') {
+    return false;
+  }
+
+  if (
+    AUXILIARY_WINDOW_QUERY_KEYS.some(
+      (key) => key !== 'summary-export' && parsed.searchParams.has(key),
+    )
+  ) {
+    return false;
+  }
+
+  return isAllowedTrustedOriginOrFileUrl(parsed, options);
+};
 
 export const extractNotesExportFilePathFromUrl = (
   rawUrl: string | null | undefined,
@@ -465,11 +514,22 @@ export const isTrustedMediaSender = (
       if (isTrustedMainAppSenderUrl(options.senderUrl, options)) {
         return true;
       }
-      if (options.allowNotesExport === true) {
-        return isTrustedNotesExportSenderUrl(options.senderUrl, options);
+      if (options.allowNotesExport === true && isTrustedNotesExportSenderUrl(options.senderUrl, options)) {
+        return true;
+      }
+      if (options.allowSummaryExport === true && isTrustedSummaryExportSenderUrl(options.senderUrl, options)) {
+        return true;
       }
       return false;
     }
+    return true;
+  }
+
+  if (typeof senderWindowId !== 'number') {
+    return false;
+  }
+
+  if (options?.allowSummaryExport === true && isTrustedSummaryExportSenderUrl(options?.senderUrl, options)) {
     return true;
   }
 
@@ -477,7 +537,7 @@ export const isTrustedMediaSender = (
     options?.allowNotesExport === true
     || (options?.allowNotesExport !== false && typeof options?.senderUrl === 'string' && options.senderUrl.trim().length > 0);
 
-  if (!allowNotesExport || typeof senderWindowId !== 'number') {
+  if (!allowNotesExport) {
     return false;
   }
 
@@ -1218,7 +1278,7 @@ const writeJsonFileAtomicSync = (targetPath: string, payload: string): void => {
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.writeFileSync(tmpPath, payload, { encoding: 'utf-8', mode: 0o600 });
     for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         fs.renameSync(tmpPath, targetPath);

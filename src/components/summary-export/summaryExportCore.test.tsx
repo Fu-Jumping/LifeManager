@@ -166,6 +166,7 @@ describe('summary-export core', () => {
     render(
       <ExportMarkdownContent
         palette={palette}
+        allowExternalImages
         markdown={[
           '#### 小节标题',
           '> 引用内容',
@@ -257,6 +258,7 @@ describe('summary-export core', () => {
     render(
       <ExportMarkdownContent
         palette={palette}
+        allowExternalImages
         markdown={[
           '> ### 引用内标题',
           '> > 嵌套引用段落',
@@ -301,5 +303,135 @@ describe('summary-export core', () => {
     expect(stripMarkdownToPlainText('今天吃了 ![午餐](lifemanager-file://media/photo_(1).png) 真香')).toBe(
       '今天吃了 [图片：午餐] 真香',
     );
+  });
+
+  it('RC-04 & RC-13: renders nested blockquotes with headings, images, tables, and hr, and marks >=4-col tables dense', () => {
+    const palette = getExportPalette('emerald', 'light');
+    const { container } = render(
+      <ExportMarkdownContent
+        palette={palette}
+        allowExternalImages
+        markdown={[
+          '> ### 引用内标题',
+          '> > 二级嵌套引用内容',
+          '> ![引用配图](https://example.com/quote-img.png)',
+          '> | 列1 | 列2 | 列3 | 列4 |',
+          '> | --- | --- | --- | --- |',
+          '> | 值1 | 值2 | 值3 | 值4 |',
+          '> ---',
+        ].join('\n')}
+      />,
+    );
+
+    const outerQuote = container.querySelector('blockquote') as HTMLElement;
+    expect(outerQuote).not.toBeNull();
+    expect(outerQuote.querySelector('h3')).toHaveTextContent('引用内标题');
+    const nestedQuote = outerQuote.querySelector('blockquote') as HTMLElement;
+    expect(nestedQuote).not.toBeNull();
+    expect(nestedQuote).toHaveTextContent('二级嵌套引用内容');
+    const img = outerQuote.querySelector('.lm-export-md__image img') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img).toHaveAttribute('src', 'https://example.com/quote-img.png');
+    const table = outerQuote.querySelector('table.lm-export-md__table') as HTMLTableElement;
+    expect(table).not.toBeNull();
+    expect(table).toHaveClass('lm-export-md__table--dense');
+    expect(table).toHaveAttribute('data-col-count', '4');
+    expect(table.textContent).toContain('值4');
+    expect(outerQuote.querySelector('hr.lm-export-md__hr')).not.toBeNull();
+  });
+
+  it('DC-12 & DC-15 & DC-16#5: fixes AreaTrendChart odd-hour midpoint, FocusDonutChart sizing & >6 Other merge, and FocusRibbonChart anchors & dayStartHour=12', () => {
+    const palette = getExportPalette('emerald', 'light');
+    const eightTags = [
+      { name: '数学', value: 120 },
+      { name: '英语', value: 100 },
+      { name: '专业课', value: 80 },
+      { name: '阅读', value: 60 },
+      { name: '复盘', value: 40 },
+      { name: '整理', value: 30 },
+      { name: '练字', value: 20 },
+      { name: '冥想', value: 10 },
+    ];
+    const totalMins = eightTags.reduce((s, x) => s + x.value, 0);
+
+    const { container, rerender } = render(
+      <div>
+        <AreaTrendChart
+          days={[
+            { date: '2026-12-01', value: 180, label: '12/01' },
+            { date: '2026-12-02', value: 60, label: '12/02' },
+          ]}
+          palette={palette}
+        />
+        <FocusDonutChart
+          items={eightTags}
+          totalMinutes={totalMins}
+          palette={palette}
+          legendTestId="donut-8-tags"
+        />
+        <FocusRibbonChart
+          logs={[
+            { id: 'r1', date: '2026-12-25', startTime: '23:30', endTime: '02:00', duration: 150, tag: '夜读' },
+          ]}
+          palette={palette}
+          dayStartHour={4}
+        />
+      </div>,
+    );
+
+    // AreaTrendChart odd-hour max (180m = 3h) midpoint must be 1.5h, not 2h
+    const areaTexts = Array.from(
+      container.querySelectorAll('svg[aria-label="专注趋势面积图"] text'),
+    ).map((el) => el.textContent);
+    expect(areaTexts).toContain('1.5h');
+    expect(areaTexts).toContain('3h');
+
+    // FocusDonutChart merges >6 tags into 6th slice + legend row "其他" and percentages sum to 100%
+    const legend = screen.getByTestId('donut-8-tags');
+    const legendRows = Array.from(legend.querySelectorAll('.lm-export-donut-legend__row'));
+    expect(legendRows).toHaveLength(6);
+    expect(legendRows[5]).toHaveTextContent('其他');
+    const donutSlices = container.querySelectorAll('svg[aria-label="专注分布环形图"] circle[data-chart-fill]');
+    expect(donutSlices).toHaveLength(6);
+    const pctSum = Array.from(legend.querySelectorAll('.lm-export-donut-legend__pct')).reduce(
+      (sum, el) => sum + Number.parseInt(el.textContent || '0', 10),
+      0,
+    );
+    expect(pctSum).toBe(100);
+
+    // FocusRibbonChart first/last tick anchors prevent right-edge clipping of 次日X:00
+    const ribbonTexts = Array.from(
+      container.querySelectorAll('svg[aria-label="专注时间轴"] g text'),
+    );
+    expect(ribbonTexts.length).toBeGreaterThanOrEqual(2);
+    expect(ribbonTexts[0]).toHaveAttribute('text-anchor', 'start');
+    expect(ribbonTexts[ribbonTexts.length - 1]).toHaveAttribute('text-anchor', 'end');
+
+    // Long center duration (>=7 and >=9 chars) reduces font-size; dayStartHour=12 uses 午后 12–18 instead of 上午 00–12
+    rerender(
+      <div>
+        <FocusDonutChart
+          items={[{ name: '总计', value: 6510 }]}
+          totalMinutes={6510}
+          palette={palette}
+        />
+        <FocusRibbonChart
+          logs={[
+            { id: 'n1', date: '2026-12-25', startTime: '14:00', endTime: '15:00', duration: 60, tag: '午后' },
+            { id: 'n2', date: '2026-12-25', startTime: '01:00', endTime: '02:00', duration: 60, tag: '凌晨' },
+          ]}
+          palette={palette}
+          dayStartHour={12}
+        />
+      </div>,
+    );
+
+    const centerStrong = container.querySelector('.lm-export-donut-center strong') as HTMLElement;
+    expect(centerStrong).toHaveTextContent('108h 30m');
+    expect(centerStrong).toHaveAttribute('data-compact-center', 'true');
+    expect(centerStrong.style.fontSize).toBe('15px');
+    expect(screen.getByText('午后 12–18')).toBeInTheDocument();
+    expect(screen.getByText('跨零点 00–12')).toBeInTheDocument();
+    expect(screen.queryByText('上午 00–12')).not.toBeInTheDocument();
   });
 });

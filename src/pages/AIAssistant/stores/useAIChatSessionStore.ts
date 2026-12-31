@@ -105,6 +105,8 @@ const isBaseDraftOwnedBySession = (
   return Boolean(targetSessionId && draft.chatComposerSessionId === targetSessionId);
 };
 
+const MAX_DRAFT_MUTATION_SCOPES = 128;
+
 const recordDraftScopeMutation = (
   lc: { lastSeenDraftRevByScope: Map<string, number> },
   scopeKey: string,
@@ -115,11 +117,19 @@ const recordDraftScopeMutation = (
   const normalizedOwner = typeof ownerSessionId === 'string' && ownerSessionId.trim()
     ? ownerSessionId.trim()
     : undefined;
+  if (draftMutationByScope.has(scopeKey)) {
+    draftMutationByScope.delete(scopeKey);
+  }
   draftMutationByScope.set(scopeKey, {
     rev,
     cleared,
     ...(normalizedOwner ? { ownerSessionId: normalizedOwner } : {}),
   });
+  while (draftMutationByScope.size > MAX_DRAFT_MUTATION_SCOPES) {
+    const oldestKey = draftMutationByScope.keys().next().value;
+    if (oldestKey === undefined) break;
+    draftMutationByScope.delete(oldestKey);
+  }
   lc.lastSeenDraftRevByScope.set(scopeKey, rev);
   return rev;
 };

@@ -223,6 +223,10 @@
   border-bottom: 1px solid var(--lm-export-line);
 }
 
+.lm-export-kpi-strip--three-col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .lm-export-kpi-cell {
   display: flex;
   align-items: center;
@@ -664,6 +668,9 @@
   line-height: 1.1;
   color: var(--lm-export-text);
   font-variant-numeric: tabular-nums;
+  max-width: 72px;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .lm-export-donut-center span {
@@ -1101,7 +1108,8 @@
 
 .lm-export-md__table-wrap {
   width: 100%;
-  overflow-x: auto;
+  max-width: 100%;
+  overflow: visible;
   border-radius: 8px;
   border: 1px solid var(--lm-export-line-strong);
   background: var(--lm-export-surface);
@@ -1109,6 +1117,7 @@
 
 .lm-export-md__table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13.5px;
   line-height: 1.5;
@@ -1123,6 +1132,17 @@
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.lm-export-md__table--dense {
+  font-size: 12px;
+  line-height: 1.42;
+}
+
+.lm-export-md__table--dense th,
+.lm-export-md__table--dense td {
+  padding: 6px 7px;
 }
 
 .lm-export-md__table th:last-child,
@@ -1218,6 +1238,11 @@ ol.lm-export-md__list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.lm-export-md blockquote blockquote {
+  padding: 10px 14px;
+  background: var(--lm-export-surface);
 }
 
 .lm-export-md__image {
@@ -1396,6 +1421,24 @@ ol.lm-export-md__list {
 .lm-export-matrix-cell.is-done {
   border-color: var(--lm-export-accent);
   background: var(--lm-export-accent);
+}
+
+.lm-export-matrix-cell.is-not-due {
+  border-color: transparent;
+  background: transparent;
+}
+
+.lm-export-matrix-cell__not-due-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--lm-export-text-tertiary);
+  opacity: 0.45;
 }
 
 /* 11–14 天短区间紧凑习惯矩阵：适配 1080px 海报内宽（952px），避免横向溢出与日期表头重叠 */

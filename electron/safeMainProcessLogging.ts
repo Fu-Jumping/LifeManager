@@ -7,8 +7,11 @@ const IGNORABLE_STREAM_WRITE_MESSAGES = ['broken pipe'];
 
 const BEARER_TOKEN_REGEX = /\bBearer\s+\S+/gi;
 const SK_TOKEN_REGEX = /\bsk-[A-Za-z0-9_-]{8,}/g;
-const JSON_SECRET_FIELD_REGEX = /"(api[_-]?key|token|secret|password|authorization)"\s*:\s*"[^"]*"/gi;
-const KEY_VALUE_SECRET_REGEX = /(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;'"&]+)/gi;
+const SECRET_PREFIX_REGEX = /\b(?:sk_(?:live|test)_[A-Za-z0-9_-]{8,}|pk-[A-Za-z0-9_-]{8,}|pk_(?:live|test)_[A-Za-z0-9_-]{8,}|ds-[A-Za-z0-9_-]{8,}|tvly-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{16,}|gh[po]_[A-Za-z0-9]{16,}|xoxb-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16}|lmfg_[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g;
+const PEM_KEY_BLOCK_REGEX = /-----BEGIN\s+[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END\s+[A-Z ]*PRIVATE KEY-----|$)/g;
+const JSON_SECRET_FIELD_REGEX = /"(api[_-]?key|token|secret|password|authorization|pairingToken)"\s*:\s*"[^"]*"/gi;
+const KEY_VALUE_SECRET_REGEX = /(api[_-]?key|token|secret|password|authorization|pairingToken)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;'"&]+)/gi;
+const SENSITIVE_OBJECT_KEY_REGEX = /^(?:api[_-]?key|searchapikey|tavilyapikey|bochaapikey|token|pairingtoken|secret|password|passwd|authorization|cookie|set-cookie|credential)$/i;
 const URL_IN_TEXT_REGEX = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s'"<>]+/g;
 const STACK_FRAME_LINE_REGEX = /^\s+at\s+/;
 
@@ -55,8 +58,10 @@ export const redactSensitiveText = (text: string): string => {
   }
 
   let redacted = text
+    .replace(PEM_KEY_BLOCK_REGEX, '[REDACTED_PRIVATE_KEY]')
     .replace(BEARER_TOKEN_REGEX, 'Bearer [REDACTED]')
     .replace(SK_TOKEN_REGEX, 'sk-[REDACTED]')
+    .replace(SECRET_PREFIX_REGEX, '[REDACTED]')
     .replace(JSON_SECRET_FIELD_REGEX, '"$1":"[REDACTED]"')
     .replace(KEY_VALUE_SECRET_REGEX, '$1=[REDACTED]');
 
@@ -164,15 +169,49 @@ const sanitizeErrorForLog = (err: Error): Error => {
   return sanitized;
 };
 
-const sanitizeConsoleArg = (arg: unknown): unknown => {
+const MAX_CONSOLE_SANITIZE_DEPTH = 5;
+
+const sanitizeConsoleArgInternal = (
+  arg: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+): unknown => {
   if (typeof arg === 'string') {
     return redactSensitiveText(arg);
   }
   if (arg instanceof Error) {
     return sanitizeErrorForLog(arg);
   }
-  return arg;
+  if (!arg || typeof arg !== 'object') {
+    return arg;
+  }
+  if (depth >= MAX_CONSOLE_SANITIZE_DEPTH) {
+    return Array.isArray(arg) ? '[Array]' : '[Object]';
+  }
+  if (seen.has(arg)) {
+    return '[Circular]';
+  }
+  seen.add(arg);
+  if (Array.isArray(arg)) {
+    return arg.map((item) => sanitizeConsoleArgInternal(item, depth + 1, seen));
+  }
+  const proto = Object.getPrototypeOf(arg);
+  if (proto !== Object.prototype && proto !== null) {
+    return arg;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(arg as Record<string, unknown>)) {
+    if (SENSITIVE_OBJECT_KEY_REGEX.test(key)) {
+      out[key] = '[REDACTED]';
+    } else {
+      out[key] = sanitizeConsoleArgInternal(value, depth + 1, seen);
+    }
+  }
+  return out;
 };
+
+const sanitizeConsoleArg = (arg: unknown): unknown =>
+  sanitizeConsoleArgInternal(arg, 0, new WeakSet<object>());
 
 const readErrorField = (error: unknown, key: 'code' | 'message'): string => {
   if (!error || typeof error !== 'object' || !(key in error)) {

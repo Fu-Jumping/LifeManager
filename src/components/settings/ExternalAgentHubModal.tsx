@@ -3,13 +3,25 @@ import {
   EXTERNAL_CLIENT_IDS,
   EXTERNAL_CLIENT_META,
   type BatchUndoRecord,
+  type BridgeClientPolicy,
   type BridgeScope,
+  type ExternalAgentDiagnosticCheckItem,
+  type ExternalAgentDiagnosticsResult,
   type ExternalAgentLeaseMode,
   type ExternalBridgeStatusSnapshot,
+  type ExternalClientConfigTargetId,
+  type ExternalClientDetectedTarget,
   type ExternalClientId,
+  type ExternalClientInstallPlan,
+  type ExternalClientInstallStatus,
   type GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import {
+  resolveDirtySourceLabel,
+  runWithForceExternalUndoTransaction,
+  syncDirtyRendererStateNow,
+} from '../../services/externalAgentLeaseState';
 import {
   DSButton,
   DSGhostButton,
@@ -29,6 +41,7 @@ export interface ExternalAgentHubModalProps {
   open: boolean;
   onClose: () => void;
   initialTab?: ExternalAgentHubTab;
+  initialInstallTargetId?: ExternalClientConfigTargetId | null;
   initialStatus?: ExternalBridgeStatusSnapshot | null;
   initialBatches?: BatchUndoRecord[];
   stackLevel?: 1 | 2;
@@ -64,10 +77,16 @@ const HUB_TABS: Array<{
   },
 ];
 
+const SCOPE_LABELS: Record<BridgeScope, string> = {
+  read: '只读',
+  write_r1: '安全写',
+  write_r2_trusted_snapshot: '可信快照写',
+};
+
 const SCOPE_OPTIONS: Array<{ value: BridgeScope; label: string }> = [
-  { value: 'read', label: '只读' },
-  { value: 'write_r1', label: '安全写' },
-  { value: 'write_r2_trusted_snapshot', label: '可信快照写' },
+  { value: 'read', label: SCOPE_LABELS.read },
+  { value: 'write_r1', label: SCOPE_LABELS.write_r1 },
+  { value: 'write_r2_trusted_snapshot', label: SCOPE_LABELS.write_r2_trusted_snapshot },
 ];
 
 const COLLECTION_LABELS: Record<string, string> = {
@@ -141,14 +160,59 @@ const formatDomains = (collections: string[], affectedPaths: string[]): string =
   return labels.length > 0 ? labels.join(' · ') : '暂无影响范围';
 };
 
+type ExternalAgentPolicyPatch = Partial<
+  Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>
+>;
+
+type ExternalAgentUpdatePolicyFn = (
+  clientId: ExternalClientId,
+  patch: ExternalAgentPolicyPatch,
+) => Promise<BridgeClientPolicy>;
+
+const resolveConflictModalMessage = (errorMessage?: string | null): string | null => {
+  const trimmed = errorMessage?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.includes('尚未保存') && !/force\s*:/i.test(trimmed)) {
+    return toAppUserFriendlyError(trimmed, '') || null;
+  }
+  return null;
+};
+
 const isPostBatchConflict = (
   result: { ok?: boolean; conflict?: boolean; errorCode?: string } | null | undefined,
 ): boolean => Boolean(result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'));
+
+const INSTALL_STATUS_COLOR: Record<ExternalClientInstallStatus, 'green' | 'yellow' | 'blue' | 'grey' | 'red'> = {
+  configured: 'green',
+  stale_path: 'yellow',
+  not_configured: 'blue',
+  not_installed: 'grey',
+  parse_error: 'red',
+};
+
+const DIAGNOSTIC_STATUS_META: Record<
+  ExternalAgentDiagnosticCheckItem['status'],
+  { color: 'green' | 'yellow' | 'red'; label: string }
+> = {
+  pass: { color: 'green', label: '通过' },
+  warn: { color: 'yellow', label: '提醒' },
+  fail: { color: 'red', label: '未通过' },
+};
+
+const getInstallActionButtonLabel = (status: ExternalClientInstallStatus): string => {
+  if (status === 'configured') return '更新配置';
+  if (status === 'stale_path') return '一键修复';
+  if (status === 'parse_error') return '检查配置';
+  return '一键配置';
+};
 
 export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   open,
   onClose,
   initialTab = 'clients',
+  initialInstallTargetId = null,
   initialStatus,
   initialBatches,
   stackLevel = 2,
@@ -158,17 +222,23 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const [batches, setBatches] = useState<BatchUndoRecord[]>(
     initialBatches ?? initialStatus?.recentBatches ?? [],
   );
+  const [detectedTargets, setDetectedTargets] = useState<ExternalClientDetectedTarget[]>([]);
+  const [diagnosticsResult, setDiagnosticsResult] = useState<ExternalAgentDiagnosticsResult | null>(null);
+  const [installPlan, setInstallPlan] = useState<ExternalClientInstallPlan | null>(null);
   const [generatedSnippet, setGeneratedSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
   const [loadingHub, setLoadingHub] = useState(false);
   const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(() => new Set());
   const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [pendingForceUndoBatch, setPendingForceUndoBatch] = useState<BatchUndoRecord | null>(null);
+  const [pendingForceUndoMessage, setPendingForceUndoMessage] = useState<string | null>(null);
   const [pendingForceAbortOpen, setPendingForceAbortOpen] = useState(false);
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const busyActionsRef = useRef<Set<string>>(new Set());
-  const pendingLeaseStateRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
+  const leasePushSeqRef = useRef(0);
+  const latestPushedLeaseRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
   const generateSeqRef = useRef(0);
   const configSeqByClientRef = useRef<Map<ExternalClientId, number>>(new Map());
+  const autoOpenedTargetRef = useRef<ExternalClientConfigTargetId | null>(null);
   const loadingHubRef = useRef(false);
   const pendingReloadRef = useRef(false);
   const mountedRef = useRef(true);
@@ -237,18 +307,26 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       setBusyFlag('refresh', true);
     }
     try {
-      const [nextStatus, nextBatches] = await Promise.all([
+      const leaseSeqAtStart = leasePushSeqRef.current;
+      const [nextStatus, nextBatches, nextTargets] = await Promise.all([
         api.externalAgentGetStatus ? api.externalAgentGetStatus() : Promise.resolve(null),
         api.externalAgentListAuditBatches
           ? api.externalAgentListAuditBatches(30)
           : Promise.resolve(null),
+        api.externalAgentDetectClients
+          ? api.externalAgentDetectClients().catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (!mountedRef.current || !openRef.current) return;
       if (nextStatus) {
-        const pendingLease = pendingLeaseStateRef.current;
-        pendingLeaseStateRef.current = null;
+        const hasNewerLeasePush =
+          leasePushSeqRef.current !== leaseSeqAtStart && latestPushedLeaseRef.current !== null;
         setStatusLoadFailed(false);
-        setStatus(pendingLease ? { ...nextStatus, leaseState: pendingLease } : nextStatus);
+        setStatus(
+          hasNewerLeasePush
+            ? { ...nextStatus, leaseState: latestPushedLeaseRef.current! }
+            : nextStatus,
+        );
       } else {
         setStatusLoadFailed(true);
       }
@@ -256,6 +334,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         setBatches(nextBatches);
       } else if (nextStatus?.recentBatches) {
         setBatches(nextStatus.recentBatches);
+      }
+      if (Array.isArray(nextTargets)) {
+        setDetectedTargets(nextTargets);
       }
       if (clearErrorFeedback) {
         setFeedback((prev) => (prev?.type === 'error' ? null : prev));
@@ -288,9 +369,13 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       configSeqByClientRef.current.clear();
       setFeedback(null);
       setGeneratedSnippet(null);
+      setInstallPlan(null);
+      setDiagnosticsResult(null);
       setPendingForceUndoBatch(null);
+      setPendingForceUndoMessage(null);
       setPendingForceAbortOpen(false);
-      pendingLeaseStateRef.current = null;
+      autoOpenedTargetRef.current = null;
+      latestPushedLeaseRef.current = null;
       let cleared = false;
       for (const key of Array.from(busyActionsRef.current)) {
         if (key.startsWith('config:')) {
@@ -309,13 +394,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     }
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
-      setStatus((prev) => {
-        if (!prev) {
-          pendingLeaseStateRef.current = leaseState;
-          return prev;
-        }
-        return { ...prev, leaseState };
-      });
+      leasePushSeqRef.current += 1;
+      latestPushedLeaseRef.current = leaseState;
+      setStatus((prev) => (prev ? { ...prev, leaseState } : prev));
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
       void loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
@@ -339,7 +420,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const handleToggleClient = async (clientId: ExternalClientId, enabled: boolean) => {
     const policyKey = `policy:${clientId}`;
     const scopeKey = `scope:${clientId}`;
-    if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
+    const exportKey = `export:${clientId}`;
+    if (
+      busyActionsRef.current.has(policyKey)
+      || busyActionsRef.current.has(scopeKey)
+      || busyActionsRef.current.has(exportKey)
+    ) {
+      return;
+    }
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
     if (!api?.externalAgentUpdateClientPolicy) {
@@ -389,7 +477,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: `${EXTERNAL_CLIENT_META[clientId].shortName} 已${enabled ? '启用' : '停用'}`,
       });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
       setStatus((prev) => {
         if (!prev) return prev;
         const nextPolicies = { ...prev.clientPolicies };
@@ -400,6 +488,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         }
         return { ...prev, clientPolicies: nextPolicies };
       });
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '更新客户端开关失败'),
@@ -412,7 +501,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const handleScopeChange = async (clientId: ExternalClientId, scope: BridgeScope) => {
     const policyKey = `policy:${clientId}`;
     const scopeKey = `scope:${clientId}`;
-    if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
+    const exportKey = `export:${clientId}`;
+    if (
+      busyActionsRef.current.has(policyKey)
+      || busyActionsRef.current.has(scopeKey)
+      || busyActionsRef.current.has(exportKey)
+    ) {
+      return;
+    }
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
     if (!api?.externalAgentUpdateClientPolicy) {
@@ -462,7 +558,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: `${EXTERNAL_CLIENT_META[clientId].shortName} 权限已切换`,
       });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
       setStatus((prev) => {
         if (!prev) return prev;
         const nextPolicies = { ...prev.clientPolicies };
@@ -473,12 +569,256 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         }
         return { ...prev, clientPolicies: nextPolicies };
       });
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '更新写入权限失败'),
       });
     } finally {
       setBusyFlag(scopeKey, false);
+    }
+  };
+
+  const handleToggleAllowExport = async (clientId: ExternalClientId, allowExport: boolean) => {
+    const policyKey = `policy:${clientId}`;
+    const scopeKey = `scope:${clientId}`;
+    const exportKey = `export:${clientId}`;
+    if (
+      busyActionsRef.current.has(policyKey)
+      || busyActionsRef.current.has(scopeKey)
+      || busyActionsRef.current.has(exportKey)
+    ) {
+      return;
+    }
+    const api = window.electronAPI;
+    const updatePolicy = api?.externalAgentUpdateClientPolicy as
+      | ExternalAgentUpdatePolicyFn
+      | undefined;
+    const previousPolicy = status?.clientPolicies?.[clientId];
+    if (!updatePolicy) {
+      setFeedback({
+        type: 'error',
+        text: '外部协同配置接口暂不可用，未保存修改',
+      });
+      return;
+    }
+    if (!previousPolicy) {
+      setFeedback({
+        type: 'error',
+        text: '尚未获取到该客户端权限状态，请先刷新状态',
+      });
+      return;
+    }
+    setStatus((prev) => {
+      if (!prev) return prev;
+      const existing = prev.clientPolicies[clientId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        clientPolicies: {
+          ...prev.clientPolicies,
+          [clientId]: { ...existing, allowExport },
+        },
+      };
+    });
+
+    setBusyFlag(exportKey, true);
+    try {
+      const updated = await updatePolicy(clientId, { allowExport });
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              clientPolicies: {
+                ...prev.clientPolicies,
+                [clientId]: updated,
+              },
+            }
+          : prev,
+      );
+      setFeedback({
+        type: 'info',
+        text: `${EXTERNAL_CLIENT_META[clientId].shortName} 已${allowExport ? '开启' : '关闭'}导出总结图权限`,
+      });
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setStatus((prev) => {
+        if (!prev) return prev;
+        const nextPolicies = { ...prev.clientPolicies };
+        if (previousPolicy) {
+          nextPolicies[clientId] = previousPolicy;
+        } else {
+          delete nextPolicies[clientId];
+        }
+        return { ...prev, clientPolicies: nextPolicies };
+      });
+      if (!openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '更新导出总结图权限失败'),
+      });
+    } finally {
+      setBusyFlag(exportKey, false);
+    }
+  };
+
+  const handleOpenInstallPreview = useCallback(async (
+    targetId: ExternalClientConfigTargetId,
+    scopePreset?: BridgeScope,
+  ) => {
+    const previewKey = `preview:${targetId}`;
+    if (busyActionsRef.current.has(previewKey)) return;
+    const api = window.electronAPI;
+    if (!api?.externalAgentPreviewClientInstall) {
+      setFeedback({
+        type: 'error',
+        text: '当前环境暂不支持一键写入配置，请改用「生成并复制」手动粘贴。',
+      });
+      return;
+    }
+    setBusyFlag(previewKey, true);
+    try {
+      const plan = await api.externalAgentPreviewClientInstall(
+        targetId,
+        scopePreset ? { scopePreset } : undefined,
+      );
+      if (!mountedRef.current || !openRef.current) return;
+      setInstallPlan(plan);
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '生成配置写入预览失败'),
+      });
+    } finally {
+      setBusyFlag(previewKey, false);
+    }
+  }, [setBusyFlag]);
+
+  useEffect(() => {
+    if (!open || !initialInstallTargetId) return;
+    if (autoOpenedTargetRef.current === initialInstallTargetId) return;
+    autoOpenedTargetRef.current = initialInstallTargetId;
+    setActiveTab('clients');
+    void handleOpenInstallPreview(initialInstallTargetId);
+  }, [open, initialInstallTargetId, handleOpenInstallPreview]);
+
+  const handleConfirmInstallConfig = async () => {
+    if (!installPlan || !installPlan.canApply) return;
+    const installKey = `install:${installPlan.targetId}`;
+    if (busyActionsRef.current.has(installKey)) return;
+    const api = window.electronAPI;
+    if (!api?.externalAgentInstallClientConfig) {
+      setFeedback({
+        type: 'error',
+        text: '当前环境暂不支持一键写入配置，请改用「仅复制配置」。',
+      });
+      return;
+    }
+    setBusyFlag(installKey, true);
+    try {
+      const result = await api.externalAgentInstallClientConfig(installPlan.targetId, {
+        scopePreset: installPlan.scope,
+      });
+      if (!mountedRef.current || !openRef.current) return;
+      if (result.ok) {
+        setInstallPlan(null);
+        setFeedback({
+          type: 'info',
+          text: result.message,
+        });
+        await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: toAppUserFriendlyError(result.errorMessage ?? result.message, '写入配置文件失败'),
+        });
+      }
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '写入配置文件失败'),
+      });
+    } finally {
+      setBusyFlag(installKey, false);
+    }
+  };
+
+  const handleOpenConfigDir = async (targetId: ExternalClientConfigTargetId) => {
+    const api = window.electronAPI;
+    if (!api?.externalAgentOpenClientConfigDir) {
+      setFeedback({
+        type: 'error',
+        text: '当前环境暂不支持直接打开目录，请按路径提示手动打开。',
+      });
+      return;
+    }
+    try {
+      const res = await api.externalAgentOpenClientConfigDir(targetId);
+      if (!mountedRef.current || !openRef.current) return;
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: toAppUserFriendlyError(res.errorMessage, '打开配置目录失败'),
+        });
+      }
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '打开配置目录失败'),
+      });
+    }
+  };
+
+  const handleRunDiagnostics = async () => {
+    if (busyActionsRef.current.has('diagnostics')) return;
+    const api = window.electronAPI;
+    if (!api?.externalAgentRunDiagnostics) {
+      setFeedback({
+        type: 'error',
+        text: '当前环境暂不支持一键自检，请先刷新状态确认本地服务在线。',
+      });
+      return;
+    }
+    setBusyFlag('diagnostics', true);
+    try {
+      const result = await api.externalAgentRunDiagnostics();
+      if (!mountedRef.current || !openRef.current) return;
+      setDiagnosticsResult(result);
+      if (Array.isArray(result.targets)) {
+        setDetectedTargets(result.targets);
+      }
+      setFeedback({
+        type: result.overallStatus === 'fail' ? 'error' : 'info',
+        text:
+          result.overallStatus === 'pass'
+            ? '连通自检全部通过，可直接开始使用外部 AI 协作。'
+            : result.overallStatus === 'warn'
+              ? '本地服务已就绪，部分客户端配置或提醒项可按下方提示处理。'
+              : '自检发现异常项，请查看下方诊断明细处理。',
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '执行连通自检失败'),
+      });
+    } finally {
+      setBusyFlag('diagnostics', false);
+    }
+  };
+
+  const handleCopyPlainText = async (content: string, successLabel: string) => {
+    try {
+      await copyTextSafely(content);
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({ type: 'info', text: successLabel });
+    } catch {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({ type: 'error', text: '自动复制失败，请手动选中复制。' });
     }
   };
 
@@ -491,8 +831,10 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     configSeqByClientRef.current.set(clientId, seq);
     setBusyFlag(configKey, true);
     try {
+      const currentPolicy = status?.clientPolicies?.[clientId];
       let snippet: GeneratedClientConfigSnippet;
       try {
+        // stdio 配置默认不传入 allowExport=false，保证协同中心导图开关可实时切换而无需重新生成。
         snippet = await api.externalAgentGenerateClientConfig({
           clientId,
           transport: 'stdio',
@@ -510,23 +852,32 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         return;
       }
 
-      const isClientDisabled = status?.clientPolicies?.[clientId]?.enabled === false;
+      const isClientDisabled = currentPolicy?.enabled === false;
       const disabledHint = isClientDisabled
         ? '（提示：该客户端当前已停用，请先打开右侧开关再接入）'
         : '';
+      const hasExplicitExport = snippet.allowExport !== undefined;
+      const isRestrictedScope = snippet.scope !== 'write_r2_trusted_snapshot';
+      const ceilingHint = hasExplicitExport
+        ? (isRestrictedScope || snippet.allowExport === false
+            ? `（当前配置上限为「${SCOPE_LABELS[snippet.scope]} · ${snippet.allowExport ? '允许导图' : '禁止导图'}」，后续调高需重新生成）`
+            : '')
+        : (isRestrictedScope
+            ? `（当前写入上限为「${SCOPE_LABELS[snippet.scope]}」，导图权限由上方开关实时控制）`
+            : '');
 
       try {
         await copyTextSafely(snippet.content);
         if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
         setFeedback({
           type: 'info',
-          text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}`,
+          text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}${ceilingHint}`,
         });
       } catch {
         if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
         setFeedback({
           type: 'error',
-          text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}`,
+          text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}${ceilingHint}`,
         });
       }
     } finally {
@@ -647,8 +998,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       });
       await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current) return;
       setPendingForceAbortOpen(false);
+      if (!openRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '强制收回失败'),
@@ -665,12 +1017,19 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (!api?.externalAgentUndoBatch) return;
     setBusyFlag(undoKey, true);
     try {
-      const result = force
-        ? await api.externalAgentUndoBatch(batchId, { force: true })
-        : await api.externalAgentUndoBatch(batchId);
+      let result;
+      if (force) {
+        result = await runWithForceExternalUndoTransaction(() =>
+          api.externalAgentUndoBatch!(batchId, { force: true }),
+        );
+      } else {
+        await syncDirtyRendererStateNow();
+        result = await api.externalAgentUndoBatch(batchId);
+      }
       if (!mountedRef.current || !openRef.current) return;
       if (!force && isPostBatchConflict(result)) {
         const matchedBatch = batches.find((item) => item.batchId === batchId) ?? null;
+        setPendingForceUndoMessage(resolveConflictModalMessage(result.errorMessage));
         setPendingForceUndoBatch(
           matchedBatch ?? {
             batchId,
@@ -690,6 +1049,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       }
       if (force) {
         setPendingForceUndoBatch(null);
+        setPendingForceUndoMessage(null);
       }
       if (result.ok && result.record) {
         setBatches((prev) =>
@@ -720,6 +1080,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       if (!mountedRef.current || !openRef.current) return;
       if (force) {
         setPendingForceUndoBatch(null);
+        setPendingForceUndoMessage(null);
       }
       setFeedback({
         type: 'error',
@@ -787,6 +1148,18 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const isForceUndoing = Boolean(
     pendingForceUndoBatch && busyActions.has(`undo:${pendingForceUndoBatch.batchId}`),
   );
+  const isInstallingConfig = Boolean(
+    installPlan && busyActions.has(`install:${installPlan.targetId}`),
+  );
+  const targetsByClientId = useMemo(() => {
+    const map = new Map<ExternalClientId, ExternalClientDetectedTarget[]>();
+    for (const target of detectedTargets) {
+      const existing = map.get(target.clientId) ?? [];
+      existing.push(target);
+      map.set(target.clientId, existing);
+    }
+    return map;
+  }, [detectedTargets]);
 
   return (
     <>
@@ -842,11 +1215,25 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
             onChange={setActiveTab}
             options={tabOptions}
           />
-          {deferredCount > 0 ? (
-            <DSTag color="purple" size="sm" icon="clock-circle">
-              {`待入库专注 ${deferredCount} 条`}
-            </DSTag>
-          ) : null}
+          <div className="external-agent-hub__toolbar-right">
+            {deferredCount > 0 ? (
+              <DSTag color="purple" size="sm" icon="clock-circle">
+                {`待入库专注 ${deferredCount} 条`}
+              </DSTag>
+            ) : null}
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              size="sm"
+              icon="check-circle"
+              loading={busyActions.has('diagnostics')}
+              disabled={busyActions.has('diagnostics')}
+              onClick={() => void handleRunDiagnostics()}
+              data-testid="external-agent-run-diagnostics-btn"
+            >
+              一键自检
+            </DSButton>
+          </div>
         </div>
 
         {feedback ? (
@@ -870,6 +1257,55 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
             role="tabpanel"
             aria-labelledby="external-agent-hub-tab-clients"
           >
+            <div className="external-agent-hub__onboarding-tip" role="note">
+              <span>日常推荐「可信快照写」（每次修改前自动备份，可整批撤销）；导图权限独立开关，随时可调。</span>
+            </div>
+
+            {diagnosticsResult ? (
+              <div
+                className="external-agent-hub__diagnostics"
+                data-testid="external-agent-diagnostics-panel"
+              >
+                <div className="external-agent-hub__preview-header">
+                  <div className="external-agent-hub__preview-header-meta">
+                    <span className="external-agent-hub__client-name">连通自检结果</span>
+                    <DSTag
+                      color={DIAGNOSTIC_STATUS_META[diagnosticsResult.overallStatus].color}
+                      size="sm"
+                    >
+                      {DIAGNOSTIC_STATUS_META[diagnosticsResult.overallStatus].label}
+                    </DSTag>
+                  </div>
+                  <DSGhostButton
+                    iconOnly
+                    size="sm"
+                    icon="close"
+                    aria-label="收起自检结果"
+                    onClick={() => setDiagnosticsResult(null)}
+                  />
+                </div>
+                <div className="external-agent-hub__diagnostic-list">
+                  {diagnosticsResult.checks.map((item) => {
+                    const meta = DIAGNOSTIC_STATUS_META[item.status];
+                    return (
+                      <div key={item.id} className="external-agent-hub__diagnostic-item">
+                        <div className="external-agent-hub__diagnostic-main">
+                          <DSTag color={meta.color} size="sm">
+                            {meta.label}
+                          </DSTag>
+                          <span className="external-agent-hub__diagnostic-label">{item.label}</span>
+                          <span className="external-agent-hub__diagnostic-summary">{item.summary}</span>
+                        </div>
+                        {item.detail ? (
+                          <span className="external-agent-hub__client-path">{item.detail}</span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             {isWaitingClientsLoad ? (
               <div className="external-agent-hub__empty" role="status">
                 正在读取客户端权限配置…
@@ -879,8 +1315,11 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                 const meta = EXTERNAL_CLIENT_META[clientId];
                 const policy = status?.clientPolicies?.[clientId];
                 const policyKnown = Boolean(policy);
+                const clientTargets = targetsByClientId.get(clientId) ?? [];
                 const isPolicyBusy =
-                  busyActions.has(`policy:${clientId}`) || busyActions.has(`scope:${clientId}`);
+                  busyActions.has(`policy:${clientId}`)
+                  || busyActions.has(`scope:${clientId}`)
+                  || busyActions.has(`export:${clientId}`);
                 return (
                   <div key={clientId} className="external-agent-hub__card">
                     <div className="external-agent-hub__client-row">
@@ -919,12 +1358,99 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                         />
                       </div>
                     </div>
+                    {clientTargets.length > 0 ? (
+                      <div className="external-agent-hub__target-list">
+                        {clientTargets.map((target) => {
+                          const previewBusy = busyActions.has(`preview:${target.targetId}`);
+                          return (
+                            <div
+                              key={target.targetId}
+                              className="external-agent-hub__target-row"
+                              data-testid={`external-agent-target-${target.targetId}`}
+                            >
+                              <div className="external-agent-hub__target-info">
+                                <div className="external-agent-hub__batch-meta">
+                                  <span className="external-agent-hub__target-name">
+                                    {target.shortName}
+                                  </span>
+                                  <DSTag color={INSTALL_STATUS_COLOR[target.status]} size="sm">
+                                    {target.statusLabel}
+                                  </DSTag>
+                                  <span>{target.statusDetail}</span>
+                                </div>
+                                <code className="external-agent-hub__target-path">
+                                  {target.configPath}
+                                </code>
+                              </div>
+                              <div className="external-agent-hub__target-actions">
+                                <DSButton
+                                  intent={target.status === 'stale_path' ? 'warning' : 'themed'}
+                                  mode={target.status === 'configured' ? 'outlined' : 'primary'}
+                                  size="sm"
+                                  icon={target.status === 'stale_path' ? 'refresh' : 'settings'}
+                                  loading={previewBusy}
+                                  disabled={!policyKnown || previewBusy}
+                                  onClick={() =>
+                                    void handleOpenInstallPreview(
+                                      target.targetId,
+                                      policy?.scope ?? 'write_r2_trusted_snapshot',
+                                    )
+                                  }
+                                  data-testid={`external-agent-install-btn-${target.targetId}`}
+                                >
+                                  {getInstallActionButtonLabel(target.status)}
+                                </DSButton>
+                                <DSButton
+                                  intent="solid"
+                                  mode="outlined"
+                                  size="sm"
+                                  icon="folder"
+                                  onClick={() => void handleOpenConfigDir(target.targetId)}
+                                >
+                                  打开目录
+                                </DSButton>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <div className="external-agent-hub__client-row">
+                      <div className="external-agent-hub__batch-meta">
+                        <DSTag
+                          color={policy?.allowExport ? 'green' : 'grey'}
+                          size="sm"
+                          icon="image"
+                        >
+                          允许导出总结图
+                        </DSTag>
+                        <span>仅写入受管导出目录，不锁定桌面端</span>
+                      </div>
+                      <DSSwitch
+                        checked={policy?.allowExport === true}
+                        disabled={!policyKnown || !policy?.enabled || isPolicyBusy}
+                        aria-label={`${meta.shortName} 允许导出总结图开关`}
+                        onChange={(checked) => void handleToggleAllowExport(clientId, checked)}
+                      />
+                    </div>
                   </div>
                 );
               })
             )}
 
-            {generatedSnippet ? (
+            {generatedSnippet ? (() => {
+              const hasExplicitExport = generatedSnippet.allowExport !== undefined;
+              const snippetAllowExport =
+                generatedSnippet.allowExport
+                ?? status?.clientPolicies?.[generatedSnippet.clientId]?.allowExport === true;
+              const snippetScopeLabel = SCOPE_LABELS[generatedSnippet.scope];
+              const snippetExportLabel = hasExplicitExport
+                ? (snippetAllowExport ? '允许导图' : '禁止导图')
+                : '导图开关实时生效';
+              const isRestrictedScope = generatedSnippet.scope !== 'write_r2_trusted_snapshot';
+              const isRestrictedCeiling =
+                isRestrictedScope || (hasExplicitExport && generatedSnippet.allowExport === false);
+              return (
               <div ref={previewBoxRef} className="external-agent-hub__preview-box">
                 <div className="external-agent-hub__preview-header">
                   <div className="external-agent-hub__preview-header-meta">
@@ -933,6 +1459,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                     </span>
                     <DSTag color="grey" size="sm">
                       {generatedSnippet.fileName}
+                    </DSTag>
+                    <DSTag color={generatedSnippet.scope === 'read' ? 'yellow' : 'blue'} size="sm">
+                      {snippetScopeLabel}
+                    </DSTag>
+                    <DSTag
+                      color={hasExplicitExport ? (snippetAllowExport ? 'green' : 'grey') : 'blue'}
+                      size="sm"
+                    >
+                      {snippetExportLabel}
                     </DSTag>
                   </div>
                   <DSGhostButton
@@ -953,8 +1488,39 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   className="external-agent-panel__preview-input"
                   value={generatedSnippet.content}
                 />
+                {generatedSnippet.terminalCommand ? (
+                  <div className="external-agent-hub__terminal-row">
+                    <code className="external-agent-hub__target-path">
+                      {generatedSnippet.terminalCommand}
+                    </code>
+                    <DSButton
+                      intent="solid"
+                      mode="outlined"
+                      size="sm"
+                      icon="copy"
+                      onClick={() =>
+                        void handleCopyPlainText(
+                          generatedSnippet.terminalCommand!,
+                          '已复制终端安装命令',
+                        )
+                      }
+                    >
+                      复制命令
+                    </DSButton>
+                  </div>
+                ) : null}
+                <div className="external-agent-hub__preview-hint" role="note">
+                  {isRestrictedCeiling
+                    ? (hasExplicitExport
+                        ? `权限上限提示：此配置已将客户端上限固定为「${snippetScopeLabel} · ${snippetExportLabel}」。后续在此页面调高权限不会突破此上限，如需放开写入或导图，请先调好上方权限再重新生成并替换客户端配置；调低或关闭权限会实时生效。`
+                        : `权限上限提示：此配置已将写入上限固定为「${snippetScopeLabel}」，导图权限未在配置中写死，可在上方实时开关；调高写入权限需重新生成并替换配置。`)
+                    : (hasExplicitExport
+                        ? '权限上限提示：此配置已包含完整客户端权限上限（可信快照写 · 允许导图），后续可直接在上方实时收紧或放开权限，无需重新生成配置。'
+                        : '权限上限提示：写入范围已放开为可信快照写，导图权限未在配置中写死，后续可直接在上方实时开关权限，无需重新生成配置。')}
+                </div>
               </div>
-            ) : null}
+              );
+            })() : null}
           </div>
         ) : null}
 
@@ -994,7 +1560,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                 <div className="external-agent-hub__kv-item">
                   <span className="external-agent-hub__kv-label">阻塞写入的未保存草稿</span>
                   <span className="external-agent-hub__kv-value">
-                    {leaseState?.dirtySourceIds?.length ? leaseState.dirtySourceIds.join('、') : '无'}
+                    {leaseState?.dirtySourceIds?.length
+                      ? leaseState.dirtySourceIds.map(resolveDirtySourceLabel).join('、')
+                      : '无'}
                   </span>
                 </div>
               </div>
@@ -1129,6 +1697,167 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     </PaperModal>
 
     <PaperModal
+      open={Boolean(installPlan)}
+      onClose={() => {
+        if (!isInstallingConfig) {
+          setInstallPlan(null);
+        }
+      }}
+      closeDisabled={isInstallingConfig}
+      kind="detail"
+      size="compact"
+      width={560}
+      stackLevel={2}
+      zIndex={1320}
+      fixedFooter
+      title={installPlan ? `确认写入 ${installPlan.displayName} 配置` : '确认写入配置'}
+      dataTestId="external-agent-install-confirm-modal"
+      footer={(
+        <div className="external-agent-hub__footer">
+          <div className="external-agent-hub__footer-left">
+            {installPlan ? (
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                size="sm"
+                icon="folder"
+                disabled={isInstallingConfig}
+                onClick={() => void handleOpenConfigDir(installPlan.targetId)}
+              >
+                打开目录
+              </DSButton>
+            ) : null}
+          </div>
+          <div className="external-agent-hub__footer-right">
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              size="sm"
+              icon="copy"
+              disabled={!installPlan || isInstallingConfig}
+              onClick={() =>
+                installPlan
+                && void handleCopyPlainText(
+                  installPlan.snippetContent,
+                  `已复制 ${installPlan.shortName} 配置片段，可手动粘贴合并`,
+                )
+              }
+            >
+              仅复制配置
+            </DSButton>
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              size="sm"
+              disabled={isInstallingConfig}
+              onClick={() => setInstallPlan(null)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="themed"
+              mode="primary"
+              size="sm"
+              icon="check-circle"
+              loading={isInstallingConfig}
+              disabled={!installPlan?.canApply || isInstallingConfig}
+              onClick={() => void handleConfirmInstallConfig()}
+              data-testid="external-agent-install-confirm-btn"
+            >
+              确认备份并写入
+            </DSButton>
+          </div>
+        </div>
+      )}
+    >
+      {installPlan ? (
+        <div className="external-agent-hub__list">
+          <div className="external-agent-hub__kv-grid">
+            <div className="external-agent-hub__kv-item">
+              <span className="external-agent-hub__kv-label">目标配置文件</span>
+              <code className="external-agent-hub__target-path">{installPlan.configPath}</code>
+            </div>
+            <div className="external-agent-hub__kv-item">
+              <span className="external-agent-hub__kv-label">本次操作</span>
+              <span className="external-agent-hub__kv-value">{installPlan.actionSummary}</span>
+            </div>
+            <div className="external-agent-hub__kv-item">
+              <span className="external-agent-hub__kv-label">运行环境</span>
+              <span className="external-agent-hub__kv-value">{installPlan.runtimeDetail}</span>
+            </div>
+            <div className="external-agent-hub__kv-item">
+              <span className="external-agent-hub__kv-label">写入权限预设</span>
+              <span className="external-agent-hub__kv-value">
+                {`${SCOPE_LABELS[installPlan.scope]}（导图开关实时控制）`}
+              </span>
+            </div>
+          </div>
+
+          {installPlan.backupHint ? (
+            <div className="external-agent-hub__onboarding-tip" role="note">
+              {installPlan.backupHint}
+            </div>
+          ) : null}
+
+          {installPlan.willAutoEnableClient ? (
+            <div className="external-agent-hub__onboarding-tip" role="note">
+              写入完成后将自动启用该客户端的访问开关（不会自动调高写入范围或开启导图）。
+            </div>
+          ) : null}
+
+          {!installPlan.canApply && installPlan.blockedReason ? (
+            <div className="external-agent-hub__feedback external-agent-hub__feedback--error" role="alert">
+              {installPlan.blockedReason}
+            </div>
+          ) : null}
+
+          <div className="external-agent-hub__preview-box">
+            <div className="external-agent-hub__preview-header">
+              <span className="external-agent-hub__client-name">
+                {installPlan.canApply ? '合并后内容预览' : '待写入配置片段'}
+              </span>
+              <DSTag color="grey" size="sm">
+                {installPlan.format.toUpperCase()}
+              </DSTag>
+            </div>
+            <DSTextarea
+              readOnly
+              size="sm"
+              rows={8}
+              resizable={false}
+              aria-label="写入配置预览"
+              wrapperClassName="external-agent-panel__code-wrap"
+              className="external-agent-panel__preview-input"
+              value={installPlan.canApply ? installPlan.mergedPreview : installPlan.snippetContent}
+            />
+          </div>
+
+          {installPlan.terminalCommand ? (
+            <div className="external-agent-hub__terminal-row">
+              <code className="external-agent-hub__target-path">
+                {installPlan.terminalCommand}
+              </code>
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                size="sm"
+                icon="copy"
+                onClick={() =>
+                  void handleCopyPlainText(
+                    installPlan.terminalCommand!,
+                    '已复制终端安装命令',
+                  )
+                }
+              >
+                复制命令
+              </DSButton>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </PaperModal>
+
+    <PaperModal
       open={pendingForceAbortOpen}
       onClose={() => {
         if (!busyActions.has('force-abort')) {
@@ -1183,6 +1912,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       onClose={() => {
         if (!isForceUndoing) {
           setPendingForceUndoBatch(null);
+          setPendingForceUndoMessage(null);
         }
       }}
       closeDisabled={isForceUndoing}
@@ -1202,7 +1932,10 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
               intent="solid"
               mode="outlined"
               disabled={isForceUndoing}
-              onClick={() => setPendingForceUndoBatch(null)}
+              onClick={() => {
+                setPendingForceUndoBatch(null);
+                setPendingForceUndoMessage(null);
+              }}
             >
               取消
             </DSButton>
@@ -1223,7 +1956,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     >
       <div className="external-agent-hub__list">
         <div className="external-agent-hub__batch-summary">
-          该批次提交之后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+          {pendingForceUndoMessage
+            ?? '该批次提交之后，本机数据、笔记或尚未保存的草稿已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。'}
         </div>
       </div>
     </PaperModal>

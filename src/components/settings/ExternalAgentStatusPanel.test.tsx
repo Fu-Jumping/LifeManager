@@ -634,4 +634,112 @@ describe('ExternalAgentStatusPanel', () => {
     });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  it('displays 可导出图 alongside scope in permission summary when allowExport is enabled without DSTag pills', async () => {
+    const policies = createClientPolicies();
+    policies.claude = { ...policies.claude, scope: 'read', allowExport: true };
+    policies.antigravity = { ...policies.antigravity, scope: 'write_r2_trusted_snapshot', allowExport: false };
+
+    const { container } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        status={createStatus({ clientPolicies: policies })}
+        configSnippets={{
+          antigravity: createSnippet('antigravity'),
+          claude: createSnippet('claude'),
+        }}
+      />,
+    );
+
+    expect(container.querySelector('.lm-ds-tag')).toBeNull();
+    expect(screen.getByText('权限：可信快照写')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude' }));
+    await waitFor(() => {
+      expect(screen.getByText('权限：只读 · 可导出图')).toBeInTheDocument();
+    });
+  });
+
+  it('omits forced allowExport=false for stdio preview, auto-selects first detected installed client, and shows scope ceiling note without DSTag pills', async () => {
+    const policies = createClientPolicies();
+    policies.antigravity = { ...policies.antigravity, scope: 'read', allowExport: false };
+    policies.codex = { ...policies.codex, scope: 'read', allowExport: false };
+    const generateMock = vi.fn(async ({ clientId }: { clientId: ExternalClientId }) =>
+      createSnippet(clientId),
+    );
+    const detectMock = vi.fn(async () => [
+      {
+        targetId: 'codex' as const,
+        clientId: 'codex' as const,
+        displayName: 'OpenAI Codex',
+        shortName: 'Codex',
+        format: 'toml' as const,
+        configPath: 'C:\\mock\\.codex\\config.toml',
+        configDir: 'C:\\mock\\.codex',
+        configExists: true,
+        dirExists: true,
+        installed: true,
+        status: 'stale_path' as const,
+        statusLabel: '需修复',
+        statusDetail: '旧路径已失效',
+      },
+    ]);
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus({ clientPolicies: policies })),
+        externalAgentGenerateClientConfig: generateMock,
+        externalAgentDetectClients: detectMock,
+      },
+    });
+
+    const onOpenHub = vi.fn();
+    const { container, rerender } = render(
+      <ExternalAgentStatusPanel
+        forceExpand
+        onOpenHub={onOpenHub}
+        status={createStatus({ clientPolicies: policies })}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(generateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clientId: 'codex',
+          scopePreset: 'read',
+          transport: 'stdio',
+        }),
+      );
+    });
+    expect(generateMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('allowExport');
+    expect(container.querySelector('.lm-ds-tag')).toBeNull();
+    expect(screen.getByText(/此配置会将写入权限上限固定为当前设置/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '一键修复' }));
+    expect(onOpenHub).toHaveBeenCalledWith('codex');
+
+    const updatedPolicies = createClientPolicies();
+    updatedPolicies.codex = {
+      ...updatedPolicies.codex,
+      scope: 'write_r2_trusted_snapshot',
+      allowExport: true,
+    };
+    rerender(
+      <ExternalAgentStatusPanel
+        forceExpand
+        onOpenHub={onOpenHub}
+        status={createStatus({ clientPolicies: updatedPolicies })}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(generateMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          clientId: 'codex',
+          scopePreset: 'write_r2_trusted_snapshot',
+          transport: 'stdio',
+        }),
+      );
+    });
+    expect(screen.queryByText(/此配置会将写入权限上限固定为当前设置/)).not.toBeInTheDocument();
+  });
 });

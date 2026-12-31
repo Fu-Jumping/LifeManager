@@ -16,7 +16,18 @@ await mkdir(userDataDir, { recursive: true });
 await mkdir(journalRoot, { recursive: true });
 await mkdir(exportDir, { recursive: true });
 
-const report = { startedAt: new Date().toISOString(), userDataDir, checks: [], screenshots: [], consoleErrors: [], pageErrors: [], failedRequests: [] };
+const anchorNow = new Date();
+const report = {
+  startedAt: anchorNow.toISOString(),
+  anchorDate: `${anchorNow.getFullYear()}-${String(anchorNow.getMonth() + 1).padStart(2, '0')}-${String(anchorNow.getDate()).padStart(2, '0')}`,
+  anchorWeekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][anchorNow.getDay()],
+  userDataDir,
+  checks: [],
+  screenshots: [],
+  consoleErrors: [],
+  pageErrors: [],
+  failedRequests: [],
+};
 const check = (name, passed, evidence) => {
   report.checks.push({ name, passed: Boolean(passed), evidence: String(evidence ?? '').slice(0, 300) });
   console.log(`[stat-decarding-qa] ${passed ? 'PASS' : 'FAIL'} ${name}${evidence !== undefined ? ` — ${evidence}` : ''}`);

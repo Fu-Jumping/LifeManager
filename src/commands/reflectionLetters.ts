@@ -8,7 +8,9 @@ import {
   reflectionLetterRepository,
   type ReflectionLetterRepository,
 } from '../repositories/reflectionLetterRepository';
+import { isDBGenerationConflictError } from '../services/db';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { readCollectionGeneration } from '../repositories/appRepository';
 import { isValidCalendarDate } from '../utils/logicalDate';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
@@ -99,85 +101,98 @@ export const createReflectionLetterCommands = (
         ) {
           throw new Error('回顾信日期范围无效，起始日期与结束日期必须为有效日期且起始日不晚于结束日');
         }
-        if (!deps.repository) {
-          invalidateRawDbSnapshot();
-        }
-        const letters = await repository.readAll();
-        const targetLetter = letters.find(
-          (letter) => isActiveLetter(letter) && isSameWeek(letter, input.weekStart),
-        );
-        const hasLinkedTask = Boolean(
-          targetLetter && (
-            targetLetter.suggestedAction.confirmedTaskId
-            || targetLetter.suggestedAction.status === 'confirmed'
-            || targetLetter.suggestedAction.status === 'rewritten'
-          ),
-        );
-        const carriedPreviousConfirmedTaskId =
-          targetLetter?.suggestedAction.confirmedTaskId
-          ?? targetLetter?.suggestedAction.previousConfirmedTaskId;
-        const previousTaskNotice = '本周前一版复盘已写入过任务，确认新行动前可在任务管理中核对';
-        const baseNote = input.suggestedAction.note;
-        const shouldAttachPreviousTaskNotice = hasLinkedTask || Boolean(carriedPreviousConfirmedTaskId);
-        const nextNote = shouldAttachPreviousTaskNotice
-          ? (baseNote?.trim()
-            ? (baseNote.includes(previousTaskNotice) ? baseNote : `${baseNote.trim()}\n${previousTaskNotice}`)
-            : previousTaskNotice)
-          : baseNote;
-
-        const nextId = hasLinkedTask && targetLetter
-          ? (input.id && input.id !== targetLetter.id ? input.id : createId())
-          : (targetLetter?.id ?? input.id ?? createId());
-
-        const nextLetter: ReflectionLetter = {
-          id: nextId,
-          weekStart: input.weekStart,
-          weekEnd: input.weekEnd,
-          generatedAt: input.generatedAt,
-          providerModel: input.providerModel,
-          observations: input.observations,
-          suggestedAction: {
-            title: input.suggestedAction.title,
-            note: nextNote,
-            status: 'suggested',
-            ...(carriedPreviousConfirmedTaskId
-              ? { previousConfirmedTaskId: carriedPreviousConfirmedTaskId }
-              : {}),
-          },
-          lastWeekReview: input.lastWeekReview,
-          encouragement: input.encouragement,
-          privacyLevel: 'S1-local',
-          derivedFrom: input.derivedFrom,
-          ...(input.aiOperationDigest ? { aiOperationDigest: input.aiOperationDigest } : {}),
-          createdAt: hasLinkedTask ? nowIso : (targetLetter?.createdAt ?? nowIso),
-          updatedAt: nowIso,
-          deletedAt: null,
-        };
-
-        const nextLetters = hasLinkedTask && targetLetter
-          ? [
-            ...letters.map((letter) =>
-              letter.id === targetLetter.id
-                ? {
-                  ...letter,
-                  updatedAt: nowIso,
-                  deletedAt: nowIso,
-                }
-                : letter,
+        const canGuardGen = !deps.repository;
+        for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+          if (canGuardGen) {
+            invalidateRawDbSnapshot();
+          }
+          const expectedGen = canGuardGen ? await readCollectionGeneration('reflectionLetters') : undefined;
+          const letters = await repository.readAll();
+          const targetLetter = letters.find(
+            (letter) => isActiveLetter(letter) && isSameWeek(letter, input.weekStart),
+          );
+          const hasLinkedTask = Boolean(
+            targetLetter && (
+              targetLetter.suggestedAction.confirmedTaskId
+              || targetLetter.suggestedAction.status === 'confirmed'
+              || targetLetter.suggestedAction.status === 'rewritten'
             ),
-            nextLetter,
-          ]
-          : targetLetter
-            ? letters.map((letter) => (letter.id === nextLetter.id ? nextLetter : letter))
-            : [...letters, nextLetter];
+          );
+          const carriedPreviousConfirmedTaskId =
+            targetLetter?.suggestedAction.confirmedTaskId
+            ?? targetLetter?.suggestedAction.previousConfirmedTaskId;
+          const previousTaskNotice = '本周前一版复盘已写入过任务，确认新行动前可在任务管理中核对';
+          const baseNote = input.suggestedAction.note;
+          const shouldAttachPreviousTaskNotice = hasLinkedTask || Boolean(carriedPreviousConfirmedTaskId);
+          const nextNote = shouldAttachPreviousTaskNotice
+            ? (baseNote?.trim()
+              ? (baseNote.includes(previousTaskNotice) ? baseNote : `${baseNote.trim()}\n${previousTaskNotice}`)
+              : previousTaskNotice)
+            : baseNote;
 
-        await repository.writeAll(nextLetters);
+          const nextId = hasLinkedTask && targetLetter
+            ? (input.id && input.id !== targetLetter.id ? input.id : createId())
+            : (targetLetter?.id ?? input.id ?? createId());
 
-        return {
-          letter: nextLetter,
-          letters: nextLetters,
-          created: !targetLetter || hasLinkedTask,
-        };
+          const nextLetter: ReflectionLetter = {
+            id: nextId,
+            weekStart: input.weekStart,
+            weekEnd: input.weekEnd,
+            generatedAt: input.generatedAt,
+            providerModel: input.providerModel,
+            observations: input.observations,
+            suggestedAction: {
+              title: input.suggestedAction.title,
+              note: nextNote,
+              status: 'suggested',
+              ...(carriedPreviousConfirmedTaskId
+                ? { previousConfirmedTaskId: carriedPreviousConfirmedTaskId }
+                : {}),
+            },
+            lastWeekReview: input.lastWeekReview,
+            encouragement: input.encouragement,
+            privacyLevel: 'S1-local',
+            derivedFrom: input.derivedFrom,
+            ...(input.aiOperationDigest ? { aiOperationDigest: input.aiOperationDigest } : {}),
+            createdAt: hasLinkedTask ? nowIso : (targetLetter?.createdAt ?? nowIso),
+            updatedAt: nowIso,
+            deletedAt: null,
+          };
+
+          const nextLetters = hasLinkedTask && targetLetter
+            ? [
+              ...letters.map((letter) =>
+                letter.id === targetLetter.id
+                  ? {
+                    ...letter,
+                    updatedAt: nowIso,
+                    deletedAt: nowIso,
+                  }
+                  : letter,
+              ),
+              nextLetter,
+            ]
+            : targetLetter
+              ? letters.map((letter) => (letter.id === nextLetter.id ? nextLetter : letter))
+              : [...letters, nextLetter];
+
+          try {
+            await (expectedGen !== undefined
+              ? repository.writeAll(nextLetters, { expectedGeneration: expectedGen, conflictMode: 'reject' })
+              : repository.writeAll(nextLetters));
+            return {
+              letter: nextLetter,
+              letters: nextLetters,
+              created: !targetLetter || hasLinkedTask,
+            };
+          } catch (error) {
+            if (canGuardGen && isDBGenerationConflictError(error) && attempt + 1 < 3) {
+              continue;
+            }
+            throw error;
+          }
+        }
+        throw new Error('保存回顾信冲突次数过多，请重试');
       }),
     getReflectionLetterByWeek: async (weekStart) => {
       if (!deps.repository) {
@@ -202,74 +217,102 @@ export const createReflectionLetterCommands = (
       expected,
     ) =>
       enqueueCollectionOp('reflectionLetters', async () => {
-        if (!deps.repository) {
-          invalidateRawDbSnapshot();
-        }
-        const letters = await repository.readAll();
-        const existingLetter = letters.find((letter) => letter.id === letterId && !letter.deletedAt);
-        if (!existingLetter) {
-          return { changed: false, reason: 'not_found' as const };
-        }
-        if (expected) {
-          const mismatch =
-            (expected.generatedAt !== undefined && existingLetter.generatedAt !== expected.generatedAt)
-            || (expected.updatedAt !== undefined && existingLetter.updatedAt !== expected.updatedAt)
-            || (expected.status !== undefined && existingLetter.suggestedAction.status !== expected.status)
-            || ('confirmedTaskId' in expected
-              && existingLetter.suggestedAction.confirmedTaskId !== expected.confirmedTaskId)
-            || ('actionExecutionId' in expected
-              && existingLetter.suggestedAction.actionExecutionId !== expected.actionExecutionId);
-          if (mismatch) {
-            return { changed: false, letter: existingLetter, reason: 'stale' as const };
+        const canGuardGen = !deps.repository;
+        for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+          if (canGuardGen) {
+            invalidateRawDbSnapshot();
           }
-        }
-
-        let updatedLetter: ReflectionLetter | undefined;
-        const nextLetters = letters.map((letter) => {
-          if (letter.id !== letterId || letter.deletedAt) {
-            return letter;
+          const expectedGen = canGuardGen ? await readCollectionGeneration('reflectionLetters') : undefined;
+          const letters = await repository.readAll();
+          const existingLetter = letters.find((letter) => letter.id === letterId && !letter.deletedAt);
+          if (!existingLetter) {
+            return { changed: false, reason: 'not_found' as const };
+          }
+          if (expected) {
+            const mismatch =
+              (expected.generatedAt !== undefined && existingLetter.generatedAt !== expected.generatedAt)
+              || (expected.updatedAt !== undefined && existingLetter.updatedAt !== expected.updatedAt)
+              || (expected.status !== undefined && existingLetter.suggestedAction.status !== expected.status)
+              || ('confirmedTaskId' in expected
+                && existingLetter.suggestedAction.confirmedTaskId !== expected.confirmedTaskId)
+              || ('actionExecutionId' in expected
+                && existingLetter.suggestedAction.actionExecutionId !== expected.actionExecutionId);
+            if (mismatch) {
+              return { changed: false, letter: existingLetter, reason: 'stale' as const };
+            }
           }
 
-          updatedLetter = {
-            ...letter,
-            suggestedAction: { ...letter.suggestedAction, ...patch },
-            updatedAt: nowIso,
-          };
-          return updatedLetter;
-        });
+          let updatedLetter: ReflectionLetter | undefined;
+          const nextLetters = letters.map((letter) => {
+            if (letter.id !== letterId || letter.deletedAt) {
+              return letter;
+            }
 
-        if (updatedLetter) {
-          await repository.writeAll(nextLetters);
+            updatedLetter = {
+              ...letter,
+              suggestedAction: { ...letter.suggestedAction, ...patch },
+              updatedAt: nowIso,
+            };
+            return updatedLetter;
+          });
+
+          if (!updatedLetter) {
+            return { changed: false, letter: undefined };
+          }
+          try {
+            await (expectedGen !== undefined
+              ? repository.writeAll(nextLetters, { expectedGeneration: expectedGen, conflictMode: 'reject' })
+              : repository.writeAll(nextLetters));
+            return { changed: true, letter: updatedLetter };
+          } catch (error) {
+            if (canGuardGen && isDBGenerationConflictError(error) && attempt + 1 < 3) {
+              continue;
+            }
+            throw error;
+          }
         }
-
-        return { changed: Boolean(updatedLetter), letter: updatedLetter };
+        throw new Error('更新回顾信冲突次数过多，请重试');
       }),
     softDeleteReflectionLetter: (letterId, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('reflectionLetters', async () => {
-        if (!deps.repository) {
-          invalidateRawDbSnapshot();
+        const canGuardGen = !deps.repository;
+        for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+          if (canGuardGen) {
+            invalidateRawDbSnapshot();
+          }
+          const expectedGen = canGuardGen ? await readCollectionGeneration('reflectionLetters') : undefined;
+          const letters = await repository.readAll();
+          let changed = false;
+          let deletedLetter: ReflectionLetter | undefined;
+
+          const nextLetters = letters.map((letter) => {
+            if (letter.id !== letterId || letter.deletedAt) {
+              return letter;
+            }
+
+            deletedLetter = letter.deletedAt
+              ? letter
+              : { ...letter, updatedAt: nowIso, deletedAt: nowIso };
+            changed = !letter.deletedAt;
+            return deletedLetter;
+          });
+
+          if (!changed) {
+            return { changed: false, letter: deletedLetter };
+          }
+          try {
+            await (expectedGen !== undefined
+              ? repository.writeAll(nextLetters, { expectedGeneration: expectedGen, conflictMode: 'reject' })
+              : repository.writeAll(nextLetters));
+            return { changed: true, letter: deletedLetter };
+          } catch (error) {
+            if (canGuardGen && isDBGenerationConflictError(error) && attempt + 1 < 3) {
+              continue;
+            }
+            throw error;
+          }
         }
-        const letters = await repository.readAll();
-      let changed = false;
-      let deletedLetter: ReflectionLetter | undefined;
-
-      const nextLetters = letters.map((letter) => {
-        if (letter.id !== letterId || letter.deletedAt) {
-          return letter;
-        }
-
-        deletedLetter = letter.deletedAt
-          ? letter
-          : { ...letter, updatedAt: nowIso, deletedAt: nowIso };
-        changed = !letter.deletedAt;
-        return deletedLetter;
-      });
-
-      if (changed) {
-        await repository.writeAll(nextLetters);
-      }
-
-        return { changed, letter: deletedLetter };
+        throw new Error('删除回顾信冲突次数过多，请重试');
       }),
   };
 };

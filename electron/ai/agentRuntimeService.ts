@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { DailyJournal, DBData } from '../../src/types';
+import type { DailyJournal, DBData, ResolvedColorMode, ResolvedThemeMode } from '../../src/types';
 import type {
   AgentPendingActionDraft,
   AgentPendingRunSummary,
@@ -93,7 +93,7 @@ import {
 } from './skills/skillLoader';
 import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
-import { executeAgentUndoToken } from './tools/agentUndo';
+import { executeAgentUndoToken, type ExportArtifactRegistryLike } from './tools/agentUndo';
 import { createFocusControlTools } from './tools/focusControlTools';
 import { computeIdempotencyKey } from './tools/hitlGate';
 import { createMemoryTools } from './tools/memoryTools';
@@ -109,21 +109,24 @@ import {
 } from './tools/riskPolicy';
 import { createSignatureTools } from './tools/signatureTools';
 import { createSkillTools } from './tools/skillTools';
+import { createSummaryTools } from './tools/summaryTools';
 import { createToolDiscoveryTools } from './tools/toolDiscoveryTools';
 import {
   getToolsForExtraDomains,
   isValidExtraToolDomain,
   type ExtraToolDomainId,
 } from './tools/toolCatalogTiers';
-import type { AgentRegisteredTool, AgentToolBus } from './tools/toolContract';
+import type { AgentRegisteredTool, AgentToolBus, AgentToolContext } from './tools/toolContract';
 import { createAgentToolRegistry } from './tools/toolRegistry';
 import { createWriteTools } from './tools/writeTools';
 import { getAIWebSearchService, type AIWebSearchService } from './webSearch';
+import type { SummaryExportService } from '../export/summaryExportService';
 
 export interface CreateAIAgentServiceDeps {
   getSnapshot?: () => DBData;
   mutateDB?: <T>(
     mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ctx?: AgentToolContext,
   ) => Promise<T>;
   getSqliteDatabase?: () => Database.Database | null;
   getNotesRoot?: () => Promise<string> | string;
@@ -151,6 +154,23 @@ export interface CreateAIAgentServiceDeps {
   syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
   /** 可选外部 AI 写租约检查函数，用于在长耗时模型返回后写入前二次复核。 */
   checkExternalWriteLease?: (channel: string) => void;
+  /** 可选外部 AI 活跃写批次核验：仅当 ctx.externalBatchId 命中当前活跃写批次时，放行外联写库与记忆写。 */
+  isActiveExternalBatch?: (batchId: string | undefined) => boolean;
+  /** 主进程共享总结图导出服务（无 parent 隔离隐藏窗引擎）。 */
+  summaryExportService?: SummaryExportService | null;
+  /** 总结导出成果白名单仓库（安全打开与指纹撤销）。 */
+  exportArtifactRegistry?: ExportArtifactRegistryLike | null;
+  /** 返回当前 userData 路径，供导出目录校验与安全撤销使用。 */
+  getUserDataDir?: () => string | undefined;
+  /** 返回受管默认导出目录（默认 Documents/青竹/Exports）。 */
+  getDefaultManagedExportDir?: () => string;
+  /** 返回当前生效的主题与深浅色模式（含临时深浅覆盖态）。 */
+  getResolvedThemeAndColorMode?: () => {
+    theme: ResolvedThemeMode;
+    colorMode: ResolvedColorMode;
+  };
+  /** 当前是否处于无头桥接模式。 */
+  isHeadlessMode?: () => boolean;
   generateReflectionLetter?: (input: {
     weekStart?: string;
     weekEnd?: string;
@@ -516,6 +536,29 @@ export const createAIAgentService = (
 ): AIAgentService => {
   const getSnapshot = deps.getSnapshot ?? (() => getMainDB().data);
   const mutateDB = deps.mutateDB ?? mutateMainDB;
+  const isAuthorizedExternalBatchCtx = (
+    ctx?: Pick<AgentToolContext, 'externalBatchId'>,
+  ): boolean =>
+    Boolean(
+      typeof ctx?.externalBatchId === 'string'
+      && ctx.externalBatchId.trim().length > 0
+      && deps.isActiveExternalBatch?.(ctx.externalBatchId.trim()) === true,
+    );
+  const mutateDBForTool = <T>(
+    mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ctx?: AgentToolContext,
+  ): Promise<T> => {
+    if (deps.mutateDB) {
+      return deps.mutateDB(mutator, ctx);
+    }
+    if (isAuthorizedExternalBatchCtx(ctx)) {
+      return mutateMainDB(mutator, {
+        channel: 'external-bridge:tool-write',
+        bypassExternalWriteLeaseGuard: true,
+      });
+    }
+    return mutateMainDB(mutator);
+  };
   const getSqliteDatabase = deps.getSqliteDatabase ?? getMainSqliteDatabase;
   const resolveNotesRoot = async (): Promise<string> =>
     deps.getNotesRoot ? await deps.getNotesRoot() : await ensureRootExists();
@@ -725,10 +768,21 @@ export const createAIAgentService = (
         memoryRepo,
         getSnapshot,
         isBarnumStatement: isBarnumOrVagueStatement,
-        checkCanWrite: (toolName) => {
+        checkCanWrite: (toolName, ctx) => {
+          if (isAuthorizedExternalBatchCtx(ctx)) {
+            return;
+          }
           deps.checkExternalWriteLease?.(`ai:tool:${toolName}`);
         },
-        shouldAbort: () => isWriteBlockedNow('ai:tool:memory.consolidate'),
+        shouldAbort: (ctx) => {
+          if (isBackupOperationInFlightSafe()) {
+            return true;
+          }
+          if (isAuthorizedExternalBatchCtx(ctx)) {
+            return false;
+          }
+          return isWriteBlockedNow('ai:tool:memory.consolidate');
+        },
       });
 
       const notesTools = createNotesTools({
@@ -748,6 +802,16 @@ export const createAIAgentService = (
       });
 
       const signatureTools = createSignatureTools({ getSnapshot, now });
+
+      const summaryTools = createSummaryTools({
+        getSnapshot,
+        summaryExportService: deps.summaryExportService,
+        getUserDataDir: deps.getUserDataDir,
+        getDefaultManagedExportDir: deps.getDefaultManagedExportDir,
+        getResolvedThemeAndColorMode: deps.getResolvedThemeAndColorMode,
+        isHeadlessMode: deps.isHeadlessMode,
+        now,
+      });
 
       const skillTools = createSkillTools({
         catalog: skillCatalog,
@@ -772,7 +836,7 @@ export const createAIAgentService = (
 
       const writeTools = createWriteTools({
         getSnapshot,
-        mutateDB: async (mutator) => await mutateDB(mutator),
+        mutateDB: async (mutator, ctx) => await mutateDBForTool(mutator, ctx),
         now,
         createId: deps.createId,
         hasExecutedIdempotencyKey: (key) => {
@@ -860,6 +924,9 @@ export const createAIAgentService = (
 
       const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot, () => webSearchService));
       const wrappedSignatureTools = signatureTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
+      const wrappedSummaryTools = wrapWithPersistentIdempotency(summaryTools).map((tool) =>
+        wrapToolWithPermissionPolicy(tool, getSnapshot),
+      );
       const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools).map((tool) =>
         wrapToolWithPermissionPolicy(tool, getSnapshot),
       );
@@ -904,6 +971,7 @@ export const createAIAgentService = (
 
       toolBusCache = createAgentToolRegistry([
         ...wrappedReadTools,
+        ...wrappedSummaryTools,
         ...wrappedNotesTools,
         ...wrappedFocusControlTools,
         ...wrappedSignatureTools,
@@ -1674,6 +1742,8 @@ export const createAIAgentService = (
         getNotesRoot: resolveNotesRoot,
         ftsRepo: bundle.getFtsRepo(),
         onNotesMutated: deps.onNotesMutated,
+        exportArtifactRegistry: deps.exportArtifactRegistry,
+        getUserDataDir: deps.getUserDataDir,
         now,
       });
     } catch (error) {

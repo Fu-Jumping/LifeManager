@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assertExportScopeAllowed,
   assertScopeAllowsExecution,
   classifyExternalRisk,
+  classifyExternalToolAccess,
   ExternalRiskError,
   inferExternalTargetCount,
+  isExportActionTool,
 } from './riskEngine';
 
 describe('external riskEngine', () => {
@@ -173,6 +176,97 @@ describe('external riskEngine', () => {
       expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', overwritesExisting: true })).toBe('R2');
       expect(classifyExternalRisk({ toolName: 'countdown.upsert', overwritesExisting: false })).toBe('R1');
       expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', overwritesExisting: false })).toBe('R1');
+    });
+
+    it('AI-08: classifies summary.export_image as R0 with independent requiresExportScope and no write lease', () => {
+      expect(isExportActionTool('summary.export_image')).toBe(true);
+      expect(isExportActionTool('summary.get_export_payload')).toBe(false);
+      expect(classifyExternalToolAccess({ toolName: 'summary.get_export_payload' })).toEqual({
+        riskLevel: 'R0',
+        requiresExportScope: false,
+        requiresWriteLease: false,
+      });
+      expect(classifyExternalToolAccess({ toolName: 'summary.export_image' })).toEqual({
+        riskLevel: 'R0',
+        requiresExportScope: true,
+        requiresWriteLease: false,
+      });
+      expect(() => assertExportScopeAllowed(false, 'write_r2_trusted_snapshot')).toThrow(ExternalRiskError);
+      expect(() => assertExportScopeAllowed(true, 'read')).not.toThrow();
+    });
+
+    it('AUD-007: classifies external settings.update_public toggling AI permission switches as R3', () => {
+      for (const patch of [
+        { ai: { allowWellnessWrites: true } },
+        { ai: { allowLocalRecordsRead: true } },
+        { ai: { notesReadOnly: false } },
+        { ai: { autoLowRiskWrites: true } },
+        { ai: { enableWebSearch: true } },
+        { ai: { outboundPolicy: 'query-only' } },
+      ]) {
+        expect(classifyExternalRisk({ toolName: 'settings.update_public', args: { patch } })).toBe('R3');
+      }
+      expect(classifyExternalRisk({
+        toolName: 'settings.update_public',
+        args: { patch: { general: { theme: 'sunrise' } } },
+      })).toBe('R1');
+    });
+
+    it('RW-04: classifies settings.update_public with sensitive fields, focus.lock, or externalFocusDeferralPolicy as R3', () => {
+      const r3ArgsList = [
+        { patch: { ai: { apiKey: 'sk-123456' } } },
+        { patch: { general: { exportPath: 'C:/tmp' } } },
+        { patch: { general: { signature: 'sk-proj-abcdefghijklmnopqrstuvwxyz123456' } } },
+        { patch: { focus: { lock: { enabled: false } } } },
+        { focus: { lock: { enabled: false } } },
+        { patch: { ai: { externalFocusDeferralPolicy: 'auto' } } },
+        { ai: { externalFocusDeferralPolicy: 'auto' } },
+      ];
+      for (const args of r3ArgsList) {
+        expect(classifyExternalRisk({ toolName: 'settings.update_public', args })).toBe('R3');
+      }
+    });
+
+    it('RW-05: normalizes underscore MCP tool names before risk, export, overwrite, and R3 settings checks', () => {
+      expect(isExportActionTool('  summary_export_image  ')).toBe(true);
+      expect(classifyExternalToolAccess({ toolName: ' summary_export_image ' })).toEqual({
+        riskLevel: 'R0',
+        requiresExportScope: true,
+        requiresWriteLease: false,
+      });
+
+      for (const underscoreTool of [
+        'sleep_upsert',
+        'sleep_batch_upsert',
+        'course_upsert',
+        'countdown_upsert',
+        'dietFavorite_upsert',
+        'reflectionLetter_generate_or_save',
+      ]) {
+        expect(classifyExternalRisk({ toolName: ` ${underscoreTool} ` })).toBe('R2');
+        expect(
+          classifyExternalRisk({ toolName: underscoreTool, overwritesExisting: false }),
+        ).toBe('R1');
+      }
+
+      expect(
+        classifyExternalRisk({
+          toolName: ' settings_update_public ',
+          args: { patch: { ai: { allowWellnessWrites: true } } },
+        }),
+      ).toBe('R3');
+      expect(
+        classifyExternalRisk({
+          toolName: 'settings_update_public',
+          args: { focus: { lock: { enabled: false } } },
+        }),
+      ).toBe('R3');
+      expect(
+        classifyExternalRisk({
+          toolName: 'settings_update_public',
+          args: { patch: { general: { username: '青竹用户' } } },
+        }),
+      ).toBe('R1');
     });
   });
 });

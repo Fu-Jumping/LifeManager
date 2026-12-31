@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import type {
   BridgeScope,
   ExternalBridgeMode,
+  ExternalBridgeStatusSnapshot,
   ExternalClientId,
   ExternalRiskLevel,
   McpToolDomainGroup,
@@ -26,6 +27,7 @@ import {
   isAllowedLoopbackHost,
   isForbiddenBrowserOrigin,
   narrowBridgeScope,
+  narrowExportScope,
   type BridgeAuthManager,
   type BridgeAuthSuccess,
 } from './bridgeAuth';
@@ -41,7 +43,8 @@ import {
   writeBridgeDiscoveryFile,
 } from './discovery';
 import { isInternalOnlyToolName, resolveInternalToolName } from './toolNaming';
-import { classifyExternalRisk } from './riskEngine';
+import { classifyExternalRisk, classifyExternalToolAccess } from './riskEngine';
+import { redactBridgeStatusSnapshot } from './statusRedaction';
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -53,6 +56,7 @@ export const defaultClassifyToolRisk = (
 export interface BridgeMcpRequestContext {
   clientId: ExternalClientId | string;
   scope: BridgeScope;
+  allowExport?: boolean;
   allowedGroups?: McpToolDomainGroup[];
   tokenType?: 'master' | 'scoped';
 }
@@ -74,6 +78,7 @@ export interface ExternalBridgeServerDeps {
   discoveryPath?: string;
   port?: number;
   preferredPorts?: readonly number[];
+  bodyReadTimeoutMs?: number;
   mode?: ExternalBridgeMode;
   authManager?: BridgeAuthManager;
   masterToken?: string;
@@ -85,6 +90,7 @@ export interface ExternalBridgeServerDeps {
     toolName: string,
     args: Record<string, unknown>,
   ) => ExternalRiskLevel;
+  isInternalOnlyTool?: (toolName: string) => boolean;
   resolveToolName?: (rawToolName: string) => string;
   onActivity?: (info: {
     method: string;
@@ -125,54 +131,109 @@ class HttpRequestBodyError extends Error {
 }
 
 const JSON_BODY_READ_TIMEOUT_MS = 15_000;
+const CONNECTION_CLOSE_DESTROY_FALLBACK_MS = 500;
 
 async function readJsonBody(
   req: IncomingMessage,
+  timeoutMs: number = JSON_BODY_READ_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  let timedOut = false;
-  const bodyTimer = setTimeout(() => {
-    timedOut = true;
-    req.destroy();
-  }, JSON_BODY_READ_TIMEOUT_MS);
-  bodyTimer.unref?.();
+  const raw = await new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
 
-  try {
-    for await (const chunk of req) {
+    const cleanup = () => {
+      clearTimeout(bodyTimer);
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+      req.off('close', onClose);
+    };
+
+    const fail = (error: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      if (settled) {
+        return;
+      }
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buf.length;
       if (totalBytes > MAX_JSON_BODY_BYTES) {
         req.pause();
-        throw new HttpRequestBodyError(
-          413,
-          'PAYLOAD_TOO_LARGE',
-          'Request body exceeds maximum allowed size.',
+        fail(
+          new HttpRequestBodyError(
+            413,
+            'PAYLOAD_TOO_LARGE',
+            'Request body exceeds maximum allowed size.',
+          ),
         );
+        return;
       }
       chunks.push(buf);
-    }
-  } catch (error) {
-    if (timedOut) {
-      throw new HttpRequestBodyError(
-        408,
-        'REQUEST_TIMEOUT',
-        'Request body read timed out.',
-      );
-    }
-    throw error;
-  } finally {
-    clearTimeout(bodyTimer);
-  }
-  if (timedOut) {
-    throw new HttpRequestBodyError(
-      408,
-      'REQUEST_TIMEOUT',
-      'Request body read timed out.',
-    );
-  }
+    };
 
-  const raw = Buffer.concat(chunks).toString('utf8').trim();
+    const onEnd = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString('utf8').trim());
+    };
+
+    const onError = (error: Error) => {
+      fail(error);
+    };
+
+    const onAborted = () => {
+      fail(
+        new HttpRequestBodyError(
+          400,
+          'REQUEST_ABORTED',
+          'Request body was aborted before completion.',
+        ),
+      );
+    };
+
+    const onClose = () => {
+      if (!settled && !req.complete) {
+        fail(
+          new HttpRequestBodyError(
+            400,
+            'REQUEST_ABORTED',
+            'Request connection closed before body completed.',
+          ),
+        );
+      }
+    };
+
+    const bodyTimer = setTimeout(() => {
+      req.pause();
+      fail(
+        new HttpRequestBodyError(
+          408,
+          'REQUEST_TIMEOUT',
+          'Request body read timed out.',
+        ),
+      );
+    }, timeoutMs);
+    bodyTimer.unref?.();
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+    req.on('close', onClose);
+  });
+
   if (!raw) {
     return {};
   }
@@ -204,7 +265,11 @@ function sendJson(
   statusCode: number,
   payload: unknown,
 ): void {
-  if (res.writableEnded) {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
+  if (res.headersSent) {
+    res.end();
     return;
   }
   const body = JSON.stringify(payload);
@@ -237,7 +302,7 @@ function applyTrustedCorsHeaders(
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, X-Lifemanager-Client, X-LM-Client-Id, X-LM-Scope, X-LM-Request-Id, Mcp-Session-Id, MCP-Protocol-Version',
+      'Authorization, Content-Type, X-Lifemanager-Client, X-LM-Client-Id, X-LM-Scope, X-LM-Export-Scope, X-LM-Request-Id, Mcp-Session-Id, MCP-Protocol-Version',
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
@@ -285,6 +350,7 @@ function extractBodyContext(
 interface ValidatedToolBodyContext {
   clientId?: string;
   scope?: string;
+  allowExport?: boolean;
   group?: string;
   batchId?: string;
   requestId?: string;
@@ -315,6 +381,12 @@ function extractValidatedToolContext(
       return { ok: false, errorMessage: 'context.scope must be a string.' };
     }
     validated.scope = obj.scope;
+  }
+  if (obj.allowExport !== undefined) {
+    if (typeof obj.allowExport !== 'boolean') {
+      return { ok: false, errorMessage: 'context.allowExport must be a boolean.' };
+    }
+    validated.allowExport = obj.allowExport;
   }
   if (obj.group !== undefined) {
     if (typeof obj.group !== 'string') {
@@ -364,6 +436,7 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'R3_FORBIDDEN':
     case 'SCOPE_FORBIDDEN':
     case 'SCOPE_INSUFFICIENT':
+    case 'EXPORT_SCOPE_REQUIRED':
     case 'GROUP_FORBIDDEN':
     case 'TOOL_FORBIDDEN':
     case 'CLIENT_MISMATCH':
@@ -383,6 +456,7 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'DEFERRED_WRITE_CANCELLED':
     case 'DEFERRED_WRITE_EXPIRED':
     case 'NO_DEFERRED_WRITE_PENDING':
+    case 'FOCUS_LOCK_ACTIVE':
     case 'POST_BATCH_CONFLICT':
     case 'version_conflict':
     case 'conflict':
@@ -425,6 +499,35 @@ export function createExternalBridgeServer(
   const classifyRisk = deps.classifyToolRisk ?? defaultClassifyToolRisk;
   const discoveryPath =
     deps.discoveryPath ?? getBridgeDiscoveryPath(deps.userDataDir);
+  const bodyReadTimeoutMs =
+    typeof deps.bodyReadTimeoutMs === 'number' && deps.bodyReadTimeoutMs > 0
+      ? deps.bodyReadTimeoutMs
+      : JSON_BODY_READ_TIMEOUT_MS;
+
+  const ensureBatchWriteAllowed = (
+    res: ServerResponse,
+    resolvedAuth: BridgeAuthSuccess,
+    effectiveScope: BridgeScope,
+    action: 'begin' | 'commit' | 'undo',
+  ): boolean => {
+    if (effectiveScope === 'read') {
+      sendJson(res, 403, {
+        ok: false,
+        errorCode: 'SCOPE_FORBIDDEN',
+        errorMessage: `Read-only scope cannot ${action} a write batch.`,
+      });
+      return false;
+    }
+    if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
+      sendJson(res, 403, {
+        ok: false,
+        errorCode: 'GROUP_FORBIDDEN',
+        errorMessage: `Client "${resolvedAuth.clientId}" has no permitted tool groups to ${action} a write batch.`,
+      });
+      return false;
+    }
+    return true;
+  };
 
   let mode: ExternalBridgeMode = deps.mode ?? 'headless';
   let httpServer: Server | null = null;
@@ -476,12 +579,14 @@ export function createExternalBridgeServer(
       return {
         ...baseAuth,
         scope: narrowedScope,
+        allowExport: baseAuth.allowExport && rechecked.allowExport,
         allowedGroups: mergedAllowedGroups,
       };
     }
     return {
       ...rechecked,
       scope: narrowedScope,
+      allowExport: rechecked.allowExport,
       allowedGroups: mergedAllowedGroups,
     };
   };
@@ -499,8 +604,15 @@ function matchChromeExtensionOrigin(
 }
 
 function isFocusLockExtensionPath(pathname: string): boolean {
-  return pathname === '/v1/focus-lock/state' || pathname === '/v1/focus-lock/heartbeat';
+  return (
+    pathname === '/v1/focus-lock/ping'
+    || pathname === '/v1/focus-lock/state'
+    || pathname === '/v1/focus-lock/heartbeat'
+  );
 }
+
+let boundFocusLockExtensionOrigin: string | null = null;
+let boundFocusLockOriginToken: string | null = null;
 
 function applyFocusLockCorsHeaders(
   req: IncomingMessage,
@@ -576,6 +688,15 @@ function applyFocusLockCorsHeaders(
         return;
       }
 
+      // SEC-02: 无鉴权探针供扩展在发送 lmfg_ 配对码前确认桌面端身份头。
+      if (method === 'GET' && pathname === '/v1/focus-lock/ping') {
+        sendJson(res, 200, {
+          ok: true,
+          service: 'lifemanager-focus-lock',
+        });
+        return;
+      }
+
       const providedToken = extractBearerToken(req.headers.authorization);
       if (!providedToken || !deps.focusLockBridge.validateToken(providedToken)) {
         sendJson(res, 401, {
@@ -584,6 +705,21 @@ function applyFocusLockCorsHeaders(
           errorMessage: 'Invalid focus-lock extension pairing token.',
         });
         return;
+      }
+
+      // SEC-09: 首次合法扩展配对时绑定单个 chrome-extension:// Origin；轮换配对码后允许重新绑定。
+      if (extOrigin) {
+        if (!boundFocusLockExtensionOrigin || boundFocusLockOriginToken !== providedToken) {
+          boundFocusLockExtensionOrigin = extOrigin;
+          boundFocusLockOriginToken = providedToken;
+        } else if (boundFocusLockExtensionOrigin !== extOrigin) {
+          sendJson(res, 403, {
+            ok: false,
+            errorCode: 'FORBIDDEN_ORIGIN',
+            errorMessage: 'Origin does not match the paired focus-lock extension.',
+          });
+          return;
+        }
       }
 
       if (method === 'GET' && pathname === '/v1/focus-lock/state') {
@@ -595,7 +731,7 @@ function applyFocusLockCorsHeaders(
       }
 
       if (method === 'POST' && pathname === '/v1/focus-lock/heartbeat') {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, bodyReadTimeoutMs);
         const status = deps.focusLockBridge.recordHeartbeat({
           extensionVersion: typeof body.extensionVersion === 'string' ? body.extensionVersion : undefined,
           incognitoAllowed: typeof body.incognitoAllowed === 'boolean' ? body.incognitoAllowed : null,
@@ -669,24 +805,40 @@ function applyFocusLockCorsHeaders(
 
     if (method === 'GET' && pathname === '/v1/status') {
       deps.onActivity?.({ method, path: pathname, clientId: auth.clientId });
+      const effectiveScope = resolveEffectiveScope(auth.scope, req.headers);
       const status = await deps.executor.getStatus();
       const clientPolicies =
         status.clientPolicies && Object.keys(status.clientPolicies).length > 0
           ? status.clientPolicies
           : authManager.getClientPolicies();
-      sendJson(res, 200, {
+      const fullStatus: ExternalBridgeStatusSnapshot = {
         ...status,
         mode,
         host: '127.0.0.1',
         port: boundPort ?? status.port,
         protocolVersion: BRIDGE_PROTOCOL_VERSION,
         clientPolicies,
-      });
+      };
+      const shouldRedact =
+        auth.tokenType === 'scoped'
+        || effectiveScope === 'read'
+        || auth.allowedGroups !== undefined;
+      sendJson(
+        res,
+        200,
+        shouldRedact
+          ? redactBridgeStatusSnapshot(fullStatus, {
+              clientId: auth.clientId,
+              effectiveScope,
+              allowedGroups: auth.allowedGroups,
+            })
+          : fullStatus,
+      );
       return;
     }
 
     if (method === 'POST' && pathname === '/v1/tools/call') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const rawToolName =
         typeof body.toolName === 'string' ? body.toolName.trim() : '';
       if (!rawToolName) {
@@ -746,8 +898,11 @@ function applyFocusLockCorsHeaders(
         req.headers,
         validatedContext.scope,
       );
+      const effectiveAllowExport =
+        narrowExportScope(resolvedAuth.allowExport, req.headers['x-lm-export-scope'])
+        && validatedContext.allowExport !== false;
 
-      if (isInternalOnlyToolName(toolName)) {
+      if (isInternalOnlyToolName(toolName) || deps.isInternalOnlyTool?.(toolName) === true) {
         sendJson(res, 403, {
           ok: false,
           toolName,
@@ -769,6 +924,20 @@ function applyFocusLockCorsHeaders(
           undoAvailable: false,
           errorCode: 'R3_FORBIDDEN',
           errorMessage: `Tool "${toolName}" is permanently blocked by R3 policy.`,
+        });
+        return;
+      }
+
+      const requiresExportScope = classifyExternalToolAccess({ toolName, args }).requiresExportScope;
+      if (requiresExportScope && !effectiveAllowExport) {
+        sendJson(res, 403, {
+          ok: false,
+          toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'EXPORT_SCOPE_REQUIRED',
+          errorMessage:
+            '当前外部客户端未开启「允许导出总结图」权限（EXPORT_SCOPE_REQUIRED），请在应用内外部桌面 AI 协同中心显式开启后重试',
         });
         return;
       }
@@ -841,6 +1010,7 @@ function applyFocusLockCorsHeaders(
           clientId: resolvedAuth.clientId,
           // Never allow request headers or body to escalate scope above token/policy scope.
           scope: effectiveScope,
+          allowExport: effectiveAllowExport,
           ...(requestedGroup ? { group: requestedGroup } : {}),
           ...(resolvedAuth.allowedGroups !== undefined
             ? { allowedGroups: resolvedAuth.allowedGroups }
@@ -856,7 +1026,7 @@ function applyFocusLockCorsHeaders(
     }
 
     if (method === 'POST' && pathname === '/v1/batch/begin') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const bodyContext = extractBodyContext(body);
 
       const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext, body.clientId);
@@ -875,21 +1045,7 @@ function applyFocusLockCorsHeaders(
         bodyContext?.scope ?? body.scope,
       );
 
-      if (effectiveScope === 'read') {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: 'Read-only scope cannot begin a write batch.',
-        });
-        return;
-      }
-
-      if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'GROUP_FORBIDDEN',
-          errorMessage: `Client "${resolvedAuth.clientId}" has no allowed tool groups and cannot begin a write batch.`,
-        });
+      if (!ensureBatchWriteAllowed(res, resolvedAuth, effectiveScope, 'begin')) {
         return;
       }
 
@@ -915,7 +1071,7 @@ function applyFocusLockCorsHeaders(
     }
 
     if (method === 'POST' && pathname === '/v1/batch/commit') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const bodyContext = extractBodyContext(body);
       const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext, body.clientId);
       if ('errorCode' in resolvedAuth) {
@@ -932,21 +1088,7 @@ function applyFocusLockCorsHeaders(
         req.headers,
         bodyContext?.scope ?? body.scope,
       );
-      if (effectiveScope === 'read') {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: 'Read-only scope cannot commit a write batch.',
-        });
-        return;
-      }
-
-      if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'GROUP_FORBIDDEN',
-          errorMessage: `Client "${resolvedAuth.clientId}" has no allowed tool groups and cannot commit a write batch.`,
-        });
+      if (!ensureBatchWriteAllowed(res, resolvedAuth, effectiveScope, 'commit')) {
         return;
       }
 
@@ -974,7 +1116,7 @@ function applyFocusLockCorsHeaders(
     }
 
     if (method === 'POST' && pathname === '/v1/batch/undo') {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, bodyReadTimeoutMs);
       const bodyContext = extractBodyContext(body);
       const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext, body.clientId);
       if ('errorCode' in resolvedAuth) {
@@ -991,21 +1133,7 @@ function applyFocusLockCorsHeaders(
         req.headers,
         bodyContext?.scope ?? body.scope,
       );
-      if (effectiveScope === 'read') {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'SCOPE_FORBIDDEN',
-          errorMessage: 'Read-only scope cannot undo a write batch.',
-        });
-        return;
-      }
-
-      if (resolvedAuth.allowedGroups !== undefined && resolvedAuth.allowedGroups.length === 0) {
-        sendJson(res, 403, {
-          ok: false,
-          errorCode: 'GROUP_FORBIDDEN',
-          errorMessage: `Client "${resolvedAuth.clientId}" has no allowed tool groups and cannot undo a write batch.`,
-        });
+      if (!ensureBatchWriteAllowed(res, resolvedAuth, effectiveScope, 'undo')) {
         return;
       }
 
@@ -1081,6 +1209,7 @@ function applyFocusLockCorsHeaders(
       await deps.mcpHandler(req, res, {
         clientId: auth.clientId,
         scope: effectiveScope,
+        allowExport: auth.allowExport,
         allowedGroups: auth.allowedGroups,
         tokenType: auth.tokenType,
       });
@@ -1098,6 +1227,7 @@ function applyFocusLockCorsHeaders(
   let stopEpoch = 0;
   let startingServer: http.Server | null = null;
   let startPromise: Promise<StartedBridgeInfo> | null = null;
+  let abortPendingListen: (() => void) | null = null;
 
   return {
     start: async () => {
@@ -1141,21 +1271,36 @@ function applyFocusLockCorsHeaders(
 
       stopped = false;
       const myEpoch = callerEpoch;
+      const isAbortedByStop = () => stopped || myEpoch !== stopEpoch;
 
-      const currentStart = (async (): Promise<StartedBridgeInfo> => {
+      const pendingStart = (async (): Promise<StartedBridgeInfo> => {
         const server = http.createServer((req, res) => {
           void handleRequest(req, res).catch((err: unknown) => {
             if (err instanceof HttpRequestBodyError) {
-              if (err.statusCode === 413) {
+              if (err.statusCode === 413 || err.statusCode === 408) {
                 if (!res.headersSent) {
                   res.setHeader('Connection', 'close');
                 }
-                res.once('finish', () => {
+                let destroyed = false;
+                const destroyTimer = setTimeout(() => {
+                  if (!destroyed) {
+                    destroyed = true;
+                    req.destroy();
+                  }
+                }, CONNECTION_CLOSE_DESTROY_FALLBACK_MS);
+                destroyTimer.unref?.();
+                const destroyAfterResponse = () => {
+                  if (destroyed) {
+                    return;
+                  }
+                  destroyed = true;
+                  clearTimeout(destroyTimer);
+                  res.off('finish', destroyAfterResponse);
+                  res.off('close', destroyAfterResponse);
                   req.destroy();
-                });
-                res.once('close', () => {
-                  req.destroy();
-                });
+                };
+                res.once('finish', destroyAfterResponse);
+                res.once('close', destroyAfterResponse);
               }
               sendJson(res, err.statusCode, {
                 ok: false,
@@ -1172,6 +1317,7 @@ function applyFocusLockCorsHeaders(
             });
           });
         });
+        server.maxConnections = 64;
         server.headersTimeout = 15_000;
         server.requestTimeout = 60_000;
         server.keepAliveTimeout = 5_000;
@@ -1185,7 +1331,15 @@ function applyFocusLockCorsHeaders(
 
         const listenOnPort = (targetPort: number): Promise<void> =>
           new Promise<void>((resolve, reject) => {
+            if (isAbortedByStop()) {
+              reject(new Error('External bridge server stopped before startup finished.'));
+              return;
+            }
+            const swallowLateError = () => undefined;
             function cleanup() {
+              if (abortPendingListen === abortThisListen) {
+                abortPendingListen = null;
+              }
               server.off('error', onError);
               server.off('listening', onListening);
               server.off('close', onClose);
@@ -1202,13 +1356,17 @@ function applyFocusLockCorsHeaders(
               cleanup();
               reject(new Error('External bridge server stopped before startup finished.'));
             }
+            function abortThisListen() {
+              cleanup();
+              server.once('error', swallowLateError);
+              reject(new Error('External bridge server stopped before startup finished.'));
+            }
+            abortPendingListen = abortThisListen;
             server.once('error', onError);
             server.once('listening', onListening);
             server.once('close', onClose);
             server.listen(targetPort, '127.0.0.1');
           });
-
-        const isAbortedByStop = () => stopped || myEpoch !== stopEpoch;
 
         let bound = false;
         try {
@@ -1299,18 +1457,21 @@ function applyFocusLockCorsHeaders(
           mode,
         };
       })().finally(() => {
-        if (startPromise === currentStart) {
+        if (startPromise === pendingStart) {
           startPromise = null;
         }
       });
 
-      startPromise = currentStart;
-      return currentStart;
+      startPromise = pendingStart;
+      return pendingStart;
     },
 
     stop: async () => {
       stopped = true;
       stopEpoch += 1;
+      const abortListen = abortPendingListen;
+      abortPendingListen = null;
+      abortListen?.();
       const pendingServer = startingServer;
       startingServer = null;
       const serverToClose = httpServer;

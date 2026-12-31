@@ -8,7 +8,7 @@ import { ensureSchema } from '../../storage/schema';
 import type { AIWebSearchService } from '../webSearch';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
-import { createReadTools } from './readTools';
+import { createReadTools, projectPublicSettings } from './readTools';
 
 const ISO = '2026-10-18T08:00:00.000Z';
 
@@ -1185,7 +1185,17 @@ describe('readTools', () => {
       expect(json).not.toContain('PrivateNotes');
       expect(json).not.toContain('SecretExport');
       expect(json).not.toContain('private-proxy');
+      expect((settingsRes.data as { settings: { general: { hasExportPath: boolean; exportPathSummary: string } } }).settings.general).toMatchObject({
+        hasExportPath: true,
+        exportPathSummary: '已配置默认导出目录',
+      });
     }
+
+    // AI-01: when exportPath is unset/blank, projectPublicSettings exposes hasExportPath: false safely
+    expect(projectPublicSettings({ general: { exportPath: '   ' } }).general).toMatchObject({
+      hasExportPath: false,
+      exportPathSummary: '未配置默认导出目录',
+    });
 
     const liveFocusRes = await bus.executeToolCall(
       { id: 'lf1', name: 'focus.get_live_snapshot', args: {} },

@@ -1,9 +1,11 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
   const isNotesExportView = params.get('notes-export') === '1';
+  const isSummaryExportView = params.get('summary-export') === '1';
   const isFocusFloatingView = params.get('focusFloating') === '1';
   const isFocusLockOverlayView = params.get('focusLockOverlay') === '1';
-  const isStandaloneRendererEntry = isNotesExportView || isFocusFloatingView || isFocusLockOverlayView;
+  const isStandaloneRendererEntry =
+    isNotesExportView || isSummaryExportView || isFocusFloatingView || isFocusLockOverlayView;
 
   const applySnapshot = (snapshot) => {
     if (!snapshot) return;
@@ -279,6 +281,12 @@
     window.removeEventListener('error', handleEarlyBootError, true);
     if (isNotesExportView) {
       window.notesExportInternal?.notifyError?.(titleText);
+    } else if (isSummaryExportView) {
+      window.summaryExportInternal?.submitError?.({
+        jobId: params.get('jobId') || '',
+        errorCode: 'RENDERER_CRASHED',
+        errorMessage: titleText,
+      });
     }
     dismissBootSplashCleanly();
     if (document.body) {

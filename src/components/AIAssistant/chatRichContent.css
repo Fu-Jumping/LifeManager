@@ -369,6 +369,8 @@ h2.aiwb-mermaid__modal-title {
   padding: 20px;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--lm-paper-line-strong) transparent !important;
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;

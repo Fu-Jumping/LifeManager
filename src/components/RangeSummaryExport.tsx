@@ -35,6 +35,8 @@ import {
   type ExportColorMode,
 } from './summary-export/exportThemeTokens';
 
+import type { WeeklyHabitDayState } from './WeeklySummaryExport';
+
 export interface RangeSummaryExportProps {
   startDate: string;
   endDate: string;
@@ -56,11 +58,13 @@ export interface RangeSummaryExportProps {
     unit: string;
     color?: string;
     dailyChecks?: boolean[];
+    dailyStates?: WeeklyHabitDayState[];
+    dayStates?: WeeklyHabitDayState[];
     totalDays?: number;
   }[];
   sleepStats?: {
     avgDuration: number;
-    avgQuality: number;
+    avgQuality: number | null;
     totalRecords: number;
     influence?: {
       positive: { name: string; impact: number }[];
@@ -74,7 +78,7 @@ export interface RangeSummaryExportProps {
     takeoutRate: number;
     totalCost: number;
   };
-  progressTasks?: (Task & { trend?: number[] })[];
+  progressTasks?: (Task & { trend?: number[]; metricsScope?: 'as_of' | 'current' })[];
   theme?: ThemeMode;
   colorMode?: ExportColorMode;
   username?: string;
@@ -148,7 +152,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         }))
         .filter(
           (item): item is {
-            task: Task & { trend?: number[] };
+            task: Task & { trend?: number[]; metricsScope?: 'as_of' | 'current' };
             status: ReturnType<typeof getProjectStatus>;
             metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>>;
           } => item.metrics !== null,
@@ -156,10 +160,30 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
     [dayStartHour, effectiveToday, progressTasks],
   );
 
+  const activeProjectCount = resolvedProjects.filter(({ status }) => status === 'in_progress').length;
+  const projectSectionMeta = activeProjectCount === resolvedProjects.length
+    ? `${resolvedProjects.length} 个进行中项目`
+    : activeProjectCount > 0
+      ? `共 ${resolvedProjects.length} 个项目 · ${activeProjectCount} 个进行中`
+      : `共 ${resolvedProjects.length} 个项目`;
+
+  const hasRatedSleepQuality = Boolean(
+    sleepStats
+    && sleepStats.totalRecords > 0
+    && typeof sleepStats.avgQuality === 'number'
+    && Number.isFinite(sleepStats.avgQuality)
+    && sleepStats.avgQuality > 0,
+  );
+
   const hasDailyMatrix = isWeeklyLayout
     && dayCount <= 14
     && dailyFocus.length > 0
-    && habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
+    && habits.some(
+      (h) =>
+        (Array.isArray(h.dailyStates) && h.dailyStates.length > 0)
+        || (Array.isArray(h.dayStates) && h.dayStates.length > 0)
+        || (Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0),
+    );
   const isCompactHabitMatrix = hasDailyMatrix && dailyFocus.length > 10;
 
   const hasHealthSummary = Boolean(
@@ -236,7 +260,9 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             </span>
             <span className="lm-export-kpi-cell__sub">
               {sleepStats && sleepStats.totalRecords > 0
-                ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                ? (hasRatedSleepQuality && typeof sleepStats.avgQuality === 'number'
+                    ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                    : '暂无评分')
                 : '暂无睡眠样本'}
             </span>
           </div>
@@ -323,8 +349,19 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
               </thead>
               <tbody>
                 {habits.map((h) => {
-                  const checks = dailyFocus.map((_, idx) => Boolean(h.dailyChecks?.[idx]));
-                  const doneCount = checks.filter(Boolean).length;
+                  const explicitStates = Array.isArray(h.dailyStates) && h.dailyStates.length > 0
+                    ? h.dailyStates
+                    : (Array.isArray(h.dayStates) && h.dayStates.length > 0 ? h.dayStates : null);
+                  const states: WeeklyHabitDayState[] = dailyFocus.map((_, idx) => {
+                    if (explicitStates) {
+                      const state = explicitStates[idx];
+                      if (state === 'done' || state === 'missed' || state === 'not_due') {
+                        return state;
+                      }
+                    }
+                    return h.dailyChecks?.[idx] ? 'done' : 'missed';
+                  });
+                  const doneCount = states.filter((state) => state === 'done').length;
                   return (
                     <tr key={h.id}>
                       <td>
@@ -333,15 +370,21 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                           目标 {h.goal}{h.unit}
                         </span>
                       </td>
-                      {checks.map((ok, idx) => (
+                      {states.map((state, idx) => (
                         <td key={idx}>
-                          <span className={`lm-export-matrix-cell${ok ? ' is-done' : ''}`}>
-                            {ok ? (
+                          <span
+                            className={`lm-export-matrix-cell${state === 'done' ? ' is-done' : state === 'not_due' ? ' is-not-due' : ' is-missed'}`}
+                            data-habit-state={state}
+                            aria-label={state === 'done' ? '已打卡' : state === 'not_due' ? '未到期' : '未打卡'}
+                          >
+                            {state === 'done' ? (
                               <ExportCheckmarkSvg
                                 color={palette.onAccent}
                                 size={isCompactHabitMatrix ? 12 : 14}
                                 strokeWidth={3.2}
                               />
+                            ) : state === 'not_due' ? (
+                              <span className="lm-export-matrix-cell__not-due-dot" aria-hidden="true" />
                             ) : null}
                           </span>
                         </td>
@@ -388,17 +431,20 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
               <ExportSectionIcon kind="project" color={palette.accent} />
               <h2 className="lm-export-sec-head__title">项目推进</h2>
             </div>
-            <span className="lm-export-sec-head__meta">{resolvedProjects.length} 个项目</span>
+            <span className="lm-export-sec-head__meta">{projectSectionMeta}</span>
           </div>
           <div className="lm-export-projects-grid">
             {resolvedProjects.map(({ task, status, metrics }) => {
               const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
+              const isCompleted = status === 'completed';
               const dateSummary = getProjectDateSummary(task, effectiveToday, dayStartHour);
               return (
                 <div className="lm-export-project-card" key={task.id} data-project-status={status}>
                   <div className="lm-export-project-card__top">
                     <div>
-                      <div className="lm-export-project-card__title">{task.title}</div>
+                      <div className={`lm-export-project-card__title${isCompleted ? ' is-done' : ''}`}>
+                        {task.title}
+                      </div>
                       {dateSummary ? (
                         <div className="lm-export-project-card__date">{dateSummary}</div>
                       ) : null}
@@ -429,7 +475,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             <span className="lm-export-sec-head__meta">客观汇总</span>
           </div>
           <ExportHealthSummaryGrid
-            sleepStats={sleepStats}
+            sleepStats={sleepStats ? { ...sleepStats, avgQuality: sleepStats.avgQuality ?? 0 } : undefined}
             dietStats={dietStats}
             periodDays={elapsedDays ?? dayCount}
           />

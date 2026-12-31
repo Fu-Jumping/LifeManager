@@ -105,11 +105,12 @@ describe('single instance guard', () => {
     expect(headlessLifecycle.getMode()).toBe('headless');
     expect(onPromoteToGui).not.toHaveBeenCalled();
 
-    // Normal GUI launch promotes headless -> gui
+    // Normal GUI launch promotes headless -> gui (BA-02 defers onPromoteToGui past microtasks)
     headlessListenerRef.current?.({}, ['LifeManager.exe'], 'D:\\work');
-    await Promise.resolve();
-    expect(onPromoteToGui).toHaveBeenCalledTimes(1);
-    expect(headlessLifecycle.getMode()).toBe('gui');
+    await vi.waitFor(() => {
+      expect(onPromoteToGui).toHaveBeenCalledTimes(1);
+      expect(headlessLifecycle.getMode()).toBe('gui');
+    });
 
     // GUI mode receiving --headless-bridge stays silent without downgrading or stealing focus
     const guiListenerRef: { current: SingleInstanceListener | null } = { current: null };

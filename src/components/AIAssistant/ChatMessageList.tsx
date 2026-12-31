@@ -31,6 +31,7 @@ import {
   type AgentPendingApprovalEditedValues,
 } from './AgentPendingApprovalCard';
 import { CompletedActionsCard } from './CompletedActionsCard';
+import { ExportArtifactCard } from './ExportArtifactCard';
 import { ChatMetricsStrip } from './ChatMetricsStrip';
 import { resolveMessageMetrics } from './chatMetricsStripUtils';
 import { LOCAL_REF_KIND_META } from './aiLocalRefs';
@@ -1162,6 +1163,15 @@ const renderBlock = (
           tab: 'evidence',
           citationId: letterId,
         })}
+      />
+    );
+  }
+
+  if (block.kind === 'export-artifact') {
+    return (
+      <ExportArtifactCard
+        key={`${message.id}-export-artifact-${block.artifact.artifactId}`}
+        artifact={block.artifact}
       />
     );
   }

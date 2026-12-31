@@ -1,4 +1,6 @@
+import { MIN_HABIT_GOAL } from '../../../../src/commands/habits';
 import type { DBData, Habit, HabitRecord } from '../../../../src/types';
+import { normalizeDayStartHour } from '../../../../src/utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
 import { resolveLogicalTodayDate } from '../readTools';
@@ -59,11 +61,11 @@ export const createHabitWriteTools = (
         && (
           typeof rawGoal !== 'number'
           || !Number.isFinite(rawGoal)
-          || rawGoal <= 0
+          || rawGoal < MIN_HABIT_GOAL
           || rawGoal > MAX_SAFE_PROGRESS_VALUE
         )
       ) {
-        return { ok: false, error: `habit.create goal 必须为 1..${MAX_SAFE_PROGRESS_VALUE} 之间的正数` };
+        return { ok: false, error: `habit.create goal 必须为 ${MIN_HABIT_GOAL}..${MAX_SAFE_PROGRESS_VALUE} 之间的正数` };
       }
       if (args.unit !== undefined && !isNonEmptyString(args.unit)) {
         return { ok: false, error: 'habit.create unit 必须为非空字符串' };
@@ -86,7 +88,7 @@ export const createHabitWriteTools = (
       }
 
       const requestedGoal = (rawGoal as number | undefined) ?? 1;
-      const type = (args.type as Habit['type'] | undefined) ?? (requestedGoal > 1 ? 'count' : 'boolean');
+      const type = (args.type as Habit['type'] | undefined) ?? (requestedGoal === 1 ? 'boolean' : 'count');
       const goal = type === 'boolean' ? 1 : requestedGoal;
       const defaultUnit = type === 'time' ? '分钟' : '次';
 
@@ -227,9 +229,9 @@ export const createHabitWriteTools = (
       }
       if (
         goalValue !== undefined
-        && (!isFiniteNumber(goalValue) || goalValue <= 0 || goalValue > MAX_SAFE_PROGRESS_VALUE)
+        && (!isFiniteNumber(goalValue) || goalValue < MIN_HABIT_GOAL || goalValue > MAX_SAFE_PROGRESS_VALUE)
       ) {
-        return { ok: false, error: `goal 必须是 1..${MAX_SAFE_PROGRESS_VALUE} 之间的正数` };
+        return { ok: false, error: `goal 必须是 ${MIN_HABIT_GOAL}..${MAX_SAFE_PROGRESS_VALUE} 之间的正数` };
       }
       if (args.unit !== undefined && !isNonEmptyString(args.unit)) {
         return { ok: false, error: 'unit 必须是非空字符串' };
@@ -441,8 +443,15 @@ export const createHabitWriteTools = (
     },
     prepare: (args, snapshot, ctx, nowIso) => {
       const habitId = args.habitId as string;
-      const date = (args.date as string | undefined)
-        ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const logicalToday = resolveDefaultDate(ctx, nowIso, dayStartHour);
+      const date = (args.date as string | undefined) ?? logicalToday;
+      if (date > logicalToday) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `不能提前为未来日期（${date}）打卡习惯`, true),
+        };
+      }
       const inputValue = args.value as number;
       const mode = (args.mode as 'set' | 'increment' | undefined) ?? 'set';
       const habit = (snapshot.habits ?? []).find(

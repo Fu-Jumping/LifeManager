@@ -107,10 +107,10 @@ const rewriteCollapsedPrefix = (
   const next = new Set<string>();
   previous.forEach((entry) => {
     if (isSamePath(entry, oldPrefix) || isDescendantPath(entry, oldPrefix)) {
-      next.add(rewritePathPrefix(entry, oldPrefix, newPrefix));
+      next.add(normalizePathKey(rewritePathPrefix(entry, oldPrefix, newPrefix)));
       changed = true;
     } else {
-      next.add(entry);
+      next.add(normalizePathKey(entry));
     }
   });
   return changed ? next : previous;
@@ -275,7 +275,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     const nextSignal = collapseAllSignal ?? 0;
     if (nextSignal !== prevCollapseAllSignalRef.current) {
       prevCollapseAllSignalRef.current = nextSignal;
-      setCollapsed(new Set(directoryPaths));
+      setCollapsed(new Set(directoryPaths.map((p) => normalizePathKey(p))));
       directoryPaths.forEach((dirPath) => onFolderCollapseChange?.(dirPath, true));
     }
   }, [collapseAllSignal, directoryPaths, onFolderCollapseChange]);
@@ -398,7 +398,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const isAnyInBranchCollapsed = (folderPath: string): boolean => {
     const branchPaths = collectBranchDirectoryPaths(treeData, folderPath);
-    return branchPaths.some((p) => Array.from(collapsed).some((existing) => isSamePath(existing, p)));
+    return branchPaths.some((p) => collapsed.has(normalizePathKey(p)));
   };
 
   const handleMenuClick = (key: string, path: string, isDirectory: boolean) => {
@@ -498,7 +498,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const buildJournalMenu = (path: string, isDirectory: boolean): MenuProps => {
     if (isDirectory) {
-      const isCollapsedDir = Array.from(collapsed).some((entry) => isSamePath(entry, path));
+      const isCollapsedDir = collapsed.has(normalizePathKey(path));
       const baseName = getBasename(path);
       const isMonthFolder = /^\d{4}-\d{2}$/.test(baseName);
       return {
@@ -676,17 +676,18 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     else rejectMove('不能移动到当前位置或其子目录');
   };
 
+  const isCollapsedKey = (targetPath: string): boolean => collapsed.has(normalizePathKey(targetPath));
+
   const toggleFolder = (path: string) => {
-    const currentlyCollapsed = Array.from(collapsed).some((entry) => isSamePath(entry, path));
+    const key = normalizePathKey(path);
+    const currentlyCollapsed = collapsed.has(key);
     const willCollapse = !currentlyCollapsed;
     setCollapsed((previous) => {
       const next = new Set(previous);
       if (currentlyCollapsed) {
-        Array.from(next).forEach((entry) => {
-          if (isSamePath(entry, path)) next.delete(entry);
-        });
+        next.delete(key);
       } else {
-        next.add(path);
+        next.add(key);
       }
       return next;
     });
@@ -695,7 +696,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const renderNode = (node: FileNode): React.ReactNode => {
     const isDirectory = !node.isLeaf;
-    const isCollapsed = !expandAll && Array.from(collapsed).some((entry) => isSamePath(entry, node.key));
+    const isCollapsed = !expandAll && isCollapsedKey(node.key);
     const isActive = Boolean(activeFile && isSamePath(node.key, activeFile));
     const isStarred = normalizedStarredPaths.has(normalizePathKey(node.key));
     const nodeMood = normalizedMoodByPath.get(normalizePathKey(node.key));
@@ -790,7 +791,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                 <button
                   type="button"
                   className="notes-folder-toggle"
-                  aria-expanded={!isCollapsed}
+                  data-node-focus="true"
                   title={node.key}
                   onClick={() => toggleFolder(node.key)}
                 >
@@ -1010,12 +1011,69 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   };
 
   const handleTreeKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
-    if (readOnly || renamingPath || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key !== 'F2') return;
+    if (renamingPath || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const targetEl = event.target instanceof Element ? event.target : null;
     if (targetEl?.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) {
       return;
     }
+
+    if (
+      event.key === 'ArrowDown'
+      || event.key === 'ArrowUp'
+      || event.key === 'Home'
+      || event.key === 'End'
+      || event.key === 'ArrowLeft'
+      || event.key === 'ArrowRight'
+    ) {
+      const treeRoot = event.currentTarget;
+      const focusableRows = Array.from(
+        treeRoot.querySelectorAll<HTMLElement>('[data-node-path] .notes-folder-row, [data-node-path] .notes-file-row, [data-node-path] button[data-node-focus="true"]'),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusableRows.length > 0) {
+        const currentRow = targetEl?.closest<HTMLElement>('[data-node-path] .notes-folder-row, [data-node-path] .notes-file-row, [data-node-path] button[data-node-focus="true"]');
+        const idx = currentRow ? focusableRows.indexOf(currentRow) : -1;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          const next = focusableRows[Math.min(focusableRows.length - 1, idx + 1)];
+          next?.focus();
+          return;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          const prev = focusableRows[Math.max(0, idx <= 0 ? 0 : idx - 1)];
+          prev?.focus();
+          return;
+        }
+        if (event.key === 'Home') {
+          event.preventDefault();
+          focusableRows[0]?.focus();
+          return;
+        }
+        if (event.key === 'End') {
+          event.preventDefault();
+          focusableRows[focusableRows.length - 1]?.focus();
+          return;
+        }
+      }
+      const nodeEl = targetEl?.closest<HTMLElement>('[data-node-path]');
+      const nodePath = nodeEl?.getAttribute('data-node-path');
+      const nodeType = nodeEl?.getAttribute('data-node-type');
+      if (nodePath && nodeType === 'directory') {
+        const collapsedNow = isCollapsedKey(nodePath);
+        if (event.key === 'ArrowRight' && collapsedNow) {
+          event.preventDefault();
+          toggleFolder(nodePath);
+          return;
+        }
+        if (event.key === 'ArrowLeft' && !collapsedNow) {
+          event.preventDefault();
+          toggleFolder(nodePath);
+          return;
+        }
+      }
+    }
+
+    if (readOnly || event.key !== 'F2') return;
     const rowEl = targetEl?.closest<HTMLElement>('[data-node-path]');
     const targetPath = rowEl?.getAttribute('data-node-path')
       || focusedNodePathRef.current

@@ -724,13 +724,14 @@ const parseDraftRowsWithStats = (
   rows: Record<string, string>[],
   mapping: SleepImportColumnMapping,
   source: SleepRecordSource,
+  dayStartHour = 0,
 ): SleepCsvParseResult => {
   const drafts: SleepImportRowDraft[] = [];
   const skippedRowNumbers: number[] = [];
   let invalidRowCount = 0;
   let futureRowCount = 0;
   let zeroDurationCount = 0;
-  const maxDate = formatLogicalDate(undefined, 0);
+  const maxDate = formatLogicalDate(undefined, dayStartHour);
 
   rows.forEach((row, index) => {
     const rowNumber = index + 2;
@@ -818,6 +819,7 @@ const parseDraftRowsWithStats = (
 export const parseVendorSleepCsvWithStats = (
   vendor: Exclude<SleepImportVendor, 'mapped'>,
   table: ParsedCsvTable,
+  dayStartHour = 0,
 ): SleepCsvParseResult | null => {
   const mappingConfig = vendorMappings[vendor];
   const mapping: SleepImportColumnMapping = {
@@ -842,26 +844,29 @@ export const parseVendorSleepCsvWithStats = (
   }
 
   const source = vendor === 'huawei' ? 'import-huawei' : 'import-xiaomi';
-  return parseDraftRowsWithStats(table.rows, mapping, source);
+  return parseDraftRowsWithStats(table.rows, mapping, source, dayStartHour);
 };
 
 export const parseVendorSleepCsv = (
   vendor: Exclude<SleepImportVendor, 'mapped'>,
   table: ParsedCsvTable,
+  dayStartHour = 0,
 ): SleepImportRowDraft[] | null => {
-  const result = parseVendorSleepCsvWithStats(vendor, table);
+  const result = parseVendorSleepCsvWithStats(vendor, table, dayStartHour);
   return result && result.drafts.length > 0 ? result.drafts : null;
 };
 
 export const parseMappedSleepCsvWithStats = (
   table: ParsedCsvTable,
   mapping: SleepImportColumnMapping,
-): SleepCsvParseResult => parseDraftRowsWithStats(table.rows, mapping, 'import-mapped');
+  dayStartHour = 0,
+): SleepCsvParseResult => parseDraftRowsWithStats(table.rows, mapping, 'import-mapped', dayStartHour);
 
 export const parseMappedSleepCsv = (
   table: ParsedCsvTable,
   mapping: SleepImportColumnMapping,
-): SleepImportRowDraft[] => parseMappedSleepCsvWithStats(table, mapping).drafts;
+  dayStartHour = 0,
+): SleepImportRowDraft[] => parseMappedSleepCsvWithStats(table, mapping, dayStartHour).drafts;
 
 const buildNapDedupKey = (
   nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
@@ -957,6 +962,7 @@ export const applySleepImportBatch = (
   existingRecords: SleepRecord[],
   drafts: SleepImportRowDraft[],
   nowIso: string,
+  options?: { dayStartHour?: number },
 ): ApplySleepImportBatchResult => {
   const nextRecords = [...existingRecords];
   const savedRecords: SleepRecord[] = [];
@@ -974,7 +980,10 @@ export const applySleepImportBatch = (
   }
 
   const parsedNowMs = Date.parse(nowIso);
-  const maxImportDate = formatLogicalDate(Number.isFinite(parsedNowMs) ? parsedNowMs : undefined, 0);
+  const maxImportDate = formatLogicalDate(
+    Number.isFinite(parsedNowMs) ? parsedNowMs : undefined,
+    options?.dayStartHour ?? 0,
+  );
 
   interface GroupedImportDay {
     primary: SleepImportRowDraft | null;
@@ -1350,8 +1359,9 @@ export const mergeSleepImportBatch = (
   existingRecords: SleepRecord[],
   drafts: SleepImportRowDraft[],
   nowIso: string,
+  options?: { dayStartHour?: number },
 ): { records: SleepRecord[]; result: SleepImportBatchResult } => {
-  const { savedRecords, result } = applySleepImportBatch(existingRecords, drafts, nowIso);
+  const { savedRecords, result } = applySleepImportBatch(existingRecords, drafts, nowIso, options);
   return {
     records: savedRecords,
     result,

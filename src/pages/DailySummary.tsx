@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { upsertJournalEntry } from '../commands/journals';
 import { getJournalLibraryAPI } from '../services/journalLibrary';
 import { buildDailySummaryExportFileName } from '../shared/brand';
@@ -32,7 +33,11 @@ import { useDailyQuote } from '../hooks/useAphorism';
 import { useLogicalToday } from '../hooks/useLogicalToday';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
-import { buildDailySummaryExportData, getTomorrowPlanTasks } from '../utils/dailySummaryExport';
+import {
+  buildDailySummaryPayload,
+  getTomorrowPlanTasks,
+  type DailySummaryExportPayload,
+} from '../shared/summaryAggregation';
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
 import { MAX_WATER_AMOUNT_ML } from '../commands/waterModel';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
@@ -68,6 +73,7 @@ import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
   markRendererDirty,
+  registerExternalForceUndoParticipant,
   subscribeExternalAgentLeaseState,
   trackInflightRendererFlush,
 } from '../services/externalAgentLeaseState';
@@ -320,6 +326,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const journalForceReloadEpochRef = useRef(0);
+  const journalForceUndoInProgressRef = useRef(false);
   const flushJournalSaveRef = useRef<(options?: { suppressErrorToast?: boolean }) => Promise<void>>(async () => undefined);
   const scheduleJournalsUpdateRef = useRef<(journal: DailyJournal) => void>(() => undefined);
   const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
@@ -405,13 +413,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     },
     [],
   );
-  const [showExportContent, setShowExportContent] = useState(false);
+  const [activeExportPayload, setActiveExportPayload] = useState<DailySummaryExportPayload | null>(null);
+  const exportAbortControllerRef = useRef<AbortController | null>(null);
+  const exportConfirmDestroyRef = useRef<(() => void) | null>(null);
+  const exportLoadingCloseRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       fetchRequestIdRef.current += 1;
+      exportAbortControllerRef.current?.abort();
+      exportAbortControllerRef.current = null;
+      exportConfirmDestroyRef.current?.();
+      exportConfirmDestroyRef.current = null;
+      exportLoadingCloseRef.current?.();
+      exportLoadingCloseRef.current = null;
       conflictConfirmRef.current?.destroy();
       conflictConfirmRef.current = null;
       activeConflictPromptDateRef.current = null;
@@ -439,7 +456,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return undefined;
     },
   });
-  const quote = useDailyQuote(logicalToday);
   const logicalYesterday = useMemo(
     () => dayjs(logicalToday).subtract(1, 'day').format('YYYY-MM-DD'),
     [logicalToday],
@@ -457,6 +473,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return pastDate;
   }, [logicalToday, logicalYesterday, pastDate, viewMode]);
   currentDateRef.current = currentDate;
+  const quote = useDailyQuote(currentDate, dayStartHour);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -609,12 +626,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     options?: { createIfMissing?: boolean; forceOverwrite?: boolean },
   ) => {
     const capturedConflictEpoch = journalConflictEpochByDateRef.current.get(journal.date) ?? 0;
+    const writeEpoch = journalForceReloadEpochRef.current;
     inFlightJournalSavesRef.current.set(journal.date, journal);
     const previous = journalSaveQueueRef.current.get(journal.date) ?? Promise.resolve();
 
     const task = previous
       .catch(() => undefined)
       .then(async () => {
+        if (writeEpoch !== journalForceReloadEpochRef.current) {
+          return { success: false, code: 'FORCE_RELOAD_ABORTED' };
+        }
         let saveSucceeded = false;
         let conflicted = false;
         try {
@@ -668,6 +689,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 : {}),
           });
 
+          if (writeEpoch !== journalForceReloadEpochRef.current) {
+            return result;
+          }
+
           if (!result.success) {
             if (result.code === 'JOURNAL_CONFLICT' && result.writeConflict) {
               conflicted = true;
@@ -688,7 +713,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 localContent: latestLocalJournal.lifeLog,
                 conflict: result.writeConflict,
               });
-              message.warning('今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+              if (!journalForceUndoInProgressRef.current) {
+                message.warning('今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+              }
               return result;
             }
             throw new Error(result.error || 'Failed to save journal entry');
@@ -710,7 +737,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
             inFlightJournalSavesRef.current.delete(journal.date);
           }
-          if (saveSucceeded && !conflicted) {
+          if (writeEpoch === journalForceReloadEpochRef.current && saveSucceeded && !conflicted) {
             clearRendererDirtyIfClean();
           }
         }
@@ -1075,8 +1102,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      const detail = (event as CustomEvent<{ key?: keyof DBData | 'all'; value?: unknown }>).detail;
       if (!detail?.key) return;
+      if (detail.key === 'all') {
+        void fetchData();
+        return;
+      }
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         const nextTasks = detail.value as Task[];
         patchData((prev) => ({ ...prev, tasks: nextTasks }));
@@ -1113,6 +1144,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         const nextFocusLogs = detail.value as FocusLog[];
         patchData((prev) => ({ ...prev, focusLogs: nextFocusLogs }));
       }
+      if (detail.key === 'progressRecords' && Array.isArray(detail.value)) {
+        const nextProgressRecords = detail.value as DBData['progressRecords'];
+        patchData((prev) => ({ ...prev, progressRecords: nextProgressRecords }));
+      }
       if (detail.key === 'sleepRecords' && Array.isArray(detail.value)) {
         const nextSleepRecords = detail.value as SleepRecord[];
         patchData((prev) => ({ ...prev, sleepRecords: nextSleepRecords }));
@@ -1141,7 +1176,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
-  }, [mergeJournalsPreservingPending, patchData]);
+  }, [fetchData, mergeJournalsPreservingPending, patchData]);
 
   useEffect(() => {
     const handleOpenDetail = (e: Event) => {
@@ -1488,11 +1523,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const entry: PendingJournalSaveEntry = { journal };
     entry.timer = setTimeout(async () => {
       try {
+        if (journalForceUndoInProgressRef.current) return;
         const currentEntry = pendingJournalSaveRef.current.get(journal.date);
         if (currentEntry !== entry) return;
         pendingJournalSaveRef.current.delete(journal.date);
         await persistJournalEntry(entry.journal);
       } catch (error) {
+        if (journalForceUndoInProgressRef.current) return;
         if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
           const stashed = stashConflictJournalDraftIfChanged(entry.journal);
           pendingJournalSaveRef.current.delete(journal.date);
@@ -1518,6 +1555,64 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     pendingJournalSaveRef.current.set(journal.date, entry);
   }, [clearRendererDirtyIfClean, message, persistJournalEntry, stashConflictJournalDraftIfChanged]);
   scheduleJournalsUpdateRef.current = scheduleJournalsUpdate;
+
+  useEffect(() => {
+    return registerExternalForceUndoParticipant('daily-summary-journal', {
+      prepareBeforeForceUndo: async () => {
+        journalForceUndoInProgressRef.current = true;
+        pendingJournalSaveRef.current.forEach((entry) => {
+          if (entry.timer) {
+            clearTimeout(entry.timer);
+            entry.timer = undefined;
+          }
+        });
+        const inflight = Array.from(journalSaveQueueRef.current.values());
+        if (inflight.length > 0) {
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              Promise.allSettled(inflight),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 4_000);
+              }),
+            ]);
+          } finally {
+            if (timer !== null) {
+              clearTimeout(timer);
+            }
+          }
+        }
+      },
+      finishAfterForceUndo: (succeeded) => {
+        journalForceUndoInProgressRef.current = false;
+        if (succeeded) {
+          journalForceReloadEpochRef.current += 1;
+          pendingJournalSaveRef.current.forEach((entry) => {
+            if (entry.timer) {
+              clearTimeout(entry.timer);
+            }
+          });
+          pendingJournalSaveRef.current.clear();
+          inFlightJournalSavesRef.current.clear();
+          Object.keys(readUnsavedJournalDrafts()).forEach((date) => {
+            removeUnsavedJournalDraft(date);
+          });
+          syncJournalWriteConflict(null);
+          clearRendererDirty('daily-summary-journal');
+          void fetchData();
+          return;
+        }
+        if (pendingJournalSaveRef.current.size > 0) {
+          markRendererDirty('daily-summary-journal', '今日记录');
+          pendingJournalSaveRef.current.forEach((entry) => {
+            if (!entry.timer) {
+              scheduleJournalsUpdateRef.current(entry.journal);
+            }
+          });
+        }
+      },
+    });
+  }, [fetchData, syncJournalWriteConflict]);
 
   const updateCurrentJournal = useCallback((
     patch: Partial<Pick<DailyJournal, 'lifeLog'>>,
@@ -1866,7 +1961,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }
   }, [fetchData, message, patchData]);
 
-  const ensureExportTargetReady = useCallback(async () => {
+  const ensureExportTargetReady = useCallback(async (payload: DailySummaryExportPayload) => {
     const [, { waitForExportContainerReady }] = await Promise.all([
       dailySummaryExportComponentRef.current
         ? Promise.resolve(dailySummaryExportComponentRef.current)
@@ -1882,7 +1977,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }
 
     flushSync(() => {
-      setShowExportContent(true);
+      setActiveExportPayload(payload);
     });
 
     return waitForExportContainerReady(exportRef, { selector: '#daily-summary-export, [data-testid="daily-summary-export"]' });
@@ -1891,49 +1986,111 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const handleExport = useCallback(async (targetDateOverride?: string) => {
     if (isProcessingRef.current) return;
     const exportDate = targetDateOverride ?? currentDate;
-    let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    const abortController = new AbortController();
+    exportAbortControllerRef.current = abortController;
+    const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    exportLoadingCloseRef.current = loadingClose;
     isProcessingRef.current = true;
     setExportingDate(exportDate);
+
+    const closeLoadingToast = () => {
+      exportLoadingCloseRef.current?.();
+      exportLoadingCloseRef.current = null;
+    };
+
     try {
+      const hadLocalDraftBeforeFlush =
+        pendingJournalSaveRef.current.has(exportDate)
+        || inFlightJournalSavesRef.current.has(exportDate)
+        || journalWriteConflictRef.current?.date === exportDate;
+      const localDraftLifeLog = dataRef.current?.journals[exportDate]?.lifeLog;
+
       await flushJournalSave({ suppressErrorToast: true });
-      const activeMealImages = (dataRef.current?.dietRecords ?? [])
-        .filter((record) => !record.deletedAt && record.date === exportDate && record.image?.trim())
+      if (!mountedRef.current || abortController.signal.aborted) {
+        return;
+      }
+
+      // XV-01：导出前强刷主进程权威 DB 快照，并保留尚未保存/冲突中的手写日记草稿
+      invalidateRawDbSnapshot();
+      const freshRawSnapshot = normalizeDailySummarySnapshot(await getDB());
+      if (!mountedRef.current || abortController.signal.aborted) {
+        return;
+      }
+
+      const nextBaseline: Record<string, DailyJournal> = { ...freshRawSnapshot.journals };
+      Object.keys(lastPersistedJournalByDateRef.current).forEach((date) => {
+        if (
+          pendingJournalSaveRef.current.has(date)
+          || inFlightJournalSavesRef.current.has(date)
+          || journalWriteConflictRef.current?.date === date
+        ) {
+          nextBaseline[date] = lastPersistedJournalByDateRef.current[date];
+        }
+      });
+      lastPersistedJournalByDateRef.current = nextBaseline;
+
+      const mergedJournals = mergeJournalsPreservingPending(freshRawSnapshot.journals);
+      const activeConflict = journalWriteConflictRef.current;
+      if (activeConflict && dataRef.current?.journals[activeConflict.date]) {
+        mergedJournals[activeConflict.date] = dataRef.current.journals[activeConflict.date];
+      }
+      const freshDb: DBData = {
+        ...freshRawSnapshot,
+        journals: mergedJournals,
+      };
+      fetchRequestIdRef.current += 1;
+      dataRef.current = freshDb;
+      setData(freshDb);
+
+      const freshDayStartHour = freshDb.settings?.schedule?.dayStartHour ?? 0;
+      const freshStartOfWeek = (freshDb.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+      const exportPayload = buildDailySummaryPayload(freshDb, exportDate, {
+        dayStartHour: freshDayStartHour,
+        startOfWeek: freshStartOfWeek,
+        ...(hadLocalDraftBeforeFlush && localDraftLifeLog !== undefined
+          ? { overrides: { journalLifeLog: localDraftLifeLog } }
+          : {}),
+      });
+
+      const activeMealImages = exportPayload.dietRecords
+        .filter((record) => record.image?.trim())
         .map((record) => record.image!.trim());
       await Promise.all([
-        authorizeLocalMarkdownMedia(dataRef.current?.journals[exportDate]?.lifeLog),
+        authorizeLocalMarkdownMedia(exportPayload.journal).catch(() => undefined),
         activeMealImages.length > 0
           ? ensureLocalMediaAuthorized(activeMealImages).catch(() => undefined)
           : Promise.resolve(),
       ]);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || abortController.signal.aborted) {
         return;
       }
       const [exportElement, { buildExportHtml2CanvasOptions, captureElementToPngDataUrl }] = await Promise.all([
-        ensureExportTargetReady(),
+        ensureExportTargetReady(exportPayload),
         import('../utils/exportCapture'),
       ]);
-      if (!mountedRef.current || !exportElement) {
+      if (!exportElement || !mountedRef.current || abortController.signal.aborted) {
         return;
       }
+
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
-      loadingClose?.();
-      loadingClose = null;
-      if (!mountedRef.current) {
+      if (!mountedRef.current || abortController.signal.aborted) {
         return;
       }
+
+      closeLoadingToast();
       flushSync(() => {
-        setShowExportContent(false);
+        setActiveExportPayload(null);
       });
       const fileName = buildDailySummaryExportFileName(exportDate);
-      
+
       if (
         window.electronAPI?.saveImage
         && (
           window.electronAPI?.selectDirectory
           || window.electronAPI?.selectMedia
-          || dataRef.current?.settings?.general?.exportPath?.trim()
+          || freshDb.settings?.general?.exportPath?.trim()
         )
       ) {
         const persistExportPath = async (dir: string) => {
@@ -1941,12 +2098,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           const result = await updateDeviceSettings({
             general: { exportPath: dir },
           });
-          patchData((prev) => ({ ...prev, settings: result.settings }));
+          if (mountedRef.current) {
+            patchData((prev) => ({ ...prev, settings: result.settings }));
+          }
         };
 
         const { runExportWithDefaultPath } = await import('../utils/defaultExportPathFlow');
+        if (!mountedRef.current || abortController.signal.aborted) {
+          return;
+        }
         await runExportWithDefaultPath({
-          exportPath: dataRef.current?.settings?.general?.exportPath,
+          exportPath: freshDb.settings?.general?.exportPath,
+          abortSignal: abortController.signal,
+          isCancelled: () => !mountedRef.current || abortController.signal.aborted,
+          onConfirmRef: (destroy) => {
+            exportConfirmDestroyRef.current = destroy;
+          },
           confirm: (config) => modal.confirm(config),
           selectFolder: () => (
             window.electronAPI?.selectDirectory
@@ -1958,6 +2125,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           persistExportPath,
           saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
           notify: (type, msg) => {
+            if (!mountedRef.current || abortController.signal.aborted) return;
             if (type === 'success') message.success(msg);
             if (type === 'error') message.error(msg);
             if (type === 'info') message.info(msg);
@@ -1967,6 +2135,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           awaitConfirm: true,
         });
       } else {
+        if (!mountedRef.current || abortController.signal.aborted) {
+          return;
+        }
         const link = document.createElement('a');
         link.download = fileName;
         link.href = url;
@@ -1974,6 +2145,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         message.success('导出成功！');
       }
     } catch (err) {
+      if (!mountedRef.current || abortController.signal.aborted) {
+        return;
+      }
       const errorName = err !== null && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined;
       if (errorName === 'ExportCancelledError' || !mountedRef.current) {
         return;
@@ -1985,17 +2159,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         message.error(toAppUserFriendlyError(err, '导出失败'));
       }
     } finally {
+      closeLoadingToast();
+      exportConfirmDestroyRef.current = null;
+      if (exportAbortControllerRef.current === abortController) {
+        exportAbortControllerRef.current = null;
+      }
       isProcessingRef.current = false;
-      loadingClose?.();
-      loadingClose = null;
       if (mountedRef.current) {
         setExportingDate(null);
+        setExportPreviewOpen(false);
+        setExportPreviewDate(null);
         flushSync(() => {
-          setShowExportContent(false);
+          setActiveExportPayload(null);
         });
       }
     }
-  }, [currentDate, ensureExportTargetReady, flushJournalSave, message, modal, patchData]);
+  }, [currentDate, ensureExportTargetReady, flushJournalSave, mergeJournalsPreservingPending, message, modal, patchData]);
 
   // Derived Data - must be before early return to maintain Hooks order
   const displayRegularTasks = useMemo(() => {
@@ -2227,8 +2406,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   const handleConfirmExportSave = useCallback(() => {
     const targetDate = exportPreviewDate ?? currentDate;
-    setExportPreviewOpen(false);
-    setExportPreviewDate(null);
     void handleExport(targetDate);
   }, [currentDate, exportPreviewDate, handleExport]);
 
@@ -2325,14 +2502,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     };
   }, [currentDate, data, displayRegularTasks, exportPreviewDate, exportPreviewOpen, sectionVisibility, totalFocusTime]);
 
-  const dailySummaryExportData = useMemo(
-    () => (
-      showExportContent && data
-        ? buildDailySummaryExportData(data, exportingDate ?? currentDate, dayStartHour)
-        : null
-    ),
-    [currentDate, data, dayStartHour, exportingDate, showExportContent],
-  );
+  const activeExportComponentProps = useMemo(() => {
+    if (!activeExportPayload) return null;
+    const { mediaPaths: _mediaPaths, ...exportProps } = activeExportPayload;
+    return exportProps;
+  }, [activeExportPayload]);
 
   if (loading || !data) {
       return <div data-testid="daily-summary-initial-surface" className="daily-summary-initial-surface" />;
@@ -2566,21 +2740,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         exporting={Boolean(exportingDate)}
         onConfirmSave={handleConfirmExportSave}
         onCancel={() => {
-          setExportPreviewOpen(false);
-          setExportPreviewDate(null);
+          if (!isProcessingRef.current) {
+            setExportPreviewOpen(false);
+            setExportPreviewDate(null);
+          }
         }}
       />
 
       {/* Hidden Export Component */}
-      {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (
+      {activeExportComponentProps && DailySummaryExportComponent && (
         <div
           data-export-capture-host="true"
           style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 1080 }}
         >
           <div ref={exportRef} style={{ width: '100%' }}>
               <DailySummaryExportComponent
-                  {...dailySummaryExportData}
-                  dayStartHour={dayStartHour}
+                  {...activeExportComponentProps}
                   theme={currentTheme}
                   colorMode={resolvedColorMode}
               />

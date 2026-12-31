@@ -11,9 +11,14 @@ import type {
   FocusFloatingWindowResizeDelta,
   FocusLog,
   ResolvedColorMode,
+  ResolvedThemeMode,
   StartupSnapshot,
   StartupThemeSnapshot,
 } from './index';
+import type {
+  SummaryExportPayload,
+  SummaryExportTemplate,
+} from '../shared/summaryAggregation';
 
 export type TempColorModeOverridePayload = {
   colorMode: ResolvedColorMode;
@@ -98,9 +103,14 @@ import type {
   BridgeClientPolicy,
   BridgeScope,
   DirtyRendererStateReport,
+  ExternalAgentDiagnosticsResult,
   ExternalAgentLeaseState,
   ExternalBridgeStatusSnapshot,
+  ExternalClientConfigTargetId,
+  ExternalClientDetectedTarget,
   ExternalClientId,
+  ExternalClientInstallPlan,
+  ExternalClientInstallResult,
   FocusDeferralItem,
   GeneratedClientConfigSnippet,
   McpToolDomainGroup,
@@ -152,6 +162,11 @@ export interface NoteWriteConflict {
   detectedAt: string;
 }
 
+export interface NotesChangedEventPayload {
+  forceReload?: boolean;
+  reason?: string;
+}
+
 export interface NoteWriteOptions {
   expectedSha256?: string;
   expectedMtimeMs?: number;
@@ -181,7 +196,7 @@ export interface NotesAPI {
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; warning?: string; corruptBackupPath?: string; error?: string; code?: string }>;
   writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) => Promise<{ success: boolean; error?: string; code?: string }>;
-  onChanged?: (callback: () => void) => (() => void);
+  onChanged?: (callback: (payload?: NotesChangedEventPayload) => void) => (() => void);
 }
 
 export interface FocusSessionIdlePreview {
@@ -265,7 +280,7 @@ export interface JournalLibraryAPI {
   }>;
   getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; updatedAt?: string; error?: string; code?: string }>;
-  onChanged?: (callback: () => void) => (() => void);
+  onChanged?: (callback: (payload?: NotesChangedEventPayload) => void) => (() => void);
   onMirrorConflicts?: (callback: (conflicts: unknown[]) => void) => (() => void);
 }
 
@@ -273,9 +288,41 @@ export interface ExternalAgentClientConfigOptions {
   clientId: ExternalClientId;
   transport?: 'stdio' | 'http';
   scopePreset?: BridgeScope;
+  allowExport?: boolean;
   group?: McpToolDomainGroup;
   bridgeUrl?: string;
   bearerToken?: string;
+}
+
+export interface ExportArtifactActionResult {
+  ok: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface SummaryExportRenderJob {
+  jobId: string;
+  template: SummaryExportTemplate;
+  payload: SummaryExportPayload;
+  theme: ResolvedThemeMode;
+  colorMode: ResolvedColorMode;
+  localOnly: boolean;
+}
+
+export interface SummaryExportInternalAPI {
+  getJobPayload: (jobId: string) => Promise<SummaryExportRenderJob>;
+  submitResult: (payload: {
+    jobId: string;
+    dataUrl: string;
+    width: number;
+    height: number;
+    thumbnailDataUrl?: string;
+  }) => void;
+  submitError: (payload: {
+    jobId: string;
+    errorCode: string;
+    errorMessage: string;
+  }) => void;
 }
 
 export interface ExternalAgentForceAbortResult {
@@ -563,6 +610,8 @@ export interface ElectronAPI {
     options?: AgentListPendingOptions,
   ) => Promise<AgentPendingRunSummary[]>;
   aiAgentUndo?: (input: AgentUndoInput) => Promise<AgentUndoResult>;
+  aiOpenExportArtifact?: (artifactId: string) => Promise<ExportArtifactActionResult>;
+  aiRevealExportArtifact?: (artifactId: string) => Promise<ExportArtifactActionResult>;
   aiMemoryGetSnapshot?: (query?: MemorySnapshotQueryInput) => Promise<AgentMemoryCenterSnapshot>;
   aiProfileUpsert?: (req: ProfileFieldUpsertRequest) => Promise<ProfileFieldMutationResult>;
   aiProfileSetLock?: (req: ProfileSetLockRequest) => Promise<ProfileFieldMutationResult>;
@@ -612,7 +661,21 @@ export interface ElectronAPI {
     data: string,
     fileName: string,
     defaultPath?: string,
-  ) => Promise<{ canceled: boolean; filePath?: string; error?: string; normalizedDir?: string }>;
+  ) => Promise<{
+    canceled: boolean;
+    success?: boolean;
+    filePath?: string;
+    error?: string;
+    errorCode?: string;
+    errorMessage?: string;
+    normalizedDir?: string;
+  }>;
+  validateExportDir?: (dirPath: string) => Promise<{
+    valid: boolean;
+    normalizedPath?: string;
+    errorCode?: string;
+    errorMessage?: string;
+  }>;
   getPathForFile: (file: File) => string;
 
   // 窗口控制
@@ -701,6 +764,19 @@ export interface ElectronAPI {
   externalAgentGenerateClientConfig?: (
     options: ExternalAgentClientConfigOptions,
   ) => Promise<GeneratedClientConfigSnippet>;
+  externalAgentDetectClients?: () => Promise<ExternalClientDetectedTarget[]>;
+  externalAgentPreviewClientInstall?: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ) => Promise<ExternalClientInstallPlan>;
+  externalAgentInstallClientConfig?: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ) => Promise<ExternalClientInstallResult>;
+  externalAgentOpenClientConfigDir?: (
+    targetId: ExternalClientConfigTargetId,
+  ) => Promise<{ ok: boolean; path?: string; errorMessage?: string }>;
+  externalAgentRunDiagnostics?: () => Promise<ExternalAgentDiagnosticsResult>;
   externalAgentListAuditBatches?: (limit?: number) => Promise<BatchUndoRecord[]>;
   externalAgentUndoBatch?: (
     batchId: string,
@@ -708,14 +784,14 @@ export interface ElectronAPI {
   ) => Promise<ExternalAgentBatchOperationResult>;
   externalAgentUpdateClientPolicy?: (
     clientId: ExternalClientId,
-    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>>,
   ) => Promise<BridgeClientPolicy>;
   externalAgentRevokeClientToken?: (
     clientIdOrTokenId: ExternalClientId | string,
   ) => Promise<boolean>;
   externalAgentRotateClientToken?: (
     clientId: ExternalClientId,
-    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    options?: { scope?: BridgeScope; allowExport?: boolean; allowedGroups?: McpToolDomainGroup[] },
   ) => Promise<ExternalAgentRotateClientTokenResult>;
   externalAgentFlushFocusTray?: () => Promise<ExternalAgentFlushFocusTrayResult>;
   externalAgentSubscribeLeaseState?: (

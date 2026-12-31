@@ -279,4 +279,58 @@ describe('RangeSummaryExport', () => {
     expect(screen.getByText('4 / 4 天 · 100%')).toBeInTheDocument();
     expect(screen.getByText('无到期日')).toBeInTheDocument();
   });
+
+  it('DC-05 & DC-12 & DC-15: shows 暂无评分 for unrated sleep, 3-state habit matrix in <=14d layout, and accurate project meta', () => {
+    const { container } = render(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-03"
+        logicalToday="2026-04-03"
+        stats={{ totalFocus: 90, avgFocus: 30, completionRate: '100%' }}
+        dailyFocus={[
+          { date: '2026-04-01', value: 30, label: '04/01' },
+          { date: '2026-04-02', value: 30, label: '04/02' },
+          { date: '2026-04-03', value: 30, label: '04/03' },
+        ]}
+        tagDistribution={[]}
+        habits={[
+          {
+            id: 'rh-1',
+            title: '隔日拉伸',
+            completedDays: 1,
+            dueDays: 2,
+            goal: 1,
+            unit: '次',
+            dailyChecks: [true, false, false],
+            dailyStates: ['done', 'not_due', 'missed'],
+          },
+        ]}
+        sleepStats={{ avgDuration: 420, avgQuality: null, totalRecords: 3 }}
+        progressTasks={[
+          {
+            id: 'rp-1',
+            title: '历史完成项目',
+            status: 'completed',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-04-01',
+            endDate: '2026-04-03',
+            createdAt: '2026-04-01T00:00:00.000Z',
+            updatedAt: '2026-04-03T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 5 },
+            projectMeta: { kind: 'stage', status: 'completed', completedAt: '2026-04-03' },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('暂无评分')).toBeInTheDocument();
+    expect(screen.queryByText(/0\.0 分/)).not.toBeInTheDocument();
+    expect(screen.getByText('共 1 个项目')).toBeInTheDocument();
+    const states = Array.from(container.querySelectorAll('.lm-export-matrix-cell')).map((el) =>
+      el.getAttribute('data-habit-state'),
+    );
+    expect(states).toEqual(['done', 'not_due', 'missed']);
+  });
 });

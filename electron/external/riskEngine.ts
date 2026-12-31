@@ -2,9 +2,12 @@ import type { BridgeScope, ExternalRiskLevel } from '../../src/shared/externalAg
 import type { AgentToolRiskTier } from '../../src/types/aiAgent';
 import {
   classifyWriteRisk,
+  findSensitiveSettingsField,
+  hasAiPermissionToggleMutation,
   hasExplicitTierCFlagDeep as hasExplicitTierCFlagDeepCore,
 } from '../ai/tools/riskPolicy';
 import { isAllowedByBridgeScope } from './bridgeContract';
+import { resolveInternalToolName } from './toolNaming';
 
 export interface ClassifyExternalRiskInput {
   toolName: string;
@@ -16,7 +19,71 @@ export interface ClassifyExternalRiskInput {
   isProactiveSuggestion?: boolean;
 }
 
-export type ExternalRiskErrorCode = 'R3_FORBIDDEN' | 'SCOPE_INSUFFICIENT';
+export type ExternalRiskErrorCode =
+  | 'R3_FORBIDDEN'
+  | 'SCOPE_INSUFFICIENT'
+  | 'EXPORT_SCOPE_REQUIRED';
+
+export interface ExternalToolAccessProfile {
+  riskLevel: ExternalRiskLevel;
+  requiresExportScope: boolean;
+  requiresWriteLease: boolean;
+}
+
+const EXPORT_ACTION_TOOLS = new Set<string>([
+  'summary.export_image',
+]);
+
+const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([
+  'sleep.upsert',
+  'sleep.batch_upsert',
+  'course.upsert',
+  'countdown.upsert',
+  'dietFavorite.upsert',
+  'reflectionLetter.generate_or_save',
+]);
+
+const KNOWN_RISK_TOOL_NAMES = [
+  ...EXPORT_ACTION_TOOLS,
+  'settings.update_public',
+  ...DYNAMIC_OVERWRITE_CAPABLE_TOOLS,
+] as const;
+
+const normalizeRiskToolName = (toolName: string): string =>
+  resolveInternalToolName(toolName.trim(), KNOWN_RISK_TOOL_NAMES);
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const hasExternalForbiddenSettingsMutation = (
+  args?: Record<string, unknown>,
+): boolean => {
+  if (hasAiPermissionToggleMutation(args) || findSensitiveSettingsField(args) !== null) {
+    return true;
+  }
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+  const candidates = isPlainRecord(args.patch) ? [args.patch, args] : [args];
+  for (const candidate of candidates) {
+    if (isPlainRecord(candidate.focus) && candidate.focus.lock !== undefined) {
+      return true;
+    }
+    if (
+      isPlainRecord(candidate.ai)
+      && candidate.ai.externalFocusDeferralPolicy !== undefined
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * 判断工具是否为需要独立 `export` 权限（`allowExport`）控制的导出动作工具。
+ */
+export const isExportActionTool = (toolName: string): boolean =>
+  EXPORT_ACTION_TOOLS.has(normalizeRiskToolName(toolName));
 
 export class ExternalRiskError extends Error {
   readonly code: ExternalRiskErrorCode;
@@ -86,15 +153,6 @@ export const inferExternalTargetCount = (
   return validArgsTargetCount;
 };
 
-const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([
-  'sleep.upsert',
-  'sleep.batch_upsert',
-  'course.upsert',
-  'countdown.upsert',
-  'dietFavorite.upsert',
-  'reflectionLetter.generate_or_save',
-]);
-
 /**
  * 将外部桌面客户端的工具调用分级为 R0–R3（唯一权威外部风险分类入口，严格委托 `riskPolicy.ts`）。
  *
@@ -106,13 +164,14 @@ const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([
 export const classifyExternalRisk = (
   input: ClassifyExternalRiskInput,
 ): ExternalRiskLevel => {
+  const normalizedToolName = normalizeRiskToolName(input.toolName);
   const targetCount = inferExternalTargetCount(input.args, input.targetCount);
   const conservativeOverwrite =
     input.overwritesExisting !== undefined
       ? input.overwritesExisting
-      : DYNAMIC_OVERWRITE_CAPABLE_TOOLS.has(input.toolName);
+      : DYNAMIC_OVERWRITE_CAPABLE_TOOLS.has(normalizedToolName);
   const writeTier = classifyWriteRisk({
-    toolName: input.toolName,
+    toolName: normalizedToolName,
     args: input.args,
     isProactiveSuggestion: input.isProactiveSuggestion,
     targetCount,
@@ -123,8 +182,16 @@ export const classifyExternalRisk = (
     input.riskTier === 'tier_c'
     || writeTier === 'tier_c'
     || hasExplicitTierCFlagDeep(input.args)
+    || (
+      normalizedToolName === 'settings.update_public'
+      && hasExternalForbiddenSettingsMutation(input.args)
+    )
   ) {
     return 'R3';
+  }
+
+  if (isExportActionTool(normalizedToolName)) {
+    return 'R0';
   }
 
   if (input.readOnly === true || input.riskTier === 'read' || writeTier === 'read') {
@@ -140,6 +207,56 @@ export const classifyExternalRisk = (
   }
 
   return 'R2';
+};
+
+/**
+ * 统一解析外部工具的访问剖面：
+ * - `summary.export_image` 归类为 `{ riskLevel: 'R0', requiresExportScope: true, requiresWriteLease: false }`
+ *   （正交于 DB 写权限，不锁定桌面端、不申请写租约，但必须显式开启 `allowExport`）；
+ * - `summary.get_export_payload` 等只读工具归类为 `{ riskLevel: 'R0', requiresExportScope: false, requiresWriteLease: false }`；
+ * - R1 / R2 写工具要求对应写作用域并申请独占写租约；
+ * - R3 永久禁区。
+ */
+export const classifyExternalToolAccess = (
+  input: ClassifyExternalRiskInput,
+): ExternalToolAccessProfile => {
+  const riskLevel = classifyExternalRisk(input);
+  if (riskLevel === 'R3') {
+    return {
+      riskLevel: 'R3',
+      requiresExportScope: false,
+      requiresWriteLease: false,
+    };
+  }
+  if (isExportActionTool(input.toolName)) {
+    return {
+      riskLevel: 'R0',
+      requiresExportScope: true,
+      requiresWriteLease: false,
+    };
+  }
+  return {
+    riskLevel,
+    requiresExportScope: false,
+    requiresWriteLease: riskLevel === 'R1' || riskLevel === 'R2',
+  };
+};
+
+/**
+ * 校验外部客户端是否已开启独立的总结图导出权限（`allowExport`）。
+ */
+export const assertExportScopeAllowed = (
+  allowExport: boolean | undefined,
+  scope: BridgeScope,
+): void => {
+  if (allowExport !== true) {
+    throw new ExternalRiskError(
+      'EXPORT_SCOPE_REQUIRED',
+      'R0',
+      scope,
+      '当前外部客户端未开启「允许导出总结图」权限（EXPORT_SCOPE_REQUIRED），请在应用内外部桌面 AI 协同中心显式开启后重试',
+    );
+  }
 };
 
 /**

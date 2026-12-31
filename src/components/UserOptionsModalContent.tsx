@@ -2210,13 +2210,34 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         : await window.electronAPI.selectMedia!({ mode: 'folder' });
       const dir = getSelectedDirFromMediaSelect(res);
       if (dir) {
+        const normalizedCandidate = normalizeExportDir(dir, { treatAsDirectory: true });
+        if (!normalizedCandidate) {
+          message.error('所选导出目录无效，请重新选择');
+          return;
+        }
+        let targetDir = normalizedCandidate;
+        if (window.electronAPI.validateExportDir) {
+          const validation = await window.electronAPI.validateExportDir(normalizedCandidate);
+          if (!visibleRef.current) return;
+          if (!validation?.valid) {
+            message.error(
+              validation?.errorMessage
+                || '该目录不可作为默认导出路径，请选择其他可写入的子文件夹',
+            );
+            return;
+          }
+          if (validation.normalizedPath) {
+            targetDir = normalizeExportDir(validation.normalizedPath, { treatAsDirectory: true })
+              || validation.normalizedPath;
+          }
+        }
         commitSettings({
-          general: { exportPath: normalizeExportDir(dir, { treatAsDirectory: true }) },
+          general: { exportPath: targetDir },
         }, { immediate: true });
       }
     } catch (error) {
       console.error('Failed to select export directory', formatSafeLogError(error));
-      message.error('导出路径选择失败');
+      message.error(toAppUserFriendlyError(error, '导出路径选择失败'));
     } finally {
       selectingExportPathRef.current = false;
     }

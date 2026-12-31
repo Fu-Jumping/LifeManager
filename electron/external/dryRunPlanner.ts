@@ -24,11 +24,14 @@ import {
 } from '../storage/agentMemoryRepository';
 import { ensureSchema } from '../storage/schema';
 import { classifyExternalRisk, inferExternalTargetCount } from './riskEngine';
+import { wrapToolWithPermissionPolicy } from '../ai/agentRuntimeService';
+import { isLocalRecordsReadBlocked, isNotesWriteBlocked } from '../ai/tools/riskPolicy';
 import { createFocusControlTools } from '../ai/tools/focusControlTools';
 import { createMemoryTools } from '../ai/tools/memoryTools';
 import { createNotesTools } from '../ai/tools/notesTools';
 import { createReadTools } from '../ai/tools/readTools';
 import { createSignatureTools } from '../ai/tools/signatureTools';
+import { createSummaryTools } from '../ai/tools/summaryTools';
 import type {
   AgentToolBus,
   AgentToolContext,
@@ -46,6 +49,11 @@ export interface DryRunToolBusDeps {
   memoryRepo?: AgentMemoryRepository | null;
   focusRuntime?: FocusSessionRuntime | null;
   getLiveFocusSnapshot?: () => FocusSessionSnapshot | null;
+  checkFocusLockGate?: (action: 'ai-focus-control' | 'cli-focus-control') => {
+    allowed: boolean;
+    reason?: string;
+    mode?: 'off' | 'offscreen' | 'work-focus';
+  };
   now: () => string;
   createId: () => string;
 }
@@ -57,6 +65,11 @@ export interface DryRunPlannerInput {
   getNotesRoot?: () => Promise<string | null | undefined> | string | null | undefined;
   getSqliteDatabase?: () => Database.Database | null;
   getLiveFocusSnapshot?: () => FocusSessionSnapshot | null;
+  checkFocusLockGate?: (action: 'ai-focus-control' | 'cli-focus-control') => {
+    allowed: boolean;
+    reason?: string;
+    mode?: 'off' | 'offscreen' | 'work-focus';
+  };
   createToolBus?: (deps: DryRunToolBusDeps) => AgentToolBus;
   nowIso?: string;
   createId?: () => string;
@@ -759,6 +772,12 @@ const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
       focusRuntime: deps.focusRuntime ?? null,
       focusFloatingManager: null,
       getSnapshot: deps.getSnapshot,
+      checkFocusLockGate: deps.checkFocusLockGate,
+    }),
+    ...createSummaryTools({
+      getSnapshot: deps.getSnapshot,
+      summaryExportService: null,
+      now: deps.now,
     }),
     ...createSignatureTools({
       getSnapshot: deps.getSnapshot,
@@ -766,7 +785,9 @@ const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
     }),
   ];
 
-  return createAgentToolRegistry(tools);
+  return createAgentToolRegistry(
+    tools.map((tool) => wrapToolWithPermissionPolicy(tool, deps.getSnapshot)),
+  );
 };
 
 /**
@@ -798,6 +819,31 @@ export const runDryRunPreview = async (
   const sandboxWarnings: string[] = [];
   const needsNotesSandbox = input.toolName.startsWith('notes.');
   const isReadOnlyNotesTool = READ_ONLY_NOTES_TOOLS.has(input.toolName);
+  const localRecordsReadBlocked = isLocalRecordsReadBlocked(input.toolName, beforeDb.settings);
+  const notesWriteBlocked = isNotesWriteBlocked(input.toolName, beforeDb.settings);
+  if (needsNotesSandbox && (localRecordsReadBlocked || notesWriteBlocked)) {
+    const blockedMsg = notesWriteBlocked
+      ? '当前已在权限设置中开启「笔记只读」，预演已拦截该笔记写入操作。'
+      : '当前已在权限设置中关闭「读取本地记录」，预演已拦截该笔记读取操作。';
+    const blockedOutcome: AgentToolExecutionOutcome = {
+      kind: 'blocked',
+      code: 'permission_denied',
+      message: blockedMsg,
+      recoverable: true,
+    };
+    return {
+      ok: false,
+      riskLevel: classifyExternalRisk({
+        toolName: input.toolName,
+        args,
+        readOnly: isReadOnlyNotesTool,
+        targetCount: inferExternalTargetCount(args),
+      }),
+      outcome: blockedOutcome,
+      errorCode: 'permission_denied',
+      errorMessage: blockedMsg,
+    };
+  }
   let sandboxDbMutated = false;
   const mutatedSandboxKeys = new Set<keyof DBData>();
 
@@ -887,6 +933,7 @@ export const runDryRunPreview = async (
         sandboxFocusRuntime
           ? () => sandboxFocusRuntime!.getSnapshot()
           : input.getLiveFocusSnapshot,
+      checkFocusLockGate: input.checkFocusLockGate,
       now: () => nowIso,
       createId,
     };
@@ -1035,10 +1082,29 @@ export const runDryRunPreview = async (
       ]),
     ).sort();
 
-    const diffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...focusDiffs, ...notesDiff.diffs];
-    const baseSummary = formatDryRunSummary(outcome.summary, diffs.length);
+    const rawDiffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...focusDiffs, ...notesDiff.diffs];
+    const localRecordsReadDisabled = beforeDb.settings?.ai?.allowLocalRecordsRead === false;
+    const redactedAffectedPaths = localRecordsReadDisabled
+      ? notesDiff.affectedPaths.map((_filePath, index) => `[已受隐私策略隐藏:${index + 1}]`)
+      : notesDiff.affectedPaths;
+    const diffs = localRecordsReadDisabled
+      ? rawDiffs.map((diff, index) => ({
+          ...diff,
+          ...(diff.collection === 'notes' && diff.path !== undefined
+            ? {
+                path: `[已受隐私策略隐藏:${index + 1}]`,
+                target: `notes:[已受隐私策略隐藏:${index + 1}]`,
+              }
+            : {}),
+          ...(diff.before !== undefined ? { before: '[已受隐私策略隐藏]' } : {}),
+          ...(diff.after !== undefined ? { after: '[已受隐私策略隐藏]' } : {}),
+        }))
+      : rawDiffs;
+    const baseSummary = localRecordsReadDisabled
+      ? `${DRY_RUN_PREFIX}预计影响 ${affectedCollections.length > 0 ? affectedCollections.join('、') : '0'} 项集合（共 ${diffs.length} 处变更，详细内容受隐私策略隐藏）`
+      : formatDryRunSummary(outcome.summary, diffs.length);
     const summaryWithWarnings =
-      sandboxWarnings.length > 0
+      !localRecordsReadDisabled && sandboxWarnings.length > 0
         ? `${baseSummary}（沙箱提示：${sandboxWarnings.slice(0, 3).join('；')}${sandboxWarnings.length > 3 ? ` 等 ${sandboxWarnings.length} 条` : ''}）`
         : baseSummary;
     const dryRunSummary: DryRunDiffSummary = {
@@ -1047,10 +1113,10 @@ export const runDryRunPreview = async (
       riskLevel,
       willRequireLease: riskLevel === 'R1' || riskLevel === 'R2',
       affectedCollections,
-      affectedPaths: notesDiff.affectedPaths,
+      affectedPaths: redactedAffectedPaths,
       summary: summaryWithWarnings,
       diffs,
-      ...(sandboxWarnings.length > 0 ? { warnings: sandboxWarnings } : {}),
+      ...(!localRecordsReadDisabled && sandboxWarnings.length > 0 ? { warnings: sandboxWarnings } : {}),
     };
 
     return {

@@ -294,6 +294,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     draftContent,
     isLoading,
     saveState,
+    isExternalLeaseLocked,
     missingTarget,
     writeConflict,
     openFile,
@@ -2849,6 +2850,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         <div
           className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${(showMissingTargetBanner || showWriteConflictBanner) ? ' has-missing-target-banner' : ''}`}
           id="notes-center-stage"
+          data-external-lease-locked={isExternalLeaseLocked ? 'true' : undefined}
         >
           {activeFile ? (
             <>
@@ -2883,6 +2885,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     className="notes-head-title-input"
                     type="text"
                     value={editorTitle}
+                    readOnly={isExternalLeaseLocked}
                     placeholder="输入文档标题…"
                     onChange={(event) => setEditorTitle(event.target.value)}
                     onBlur={() => { void commitEditorTitle(); }}
@@ -3108,6 +3111,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                         className="notes-tag-input"
                         type="text"
                         value={tagInput}
+                        readOnly={isExternalLeaseLocked}
                         maxLength={14}
                         placeholder="回车添加标签"
                         aria-label="添加标签"

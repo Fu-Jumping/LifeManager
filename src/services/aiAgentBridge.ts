@@ -275,6 +275,29 @@ const mapToolTraceToChatTrace = (
     };
   });
 
+const extractExportArtifactBlocks = (
+  toolTrace: readonly AgentToolTraceItem[] | undefined,
+): AIChatBlock[] => {
+  if (!Array.isArray(toolTrace) || toolTrace.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const artifactBlocks: AIChatBlock[] = [];
+  for (const item of toolTrace) {
+    const artifact = item?.exportArtifact;
+    const artifactId = typeof artifact?.artifactId === 'string' ? artifact.artifactId.trim() : '';
+    if (item?.status !== 'succeeded' || !artifact || !artifactId || seen.has(artifactId)) {
+      continue;
+    }
+    seen.add(artifactId);
+    artifactBlocks.push({
+      kind: 'export-artifact',
+      artifact,
+    });
+  }
+  return artifactBlocks;
+};
+
 const buildChronologicalProcessBlocks = (
   result: AgentRunResult,
   toolCalls: readonly AIToolCallTrace[],
@@ -472,6 +495,10 @@ export const mapAgentRunResultToChatTurn = (
     )
   ) {
     blocks.push({ kind: 'text', text: replyText });
+  }
+  const exportArtifactBlocks = extractExportArtifactBlocks(result.toolTrace);
+  if (exportArtifactBlocks.length > 0) {
+    blocks.push(...exportArtifactBlocks);
   }
   if (clarification) {
     blocks.push({ kind: 'clarification', questions: [clarification.question] });

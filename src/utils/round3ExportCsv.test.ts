@@ -12,13 +12,13 @@ afterEach(() => {
 });
 
 describe('round3 Slice C: export, media URLs & sleep CSV hardening', () => {
-  it('X-06 & X-10: encodes parentheses, parses balanced Markdown images, and normalizes UNC/POSIX paths', () => {
+  it('X-06 & X-10 & RC-03: encodes parentheses, parses balanced Markdown images, and blocks UNC network paths', () => {
     const encoded = resolveLocalMediaDisplayUrl('C:\\pics\\cat (1).png');
     expect(encoded).toContain('%281%29');
 
-    const uncEncoded = resolveLocalMediaDisplayUrl('\\\\nas\\share\\photo (2).png');
-    expect(uncEncoded).toContain('lifemanager-file://__unc__/nas/share/photo%20%282%29.png');
-    expect(localMediaSourceToFilePath(uncEncoded)).toBe('//nas/share/photo (2).png');
+    expect(localMediaSourceToFilePath('\\\\nas\\share\\photo (2).png')).toBeNull();
+    expect(localMediaSourceToFilePath('lifemanager-file://__unc__/nas/share/photo%20%282%29.png')).toBeNull();
+    expect(localMediaSourceToFilePath('file://nas/share/photo%20(2).png')).toBeNull();
 
     const markdown = [
       '![a](https://example.com/a(1).png "title here")',

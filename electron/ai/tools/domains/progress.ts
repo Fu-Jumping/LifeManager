@@ -203,9 +203,8 @@ export const createProgressWriteTools = (
       const rawCurrentSnap = isTimeSnap
         ? (isDaySnap ? configSnap.currentCount || 0 : Math.round(task.timeSpent || 0))
         : Math.round(configSnap.currentCount || 0);
-      const currentBaseSnap = isDaySnap
-        ? clampDaysCount(Math.max(0, rawCurrentSnap), projectStartSnap, logicalToday)
-        : Math.max(0, rawCurrentSnap);
+      // LM-006: 不对已存按天进度执行破坏性 clampDaysCount 截断，避免换日时间调整或时钟回拨导致进度缩水。
+      const currentBaseSnap = Math.max(0, rawCurrentSnap);
       const rawNextSnap = mode === 'absolute' ? inputBaseSnap : currentBaseSnap + inputBaseSnap;
       if (!Number.isFinite(rawNextSnap) || rawNextSnap < 0 || rawNextSnap > MAX_SAFE_PROGRESS_VALUE) {
         return {
@@ -263,18 +262,14 @@ export const createProgressWriteTools = (
                 ? config.currentCount || 0
                 : Math.round(currentTask.timeSpent || 0)
               : Math.round(config.currentCount || 0);
-            const currentBase = isDayProgress
-              ? clampDaysCount(Math.max(0, rawCurrentBase), projectStartDate, draftLogicalToday)
-              : Math.max(0, rawCurrentBase);
+            const currentBase = Math.max(0, rawCurrentBase);
             const inputValueBase = isDayProgress
               ? value
               : isTime
                 ? toMinutes(value, config.unit)
                 : value;
             const rawNext = mode === 'absolute' ? inputValueBase : currentBase + inputValueBase;
-            const nextCount = isDayProgress
-              ? clampDaysCount(Math.max(0, Math.min(MAX_SAFE_PROGRESS_VALUE, rawNext)), projectStartDate, draftLogicalToday)
-              : Math.max(0, Math.min(MAX_SAFE_PROGRESS_VALUE, rawNext));
+            const nextCount = Math.max(0, Math.min(MAX_SAFE_PROGRESS_VALUE, rawNext));
             const delta = nextCount - currentBase;
 
             if (delta === 0) {

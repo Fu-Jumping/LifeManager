@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Clean dist-electron
+        run: node scripts/clean-dist-electron.mjs
+
       - name: Build TypeScript
         run: npx tsc -b
 
@@ -50,7 +53,7 @@ jobs:
       - name: Verify startup build (packaged)
         run: node scripts/verify-startup-build.mjs --require-unpacked
 
-  # ── macOS job: 构建 DMG，等 Windows Release 创建完再上传 ─────────────
+  # ── macOS job: 构建 DMG 与 ZIP，等 Windows Release 创建完再上传 ─────
   build-macos:
     name: Build macOS Release
     runs-on: macos-latest
@@ -72,6 +75,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Clean dist-electron
+        run: node scripts/clean-dist-electron.mjs
+
       - name: Build TypeScript
         run: npx tsc -b
 
@@ -87,10 +93,47 @@ jobs:
       - name: Verify startup build (pre-package)
         run: node scripts/verify-startup-build.mjs --skip-unpacked
 
-      - name: Build Electron app (macOS)
+      - name: Build Electron app (macOS with dual-mode signing)
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --mac --publish never
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$CSC_LINK" ]; then
+            echo "[macOS] Using Developer ID certificate signing"
+            SIGN_ARGS=""
+            if [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+              SIGN_ARGS="-c.mac.notarize=false"
+            fi
+          else
+            echo "[macOS] No CSC_LINK configured; using valid ad-hoc signature (identity=-, hardenedRuntime=false)"
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            SIGN_ARGS="-c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.gatekeeperAssess=false -c.mac.notarize=false"
+          fi
+          npx electron-builder --mac dmg zip --arm64 --x64 --publish never $SIGN_ARGS
+
+      - name: Verify macOS code signatures and native architectures
+        run: |
+          set -euo pipefail
+          FOUND=0
+          for app in release/*/mac*/*.app; do
+            [ -d "$app" ] || continue
+            FOUND=1
+            echo "=== Verifying $app ==="
+            codesign --verify --deep --strict --verbose=2 "$app"
+            for node_file in "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/darwin-*/*.node "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/*.node; do
+              [ -f "$node_file" ] || continue
+              echo "Native module: $node_file"
+              file "$node_file"
+              lipo -info "$node_file" || true
+            done
+          done
+          if [ "$FOUND" -eq 0 ]; then
+            echo "No macOS .app bundle found under release/*/mac*/*.app"
+            exit 1
+          fi
 
       - name: Verify startup build (packaged)
         run: node scripts/verify-startup-build.mjs --require-unpacked
@@ -107,8 +150,17 @@ jobs:
             echo "No macOS .dmg artifacts found in release/${VERSION}" >&2
             exit 1
           fi
+          ZIPS=("release/${VERSION}"/*.zip)
+          if [ "${#ZIPS[@]}" -eq 0 ]; then
+            echo "No macOS .zip artifacts found in release/${VERSION}" >&2
+            exit 1
+          fi
+          ASSETS+=("${ZIPS[@]}")
           ASSETS+=("release/${VERSION}"/*.blockmap)
           if [ -f "release/${VERSION}/latest-mac.yml" ]; then
             ASSETS+=("release/${VERSION}/latest-mac.yml")
+          fi
+          if [ -f "build/macOS-首次打开说明.txt" ]; then
+            ASSETS+=("build/macOS-首次打开说明.txt")
           fi
           gh release upload "v${VERSION}" "${ASSETS[@]}" --clobber

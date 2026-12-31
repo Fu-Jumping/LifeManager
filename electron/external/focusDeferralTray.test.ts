@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createFocusCommands } from '../../src/commands/focus';
 import type { AppRepository } from '../../src/repositories/appRepository';
@@ -222,9 +225,153 @@ describe('external focusDeferralTray', () => {
 
     const result = await tray.flushPendingFocusCompletions();
     expect(result.flushedCount).toBe(1);
+    expect(result.flushedItems).toHaveLength(1);
+    expect(result.flushedItems[0]?.focusLog.duration).toBe(10);
     expect(result.failedCount).toBe(1);
     expect(result.errors).toHaveLength(1);
     expect(tray.getPendingCount()).toBe(1);
     expect(tray.getPendingItems()[0]?.focusLog.duration).toBe(15);
+  });
+
+  it('LU-13: waitForPersistence loops until persistChain stabilizes, flush drains late arrivals, removed failing item is not quarantined, and quarantine is capped at 100 FIFO', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-tray-lu13-'));
+    try {
+      const persistPath = path.join(tmpDir, 'focus-tray.json');
+      const quarantinePath = `${persistPath}.quarantine.json`;
+
+      // 1. Flush drains an item enqueued while the final persistence write is finishing
+      let enqueuedLate = false;
+      const seenDurations: number[] = [];
+      const tray1Ref: { current?: ReturnType<typeof createFocusDeferralTray> } = {};
+      const tray1 = createFocusDeferralTray({
+        persistPath,
+        persistFocusSession: async (log) => {
+          seenDurations.push(log.duration);
+        },
+        onChange: (items) => {
+          if (!enqueuedLate && items.length === 0) {
+            enqueuedLate = true;
+            queueMicrotask(() => {
+              tray1Ref.current?.enqueueFocusCompletion({
+                date: '2026-12-18',
+                startTime: '10:00',
+                endTime: '10:05',
+                duration: 5,
+                tag: '补充',
+              });
+            });
+          }
+        },
+      });
+      tray1Ref.current = tray1;
+      tray1.enqueueFocusCompletion({
+        date: '2026-12-18',
+        startTime: '09:00',
+        endTime: '09:20',
+        duration: 20,
+        tag: '学习',
+      });
+      const flush1 = await tray1.flushPendingFocusCompletions();
+      expect(flush1.failedCount).toBe(0);
+      expect(flush1.flushedItems.map((i) => i.focusLog.duration)).toEqual([20, 5]);
+      expect(seenDurations).toEqual([20, 5]);
+      expect(tray1.getPendingCount()).toBe(0);
+      expect(await tray1.waitForPersistence?.()).toBe(true);
+
+      // 2. waitForPersistence waits for chained enqueues occurring while awaiting
+      const trayWait = createFocusDeferralTray({
+        persistPath,
+        persistFocusSession: async () => {},
+      });
+      trayWait.enqueueFocusCompletion({
+        date: '2026-12-18',
+        startTime: '11:00',
+        endTime: '11:10',
+        duration: 10,
+        tag: 'a',
+      });
+      const waitPromise = trayWait.waitForPersistence!();
+      trayWait.enqueueFocusCompletion({
+        date: '2026-12-18',
+        startTime: '11:10',
+        endTime: '11:25',
+        duration: 15,
+        tag: 'b',
+      });
+      expect(await waitPromise).toBe(true);
+      const savedAfterWait = JSON.parse(await fs.readFile(persistPath, 'utf8')) as Array<{
+        focusLog: { duration: number };
+      }>;
+      expect(savedAfterWait.map((x) => x.focusLog.duration)).toEqual([10, 15]);
+
+      // 3. Item removed mid-failure is neither re-counted nor quarantined
+      let releaseFail!: () => void;
+      const failStarted = new Promise<void>((resolve) => {
+        // placeholder replaced below
+        void resolve;
+      });
+      void failStarted;
+      const onQuarantined = vi.fn();
+      let signalStart!: () => void;
+      const startedPromise = new Promise<void>((resolve) => {
+        signalStart = resolve;
+      });
+      const trayRemove = createFocusDeferralTray({
+        maxRetriesPerItem: 1,
+        onItemQuarantined: onQuarantined,
+        persistFocusSession: async () => {
+          signalStart();
+          await new Promise<void>((resolve) => {
+            releaseFail = resolve;
+          });
+          throw new Error('removed mid-flight');
+        },
+      });
+      const removedItem = trayRemove.enqueueFocusCompletion({
+        date: '2026-12-18',
+        startTime: '12:00',
+        endTime: '12:15',
+        duration: 15,
+        tag: 'remove-me',
+      });
+      const removeFlush = trayRemove.flushPendingFocusCompletions();
+      await startedPromise;
+      trayRemove.removeDeferredItem?.(removedItem.id);
+      releaseFail();
+      const removeFlushRes = await removeFlush;
+      expect(removeFlushRes.failedCount).toBe(1);
+      expect(onQuarantined).not.toHaveBeenCalled();
+
+      // 4. Quarantine is capped at 100 entries FIFO
+      const trayCap = createFocusDeferralTray({
+        persistPath: path.join(tmpDir, 'cap-tray.json'),
+        maxRetriesPerItem: 1,
+        persistFocusSession: async () => {
+          throw new Error('permanent fail');
+        },
+      });
+      for (let i = 1; i <= 105; i += 1) {
+        trayCap.enqueueFocusCompletion(
+          {
+            date: '2026-12-18',
+            startTime: '08:00',
+            endTime: '08:01',
+            duration: i,
+            tag: `item-${i}`,
+          },
+          `summary-${i}`,
+        );
+      }
+      await trayCap.flushPendingFocusCompletions();
+      const quarantined = JSON.parse(await fs.readFile(`${path.join(tmpDir, 'cap-tray.json')}.quarantine.json`, 'utf8')) as Array<{
+        item: { focusLog: { duration: number } };
+      }>;
+      expect(quarantined).toHaveLength(100);
+      expect(quarantined[0]?.item.focusLog.duration).toBe(6);
+      expect(quarantined[99]?.item.focusLog.duration).toBe(105);
+      void quarantinePath;
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

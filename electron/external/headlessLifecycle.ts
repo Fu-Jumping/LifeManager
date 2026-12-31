@@ -91,9 +91,11 @@ export function createHeadlessBridgeLifecycle(
         return;
       }
       idleExitTriggered = true;
-      void Promise.resolve(deps.onIdleExit?.()).catch((error) => {
-        console.error('[HeadlessLifecycle] onIdleExit failed:', error);
-      });
+      void Promise.resolve()
+        .then(() => deps.onIdleExit?.())
+        .catch((error) => {
+          console.error('[HeadlessLifecycle] onIdleExit failed:', error);
+        });
     }, delayMs);
   };
 
@@ -117,20 +119,25 @@ export function createHeadlessBridgeLifecycle(
     }
 
     clearIdleTimer();
-    const pending = (async (): Promise<PromoteToGuiResult> => {
-      try {
-        await deps.onPromoteToGui?.();
+    let failed = false;
+    const pending = Promise.resolve()
+      .then(() => deps.onPromoteToGui?.())
+      .then((): PromoteToGuiResult => {
         mode = 'gui';
         return { promoted: true, mode: 'gui' };
-      } catch (error) {
-        if (!disposed && mode === 'headless' && !idleExitTriggered) {
+      })
+      .catch((error: unknown) => {
+        failed = true;
+        throw error;
+      })
+      .finally(() => {
+        if (promotingPromise === pending) {
+          promotingPromise = null;
+        }
+        if (failed && !disposed && mode === 'headless' && !idleExitTriggered) {
           scheduleIdleCheck(idleTimeoutMs);
         }
-        throw error;
-      } finally {
-        promotingPromise = null;
-      }
-    })();
+      });
 
     promotingPromise = pending;
     return pending;

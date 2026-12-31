@@ -47,8 +47,10 @@ import type {
   DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  ExportArtifactActionResult,
   ExternalAgentApproveDeferredWriteResult,
   ExternalAgentBatchOperationResult,
+  ExternalAgentClientConfigOptions,
   ExternalAgentRotateClientTokenResult,
   FocusFloatingElectronAPI,
   FocusLockOverlayElectronAPI,
@@ -67,6 +69,7 @@ import type {
   SaveManagedMediaBytesInput,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  SummaryExportInternalAPI,
   TempColorModeOverridePayload,
 } from '../src/types/electronApi';
 import type {
@@ -110,9 +113,14 @@ import type {
   BridgeClientPolicy,
   BridgeScope,
   DirtyRendererStateReport,
+  ExternalAgentDiagnosticsResult,
   ExternalAgentLeaseState,
   ExternalBridgeStatusSnapshot,
+  ExternalClientConfigTargetId,
+  ExternalClientDetectedTarget,
   ExternalClientId,
+  ExternalClientInstallPlan,
+  ExternalClientInstallResult,
   FocusDeferralItem,
   GeneratedClientConfigSnippet,
   McpToolDomainGroup,
@@ -124,35 +132,54 @@ const preloadSearchParams = new URLSearchParams(
   typeof window !== 'undefined' && window.location ? window.location.search : '',
 );
 const notesExportParams = preloadSearchParams.getAll('notes-export');
+const summaryExportParams = preloadSearchParams.getAll('summary-export');
 const focusFloatingParams = preloadSearchParams.getAll('focusFloating');
 const focusLockOverlayParams = preloadSearchParams.getAll('focusLockOverlay');
 const hasAnyAuxParam =
   notesExportParams.length > 0
+  || summaryExportParams.length > 0
   || focusFloatingParams.length > 0
   || focusLockOverlayParams.length > 0;
 const isNotesExportPreload =
   notesExportParams.length === 1
   && notesExportParams[0] === '1'
+  && summaryExportParams.length === 0
+  && focusFloatingParams.length === 0
+  && focusLockOverlayParams.length === 0;
+const isSummaryExportPreload =
+  summaryExportParams.length === 1
+  && summaryExportParams[0] === '1'
+  && notesExportParams.length === 0
   && focusFloatingParams.length === 0
   && focusLockOverlayParams.length === 0;
 const isFocusFloatingPreload =
   focusFloatingParams.length === 1
   && focusFloatingParams[0] === '1'
   && notesExportParams.length === 0
+  && summaryExportParams.length === 0
   && focusLockOverlayParams.length === 0;
 const isFocusLockOverlayPreload =
   focusLockOverlayParams.length === 1
   && focusLockOverlayParams[0] === '1'
   && notesExportParams.length === 0
+  && summaryExportParams.length === 0
   && focusFloatingParams.length === 0;
 const isTamperedAuxPreload =
-  hasAnyAuxParam && !isNotesExportPreload && !isFocusFloatingPreload && !isFocusLockOverlayPreload;
+  hasAnyAuxParam
+  && !isNotesExportPreload
+  && !isSummaryExportPreload
+  && !isFocusFloatingPreload
+  && !isFocusLockOverlayPreload;
 const isFocusDebugExposed =
-  (typeof process !== 'undefined'
-    && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
-      || Boolean(process.env?.VITEST)))
-  || (typeof window !== 'undefined'
-    && (window.location?.protocol === 'http:' || window.location?.protocol === 'https:'));
+  typeof process !== 'undefined'
+  && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
+    || Boolean(process.env?.VITEST)
+    || (typeof window !== 'undefined'
+      && (window.location?.protocol === 'http:' || window.location?.protocol === 'https:')
+      && (window.location?.hostname === 'localhost'
+        || window.location?.hostname === '127.0.0.1'
+        || window.location?.hostname === '[::1]')
+      && Boolean(process.env?.VITE_DEV_SERVER_URL)));
 
 if (isTamperedAuxPreload) {
   // 辅助窗口查询参数异常时拒绝暴露任何特权桥接接口。
@@ -170,6 +197,24 @@ if (isTamperedAuxPreload) {
   contextBridge.exposeInMainWorld('electronAPI', notesExportElectronAPI);
   contextBridge.exposeInMainWorld('notesAPI', notesExportNotesAPI);
   contextBridge.exposeInMainWorld('notesExportInternal', notesExportInternalAPI);
+} else if (isSummaryExportPreload) {
+  const summaryExportInternalAPI: SummaryExportInternalAPI = {
+    getJobPayload: (jobId: string) =>
+      ipcRenderer.invoke('summary-export:get-job-payload', jobId),
+    submitResult: (payload: {
+      jobId: string;
+      dataUrl: string;
+      width: number;
+      height: number;
+      thumbnailDataUrl?: string;
+    }) => ipcRenderer.send('summary-export:result', payload),
+    submitError: (payload: {
+      jobId: string;
+      errorCode: string;
+      errorMessage: string;
+    }) => ipcRenderer.send('summary-export:error', payload),
+  };
+  contextBridge.exposeInMainWorld('summaryExportInternal', summaryExportInternalAPI);
 } else if (isFocusLockOverlayPreload) {
   const overlayElectronAPI: FocusLockOverlayElectronAPI = {
     getStartupThemeSnapshot: (): StartupThemeSnapshot | null => {
@@ -459,6 +504,10 @@ const mainElectronAPI: ElectronAPI = {
   ),
   aiAgentUndo: (input: AgentUndoInput): Promise<AgentUndoResult> =>
     ipcRenderer.invoke('ai:agent-undo', input),
+  aiOpenExportArtifact: (artifactId: string): Promise<ExportArtifactActionResult> =>
+    ipcRenderer.invoke('ai:open-export-artifact', artifactId),
+  aiRevealExportArtifact: (artifactId: string): Promise<ExportArtifactActionResult> =>
+    ipcRenderer.invoke('ai:reveal-export-artifact', artifactId),
   aiMemoryGetSnapshot: (query?: MemorySnapshotQueryInput): Promise<AgentMemoryCenterSnapshot> =>
     ipcRenderer.invoke('ai:memory-snapshot', query),
   aiProfileUpsert: (req: ProfileFieldUpsertRequest): Promise<ProfileFieldMutationResult> =>
@@ -506,6 +555,7 @@ const mainElectronAPI: ElectronAPI = {
   saveManagedMediaBytes: (input: SaveManagedMediaBytesInput): Promise<SaveManagedMediaFileResult> =>
     ipcRenderer.invoke('media:save-managed-bytes', input),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),
+  validateExportDir: (dirPath: string) => ipcRenderer.invoke('dialog:validate-export-dir', dirPath),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
   toggleMaximize: () => ipcRenderer.send('window-control:toggle-maximize'),
@@ -653,15 +703,28 @@ const mainElectronAPI: ElectronAPI = {
     approve: boolean,
   ): Promise<ExternalAgentApproveDeferredWriteResult> =>
     ipcRenderer.invoke('external-agent:approve-deferred-write', approve),
-  externalAgentGenerateClientConfig: (options: {
-    clientId: ExternalClientId;
-    transport?: 'stdio' | 'http';
-    scopePreset?: BridgeScope;
-    group?: McpToolDomainGroup;
-    bridgeUrl?: string;
-    bearerToken?: string;
-  }): Promise<GeneratedClientConfigSnippet> =>
+  externalAgentGenerateClientConfig: (
+    options: ExternalAgentClientConfigOptions,
+  ): Promise<GeneratedClientConfigSnippet> =>
     ipcRenderer.invoke('external-agent:generate-client-config', options),
+  externalAgentDetectClients: (): Promise<ExternalClientDetectedTarget[]> =>
+    ipcRenderer.invoke('external-agent:detect-clients'),
+  externalAgentPreviewClientInstall: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ): Promise<ExternalClientInstallPlan> =>
+    ipcRenderer.invoke('external-agent:preview-client-install', targetId, options),
+  externalAgentInstallClientConfig: (
+    targetId: ExternalClientConfigTargetId,
+    options?: { scopePreset?: BridgeScope },
+  ): Promise<ExternalClientInstallResult> =>
+    ipcRenderer.invoke('external-agent:install-client-config', targetId, options),
+  externalAgentOpenClientConfigDir: (
+    targetId: ExternalClientConfigTargetId,
+  ): Promise<{ ok: boolean; path?: string; errorMessage?: string }> =>
+    ipcRenderer.invoke('external-agent:open-client-config-dir', targetId),
+  externalAgentRunDiagnostics: (): Promise<ExternalAgentDiagnosticsResult> =>
+    ipcRenderer.invoke('external-agent:run-diagnostics'),
   externalAgentListAuditBatches: (limit?: number): Promise<BatchUndoRecord[]> =>
     ipcRenderer.invoke('external-agent:list-audit-batches', limit),
   externalAgentUndoBatch: (
@@ -673,7 +736,7 @@ const mainElectronAPI: ElectronAPI = {
       : ipcRenderer.invoke('external-agent:undo-batch', batchId),
   externalAgentUpdateClientPolicy: (
     clientId: ExternalClientId,
-    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowExport' | 'allowedGroups'>>,
   ): Promise<BridgeClientPolicy> =>
     ipcRenderer.invoke('external-agent:update-client-policy', clientId, patch),
   externalAgentRevokeClientToken: (
@@ -682,7 +745,7 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('external-agent:revoke-client-token', clientIdOrTokenId),
   externalAgentRotateClientToken: (
     clientId: ExternalClientId,
-    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    options?: { scope?: BridgeScope; allowExport?: boolean; allowedGroups?: McpToolDomainGroup[] },
   ): Promise<ExternalAgentRotateClientTokenResult> =>
     ipcRenderer.invoke('external-agent:rotate-client-token', clientId, options),
   externalAgentFlushFocusTray: (): Promise<{
@@ -799,8 +862,8 @@ const mainNotesAPI: NotesAPI = {
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
   writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) =>
     ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
-  onChanged: (callback: () => void) => {
-    const listener = () => callback();
+  onChanged: (callback: (payload?: { forceReload?: boolean; reason?: string }) => void) => {
+    const listener = (_event: unknown, payload?: { forceReload?: boolean; reason?: string }) => callback(payload);
     ipcRenderer.on('notes:changed', listener);
     return () => ipcRenderer.removeListener('notes:changed', listener);
   },
@@ -826,8 +889,11 @@ const mainJournalLibraryAPI: JournalLibraryAPI = {
   getMeta: () => ipcRenderer.invoke('journal-library:get-meta'),
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) =>
     ipcRenderer.invoke('journal-library:update-meta', payload),
-  onChanged: (callback: () => void) => {
-    const listener = () => callback();
+  onChanged: (callback: (payload?: { forceReload?: boolean; reason?: string }) => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload?: { forceReload?: boolean; reason?: string },
+    ) => callback(payload);
     ipcRenderer.on('journal-library:changed', listener);
     return () => ipcRenderer.removeListener('journal-library:changed', listener);
   },

@@ -4,8 +4,16 @@ import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 
 import { updateDeviceSettings } from '../../commands/settings';
-import { buildDailySummaryExportData } from '../../utils/dailySummaryExport';
-import { resolveWeeklyReflectionExportSummary } from '../../utils/weeklyReflectionExport';
+import {
+  buildDailySummaryPayload,
+  buildMonthlySummaryPayload,
+  buildRangeSummaryPayload,
+  buildWeeklySummaryPayload,
+  type DailySummaryExportPayload,
+  type MonthlySummaryExportPayload,
+  type RangeSummaryExportPayload,
+  type WeeklySummaryExportPayload,
+} from '../../shared/summaryAggregation';
 import {
   buildExportHtml2CanvasOptions,
   captureElementToPngDataUrl,
@@ -14,51 +22,24 @@ import { waitForExportContainerReady } from '../../utils/exportRender';
 import { runExportWithDefaultPath } from '../../utils/defaultExportPathFlow';
 import { authorizeLocalMarkdownMedia, ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
-import {
-  getProjectTasksForMonthExport,
-  getProjectTasksForStats,
-  getWeeklyProjectCollections,
-} from '../../services/projectCollections';
-import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
-import {
-  calculateSleepTrendMetricsFromRecords,
-  dedupeSleepRecordsByDate,
-  dedupeWaterRecordsByDate,
-  hasMainNightSleepRecord,
-  isNapOnlySleepRecord,
-  resolveNetSleepDurationMinutes,
-} from '../../services/wellnessTrends';
+import { invalidateRawDbSnapshot } from '../../services/dbSnapshot';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
-import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
-import { isHabitDueOnDate } from '../../utils/habitSchedule';
-import { diffCalendarDaysUtc } from '../../utils/logicalDate';
-import {
-  computeTaskCompletionStats,
-  sumSafeNonNegative,
-  sumSafePositive,
-  toSafeFiniteNonNegative,
-  toSafePositiveNumber,
-} from '../../utils/numberSanitize';
+import { formatLogicalDate } from '../../utils/logicalDate';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import { useTheme, type ThemeMode } from '../../context/ThemeContext';
-import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
-import type { DBData, ProgressRecord } from '../../types';
+import type { DBData } from '../../types';
 import { DSButton } from '../../components/design-system';
 import { buildStatisticsExportFileName } from '../../shared/brand';
 import StatisticsScene from './StatisticsScene';
 import StatExportModal from './components/StatExportModal';
 import {
-  enumerateDatesInRange,
   resolveInitialStatisticsRange,
   resolveStatisticsRangeForType,
   type StatisticsDateRange,
 } from './statisticsRange';
-import { buildActiveHabitRecordMap, buildHabitRangeStats } from './statisticsMetrics';
 import {
-  buildCountProgressTrend,
   resolveStatisticsExportTarget,
-  type StatisticsExportTemplate,
-  type StatisticsRange,
   type StatisticsRangeType,
 } from './exportLogic';
 type DailySummaryExportComponentType = (typeof import('../../components/DailySummaryExport'))['default'];
@@ -66,11 +47,11 @@ type WeeklySummaryExportComponentType = (typeof import('../../components/WeeklyS
 type MonthlySummaryExportComponentType = (typeof import('../../components/MonthlySummaryExport'))['default'];
 type RangeSummaryExportComponentType = (typeof import('../../components/RangeSummaryExport'))['default'];
 
-type ExportRenderRequest = {
-  rangeType: StatisticsRangeType;
-  exportTemplate: StatisticsExportTemplate;
-  effectiveRange: StatisticsRange;
-};
+type ExportRenderRequest =
+  | { exportTemplate: 'daily'; payload: DailySummaryExportPayload }
+  | { exportTemplate: 'weekly'; payload: WeeklySummaryExportPayload }
+  | { exportTemplate: 'monthly'; payload: MonthlySummaryExportPayload }
+  | { exportTemplate: 'range'; payload: RangeSummaryExportPayload };
 
 const STATISTICS_DB_RELOAD_DEBOUNCE_MS = 250;
 
@@ -120,6 +101,9 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   const fetchSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const hasLoadedOnceRef = useRef(false);
+  const exportAbortControllerRef = useRef<AbortController | null>(null);
+  const exportConfirmDestroyRef = useRef<(() => void) | null>(null);
+  const exportLoadingCloseRef = useRef<(() => void) | null>(null);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const logicalToday = useLogicalToday(dayStartHour);
@@ -136,6 +120,12 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      exportAbortControllerRef.current?.abort();
+      exportAbortControllerRef.current = null;
+      exportConfirmDestroyRef.current?.();
+      exportConfirmDestroyRef.current = null;
+      exportLoadingCloseRef.current?.();
+      exportLoadingCloseRef.current = null;
     };
   }, []);
 
@@ -192,8 +182,8 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
     void fetchStatisticsData(() => cancelled);
 
     const handleDbUpdate = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: keyof DBData } | undefined;
-      if (detail?.key && !STATISTICS_RELEVANT_DB_KEYS.has(detail.key)) {
+      const detail = (event as CustomEvent<{ key?: keyof DBData | 'all'; value?: unknown }>).detail;
+      if (detail?.key && detail.key !== 'all' && !STATISTICS_RELEVANT_DB_KEYS.has(detail.key)) {
         return;
       }
       if (debounceTimer) {
@@ -293,7 +283,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       return;
     }
 
-    const exportTarget = resolveStatisticsExportTarget({
+    const initialTarget = resolveStatisticsExportTarget({
       rangeType,
       dateRange: {
         start: dateRange[0],
@@ -304,62 +294,128 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       dayStartHour,
     });
 
-    if (exportTarget.warningMessage) {
-      message.warning(exportTarget.warningMessage);
+    if (initialTarget.warningMessage) {
+      message.warning(initialTarget.warningMessage);
       setExportModalOpen(false);
       return;
     }
 
+    const abortController = new AbortController();
+    exportAbortControllerRef.current = abortController;
     exportingRef.current = true;
     setIsExporting(true);
-    let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    exportLoadingCloseRef.current = loadingClose;
+
+    const closeLoadingToast = () => {
+      exportLoadingCloseRef.current?.();
+      exportLoadingCloseRef.current = null;
+    };
 
     try {
+      // XV-01：导出前强刷主进程权威 DB 快照，绕过 250ms 防抖与缓存窗口
+      invalidateRawDbSnapshot();
+      const freshRawDb = await getDB();
+      if (!mountedRef.current || abortController.signal.aborted) {
+        return;
+      }
+
+      const freshDb: DBData = {
+        ...freshRawDb,
+        dailyStats: resolveDailyStatsForDisplay(freshRawDb.dailyStats, freshRawDb.focusLogs || []),
+      };
+      fetchSeqRef.current += 1;
+      setData(freshDb);
+
+      const freshStartOfWeek = (freshDb.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+      const freshDayStartHour = freshDb.settings?.schedule?.dayStartHour ?? 0;
+      const freshLogicalToday =
+        freshDayStartHour === dayStartHour
+          ? logicalToday
+          : formatLogicalDate(undefined, freshDayStartHour);
+      const exportTarget = resolveStatisticsExportTarget({
+        rangeType,
+        dateRange: {
+          start: dateRange[0],
+          end: dateRange[1],
+        },
+        now: dayjs(),
+        startOfWeek: freshStartOfWeek,
+        dayStartHour: freshDayStartHour,
+      });
+
+      if (exportTarget.warningMessage) {
+        message.warning(exportTarget.warningMessage);
+        return;
+      }
+
+      const startStr = exportTarget.effectiveRange.start.format('YYYY-MM-DD');
+      const endStr = exportTarget.effectiveRange.end.format('YYYY-MM-DD');
+      let renderRequest: ExportRenderRequest;
+
       if (exportTarget.exportTemplate === 'daily') {
-        const exportDate = exportTarget.effectiveRange.start.format('YYYY-MM-DD');
-        const activeMealImages = (data.dietRecords ?? [])
-          .filter((record) => !record.deletedAt && record.date === exportDate && record.image?.trim())
+        const dailyPayload = buildDailySummaryPayload(freshDb, startStr, {
+          dayStartHour: freshDayStartHour,
+          startOfWeek: freshStartOfWeek,
+        });
+        renderRequest = { exportTemplate: 'daily', payload: dailyPayload };
+        const activeMealImages = dailyPayload.dietRecords
+          .filter((record) => record.image?.trim())
           .map((record) => record.image!.trim());
         await Promise.all([
-          authorizeLocalMarkdownMedia(
-            buildDailySummaryExportData(data, exportDate, dayStartHour).journal,
-          ),
+          authorizeLocalMarkdownMedia(dailyPayload.journal).catch(() => undefined),
           activeMealImages.length > 0
             ? ensureLocalMediaAuthorized(activeMealImages).catch(() => undefined)
             : Promise.resolve(),
         ]);
       } else if (exportTarget.exportTemplate === 'weekly') {
-        const startStr = exportTarget.effectiveRange.start.format('YYYY-MM-DD');
-        const endStr = exportTarget.effectiveRange.end.format('YYYY-MM-DD');
-        const matchingWeeklyReview = (data.weeklyReviews || []).find(
-          (review) => !review.deletedAt && review.startDate === startStr && review.endDate === endStr,
-        );
+        const weeklyPayload = buildWeeklySummaryPayload(freshDb, startStr, endStr, {
+          dayStartHour: freshDayStartHour,
+          startOfWeek: freshStartOfWeek,
+          logicalToday: freshLogicalToday,
+        });
+        renderRequest = { exportTemplate: 'weekly', payload: weeklyPayload };
         await authorizeLocalMarkdownMedia(
-          `${matchingWeeklyReview?.content || ''}\n${matchingWeeklyReview?.nextWeekPlan || ''}`,
-        );
+          `${weeklyPayload.reviewContent}\n${weeklyPayload.nextWeekPlan}`,
+        ).catch(() => undefined);
+      } else if (exportTarget.exportTemplate === 'monthly') {
+        renderRequest = {
+          exportTemplate: 'monthly',
+          payload: buildMonthlySummaryPayload(freshDb, startStr, endStr, {
+            dayStartHour: freshDayStartHour,
+            startOfWeek: freshStartOfWeek,
+            logicalToday: freshLogicalToday,
+          }),
+        };
+      } else {
+        renderRequest = {
+          exportTemplate: 'range',
+          payload: buildRangeSummaryPayload(freshDb, startStr, endStr, {
+            dayStartHour: freshDayStartHour,
+            startOfWeek: freshStartOfWeek,
+            logicalToday: freshLogicalToday,
+          }),
+        };
       }
 
-      if (!mountedRef.current) {
+      if (!mountedRef.current || abortController.signal.aborted) {
         return;
       }
 
       const exportFileName = buildStatisticsExportFileName(rangeType, exportTarget.fileNameToken);
-      const exportElement = await ensureExportTargetReady({
-        rangeType,
-        exportTemplate: exportTarget.exportTemplate,
-        effectiveRange: exportTarget.effectiveRange,
-      });
-      if (!mountedRef.current || !exportElement) {
+      const exportElement = await ensureExportTargetReady(renderRequest);
+      if (!exportElement || !mountedRef.current || abortController.signal.aborted) {
         return;
       }
+
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
-      loadingClose?.();
-      loadingClose = null;
-      if (!mountedRef.current) {
+      if (!mountedRef.current || abortController.signal.aborted) {
         return;
       }
+
+      closeLoadingToast();
       flushSync(() => {
         setActiveExportRequest(null);
       });
@@ -369,7 +425,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         && (
           window.electronAPI?.selectDirectory
           || window.electronAPI?.selectMedia
-          || data?.settings?.general?.exportPath?.trim()
+          || freshDb.settings?.general?.exportPath?.trim()
         )
       ) {
         const persistExportPath = async (dir: string) => {
@@ -382,8 +438,13 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         };
 
         await runExportWithDefaultPath({
-          exportPath: data?.settings?.general?.exportPath,
+          exportPath: freshDb.settings?.general?.exportPath,
           awaitConfirm: true,
+          abortSignal: abortController.signal,
+          isCancelled: () => !mountedRef.current || abortController.signal.aborted,
+          onConfirmRef: (destroy) => {
+            exportConfirmDestroyRef.current = destroy;
+          },
           confirm: (config) => modal.confirm(config),
           selectFolder: () => (
             window.electronAPI?.selectDirectory
@@ -395,6 +456,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
           persistExportPath,
           saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
           notify: (type, msg) => {
+            if (!mountedRef.current || abortController.signal.aborted) return;
             if (type === 'success') message.success(msg);
             if (type === 'error') message.error(msg);
             if (type === 'info') message.info(msg);
@@ -403,6 +465,9 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
           fileName: exportFileName,
         });
       } else {
+        if (!mountedRef.current || abortController.signal.aborted) {
+          return;
+        }
         const link = document.createElement('a');
         link.download = exportFileName;
         link.href = url;
@@ -410,6 +475,9 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         message.success('导出成功');
       }
     } catch (error) {
+      if (!mountedRef.current || abortController.signal.aborted) {
+        return;
+      }
       const errorName = error !== null && typeof error === 'object' && 'name' in error
         ? (error as { name?: unknown }).name
         : undefined;
@@ -418,13 +486,20 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       }
       console.error(error);
       if (errorName === 'ExportTooLargeError') {
-        message.error(error instanceof Error && error.message ? error.message : '导出失败');
+        message.error(
+          error instanceof Error && error.message
+            ? error.message
+            : '导出内容过长，请精简内容或分段导出后重试',
+        );
       } else {
-        message.error('导出失败');
+        message.error(toAppUserFriendlyError(error, '导出失败，请稍后重试'));
       }
     } finally {
-      loadingClose?.();
-      loadingClose = null;
+      closeLoadingToast();
+      exportConfirmDestroyRef.current = null;
+      if (exportAbortControllerRef.current === abortController) {
+        exportAbortControllerRef.current = null;
+      }
       exportingRef.current = false;
       if (mountedRef.current) {
         setIsExporting(false);
@@ -434,7 +509,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         setExportModalOpen(false);
       }
     }
-  }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
+  }, [data, dateRange, dayStartHour, ensureExportTargetReady, logicalToday, message, modal, rangeType, startOfWeek]);
 
   if (loading) {
     return (
@@ -515,7 +590,6 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       />
       <HiddenExportArea
         activeExportRequest={activeExportRequest}
-        data={data}
         exportRef={exportRef}
         dailySummaryExportComponent={dailySummaryExportComponentRef.current}
         weeklySummaryExportComponent={weeklySummaryExportComponentRef.current}
@@ -523,9 +597,6 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         rangeSummaryExportComponent={rangeSummaryExportComponentRef.current}
         theme={currentTheme}
         colorMode={resolvedColorMode}
-        startOfWeek={startOfWeek}
-        dayStartHour={dayStartHour}
-        logicalToday={logicalToday}
       />
     </>
   );
@@ -533,7 +604,6 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
 const HiddenExportArea: React.FC<{
   activeExportRequest: ExportRenderRequest | null;
-  data: DBData;
   exportRef: React.RefObject<HTMLDivElement | null>;
   dailySummaryExportComponent: DailySummaryExportComponentType | null;
   weeklySummaryExportComponent: WeeklySummaryExportComponentType | null;
@@ -541,12 +611,8 @@ const HiddenExportArea: React.FC<{
   rangeSummaryExportComponent: RangeSummaryExportComponentType | null;
   theme: ThemeMode;
   colorMode: 'light' | 'dark';
-  startOfWeek: 0 | 1;
-  dayStartHour: number;
-  logicalToday: string;
 }> = ({
   activeExportRequest,
-  data,
   exportRef,
   dailySummaryExportComponent,
   weeklySummaryExportComponent,
@@ -554,367 +620,83 @@ const HiddenExportArea: React.FC<{
   rangeSummaryExportComponent,
   theme,
   colorMode,
-  startOfWeek,
-  dayStartHour,
-  logicalToday,
 }) => {
   if (!activeExportRequest) {
     return null;
   }
 
-  const start = activeExportRequest.effectiveRange.start;
-  const end = activeExportRequest.effectiveRange.end;
-  const targetRangeType = activeExportRequest.rangeType;
-
-  const getExportProps = (
-    rangeStart: dayjs.Dayjs,
-    rangeEnd: dayjs.Dayjs,
-    targetType: StatisticsRangeType,
-  ) => {
-    const startStr = rangeStart.format('YYYY-MM-DD');
-    const endStr = rangeEnd.format('YYYY-MM-DD');
-    const effectiveEndStr = endStr > logicalToday ? logicalToday : endStr;
-    const hasElapsedDates = effectiveEndStr >= startStr;
-    const logs = hasElapsedDates
-      ? (data.focusLogs || []).filter((log) => (
-          log.date >= startStr
-          && log.date <= effectiveEndStr
-          && isActiveFocusLog(log)
-          && toSafePositiveNumber(log.duration) > 0
-        ))
-      : [];
-    const focusTime = sumSafePositive(logs.map((cur) => cur.duration));
-    const elapsedDiff = hasElapsedDates ? diffCalendarDaysUtc(startStr, effectiveEndStr) : null;
-    const elapsedDaysCount = !hasElapsedDates
-      ? 0
-      : Math.max(1, (elapsedDiff ?? dayjs(effectiveEndStr).startOf('day').diff(rangeStart.startOf('day'), 'day')) + 1);
-    const avgFocus = elapsedDaysCount > 0 ? Math.round(focusTime / elapsedDaysCount) : 0;
-    const taskSummary = buildNonProjectTaskRangeSummary(data, {
-      startDate: startStr,
-      endDate: effectiveEndStr,
-      startOfWeek: (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1,
-    });
-    const computedTaskStats = computeTaskCompletionStats(taskSummary);
-    const activeTaskTotal = computedTaskStats.activeTotal;
-    const completionRate = computedTaskStats.completionRate;
-
-    const elapsedDates = !hasElapsedDates
-      ? []
-      : enumerateDatesInRange([rangeStart.startOf('day'), dayjs(effectiveEndStr).startOf('day')]);
-    const habitRangeStats = buildHabitRangeStats(
-      data.habits || [],
-      data.habitRecords || [],
-      elapsedDates,
-      dayStartHour,
-    );
-    const focusMinutesByDate = new Map<string, number>();
-    const focusMinutesByTaskAndDate = new Map<string, Map<string, number>>();
-    logs.forEach((log) => {
-      const duration = toSafePositiveNumber(log.duration);
-      if (duration <= 0) return;
-      focusMinutesByDate.set(log.date, (focusMinutesByDate.get(log.date) ?? 0) + duration);
-      if (log.taskId) {
-        let byDate = focusMinutesByTaskAndDate.get(log.taskId);
-        if (!byDate) {
-          byDate = new Map<string, number>();
-          focusMinutesByTaskAndDate.set(log.taskId, byDate);
-        }
-        byDate.set(log.date, (byDate.get(log.date) ?? 0) + duration);
-      }
-    });
-    const dailyFocus: Array<{ date: string; value: number; label: string }> = [];
-    let current = rangeStart.clone();
-    while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
-      const currentDateStr = current.format('YYYY-MM-DD');
-      dailyFocus.push({
-        date: currentDateStr,
-        value: currentDateStr <= effectiveEndStr ? (focusMinutesByDate.get(currentDateStr) ?? 0) : 0,
-        label: targetType === 'week' ? current.format('dddd') : currentDateStr,
-      });
-      current = current.add(1, 'day');
-    }
-
-    const activeHabitById = new Map((data.habits || []).filter(isActiveHabit).map((habit) => [habit.id, habit]));
-    const activeHabitRecordsForRange = hasElapsedDates
-      ? (data.habitRecords || []).filter(
-          (record) => isActiveHabitRecord(record) && record.date >= startStr && record.date <= effectiveEndStr,
-        )
-      : [];
-    const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecordsForRange);
-    const habitStats = habitRangeStats.perHabit
-      .map((stat) => {
-        const habit = activeHabitById.get(stat.habitId)!;
-        return {
-          id: habit.id,
-          title: habit.title,
-          completedDays: stat.completedDays,
-          dueDays: stat.dueDays,
-          goal: habit.goal,
-          unit: habit.unit,
-          color: habit.color,
-          // LM-023: 导出长图按应打卡天数 dueDays 计算达成率，避免把非每日习惯或新建习惯除成区间总天数
-          totalDays: stat.dueDays,
-          dailyChecks: dailyFocus.map((day) => {
-            if (day.date > effectiveEndStr) {
-              return false;
-            }
-            const recordKey = `${habit.id}\u0000${day.date}`;
-            return (
-              isHabitDueOnDate(habit, day.date, dayStartHour, {
-                respectCreatedAt: true,
-                hasRecord: activeHabitRecordMap.has(recordKey),
-              })
-              && Boolean(activeHabitRecordMap.get(recordKey)?.completed)
-            );
-          }),
-        };
-      })
-      .sort((a, b) => b.completedDays - a.completedDays);
-    const dedupedSleepRecords = hasElapsedDates
-      ? dedupeSleepRecordsByDate(
-          (data.sleepRecords || []).filter(
-            (record) => record.date >= startStr && record.date <= effectiveEndStr && isActiveSyncEntity(record),
-          ),
-        )
-      : [];
-    const nightSleepRecords = dedupedSleepRecords.filter(
-      (record) => !isNapOnlySleepRecord(record) && hasMainNightSleepRecord(record) && resolveNetSleepDurationMinutes(record) > 0,
-    );
-    const nightSleepMetrics = calculateSleepTrendMetricsFromRecords(nightSleepRecords);
-    const avgSleepDuration = nightSleepMetrics.averageDurationMinutes !== null
-      ? Math.round(nightSleepMetrics.averageDurationMinutes)
-      : 0;
-    const avgSleepQuality = nightSleepMetrics.averageQuality ?? 0;
-
-    let sleepInfluence: {
-      positive: Array<{ name: string; impact: number }>;
-      negative: Array<{ name: string; impact: number }>;
-    } | undefined;
-
-    if (nightSleepRecords.length >= 5) {
-      const factorStats: Record<string, { totalQuality: number; count: number }> = {};
-      nightSleepRecords.forEach((record) => {
-        if (!Number.isFinite(record.quality) || record.quality < 1 || record.quality > 5) return;
-        new Set(record.tags || []).forEach((tag) => {
-          factorStats[tag] = factorStats[tag] || { totalQuality: 0, count: 0 };
-          factorStats[tag].totalQuality += record.quality;
-          factorStats[tag].count += 1;
-        });
-      });
-
-      const factors = SLEEP_FACTOR_META.map((factor) => {
-        const stat = factorStats[factor.id];
-        if (!stat || stat.count < 2) return null;
-        const average = stat.totalQuality / stat.count;
-        const impact = avgSleepQuality > 0 ? ((average - avgSleepQuality) / avgSleepQuality) * 100 : 0;
-        return {
-          name: factor.label,
-          impact: Number(impact),
-        };
-      })
-        .filter((factor): factor is { name: string; impact: number } => factor !== null)
-        .sort((a, b) => a.impact - b.impact);
-
-      sleepInfluence = {
-        positive: factors.filter((factor) => factor.impact > 0).sort((a, b) => b.impact - a.impact).slice(0, 3),
-        negative: factors.filter((factor) => factor.impact < 0).sort((a, b) => a.impact - b.impact).slice(0, 3),
-      };
-    }
-
-    const progressRecordsByTaskId = new Map<string, ProgressRecord[]>();
-    if (hasElapsedDates) {
-      (data.progressRecords || []).forEach((record) => {
-        if (
-          record.deletedAt
-          || !Number.isFinite(record.delta)
-          || record.date < startStr
-          || record.date > effectiveEndStr
-        ) {
-          return;
-        }
-        const list = progressRecordsByTaskId.get(record.taskId);
-        if (list) {
-          list.push(record);
-        } else {
-          progressRecordsByTaskId.set(record.taskId, [record]);
-        }
-      });
-    }
-
-    const progressTasks = (targetType === 'month'
-      ? getProjectTasksForMonthExport(data.tasks || [])
-      : targetType === 'year' || targetType === 'custom'
-        ? getProjectTasksForStats(data.tasks || [])
-        : getWeeklyProjectCollections(data.tasks || [], startStr, endStr, dayStartHour))
-      .map((task) => {
-        const isDayProgress = task.progressConfig?.unit === '天';
-        const useFocusLogs = task.progressConfig?.type === 'time' && !isDayProgress;
-
-        if (!useFocusLogs) {
-          const trend = buildCountProgressTrend({
-            taskId: task.id,
-            rangeStart,
-            rangeEnd,
-            records: progressRecordsByTaskId.get(task.id) ?? [],
-            unitType: isDayProgress ? 'day' : 'count',
-            effectiveEndStr,
-          });
-          return { ...task, trend };
-        }
-
-        const taskFocusByDate = focusMinutesByTaskAndDate.get(task.id);
-        const manualMinutesByDate = new Map<string, number>();
-        (progressRecordsByTaskId.get(task.id) ?? []).forEach((record) => {
-          if (record.unitType !== 'minute' || record.source === 'focus') {
-            return;
-          }
-          manualMinutesByDate.set(
-            record.date,
-            (manualMinutesByDate.get(record.date) ?? 0) + record.delta,
-          );
-        });
-        const trend = dailyFocus.map((day) => {
-          if (day.date > effectiveEndStr) return 0;
-          const focusMin = taskFocusByDate?.get(day.date) ?? 0;
-          const manualMin = manualMinutesByDate.get(day.date) ?? 0;
-          return Math.max(0, focusMin + manualMin);
-        });
-        return { ...task, trend };
-      });
-
-    const tagMap: Record<string, number> = {};
-    logs.forEach((log) => {
-      const tag = log.tag?.trim() || '无标签';
-      tagMap[tag] = (tagMap[tag] || 0) + toSafePositiveNumber(log.duration);
-    });
-    const tagDistribution = Object.entries(tagMap)
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value);
-
-    const relevantMeals = hasElapsedDates
-      ? (data.dietRecords || []).filter(
-          (record) => record.date >= startStr && record.date <= effectiveEndStr && isActiveSyncEntity(record),
-        )
-      : [];
-    const relevantWater = hasElapsedDates
-      ? dedupeWaterRecordsByDate(
-          (data.waterRecords || []).filter(
-            (record) => record.date >= startStr && record.date <= effectiveEndStr && isActiveSyncEntity(record),
-          ),
-        )
-      : [];
-    const totalWater = sumSafeNonNegative(relevantWater.map((cur) => cur.amount));
-    const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
-    const totalCost = Math.round(
-      relevantMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100,
-    ) / 100;
-    const validBaseMeals = relevantMeals.filter((record) => (
-      record.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag))
-    ));
-    const takeoutCount = validBaseMeals.filter((record) => record.tags?.includes('takeout')).length;
-    const takeoutRate = validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0;
-
-    const matchingWeeklyReview = (data.weeklyReviews || []).find(
-      (review) => !review.deletedAt && review.startDate === startStr && review.endDate === endStr,
-    );
-
-    const sleepStats = nightSleepRecords.length > 0
-      ? {
-          avgDuration: avgSleepDuration,
-          avgQuality: avgSleepQuality,
-          totalRecords: nightSleepRecords.length,
-          influence: sleepInfluence,
-        }
-      : undefined;
-
-    return {
-      startDate: startStr,
-      endDate: endStr,
-      dayStartHour,
-      stats: {
-        totalFocus: focusTime,
-        avgFocus,
-        completionRate: `${completionRate}%`,
-        completionDetail: `${computedTaskStats.completed}/${activeTaskTotal} 项`,
-        elapsedDays: elapsedDaysCount,
-      },
-      dailyFocus,
-      tagDistribution,
-      habits: habitStats,
-      sleepStats,
-      dietStats: {
-        totalWater,
-        avgWater,
-        totalMeals: relevantMeals.length,
-        totalCost,
-        takeoutRate,
-      },
-      progressTasks,
-      reviewContent: matchingWeeklyReview?.content || '',
-      nextWeekPlan: matchingWeeklyReview?.nextWeekPlan || '',
-      theme,
-      colorMode,
-      startOfWeek,
-      username: data.settings?.general?.username || '用户',
-    };
-  };
-
   const renderExportContent = () => {
-    if (targetRangeType === 'today') {
+    if (activeExportRequest.exportTemplate === 'daily') {
       if (!dailySummaryExportComponent) {
         return null;
       }
-
       const DailySummaryExportComponent = dailySummaryExportComponent;
-      const todayStr = start.format('YYYY-MM-DD');
-      const resolvedDayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
-      const exportData = buildDailySummaryExportData(data, todayStr, resolvedDayStartHour);
-
+      const { mediaPaths: _mediaPaths, ...dailyExportProps } = activeExportRequest.payload;
       return (
         <DailySummaryExportComponent
-          {...exportData}
-          dayStartHour={resolvedDayStartHour}
+          {...dailyExportProps}
           theme={theme}
           colorMode={colorMode}
         />
       );
     }
 
-    const exportProps = getExportProps(start, end, targetRangeType);
-
     if (activeExportRequest.exportTemplate === 'monthly') {
       if (!monthlySummaryExportComponent) {
         return null;
       }
-
       const MonthlySummaryExportComponent = monthlySummaryExportComponent;
-      return <MonthlySummaryExportComponent {...exportProps} logicalToday={logicalToday} />;
+      const {
+        effectiveEndDate: _effectiveEndDate,
+        activeProjectCount: _activeProjectCount,
+        ...monthlyExportProps
+      } = activeExportRequest.payload;
+      return (
+        <MonthlySummaryExportComponent
+          {...monthlyExportProps}
+          theme={theme}
+          colorMode={colorMode}
+        />
+      );
     }
 
     if (activeExportRequest.exportTemplate === 'range') {
       if (!rangeSummaryExportComponent) {
         return null;
       }
-
       const RangeSummaryExportComponent = rangeSummaryExportComponent;
-      return <RangeSummaryExportComponent {...exportProps} logicalToday={logicalToday} />;
+      const {
+        effectiveEndDate: _effectiveEndDate,
+        activeProjectCount: _activeProjectCount,
+        rangeTruncated: _rangeTruncated,
+        aggregationGranularity: _aggregationGranularity,
+        rangeWarning: _rangeWarning,
+        ...rangeExportProps
+      } = activeExportRequest.payload;
+      return (
+        <RangeSummaryExportComponent
+          {...rangeExportProps}
+          theme={theme}
+          colorMode={colorMode}
+        />
+      );
     }
 
     if (!weeklySummaryExportComponent) {
       return null;
     }
-
     const WeeklySummaryExportComponent = weeklySummaryExportComponent;
-    const aiReflection = resolveWeeklyReflectionExportSummary(
-      data.reflectionLetters,
-      start.format('YYYY-MM-DD'),
-      end.format('YYYY-MM-DD'),
-    );
+    const {
+      mediaPaths: _mediaPaths,
+      effectiveEndDate: _effectiveEndDate,
+      activeProjectCount: _activeProjectCount,
+      ...weeklyExportProps
+    } = activeExportRequest.payload;
     return (
       <WeeklySummaryExportComponent
-        {...exportProps}
-        aiReflection={aiReflection}
-        logicalToday={logicalToday}
+        {...weeklyExportProps}
+        theme={theme}
+        colorMode={colorMode}
       />
     );
   };

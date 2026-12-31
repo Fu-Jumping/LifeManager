@@ -147,9 +147,12 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   const modalJournalValue = modalTargetDate === currentDate
     ? model.journal.value
     : (data.journals[modalTargetDate]?.lifeLog ?? '');
-  const modalJournalChars = modalTargetDate === currentDate
-    ? model.journal.chars
-    : countMarkdownVisibleChars(modalJournalValue);
+  const modalJournalChars = useMemo(
+    () => (modalTargetDate === currentDate
+      ? model.journal.chars
+      : countMarkdownVisibleChars(modalJournalValue)),
+    [currentDate, modalJournalValue, modalTargetDate, model.journal.chars],
+  );
 
   const habitsRef = useRef(model.habits);
   habitsRef.current = model.habits;

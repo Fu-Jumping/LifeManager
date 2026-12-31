@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -19,7 +19,8 @@ import {
   parseBridgeDiscoveryRecord,
   removeBridgeDiscoveryFile,
 } from './discovery';
-import { classifyExternalRisk } from './riskEngine';
+import { READ_ONLY_EXACT_TOOLS } from '../ai/tools/riskPolicy';
+import { classifyExternalToolAccess } from './riskEngine';
 import { isMcpBatchMetaToolName, resolveInternalToolName } from './toolNaming';
 
 const DEFAULT_READY_TIMEOUT_MS = 25_000;
@@ -143,7 +144,9 @@ const isSafeToReplayJsonRpcItem = (item: unknown): boolean => {
     if (!rawName || isMcpBatchMetaToolName(rawName)) {
       return false;
     }
-    return classifyExternalRisk({ toolName: resolveInternalToolName(rawName), args }) === 'R0';
+    const resolvedName = resolveInternalToolName(rawName, READ_ONLY_EXACT_TOOLS);
+    const access = classifyExternalToolAccess({ toolName: resolvedName, args });
+    return access.riskLevel === 'R0' && !access.requiresExportScope;
   }
   return false;
 };
@@ -216,6 +219,7 @@ export interface McpStdioProxyOptions extends BridgeConnectionOptions {
   group?: McpToolDomainGroup;
   clientId?: ExternalClientId | string;
   scope?: BridgeScope;
+  allowExport?: boolean;
   inputStream?: NodeJS.ReadableStream;
   outputStream?: NodeJS.WritableStream;
   errorStream?: NodeJS.WritableStream;
@@ -560,7 +564,7 @@ const resolveElectronExecutable = (
   }
 
   throw new Error(
-    `无法定位 LifeManager Electron 可执行程序（项目根目录：${projectRoot}）。请先启动 LifeManager 桌面端，或设置 LM_ELECTRON_PATH 环境变量。`,
+    `无法定位青竹桌面端可执行程序（项目根目录：${projectRoot}）。请先启动青竹桌面端，或设置 LM_ELECTRON_PATH 环境变量。`,
   );
 };
 
@@ -696,7 +700,7 @@ export const ensureBridgeOnline = async (
     }
     if (existingStatus === 'alive_busy') {
       throw new Error(
-        `LifeManager 桌面端进程（PID ${existing.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
+        `青竹桌面端进程（PID ${existing.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
       );
     }
     removeBridgeDiscoveryFile(discoveryPath, existing.pid);
@@ -708,7 +712,7 @@ export const ensureBridgeOnline = async (
   if (activeCooldown && activeCooldown.cooldownUntil > Date.now()) {
     const remainingSec = Math.max(1, Math.ceil((activeCooldown.cooldownUntil - Date.now()) / 1000));
     throw new Error(
-      `LifeManager 后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${activeCooldown.reason}`,
+      `青竹后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${activeCooldown.reason}`,
     );
   }
 
@@ -732,7 +736,7 @@ export const ensureBridgeOnline = async (
       const cooldownNow = await readCooldown(cooldownPath);
       if (cooldownNow && cooldownNow.cooldownUntil > Date.now()) {
         throw new Error(
-          `LifeManager 后台桥接冷启动处于冷却期，等待并发启动失败：${cooldownNow.reason}`,
+          `青竹后台桥接冷启动处于冷却期，等待并发启动失败：${cooldownNow.reason}`,
         );
       }
       // 并发等待期间若锁已消失或已过期，主动接管拉起，避免干等到超时
@@ -748,7 +752,7 @@ export const ensureBridgeOnline = async (
     }
     if (!lockResult.acquired) {
       throw new Error(
-        `等待并发启动 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
+        `等待并发启动青竹后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
       );
     }
   }
@@ -769,7 +773,7 @@ export const ensureBridgeOnline = async (
       }
       if (recheckedStatus === 'alive_busy') {
         throw new Error(
-          `LifeManager 桌面端进程（PID ${rechecked.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
+          `青竹桌面端进程（PID ${rechecked.pid}）仍在运行但桥接健康探测超时，请稍后重试（已保留发现文件，未重复启动）`,
         );
       }
       removeBridgeDiscoveryFile(discoveryPath, rechecked.pid);
@@ -779,7 +783,7 @@ export const ensureBridgeOnline = async (
     if (cooldownRecheck && cooldownRecheck.cooldownUntil > Date.now()) {
       const remainingSec = Math.max(1, Math.ceil((cooldownRecheck.cooldownUntil - Date.now()) / 1000));
       throw new Error(
-        `LifeManager 后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${cooldownRecheck.reason}`,
+        `青竹后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${cooldownRecheck.reason}`,
       );
     }
 
@@ -886,7 +890,7 @@ export const ensureBridgeOnline = async (
     const finalStarting = await readBridgeStartingFile(startingPath);
     if (matchesChildStarting(finalStarting) && finalStarting!.phase === 'promoted-gui') {
       throw new Error(
-        `LifeManager 后台桥接已晋升为桌面 GUI 模式，暂未就绪，发现文件：${discoveryPath}`,
+        `青竹后台桥接已晋升为桌面 GUI 模式，暂未就绪，发现文件：${discoveryPath}`,
       );
     }
 
@@ -896,7 +900,7 @@ export const ensureBridgeOnline = async (
       () => exitedBeforeReady,
       startingPath,
     );
-    const timeoutReason = `启动或连接 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms）`;
+    const timeoutReason = `启动或连接青竹后台桥接服务超时（${readyTimeoutMs} ms）`;
     await writeCooldown(cooldownPath, launchCooldownMs, timeoutReason);
     throw new Error(`${timeoutReason}，发现文件：${discoveryPath}`);
   } finally {
@@ -949,15 +953,89 @@ export const runMcpStdioProxy = async (
   const outputStream = options.outputStream ?? process.stdout;
   const errorStream = options.errorStream ?? process.stderr;
 
-  let currentBridge = await ensureBridgeOnline(options);
-  let targetUrl = buildMcpTargetUrl(currentBridge, options.group);
+  const proxyState: {
+    bridge: BridgeDiscoveryRecord | null;
+    targetUrl: URL | null;
+    bootError: Error | null;
+    hasSeenAnyInput: boolean;
+    onBootFailure: ((error: Error) => void) | null;
+  } = {
+    bridge: null,
+    targetUrl: null,
+    bootError: null,
+    hasSeenAnyInput: false,
+    onBootFailure: null,
+  };
   let mcpSessionId: string | null = null;
   let lastInitializePayload: unknown = null;
   const proxyInstanceId = randomUUID();
   let requestSeq = 0;
 
+  // 立即并行预热桥接并挂载 stdin 监听，避免冷启动阻塞导致客户端首包超时或丢失输入。
+  const bridgeReadyPromise = ensureBridgeOnline(options).then(
+    (bridge) => {
+      proxyState.bridge = bridge;
+      proxyState.targetUrl = buildMcpTargetUrl(bridge, options.group);
+      return bridge;
+    },
+    (error) => {
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      proxyState.bootError = normalized;
+      proxyState.onBootFailure?.(normalized);
+      throw normalized;
+    },
+  );
+  // 防止在首条 stdin 请求消费前触发未捕获 rejection 警告。
+  bridgeReadyPromise.catch(() => {});
+
   const writeLine = (jsonText: string): void => {
     outputStream.write(`${jsonText}\n`);
+  };
+
+  const emitJsonRpcFailureForPayload = (parsed: unknown, message: string): void => {
+    if (Array.isArray(parsed)) {
+      const batchErrors = parsed
+        .filter((item): item is { id: string | number } =>
+          Boolean(item)
+          && typeof item === 'object'
+          && !Array.isArray(item)
+          && 'id' in item
+          && (typeof (item as { id?: unknown }).id === 'string'
+            || (typeof (item as { id?: unknown }).id === 'number' && Number.isFinite((item as { id: number }).id))),
+        )
+        .map((item) => ({
+          jsonrpc: '2.0',
+          id: item.id,
+          error: { code: -32603, message },
+        }));
+      if (batchErrors.length > 0) {
+        writeLine(JSON.stringify(batchErrors));
+      }
+      return;
+    }
+    const reqId =
+      parsed && typeof parsed === 'object' && 'id' in parsed
+        ? (parsed as { id: unknown }).id
+        : null;
+    if (typeof reqId === 'string' || (typeof reqId === 'number' && Number.isFinite(reqId))) {
+      writeLine(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: reqId,
+          error: { code: -32603, message },
+        }),
+      );
+    }
+  };
+
+  const ensureCurrentBridge = async (): Promise<{ bridge: BridgeDiscoveryRecord; url: URL }> => {
+    if (proxyState.bridge && proxyState.targetUrl) {
+      return { bridge: proxyState.bridge, url: proxyState.targetUrl };
+    }
+    const resolved = await bridgeReadyPromise;
+    proxyState.bridge = resolved;
+    proxyState.targetUrl = buildMcpTargetUrl(resolved, options.group);
+    return { bridge: resolved, url: proxyState.targetUrl };
   };
 
   const buildRequestHeaders = (
@@ -981,6 +1059,9 @@ export const runMcpStdioProxy = async (
     }
     if (options.scope) {
       headers['X-LM-Scope'] = options.scope;
+    }
+    if (options.allowExport !== undefined) {
+      headers['X-LM-Export-Scope'] = options.allowExport ? '1' : '0';
     }
     return headers;
   };
@@ -1067,15 +1148,17 @@ export const runMcpStdioProxy = async (
   };
 
   const reconnectAndReplaySession = async (isInitializeRequest: boolean): Promise<void> => {
-    currentBridge = await ensureBridgeOnline(options);
-    targetUrl = buildMcpTargetUrl(currentBridge, options.group);
+    const refreshedBridge = await ensureBridgeOnline(options);
+    const refreshedUrl = buildMcpTargetUrl(refreshedBridge, options.group);
+    proxyState.bridge = refreshedBridge;
+    proxyState.targetUrl = refreshedUrl;
     mcpSessionId = null;
 
     if (!isInitializeRequest && lastInitializePayload !== null) {
       const initRes = await postJsonRpcOnce(
         lastInitializePayload,
-        currentBridge,
-        targetUrl,
+        refreshedBridge,
+        refreshedUrl,
         null,
       );
       let initBodyText = '';
@@ -1122,8 +1205,8 @@ export const runMcpStdioProxy = async (
       }
       const notifRes = await postJsonRpcOnce(
         { jsonrpc: '2.0', method: 'notifications/initialized' },
-        currentBridge,
-        targetUrl,
+        proxyState.bridge,
+        proxyState.targetUrl,
         mcpSessionId,
       ).catch(() => undefined);
       await drainAndDiscardResponseBody(notifRes);
@@ -1156,14 +1239,33 @@ export const runMcpStdioProxy = async (
     }
 
     requestSeq += 1;
-    const rpcIdPart =
+    const rawId =
       parsed && typeof parsed === 'object' && 'id' in parsed && parsed.id !== undefined && parsed.id !== null
         ? String(parsed.id)
-        : `seq-${requestSeq}`;
+        : '';
+    const rpcIdPart = rawId
+      ? (/^[A-Za-z0-9._-]{1,64}$/.test(rawId)
+          ? rawId
+          : createHash('sha256').update(rawId, 'utf8').digest('hex').slice(0, 16))
+      : `seq-${requestSeq}`;
     const deterministicRequestId = `mcp-${proxyInstanceId}-${requestSeq}-${rpcIdPart}`;
     const safeToReplay = isSafeToReplayPayload(parsed);
 
     try {
+      let activeBridge: BridgeDiscoveryRecord;
+      let activeUrl: URL;
+      try {
+        const ensured = await ensureCurrentBridge();
+        activeBridge = ensured.bridge;
+        activeUrl = ensured.url;
+      } catch (bootError) {
+        const bootMsg = bootError instanceof Error ? bootError.message : String(bootError);
+        const readableMessage = `青竹后台桥接启动或连接失败：${bootMsg}`;
+        errorStream.write(`[lm mcp-stdio] ${readableMessage}\n`);
+        emitJsonRpcFailureForPayload(parsed, readableMessage);
+        return;
+      }
+
       let response: Response | null = null;
       let shouldReconnect = false;
       let initialError: unknown = null;
@@ -1171,8 +1273,8 @@ export const runMcpStdioProxy = async (
       try {
         response = await postJsonRpcOnce(
           parsed,
-          currentBridge,
-          targetUrl,
+          activeBridge,
+          activeUrl,
           mcpSessionId,
           deterministicRequestId,
         );
@@ -1192,10 +1294,13 @@ export const runMcpStdioProxy = async (
         await reconnectAndReplaySession(isInitializeRequest).catch((reconnectErr) => {
           throw initialError ?? reconnectErr;
         });
+        if (!proxyState.bridge || !proxyState.targetUrl) {
+          throw initialError ?? new Error('重连后未获取到本地桥接信息');
+        }
         response = await postJsonRpcOnce(
           parsed,
-          currentBridge,
-          targetUrl,
+          proxyState.bridge,
+          proxyState.targetUrl,
           mcpSessionId,
           deterministicRequestId,
         );
@@ -1255,39 +1360,7 @@ export const runMcpStdioProxy = async (
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       errorStream.write(`[lm mcp-stdio] 转发请求失败: ${message}\n`);
-      if (Array.isArray(parsed)) {
-        const batchErrors = parsed
-          .filter((item): item is { id: string | number } =>
-            Boolean(item)
-            && typeof item === 'object'
-            && !Array.isArray(item)
-            && 'id' in item
-            && (typeof (item as { id?: unknown }).id === 'string'
-              || (typeof (item as { id?: unknown }).id === 'number' && Number.isFinite((item as { id: number }).id))),
-          )
-          .map((item) => ({
-            jsonrpc: '2.0',
-            id: item.id,
-            error: { code: -32603, message: `本地桥接通信失败: ${message}` },
-          }));
-        if (batchErrors.length > 0) {
-          writeLine(JSON.stringify(batchErrors));
-        }
-      } else {
-        const reqId =
-          parsed && typeof parsed === 'object' && 'id' in parsed
-            ? (parsed as { id: unknown }).id
-            : null;
-        if (typeof reqId === 'string' || (typeof reqId === 'number' && Number.isFinite(reqId))) {
-          writeLine(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: reqId,
-              error: { code: -32603, message: `本地桥接通信失败: ${message}` },
-            }),
-          );
-        }
-      }
+      emitJsonRpcFailureForPayload(parsed, `本地桥接通信失败: ${message}`);
     }
   };
 
@@ -1309,28 +1382,34 @@ export const runMcpStdioProxy = async (
     });
   };
 
+  let settled = false;
+  let finishing = false;
+  const cleanupRefs: {
+    onSignal: (() => void) | null;
+    removeInputListeners: (() => void) | null;
+  } = {
+    onSignal: null,
+    removeInputListeners: null,
+  };
+
   try {
     await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const attachProcessSignals = inputStream === process.stdin;
-
-      function cleanupListeners() {
-        inputStream.removeListener('data', onData);
-        inputStream.removeListener('end', onEnd);
-        inputStream.removeListener('close', onClose);
-        inputStream.removeListener('error', onError);
-        if (attachProcessSignals) {
-          process.off('SIGTERM', onSignal);
-          process.off('SIGINT', onSignal);
-        }
-      }
-
-      function finishStream(flushTail: boolean) {
-        if (settled) {
-          return;
-        }
+      const finishResolve = () => {
+        if (settled) return;
         settled = true;
-        cleanupListeners();
+        resolve();
+      };
+      const finishReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
+      const finishStream = (flushTail: boolean) => {
+        if (finishing) return;
+        finishing = true;
+        cleanupRefs.removeInputListeners?.();
+        cleanupRefs.removeInputListeners = null;
 
         if (flushTail) {
           const tail = decoder.end();
@@ -1358,13 +1437,12 @@ export const runMcpStdioProxy = async (
           bufferBytes = 0;
           discardingOversizedLine = false;
         }
-        chain.then(resolve, reject);
-      }
+        chain.then(finishResolve, finishReject);
+      };
 
-      function onData(chunk: Buffer | string) {
-        if (settled) {
-          return;
-        }
+      const onData = (chunk: Buffer | string) => {
+        if (finishing) return;
+        proxyState.hasSeenAnyInput = true;
         let text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
         while (text.length > 0) {
           if (discardingOversizedLine) {
@@ -1411,48 +1489,76 @@ export const runMcpStdioProxy = async (
             chain = chain.then(() => forwardLine(rawLine));
           }
         }
-      }
+      };
 
-      function onEnd() {
+      const onEnd = () => {
         finishStream(true);
-      }
+      };
 
-      function onClose() {
+      const onClose = () => {
         finishStream(false);
-      }
+      };
 
-      function onError(err: Error) {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        cleanupListeners();
-        reject(err);
-      }
+      const onError = (err: unknown) => {
+        if (finishing) return;
+        finishing = true;
+        cleanupRefs.removeInputListeners?.();
+        cleanupRefs.removeInputListeners = null;
+        finishReject(err);
+      };
 
-      function onSignal() {
-        finishStream(false);
-      }
+      cleanupRefs.removeInputListeners = () => {
+        inputStream.removeListener('data', onData);
+        inputStream.removeListener('end', onEnd);
+        inputStream.removeListener('close', onClose);
+        inputStream.removeListener('error', onError);
+      };
 
       inputStream.on('data', onData);
       inputStream.on('end', onEnd);
       inputStream.on('close', onClose);
       inputStream.on('error', onError);
-      if (attachProcessSignals) {
-        process.once('SIGTERM', onSignal);
-        process.once('SIGINT', onSignal);
+
+      proxyState.onBootFailure = (err: Error) => {
+        // 若客户端尚未发来任何请求而桥接启动已失败，保持快速失败退出（避免静默挂起）。
+        if (!proxyState.hasSeenAnyInput && !finishing) {
+          finishing = true;
+          cleanupRefs.removeInputListeners?.();
+          cleanupRefs.removeInputListeners = null;
+          finishReject(err);
+        }
+      };
+      if (proxyState.bootError && !proxyState.hasSeenAnyInput) {
+        proxyState.onBootFailure(proxyState.bootError);
+      }
+
+      if (inputStream === process.stdin) {
+        cleanupRefs.onSignal = () => {
+          finishStream(false);
+        };
+        process.on('SIGINT', cleanupRefs.onSignal);
+        process.on('SIGTERM', cleanupRefs.onSignal);
       }
     });
   } finally {
-    if (mcpSessionId) {
+    proxyState.onBootFailure = null;
+    cleanupRefs.removeInputListeners?.();
+    if (cleanupRefs.onSignal) {
+      process.off('SIGINT', cleanupRefs.onSignal);
+      process.off('SIGTERM', cleanupRefs.onSignal);
+    }
+    const closingBridge = proxyState.bridge;
+    const closingUrl = proxyState.targetUrl;
+    if (mcpSessionId && closingBridge && closingUrl) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), MCP_DELETE_TIMEOUT_MS);
       try {
-        await fetchFn(targetUrl.toString(), {
+        const delRes = await fetchFn(closingUrl.toString(), {
           method: 'DELETE',
-          headers: buildSessionCloseHeaders(currentBridge, mcpSessionId),
+          headers: buildSessionCloseHeaders(closingBridge, mcpSessionId),
           signal: controller.signal,
-        }).catch(() => {});
+        }).catch(() => undefined);
+        await drainAndDiscardResponseBody(delRes);
       } finally {
         clearTimeout(timer);
       }

@@ -220,18 +220,35 @@ export const createTaskBatchWriteTools = (
               startTime?: string;
               endTime?: string;
               previousFields: Partial<Task>;
+              unsetFields: string[];
               updatedAt: string;
             }> = [];
             const updatedTasks: Task[] = [];
+            const sideEffectPrevOccurrences: TaskOccurrenceRecord[] = [];
+            const sideEffectPrevProgress: ProgressRecord[] = [];
             const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
             const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
             if (regularById.size > 0) {
+              const targetSnapshots = new Map<string, Task>();
+              const targetChanges = new Map<string, Record<string, unknown>>();
               draft.tasks = (draft.tasks ?? []).map((task) => {
                 const patch = regularById.get(task.id);
                 if (!patch || task.deletedAt) {
                   return task;
                 }
+
+                targetSnapshots.set(task.id, structuredClone(task));
+                const trackedFields: Array<keyof Task> = [
+                  'planDate',
+                  'startDate',
+                  'endDate',
+                  'startTime',
+                  'endTime',
+                  'status',
+                  'projectMeta',
+                ];
+                const unsetFields = trackedFields.filter((key) => task[key] === undefined);
 
                 previousItems.push({
                   taskId: task.id,
@@ -250,31 +267,49 @@ export const createTaskBatchWriteTools = (
                       ? { projectMeta: structuredClone(task.projectMeta) }
                       : {}),
                   },
+                  unsetFields,
                   updatedAt: task.updatedAt,
                 });
 
-                const syncStart =
-                  task.dateMode === undefined
-                  || task.dateMode === 'single'
-                  || task.dateMode === 'range'
-                  || task.dateMode === 'progress';
-                let nextTask: Task = {
-                  ...task,
+                const taskChanges: Record<string, unknown> = {
                   planDate: patch.planDate,
-                  ...(syncStart ? { startDate: patch.planDate } : {}),
+                  ...(task.dateMode === undefined || task.dateMode === 'single'
+                    ? { startDate: patch.planDate }
+                    : {}),
                   ...(patch.startTime !== undefined ? { startTime: patch.startTime } : {}),
                   ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
-                  updatedAt: nowIso,
                 };
-                if (nextTask.dateMode === 'progress') {
-                  nextTask = {
-                    ...syncProjectTask(nextTask, logicalToday, dayStartHour).task,
-                    updatedAt: nowIso,
-                  };
-                }
+                targetChanges.set(task.id, taskChanges);
+                const nextTask = applyTaskChangesToRecord(task, taskChanges, nowIso, dayStartHour, logicalToday);
                 updatedTasks.push(nextTask);
                 return nextTask;
               });
+
+              for (let i = 0; i < updatedTasks.length; i += 1) {
+                const nextTask = updatedTasks[i]!;
+                const prevTask = targetSnapshots.get(nextTask.id);
+                const taskChanges = targetChanges.get(nextTask.id) ?? {};
+                if (!prevTask) continue;
+                const reconciled = reconcileUpdatedTaskSideEffects(
+                  draft,
+                  prevTask,
+                  nextTask,
+                  taskChanges,
+                  nowIso,
+                  dayStartHour,
+                  logicalToday,
+                );
+                updatedTasks[i] = reconciled.task;
+                draft.tasks = (draft.tasks ?? []).map((t) =>
+                  t.id === reconciled.task.id ? reconciled.task : t,
+                );
+                if (reconciled.changedOccurrences) {
+                  sideEffectPrevOccurrences.push(...reconciled.previousTaskOccurrences);
+                }
+                if (reconciled.changedProgress) {
+                  sideEffectPrevProgress.push(...reconciled.previousProgressRecords);
+                }
+              }
             }
 
             const updatedOccurrences: TaskOccurrenceRecord[] = [];
@@ -305,7 +340,13 @@ export const createTaskBatchWriteTools = (
 
             const changedKeys: Array<keyof DBData> = [];
             if (updatedTasks.length > 0) changedKeys.push('tasks');
-            if (updatedOccurrences.length > 0) changedKeys.push('taskOccurrences');
+            const allPrevOccurrences = [...sideEffectPrevOccurrences, ...previousTaskOccurrences];
+            if (updatedOccurrences.length > 0 || sideEffectPrevOccurrences.length > 0) {
+              changedKeys.push('taskOccurrences');
+            }
+            if (sideEffectPrevProgress.length > 0) {
+              changedKeys.push('progressRecords');
+            }
             const totalUpdated = updatedTasks.length + updatedOccurrences.length;
 
             return {
@@ -320,8 +361,9 @@ export const createTaskBatchWriteTools = (
                 kind: 'batch-restore-fields',
                 domain: 'tasks',
                 items: previousItems,
-                ...(previousTaskOccurrences.length > 0 ? { previousTaskOccurrences } : {}),
+                ...(allPrevOccurrences.length > 0 ? { previousTaskOccurrences: allPrevOccurrences } : {}),
                 ...(createdTaskOccurrenceIds.length > 0 ? { createdTaskOccurrenceIds } : {}),
+                ...(sideEffectPrevProgress.length > 0 ? { previousProgressRecords: sideEffectPrevProgress } : {}),
               }),
               mutatedCollections: [...changedKeys],
             };
@@ -768,6 +810,17 @@ export const createTaskBatchWriteTools = (
       }
       const occId = buildTaskOccurrenceRecordId(taskId, date);
       const existing = (snapshot.taskOccurrences ?? []).find((o) => o.id === occId);
+      // CTR-08: 已软删除的周期实例在未显式传 deletedAt: null 时禁止静默复活。
+      if (existing?.deletedAt && args.deletedAt !== null) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'not_found',
+            `周期任务「${baseTask.title}」在 ${date} 的单日实例已被删除，如需恢复请显式传入 deletedAt: null。`,
+            true,
+          ),
+        };
+      }
       const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       const effectiveDateForMatch = args.effectiveDate === null
         ? undefined
@@ -830,7 +883,11 @@ export const createTaskBatchWriteTools = (
               ...(args.quadrant !== undefined ? { quadrantOverride: args.quadrant as TaskQuadrant } : {}),
               ...(typeof args.deletedAt === 'string' && args.deletedAt.trim()
                 ? { deletedAt: args.deletedAt.trim() }
-                : { deletedAt: undefined }),
+                : args.deletedAt === null
+                  ? { deletedAt: undefined }
+                  : prev?.deletedAt
+                    ? { deletedAt: prev.deletedAt }
+                    : { deletedAt: undefined }),
               updatedAt: writeNowIso,
             };
             if (args.effectiveDate === null) delete nextRecord.effectiveDate;

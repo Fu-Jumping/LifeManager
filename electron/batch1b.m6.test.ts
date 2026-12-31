@@ -708,14 +708,38 @@ describe('Batch 1B M6 black-box wiring in electron/main.ts', () => {
     const overBatch = Array.from({ length: 201 }, (_, i) => path.join(currentUserDataDir, `p-${i}.png`));
     await expect(authorizePaths(ev(mainWin.webContents), overBatch)).rejects.toThrow(/200/);
 
-    // UNC rejected in both authorize-paths and save-managed-file before any FS access
+    // RC-03: UNC/overlong paths in authorize-paths are skipped without FS access (never aborting valid siblings), while save-managed-file still rejects UNC
     const lstatSpy = vi.spyOn(fs.promises, 'lstat');
-    await expect(authorizePaths(ev(mainWin.webContents), ['\\\\fileserver\\share\\a.png'])).rejects.toThrow(/UNC/);
-    await expect(
-      saveManaged(ev(mainWin.webContents), { sourcePath: '\\\\fileserver\\share\\a.png', category: 'diet' }),
-    ).rejects.toThrow(/网络路径/);
-    expect(lstatSpy).not.toHaveBeenCalled();
-    lstatSpy.mockRestore();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(
+        authorizePaths(ev(mainWin.webContents), ['\\\\fileserver\\share\\a.png', 'a'.repeat(5000)]),
+      ).resolves.toEqual([]);
+      await expect(
+        saveManaged(ev(mainWin.webContents), { sourcePath: '\\\\fileserver\\share\\a.png', category: 'diet' }),
+      ).rejects.toThrow(/网络路径/);
+      expect(lstatSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      lstatSpy.mockRestore();
+    }
+
+    // Mixed batch: single UNC/overlong entry is skipped while valid local image is still authorized
+    const mixDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-m6-mix-'));
+    const warnMixSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const validImg = path.join(mixDir, 'ok.png');
+      fs.writeFileSync(validImg, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const authorized = await authorizePaths(ev(mainWin.webContents), [
+        '\\\\fileserver\\share\\bad.png',
+        'x'.repeat(5000),
+        validImg,
+      ]);
+      expect(authorized).toEqual([path.resolve(validImg)]);
+    } finally {
+      warnMixSpy.mockRestore();
+      fs.rmSync(mixDir, { recursive: true, force: true });
+    }
 
     // Spoofed .png file with HTML payload fails magic-byte check without writing managed media
     const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-m6-img-'));

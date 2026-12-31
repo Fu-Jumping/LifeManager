@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DBData } from '../../src/types';
 import { normalizeStoredDBSnapshot } from '../db';
 import { reconcileJournalLibraryMirror, syncJournalMirror } from '../journalLibrary';
@@ -1612,5 +1612,480 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('LU-01 & LU-14: passes allowDuringFocusLock on rollback/DB-fallback swap, stages under .restore-staging, and prunes stale staging dirs', async () => {
+    const { userDataDir, notesRoot } = await createTempWorkspace();
+    const store = SqliteStore.open(path.join(userDataDir, 'lifemanager.db'));
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      await fs.writeFile(path.join(notesRoot, 'a.md'), 'v1', 'utf-8');
+      const swapCalls: Array<{ sourceDbPath: string; options?: { allowDuringFocusLock?: boolean } }> = [];
+      const failNotesReadOnce = false;
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        swapMainSqliteFile: async (sourceDbPath, options) => {
+          swapCalls.push({ sourceDbPath, options });
+          if (swapCalls.length === 1 && failNotesReadOnce) {
+            // Mutate live note backup path check inside notes restore by making notesRoot read fail
+            await fs.rm(path.join(snapshotService.getSnapshotDir('b-lu01'), 'notes', 'a.md'));
+          }
+        },
+        getNotesRoot: () => notesRoot,
+      });
+
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        snapshotService,
+      });
+      await batchUndoManager.beginBatch({
+        batchId: 'b-lu01',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'rollback lock bypass test',
+      });
+
+      // Stale staging dir should be cleaned on pruneExpiredSnapshots (via next captureSnapshot)
+      const staleDir = path.join(userDataDir, 'bridge-undo', '.restore-staging', 'stale-uuid');
+      await fs.mkdir(staleDir, { recursive: true });
+      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      await fs.utimes(staleDir, twoHoursAgo, twoHoursAgo);
+
+      await snapshotService.captureSnapshot({ batchId: 'b-lu01-prune', clientId: 'codex' });
+      await expect(fs.access(staleDir)).rejects.toThrow();
+      const rootEntriesAfterPrune = await fs.readdir(path.join(userDataDir, 'bridge-undo'));
+      expect(rootEntriesAfterPrune).not.toContain('.restore-staging');
+
+      // rollbackBatch always passes allowDuringFocusLock: true
+      const rollbackRes = await batchUndoManager.rollbackBatch('b-lu01');
+      expect(rollbackRes.ok).toBe(true);
+      expect(swapCalls[0]?.options).toEqual({ allowDuringFocusLock: true });
+      void failNotesReadOnce;
+    } finally {
+      store.close();
+    }
+  });
+
+  it('LU-01 (DB rollback staging check): rolls back DB with allowDuringFocusLock:true inside .restore-staging when notes restore throws', async () => {
+    const { userDataDir, notesRoot } = await createTempWorkspace();
+    const store = SqliteStore.open(path.join(userDataDir, 'lifemanager.db'));
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      await fs.writeFile(path.join(notesRoot, 'a.md'), 'v1', 'utf-8');
+      const swapCalls: Array<{ sourceDbPath: string; options?: { allowDuringFocusLock?: boolean } }> = [];
+      const snapService: ReturnType<typeof createExternalSnapshotService> = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        swapMainSqliteFile: async (sourceDbPath, options) => {
+          swapCalls.push({ sourceDbPath, options });
+          if (swapCalls.length === 1) {
+            await fs.rm(path.join(snapService.getSnapshotDir('b-stage'), 'notes', 'a.md'));
+          }
+        },
+        getNotesRoot: () => notesRoot,
+      });
+
+      await snapService.captureSnapshot({ batchId: 'b-stage', clientId: 'codex' });
+      await expect(snapService.restoreSnapshot('b-stage', { force: true })).rejects.toThrow(/快照笔记文件缺失/);
+      expect(swapCalls).toHaveLength(2);
+      expect(swapCalls[0]?.options).toBeUndefined();
+      expect(swapCalls[1]?.options).toEqual({ allowDuringFocusLock: true });
+      expect(swapCalls[1]?.sourceDbPath).toContain(path.join('bridge-undo', '.restore-staging'));
+      expect(swapCalls[1]?.sourceDbPath.startsWith(userDataDir)).toBe(true);
+      await expect(fs.access(path.join(userDataDir, 'bridge-undo', '.restore-staging'))).rejects.toThrow();
+    } finally {
+      store.close();
+    }
+  });
+
+  it('LU-03 & LU-09: backs up trash buckets/sidecars, removes newly created trash buckets, cleans FTS for removed directories, and strips undoToken on terminal status', async () => {
+    const { userDataDir, notesRoot } = await createTempWorkspace();
+    const store = SqliteStore.open(path.join(userDataDir, 'lifemanager.db'));
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      const ftsRepo = createFtsIndexRepository(store.getDatabase());
+      const notesTools = createNotesTools({
+        getNotesRoot: () => notesRoot,
+        ftsRepo,
+        now: () => '2026-12-28T09:00:00.000Z',
+      });
+      const registry = createAgentToolRegistry(notesTools);
+
+      // Prepare existing trash bucket via soft_delete and a large note sidecar
+      await fs.writeFile(path.join(notesRoot, 'old.md'), 'old content', 'utf-8');
+      const delOld = await registry.executeToolCall(
+        { id: 'd1', name: 'notes.soft_delete', args: { relativePath: 'old.md' } },
+        { runId: 'r1', sessionId: 's1', nowIso: '2026-12-28T09:00:00.000Z', userInput: 'del', bypassHitlWithSnapshot: true },
+      );
+      expect(delOld.kind).toBe('ok');
+      const oldTrashId = delOld.kind === 'ok' ? (delOld.data as { trashId?: string }).trashId! : '';
+
+      const bigContent = `HEAD\n${'A'.repeat(140 * 1024)}\nTAIL`;
+      await fs.writeFile(path.join(notesRoot, 'big.md'), bigContent, 'utf-8');
+      const editBig = await registry.executeToolCall(
+        { id: 'e1', name: 'notes.update_note', args: { relativePath: 'big.md', content: 'updated small' } },
+        { runId: 'r1', sessionId: 's1', nowIso: '2026-12-28T09:01:00.000Z', userInput: 'upd', bypassHitlWithSnapshot: true },
+      );
+      expect(editBig.kind, JSON.stringify(editBig)).toBe('ok');
+      const parsedBigToken = JSON.parse(editBig.kind === 'ok' ? editBig.undoToken! : '{}') as {
+        previousContentSnapshotId?: string;
+      };
+      expect(parsedBigToken.previousContentSnapshotId).toBeTruthy();
+
+      // Create directory with nested markdown indexed in FTS
+      const dirRes = await registry.executeToolCall(
+        { id: 'c1', name: 'notes.create_note', args: { relativePath: 'newdir/nested.md', content: '嵌套全文检索词XYZ99' } },
+        { runId: 'r1', sessionId: 's1', nowIso: '2026-12-28T09:02:00.000Z', userInput: 'create', bypassHitlWithSnapshot: true },
+      );
+      expect(dirRes.kind, JSON.stringify(dirRes)).toBe('ok');
+      expect(ftsRepo.searchNotes({ query: 'XYZ99' }).map((r) => r.notePath)).toContain('newdir/nested.md');
+
+      // Now create a batch that undoes those 3 note ops + a failing DB op so compensating rollback runs
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        getNotesRoot: () => notesRoot,
+        getSqliteDatabase: () => store.getDatabase(),
+        ftsRepo,
+        getDBData: () => store.data,
+        mutateDB: async () => {
+          throw new Error('forced DB failure');
+        },
+        now: () => '2026-12-28T09:05:00.000Z',
+      });
+
+      const batchId = 'b-lu03';
+      await batchUndoManager.beginBatch({
+        batchId,
+        clientId: 'codex',
+        scope: 'write_r1',
+        summary: 'LU-03 rollback test Bearer secret-abc123',
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'task.updateFields',
+        riskLevel: 'R1',
+        summary: 'db mutation sk-1234567890abcdef',
+        undoToken: JSON.stringify({
+          kind: 'snapshot-restore',
+          domain: 'tasks',
+          previousTask: structuredClone(store.data.tasks[0]),
+        }),
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.soft_delete',
+        riskLevel: 'R1',
+        summary: 'soft delete old',
+        undoToken: delOld.kind === 'ok' ? delOld.undoToken : undefined,
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.update',
+        riskLevel: 'R1',
+        summary: 'update big',
+        undoToken: editBig.kind === 'ok' ? editBig.undoToken : undefined,
+      });
+      // Inject a directory affected path pretending newdir didn't exist prior to rollback
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.create',
+        riskLevel: 'R1',
+        summary: 'create dir note',
+        affectedPaths: ['newdir'],
+        undoToken: dirRes.kind === 'ok' ? dirRes.undoToken : undefined,
+      });
+      await batchUndoManager.commitBatch(batchId);
+
+      // Verify auditStore redacted secrets in summary (LU-09)
+      const storedBefore = await batchUndoManager.getBatch(batchId);
+      expect(storedBefore?.summary).not.toContain('secret-abc123');
+      expect(storedBefore?.summary).toContain('Bearer [REDACTED]');
+      expect(storedBefore?.entries[0]?.summary).not.toContain('sk-1234567890abcdef');
+
+      // Seed a fake extra trash bucket that would be created during step 3
+      const trashRoot = path.join(notesRoot, '.lifemanager', 'trash');
+      const sidecarPath = path.join(
+        notesRoot,
+        '.lifemanager',
+        'undo-snapshots',
+        `${parsedBigToken.previousContentSnapshotId}.md`,
+      );
+      const originalSidecar = await fs.readFile(sidecarPath, 'utf-8');
+      expect(originalSidecar).toBe(bigContent);
+
+      // Simulate rollback failure: DB throws after notes undo runs (which consumes sidecar & restores old.md from trash)
+      const undoRes = await batchUndoManager.undoBatch(batchId, { force: true });
+      expect(undoRes.ok).toBe(false);
+
+      // Trash bucket and sidecar snapshot MUST be restored back to pre-undo state
+      const trashBucketsAfter = await fs.readdir(trashRoot);
+      expect(trashBucketsAfter).toContain(oldTrashId);
+      expect(await fs.readFile(sidecarPath, 'utf-8')).toBe(bigContent);
+
+      // Verify LU-09: when a batch succeeds undoBatch, undoToken is stripped from entries
+      const stripNoteRes = await registry.executeToolCall(
+        { id: 'c-strip', name: 'notes.create_note', args: { relativePath: 'temp-strip.md', content: 'strip me' } },
+        { runId: 'r1', sessionId: 's1', nowIso: '2026-12-28T09:03:00.000Z', userInput: 'strip', bypassHitlWithSnapshot: true },
+      );
+      expect(stripNoteRes.kind).toBe('ok');
+      const okBatchId = 'b-lu09-strip';
+      await batchUndoManager.beginBatch({
+        batchId: okBatchId,
+        clientId: 'codex',
+        scope: 'write_r1',
+        summary: 'strip token test',
+      });
+      await batchUndoManager.recordMutation(okBatchId, {
+        toolName: 'notes.create_note',
+        riskLevel: 'R1',
+        summary: 'note op',
+        undoToken: stripNoteRes.kind === 'ok' ? stripNoteRes.undoToken : undefined,
+      });
+      await batchUndoManager.commitBatch(okBatchId);
+      const stripUndo = await batchUndoManager.undoBatch(okBatchId, { force: true });
+      expect(stripUndo.ok, JSON.stringify(stripUndo)).toBe(true);
+      const strippedRecord = await auditStore.getBatchRecord(okBatchId);
+      expect(strippedRecord?.status).toBe('undone');
+      expect(strippedRecord?.entries[0]?.undoToken).toBeUndefined();
+
+      // Verify FTS removal for a newly created directory during compensating rollback
+      const dirRollbackBatch = 'b-lu03-dir-fts';
+      await batchUndoManager.beginBatch({
+        batchId: dirRollbackBatch,
+        clientId: 'codex',
+        scope: 'write_r1',
+        summary: 'dir fts cleanup',
+      });
+      await batchUndoManager.recordMutation(dirRollbackBatch, {
+        toolName: 'task.updateFields',
+        riskLevel: 'R1',
+        summary: 'db fail',
+        undoToken: JSON.stringify({
+          kind: 'snapshot-restore',
+          domain: 'tasks',
+          previousTask: structuredClone(store.data.tasks[0]),
+        }),
+      });
+      await batchUndoManager.recordMutation(dirRollbackBatch, {
+        toolName: 'notes.create',
+        riskLevel: 'R1',
+        summary: 'create phantom-dir',
+        affectedPaths: ['phantom-dir'],
+        undoToken: JSON.stringify({
+          kind: 'notes-write',
+          domain: 'notes',
+          relativePath: 'phantom-dir/gone.md',
+          existed: false,
+          postWriteHash: 'abc',
+        }),
+      });
+      await batchUndoManager.commitBatch(dirRollbackBatch);
+      // Insert orphan FTS entry under phantom-dir that would linger without prefix cleanup
+      ftsRepo.upsertNoteIndex({
+        notePath: 'phantom-dir/gone.md',
+        title: 'gone',
+        content: '幽灵全文TOKEN777',
+      });
+      expect(ftsRepo.searchNotes({ query: 'TOKEN777' })).toHaveLength(1);
+      await batchUndoManager.undoBatch(dirRollbackBatch, { force: true });
+      expect(ftsRepo.searchNotes({ query: 'TOKEN777' })).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('LU-04, LU-05 & LU-06: fails closed on corrupted manifests, blocks symlinks/junctions, preserves empty directories and strict I/O errors', async () => {
+    const { root, userDataDir, notesRoot } = await createTempWorkspace();
+    const store = SqliteStore.open(path.join(userDataDir, 'lifemanager.db'));
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      await fs.mkdir(path.join(notesRoot, 'empty-folder'), { recursive: true });
+      await fs.writeFile(path.join(notesRoot, 'keep.md'), 'keep', 'utf-8');
+      const setDBData = vi.fn();
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData,
+        getNotesRoot: () => notesRoot,
+      });
+
+      // LU-06: captures empty-folder and recreates it on restore; new empty dir triggers conflict
+      await snapshotService.captureSnapshot({ batchId: 'b-lu06', clientId: 'codex' });
+      const manifestRaw = JSON.parse(
+        await fs.readFile(path.join(snapshotService.getSnapshotDir('b-lu06'), 'notes-manifest.json'), 'utf-8'),
+      ) as { files: string[]; directories?: string[]; hasNoteMeta: boolean };
+      expect(manifestRaw.directories).toContain('empty-folder');
+      await snapshotService.recordPostBatchWatermark('b-lu06');
+
+      await fs.mkdir(path.join(notesRoot, 'extra-empty'), { recursive: true });
+      const conflictRes = await snapshotService.restoreSnapshot('b-lu06');
+      expect(conflictRes.ok).toBe(false);
+      expect(conflictRes.conflict).toBe(true);
+      expect(conflictRes.errorCode).toBe('POST_BATCH_CONFLICT');
+
+      const forceRes = await snapshotService.restoreSnapshot('b-lu06', { force: true });
+      expect(forceRes.ok).toBe(true);
+      expect((await fs.stat(path.join(notesRoot, 'empty-folder'))).isDirectory()).toBe(true);
+      await expect(fs.access(path.join(notesRoot, 'extra-empty'))).rejects.toThrow();
+
+      // Old manifest lacking `directories` (with legacy watermark computed without includeDirectories)
+      // does NOT falsely conflict when extra empty dir is added
+      const oldMetaPath = path.join(snapshotService.getSnapshotDir('b-lu06'), 'snapshot-meta.json');
+      const oldNotesManifestPath = path.join(snapshotService.getSnapshotDir('b-lu06'), 'notes-manifest.json');
+      const legacyWatermark = await snapshotService.computePostBatchWatermark({ includeDirectories: false });
+      const metaObj = JSON.parse(await fs.readFile(oldMetaPath, 'utf-8')) as Record<string, unknown>;
+      metaObj.postBatchWatermark = legacyWatermark;
+      await fs.writeFile(oldMetaPath, JSON.stringify(metaObj, null, 2), 'utf-8');
+      delete manifestRaw.directories;
+      await fs.writeFile(oldNotesManifestPath, JSON.stringify(manifestRaw, null, 2), 'utf-8');
+      await fs.mkdir(path.join(notesRoot, 'old-compat-empty'), { recursive: true });
+      const oldCompatRes = await snapshotService.restoreSnapshot('b-lu06');
+      expect(oldCompatRes.ok).toBe(true);
+
+      // LU-04 (a): hasSqliteBackup true but lifemanager.db missing -> SNAPSHOT_CORRUPTED
+      setDBData.mockClear();
+      await snapshotService.captureSnapshot({ batchId: 'b-lu04-a', clientId: 'codex' });
+      await fs.rm(path.join(snapshotService.getSnapshotDir('b-lu04-a'), 'lifemanager.db'));
+      const missingSqliteRes = await snapshotService.restoreSnapshot('b-lu04-a', { force: true });
+      expect(missingSqliteRes.ok).toBe(false);
+      expect(missingSqliteRes.errorCode).toBe('SNAPSHOT_CORRUPTED');
+      expect(setDBData).not.toHaveBeenCalled();
+
+      // LU-04 (b): !hasSqliteBackup && hasJsonSnapshot but db-snapshot.json missing -> SNAPSHOT_CORRUPTED
+      const jsonOnlyService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getDBData: () => store.data,
+        setDBData,
+        getNotesRoot: () => notesRoot,
+      });
+      await jsonOnlyService.captureSnapshot({ batchId: 'b-lu04-b', clientId: 'codex' });
+      await fs.rm(path.join(jsonOnlyService.getSnapshotDir('b-lu04-b'), 'db-snapshot.json'));
+      const missingJsonRes = await jsonOnlyService.restoreSnapshot('b-lu04-b', { force: true });
+      expect(missingJsonRes.ok).toBe(false);
+      expect(missingJsonRes.errorCode).toBe('SNAPSHOT_CORRUPTED');
+
+      // LU-04 (c): invalid notes-manifest fields -> SNAPSHOT_CORRUPTED
+      await snapshotService.captureSnapshot({ batchId: 'b-lu04-c', clientId: 'codex' });
+      await fs.writeFile(
+        path.join(snapshotService.getSnapshotDir('b-lu04-c'), 'notes-manifest.json'),
+        JSON.stringify({ files: 'not-an-array', hasNoteMeta: 'nope' }),
+        'utf-8',
+      );
+      const badManifestRes = await snapshotService.restoreSnapshot('b-lu04-c', { force: true });
+      expect(badManifestRes.ok).toBe(false);
+      expect(badManifestRes.errorCode).toBe('SNAPSHOT_CORRUPTED');
+
+      // LU-05: rejects symlink/junction notesRoot and intermediate directory junction
+      const outsideDir = path.join(root, 'outside');
+      await fs.mkdir(outsideDir, { recursive: true });
+      const linkedNotesRoot = path.join(root, 'linked-notes-root');
+      await fs.symlink(outsideDir, linkedNotesRoot, 'junction');
+      const symlinkRootService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        getNotesRoot: () => linkedNotesRoot,
+      });
+      const symRootRes = await symlinkRootService.restoreSnapshot('b-lu04-c', { force: true });
+      expect(symRootRes.ok).toBe(false);
+      expect(symRootRes.errorCode).toBe('RESTORE_PATH_UNSAFE');
+
+      await fs.mkdir(path.join(notesRoot, 'junction-dir'), { recursive: true });
+      await fs.writeFile(path.join(notesRoot, 'junction-dir', 'child.md'), 'child', 'utf-8');
+      await snapshotService.captureSnapshot({ batchId: 'b-lu05-mid', clientId: 'codex' });
+      await fs.rm(path.join(notesRoot, 'junction-dir'), { recursive: true, force: true });
+      await fs.symlink(outsideDir, path.join(notesRoot, 'junction-dir'), 'junction');
+      const symMidRes = await snapshotService.restoreSnapshot('b-lu05-mid', { force: true });
+      expect(symMidRes.ok).toBe(false);
+      expect(symMidRes.errorCode).toBe('SNAPSHOT_CORRUPTED');
+
+      // LU-06: strict non-ENOENT error on notesRoot aborts before cleanNotesDirectory
+      const fileAsNotesRoot = path.join(root, 'not-a-dir');
+      await fs.writeFile(fileAsNotesRoot, 'plain file', 'utf-8');
+      const strictErrService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getDBData: () => store.data,
+        getNotesRoot: () => fileAsNotesRoot,
+      });
+      await snapshotService.captureSnapshot({ batchId: 'b-lu06-err', clientId: 'codex' });
+      const strictErrRes = await strictErrService.restoreSnapshot('b-lu06-err', { force: true });
+      expect(strictErrRes.ok).toBe(false);
+      expect(strictErrRes.errorCode).toBe('RESTORE_PATH_UNSAFE');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('LU-07 & LU-08: auditStore updateBatchRecord is atomic/skip-unchanged, failed writes keep state intact, and malformed arrays recover as corrupt', async () => {
+    const { userDataDir } = await createTempWorkspace();
+    const auditPath = path.join(userDataDir, 'bridge-audit.json');
+
+    // LU-08: malformed non-array batches recovers to .corrupt-* backup
+    await fs.writeFile(auditPath, JSON.stringify({ version: 1, batches: {}, auditEntries: [] }), 'utf-8');
+    const onCorrupt = vi.fn();
+    const auditStore = createExternalAuditStore({
+      getUserDataDir: () => userDataDir,
+      onCorruptRecovered: onCorrupt,
+    });
+    expect(await auditStore.listBatchRecords()).toEqual([]);
+    expect(onCorrupt).toHaveBeenCalledTimes(1);
+
+    // Also null entry inside auditEntries recovers
+    await fs.writeFile(auditPath, JSON.stringify({ version: 1, batches: [], auditEntries: [null] }), 'utf-8');
+    const onCorrupt2 = vi.fn();
+    const auditStore2 = createExternalAuditStore({
+      getUserDataDir: () => userDataDir,
+      onCorruptRecovered: onCorrupt2,
+    });
+    expect(await auditStore2.listAuditEntries()).toEqual([]);
+    expect(onCorrupt2).toHaveBeenCalledTimes(1);
+
+    // LU-07: updateBatchRecord skips write when returning same ref or null, and serializes concurrent recordMutation calls
+    const b = await auditStore2.upsertBatchRecord({
+      batchId: 'b-atomic',
+      clientId: 'codex',
+      scope: 'write_r1',
+      status: 'open',
+      startedAt: '2026-12-28T09:00:00.000Z',
+      summary: 'concurrent',
+      hasFullSnapshot: false,
+      entries: [],
+      affectedCollections: [],
+      affectedPaths: [],
+      undoAvailable: false,
+    });
+    const statBefore = await fs.stat(auditPath);
+    const sameRes = await auditStore2.updateBatchRecord?.(b.batchId, (curr) => curr);
+    expect(sameRes?.batchId).toBe(b.batchId);
+    const nullRes = await auditStore2.updateBatchRecord?.('missing-id', () => null);
+    expect(nullRes).toBeNull();
+    const statAfter = await fs.stat(auditPath);
+    expect(statAfter.mtimeMs).toBe(statBefore.mtimeMs);
+
+    const mgr = createBatchUndoManager({ auditStore: auditStore2 });
+    await Promise.all([
+      mgr.recordMutation('b-atomic', { toolName: 't1', riskLevel: 'R1', summary: 's1' }),
+      mgr.recordMutation('b-atomic', { toolName: 't2', riskLevel: 'R1', summary: 's2' }),
+      mgr.recordMutation('b-atomic', { toolName: 't3', riskLevel: 'R1', summary: 's3' }),
+    ]);
+    const finalBatch = await auditStore2.getBatchRecord('b-atomic');
+    expect(finalBatch?.entries).toHaveLength(3);
+    expect(finalBatch?.entries.map((e) => e.seq)).toEqual([1, 2, 3]);
+
+    // LU-08: write failure must NOT mutate in-memory state (including clearAll)
+    const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('disk full'));
+    await expect(auditStore2.clearAll()).rejects.toThrow('disk full');
+    renameSpy.mockRestore();
+    expect(auditStore2.getCachedSnapshot().batches).toHaveLength(1);
   });
 });

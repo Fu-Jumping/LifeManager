@@ -96,6 +96,7 @@ const isExternalWriteLeaseOrBackupBlockedError = (error: unknown): boolean => {
 let pendingDBCleanupWarnings: string[] = [];
 let verifiedCleanKey: string | null = null;
 let lastObservedCollections: Partial<DBData> = {};
+let lastObservedGenerations: Partial<Record<keyof DBData, number>> = {};
 
 const cloneObservedValue = <T>(value: T): T => {
   if (value === undefined || value === null || typeof value !== 'object') {
@@ -108,17 +109,38 @@ const cloneObservedValue = <T>(value: T): T => {
   }
 };
 
-const recordObservedCollections = (snapshot: Partial<DBData> | null | undefined): void => {
+const syncObservedGenerationsIfAvailable = (
+  generations: Partial<Record<keyof DBData, number>> | undefined,
+): void => {
+  if (generations && typeof generations === 'object') {
+    lastObservedGenerations = { ...generations };
+  }
+};
+
+const recordObservedCollections = (
+  snapshot: Partial<DBData> | null | undefined,
+  generations?: Partial<Record<keyof DBData, number>>,
+): void => {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
     return;
   }
   const next = { ...lastObservedCollections } as Record<string, unknown>;
   for (const [key, value] of Object.entries(snapshot)) {
-    if (value !== undefined) {
-      next[key] = cloneObservedValue(value);
+    if (value === undefined) continue;
+    const typedKey = key as keyof DBData;
+    // UX-08: 当代次版本号未变化时跳过整表 structuredClone，降低大库读写内存抖动。
+    if (
+      generations
+      && typeof generations[typedKey] === 'number'
+      && generations[typedKey] === lastObservedGenerations[typedKey]
+      && Object.prototype.hasOwnProperty.call(lastObservedCollections, key)
+    ) {
+      continue;
     }
+    next[key] = cloneObservedValue(value);
   }
   lastObservedCollections = next as Partial<DBData>;
+  syncObservedGenerationsIfAvailable(generations);
 };
 
 const recordObservedCollection = <K extends keyof DBData>(key: K, value: DBData[K]): void => {

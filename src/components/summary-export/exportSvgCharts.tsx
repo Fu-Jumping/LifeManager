@@ -211,14 +211,42 @@ export const FocusRibbonChart: React.FC<{
   const xAt = (mins: number) =>
     padL + ((Math.min(axis.axisEnd, Math.max(axis.axisStart, mins)) - axis.axisStart) / span) * plotW;
 
+  const isNoonDayStart = morningStartHour === 12;
   const periodRanges = [
     ...(morningStartHour < 12 ? [{ label: '上午', start: morningStartHour * 60, end: 720 }] : []),
-    { label: '下午', start: 720, end: 1080 },
+    { label: isNoonDayStart ? '午后' : '下午', start: 720, end: 1080 },
     { label: '晚间', start: 1080, end: 1440 },
   ];
-  const morningCellLabel = morningStartHour > 0 && morningStartHour < 12
-    ? `上午 ${String(morningStartHour).padStart(2, '0')}–12`
-    : '上午 00–12';
+  const morningCellLabel = morningStartHour === 12
+    ? '午后 12–18'
+    : morningStartHour > 0
+      ? `上午 ${String(morningStartHour).padStart(2, '0')}–12`
+      : '上午 00–12';
+  const noonSplitTotals = isNoonDayStart
+    ? segments.reduce(
+        (acc, seg) => {
+          const segStart = seg.start < 720 ? seg.start + 1440 : seg.start;
+          const segEnd = seg.start < 720 ? seg.end + 1440 : seg.end;
+          const segSpan = Math.max(1, segEnd - segStart);
+          const scale = segSpan > seg.duration ? seg.duration / segSpan : 1;
+          const lateOverlap = Math.max(0, Math.min(segEnd, 1440) - Math.max(segStart, 1080));
+          const overnightOverlap = Math.max(0, segEnd - Math.max(segStart, 1440));
+          if (lateOverlap > 0) {
+            acc.lateEvening.mins += lateOverlap * scale;
+            acc.lateEvening.count += 1;
+          }
+          if (overnightOverlap > 0) {
+            acc.overnight.mins += overnightOverlap * scale;
+            acc.overnight.count += 1;
+          }
+          return acc;
+        },
+        {
+          lateEvening: { mins: 0, count: 0 },
+          overnight: { mins: 0, count: 0 },
+        },
+      )
+    : null;
 
   const startHr = Math.round(axis.axisStart / 60);
   const endHr = Math.round(axis.axisEnd / 60);
@@ -303,8 +331,14 @@ export const FocusRibbonChart: React.FC<{
             );
           })}
         </g>
-        {tickHrs.map((hr) => {
+        {tickHrs.map((hr, idx) => {
           const tx = xAt(hr * 60);
+          const tickAnchor: 'start' | 'end' | 'middle' =
+            tickHrs.length > 1 && idx === 0
+              ? 'start'
+              : tickHrs.length > 1 && idx === tickHrs.length - 1
+                ? 'end'
+                : 'middle';
           return (
             <g key={hr}>
               <line
@@ -317,7 +351,7 @@ export const FocusRibbonChart: React.FC<{
               <text
                 x={tx.toFixed(1)}
                 y={H - 6}
-                textAnchor="middle"
+                textAnchor={tickAnchor}
                 fontSize="11"
                 fill={palette.textTertiary}
               >
@@ -328,42 +362,82 @@ export const FocusRibbonChart: React.FC<{
         })}
       </svg>
       <div className="lm-export-period-strip">
-        <div className="lm-export-period-cell">
-          <span className="lm-export-period-cell__label">{morningCellLabel}</span>
-          <span className="lm-export-period-cell__val">
-            {periods.morning.mins > 0 ? (
-              <>
-                {formatExportDurationPlain(periods.morning.mins)}
-                <small>{periods.morning.count}段</small>
-              </>
-            ) : '—'}
-          </span>
-        </div>
-        <div className="lm-export-period-cell">
-          <span className="lm-export-period-cell__label">下午 12–18</span>
-          <span className="lm-export-period-cell__val">
-            {periods.afternoon.mins > 0 ? (
-              <>
-                {formatExportDurationPlain(periods.afternoon.mins)}
-                <small>{periods.afternoon.count}段</small>
-              </>
-            ) : '—'}
-          </span>
-        </div>
-        <div className="lm-export-period-cell">
-          <span className="lm-export-period-cell__label">晚间 18–24</span>
-          <span className="lm-export-period-cell__val">
-            {periods.evening.mins > 0 ? (
-              <>
-                {formatExportDurationPlain(periods.evening.mins)}
-                <small>{periods.evening.count}段</small>
-                {periods.evening.overnightMins > 0 ? (
-                  <small>含跨零点 {formatExportDurationPlain(periods.evening.overnightMins)}</small>
-                ) : null}
-              </>
-            ) : '—'}
-          </span>
-        </div>
+        {isNoonDayStart && noonSplitTotals ? (
+          <>
+            <div className="lm-export-period-cell">
+              <span className="lm-export-period-cell__label">{morningCellLabel}</span>
+              <span className="lm-export-period-cell__val">
+                {periods.afternoon.mins > 0 ? (
+                  <>
+                    {formatExportDurationPlain(periods.afternoon.mins)}
+                    <small>{periods.afternoon.count}段</small>
+                  </>
+                ) : '—'}
+              </span>
+            </div>
+            <div className="lm-export-period-cell">
+              <span className="lm-export-period-cell__label">晚间 18–24</span>
+              <span className="lm-export-period-cell__val">
+                {noonSplitTotals.lateEvening.mins > 0 ? (
+                  <>
+                    {formatExportDurationPlain(noonSplitTotals.lateEvening.mins)}
+                    <small>{noonSplitTotals.lateEvening.count}段</small>
+                  </>
+                ) : '—'}
+              </span>
+            </div>
+            <div className="lm-export-period-cell">
+              <span className="lm-export-period-cell__label">跨零点 00–12</span>
+              <span className="lm-export-period-cell__val">
+                {noonSplitTotals.overnight.mins > 0 ? (
+                  <>
+                    {formatExportDurationPlain(noonSplitTotals.overnight.mins)}
+                    <small>{noonSplitTotals.overnight.count}段</small>
+                  </>
+                ) : '—'}
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="lm-export-period-cell">
+              <span className="lm-export-period-cell__label">{morningCellLabel}</span>
+              <span className="lm-export-period-cell__val">
+                {periods.morning.mins > 0 ? (
+                  <>
+                    {formatExportDurationPlain(periods.morning.mins)}
+                    <small>{periods.morning.count}段</small>
+                  </>
+                ) : '—'}
+              </span>
+            </div>
+            <div className="lm-export-period-cell">
+              <span className="lm-export-period-cell__label">下午 12–18</span>
+              <span className="lm-export-period-cell__val">
+                {periods.afternoon.mins > 0 ? (
+                  <>
+                    {formatExportDurationPlain(periods.afternoon.mins)}
+                    <small>{periods.afternoon.count}段</small>
+                  </>
+                ) : '—'}
+              </span>
+            </div>
+            <div className="lm-export-period-cell">
+              <span className="lm-export-period-cell__label">晚间 18–24</span>
+              <span className="lm-export-period-cell__val">
+                {periods.evening.mins > 0 ? (
+                  <>
+                    {formatExportDurationPlain(periods.evening.mins)}
+                    <small>{periods.evening.count}段</small>
+                    {periods.evening.overnightMins > 0 ? (
+                      <small>含跨零点 {formatExportDurationPlain(periods.evening.overnightMins)}</small>
+                    ) : null}
+                  </>
+                ) : '—'}
+              </span>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -373,6 +447,26 @@ export interface DonutChartItem {
   name: string;
   value: number;
 }
+
+const allocateRoundedPercentages = (values: number[], total: number): number[] => {
+  if (!values.length || total <= 0) return values.map(() => 0);
+  const exact = values.map((v) => Math.max(0, Math.min(100, (v / total) * 100)));
+  const sumValues = values.reduce((sum, v) => sum + v, 0);
+  if (Math.abs(sumValues - total) > Math.max(0.5, total * 0.01)) {
+    return exact.map((p) => Math.round(p));
+  }
+  const floors = exact.map((p) => Math.floor(p));
+  let remainder = 100 - floors.reduce((sum, n) => sum + n, 0);
+  const order = exact
+    .map((p, idx) => ({ idx, frac: p - floors[idx]!, val: values[idx]! }))
+    .sort((a, b) => (b.frac - a.frac) || (b.val - a.val) || (a.idx - b.idx));
+  const result = [...floors];
+  for (let i = 0; i < order.length && remainder > 0; i += 1) {
+    result[order[i]!.idx] += 1;
+    remainder -= 1;
+  }
+  return result;
+};
 
 export const FocusDonutChart: React.FC<{
   items: DonutChartItem[];
@@ -393,19 +487,45 @@ export const FocusDonutChart: React.FC<{
     return <div className="lm-export-empty">暂无数据</div>;
   }
 
+  const otherSliceColor = palette.colorMode === 'dark' ? '#7E7A74' : '#9E9B94';
+  const displayItems: Array<DonutChartItem & { isOther?: boolean; color: string }> =
+    safeItems.length > 6
+      ? [
+          ...safeItems.slice(0, 5).map((item, idx) => ({
+            ...item,
+            color: palette.chartColors[idx % palette.chartColors.length],
+          })),
+          {
+            name: '其他',
+            value: safeItems.slice(5).reduce((sum, item) => sum + item.value, 0),
+            isOther: true,
+            color: otherSliceColor,
+          },
+        ]
+      : safeItems.map((item, idx) => ({
+          ...item,
+          color: palette.chartColors[idx % palette.chartColors.length],
+        }));
+
+  const percentages = allocateRoundedPercentages(
+    displayItems.map((item) => item.value),
+    resolvedTotal,
+  );
+
   const r = 52;
   const cx = 74;
   const cy = 74;
   const circumference = 2 * Math.PI * r;
-  const slices = safeItems.reduce<Array<{ item: DonutChartItem; color: string; dash: number; offset: number }>>(
-    (acc, item, idx) => {
+  const slices = displayItems.reduce<
+    Array<{ item: DonutChartItem & { isOther?: boolean; color: string }; dash: number; offset: number }>
+  >(
+    (acc, item) => {
       const prev = acc[acc.length - 1];
       const nextOffset = prev ? prev.offset + ((prev.item.value / resolvedTotal) * circumference) : 0;
       const ratio = item.value / resolvedTotal;
-      const dash = Math.max(0, ratio * circumference - (safeItems.length > 1 ? 2.5 : 0));
+      const dash = Math.max(0, ratio * circumference - (displayItems.length > 1 ? 2.5 : 0));
       acc.push({
         item,
-        color: palette.chartColors[idx % palette.chartColors.length],
         dash,
         offset: nextOffset,
       });
@@ -413,6 +533,13 @@ export const FocusDonutChart: React.FC<{
     },
     [],
   );
+
+  const totalText = formatExportDurationPlain(resolvedTotal);
+  const centerFontSize = totalText.length >= 9
+    ? '13.5px'
+    : totalText.length >= 7
+      ? '15px'
+      : undefined;
 
   return (
     <div className="lm-export-donut-layout">
@@ -426,34 +553,38 @@ export const FocusDonutChart: React.FC<{
             stroke={palette.fill}
             strokeWidth="18"
           />
-          {slices.map(({ item, color, dash, offset }, idx) => (
+          {slices.map(({ item, dash, offset }, idx) => (
             <circle
-              key={`${item.name}-${idx}`}
+              key={`${item.isOther ? '__other__' : item.name}-${idx}`}
               cx={cx}
               cy={cy}
               r={r}
               fill="none"
-              stroke={color}
+              stroke={item.color}
               strokeWidth="18"
               strokeDasharray={`${dash.toFixed(2)} ${circumference.toFixed(2)}`}
               strokeDashoffset={(-offset).toFixed(2)}
               transform={`rotate(-90 ${cx} ${cy})`}
-              data-chart-fill={color}
+              data-chart-fill={item.color}
             />
           ))}
         </svg>
         <div className="lm-export-donut-center">
-          <strong>{formatExportDurationPlain(resolvedTotal)}</strong>
+          <strong
+            style={centerFontSize ? { fontSize: centerFontSize, lineHeight: 1.15 } : undefined}
+            data-compact-center={centerFontSize ? 'true' : undefined}
+          >
+            {totalText}
+          </strong>
           <span>总专注</span>
         </div>
       </div>
       <div className="lm-export-donut-legend" data-testid={legendTestId}>
-        {safeItems.slice(0, 6).map((item, idx) => {
-          const color = palette.chartColors[idx % palette.chartColors.length];
-          const pct = Math.max(0, Math.min(100, Math.round((item.value / resolvedTotal) * 100)));
+        {displayItems.map((item, idx) => {
+          const pct = percentages[idx] ?? 0;
           return (
-            <div className="lm-export-donut-legend__row" key={`${item.name}-${idx}`}>
-              <i className="lm-export-donut-legend__swatch" style={{ background: color }} />
+            <div className="lm-export-donut-legend__row" key={`${item.isOther ? '__other__' : item.name}-${idx}`}>
+              <i className="lm-export-donut-legend__swatch" style={{ background: item.color }} />
               <span className="lm-export-donut-legend__name">{item.name}</span>
               <span className="lm-export-donut-legend__pct">{pct}%</span>
               <span className="lm-export-donut-legend__dur">{formatExportDurationPlain(item.value)}</span>

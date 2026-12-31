@@ -69,6 +69,11 @@ vi.mock('electron', () => {
     dialog: {
       showSaveDialog: vi.fn(async () => ({ canceled: true, filePath: '' })),
     },
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: (value: string) => Buffer.from(value, 'utf8'),
+      decryptString: (buffer: Buffer) => buffer.toString('utf8'),
+    },
   };
   return {
     ...electronMock,

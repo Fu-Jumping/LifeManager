@@ -234,4 +234,98 @@ describe('WeeklySummaryExport', () => {
       vi.useRealTimers();
     }
   });
+
+  it('DC-05/06/10/12/13/15: supports invalid logicalToday fallback, non-exact AI reflection window, snapshot hint, 3-state habit matrix, unrated sleep, and accurate project meta', () => {
+    const { container } = render(
+      <WeeklySummaryExport
+        startDate="2026-04-13"
+        endDate="2026-04-19"
+        logicalToday="invalid-date"
+        usedSnapshotFallback
+        stats={{ totalFocus: 600, avgFocus: 86, completionRate: '80%' }}
+        dailyFocus={[
+          { date: '2026-04-13', value: 0, label: '周一' },
+          { date: '2026-04-14', value: 0, label: '周二' },
+          { date: '2026-04-15', value: 0, label: '周三' },
+        ]}
+        tagDistribution={[]}
+        habits={[
+          {
+            id: 'h-3state',
+            title: '隔日跑步',
+            completedDays: 1,
+            dueDays: 2,
+            goal: 1,
+            unit: '次',
+            dailyChecks: [true, false, false],
+            dailyStates: ['done', 'missed', 'not_due'],
+          },
+        ]}
+        sleepStats={{
+          avgDuration: 450,
+          avgQuality: null,
+          totalRecords: 4,
+        }}
+        progressTasks={[
+          {
+            id: 'p-active',
+            title: '进行中项目',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-04-01',
+            endDate: '2026-04-30',
+            createdAt: '2026-04-01T00:00:00.000Z',
+            updatedAt: '2026-04-15T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 4 },
+            projectMeta: { kind: 'stage', status: 'in_progress' },
+          },
+          {
+            id: 'p-paused',
+            title: '已搁置项目',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-04-01',
+            endDate: '2026-04-30',
+            createdAt: '2026-04-01T00:00:00.000Z',
+            updatedAt: '2026-04-15T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 2 },
+            projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+          },
+        ]}
+        aiReflection={{
+          windowStart: '2026-04-09',
+          windowEnd: '2026-04-15',
+          isExactMatch: false,
+          observations: [{ dimension: '专注', status: '稳定', text: '本周节奏保持稳定。' }],
+        }}
+        reviewContent=""
+        nextWeekPlan=""
+      />,
+    );
+
+    // DC-12: unrated sleep shows 暂无评分 instead of 0.0 分 · 未知
+    expect(screen.getByText('暂无评分')).toBeInTheDocument();
+    expect(screen.queryByText(/0\.0 分/)).not.toBeInTheDocument();
+
+    // DC-13: snapshot fallback hint shown in focus bar chart
+    expect(screen.getByTestId('weekly-export-snapshot-fallback-hint')).toHaveTextContent('历史汇总快照，无逐日明细');
+
+    // DC-15: 3-state habit matrix cells
+    const cells = Array.from(container.querySelectorAll('.lm-export-matrix-cell')).map((el) =>
+      el.getAttribute('data-habit-state'),
+    );
+    expect(cells).toEqual(['done', 'missed', 'not_due']);
+    expect(container.querySelector('.lm-export-matrix-cell.is-not-due .lm-export-matrix-cell__not-due-dot')).not.toBeNull();
+
+    // DC-05: project section meta distinguishes paused vs in_progress
+    expect(screen.getByText('共 2 个项目 · 1 个进行中')).toBeInTheDocument();
+    expect(screen.queryByText(/个活跃项目/)).not.toBeInTheDocument();
+
+    // DC-06: non-exact AI reflection annotates actual date window
+    expect(screen.getByText('基于 2026-04-09 ~ 2026-04-15 周期记录整理')).toBeInTheDocument();
+  });
 });

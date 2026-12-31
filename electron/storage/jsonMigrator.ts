@@ -324,6 +324,7 @@ export const verifyMigration = (source: unknown, store: Pick<StoreHandle, 'data'
 /** 新开只读连接从磁盘读回 26 键快照（步骤 5b 的「重连读回」，读后立即关闭释放句柄）。 */
 const readSnapshotFromDisk = (sqlitePath: string): DBData => {
   const db = new Database(sqlitePath, { readonly: true, timeout: 5000 });
+  db.pragma('trusted_schema = OFF');
   try {
     db.pragma('busy_timeout = 5000');
     const snapshot: Record<string, unknown> = {};
@@ -351,6 +352,7 @@ const readSnapshotFromDisk = (sqlitePath: string): DBData => {
 /** 用独立短连接单事务写一行 meta（SqliteStore 不暴露连接，见文件头第 6 步说明）。 */
 const writeMetaRow = (sqlitePath: string, key: string, value: string): void => {
   const db = new Database(sqlitePath, { timeout: 5000 });
+  db.pragma('trusted_schema = OFF');
   try {
     db.pragma('busy_timeout = 5000');
     db.transaction(() => {

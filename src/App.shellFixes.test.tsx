@@ -1163,6 +1163,9 @@ describe('App shell bug fixes', () => {
     });
 
     fireEvent.click(await screen.findByTestId('spectator-banner-undo-receipt'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(1);
+    });
     const timerCountBeforeUnmount = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 5_000).length;
 
     unmount();
@@ -1327,5 +1330,137 @@ describe('App shell bug fixes', () => {
     });
 
     expect(screen.queryByTestId('weekly-reflection-due-banner')).toBeNull();
+  });
+
+  it('UI-01 & UI-08: preserves receipt across same-batch rolling_back, restores on conflict/failure, and guards undefined undo result', async () => {
+    let leaseCallback: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let resolveConflictUndo!: (res: unknown) => void;
+    let resolveFailUndo!: (res: unknown) => void;
+    const undoBatchMock = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveConflictUndo = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFailUndo = resolve; }))
+      .mockResolvedValueOnce(undefined);
+
+    const buildLease = (overrides: Partial<ExternalAgentLeaseState> = {}): ExternalAgentLeaseState => ({
+      mode: 'idle',
+      leaseId: null,
+      batchId: null,
+      clientId: null,
+      clientDisplayName: null,
+      currentActionSummary: null,
+      startedAt: null,
+      lastHeartbeatAt: null,
+      expiresAt: null,
+      readCountActive: 0,
+      deferredFocusCount: 0,
+      deferredFocusItems: [],
+      dirtySourceIds: [],
+      lastError: null,
+      ...overrides,
+    });
+
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: vi.fn(async () =>
+        buildLease({
+          mode: 'active_write_lease',
+          leaseId: 'lease-ui01',
+          batchId: 'batch-ui01',
+          clientId: 'codex',
+          clientDisplayName: 'OpenAI Codex',
+          currentActionSummary: '更新任务',
+        }),
+      ),
+      externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+        leaseCallback = cb;
+        return () => undefined;
+      }),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+      externalAgentListAuditBatches: vi.fn(async () => [
+        {
+          batchId: 'batch-ui01',
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          status: 'committed',
+          startedAt: '2026-12-30T08:00:00.000Z',
+          committedAt: '2026-12-30T08:00:02.000Z',
+          summary: '更新任务',
+          hasFullSnapshot: true,
+          entries: [{ seq: 1 }],
+          affectedCollections: ['tasks'],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      ]),
+      externalAgentUndoBatch: undoBatchMock,
+    };
+
+    render(<App />);
+    await screen.findByTestId('spectator-mode-banner');
+
+    // Transition to idle -> receipt appears
+    await act(async () => {
+      leaseCallback?.(buildLease({ mode: 'idle' }));
+    });
+    const undoBtn = await screen.findByTestId('spectator-banner-undo-receipt');
+
+    // 1) Non-force undo triggers rolling_back for same batchId, then resolves with POST_BATCH_CONFLICT
+    fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      leaseCallback?.(buildLease({ mode: 'rolling_back', batchId: 'batch-ui01', clientId: 'codex' }));
+    });
+    expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'rolling_back');
+
+    await act(async () => {
+      resolveConflictUndo({
+        ok: false,
+        batchId: 'batch-ui01',
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+      });
+      leaseCallback?.(buildLease({ mode: 'idle' }));
+      await Promise.resolve();
+    });
+
+    // Receipt MUST still be preserved and force-undo modal MUST be open
+    expect(await screen.findByTestId('spectator-banner-force-undo-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'recent_receipt');
+
+    // 2) Forced undo triggers rolling_back then fails with non-conflict error -> receipt restored
+    fireEvent.click(screen.getByTestId('spectator-banner-force-undo-confirm'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(2);
+    });
+    act(() => {
+      leaseCallback?.(buildLease({ mode: 'rolling_back', batchId: 'batch-ui01', clientId: 'codex' }));
+    });
+    await act(async () => {
+      resolveFailUndo({
+        ok: false,
+        batchId: 'batch-ui01',
+        errorMessage: '还原快照失败',
+      });
+      leaseCallback?.(buildLease({ mode: 'idle' }));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'recent_receipt');
+      expect(document.querySelectorAll('.ant-message-error').length).toBeGreaterThan(0);
+    });
+
+    // 3) UI-08: undefined result shows error toast, no success toast, keeps receipt
+    const successCountBefore = document.querySelectorAll('.ant-message-success').length;
+    fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledTimes(3);
+      expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'recent_receipt');
+    });
+    expect(document.querySelectorAll('.ant-message-success').length).toBe(successCountBefore);
   });
 });

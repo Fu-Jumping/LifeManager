@@ -17,6 +17,9 @@ import HomeDietCard from '../HomeDietCard';
 import HomeTemplateStudioModal from '../HomeTemplateStudioModal';
 import HomeTemplateApplyModal from '../HomeTemplateApplyModal';
 import HomeExportPreviewModal from '../HomeExportPreviewModal';
+import HomeDailySummaryPage from '../HomeDailySummaryPage';
+import { countMarkdownVisibleChars } from '../../../utils/markdownPlainText';
+import type { DBData } from '../../../types';
 import {
   JOURNAL_TEMPLATE_STORE_KEY,
   LEGACY_JOURNAL_TEMPLATE_KEY,
@@ -259,5 +262,143 @@ describe('Wave 1 early-Dec prototype parity (home & BUG-01)', () => {
     expect(screen.getByText('今天很充实')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('home-export-confirm-save'));
     await waitFor(() => expect(onConfirmSave).toHaveBeenCalledTimes(1));
+  });
+
+  it('RC-14#1 & RC-05: HomeExportPreviewModal preserves literal symbols without double-stripping Markdown and locks actions while exporting', () => {
+    const onConfirmSave = vi.fn();
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <AntdApp>
+        <HomeExportPreviewModal
+          open
+          exporting={false}
+          summary={{
+            date: '2026-12-27',
+            title: '每日总结',
+            focusText: '1 小时',
+            taskText: '1/1 项',
+            sleepText: '8 小时',
+            waterText: '1600 mL',
+            journalSnippet: '检查 *foo* 与 # tag 符号保留',
+            journalChars: 16,
+            sectionVisibility: DEFAULT_DAILY_SUMMARY_SECTIONS,
+          }}
+          onConfirmSave={onConfirmSave}
+          onCancel={onCancel}
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByText('检查 *foo* 与 # tag 符号保留')).toBeInTheDocument();
+
+    rerender(
+      <AntdApp>
+        <HomeExportPreviewModal
+          open
+          exporting
+          summary={{
+            date: '2026-12-27',
+            title: '每日总结',
+            focusText: '1 小时',
+            taskText: '1/1 项',
+            sleepText: '8 小时',
+            waterText: '1600 mL',
+            journalSnippet: '检查 *foo* 与 # tag 符号保留',
+            journalChars: 16,
+            sectionVisibility: DEFAULT_DAILY_SUMMARY_SECTIONS,
+          }}
+          onConfirmSave={onConfirmSave}
+          onCancel={onCancel}
+        />
+      </AntdApp>,
+    );
+
+    const confirmBtn = screen.getByTestId('home-export-confirm-save');
+    expect(confirmBtn).toBeDisabled();
+    expect(confirmBtn).toHaveAttribute('data-exporting', 'true');
+    const cancelBtn = screen.getByRole('button', { name: '取消' });
+    expect(cancelBtn).toBeDisabled();
+    fireEvent.click(confirmBtn);
+    fireEvent.click(cancelBtn);
+    expect(onConfirmSave).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('DC-16#7: HomeDailySummaryPage expanded journal modal uses countMarkdownVisibleChars instead of raw string length', async () => {
+    const md = '## 今日复盘\n**重点** [链接](https://example.com)';
+    const expectedVisibleChars = countMarkdownVisibleChars(md);
+    expect(expectedVisibleChars).toBeLessThan(md.length);
+
+    const mockDb = {
+      tasks: [],
+      taskOccurrences: [],
+      progressRecords: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {
+        '2026-12-27': {
+          date: '2026-12-27',
+          lifeLog: md,
+          updatedAt: '2026-12-27T12:00:00.000Z',
+        },
+      },
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      reflectionLetters: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      settings: {
+        general: { username: 'User', theme: 'emerald', signature: '' },
+        schedule: { startOfWeek: 1, dayStartHour: 0, startHour: 7, endHour: 23, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
+        diet: { dailyWaterGoal: 2000 },
+        dailySummary: { sections: DEFAULT_DAILY_SUMMARY_SECTIONS },
+      },
+    } as unknown as DBData;
+
+    render(
+      <AntdApp>
+        <HomeDailySummaryPage
+          data={mockDb}
+          currentDate="2026-12-27"
+          logicalToday="2026-12-27"
+          viewMode="today"
+          pastDate="2026-12-26"
+          greetingTitle="下午好"
+          quote="保持专注"
+          sectionVisibility={DEFAULT_DAILY_SUMMARY_SECTIONS}
+          allowManualFocusEntry={false}
+          onSelectToday={vi.fn()}
+          onSelectYesterday={vi.fn()}
+          onSelectPast={vi.fn()}
+          onToggleTask={vi.fn()}
+          onOpenTask={vi.fn()}
+          onAddTask={vi.fn()}
+          onOpenTomorrowPlan={vi.fn()}
+          onSetHabitValue={vi.fn()}
+          onStartHabitFocus={vi.fn()}
+          onOpenFocusRecord={vi.fn()}
+          onExportJournal={vi.fn()}
+          onClearJournal={vi.fn()}
+          onOpenJournalTemplate={vi.fn()}
+          onJournalChange={vi.fn()}
+          onFlushJournalSave={vi.fn(async () => {})}
+        />
+      </AntdApp>,
+    );
+
+    const expandBtn = screen.getByRole('button', { name: /放大|全屏|展开/ });
+    fireEvent.click(expandBtn);
+
+    const modalMeta = await screen.findByText(`${expectedVisibleChars} 字`, {
+      selector: '.lm-home-journal__modal-meta',
+    });
+    expect(modalMeta).toBeInTheDocument();
   });
 });

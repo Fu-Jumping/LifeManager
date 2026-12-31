@@ -1367,4 +1367,30 @@ describe('ftsIndexRepository', () => {
       db.close();
     }
   });
+
+  it('AUD-004: full syncRecordsFromSnapshot removes orphan fts_record_ranges rows absent from fts_records', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      db.prepare(`
+        CREATE TABLE IF NOT EXISTS "fts_record_ranges" (
+          record_key TEXT PRIMARY KEY,
+          source_type TEXT NOT NULL,
+          record_date TEXT NOT NULL,
+          record_end_date TEXT NOT NULL
+        )
+      `).run();
+      db.prepare(
+        'INSERT INTO "fts_record_ranges" (record_key, source_type, record_date, record_end_date) VALUES (?, ?, ?, ?)',
+      ).run('weeklyReview:orphan-1', 'weeklyReview', '2026-04-01', '2026-04-07');
+      repo.syncRecordsFromSnapshot(buildEmptyDbData());
+      const orphans = db
+        .prepare('SELECT record_key FROM "fts_record_ranges" WHERE record_key = ?')
+        .all('weeklyReview:orphan-1');
+      expect(orphans).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
 });

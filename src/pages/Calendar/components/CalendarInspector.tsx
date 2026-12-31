@@ -1072,7 +1072,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                         padding: '1px 5px',
                         borderRadius: 4,
                         background: 'var(--lm-paper-accent-soft)',
-                        color: 'var(--lm-paper-accent)',
+                        color: 'var(--lm-paper-accent-strong)',
                         flexShrink: 0,
                       }}
                     >

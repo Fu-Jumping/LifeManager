@@ -6,6 +6,7 @@ import type {
   AIProviderPreset,
   AISecretStatus,
 } from '../../shared/ai/providerTypes';
+import type { ExternalClientConfigTargetId } from '../../shared/externalAgentTypes';
 import {
   AI_PROVIDER_PRESETS,
   getAIProviderPreset,
@@ -352,6 +353,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   const [clearKeyConfirmOpen, setClearKeyConfirmOpen] = useState(false);
   const [hasOpenedExternalHub, setHasOpenedExternalHub] = useState(false);
   const [isExternalHubOpen, setIsExternalHubOpen] = useState(false);
+  const [externalHubInstallTargetId, setExternalHubInstallTargetId] = useState<ExternalClientConfigTargetId | null>(null);
 
   useEffect(() => {
     if (!visible) {
@@ -451,7 +453,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     onAiProviderPresetChange(nextPresetId, nextPreset?.defaultBaseUrl);
   };
 
-  const handleOpenExternalHub = () => {
+  const handleOpenExternalHub = (targetId?: ExternalClientConfigTargetId) => {
+    setExternalHubInstallTargetId(targetId ?? null);
     setHasOpenedExternalHub(true);
     setIsExternalHubOpen(true);
   };
@@ -1093,7 +1096,11 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
         <Suspense fallback={null}>
           <ExternalAgentHubModal
             open={isExternalHubOpen}
-            onClose={() => setIsExternalHubOpen(false)}
+            initialInstallTargetId={externalHubInstallTargetId}
+            onClose={() => {
+              setIsExternalHubOpen(false);
+              setExternalHubInstallTargetId(null);
+            }}
             stackLevel={2}
           />
         </Suspense>

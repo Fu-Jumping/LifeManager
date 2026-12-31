@@ -3,6 +3,8 @@ import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DailySummaryExport from './DailySummaryExport';
+import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
+import { getExportPalette } from './summary-export/exportThemeTokens';
 import type { Task } from '../types';
 
 vi.mock('../hooks/useAphorism', () => ({
@@ -340,14 +342,27 @@ describe('DailySummaryExport', () => {
     expect(napSection.textContent).not.toContain('00:00 — 00:00');
   });
 
-  it('T04-08: renders markdown images with angle-bracketed spaces and quoted titles', () => {
-    render(
+  it('T04-08: blocks external markdown images by default in DailySummaryExport and parses angle-bracketed spaces and quoted titles when allowed', () => {
+    const markdown = [
+      '![太空图](<https://example.com/my pic.png>)',
+      '![标题图](https://example.com/with-title.png "说明文字")',
+    ].join('\n');
+
+    const { unmount } = render(
       <DailySummaryExport
         {...baseProps}
-        journal={[
-          '![太空图](<https://example.com/my pic.png>)',
-          '![标题图](https://example.com/with-title.png "说明文字")',
-        ].join('\n')}
+        journal={markdown}
+      />,
+    );
+    // AUD-023: 默认拦截外链图片，避免导出时静默发起外部请求
+    expect(document.querySelectorAll('.lm-export-md__image img')).toHaveLength(0);
+    unmount();
+
+    render(
+      <ExportMarkdownContent
+        markdown={markdown}
+        palette={getExportPalette('emerald', 'light')}
+        allowExternalImages
       />,
     );
 
@@ -445,5 +460,128 @@ describe('DailySummaryExport', () => {
     expect(dietSection.textContent).toContain('1,500');
     expect(dietSection.textContent).toContain('2,000 ml');
     expect(dietSection.textContent).toContain('75%');
+  });
+
+  it('DC-09 & DC-14 & DC-16#4 & RC-13: handles water goal fallback, 3-col KPI hide, invalid focus startTime caption, deduplicated sleep tags, and Markdown table wide sheet', () => {
+    const { container } = render(
+      <DailySummaryExport
+        {...baseProps}
+        sectionVisibility={{
+          sleep: true,
+          focus: true,
+          diet: true,
+          journal: true,
+          tasks: true,
+          projectProgress: true,
+          habits: false,
+          tomorrowTasks: false,
+        }}
+        waterRecord={{
+          id: 'w-no-goal',
+          date: '2026-03-18',
+          amount: 1500,
+          goal: 0,
+          goalUpdatedAt: '',
+          intakes: [],
+          createdAt: '',
+          updatedAt: '',
+        }}
+        sleep={{
+          id: 's-dup-tags',
+          date: '2026-03-18',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 4,
+          tags: ['caffeine', 'caffeine', 'reading'],
+          createdAt: '',
+          updatedAt: '',
+        }}
+        focusLogs={[
+          { id: 'f-no-start-1', date: '2026-03-18', startTime: '', endTime: '', duration: 30, tag: '复习' },
+          { id: 'f-no-start-2', date: '2026-03-18', startTime: 'invalid', endTime: '', duration: 20, tag: '复习' },
+        ]}
+        tasks={[
+          {
+            id: 't1',
+            title: '完成练习',
+            status: 'completed',
+            isDailyPlan: true,
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ]}
+        journal={'| 项目 | 耗时 | 进展 | 备注 |\n| --- | --- | --- | --- |\n| 高数 | 2h | 完成 | 良好 |'}
+      />,
+    );
+
+    // DC-09: missing/0 goal falls back to 2000 ml instead of 未记录
+    const dietSection = container.querySelector('[data-section-id="diet"]') as HTMLElement;
+    expect(dietSection.textContent).toContain('1,500');
+    expect(dietSection.textContent).toContain('2,000 ml');
+    expect(dietSection.textContent).toContain('75%');
+    expect(dietSection.textContent).not.toContain('饮水 未记录');
+
+    // DC-14: habits=false && tomorrowTasks=false hides 3rd KPI cell with 3-col grid
+    const kpiStrip = container.querySelector('.lm-export-kpi-strip') as HTMLElement;
+    expect(kpiStrip).toHaveClass('lm-export-kpi-strip--three-col');
+    const kpiLabels = Array.from(kpiStrip.querySelectorAll('.lm-export-kpi-cell__label')).map((el) => el.textContent);
+    expect(kpiLabels).toEqual(['专注时长', '完成计划', '今日记录']);
+
+    // DC-16#4: 0 valid startTime shows 共 2 次专注 instead of 归并为 0 个连续时段; sleep tags deduplicated
+    expect(screen.getByText('共 2 次专注')).toBeInTheDocument();
+    expect(screen.queryByText(/归并为 0 个连续时段/)).not.toBeInTheDocument();
+    const sleepTags = Array.from(container.querySelectorAll('[data-section-id="sleep"] .lm-export-sq-tag')).map(
+      (el) => el.textContent,
+    );
+    expect(sleepTags).toEqual(['咖啡因', '阅读']);
+
+    // RC-13: Markdown table forces stacked-long-journal wide sheet
+    expect(document.getElementById('daily-summary-export')).toHaveAttribute('data-daily-layout', 'stacked-long-journal');
+    expect(container.querySelector('.lm-export-journal-sheet')).toHaveClass('lm-export-journal-sheet--wide');
+  });
+
+  it('RC-06: breaks out of 2000ms pending-image wait loop and completes two-col height rebalance', async () => {
+    vi.useFakeTimers();
+    const offsetHeightSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-column-key') === 'left') return 200;
+      if (this.getAttribute('data-column-key') === 'right') return 720;
+      return 0;
+    });
+    const completeSpy = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false);
+
+    try {
+      render(
+        <DailySummaryExport
+          {...baseProps}
+          tasks={[
+            {
+              id: 't1',
+              title: '任务一',
+              status: 'completed',
+              isDailyPlan: true,
+              timeSpent: 0,
+              createdAt: '',
+              updatedAt: '',
+            },
+          ]}
+          journal={'今日图文记录\n\n![慢图](https://example.com/slow.png)'}
+        />,
+      );
+
+      // Initially starts in two-col waiting for pending image
+      expect(document.getElementById('daily-summary-export')).toHaveAttribute('data-daily-layout', 'two-col');
+
+      // After 2000ms timeout, imageWaitTimedOutRef skips waiting and rebalances to stacked-long-journal
+      act(() => {
+        vi.advanceTimersByTime(2100);
+      });
+      expect(document.getElementById('daily-summary-export')).toHaveAttribute('data-daily-layout', 'stacked-long-journal');
+    } finally {
+      completeSpy.mockRestore();
+      offsetHeightSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

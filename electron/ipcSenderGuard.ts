@@ -20,13 +20,25 @@ export interface IpcEventLike {
 
 export const AUXILIARY_WINDOW_QUERY_KEYS = [
   'notes-export',
+  'summary-export',
   'focusFloating',
   'focusLockOverlay',
 ] as const;
 
 export type AuxiliaryWindowQueryKey = (typeof AUXILIARY_WINDOW_QUERY_KEYS)[number];
-export type AuxiliaryWindowSenderKind = 'notes-export' | 'focus-floating' | 'focus-lock-overlay' | 'auxiliary';
-export type RendererWindowRole = 'main' | 'notes-export' | 'focus-floating' | 'focus-lock-overlay' | 'unknown';
+export type AuxiliaryWindowSenderKind =
+  | 'notes-export'
+  | 'summary-export'
+  | 'focus-floating'
+  | 'focus-lock-overlay'
+  | 'auxiliary';
+export type RendererWindowRole =
+  | 'main'
+  | 'notes-export'
+  | 'summary-export'
+  | 'focus-floating'
+  | 'focus-lock-overlay'
+  | 'unknown';
 
 let mainWebContents: SenderLike | null = null;
 const auxiliaryWebContents = new Map<SenderLike, AuxiliaryWindowSenderKind>();
@@ -106,6 +118,7 @@ export const resolveAuxiliaryWindowKindFromUrl = (
     return null;
   }
   if (matchedKey === 'notes-export') return 'notes-export';
+  if (matchedKey === 'summary-export') return 'summary-export';
   if (matchedKey === 'focusFloating') return 'focus-floating';
   return 'focus-lock-overlay';
 };
@@ -252,7 +265,8 @@ export const assertTrustedMainOrFloatingSender = (
 
   if (auxiliaryWebContents.get(sender) === 'focus-floating') {
     if (
-      isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { focusFloating: '1' })
+      resolveAuxiliaryWindowKindFromUrl(rawUrl) === 'focus-floating'
+      && isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { focusFloating: '1' })
     ) {
       return;
     }
@@ -295,14 +309,20 @@ export const assertTrustedMainOrFocusAuxiliarySender = (
 
   const auxKind = auxiliaryWebContents.get(sender);
   if (auxKind === 'focus-floating') {
-    if (isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { focusFloating: '1' })) {
+    if (
+      resolveAuxiliaryWindowKindFromUrl(rawUrl) === 'focus-floating'
+      && isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { focusFloating: '1' })
+    ) {
       return;
     }
     throw new Error(`未授权的悬浮窗页面地址尝试调用接口：${channel}`);
   }
 
   if (auxKind === 'focus-lock-overlay') {
-    if (isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { focusLockOverlay: '1' })) {
+    if (
+      resolveAuxiliaryWindowKindFromUrl(rawUrl) === 'focus-lock-overlay'
+      && isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { focusLockOverlay: '1' })
+    ) {
       return;
     }
     throw new Error(`未授权的锁定遮罩页面地址尝试调用接口：${channel}`);
@@ -344,11 +364,87 @@ export const assertTrustedMainOrNotesExportSender = (
   }
 
   if (auxiliaryWebContents.get(sender) === 'notes-export') {
-    if (isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { 'notes-export': '1' })) {
+    if (
+      resolveAuxiliaryWindowKindFromUrl(rawUrl) === 'notes-export'
+      && isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { 'notes-export': '1' })
+    ) {
       return;
     }
     throw new Error(`未授权的导出窗口页面地址尝试调用接口：${channel}`);
   }
 
   throw new Error(`未授权的窗口尝试调用接口：${channel}`);
+};
+
+/**
+ * 判定 IPC 事件是否来自已注册且顶层地址合法的总结图隐藏导出窗（summary-export=1）。
+ */
+export const isSummaryExportWindowSender = (
+  event: IpcEventLike | null | undefined,
+): boolean => {
+  if (ipcSenderGuardBypassForTests) {
+    return true;
+  }
+
+  const sender = event?.sender;
+  if (!isSenderAlive(sender)) {
+    return false;
+  }
+
+  if (auxiliaryWebContents.get(sender) !== 'summary-export') {
+    return false;
+  }
+
+  const senderFrame = event?.senderFrame;
+  if (!senderFrame || (senderFrame.parent !== null && senderFrame.parent !== undefined)) {
+    return false;
+  }
+
+  if (typeof sender.getURL !== 'function') {
+    return false;
+  }
+  const rawUrl = sender.getURL();
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+    return false;
+  }
+
+  if (resolveAuxiliaryWindowKindFromUrl(rawUrl) !== 'summary-export') {
+    return false;
+  }
+
+  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets();
+  return isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { 'summary-export': '1' });
+};
+
+/**
+ * 严格 fail-closed 校验仅允许总结图隐藏导出窗（summary-export=1）顶层页面调用的专用 IPC。
+ * 拒绝主窗口、notes-export、focus-floating、focus-lock-overlay、未知窗口、子框架及空 URL。
+ */
+export const assertSummaryExportWindowSender = (
+  event: IpcEventLike | null | undefined,
+  channel: string,
+): void => {
+  if (ipcSenderGuardBypassForTests) {
+    return;
+  }
+
+  const sender = event?.sender;
+  if (!isSenderAlive(sender)) {
+    throw new Error(`未授权的来源尝试调用总结导出窗口接口：${channel}`);
+  }
+
+  if (auxiliaryWebContents.get(sender) !== 'summary-export') {
+    throw new Error(`未授权的窗口尝试调用总结导出窗口接口：${channel}`);
+  }
+
+  assertTopLevelSenderFrame(event, channel);
+
+  const rawUrl = readVerifiedSenderUrl(sender, channel);
+  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets();
+  if (
+    resolveAuxiliaryWindowKindFromUrl(rawUrl) !== 'summary-export'
+    || !isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { 'summary-export': '1' })
+  ) {
+    throw new Error(`未授权的总结导出窗口页面地址尝试调用接口：${channel}`);
+  }
 };

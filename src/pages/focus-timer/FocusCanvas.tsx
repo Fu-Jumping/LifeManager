@@ -63,7 +63,7 @@ export interface FocusCanvasProps {
   onOpenEmergencyUnlock?: () => void;
 }
 
-export const FocusCanvas: React.FC<FocusCanvasProps> = ({
+export const FocusCanvas: React.FC<FocusCanvasProps> = React.memo(({
   state,
   controller,
   media,
@@ -487,4 +487,6 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
       </div>
     </div>
   );
-};
+});
+
+FocusCanvas.displayName = 'FocusCanvas';

@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-accent="default" data-color-mode="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>青竹 — 免费纯本地个人成长桌面空间</title>
+  <meta name="description" content="青竹是一款永久免费、纯本地的个人成长桌面软件。每日总结、专注防分心、五视图任务、课表周历、饮食睡眠与可控 AI 齐聚一纸，零账号、断网可用，数据只留在本机。">
+  <meta name="theme-color" content="#FBF9F6">
+  <link rel="canonical" href="https://qingzhuapp.cn/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="青竹 — 免费纯本地个人成长桌面空间">
+  <meta property="og:description" content="青竹是一款永久免费、纯本地的个人成长桌面软件。每日总结、专注防分心、五视图任务、课表周历、饮食睡眠与可控 AI 齐聚一纸，零账号、断网可用，数据只留在本机。">
+  <meta property="og:url" content="https://qingzhuapp.cn/">
+  <meta property="og:image" content="https://qingzhuapp.cn/assets/logo-128.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="青竹 — 免费纯本地个人成长桌面空间">
+  <meta name="twitter:description" content="永久免费、纯本地、零账号的个人成长桌面空间。">
+  <link rel="icon" href="./assets/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+  <link rel="preload" as="image" href="./assets/logo-128.webp" fetchpriority="high">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <div class="paper-grain" aria-hidden="true"></div>
+  <a class="skip-link" href="#main-heading" data-i18n="skipLink">跳到主要内容</a>
+
+  <!-- Left Vertical Book Spine Margin (desktop editorial colophon + live reading depth) -->
+  <aside class="book-spine" aria-hidden="true">
+    <span class="spine-label" data-i18n="spineText">青竹 · 本地个人成长空间</span>
+    <span class="spine-rule"></span>
+    <span id="spine-progress" class="spine-depth">00%</span>
+  </aside>
+
+  <!-- Quiet Editorial Hairline Top Bar (zero pill soup) -->
+  <div class="sticky-sentinel" aria-hidden="true"></div>
+  <div class="site-header-wrap">
+    <header class="site-header">
+      <div class="page-frame header-inner">
+        <a class="brand-link" href="#top" aria-label="青竹首页" data-i18n-aria-label="ariaBrandHome">
+          <img class="brand-logo" src="./assets/logo-128.webp" alt="" width="24" height="24">
+          <span class="brand-name" data-i18n="brandName">青竹</span>
+          <span class="brand-edition" data-i18n="editionStamp">WINDOWS · v1.0.0</span>
+        </a>
+
+        <nav class="site-nav" aria-label="主导航" data-i18n-aria-label="ariaMainNav">
+          <ul class="nav-list">
+            <li><a class="nav-link" href="#theater"><sup>01</sup><span data-i18n="navTheater">实机推镜</span></a></li>
+            <li><a class="nav-link" href="#screens"><sup>02</sup><span data-i18n="navScreens">六页展卷</span></a></li>
+            <li><a class="nav-link" href="#principles"><sup>03</sup><span data-i18n="navPrinciples">本机四律</span></a></li>
+            <li><a class="nav-link" href="#faq"><sup>04</sup><span data-i18n="navFaq">问答</span></a></li>
+          </ul>
+        </nav>
+
+        <div class="header-actions">
+          <div class="lang-switch" role="group" aria-label="语言切换 / Language Switch" data-i18n-aria-label="ariaLangSwitch">
+            <button type="button" id="lang-zh-btn" class="lang-btn" data-lang-choice="zh" aria-pressed="true">中</button>
+            <button type="button" id="lang-en-btn" class="lang-btn" data-lang-choice="en" aria-pressed="false">EN</button>
+          </div>
+          <a
+            class="action-btn action-btn--quiet header-repo-link"
+            href="https://github.com/Fu-Jumping/LifeManager"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span>GitHub</span>
+          </a>
+          <button
+            type="button"
+            class="action-btn action-btn--accent"
+            commandfor="download-dialog"
+            command="show-modal"
+          >
+            <span data-i18n="btnDownloadShort">免费下载</span>
+          </button>
+        </div>
+      </div>
+      <div class="scroll-progress-track" aria-hidden="true">
+        <div id="scroll-progress-bar" class="scroll-progress-bar"></div>
+      </div>
+    </header>
+  </div>
+
+  <main id="main-content" class="page-main">
+    <!-- ACT I: Soft Sunlit Warm-Paper Opening Spread + Live 6-Daylight-Ink Dial + 35x35 Dot-Matrix Mark -->
+    <section id="top" class="hero">
+      <img class="hero-palm-dapple" src="./assets/palm-shadow.webp" alt="" aria-hidden="true">
+      <div class="page-frame hero-spread">
+        <div class="hero-copy">
+          <p class="hero-colophon" data-i18n="heroColophon">纯本地 · 零账号 · 永久免费开源</p>
+          <h1 id="main-heading" tabindex="-1">
+            <span data-i18n="heroTitleLine1">把每一天，</span><br>
+            <span data-i18n="heroTitleLine2">安放在暖纸上。</span>
+          </h1>
+          <p class="hero-lead" data-i18n="heroLead">
+            青竹是专为个人打造的纯本地桌面空间。每日总结、专注防分心、五视图任务、课表周历、健康与可控 AI 齐聚一纸，断网可用，数据只留在你的电脑里。
+          </p>
+
+          <div class="hero-actions">
+            <button
+              type="button"
+              class="action-btn action-btn--accent action-btn--lg"
+              commandfor="download-dialog"
+              command="show-modal"
+            >
+              <svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"/>
+                <path d="m7 10 5 5 5-5"/>
+                <path d="M5 20h14"/>
+              </svg>
+              <span data-i18n="heroBtnDownload">免费下载 Windows 版</span>
+            </button>
+            <a class="action-btn action-btn--line action-btn--lg" href="#theater">
+              <span data-i18n="heroBtnDemo">向下推镜体验实机</span>
+              <svg class="btn-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14"/>
+                <path d="m19 12-7 7-7-7"/>
+              </svg>
+            </a>
+          </div>
+
+          <div class="hero-meta" aria-label="安装包基本信息" data-i18n-aria-label="ariaHeroMeta">
+            <span data-i18n="heroMetaPlatform">Windows 10 / 11（64 位）</span>
+            <span data-config="version">v1.0.0</span>
+            <span data-i18n="heroMetaSize">约 191 MB</span>
+            <span data-i18n="heroMetaFree">永久免费开源</span>
+          </div>
+
+          <!-- Signature Interactive Feature: Real Qingzhu 6-Theme Daylight Ink Dial -->
+          <div class="daylight-dial" role="group" aria-label="一日天色试色" data-i18n-aria-label="themeDialLabel">
+            <span class="dial-label" data-i18n="themeDialLabel">一日天色试色</span>
+            <div class="dial-swatches">
+              <button type="button" class="swatch-btn" data-accent-choice="default" aria-pressed="true" style="--sw: #247D4A;">
+                <span class="swatch-dot" aria-hidden="true"></span>
+                <span data-i18n="themeDefault">翠叶</span>
+              </button>
+              <button type="button" class="swatch-btn" data-accent-choice="sunrise" aria-pressed="false" style="--sw: #D98B16;">
+                <span class="swatch-dot" aria-hidden="true"></span>
+                <span data-i18n="themeSunrise">朝阳</span>
+              </button>
+              <button type="button" class="swatch-btn" data-accent-choice="sunset" aria-pressed="false" style="--sw: #7950C9;">
+                <span class="swatch-dot" aria-hidden="true"></span>
+                <span data-i18n="themeSunset">暮光</span>
+              </button>
+              <button type="button" class="swatch-btn" data-accent-choice="sky" aria-pressed="false" style="--sw: #1E6FB8;">
+                <span class="swatch-dot" aria-hidden="true"></span>
+                <span data-i18n="themeSky">晴空</span>
+              </button>
+              <button type="button" class="swatch-btn" data-accent-choice="mist" aria-pressed="false" style="--sw: #5E6C7D;">
+                <span class="swatch-dot" aria-hidden="true"></span>
+                <span data-i18n="themeMist">晨雾</span>
+              </button>
+              <button type="button" class="swatch-btn" data-accent-choice="soil" aria-pressed="false" style="--sw: #8C5A3C;">
+                <span class="swatch-dot" aria-hidden="true"></span>
+                <span data-i18n="themeSoil">沃土</span>
+              </button>
+            </div>
+            <button type="button" id="site-mode-toggle" class="dial-mode-btn" aria-pressed="false">
+              <span id="site-mode-label" data-i18n="modeToggleDark">暖炭深色</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Sunlit Print Field: Live Interactive 35x35 Dot-Matrix Emblem -->
+        <div class="hero-plate" id="hero-plate">
+          <div class="plate-canvas-wrap">
+            <canvas id="hero-pointcloud" class="hero-pointcloud" aria-hidden="true"></canvas>
+            <div id="hero-emblem-slot" class="hero-emblem-slot" aria-hidden="true"></div>
+          </div>
+
+          <div class="plate-foot">
+            <span data-i18n="dotCaption">35×35 实机同源点阵 · 移动倾转 · 点击荡开微风波纹</span>
+            <span id="plate-coords" class="plate-coords">00, 00</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT II: Scroll-Choreographed Camera-Push into Pinned Pixel-Faithful Real Qingzhu Desktop Window -->
+    <section id="theater" class="theater-section" aria-labelledby="theater-ch0-title">
+      <div class="page-frame theater-scrolly">
+        <!-- Left Scrollable 4-Chapter Monograph Narrative Column -->
+        <div class="scrolly-chapters">
+          <div class="scrolly-kicker" data-i18n="theaterSectionTag">01 · 滚动推镜 · 实机互动</div>
+
+          <article class="story-step" data-story-step="0" data-active="true">
+            <button type="button" class="story-step-btn" data-act-index="0" aria-current="true">
+              <span class="story-step-tag" data-i18n="ch0Tag">01 / 每日总结</span>
+              <h2 id="theater-ch0-title" class="story-step-title" data-i18n="ch0Title">一页归拢今日，落笔即安</h2>
+              <p class="story-step-desc" data-i18n="ch0Desc">彩色竖条区分任务优先级，右侧一划勾选即刻更新完成进度；真实玻璃水杯与三段饮水条同屏联动，不跳页、不打断。</p>
+            </button>
+          </article>
+
+          <article class="story-step" data-story-step="1" data-active="false">
+            <button type="button" class="story-step-btn" data-act-index="1">
+              <span class="story-step-tag" data-i18n="ch1Tag">02 / 专注时钟</span>
+              <h2 class="story-step-title" data-i18n="ch1Title">锁住干扰，只留下当下这一段</h2>
+              <p class="story-step-desc" data-i18n="ch1Desc">正计时、番茄钟与倒计时随时切换；从左侧今日任务直选目标，一键开启「工作防分心」，把注意力稳稳留回桌面。</p>
+            </button>
+          </article>
+
+          <article class="story-step" data-story-step="2" data-active="false">
+            <button type="button" class="story-step-btn" data-act-index="2">
+              <span class="story-step-tag" data-i18n="ch2Tag">03 / AI 助手</span>
+              <h2 class="story-step-title" data-i18n="ch2Title">输入即整理，写前先审批</h2>
+              <p class="story-step-desc" data-i18n="ch2Desc">从底部输入框键入自然语言、发送、实时展示三阶段思考轨迹，到生成可逐项勾选的「待确认执行」卡片——你点确认才落盘，随时可撤销。</p>
+            </button>
+          </article>
+
+          <article class="story-step" data-story-step="3" data-active="false">
+            <button type="button" class="story-step-btn" data-act-index="3">
+              <span class="story-step-tag" data-i18n="ch3Tag">04 / 暖炭深色</span>
+              <h2 class="story-step-title" data-i18n="ch3Title">白昼暖纸，夜深一盏暖炭</h2>
+              <p class="story-step-desc" data-i18n="ch3Desc">点击左下角头像旁的月亮按钮，整窗从暖白纸面无缝切入低刺激暖炭深色，日光叶影同步柔和沉静下来。</p>
+            </button>
+          </article>
+        </div>
+
+        <!-- Right Sticky Pinned Real Qingzhu Desktop Window -->
+        <div class="scrolly-stage-col">
+          <div class="scrolly-stage-sticky">
+            <div class="stage-meta-bar">
+              <span id="theater-mode-hint" class="stage-status-text" data-i18n="theaterStageStatusAuto">随滚轮与虚拟鼠标同步演示</span>
+              <div class="stage-meta-actions">
+                <span id="stage-act-counter" class="stage-counter">01 / 04</span>
+                <button type="button" id="theater-auto-toggle" class="dock-toggle-btn">
+                  <svg class="dock-icon dock-icon--pause" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="5" width="4" height="14" rx="1"/>
+                    <rect x="14" y="5" width="4" height="14" rx="1"/>
+                  </svg>
+                  <svg class="dock-icon dock-icon--play" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <path d="M7 5.2v13.6c0 .8.9 1.3 1.6.9l10.8-6.8a1 1 0 0 0 0-1.8L8.6 4.3A1 1 0 0 0 7 5.2Z"/>
+                  </svg>
+                  <span class="dock-toggle-label" data-i18n="dockPause">暂停自动</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="theater-frame scroll-push">
+              <div
+                id="product-theater"
+                class="theater-shell"
+                data-stage-theme="light"
+                data-active-scene="daily"
+                aria-label="青竹真实界面互动演示"
+                data-i18n-aria-label="ariaTheaterDemo"
+              >
+                <div class="theater-app">
+                  <!-- Real Qingzhu Left Sidebar -->
+                  <aside class="qz-sidebar" aria-label="青竹演示侧栏" data-i18n-aria-label="ariaTheaterSidebar">
+                    <div class="qz-sidebar-head">
+                      <img src="./assets/logo-128.webp" alt="" width="20" height="20">
+                      <span class="qz-sidebar-brand" data-i18n="brandName">青竹</span>
+                    </div>
+
+                    <div class="qz-sidebar-nav" role="group" aria-label="切换演示功能页" data-i18n-aria-label="ariaTheaterNav">
+                      <button type="button" id="theater-nav-ai" class="qz-nav-item" data-theater-nav="ai" aria-pressed="false">
+                        <svg class="qz-nav-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/>
+                        </svg>
+                        <span data-i18n="railAi">AI 助手</span>
+                      </button>
+                      <button type="button" id="theater-nav-daily" class="qz-nav-item" data-theater-nav="daily" aria-pressed="true">
+                        <svg class="qz-nav-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 0-3 3V4Z"/>
+                          <path d="M8 8h7M8 12h5"/>
+                        </svg>
+                        <span data-i18n="railDaily">每日总结</span>
+                      </button>
+                      <button type="button" id="theater-nav-focus" class="qz-nav-item" data-theater-nav="focus" aria-pressed="false">
+                        <svg class="qz-nav-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="13" r="8"/>
+                          <path d="M12 9v4l2.5 2"/>
+                          <path d="M9 2h6"/>
+                        </svg>
+                        <span data-i18n="railFocus">专注时钟</span>
+                      </button>
+                    </div>
+
+                    <div class="qz-sidebar-foot">
+                      <div class="qz-profile">
+                        <img src="./assets/ui/avatar-linxi.webp" alt="" width="24" height="24">
+                        <div class="qz-profile-text">
+                          <strong data-i18n="profileName">林溪</strong>
+                          <span data-i18n="profileSub">本地离线</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        id="theater-theme-btn"
+                        class="qz-theme-icon-btn"
+                        aria-label="切换暖白纸面与暖炭深色"
+                        data-i18n-aria-label="ariaTheaterModeToggle"
+                      >
+                        <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+                        </svg>
+                        <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="4"/>
+                          <path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2M20 12h2m-15.66 5.66-1.41 1.41m14.14-14.14-1.41 1.41"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </aside>
+
+                  <!-- Main Real-App Sheet -->
+                  <div id="theater-canvas" class="qz-sheet">
+                    <!-- Scene 1: Real DailySummary -->
+                    <div class="theater-scene qz-daily-scene" data-scene-view="daily">
+                      <img class="qz-palm-shadow" src="./assets/palm-shadow.webp" alt="" aria-hidden="true">
+
+                      <div class="qz-daily-hero">
+                        <div class="qz-daily-hero-left">
+                          <div class="qz-daily-topline">
+                            <span class="qz-date-pill" data-i18n="dailyDate">2026 年 12 月 28 日 星期一</span>
+                            <span class="qz-week-text" data-i18n="dailyWeek">第 53 周</span>
+                            <span class="qz-export-chip" data-i18n="dailyExport">导出长图</span>
+                          </div>
+                          <p class="qz-greeting">
+                            <span data-i18n="dailyGreeting1">夜深了，@林溪</span><br>
+                            <span data-i18n="dailyGreeting2">写下你的今日总结吧。</span>
+                          </p>
+                          <p class="qz-quote" data-i18n="dailyQuote">“只有清晰，才能高效。”</p>
+                        </div>
+
+                        <div class="qz-daily-metrics">
+                          <div class="qz-metric-item">
+                            <img src="./assets/ui/metric-focus.png" alt="" width="28" height="28">
+                            <div>
+                              <span class="qz-metric-label" data-i18n="metricFocusLabel">专注时长</span>
+                              <strong id="theater-focus-stat">3h48min</strong>
+                            </div>
+                          </div>
+                          <div class="qz-metric-item">
+                            <img src="./assets/ui/metric-tasks.png" alt="" width="28" height="28">
+                            <div>
+                              <span class="qz-metric-label" data-i18n="metricTasksLabel">完成计划</span>
+                              <strong id="theater-goal-stat">1/4</strong>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="qz-daily-body">
+                        <div class="qz-daily-col-main">
+                          <div class="qz-section-bar">
+                            <div class="qz-section-title">
+                              <img src="./assets/ui/card-goals.png" alt="" width="18" height="18">
+                              <span data-i18n="goalsTitle">目标计划</span>
+                              <span class="qz-count-chip" data-i18n="goalsCount">4 项</span>
+                            </div>
+                            <span class="qz-add-chip" data-i18n="goalsAdd">+ 添加</span>
+                          </div>
+
+                          <ul id="theater-goal-list" class="qz-goal-list">
+                            <li>
+                              <button type="button" id="theater-goal-1" class="qz-goal-row" data-checked="false" style="--stripe: #E09F3E;">
+                                <span class="qz-goal-title" data-i18n="goal1">整理本周阅读书单</span>
+                                <span class="qz-goal-due" data-i18n="goal1Due">昨天</span>
+                                <span class="qz-goal-check" aria-hidden="true"></span>
+                              </button>
+                            </li>
+                            <li>
+                              <button type="button" id="theater-goal-2" class="qz-goal-row" data-checked="false" style="--stripe: #D64545;">
+                                <span class="qz-goal-title" data-i18n="goal2">职业大赛提交</span>
+                                <span class="qz-goal-due" data-i18n="goal2Due">今天</span>
+                                <span class="qz-goal-check" aria-hidden="true"></span>
+                              </button>
+                            </li>
+                            <li>
+                              <button type="button" id="theater-goal-3" class="qz-goal-row" data-checked="false" style="--stripe: #7B5EA7;">
+                                <span class="qz-goal-title" data-i18n="goal3">网课</span>
+                                <span class="qz-goal-due" data-i18n="goal3Due">今天</span>
+                                <span class="qz-goal-check" aria-hidden="true"></span>
+                              </button>
+                            </li>
+                            <li>
+                              <button type="button" id="theater-goal-4" class="qz-goal-row" data-checked="true" style="--stripe: #247D4A;">
+                                <span class="qz-goal-title" data-i18n="goal4">英语课演讲</span>
+                                <span class="qz-goal-due" data-i18n="goal4Due">1/4</span>
+                                <span class="qz-goal-check" aria-hidden="true"></span>
+                              </button>
+                            </li>
+                          </ul>
+
+                          <div class="qz-section-bar qz-section-bar--habits">
+                            <div class="qz-section-title">
+                              <img src="./assets/ui/card-habits.png" alt="" width="18" height="18">
+                              <span data-i18n="habitsTitle">习惯打卡</span>
+                            </div>
+                          </div>
+
+                          <div class="qz-habit-list">
+                            <div class="qz-habit-row">
+                              <span class="qz-goal-check is-done" aria-hidden="true"></span>
+                              <div class="qz-habit-info">
+                                <span class="qz-habit-name"><span data-i18n="habit1">早起</span> <img class="qz-fire-icon" src="./assets/ui/fire-hot.svg" alt="" width="13" height="13"> <em class="qz-streak-hot">14</em></span>
+                                <span class="qz-habit-sub" data-i18n="habit1Sub">1/1 次</span>
+                              </div>
+                            </div>
+                            <div class="qz-habit-row">
+                              <span class="qz-goal-check" aria-hidden="true"></span>
+                              <div class="qz-habit-info">
+                                <span class="qz-habit-name"><span data-i18n="habit2">阅读</span> <img class="qz-fire-icon" src="./assets/ui/fire-hot.svg" alt="" width="13" height="13"> <em class="qz-streak-muted">7</em></span>
+                                <span class="qz-habit-sub" data-i18n="habit2Sub">专注 0/30min</span>
+                              </div>
+                              <button type="button" id="theater-habit-focus-btn" class="qz-start-pill">
+                                <img src="./assets/ui/focus-leaf.svg" alt="" width="12" height="12">
+                                <span data-i18n="habitStart">开始</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="qz-daily-col-side">
+                          <div class="qz-side-block">
+                            <div class="qz-side-head">
+                              <div class="qz-section-title">
+                                <img src="./assets/ui/metric-focus.png" alt="" width="18" height="18">
+                                <span data-i18n="todayFocusTitle">今日专注</span>
+                              </div>
+                              <span class="qz-link-chip" data-i18n="todayFocusLink">专注时钟 &gt;</span>
+                            </div>
+                            <div class="qz-focus-summary-row">
+                              <strong class="qz-big-num">3h48min <em class="qz-up-arrow">↑</em></strong>
+                              <span class="qz-sub-delta" data-i18n="todayFocusDelta">比昨天多 1h12min</span>
+                            </div>
+                            <div class="real-timeline-bar">
+                              <span class="tl-seg" style="--seg-start: 28%; --seg-width: 10%;"></span>
+                              <span class="tl-seg" style="--seg-start: 42%; --seg-width: 12%;"></span>
+                              <span class="tl-seg" style="--seg-start: 62%; --seg-width: 8%;"></span>
+                              <span class="tl-seg" style="--seg-start: 78%; --seg-width: 11%;"></span>
+                            </div>
+                            <div class="real-timeline-axis">
+                              <span>0</span><span>4</span><span>8</span><span>12</span><span>16</span><span>20</span><span>24</span>
+                            </div>
+                          </div>
+
+                          <div class="qz-side-divider"></div>
+
+                          <div class="qz-side-block">
+                            <div class="qz-side-head">
+                              <div class="qz-section-title">
+                                <img src="./assets/ui/card-diet.png" alt="" width="18" height="18">
+                                <span data-i18n="waterTitle">当日饮水</span>
+                              </div>
+                              <span id="theater-water-pct" class="qz-pct-text">60%</span>
+                            </div>
+
+                            <div class="qz-water-top">
+                              <div class="qz-water-num">
+                                <strong id="theater-water-amount">1200</strong>
+                                <span>/ 2000 mL</span>
+                              </div>
+                              <div id="theater-water-cups" class="qz-water-glasses" aria-hidden="true">
+                                <img class="qz-glass is-filled" src="./assets/ui/water-glass.png" alt="" width="18" height="18">
+                                <img class="qz-glass is-filled" src="./assets/ui/water-glass.png" alt="" width="18" height="18">
+                                <img class="qz-glass is-filled" src="./assets/ui/water-glass.png" alt="" width="18" height="18">
+                                <img class="qz-glass" src="./assets/ui/water-glass.png" alt="" width="18" height="18">
+                                <img class="qz-glass" src="./assets/ui/water-glass.png" alt="" width="18" height="18">
+                              </div>
+                            </div>
+
+                            <div class="qz-water-bar-track" aria-hidden="true">
+                              <div id="theater-water-bar" class="qz-water-bar-fill"></div>
+                            </div>
+
+                            <div class="qz-water-seg-bar">
+                              <button type="button" id="theater-water-btn" class="qz-water-seg-btn">+200 mL</button>
+                              <button type="button" id="theater-water-350" class="qz-water-seg-btn">+350 mL</button>
+                              <button type="button" id="theater-water-undo" class="qz-water-seg-btn" data-i18n="waterUndo">撤回</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Scene 2: Real FocusTimer -->
+                    <div class="theater-scene qz-focus-scene" data-scene-view="focus" hidden>
+                      <div class="qz-focus-rail">
+                        <div class="qz-section-title">
+                          <img src="./assets/ui/metric-focus.png" alt="" width="18" height="18">
+                          <span data-i18n="todayFocusTitle">今日专注</span>
+                        </div>
+                        <div class="qz-focus-subtabs" aria-hidden="true">
+                          <span class="is-active" data-i18n="focusTabTasks">今日任务</span>
+                          <span data-i18n="focusTabHabits">习惯打卡</span>
+                        </div>
+                        <ul class="qz-focus-tasks">
+                          <li>
+                            <button type="button" class="qz-focus-task-row is-selected" data-focus-task-idx="0" style="--stripe: #E09F3E;">
+                              <strong data-i18n="goal1">整理本周阅读书单</strong>
+                              <span data-i18n="focusEst">预估 25 分钟</span>
+                            </button>
+                          </li>
+                          <li>
+                            <button type="button" class="qz-focus-task-row" data-focus-task-idx="1" style="--stripe: #D64545;">
+                              <strong data-i18n="goal2">职业大赛提交</strong>
+                              <span data-i18n="focusEst">预估 25 分钟</span>
+                            </button>
+                          </li>
+                          <li>
+                            <button type="button" class="qz-focus-task-row" data-focus-task-idx="2" style="--stripe: #247D4A;">
+                              <strong data-i18n="goal4">英语课演讲</strong>
+                              <span data-i18n="focusEst">预估 25 分钟</span>
+                            </button>
+                          </li>
+                        </ul>
+                      </div>
+
+                      <div class="qz-focus-main">
+                        <div class="qz-focus-topbar">
+                          <div class="qz-seg-switch" role="group" aria-label="计时模式" data-i18n-aria-label="ariaTimerMode">
+                            <button type="button" class="qz-seg-item" data-timer-mode="stopwatch" aria-pressed="false" data-i18n="focusModeStopwatch">正计时</button>
+                            <button type="button" class="qz-seg-item" data-timer-mode="pomodoro" aria-pressed="true" data-i18n="focusModePomodoro">番茄钟</button>
+                            <button type="button" class="qz-seg-item" data-timer-mode="countdown" aria-pressed="false" data-i18n="focusModeCountdown">倒计时</button>
+                          </div>
+                          <span class="qz-focus-stat-pill" data-i18n="focusTodayMin">今日 228 分钟</span>
+                        </div>
+
+                        <div class="qz-focus-center">
+                          <div class="qz-target-chip">
+                            <img src="./assets/ui/focus-leaf.svg" alt="" width="13" height="13">
+                            <span id="theater-focus-target-label">番茄钟 · 整理本周阅读书单</span>
+                          </div>
+
+                          <div class="qz-ring-wrap">
+                            <svg class="qz-ring-svg" viewBox="0 0 184 184" width="184" height="184" aria-hidden="true">
+                              <circle class="qz-ring-track" cx="92" cy="92" r="82" fill="none" stroke-width="7"/>
+                              <circle id="theater-focus-progress" class="qz-ring-arc" cx="92" cy="92" r="82" fill="none" stroke-width="7" stroke-linecap="round"/>
+                            </svg>
+                            <div class="qz-ring-center">
+                              <strong id="theater-timer-readout" class="qz-ring-digits">25:00</strong>
+                              <span id="theater-timer-state" class="qz-ring-sub">番茄钟 · 准备就绪</span>
+                            </div>
+                          </div>
+
+                          <button type="button" id="theater-focus-start" class="qz-focus-primary-btn">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <polygon points="6 4 20 12 6 20 6 4"/>
+                            </svg>
+                            <span id="theater-focus-btn-text" data-i18n="focusBtnStart">开始专注</span>
+                          </button>
+
+                          <div class="qz-lock-bar" role="group" aria-label="专注锁屏模式" data-i18n-aria-label="ariaLockMode">
+                            <button type="button" class="qz-lock-btn" data-lock-mode="none" aria-pressed="true" data-i18n="lockNone">不锁定</button>
+                            <button type="button" class="qz-lock-btn" data-lock-mode="away" aria-pressed="false" data-i18n="lockAway">离屏锁屏</button>
+                            <button type="button" id="theater-focus-guard" class="qz-lock-btn" data-lock-mode="work" aria-pressed="false" data-i18n="lockWork">工作防分心</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Scene 3: Real End-to-End AI Assistant (Type -> Send -> Think -> Approve) -->
+                    <div class="theater-scene qz-ai-scene" data-scene-view="ai" hidden>
+                      <div class="qz-ai-header">
+                        <strong data-i18n="railAi">AI 助手</strong>
+                        <span class="qz-ai-privacy-chip" data-i18n="aiPrivacyChip">自带密钥 · 本地加密存储</span>
+                      </div>
+
+                      <div class="qz-ai-stream">
+                        <div id="theater-ai-empty" class="qz-ai-empty" data-i18n="aiEmptyHint">
+                          在下方输入日程或想法，AI 会先整理为待确认卡片
+                        </div>
+
+                        <div id="theater-ai-user-msg" class="qz-ai-user-msg" hidden></div>
+
+                        <div id="theater-ai-thinking" class="qz-ai-pending" hidden>
+                          <span class="qz-ai-pending-dots" aria-hidden="true">
+                            <span></span><span></span><span></span>
+                          </span>
+                          <span class="qz-ai-pending-text" data-i18n="aiThinkingLabel">正在思考</span>
+                          <span id="theater-ai-status-text" class="qz-ai-pending-status">正在解析时间与日程意图…</span>
+                        </div>
+
+                        <div id="theater-ai-card" class="qz-approval-card" data-status="pending" hidden>
+                          <div class="qz-approval-head">
+                            <div class="qz-approval-title-group">
+                              <span class="qz-approval-shield" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
+                                  <path d="M12 8v4M12 16h.01"/>
+                                </svg>
+                              </span>
+                              <strong id="theater-ai-title" data-i18n="aiCardPendingTitle">待确认执行</strong>
+                            </div>
+                            <span id="theater-ai-badge" class="qz-approval-badge">已选 2/2 项</span>
+                          </div>
+
+                          <div class="qz-approval-rows">
+                            <label class="qz-fieldcard">
+                              <input type="checkbox" class="qz-approval-check" data-ai-check="0" checked>
+                              <span class="qz-fieldcard-body">
+                                <strong id="theater-ai-row1-title" data-i18n="aiRow1Title">新建任务：准备周四小组课题汇报</strong>
+                                <span id="theater-ai-row1-sub" data-i18n="aiRow1Sub">2026-12-31 10:00 · 学业/课程</span>
+                              </span>
+                            </label>
+                            <label id="theater-ai-row2-wrap" class="qz-fieldcard">
+                              <input type="checkbox" class="qz-approval-check" data-ai-check="1" checked>
+                              <span class="qz-fieldcard-body">
+                                <strong id="theater-ai-row2-title" data-i18n="aiRow2Title">设置睡眠目标：今晚 23:00 前入睡</strong>
+                                <span id="theater-ai-row2-sub" data-i18n="aiRow2Sub">2026-12-28 · 睡眠作息</span>
+                              </span>
+                            </label>
+                          </div>
+
+                          <div class="qz-approval-actions">
+                            <button type="button" id="theater-ai-confirm" class="qz-ai-btn qz-ai-btn--primary">
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M20 6 9 17l-5-5"/>
+                              </svg>
+                              <span id="theater-ai-confirm-text">确认执行（已选 2/2 项）</span>
+                            </button>
+                            <button type="button" id="theater-ai-inspect" class="qz-ai-btn qz-ai-btn--outline">
+                              <span data-i18n="aiBtnInspect">在工作台细调</span>
+                            </button>
+                            <button type="button" id="theater-ai-undo" class="qz-ai-btn qz-ai-btn--soft" hidden>
+                              <span data-i18n="aiBtnUndo">撤销写入</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <form id="theater-ai-form" class="qz-composer" autocomplete="off">
+                        <input
+                          id="theater-ai-input"
+                          type="text"
+                          class="qz-composer-input"
+                          placeholder="输入日程、任务或想法，回车或点右侧箭头发送…"
+                          aria-label="输入给 AI 助手的消息"
+                          data-i18n-aria-label="ariaAiInput"
+                        >
+                        <div class="qz-composer-bar">
+                          <div class="qz-composer-chips">
+                            <span class="qz-composer-chip" data-i18n="aiComposerModel">DeepSeek · 本地密钥</span>
+                            <span class="qz-composer-chip" data-i18n="aiComposerPerm">写前需确认</span>
+                          </div>
+                          <button
+                            type="submit"
+                            id="theater-ai-send"
+                            class="qz-composer-send"
+                            aria-label="发送消息给 AI 助手"
+                            data-i18n-aria-label="aiComposerSendAria"
+                          >
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M12 19V5"/>
+                              <path d="m5 12 7-7 7 7"/>
+                            </svg>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Virtual Cursor Overlay -->
+                <div id="virtual-cursor" class="virtual-cursor" aria-hidden="true">
+                  <div id="virtual-cursor-ripple" class="virtual-cursor-ripple"></div>
+                  <svg class="virtual-cursor-svg" viewBox="0 0 24 28" width="22" height="26" fill="none">
+                    <path
+                      d="M3.5 2.5L20.5 14.2L12.6 15.8L16.3 23.4L12.9 25L9.2 17.4L3.5 22.1V2.5Z"
+                      fill="var(--qz-cursor-fill)"
+                      stroke="var(--qz-cursor-stroke)"
+                      stroke-width="1.8"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span id="virtual-cursor-tip" class="virtual-cursor-tip">勾选目标</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT III: Interactive Fanned 6-Screen Real-Window Spread (Light Sunlit Warm-Paper Stage) -->
+    <section id="screens" class="screens-section" aria-labelledby="screens-heading">
+      <div class="page-frame">
+        <div class="spread-header">
+          <div>
+            <p class="section-tag" data-i18n="screensTag">02 · 六页展卷</p>
+            <h2 id="screens-heading" data-i18n="screensHeading">六个真实页面，拨开即见全貌</h2>
+          </div>
+          <p class="spread-note" data-i18n="screensLead">点击两侧露出的实机窗口、左右拖拽，或用下方编号目录直接翻页。</p>
+        </div>
+
+        <!-- Tactile 3-Peek Fanned Real-Window Deck -->
+        <div id="screen-deck" class="screen-deck" aria-label="青竹六页实机叠层展台" data-i18n-aria-label="ariaScreenDeck">
+          <div class="deck-viewport" id="deck-viewport">
+            <button type="button" class="deck-card" data-deck-idx="0" data-pos="active" aria-label="每日总结" data-i18n-aria-label="tabDaily">
+              <img src="./assets/screens/daily-summary.webp" alt="青竹每日总结界面" data-i18n-alt="altScreenDaily" width="1440" height="900" loading="lazy" draggable="false">
+            </button>
+            <button type="button" class="deck-card" data-deck-idx="1" data-pos="next" aria-label="专注时钟" data-i18n-aria-label="tabFocus">
+              <img src="./assets/screens/focus-timer.webp" alt="青竹专注时钟界面" data-i18n-alt="altScreenFocus" width="1440" height="900" loading="lazy" draggable="false">
+            </button>
+            <button type="button" class="deck-card" data-deck-idx="2" data-pos="far-right" aria-label="任务管理" data-i18n-aria-label="tabTasks">
+              <img src="./assets/screens/task-manager.webp" alt="青竹任务管理界面" data-i18n-alt="altScreenTasks" width="1440" height="900" loading="lazy" draggable="false">
+            </button>
+            <button type="button" class="deck-card" data-deck-idx="3" data-pos="far-right" aria-label="周历面板" data-i18n-aria-label="tabCalendar">
+              <img src="./assets/screens/calendar.webp" alt="青竹周历面板界面" data-i18n-alt="altScreenCalendar" width="1440" height="900" loading="lazy" draggable="false">
+            </button>
+            <button type="button" class="deck-card" data-deck-idx="4" data-pos="far-left" aria-label="健康记录" data-i18n-aria-label="tabHealth">
+              <img src="./assets/screens/health-diet.webp" alt="青竹健康记录界面" data-i18n-alt="altScreenHealth" width="1440" height="900" loading="lazy" draggable="false">
+            </button>
+            <button type="button" class="deck-card" data-deck-idx="5" data-pos="prev" aria-label="项目陪跑" data-i18n-aria-label="tabProjects">
+              <img src="./assets/screens/project-companion.webp" alt="青竹项目陪跑界面" data-i18n-alt="altScreenProjects" width="1440" height="900" loading="lazy" draggable="false">
+            </button>
+          </div>
+
+          <div class="deck-caption-row">
+            <span id="deck-counter" class="deck-counter">01 / 06</span>
+            <p id="deck-caption" class="deck-caption" data-i18n="capDaily">一页汇总日记、待办、专注、睡眠与饮食，支持一键导出 1080px 精致长图。</p>
+            <div class="deck-arrows">
+              <button type="button" id="deck-prev-btn" class="deck-arrow-btn" aria-label="上一张真实页面" data-i18n-aria-label="prevScreenAria">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m15 18-6-6 6-6"/>
+                </svg>
+              </button>
+              <button type="button" id="deck-next-btn" class="deck-arrow-btn" aria-label="下一张真实页面" data-i18n-aria-label="nextScreenAria">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m9 18 6-6-6-6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Numbered Editorial Monograph Index Bar (zero pill tabs!) -->
+          <div class="deck-index-bar" role="tablist" aria-label="六页目录切换" data-i18n-aria-label="ariaDeckIndex">
+            <button type="button" role="tab" id="deck-tab-0" class="deck-index-item" data-deck-tab="0" aria-selected="true">
+              <span class="deck-index-num">01</span>
+              <span data-i18n="tabDaily">每日总结</span>
+            </button>
+            <button type="button" role="tab" id="deck-tab-1" class="deck-index-item" data-deck-tab="1" aria-selected="false">
+              <span class="deck-index-num">02</span>
+              <span data-i18n="tabFocus">专注时钟</span>
+            </button>
+            <button type="button" role="tab" id="deck-tab-2" class="deck-index-item" data-deck-tab="2" aria-selected="false">
+              <span class="deck-index-num">03</span>
+              <span data-i18n="tabTasks">任务管理</span>
+            </button>
+            <button type="button" role="tab" id="deck-tab-3" class="deck-index-item" data-deck-tab="3" aria-selected="false">
+              <span class="deck-index-num">04</span>
+              <span data-i18n="tabCalendar">周历面板</span>
+            </button>
+            <button type="button" role="tab" id="deck-tab-4" class="deck-index-item" data-deck-tab="4" aria-selected="false">
+              <span class="deck-index-num">05</span>
+              <span data-i18n="tabHealth">健康记录</span>
+            </button>
+            <button type="button" role="tab" id="deck-tab-5" class="deck-index-item" data-deck-tab="5" aria-selected="false">
+              <span class="deck-index-num">06</span>
+              <span data-i18n="tabProjects">项目陪跑</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACT IV: Editorial Monograph Ledger — Four Local Rules (Replaces Generic Bento Grid!) -->
+    <section id="principles" class="principles-section" aria-labelledby="principles-heading">
+      <div class="page-frame">
+        <div class="spread-header">
+          <div>
+            <p class="section-tag" data-i18n="principlesTag">03 · 本机四律</p>
+            <h2 id="principles-heading" data-i18n="principlesHeading">四条写进底层的坚持</h2>
+          </div>
+          <p class="spread-note" data-i18n="principlesNote">不靠概念包装，每一条都可以在安装后的软件里当场核验。</p>
+        </div>
+
+        <ol class="ledger-list">
+          <li class="ledger-row">
+            <span class="ledger-num">01</span>
+            <h3 class="ledger-title" data-i18n="p1Title">纯本地，零账号</h3>
+            <p class="ledger-body" data-i18n="p1Body">所有结构化数据保存在你本机数据库，笔记与日记默认以纯文本存在「文档\青竹」文件夹。没有云端服务器，断网照常运行，设置里一键导出完整压缩备份包。</p>
+          </li>
+          <li class="ledger-row">
+            <span class="ledger-num">02</span>
+            <h3 class="ledger-title" data-i18n="p2Title">自带密钥，写前审批</h3>
+            <p class="ledger-body" data-i18n="p2Body">默认零联网请求；填入你自己的模型密钥才启用 AI 助手，密钥仅用系统能力本机加密保存。所有改动一律先呈现待确认卡片，勾选确认才真正落盘。</p>
+          </li>
+          <li class="ledger-row">
+            <span class="ledger-num">03</span>
+            <h3 class="ledger-title" data-i18n="p3Title">永久免费，源码公开</h3>
+            <p class="ledger-body" data-i18n="p3Body">不设会员墙、没有广告推送与弹窗打扰，也没有任何试用期套路。完整桌面端源码在 GitHub 公开，下载安装打开即可长期使用。</p>
+          </li>
+          <li class="ledger-row">
+            <span class="ledger-num">04</span>
+            <h3 class="ledger-title" data-i18n="p4Title">一纸暖白，六色随心</h3>
+            <p class="ledger-body" data-i18n="p4Body">内置青竹、晨光、暮紫、晴空、雾灰、泥土六套一日天色，以及独立低刺激暖炭深色模式——本页顶部色点与真实软件同源，点一下即可当场试色。</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ACT V: Ruled Editorial FAQ + Book-End Closing Colophon -->
+    <section id="faq" class="faq-section" aria-labelledby="faq-heading">
+      <div class="page-frame faq-split">
+        <div class="faq-aside">
+          <p class="section-tag" data-i18n="faqTag">04 · 折页问答</p>
+          <h2 id="faq-heading" data-i18n="faqHeading">常见问题</h2>
+          <p class="faq-aside-lead" data-i18n="faqLead">安装提醒、本地迁移与 AI 隐私相关的四个高频问题，直接讲透。</p>
+          <a
+            class="action-btn action-btn--line"
+            href="https://github.com/Fu-Jumping/LifeManager/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span data-i18n="faqIssuesBtn">去 GitHub 提反馈 ↗</span>
+          </a>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary class="faq-summary"><span data-i18n="faq1Q">数据存在哪里？换电脑怎么迁移？</span></summary>
+            <div class="faq-answer">
+              <p data-i18n="faq1A">数据全部保存在你的电脑本地，笔记与日记默认以纯文本存在「文档\青竹」文件夹。在设置里一键导出压缩备份包，换电脑导入即可完整恢复。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary class="faq-summary"><span data-i18n="faq2Q">永久免费、真的不需要注册账号吗？</span></summary>
+            <div class="faq-answer">
+              <p data-i18n="faq2A">是的。青竹没有云端账号服务器，不设会员墙，桌面端源码在 GitHub 公开，下载安装后打开即用。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary class="faq-summary"><span data-i18n="faq3Q">AI 助手会擅自上传我的日记吗？</span></summary>
+            <div class="faq-answer">
+              <p data-i18n="faq3A">不会。默认不发任何请求；填入你自己的模型密钥后才启用，密钥仅加密保存在本机，且可随时关闭本机记录读取。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary class="faq-summary"><span data-i18n="faq4Q">安装时 Windows 提示“已保护你的电脑”怎么办？</span></summary>
+            <div class="faq-answer">
+              <p data-i18n="faq4A">个人免费开源软件暂未购买商业签名证书。确认来自本官网或官方 GitHub 仓库后，点击「更多信息 → 仍要运行」即可安心安装。</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-section" aria-labelledby="closing-heading">
+      <div class="page-frame closing-spread">
+        <div class="closing-copy">
+          <p class="section-tag" data-i18n="closingTag">尾页 · 开始使用</p>
+          <h2 id="closing-heading" data-i18n="closingTitle">今天这一页，留给自己。</h2>
+          <p class="closing-lead" data-i18n="closingLead">免费、纯本地、零账号，打开就是安静的一张暖纸。</p>
+        </div>
+
+        <div class="closing-actions">
+          <button
+            type="button"
+            class="action-btn action-btn--accent action-btn--lg"
+            commandfor="download-dialog"
+            command="show-modal"
+          >
+            <svg class="btn-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"/>
+              <path d="m7 10 5 5 5-5"/>
+              <path d="M5 20h14"/>
+            </svg>
+            <span data-i18n="heroBtnDownload">免费下载 Windows 版</span>
+          </button>
+          <a
+            class="action-btn action-btn--line action-btn--lg"
+            href="https://github.com/Fu-Jumping/LifeManager"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span data-i18n="closingSource">GitHub 开源仓库 ↗</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="page-frame footer-inner">
+      <div class="footer-brand">
+        <img class="footer-logo" src="./assets/logo-128.webp" alt="青竹图标" data-i18n-alt="altBrandLogo" width="22" height="22" loading="lazy">
+        <div class="footer-meta">
+          <p class="footer-copy" data-i18n="footerCopy">© 2026 青竹 · 付赞平</p>
+          <p id="site-filing" class="footer-filing" hidden></p>
+        </div>
+      </div>
+
+      <ul class="footer-links">
+        <li><a href="https://github.com/Fu-Jumping/LifeManager" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">GitHub 仓库</a></li>
+        <li><a href="https://github.com/Fu-Jumping/LifeManager/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">版本记录</a></li>
+        <li><a href="https://github.com/Fu-Jumping/LifeManager/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">问题反馈</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <!-- Download Modal Dialog -->
+  <dialog
+    id="download-dialog"
+    class="download-dialog"
+    closedby="any"
+    aria-labelledby="download-dialog-title"
+  >
+    <div class="dialog-surface">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <img class="dialog-logo" src="./assets/logo-128.webp" alt="" width="30" height="30" fetchpriority="low">
+          <div>
+            <h2 id="download-dialog-title" data-i18n="dialogTitle">下载 青竹 桌面端</h2>
+            <p class="dialog-subtitle">
+              <span data-config="platformSummary">Windows 10 / 11（64 位）</span>
+              <span data-config="version">v1.0.0</span>
+              <span data-config="packageSize">约 191 MB</span>
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          id="download-dialog-close"
+          class="dialog-close"
+          commandfor="download-dialog"
+          command="close"
+          aria-label="关闭下载窗口"
+          data-i18n-aria-label="dialogCloseAria"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"/>
+            <path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <ul id="download-channel-list" class="channel-list">
+        <li class="channel-item channel-item--available">
+          <div class="channel-info">
+            <div class="channel-name-row">
+              <strong class="channel-title">GitHub 官方发布页</strong>
+              <span class="channel-badge">开源直链</span>
+            </div>
+            <p class="channel-desc">与代码仓库同步发布安装包和更新日志，当前可直接下载。</p>
+          </div>
+          <a
+            class="action-btn action-btn--accent"
+            href="https://github.com/Fu-Jumping/LifeManager/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            前往 GitHub 下载
+          </a>
+        </li>
+      </ul>
+
+      <p class="dialog-note">
+        <span data-i18n="dialogNotePrefix">安装包：</span><span data-config="installerFileName">Qingzhu-Setup-1.0.0.exe</span><span data-i18n="dialogNoteSuffix">。Windows 如弹出未签名提醒，点击「更多信息 → 仍要运行」；苹果电脑（macOS）测试版若提示「已损坏」，拖入应用程序后在终端执行 xattr -cr /Applications/青竹.app 即可首次放行。</span>
+      </p>
+    </div>
+  </dialog>
+</body>
+</html>

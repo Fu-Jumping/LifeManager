@@ -8,7 +8,12 @@ import {
   type ExternalRiskLevel,
   type McpToolDomainGroup,
 } from '../../src/shared/externalAgentTypes';
-import { classifyExternalRisk, inferExternalTargetCount } from './riskEngine';
+import {
+  classifyExternalRisk,
+  classifyExternalToolAccess,
+  inferExternalTargetCount,
+  type ExternalToolAccessProfile,
+} from './riskEngine';
 import type { AgentRegisteredTool, AgentToolBus, AgentToolDefinition } from '../ai/tools/toolContract';
 import {
   isAllowedByBridgeScope,
@@ -24,10 +29,33 @@ import {
 } from './toolNaming';
 import {
   intersectAllowedGroups,
+  narrowExportScope,
   normalizeKnownClientId,
 } from './bridgeAuth';
+import { redactBridgeStatusSnapshot } from './statusRedaction';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
+
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+] as const;
+
+const SUPPORTED_MCP_PROTOCOL_VERSION_SET: ReadonlySet<string> = new Set(
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+);
+
+export const negotiateMcpProtocolVersion = (requested?: unknown): string => {
+  if (typeof requested === 'string') {
+    const trimmed = requested.trim();
+    if (SUPPORTED_MCP_PROTOCOL_VERSION_SET.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  return MCP_PROTOCOL_VERSION;
+};
 
 const VALID_DOMAIN_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
   'all',
@@ -58,9 +86,14 @@ interface McpSessionRecord {
   clientId: ExternalClientId | string;
   /** 创建会话时的已鉴权主体标识，防止跨客户端劫持会话。 */
   principalClientId: string;
-  /** 会话初始化时请求的作用域上限，防止后续请求省略 X-LM-Scope 导致静默提权。 */
-  requestedScope: BridgeScope;
+  /** 初始化阶段协商后的 MCP 版本号。 */
+  protocolVersion: string;
+  /** 会话初始化时客户端请求头显式传入的作用域上限（undefined 表示未收窄，由服务端实时策略决定）。 */
+  requestedScope: BridgeScope | undefined;
   scope: BridgeScope;
+  /** 会话初始化时的导图权限上限（undefined 表示由服务端实时策略决定，false 表示已收窄禁止）。 */
+  requestedAllowExport: boolean | undefined;
+  allowExport: boolean;
   initialized: boolean;
   createdAt: string;
   lastActiveAtMs: number;
@@ -70,6 +103,9 @@ interface McpSessionRecord {
 const MAX_MCP_SESSIONS = 128;
 const MAX_JSONRPC_BATCH = 50;
 const MCP_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+const MAX_GLOBAL_SSE_STREAMS = 16;
+const MAX_CLIENT_SSE_STREAMS = 4;
+const MAX_SSE_STREAM_TTL_MS = 30 * 60 * 1000;
 
 export interface McpServerDeps {
   executor: ExternalBridgeExecutor;
@@ -89,6 +125,7 @@ export interface McpServerDeps {
 export interface McpRequestOverrides {
   clientId?: ExternalClientId | string;
   scope?: BridgeScope;
+  allowExport?: boolean;
   group?: McpToolDomainGroup;
   allowedGroups?: readonly McpToolDomainGroup[];
   tokenType?: 'master' | 'scoped';
@@ -196,7 +233,7 @@ const readRequestBody = async (req: IncomingMessage): Promise<string> =>
     const bodyTimer = setTimeout(() => {
       if (settled) return;
       finishError(new McpRequestBodyTimeoutError());
-      req.destroy();
+      req.pause();
     }, MCP_BODY_READ_TIMEOUT_MS);
     bodyTimer.unref?.();
 
@@ -412,7 +449,7 @@ const buildPromptPayload = (name: string, args: Record<string, unknown>) => {
   switch (name) {
     case 'daily_planning':
       return {
-        description: '基于 LifeManager 今日状态、待办任务与作息规划每日安排',
+        description: '基于青竹今日状态、待办任务与作息规划每日安排',
         messages: [
           {
             role: 'user',
@@ -482,7 +519,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
   const sessions = new Map<string, McpSessionRecord>();
   const activeSseStreams = new Set<ServerResponse>();
-  const sseCleanupByStream = new Map<ServerResponse, () => void>();
+  const activeSseByClient = new Map<string, number>();
+  const sseCleanups = new Map<ServerResponse, () => void>();
   const heartbeatTimers = new Set<ReturnType<typeof setInterval>>();
 
   const pruneIdleSessions = () => {
@@ -555,13 +593,30 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     });
   };
 
+  const classifyAccessForMcp = (
+    toolName: string,
+    args: Record<string, unknown>,
+  ): ExternalToolAccessProfile => {
+    const tool = getToolByName(toolName);
+    return classifyExternalToolAccess({
+      toolName,
+      args,
+      readOnly: Boolean(tool && (tool.readOnly || tool.riskTier === 'read')),
+      riskTier: tool?.riskTier,
+      targetCount: inferExternalTargetCount(args),
+    });
+  };
+
   const closeSession = (sessionId: string): boolean => {
     const session = sessions.get(sessionId);
     if (!session) {
       return false;
     }
     for (const stream of Array.from(session.sseStreams)) {
-      sseCleanupByStream.get(stream)?.();
+      const cleanup = sseCleanups.get(stream);
+      if (cleanup) {
+        cleanup();
+      }
       if (!stream.writableEnded && !stream.destroyed) {
         try {
           stream.end();
@@ -575,6 +630,21 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     return true;
   };
 
+  const getLiveSession = (sessionId: string): McpSessionRecord | null => {
+    const session = sessions.get(sessionId);
+    if (!session) {
+      return null;
+    }
+    if (
+      session.sseStreams.size === 0
+      && Date.now() - session.lastActiveAtMs > MCP_SESSION_IDLE_TTL_MS
+    ) {
+      closeSession(sessionId);
+      return null;
+    }
+    return session;
+  };
+
   const buildInvariantsDocument = () => ({
     protocolVersion: MCP_PROTOCOL_VERSION,
     dayStartHourRange: { min: 0, max: 12 },
@@ -585,6 +655,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       R3: '永久禁区（records_hard_delete、tasks_hard_delete、system_clear_all、db_clear_all、settings_api_key、settings_privacy 等）',
     },
     batchTools: ['batch_begin', 'batch_commit', 'batch_undo'],
+    exportScope: '总结图导出（summary_export_image）由独立 allowExport 开关控制，与 DB 写权限正交且不申请独占写租约',
     toolNaming: 'MCP 工具清单统一使用下划线命名（^[a-zA-Z0-9_-]{1,64}$）；调用同时兼容下划线名与历史点号名',
     domainGroups: ['all', 'core', 'notes', 'wellness', 'focus', 'memory', 'system'],
     privacyBoundary: '过滤 local_only 与 excluded_from_ai 记忆，严禁导出 safeStorage 加密密钥',
@@ -598,6 +669,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       hasExplicitQueryGroup: boolean;
       clientId: string;
       scope: BridgeScope;
+      scopeHeaderRaw?: string;
+      allowExportOverride?: boolean;
+      exportHeaderRaw?: string;
       allowedGroups?: readonly McpToolDomainGroup[];
       tokenType?: 'master' | 'scoped';
       requestId?: string;
@@ -675,8 +749,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const effectiveClientId = allowClientInfoResolution
           ? normalizeClientId(clientInfo.name, context.clientId)
           : context.clientId;
-        const requestedScope = context.scope;
-        let sessionScope = requestedScope;
+        const requestedScope: BridgeScope | undefined =
+          context.scopeHeaderRaw !== undefined
+            ? normalizeScope(context.scopeHeaderRaw, 'read')
+            : undefined;
+        let sessionScope = context.scope;
         const policyAccess = resolveClientPolicyAccess(effectiveClientId);
         if (!policyAccess.allowed) {
           return {
@@ -686,13 +763,43 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         if (policyAccess.policy) {
           sessionScope = intersectBridgeScope(sessionScope, policyAccess.policy.scope);
         }
+        const resolveEffectiveAllowExport = (
+          policy: BridgeClientPolicy | undefined,
+          session: McpSessionRecord | null,
+        ): boolean => {
+          const policyAllows = policy ? policy.allowExport === true : undefined;
+          let granted: boolean;
+          if (context.allowExportOverride !== undefined && policyAllows !== undefined) {
+            granted = context.allowExportOverride && policyAllows;
+          } else if (context.allowExportOverride !== undefined) {
+            granted = context.allowExportOverride;
+          } else if (policyAllows !== undefined) {
+            granted = policyAllows;
+          } else {
+            granted = false;
+          }
+          if (session?.requestedAllowExport === false) {
+            granted = false;
+          }
+          return narrowExportScope(granted, context.exportHeaderRaw);
+        };
+
+        const sessionAllowExport = resolveEffectiveAllowExport(policyAccess.policy, null);
+        const requestedAllowExport: boolean | undefined =
+          narrowExportScope(true, context.exportHeaderRaw) === false
+            ? false
+            : undefined;
+        const negotiatedVersion = negotiateMcpProtocolVersion(params.protocolVersion);
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
           clientId: effectiveClientId,
           principalClientId: context.clientId,
+          protocolVersion: negotiatedVersion,
           requestedScope,
           scope: sessionScope,
+          requestedAllowExport,
+          allowExport: sessionAllowExport,
           initialized: false,
           createdAt: now(),
           lastActiveAtMs: Date.now(),
@@ -703,7 +810,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         return {
           newSessionId: sessionId,
           response: jsonRpcSuccess(rpcId, {
-            protocolVersion: MCP_PROTOCOL_VERSION,
+            protocolVersion: negotiatedVersion,
             capabilities: {
               tools: { listChanged: false },
               resources: { subscribe: false, listChanged: false },
@@ -714,7 +821,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               version: '1.0.0',
             },
             instructions:
-              'LifeManager 外部桌面协同 MCP 服务：支持按域分组、预演差异、操作前快照与整批一键撤销，R3 禁区永久阻断。',
+              '青竹外部桌面协同 MCP 服务：支持按域分组、预演差异、操作前快照与整批一键撤销，R3 禁区永久阻断。',
           }),
         };
       }
@@ -740,7 +847,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
         const activeScope = intersectBridgeScope(
           context.session
-            ? intersectBridgeScope(context.scope, context.session.requestedScope)
+            ? intersectBridgeScope(context.scope, context.session.requestedScope ?? 'write_r2_trusted_snapshot')
             : context.scope,
           policyAccess.policy?.scope ?? 'write_r2_trusted_snapshot',
         );
@@ -786,8 +893,22 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             );
           })
           .map((def) => {
-            const riskLevel = classifyExternalForMcp(def.name, {});
+            const access = classifyAccessForMcp(def.name, {});
+            const riskLevel = access.riskLevel;
             const isWriteTool = riskLevel === 'R1' || riskLevel === 'R2';
+            if (access.requiresExportScope) {
+              return {
+                name: toExternalMcpToolName(def.name),
+                description: def.description,
+                inputSchema: withControlArgsSchema(def.parameters, false),
+                annotations: {
+                  readOnlyHint: false,
+                  destructiveHint: false,
+                  idempotentHint: false,
+                  openWorldHint: false,
+                },
+              };
+            }
             return {
               name: toExternalMcpToolName(def.name),
               description: def.description,
@@ -832,7 +953,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         // 每次 tools/call 先与会话初始化请求作用域求交集，再实时复核客户端启停、策略作用域交集与权限组交集，
         // 避免省略 X-LM-Scope 静默提权，以及协同中心降权/禁用后活跃会话继续放行。
         let activeScope = context.session
-          ? intersectBridgeScope(context.scope, context.session.requestedScope)
+          ? intersectBridgeScope(context.scope, context.session.requestedScope ?? 'write_r2_trusted_snapshot')
           : context.scope;
         let effectiveAllowedGroups = context.allowedGroups;
         const policyAccess = resolveClientPolicyAccess(activeClientId);
@@ -860,8 +981,26 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             policyAccess.policy.allowedGroups,
           );
         }
+        const policyAllowExport = policyAccess.policy
+          ? policyAccess.policy.allowExport === true
+          : undefined;
+        let baseAllowExport: boolean;
+        if (context.allowExportOverride !== undefined && policyAllowExport !== undefined) {
+          baseAllowExport = context.allowExportOverride && policyAllowExport;
+        } else if (context.allowExportOverride !== undefined) {
+          baseAllowExport = context.allowExportOverride;
+        } else if (policyAllowExport !== undefined) {
+          baseAllowExport = policyAllowExport;
+        } else {
+          baseAllowExport = false;
+        }
+        if (context.session?.requestedAllowExport === false) {
+          baseAllowExport = false;
+        }
+        const activeAllowExport = narrowExportScope(baseAllowExport, context.exportHeaderRaw);
         if (context.session) {
           context.session.scope = activeScope;
+          context.session.allowExport = activeAllowExport;
         }
         const intersectedGroup =
           context.session && context.hasExplicitQueryGroup
@@ -1020,7 +1159,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           params.dryRun === true || meta.dryRun === true || args._dryRun === true;
         const cleanArgs = stripReservedControlArgs(args);
 
-        const riskLevel = classifyExternalForMcp(toolName, cleanArgs);
+        const access = classifyAccessForMcp(toolName, cleanArgs);
+        const riskLevel = access.riskLevel;
         if (riskLevel === 'R3') {
           const blockedPayload = {
             ok: false,
@@ -1036,6 +1176,21 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               content: [{ type: 'text', text: JSON.stringify(blockedPayload, null, 2) }],
               structuredContent: blockedPayload,
               isError: true,
+            }),
+          };
+        }
+
+        if (access.requiresExportScope && !activeAllowExport) {
+          const exportErrMsg =
+            '当前外部客户端未开启「允许导出总结图」权限（EXPORT_SCOPE_REQUIRED），请在应用内外部桌面 AI 协同中心显式开启后重试';
+          return {
+            response: jsonRpcError(rpcId, -32003, exportErrMsg, {
+              ok: false,
+              toolName,
+              mcpToolName: toExternalMcpToolName(toolName),
+              riskLevel: 'R0',
+              undoAvailable: false,
+              errorCode: 'EXPORT_SCOPE_REQUIRED',
             }),
           };
         }
@@ -1124,8 +1279,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const needsAutoBatch =
           !dryRun
           && !explicitBatchId
+          && !access.requiresExportScope
           && deps.executor.handlesAutoBatch !== true
-          && (riskLevel === 'R1' || riskLevel === 'R2');
+          && access.requiresWriteLease;
         let activeBatchId = explicitBatchId;
         let autoCreatedBatch = false;
 
@@ -1165,6 +1321,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             context: {
               clientId: activeClientId,
               scope: activeScope,
+              allowExport: activeAllowExport,
               group: activeGroup,
               ...(effectiveAllowedGroups !== undefined
                 ? { allowedGroups: effectiveAllowedGroups }
@@ -1172,7 +1329,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               dryRun,
               ...(activeBatchId ? { batchId: activeBatchId } : {}),
               ...(context.requestId ? { requestId: context.requestId } : {}),
-              bypassHitlWithSnapshot: !dryRun && (riskLevel === 'R1' || riskLevel === 'R2'),
+              bypassHitlWithSnapshot:
+                !dryRun && !access.requiresExportScope && (riskLevel === 'R1' || riskLevel === 'R2'),
               nowIso: now(),
             },
           });
@@ -1266,13 +1424,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             resources: [
               {
                 uri: 'lifemanager://schema/invariants',
-                name: 'LifeManager 数据不变量与风险契约',
+                name: '青竹数据不变量与风险契约',
                 description: '包含逻辑日切口径、R0–R3 风险分级与域分组契约',
                 mimeType: 'application/json',
               },
               {
                 uri: 'lifemanager://status/bridge',
-                name: 'LifeManager 外部协同桥接状态',
+                name: '青竹外部协同桥接状态',
                 description: '实时返回桥接运行态、观战租约与近期可撤销批次摘要',
                 mimeType: 'application/json',
               },
@@ -1310,88 +1468,15 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             : context.allowedGroups;
           const activeScope = intersectBridgeScope(
             context.session
-              ? intersectBridgeScope(context.scope, context.session.requestedScope)
+              ? intersectBridgeScope(context.scope, context.session.requestedScope ?? 'write_r2_trusted_snapshot')
               : context.scope,
             policyAccess.policy?.scope ?? 'write_r2_trusted_snapshot',
           );
-          const groupAllowed = (toolName: string): boolean => {
-            if (effectiveAllowedGroups === undefined) return true;
-            return effectiveAllowedGroups.some((group) => matchToolDomainGroup(toolName, group));
-          };
-          const sameClient = (ownerClientId?: string | null): boolean =>
-            Boolean(activeClientId && ownerClientId === activeClientId);
-          const callerPolicy =
-            activeClientId && status.clientPolicies && typeof status.clientPolicies === 'object'
-              ? status.clientPolicies[activeClientId as keyof typeof status.clientPolicies]
-              : undefined;
-          const redactedPolicies = callerPolicy && activeClientId
-            ? {
-                [activeClientId]: {
-                  clientId: callerPolicy.clientId,
-                  enabled: callerPolicy.enabled,
-                  scope: callerPolicy.scope,
-                  ...(callerPolicy.allowedGroups ? { allowedGroups: callerPolicy.allowedGroups } : {}),
-                  updatedAt: callerPolicy.updatedAt,
-                },
-              }
-            : {};
-          const rawLease = status.leaseState;
-          const redactedLease = {
-            mode: rawLease.mode,
-            leaseId: sameClient(rawLease.clientId) ? rawLease.leaseId : null,
-            batchId: sameClient(rawLease.clientId) ? rawLease.batchId : null,
-            clientId: sameClient(rawLease.clientId) ? rawLease.clientId : null,
-            readCountActive: rawLease.readCountActive,
-            deferredFocusCount: rawLease.deferredFocusCount,
-            ...(rawLease.expiresAt ? { expiresAt: rawLease.expiresAt } : {}),
-          };
-          const redactedBatches = (Array.isArray(status.recentBatches) ? status.recentBatches : [])
-            .filter((batch) => sameClient(batch.clientId))
-            .map((batch) => {
-              const safeEntries = (Array.isArray(batch.entries) ? batch.entries : [])
-                .filter((entry) => groupAllowed(entry.toolName))
-                .map((entry) => ({
-                  seq: entry.seq,
-                  toolName: entry.toolName,
-                  riskLevel: entry.riskLevel,
-                  summary: entry.summary,
-                  executedAt: entry.executedAt,
-                  ...(activeScope !== 'read' && entry.mutatedCollections
-                    ? { mutatedCollections: entry.mutatedCollections }
-                    : {}),
-                }));
-              return {
-                batchId: batch.batchId,
-                clientId: batch.clientId,
-                scope: batch.scope,
-                status: batch.status,
-                startedAt: batch.startedAt,
-                ...(batch.committedAt !== undefined ? { committedAt: batch.committedAt } : {}),
-                ...(batch.undoneAt !== undefined ? { undoneAt: batch.undoneAt } : {}),
-                summary: batch.summary,
-                hasFullSnapshot: batch.hasFullSnapshot,
-                entries: safeEntries,
-                affectedCollections: activeScope === 'read' ? [] : batch.affectedCollections,
-                affectedPaths: activeScope === 'read' ? [] : batch.affectedPaths,
-                undoAvailable: batch.undoAvailable,
-              };
-            });
-          const redactedAuditEntries = (
-            Array.isArray(status.recentAuditEntries) ? status.recentAuditEntries : []
-          ).filter((entry) => sameClient(entry.clientId) && groupAllowed(entry.toolName));
-          const redactedStatus = {
-            running: status.running,
-            mode: status.mode,
-            host: status.host,
-            port: status.port,
-            protocolVersion: status.protocolVersion,
-            startedAt: status.startedAt,
-            idleTimeoutMs: status.idleTimeoutMs,
-            leaseState: redactedLease,
-            clientPolicies: redactedPolicies,
-            recentBatches: redactedBatches,
-            recentAuditEntries: redactedAuditEntries,
-          };
+          const redactedStatus = redactBridgeStatusSnapshot(status, {
+            clientId: activeClientId,
+            effectiveScope: activeScope,
+            allowedGroups: effectiveAllowedGroups,
+          });
           return {
             response: jsonRpcSuccess(rpcId, {
               contents: [
@@ -1502,13 +1587,15 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       overrides.clientId ?? getHeaderString(req, 'x-lm-client-id'),
       defaultClientId,
     );
+    const scopeHeaderRaw = getHeaderString(req, 'x-lm-scope');
     const scope = normalizeScope(
-      overrides.scope ?? getHeaderString(req, 'x-lm-scope'),
+      overrides.scope ?? scopeHeaderRaw,
       defaultScope,
     );
+    const exportHeaderRaw = getHeaderString(req, 'x-lm-export-scope');
 
     if (req.method === 'DELETE') {
-      const targetSession = sessionIdHeader ? sessions.get(sessionIdHeader) : undefined;
+      const targetSession = sessionIdHeader ? getLiveSession(sessionIdHeader) : null;
       if (!sessionIdHeader || !targetSession) {
         sendJsonResponse(res, 404, { ok: false, error: 'MCP 会话不存在或已结束' });
         return;
@@ -1525,7 +1612,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     if (req.method === 'GET') {
       let session: McpSessionRecord | null = null;
       if (sessionIdHeader) {
-        session = sessions.get(sessionIdHeader) ?? null;
+        session = getLiveSession(sessionIdHeader);
         if (!session) {
           sendJsonResponse(res, 404, { ok: false, error: 'MCP 会话不存在或已结束' });
           return;
@@ -1555,6 +1642,17 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         }
       }
 
+      if (activeSseStreams.size >= MAX_GLOBAL_SSE_STREAMS) {
+        sendJsonResponse(res, 429, { ok: false, error: '当前 MCP SSE 连接数已达上限，请稍后再试' });
+        return;
+      }
+      const clientSseKey = String(clientId);
+      const activeForClient = activeSseByClient.get(clientSseKey) ?? 0;
+      if (activeForClient >= MAX_CLIENT_SSE_STREAMS) {
+        sendJsonResponse(res, 429, { ok: false, error: '当前客户端 SSE 连接数已达上限，请关闭多余连接后重试' });
+        return;
+      }
+
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -1569,26 +1667,50 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         session.sseStreams.add(res);
       }
       activeSseStreams.add(res);
+      activeSseByClient.set(clientSseKey, activeForClient + 1);
 
       let cleaned = false;
       let timer: ReturnType<typeof setInterval> | null = null;
+      let ttlTimer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
+        sseCleanups.delete(res);
         if (timer) {
           clearInterval(timer);
           heartbeatTimers.delete(timer);
           timer = null;
         }
-        sseCleanupByStream.delete(res);
+        if (ttlTimer) {
+          clearTimeout(ttlTimer);
+          ttlTimer = null;
+        }
         session?.sseStreams.delete(res);
         activeSseStreams.delete(res);
+        const remaining = (activeSseByClient.get(clientSseKey) ?? 1) - 1;
+        if (remaining <= 0) {
+          activeSseByClient.delete(clientSseKey);
+        } else {
+          activeSseByClient.set(clientSseKey, remaining);
+        }
         req.off?.('close', cleanup);
         res.off?.('close', cleanup);
         res.off?.('finish', cleanup);
         res.off?.('error', cleanup);
       };
-      sseCleanupByStream.set(res, cleanup);
+      sseCleanups.set(res, cleanup);
+
+      ttlTimer = setTimeout(() => {
+        cleanup();
+        if (!res.writableEnded && !res.destroyed) {
+          try {
+            res.end();
+          } catch {
+            // Ignore stream end errors on TTL expiration.
+          }
+        }
+      }, MAX_SSE_STREAM_TTL_MS);
+      ttlTimer.unref?.();
 
       timer = setInterval(() => {
         if (res.writableEnded || res.destroyed) {
@@ -1622,12 +1744,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     } catch (error) {
       if (error instanceof McpRequestBodyTooLargeError || error instanceof McpRequestBodyTimeoutError) {
         const statusCode = error instanceof McpRequestBodyTooLargeError ? 413 : 408;
-        res.once('finish', () => {
+        const destroyTimer = setTimeout(() => {
           req.destroy();
-        });
-        res.once('close', () => {
+        }, 1_000);
+        destroyTimer.unref?.();
+        const cleanupDestroy = () => {
+          clearTimeout(destroyTimer);
           req.destroy();
-        });
+        };
+        res.once('finish', cleanupDestroy);
+        res.once('close', cleanupDestroy);
         sendJsonResponse(res, statusCode, jsonRpcError(null, -32600, error.message), {
           Connection: 'close',
         });
@@ -1648,7 +1774,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
     let existingSession: McpSessionRecord | null = null;
     if (sessionIdHeader) {
-      existingSession = sessions.get(sessionIdHeader) ?? null;
+      existingSession = getLiveSession(sessionIdHeader);
       if (!existingSession) {
         sendJsonResponse(res, 404, jsonRpcError(null, -32001, 'MCP 会话不存在或已失效'));
         return;
@@ -1698,6 +1824,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           hasExplicitQueryGroup,
           clientId,
           scope,
+          ...(scopeHeaderRaw !== undefined ? { scopeHeaderRaw } : {}),
+          ...(overrides.allowExport !== undefined
+            ? { allowExportOverride: overrides.allowExport }
+            : {}),
+          ...(exportHeaderRaw !== undefined ? { exportHeaderRaw } : {}),
           allowedGroups: overrides.allowedGroups,
           ...(overrides.tokenType ? { tokenType: overrides.tokenType } : {}),
           ...(requestIdHeader ? { requestId: requestIdHeader } : {}),
@@ -1731,6 +1862,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     } else if (existingSession) {
       responseHeaders['Mcp-Session-Id'] = existingSession.sessionId;
     }
+    if (activeSession?.protocolVersion) {
+      responseHeaders['MCP-Protocol-Version'] = activeSession.protocolVersion;
+    }
 
     if (responses.length === 0) {
       if (!res.writableEnded && !res.destroyed) {
@@ -1758,11 +1892,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
   const close = () => {
     const streamsToEnd = new Set<ServerResponse>(activeSseStreams);
-    for (const [stream, cleanup] of Array.from(sseCleanupByStream.entries())) {
+    for (const [stream, cleanup] of Array.from(sseCleanups.entries())) {
       streamsToEnd.add(stream);
       cleanup();
     }
-    sseCleanupByStream.clear();
+    sseCleanups.clear();
     for (const timer of heartbeatTimers) {
       clearInterval(timer);
     }
@@ -1780,6 +1914,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       }
     }
     activeSseStreams.clear();
+    activeSseByClient.clear();
   };
 
   return {

@@ -41,6 +41,7 @@ import * as mediaAccessModule from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
+import { resolveTrustedDevServerUrl } from './shared/devServerUrl';
 import {
   assertNoSymlinkSegments,
   assertRealRelativePathSafe,
@@ -784,25 +785,19 @@ const loadNotesExportWindow = async (
   noteFilePath: string,
   notesRoot: string,
 ) => {
-  if (app?.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
-    let devExportUrl: string | null = null;
-    try {
-      const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
-      if (exportUrl.protocol === 'http:' || exportUrl.protocol === 'https:') {
-        exportUrl.search = new URLSearchParams({
-          'notes-export': '1',
-          filePath: noteFilePath,
-          rootPath: notesRoot,
-        }).toString();
-        devExportUrl = exportUrl.toString();
-      }
-    } catch {
-      // Malformed VITE_DEV_SERVER_URL: fall back to bundled dist/index.html.
-    }
-    if (devExportUrl) {
-      await exportWindow.loadURL(devExportUrl);
-      return;
-    }
+  const trustedDevUrl = resolveTrustedDevServerUrl(
+    process.env.VITE_DEV_SERVER_URL,
+    electron.app?.isPackaged === true,
+  );
+  if (trustedDevUrl) {
+    const exportUrl = new URL(trustedDevUrl);
+    exportUrl.search = new URLSearchParams({
+      'notes-export': '1',
+      filePath: noteFilePath,
+      rootPath: notesRoot,
+    }).toString();
+    await exportWindow.loadURL(exportUrl.toString());
+    return;
   }
 
   await exportWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
@@ -1981,14 +1976,21 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           if (!options?.forceOverwrite) {
             const hasExpectedSha =
               typeof options?.expectedSha256 === 'string' && options.expectedSha256.length > 0;
+            const hasExpectedMtime = typeof options?.expectedMtimeMs === 'number';
             const shaMismatch = hasExpectedSha && diskSha256 !== options!.expectedSha256;
             const mtimeMismatch =
               !hasExpectedSha
-              && typeof options?.expectedMtimeMs === 'number'
+              && hasExpectedMtime
               && typeof stat?.mtimeMs === 'number'
-              && Math.abs(stat.mtimeMs - options.expectedMtimeMs) > 1;
+              && Math.abs(stat.mtimeMs - options!.expectedMtimeMs!) > 1;
+            // LIFE-07: 未提供版本校验且目标文件非空并被改写时，阻止无条件覆写（保留对刚创建空文件或同内容幂等写的兼容）。
+            const missingVersionOverwrite =
+              !hasExpectedSha
+              && !hasExpectedMtime
+              && diskContent.length > 0
+              && diskContent !== content;
 
-            if ((shaMismatch || mtimeMismatch) && diskContent !== content) {
+            if ((shaMismatch || mtimeMismatch || missingVersionOverwrite) && diskContent !== content) {
               const backupPath = await buildUniqueConflictBackupPath(root, safePath);
               await atomicWriteFileSafe(backupPath, diskContent);
               const conflict: NoteWriteConflict = {

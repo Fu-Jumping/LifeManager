@@ -364,7 +364,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                 boxShadow: 'var(--lm-paper-shadow-float)',
             }}
         >
-            <FigmaIcon name="cloud-download" size={18} style={{ color: 'var(--lm-paper-accent)', flexShrink: 0 }} />
+            <FigmaIcon name="cloud-download" size={18} style={{ color: 'var(--lm-paper-accent-strong)', flexShrink: 0 }} />
             <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: '1 1 120px' }}>
                 <span style={{ fontWeight: 500, fontSize: 13, color: 'var(--lm-paper-text)' }}>
                     {isReady ? `新版本${versionText} 已就绪` : `正在下载新版本${versionText}`}

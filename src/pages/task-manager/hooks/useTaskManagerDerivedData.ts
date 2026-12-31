@@ -209,22 +209,25 @@ export function useTaskManagerDerivedData({
       { ...filterOptions, timeScopeFilter: 'overdue', sceneFilter: null },
     ).filter((task) => !existingIds.has(task.id)).length;
 
+    let todayNonRec = 0;
+    let tomorrowNonRec = 0;
+    let weekNonRec = 0;
+    let overdueNonRec = 0;
+    for (const task of baseNonRecurring) {
+      if (matchesTaskTimeScope(task, 'today', todayDate, dayStartHour, taskOccurrences, startOfWeek)) todayNonRec += 1;
+      if (matchesTaskTimeScope(task, 'tomorrow', todayDate, dayStartHour, taskOccurrences, startOfWeek)) tomorrowNonRec += 1;
+      if (matchesTaskTimeScope(task, 'week', todayDate, dayStartHour, taskOccurrences, startOfWeek)) weekNonRec += 1;
+      if (matchesTaskTimeScope(task, 'overdue', todayDate, dayStartHour, taskOccurrences, startOfWeek)) overdueNonRec += 1;
+    }
+
     return {
       ...baseCounts,
       timeScopes: {
         ...baseCounts.timeScopes,
-        today:
-          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'today', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
-          + todayRecurringCount,
-        tomorrow:
-          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'tomorrow', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
-          + tomorrowRecurringCount,
-        week:
-          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'week', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
-          + weekRecurringCount,
-        overdue:
-          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'overdue', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
-          + overdueRecurringCount,
+        today: todayNonRec + todayRecurringCount,
+        tomorrow: tomorrowNonRec + tomorrowRecurringCount,
+        week: weekNonRec + weekRecurringCount,
+        overdue: overdueNonRec + overdueRecurringCount,
       },
     };
   }, [

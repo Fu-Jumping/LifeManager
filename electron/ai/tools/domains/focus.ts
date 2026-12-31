@@ -49,7 +49,7 @@ export const createFocusWriteTools = (
     }),
     validateArgs: (args) => {
       const startTime = normalizeClockTime(args.startTime);
-      const endTime = normalizeClockTime(args.endTime);
+      const endTime = normalizeClockTime(args.endTime, { allow24: true });
       if (!startTime || !endTime) {
         return { ok: false, error: 'focusLog.create 必须提供有效的 startTime 与 endTime (HH:MM)' };
       }
@@ -272,7 +272,7 @@ export const createFocusWriteTools = (
         return { ok: false, error: 'date 必须为 YYYY-MM-DD' };
       }
       const startTime = normalizeClockTime(args.startTime);
-      const endTime = normalizeClockTime(args.endTime);
+      const endTime = normalizeClockTime(args.endTime, { allow24: true });
       if (!startTime || !endTime) {
         return { ok: false, error: 'startTime 与 endTime 必须为 HH:mm' };
       }
@@ -590,6 +590,7 @@ export const createFocusWriteTools = (
     parameters: buildObjectSchema([], {
       recordId: { type: 'string' },
       date: { type: 'string' },
+      scope: { type: 'string', enum: ['session', 'single'] },
     }),
     validateArgs: (args) => {
       const rawId = args.recordId ?? args.id;
@@ -601,11 +602,15 @@ export const createFocusWriteTools = (
       if (hasDate && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'focusLog.delete date 必须为 YYYY-MM-DD' };
       }
+      if (args.scope !== undefined && args.scope !== 'session' && args.scope !== 'single') {
+        return { ok: false, error: 'focusLog.delete scope 仅支持 session 或 single' };
+      }
       return {
         ok: true,
         normalized: {
           ...(hasId ? { recordId: (rawId as string).trim() } : {}),
           ...(hasDate ? { date: (args.date as string).trim() } : {}),
+          ...(args.scope !== undefined ? { scope: args.scope } : {}),
         },
       };
     },
@@ -636,10 +641,11 @@ export const createFocusWriteTools = (
         };
       }
 
+      const deleteScope = (args.scope as 'session' | 'single' | undefined) ?? 'session';
       const targetSessionId = target.sessionId;
-      const related = targetSessionId
-        ? logs.filter((l) => l.sessionId === targetSessionId)
-        : [target];
+      const related = deleteScope === 'single' || !targetSessionId
+        ? [target]
+        : logs.filter((l) => l.sessionId === targetSessionId);
 
       return {
         ok: true,

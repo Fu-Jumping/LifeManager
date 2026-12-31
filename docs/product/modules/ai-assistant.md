@@ -1,6 +1,6 @@
 # AI 助手
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-29
 
 ## 产品定位
 
@@ -314,6 +314,14 @@ AI 助手现在可以读取、修改、新建（撤回）各功能的数据，�
 记忆中心用于沉淀长期稳定信息，回看则用于把记忆与近期记录重新组合成回答。
 这让 AI 不只会“当前解析”，还会“基于历史做本地回看”。
 
+### 总结图代导出与成果预览（2026-12-29 新增）
+
+用户可以直接在对话里让 AI 助手整理总结数据或代导出每日/每周/每月/自定义区间总结长图，与每日总结、数据统计、周回顾弹窗保持完全一致的统计口径与视觉样式：
+
+- **自动导出与待确认分流**：当已在设置中配置有效默认导出目录、非无痕对话且开启自动执行低风险操作时，AI 会直接生成总结图并以递增命名（如 `(2)`）落盘，绝不覆盖旧图；未配置目录、目录不可用或处于无痕对话时，会弹出待确认审批卡展示目标模板、日期范围、受管保存目录（默认 `Documents/青竹/Exports`）与预期文件名，确认后再落盘。
+- **聊天流成果预览卡与安全撤销**：导出成功后，回复下方直接呈现成果预览卡（320px 缩略图、模板徽标、日期范围、文件名、目录摘要、图片尺寸，以及「打开图片」「打开所在文件夹」按钮），按钮仅能打开本次已登记的合法导出图片并遵守专注锁屏限制；同时支持一键安全撤销（核验文件指纹未被手动替换后仅删除本次新建的图片）。
+- **外部桌面 AI 独立导图权限**：在「AI 设置 → 外部桌面 AI 协同中心」中，可为每个外部客户端单独开关「允许导出总结图」（默认关闭）。该权限独立于数据库读写权限，外部客户端调用导图时不会触发桌面端只读观战锁，且每次导出都会记录审计明细；在无显示器的无头模式下会自动退回同口径结构化数据与轻量概览图。
+
 ## 设计理念
 
 - 从用户使用角度：AI 的价值是像一个能聊天、能回看、能整理、能提建议、也能帮忙发起操作的助手，但不会在不确定时装懂，也不会偷偷改数据。
@@ -378,10 +386,14 @@ AI 助手现在可以读取、修改、新建（撤回）各功能的数据，�
 ## 当前实现映射
 
 - `src/pages/AIAssistant/index.tsx`
+- `src/components/AIAssistant/ExportArtifactCard.tsx`（总结图导出成果预览卡）
+- `src/components/AIAssistant/AgentPendingApprovalCard.tsx`（待确认审批卡）
+- `src/components/settings/ExternalAgentHubModal.tsx`（外部桌面 AI 协同中心与独立导图权限开关）
+- `electron/export/summaryExportService.ts`（主进程共享安全导图引擎与 `summary-export=1` 独立隐藏窗）
+- `electron/ai/tools/summaryTools.ts`（`summary.get_export_payload` 与 `summary.export_image`）
 - `electron/ai/streamBridge.ts`（主进程 → 渲染进程的 runId 关联流式增量通道）
 - `electron/ai/webSearch.ts`（联网搜索：Tavily HTTP 路径与设备本地配置槽）
 - `src/types/aiStream.ts`（流事件合同与流式扩展桥接面）
-- `src/components/AIAssistant/CandidateCards.tsx`
 - `src/components/AIAssistant/ChatShell.tsx`
 - `src/components/AIAssistant/ChatMessageList.tsx`
 - `src/components/AIAssistant/chatCards.tsx`
@@ -389,5 +401,4 @@ AI 助手现在可以读取、修改、新建（撤回）各功能的数据，�
 - `src/components/AIAssistant/conversationSidebarUtils.ts`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
-- `electron/ai/parseInput.ts`
 - `src/shared/ai/*`

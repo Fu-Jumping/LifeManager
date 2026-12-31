@@ -43,7 +43,7 @@ export interface FocusLeftRailProps {
  * 原型 .focus-left-rail（原型 24092-24116 + 9693-10001）：
  * 栏头（标题小图 + 三点菜单）→ 快速输入 → 目标二段页签 → 目标列表（含已完成折叠组与空态）→ 最近记录区。
  */
-export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
+export const FocusLeftRail: React.FC<FocusLeftRailProps> = React.memo(({
   targets,
   rawTasks,
   actions,
@@ -372,4 +372,6 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
       />
     </aside>
   );
-};
+});
+
+FocusLeftRail.displayName = 'FocusLeftRail';

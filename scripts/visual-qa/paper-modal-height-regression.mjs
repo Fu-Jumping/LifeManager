@@ -69,6 +69,8 @@ const report = {
   expectFixed: EXPECT_FIXED,
   onlyIds: ONLY_IDS ? [...ONLY_IDS] : null,
   startedAt: new Date().toISOString(),
+  anchorDate: new Date().toISOString().slice(0, 10),
+  anchorWeekday: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date().getDay()],
   userDataDir,
   journalRoot,
   isolationChecked: false,

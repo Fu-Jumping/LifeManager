@@ -1934,4 +1934,379 @@ describe('external leaseManager', () => {
       h.store.close();
     }
   });
+
+  it('AUD-001: blocks external undoBatch with FOCUS_LOCKED during both offscreen and distraction lock modes', async () => {
+    const {
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusTray,
+      leaseManager,
+      store,
+    } = await createLeaseHarness();
+    let lockMode: 'none' | 'offscreen' | 'distraction' = 'none';
+    const lm = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray: focusTray,
+      executeToolCall: async () => ({ kind: 'ok', data: {}, summary: 'ok', mutatedCollections: [] }),
+      checkFocusLockGate: () =>
+        lockMode === 'offscreen'
+          ? { allowed: false, mode: 'offscreen', reason: '离屏锁定中' }
+          : { allowed: true },
+      checkDestructiveFocusLockGate: () =>
+        lockMode !== 'none'
+          ? { allowed: false, mode: lockMode, reason: `专注锁定中（${lockMode}）` }
+          : { allowed: true },
+    });
+    try {
+      lockMode = 'distraction';
+      const distractionRes = await lm.undoBatch('batch-any');
+      expect(distractionRes.ok).toBe(false);
+      expect(distractionRes.errorCode).toBe('FOCUS_LOCKED');
+
+      lockMode = 'offscreen';
+      const offscreenRes = await lm.undoBatch('batch-any');
+      expect(offscreenRes.ok).toBe(false);
+      expect(offscreenRes.errorCode).toBe('FOCUS_LOCKED');
+    } finally {
+      lm.dispose();
+      leaseManager.dispose();
+      store.close();
+    }
+  });
+
+  it('LU-01, LU-02, LU-09, LU-10, LU-11 & LU-12: active lease abort bypasses focus lock, JOURNAL_RECONCILE_FAILED still restores focus items/broadcasts, redacts secrets, returns batchId on deferred executeTool, guards flushTraySafely, and drains reads before undo', async () => {
+    const {
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusTray,
+      leaseManager,
+      store,
+    } = await createLeaseHarness();
+    let backupInFlight = false;
+    let internalAgentRunning = false;
+    let focusLockBlocked = false;
+    let focusStatus: 'idle' | 'running' = 'idle';
+    let focusPolicy: 'auto' | 'prompt' = 'auto';
+    let releaseRead!: () => void;
+    let signalReadStarted!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      signalReadStarted = resolve;
+    });
+    const broadcastAllRefresh = vi.fn(async () => {
+      throw new Error('broadcast failed Bearer secret-tok-99');
+    });
+    const onHubUpdated = vi.fn();
+
+    const lm = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray: focusTray,
+      executeToolCall: async (call) => {
+        if (call.name === 'tasks.slow_read') {
+          signalReadStarted();
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+          return { kind: 'ok', data: {}, summary: 'slow read done' };
+        }
+        if (call.name === 'task.fail_boom') {
+          throw new Error('boom Authorization Bearer top-secret-xyz');
+        }
+        return { kind: 'ok', data: {}, summary: 'ok', mutatedCollections: [] };
+      },
+      getToolMeta: (name) =>
+        name === 'tasks.slow_read' ? { readOnly: true } : { readOnly: false, riskTier: 'tier_a' },
+      checkDestructiveFocusLockGate: () =>
+        focusLockBlocked
+          ? { allowed: false, mode: 'offscreen', reason: '专注锁中' }
+          : { allowed: true },
+      assertNoBackupInFlight: () => {
+        if (backupInFlight) {
+          throw new Error('backup running');
+        }
+      },
+      hasActiveInternalAgentRun: () => internalAgentRunning,
+      getFocusSnapshot: () => ({ status: focusStatus }),
+      getFocusDeferralPolicy: () => focusPolicy,
+      broadcastAllRefresh,
+      onHubUpdated,
+    });
+
+    try {
+      // LU-10: single-step executeTool returns batchId when deferred confirmation is required
+      focusStatus = 'running';
+      focusPolicy = 'prompt';
+      const deferredToolRes = await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: 'deferred' },
+        context: { clientId: 'codex', scope: 'write_r1' },
+      });
+      expect(deferredToolRes.ok).toBe(false);
+      expect(deferredToolRes.errorCode).toBe('DEFERRED_FOCUS_CONFIRMATION_REQUIRED');
+      expect(deferredToolRes.batchId).toBeTruthy();
+      await lm.rejectDeferredWrite();
+      focusStatus = 'idle';
+      focusPolicy = 'auto';
+
+      // LU-01: open uncommitted active lease can be aborted via undoBatch even while destructive focus lock is active
+      const beginOpen = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'active lease during focus lock',
+      });
+      expect(beginOpen.ok).toBe(true);
+      focusLockBlocked = true;
+      const abortOpenRes = await lm.undoBatch(beginOpen.batchId);
+      expect(abortOpenRes.ok).toBe(true);
+      expect(lm.getLeaseState().mode).toBe('idle');
+      focusLockBlocked = false;
+
+      // LU-09: secret tokens redacted from lastError / errorMessage
+      const secretFailRes = await lm.executeTool({
+        toolName: 'task.fail_boom',
+        args: {},
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(secretFailRes.ok).toBe(false);
+      expect(secretFailRes.errorMessage).not.toContain('top-secret-xyz');
+      expect(secretFailRes.errorMessage).toContain('Bearer [REDACTED]');
+      expect(lm.getLeaseState().lastError ?? '').not.toContain('top-secret-xyz');
+
+      // Also verify redacted lastError when rollback itself returns a secret error
+      const beginRedactedRollback = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'redacted lastError check',
+      });
+      expect(beginRedactedRollback.ok).toBe(true);
+      vi.spyOn(batchUndoManager, 'rollbackBatch').mockResolvedValueOnce({
+        ok: false,
+        batchId: beginRedactedRollback.batchId,
+        errorCode: 'ROLLBACK_FAILED',
+        errorMessage: 'rollback boom Bearer secret-rb-77',
+      });
+      const redactedAbort = await lm.forceAbortAndRestore('abort sk-9876543210abcdef');
+      expect(redactedAbort.ok).toBe(false);
+      expect(redactedAbort.errorMessage).toContain('Bearer [REDACTED]');
+      expect(lm.getLeaseState().lastError).toContain('Bearer [REDACTED]');
+      expect(lm.getLeaseState().lastError).not.toContain('secret-rb-77');
+
+      // LU-02: JOURNAL_RECONCILE_FAILED in undoBatch still re-enqueues preserved focus items, calls broadcastAllRefresh & onHubUpdated
+      const preservedFocusItem = {
+        id: 'pf-1',
+        enqueuedAt: '2026-12-18T12:00:00.000Z',
+        focusLog: {
+          date: '2026-12-18',
+          startTime: '11:30',
+          endTime: '11:55',
+          duration: 25,
+          tag: '保留专注',
+        },
+        summary: '保留专注 25m',
+      };
+      const enqueueSpy = vi.spyOn(focusTray, 'enqueueFocusCompletion');
+      const flushSpy = vi.spyOn(focusTray, 'flushPendingFocusCompletions');
+      vi.spyOn(batchUndoManager, 'undoBatch').mockResolvedValueOnce({
+        ok: false,
+        batchId: 'b-jrf',
+        errorCode: 'JOURNAL_RECONCILE_FAILED',
+        errorMessage: 'mirror sync failed',
+        preservedDeferredFocusItems: [preservedFocusItem],
+      });
+      broadcastAllRefresh.mockClear();
+      onHubUpdated.mockClear();
+      const jrfUndo = await lm.undoBatch('b-jrf');
+      expect(jrfUndo.ok).toBe(false);
+      expect(jrfUndo.errorCode).toBe('JOURNAL_RECONCILE_FAILED');
+      expect(enqueueSpy).toHaveBeenCalledWith(preservedFocusItem.focusLog, preservedFocusItem.summary);
+      expect(broadcastAllRefresh).toHaveBeenCalledTimes(1);
+      expect(broadcastAllRefresh).toHaveBeenCalledWith({
+        forceNotesReload: true,
+        forceJournalReload: true,
+        reason: 'external-undo',
+      });
+      expect(onHubUpdated).toHaveBeenCalledTimes(1);
+      expect(lm.getLeaseState().mode).toBe('idle');
+
+      // LU-02 (commitBatchInternal): when rollbackBatch returns JOURNAL_RECONCILE_FAILED,
+      // restored is true so flushedDeferredFocusItems are re-enqueued and flushed
+      const beginCommitFail = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'commit rollback jrf',
+      });
+      expect(beginCommitFail.ok).toBe(true);
+      focusTray.enqueueFocusCompletion(
+        {
+          date: '2026-12-18',
+          startTime: '14:00',
+          endTime: '14:20',
+          duration: 20,
+          tag: '提交回滚专注',
+        },
+        '提交回滚专注 20m',
+      );
+      vi.spyOn(batchUndoManager, 'commitBatch').mockRejectedValueOnce(new Error('commit boom'));
+      vi.spyOn(batchUndoManager, 'rollbackBatch').mockResolvedValueOnce({
+        ok: false,
+        batchId: beginCommitFail.batchId,
+        errorCode: 'JOURNAL_RECONCILE_FAILED',
+        errorMessage: 'mirror warn on rollback',
+      });
+      enqueueSpy.mockClear();
+      const failedCommitRes = await lm.commitBatch(beginCommitFail.batchId);
+      expect(failedCommitRes.ok).toBe(false);
+      expect(failedCommitRes.errorCode).toBe('COMMIT_FAILED');
+      expect(enqueueSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ tag: '提交回滚专注', duration: 20 }),
+        '提交回滚专注 20m',
+      );
+      expect(lm.getLeaseState().mode).toBe('idle');
+
+      // LU-11: flushTraySafely skips flushing when backup is in flight
+      flushSpy.mockClear();
+      backupInFlight = true;
+      vi.spyOn(batchUndoManager, 'undoBatch').mockResolvedValueOnce({
+        ok: true,
+        batchId: 'b-backup-skip',
+      });
+      const skipFlushRes = await lm.undoBatch('b-backup-skip');
+      expect(skipFlushRes.errorCode).toBe('LEASE_BUSY');
+      expect(flushSpy).not.toHaveBeenCalled();
+      backupInFlight = false;
+
+      // LU-12: undoBatch waits for in-flight R0 read to drain before invoking batchUndoManager.undoBatch
+      let undoInvokedWhileReadActive = false;
+      const origUndo = batchUndoManager.undoBatch;
+      vi.spyOn(batchUndoManager, 'undoBatch').mockImplementationOnce(async (id, opts) => {
+        undoInvokedWhileReadActive = lm.getLeaseState().readCountActive > 0;
+        return origUndo(id, opts);
+      });
+      const slowReadPromise = lm.executeTool({
+        toolName: 'tasks.slow_read',
+        args: {},
+        context: { clientId: 'claude', scope: 'read' },
+      });
+      await readStarted;
+      expect(lm.getLeaseState().readCountActive).toBe(1);
+
+      const undoWithDrainPromise = lm.undoBatch('b-drain');
+      // Give event loop a chance to enter rolling_back and block on drain
+      await new Promise((r) => setTimeout(r, 25));
+      expect(lm.getLeaseState().mode).toBe('rolling_back');
+      const blockedRead = await lm.executeTool({
+        toolName: 'tasks.slow_read',
+        args: {},
+        context: { clientId: 'claude', scope: 'read' },
+      });
+      expect(blockedRead.ok).toBe(false);
+      expect(blockedRead.errorCode).toBe('LEASE_BUSY');
+
+      releaseRead();
+      await slowReadPromise;
+      await undoWithDrainPromise;
+      expect(undoInvokedWhileReadActive).toBe(false);
+      expect(lm.getLeaseState().readCountActive).toBe(0);
+      expect(lm.getLeaseState().mode).toBe('idle');
+
+      // LU-12: re-check hasActiveInternalAgentRun right before rolling_back
+      let checkCount = 0;
+      const lmInternalCheck = createExternalAgentLeaseManager({
+        auditStore,
+        snapshotService,
+        batchUndoManager,
+        focusDeferralTray: focusTray,
+        executeToolCall: async () => ({ kind: 'ok', data: {}, summary: 'ok' }),
+        hasActiveInternalAgentRun: () => {
+          checkCount += 1;
+          return checkCount >= 2;
+        },
+      });
+      try {
+        const blockedByRecheck = await lmInternalCheck.undoBatch('b-recheck');
+        expect(blockedByRecheck.ok).toBe(false);
+        expect(blockedByRecheck.errorCode).toBe('LEASE_BUSY');
+        expect(checkCount).toBeGreaterThanOrEqual(2);
+      } finally {
+        lmInternalCheck.dispose();
+      }
+      internalAgentRunning = false;
+      void internalAgentRunning;
+    } finally {
+      lm.dispose();
+      leaseManager.dispose();
+      store.close();
+    }
+  });
+
+  it('blocks non-forced undoBatch with POST_BATCH_CONFLICT when unsaved dirtySourceIds exist, without entering rolling_back or altering disk, and allows forced undo with forceReload broadcast', async () => {
+    const h = await createLeaseHarness();
+    try {
+      const initialTaskCount = h.store.data.tasks.length;
+      const beginRes = await h.leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '添加测试任务',
+      });
+      expect(beginRes.ok).toBe(true);
+      const execRes = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '批次任务' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: beginRes.batchId },
+      });
+      expect(execRes.ok).toBe(true);
+      const commitRes = await h.leaseManager.commitBatch(beginRes.batchId);
+      expect(commitRes.ok).toBe(true);
+      const committedTaskCount = h.store.data.tasks.length;
+      expect(committedTaskCount).toBe(initialTaskCount + 1);
+
+      const leaseModes: string[] = [];
+      const unsubscribe = h.leaseManager.subscribeLeaseState((state) => {
+        leaseModes.push(state.mode);
+      });
+
+      // 模拟用户在笔记编辑器有尚未保存的手工修改
+      h.leaseManager.reportDirtyState({
+        isDirty: true,
+        dirtySourceIds: ['notes-editor'],
+        updatedAt: new Date().toISOString(),
+      });
+
+      // 非强制撤销必须拦截为 POST_BATCH_CONFLICT，不进入 rolling_back，不修改数据
+      const blockedUndo = await h.leaseManager.undoBatch(beginRes.batchId);
+      expect(blockedUndo.ok).toBe(false);
+      expect(blockedUndo.conflict).toBe(true);
+      expect(blockedUndo.errorCode).toBe('POST_BATCH_CONFLICT');
+      expect(blockedUndo.errorMessage).toContain('本地笔记');
+      expect(blockedUndo.errorMessage).toContain('尚未保存');
+      expect(leaseModes).not.toContain('rolling_back');
+      expect(h.store.data.tasks.length).toBe(initialTaskCount + 1);
+      unsubscribe();
+
+      // 强制撤销允许覆盖未保存草稿并恢复快照，且广播带 forceNotesReload & forceJournalReload
+      h.broadcastAllRefresh.mockClear();
+      const forcedUndo = await h.leaseManager.undoBatch(beginRes.batchId, { force: true });
+      expect(forcedUndo.ok).toBe(true);
+      expect(h.store.data.tasks.length).toBe(initialTaskCount);
+      expect(h.broadcastAllRefresh).toHaveBeenCalledWith({
+        forceNotesReload: true,
+        forceJournalReload: true,
+        reason: 'external-undo',
+      });
+
+      // 已撤销批次即使仍存在脏标记也不应误报未保存草稿冲突
+      const repeatUndo = await h.leaseManager.undoBatch(beginRes.batchId);
+      expect(repeatUndo.ok).toBe(false);
+      expect(repeatUndo.conflict).not.toBe(true);
+      expect(repeatUndo.errorCode).not.toBe('POST_BATCH_CONFLICT');
+    } finally {
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
 });

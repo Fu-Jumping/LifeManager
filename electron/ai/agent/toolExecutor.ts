@@ -184,6 +184,7 @@ const executeSingleToolCall = async (params: {
     && (
       deps.toolBus.getTool(toolName)?.readOnly !== true
       || Boolean(outcome.undoToken)
+      || Boolean(outcome.exportArtifact)
       || (Array.isArray(outcome.mutatedCollections) && outcome.mutatedCollections.length > 0)
     );
 
@@ -206,6 +207,7 @@ const executeSingleToolCall = async (params: {
       argumentSummary,
       resultSummary: summarizeShortText(outcome.summary),
       ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
+      ...(outcome.exportArtifact ? { exportArtifact: outcome.exportArtifact } : {}),
       durationMs,
       startedAt: startedAtIso,
       finishedAt: finishedAtIso,
@@ -215,6 +217,7 @@ const executeSingleToolCall = async (params: {
       toolName,
       status: 'succeeded',
       summary: outcome.summary,
+      ...(outcome.exportArtifact ? { exportArtifact: outcome.exportArtifact } : {}),
     }), step);
     const hasModifiedArgs = Boolean(userModifiedArgs && Object.keys(userModifiedArgs).length > 0);
     return {
@@ -284,6 +287,7 @@ const executeSingleToolCall = async (params: {
       toolName,
       status: 'awaiting_approval',
       summary: outcome.draft.summary,
+      ...(outcome.draft.exportPreview ? { exportPreview: outcome.draft.exportPreview } : {}),
     }), step);
     return { kind: 'needs_approval', draft: outcome.draft, outcome };
   }
@@ -575,6 +579,7 @@ export const executeToolCallBatch = async (params: {
         argumentSummary,
         resultSummary: summarizeShortText(cached.outcome.summary),
         ...(cached.outcome.undoToken ? { undoToken: cached.outcome.undoToken } : {}),
+        ...(cached.outcome.exportArtifact ? { exportArtifact: cached.outcome.exportArtifact } : {}),
         durationMs: 0,
         startedAt: instantIso,
         finishedAt: instantIso,
@@ -856,6 +861,7 @@ export const executeApprovedPendingDrafts = async (params: {
       if (
         deps.toolBus.getTool(draft.toolName)?.readOnly !== true
         || Boolean(res.outcome.undoToken)
+        || Boolean(res.outcome.exportArtifact)
         || (Array.isArray(res.outcome.mutatedCollections) && res.outcome.mutatedCollections.length > 0)
       ) {
         anyWriteSucceeded = true;

@@ -9,11 +9,9 @@ import type {
   UserProfileField,
 } from '../../storage/agentMemoryRepository';
 import {
-  containsControlTagBreakout,
-  escapeMemoryPromptControlTags,
+  containsControlTagBreakout as containsBaseControlTagBreakout,
+  escapeMemoryPromptControlTags as escapeBaseMemoryPromptControlTags,
 } from './promptControlTags';
-
-export { containsControlTagBreakout, escapeMemoryPromptControlTags };
 
 export const PROFILE_FIELD_SLOTS_MAX = 12;
 export const PROFILE_TOKEN_BUDGET_DEFAULT = 700;
@@ -81,7 +79,7 @@ const DYNAMIC_CONTEXT_BULLET_REGEX = new RegExp(
 );
 
 const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX = new RegExp(
-  `(?:(?<![A-Za-z0-9_-])(?:${SHARED_SECRET_VENDOR_PATTERN_SOURCES.join('|')}|Pwd#[A-Za-z0-9!@#$%^&*_+\\-=?.]{3,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|xoxb-[A-Za-z0-9-]{12,}|Bearer\\s+[A-Za-z0-9._~+/-]{16,}={0,2}|Basic\\s+(?=[A-Za-z0-9+/=]{8,}(?![A-Za-z0-9_-]))[A-Za-z0-9+/]*[A-Z0-9+/=][A-Za-z0-9+/=]*)(?![A-Za-z0-9_-])|-----BEGIN\\s+[A-Z ]*PRIVATE KEY-----)`,
+  `(?:(?<![A-Za-z0-9_-])(?:${SHARED_SECRET_VENDOR_PATTERN_SOURCES.join('|')}|Pwd#[A-Za-z0-9!@#$%^&*_+\\-=?.]{3,}|lmfg_[A-Za-z0-9_-]{8,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|xoxb-[A-Za-z0-9-]{12,}|Bearer\\s+[A-Za-z0-9._~+/-]{16,}={0,2}|Basic\\s+(?=[A-Za-z0-9+/=]{8,}(?![A-Za-z0-9_-]))[A-Za-z0-9+/]*[A-Z0-9+/=][A-Za-z0-9+/=]*)(?![A-Za-z0-9_-])|-----BEGIN\\s+[A-Z ]*PRIVATE KEY-----)`,
 );
 
 const SENSITIVE_SECRET_KEY_ADJACENT_REGEX =
@@ -441,6 +439,17 @@ const sortProfileFieldsForTail = (fields: readonly UserProfileField[]): UserProf
     return left.fieldKey.localeCompare(right.fieldKey);
   });
 
+const EXTENDED_CONTROL_TAG_BREAKOUT_PATTERN =
+  /<\/?(?:system_reminder|instructions)\b[^>]*>|<\|im_(?:start|end)\|>/iu;
+
+export const containsControlTagBreakout = (text: string): boolean =>
+  containsBaseControlTagBreakout(text)
+  || (typeof text === 'string' && EXTENDED_CONTROL_TAG_BREAKOUT_PATTERN.test(text));
+
+export const escapeMemoryPromptControlTags = (text: string): string =>
+  escapeBaseMemoryPromptControlTags(text)
+    .replace(/<(\/?(?:system_reminder|instructions)\b[^>]*)>/giu, '[$1]')
+    .replace(/<\|(im_(?:start|end))\|>/giu, '[$1]');
 const formatProfileLine = (field: UserProfileField): string => {
   const label = escapeMemoryPromptControlTags(field.label.trim() || field.fieldKey);
   return `- [${field.authority}] ${label}: ${escapeMemoryPromptControlTags(field.valueText.trim())}`;

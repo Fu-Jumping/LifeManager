@@ -2,7 +2,7 @@
 
 适用范围：修改每日总结、日记联动、明日计划、今日视图逻辑、日期切换与导出联动
 
-最后更新时间：2026-12-28
+最后更新时间：2026-12-29
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除。`DailySummary` 的旧 garden 舞台分支（`layout='garden'`）与 `DailySummaryGardenScene`、`daily-summary-garden` 素材均已删除；App 挂载 `<DailySummary />` 不再传 layout，页面只保留纸面首页路径，首页 UI 由 `src/pages/home/`（`HomeDailySummaryPage.tsx` 等）承载。下文第 3 节「数字花园舞台结构」为已拆除的历史结构，仅作历史记录；Hero 温室窗景、天气装饰、花盆等描述不再对应任何现存代码。
 
@@ -92,7 +92,12 @@
   - `goals` 目标计划列表
   - `habits` 习惯打卡列表
 - 顶栏已移除与周历入口重复的「本周总结」，新增「导出长图」按钮（`home-export-summary-image`，紧跟日期与第 N 周右侧细竖线后，采用 `26px` 轻透纸面风并悬停显主题色，复用现有导出流程，日记卡隐藏时同样可导出）；日记卡内「更多 → 导出图片」保留兼容。
-- 导出图数据由 `buildDailySummaryExportData` 统一组织
+- 导出图数据统一收口到纯 TS 共享聚合层 `src/shared/summaryAggregation/*`（`buildDailySummaryPayload` / `buildWeeklySummaryPayload` / `buildMonthlySummaryPayload` / `buildRangeSummaryPayload` / `resolveSummaryExportWindow` / `getDailyQuoteForDate`，`src/utils/dailySummaryExport.ts` 与 `src/hooks/useAphorism.ts` 收口为薄转接），`DailySummary`、`Statistics`、`WeeklyReviewModal` 与内外部 AI 工具 `summary.get_export_payload` / `summary.export_image` 100% 同源消费。
+- 2026-12-29 全链路 39 项导出修复与稳定性加固（`XV-01` / `DC-01..16` / `RC-01..15`）：
+  - **数据新鲜度与生命周期**：`DailySummary.tsx` 补齐 `progressRecords` 与 `'all'` 广播监听；三端导出前强刷 `getDB()` 权威快照（保留未保存手写草稿）；点击保存时锁定 `HomeExportPreviewModal` 直至截图/保存完成，卸载时中止异步链并销毁未关确认框（`RC-05`）；媒体预授权单条 UNC/超长路径跳过不阻断整批且渲染侧补 `.catch()` 容错（`RC-03`）。
+  - **捕获、排版与存储健壮性**：`exportCapture.ts` 隐藏破图/去外链后在 `onclone` 内重测自然高度并复核 `16,384px / 36MP` 降采样消除底部空白拖尾（`RC-01`）；`defaultExportPathFlow.ts` 修复 `afterClose` 击穿 `awaitConfirm` 并区分 `EIO`/`EBUSY` 与 `PAYLOAD_TOO_LARGE`/`FOCUS_LOCKED` 不可恢复码（`RC-02` / `RC-07`）；`electron/saveImage.ts` 保留 `2026.12.25` 文件名点号、采用同目录 `.tmp` `datasync` + 硬链原子递增 `(2)` 防覆盖，并提供 `validateExportDirectory` 统一拦截系统目录与全部磁盘根目录（含 `D:\`，`RC-08` / `RC-09` / `RC-11`）；打包态 `lifemanager-file://` 同时放行 `Origin: file://` 与 `null`（`RC-10`）。
+  - **海报与图表展示修复**：`ExportMarkdownContent.tsx` 支持引用块内递归嵌套二级引用/图片/表格/分割线/代码块与 `table-layout: fixed` 紧凑宽表零溢出（`RC-04` / `RC-13`）；`DailySummaryExport.tsx` 增加 2 秒图片等待超时防挂死重排（`RC-06`）、饮水缺 `goal` 补齐默认目标、无习惯且无明日计划时隐藏第 3 格 KPI 并对齐历史日金句（`DC-09` / `DC-14`）；`exportSvgCharts.tsx` 修复奇数小时 `AreaTrendChart` 半小时刻度（`1.5h`）、`≥100h` 环形图紧凑字号与 `>6` 标签合并「其他」、`FocusRibbonChart` `次日2:00` 边界对齐防裁切及三态周习惯矩阵（`done`/`missed`/`not_due`，`DC-12` / `DC-15`）。
+  - **独立沙箱隐藏窗导图**：主进程新建 `electron/export/summaryExportService.ts` + `exportArtifactRegistry.ts` 与 `?summary-export=1` 隐藏窗（`src/pages/SummaryExport/SummaryExportApp.tsx`），供内外部 AI 安全代导图。
 - 2026-12-25 起全部 4 套导出长图（每日、每周、本月、区间）统一按 `docs/design/2026-12-01-summary-export-prototype.html` 重构为 `1080px` 固定宽、内容驱动高度的 v2 纸面长图，共享内核位于 `src/components/summary-export/*`；运行时根宽固定 `1080px`，截图时读取 `scrollHeight/windowHeight`
 - 自动跟随软件当前的浅色/深色模式与 6 套主题色（`mist` / `sunrise` / `sky` / `emerald` / `sunset` / `soil`）；所有色值均预计算为纯 hex/rgba 令牌（禁用 `color-mix()` / `mix-blend-mode` / `backdrop-filter`），避免 `html2canvas` 渲染崩溃
 - 该导出长图只影响 `DailySummaryExport` / `WeeklySummaryExport` / `MonthlySummaryExport` / `RangeSummaryExport` 与导出捕获宿主，不得反向改应用内页面舞台
@@ -249,6 +254,9 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 
 先看：
 
+- `src/shared/summaryAggregation/*`（纯 TS 共享聚合层真源）
+- `electron/export/summaryExportService.ts`、`electron/export/exportArtifactRegistry.ts`、`electron/saveImage.ts`
+- `src/pages/SummaryExport/SummaryExportApp.tsx`（`summary-export=1` 独立沙箱隐藏导图窗）
 - `src/components/summary-export/*`（`exportThemeTokens.ts`、`exportFormatters.ts`、`exportFocusMath.ts`、`exportSvgCharts.tsx`、`ExportMarkdownContent.tsx`、`ExportPosterShell.tsx`、`SummaryExport.css`）
 - `src/components/DailySummaryExport.tsx`
 - `src/components/DailySummaryExport.css`
@@ -259,6 +267,7 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 - `src/utils/exportCapture.ts`
 - `src/utils/exportRender.ts`
 - `scripts/visual-qa/summary-export-v2-check.mjs`
+- `scripts/visual-qa/summary-export-electron-smoke.mjs`
 
 注意：
 

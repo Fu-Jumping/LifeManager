@@ -2,7 +2,7 @@
 
 适用范围：理解进程边界、IPC、持久化和页面层关系
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-29
 
 建议先读：`PROJECT_OVERVIEW.md`
 
@@ -23,8 +23,10 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - 创建主窗口（基准最小尺寸 `960×680`，默认 `1200×800`，按主屏 `workAreaSize` 动态夹紧）
 - 注册窗口控制 IPC（含 `assertMainWindowSender` + `isMainFrame` 发件人校验与 `windowNavigationGuard.ts` 辅助窗锁定）
 - 注册更新相关事件
-- 注册媒体授权（临时单文件会话白名单）与托管图片保存（`media:save-managed-file` 至 `<userData>/media`）能力
+- 注册媒体授权（临时单文件会话白名单、打包态 `file://` 与 `null` Origin 的 `Access-Control-Allow-Origin` + `Vary: Origin` 响应头）与托管图片保存（`media:save-managed-file` 至 `<userData>/media`）能力
+- 注册总结图导出引擎（`electron/export/summaryExportService.ts` + `exportArtifactRegistry.ts`）、导出目录校验（`dialog:validate-export-dir`）与成果白名单打开/定位 IPC（`ai:open-export-artifact` / `ai:reveal-export-artifact`）
 - 注册 AI Agent 运行时与 provider 校验相关 IPC
+- 注册外部桌面 AI 回环桥接、MCP/CLI 与独立 `allowExport` 导图权限通道
 - 注册专注会话运行态、专注原子写入（`focus-log:mutate`）与专注悬浮窗 IPC
 - 注册本地完整备份与恢复 IPC（`backup:*`）
 - 初始化 DB
@@ -34,6 +36,9 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 
 - `electron/main.ts`
 - `electron/db.ts`
+- `electron/saveImage.ts`
+- `electron/export/summaryExportService.ts`
+- `electron/export/exportArtifactRegistry.ts`
 - `electron/notes.ts`
 - `electron/journalLibrary.ts`
 - `electron/backup/zipArchive.ts`
@@ -60,7 +65,12 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - 窗口控制
 - 专注会话与专注悬浮窗控制
 - 更新相关事件
-- 媒体选择、授权、保存图片与托管媒体保存（`media:save-managed-file`）
+- 媒体选择、授权、保存图片、导出目录实时校验（`dialog:validate-export-dir`）、AI 导出成果白名单打开/定位（`aiOpenExportArtifact` / `aiRevealExportArtifact`）与托管媒体保存（`media:save-managed-file`）
+- 外部桌面 AI 桥接策略管理（`externalAgentUpdateClientPolicy` 支持正交 `allowExport` 开关）
+
+### 3.4 `window.summaryExportInternal`（仅限 `summary-export=1` 隐藏导图窗）
+
+`electron/preload.ts` 对 URL 携带 `?summary-export=1` 的独立隐藏沙箱窗采用最小权限暴露，不注入 `electronAPI` / `notesAPI` / `journalLibraryAPI`，仅暴露 `window.summaryExportInternal`（`getJobPayload` / `submitResult` / `submitError`），并由 `electron/ipcSenderGuard.ts` 的 `assertSummaryExportWindowSender` 强校验顶层帧与辅助窗注册身份。
 
 ### 3.2 `window.notesAPI`
 
@@ -137,7 +147,7 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 
 补充约束：
 
-- 主进程 `db:update` 写入后会通过 `db:updated` 把 `{ key, value }` 广播给其它 renderer window；发起窗口仍由 `src/services/db.ts` 本地派发 `DB_UPDATED_EVENT`。
+- 主进程 `db:update` 写入后会通过 `db:updated` 把 `{ key, value }` 广播给其它 renderer window；发起窗口仍由 `src/services/db.ts` 本地派发 `DB_UPDATED_EVENT`；整库恢复/外部批次提交调用 `broadcastAllDBCollections` 逐集合广播后同步补发 `{ key: 'all', value: null }`，覆盖集合级与全量级两类监听；`summary-export=1` 隐藏导图窗在 `resolveWindowRoleForDb` 中被显式排除广播。
 - 这个跨窗口广播目前用于独立专注悬浮窗实时响应主窗口里的 `settings` 变更，不能替代 command 层 source of truth。
 
 ### 5.2 Notes 文件系统流
@@ -227,6 +237,20 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - 首启自动迁移：只认 `db.json` 本体（目录内 `db.json.import-backup-*` 旧快照与仓库内评测快照一律不作为迁移基线）；迁移前复制备份 `db.json.pre-sqlite-<时间戳>` 并写同名 `.md5`；单事务写库后做「内存比对 + 重连读回比对」双层校验，通过后删除原 `db.json`（其逐字节备份即唯一备份）；任一步失败删除半成品库并回退 JSON 路径，全程幂等（已有可用库时直接跳过，不重复导入）。
 - 备份口径：SQLite 显式保持默认 DELETE journal 模式（不启用 WAL），保证「应用关闭后数据库就是单个自洽文件」——机器级备份与评测备份可复制 `lifemanager.db` 单文件并比对 md5；应用内正式导出支持完整 `.zip` 备份包（`backup:export-package`，含 `db.backup()` 热快照 + Notes 工作区 + 安全偏好 + `manifest.json`）与 `.json` 整库快照（`backup:export-json`）。
 
+### 5.8 共享总结聚合层与独立隐藏窗导图流（2026-12-29 新增）
+
+每日/每周/每月/区间总结长图导出与内外部 AI 导图共用统一聚合层与主进程安全导图引擎：
+
+1. **纯 TS 共享聚合层（唯一统计口径真源）**：`src/shared/summaryAggregation/*`（`daily.ts` / `weekly.ts` / `monthly.ts` / `range.ts` / `periodCore.ts` / `projectMetrics.ts` / `windowRules.ts` / `dailyQuote.ts` / `types.ts`），零 React / DOM / Electron / Node 依赖，供 `DailySummary`、`Statistics`、`WeeklyReviewModal`、内部/外部 AI 工具 `summary.get_export_payload` 与主进程 `summaryExportService` 100% 同源消费。
+2. **主进程共享导图引擎与隔离隐藏窗**：
+   - `electron/export/summaryExportService.ts` 维护单通道串行队列（同一时刻最多 1 个渲染任务），创建无 `parent`、开启 `sandbox: true` / `contextIsolation: true` / `paintWhenInitiallyHidden: true`、强锁 `setZoomFactor(1)` 的隐藏 `BrowserWindow` 加载 `?summary-export=1&jobId=...`（`src/pages/SummaryExport/SummaryExportApp.tsx`，经 `src/main.tsx` `React.lazy` 分流且 `public/lm-boot.js` 直接跳过开屏与启动 `dbRead`）。
+   - 主进程预先收集本地餐食/日记图片路径经 `mediaAccess.ts` 单次预授权，并显式注入 `{ theme, colorMode }` 快照；`local-only` 隐私模式下通过主进程载荷剥离 + 渲染层剥离 + `webRequest.onBeforeRequest` 三道防线阻断一切外网图片请求。
+   - 渲染侧复用 `src/utils/exportCapture.ts`（`html2canvas` 内容驱动高度 + 破图/去外链克隆后重测高度 + `16,384px / 36MP` 自动降采样）捕获 PNG 并生成 `≤ 320px / ≤ 48 KiB` 缩略图回传；主进程校验 PNG 魔数与非全黑像素后，经 `electron/saveImage.ts`（`validateExportDirectory` + 临时文件 `datasync` + 硬链原子递增 `(2)` 防覆盖，绝不接受用户任意 `outputPath`）落盘，并登记至 `electron/export/exportArtifactRegistry.ts`（内存 LRU + `<userData>/export-artifacts-registry.json`）。
+   - **生命周期与无头降级**：`window-all-closed` 排除活跃导图任务与托盘/无头态绝不误退应用；`before-quit` 强制调用 `cleanupAllExportWindows()`；`headlessLifecycle.isBusy` 纳入 `summaryExportService.hasActiveJob()`；常规隐藏窗失败时自动尝试 `offscreen: true` 软渲染重试 1 次，无头仍不可用时诚实返回同口径 JSON + 自包含 SVG 摘要（`degraded: true`，绝不伪造 PNG 路径）。
+3. **内外部 AI 导图权限与安全打开**：
+   - 内部 AI 经 `electron/ai/tools/summaryTools.ts`（Core 44 工具）按规则动态分流 Tier A（已配有效 `exportPath` + 非无痕 + 开启自动低风险写）与 Tier B（审批卡），结果在聊天流展示 `src/components/AIAssistant/ExportArtifactCard.tsx`，打开图片/所在文件夹走 `artifactId` 白名单 IPC（`ai:open-export-artifact` / `ai:reveal-export-artifact`）并受专注离屏锁屏门禁约束；撤销令牌 `ExportImageDeleteUndoToken` 严检路径沙箱、非软链、`.png` 与 SHA-256 指纹后仅删本次新建文件。
+   - 外部桌面 AI 经独立正交布尔权限 `BridgeClientPolicy.allowExport`（默认关闭）授权，由 `leaseManager` 专属导出分支执行，不签发写租约、不进入观战锁、仅在聚合读库瞬间持共享读锁，并将模板/范围/路径/字节数/SHA-256 写入 `bridge-audit.json`。
+
 ## 6. 当前关键边界
 
 ### 6.1 Source of truth
@@ -235,6 +259,7 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - Journal Markdown 文件是镜像层
 - Notes 文件系统是独立工作区
 - 专注会话运行态是主进程 `focusSessionRuntime`，专注记录持久化仍落回主进程存储层（SQLite 主路径）并复用 `src/commands/focus.ts`
+- 总结图全口径统计、导出窗口判定与每日金句算法的唯一真源是 `src/shared/summaryAggregation/*`；导出目录校验与原子防覆盖写盘真源是 `electron/saveImage.ts`；导出成果白名单与指纹撤销真源是 `electron/export/exportArtifactRegistry.ts`
 
 ### 6.2 页面复用边界
 
@@ -256,7 +281,18 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - 纯公历日期差真源：`src/utils/logicalDate.ts` 导出 `parsePureCalendarDateParts` 与 `diffCalendarDaysUtc`（基于 `Date.UTC` 精确整天差），全站任务循环、甘特、倒计时、习惯与统计统一消费，消除夏令时 23h/25h 偏移
 - 睡眠与饮水聚合唯一真源：`src/services/wellnessTrends.ts` 统一提供 `dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`、`resolveEffectiveSleepDurationMinutes` 与 `dedupeWaterRecordsByDate`，首页、每日总结导出、健康记录顶部/左栏/洞察与统计页全部对齐该口径；饮水目标区间（`MIN_WATER_GOAL_ML = 500`、`MAX_WATER_GOAL_ML = 5000`）与原子调水命令 `setDailyWaterAmount` 收口在 `src/commands/waterModel.ts` / `src/commands/wellness.ts`
 - XSS 与富文本安全边界：`src/utils/htmlSanitize.ts` 对 Notes Markdown 编辑态（`NotesEditableMdxSurface.tsx`）、只读阅读与导出态（`MarkdownReadRenderer.tsx`）以及 Mermaid SVG（`ChatMermaidBlock.tsx`）执行统一白名单 HTML/属性/协议净化
-- 媒体与托管文件边界：`media:save-managed-file` 将桌面端饮食照片等受管媒体写入 `<userData>/media`；`electron/mediaAccess.ts` 对自动预授权仅授单文件内存会话白名单（不自动永久写入整父目录或自动放行 SVG）
+- 媒体与托管文件边界：`media:save-managed-file` 将桌面端饮食照片等受管媒体写入 `<userData>/media`；`electron/mediaAccess.ts` 对自动预授权仅授单文件内存会话白名单（不自动永久写入整父目录或自动放行 SVG），拒收 Windows NTFS 备用数据流（盘符后 `:`），授权文件采用 POSIX `0o600` 权限落盘。
+- 2026-12-30 全仓安全、生命周期与 macOS 签名加固：
+  - 开发态门禁真源：`electron/shared/devServerUrl.ts`（仅未打包态且回环地址才允许 `VITE_DEV_SERVER_URL`），覆盖主进程窗口、导航守卫、笔记导出、总结导出与 `mediaAccess.ts`；
+  - 专注锁定与备份恢复原子性：`swapMainSqliteFile` 与外部批次撤销在离屏/防分心锁期间均拒止；`backup:restore-package` 通过 `onBeforeDestructiveApply` 延后中止活跃专注；`focus-session:*` 仅在破坏性 `restore` 期间阻断，导出期间保持延后暂存契约；`onSqliteReopened` 专用于失败回滚重开原库时刷新缓存而不误触切换广播；
+  - 外部桥接与凭据加固：`/v1/focus-lock/ping` 无鉴权探针 + 桌面端身份头核验 + 首次配对扩展 Origin 绑定；MCP SSE 全局 16 / 单客户端 4 连接与 30 分钟 TTL 上限；全入口 SQLite 打开强制 `trusted_schema = OFF` 并拦截备份库触发器/视图；`scopedTokens` 改存加盐 SHA-256 哈希，`lmfg_` 配对码走 `safeStorage` 加密；
+  - 跨通道契约真源：`src/shared/recurringOccurrenceReconcile.ts` 统一界面与 AI 的周期任务单日实例对账；`external/riskEngine.ts` 将外部通道修改 AI 权限/外发开关升格为 `R3`；
+  - macOS 双模式打包与自动更新：`package.json` 移除 `mac.identity: null`，补齐 `build/entitlements.mac.plist`、`build/icon.icns`、`build/tray-mac*.png`、`dmg` + `zip` 目标、ASCII 含架构名 `artifactName`（Windows 统一 `Qingzhu-Setup-${version}.${ext}`）及 `signIgnore`；`.github/workflows/{build-macos-adhoc,release}.yml` 在无苹果证书时使用有效 ad-hoc 签名（`identity=-`, `hardenedRuntime=false`），有证书时切正式签名与公证，并强制执行 `codesign --verify --deep --strict` 与原生架构校验。
+- 2026-12-30 外部 AI 协作子系统 51 项深度加固：
+  - 状态脱敏与鉴权发现真源：抽取 `electron/external/statusRedaction.ts` 由 `GET /v1/status` 与 `lifemanager://status/bridge` 共用；历史明文 `scopedTokens` 水合即刻持久化哈希并归一化自定义 `clientId`；HTTP `/v1/batch/*` 阻断空 `allowedGroups`；`bridgeServer` 补齐 `startPromise` 去重、`stop()` 中断 `listenOnPort`、`res.headersSent` 守卫与 `408` 响应刷新；`discovery.ts` 与 `atomicFile.ts` 改用 `wx` 独占创建与 `rename` 前 `0o600`；`headlessLifecycle` 修复同步抛错/拒绝导致的 `promotingPromise` 泄漏与空闲定时器丢失；
+  - 写租约、撤销与快照安全：防分心锁下允许当前未提交活跃写租约回滚而继续拦截历史撤销；`JOURNAL_RECONCILE_FAILED` 保留并重排暂存专注记录；无快照撤销备份 `.lifemanager/trash/<trashId>` 与 `.lifemanager/undo-snapshots/*`；损坏快照/清单拒止恢复，全链路防目录软链/联接逃逸，保留空目录；暂存回滚副本迁至私有 `.restore-staging`（`0o700`/`0o600`）；`auditStore` 先写盘再更新内存、增原子 `updateBatchRecord`、脱敏错误摘要并清除已撤销 `undoToken`；`focusDeferralTray` 返回精确 `flushedItems` 并修复等待/排空竞态；
+  - MCP、CLI、预演与主进程接线：`mcpServer` 仅固化客户端显式 `initialize` 缩窄头，实时放行 Hub 权限升级并补齐会话空闲 TTL 惰性过期与 SSE 同步清理；`mcpStdioProxy` 修复只读下划线工具重连、`--allow-export` 全链路透传、`X-LM-Request-Id` 净化、`SIGINT`/`SIGTERM` 与非 Windows `SIGKILL` 清理；`riskEngine` 统一归一化工具名并把敏感设置/`focus.lock`/`externalFocusDeferralPolicy` 升格 `R3`；`dryRunPlanner` 在禁读本地记录时同时脱敏 `before`/`after`/摘要并注册 `summaryTools` 与 `checkFocusLockGate`；外部 `focus.stop` 透传 `externalBatchId` 避免自延后；`generate-client-config` 先校验后签发令牌；`onRestored` 发送 `notes:changed { forceReload: true }`；
+  - 渲染端观战与同步：回执撤销冲突弹窗提升至顶层并保留在途回执；`dirtySources` 支持实例级 `ownerToken` 避免卸载死锁；Hub 与状态面板用单调推送序号防止陈旧快照覆盖实时租约；`JournalLibrary` 在 `onChanged` 同步文件版本并在 `'all'` 刷新时接受回滚时间戳；`Notes` 与 `JournalLibrary` 监听观战锁并去重提示。
 
 ### 6.5 本地专属能力边界
 

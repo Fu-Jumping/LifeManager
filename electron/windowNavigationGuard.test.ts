@@ -149,7 +149,7 @@ describe('windowNavigationGuard (AUD-103)', () => {
     expect(openExternalMock).toHaveBeenCalledTimes(1);
     expect(openExternalMock).toHaveBeenCalledWith('https://example.com/clean');
 
-    // Packaged mode must ignore VITE_DEV_SERVER_URL; unpackaged mode must ignore non-http(s) dev URLs
+    // Packaged mode must ignore VITE_DEV_SERVER_URL; unpackaged mode must only allow loopback http(s) dev URLs
     const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
     try {
       process.env.VITE_DEV_SERVER_URL = 'https://evil.example:9999';
@@ -157,7 +157,14 @@ describe('windowNavigationGuard (AUD-103)', () => {
       expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('https://evil.example:9999')).toBe(false);
 
       mockIsPackaged = false;
-      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('https://evil.example:9999')).toBe(true);
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('https://evil.example:9999')).toBe(false);
+
+      process.env.VITE_DEV_SERVER_URL = 'http://127.0.0.1:5173';
+      mockIsPackaged = true;
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('http://127.0.0.1:5173')).toBe(false);
+
+      mockIsPackaged = false;
+      expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.has('http://127.0.0.1:5173')).toBe(true);
 
       process.env.VITE_DEV_SERVER_URL = 'file:///C:/evil/index.html';
       expect(resolveDefaultAllowedNavigationTargets().allowedOrigins.size).toBe(0);

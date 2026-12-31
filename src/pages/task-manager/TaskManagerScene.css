@@ -1374,7 +1374,6 @@
 }
 
 .task-manager-kanban {
-  scrollbar-width: thin;
   scrollbar-color: var(--task-manager-scrollbar-thumb) transparent;
 }
 
@@ -2157,7 +2156,6 @@
   flex: 0 0 auto;
   padding: 10px 12px 0;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 .task-manager-quadrant__tab {

@@ -5,6 +5,8 @@ import {
   type BridgeScope,
   type ExternalAgentLeaseState,
   type ExternalBridgeStatusSnapshot,
+  type ExternalClientConfigTargetId,
+  type ExternalClientDetectedTarget,
   type ExternalClientId,
   type GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
@@ -14,7 +16,7 @@ import { copyTextSafely } from './clipboardUtils';
 import './ExternalAgentHubModal.css';
 
 export interface ExternalAgentStatusPanelProps {
-  onOpenHub?: () => void;
+  onOpenHub?: (targetId?: ExternalClientConfigTargetId) => void;
   status?: ExternalBridgeStatusSnapshot | null;
   configSnippets?: Partial<Record<ExternalClientId, GeneratedClientConfigSnippet>>;
   onCopyConfig?: (content: string, clientId: ExternalClientId) => void | Promise<void>;
@@ -103,6 +105,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const [statusSettled, setStatusSettled] = useState(injectedStatus !== undefined);
   const [selectedClient, setSelectedClient] = useState<ExternalClientId>('antigravity');
+  const [detectedTargets, setDetectedTargets] = useState<ExternalClientDetectedTarget[]>([]);
   const [snippetState, setSnippetState] = useState<{
     clientId: ExternalClientId;
     requestedScope: BridgeScope;
@@ -116,9 +119,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [userExpanded, setUserExpanded] = useState(false);
   const [expandedDuringSearch, setExpandedDuringSearch] = useState(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingLeaseStateRef = useRef<ExternalAgentLeaseState | null>(null);
+  const leasePushSeqRef = useRef(0);
+  const latestPushedLeaseRef = useRef<ExternalAgentLeaseState | null>(null);
   const mountedRef = useRef(true);
   const refreshSeqRef = useRef(0);
+  const hasManuallySelectedRef = useRef(false);
   const selectedClientRef = useRef<ExternalClientId>(selectedClient);
   selectedClientRef.current = selectedClient;
 
@@ -147,14 +152,19 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       return;
     }
     const seq = ++refreshSeqRef.current;
+    const leaseSeqAtStart = leasePushSeqRef.current;
     try {
       const next = await api.externalAgentGetStatus();
       if (mountedRef.current && seq === refreshSeqRef.current) {
-        const pendingLease = pendingLeaseStateRef.current;
-        pendingLeaseStateRef.current = null;
+        const hasNewerLeasePush =
+          leasePushSeqRef.current !== leaseSeqAtStart && latestPushedLeaseRef.current !== null;
         setStatusLoadFailed(false);
         setStatusSettled(true);
-        setLoadedStatus(pendingLease ? { ...next, leaseState: pendingLease } : next);
+        setLoadedStatus(
+          hasNewerLeasePush
+            ? { ...next, leaseState: latestPushedLeaseRef.current! }
+            : next,
+        );
       }
     } catch {
       if (mountedRef.current && seq === refreshSeqRef.current) {
@@ -175,16 +185,21 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     let cancelled = false;
     const api = window.electronAPI;
     const seq = ++refreshSeqRef.current;
+    const leaseSeqAtStart = leasePushSeqRef.current;
     if (api?.externalAgentGetStatus) {
       setStatusSettled(false);
       void api.externalAgentGetStatus()
         .then((next) => {
           if (!cancelled && seq === refreshSeqRef.current) {
-            const pendingLease = pendingLeaseStateRef.current;
-            pendingLeaseStateRef.current = null;
+            const hasNewerLeasePush =
+              leasePushSeqRef.current !== leaseSeqAtStart && latestPushedLeaseRef.current !== null;
             setStatusLoadFailed(false);
             setStatusSettled(true);
-            setLoadedStatus(pendingLease ? { ...next, leaseState: pendingLease } : next);
+            setLoadedStatus(
+              hasNewerLeasePush
+                ? { ...next, leaseState: latestPushedLeaseRef.current! }
+                : next,
+            );
           }
         })
         .catch(() => {
@@ -200,13 +215,9 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
       if (cancelled) return;
-      setLoadedStatus((prev) => {
-        if (!prev) {
-          pendingLeaseStateRef.current = leaseState;
-          return prev;
-        }
-        return { ...prev, leaseState };
-      });
+      leasePushSeqRef.current += 1;
+      latestPushedLeaseRef.current = leaseState;
+      setLoadedStatus((prev) => (prev ? { ...prev, leaseState } : prev));
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
       if (cancelled) return;
@@ -220,11 +231,49 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     };
   }, [injectedStatus, refreshStatus]);
 
+  useEffect(() => {
+    const detect = window.electronAPI?.externalAgentDetectClients;
+    if (!detect) return;
+    let cancelled = false;
+    void detect()
+      .then((targets) => {
+        if (cancelled || !Array.isArray(targets)) return;
+        setDetectedTargets(targets);
+        if (!hasManuallySelectedRef.current) {
+          const preferred =
+            targets.find((item) => item.status === 'stale_path' || item.status === 'not_configured')
+            ?? targets.find((item) => item.installed);
+          if (preferred) {
+            setSelectedClient(preferred.clientId);
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const currentPolicy = effectiveStatus?.clientPolicies?.[selectedClient];
   const hasKnownPolicy = Boolean(currentPolicy);
   const currentScope: BridgeScope = currentPolicy?.scope ?? 'read';
   const currentScopeRef = useRef<BridgeScope>(currentScope);
   currentScopeRef.current = currentScope;
+  const currentAllowExport = currentPolicy?.allowExport === true;
+  const currentPermissionLabel = hasKnownPolicy
+    ? `${SCOPE_LABELS[currentScope]}${currentAllowExport ? ' · 可导出图' : ''}`
+    : '状态未知';
+  const selectedClientTargets = useMemo(
+    () => detectedTargets.filter((item) => item.clientId === selectedClient),
+    [detectedTargets, selectedClient],
+  );
+  const primaryDetectedTarget = useMemo(
+    () =>
+      selectedClientTargets.find((item) => item.installed)
+      ?? selectedClientTargets[0]
+      ?? null,
+    [selectedClientTargets],
+  );
 
   useEffect(() => {
     setCopied(false);
@@ -305,7 +354,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     return () => {
       cancelled = true;
     };
-  }, [selectedClient, currentScope, configSnippets, statusSettled]);
+  }, [selectedClient, currentScope, currentAllowExport, hasKnownPolicy, configSnippets, statusSettled]);
 
   useEffect(() => () => {
     if (copyTimerRef.current) {
@@ -409,7 +458,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             mode="outlined"
             size="sm"
             icon="external-link"
-            onClick={onOpenHub}
+            onClick={() => onOpenHub?.()}
           >
             打开协同中心
           </DSButton>
@@ -443,20 +492,36 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
                 size="sm"
                 aria-label="桌面客户端切换"
                 value={selectedClient}
-                onChange={setSelectedClient}
+                onChange={(nextClient) => {
+                  hasManuallySelectedRef.current = true;
+                  setSelectedClient(nextClient);
+                }}
                 options={clientOptions}
               />
             </div>
 
             <div className="code-preview-meta">
               <span className="meta-text">
-                {`权限：${hasKnownPolicy ? SCOPE_LABELS[currentScope] : '状态未知'}`}
+                {`权限：${currentPermissionLabel}`}
               </span>
+              {primaryDetectedTarget ? (
+                <span
+                  className={`plain-status plain-status--${
+                    primaryDetectedTarget.status === 'configured'
+                      ? 'success'
+                      : primaryDetectedTarget.status === 'stale_path' || primaryDetectedTarget.status === 'parse_error'
+                        ? 'danger'
+                        : 'muted'
+                  }`}
+                >
+                  {primaryDetectedTarget.statusLabel}
+                </span>
+              ) : null}
               {currentPolicy?.enabled === false ? (
                 <span className="plain-status plain-status--danger">已停用</span>
               ) : null}
               <code className="path-hint">
-                {activeSnippet?.targetPathHint ?? clientMeta.targetPathHint}
+                {primaryDetectedTarget?.configPath ?? activeSnippet?.targetPathHint ?? clientMeta.targetPathHint}
               </code>
             </div>
 
@@ -467,6 +532,12 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             >
               <code>{previewContent}</code>
             </pre>
+
+            {hasKnownPolicy && currentScope !== 'write_r2_trusted_snapshot' ? (
+              <div className="external-agent-panel__status-text">
+                此配置会将写入权限上限固定为当前设置，后续调高写入权限需重新复制并替换配置；导图开关可实时生效。
+              </div>
+            ) : null}
 
             {copyError ? (
               <div role="alert" className="external-agent-panel__status-text external-agent-panel__status-text--error">
@@ -483,6 +554,40 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             ) : null}
 
             <div className="code-preview-actions">
+              {primaryDetectedTarget ? (
+                <>
+                  <DSButton
+                    intent="themed"
+                    mode="primary"
+                    size="sm"
+                    icon="settings"
+                    onClick={() => onOpenHub?.(primaryDetectedTarget.targetId)}
+                  >
+                    {primaryDetectedTarget.status === 'stale_path' ? '一键修复' : '一键配置'}
+                  </DSButton>
+                  <DSButton
+                    intent="solid"
+                    mode="outlined"
+                    size="sm"
+                    icon="folder"
+                    onClick={() => {
+                      const openDir = window.electronAPI?.externalAgentOpenClientConfigDir;
+                      if (!openDir) return;
+                      void openDir(primaryDetectedTarget.targetId).then((res) => {
+                        if (!res.ok && mountedRef.current) {
+                          setCopyError(toAppUserFriendlyError(res.errorMessage, '打开配置目录失败'));
+                        }
+                      }).catch((error) => {
+                        if (mountedRef.current) {
+                          setCopyError(toAppUserFriendlyError(error, '打开配置目录失败'));
+                        }
+                      });
+                    }}
+                  >
+                    打开目录
+                  </DSButton>
+                </>
+              ) : null}
               <DSButton
                 intent="solid"
                 mode="outlined"

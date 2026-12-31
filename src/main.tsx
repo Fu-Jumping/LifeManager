@@ -35,15 +35,17 @@ window.addEventListener('error', (event) => {
 });
 
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
+const SummaryExportApp = lazy(() => import('./pages/SummaryExport/SummaryExportApp.tsx'))
 const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
 const FocusLockOverlayApp = lazy(() => import('./focus-lock-overlay/FocusLockOverlayApp.tsx'))
 
 const searchParams = new URLSearchParams(window.location.search);
 const isNotesExportView = searchParams.get('notes-export') === '1';
+const isSummaryExportView = searchParams.get('summary-export') === '1';
 const isFocusFloatingView = searchParams.get('focusFloating') === '1';
 const isFocusLockOverlayView = searchParams.get('focusLockOverlay') === '1';
 
-if (isFocusFloatingView && !isNotesExportView) {
+if (isFocusFloatingView && !isNotesExportView && !isSummaryExportView) {
   document.documentElement.classList.add('focus-floating-window-html');
   document.body.classList.add('focus-floating-window-body');
 }
@@ -81,6 +83,37 @@ if (isNotesExportView) {
     >
       <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备导出…</div>}>
         <NotesExportApp />
+      </Suspense>
+    </ErrorBoundary>,
+    true,
+  );
+} else if (isSummaryExportView) {
+  renderRoot(
+    <ErrorBoundary
+      title="总结导出页面加载失败"
+      description="准备总结图导出时遇到问题，请关闭后重试。"
+      retryLabel="重试导出"
+      onError={(error) => {
+        markRendererMounted();
+        releaseBootSplash();
+        const win = window as Window & {
+          summaryExportInternal?: {
+            submitError?: (payload: {
+              jobId: string;
+              errorCode: string;
+              errorMessage: string;
+            }) => void;
+          };
+        };
+        win.summaryExportInternal?.submitError?.({
+          jobId: searchParams.get('jobId') || '',
+          errorCode: 'RENDERER_CRASHED',
+          errorMessage: toAppUserFriendlyError(error, '总结导出页面加载失败'),
+        });
+      }}
+    >
+      <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备总结图…</div>}>
+        <SummaryExportApp />
       </Suspense>
     </ErrorBoundary>,
     true,

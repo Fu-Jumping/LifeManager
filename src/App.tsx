@@ -22,7 +22,9 @@ import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
 import {
   getExternalAgentLeaseState,
   isExternalAgentWriteBlocked,
+  runWithForceExternalUndoTransaction,
   setExternalAgentLeaseState,
+  syncDirtyRendererStateNow,
 } from './services/externalAgentLeaseState';
 import { hasVisibleOverlay } from './utils/overlayVisibility';
 import {
@@ -160,6 +162,7 @@ const NotesPage = lazyWithRetry(loadNotesPage);
 const ProjectCompanion = lazyWithRetry(loadProjectCompanionPage);
 const AIAssistantPage = lazyWithRetry(loadAIAssistantPage);
 const UserOptionsModal = lazyWithRetry(() => import('./components/UserOptionsModal'));
+const ExternalAgentHubModal = lazyWithRetry(() => import('./components/settings/ExternalAgentHubModal'));
 const AppMemoryCenterHost = lazyWithRetry(() => import('./components/AppMemoryCenterHost'));
 const SplashScreen = lazyWithRetry(() => import('./components/SplashScreen'));
 const UpdateNotification = lazyWithRetry(() => import('./components/UpdateNotification'));
@@ -485,10 +488,16 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
       const fixtureMode = longParam === '2' ? 'ultra' : longParam === '1';
       const spanParam = Number(params.get('span'));
       const rangeSpan = spanParam === 365 ? 365 : spanParam === 20 ? 20 : 8;
+      const variantParam = params.get('variant') ?? 'default';
 
       if (kind === 'weekly-summary-export') {
         const { default: WeeklySummaryExport } = await import('./components/WeeklySummaryExport');
-        const props = fixtures.buildVisualWeeklyExportProps();
+        const weeklyVariant = (
+          variantParam === 'heavy-tags-100h' || variantParam === 'snapshot-zero'
+            ? variantParam
+            : 'default'
+        );
+        const props = fixtures.buildVisualWeeklyExportVariantProps(weeklyVariant);
         if (!cancelled) {
           setPreviewNode(<WeeklySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
         }
@@ -497,7 +506,8 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
 
       if (kind === 'monthly-summary-export') {
         const { default: MonthlySummaryExport } = await import('./components/MonthlySummaryExport');
-        const props = fixtures.buildVisualMonthlyExportProps();
+        const monthlyVariant = variantParam === 'odd-peak' ? 'odd-peak' : 'default';
+        const props = fixtures.buildVisualMonthlyExportVariantProps(monthlyVariant);
         if (!cancelled) {
           setPreviewNode(<MonthlySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
         }
@@ -506,7 +516,14 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
 
       if (kind === 'range-summary-export') {
         const { default: RangeSummaryExport } = await import('./components/RangeSummaryExport');
-        const props = fixtures.buildVisualRangeExportProps(rangeSpan);
+        const rangeVariant = (
+          variantParam === 'compact-12d'
+          || variantParam === 'single-point'
+          || variantParam === 'zero'
+            ? variantParam
+            : 'default'
+        );
+        const props = fixtures.buildVisualRangeExportVariantProps(rangeVariant, rangeSpan);
         if (!cancelled) {
           setPreviewNode(<RangeSummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
         }
@@ -514,7 +531,15 @@ const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
       }
 
       const { default: DailySummaryExport } = await import('./components/DailySummaryExport');
-      const props = fixtures.buildVisualExportProps(fixtureMode);
+      const dailyVariant = (
+        variantParam === 'rich-media'
+        || variantParam === 'broken-images'
+        || variantParam === 'cross-midnight'
+        || variantParam === 'zero'
+          ? variantParam
+          : 'default'
+      );
+      const props = fixtures.buildVisualDailyExportVariantProps(dailyVariant, fixtureMode);
       if (!cancelled) {
         setPreviewNode(<DailySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
       }
@@ -839,6 +864,7 @@ const AppInner: React.FC = () => {
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
   const [userOptionsInitialTab, setUserOptionsInitialTab] = useState('profile');
   const [userOptionsInitialAiProviderPreset, setUserOptionsInitialAiProviderPreset] = useState<AIProviderPreset | undefined>(undefined);
+  const [isExternalAgentHubOpen, setIsExternalAgentHubOpen] = useState(false);
   const [isAppMemoryCenterOpen, setIsAppMemoryCenterOpen] = useState(false);
   const [healthInitialSection, setHealthInitialSection] = useState<'sleep' | 'diet' | undefined>(undefined);
   const [taskManagerInitialSelectedTaskId, setTaskManagerInitialSelectedTaskId] = useState<string | undefined>(undefined);
@@ -852,6 +878,9 @@ const AppInner: React.FC = () => {
   const splashMountedRef = useRef(false);
   const [externalMutatedCount, setExternalMutatedCount] = useState(0);
   const [recentExternalReceipt, setRecentExternalReceipt] = useState<ExternalWriteReceipt | null>(null);
+  const recentExternalReceiptRef = useRef<ExternalWriteReceipt | null>(null);
+  recentExternalReceiptRef.current = recentExternalReceipt;
+  const undoingReceiptRef = useRef<{ receipt: ExternalWriteReceipt; batchId: string } | null>(null);
   const receiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showSplashRef = useRef(showSplash);
   showSplashRef.current = showSplash;
@@ -960,14 +989,16 @@ const AppInner: React.FC = () => {
         return;
       }
       clearReceiptTimer();
-      setRecentExternalReceipt({
+      const nextReceipt: ExternalWriteReceipt = {
         batchId,
         clientId: finishedLease.clientId,
         clientDisplayName: finishedLease.clientDisplayName,
         actionSummary,
         mutatedCount,
         completedAt: new Date().toISOString(),
-      });
+      };
+      recentExternalReceiptRef.current = nextReceipt;
+      setRecentExternalReceipt(nextReceipt);
       receiptTimerRef.current = setTimeout(() => {
         receiptTimerRef.current = null;
         if (isMountedRef.current) {
@@ -1027,7 +1058,15 @@ const AppInner: React.FC = () => {
       if (nextState.mode !== 'idle') {
         receiptSeq += 1;
         clearReceiptTimer();
-        setRecentExternalReceipt(null);
+        const isSameBatchUndoRollback =
+          nextState.mode === 'rolling_back'
+          && Boolean(undoingReceiptRef.current)
+          && (nextState.batchId ?? null) === undoingReceiptRef.current?.batchId;
+        if (!isSameBatchUndoRollback) {
+          undoingReceiptRef.current = null;
+          recentExternalReceiptRef.current = null;
+          setRecentExternalReceipt(null);
+        }
       } else if (previous.mode === 'active_write_lease' && previous.batchId) {
         void showCompletionReceipt(previous);
       }
@@ -1472,13 +1511,15 @@ const AppInner: React.FC = () => {
     let receivedMaximizedPush = false;
     
     // Zoom handling
+    const isMacPlatform =
+      typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent || '');
     if (api?.onZoomChanged) {
       const dispose = api.onZoomChanged(({ percent, silent, viewportCompressed }) => {
         if (silent) return;
         messageApi.open({
           key: 'zoom-percent',
           content: viewportCompressed
-            ? `缩放：${percent}%（当前窗口较窄，可按 Ctrl+0 恢复默认）`
+            ? `缩放：${percent}%（当前窗口较窄，可按 ${isMacPlatform ? '⌘0' : 'Ctrl+0'} 恢复默认）`
             : `缩放：${percent}%`,
           duration: viewportCompressed ? 2.5 : 1.1,
         });
@@ -1970,6 +2011,17 @@ const AppInner: React.FC = () => {
     setIsUserOptionsVisible(true);
   }, [messageApi]);
 
+  const openExternalAgentHub = useCallback(() => {
+    if (isFocusLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-external-hub-blocked',
+        content: '专注锁定生效期间暂不允许修改外部协同设置，请先解除锁定',
+      });
+      return;
+    }
+    setIsExternalAgentHubOpen(true);
+  }, [messageApi]);
+
   const handleOpenHealthFromHome = (tab?: 'sleep' | 'diet') => {
     if (tab) {
       setHealthInitialSection(tab);
@@ -2437,6 +2489,8 @@ const AppInner: React.FC = () => {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
+    undoingReceiptRef.current = null;
+    recentExternalReceiptRef.current = null;
     if (isMountedRef.current) {
       setRecentExternalReceipt(null);
     }
@@ -2461,22 +2515,48 @@ const AppInner: React.FC = () => {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
+    const currentReceipt = recentExternalReceiptRef.current;
+    const activeUndo =
+      currentReceipt && currentReceipt.batchId === batchId
+        ? { receipt: currentReceipt, batchId }
+        : null;
+    undoingReceiptRef.current = activeUndo;
+    const restoreReceiptIfStillActive = (restartTimer: boolean) => {
+      if (!isMountedRef.current) return;
+      if (activeUndo && undoingReceiptRef.current === activeUndo) {
+        recentExternalReceiptRef.current = activeUndo.receipt;
+        setRecentExternalReceipt(activeUndo.receipt);
+      }
+      if (restartTimer && (!activeUndo || undoingReceiptRef.current === activeUndo)) {
+        receiptTimerRef.current = setTimeout(() => {
+          handleDismissRecentExternalReceipt();
+        }, 5_000);
+      }
+    };
     try {
-      const result = options?.force
-        ? await window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true })
-        : await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      let result;
+      if (options?.force) {
+        result = await runWithForceExternalUndoTransaction(() =>
+          window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true }) ?? Promise.resolve(undefined),
+        );
+      } else {
+        await syncDirtyRendererStateNow();
+        result = await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      }
+      if (!result) {
+        restoreReceiptIfStillActive(true);
+        void messageApi.error('整批撤销暂不可用，请稍后重试。');
+        return undefined;
+      }
       const isConflict = Boolean(
-        result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'),
+        !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'),
       );
       if (isConflict && !options?.force) {
+        restoreReceiptIfStillActive(false);
         return result;
       }
-      if (result && !result.ok) {
-        if (isMountedRef.current) {
-          receiptTimerRef.current = setTimeout(() => {
-            handleDismissRecentExternalReceipt();
-          }, 5_000);
-        }
+      if (!result.ok) {
+        restoreReceiptIfStillActive(true);
         void messageApi.error(
           isConflict
             ? '检测到后续仍有新改动，暂无法完成强制撤销，请稍后重试。'
@@ -2484,19 +2564,22 @@ const AppInner: React.FC = () => {
         );
         return result;
       }
+      if (activeUndo && undoingReceiptRef.current === activeUndo) {
+        undoingReceiptRef.current = null;
+      }
       handleDismissRecentExternalReceipt();
       void messageApi.success('已整批撤销刚完成的外部协同修改。');
       return result;
     } catch (error) {
-      if (isMountedRef.current) {
-        receiptTimerRef.current = setTimeout(() => {
-          handleDismissRecentExternalReceipt();
-        }, 5_000);
-      }
+      restoreReceiptIfStillActive(true);
       void messageApi.error(
         toAppUserFriendlyError(error, '整批撤销失败，请稍后重试。'),
       );
       return undefined;
+    } finally {
+      if (activeUndo && undoingReceiptRef.current === activeUndo) {
+        undoingReceiptRef.current = null;
+      }
     }
   }, [handleDismissRecentExternalReceipt, messageApi]);
 
@@ -2667,6 +2750,7 @@ const AppInner: React.FC = () => {
           entryContext={aiWorkbenchEntry}
           onOpenSettings={() => openUserOptions('ai')}
           onOpenAISettings={(presetId) => openUserOptions('ai', presetId)}
+          onOpenExternalAgentHub={openExternalAgentHub}
           onReturnToSource={handleReturnFromAIAssistant}
           onNavigateToPage={handleNavigate}
         />
@@ -2784,6 +2868,7 @@ const AppInner: React.FC = () => {
         <Layout
           className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (effectiveCollapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
           data-testid="lm-app-shell"
+          data-platform={typeof navigator !== 'undefined' && /mac|darwin/i.test(navigator.platform || navigator.userAgent || '') ? 'darwin' : undefined}
           style={{
             height: '100dvh',
             overflow: 'hidden',
@@ -3252,6 +3337,33 @@ const AppInner: React.FC = () => {
           />
         </Suspense>
       </SectionErrorBoundary>
+      {isExternalAgentHubOpen ? (
+        <SectionErrorBoundary
+          resetKeys={[isExternalAgentHubOpen]}
+          onReset={resetLazyRetries}
+          title="外部协同中心暂时无法显示"
+          description="外部 AI 连接设置加载出错，点击重新加载试一下。"
+          style={{
+            position: 'fixed',
+            bottom: 24,
+            right: 24,
+            width: 360,
+            maxWidth: 'calc(100dvw - 32px)',
+            zIndex: 1300,
+          }}
+          onError={(error) => {
+            console.error('[LifeManager] 外部协同中心弹窗渲染异常：', error);
+          }}
+        >
+          <Suspense fallback={null}>
+            <ExternalAgentHubModal
+              open={isExternalAgentHubOpen}
+              onClose={() => setIsExternalAgentHubOpen(false)}
+              stackLevel={1}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      ) : null}
       {isAppMemoryCenterOpen ? (
         <SectionErrorBoundary
           portalFallback
@@ -3375,6 +3487,10 @@ const AppInner: React.FC = () => {
               onOpenAISettings={(presetId) => {
                 closeAIDrawer({ restoreFocus: false });
                 openUserOptions('ai', presetId);
+              }}
+              onOpenExternalAgentHub={() => {
+                handleCloseAIDrawer();
+                openExternalAgentHub();
               }}
               onReturnToSource={handleReturnFromAIAssistant}
               onNavigateToPage={(pageKey) => {

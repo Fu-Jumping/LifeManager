@@ -583,4 +583,30 @@ describe('waterModel', () => {
     expect(mergedAdd.record.amount).toBe(1800);
     expect(mergedAdd.record.goal).toBe(2500);
   });
+
+  it('AUD-035: restoreWaterIntakeToRecords enforces MAX_WATER_AMOUNT_ML cap', async () => {
+    const mod = await import('./waterModel');
+    const added = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-04', amount: 18_000, time: '09:00' },
+      { nowIso: '2026-03-04T09:00:00.000Z' },
+    );
+    expect(() =>
+      mod.restoreWaterIntakeToRecords(
+        added.records,
+        {
+          date: '2026-03-04',
+          intake: {
+            intakeId: 'old-deleted',
+            time: '08:00',
+            amount: 3_000,
+            createdAt: '2026-03-04T08:00:00.000Z',
+            updatedAt: '2026-03-04T08:30:00.000Z',
+            deletedAt: '2026-03-04T08:30:00.000Z',
+          },
+        },
+        { nowIso: '2026-03-04T10:00:00.000Z' },
+      ),
+    ).toThrow(mod.WaterDailyLimitExceededError);
+  });
 });

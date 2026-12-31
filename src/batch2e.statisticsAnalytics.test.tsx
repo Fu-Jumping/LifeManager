@@ -534,17 +534,17 @@ describe('Wave 2 Batch 2E — Statistics Analytics Acceptance/Regression', () =>
         const props = capturedMonthlyExportProps.mock.calls[0][0] as {
           stats: { totalFocus: number };
           sleepStats?: unknown;
-          dietStats: { totalWater: number; totalCost: number };
-          habits: Array<{ dailyChecks: boolean[] }>;
+          dietStats?: { totalWater: number; totalCost: number };
+          habits: Array<{ completedDays: number; dueDays?: number; dailyChecks?: boolean[] }>;
           progressTasks: Array<{ id: string; trend: number[] }>;
         };
 
         expect(props.stats.totalFocus).toBe(30); // excludes f-future (60)
         expect(props.sleepStats).toBeUndefined(); // excludes s-fut
-        expect(props.dietStats.totalWater).toBe(0); // excludes w-fut
-        expect(props.dietStats.totalCost).toBe(0); // excludes d-fut
-        // Dec 30 index (day index 29) must be false for habits
-        expect(props.habits[0].dailyChecks[29]).toBe(false);
+        expect(props.dietStats).toBeUndefined(); // excludes w-fut & d-fut (DC-08: empty diet hides module)
+        // Dec 30 future habit record must be excluded from monthly completedDays & dueDays
+        expect(props.habits[0].completedDays).toBe(1);
+        expect(props.habits[0].dueDays).toBe(26);
         // Day-progress time project uses progressRecords (1 on Dec 26, 0 on Dec 30) instead of focusLogs (30)
         const dayProjExport = props.progressTasks.find((t) => t.id === 'proj-day');
         expect(dayProjExport?.trend[25]).toBe(1);

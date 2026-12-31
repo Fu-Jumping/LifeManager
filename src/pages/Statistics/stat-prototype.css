@@ -985,7 +985,7 @@
 /* ===== 读数气泡（十四轮 17571-17599；Portal 到 document.body 后顶级生效） ===== */
 .stat-tooltip {
   position: fixed;
-  z-index: 955;
+  z-index: 1050;
   pointer-events: none;
   box-sizing: border-box;
   max-inline-size: 240px;

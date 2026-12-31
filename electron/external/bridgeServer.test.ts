@@ -1163,6 +1163,7 @@ describe('createHeadlessBridgeLifecycle', () => {
 
       const p1 = lifecycle.promoteHeadlessToGui();
       const p2 = lifecycle.promoteHeadlessToGui();
+      await Promise.resolve();
 
       expect(onPromoteToGui).toHaveBeenCalledTimes(1);
 
@@ -1634,6 +1635,629 @@ describe('createHeadlessBridgeLifecycle', () => {
       expect(executor.undoBatch).not.toHaveBeenCalled();
     } finally {
       await server.stop();
+    }
+  });
+
+  it('allows body-claimed client allowExport when header X-LM-Client-Id is absent, while intersecting dual clientIds', async () => {
+    const executor = createStubExecutor();
+    const authManager = createBridgeAuthManager({
+      initialPolicies: {
+        codex: { enabled: true, scope: 'read', allowExport: true },
+        claude: { enabled: true, scope: 'read', allowExport: false },
+      },
+    });
+    const server = createExternalBridgeServer({
+      userDataDir: makeTempDir(),
+      port: 0,
+      mode: 'gui',
+      authManager,
+      executor,
+    });
+    const started = await server.start();
+
+    try {
+      // 1. master token + 无 X-LM-Client-Id + body context.clientId='codex'（allowExport=true）-> 放行
+      const bodyOnlyRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          toolName: 'summary.export_image',
+          args: { template: 'daily', date: '2026-12-25' },
+          context: { clientId: 'codex' },
+        }),
+      });
+      expect(bodyOnlyRes.statusCode).toBe(200);
+      expect(JSON.parse(bodyOnlyRes.body)).toMatchObject({ ok: true, toolName: 'summary.export_image' });
+      const lastCallArg = vi.mocked(executor.executeTool).mock.calls.at(-1)?.[0];
+      expect(lastCallArg?.context.clientId).toBe('codex');
+      expect(lastCallArg?.context.allowExport).toBe(true);
+
+      // 2. master token + 双不同 clientId（header=codex allowExport=true, body=claude allowExport=false）-> 交集收窄拒绝
+      const dualRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'codex',
+        },
+        body: JSON.stringify({
+          toolName: 'summary.export_image',
+          args: { template: 'daily', date: '2026-12-25' },
+          context: { clientId: 'claude' },
+        }),
+      });
+      expect(dualRes.statusCode).toBe(403);
+      expect(JSON.parse(dualRes.body)).toMatchObject({
+        ok: false,
+        errorCode: 'EXPORT_SCOPE_REQUIRED',
+      });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('BA-01: redacts /v1/status for scoped and narrowed callers while preserving full status for unnarrowed master', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    const { token: codexToken, tokenId: codexTokenId } = authManager.issueClientToken('codex', {
+      scope: 'write_r1',
+      allowedGroups: ['core'],
+    });
+    authManager.updateClientPolicy('claude', { scope: 'read' });
+
+    const statusSnapshot: ExternalBridgeStatusSnapshot = {
+      running: true,
+      mode: 'headless',
+      host: '127.0.0.1',
+      port: 0,
+      protocolVersion: '2025-11-25',
+      startedAt: '2026-12-30T00:00:00.000Z',
+      idleTimeoutMs: 300_000,
+      leaseState: {
+        mode: 'active_write_lease',
+        leaseId: 'lease-claude-1',
+        batchId: 'batch-claude-1',
+        clientId: 'claude',
+        currentActionSummary: 'secret claude action',
+        deferredFocusItems: [
+          {
+            id: 'df-1',
+            enqueuedAt: '2026-12-30T00:00:00.000Z',
+            focusLog: {
+              date: '2026-12-30',
+              startTime: '09:00',
+              endTime: '09:25',
+              duration: 1500,
+              tag: '工作',
+            },
+          },
+        ],
+        dirtySourceIds: ['notes-editor'],
+        readCountActive: 1,
+        deferredFocusCount: 1,
+        expiresAt: '2026-12-30T00:05:00.000Z',
+      },
+      clientPolicies: authManager.getClientPolicies(),
+      recentBatches: [
+        {
+          batchId: 'batch-codex-1',
+          clientId: 'codex',
+          scope: 'write_r1',
+          status: 'committed',
+          startedAt: '2026-12-30T00:00:00.000Z',
+          committedAt: '2026-12-30T00:01:00.000Z',
+          summary: 'codex batch',
+          snapshotDir: 'C:\\secret\\snapshots\\batch-codex-1',
+          hasFullSnapshot: true,
+          entries: [
+            {
+              seq: 1,
+              toolName: 'task.create',
+              riskLevel: 'R1',
+              summary: 'created task',
+              undoToken: 'secret-undo-token',
+              mutatedCollections: ['tasks'],
+              executedAt: '2026-12-30T00:00:30.000Z',
+            },
+            {
+              seq: 2,
+              toolName: 'notes.update_note',
+              riskLevel: 'R2',
+              summary: 'updated note',
+              undoToken: 'secret-note-undo',
+              mutatedCollections: [],
+              affectedPaths: ['private.md'],
+              executedAt: '2026-12-30T00:00:45.000Z',
+            },
+          ],
+          affectedCollections: ['tasks'],
+          affectedPaths: ['private.md'],
+          undoAvailable: true,
+        },
+        {
+          batchId: 'batch-claude-1',
+          clientId: 'claude',
+          scope: 'write_r1',
+          status: 'open',
+          startedAt: '2026-12-30T00:02:00.000Z',
+          summary: 'claude secret batch',
+          snapshotDir: 'C:\\secret\\snapshots\\batch-claude-1',
+          hasFullSnapshot: true,
+          entries: [],
+          affectedCollections: ['journals'],
+          affectedPaths: [],
+          undoAvailable: false,
+        },
+      ],
+      recentAuditEntries: [
+        {
+          id: 'aud-codex-core',
+          timestamp: '2026-12-30T00:00:30.000Z',
+          clientId: 'codex',
+          toolName: 'task.create',
+          riskLevel: 'R1',
+          scope: 'write_r1',
+          outcome: 'ok',
+          summary: 'ok task',
+          durationMs: 10,
+        },
+        {
+          id: 'aud-codex-notes',
+          timestamp: '2026-12-30T00:00:45.000Z',
+          clientId: 'codex',
+          toolName: 'notes.update_note',
+          riskLevel: 'R2',
+          scope: 'write_r1',
+          outcome: 'ok',
+          summary: 'ok note',
+          durationMs: 12,
+        },
+        {
+          id: 'aud-claude-core',
+          timestamp: '2026-12-30T00:02:00.000Z',
+          clientId: 'claude',
+          toolName: 'task.create',
+          riskLevel: 'R1',
+          scope: 'read',
+          outcome: 'blocked',
+          summary: 'claude blocked',
+          durationMs: 2,
+        },
+      ],
+    };
+
+    const server = createExternalBridgeServer({
+      userDataDir,
+      authManager,
+      executor: createStubExecutor({ getStatus: vi.fn(() => statusSnapshot) }),
+    });
+    const started = await server.start();
+    try {
+      // 1. Scoped token sees redacted status scoped to codex + core
+      const scopedRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'GET',
+        path: '/v1/status',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${codexToken}`,
+        },
+      });
+      expect(scopedRes.statusCode).toBe(200);
+      const scopedJson = JSON.parse(scopedRes.body) as Record<string, unknown>;
+      const scopedPolicies = scopedJson.clientPolicies as Record<string, Record<string, unknown>>;
+      expect(Object.keys(scopedPolicies)).toEqual(['codex']);
+      expect(scopedPolicies.codex).not.toHaveProperty('tokenId');
+      expect(scopedJson.leaseState).toEqual({
+        mode: 'active_write_lease',
+        leaseId: null,
+        batchId: null,
+        clientId: null,
+        readCountActive: 1,
+        deferredFocusCount: 1,
+        expiresAt: '2026-12-30T00:05:00.000Z',
+      });
+      const scopedBatches = scopedJson.recentBatches as Array<Record<string, unknown>>;
+      expect(scopedBatches).toHaveLength(1);
+      expect(scopedBatches[0]!.batchId).toBe('batch-codex-1');
+      expect(scopedBatches[0]).not.toHaveProperty('snapshotDir');
+      const scopedEntries = scopedBatches[0]!.entries as Array<Record<string, unknown>>;
+      expect(scopedEntries).toHaveLength(1);
+      expect(scopedEntries[0]!.toolName).toBe('task.create');
+      expect(scopedEntries[0]).not.toHaveProperty('undoToken');
+      expect(scopedEntries[0]!.mutatedCollections).toEqual(['tasks']);
+      expect(scopedBatches[0]!.affectedCollections).toEqual(['tasks']);
+      expect(scopedBatches[0]!.affectedPaths).toEqual(['private.md']);
+      const scopedAudits = scopedJson.recentAuditEntries as Array<{ id: string }>;
+      expect(scopedAudits.map((e) => e.id)).toEqual(['aud-codex-core']);
+
+      // 2. Narrowed master token with X-LM-Scope: read strips affectedCollections/affectedPaths/mutatedCollections
+      const narrowedRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'GET',
+        path: '/v1/status',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${codexToken}`,
+          'X-LM-Scope': 'read',
+        },
+      });
+      expect(narrowedRes.statusCode).toBe(200);
+      const narrowedJson = JSON.parse(narrowedRes.body) as Record<string, unknown>;
+      const narrowedBatch = (narrowedJson.recentBatches as Array<Record<string, unknown>>)[0]!;
+      expect(narrowedBatch.affectedCollections).toEqual([]);
+      expect(narrowedBatch.affectedPaths).toEqual([]);
+      expect((narrowedBatch.entries as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+        'mutatedCollections',
+      );
+
+      // 3. Unnarrowed master token (lm-cli) gets full status
+      const fullRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'GET',
+        path: '/v1/status',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'X-LM-Client-Id': 'lm-cli',
+        },
+      });
+      expect(fullRes.statusCode).toBe(200);
+      const fullJson = JSON.parse(fullRes.body) as ExternalBridgeStatusSnapshot;
+      expect(fullJson.clientPolicies.codex.tokenId).toBe(codexTokenId);
+      expect(Object.keys(fullJson.clientPolicies)).toContain('claude');
+      expect(fullJson.leaseState.clientId).toBe('claude');
+      expect(fullJson.leaseState.currentActionSummary).toBe('secret claude action');
+      expect(fullJson.recentBatches).toHaveLength(2);
+      expect(fullJson.recentBatches[0]!.snapshotDir).toBe('C:\\secret\\snapshots\\batch-codex-1');
+      expect(fullJson.recentAuditEntries).toHaveLength(3);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('BA-04: rejects /v1/batch/begin, commit, and undo with 403 GROUP_FORBIDDEN when allowedGroups is empty', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    const { token: emptyGroupToken } = authManager.issueClientToken('codex', {
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: [],
+    });
+    const executor = createStubExecutor();
+    const server = createExternalBridgeServer({ userDataDir, authManager, executor });
+    const started = await server.start();
+    try {
+      for (const endpoint of ['/v1/batch/begin', '/v1/batch/commit', '/v1/batch/undo']) {
+        const res = await sendRawHttpRequest({
+          port: started.port,
+          method: 'POST',
+          path: endpoint,
+          headers: {
+            Host: `127.0.0.1:${started.port}`,
+            Authorization: `Bearer ${emptyGroupToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ batchId: 'b-1', summary: 'blocked' }),
+        });
+        expect(res.statusCode, `expected 403 for ${endpoint}`).toBe(403);
+        expect(JSON.parse(res.body)).toMatchObject({
+          ok: false,
+          errorCode: 'GROUP_FORBIDDEN',
+        });
+      }
+      expect(executor.beginBatch).not.toHaveBeenCalled();
+      expect(executor.commitBatch).not.toHaveBeenCalled();
+      expect(executor.undoBatch).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('BA-05: deduplicates concurrent start() calls and aborts pending listen cleanly on stop()', async () => {
+    const userDataDir = makeTempDir();
+    const server = createExternalBridgeServer({
+      userDataDir,
+      executor: createStubExecutor(),
+    });
+    const [info1, info2] = await Promise.all([server.start(), server.start()]);
+    expect(info1.port).toBe(info2.port);
+    expect(info1.startedAt).toBe(info2.startedAt);
+    await server.stop();
+
+    const abortServer = createExternalBridgeServer({
+      userDataDir,
+      preferredPorts: [0, 0],
+      executor: createStubExecutor(),
+    });
+    const startPromise = abortServer.start();
+    const stopPromise = abortServer.stop();
+    await expect(startPromise).rejects.toThrow(/stopped before startup finished/i);
+    await expect(stopPromise).resolves.toBeUndefined();
+    expect(abortServer.getPort()).toBeNull();
+  });
+
+  it('BA-07: ends response cleanly without throwing ERR_HTTP_HEADERS_SENT when handler throws after sending headers', async () => {
+    const userDataDir = makeTempDir();
+    const mcpHandler = vi.fn(async (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.flushHeaders();
+      res.write('{"partial":true}');
+      throw new Error('stream failed mid-response');
+    });
+    const server = createExternalBridgeServer({
+      userDataDir,
+      executor: createStubExecutor(),
+      mcpHandler,
+    });
+    const started = await server.start();
+    try {
+      const res = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/mcp',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe('{"partial":true}');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('BA-08: returns 408 REQUEST_TIMEOUT with Connection: close when request body stalls past timeout', async () => {
+    const userDataDir = makeTempDir();
+    const server = createExternalBridgeServer({
+      userDataDir,
+      bodyReadTimeoutMs: 80,
+      executor: createStubExecutor(),
+    });
+    const started = await server.start();
+    try {
+      const response = await new Promise<{
+        statusCode: number;
+        headers: http.IncomingHttpHeaders;
+        body: string;
+      }>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: started.port,
+            method: 'POST',
+            path: '/v1/tools/call',
+            headers: {
+              Host: `127.0.0.1:${started.port}`,
+              Authorization: `Bearer ${started.token}`,
+              'Content-Type': 'application/json',
+              'Content-Length': '100',
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk) =>
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)),
+            );
+            res.on('end', () => {
+              resolve({
+                statusCode: res.statusCode ?? 0,
+                headers: res.headers,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          },
+        );
+        req.on('error', reject);
+        req.write('{"toolName":');
+        req.flushHeaders();
+      });
+
+      expect(response.statusCode).toBe(408);
+      expect(String(response.headers.connection ?? '').toLowerCase()).toBe('close');
+      expect(JSON.parse(response.body)).toMatchObject({
+        ok: false,
+        errorCode: 'REQUEST_TIMEOUT',
+      });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('BA-02: re-arms idle timer after sync throw or async rejection in onPromoteToGui and catches sync throw in onIdleExit', async () => {
+    vi.useFakeTimers();
+    try {
+      // 1. Sync throw in onPromoteToGui
+      let shouldThrowSync = true;
+      const onPromoteSync = vi.fn(() => {
+        if (shouldThrowSync) {
+          throw new Error('sync boom');
+        }
+      });
+      const onIdleExit1 = vi.fn(() => {
+        throw new Error('idle exit sync boom');
+      });
+      const lifecycle1 = createHeadlessBridgeLifecycle({
+        argv: ['LifeManager.exe', '--headless-bridge'],
+        idleTimeoutMs: 100,
+        onPromoteToGui: onPromoteSync,
+        onIdleExit: onIdleExit1,
+      });
+      lifecycle1.start();
+
+      await expect(lifecycle1.promoteHeadlessToGui()).rejects.toThrow('sync boom');
+      expect(lifecycle1.getMode()).toBe('headless');
+
+      // Retry succeeds (proves promotingPromise was not leaked permanently)
+      shouldThrowSync = false;
+      const retryRes = await lifecycle1.promoteHeadlessToGui();
+      expect(retryRes).toEqual({ promoted: true, mode: 'gui' });
+
+      // Now test idle exit re-arm after sync throw (separate instance)
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const lifecycle2 = createHeadlessBridgeLifecycle({
+          argv: ['LifeManager.exe', '--headless-bridge'],
+          idleTimeoutMs: 100,
+          onPromoteToGui: () => {
+            throw new Error('sync fail');
+          },
+          onIdleExit: onIdleExit1,
+        });
+        lifecycle2.start();
+        await expect(lifecycle2.promoteHeadlessToGui()).rejects.toThrow('sync fail');
+        await vi.advanceTimersByTimeAsync(100);
+        expect(onIdleExit1).toHaveBeenCalledTimes(1);
+        expect(errSpy).toHaveBeenCalled();
+
+        // 2. Async rejection in onPromoteToGui re-arms idle timer
+        const onIdleExit2 = vi.fn();
+        const lifecycle3 = createHeadlessBridgeLifecycle({
+          argv: ['LifeManager.exe', '--headless-bridge'],
+          idleTimeoutMs: 100,
+          onPromoteToGui: async () => {
+            throw new Error('async fail');
+          },
+          onIdleExit: onIdleExit2,
+        });
+        lifecycle3.start();
+        await expect(lifecycle3.promoteHeadlessToGui()).rejects.toThrow('async fail');
+        await vi.advanceTimersByTimeAsync(100);
+        expect(onIdleExit2).toHaveBeenCalledTimes(1);
+
+        lifecycle1.dispose();
+        lifecycle2.dispose();
+        lifecycle3.dispose();
+      } finally {
+        errSpy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('BA-03 & BA-06: persists migrated/dropped/pruned tokens on hydration and normalizes custom clientIds consistently', () => {
+    const onChangedPlaintext = vi.fn();
+    const authPlaintext = createBridgeAuthManager({
+      initialScopedTokens: [
+        {
+          tokenId: 'tok_legacy_1',
+          token: 'raw-legacy-token',
+          clientId: 'CustomApp',
+          scope: 'read',
+          revoked: false,
+        },
+        {
+          tokenId: '',
+          token: 'invalid',
+          clientId: 'codex',
+          scope: 'read',
+          revoked: false,
+        },
+      ],
+      onScopedTokensChanged: onChangedPlaintext,
+    });
+    expect(onChangedPlaintext).toHaveBeenCalledTimes(1);
+    const exported = authPlaintext.exportScopedTokens();
+    expect(exported).toHaveLength(1);
+    expect(exported[0]!.token.startsWith('sha256v1:')).toBe(true);
+    expect(exported[0]!.clientId).toBe('customapp');
+
+    // Already hashed, valid, normalized tokens within retention limit do NOT trigger unnecessary persist
+    const onChangedClean = vi.fn();
+    createBridgeAuthManager({
+      initialScopedTokens: exported,
+      onScopedTokensChanged: onChangedClean,
+    });
+    expect(onChangedClean).not.toHaveBeenCalled();
+
+    // Pruning > 64 revoked tokens triggers persist
+    const onChangedPrune = vi.fn();
+    const revokedBatch = Array.from({ length: 66 }, (_, i) => ({
+      tokenId: `tok_rev_${i}`,
+      token: exported[0]!.token,
+      clientId: 'customapp',
+      scope: 'read' as const,
+      revoked: true,
+    }));
+    const prunedAuth = createBridgeAuthManager({
+      initialScopedTokens: revokedBatch,
+      onScopedTokensChanged: onChangedPrune,
+    });
+    expect(onChangedPrune).toHaveBeenCalledTimes(1);
+    expect(prunedAuth.exportScopedTokens()).toHaveLength(64);
+
+    // Custom clientId normalization on issue & revoke
+    const { token: customToken } = authPlaintext.issueClientToken('MyCustomTool', { scope: 'read' });
+    const authed = authPlaintext.authenticateRequest({ authorization: `Bearer ${customToken}` });
+    expect(authed.ok).toBe(true);
+    if (authed.ok) {
+      expect(authed.clientId).toBe('mycustomtool');
+    }
+    expect(authPlaintext.revokeClientToken('MYCUSTOMTOOL')).toBe(true);
+    const afterRevoke = authPlaintext.authenticateRequest({ authorization: `Bearer ${customToken}` });
+    expect(afterRevoke.ok).toBe(false);
+    if (!afterRevoke.ok) {
+      expect(afterRevoke.errorCode).toBe('REVOKED_TOKEN');
+    }
+    expect(authPlaintext.revokeClientToken('CUSTOMAPP')).toBe(true);
+  });
+
+  it('BA-09: discovery writes temp files exclusively with wx, retries EEXIST, and chmods only before rename', () => {
+    const dir = makeTempDir();
+    const discoveryPath = path.join(dir, 'bridge-discovery.json');
+    const origWriteFileSync = fs.writeFileSync.bind(fs);
+    const flagsSeen: Array<string | undefined> = [];
+    const chmodTargets: string[] = [];
+    let writeCalls = 0;
+
+    const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((filePath, data, opts) => {
+      writeCalls += 1;
+      const optionsObj = opts && typeof opts === 'object' ? (opts as fs.WriteFileOptions) : undefined;
+      flagsSeen.push(
+        optionsObj && typeof optionsObj === 'object' && 'flag' in optionsObj
+          ? String(optionsObj.flag)
+          : undefined,
+      );
+      if (writeCalls === 1) {
+        const err = new Error('exists') as NodeJS.ErrnoException;
+        err.code = 'EEXIST';
+        throw err;
+      }
+      return origWriteFileSync(filePath, data, opts as fs.WriteFileOptions);
+    });
+    const chmodSpy = vi.spyOn(fs, 'chmodSync').mockImplementation((targetPath) => {
+      chmodTargets.push(String(targetPath));
+    });
+
+    try {
+      writeBridgeDiscoveryFile(discoveryPath, {
+        pid: process.pid,
+        port: 43211,
+        host: '127.0.0.1',
+        mode: 'headless',
+        token: 'tok-ba09',
+        protocolVersion: '2025-11-25',
+        startedAt: '2026-12-30T00:00:00.000Z',
+      });
+      expect(writeCalls).toBe(2);
+      expect(flagsSeen).toEqual(['wx', 'wx']);
+      expect(chmodTargets).toHaveLength(1);
+      expect(chmodTargets[0]).not.toBe(discoveryPath);
+    } finally {
+      writeSpy.mockRestore();
+      chmodSpy.mockRestore();
     }
   });
 });

@@ -9,7 +9,11 @@ const MAX_GENERATION_CONFLICT_ATTEMPTS = 3;
 export interface AppRepository {
   readSnapshot: () => Promise<DBData>;
   readCollection: <K extends keyof DBData>(key: K) => Promise<DBData[K]>;
-  writeCollection: <K extends keyof DBData>(key: K, value: DBData[K]) => Promise<DBData>;
+  writeCollection: <K extends keyof DBData>(
+    key: K,
+    value: DBData[K],
+    options?: DBUpdateOptions,
+  ) => Promise<DBData>;
   writeCollections?: (patch: Partial<DBData>, options?: DBWriteOptions) => Promise<DBData>;
   replaceSnapshot: (snapshot: Partial<DBData>) => Promise<DBData>;
   updateCollection: <K extends keyof DBData>(
@@ -50,7 +54,8 @@ export const createAppRepository = (
     writeCollection: async <K extends keyof DBData>(
       key: K,
       value: DBData[K],
-    ) => updateDBValue(key, value),
+      options?: DBUpdateOptions,
+    ) => (options !== undefined ? updateDBValue(key, value, options) : updateDBValue(key, value)),
     writeCollections: async (patch, options) => {
       if (deps.writeDBValues) {
         return deps.writeDBValues(patch, options);
@@ -117,5 +122,24 @@ export const createAppRepository = (
       }),
   };
 };
+
+export const readCollectionGeneration = async (key: keyof DBData): Promise<number | undefined> => {
+  if (typeof window === 'undefined' || typeof window.electronAPI?.dbGetGenerations !== 'function') {
+    return undefined;
+  }
+  const snap = await window.electronAPI.dbGetGenerations();
+  const value = snap?.collectionGenerations?.[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+};
+
+export const writeCollectionWithConflictGuard = async <K extends keyof DBData>(
+  appRepo: AppRepository,
+  key: K,
+  value: DBData[K],
+  expectedGeneration: number | undefined,
+): Promise<DBData> =>
+  expectedGeneration !== undefined
+    ? appRepo.writeCollection(key, value, { expectedGeneration, conflictMode: 'reject' })
+    : appRepo.writeCollection(key, value);
 
 export const appRepository = createAppRepository();

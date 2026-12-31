@@ -16,7 +16,10 @@ import type { NotesSaveState } from '../../Notes/types';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import {
   clearRendererDirty,
+  isExternalAgentWriteBlocked,
   markRendererDirty,
+  registerExternalForceUndoParticipant,
+  subscribeExternalAgentLeaseState,
   trackInflightRendererFlush,
 } from '../../../services/externalAgentLeaseState';
 import { formatLogicalDate, isValidCalendarDate } from '../../../utils/logicalDate';
@@ -59,6 +62,7 @@ type OpenTodayResult =
   | { status: 'error' };
 
 const SAVE_DEBOUNCE_MS = 320;
+let nextJournalDirtyOwnerId = 0;
 
 const EMPTY_NAVIGATION: NotesNavigationState = {
   stack: [],
@@ -135,6 +139,13 @@ export const useJournalLibrary = () => {
   const [mirrorConflicts, setMirrorConflicts] = useState<JournalMirrorConflict[]>([]);
   const [lastMirrorConflict, setLastMirrorConflict] = useState<JournalMirrorConflict | null>(null);
   const [writeConflict, setWriteConflict] = useState<JournalWriteConflictState | null>(null);
+  const [isExternalLeaseLocked, setIsExternalLeaseLocked] = useState(() => isExternalAgentWriteBlocked());
+  const prevExternalLeaseLockedRef = useRef(isExternalLeaseLocked);
+  const dirtyOwnerTokenRef = useRef<string>('');
+  if (!dirtyOwnerTokenRef.current) {
+    dirtyOwnerTokenRef.current = `journal-library-editor-${++nextJournalDirtyOwnerId}`;
+  }
+  const dirtyOwnerToken = dirtyOwnerTokenRef.current;
 
   const activeFileRef = useRef<string | null>(null);
   const draftContentRef = useRef('');
@@ -148,6 +159,10 @@ export const useJournalLibrary = () => {
   const pendingSwitchTargetRef = useRef<{ requestId: number; path: string } | null>(null);
   const treeLoadSeqRef = useRef(0);
   const externalRefreshSeqRef = useRef(0);
+  const forceReloadEpochRef = useRef(0);
+  const activeForceReloadCountRef = useRef(0);
+  const forceUndoInProgressRef = useRef(false);
+  const reloadedDuringForceUndoRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
@@ -352,11 +367,12 @@ export const useJournalLibrary = () => {
     return nextTree;
   }, [api, syncUnrecognizedConflicts]);
 
-  const refreshMeta = useCallback(async () => {
+  const refreshMeta = useCallback(async (options?: { acceptEarlierTimestamp?: boolean }) => {
     if (!api.getMeta) {
       return;
     }
 
+    const acceptEarlierTimestamp = options?.acceptEarlierTimestamp === true;
     const fetchSeq = ++metaFetchSeqRef.current;
     const startedRevisions = new Map(metaRevisionByDateRef.current);
 
@@ -384,6 +400,9 @@ export const useJournalLibrary = () => {
         const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
         if (rev !== startedRev || inFlight) {
           return true;
+        }
+        if (acceptEarlierTimestamp) {
+          return false;
         }
         const confirmedMs = parseMetaTimestampMs(lastConfirmedMetaByDateRef.current[date]?.updatedAt);
         const incomingMs = parseMetaTimestampMs(incomingEntry.updatedAt);
@@ -536,6 +555,9 @@ export const useJournalLibrary = () => {
 
   const flushPendingSave = useCallback(
     async (_reason: string = 'manual') => {
+      if (forceUndoInProgressRef.current && _reason === 'debounce') {
+        return false;
+      }
       clearSaveTimer();
 
       if (
@@ -549,8 +571,12 @@ export const useJournalLibrary = () => {
         return false;
       }
 
+      const flushEpoch = forceReloadEpochRef.current;
       while (currentWritePromiseRef.current) {
         const writeSucceeded = await currentWritePromiseRef.current;
+        if (flushEpoch !== forceReloadEpochRef.current) {
+          return false;
+        }
         if (!writeSucceeded) {
           return false;
         }
@@ -582,12 +608,16 @@ export const useJournalLibrary = () => {
               }
             : undefined;
 
+        const writeEpoch = forceReloadEpochRef.current;
         const writePromise = (
           writeOptions
             ? api.writeFile(nextSave.path, nextSave.content, writeOptions)
             : api.writeFile(nextSave.path, nextSave.content)
         )
           .then((result) => {
+            if (writeEpoch !== forceReloadEpochRef.current) {
+              return false;
+            }
             if (!result.success) {
               if (result.code === 'JOURNAL_CONFLICT' && result.writeConflict) {
                 clearSaveTimer();
@@ -604,8 +634,10 @@ export const useJournalLibrary = () => {
                   conflict: result.writeConflict,
                 });
                 setSaveState('error');
-                markRendererDirty('journal-library-editor', '日记库');
-                message.warning('当前日期的日记已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+                markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
+                if (!forceUndoInProgressRef.current) {
+                  message.warning('当前日期的日记已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+                }
                 return false;
               }
               const isLeaseBlocked =
@@ -616,17 +648,19 @@ export const useJournalLibrary = () => {
                 pendingSaveRef.current.set(pathKey, nextSave);
               }
               if (isLeaseBlocked) {
-                markRendererDirty('journal-library-editor', '日记库');
+                markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
               }
               setSaveState('error');
               if (isLeaseBlocked) {
-                message.warning(
-                  toAppUserFriendlyError(
-                    result.error,
-                    '当前处于只读观战模式，未保存日记已保留，请等待外部整理完成后再试',
-                  ),
-                );
-              } else {
+                if (!isExternalAgentWriteBlocked() && !forceUndoInProgressRef.current) {
+                  message.warning(
+                    toAppUserFriendlyError(
+                      result.error,
+                      '当前处于只读观战模式，未保存日记已保留，请等待外部整理完成后再试',
+                    ),
+                  );
+                }
+              } else if (!forceUndoInProgressRef.current) {
                 message.error(toAppUserFriendlyError(result.error, '保存日记失败'));
               }
               return false;
@@ -650,11 +684,11 @@ export const useJournalLibrary = () => {
               const stillDirty = hasNewerPending || draftContentRef.current !== nextSave.content;
               setSaveState(stillDirty ? 'dirty' : 'idle');
               if (!stillDirty && pendingSaveRef.current.size === 0) {
-                clearRendererDirty('journal-library-editor');
+                clearRendererDirty('journal-library-editor', dirtyOwnerToken);
               }
             } else if (pendingSaveRef.current.size === 0) {
               setSaveState('idle');
-              clearRendererDirty('journal-library-editor');
+              clearRendererDirty('journal-library-editor', dirtyOwnerToken);
             }
 
             invalidateRawDbSnapshot();
@@ -683,21 +717,28 @@ export const useJournalLibrary = () => {
             return true;
           })
           .catch((error: unknown) => {
+            if (writeEpoch !== forceReloadEpochRef.current) {
+              return false;
+            }
             if (!pendingSaveRef.current.has(pathKey)) {
               pendingSaveRef.current.set(pathKey, nextSave);
             }
             setSaveState('error');
-            message.error(toAppUserFriendlyError(error, '保存日记失败'));
+            if (!forceUndoInProgressRef.current) {
+              message.error(toAppUserFriendlyError(error, '保存日记失败'));
+            }
             return false;
           })
           .finally(() => {
-            currentWritePromiseRef.current = null;
-            currentWriteRef.current = null;
+            if (currentWritePromiseRef.current === writePromise) {
+              currentWritePromiseRef.current = null;
+              currentWriteRef.current = null;
+            }
           });
 
         currentWritePromiseRef.current = writePromise;
         const writeSucceeded = await writePromise;
-        if (!writeSucceeded) {
+        if (!writeSucceeded || writeEpoch !== forceReloadEpochRef.current) {
           return false;
         }
 
@@ -721,12 +762,12 @@ export const useJournalLibrary = () => {
 
       if (draftContentRef.current === persistedContentRef.current && pendingSaveRef.current.size === 0) {
         setSaveState('idle');
-        clearRendererDirty('journal-library-editor');
+        clearRendererDirty('journal-library-editor', dirtyOwnerToken);
       }
 
       return true;
     },
-    [api, clearActiveSelection, clearSaveTimer, recordMirrorConflict, recordPersistedVersion, syncMetaByDate, syncPersistedContent, syncTreeState, syncWriteConflict],
+    [api, clearActiveSelection, clearSaveTimer, dirtyOwnerToken, recordMirrorConflict, recordPersistedVersion, syncMetaByDate, syncPersistedContent, syncTreeState, syncWriteConflict],
   );
 
   const resolveWriteConflict = useCallback(
@@ -769,7 +810,7 @@ export const useJournalLibrary = () => {
           }
           setSaveState('idle');
           if (pendingSaveRef.current.size === 0) {
-            clearRendererDirty('journal-library-editor');
+            clearRendererDirty('journal-library-editor', dirtyOwnerToken);
           }
           message.success('已保留外部新版，原草稿已另存至冲突备份');
           return true;
@@ -797,12 +838,12 @@ export const useJournalLibrary = () => {
           } else {
             setSaveState('idle');
             if (pendingSaveRef.current.size === 0) {
-              clearRendererDirty('journal-library-editor');
+              clearRendererDirty('journal-library-editor', dirtyOwnerToken);
             }
           }
         } else if (pendingSaveRef.current.size === 0) {
           setSaveState('idle');
-          clearRendererDirty('journal-library-editor');
+          clearRendererDirty('journal-library-editor', dirtyOwnerToken);
         }
         invalidateRawDbSnapshot();
         await syncTreeState();
@@ -816,7 +857,7 @@ export const useJournalLibrary = () => {
         resolvingWriteConflictRef.current = false;
       }
     },
-    [api, clearSaveTimer, recordPersistedVersion, syncDraftContent, syncPersistedContent, syncTreeState, syncWriteConflict],
+    [api, clearSaveTimer, dirtyOwnerToken, recordPersistedVersion, syncDraftContent, syncPersistedContent, syncTreeState, syncWriteConflict],
   );
 
   const openFile = useCallback(
@@ -858,9 +899,6 @@ export const useJournalLibrary = () => {
             ? pendingSwitchTargetRef.current.path
             : path;
         const result = await api.readFile(targetPath);
-      if (requestId !== openRequestIdRef.current) {
-        return false;
-      }
         if (requestId !== openRequestIdRef.current) {
           return false;
         }
@@ -932,7 +970,7 @@ export const useJournalLibrary = () => {
         const hasPending = pendingSaveRef.current.has(resolvedPathKey);
         setSaveState(hasPending ? 'dirty' : 'idle');
         if (!hasPending && pendingSaveRef.current.size === 0) {
-          clearRendererDirty('journal-library-editor');
+          clearRendererDirty('journal-library-editor', dirtyOwnerToken);
         }
         writeLastActiveFile('journals', resolvedPath);
 
@@ -965,7 +1003,7 @@ export const useJournalLibrary = () => {
         }
       }
     },
-    [api, flushPendingSave, recordMirrorConflict, recordPersistedVersion, syncActiveFile, syncDraftContent, syncPersistedContent, syncWriteConflict, updateNavigation],
+    [api, dirtyOwnerToken, flushPendingSave, recordMirrorConflict, recordPersistedVersion, syncActiveFile, syncDraftContent, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   openFileRef.current = openFile;
@@ -1026,17 +1064,17 @@ export const useJournalLibrary = () => {
           localContent: content,
         });
         setSaveState('error');
-        markRendererDirty('journal-library-editor', '日记库');
+        markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
         return;
       }
       pendingSaveRef.current.set(normalizePathKey(path), { path, content });
-      markRendererDirty('journal-library-editor', '日记库');
+      markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
       clearSaveTimer();
       saveTimerRef.current = window.setTimeout(() => {
         void flushPendingSave('debounce');
       }, SAVE_DEBOUNCE_MS);
     },
-    [clearSaveTimer, flushPendingSave, syncWriteConflict],
+    [clearSaveTimer, dirtyOwnerToken, flushPendingSave, syncWriteConflict],
   );
 
   useEffect(() => {
@@ -1045,6 +1083,9 @@ export const useJournalLibrary = () => {
 
   const updateDraft = useCallback(
     (path: string, content: string): boolean => {
+      if (isExternalAgentWriteBlocked()) {
+        return false;
+      }
       if (openingTargetPathRef.current && !isSamePath(openingTargetPathRef.current, path)) {
         return false;
       }
@@ -1060,7 +1101,7 @@ export const useJournalLibrary = () => {
           localContent: content,
         });
         setSaveState('error');
-        markRendererDirty('journal-library-editor', '日记库');
+        markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
         return true;
       }
 
@@ -1076,17 +1117,17 @@ export const useJournalLibrary = () => {
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();
           setSaveState(activeWriteMatches ? 'saving' : 'idle');
-          clearRendererDirty('journal-library-editor');
+          clearRendererDirty('journal-library-editor', dirtyOwnerToken);
         }
         return true;
       }
 
       setSaveState('dirty');
-      markRendererDirty('journal-library-editor', '日记库');
+      markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
       scheduleSave(path, content);
       return true;
     },
-    [clearSaveTimer, scheduleSave, syncDraftContent, syncWriteConflict],
+    [clearSaveTimer, dirtyOwnerToken, scheduleSave, syncDraftContent, syncWriteConflict],
   );
 
   const search = useCallback(
@@ -1248,6 +1289,156 @@ export const useJournalLibrary = () => {
     void loadTree();
   }, [loadTree]);
 
+  const reconcileFromDisk = useCallback(
+    async (forceReload = false) => {
+      if (!forceReload && activeForceReloadCountRef.current > 0) {
+        return;
+      }
+      if (forceReload) {
+        forceReloadEpochRef.current += 1;
+        activeForceReloadCountRef.current += 1;
+        if (forceUndoInProgressRef.current) {
+          reloadedDuringForceUndoRef.current = true;
+        }
+        clearSaveTimer();
+        pendingSaveRef.current.clear();
+        persistedVersionByPathRef.current.clear();
+        syncWriteConflict(null);
+        clearRendererDirty('journal-library-editor', dirtyOwnerToken);
+      }
+      try {
+        const refreshSeq = ++externalRefreshSeqRef.current;
+        void refreshMeta(forceReload ? { acceptEarlierTimestamp: true } : undefined);
+        const nextTree = await syncTreeState();
+        if (!nextTree || refreshSeq !== externalRefreshSeqRef.current) {
+          return;
+        }
+        const currentPath = activeFileRef.current;
+        const isClean =
+          !writeConflictRef.current
+          && draftContentRef.current === persistedContentRef.current
+          && pendingSaveRef.current.size === 0
+          && !currentWritePromiseRef.current;
+        if (!currentPath) {
+          if (forceReload) {
+            setSaveState('idle');
+          }
+          return;
+        }
+        if (!forceReload && !isClean) return;
+        if (!hasPathInTree(nextTree, currentPath)) {
+          clearActiveSelection();
+          const fallbackToday = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
+          const fallbackPath = getDefaultJournalPath(nextTree, fallbackToday);
+          if (fallbackPath) {
+            await openFileRef.current(fallbackPath);
+          } else {
+            writeLastActiveFile('journals', null);
+          }
+          return;
+        }
+        const openSeqBefore = openRequestIdRef.current;
+        const fileResult = await api.readFile(currentPath);
+        if (
+          openRequestIdRef.current !== openSeqBefore
+          || refreshSeq !== externalRefreshSeqRef.current
+          || !activeFileRef.current
+          || !isSamePath(activeFileRef.current, currentPath)
+          || (!forceReload && (
+            Boolean(writeConflictRef.current)
+            || draftContentRef.current !== persistedContentRef.current
+            || pendingSaveRef.current.size > 0
+            || currentWritePromiseRef.current
+          ))
+          || !fileResult?.success
+          || typeof fileResult.content !== 'string'
+        ) {
+          return;
+        }
+        if (forceReload || fileResult.content !== persistedContentRef.current) {
+          syncDraftContent(fileResult.content);
+          syncPersistedContent(fileResult.content);
+        }
+        if (fileResult.updatedAt || fileResult.sha256) {
+          recordPersistedVersion(currentPath, {
+            updatedAt: fileResult.updatedAt,
+            sha256: fileResult.sha256,
+          });
+        }
+        setSaveState('idle');
+        if (forceReload) {
+          clearRendererDirty('journal-library-editor', dirtyOwnerToken);
+        }
+      } catch {
+        // 忽略后台变更刷新时的瞬时错误
+      } finally {
+        if (forceReload) {
+          activeForceReloadCountRef.current = Math.max(0, activeForceReloadCountRef.current - 1);
+        }
+      }
+    },
+    [
+      api,
+      clearActiveSelection,
+      clearSaveTimer,
+      dirtyOwnerToken,
+      recordPersistedVersion,
+      refreshMeta,
+      syncDraftContent,
+      syncPersistedContent,
+      syncTreeState,
+      syncWriteConflict,
+    ],
+  );
+
+  useEffect(() => {
+    return registerExternalForceUndoParticipant(dirtyOwnerToken, {
+      prepareBeforeForceUndo: async () => {
+        forceUndoInProgressRef.current = true;
+        reloadedDuringForceUndoRef.current = false;
+        clearSaveTimer();
+        const inflight = currentWritePromiseRef.current;
+        if (inflight) {
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              inflight.then(() => undefined, () => undefined),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, 4_000);
+              }),
+            ]);
+          } finally {
+            if (timer !== null) {
+              clearTimeout(timer);
+            }
+          }
+        }
+      },
+      finishAfterForceUndo: (succeeded) => {
+        forceUndoInProgressRef.current = false;
+        if (succeeded) {
+          if (!reloadedDuringForceUndoRef.current) {
+            void reconcileFromDisk(true);
+          }
+          return;
+        }
+        const currentPath = activeFileRef.current;
+        const hasUnsavedDraft =
+          pendingSaveRef.current.size > 0
+          || (Boolean(currentPath) && draftContentRef.current !== persistedContentRef.current);
+        if (hasUnsavedDraft) {
+          markRendererDirty('journal-library-editor', '日记库', dirtyOwnerToken);
+          if (currentPath && !writeConflictRef.current && pendingSaveRef.current.size > 0) {
+            clearSaveTimer();
+            saveTimerRef.current = window.setTimeout(() => {
+              void flushPendingSave('debounce');
+            }, SAVE_DEBOUNCE_MS);
+          }
+        }
+      },
+    });
+  }, [clearSaveTimer, dirtyOwnerToken, flushPendingSave, reconcileFromDisk]);
+
   useEffect(() => {
     const handleDbUpdated = (event: Event) => {
       const detail = (event as CustomEvent<{ key?: string; value?: unknown } | undefined>).detail;
@@ -1281,19 +1472,37 @@ export const useJournalLibrary = () => {
         void ensureDayStartHour();
       }
 
+      if (key === 'all') {
+        for (const date of Array.from(confirmedLocalMetaGenByDateRef.current.keys())) {
+          if ((inFlightMetaCountRef.current.get(date) ?? 0) === 0) {
+            confirmedLocalMetaGenByDateRef.current.delete(date);
+          }
+        }
+        const remainingConfirmed: Record<string, JournalMetaEntry> = {};
+        for (const [date, entry] of Object.entries(lastConfirmedMetaByDateRef.current)) {
+          if ((inFlightMetaCountRef.current.get(date) ?? 0) > 0) {
+            remainingConfirmed[date] = entry;
+          }
+        }
+        lastConfirmedMetaByDateRef.current = remainingConfirmed;
+      }
+
       const incomingJournals =
         key === 'journals' && detail?.value && typeof detail.value === 'object' && !Array.isArray(detail.value)
           ? (detail.value as Record<string, DailyJournal>)
           : null;
 
       void (async () => {
+        if (activeForceReloadCountRef.current > 0) {
+          return;
+        }
         try {
           const refreshSeq = ++externalRefreshSeqRef.current;
 
         if (incomingJournals) {
           applyIncomingJournalsMeta(incomingJournals);
         } else {
-          void refreshMeta();
+          void refreshMeta(key === 'all' ? { acceptEarlierTimestamp: true } : undefined);
         }
 
         const nextTree = await syncTreeState();
@@ -1396,64 +1605,8 @@ export const useJournalLibrary = () => {
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
-    const unsubscribeChanged = api.onChanged?.(() => {
-      void (async () => {
-        try {
-          const refreshSeq = ++externalRefreshSeqRef.current;
-          void refreshMeta();
-          const nextTree = await syncTreeState();
-          if (!nextTree || refreshSeq !== externalRefreshSeqRef.current) {
-            return;
-          }
-          const currentPath = activeFileRef.current;
-          const isClean =
-            !writeConflictRef.current
-            && draftContentRef.current === persistedContentRef.current
-            && pendingSaveRef.current.size === 0
-            && !currentWritePromiseRef.current;
-          if (!currentPath || !isClean) return;
-          if (!hasPathInTree(nextTree, currentPath)) {
-            clearActiveSelection();
-            const fallbackToday = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
-            const fallbackPath = getDefaultJournalPath(nextTree, fallbackToday);
-            if (fallbackPath) {
-              await openFileRef.current(fallbackPath);
-            } else {
-              writeLastActiveFile('journals', null);
-            }
-            return;
-          }
-          const openSeqBefore = openRequestIdRef.current;
-          const fileResult = await api.readFile(currentPath);
-          if (
-            openRequestIdRef.current !== openSeqBefore
-            || refreshSeq !== externalRefreshSeqRef.current
-            || writeConflictRef.current
-            || !activeFileRef.current
-            || !isSamePath(activeFileRef.current, currentPath)
-            || draftContentRef.current !== persistedContentRef.current
-            || pendingSaveRef.current.size > 0
-            || currentWritePromiseRef.current
-            || !fileResult?.success
-            || typeof fileResult.content !== 'string'
-          ) {
-            return;
-          }
-          if (fileResult.content !== persistedContentRef.current) {
-            syncDraftContent(fileResult.content);
-            syncPersistedContent(fileResult.content);
-          }
-          if (fileResult.updatedAt || fileResult.sha256) {
-            recordPersistedVersion(currentPath, {
-              updatedAt: fileResult.updatedAt,
-              sha256: fileResult.sha256,
-            });
-          }
-          setSaveState('idle');
-        } catch {
-          // 忽略后台变更刷新时的瞬时错误
-        }
-      })();
+    const unsubscribeChanged = api.onChanged?.((payload?: { forceReload?: boolean }) => {
+      void reconcileFromDisk(Boolean(payload && payload.forceReload));
     });
     const unsubscribeMirrorConflicts = api.onMirrorConflicts?.((conflicts) => {
       if (Array.isArray(conflicts) && conflicts.length > 0) {
@@ -1470,6 +1623,7 @@ export const useJournalLibrary = () => {
     applyIncomingJournalsMeta,
     clearActiveSelection,
     ensureDayStartHour,
+    reconcileFromDisk,
     recordPersistedVersion,
     refreshMeta,
     syncDraftContent,
@@ -1477,6 +1631,22 @@ export const useJournalLibrary = () => {
     syncTreeState,
     syncUnrecognizedConflicts,
   ]);
+
+  useEffect(() => {
+    setIsExternalLeaseLocked(isExternalAgentWriteBlocked());
+    return subscribeExternalAgentLeaseState(() => {
+      setIsExternalLeaseLocked(isExternalAgentWriteBlocked());
+    });
+  }, []);
+
+  useEffect(() => {
+    const wasLocked = prevExternalLeaseLockedRef.current;
+    prevExternalLeaseLockedRef.current = isExternalLeaseLocked;
+    if (!wasLocked || isExternalLeaseLocked) {
+      return;
+    }
+    void reconcileFromDisk(false);
+  }, [isExternalLeaseLocked, reconcileFromDisk]);
 
   const updateJournalMeta = useCallback(
     async (date: string, patch: { mood?: string; starred?: boolean }) => {
@@ -1656,6 +1826,7 @@ export const useJournalLibrary = () => {
   useEffect(() => {
     const pendingSaves = pendingSaveRef.current;
     const metaQueueByDate = metaQueueByDateRef.current;
+    const ownerToken = dirtyOwnerTokenRef.current;
     return () => {
       const hasPendingWork =
         pendingSaves.size > 0
@@ -1673,14 +1844,9 @@ export const useJournalLibrary = () => {
       if (hasPendingWork) {
         trackInflightRendererFlush('journal-library-editor', flushPromise);
       }
-      void flushPromise.then(
-        (flushed) => {
-          if (flushed && pendingSaves.size === 0) {
-            clearRendererDirty('journal-library-editor');
-          }
-        },
-        () => undefined,
-      );
+      void flushPromise.finally(() => {
+        clearRendererDirty('journal-library-editor', ownerToken);
+      });
     };
   }, [clearSaveTimer, flushPendingSave]);
 
@@ -1707,6 +1873,7 @@ export const useJournalLibrary = () => {
     fileContent: draftContent,
     isLoading,
     saveState,
+    isExternalLeaseLocked,
     metaByDate,
     mirrorConflicts,
     lastMirrorConflict,

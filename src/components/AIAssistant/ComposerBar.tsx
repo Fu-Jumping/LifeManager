@@ -69,6 +69,7 @@ export interface ComposerBarProps {
   modelProviderLabel?: string;
   providerPreset?: AIProviderPreset;
   onOpenAISettings?: (presetId?: AIProviderPreset) => void;
+  onOpenExternalAgentHub?: () => void;
   reasoningEffort: AIModelReasoningEffort;
   replyLength?: AIReplyLength;
   toolState: AIAssistantDefaultToolState;
@@ -182,6 +183,7 @@ export const ComposerBar = memo(function ComposerBar({
   modelProviderLabel,
   providerPreset,
   onOpenAISettings,
+  onOpenExternalAgentHub,
   reasoningEffort,
   replyLength = 'detailed',
   toolState,
@@ -1314,6 +1316,7 @@ export const ComposerBar = memo(function ComposerBar({
             providerLabel={modelProviderLabel}
             providerPreset={providerPreset}
             onOpenProviderSettings={onOpenAISettings}
+            onOpenExternalAgentHub={onOpenExternalAgentHub}
             reasoningEffort={reasoningEffort}
             onReasoningEffortChange={onReasoningEffortChange}
             replyLength={replyLength}

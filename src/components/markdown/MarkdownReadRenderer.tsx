@@ -340,6 +340,7 @@ const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
   );
   const needsAuth = Boolean(safe && localFilePath && typeof window !== 'undefined' && window.electronAPI?.authorizeMediaPaths);
   const [authorized, setAuthorized] = useState(!needsAuth);
+  const [externalApproved, setExternalApproved] = useState(false);
 
   useEffect(() => {
     if (!needsAuth) {
@@ -382,6 +383,32 @@ const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
       >
         {alt || '正在加载图片…'}
       </span>
+    );
+  }
+
+  const isExternalHttpImage = /^https?:\/\//i.test(resolvedSrc);
+
+  if (isExternalHttpImage && !isExportMode && !externalApproved) {
+    return (
+      <button
+        type="button"
+        data-md-external-image-gate="true"
+        onClick={() => setExternalApproved(true)}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '4px 10px',
+          borderRadius: 6,
+          border: '1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.16))',
+          background: 'var(--lm-paper-surface-subtle, rgba(27, 28, 26, 0.04))',
+          color: 'var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.78))',
+          fontSize: 12,
+          cursor: 'pointer',
+        }}
+      >
+        {`点击加载外部图片：${alt || '网络图片'}`}
+      </button>
     );
   }
 

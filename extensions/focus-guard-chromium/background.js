@@ -379,7 +379,36 @@ export const createFocusGuardBackground = ({
     }
   };
 
+  const probeBridgeOnPort = async (port) => {
+    const controller = new AbortController();
+    const timer = setTimeoutFn(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetchImpl(`http://127.0.0.1:${port}/v1/focus-lock/ping`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      const bridgeHeader = response.headers?.get?.(BRIDGE_HEADER_NAME) ?? null;
+      const isBridgeHeaderMatch = typeof bridgeHeader === 'string'
+        && bridgeHeader.toLowerCase() === BRIDGE_HEADER_VALUE;
+      if (!response.ok || !isBridgeHeaderMatch) {
+        return false;
+      }
+      const data = await response.json().catch(() => null);
+      return Boolean(data && data.ok === true && data.service === 'lifemanager-focus-lock');
+    } catch {
+      return false;
+    } finally {
+      clearTimeoutFn(timer);
+    }
+  };
+
   const tryHeartbeatOnPort = async (port, token, payload) => {
+    // SEC-02: 发送明文配对码前先用无鉴权探针确认本机端口确实属于青竹桌面端。
+    const verifiedBridge = await probeBridgeOnPort(port);
+    if (!verifiedBridge) {
+      return { kind: 'unreachable' };
+    }
+
     const controller = new AbortController();
     const timer = setTimeoutFn(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {

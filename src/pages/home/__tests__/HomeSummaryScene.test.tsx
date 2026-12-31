@@ -220,7 +220,6 @@ describe('HomeSummaryScene layout', () => {
                 id: 't1',
                 title: '整理周报',
                 color: '#2A8851',
-                tint: 'rgba(42, 136, 81, 0.12)',
                 completed: false,
                 recurring: false,
                 dateLabel: '今天',

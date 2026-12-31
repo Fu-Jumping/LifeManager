@@ -1,9 +1,10 @@
 import * as electron from 'electron';
 import path from 'node:path';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
+import { resolveTrustedDevServerOrigin } from './shared/devServerUrl';
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
-const AUXILIARY_QUERY_KEYS = ['notes-export', 'focusFloating', 'focusLockOverlay'] as const;
+const AUXILIARY_QUERY_KEYS = ['notes-export', 'summary-export', 'focusFloating', 'focusLockOverlay'] as const;
 const EXTERNAL_OPEN_DEDUP_WINDOW_MS = 1000;
 const EXTERNAL_OPEN_BURST_WINDOW_MS = 2000;
 const EXTERNAL_OPEN_MAX_BURST = 5;
@@ -210,15 +211,12 @@ export const resolveDefaultAllowedNavigationTargets = (
       // 忽略无效 origin 配置
     }
   }
-  if (electron.app?.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
-    try {
-      const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
-      if (parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:') {
-        allowedOrigins.add(parsedDev.origin);
-      }
-    } catch {
-      // 忽略无效开发服务器 URL
-    }
+  const trustedDevOrigin = resolveTrustedDevServerOrigin(
+    process.env.VITE_DEV_SERVER_URL,
+    electron.app?.isPackaged === true,
+  );
+  if (trustedDevOrigin) {
+    allowedOrigins.add(trustedDevOrigin);
   }
 
   const defaultFilePaths: string[] = [];

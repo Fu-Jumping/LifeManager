@@ -29,6 +29,7 @@ export interface ModelSelectProps {
   providerLabel?: string;
   providerPreset?: AIProviderPreset;
   onOpenProviderSettings?: (presetId: AIProviderPreset) => void;
+  onOpenExternalAgentHub?: () => void;
   reasoningEffort?: AIModelReasoningEffort;
   onReasoningEffortChange?: (effort: AIModelReasoningEffort) => void;
   replyLength?: AIReplyLength;
@@ -53,6 +54,7 @@ export const ModelSelect = ({
   providerLabel,
   providerPreset,
   onOpenProviderSettings,
+  onOpenExternalAgentHub,
   reasoningEffort,
   onReasoningEffortChange,
   replyLength,
@@ -373,9 +375,25 @@ export const ModelSelect = ({
           )}
           <div className="aiwb-model-menu__list aiwb-scroll">
             {notConfigured ? (
-              <p className="aiwb-model-menu__hint" data-testid="ai-chat-model-not-configured">
-                请先在设置中完成 AI 接入配置（服务商 / 服务地址 / 访问密钥）。
-              </p>
+              <>
+                <p className="aiwb-model-menu__hint" data-testid="ai-chat-model-not-configured">
+                  请先在设置中完成 AI 接入配置（服务商 / 服务地址 / 访问密钥）。
+                </p>
+                {onOpenExternalAgentHub ? (
+                  <button
+                    type="button"
+                    className="aiwb-model-menu__external-btn"
+                    data-testid="ai-chat-model-connect-external"
+                    onClick={() => {
+                      closeMenu(false);
+                      onOpenExternalAgentHub();
+                    }}
+                  >
+                    <FigmaIcon name="external-link" size={12} />
+                    <span>一键连接外部 AI</span>
+                  </button>
+                ) : null}
+              </>
             ) : (
               <>
                 {filteredOptions.length === 0 && (
