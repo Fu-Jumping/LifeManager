@@ -5,6 +5,7 @@ import { message } from 'antd';
 import { CLEAR_HISTORY_COMMAND } from 'lexical';
 import { parseNotesOutline } from '../utils/outline';
 import { isDescendantPath, isExactSamePath } from '../utils/path';
+import { countMarkdownVisibleChars, stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 
 const mdxState = vi.hoisted(() => ({
   setMarkdown: vi.fn(),
@@ -740,5 +741,23 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     expect(onChange).toHaveBeenCalledWith('正文B');
     expect(screen.queryByRole('textbox', { name: '文档属性头 YAML' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('Round 4: outline skips YAML # comments inside valid frontmatter while keeping HR-wrapped headings and markdownPlainText preserves HR-wrapped prose', () => {
+    const withCommentFm = parseNotesOutline('---\n# 笔记元数据\ntitle: 周报\n---\n# 正文标题\n## 小节');
+    expect(withCommentFm.map((item) => [item.level, item.text])).toEqual([
+      [1, '正文标题'],
+      [2, '小节'],
+    ]);
+
+    const withHrHeading = parseNotesOutline('---\n# 第一章\n---\n# 第二章');
+    expect(withHrHeading.map((item) => [item.level, item.text])).toEqual([
+      [1, '第一章'],
+      [1, '第二章'],
+    ]);
+
+    const hrProse = '---\n今天去公园散步了\n---\n晚上看电影';
+    expect(stripMarkdownToPlainText(hrProse)).toBe('今天去公园散步了 晚上看电影');
+    expect(countMarkdownVisibleChars(hrProse)).toBe(13);
   });
 });

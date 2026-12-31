@@ -5,6 +5,7 @@ import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
 import { dedupeSleepRecordsByDate, findWaterRecordForDate } from '../services/wellnessTrends';
+import { resolvePositiveWaterGoal } from '../commands/waterModel';
 import { isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from './syncFilters';
 import { calculateHabitStreak } from './habitSchedule';
 import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
@@ -181,6 +182,14 @@ export function buildDailySummaryExportData(
     ...data.settings?.dailySummary?.sections,
   };
 
+  const rawWaterRecord = findWaterRecordForDate(data.waterRecords, targetDate);
+  const waterRecord = rawWaterRecord
+    ? {
+        ...rawWaterRecord,
+        goal: resolvePositiveWaterGoal(rawWaterRecord.goal, data.settings?.diet?.dailyWaterGoal),
+      }
+    : undefined;
+
   return {
     date: targetDate,
     stats: {
@@ -200,7 +209,7 @@ export function buildDailySummaryExportData(
     sleep: dedupedSleepRecords.find((record) => record.date === targetDate),
     previousSleep: dedupedSleepRecords.find((record) => record.date === previousDate),
     dietRecords: data.dietRecords || [],
-    waterRecord: findWaterRecordForDate(data.waterRecords, targetDate),
+    waterRecord,
     sectionVisibility,
   };
 }

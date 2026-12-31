@@ -1,23 +1,9 @@
+import { isYamlFrontmatterLines } from '../../../utils/markdownPlainText';
+
 export type NotesOutlineItem = {
   level: 1 | 2 | 3 | 4;
   text: string;
   occurrenceIndex?: number;
-};
-
-const isYamlFrontmatterLine = (line: string): boolean => {
-  if (!line.trim()) {
-    return true;
-  }
-  if (/^ {0,3}#{1,6}\s/.test(line)) {
-    return false;
-  }
-  return (
-    /^\s+/.test(line)
-    || /^\s*#/.test(line)
-    || /^[^:\s#][^:]*:(?:\s|$)/.test(line)
-    || /^["'][^"']+["']\s*:/.test(line)
-    || /^-\s*(?:\S.*)?$/.test(line)
-  );
 };
 
 const getContentStartLineIndex = (lines: string[]): number => {
@@ -25,17 +11,10 @@ const getContentStartLineIndex = (lines: string[]): number => {
     return 0;
   }
 
-  let hasNonEmptyContent = false;
   for (let index = 1; index < lines.length; index += 1) {
     const trimmed = lines[index].trim();
     if (trimmed === '---' || trimmed === '...') {
-      return hasNonEmptyContent ? index + 1 : 0;
-    }
-    if (!isYamlFrontmatterLine(lines[index])) {
-      return 0;
-    }
-    if (trimmed.length > 0) {
-      hasNonEmptyContent = true;
+      return isYamlFrontmatterLines(lines.slice(1, index)) ? index + 1 : 0;
     }
   }
 

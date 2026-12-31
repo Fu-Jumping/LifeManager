@@ -12,6 +12,7 @@ import {
   localMediaSourceToFilePath,
   type LocalMediaResolveOptions,
 } from '../../utils/urlUtils';
+import { stripYamlFrontmatter } from '../../utils/markdownPlainText';
 import './notes-export-print.css';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
@@ -82,7 +83,7 @@ const hasPaintedExportContent = (container: HTMLElement | null): boolean => {
 };
 
 const markdownStartsWithH1 = (rawMarkdown: string): boolean => {
-  const withoutFm = rawMarkdown.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '');
+  const withoutFm = stripYamlFrontmatter(rawMarkdown);
   return /^#[ \t]+\S/.test(withoutFm.trimStart());
 };
 

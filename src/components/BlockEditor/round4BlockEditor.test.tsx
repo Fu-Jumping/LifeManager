@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { serializeMarkdown } from '../../utils/markdownUtils';
-import BlockEditor from './BlockEditor';
+import BlockEditor, { resolveBlockIdAtDomBoundary } from './BlockEditor';
 
 describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => {
   it('N-03: serializeMarkdown respects tag-name boundaries, attributes, empty bold, and trailing <br>', () => {
@@ -189,5 +189,69 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
     const lastMd = String(onChange.mock.calls.at(-1)?.[0] ?? '');
     expect(lastMd).toContain('第一行 第二行<img src=x onerror=alert(1)>');
     expect(lastMd.split('\n')).toHaveLength(3);
+  });
+
+  it('Round 4: resolveBlockIdAtBoundary does not select out-of-range blocks at end offset 0, and handleAddImage guards unsafe URLs, value switch races, and batches multi-image insert atomically', async () => {
+    const onChange = vi.fn();
+    const { container, rerender } = render(
+      <BlockEditor value={'第一段\n第二段'} onChange={onChange} />,
+    );
+
+    // 1) Boundary off-by-one: end offset <= 0 and start offset >= childCount must return null instead of clamping onto adjacent blocks
+    const blocksWrap = container.querySelector('.block-editor-content') as HTMLElement;
+    const editables = Array.from(container.querySelectorAll('.block-content-editable'));
+    const firstBlockId = editables[0]?.getAttribute('data-block-id');
+    const lastBlockId = editables[editables.length - 1]?.getAttribute('data-block-id');
+    const lookupBlockId = (node: Node | null) => {
+      const el = node && (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement);
+      return el?.closest?.('[data-block-id]')?.getAttribute('data-block-id') ?? null;
+    };
+    expect(resolveBlockIdAtDomBoundary(blocksWrap, 0, 'end', lookupBlockId)).toBeNull();
+    expect(resolveBlockIdAtDomBoundary(blocksWrap, blocksWrap.childNodes.length, 'start', lookupBlockId)).toBeNull();
+    expect(resolveBlockIdAtDomBoundary(blocksWrap, 0, 'start', lookupBlockId)).toBe(firstBlockId);
+    expect(resolveBlockIdAtDomBoundary(blocksWrap, blocksWrap.childNodes.length, 'end', lookupBlockId)).toBe(lastBlockId);
+
+    // 2) Browser prompt fallback must reject unsafe javascript: image URL
+    const originalElectronApi = (window as unknown as { electronAPI?: unknown }).electronAPI;
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue('javascript:alert(1)');
+    try {
+      delete (window as unknown as { electronAPI?: unknown }).electronAPI;
+      const imgBtn = screen.getByRole('button', { name: /插入图片|图片/i });
+      fireEvent.click(imgBtn);
+      await Promise.resolve();
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      promptSpy.mockRestore();
+      (window as unknown as { electronAPI?: unknown }).electronAPI = originalElectronApi;
+    }
+
+    // 3) Async selectMedia resolving after external value switched (e.g. date switch) must NOT corrupt the new record
+    let resolveMedia: ((val: { canceled: boolean; filePaths: string[] }) => void) | null = null;
+    (window as unknown as { electronAPI?: { selectMedia?: () => Promise<{ canceled: boolean; filePaths: string[] }> } }).electronAPI = {
+      selectMedia: () => new Promise((resolve) => {
+        resolveMedia = resolve;
+      }),
+    };
+    try {
+      const imgBtn = screen.getByRole('button', { name: /插入图片|图片/i });
+      fireEvent.click(imgBtn);
+      rerender(<BlockEditor value="另一天的日记" onChange={onChange} />);
+      resolveMedia?.({ canceled: false, filePaths: ['C:\\notes\\pic1.png', 'C:\\notes\\pic2.png'] });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(onChange).not.toHaveBeenCalled();
+
+      // 4) Multi-image insert on the active record emits a single atomic onChange (single history entry)
+      fireEvent.click(imgBtn);
+      resolveMedia?.({ canceled: false, filePaths: ['C:\\notes\\a.png', 'C:\\notes\\b.png'] });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const emitted = String(onChange.mock.calls[0]?.[0] ?? '');
+      expect(emitted).toContain('lifemanager-file://C/notes/a.png');
+      expect(emitted).toContain('lifemanager-file://C/notes/b.png');
+    } finally {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = originalElectronApi;
+    }
   });
 });

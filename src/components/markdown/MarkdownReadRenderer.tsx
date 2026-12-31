@@ -189,11 +189,16 @@ const renderKatexMathInContainer = (root: HTMLElement): void => {
       const start = match.index;
       if (full.startsWith('$$') && full.endsWith('$$')) {
         const expr = full.slice(2, -2).trim();
-        if (expr) {
+        if (expr && !isEscapedByPrecedingBackslashes(raw, start)) {
           hasMatch = true;
           if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
           frag.appendChild(renderKatexIntoSpan(expr, true));
           lastIndex = start + full.length;
+        } else if (isEscapedByPrecedingBackslashes(raw, start)) {
+          MATH_TOKEN_RE.lastIndex = start + 1;
+        } else {
+          // 空块 `$$   $$` 后若紧跟合法公式 `$$x+1$$`，从末尾 `$$` 起继续扫描
+          MATH_TOKEN_RE.lastIndex = Math.max(start + 2, start + full.length - 2);
         }
       } else {
         const inner = match[2] ?? '';
@@ -412,8 +417,8 @@ const renderSafeInlineNodes = (
   while (i < text.length) {
     const ch = text[i]!;
 
-    // 反斜杠转义标点
-    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!<>~|]/.test(text[i + 1]!)) {
+    // 反斜杠转义标点（包含 `$`，确保降级视图中 `\$x+1$` 渲染为字面量而非 KaTeX 公式）
+    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!<>~|$]/.test(text[i + 1]!)) {
       plainBuffer += text[i + 1]!;
       i += 2;
       continue;

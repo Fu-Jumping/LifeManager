@@ -1198,4 +1198,49 @@ describe('WaterTracker（原型水面板）', () => {
       consoleErrorSpy.mockRestore();
     }
   });
+
+  it('Round 4: differentiates WaterDailyLimitExceededError, increase failure, and decrease failure toast copy in setCupAmount', async () => {
+    const targetDate = dateFor(32);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [
+        waterRecord(targetDate, {
+          amount: 400,
+          goal: 2000,
+          intakes: [intake({ intakeId: 'base-400', amount: 400 })],
+        }),
+      ],
+    });
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      renderTracker(targetDate);
+      await waitForHydrated();
+
+      const cups = screen.getByTestId('water-cups').querySelectorAll('button.water-cup');
+
+      // 1) WaterDailyLimitExceededError when increasing via cup click shows explicit limit message
+      setDailyWaterAmountMock.mockRejectedValueOnce(new WaterDailyLimitExceededError(20_000));
+      fireEvent.click(cups[4]); // 1000 mL > 400 mL
+      await waitFor(() => {
+        expect(screen.getByTestId('health-toast').textContent).toContain('单日饮水量不能超过 20000 mL');
+      });
+
+      // 2) Generic failure on increase shows 更新饮水量失败 (not 撤回失败)
+      setDailyWaterAmountMock.mockRejectedValueOnce(new Error('disk full'));
+      fireEvent.click(cups[4]); // 1000 mL > 400 mL
+      await waitFor(() => {
+        expect(screen.getByTestId('health-toast').textContent).toContain('更新饮水量失败');
+      });
+
+      // 3) Generic failure on decrease shows 撤回失败
+      setDailyWaterAmountMock.mockRejectedValueOnce(new Error('disk full'));
+      fireEvent.click(cups[0]); // 200 mL < 400 mL
+      await waitFor(() => {
+        expect(screen.getByTestId('health-toast').textContent).toContain('撤回失败');
+      });
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
 });

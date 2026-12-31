@@ -29,9 +29,46 @@ export const decodeCommonHtmlEntities = (input: string): string => (
   })
 );
 
-const stripFrontmatter = (input: string): string => (
-  input.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+const YAML_FRONTMATTER_BLOCK_RE = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+
+export const isYamlFrontmatterKeyLine = (line: string): boolean => (
+  /^[^:\s#][^:]*:(?:\s|$)/.test(line)
+  || /^["'][^"']+["']\s*:/.test(line)
 );
+
+export const isYamlFrontmatterCandidateLine = (line: string): boolean => {
+  if (!line.trim()) {
+    return true;
+  }
+  if (/^ {0,3}#{2,6}\s/.test(line)) {
+    return false;
+  }
+  return (
+    /^\s+/.test(line)
+    || /^\s*#/.test(line)
+    || isYamlFrontmatterKeyLine(line)
+    || /^-\s*(?:\S.*)?$/.test(line)
+  );
+};
+
+export const isYamlFrontmatterLines = (lines: string[]): boolean => (
+  lines.length > 0
+  && lines.some((line) => isYamlFrontmatterKeyLine(line))
+  && lines.every((line) => isYamlFrontmatterCandidateLine(line))
+);
+
+export const stripYamlFrontmatter = (input: string): string => {
+  const source = String(input ?? '');
+  const match = YAML_FRONTMATTER_BLOCK_RE.exec(source);
+  if (!match) return source;
+  const yamlContent = match[1] ?? '';
+  if (!yamlContent.trim()) return source;
+  const lines = yamlContent.split(/\r?\n/);
+  if (!isYamlFrontmatterLines(lines)) return source;
+  return source.slice(match[0].length);
+};
+
+const stripFrontmatter = (input: string): string => stripYamlFrontmatter(input);
 
 const stripInlineMarkdownSyntax = (input: string): string => {
   let text = input;

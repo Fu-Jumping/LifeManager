@@ -1541,4 +1541,25 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     // Because 2026-06-21 has net 0 progress, streak starts from 2026-06-20 -> 2 consecutive days (06-20, 06-19), NOT 3
     expect(model.heatRecentStreakDays).toBe(2);
   });
+
+  it('Round 4: trims focus tag whitespace to match DailySummaryExport (merging padded tags and mapping blank tags to 无标签)', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        focusLogs: [
+          { id: 'f1', date: '2026-06-18', startTime: '09:00', endTime: '09:30', duration: 30, tag: '  工作  ', createdAt: '', updatedAt: '' },
+          { id: 'f2', date: '2026-06-18', startTime: '10:00', endTime: '10:20', duration: 20, tag: '工作', createdAt: '', updatedAt: '' },
+          { id: 'f3', date: '2026-06-18', startTime: '11:00', endTime: '11:15', duration: 15, tag: '   ', createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today,
+    });
+
+    expect(model.focusTagDistribution).toEqual([
+      { name: '工作', value: 50 },
+      { name: '无标签', value: 15 },
+    ]);
+  });
 });

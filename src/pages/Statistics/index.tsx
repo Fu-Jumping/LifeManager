@@ -31,6 +31,7 @@ import {
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
 import { isHabitDueOnDate } from '../../utils/habitSchedule';
+import { diffCalendarDaysUtc } from '../../utils/logicalDate';
 import {
   computeTaskCompletionStats,
   sumSafeNonNegative,
@@ -583,9 +584,10 @@ const HiddenExportArea: React.FC<{
         ))
       : [];
     const focusTime = sumSafePositive(logs.map((cur) => cur.duration));
+    const elapsedDiff = hasElapsedDates ? diffCalendarDaysUtc(startStr, effectiveEndStr) : null;
     const elapsedDaysCount = !hasElapsedDates
       ? 0
-      : dayjs(effectiveEndStr).startOf('day').diff(rangeStart.startOf('day'), 'day') + 1;
+      : Math.max(1, (elapsedDiff ?? dayjs(effectiveEndStr).startOf('day').diff(rangeStart.startOf('day'), 'day')) + 1);
     const avgFocus = elapsedDaysCount > 0 ? Math.round(focusTime / elapsedDaysCount) : 0;
     const taskSummary = buildNonProjectTaskRangeSummary(data, {
       startDate: startStr,
@@ -782,7 +784,7 @@ const HiddenExportArea: React.FC<{
 
     const tagMap: Record<string, number> = {};
     logs.forEach((log) => {
-      const tag = log.tag || '无标签';
+      const tag = log.tag?.trim() || '无标签';
       tagMap[tag] = (tagMap[tag] || 0) + toSafePositiveNumber(log.duration);
     });
     const tagDistribution = Object.entries(tagMap)

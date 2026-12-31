@@ -548,4 +548,36 @@ describe('homeModel', () => {
     expect(isHabitDueOnDate(midWeekHabit, '2026-05-05', 0, { respectCreatedAt: true, hasRecord: true })).toBe(true);
     expect(isHabitDueOnDate(midWeekHabit, '2026-05-06', 0, { respectCreatedAt: true, hasRecord: false })).toBe(true);
   });
+
+  it('Round 4: ignores zero-duration focus logs for hasRecords and yesterdayHasRecords parity with Statistics', () => {
+    const data = buildHomeV1FixtureDb();
+    data.focusLogs = [
+      {
+        id: 'f-zero-today',
+        date: '2026-06-18',
+        startTime: '09:00',
+        endTime: '09:00',
+        duration: 0,
+        tag: '空记录',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'f-zero-yesterday',
+        date: '2026-06-17',
+        startTime: '09:00',
+        endTime: '09:00',
+        duration: 0,
+        tag: '空记录',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    const model = buildHomeSummaryModel(data, '2026-06-18');
+    expect(model.focus.totalMinutes).toBe(0);
+    expect(model.focus.hasRecords).toBe(false);
+    expect(model.focus.yesterdayHasRecords).toBe(false);
+    expect(model.focus.yesterdayDeltaMinutes).toBeNull();
+  });
 });

@@ -190,7 +190,15 @@ const EditableTableCell: React.FC<EditableTableCellProps> = ({
       onCommitCell(next);
     },
     onInput: (e: React.FormEvent<HTMLTableCellElement>) => {
-      if (readOnly || composingRef.current) return;
+      const nativeEvent = e.nativeEvent as InputEvent | undefined;
+      if (
+        readOnly
+        || composingRef.current
+        || nativeEvent?.isComposing
+        || nativeEvent?.inputType === 'insertCompositionText'
+      ) {
+        return;
+      }
       const raw = e.currentTarget.textContent ?? '';
       const next = sanitizeTableCellText(raw);
       if (raw !== next) {
@@ -213,7 +221,12 @@ const EditableTableCell: React.FC<EditableTableCellProps> = ({
       const el = cellRef.current;
       if (!el) return;
       const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+      if (
+        sel
+        && sel.rangeCount > 0
+        && el.contains(sel.getRangeAt(0).startContainer)
+        && el.contains(sel.getRangeAt(0).endContainer)
+      ) {
         const range = sel.getRangeAt(0);
         range.deleteContents();
         const textNode = document.createTextNode(plain);
@@ -616,7 +629,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
         const el = contentRef.current;
         if (!selection || !el || selection.rangeCount === 0) return;
         const range = selection.getRangeAt(0);
-        if (!el.contains(range.startContainer)) return;
+        if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
         range.deleteContents();
         const nl = document.createTextNode('\n');
         range.insertNode(nl);
@@ -633,7 +646,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
         const el = contentRef.current;
         if (!selection || !el || selection.rangeCount === 0) return;
         const range = selection.getRangeAt(0);
-        if (!el.contains(range.startContainer)) return;
+        if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
         range.deleteContents();
         const spaces = document.createTextNode('  ');
         range.insertNode(spaces);
@@ -1065,7 +1078,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
               const sel = window.getSelection();
               if (!el || !sel || sel.rangeCount === 0) return;
               const range = sel.getRangeAt(0);
-              if (!el.contains(range.startContainer)) return;
+              if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
               range.deleteContents();
               const textNode = document.createTextNode(normalized);
               range.insertNode(textNode);

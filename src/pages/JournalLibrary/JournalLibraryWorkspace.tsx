@@ -193,6 +193,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     reveal,
   } = useJournalLibrary();
 
+  const activeFileRef = useRef<string | null>(activeFile);
+  activeFileRef.current = activeFile;
+  const fileContentRef = useRef<string>(fileContent);
+  fileContentRef.current = fileContent;
+
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -682,11 +687,21 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       )
         ? chosenTemplate.content
         : await resolveTemplateForDate(chosenTemplate.content, targetDate);
-      if (targetContent.trim().length === 0) {
-        executeApplyJournalTemplate(targetFile, targetContent, resolvedContent, 'replace');
+
+      // 异步读取模板变量期间若用户已切换日记，放弃本次套用；若仍在当前日记，读取最新草稿避免静默覆盖新输入。
+      const latestActiveFile = activeFileRef.current;
+      if (latestActiveFile && !isSamePath(latestActiveFile, targetFile)) {
         return;
       }
-      if (targetContent === resolvedContent) {
+      const latestContent = latestActiveFile && isSamePath(latestActiveFile, targetFile)
+        ? fileContentRef.current
+        : targetContent;
+
+      if (latestContent.trim().length === 0) {
+        executeApplyJournalTemplate(targetFile, latestContent, resolvedContent, 'replace');
+        return;
+      }
+      if (latestContent === resolvedContent) {
         messageApi.info('当前内容已与模板一致');
         return;
       }
@@ -696,7 +711,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         targetDate,
         templateName: chosenTemplate.name,
         resolvedContent,
-        existingContent: targetContent,
+        existingContent: latestContent,
       });
     },
     [executeApplyJournalTemplate, messageApi, resolveTemplateForDate, resolvedTodayDate, templateStore],

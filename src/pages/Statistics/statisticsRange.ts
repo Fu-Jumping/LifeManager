@@ -1,15 +1,20 @@
 import dayjs from 'dayjs';
 import type { StatisticsRangeType } from '../Statistics/exportLogic';
 import { resolveWeekBounds } from '../Statistics/exportLogic';
-import { resolveLogicalDate } from '../../utils/logicalDate';
+import { diffCalendarDaysUtc, resolveLogicalDate } from '../../utils/logicalDate';
 
 export type StatisticsDateRange = [dayjs.Dayjs, dayjs.Dayjs];
 
 export const MAX_CUSTOM_RANGE_DAYS = 366;
 export const MAX_ENUMERATED_RANGE_DAYS = 400;
 
-export const resolveRangeDaysCount = (dateRange: StatisticsDateRange): number =>
-  Math.max(1, dateRange[1].startOf('day').diff(dateRange[0].startOf('day'), 'day') + 1);
+export const resolveRangeDaysCount = (dateRange: StatisticsDateRange): number => {
+  const diff = diffCalendarDaysUtc(dateRange[0].format('YYYY-MM-DD'), dateRange[1].format('YYYY-MM-DD'));
+  if (diff !== null) {
+    return Math.max(1, diff + 1);
+  }
+  return Math.max(1, dateRange[1].startOf('day').diff(dateRange[0].startOf('day'), 'day') + 1);
+};
 
 export const isCustomRangeDateDisabled = (
   current: dayjs.Dayjs,
@@ -17,7 +22,11 @@ export const isCustomRangeDateDisabled = (
   maxDays = MAX_CUSTOM_RANGE_DAYS,
 ): boolean => {
   if (!from) return false;
-  return Math.abs(current.startOf('day').diff(from.startOf('day'), 'day')) >= maxDays;
+  const diff = diffCalendarDaysUtc(from.format('YYYY-MM-DD'), current.format('YYYY-MM-DD'));
+  const dayDistance = diff !== null
+    ? Math.abs(diff)
+    : Math.abs(current.startOf('day').diff(from.startOf('day'), 'day'));
+  return dayDistance >= maxDays;
 };
 
 export const toDateRangeTuple = (range: { start: dayjs.Dayjs; end: dayjs.Dayjs }): StatisticsDateRange => [

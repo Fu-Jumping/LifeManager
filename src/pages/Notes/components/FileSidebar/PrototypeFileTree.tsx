@@ -356,14 +356,15 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     const nextPath = joinPath(getDirname(path), targetName);
     const commitResult = runPathOp([path, nextPath], () => onRenameCommit?.(path, nextName));
     if (commitResult === false) return;
-    if (!isDirectory) return;
     if (commitResult && typeof (commitResult as Promise<unknown>).then === 'function') {
-      void (commitResult as Promise<boolean | void>).then((resolved) => {
-        if (resolved !== false) {
-          setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
-        }
-      });
-    } else {
+      void (commitResult as Promise<boolean | void>)
+        .then((resolved) => {
+          if (isDirectory && resolved !== false) {
+            setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
+          }
+        })
+        .catch(() => undefined);
+    } else if (isDirectory) {
       setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
     }
   };
@@ -637,14 +638,15 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     const isDirectory = Boolean(node && !node.isLeaf);
     const moveResult = runPathOp([source, nextPath], () => onMove(source, nextPath));
     if (moveResult === false) return;
-    if (!isDirectory) return;
     if (moveResult && typeof (moveResult as Promise<unknown>).then === 'function') {
-      void (moveResult as Promise<boolean | void>).then((resolved) => {
-        if (resolved !== false) {
-          setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
-        }
-      });
-    } else {
+      void (moveResult as Promise<boolean | void>)
+        .then((resolved) => {
+          if (isDirectory && resolved !== false) {
+            setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
+          }
+        })
+        .catch(() => undefined);
+    } else if (isDirectory) {
       setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
     }
   };

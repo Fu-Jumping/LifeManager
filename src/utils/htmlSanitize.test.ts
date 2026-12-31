@@ -760,5 +760,40 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
         expect(typeof result).toBe('string');
       }
     });
+
+    it('Round 4: blocks inline-code-in-link-label XSS bypasses and escaped-bracket reference definitions while preserving code spans in linear time', () => {
+      // Inline code inside link or image label must NOT split link sanitization
+      expect(sanitizeMarkdownHtml('[`click`](javascript:alert(1))')).toBe('`click`');
+      expect(sanitizeMarkdownHtml('![`alt`](javascript:alert(1))')).toBe('`alt`');
+      expect(sanitizeMarkdownHtml('[a `]` b](javascript:alert(1))')).toBe('a `]` b');
+      expect(sanitizeMarkdownHtml('[text `code`](data:text/html,<script>alert(1)</script>)')).toBe('text `code`');
+      expect(sanitizeMarkdownHtml('[`<script>alert(1)</script>`](javascript:alert(1))')).toBe('`<script>alert(1)</script>`');
+      expect(sanitizeMarkdownHtml('[<img src=x onerror=alert(1)>](javascript:alert(1))')).toBe('');
+
+      // Links wrapped completely inside inline code or fenced blocks stay untouched, and safe links with code labels remain intact
+      expect(sanitizeMarkdownHtml('`[click](javascript:alert(1))`')).toBe('`[click](javascript:alert(1))`');
+      expect(sanitizeMarkdownHtml('`<javascript:alert(1)>`')).toBe('`<javascript:alert(1)>`');
+      expect(sanitizeMarkdownHtml('[`safe`](https://example.com)')).toBe('[`safe`](https://example.com)');
+      expect(sanitizeMarkdownHtml('```md\n[`click`](javascript:alert(1))\n```')).toBe(
+        '```md\n[`click`](javascript:alert(1))\n```',
+      );
+
+      // Reference-link definitions containing escaped closing brackets `\]`
+      expect(sanitizeMarkdownHtml('[a\\]b]: javascript:alert(1)')).toBe('[a\\]b]: #');
+      expect(sanitizeMarkdownHtml('[a\\]b]: <javascript\\:alert( 1 )>')).toBe('[a\\]b]: #');
+      expect(sanitizeMarkdownHtml('[a\\]b]: <javascript:alert( 1 )>')).not.toMatch(/javascript/i);
+
+      // Linear-time guard on inline-code + link/ref-link adversarial inputs
+      for (const payload of [
+        `${'[`a`]('.repeat(10_000)})`,
+        `${'[a\\]b]: https://example.com\n'.repeat(5_000)}`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+    });
   });
 });

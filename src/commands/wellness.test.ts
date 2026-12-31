@@ -856,4 +856,87 @@ describe('wellness commands', () => {
     expect(store.find((r) => r.id === 'sleep-dup-old')?.deletedAt).toBe('2026-05-20T09:00:00.000Z');
     expect(store.find((r) => r.id === 'sleep-other-day')?.deletedAt).toBeUndefined();
   });
+
+  it('Round 4: softDeleteSleepRecord on an already-deleted record does not wipe an active same-date record, and batch/CSV saves retire shadowed duplicates', async () => {
+    const alreadyDeleted = createSleepRecord({
+      id: 'sleep-tombstone',
+      date: '2026-06-01',
+      bedTime: '23:30',
+      wakeTime: '06:30',
+      duration: 420,
+      deletedAt: '2026-06-01T07:00:00.000Z',
+      updatedAt: '2026-06-01T07:00:00.000Z',
+    });
+    const liveActive = createSleepRecord({
+      id: 'sleep-live',
+      date: '2026-06-01',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      deletedAt: null,
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    });
+    let store: SleepRecord[] = [alreadyDeleted, liveActive];
+    const writeSleepRecords = vi.fn(async (records: SleepRecord[]) => {
+      store = records;
+      return records;
+    });
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => store,
+        writeSleepRecords,
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    // 1) Calling softDeleteSleepRecord on an already soft-deleted ID must be a no-op and keep liveActive intact
+    const staleDelete = await commands.softDeleteSleepRecord('sleep-tombstone', '2026-06-01T09:00:00.000Z');
+    expect(staleDelete.changed).toBe(false);
+    expect(writeSleepRecords).not.toHaveBeenCalled();
+    expect(store.find((r) => r.id === 'sleep-live')?.deletedAt).toBeNull();
+
+    // 2) saveSleepRecordsBatch retires shadowed same-date active duplicates
+    const dupA = createSleepRecord({ id: 'batch-dup-a', date: '2026-06-02', updatedAt: '2026-06-02T07:00:00.000Z' });
+    const dupB = createSleepRecord({ id: 'batch-dup-b', date: '2026-06-02', updatedAt: '2026-06-02T08:00:00.000Z' });
+    store = [dupA, dupB];
+    await commands.saveSleepRecordsBatch(
+      [{ ...dupB, quality: 5 }],
+      '2026-06-02T09:00:00.000Z',
+    );
+    expect(store.find((r) => r.id === 'batch-dup-b')?.deletedAt ?? null).toBeNull();
+    expect(store.find((r) => r.id === 'batch-dup-a')?.deletedAt).toBe('2026-06-02T09:00:00.000Z');
+
+    // 3) importSleepCsvBatch retires shadowed same-date active duplicates on updated dates
+    const csvDupOld = createSleepRecord({
+      id: 'csv-dup-old',
+      date: '2026-06-03',
+      source: 'import-huawei',
+      bedTime: '23:40',
+      wakeTime: '06:40',
+      duration: 420,
+      updatedAt: '2026-06-03T07:00:00.000Z',
+    });
+    const csvDupNew = createSleepRecord({
+      id: 'csv-dup-new',
+      date: '2026-06-03',
+      source: 'import-huawei',
+      bedTime: '23:20',
+      wakeTime: '06:50',
+      duration: 450,
+      updatedAt: '2026-06-03T08:00:00.000Z',
+    });
+    store = [csvDupOld, csvDupNew];
+    await commands.importSleepCsvBatch(
+      [{ date: '2026-06-03', bedTime: '23:00', wakeTime: '07:00', source: 'import-huawei' }],
+      '2026-06-03T10:00:00.000Z',
+    );
+    const activeOnJun3 = store.filter((r) => r.date === '2026-06-03' && !r.deletedAt);
+    expect(activeOnJun3).toHaveLength(1);
+    expect(activeOnJun3[0].bedTime).toBe('23:00');
+  });
 });

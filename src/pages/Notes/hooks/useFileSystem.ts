@@ -1310,21 +1310,26 @@ export const useFileSystem = () => {
       const flushed = await flushPendingSave('save');
       if (!flushed) return { success: false };
 
-      const res = await api.undoDelete(undoToken);
-      if (!res.success) {
-        message.error(toAppUserFriendlyError(res.error, '撤销删除失败'));
+      try {
+        const res = await api.undoDelete(undoToken);
+        if (!res.success) {
+          message.error(toAppUserFriendlyError(res.error, '撤销删除失败'));
+          return { success: false };
+        }
+
+        await loadTreeNodes();
+        if (res.restoredPath && res.restoredPath.toLowerCase().endsWith('.md')) {
+          await openFile(res.restoredPath, false);
+        }
+        return {
+          success: true,
+          restoredPath: res.restoredPath,
+          restoredCount: res.restoredCount,
+        };
+      } catch (error) {
+        message.error(toAppUserFriendlyError(error, '撤销删除失败'));
         return { success: false };
       }
-
-      await loadTreeNodes();
-      if (res.restoredPath && res.restoredPath.toLowerCase().endsWith('.md')) {
-        await openFile(res.restoredPath, false);
-      }
-      return {
-        success: true,
-        restoredPath: res.restoredPath,
-        restoredCount: res.restoredCount,
-      };
     },
     [api, flushPendingSave, loadTreeNodes, openFile],
   );

@@ -30,6 +30,7 @@ import { isHabitDueOnDate } from '../utils/habitSchedule';
 import { toLogicalDayMinutes } from '../utils/logicalDate';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import { sumSafePositive, toSafeFiniteNonNegative, toSafePositiveNumber } from '../utils/numberSanitize';
+import { resolvePositiveWaterGoal } from '../commands/waterModel';
 import { ExportDurationValue, ExportPosterFooter, ExportPosterShell } from './summary-export/ExportPosterShell';
 import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
 import {
@@ -506,13 +507,13 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderDietBand = () => {
     if (!visibleSections.diet) return null;
-    const safeWaterGoal = toSafePositiveNumber(waterRecord?.goal);
+    const hasWater = Boolean(waterRecord);
+    const safeWaterGoal = hasWater ? resolvePositiveWaterGoal(waterRecord?.goal) : 0;
     const safeWaterAmount = toSafeFiniteNonNegative(waterRecord?.amount);
-    const hasWater = Boolean(waterRecord && safeWaterGoal > 0);
-    const waterPct = hasWater
+    const waterPct = hasWater && safeWaterGoal > 0
       ? Math.round((safeWaterAmount / safeWaterGoal) * 100)
       : 0;
-    const filledCups = hasWater
+    const filledCups = hasWater && safeWaterGoal > 0
       ? Math.min(10, Math.max(0, Math.round((safeWaterAmount / safeWaterGoal) * 10)))
       : 0;
     const isTwoCol = todayMeals.length === 4;

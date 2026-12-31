@@ -2306,8 +2306,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const journalText = data.journals[previewDate]?.lifeLog ?? '';
     const plainJournal = stripMarkdownToPlainText(journalText);
     const journalChars = countMarkdownVisibleChars(journalText);
-    const journalSnippet = plainJournal.length > 140
-      ? `${Array.from(plainJournal).slice(0, 140).join('')}…`
+    const plainJournalChars = Array.from(plainJournal);
+    const journalSnippet = plainJournalChars.length > 140
+      ? `${plainJournalChars.slice(0, 140).join('')}…`
       : plainJournal;
     return {
       date: previewDate,

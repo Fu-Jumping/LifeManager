@@ -761,5 +761,51 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       expect(hrContainer.textContent).not.toContain('属性头格式异常');
       expect(hrContainer.textContent).not.toContain('文档属性');
     });
+
+    it('Round 4: preserves YAML frontmatter containing # comments, guards escaped display/fallback math, and keeps HR-wrapped prose in NotesExportApp header check', async () => {
+      // 1) Valid YAML frontmatter with a `# comment` line must still be parsed as frontmatter
+      mockControl.mode = 'normal';
+      const { container: fmContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'---\n# 笔记元数据\ntitle: 周报\n---\n正文段落'}
+          variant="app"
+        />,
+      );
+      expect(fmContainer.textContent).toContain('文档属性');
+      expect(fmContainer.textContent).toContain('周报');
+      expect(fmContainer.textContent).not.toContain('---');
+
+      // 2) Escaped `\$$x$$` must not render as display math, while empty `$$  $$x+1$$` still renders `$$x+1$$`
+      const { container: mathContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'\\$$notDisplay$$ 与 $$  $$x+1$$'}
+          variant="app"
+        />,
+      );
+      const displayNodes = mathContainer.querySelectorAll('.lm-katex-block[data-katex-rendered="true"]');
+      expect(displayNodes.length).toBe(1);
+      expect(mathContainer.textContent).toContain('notDisplay');
+
+      // 3) Fallback mode escapes `\$` so `\$x+1$` stays literal instead of rendering KaTeX
+      mockControl.mode = 'error-on-render';
+      const { container: fbMathContainer } = render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n字面量 \\$x+1$ 与真公式 $y+2$'}
+          variant="app"
+        />,
+      );
+      expect(fbMathContainer.querySelectorAll('.lm-katex-inline[data-katex-rendered="true"]').length).toBe(1);
+      expect(fbMathContainer.textContent).toContain('$x+1$');
+
+      // 4) NotesExportApp must NOT treat HR-wrapped prose as frontmatter (keeps filename H1 header)
+      mockControl.mode = 'normal';
+      window.history.pushState({}, '', '/?notes-export=1&filePath=C%3A%5Cnotes%5Cdiary.md');
+      notesReadFileMock.mockResolvedValue({
+        success: true,
+        content: '---\n今天去公园散步了\n---\n# 第二部分',
+      });
+      render(<NotesExportApp />);
+      expect(await screen.findByRole('heading', { level: 1, name: 'diary' })).toBeInTheDocument();
+    });
   });
 });

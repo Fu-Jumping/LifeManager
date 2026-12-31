@@ -673,7 +673,7 @@ export const buildFocusTagDistribution = (logs: FocusLog[]): DistributionPoint[]
   buildWeightedDistribution(
     logs
       .filter((log) => isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0)
-      .map((log) => ({ name: log.tag || '无标签', value: toSafePositiveNumber(log.duration) })),
+      .map((log) => ({ name: log.tag?.trim() || '无标签', value: toSafePositiveNumber(log.duration) })),
   );
 
 export const accumulateFocusMinutesWithMeta = (
@@ -823,7 +823,8 @@ const shiftRangeForCompare = (
   if (today) {
     const todayDay = today.startOf('day');
     if (!todayDay.isBefore(normStart, 'day') && todayDay.isBefore(normEnd, 'day')) {
-      const elapsedDays = todayDay.diff(normStart, 'day') + 1;
+      const diff = diffCalendarDaysUtc(normStart.format('YYYY-MM-DD'), todayDay.format('YYYY-MM-DD'));
+      const elapsedDays = Math.max(1, (diff ?? todayDay.diff(normStart, 'day')) + 1);
       const candidateEnd = prevStart.add(elapsedDays - 1, 'day');
       const alignedEnd = candidateEnd.isBefore(fullPrevEnd, 'day') ? candidateEnd : fullPrevEnd;
       return [prevStart, alignedEnd];

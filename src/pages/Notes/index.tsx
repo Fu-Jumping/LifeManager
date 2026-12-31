@@ -1295,6 +1295,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           showNotesToast('已撤销删除');
         }
       }
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '撤销删除失败'));
     } finally {
       isUndoingDeleteRef.current = false;
     }
@@ -1326,6 +1328,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     return { finalPath: currentPath, expandedPaths };
   };
 
+  const hasOverlappingPendingPath = (candidates: string[]): boolean => {
+    for (const activePath of pendingPathOpsRef.current) {
+      if (candidates.some((item) => isSamePath(item, activePath) || isDescendantPath(item, activePath) || isDescendantPath(activePath, item))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const handleCreateFolderInline = async () => {
     if (inlineFolderCreatingRef.current) {
       return;
@@ -1340,7 +1351,17 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.warning(parsed.error);
       return;
     }
+    const plannedDirPaths: string[] = [];
+    let cursorPath = rootPath;
+    for (const segment of parsed.segments) {
+      cursorPath = joinPath(cursorPath, segment);
+      plannedDirPaths.push(cursorPath);
+    }
+    if (hasOverlappingPendingPath(plannedDirPaths)) {
+      return;
+    }
     inlineFolderCreatingRef.current = true;
+    plannedDirPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     try {
       const displayLabel = parsed.segments.join('/');
       const created = await createNestedDirectories(rootPath, parsed.segments);
@@ -1354,6 +1375,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     } catch (error) {
       messageApi.error(toAppUserFriendlyError(error, '新建文件夹失败'));
     } finally {
+      plannedDirPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
       inlineFolderCreatingRef.current = false;
     }
   };
@@ -1369,25 +1391,44 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return false;
     }
     const dirSegments = type === 'directory' ? parsed.segments : parsed.segments.slice(0, -1);
-    const parentResult = dirSegments.length > 0
-      ? await createNestedDirectories(folderPath, dirSegments)
-      : { finalPath: folderPath, expandedPaths: [folderPath] };
-    if (!parentResult) return false;
-
-    if (type === 'directory') {
-      setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
-      await loadTree();
-      messageApi.success(`已新建文件夹「${parsed.segments.join('/')}」`);
-      return true;
+    const lockPaths: string[] = [];
+    let plannedPath = folderPath;
+    for (const seg of dirSegments) {
+      plannedPath = joinPath(plannedPath, seg);
+      lockPaths.push(plannedPath);
     }
+    const plannedFilePath = type === 'file'
+      ? joinPath(plannedPath, normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]))
+      : null;
+    if (plannedFilePath) {
+      lockPaths.push(plannedFilePath);
+    }
+    if (lockPaths.length > 0 && hasOverlappingPendingPath(lockPaths)) {
+      return false;
+    }
+    lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
+    try {
+      const parentResult = dirSegments.length > 0
+        ? await createNestedDirectories(folderPath, dirSegments)
+        : { finalPath: folderPath, expandedPaths: [folderPath] };
+      if (!parentResult) return false;
 
-    const leafName = normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]);
-    const targetFilePath = joinPath(parentResult.finalPath, leafName);
-    if (hasOverlappingPendingPath([targetFilePath])) return false;
-    const succeeded = await createFile(targetFilePath, 'file');
-    if (succeeded === false) return false;
-    setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
-    return true;
+      if (type === 'directory') {
+        setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
+        await loadTree();
+        messageApi.success(`已新建文件夹「${parsed.segments.join('/')}」`);
+        return true;
+      }
+
+      const leafName = normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]);
+      const targetFilePath = joinPath(parentResult.finalPath, leafName);
+      const succeeded = await createFile(targetFilePath, 'file');
+      if (succeeded === false) return false;
+      setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
+      return true;
+    } finally {
+      lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
+    }
   };
 
   const openCreateModal = (type: 'file' | 'directory', parentPath?: string) => {
@@ -1395,15 +1436,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setCreateParentPath(parentPath || null);
     createForm.setFieldsValue({ name: '' });
     setIsCreateModalOpen(true);
-  };
-
-  const hasOverlappingPendingPath = (candidates: string[]): boolean => {
-    for (const activePath of pendingPathOpsRef.current) {
-      if (candidates.some((item) => isSamePath(item, activePath) || isDescendantPath(item, activePath) || isDescendantPath(activePath, item))) {
-        return true;
-      }
-    }
-    return false;
   };
 
   const affectsActiveFile = (sourcePath: string): boolean => {
@@ -1506,14 +1538,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const parentPath = createParentPath || rootPath;
       const name = createType === 'file' ? normalizeNoteFileName(values.name) : values.name.trim();
       const path = joinPath(parentPath, name);
-      const succeeded = await createFile(path, createType);
-      if (succeeded !== false) {
-        if (createParentPath) {
-          const ancestors = findAncestorKeys(fileTree, createParentPath);
-          setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...ancestors, createParentPath])));
+      if (hasOverlappingPendingPath([path])) {
+        return;
+      }
+      pendingPathOpsRef.current.add(path);
+      try {
+        const succeeded = await createFile(path, createType);
+        if (succeeded !== false) {
+          if (createParentPath) {
+            const ancestors = findAncestorKeys(fileTree, createParentPath);
+            setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...ancestors, createParentPath])));
+          }
+          setCreateParentPath(null);
+          setIsCreateModalOpen(false);
         }
-        setCreateParentPath(null);
-        setIsCreateModalOpen(false);
+      } finally {
+        pendingPathOpsRef.current.delete(path);
       }
     } catch (error) {
       void error;

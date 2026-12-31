@@ -422,4 +422,28 @@ describe('DailySummaryExport', () => {
       vi.useRealTimers();
     }
   });
+
+  it('Round 4: renders water progress with default 2000 ml fallback instead of 未记录 when waterRecord.goal is 0', () => {
+    render(
+      <DailySummaryExport
+        {...baseProps}
+        waterRecord={{
+          id: 'w-missing-goal',
+          date: '2026-03-18',
+          amount: 1500,
+          goal: 0,
+          goalUpdatedAt: '2026-03-18T08:00:00.000Z',
+          intakes: [],
+          createdAt: '2026-03-18T08:00:00.000Z',
+          updatedAt: '2026-03-18T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    const dietSection = document.querySelector('[data-section-id="diet"]') as HTMLElement;
+    expect(dietSection.textContent).not.toContain('未记录');
+    expect(dietSection.textContent).toContain('1,500');
+    expect(dietSection.textContent).toContain('2,000 ml');
+    expect(dietSection.textContent).toContain('75%');
+  });
 });

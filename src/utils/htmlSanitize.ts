@@ -822,7 +822,143 @@ const rebuildHtmlTag = (tag: ParsedHtmlTag, kept: ParsedTagAttribute[]): string 
   return attrsStr ? `<${tag.tagName} ${attrsStr}${suffix}` : `<${tag.tagName}${suffix}`;
 };
 
-const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
+const computeInlineCodeSpanEnds = (
+  text: string,
+  skipHtmlTags: boolean,
+): Map<number, number> | null => {
+  if (!text.includes('`')) {
+    return null;
+  }
+
+  const bufLen = text.length;
+  const runsByLength = new Map<number, number[]>();
+  for (let i = 0; i < bufLen;) {
+    if (text.charCodeAt(i) === 96 /* '`' */) {
+      let runLen = 1;
+      while (i + runLen < bufLen && text.charCodeAt(i + runLen) === 96) {
+        runLen += 1;
+      }
+      let list = runsByLength.get(runLen);
+      if (!list) {
+        list = [];
+        runsByLength.set(runLen, list);
+      }
+      list.push(i);
+      i += runLen;
+    } else {
+      i += 1;
+    }
+  }
+
+  const ptrByLength = new Map<number, number>();
+  const lastGtIdx = skipHtmlTags ? text.lastIndexOf('>') : -1;
+  const failedAttrPosCache = new Set<number>();
+  const unclosedBracePositions = new Set<number>();
+  let nextTickCache = text.indexOf('`');
+  let nextLtCache = skipHtmlTags && lastGtIdx >= 0 ? text.indexOf('<') : -1;
+  let nextBsCache = text.indexOf('\\');
+  let spans: Map<number, number> | null = null;
+  let cursor = 0;
+
+  while (cursor < bufLen) {
+    const chCode = text.charCodeAt(cursor);
+    if (chCode === 92 /* '\\' */ && cursor + 1 < bufLen) {
+      cursor += 2;
+      continue;
+    }
+    if (skipHtmlTags && chCode === 60 /* '<' */ && cursor <= lastGtIdx) {
+      const parsed = parseHtmlTagAt(
+        text,
+        cursor,
+        lastGtIdx,
+        failedAttrPosCache,
+        unclosedBracePositions,
+      );
+      if (parsed) {
+        cursor = parsed.endIndex;
+        continue;
+      }
+    }
+    if (chCode === 96 /* '`' */) {
+      let ticks = 1;
+      while (cursor + ticks < bufLen && text.charCodeAt(cursor + ticks) === 96) {
+        ticks += 1;
+      }
+      const positions = runsByLength.get(ticks);
+      let closeIdx = -1;
+      if (positions) {
+        let ptr = ptrByLength.get(ticks) ?? 0;
+        while (ptr < positions.length && positions[ptr]! <= cursor) {
+          ptr += 1;
+        }
+        if (ptr < positions.length) {
+          closeIdx = positions[ptr]!;
+          ptr += 1;
+        }
+        ptrByLength.set(ticks, ptr);
+      }
+      if (closeIdx >= 0) {
+        if (!spans) spans = new Map<number, number>();
+        spans.set(cursor, closeIdx + ticks);
+        cursor = closeIdx + ticks;
+        continue;
+      }
+      cursor += ticks;
+      continue;
+    }
+    const searchFrom = cursor + 1;
+    if (nextTickCache >= 0 && nextTickCache < searchFrom) {
+      nextTickCache = text.indexOf('`', searchFrom);
+    }
+    if (nextLtCache >= 0 && nextLtCache < searchFrom) {
+      nextLtCache = searchFrom <= lastGtIdx ? text.indexOf('<', searchFrom) : -1;
+    }
+    if (nextBsCache >= 0 && nextBsCache < searchFrom) {
+      nextBsCache = text.indexOf('\\', searchFrom);
+    }
+    let nextStop = bufLen;
+    if (nextTickCache >= 0 && nextTickCache < nextStop) nextStop = nextTickCache;
+    if (nextLtCache >= 0 && nextLtCache < nextStop) nextStop = nextLtCache;
+    if (nextBsCache >= 0 && nextBsCache < nextStop) nextStop = nextBsCache;
+    cursor = nextStop;
+  }
+
+  return spans;
+};
+
+const transformOutsideInlineCodeSpans = (
+  text: string,
+  transformer: (nonCodeSegment: string) => string,
+  skipHtmlTags: boolean,
+  precomputedSpans?: Map<number, number> | null,
+): string => {
+  if (!text) return text;
+  const spans = precomputedSpans !== undefined
+    ? precomputedSpans
+    : computeInlineCodeSpanEnds(text, skipHtmlTags);
+  if (!spans || spans.size === 0) {
+    return transformer(text);
+  }
+  const parts: string[] = [];
+  let lastEmit = 0;
+  for (const [start, end] of spans.entries()) {
+    if (start > lastEmit) {
+      parts.push(transformer(text.slice(lastEmit, start)));
+    }
+    parts.push(text.slice(start, end));
+    lastEmit = end;
+  }
+  if (lastEmit < text.length) {
+    parts.push(transformer(text.slice(lastEmit)));
+  }
+  return parts.join('');
+};
+
+const sanitizeMarkdownLinksAndAutolinks = (
+  segment: string,
+  skipInlineCode = false,
+  precomputedInlineCodeSpans?: Map<number, number> | null,
+): string => {
   const hasLt = segment.includes('<');
   const hasOpenBracket = segment.includes('[');
   if (!hasLt && !hasOpenBracket) {
@@ -830,18 +966,30 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
   }
 
   const len = segment.length;
+  const inlineCodeSpans = !skipInlineCode
+    ? null
+    : (precomputedInlineCodeSpans !== undefined
+        ? precomputedInlineCodeSpans
+        : computeInlineCodeSpanEnds(segment, true));
   const lastGtIdx = hasLt ? segment.lastIndexOf('>') : -1;
   const hasInlineLinkCandidate = hasOpenBracket && segment.includes('](');
   const lastCloseBracketIdx = hasInlineLinkCandidate ? segment.lastIndexOf(']') : -1;
   const lastCloseParenIdx = hasInlineLinkCandidate ? segment.lastIndexOf(')') : -1;
 
-  // Pre-match '[' -> ']' per paragraph (cleared on blank lines) in a single O(N) pass.
+  // Pre-match '[' -> ']' per paragraph (cleared on blank lines) in a single O(N) pass,
+  // skipping inline code spans so labels like [`click`](javascript:alert(1)) or [a `]` b](javascript:alert(1)) match cleanly.
   let matchingCloseBracket: Map<number, number> | null = null;
   if (hasInlineLinkCandidate && lastCloseBracketIdx >= 0) {
     matchingCloseBracket = new Map<number, number>();
     const bracketStack: number[] = [];
     let lineHasNonSpace = false;
     for (let j = 0; j < len; j += 1) {
+      const spanEnd = inlineCodeSpans?.get(j);
+      if (spanEnd !== undefined) {
+        lineHasNonSpace = true;
+        j = spanEnd - 1;
+        continue;
+      }
       const code = segment.charCodeAt(j);
       if (code === 92 /* '\\' */ && j + 1 < len) {
         lineHasNonSpace = true;
@@ -959,8 +1107,18 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
   let outParts: string[] | null = null;
   let lastEmit = 0;
   let i = 0;
+  const hasInlineCodeSpans = Boolean(inlineCodeSpans && inlineCodeSpans.size > 0);
+  let nextTickIdx = hasInlineCodeSpans ? segment.indexOf('`') : -1;
 
   while (i < len) {
+    if (hasInlineCodeSpans) {
+      const spanEnd = inlineCodeSpans!.get(i);
+      if (spanEnd !== undefined) {
+        i = spanEnd;
+        continue;
+      }
+    }
+
     if (!hasInlineLinkCandidate) {
       if (lastGtIdx < 0 || i >= lastGtIdx) {
         break;
@@ -968,6 +1126,15 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
       const nextLt = segment.indexOf('<', i);
       if (nextLt < 0 || nextLt >= lastGtIdx) {
         break;
+      }
+      if (hasInlineCodeSpans) {
+        if (nextTickIdx >= 0 && nextTickIdx < i) {
+          nextTickIdx = segment.indexOf('`', i);
+        }
+        if (nextTickIdx >= 0 && nextTickIdx < nextLt) {
+          i = inlineCodeSpans!.get(nextTickIdx) ?? (nextTickIdx + 1);
+          continue;
+        }
       }
       i = nextLt;
     } else {
@@ -980,6 +1147,14 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
         if (nextBr >= 0) {
           const candidate = nextBr > i && segment.charCodeAt(nextBr - 1) === 33 /* '!' */ ? nextBr - 1 : nextBr;
           if (candidate < nextStop) nextStop = candidate;
+        }
+        if (hasInlineCodeSpans) {
+          if (nextTickIdx >= 0 && nextTickIdx <= i) {
+            nextTickIdx = segment.indexOf('`', i + 1);
+          }
+          if (nextTickIdx >= 0 && nextTickIdx < nextStop) {
+            nextStop = nextTickIdx;
+          }
         }
         i = nextStop;
         continue;
@@ -1120,10 +1295,33 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
     return out;
   }
 
-  // 清理引用式链接定义中的危险协议（含反斜杠转义、尖括号内空格/制表符与换行后的目标）：[ref]: javascript:alert(1)
+  // 清理引用式链接定义中的危险协议（含转义方括号 `\]`、反斜杠转义、尖括号内空格/制表符与换行后的目标）：[ref]: javascript:alert(1)
+  const outCodeSpans = !skipInlineCode
+    ? null
+    : (out === segment ? inlineCodeSpans : computeInlineCodeSpanEnds(out, true));
+  const outCodeSpanIntervals = outCodeSpans && outCodeSpans.size > 0
+    ? Array.from(outCodeSpans.entries())
+    : null;
+  let spanIntervalCursor = 0;
+  const isOffsetInsideCodeSpan = (offset: number): boolean => {
+    if (!outCodeSpanIntervals) return false;
+    while (
+      spanIntervalCursor < outCodeSpanIntervals.length
+      && outCodeSpanIntervals[spanIntervalCursor]![1] <= offset
+    ) {
+      spanIntervalCursor += 1;
+    }
+    if (spanIntervalCursor >= outCodeSpanIntervals.length) return false;
+    const [spanStart, spanEnd] = outCodeSpanIntervals[spanIntervalCursor]!;
+    return offset >= spanStart && offset < spanEnd;
+  };
+
   return out.replace(
-    /^([ \t]{0,3}\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?)(?:<([^<>\r\n]+)>|([^\s<>\r\n]+))([^\r\n]*)$/gm,
-    (full, prefix: string, angleUrl: string | undefined, bareUrl: string | undefined, rest: string) => {
+    /^([ \t]{0,3}\[(?:\\.|[^\]\\\r\n])+\]:[ \t]*(?:\r?\n[ \t]*)?)(?:<([^<>\r\n]+)>|([^\s<>\r\n]+))([^\r\n]*)$/gm,
+    (full, prefix: string, angleUrl: string | undefined, bareUrl: string | undefined, rest: string, offset: number) => {
+      if (isOffsetInsideCodeSpan(offset)) {
+        return full;
+      }
       const url = angleUrl ?? bareUrl ?? '';
       return isExplicitlyDangerousProtocol(unescapeMarkdownBackslashPunctuation(url)) ? `${prefix}#${rest}` : full;
     },
@@ -1157,18 +1355,17 @@ const extractUnclosedTagNameLowerAt = (input: string, startIndex: number): strin
   return input.slice(nameStart, pos).toLowerCase();
 };
 
-const sanitizeNonCodeMarkdownOnce = (
+const sanitizeHtmlTagsOnce = (
   segment: string,
   mediaResolveOptions?: LocalMediaResolveOptions,
 ): string => {
-  const withSafeLinks = sanitizeMarkdownLinksAndAutolinks(segment);
-  const firstLt = withSafeLinks.indexOf('<');
+  const firstLt = segment.indexOf('<');
   if (firstLt < 0) {
-    return withSafeLinks;
+    return segment;
   }
 
-  const len = withSafeLinks.length;
-  const lastGtIdx = withSafeLinks.lastIndexOf('>');
+  const len = segment.length;
+  const lastGtIdx = segment.lastIndexOf('>');
   const failedAttrPosCache = new Set<number>();
   const unclosedBracePositions = new Set<number>();
   const outParts: string[] = [];
@@ -1179,7 +1376,7 @@ const sanitizeNonCodeMarkdownOnce = (
   const pushChange = (start: number, replacement?: string) => {
     hasChanges = true;
     if (start > lastEmit) {
-      outParts.push(withSafeLinks.slice(lastEmit, start));
+      outParts.push(segment.slice(lastEmit, start));
     }
     if (replacement) {
       outParts.push(replacement);
@@ -1187,18 +1384,18 @@ const sanitizeNonCodeMarkdownOnce = (
   };
 
   while (i < len) {
-    const nextLt = withSafeLinks.indexOf('<', i);
+    const nextLt = segment.indexOf('<', i);
     if (nextLt < 0) {
       break;
     }
     i = nextLt;
 
     const parsed = i <= lastGtIdx
-      ? parseHtmlTagAt(withSafeLinks, i, lastGtIdx, failedAttrPosCache, unclosedBracePositions)
+      ? parseHtmlTagAt(segment, i, lastGtIdx, failedAttrPosCache, unclosedBracePositions)
       : null;
     if (!parsed) {
       // 检查未闭合的高危前缀（例如 `<script>alert(1)` 缺少闭合标签或 `<input autofocus onfocus=alert(1)` 缺少 `>`）
-      const tagLower = extractUnclosedTagNameLowerAt(withSafeLinks, i);
+      const tagLower = extractUnclosedTagNameLowerAt(segment, i);
       if (tagLower && (MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower))) {
         // 仅转义未闭合起始尖括号，保留同一行与后续正文，避免 `<title` / `<select` 等普通文本截断文档
         pushChange(i, '&lt;');
@@ -1219,17 +1416,17 @@ const sanitizeNonCodeMarkdownOnce = (
         lastEmit = i;
         continue;
       }
-      const closeStart = findClosingTagStart(withSafeLinks, parsed.endIndex, tagLower);
+      const closeStart = findClosingTagStart(segment, parsed.endIndex, tagLower);
       if (closeStart >= 0) {
         pushChange(i);
-        i = findClosingTagEnd(withSafeLinks, closeStart);
+        i = findClosingTagEnd(segment, closeStart);
         lastEmit = i;
       } else {
         // 未闭合的高危标签：仅在真正危险的可执行容器（script/style/iframe/object/embed/applet）上丢弃当前行；
         // 对普通文档/模板里常见词（如 <title>、<select>、<template>、<set>）仅转义起始 `<`，绝不静默删空后半篇全文。
         if (EXECUTABLE_UNCLOSED_DROP_TAGS.has(tagLower)) {
           pushChange(i);
-          const lineEnd = withSafeLinks.indexOf('\n', parsed.endIndex);
+          const lineEnd = segment.indexOf('\n', parsed.endIndex);
           i = lineEnd >= 0 ? lineEnd : len;
           lastEmit = i;
         } else {
@@ -1271,24 +1468,31 @@ const sanitizeNonCodeMarkdownOnce = (
   }
 
   if (!hasChanges) {
-    return withSafeLinks;
+    return segment;
   }
   if (lastEmit < len) {
-    outParts.push(withSafeLinks.slice(lastEmit));
+    outParts.push(segment.slice(lastEmit));
   }
   return outParts.join('');
 };
 
-const sanitizeNonCodeMarkdownSegment = (
-  segment: string,
+const sanitizeNonFencedMarkdownChunk = (
+  chunk: string,
   mediaResolveOptions?: LocalMediaResolveOptions,
 ): string => {
-  if (!segment.includes('<') && !segment.includes('[')) {
-    return segment;
+  if (!chunk.includes('<') && !chunk.includes('[')) {
+    return chunk;
   }
-  let current = segment;
+  let current = chunk;
   for (let pass = 0; pass < 5; pass += 1) {
-    const next = sanitizeNonCodeMarkdownOnce(current, mediaResolveOptions);
+    const preSpans = computeInlineCodeSpanEnds(current, true);
+    const afterLinks = sanitizeMarkdownLinksAndAutolinks(current, true, preSpans);
+    const next = transformOutsideInlineCodeSpans(
+      afterLinks,
+      (seg) => sanitizeHtmlTagsOnce(seg, mediaResolveOptions),
+      true,
+      afterLinks === current ? preSpans : undefined,
+    );
     if (next === current) {
       return next;
     }
@@ -1297,14 +1501,9 @@ const sanitizeNonCodeMarkdownSegment = (
   return current;
 };
 
-/**
- * 在 CommonMark 围栏代码块与行内代码 span 之外执行线性 O(N) 文本转换。
- * 严格遵循 CommonMark §4.5（最多 3 个前导空格；反引号围栏 info 字符串不可含反引号）。
- */
-export const transformMarkdownOutsideCode = (
+const transformMarkdownOutsideFences = (
   markdown: string,
-  transformer: (nonCodeSegment: string) => string,
-  options?: { skipHtmlTags?: boolean },
+  transformer: (nonFencedChunk: string) => string,
 ): string => {
   if (!markdown) return markdown;
 
@@ -1316,114 +1515,7 @@ export const transformMarkdownOutsideCode = (
 
   const flushPlainBuffer = () => {
     if (!plainBuffer) return;
-    if (!plainBuffer.includes('`')) {
-      resultParts.push(transformer(plainBuffer));
-      plainBuffer = '';
-      return;
-    }
-
-    const runsByLength = new Map<number, number[]>();
-    for (let i = 0; i < plainBuffer.length;) {
-      if (plainBuffer[i] === '`') {
-        let runLen = 1;
-        while (i + runLen < plainBuffer.length && plainBuffer[i + runLen] === '`') {
-          runLen += 1;
-        }
-        let list = runsByLength.get(runLen);
-        if (!list) {
-          list = [];
-          runsByLength.set(runLen, list);
-        }
-        list.push(i);
-        i += runLen;
-      } else {
-        i += 1;
-      }
-    }
-
-    const ptrByLength = new Map<number, number>();
-    const skipHtmlTags = options?.skipHtmlTags === true;
-    const lastGtIdx = skipHtmlTags ? plainBuffer.lastIndexOf('>') : -1;
-    const failedAttrPosCache = new Set<number>();
-    const unclosedBracePositions = new Set<number>();
-    const bufLen = plainBuffer.length;
-    let nextTickCache = plainBuffer.indexOf('`');
-    let nextLtCache = skipHtmlTags && lastGtIdx >= 0 ? plainBuffer.indexOf('<') : -1;
-    let nextBsCache = plainBuffer.indexOf('\\');
-    let cursor = 0;
-    let nonCode = '';
-    while (cursor < bufLen) {
-      const chCode = plainBuffer.charCodeAt(cursor);
-      if (chCode === 92 /* '\\' */ && cursor + 1 < bufLen) {
-        nonCode += plainBuffer.slice(cursor, cursor + 2);
-        cursor += 2;
-        continue;
-      }
-      if (skipHtmlTags && chCode === 60 /* '<' */ && cursor <= lastGtIdx) {
-        const parsed = parseHtmlTagAt(
-          plainBuffer,
-          cursor,
-          lastGtIdx,
-          failedAttrPosCache,
-          unclosedBracePositions,
-        );
-        if (parsed) {
-          nonCode += plainBuffer.slice(cursor, parsed.endIndex);
-          cursor = parsed.endIndex;
-          continue;
-        }
-      }
-      if (chCode === 96 /* '`' */) {
-        let ticks = 1;
-        while (cursor + ticks < bufLen && plainBuffer.charCodeAt(cursor + ticks) === 96) {
-          ticks += 1;
-        }
-        const positions = runsByLength.get(ticks);
-        let closeIdx = -1;
-        if (positions) {
-          let ptr = ptrByLength.get(ticks) ?? 0;
-          while (ptr < positions.length && positions[ptr]! <= cursor) {
-            ptr += 1;
-          }
-          if (ptr < positions.length) {
-            closeIdx = positions[ptr]!;
-            ptr += 1;
-          }
-          ptrByLength.set(ticks, ptr);
-        }
-        if (closeIdx >= 0) {
-          if (nonCode) {
-            resultParts.push(transformer(nonCode));
-            nonCode = '';
-          }
-          resultParts.push(plainBuffer.slice(cursor, closeIdx + ticks));
-          cursor = closeIdx + ticks;
-          continue;
-        }
-        nonCode += plainBuffer.slice(cursor, cursor + ticks);
-        cursor += ticks;
-        continue;
-      }
-      const searchFrom = cursor + 1;
-      if (nextTickCache >= 0 && nextTickCache < searchFrom) {
-        nextTickCache = plainBuffer.indexOf('`', searchFrom);
-      }
-      if (nextLtCache >= 0 && nextLtCache < searchFrom) {
-        nextLtCache = searchFrom <= lastGtIdx ? plainBuffer.indexOf('<', searchFrom) : -1;
-      }
-      if (nextBsCache >= 0 && nextBsCache < searchFrom) {
-        nextBsCache = plainBuffer.indexOf('\\', searchFrom);
-      }
-      let nextStop = bufLen;
-      if (nextTickCache >= 0 && nextTickCache < nextStop) nextStop = nextTickCache;
-      if (nextLtCache >= 0 && nextLtCache < nextStop) nextStop = nextLtCache;
-      if (nextBsCache >= 0 && nextBsCache < nextStop) nextStop = nextBsCache;
-      nonCode += plainBuffer.slice(cursor, nextStop);
-      cursor = nextStop;
-    }
-    if (nonCode) {
-      resultParts.push(transformer(nonCode));
-    }
+    resultParts.push(transformer(plainBuffer));
     plainBuffer = '';
   };
 
@@ -1479,6 +1571,22 @@ export const transformMarkdownOutsideCode = (
 };
 
 /**
+ * 在 CommonMark 围栏代码块与行内代码 span 之外执行线性 O(N) 文本转换。
+ * 严格遵循 CommonMark §4.5（最多 3 个前导空格；反引号围栏 info 字符串不可含反引号）。
+ */
+export const transformMarkdownOutsideCode = (
+  markdown: string,
+  transformer: (nonCodeSegment: string) => string,
+  options?: { skipHtmlTags?: boolean },
+): string => {
+  if (!markdown) return markdown;
+  const skipHtmlTags = options?.skipHtmlTags === true;
+  return transformMarkdownOutsideFences(markdown, (chunk) => (
+    transformOutsideInlineCodeSpans(chunk, transformer, skipHtmlTags)
+  ));
+};
+
+/**
  * 清洗 Markdown 原文中的高危原始 HTML 标签、内联事件（`on*`）、`autofocus` 与危险 URI，
  * 同时完整保留围栏代码块（``` / ~~~）、行内代码（`...`）、普通文本尖括号及安全元素。
  */
@@ -1486,10 +1594,9 @@ export const sanitizeMarkdownHtml = (
   markdown: string,
   mediaResolveOptions?: LocalMediaResolveOptions,
 ): string => (
-  transformMarkdownOutsideCode(
+  transformMarkdownOutsideFences(
     markdown,
-    (nonCodeSegment) => sanitizeNonCodeMarkdownSegment(nonCodeSegment, mediaResolveOptions),
-    { skipHtmlTags: true },
+    (nonFencedChunk) => sanitizeNonFencedMarkdownChunk(nonFencedChunk, mediaResolveOptions),
   )
 );
 

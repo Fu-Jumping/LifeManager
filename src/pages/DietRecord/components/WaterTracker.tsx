@@ -446,27 +446,33 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
           commitWaterRecord(targetDate, nextRecord);
         }
 
-        showToast(
-          isHistoricalDate
-            ? `当日饮水目标已调整为 ${safeGoal} mL`
-            : `每日饮水目标已调整为 ${safeGoal} mL`,
-        );
-        if (!viaPreset) {
-          setIsGoalModalVisible(false);
-        }
-        if (activeDateRef.current === targetDate && goalChangeSeqRef.current === capturedSeq) {
-          void fetchWater();
+        if (isMountedRef.current) {
+          showToast(
+            isHistoricalDate
+              ? `当日饮水目标已调整为 ${safeGoal} mL`
+              : `每日饮水目标已调整为 ${safeGoal} mL`,
+          );
+          if (!viaPreset) {
+            setIsGoalModalVisible(false);
+          }
+          if (activeDateRef.current === targetDate && goalChangeSeqRef.current === capturedSeq) {
+            void fetchWater();
+          }
         }
       } catch (error) {
         console.error(error);
-        showToast('更新失败');
+        if (isMountedRef.current) {
+          showToast('更新失败');
+        }
         if (activeDateRef.current === targetDate && goalChangeSeqRef.current === capturedSeq) {
           commitWaterRecord(targetDate, rollbackSnapshot);
         }
       } finally {
         if (!viaPreset) {
           savingGoalRef.current = false;
-          setSavingGoal(false);
+          if (isMountedRef.current) {
+            setSavingGoal(false);
+          }
         }
       }
     });
@@ -510,6 +516,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       return Promise.resolve();
     }
     return enqueueWaterMutation(async () => {
+      let isDecrease = false;
       try {
         const db = await getDB();
         const { settingGoal, recordInDb, record: dbRecord } = resolveDbWaterState(db, targetDate);
@@ -535,6 +542,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
           : normalizeWaterAmount(targetMl, 0);
 
         if (currentAmount === effectiveTarget) return;
+        isDecrease = effectiveTarget < currentAmount;
 
         const { changed, record } = await setDailyWaterAmount(
           targetDate,
@@ -550,6 +558,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
           latestFetchSeqRef.current += 1;
         }
         commitWaterRecord(targetDate, record);
+        if (!isMountedRef.current) return;
         if (effectiveTarget > currentAmount) {
           showToast(`已置水量到 ${record.amount} mL`);
           const reachedGoal = resolvePositiveWaterGoal(record.goal, defaultGoal);
@@ -561,7 +570,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
         }
       } catch (error) {
         console.error(error);
-        showToast('撤回失败');
+        if (!isMountedRef.current) return;
+        if (error instanceof WaterDailyLimitExceededError) {
+          showToast(error.message);
+          return;
+        }
+        showToast(isDecrease ? '撤回失败' : '更新饮水量失败');
       }
     });
   };

@@ -868,9 +868,14 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
 
       if (event.key === 'Tab') {
         event.preventDefault();
+        const el = editorRef.current;
         const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0);
+        if (el && sel && sel.rangeCount > 0) {
+          const rawRange = sel.getRangeAt(0);
+          if (!el.contains(rawRange.startContainer) || !el.contains(rawRange.endContainer)) {
+            return;
+          }
+          const range = resolveSafeInsertRange(el, rawRange);
           const spaces = document.createTextNode('  ');
           range.deleteContents();
           range.insertNode(spaces);
@@ -1010,7 +1015,9 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       if (!el || !plain) return;
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
-      insertPlainTextWithTokens(el, sel.getRangeAt(0), plain);
+      const rawRange = sel.getRangeAt(0);
+      if (!el.contains(rawRange.startContainer) || !el.contains(rawRange.endContainer)) return;
+      insertPlainTextWithTokens(el, rawRange, plain);
     };
 
     const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
@@ -1110,8 +1117,15 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
               rememberRange();
               emitChange();
             }}
-            onInput={() => {
-              if (composingRef.current) return;
+            onInput={(e) => {
+              const nativeEvent = e.nativeEvent as InputEvent | undefined;
+              if (
+                composingRef.current
+                || nativeEvent?.isComposing
+                || nativeEvent?.inputType === 'insertCompositionText'
+              ) {
+                return;
+              }
               rememberRange();
               emitChange();
             }}

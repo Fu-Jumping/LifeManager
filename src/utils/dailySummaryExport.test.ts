@@ -424,4 +424,46 @@ describe('dailySummaryExport', () => {
     expect(result.waterRecord?.id).toBe('w-new');
     expect(result.waterRecord?.amount).toBe(1600);
   });
+
+  it('Round 4: resolves fallback water goal from settings when waterRecord.goal is 0 or missing', () => {
+    const dbData: DBData = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [
+        {
+          id: 'w-zero-goal',
+          date: '2026-12-17',
+          amount: 1500,
+          goal: 0,
+          goalUpdatedAt: '2026-12-17T08:00:00.000Z',
+          intakes: [],
+          createdAt: '2026-12-17T08:00:00.000Z',
+          updatedAt: '2026-12-17T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      settings: {
+        general: {},
+        schedule: { startOfWeek: 1, dayStartHour: 0 },
+        focus: {},
+        notifications: {},
+        interface: {},
+        diet: { dailyWaterGoal: 2500 },
+      } as DBData['settings'],
+    };
+
+    const result = buildDailySummaryExportData(dbData, '2026-12-17');
+    expect(result.waterRecord?.amount).toBe(1500);
+    expect(result.waterRecord?.goal).toBe(2500);
+  });
 });
