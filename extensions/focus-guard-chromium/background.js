@@ -26,7 +26,7 @@ const parseValidPort = (raw) => {
   }
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
-    if (!/^\d{1,5}$/.test(trimmed)) return null;
+    if (!/^[1-9]\d{0,4}$/.test(trimmed)) return null;
     const num = Number(trimmed);
     return Number.isInteger(num) && num >= 1 && num <= 65535 ? num : null;
   }
@@ -121,6 +121,17 @@ export const createFocusGuardBackground = ({
   const isHeartbeatCacheExpired = () =>
     (lastSuccessMonoMs > 0 || sessionState.lastSuccessAtMs > 0)
     && getElapsedSinceLastSuccessMs() >= DEAD_MAN_TIMEOUT_MS;
+
+  const isHeartbeatCacheUnverifiedAfterRestart = () => {
+    if (lastSuccessMonoMs > 0) {
+      return false;
+    }
+    if (sessionState.lastSuccessAtMs <= 0) {
+      return true;
+    }
+    const wallDelta = wallNow() - sessionState.lastSuccessAtMs;
+    return wallDelta < 0 || wallDelta > MAX_RESTART_WALL_JUMP_MS;
+  };
 
   const ensureSessionStateLoaded = async () => {
     if (sessionLoadPromise) {
@@ -694,10 +705,29 @@ export const createFocusGuardBackground = ({
     if (!isHttpUrl(url)) return;
     await ensureSessionStateLoaded();
     if (!sessionState.lastLockState?.enforcing) return;
-    if (isHeartbeatCacheExpired()) {
-      // 超过 45 秒未收到主程序心跳时先检活，避免主程序已退出仍按过期缓存误拦截 SPA 站内跳转
+    if (isHeartbeatCacheExpired() || isHeartbeatCacheUnverifiedAfterRestart()) {
+      // 超过 45 秒未收到主程序心跳，或 SW 重启后缺少/越界墙钟基准时先检活，避免按过期缓存误拦截 SPA 站内跳转
       await schedulePoll({ forceNew: false });
-      if (!sessionState.lastLockState?.enforcing) return;
+      if (
+        !sessionState.lastLockState?.enforcing
+        || lastSuccessMonoMs <= 0
+        || isHeartbeatCacheExpired()
+      ) {
+        return;
+      }
+      if (typeof chromeApi?.tabs?.get === 'function') {
+        try {
+          const liveTab = await chromeApi.tabs.get(tabId);
+          const liveUrl = typeof liveTab?.url === 'string' && liveTab.url
+            ? liveTab.url
+            : (typeof liveTab?.pendingUrl === 'string' ? liveTab.pendingUrl : '');
+          if (!liveUrl || liveUrl !== url) {
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
     }
     await enforceTabUrl(tabId, url, sessionState.lastLockState);
   };

@@ -710,4 +710,111 @@ describe('focus-guard-chromium background', () => {
     });
     expect(mock.spies.tabsUpdate).not.toHaveBeenCalled();
   });
+
+  it('SW 冷启动遇到超 24h 墙钟跳变/回拨时强制先检活再决定 SPA 拦截，且检活期间标签页已切走至允许站点时不劫持跳转', async () => {
+    // 场景 1：SW 重启后（lastSuccessMonoMs=0）距上次心跳已超 25 小时且主程序已离线 -> 强制检活且不得按陈旧缓存拦截
+    const staleWallMs = 1_000_000;
+    const wokeWallMs = staleWallMs + 25 * 60 * 60 * 1000;
+    const mockStale = createMockChrome({
+      localStore: { pairingToken: 'lmfg_sw_restart_stale_token' },
+      sessionStore: {
+        [SESSION_STATE_KEY]: {
+          consecutiveFailures: 0,
+          lastSuccessAtMs: staleWallMs,
+          activeRuleCount: 5,
+          lastRulesSig: 'sig-old',
+          lastLockState: makeEnforcingState(),
+        },
+      },
+    });
+    const deadFetch = vi.fn(async () => {
+      throw new Error('ECONNREFUSED');
+    });
+    const bgStale = createFocusGuardBackground({
+      chromeApi: mockStale.chromeApi,
+      fetchImpl: deadFetch,
+      now: () => wokeWallMs,
+      monoNow: () => 500,
+    });
+    cleanups.push(() => bgStale.stop());
+    bgStale.start({ skipInitialPoll: true });
+
+    for (const listener of mockStale.listeners.onHistoryStateUpdated) {
+      listener({ frameId: 0, tabId: 3, url: 'https://www.bilibili.com/video/BV1distract' });
+    }
+    await vi.waitFor(() => {
+      expect(deadFetch).toHaveBeenCalled();
+    });
+    await Promise.resolve();
+    expect(mockStale.spies.tabsUpdate).not.toHaveBeenCalled();
+
+    // 场景 2：超过 45 秒失联后 SPA 跳转触发异步检活；检活期间标签页已切到允许页面 -> 不得劫持当前允许页
+    let nowMs = 2_000_000;
+    let monoMs = 1_000;
+    let releaseHeartbeat;
+    const tabs = [{ id: 8, url: 'https://www.bilibili.com/video/BV1distract' }];
+    const mockRace = createMockChrome({
+      localStore: { pairingToken: 'lmfg_spa_race_token' },
+      tabs,
+    });
+    mockRace.chromeApi.tabs.get = vi.fn(async (tabId) => tabs.find((t) => t.id === tabId));
+
+    let pollCount = 0;
+    const delayedFetch = vi.fn(async (url) => {
+      if (!String(url).includes(':47831/')) {
+        throw new Error('ECONNREFUSED');
+      }
+      pollCount += 1;
+      if (pollCount === 3) {
+        await new Promise((resolve) => {
+          releaseHeartbeat = resolve;
+        });
+      }
+      return makeJsonResponse(
+        200,
+        { ok: true, state: makeEnforcingState() },
+        { 'X-LifeManager-Bridge': 'focus-lock' },
+      );
+    });
+
+    const bgRace = createFocusGuardBackground({
+      chromeApi: mockRace.chromeApi,
+      fetchImpl: delayedFetch,
+      now: () => nowMs,
+      monoNow: () => monoMs,
+    });
+    cleanups.push(() => bgRace.stop());
+    bgRace.start({ skipInitialPoll: true });
+
+    await bgRace.pollOnce();
+    mockRace.spies.tabsUpdate.mockClear();
+
+    // 50 秒后触发 SPA 跳转进入阻塞检活，此时用户在检活完成前切到了允许的文档页
+    nowMs += 50_000;
+    monoMs += 50_000;
+    for (const listener of mockRace.listeners.onHistoryStateUpdated) {
+      listener({ frameId: 0, tabId: 8, url: 'https://www.bilibili.com/video/BV1distract' });
+    }
+    await vi.waitFor(() => {
+      expect(typeof releaseHeartbeat).toBe('function');
+    });
+    tabs[0].url = 'https://docs.python.org/3/';
+    releaseHeartbeat();
+    await vi.waitFor(() => {
+      expect(mockRace.chromeApi.tabs.get).toHaveBeenCalledWith(8);
+    });
+    await Promise.resolve();
+    expect(mockRace.spies.tabsUpdate).not.toHaveBeenCalled();
+
+    // 场景 3：SAVE_TOKEN 拒绝前导零自定义端口字符串（例如 "0080"）并置为 null
+    const saveRes = await new Promise((resolve) => {
+      bgRace.handleRuntimeMessage(
+        { type: 'SAVE_TOKEN', token: 'lmfg_spa_race_token', customPort: '0080' },
+        {},
+        resolve,
+      );
+    });
+    expect(saveRes.ok).toBe(true);
+    expect(mockRace.localData.customPort).toBeNull();
+  });
 });

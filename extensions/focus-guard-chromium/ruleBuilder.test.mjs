@@ -253,4 +253,81 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(Array.from(redirectUrl.searchParams.get('label') || '').length).toBe(64);
     expect(Array.from(redirectUrl.searchParams.get('rule') || '').length).toBe(64);
   });
+
+  it('显式默认端口 :443 与 :80 使用端口精确 regexFilter，避免 DNR 与 JS 匹配口径分叉，同时拦截末尾根点 FQDN 与非法 IP 字面量', () => {
+    // 1. 非法 IPv4 八位组与非法 IPv6 拒绝，合法 IPv6 规范化
+    expect(buildUrlFilter('999.999.999.999')).toBeNull();
+    expect(buildUrlFilter('01.02.03.04')).toBeNull();
+    expect(buildUrlFilter('[not-ipv6]')).toBeNull();
+    expect(buildUrlFilter('[2001:0db8::1]:8443/app')).toBe('||[2001:db8::1]:8443/app^');
+
+    // 2. 末尾根点 FQDN（https://bilibili.com./）不可绕过黑名单与本机豁免
+    const fqdnState = {
+      enforcing: true,
+      mode: 'work-focus',
+      siteListMode: 'blacklist',
+      siteRules: [{ pattern: 'bilibili.com', label: 'B 站', enabled: true }],
+      siteAllowExceptions: [{ pattern: 'bilibili.com/video/BV1study', enabled: true }],
+    };
+    expect(evaluateUrlAgainstLockState('https://bilibili.com./', fqdnState).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://www.bilibili.com./video/BV1study?p=1', fqdnState).blocked).toBe(false);
+    expect(
+      evaluateUrlAgainstLockState('http://localhost.:5173/', {
+        ...fqdnState,
+        siteListMode: 'whitelist',
+        siteRules: [{ pattern: 'docs.python.org', enabled: true }],
+        siteAllowExceptions: [],
+      }).blocked,
+    ).toBe(false);
+
+    // 3. :443 与 :80 生成纯 ASCII RE2 regexFilter，精确限定端口，不误拦也不误放行其他端口
+    const rules = buildSessionRules(
+      {
+        enforcing: true,
+        mode: 'work-focus',
+        siteListMode: 'blacklist',
+        siteRules: [
+          { pattern: 'example.com:443/study', label: 'HTTPS学习', enabled: true },
+          { pattern: 'http://intranet.example.com:80/feed', label: 'HTTP信息流', enabled: true },
+        ],
+        siteAllowExceptions: [
+          { pattern: 'example.com:443/study/allow', enabled: true },
+        ],
+      },
+      BLOCKED_URL,
+    );
+
+    const block443 = rules.find((r) => r.priority === 10 && r.condition.regexFilter?.includes(':443'));
+    const block80 = rules.find((r) => r.priority === 10 && r.condition.regexFilter?.includes(':80'));
+    const allow443 = rules.find((r) => r.priority === 50 && r.condition.regexFilter?.includes(':443'));
+
+    expect(block443).toBeTruthy();
+    expect(block80).toBeTruthy();
+    expect(allow443).toBeTruthy();
+    expect(ASCII_ONLY_RE.test(block443.condition.regexFilter)).toBe(true);
+    expect(ASCII_ONLY_RE.test(block80.condition.regexFilter)).toBe(true);
+    expect(ASCII_ONLY_RE.test(allow443.condition.regexFilter)).toBe(true);
+    expect(block443.condition.urlFilter).toBeUndefined();
+    expect(block80.condition.urlFilter).toBeUndefined();
+
+    const re443 = new RegExp(block443.condition.regexFilter);
+    expect(re443.test('https://example.com/study')).toBe(true);
+    expect(re443.test('https://www.example.com/study/ch1')).toBe(true);
+    expect(re443.test('https://example.com:443/study')).toBe(true);
+    expect(re443.test('http://example.com/study')).toBe(false);
+    expect(re443.test('https://example.com:8080/study')).toBe(false);
+    expect(re443.test('http://example.com:8080/study')).toBe(false);
+    expect(re443.test('https://example.com/study-games')).toBe(false);
+
+    const re80 = new RegExp(block80.condition.regexFilter);
+    expect(re80.test('http://intranet.example.com/feed')).toBe(true);
+    expect(re80.test('http://sub.intranet.example.com/feed/1')).toBe(true);
+    expect(re80.test('http://intranet.example.com:80/feed')).toBe(true);
+    expect(re80.test('https://intranet.example.com/feed')).toBe(false);
+    expect(re80.test('http://intranet.example.com:8080/feed')).toBe(false);
+
+    const reAllow443 = new RegExp(allow443.condition.regexFilter);
+    expect(reAllow443.test('https://example.com/study/allow')).toBe(true);
+    expect(reAllow443.test('http://example.com:8080/study/allow')).toBe(false);
+  });
 });

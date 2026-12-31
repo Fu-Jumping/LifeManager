@@ -24,8 +24,12 @@ const isFocusTimerMode = (value: unknown): value is FocusTimerMode => (
 
 const readInitialMode = (): FocusTimerMode => {
   if (typeof window === 'undefined') return 'stopwatch';
-  const savedMode = window.localStorage.getItem(LAST_MODE_STORAGE_KEY);
-  return isFocusTimerMode(savedMode) ? savedMode : 'stopwatch';
+  try {
+    const savedMode = window.localStorage.getItem(LAST_MODE_STORAGE_KEY);
+    return isFocusTimerMode(savedMode) ? savedMode : 'stopwatch';
+  } catch {
+    return 'stopwatch';
+  }
 };
 
 const resolveInitialSeconds = (

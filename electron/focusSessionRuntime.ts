@@ -186,6 +186,8 @@ const clampProgressPercent = (value: number): number => Math.max(0, Math.min(100
 const PAUSE_SPLIT_GAP_MS = 60_000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const WALL_CLOCK_JUMP_THRESHOLD_MS = 10_000;
+const PRE_SUSPEND_TICK_MAX_DELTA_MS = 2_500;
+const PRE_SUSPEND_TICK_MAX_GAP_MS = 1_500;
 const UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS = 2 * 60_000;
 const MAX_WALL_JUMP_COMPENSATION_MS = 24 * 60 * 60 * 1000;
 
@@ -1524,8 +1526,11 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
       const suspendWallDelta = Math.max(0, currentWallMs - suspendedAtWallMs);
       const suspendMonoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
-      if (Math.max(suspendWallDelta, suspendMonoDelta) >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
-        // 唤醒瞬间若定时器早于 powerMonitor.resume 触发，先走统一唤醒保护，防止误自动完结睡眠时长
+      const isNormalPreSuspendTick =
+        Math.max(suspendWallDelta, suspendMonoDelta) <= PRE_SUSPEND_TICK_MAX_DELTA_MS
+        && Math.abs(suspendWallDelta - suspendMonoDelta) < PRE_SUSPEND_TICK_MAX_GAP_MS;
+      if (!isNormalPreSuspendTick) {
+        // 唤醒瞬间若定时器早于 powerMonitor.resume 触发（含 3~9.9s 短休眠与长休眠），先走统一唤醒保护，防止丢失短休眠补偿或误自动完结
         handlePowerResume();
         return;
       }
@@ -1624,6 +1629,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     runningSinceMonoMs = null;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
+    pausedByPowerSuspend = false;
     const stopSnapshot = buildSnapshot(stopMonoMs, options.completed ? 'completed' : 'stopped');
     snapshot = stopSnapshot;
     clearTimer();
@@ -1998,6 +2006,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         elapsedMsSnapshot = 0;
         lastTickWallMs = null;
         lastTickRawMonoMs = null;
+        suspendedAtWallMs = null;
+        suspendedAtMonoMs = null;
+        pausedByPowerSuspend = false;
         resetActiveSegments();
         cycleConfig = null;
         focusSecondsForCycle = 0;

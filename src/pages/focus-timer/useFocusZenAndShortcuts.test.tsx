@@ -463,4 +463,52 @@ describe('useFocusZenAndShortcuts', () => {
       globalThis.ResizeObserver = OriginalRO;
     }
   });
+
+  it('exempts Space on ARIA interactive controls, ArrowUp/Down on sliders, and all shortcuts inside plaintext-only contenteditable', () => {
+    const onToggleRun = vi.fn();
+    const onCustomMinutesChange = vi.fn();
+    const onToggleMute = vi.fn();
+
+    const ControlHarness: React.FC = () => {
+      useFocusZenAndShortcuts({
+        hasStarted: false,
+        isActive: false,
+        mode: 'custom',
+        customMinutes: 45,
+        immersive: false,
+        onToggleImmersive: vi.fn(),
+        onToggleRun,
+        onToggleMute,
+        onCustomMinutesChange,
+        onToast: vi.fn(),
+      });
+      return (
+        <div>
+          <div role="switch" aria-checked="false" tabIndex={0} data-testid="aria-switch" />
+          <div role="checkbox" aria-checked="false" tabIndex={0} data-testid="aria-checkbox" />
+          <div role="slider" aria-valuenow={50} tabIndex={0} data-testid="aria-slider" />
+          <div contentEditable="plaintext-only" data-testid="plain-editable" />
+        </div>
+      );
+    };
+
+    render(<ControlHarness />);
+
+    fireEvent.keyDown(screen.getByTestId('aria-switch'), { code: 'Space', key: ' ' });
+    fireEvent.keyDown(screen.getByTestId('aria-checkbox'), { code: 'Space', key: ' ' });
+    fireEvent.keyDown(screen.getByTestId('aria-slider'), { code: 'Space', key: ' ' });
+    expect(onToggleRun).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByTestId('aria-slider'), { key: 'ArrowUp' });
+    fireEvent.keyDown(screen.getByTestId('aria-slider'), { key: 'ArrowDown' });
+    expect(onCustomMinutesChange).not.toHaveBeenCalled();
+
+    const editable = screen.getByTestId('plain-editable');
+    fireEvent.keyDown(editable, { code: 'Space', key: ' ' });
+    fireEvent.keyDown(editable, { key: 'm' });
+    fireEvent.keyDown(editable, { key: 'ArrowUp' });
+    expect(onToggleRun).not.toHaveBeenCalled();
+    expect(onToggleMute).not.toHaveBeenCalled();
+    expect(onCustomMinutesChange).not.toHaveBeenCalled();
+  });
 });

@@ -65,6 +65,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   const holdAttemptSeqRef = React.useRef(0);
   const holdButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const activePointerIdRef = React.useRef<number | null>(null);
+  const holdTriggerSourceRef = React.useRef<'pointer' | 'keyboard' | null>(null);
 
   const cooldownStartMonoRef = React.useRef<number | null>(null);
   const cooldownTimerRef = React.useRef<number | null>(null);
@@ -153,6 +154,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
       holdTimerRef.current = null;
     }
     holdStartRef.current = null;
+    holdTriggerSourceRef.current = null;
     releaseHoldPointerCapture();
     setHolding(false);
   }, [releaseHoldPointerCapture]);
@@ -329,34 +331,51 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     cancelActiveChallenge();
   }, [cancelActiveChallenge, clearHoldTimer]);
 
+  const handleHoldPointerEventCancel = React.useCallback((event?: { pointerId?: number }) => {
+    if (holdTriggerSourceRef.current === 'keyboard') return;
+    const capturedId = activePointerIdRef.current;
+    if (
+      capturedId !== null
+      && typeof event?.pointerId === 'number'
+      && event.pointerId !== capturedId
+    ) {
+      return;
+    }
+    cancelHold();
+  }, [cancelHold]);
+
   // 长按期间挂载 window 级 blur/pointerup/pointercancel 与 visibilitychange 兜底，彻底杜绝失焦自动解锁
   React.useEffect(() => {
     if (!holding) return undefined;
-    const handleGlobalCancel = () => {
+    const handleGlobalBlur = () => {
       cancelHold();
+    };
+    const handleGlobalPointerCancel = (event: PointerEvent) => {
+      handleHoldPointerEventCancel(event);
     };
     const handleVisibilityChange = () => {
       if (document.hidden || document.visibilityState !== 'visible') {
         cancelHold();
       }
     };
-    window.addEventListener('blur', handleGlobalCancel);
-    window.addEventListener('pointerup', handleGlobalCancel);
-    window.addEventListener('pointercancel', handleGlobalCancel);
+    window.addEventListener('blur', handleGlobalBlur);
+    window.addEventListener('pointerup', handleGlobalPointerCancel);
+    window.addEventListener('pointercancel', handleGlobalPointerCancel);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      window.removeEventListener('blur', handleGlobalCancel);
-      window.removeEventListener('pointerup', handleGlobalCancel);
-      window.removeEventListener('pointercancel', handleGlobalCancel);
+      window.removeEventListener('blur', handleGlobalBlur);
+      window.removeEventListener('pointerup', handleGlobalPointerCancel);
+      window.removeEventListener('pointercancel', handleGlobalPointerCancel);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [cancelHold, holding]);
+  }, [cancelHold, handleHoldPointerEventCancel, holding]);
 
   const beginHoldSequence = React.useCallback((
     pointerCapture?: { target: HTMLButtonElement; pointerId: number },
   ) => {
     if (submittingRef.current || holdTriggeredRef.current) return;
     clearHoldTimer();
+    holdTriggerSourceRef.current = pointerCapture ? 'pointer' : 'keyboard';
     if (pointerCapture && typeof pointerCapture.pointerId === 'number') {
       try {
         pointerCapture.target.setPointerCapture?.(pointerCapture.pointerId);
@@ -553,9 +572,9 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
               data-testid="focus-unlock-hold-btn"
               disabled={submitting}
               onPointerDown={handleHoldPointerDown}
-              onPointerUp={cancelHold}
-              onPointerLeave={cancelHold}
-              onPointerCancel={cancelHold}
+              onPointerUp={handleHoldPointerEventCancel}
+              onPointerLeave={handleHoldPointerEventCancel}
+              onPointerCancel={handleHoldPointerEventCancel}
               onBlur={cancelHold}
               onKeyDown={(event) => {
                 if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {

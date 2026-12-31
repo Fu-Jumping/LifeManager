@@ -159,6 +159,10 @@ export const registerFocusLockIpc = (deps: RegisterFocusLockIpcDeps): void => {
   });
 
   handleMain('focus-lock:rotate-extension-token', () => {
+    const decision = deps.getCoordinator()?.getGateDecision('open-settings');
+    if (decision && !decision.allowed) {
+      throw new Error(decision.reason ?? '当前处于专注锁定中，暂不允许重置浏览器插件配对码。');
+    }
     return deps.rotateExtensionToken();
   });
 

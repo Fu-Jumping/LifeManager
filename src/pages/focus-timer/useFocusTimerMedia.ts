@@ -52,9 +52,17 @@ const DEFAULT_BACKGROUNDS: FocusBackgroundItem[] = DEFAULT_FOCUS_BACKGROUNDS;
 
 const DEFAULT_NOISES: FocusNoiseItem[] = [];
 
+const safeLocalStorageGetItem = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
 const readInitialBackgroundId = (): string | null => {
   const defaultId = getDefaultFocusBackgroundId();
-  const savedSettings = localStorage.getItem('focusSettings');
+  const savedSettings = safeLocalStorageGetItem('focusSettings');
   if (!savedSettings) return defaultId;
 
   try {
@@ -230,7 +238,7 @@ export const useFocusTimerMedia = ({
 
     const loadStoredMedia = async () => {
       let customBackgrounds: FocusBackgroundItem[] = [];
-      const savedCustomBgs = localStorage.getItem('customBackgrounds');
+      const savedCustomBgs = safeLocalStorageGetItem('customBackgrounds');
       if (savedCustomBgs) {
         try {
           const parsed = JSON.parse(savedCustomBgs);
@@ -243,7 +251,7 @@ export const useFocusTimerMedia = ({
       }
 
       let customNoises: FocusNoiseItem[] = [];
-      const savedCustomNoises = localStorage.getItem('customNoises');
+      const savedCustomNoises = safeLocalStorageGetItem('customNoises');
       if (savedCustomNoises) {
         try {
           const parsed = JSON.parse(savedCustomNoises);
@@ -276,7 +284,7 @@ export const useFocusTimerMedia = ({
       setBackgrounds(nextBackgrounds);
       setNoises(nextNoises);
 
-      const savedSettings = localStorage.getItem('focusSettings');
+      const savedSettings = safeLocalStorageGetItem('focusSettings');
       if (savedSettings) {
         try {
           const settings = JSON.parse(savedSettings) as {
@@ -364,7 +372,7 @@ export const useFocusTimerMedia = ({
         }
         loadedAudioSourceRef.current = { element: audio, src: desiredSrc };
       }
-      if (audio.paused) {
+      if (shouldReload || audio.paused) {
         audio.play().catch((error: unknown) => {
           if (cancelled || !mountedRef.current) return;
           const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
@@ -707,7 +715,7 @@ export const useFocusTimerMedia = ({
   const importMedia = React.useCallback(async (kind: 'background' | 'audio', mode: 'files' | 'folder') => {
     if (importingMediaRef.current) return;
     const lastKey = kind === 'background' ? 'focusImportLastPathBg' : 'focusImportLastPathAudio';
-    const defaultPath = localStorage.getItem(lastKey) || undefined;
+    const defaultPath = safeLocalStorageGetItem(lastKey) || undefined;
     if (!window.electronAPI?.selectMedia) {
       onErrorRef.current('导入功能仅在桌面端可用');
       return;

@@ -11,6 +11,7 @@ import {
 import {
   createWinActiveAppProbe,
   stripTrailingLoneHighSurrogate,
+  utf16ToString,
   type Win32Bindings,
 } from './winActiveAppMonitor';
 
@@ -607,6 +608,11 @@ describe('createWinActiveAppProbe', () => {
     expect(stripTrailingLoneHighSurrogate('正常Emoji🚀')).toBe('正常Emoji🚀');
     expect(stripTrailingLoneHighSurrogate('截断\uD83D')).toBe('截断');
 
+    // utf16ToString 遇到嵌入的 NUL 终止符时必须立刻截断，不透传后续脏缓冲内容
+    const dirtyBuf = new Uint16Array(32);
+    const writtenDirty = writeUtf16(dirtyBuf, 'WeChat.exe\0garbage-tail');
+    expect(utf16ToString(dirtyBuf, writtenDirty)).toBe('WeChat.exe');
+
     // 意外 FFI 异常不得静默吞为 null，必须传导给 activeAppMonitor 的 onError
     const brokenWin32 = createBaseMockWin32({
       GetForegroundWindow: vi.fn(() => {
@@ -836,5 +842,54 @@ describe('macActiveAppMonitor', () => {
     macMonoMs += 2_001;
     expect(await probe.getForegroundApp()).toBeNull();
     expect(runSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles literal tabs in macOS app names and backs off repeated osascript timeouts until recovery', async () => {
+    // 1. 应用名称本身包含制表符时，从尾部解析 bundleId 与 pid 避免字段偏移
+    expect(parseMacFrontmostOutput('My\tApp\tcom.example.TabApp\t9123\n')).toEqual({
+      pid: 9123,
+      processName: 'com.example.TabApp',
+      appName: 'My\tApp',
+      bundleId: 'com.example.TabApp',
+    });
+
+    // 2. 连续 3 次非权限类失败（如 System Events 超时）后触发单调时钟指数退避，成功恢复后立即清零
+    let monoMs = 10_000;
+    let shouldTimeout = true;
+    const runSpy = vi.fn(async () => {
+      if (shouldTimeout) {
+        throw new Error('Command timed out after 1500ms');
+      }
+      return 'Safari\tcom.apple.Safari\t4040';
+    });
+    const probe = createMacActiveAppProbe({
+      platform: 'darwin',
+      runOsascript: runSpy,
+      monotonicNow: () => monoMs,
+      backoffInitialMs: 2_000,
+    });
+
+    // 第 1~3 次连续超时都会执行，第 3 次后进入 2s 退避
+    expect(await probe.getForegroundApp()).toBeNull();
+    expect(await probe.getForegroundApp()).toBeNull();
+    expect(await probe.getForegroundApp()).toBeNull();
+    expect(runSpy).toHaveBeenCalledTimes(3);
+
+    // 退避窗口内不重复派生 osascript 进程
+    monoMs += 1_000;
+    expect(await probe.getForegroundApp()).toBeNull();
+    expect(runSpy).toHaveBeenCalledTimes(3);
+
+    // 2s 后允许探测；若恢复成功则重置退避计数
+    shouldTimeout = false;
+    monoMs += 1_001;
+    const recovered = await probe.getForegroundApp();
+    expect(runSpy).toHaveBeenCalledTimes(4);
+    expect(recovered).toEqual({
+      pid: 4040,
+      processName: 'com.apple.Safari',
+      appName: 'Safari',
+      bundleId: 'com.apple.Safari',
+    });
   });
 });

@@ -218,6 +218,7 @@ export const createFocusLockCoordinator = (
     if (hasEnteredLocked || graceEndsAtMonoMs === null || monotonicNow() >= graceEndsAtMonoMs) {
       hasEnteredLocked = true;
       phase = 'locked';
+      activeChallenge = null;
       stopTicker();
       return true;
     }
@@ -317,11 +318,7 @@ export const createFocusLockCoordinator = (
         return;
       }
       if (phase === 'grace' && graceEndsAtMonoMs !== null) {
-        if (hasEnteredLocked || monotonicNow() >= graceEndsAtMonoMs) {
-          hasEnteredLocked = true;
-          phase = 'locked';
-          stopTicker();
-        }
+        syncGracePhaseFromMonotonicClock();
         emit();
       } else {
         stopTicker();
@@ -442,6 +439,7 @@ export const createFocusLockCoordinator = (
 
     // 仅在真正恢复运行态专注时复锁，兼容番茄钟 autoStartNext=false 待确认暂停态
     if (!isBreakPhase && phase === 'break-paused' && focusSnapshot.status === 'running') {
+      activeChallenge = null;
       const stillInGrace =
         !hasEnteredLocked && graceEndsAtMonoMs !== null && monotonicNow() < graceEndsAtMonoMs;
       if (stillInGrace) {
@@ -501,7 +499,7 @@ export const createFocusLockCoordinator = (
   const beginUnlockChallenge = (
     method: 'grace' | FocusLockEmergencyUnlockMode,
   ): FocusLockUnlockChallenge | null => {
-    if (!active || mode === 'off') {
+    if (!active || mode === 'off' || phase === 'break-paused') {
       activeChallenge = null;
       return null;
     }

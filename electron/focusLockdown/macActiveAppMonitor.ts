@@ -5,6 +5,8 @@ import type { ForegroundAppInfo, NativeForegroundProbe } from './winActiveAppMon
 const OSASCRIPT_TIMEOUT_MS = 1500;
 const PERMISSION_BACKOFF_INITIAL_MS = 2_000;
 const PERMISSION_BACKOFF_MAX_MS = 30_000;
+const TRANSIENT_ERROR_BACKOFF_THRESHOLD = 3;
+const TRANSIENT_BACKOFF_MAX_MS = 15_000;
 
 export const MAC_AUTOMATION_PERMISSION_HINT =
   'macOS 自动化权限未授权（-1743）：请在「系统设置 → 隐私与安全性 → 自动化」中允许 青竹 控制 System Events，已自动退避重试以避免频繁触发系统权限日志。';
@@ -141,9 +143,12 @@ export const parseMacFrontmostOutput = (raw: string): ForegroundAppInfo | null =
   const cleaned = raw.replace(/[\r\n]+$/, '');
   if (!cleaned.trim()) return null;
   const parts = cleaned.split('\t');
-  const appName = sanitizeMacField(parts[0]);
-  const bundleId = sanitizeMacField(parts[1]);
-  const pid = Number.parseInt((parts[2] ?? '').trim(), 10);
+  const rawAppName = parts.length >= 3 ? parts.slice(0, -2).join('\t') : parts[0];
+  const rawBundleId = parts.length >= 3 ? parts[parts.length - 2] : parts[1];
+  const rawPid = parts.length >= 3 ? parts[parts.length - 1] : parts[2];
+  const appName = sanitizeMacField(rawAppName);
+  const bundleId = sanitizeMacField(rawBundleId);
+  const pid = Number.parseInt((rawPid ?? '').trim(), 10);
   if (!appName && !bundleId) return null;
 
   return {
@@ -166,14 +171,32 @@ export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeFor
   let consecutivePermissionFailures = 0;
   let nextAllowedAttemptAtMs = 0;
   let permissionHintReported = false;
+  let consecutiveTransientFailures = 0;
+  let nextTransientAttemptAtMs = 0;
 
-  const resetPermissionBackoff = (): void => {
+  const resetFailureBackoff = (): void => {
     consecutivePermissionFailures = 0;
     nextAllowedAttemptAtMs = 0;
     permissionHintReported = false;
+    consecutiveTransientFailures = 0;
+    nextTransientAttemptAtMs = 0;
+  };
+
+  const recordTransientFailure = (): void => {
+    consecutiveTransientFailures += 1;
+    if (consecutiveTransientFailures >= TRANSIENT_ERROR_BACKOFF_THRESHOLD) {
+      const exponent = consecutiveTransientFailures - TRANSIENT_ERROR_BACKOFF_THRESHOLD;
+      const delayMs = Math.min(
+        TRANSIENT_BACKOFF_MAX_MS,
+        backoffInitialMs * (2 ** exponent),
+      );
+      nextTransientAttemptAtMs = monotonicNow() + delayMs;
+    }
   };
 
   const handlePermissionError = (error: unknown): void => {
+    consecutiveTransientFailures = 0;
+    nextTransientAttemptAtMs = 0;
     consecutivePermissionFailures += 1;
     const delayMs = Math.min(
       backoffMaxMs,
@@ -195,18 +218,23 @@ export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeFor
   return {
     getForegroundApp: async () => {
       if (platform !== 'darwin') return null;
-      if (nextAllowedAttemptAtMs > 0 && monotonicNow() < nextAllowedAttemptAtMs) {
+      const nowMono = monotonicNow();
+      if (nextAllowedAttemptAtMs > 0 && nowMono < nextAllowedAttemptAtMs) {
+        return null;
+      }
+      if (nextTransientAttemptAtMs > 0 && nowMono < nextTransientAttemptAtMs) {
         return null;
       }
       try {
         const output = await runOsascript(QUERY_FRONTMOST_ARGS);
-        resetPermissionBackoff();
+        resetFailureBackoff();
         return parseMacFrontmostOutput(output);
       } catch (err) {
         if (isMacAutomationPermissionError(err)) {
           handlePermissionError(err);
           return null;
         }
+        recordTransientFailure();
         return null;
       }
     },
@@ -221,7 +249,7 @@ export const createMacActiveAppProbe = (deps?: MacActiveAppProbeDeps): NativeFor
       try {
         // 仅通过 argv 隐藏目标应用，严禁字符串插值或强制结束进程
         await runOsascript(args);
-        resetPermissionBackoff();
+        resetFailureBackoff();
         return true;
       } catch (err) {
         if (isMacAutomationPermissionError(err)) {

@@ -183,6 +183,13 @@ describe('focusLockTypes', () => {
     expect(normalizeSitePattern('example.com:99999')).toBe('');
     expect(normalizeSitePattern('[::1]:0')).toBe('');
     expect(normalizeSitePattern('[::1]:99999')).toBe('');
+
+    // Reject invalid IPv4 octets / invalid IPv6 literals and canonicalize valid IPv6
+    expect(normalizeSitePattern('999.999.999.999')).toBe('');
+    expect(normalizeSitePattern('256.0.0.1')).toBe('');
+    expect(normalizeSitePattern('01.02.03.04')).toBe('');
+    expect(normalizeSitePattern('[not-ipv6]')).toBe('');
+    expect(normalizeSitePattern('[2001:0db8::1]:8443/app')).toBe('[2001:db8::1]:8443/app');
   });
 
   it('deduplicates site rules case-insensitively on host while preserving distinct path/query casing', () => {

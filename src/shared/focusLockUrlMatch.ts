@@ -19,6 +19,14 @@ const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const canonicalizePercentHex = (value: string): string =>
   value.replace(/%[0-9a-fA-F]{2}/g, (match) => match.toUpperCase());
 
+const stripTrailingRootDot = (hostname: string): string => {
+  const lower = hostname.toLowerCase();
+  if (lower.endsWith('.') && !lower.endsWith('..') && !lower.startsWith('[')) {
+    return lower.slice(0, -1);
+  }
+  return lower;
+};
+
 const stripLeadingWww = (hostname: string): string => {
   const lower = hostname.toLowerCase();
   if (lower.startsWith('www.') && lower.indexOf('.', 4) !== -1) {
@@ -154,7 +162,7 @@ export const doesUrlMatchSiteRule = (rawUrl: string, rulePattern: string): boole
     return false;
   }
 
-  const targetHost = stripLeadingWww(parsedUrl.hostname);
+  const targetHost = stripLeadingWww(stripTrailingRootDot(parsedUrl.hostname));
   if (!matchesHost(targetHost, parsedRule.host)) {
     return false;
   }
@@ -194,7 +202,7 @@ export const evaluateFocusLockUrl = (
     return { blocked: false };
   }
 
-  const hostLower = parsedUrl.hostname.toLowerCase();
+  const hostLower = stripTrailingRootDot(parsedUrl.hostname);
   if (hostLower === 'localhost' || hostLower === '127.0.0.1' || hostLower === '::1' || hostLower === '[::1]') {
     return { blocked: false };
   }

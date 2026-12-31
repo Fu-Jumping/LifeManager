@@ -380,6 +380,28 @@ const stripLeadingWwwHostname = (hostname: string): string => {
   return lower;
 };
 
+const isValidIpv4Literal = (hostname: string): boolean => {
+  if (!IPV4_LITERAL_RE.test(hostname)) return false;
+  return hostname.split('.').every((part) => {
+    const num = Number(part);
+    return Number.isInteger(num) && num >= 0 && num <= 255 && String(num) === part;
+  });
+};
+
+const parseCanonicalIpv6Literal = (hostname: string): string | null => {
+  if (!hostname.startsWith('[') || !hostname.endsWith(']') || hostname.length <= 2) {
+    return null;
+  }
+  try {
+    const parsed = new URL(`https://${hostname}`);
+    return parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
+      ? parsed.hostname
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 export const isAllowedSiteHostname = (hostname: string): boolean => {
   if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
     return false;
@@ -388,10 +410,10 @@ export const isAllowedSiteHostname = (hostname: string): boolean => {
     return true;
   }
   if (hostname.startsWith('[') && hostname.endsWith(']')) {
-    return hostname.length > 2;
+    return parseCanonicalIpv6Literal(hostname) !== null;
   }
   if (IPV4_LITERAL_RE.test(hostname)) {
-    return true;
+    return isValidIpv4Literal(hostname);
   }
   const labels = hostname.split('.');
   return labels.length >= 2 && labels.every((label) => label.length > 0);
@@ -417,7 +439,9 @@ export const normalizeSitePattern = (raw: string): string => {
   if (!parts) {
     return '';
   }
-  const hostname = stripLeadingWwwHostname(parts.hostname);
+  const rawHostname = stripLeadingWwwHostname(parts.hostname);
+  const canonicalIpv6 = rawHostname.startsWith('[') ? parseCanonicalIpv6Literal(rawHostname) : null;
+  const hostname = canonicalIpv6 ?? rawHostname;
   if (!isAllowedSiteHostname(hostname)) {
     return '';
   }

@@ -451,4 +451,79 @@ describe('FocusLockUnlockModal', () => {
     expect(releasePointerCapture).toHaveBeenCalledWith(7);
     expect(capturedIds.has(7)).toBe(false);
   });
+
+  it('does not let unrelated pointer events cancel an active keyboard hold or a captured primary pointer hold', async () => {
+    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+
+    const { unmount } = render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    const holdBtn = screen.getByTestId('focus-unlock-hold-btn') as HTMLButtonElement;
+    const capturedIds = new Set<number>();
+    Object.defineProperty(holdBtn, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.add(id)),
+    });
+    Object.defineProperty(holdBtn, 'hasPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.has(id)),
+    });
+    Object.defineProperty(holdBtn, 'releasePointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.delete(id)),
+    });
+
+    // 1. 键盘长按期间鼠标移出按钮（pointerLeave）不得中断长按
+    await act(async () => {
+      fireEvent.keyDown(holdBtn, { key: ' ' });
+      vi.advanceTimersByTime(1_000);
+      fireEvent.pointerLeave(holdBtn);
+      vi.advanceTimersByTime(2_100);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // 2. 指针 7 按住期间另一触点（pointerId: 9）松开不得中断指针 7 的长按
+    onConfirmUnlock.mockClear();
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={vi.fn()}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+    const secondHoldBtn = screen.getByTestId('focus-unlock-hold-btn') as HTMLButtonElement;
+    Object.defineProperty(secondHoldBtn, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.add(id)),
+    });
+    Object.defineProperty(secondHoldBtn, 'hasPointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.has(id)),
+    });
+    Object.defineProperty(secondHoldBtn, 'releasePointerCapture', {
+      configurable: true,
+      value: vi.fn((id: number) => capturedIds.delete(id)),
+    });
+
+    await act(async () => {
+      fireEvent.pointerDown(secondHoldBtn, { button: 0, pointerId: 7 });
+      vi.advanceTimersByTime(1_000);
+      fireEvent.pointerUp(window, { pointerId: 9 });
+      vi.advanceTimersByTime(2_100);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+  });
 });

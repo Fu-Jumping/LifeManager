@@ -150,5 +150,29 @@ describe('focusLockUrlMatch', () => {
     expect(parseSitePattern('a..b')).toBeNull();
     expect(doesUrlMatchSiteRule('https://www.com:8080/a/b', 'www.com:8080/a')).toBe(true);
     expect(doesUrlMatchSiteRule('https://anything.com/', 'com')).toBe(false);
+
+    // Trailing-dot FQDN must not bypass blacklist / whitelist / loopback matching
+    const fqdnSettings = {
+      siteListMode: 'blacklist' as const,
+      siteRules: [{ id: 'bili', pattern: 'bilibili.com', enabled: true }],
+      siteAllowExceptions: [{ id: 'course', pattern: 'bilibili.com/video/BV1study', enabled: true }],
+    };
+    expect(evaluateFocusLockUrl('https://bilibili.com./', fqdnSettings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://www.bilibili.com./video/BV1game', fqdnSettings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://www.bilibili.com./video/BV1study?p=1', fqdnSettings).blocked).toBe(false);
+    expect(
+      evaluateFocusLockUrl('http://localhost.:5173/', {
+        siteListMode: 'whitelist',
+        siteRules: [{ id: 'mdn', pattern: 'developer.mozilla.org', enabled: true }],
+        siteAllowExceptions: [],
+      }).blocked,
+    ).toBe(false);
+    expect(
+      evaluateFocusLockUrl('https://localhost.evil.com./', {
+        siteListMode: 'whitelist',
+        siteRules: [{ id: 'mdn', pattern: 'developer.mozilla.org', enabled: true }],
+        siteAllowExceptions: [],
+      }).blocked,
+    ).toBe(true);
   });
 });

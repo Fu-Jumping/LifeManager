@@ -597,4 +597,59 @@ describe('FocusLockCoordinator', () => {
     expect(coordinator.getSnapshot().enforcing).toBe(true);
     coordinator.dispose();
   });
+
+  it('rejects issuing unlock challenges during break-paused and invalidates grace-issued challenges upon entering locked', async () => {
+    let nowMs = 2_000_000;
+    let monoMs = 20_000;
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => ({
+        ...DEFAULT_FOCUS_LOCK_SETTINGS,
+        pauseDuringBreak: true,
+        gracePeriodSeconds: 30,
+        emergencyUnlockMode: 'cooldown_reason',
+        cooldownSeconds: 60,
+        minReasonLength: 12,
+      }),
+      getFocusSnapshot: () => makeFocusSnap(),
+      now: () => nowMs,
+      monotonicNow: () => monoMs,
+    });
+
+    // 1. 反悔期内预签发的 cooldown_reason 挑战在进入 locked 后必须作废，不得绕过冷静期
+    coordinator.armLock('offscreen');
+    expect(coordinator.getSnapshot().phase).toBe('grace');
+    const preLockChallenge = coordinator.beginUnlockChallenge('cooldown_reason');
+    expect(preLockChallenge).not.toBeNull();
+
+    monoMs += 70_000;
+    nowMs += 70_000;
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
+    const graceReplay = await coordinator.requestEmergencyUnlock({
+      method: 'cooldown_reason',
+      challengeId: preLockChallenge!.challengeId,
+      reason: '尝试用反悔期预签发的凭证直接绕过冷静期',
+    });
+    expect(graceReplay.ok).toBe(false);
+    expect(coordinator.getSnapshot().enforcing).toBe(true);
+
+    // 2. 进入番茄休息暂解（break-paused）期间，禁止签发任何解锁挑战
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      statusLabel: '休息中',
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('break-paused');
+    expect(coordinator.beginUnlockChallenge('cooldown_reason')).toBeNull();
+    expect(coordinator.beginUnlockChallenge('hold_5s')).toBeNull();
+    expect(coordinator.beginUnlockChallenge('grace')).toBeNull();
+    coordinator.dispose();
+  });
 });

@@ -1714,4 +1714,73 @@ describe('focus session runtime', () => {
     expect(rtMac.getSnapshot().elapsedMs).toBe(10 * 60_000);
     rtMac.dispose();
   });
+
+  it('preserves 3-9.9s short macOS sleep compensation when tick() fires before onPowerResume(), and clears suspend baselines on stop()', async () => {
+    // 1. macOS 7 秒短休眠（< 10s WALL_CLOCK_JUMP_THRESHOLD_MS）：tick 早于 onPowerResume 触发时不得覆写休眠基准导致丢失 7s 补偿
+    let macWallMs = new Date(2026, 5, 10, 16, 0, 0).getTime();
+    let macMonoMs = 30_000;
+    const rtShort = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => macWallMs,
+      monotonicNow: () => macMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtShort.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '7秒短休眠唤醒竞态' },
+      soundsEnabled: false,
+    });
+
+    rtShort.onPowerSuspend();
+    // 休眠 7 秒（墙钟前进 7000ms，单调时钟仅前进 1000ms），且 tick 先于 powerMonitor.resume 触发
+    macWallMs += 7_000;
+    macMonoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(rtShort.getSnapshot().status).toBe('running');
+    expect(rtShort.getSnapshot().elapsedMs).toBe(7_000);
+
+    // 迟到的 onPowerResume 不得重复补偿
+    rtShort.onPowerResume();
+    expect(rtShort.getSnapshot().status).toBe('running');
+    expect(rtShort.getSnapshot().elapsedMs).toBe(7_000);
+    rtShort.dispose();
+
+    // 2. 正计时休眠自动暂停后执行 stop({ save: true }) 落库失败回退暂停态：必须清理休眠标记，防止迟到 onPowerResume 写入陈旧 pendingClockJumpGapMs
+    let swWallMs = new Date(2026, 5, 10, 17, 0, 0).getTime();
+    let swMonoMs = 40_000;
+    const failingSave = vi.fn(async () => {
+      throw new Error('disk busy');
+    });
+    const rtStopFail = createFocusSessionRuntime({
+      addFocusSession: failingSave,
+      now: () => swWallMs,
+      monotonicNow: () => swMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtStopFail.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '停止失败清理休眠标记' },
+      soundsEnabled: false,
+    });
+
+    swWallMs += 90_000;
+    swMonoMs += 90_000;
+    rtStopFail.onPowerSuspend();
+    expect(rtStopFail.getSnapshot().status).toBe('paused');
+
+    await expect(rtStopFail.stop({ save: true })).rejects.toThrow('disk busy');
+    expect(rtStopFail.getSnapshot().status).toBe('paused');
+
+    swWallMs += 60_000;
+    swMonoMs += 60_000;
+    rtStopFail.onPowerResume();
+    expect(rtStopFail.getSnapshot().pendingClockJumpGapMs).toBeUndefined();
+    rtStopFail.dispose();
+  });
 });
