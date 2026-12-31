@@ -724,4 +724,215 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     });
     expect(statusHook.result.current.pendingRuns).toHaveLength(0);
   });
+
+  it('prevents cross-session pending run and undo/inspector leakage when switching sessions mid-turn', async () => {
+    mocks.rejectAgentRun.mockReset();
+    mocks.rejectAgentRun.mockResolvedValue({ ok: true, runId: 'run-incog-a', status: 'rejected' });
+
+    // 1. upsertPendingRun rejects cross-session regular runs (without rejecting backend) and rejects orphaned incognito runs
+    const approvalHook = renderHook(
+      ({ activeSessionId, incognito }: { activeSessionId: string; incognito: boolean }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-cross-session',
+          activeSessionId,
+          incognito,
+          isSurfaceActive: true,
+          findExecutionById: () => undefined,
+          onExecutionUndone: vi.fn(),
+          onWriteFeedback: vi.fn(),
+        }),
+      { initialProps: { activeSessionId: 'session-B', incognito: false } },
+    );
+
+    act(() => {
+      approvalHook.result.current.upsertPendingRun(makePendingRun('run-from-session-1'), false);
+    });
+    expect(approvalHook.result.current.pendingRuns).toHaveLength(0);
+    expect(mocks.rejectAgentRun).not.toHaveBeenCalled();
+
+    approvalHook.rerender({ activeSessionId: 'incognito:session-B', incognito: true });
+    act(() => {
+      approvalHook.result.current.upsertPendingRun(
+        { ...makePendingRun('run-incog-a'), sessionId: 'incognito:session-A' },
+        true,
+      );
+    });
+    expect(approvalHook.result.current.pendingRuns).toHaveLength(0);
+    expect(mocks.rejectAgentRun).toHaveBeenCalledWith({ runId: 'run-incog-a' });
+
+    // 2. useAgentTurnRunner does not open inspector or enqueue undo actions into Session B when Session A turn resolves after switch
+    let activeSessionId = 'session-1';
+    let resolveTurn!: (val: unknown) => void;
+    mocks.runAgentTurnThroughBridge.mockReset();
+    mocks.runAgentTurnThroughBridge.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveTurn = resolve;
+      }),
+    );
+
+    const openInspector = vi.fn();
+    const enqueueUndoableActions = vi.fn();
+    const upsertPendingRun = vi.fn();
+
+    const makeSessionObj = (id: string) => ({
+      id,
+      title: id,
+      topicKey: `source:${id}`,
+      activeDate: '2026-12-28',
+      createdAt: '2026-12-28T10:00:00.000Z',
+      updatedAt: '2026-12-28T10:00:00.000Z',
+      lastMessageAt: '2026-12-28T10:00:00.000Z',
+      messageCount: 0,
+      archivedAt: null,
+      pinned: false,
+      pinnedAt: null,
+    });
+
+    const sessionStoreStub = {
+      getSnapshot: () => ({
+        state: {
+          activeSession: null,
+          incognito: false,
+          composerText: '',
+          activeQuickMode: null,
+          messages: [],
+          clarifications: [],
+          executions: [],
+          persistedExecutions: [],
+          chatToolState: { webSearch: false, webSearchEnabled: false, complexModeEnabled: false },
+        },
+        chatSession: makeSessionObj(activeSessionId),
+        chatTopicKey: `source:${activeSessionId}`,
+        activeChatModel: 'gpt-4o',
+        chatRuntimeSettings: {
+          providerPreset: 'openai',
+          model: 'gpt-4o',
+          modelSource: 'default',
+          reasoningEffort: 'medium',
+          replyLength: 'detailed',
+          streamingEnabled: false,
+        },
+        activeEntryContext: null,
+        effectiveActiveDate: '2026-12-28',
+        options: { dayStartHour: 0, logicalToday: '2026-12-28' },
+      }),
+      setComposerText: vi.fn(),
+      clearSentComposerDraft: vi.fn(),
+      updateMessages: vi.fn(),
+      patchMessage: vi.fn(),
+      prependExecutions: vi.fn(),
+      applyClarifications: vi.fn(),
+      openInspector,
+      persistSessionPatch: vi.fn(async () => makeSessionObj(activeSessionId)),
+      emitSurfaceSync: vi.fn(),
+      refreshSessionsAndExecutions: vi.fn(async () => undefined),
+      markSyncTriggeredThisTurn: vi.fn(),
+      runSerializedSessionWrite: vi.fn(async (_sid: string, fn: () => Promise<unknown>) => fn()),
+      isSessionDeletingOrDeleted: () => false,
+    } as unknown as AIChatSessionStore;
+
+    const approvalStoreStub = {
+      pendingRuns: [],
+      pendingApprovalDraftsByRunId: {},
+      setPendingRuns: vi.fn(),
+      upsertPendingRun,
+      removePendingRun: vi.fn(),
+      clearRunConflict: vi.fn(),
+      clearRunDraft: vi.fn(),
+      enqueueUndoableActions,
+      resetTransientState: vi.fn(),
+    } as unknown as ReturnType<typeof useAgentApprovalAndUndo>;
+
+    const runnerHook = renderHook(() =>
+      useAgentTurnRunner({
+        ownerId: 'runner-cross-session',
+        sessionStore: sessionStoreStub,
+        approvalStore: approvalStoreStub,
+        settings: {
+          ai: {
+            providerPreset: 'openai',
+            baseUrl: 'https://api.example.com/v1',
+            model: 'gpt-4o',
+            enableStreaming: false,
+            allowWellnessWrites: true,
+          },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+        } as any,
+        secretStatus: {
+          configured: true,
+          source: 'safeStorage',
+          canPersist: true,
+          secretVersion: 1,
+        } as any,
+        providerPresetId: 'openai',
+        normalizedBaseUrl: 'https://api.example.com/v1',
+        streamingEnabled: false,
+        onWriteFeedback: vi.fn(),
+      }),
+    );
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = runnerHook.result.current.sendMessage('跨会话测试');
+    });
+    await waitFor(() => expect(resolveTurn).toBeDefined());
+
+    // Simulate user switching to session-2 while session-1 turn is still in flight
+    activeSessionId = 'session-2';
+
+    const crossResult: AgentRunResult = {
+      ok: true,
+      status: 'awaiting_approval',
+      runId: 'run-cross-1',
+      sessionId: 'session-1',
+      assistantMessageId: 'assistant-cross-1',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '请确认写入',
+      toolTrace: [
+        {
+          toolCallId: 'tc-cross-1',
+          toolName: 'task.create',
+          step: 1,
+          riskTier: 'tier_a',
+          status: 'succeeded',
+          argumentSummary: '任务 A',
+          resultSummary: '已创建任务 A',
+          undoToken: 'tok-cross-1',
+          durationMs: 10,
+        },
+      ],
+      usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 10 },
+    };
+
+    await act(async () => {
+      resolveTurn({
+        userMessage: {
+          id: 'u-cross-1',
+          sessionId: 'session-1',
+          role: 'user',
+          text: '跨会话测试',
+          blocks: [{ kind: 'text', text: '跨会话测试' }],
+          createdAt: '2026-12-28T10:00:00.000Z',
+          status: 'complete',
+        },
+        assistantMessage: {
+          id: 'assistant-cross-1',
+          sessionId: 'session-1',
+          role: 'assistant',
+          text: '请确认写入',
+          blocks: [{ kind: 'text', text: '请确认写入' }],
+          createdAt: '2026-12-28T10:00:00.000Z',
+          status: 'complete',
+        },
+        pendingRun: makePendingRun('run-cross-1'),
+        result: crossResult,
+      });
+      await sendPromise;
+    });
+
+    expect(openInspector).not.toHaveBeenCalled();
+    expect(enqueueUndoableActions).not.toHaveBeenCalled();
+  });
 });

@@ -1340,7 +1340,11 @@ export const applyAgentUndoTokenToDraft = (
       return { ok: true, changedKeys: ['courseExceptions'], message: '已撤销课程例外变更' };
     }
 
-    if (collectionKey === 'semesters' && kind === 'snapshot-restore' && Array.isArray(parsed.previousSemesters)) {
+    if (
+      collectionKey === 'semesters'
+      && (kind === 'snapshot-restore' || kind === 'restore-soft-delete')
+      && Array.isArray(parsed.previousSemesters)
+    ) {
       let nextSemesters = draft.semesters ?? [];
       for (const prevSem of parsed.previousSemesters as Semester[]) {
         if (prevSem?.id) nextSemesters = upsertEntityById(nextSemesters, prevSem);

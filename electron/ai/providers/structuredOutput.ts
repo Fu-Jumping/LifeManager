@@ -1510,18 +1510,11 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     ) {
       this.toolCallAccumulator.pushDeltaArray(this.lastMessageFallback.tool_calls, this.callbacks);
     }
-    if (
-      !this.accumulatedText
-      && this.lastMessageFallback
-      && typeof this.lastMessageFallback.content === 'string'
-    ) {
-      this.accumulatedText = this.lastMessageFallback.content;
+    if (!this.accumulatedText && this.lastMessageFallback) {
+      this.accumulatedText = this.readLastMessageFallbackText();
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = mergeReasoningPair(
-        this.lastMessageFallback.reasoning_content,
-        this.lastMessageFallback.reasoning,
-      );
+      this.reasoningText = this.readLastMessageFallbackReasoning();
     }
 
     const toolCalls = this.toolCallAccumulator.finalize();
@@ -1553,6 +1546,17 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     return '';
   }
 
+  private readLastMessageFallbackReasoning(): string {
+    if (!this.lastMessageFallback) {
+      return '';
+    }
+    const direct = mergeReasoningPair(
+      this.lastMessageFallback.reasoning_content,
+      this.lastMessageFallback.reasoning,
+    );
+    return direct || extractChatContentReasoningArray(this.lastMessageFallback.content);
+  }
+
   finalizePlainText(): PlainTextWithReasoning {
     this.end();
     const nonSsePayload = this.decoder.getNonSsePayload();
@@ -1566,10 +1570,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       this.accumulatedText = this.readLastMessageFallbackText();
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = mergeReasoningPair(
-        this.lastMessageFallback.reasoning_content,
-        this.lastMessageFallback.reasoning,
-      );
+      this.reasoningText = this.readLastMessageFallbackReasoning();
     }
 
     try {
@@ -1605,10 +1606,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       this.accumulatedText = this.readLastMessageFallbackText();
     }
     if (!this.reasoningText && this.lastMessageFallback) {
-      this.reasoningText = mergeReasoningPair(
-        this.lastMessageFallback.reasoning_content,
-        this.lastMessageFallback.reasoning,
-      );
+      this.reasoningText = this.readLastMessageFallbackReasoning();
     }
 
     try {

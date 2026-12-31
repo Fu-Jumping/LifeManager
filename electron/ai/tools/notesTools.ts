@@ -2666,7 +2666,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!realCreatedCheck.ok) {
                   return pathDenied(realCreatedCheck.reason);
                 }
-                deps.onNotesMutated?.();
+                await safeNotifyNotesMutated(deps.onNotesMutated);
 
                 const undoToken = serializeTypedUndoToken({
                   kind: 'notes-delete-empty-dir',
@@ -2738,8 +2738,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           const srcRes = await resolveSafeNotesTarget(deps, sourceInput, { requireMarkdown: false });
           const dstRes = await resolveSafeNotesTarget(deps, targetInput, { requireMarkdown: false });
           if (!srcRes.ok || !dstRes.ok) return 'invalid';
-          const srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
-          const dstExists = await pathExists(dstRes.resolvedPath);
+          let srcFp: string;
+          try {
+            srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
+          } catch (error) {
+            if (error instanceof NoteFileTooLargeError) {
+              return 'invalid';
+            }
+            throw error;
+          }
+          if (srcFp === 'invalid') return 'invalid';
+          const dstExists = isCaseOnlyRename(srcRes.resolvedPath, dstRes.resolvedPath)
+            ? false
+            : await pathExists(dstRes.resolvedPath);
           return computeSha256(JSON.stringify({ srcFp, dstExists }));
         }),
       prepare: async () => {

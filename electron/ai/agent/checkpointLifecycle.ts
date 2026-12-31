@@ -430,6 +430,8 @@ export const resumeAgentLoop = async (
   return withRunCancellation(runId, async (registrySignal) => {
     const linked = linkAbortSignals(deps.signal, registrySignal);
     let anyWriteCommitted = false;
+    const workingTrace = [...checkpoint.toolTrace];
+    const workingUsage: AgentUsageSummary = { ...checkpoint.usageSummary };
     try {
       const effectiveSignal = linked.signal;
       if (effectiveSignal?.aborted) {
@@ -470,9 +472,6 @@ export const resumeAgentLoop = async (
         isProactiveSuggestion: checkpoint.inputContext.isProactiveSuggestion,
         ...(checkpoint.inputContext.incognito ? { incognito: true } : {}),
       };
-
-      const workingTrace = [...checkpoint.toolTrace];
-      const workingUsage: AgentUsageSummary = { ...checkpoint.usageSummary };
 
       const draftExec = await executeApprovedPendingDrafts({
         pendingActions: checkpoint.pendingActions,
@@ -706,8 +705,12 @@ export const resumeAgentLoop = async (
       return {
         ...buildErrorRunResult({
           runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
-          toolTrace: checkpoint.toolTrace,
-          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs, priorDurationMs),
+          toolTrace: anyWriteCommitted ? workingTrace : checkpoint.toolTrace,
+          usageSummary: finalizeUsageSummary(
+            anyWriteCommitted ? workingUsage : checkpoint.usageSummary,
+            startedAtMs,
+            priorDurationMs,
+          ),
           error: {
             code: anyWriteCommitted ? 'resume_summary_failed' : 'resume_init_failed',
             message,

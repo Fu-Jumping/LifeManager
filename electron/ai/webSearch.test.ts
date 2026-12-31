@@ -520,4 +520,25 @@ describe('AI web search service', () => {
     expect(byteStringRes.error?.retryable).toBe(true);
     expect(byteStringRes.message).not.toContain('联网搜索密钥包含非英文');
   });
+
+  it('aborts hung DNS resolution promptly when external signal cancels web search', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+
+    const abortController = new AbortController();
+    const service = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-valid-key'),
+      fetchImpl: vi.fn() as typeof fetch,
+      lookupHost: () => new Promise(() => {
+        // Stalled DNS lookup; must abort via forwarded signal.
+      }),
+    });
+
+    const pending = service.runSearch('实时新闻', { signal: abortController.signal });
+    setTimeout(() => abortController.abort(), 15);
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe('cancelled');
+  });
 });

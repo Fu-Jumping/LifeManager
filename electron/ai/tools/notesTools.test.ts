@@ -1966,4 +1966,39 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       manifestRenameSpy.mockRestore();
     }
   });
+
+  it('passes Tier B OCC resume verification for case-only notes.rename and isolates onNotesMutated errors in notes.create_dir', async () => {
+    await fs.writeFile(path.join(rootDir, 'case-note.md'), '# 大小写测试', 'utf8');
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        onNotesMutated: () => {
+          throw new Error('watcher notification failed');
+        },
+      }),
+    );
+
+    const renameDraft = await bus.executeToolCall(
+      { id: 'tc-case-rename', name: 'notes.rename', args: { sourcePath: 'case-note.md', targetPath: 'Case-Note.md' } },
+      makeContext(),
+    );
+    expect(renameDraft.kind).toBe('needs_approval');
+
+    const renameResumed = await bus.executeToolCall(
+      { id: 'tc-case-rename', name: 'notes.rename', args: { sourcePath: 'case-note.md', targetPath: 'Case-Note.md' } },
+      makeContext({ approvedToolCallIds: new Set(['tc-case-rename']) }),
+    );
+    expect(renameResumed.kind).toBe('ok');
+    const entriesAfterRename = await fs.readdir(rootDir);
+    expect(entriesAfterRename).toContain('Case-Note.md');
+
+    const createDirRes = await bus.executeToolCall(
+      { id: 'tc-create-dir-notify', name: 'notes.create_dir', args: { relativePath: 'safe-folder' } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(createDirRes.kind).toBe('ok');
+    if (createDirRes.kind === 'ok') {
+      expect(createDirRes.undoToken).toBeTruthy();
+    }
+  });
 });

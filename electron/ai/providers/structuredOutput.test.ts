@@ -931,4 +931,18 @@ describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & Response
     ].join('\n'));
     expect(dedupRespStep.toolCalls[0]?.argumentsRaw).toBe('{"a":1}');
   });
+
+  it('extracts array content text and reasoning parts from lastMessageFallback in ChatCompletionsSseAccumulator.finalizeAgentStep', () => {
+    const acc = new ChatCompletionsSseAccumulator();
+    acc.push([
+      'data: {"choices":[{"message":{"role":"assistant","content":[{"type":"thinking","text":"先分析"},{"type":"text","text":"最终答复"}]},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n'));
+
+    const step = acc.finalizeAgentStep();
+    expect(step.text).toBe('最终答复');
+    expect(step.reasoning).toBe('先分析');
+  });
 });

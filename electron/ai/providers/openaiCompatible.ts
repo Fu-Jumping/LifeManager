@@ -54,6 +54,8 @@ import {
 } from '../providerRegistry';
 import { formatSafeErrorSnippet } from '../networkSafety';
 import {
+  createAbortSignal,
+  createLinkedAbortSignal,
   getJson,
   joinEndpointPath,
   normalizeModelOptions,
@@ -1086,22 +1088,31 @@ export const createOpenAICompatibleProvider = (deps: {
         fallbackSurface,
         signal: request.signal,
         execute: async (targetSurface) => {
-          const response = await postJson(
-            fetchImpl,
-            joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
-            authHeaders,
-            buildValidationBody(targetSurface, request.model),
-            request.timeoutMs,
-            targetSurface,
-            request.signal,
+          const linked = createLinkedAbortSignal(
+            createAbortSignal(request.timeoutMs),
             request.signal,
           );
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response, request.apiKey),
+          try {
+            const response = await postJson(
+              fetchImpl,
+              joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
+              authHeaders,
+              buildValidationBody(targetSurface, request.model),
+              request.timeoutMs,
               targetSurface,
+              linked.signal,
+              request.signal,
             );
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey),
+                targetSurface,
+              );
+            }
+            void response.body?.cancel?.().catch(() => undefined);
+          } finally {
+            linked.dispose();
           }
         },
       });

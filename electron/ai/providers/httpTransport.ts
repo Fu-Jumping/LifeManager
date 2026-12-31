@@ -896,8 +896,14 @@ export const consumeStreamingBody = async (
   },
 ): Promise<void> => {
   const maxBytes = deps.maxBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
-  throwIfRunCancelled(deps.externalSignal);
-  if (deps.totalDeadlineSignal?.aborted) {
+  if (deps.externalSignal?.aborted) {
+    void response.body?.cancel?.().catch(() => undefined);
+    deps.timeout.dispose();
+    throw new ProviderRunCancelledError();
+  }
+  if (deps.timeout.signal.aborted || deps.totalDeadlineSignal?.aborted) {
+    void response.body?.cancel?.().catch(() => undefined);
+    deps.timeout.dispose();
     throw new Error('timeout');
   }
   deps.timeout.onHeaders();
@@ -918,12 +924,16 @@ export const consumeStreamingBody = async (
     deps.timeout.signal.addEventListener('abort', onFallbackTimeoutAbort, { once: true });
     deps.totalDeadlineSignal?.addEventListener('abort', onFallbackTimeoutAbort, { once: true });
     try {
+      throwIfRunCancelled(deps.externalSignal);
+      if (deps.timeout.signal.aborted || deps.totalDeadlineSignal?.aborted) {
+        throw new Error('timeout');
+      }
       const text = await Promise.race([
         readBoundedText(response, maxBytes),
         fallbackAbortPromise,
       ]);
       throwIfRunCancelled(deps.externalSignal);
-      if (deps.totalDeadlineSignal?.aborted) {
+      if (deps.timeout.signal.aborted || deps.totalDeadlineSignal?.aborted) {
         throw new Error('timeout');
       }
       deps.timeout.onChunk();
@@ -935,7 +945,8 @@ export const consumeStreamingBody = async (
         throw new ProviderRunCancelledError();
       }
       if (
-        deps.totalDeadlineSignal?.aborted
+        deps.timeout.signal.aborted
+        || deps.totalDeadlineSignal?.aborted
         || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
       ) {
         throw new Error('timeout');
@@ -978,12 +989,12 @@ export const consumeStreamingBody = async (
   try {
     for (;;) {
       throwIfRunCancelled(deps.externalSignal);
-      if (deps.totalDeadlineSignal?.aborted) {
+      if (deps.timeout.signal.aborted || deps.totalDeadlineSignal?.aborted) {
         throw new Error('timeout');
       }
       const { done, value } = await Promise.race([reader.read(), abortPromise]);
       throwIfRunCancelled(deps.externalSignal);
-      if (deps.totalDeadlineSignal?.aborted) {
+      if (deps.timeout.signal.aborted || deps.totalDeadlineSignal?.aborted) {
         throw new Error('timeout');
       }
       if (done) {
@@ -1013,7 +1024,8 @@ export const consumeStreamingBody = async (
       throw new ProviderRunCancelledError();
     }
     if (
-      deps.totalDeadlineSignal?.aborted
+      deps.timeout.signal.aborted
+      || deps.totalDeadlineSignal?.aborted
       || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
     ) {
       throw new Error('timeout');

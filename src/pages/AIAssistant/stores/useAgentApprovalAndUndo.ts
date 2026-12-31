@@ -651,13 +651,16 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   const upsertPendingRun = useCallback((run: AgentPendingRunSummary, isIncognitoRun = false) => {
     const effectiveIncognito = isIncognitoRun || isIncognitoChatSessionId(run.sessionId);
     const curOpts = latestRef.current.options;
+    const activeSessionId = curOpts.activeSessionId.trim();
+    const runSessionId = run.sessionId?.trim() ?? '';
+    const sessionMismatch = Boolean(activeSessionId && runSessionId && runSessionId !== activeSessionId);
     if (effectiveIncognito) {
-      if (!curOpts.incognito) {
+      if (!curOpts.incognito || sessionMismatch) {
         void rejectAgentRun({ runId: run.runId }).catch(() => undefined);
         return;
       }
       locksRef.current.incognitoPendingRunIds.add(run.runId);
-    } else if (curOpts.incognito) {
+    } else if (curOpts.incognito || sessionMismatch) {
       return;
     }
     locksRef.current.pendingLoadSeq += 1;

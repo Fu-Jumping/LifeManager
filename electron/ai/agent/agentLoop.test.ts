@@ -5639,5 +5639,161 @@ describe('agentLoop', () => {
       expect(fastCancelRes.usageSummary.completionTokens).toBe(18);
       expect(fastCancelRes.usageSummary.steps).toBe(1);
     });
+
+    it('preserves committed undoTokens on resume catch, carries baseDurationMs on second pause, and merges fast-path length-truncation repair prompt', async () => {
+      // 1. Fast-path length truncation retry merges repair prompt into trailing user message (no adjacent user roles)
+      const fastCapturedMessages: AgentMessage[][] = [];
+      let fastCall = 0;
+      const fastMergeRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-fast-len-merge', input: '你好' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([]),
+          registry: createTestRegistry(async (req) => {
+            fastCapturedMessages.push(req.messages);
+            fastCall += 1;
+            if (fastCall === 1) {
+              return {
+                surface: 'chat-completions',
+                message: 'empty-len',
+                text: '',
+                toolCalls: [],
+                finishReason: 'length',
+              };
+            }
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '你好，我在的！',
+              toolCalls: [],
+              finishReason: 'stop',
+            };
+          }),
+        },
+      );
+      expect(fastMergeRes.ok).toBe(true);
+      expect(fastCapturedMessages).toHaveLength(2);
+      const retryMessages = fastCapturedMessages[1]!;
+      for (let i = 1; i < retryMessages.length; i += 1) {
+        expect(retryMessages[i - 1]!.role === 'user' && retryMessages[i]!.role === 'user').toBe(false);
+      }
+
+      // 2. Resume catch after committed Tier B write preserves workingTrace with undoToken
+      const db = new Database(':memory:');
+      ensureSchema(db);
+      const pendingRunRepo = createAgentPendingRunRepository(db);
+      try {
+        const toolBus = createMockToolBus([CREATE_TASK_TOOL]);
+        const pause1 = await runAgentLoop(
+          createBaseInput({ runId: 'run-resume-catch-undo', input: '帮我新建一个复习任务' }),
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            getSerializableExtraToolDomains: () => ['notes'],
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'call',
+              text: '',
+              toolCalls: [{ id: 'tc-commit-1', name: 'create_task', argumentsRaw: '{"title":"整理高数笔记"}' }],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(pause1.status).toBe('awaiting_approval');
+
+        const crashedResume = await resumeAgentLoop(
+          {
+            runId: 'run-resume-catch-undo',
+            approvedToolCallIds: ['tc-commit-1'],
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            nowIso: '2026-12-11T09:31:00+08:00',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            restoreExtraToolDomains: () => {
+              throw new Error('extra domain restore failed');
+            },
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'unreachable',
+              text: '',
+              toolCalls: [],
+              finishReason: 'stop',
+            })),
+          },
+        );
+        expect(crashedResume.ok).toBe(false);
+        expect(crashedResume.committedMutations).toBe(true);
+        expect(crashedResume.toolTrace).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              toolCallId: 'tc-commit-1',
+              status: 'succeeded',
+              undoToken: 'undo_tc-commit-1',
+            }),
+          ]),
+        );
+
+        // 3. Second Tier B pause preserves baseDurationMs in saved checkpoint usageSummary
+        const pauseFirst = await runAgentLoop(
+          createBaseInput({ runId: 'run-second-pause-dur', input: '帮我连续新建两个任务' }),
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'call-1',
+              text: '',
+              toolCalls: [{ id: 'tc-p1', name: 'create_task', argumentsRaw: '{"title":"任务一"}' }],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(pauseFirst.status).toBe('awaiting_approval');
+
+        const storedFirst = pendingRunRepo.getPendingRun('run-second-pause-dur')!;
+        const parsedFirst = JSON.parse(storedFirst.stateJson) as { usageSummary: { durationMs: number } };
+        parsedFirst.usageSummary.durationMs = 5000;
+        pendingRunRepo.savePendingRun({
+          ...storedFirst,
+          stateJson: JSON.stringify(parsedFirst),
+        });
+
+        const pauseSecond = await resumeAgentLoop(
+          {
+            runId: 'run-second-pause-dur',
+            approvedToolCallIds: ['tc-p1'],
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            nowIso: '2026-12-11T09:31:00+08:00',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'call-2',
+              text: '',
+              toolCalls: [{ id: 'tc-p2', name: 'create_task', argumentsRaw: '{"title":"任务二"}' }],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(pauseSecond.status).toBe('awaiting_approval');
+        const storedSecond = pendingRunRepo.getPendingRun('run-second-pause-dur')!;
+        const parsedSecond = JSON.parse(storedSecond.stateJson) as { usageSummary: { durationMs: number } };
+        expect(parsedSecond.usageSummary.durationMs).toBeGreaterThanOrEqual(5000);
+      } finally {
+        db.close();
+      }
+    });
   });
 });

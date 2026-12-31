@@ -2039,4 +2039,50 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       }),
     ).rejects.toMatchObject({ surface: 'chat-completions', statusCode: 401 });
   });
+
+  it('enforces timeoutMs in validateConnection even when an external AbortSignal is provided', async () => {
+    const externalController = new AbortController();
+    const stalledFetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+        }, { once: true });
+      },
+    ));
+    const provider = createOpenAICompatibleProvider({ fetchImpl: stalledFetch as typeof fetch });
+
+    await expect(provider.validateConnection({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 30,
+      signal: externalController.signal,
+    })).rejects.toThrow('timeout');
+  });
+
+  it('rejects immediately in consumeStreamingBody if timeout.signal was already aborted before entry', async () => {
+    const preAbortedTimeout = createStreamTimeoutController({
+      firstByteTimeoutMs: 5,
+      chunkIntervalTimeoutMs: 5_000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(preAbortedTimeout.signal.aborted).toBe(true);
+
+    const stalledStream = new ReadableStream<Uint8Array>({
+      start() {
+        // Never emits or closes; would hang if pre-aborted timeout.signal were ignored.
+      },
+    });
+    const response = new Response(stalledStream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+
+    await expect(consumeStreamingBody(response, {
+      timeout: preAbortedTimeout,
+      onChunkText: () => undefined,
+      onEnd: () => undefined,
+    })).rejects.toThrow('timeout');
+  });
 });

@@ -14,7 +14,7 @@ export interface AISecretStore {
     apiKey: string,
     binding?: AISecretEndpointBinding | null,
   ) => Promise<AISecretStatusWithMeta>;
-  clear: () => Promise<AISecretStatusWithMeta>;
+  clear: (providerPreset?: string) => Promise<AISecretStatusWithMeta>;
 }
 
 export const AI_SECRET_STATUS_CHANGED_EVENT = 'lifemanager:ai-secret-status-changed';
@@ -50,12 +50,14 @@ export const createAISecretStore = (): AISecretStore => ({
     dispatchAISecretStatusChanged(nextStatus);
     return nextStatus;
   },
-  clear: async () => {
+  clear: async (providerPreset) => {
     if (!window.electronAPI?.aiSecretClear) {
       throw new Error('aiSecretClear is unavailable');
     }
 
-    const nextStatus = await window.electronAPI.aiSecretClear() as AISecretStatusWithMeta;
+    const nextStatus = (providerPreset !== undefined
+      ? await window.electronAPI.aiSecretClear(providerPreset)
+      : await window.electronAPI.aiSecretClear()) as AISecretStatusWithMeta;
     dispatchAISecretStatusChanged(nextStatus);
     return nextStatus;
   },

@@ -464,10 +464,10 @@ export const executeFastPathStep = async (params: {
       lengthTruncatedRetries += 1;
       if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
       fastMaxTokensOverride = THINKING_AGENT_STEP_MAX_TOKENS;
-      activeFastMessages = [
-        ...activeFastMessages,
-        { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION },
-      ];
+      activeFastMessages = appendUserPromptMerging(
+        activeFastMessages,
+        LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION,
+      );
       continue;
     }
 

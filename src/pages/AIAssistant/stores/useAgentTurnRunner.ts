@@ -1605,6 +1605,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     const pump = createStreamDeltaPump({
       shouldIgnore: () => !rt.mounted || executionHandle.cancelled,
       onFlush: (streamSnapshot) => {
+        const liveStreamSnap = latestRef.current.sessionStore.getSnapshot();
+        if (
+          liveStreamSnap.chatSession.id !== activeChatId
+          || liveStreamSnap.state.incognito !== isIncognitoTurn
+        ) {
+          return;
+        }
         latestRef.current.sessionStore.updateMessages(
           (current) => current.map((message) => (
             message.id === assistantMessageId
@@ -2120,7 +2127,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           undoBundle.executions,
         );
         if (rt.mounted && undoBundle.undoableActions.length > 0) {
-          cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+          const liveCancelSnap = latestRef.current.sessionStore.getSnapshot();
+          if (
+            liveCancelSnap.chatSession.id === activeChatId
+            && liveCancelSnap.state.incognito === isIncognitoTurn
+          ) {
+            cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+          }
         }
         const outcome = isIncognitoTurn
           ? cancelledTurn
@@ -2142,17 +2155,6 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         return;
       }
 
-      if (bridgeOut.pendingRun) {
-        if (rt.mounted) {
-          cur.approvalStore.upsertPendingRun(bridgeOut.pendingRun, isIncognitoTurn);
-          if (cur.defaultInspectorOpen !== false) {
-            cur.sessionStore.openInspector({ tab: 'actions' });
-          }
-        } else if (isIncognitoTurn) {
-          void rejectAgentRun({ runId: bridgeOut.pendingRun.runId }).catch(() => undefined);
-        }
-      }
-
       const liveClarificationSnap = rt.mounted
         ? latestRef.current.sessionStore.getSnapshot()
         : null;
@@ -2161,6 +2163,18 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         && liveClarificationSnap.chatSession.id === activeChatId
         && liveClarificationSnap.state.incognito === isIncognitoTurn,
       );
+
+      if (bridgeOut.pendingRun) {
+        if (rt.mounted) {
+          cur.approvalStore.upsertPendingRun(bridgeOut.pendingRun, isIncognitoTurn);
+          if (cur.defaultInspectorOpen !== false && canApplyToOriginSession) {
+            cur.sessionStore.openInspector({ tab: 'actions' });
+          }
+        } else if (isIncognitoTurn) {
+          void rejectAgentRun({ runId: bridgeOut.pendingRun.runId }).catch(() => undefined);
+        }
+      }
+
       const currentClarifications = canApplyToOriginSession && liveClarificationSnap
         ? liveClarificationSnap.state.clarifications
         : capturedClarifications;
@@ -2171,7 +2185,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         cur.sessionStore.applyClarifications(nextClarifications);
       }
 
-      if (rt.mounted && undoBundle.undoableActions.length > 0) {
+      if (rt.mounted && canApplyToOriginSession && undoBundle.undoableActions.length > 0) {
         cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
       }
 
@@ -2455,6 +2469,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       shouldIgnore: () => !rt.mounted || executionHandle.cancelled,
       onFlush: (streamSnapshot) => {
         if (!targetAssistantMsgId) {
+          return;
+        }
+        const liveResumeStreamSnap = latestRef.current.sessionStore.getSnapshot();
+        if (
+          liveResumeStreamSnap.chatSession.id !== targetSessionIdFallback
+          || liveResumeStreamSnap.state.incognito !== isIncognitoRun
+        ) {
           return;
         }
         latestRef.current.sessionStore.updateMessages(
@@ -2909,7 +2930,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           }
         }
         if (hasCommittedUndoables) {
-          if (undoBundle.executions.length > 0) {
+          if (matchesOriginIncognito && undoBundle.executions.length > 0) {
             cur.sessionStore.prependExecutions(undoBundle.executions, false);
             if (undoBundle.undoableActions.length > 0) {
               cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
@@ -2992,9 +3013,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
       if (hasCommittedUndoables) {
         if (undoBundle.executions.length > 0) {
-          cur.sessionStore.prependExecutions(undoBundle.executions, true);
-          if (undoBundle.undoableActions.length > 0) {
-            cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+          if (matchesOriginSession) {
+            cur.sessionStore.prependExecutions(undoBundle.executions, true);
+            if (undoBundle.undoableActions.length > 0) {
+              cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+            }
+          } else {
+            void cur.sessionStore.refreshSessionsAndExecutions();
           }
         }
         if (res.ok && res.status === 'completed') {

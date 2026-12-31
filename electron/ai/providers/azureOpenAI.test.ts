@@ -829,4 +829,73 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     expect(step.surface).toBe('chat-completions');
     expect(calledUrls.filter((u) => u.includes('/chat/completions'))).toHaveLength(4);
   });
+
+  it('enforces timeoutMs in Azure validateConnection with an external signal and bounds listModels response size/cancel', async () => {
+    const externalController = new AbortController();
+    const stalledValidateProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+        (_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(init.signal?.reason ?? Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+          }, { once: true });
+        },
+      )) as typeof fetch,
+    });
+
+    await expect(stalledValidateProvider.validateConnection({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 30,
+      signal: externalController.signal,
+    })).rejects.toThrow('timeout');
+
+    // Oversized /models response (>16MB) must fail with bad-response instead of unbounded response.text()
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunk = new Uint8Array(9 * 1024 * 1024);
+        chunk.fill(0x20);
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const oversizedProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(oversizedStream, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+    await expect(oversizedProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+    })).rejects.toThrow('bad-response');
+
+    // External signal aborted during listModels body read must normalize to ProviderRunCancelledError
+    const cancelController = new AbortController();
+    const abortingProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            cancelController.abort();
+            controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch,
+    });
+    await expect(abortingProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      signal: cancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+  });
 });

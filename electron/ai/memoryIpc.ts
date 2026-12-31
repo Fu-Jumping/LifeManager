@@ -401,10 +401,11 @@ export const createAIMemoryService = (
       const editedValue = typeof req.editedValueText === 'string'
         ? req.editedValueText.trim()
         : '';
+      const effectiveValue = editedValue || pendingMatch?.proposedValue?.trim() || '';
       const effectivePrivacy = fieldBeforeResolve?.privacyLevel ?? 'standard';
       if (req.decision === 'accepted' && effectivePrivacy === 'standard') {
         const labelCheckText = [normalizedLabel ?? '', req.label ?? ''].filter(Boolean).join('\n');
-        const combinedCheckText = [labelCheckText, editedValue].filter(Boolean).join('\n');
+        const combinedCheckText = [labelCheckText, effectiveValue].filter(Boolean).join('\n');
         if (combinedCheckText.length > 0) {
           if (containsSensitiveCredential(combinedCheckText).matched) {
             return {

@@ -25,6 +25,8 @@ import {
   ProviderValidationHttpError,
 } from '../providerRegistry';
 import {
+  createAbortSignal,
+  createLinkedAbortSignal,
   getJson,
   joinEndpointPath,
   normalizeModelOptions,
@@ -34,6 +36,7 @@ import {
   readAgentStepNonStreamingBody,
   readAgentStepStreamingBody,
   readAndParseStreamingBody,
+  readBoundedJsonBody,
   runWithSurfaceFallback,
   throwIfRunCancelled,
   type StreamTimeoutOptions,
@@ -141,13 +144,20 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
-      const payload = await response.text();
+      throwIfRunCancelled(request.signal);
       let parsed: unknown;
       try {
-        parsed = JSON.parse(payload);
-      } catch {
-        throw new Error('bad-response');
+        parsed = await readBoundedJsonBody(response);
+      } catch (error) {
+        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          throw new Error('timeout');
+        }
+        throw error;
       }
+      throwIfRunCancelled(request.signal);
       return normalizeModelOptions(parsed);
     },
     validateConnection: async (
@@ -158,24 +168,33 @@ export const createAzureOpenAIProvider = (deps: {
         fallbackSurface: 'chat-completions',
         signal: request.signal,
         execute: async (targetSurface) => {
-          const response = await postJson(
-            fetchImpl,
-            joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
-            buildAuthHeaders(request.apiKey),
-            buildValidationBody(targetSurface, request.model),
-            request.timeoutMs,
-            targetSurface,
+          const linked = createLinkedAbortSignal(
+            createAbortSignal(request.timeoutMs),
             request.signal,
-            request.signal,
-            AZURE_REDIRECT_BLOCK_MESSAGE,
           );
-
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response, request.apiKey),
+          try {
+            const response = await postJson(
+              fetchImpl,
+              joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
+              buildAuthHeaders(request.apiKey),
+              buildValidationBody(targetSurface, request.model),
+              request.timeoutMs,
               targetSurface,
+              linked.signal,
+              request.signal,
+              AZURE_REDIRECT_BLOCK_MESSAGE,
             );
+
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey),
+                targetSurface,
+              );
+            }
+            void response.body?.cancel?.().catch(() => undefined);
+          } finally {
+            linked.dispose();
           }
         },
       });

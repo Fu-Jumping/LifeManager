@@ -1172,4 +1172,57 @@ describe('executeAgentUndoToken', () => {
     expect(mirrorFailUndo.message).not.toContain('D:\\Journals');
     expect(h.getDb().journals['2026-12-11']?.lifeLog).toBe('上午整理微积分');
   });
+
+  it('restores previousSemesters verbatim on semester.soft_delete restore-soft-delete undo without mutating promoted semester updatedAt', async () => {
+    const h = createHarness();
+    const prevCurrent = {
+      id: 'sem-1',
+      name: '2026秋季',
+      startDate: '2026-09-01',
+      totalWeeks: 20,
+      isCurrent: true,
+      createdAt: '2026-08-20T00:00:00.000Z',
+      updatedAt: '2026-08-20T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const prevOther = {
+      id: 'sem-2',
+      name: '2026春季',
+      startDate: '2026-02-20',
+      totalWeeks: 20,
+      isCurrent: false,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    // Simulate state after semester.soft_delete promoted sem-2
+    h.getDb().semesters = [
+      { ...prevCurrent, isCurrent: false, updatedAt: '2026-12-11T10:00:00.000Z', deletedAt: '2026-12-11T10:00:00.000Z' },
+      { ...prevOther, isCurrent: true, updatedAt: '2026-12-11T10:00:00.000Z' },
+    ];
+
+    const undoRes = await executeAgentUndoToken(
+      {
+        undoToken: JSON.stringify({
+          kind: 'restore-soft-delete',
+          domain: 'semesters',
+          previousSnapshot: prevCurrent,
+          previousSemesters: [prevCurrent, prevOther],
+        }),
+        toolName: 'semester.soft_delete',
+      },
+      { mutateDB: h.mutateDB, now: () => '2026-12-11T11:00:00.000Z' },
+    );
+
+    expect(undoRes.ok).toBe(true);
+    expect(h.getDb().semesters?.find((s) => s.id === 'sem-1')).toMatchObject({
+      isCurrent: true,
+      deletedAt: null,
+      updatedAt: '2026-08-20T00:00:00.000Z',
+    });
+    expect(h.getDb().semesters?.find((s) => s.id === 'sem-2')).toMatchObject({
+      isCurrent: false,
+      updatedAt: '2026-02-01T00:00:00.000Z',
+    });
+  });
 });
