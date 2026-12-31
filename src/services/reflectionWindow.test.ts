@@ -101,4 +101,15 @@ describe('findPreviousReflectionLetter', () => {
     expect(findPreviousReflectionLetter(letters, '2026-03-09')).toBeUndefined();
     expect(findPreviousReflectionLetter(undefined, '2026-03-09')).toBeUndefined();
   });
+
+  it('ignores letters with invalid calendar dates or inverted ranges when looking up previous letter', () => {
+    const letters = [
+      createLetter({ id: 'letter-valid', weekStart: '2026-02-22', weekEnd: '2026-02-28' }),
+      createLetter({ id: 'letter-invalid-feb', weekStart: '2026-02-25', weekEnd: '2026-02-31' }),
+      createLetter({ id: 'letter-inverted', weekStart: '2026-03-05', weekEnd: '2026-03-01' }),
+    ];
+
+    expect(findPreviousReflectionLetter(letters, '2026-03-09')?.id).toBe('letter-valid');
+    expect(findPreviousReflectionLetter(letters, '2026-02-31')).toBeUndefined();
+  });
 });

@@ -540,4 +540,40 @@ describe('inlineMemoryExtractor', () => {
       db.close();
     }
   });
+
+  it('rejects negated allergies & preferred names, revokes 不再过敏, and clears sole multi-value profile field', async () => {
+    const { db, repo } = createInMemoryRepo();
+    try {
+      const negRes = await extractAndPersistInlineMemories({
+        memoryRepo: repo,
+        userInput: '我对花生不过敏。我对牛奶没有过敏。以后不要叫我小张。请别叫我老王。',
+        sessionId: 'sess-neg-allergy',
+        nowIso: '2026-10-20T09:00:00.000Z',
+      });
+      expect(negRes.extractedCount).toBe(0);
+      expect(repo.searchMemories({ includeExcluded: false })).toHaveLength(0);
+      expect(repo.getProfileField('diet_allergies')).toBeNull();
+      expect(repo.getProfileField('preferred_name')).toBeNull();
+
+      await extractAndPersistInlineMemories({
+        memoryRepo: repo,
+        userInput: '我对花生过敏。',
+        sessionId: 'sess-allergy-1',
+        nowIso: '2026-10-20T10:00:00.000Z',
+      });
+      expect(repo.getProfileField('diet_allergies')?.valueText).toBe('对花生过敏');
+
+      const revRes = await extractAndPersistInlineMemories({
+        memoryRepo: repo,
+        userInput: '我对花生不再过敏了。',
+        sessionId: 'sess-allergy-2',
+        nowIso: '2026-10-21T10:00:00.000Z',
+      });
+      expect(revRes.invalidatedIds).toHaveLength(1);
+      expect(repo.searchMemories({ includeExcluded: false })).toHaveLength(0);
+      expect(repo.getProfileField('diet_allergies')?.valueText).toBe('');
+    } finally {
+      db.close();
+    }
+  });
 });

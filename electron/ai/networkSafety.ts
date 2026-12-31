@@ -403,6 +403,7 @@ export const readBoundedText = async (
   if (contentLengthHeader) {
     const parsedLength = Number(contentLengthHeader);
     if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      void response.body?.cancel?.().catch(() => undefined);
       throw new Error(`服务端返回内容过大（超过 ${Math.round(maxBytes / 1024)} KB 上限）`);
     }
   }

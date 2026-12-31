@@ -213,7 +213,9 @@ export const createCalendarWriteTools = (
       const resolvedSemesterId = args.semesterId
         ? targetSemester.id
         : (existing?.semesterId ?? targetSemester.id);
-      const defaultTotalWeeks = Math.min(52, Math.max(1, targetSemester.totalWeeks || 16));
+      const resolvedSemester =
+        semesters.find((s) => s.id === resolvedSemesterId) ?? targetSemester;
+      const defaultTotalWeeks = Math.min(52, Math.max(1, resolvedSemester.totalWeeks || 16));
       const rawScheduleForCheck = args.schedule as
         | Array<Omit<CourseSchedule, 'id' | 'endWeek'> & { id?: string; endWeek?: number }>
         | undefined;

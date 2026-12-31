@@ -126,39 +126,42 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
-      const response = await getJson(
-        fetchImpl,
-        joinEndpointPath(request.baseUrl, '/models'),
-        buildAuthHeaders(request.apiKey),
-        request.timeoutMs,
-        'responses',
-        AZURE_REDIRECT_BLOCK_MESSAGE,
-        { externalSignal: request.signal },
+      const linked = createLinkedAbortSignal(
+        createAbortSignal(request.timeoutMs),
+        request.signal,
       );
-
-      if (!response.ok) {
-        throw new ProviderValidationHttpError(
-          response.status,
-          await parseErrorMessage(response, request.apiKey),
-          'responses',
-        );
-      }
-
-      throwIfRunCancelled(request.signal);
-      let parsed: unknown;
       try {
-        parsed = await readBoundedJsonBody(response);
-      } catch (error) {
-        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-          throw new ProviderRunCancelledError();
+        const response = await getJson(
+          fetchImpl,
+          joinEndpointPath(request.baseUrl, '/models'),
+          buildAuthHeaders(request.apiKey),
+          request.timeoutMs,
+          'responses',
+          AZURE_REDIRECT_BLOCK_MESSAGE,
+          { externalSignal: request.signal, signalOverride: linked.signal },
+        );
+
+        if (!response.ok) {
+          const errorMessage = await parseErrorMessage(response, request.apiKey);
+          throwIfRunCancelled(request.signal);
+          if (linked.signal?.aborted) {
+            throw new Error('timeout');
+          }
+          throw new ProviderValidationHttpError(
+            response.status,
+            errorMessage,
+            'responses',
+          );
         }
-        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-          throw new Error('timeout');
-        }
-        throw error;
+
+        const parsed = await readBoundedJsonBody(response, undefined, {
+          signal: linked.signal,
+          externalSignal: request.signal,
+        });
+        return normalizeModelOptions(parsed);
+      } finally {
+        linked.dispose();
       }
-      throwIfRunCancelled(request.signal);
-      return normalizeModelOptions(parsed);
     },
     validateConnection: async (
       request: ProviderValidationRequest,

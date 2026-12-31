@@ -4066,6 +4066,192 @@ describe('writeTools', () => {
         autoCtx,
       );
       expect(busyRes).toMatchObject({ kind: 'blocked', code: 'conflict', recoverable: true });
+
+      // Round 2: reflectionLetter.generate_or_save blocks explicit { ok: false } instead of saving fallback boilerplate
+      const failTools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+        generateReflectionLetter: async () => ({
+          ok: false,
+          error: { message: '模型接口返回异常' },
+        }),
+      });
+      const failRlTool = failTools.find((t) => t.definition.name === 'reflectionLetter.generate_or_save')!;
+      const failRes = await failRlTool.execute(
+        { weekStart: '2026-12-07', weekEnd: '2026-12-13' },
+        autoCtx,
+      );
+      expect(failRes).toMatchObject({
+        kind: 'blocked',
+        code: 'error',
+        message: '模型接口返回异常',
+        recoverable: true,
+      });
+      expect(liveDb.reflectionLetters).toHaveLength(0);
+    });
+
+    it('Round 2 domain guards: rounds decimal habit check-ins, rejects bare monthly frequency, validates task mode transitions & progress bounds, and uses course semester totalWeeks', async () => {
+      const liveDb = createSeedSnapshot();
+      liveDb.habits = [
+        {
+          id: 'h-decimal',
+          title: '每日喝水',
+          type: 'count',
+          goal: 1.6,
+          unit: 'L',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+      liveDb.habitRecords = [
+        {
+          id: 'hr-decimal',
+          habitId: 'h-decimal',
+          date: '2026-12-11',
+          value: 1.4,
+          completed: false,
+          createdAt: '2026-12-11T08:00:00.000Z',
+          updatedAt: '2026-12-11T08:00:00.000Z',
+        },
+      ];
+      liveDb.semesters = [
+        {
+          id: 'sem-cur',
+          name: '2026秋',
+          startDate: '2026-09-01',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-20T00:00:00.000Z',
+        },
+        {
+          id: 'sem-old',
+          name: '2026春',
+          startDate: '2026-02-20',
+          totalWeeks: 20,
+          isCurrent: false,
+          createdAt: '2026-02-01T00:00:00.000Z',
+          updatedAt: '2026-02-01T00:00:00.000Z',
+        },
+      ];
+      liveDb.courses = [
+        {
+          id: 'course-old-sem',
+          name: '数据结构',
+          color: '#10b981',
+          semesterId: 'sem-old',
+          schedule: [{ id: 's1', dayOfWeek: 1, startSlot: 1, endSlot: 2, startWeek: 1, endWeek: 20, weekType: 'all' }],
+          createdAt: '2026-02-01T00:00:00.000Z',
+          updatedAt: '2026-02-01T00:00:00.000Z',
+        },
+      ];
+      liveDb.tasks = [
+        {
+          id: 't-prog-time',
+          title: '听写训练',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-12-01',
+          planDate: '2026-12-01',
+          timeSpent: 120,
+          progressConfig: { type: 'time', total: 300, unit: '分钟', currentCount: 120, logs: [] },
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 't-range',
+          title: '跨天项目',
+          status: 'todo',
+          dateMode: 'range',
+          startDate: '2026-12-10',
+          endDate: '2026-12-15',
+          planDate: '2026-12-10',
+          timeSpent: 0,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+      const mutateDB = async <T,>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => {
+        const draft = structuredClone(liveDb);
+        const { result } = mutator(draft);
+        Object.assign(liveDb, draft);
+        return result;
+      };
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB,
+        now: () => NOW_ISO,
+      });
+      const autoCtx: AgentToolContext = {
+        runId: 'run-r2',
+        sessionId: 'sess-r2',
+        nowIso: NOW_ISO,
+        userInput: 'Round 2 领域工具测试',
+        autoLowRiskWrites: true,
+        allowWellnessWrites: true,
+        approvedToolCallIds: new Set(['call-r2']),
+        currentToolCallId: 'call-r2',
+      };
+
+      const checkInTool = tools.find((t) => t.definition.name === 'habit.checkIn')!;
+      const decRes = await checkInTool.execute(
+        { habitId: 'h-decimal', date: '2026-12-11', value: 0.2, mode: 'increment' },
+        autoCtx,
+      );
+      expect(decRes.kind).toBe('ok');
+      expect(liveDb.habitRecords?.[0]).toMatchObject({ value: 1.6, completed: true });
+
+      const habitCreateTool = tools.find((t) => t.definition.name === 'habit.create')!;
+      expect(habitCreateTool.validateArgs?.({ title: '月结', frequency: 'monthly' })).toMatchObject({ ok: false });
+
+      const taskUpdateTool = tools.find((t) => t.definition.name === 'task.update')!;
+      expect(
+        taskUpdateTool.validateArgs?.({
+          taskId: 't-prog-time',
+          changes: { progressConfig: { type: 'count', total: 1e300, unit: '章' } },
+        }),
+      ).toMatchObject({ ok: false });
+
+      const invalidRecurring = await taskUpdateTool.execute(
+        { taskId: 't-range', changes: { dateMode: 'recurring' } },
+        autoCtx,
+      );
+      expect(invalidRecurring).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const clearedRangeEnd = await taskUpdateTool.execute(
+        { taskId: 't-range', changes: { endDate: null } },
+        autoCtx,
+      );
+      expect(clearedRangeEnd).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const unitSwitchRes = await taskUpdateTool.execute(
+        {
+          taskId: 't-prog-time',
+          changes: { progressConfig: { type: 'count', total: 10, unit: '章' } },
+        },
+        autoCtx,
+      );
+      expect(unitSwitchRes.kind).toBe('ok');
+      const updatedProg = liveDb.tasks.find((t) => t.id === 't-prog-time')!;
+      expect(updatedProg.progressConfig?.currentCount).toBe(0);
+      expect(updatedProg.status).not.toBe('completed');
+
+      const courseUpsertTool = tools.find((t) => t.definition.name === 'course.upsert')!;
+      const courseRes = await courseUpsertTool.execute(
+        {
+          courseId: 'course-old-sem',
+          name: '数据结构',
+          schedule: [{ dayOfWeek: 1, startSlot: 1, endSlot: 2, startWeek: 18, weekType: 'all' }],
+        },
+        autoCtx,
+      );
+      expect(courseRes.kind).toBe('ok');
+      expect(liveDb.courses?.find((c) => c.id === 'course-old-sem')?.schedule[0]?.endWeek).toBe(20);
     });
   });
 });

@@ -987,6 +987,17 @@ export const createJournalWriteTools = (
             outcome: blockedOutcome('conflict', '正在生成回顾信，请稍候再试。', true),
           };
         }
+        if (isPlainRecord(generated) && generated.ok === false) {
+          const errRecord = isPlainRecord(generated.error) ? generated.error : null;
+          const errMessage =
+            (errRecord && typeof errRecord.message === 'string' && errRecord.message.trim())
+            || (typeof generated.message === 'string' && generated.message.trim())
+            || '回顾信生成失败，请稍后重试。';
+          return {
+            ok: false,
+            outcome: blockedOutcome('error', errMessage, true),
+          };
+        }
         if (!isPlainRecord(generated)) {
           return {
             ok: false,

@@ -7,7 +7,6 @@ import {
   DANGEROUS_DROP_ELEMENT_TAGS,
   DANGEROUS_STRIP_TAG_ONLY,
   isSafeSanitizedHref,
-  isSafeSanitizedMediaSrc,
 } from '../../utils/htmlSanitize';
 import { CloseIcon } from './aiWorkbenchIcons';
 import { ChatCodeBlock } from './ChatCodeBlock';
@@ -413,6 +412,9 @@ const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
   'autofocus',
   'formaction',
   'action',
+  'src',
+  'srcset',
+  'poster',
   'srcdoc',
   'ping',
   'dynsrc',
@@ -422,8 +424,20 @@ const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
   'seeksegmenttime',
 ]);
 
-const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
-const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*fixed(?:\s*!important)?\s*$/i;
+/** HTML5 中可切换回 HTML/MathML 解析器的 SVG 集成点与媒体标签，在 Mermaid SVG 中一律剥离。 */
+const EXTRA_MERMAID_DROP_ELEMENT_TAGS = new Set<string>([
+  'desc',
+  'math',
+  'img',
+  'video',
+  'audio',
+  'source',
+  'picture',
+  'track',
+]);
+
+const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|(?:-webkit-)?image-set\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
+const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*fixed(?:\s*!\s*important)?\s*$/i;
 const GLOBAL_ROOT_SELECTOR_RE = /^(?:html|body|:root|:host)(?=$|[\s>+~.:#[])/i;
 const UNSAFE_STYLE_TAG_CONTENT_RE = /<|<\/style/i;
 const SAFE_SVG_COLOR_RE = /^[#a-zA-Z0-9(),.\s%-]+$/;
@@ -472,7 +486,7 @@ const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
   if (!trimmedPrelude) {
     return '';
   }
-  const alreadyScopedRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>+~.:#\\[])`, 'i');
+  const alreadyScopedRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>.:#\\[])`, 'i');
   const scopedSelectors: string[] = [];
   for (const rawSelector of splitTopLevelCssSelectors(prelude)) {
     const sel = rawSelector.trim();
@@ -794,7 +808,11 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): stri
         continue;
       }
 
-      if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
+      if (
+        DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower)
+        || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)
+        || EXTRA_MERMAID_DROP_ELEMENT_TAGS.has(tagLower)
+      ) {
         element.remove();
         continue;
       }
@@ -836,20 +854,20 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): stri
       for (const paintAttr of SVG_PAINT_URL_ATTRS) {
         if (!element.hasAttribute(paintAttr)) continue;
         const rawVal = element.getAttribute(paintAttr) ?? '';
-        if (/url\s*\(/i.test(rawVal)) {
-          const cleaned = sanitizeCssUrlCalls(rawVal);
-          if (cleaned === 'none') {
+        const decodedVal = decodeCssBackslashEscapes(rawVal.replace(/\/\*[\s\S]*?\*\//g, ''));
+        if (/(?:-webkit-)?image-set\s*\(/i.test(decodedVal)) {
+          element.removeAttribute(paintAttr);
+          continue;
+        }
+        if (/url\s*\(/i.test(decodedVal)) {
+          const cleaned = sanitizeCssUrlCalls(decodedVal);
+          const remainingWithoutSafe = cleaned
+            .replace(/url\s*\(([^)]*)\)/gi, (full, rawInner: string) => (isSafeCssFragmentUrl(rawInner) ? '' : full));
+          if (cleaned === 'none' || /url\s*\(/i.test(remainingWithoutSafe)) {
             element.removeAttribute(paintAttr);
           } else if (cleaned !== rawVal) {
             element.setAttribute(paintAttr, cleaned);
           }
-        }
-      }
-
-      if (element.hasAttribute('src')) {
-        const src = element.getAttribute('src') ?? '';
-        if (!isSafeSanitizedMediaSrc(src)) {
-          element.removeAttribute('src');
         }
       }
 

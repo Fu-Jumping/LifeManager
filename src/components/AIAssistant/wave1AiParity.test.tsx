@@ -576,4 +576,41 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
   });
+
+  it('does not cache stale notes readDir result when notesMutationVersion bumps mid-flight', async () => {
+    const { clearLocalRefCatalogCache, loadLocalRefCatalog } = await import('./aiLocalRefs');
+    const { dispatchNotesChanged } = await import('../../services/notes');
+    clearLocalRefCatalogCache();
+
+    let resolveFirst!: (val: unknown) => void;
+    const firstGate = new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+    const readDir = vi
+      .fn()
+      .mockImplementationOnce(() => firstGate)
+      .mockResolvedValueOnce({
+        success: true,
+        data: [{ key: 'fresh.md', title: 'fresh.md', isLeaf: true, type: 'file', mtimeMs: 200 }],
+      });
+    const prevNotesApi = window.notesAPI;
+    window.notesAPI = { ...(prevNotesApi ?? {}), readDir } as typeof window.notesAPI;
+
+    try {
+      const pendingFirst = loadLocalRefCatalog('2026-12-27', { now: 1000 });
+      dispatchNotesChanged();
+      resolveFirst({
+        success: true,
+        data: [{ key: 'stale.md', title: 'stale.md', isLeaf: true, type: 'file', mtimeMs: 100 }],
+      });
+      await pendingFirst;
+
+      const second = await loadLocalRefCatalog('2026-12-27', { now: 2000 });
+      expect(readDir).toHaveBeenCalledTimes(2);
+      expect(second.some((item) => item.kind === 'note' && item.title === 'fresh')).toBe(true);
+    } finally {
+      window.notesAPI = prevNotesApi;
+      clearLocalRefCatalogCache();
+    }
+  });
 });

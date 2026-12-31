@@ -281,6 +281,15 @@ const extractPreferredNameCandidate = (sentence: string): ExtractedMemoryCandida
   for (const pattern of patterns) {
     const match = sentence.match(pattern);
     if (!match?.[1]) continue;
+    const matchIndex = match.index ?? 0;
+    const beforeMatch = sentence.slice(Math.max(0, matchIndex - 10), matchIndex);
+    if (
+      /(?:不要|别|别再|请勿|勿|不喜欢|不用|不必|不许|不准|停止|don'?t|do\s+not|stop)\s*(?:再|随便|继续|一直|老|总)?\s*$/iu.test(
+        beforeMatch,
+      )
+    ) {
+      continue;
+    }
     let name = match[1].trim();
     if (name.length >= 2 && TRAILING_PARTICLE_REGEX.test(name)) {
       name = name.replace(TRAILING_PARTICLE_REGEX, '');
@@ -604,18 +613,23 @@ const extractDietPreferenceCandidates = (sentence: string): ExtractedMemoryCandi
 
     const negPrefix = allergyMatch[1] ?? '';
     const beforeSlice = sentence.slice(Math.max(0, matchIndex - 8), matchIndex);
+    const rawBody = (allergyMatch[2] ?? allergyMatch[3] ?? '').trim();
+    const bodyRevocationMatch = rawBody.match(/(?:已不再|已经不|现在不|如今不|不再)\s*$/u);
+    const bodySimpleNegationMatch = rawBody.match(/(?:从不|并没有|并不|并未|没有|没|不|无)\s*$/u);
     const hasRevocationSignal =
       /(?:不再|已不再|已经不)/u.test(negPrefix)
-      || /(?:不再|已不再|已经不)\s*$/u.test(beforeSlice);
+      || /(?:不再|已不再|已经不)\s*$/u.test(beforeSlice)
+      || Boolean(bodyRevocationMatch);
     const hasSimpleNegation =
       Boolean(negPrefix)
       || /(?:不对|不是对|并不对|并没有对|没有对|没对|不|没|没有|并未|并无|毫无|无|从不)\s*$/u.test(
         beforeSlice,
-      );
+      )
+      || Boolean(bodySimpleNegationMatch);
 
-    const rawBody = (allergyMatch[2] ?? allergyMatch[3] ?? '').trim();
     const cleanedBody = rawBody
       .replace(/^(?:对|于)/u, '')
+      .replace(/(?:已不再|已经不|现在不|如今不|不再|从不|并没有|并不|并未|没有|没|不|无)\s*$/u, '')
       .replace(/(?:过敏|不耐受)$/u, '')
       .replace(/(?:也|都|还|一直|有点|比较|严重|轻微|非常|很|确实|其实)$/u, '')
       .trim();
@@ -1294,23 +1308,21 @@ export const extractAndPersistInlineMemories = async (
             );
             if (nextMerged !== existingField.valueText) {
               if (existingField.authority === 'user_locked' || existingField.authority === 'user_edited') {
-                if (nextMerged) {
-                  const proposalResult = input.memoryRepo.proposeProfileRevision({
-                    fieldKey: candidate.profileField.fieldKey,
-                    currentValue: existingField.valueText,
-                    proposedValue: nextMerged,
-                    rationale: `用户在对话中取消了旧偏好项：${candidate.excerpt}`,
-                    evidenceRefs: [
-                      { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
-                    ],
-                    confidence: candidate.profileField.confidence,
-                    nowIso,
-                  });
-                  if (proposalResult.created) {
-                    localProposedFieldKeys.push(candidate.profileField.fieldKey);
-                  }
+                const proposalResult = input.memoryRepo.proposeProfileRevision({
+                  fieldKey: candidate.profileField.fieldKey,
+                  currentValue: existingField.valueText,
+                  proposedValue: nextMerged,
+                  rationale: `用户在对话中取消了旧偏好项：${candidate.excerpt}`,
+                  evidenceRefs: [
+                    { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+                  ],
+                  confidence: candidate.profileField.confidence,
+                  nowIso,
+                });
+                if (proposalResult.created) {
+                  localProposedFieldKeys.push(candidate.profileField.fieldKey);
                 }
-              } else if (nextMerged) {
+              } else {
                 input.memoryRepo.upsertProfileField({
                   fieldKey: candidate.profileField.fieldKey,
                   category: candidate.profileField.category,
@@ -1324,7 +1336,9 @@ export const extractAndPersistInlineMemories = async (
                     ...existingField.evidenceRefs,
                     { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
                   ],
-                  reason: 'Revoked item from multi-value profile field',
+                  reason: nextMerged
+                    ? 'Revoked item from multi-value profile field'
+                    : 'Cleared revoked sole item from multi-value profile field',
                   nowIso,
                 });
               }

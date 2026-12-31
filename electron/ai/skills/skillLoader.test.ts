@@ -837,5 +837,50 @@ describe('skillLoader', () => {
         warnSpy.mockRestore();
       }
     });
+
+    it('blocks symlink/junction escape on references directory and preserves empty allowed-tools: [] as closed empty Set', () => {
+      const base = makeTempDir('lm-skills-sec-');
+      const outsideDir = path.join(base, 'outside');
+      const skillsRoot = path.join(base, 'skills');
+      const demoDir = path.join(skillsRoot, 'demo-escape');
+      const zeroToolsDir = path.join(skillsRoot, 'zero-tools-guard');
+      mkdirSync(outsideDir, { recursive: true });
+      mkdirSync(demoDir, { recursive: true });
+      mkdirSync(zeroToolsDir, { recursive: true });
+      writeFileSync(path.join(outsideDir, 'secret.md'), 'TOP_SECRET_OUTSIDE', 'utf8');
+      writeFileSync(
+        path.join(demoDir, 'SKILL.md'),
+        '---\nname: demo-escape\ncategory: planning\ncomposability: primary\ndescription: 越界测试\n---\nbody\n',
+        'utf8',
+      );
+      symlinkSync(outsideDir, path.join(demoDir, 'references'), process.platform === 'win32' ? 'junction' : 'dir');
+      writeFileSync(
+        path.join(zeroToolsDir, 'SKILL.md'),
+        '---\nname: zero-tools-guard\ncategory: steward\ncomposability: overlay\ndescription: 零工具护栏\nallowed-tools: []\n---\nbody\n',
+        'utf8',
+      );
+
+      const catalog = loadSkillCatalog(skillsRoot);
+      expect(catalog.byName.get('demo-escape')?.summary.references).toEqual([]);
+      expect(readSkillReference(catalog, 'demo-escape', 'secret.md')).toMatchObject({
+        ok: false,
+        code: 'path_denied',
+      });
+
+      const zeroSkill = catalog.byName.get('zero-tools-guard');
+      expect(zeroSkill?.summary.allowedTools).toEqual([]);
+      const runState = createRunSkillState('neutral');
+      const activated = activateSkillInRun(runState, zeroSkill!);
+      expect(activated.ok).toBe(true);
+      expect(getEffectiveAllowedTools(runState)).toBeInstanceOf(Set);
+      expect(getEffectiveAllowedTools(runState)?.size).toBe(0);
+
+      const restored = deserializeRunSkillState(
+        JSON.parse(JSON.stringify(serializeRunSkillState(runState))),
+        catalog,
+      );
+      expect(restored?.effectiveAllowedTools).toBeInstanceOf(Set);
+      expect(restored?.effectiveAllowedTools?.size).toBe(0);
+    });
   });
 });

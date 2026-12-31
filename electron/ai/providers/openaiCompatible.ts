@@ -1048,28 +1048,44 @@ export const createOpenAICompatibleProvider = (deps: {
       request: ProviderListModelsRequest,
     ) => {
       const modelsSurface = getProviderPrimarySurface(request.providerPreset);
-      const response = await getJson(
-        fetchImpl,
-        joinEndpointPath(request.baseUrl, '/models'),
-        {
-          Authorization: `Bearer ${request.apiKey}`,
-        },
-        request.timeoutMs,
-        modelsSurface,
-        undefined,
-        { externalSignal: request.signal },
+      const linked = createLinkedAbortSignal(
+        createAbortSignal(request.timeoutMs),
+        request.signal,
       );
-
-      if (!response.ok) {
-        throw new ProviderValidationHttpError(
-          response.status,
-          await parseErrorMessage(response, request.apiKey),
+      try {
+        const response = await getJson(
+          fetchImpl,
+          joinEndpointPath(request.baseUrl, '/models'),
+          {
+            Authorization: `Bearer ${request.apiKey}`,
+          },
+          request.timeoutMs,
           modelsSurface,
+          undefined,
+          { externalSignal: request.signal, signalOverride: linked.signal },
         );
-      }
 
-      const payload = await readBoundedJsonBody(response);
-      return normalizeModelOptions(payload);
+        if (!response.ok) {
+          const errorMessage = await parseErrorMessage(response, request.apiKey);
+          throwIfRunCancelled(request.signal);
+          if (linked.signal?.aborted) {
+            throw new Error('timeout');
+          }
+          throw new ProviderValidationHttpError(
+            response.status,
+            errorMessage,
+            modelsSurface,
+          );
+        }
+
+        const payload = await readBoundedJsonBody(response, undefined, {
+          signal: linked.signal,
+          externalSignal: request.signal,
+        });
+        return normalizeModelOptions(payload);
+      } finally {
+        linked.dispose();
+      }
     },
     validateConnection: async (
       request: ProviderValidationRequest,

@@ -737,4 +737,29 @@ describe('memoryIpc', () => {
       store.close();
     }
   });
+
+  it('returns empty fallback snapshot instead of throwing when getDbSnapshot fails transiently', () => {
+    const store = SqliteStore.open(':memory:');
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const service = createAIMemoryService({
+        getSnapshot: () => {
+          throw new Error('transient db snapshot failure');
+        },
+        getSqliteDatabase: () => store.getDatabase(),
+        now: () => '2026-12-27T11:30:00.000Z',
+      });
+      const snap = service.getSnapshot();
+      expect(snap).toEqual({
+        generatedAt: '2026-12-27T11:30:00.000Z',
+        profileFields: [],
+        pendingProposals: [],
+        memories: [],
+        softCommitments: [],
+      });
+    } finally {
+      errSpy.mockRestore();
+      store.close();
+    }
+  });
 });

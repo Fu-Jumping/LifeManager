@@ -1,5 +1,7 @@
 import type { AgentEmotionLevel } from '../../../src/types/aiAgent';
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
 import { hasExplicitWriteRequest } from '../agent/agentLoop';
+import { escapeMemoryPromptControlTags } from '../memory/promptControlTags';
 import type { SkillCatalog } from './skillTypes';
 
 export interface SuggestSkillsInput {
@@ -89,13 +91,19 @@ export const formatExplicitSkillTailContext = ({
   hasUserSupplement,
   readOnlyMode,
 }: FormatExplicitSkillTailContextParams): string => {
-  const displayMode = modeLabel?.trim() || skillTitle;
+  const sanitizeModeText = (raw: string | undefined, maxLen = 80): string => {
+    if (typeof raw !== 'string') return '';
+    const singleLine = raw.replace(/[\r\n]+/g, ' ').trim();
+    return singleLine ? escapeMemoryPromptControlTags(truncateUtf16Safe(singleLine, maxLen, '')) : '';
+  };
+  const safeSkillTitle = sanitizeModeText(skillTitle, 80) || skillName;
+  const displayMode = sanitizeModeText(modeLabel, 80) || safeSkillTitle;
   const refHint = references.length > 0
     ? `如需读取该模式配套参考模板，可调用 \`skills.read_reference({ skillName: "${skillName}", fileName })\`（可用：${references.join(', ')}）。`
     : '本模式无额外参考模板。';
   const lines = [
     '[用户显式选择的快捷模式]',
-    `- 模式名称：${displayMode}（对应已预激活技能 \`${skillName}\`，标题：${skillTitle}）`,
+    `- 模式名称：${displayMode}（对应已预激活技能 \`${skillName}\`，标题：${safeSkillTitle}）`,
     `- 预激活状态：该技能规程与权限边界已在当前回合正式生效，本轮无需再重复调用 \`skills.load({ name: "${skillName}" })\`。${refHint}`,
   ];
 

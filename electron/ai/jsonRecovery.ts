@@ -252,16 +252,18 @@ const scanBalancedJsonSpans = (
       ? firstNonWs
       : -1;
 
-  const stack: Array<{ opener: '{' | '['; start: number }> = [];
+  const stack: Array<{ opener: '{' | '['; start: number; isJsonRoot: boolean }> = [];
   const topLevelSpans: ScannedBalancedSpan[] = [];
   const nestedSpans: ScannedBalancedSpan[] = [];
   let earliestObject: ScannedBalancedSpan | null = null;
   let earliestArray: ScannedBalancedSpan | null = null;
   let firstTruncatedJsonRootStart: number | null = null;
+  let jsonRootDepthCount = 0;
+  let sawClosedJsonRootSpan = false;
 
   const recordUnclosedRootsFromStack = (): void => {
     for (const entry of stack) {
-      if (isJsonRootOpener(text, entry, rootAnchorIndex)) {
+      if (entry.isJsonRoot) {
         if (firstTruncatedJsonRootStart === null || entry.start < firstTruncatedJsonRootStart) {
           firstTruncatedJsonRootStart = entry.start;
         }
@@ -272,9 +274,7 @@ const scanBalancedJsonSpans = (
   let inString = false;
   let escaped = false;
   let firstBadPlaceholderQuoteIndex: number | null = null;
-
-  const hasJsonRootOnStack = (): boolean =>
-    stack.some((entry) => isJsonRootOpener(text, entry, rootAnchorIndex));
+  let savedPlaceholderQuoteIndex: number | null = null;
 
   for (let index = safeFrom; index < text.length; index += 1) {
     const char = text[index];
@@ -295,8 +295,11 @@ const scanBalancedJsonSpans = (
 
     if (char === '"') {
       if (stack.length > 0) {
-        if (firstBadPlaceholderQuoteIndex === null && !hasJsonRootOnStack()) {
+        if (firstBadPlaceholderQuoteIndex === null && jsonRootDepthCount === 0) {
           firstBadPlaceholderQuoteIndex = index;
+          if (savedPlaceholderQuoteIndex === null) {
+            savedPlaceholderQuoteIndex = index;
+          }
         }
         inString = true;
       }
@@ -304,7 +307,22 @@ const scanBalancedJsonSpans = (
     }
 
     if (char === '{' || char === '[') {
-      stack.push({ opener: char, start: index });
+      // 说明文本里被引起来的单个符号字面量（如 `不要输出 "[" 符号`）不是 JSON 根，直接跳过。
+      if (
+        stack.length === 0
+        && index > safeFrom
+        && index + 1 < text.length
+        && text[index - 1] === '"'
+        && text[index + 1] === '"'
+      ) {
+        index += 1;
+        continue;
+      }
+      const isJsonRoot = isJsonRootOpener(text, { opener: char, start: index }, rootAnchorIndex);
+      stack.push({ opener: char, start: index, isJsonRoot });
+      if (isJsonRoot) {
+        jsonRootDepthCount += 1;
+      }
       continue;
     }
 
@@ -318,6 +336,7 @@ const scanBalancedJsonSpans = (
         // 括号失配：若当前未闭合栈中存在 JSON 根，则标记其起始位置后清空栈以线性继续。
         recordUnclosedRootsFromStack();
         stack.length = 0;
+        jsonRootDepthCount = 0;
         inString = false;
         escaped = false;
         firstBadPlaceholderQuoteIndex = null;
@@ -325,6 +344,10 @@ const scanBalancedJsonSpans = (
       }
 
       stack.pop();
+      if (top.isJsonRoot) {
+        jsonRootDepthCount -= 1;
+        sawClosedJsonRootSpan = true;
+      }
       if (stack.length === 0) {
         firstBadPlaceholderQuoteIndex = null;
       }
@@ -352,22 +375,33 @@ const scanBalancedJsonSpans = (
           // 栈已归零：此后任何新片段的 startIndex 必大于已闭合片段，可直接 O(1) 提前结束。
           break;
         }
-      } else if (nestedSpans.length < maxNestedSpans) {
-        nestedSpans.push(span);
+      } else {
+        if (nestedSpans.length >= maxNestedSpans) {
+          while (
+            nestedSpans.length > 0
+            && nestedSpans[nestedSpans.length - 1]!.startIndex > span.startIndex
+          ) {
+            nestedSpans.pop();
+          }
+        }
+        if (nestedSpans.length < maxNestedSpans) {
+          nestedSpans.push(span);
+        }
       }
     }
   }
 
   // 说明文字占位符（如 `{例如 "未闭合}，{"ok":true}`）里的孤立引号会吞噬后文合法 JSON：
-  // 仅当栈中不含真正 JSON 根且存在未闭合引号时，从该引号之后线性重扫（严格有界重试）。
-  if (
-    stack.length > 0
-    && inString
-    && !hasJsonRootOnStack()
-    && firstBadPlaceholderQuoteIndex !== null
-    && remainingPlaceholderRetries > 0
-  ) {
-    let retryFrom = firstBadPlaceholderQuoteIndex + 1;
+  // 仅当栈中不含真正 JSON 根且存在未闭合引号，或引号奇偶翻转导致非 JSON 占位符吞并合法 JSON 后闭合时，
+  // 从该引号之后线性重扫（严格有界重试）。
+  const retryAnchor =
+    stack.length > 0 && inString && jsonRootDepthCount === 0
+      ? firstBadPlaceholderQuoteIndex
+      : stack.length === 0 && !sawClosedJsonRootSpan
+        ? savedPlaceholderQuoteIndex
+        : null;
+  if (retryAnchor !== null && remainingPlaceholderRetries > 0) {
+    let retryFrom = retryAnchor + 1;
     while (retryFrom < text.length && remainingPlaceholderRetries > 0) {
       remainingPlaceholderRetries -= 1;
       const nextBrace = text.indexOf('{', retryFrom);
@@ -397,11 +431,21 @@ const scanBalancedJsonSpans = (
         || recovered.earliestArray !== null
         || recovered.topLevelSpans.length > 0
       ) {
+        const earliestObjectIsJsonRoot =
+          earliestObject !== null
+          && isJsonRootOpener(text, { opener: '{', start: earliestObject.startIndex }, rootAnchorIndex);
+        const earliestArrayIsJsonRoot =
+          earliestArray !== null
+          && isJsonRootOpener(text, { opener: '[', start: earliestArray.startIndex }, rootAnchorIndex);
         return {
           topLevelSpans: [...topLevelSpans, ...recovered.topLevelSpans].slice(0, maxTopLevelSpans),
           nestedSpans: [...nestedSpans, ...recovered.nestedSpans].slice(0, maxNestedSpans),
-          earliestObject: earliestObject ?? recovered.earliestObject,
-          earliestArray: earliestArray ?? recovered.earliestArray,
+          earliestObject: earliestObjectIsJsonRoot
+            ? earliestObject
+            : (recovered.earliestObject ?? earliestObject),
+          earliestArray: earliestArrayIsJsonRoot
+            ? earliestArray
+            : (recovered.earliestArray ?? earliestArray),
           firstTruncatedJsonRootStart: firstTruncatedJsonRootStart ?? recovered.firstTruncatedJsonRootStart,
         };
       }
@@ -520,8 +564,22 @@ export const extractJsonCandidates = (text: string, maxCandidates = 24): string[
       maxTopLevelSpans: remainingSlots,
       maxNestedSpans: remainingSlots,
     });
-    const combined = [...scan.topLevelSpans, ...scan.nestedSpans]
-      .filter((span) => !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart))
+    const seenSpanKeys = new Set<string>();
+    const rawSpans: ScannedBalancedSpan[] = [
+      ...(scan.earliestObject ? [scan.earliestObject] : []),
+      ...(scan.earliestArray ? [scan.earliestArray] : []),
+      ...scan.topLevelSpans,
+      ...scan.nestedSpans,
+    ];
+    const combined = rawSpans
+      .filter((span) => {
+        const key = `${span.startIndex}:${span.endIndex}`;
+        if (seenSpanKeys.has(key)) {
+          return false;
+        }
+        seenSpanKeys.add(key);
+        return !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart);
+      })
       .sort((left, right) => left.startIndex - right.startIndex);
     for (const span of combined) {
       if (candidates.length >= maxCandidates) {
@@ -596,12 +654,24 @@ export const parseJsonObjectLenient = (rawText: string): unknown => {
     });
 
     // 合并合法的 `{...}` 候选（按原文位置升序，严格过滤掉位于未闭合外层 JSON 根内部的嵌套子对象）。
-    const objectSpans = [...scan.topLevelSpans, ...scan.nestedSpans]
-      .filter(
-        (span) =>
-          span.opener === '{'
-          && !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart),
-      )
+    const seenObjectKeys = new Set<string>();
+    const rawObjectSpans: ScannedBalancedSpan[] = [
+      ...(scan.earliestObject ? [scan.earliestObject] : []),
+      ...scan.topLevelSpans,
+      ...scan.nestedSpans,
+    ];
+    const objectSpans = rawObjectSpans
+      .filter((span) => {
+        if (span.opener !== '{') {
+          return false;
+        }
+        const key = `${span.startIndex}:${span.endIndex}`;
+        if (seenObjectKeys.has(key)) {
+          return false;
+        }
+        seenObjectKeys.add(key);
+        return !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart);
+      })
       .sort((left, right) => left.startIndex - right.startIndex);
 
     let attempts = 0;

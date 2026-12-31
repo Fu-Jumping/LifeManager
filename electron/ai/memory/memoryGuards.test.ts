@@ -13,7 +13,9 @@ import {
   PROFILE_FIELD_SLOTS_MAX,
   PROFILE_TOKEN_BUDGET_DEFAULT,
   buildMemoryTailContext,
+  containsControlTagBreakout,
   containsSensitiveCredential,
+  escapeMemoryPromptControlTags,
   estimateTokenCount,
   isBarnumOrVagueStatement,
   sanitizeUserUtteranceForMemory,
@@ -869,5 +871,47 @@ describe('memoryGuards', () => {
     expect(tail).toContain('逻辑今日有效承诺');
 
     store.close();
+  });
+
+  it('aligns credential detection with shared vendor prefixes/Basic auth/adjacent API keys and escapes extended prompt control tags', () => {
+    const blockedSecrets = [
+      'nvapi-abcdef1234567890',
+      'gsk_abcdef1234567890',
+      'xai-abcdef1234567890',
+      'hf_abcdef1234567890',
+      'pplx-abcdef1234567890',
+      'ghu_abcdef12345678901234',
+      'ghs_abcdef12345678901234',
+      'ghr_abcdef12345678901234',
+      'sk-12345678',
+      'ds-12345678',
+      'tvly-12345678',
+      'Basic dXNlcjpwYXNz',
+      '请记住我的 API 密钥 gsk_abcdef1234567890',
+      '请记住我的 API 密钥 myCustomSecret99',
+    ];
+    for (const secret of blockedSecrets) {
+      expect(containsSensitiveCredential(secret).matched, secret).toBe(true);
+    }
+    expect(containsSensitiveCredential('Basic information about sleep routine').matched).toBe(false);
+    expect(containsSensitiveCredential('管理 API 密钥的笔记').matched).toBe(false);
+
+    const tags = [
+      '[无痕对话模式]',
+      '[联网状态]',
+      '[响应指引]',
+      '[回复篇幅与表达风格]',
+      '[历史对话结构化摘要]',
+      '[用户附带的本机参考资料：x]',
+      '<think>a</think>',
+      '<｜DSML｜invoke>',
+      '<function_calls>',
+      '<invoke>',
+      '<tool_result>',
+    ];
+    for (const tag of tags) {
+      expect(containsControlTagBreakout(tag), tag).toBe(true);
+      expect(escapeMemoryPromptControlTags(tag), tag).not.toBe(tag);
+    }
   });
 });

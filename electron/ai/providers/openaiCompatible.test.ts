@@ -2085,4 +2085,45 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       onEnd: () => undefined,
     })).rejects.toThrow('timeout');
   });
+
+  it('enforces timeoutMs and external cancel during stalled listModels body reads and cancels oversized content-length bodies', async () => {
+    const stalledStream = () =>
+      new ReadableStream<Uint8Array>({
+        start() {
+          // Never emits or closes after response headers return.
+        },
+      });
+    const stalledProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+
+    await expect(stalledProvider.listModels({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-ds',
+      timeoutMs: 30,
+    })).rejects.toThrow('timeout');
+
+    const cancelController = new AbortController();
+    setTimeout(() => cancelController.abort(), 20);
+    await expect(stalledProvider.listModels({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      signal: cancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+
+    const cancelMock = vi.fn(async () => undefined);
+    const oversizedHeaderRes = {
+      headers: new Headers({ 'content-length': '999999' }),
+      body: { cancel: cancelMock },
+      text: async () => '',
+    } as unknown as Response;
+    await expect(readBoundedJsonBody(oversizedHeaderRes, 128)).rejects.toThrow('过大');
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+  });
 });

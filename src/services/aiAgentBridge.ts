@@ -120,11 +120,14 @@ const createBridgeId = (prefix: string): string =>
   `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
 const computeOffsetIso = (baseIso: string, offsetMs: number): string => {
+  const safeOffsetMs = typeof offsetMs === 'number' && Number.isFinite(offsetMs)
+    ? Math.max(0, offsetMs)
+    : 0;
   const baseMs = Date.parse(baseIso);
   if (Number.isFinite(baseMs)) {
-    return new Date(baseMs + Math.max(0, offsetMs)).toISOString();
+    return new Date(baseMs + safeOffsetMs).toISOString();
   }
-  return new Date(Date.now() + Math.max(0, offsetMs)).toISOString();
+  return new Date(Date.now() + safeOffsetMs).toISOString();
 };
 
 const extractSkillNameFromPayload = (payload: string): string | null => {
@@ -582,13 +585,14 @@ export const runAgentTurnThroughBridge = async (
 export const resumeAgentRunThroughBridge = async (
   params: ResumeAgentRunThroughBridgeParams,
 ): Promise<AgentRunResult> => {
+  const normalizedRunId = typeof params.input.runId === 'string' ? params.input.runId.trim() : '';
   const api = getElectronApi();
   if (!api || typeof api.aiAgentResume !== 'function') {
-    return createUnavailableAgentRunResult(params.input.runId);
+    return createUnavailableAgentRunResult(normalizedRunId || params.input.runId);
   }
   const unsubscribe = subscribeAgentRunStream(
     api,
-    params.input.runId,
+    normalizedRunId || params.input.runId,
     params.streamHandle,
     params.onSkillLoaded,
   );

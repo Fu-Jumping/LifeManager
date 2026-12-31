@@ -3,6 +3,7 @@ import {
   buildLocalDate,
   formatLocalDateFromIso,
   formatLogicalDate,
+  isValidCalendarDate,
 } from '../../../src/utils/logicalDate';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import type { DBData } from '../../../src/types';
@@ -14,6 +15,7 @@ import type {
 } from '../../storage/agentMemoryRepository';
 import { tokenizeForSearch } from '../../storage/zhSegmenter';
 import {
+  containsControlTagBreakout,
   containsSensitiveCredential,
   hasConcreteBehavioralAnchor,
   isBarnumOrVagueStatement,
@@ -158,7 +160,8 @@ const normalizeIsoDate = (raw?: string, dayStartHour?: number): string | null =>
     return formatted;
   }
   const match = raw.trim().match(ISO_DATE_PREFIX_REGEX);
-  return match?.[1] ?? null;
+  const candidate = match?.[1] ?? null;
+  return candidate && isValidCalendarDate(candidate) ? candidate : null;
 };
 
 const normalizeClockTime = (
@@ -358,7 +361,7 @@ const extractStructuredObservationsFromClause = (
     let normalizedDrink = '';
     if (/(?:戒掉?咖啡|不喝咖啡|不再喝咖啡)/u.test(clause)) {
       normalizedDrink = '戒咖啡';
-    } else if (/(\d{1,2}(?:[:：]\d{2}|点))\s*后.*(?:不喝|避免|戒).*(?:咖啡|茶|咖啡因)/u.test(clause)) {
+    } else if (/(\d{1,2}(?:[:：]\d{2}|点))\s*后[^，,。！？\n]{0,24}(?:不喝|避免|戒)[^，,。！？\n]{0,24}(?:咖啡|茶|咖啡因)/u.test(clause)) {
       const m = clause.match(/(\d{1,2}(?:[:：]\d{2}|点))/u);
       normalizedDrink = `${m?.[1] ?? '下午'}后不喝咖啡因饮品`;
     } else if (/无糖美式|黑咖啡|冰美式|美式咖啡|美式/u.test(clause)) {
@@ -455,6 +458,30 @@ const extractStructuredObservationsFromClause = (
   return observations;
 };
 
+const CONSOLIDATION_FORGET_DIRECTIVE_REGEX =
+  /(?:忘掉|忘记|遗忘|删除|删掉|清除|抹掉|移除|别记|不要记|别再记|不要再记|不用记|取消[^，,。！？!?\n]{0,24}记忆|\bforget\b|\bdon'?t\s+remember\b)/iu;
+
+const CONSOLIDATION_HYPOTHETICAL_OR_QUERY_PREFIX_REGEX =
+  /^(?:如果|假如|要是|假设|万一|你觉得|你认为|你说|猜猜|帮我查|帮我看看|查一下|查询|检索|列出|看看|请问|为什么|怎么|如何|是不是|能不能|可不可以|what\s+if|how\s+do|why\s+does|can\s+you)/iu;
+
+const splitSentencesPreservingQuestion = (
+  input: string,
+): Array<{ text: string; endsWithQuestion: boolean }> => {
+  const results: Array<{ text: string; endsWithQuestion: boolean }> = [];
+  const matcher = /[^。\n！？!?;；]+[。\n！？!?;；]*/gu;
+  for (const match of input.matchAll(matcher)) {
+    const raw = match[0] ?? '';
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const endsWithQuestion = /[？?]\s*$/u.test(trimmed);
+    const body = trimmed.replace(/[。\n！？!?;；]+$/gu, '').trim();
+    if (body.length >= 4) {
+      results.push({ text: body, endsWithQuestion });
+    }
+  }
+  return results;
+};
+
 const extractObservationsFromText = (
   rawText: string,
   sourceType: 'journal' | 'weeklyReview' | 'chat',
@@ -466,15 +493,19 @@ const extractObservationsFromText = (
     return [];
   }
 
-  const sentences = sanitized
-    .split(/[。\n！？!?;；]+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length >= 4);
+  const sentences = splitSentencesPreservingQuestion(sanitized);
 
   const collected: ObservationCandidate[] = [];
   const seenKeysForSource = new Set<string>();
 
-  for (const sentence of sentences) {
+  for (const { text: sentence, endsWithQuestion } of sentences) {
+    if (
+      endsWithQuestion
+      || CONSOLIDATION_FORGET_DIRECTIVE_REGEX.test(sentence)
+      || CONSOLIDATION_HYPOTHETICAL_OR_QUERY_PREFIX_REGEX.test(sentence)
+    ) {
+      continue;
+    }
     const clauses = sentence
       .split(/[，,]+/)
       .map((part) => part.trim())
@@ -661,7 +692,7 @@ const addObservationToClusters = (
 const analyzeSlotDuplicateOrSupersede = (
   existingItems: readonly MemoryItemWithProvenance[],
   cluster: CandidateCluster,
-): { duplicate: boolean; supersedeIds: string[] } => {
+): { duplicate: boolean; protectedByPrivacy: boolean; supersedeIds: string[] } => {
   const clusterTokens = extractSubstantiveTokens(`${cluster.title} ${cluster.content}`);
   const supersedeIds: string[] = [];
 
@@ -685,19 +716,19 @@ const analyzeSlotDuplicateOrSupersede = (
         existing.privacyLevel === 'local_only'
         || existing.privacyLevel === 'excluded_from_ai'
       ) {
-        // 严禁把仅本地/禁止AI访问的同槽位记忆降级或覆写为 standard 记忆
-        return { duplicate: true, supersedeIds: [] };
+        // 严禁把仅本地/禁止AI访问的同槽位记忆降级、覆写为 standard 记忆或透出到画像提案
+        return { duplicate: true, protectedByPrivacy: true, supersedeIds: [] };
       }
       if (
         cluster.profileField
         && existing.content.includes(cluster.profileField.valueText)
       ) {
-        return { duplicate: true, supersedeIds: [] };
+        return { duplicate: true, protectedByPrivacy: false, supersedeIds: [] };
       }
       // 多重点目标并存，不让一个目标自动作废另一个不同目标。
       if (cluster.slotTag === 'slot:current_focus') {
         if (existing.domain === cluster.domain && existing.title === cluster.title) {
-          return { duplicate: true, supersedeIds: [] };
+          return { duplicate: true, protectedByPrivacy: false, supersedeIds: [] };
         }
         continue;
       }
@@ -712,7 +743,7 @@ const analyzeSlotDuplicateOrSupersede = (
       continue;
     }
     if (!cluster.slotTag && existing.domain === cluster.domain && existing.title === cluster.title) {
-      return { duplicate: true, supersedeIds: [] };
+      return { duplicate: true, protectedByPrivacy: false, supersedeIds: [] };
     }
     if (existing.domain === cluster.domain) {
       const existingTokens = new Set(
@@ -720,12 +751,12 @@ const analyzeSlotDuplicateOrSupersede = (
       );
       const { jaccard, shared } = computeTokenJaccard(existingTokens, clusterTokens);
       if (shared >= 2 && jaccard >= 0.7) {
-        return { duplicate: true, supersedeIds: [] };
+        return { duplicate: true, protectedByPrivacy: false, supersedeIds: [] };
       }
     }
   }
 
-  return { duplicate: false, supersedeIds };
+  return { duplicate: false, protectedByPrivacy: false, supersedeIds };
 };
 
 /**
@@ -1021,7 +1052,8 @@ export const consolidateOfflineMemories = (
   const forgottenSuppressed: ForgottenSuppressionEntry[] = [];
   let auditReadFailed = false;
   if (typeof input.memoryRepo.listAuditLogs === 'function') {
-    const suppressionCutoffMs = nowMs - Math.max(lookbackDays, DEFAULT_LOOKBACK_DAYS) * MS_PER_DAY;
+    // 额外预留 2 天缓冲，抵消 cutoffDateStr 按本地零点/换日点截断与审计时间戳之间的跨日窗口差。
+    const suppressionCutoffMs = nowMs - (Math.max(lookbackDays, DEFAULT_LOOKBACK_DAYS) + 2) * MS_PER_DAY;
     const suppressionCutoffIso = new Date(suppressionCutoffMs).toISOString();
     let recentAudits: ReturnType<AgentMemoryRepository['listAuditLogs']> = [];
     try {
@@ -1142,23 +1174,37 @@ export const consolidateOfflineMemories = (
         }
         if (
           cluster.slotTag
-          && cluster.profileField
           && Array.isArray(item.suppressionHashes.slotValueHashes)
-          && item.suppressionHashes.slotValueHashes.includes(
-            hashValue(`sv:${cluster.slotTag}\u0000${cluster.profileField.valueText}`),
-          )
         ) {
-          return true;
+          const candidatesToCheck: string[] = [];
+          if (cluster.profileField?.valueText) {
+            candidatesToCheck.push(cluster.profileField.valueText);
+          }
+          if (cluster.slotTag === 'slot:caffeine_habit') {
+            candidatesToCheck.push('咖啡因');
+          }
+          if (
+            candidatesToCheck.some((cand) =>
+              item.suppressionHashes!.slotValueHashes!.includes(
+                hashValue(`sv:${cluster.slotTag}\u0000${cand}`),
+              ),
+            )
+          ) {
+            return true;
+          }
         }
         continue;
       }
       if (
         cluster.slotTag
         && item.tags.includes(cluster.slotTag)
-        && cluster.profileField
         && (
-          item.content.includes(cluster.profileField.valueText)
-          || item.tags.includes(cluster.profileField.valueText)
+          (cluster.profileField
+            && (
+              item.content.includes(cluster.profileField.valueText)
+              || item.tags.includes(cluster.profileField.valueText)
+            ))
+          || (cluster.slotTag === 'slot:caffeine_habit' && item.tags.includes('咖啡因'))
         )
       ) {
         return true;
@@ -1188,6 +1234,8 @@ export const consolidateOfflineMemories = (
         || isBarnumOrVagueStatement(cluster.title)
         || containsSensitiveCredential(cluster.content).matched
         || containsSensitiveCredential(cluster.title).matched
+        || containsControlTagBreakout(cluster.content)
+        || containsControlTagBreakout(cluster.title)
       ) {
         continue;
       }
@@ -1228,6 +1276,15 @@ export const consolidateOfflineMemories = (
           }
 
           const dupCheck = analyzeSlotDuplicateOrSupersede(existingSemantic, cluster);
+          if (dupCheck.protectedByPrivacy) {
+            return {
+              clusterPromoted,
+              clusterProposed,
+              clusterSkippedExcluded: 1,
+              createdItem,
+              supersededIds,
+            };
+          }
           if (!dupCheck.duplicate) {
             const created = input.memoryRepo.addMemoryItem({
               memoryType: 'semantic',
@@ -1263,7 +1320,11 @@ export const consolidateOfflineMemories = (
             clusterPromoted = 1;
           }
 
-          if (cluster.profileField && !containsSensitiveCredential(cluster.profileField.valueText).matched) {
+          if (
+            cluster.profileField
+            && !containsSensitiveCredential(cluster.profileField.valueText).matched
+            && !containsControlTagBreakout(cluster.profileField.valueText)
+          ) {
             const { fieldKey, valueText } = cluster.profileField;
             if (!isBarnumOrVagueStatement(valueText)) {
               const existingField = input.memoryRepo.getProfileField(fieldKey);

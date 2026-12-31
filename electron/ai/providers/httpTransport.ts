@@ -450,6 +450,8 @@ const waitForRetryBackoff = (
 export interface TransportRequestOptions {
   lookupHost?: HostLookupFn;
   externalSignal?: AbortSignal;
+  /** 可选由调用方托管生命周期的组合取消信号（用于让超时/取消覆盖响应体读取全过程）。 */
+  signalOverride?: AbortSignal;
   /** 可选最大重试次数（默认 MAX_TRANSIENT_HTTP_RETRIES，覆盖 429/502/503/504 与瞬态网络错误）。 */
   maxRetries?: number;
 }
@@ -653,10 +655,12 @@ export const getJson = async (
 
   throwIfRunCancelled(options?.externalSignal);
   const deadlineAt = Date.now() + Math.max(0, timeoutMs);
-  const linked = createLinkedAbortSignal(
-    createAbortSignal(timeoutMs),
-    options?.externalSignal,
-  );
+  const linked = options?.signalOverride
+    ? { signal: options.signalOverride, dispose: () => {} }
+    : createLinkedAbortSignal(
+        createAbortSignal(timeoutMs),
+        options?.externalSignal,
+      );
   const maxRetries = options?.maxRetries ?? MAX_TRANSIENT_HTTP_RETRIES;
   const maxAttempts = maxRetries + 1;
 
@@ -859,20 +863,73 @@ export const readBoundedBody = async (
   return text;
 };
 
+export interface ReadBoundedJsonBodyOptions {
+  signal?: AbortSignal;
+  externalSignal?: AbortSignal;
+}
+
 export const readBoundedJsonBody = async (
   response: Response,
   maxBytes = MAX_PROVIDER_RESPONSE_BYTES,
+  options?: ReadBoundedJsonBodyOptions,
 ): Promise<unknown> => {
+  const externalSignal = options?.externalSignal;
+  const signal = options?.signal;
+  throwIfRunCancelled(externalSignal);
+  if (signal?.aborted) {
+    void response.body?.cancel?.().catch(() => undefined);
+    throw new Error('timeout');
+  }
+
   let raw: string;
+  let cleanupAbort = () => {};
   try {
-    raw = await readBoundedText(response, maxBytes);
+    const readPromise = readBoundedText(response, maxBytes);
+    if (!signal && !externalSignal) {
+      raw = await readPromise;
+    } else {
+      void readPromise.catch(() => undefined);
+      const abortPromise = new Promise<never>((_resolve, reject) => {
+        const onExternalAbort = () => {
+          cleanupAbort();
+          void response.body?.cancel?.().catch(() => undefined);
+          reject(new ProviderRunCancelledError());
+        };
+        const onSignalAbort = () => {
+          cleanupAbort();
+          void response.body?.cancel?.().catch(() => undefined);
+          reject(externalSignal?.aborted ? new ProviderRunCancelledError() : new Error('timeout'));
+        };
+        cleanupAbort = () => {
+          externalSignal?.removeEventListener('abort', onExternalAbort);
+          signal?.removeEventListener('abort', onSignalAbort);
+        };
+        if (externalSignal?.aborted) {
+          onExternalAbort();
+          return;
+        }
+        if (signal?.aborted) {
+          onSignalAbort();
+          return;
+        }
+        externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+        signal?.addEventListener('abort', onSignalAbort, { once: true });
+      });
+      raw = await Promise.race([readPromise, abortPromise]);
+    }
   } catch (error) {
+    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
     throw error;
+  } finally {
+    cleanupAbort();
   }
 
+  throwIfRunCancelled(externalSignal);
   try {
     return JSON.parse(raw) as unknown;
   } catch {

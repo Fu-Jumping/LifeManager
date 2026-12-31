@@ -174,7 +174,6 @@ export const createAIMemoryService = (
       };
     }
 
-    const dbData = getDbSnapshot();
     const safeQuery = isPlainObject(query) ? (query as MemorySnapshotQueryInput) : undefined;
     const validMemoryTypes = Array.isArray(safeQuery?.memoryTypes)
       ? safeQuery.memoryTypes.filter(
@@ -183,6 +182,7 @@ export const createAIMemoryService = (
         )
       : [];
     try {
+      const dbData = getDbSnapshot();
       const memories = repo.searchMemories({
         ...(typeof safeQuery?.query === 'string' && safeQuery.query.trim().length > 0
           ? { query: safeQuery.query }

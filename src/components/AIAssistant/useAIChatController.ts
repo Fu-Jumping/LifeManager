@@ -621,10 +621,13 @@ export const useAIChatController = (
     if (rt.chatBusy || rt.activeRun || rt.clearingContext) {
       return;
     }
+    const gen = rt.runGeneration;
     rt.clearingContext = true;
     try {
       await latestRef.current.options.onClearContext?.();
-      dispatch({ type: 'MARK_CONTEXT_EXCLUDED' });
+      if (rt.mounted && rt.runGeneration === gen) {
+        dispatch({ type: 'MARK_CONTEXT_EXCLUDED' });
+      }
     } finally {
       rt.clearingContext = false;
     }

@@ -559,10 +559,15 @@ export const readTrashManifests = async (
         continue;
       }
       const payloadPath = path.resolve(bucketDir, ...normalizedRel.split('/'));
-      const relFromBucket = path.relative(path.resolve(bucketDir), payloadPath);
-      if (!relFromBucket || relFromBucket.startsWith('..') || path.isAbsolute(relFromBucket)) {
-        continue;
-      }
+        const relFromBucket = path.relative(path.resolve(bucketDir), payloadPath);
+        if (
+          !relFromBucket
+          || relFromBucket === '..'
+          || relFromBucket.startsWith(`..${path.sep}`)
+          || path.isAbsolute(relFromBucket)
+        ) {
+          continue;
+        }
       if (!(await pathExists(payloadPath))) {
         continue;
       }
@@ -638,8 +643,14 @@ export const pathExists = async (targetPath: string): Promise<boolean> => {
 };
 
 export const isWithinResolvedRoot = (candidate: string, root: string): boolean => {
-  const rel = path.relative(root, candidate);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const normalizedRoot = caseInsensitive ? root.toLowerCase() : root;
+  const normalizedCandidate = caseInsensitive ? candidate.toLowerCase() : candidate;
+  const rel = path.relative(normalizedRoot, normalizedCandidate);
+  return (
+    rel === ''
+    || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
 };
 
 export const resolveDeepestExistingAncestor = async (targetPath: string): Promise<string | null> => {
@@ -702,7 +713,11 @@ export const resolveSafeNotesTarget = async (
   }
 
   const relativeNative = path.relative(resolvedRoot, candidatePath);
-  if (relativeNative.startsWith('..') || path.isAbsolute(relativeNative)) {
+  if (
+    relativeNative === '..'
+    || relativeNative.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relativeNative)
+  ) {
     return { ok: false, outcome: pathDenied('路径越界：目标不在笔记根目录内') };
   }
 
@@ -3123,7 +3138,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               requireMarkdown: false,
             });
             if (!res.ok) return 'invalid';
-            return computePathTreeFingerprint(res.resolvedPath, res.rootPath);
+            try {
+              return await computePathTreeFingerprint(res.resolvedPath, res.rootPath);
+            } catch (error) {
+              if (error instanceof NoteFileTooLargeError) {
+                return 'invalid';
+              }
+              throw error;
+            }
           }),
         prepare: async () => {
           const resolved = await resolveSafeNotesTarget(deps, args.relativePath as string, {

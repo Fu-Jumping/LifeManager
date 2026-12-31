@@ -483,6 +483,9 @@ export const resumeAgentLoop = async (
         deps,
         effectiveSignal,
         emitDelta,
+        onWriteCommitted: () => {
+          anyWriteCommitted = true;
+        },
       });
 
       anyWriteCommitted = draftExec.anyWriteSucceeded;

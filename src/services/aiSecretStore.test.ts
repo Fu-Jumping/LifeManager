@@ -59,6 +59,8 @@ describe('aiSecretStore', () => {
       expect(aiSecretClear).toHaveBeenNthCalledWith(2);
       expect(aiSecretClear.mock.calls[1]).toHaveLength(0);
       expect(dispatched).toHaveLength(2);
+      expect(dispatched[0]?.targetProviderPreset).toBe('openai');
+      expect(dispatched[1]?.targetProviderPreset).toBeUndefined();
     } finally {
       window.removeEventListener(AI_SECRET_STATUS_CHANGED_EVENT, listener);
     }

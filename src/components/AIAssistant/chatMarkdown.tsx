@@ -94,7 +94,11 @@ const ExternalMarkdownImage = ({
       data-testid="ai-md-external-image-placeholder"
       aria-label={`外部图片（已拦截，点击加载）：${detailText}`}
       title={title || src}
-      onClick={() => setLoaded(true)}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setLoaded(true);
+      }}
     >
       <span className="aiwb-md__img-placeholder__icon" aria-hidden="true">
         <GlobeIcon size={14} strokeWidth={2} />
@@ -728,6 +732,7 @@ const parseInlineTokens = (
   text: string,
   keyPrefix: string,
   depth = 0,
+  inLink = false,
 ): ReactNode[] => {
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
@@ -773,19 +778,27 @@ const parseInlineTokens = (
           pushTextNode(nodes, cleanAlt ? `[图片：${cleanAlt}]` : '[图片]');
         }
       } else if (isSafeHttpUrl(linkMatch.url)) {
-        nodes.push(
-          <a
-            key={key}
-            href={linkMatch.url}
-            title={linkMatch.title}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            {depth < MAX_INLINE_DEPTH
-              ? parseInlineTokens(linkMatch.label, key, depth + 1)
-              : linkMatch.label}
-          </a>,
-        );
+        if (inLink) {
+          if (depth < MAX_INLINE_DEPTH) {
+            nodes.push(...parseInlineTokens(linkMatch.label, key, depth + 1, true));
+          } else {
+            pushTextNode(nodes, linkMatch.label);
+          }
+        } else {
+          nodes.push(
+            <a
+              key={key}
+              href={linkMatch.url}
+              title={linkMatch.title}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              {depth < MAX_INLINE_DEPTH
+                ? parseInlineTokens(linkMatch.label, key, depth + 1, true)
+                : linkMatch.label}
+            </a>,
+          );
+        }
       } else {
         pushTextNode(nodes, text.slice(linkMatch.start, linkMatch.end));
       }
@@ -795,31 +808,33 @@ const parseInlineTokens = (
 
     if (nextRegexMatch === null) {
       // Bare URL scan across remaining text (case-insensitive; skips markdown link `](url`)
-      const bareIdx = text.slice(lastIndex).search(BARE_HTTP_SCHEME_RE);
-      if (bareIdx >= 0) {
-        const absStart = lastIndex + bareIdx;
-        const prevCh = absStart > 0 ? text[absStart - 1] : '';
-        const isInsideMarkdownLinkDest = absStart >= 2 && text[absStart - 1] === '(' && text[absStart - 2] === ']';
-        if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
-          const m = AUTOLINK_IN_TEXT_RE.exec(text.slice(absStart));
-          if (m) {
-            const cleanUrl = stripTrailingAutolinkPunct(m[0]);
-            if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
-              if (absStart > lastIndex) {
-                pushTextNode(nodes, text.slice(lastIndex, absStart));
+      if (!inLink) {
+        const bareIdx = text.slice(lastIndex).search(BARE_HTTP_SCHEME_RE);
+        if (bareIdx >= 0) {
+          const absStart = lastIndex + bareIdx;
+          const prevCh = absStart > 0 ? text[absStart - 1] : '';
+          const isInsideMarkdownLinkDest = absStart >= 2 && text[absStart - 1] === '(' && text[absStart - 2] === ']';
+          if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
+            const m = AUTOLINK_IN_TEXT_RE.exec(text.slice(absStart));
+            if (m) {
+              const cleanUrl = stripTrailingAutolinkPunct(m[0]);
+              if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
+                if (absStart > lastIndex) {
+                  pushTextNode(nodes, text.slice(lastIndex, absStart));
+                }
+                nodes.push(
+                  <a
+                    key={`${keyPrefix}-t${tokenIndex++}`}
+                    href={cleanUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    {cleanUrl}
+                  </a>,
+                );
+                lastIndex = absStart + cleanUrl.length;
+                continue;
               }
-              nodes.push(
-                <a
-                  key={`${keyPrefix}-t${tokenIndex++}`}
-                  href={cleanUrl}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  {cleanUrl}
-                </a>,
-              );
-              lastIndex = absStart + cleanUrl.length;
-              continue;
             }
           }
         }
@@ -833,7 +848,7 @@ const parseInlineTokens = (
     tokenIndex += 1;
 
     // Bare autolink appearing before the next markdown token (case-insensitive)
-    if (match.index > lastIndex) {
+    if (!inLink && match.index > lastIndex) {
       const between = text.slice(lastIndex, match.index);
       const bareIdx = between.search(BARE_HTTP_SCHEME_RE);
       if (bareIdx >= 0) {
@@ -917,7 +932,7 @@ const parseInlineTokens = (
         <strong key={key}>
           <em>
             {depth < MAX_INLINE_DEPTH
-              ? parseInlineTokens(inner, key, depth + 1)
+              ? parseInlineTokens(inner, key, depth + 1, inLink)
               : inner}
           </em>
         </strong>,
@@ -927,7 +942,7 @@ const parseInlineTokens = (
       nodes.push(
         <strong key={key}>
           {depth < MAX_INLINE_DEPTH
-            ? parseInlineTokens(inner, key, depth + 1)
+            ? parseInlineTokens(inner, key, depth + 1, inLink)
             : inner}
         </strong>,
       );
@@ -936,7 +951,7 @@ const parseInlineTokens = (
       nodes.push(
         <em key={key}>
           {depth < MAX_INLINE_DEPTH
-            ? parseInlineTokens(inner, key, depth + 1)
+            ? parseInlineTokens(inner, key, depth + 1, inLink)
             : inner}
         </em>,
       );
@@ -945,7 +960,7 @@ const parseInlineTokens = (
       nodes.push(
         <del key={key} className="aiwb-md__del">
           {depth < MAX_INLINE_DEPTH
-            ? parseInlineTokens(inner, key, depth + 1)
+            ? parseInlineTokens(inner, key, depth + 1, inLink)
             : inner}
         </del>,
       );

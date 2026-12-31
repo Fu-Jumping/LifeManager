@@ -11,7 +11,13 @@ import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { ensureSchema } from '../../storage/schema';
 import { executeAgentUndoToken } from './agentUndo';
 import { verifyExpectedVersions } from './hitlGate';
-import { classifyNotesFsError, createNotesTools, MAX_NOTE_FILE_BYTES, renameWithRetry } from './notesTools';
+import {
+  classifyNotesFsError,
+  createNotesTools,
+  isWithinResolvedRoot,
+  MAX_NOTE_FILE_BYTES,
+  renameWithRetry,
+} from './notesTools';
 import { executeNotesUndoToken } from './notesUndo';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
@@ -2000,5 +2006,36 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     if (createDirRes.kind === 'ok') {
       expect(createDirRes.undoToken).toBeTruthy();
     }
+  });
+
+  it('catches NoteFileTooLargeError in notes.soft_delete verifyResumeOcc and allows ..-prefixed basenames inside root', async () => {
+    expect(isWithinResolvedRoot(path.join(rootDir, '..todo.md'), rootDir)).toBe(true);
+    expect(isWithinResolvedRoot(path.join(rootDir, '..', 'escape.md'), rootDir)).toBe(false);
+
+    const targetPath = path.join(rootDir, 'grow-before-delete.md');
+    await fs.writeFile(targetPath, '# 初始小文件', 'utf8');
+    const bus = createAgentToolRegistry(createNotesTools({ getNotesRoot: () => rootDir }));
+
+    const draft = await bus.executeToolCall(
+      { id: 'tc-del-large', name: 'notes.soft_delete', args: { relativePath: 'grow-before-delete.md' } },
+      makeContext(),
+    );
+    expect(draft.kind).toBe('needs_approval');
+    if (draft.kind !== 'needs_approval') {
+      throw new Error('expected needs_approval');
+    }
+
+    // Grow file beyond MAX_NOTE_FILE_BYTES between pause and resume
+    await fs.writeFile(targetPath, Buffer.alloc(MAX_NOTE_FILE_BYTES + 16, 0x61));
+
+    const resumed = await bus.executeToolCall(
+      { id: 'tc-del-large', name: 'notes.soft_delete', args: { relativePath: 'grow-before-delete.md' } },
+      makeContext({
+        approvedToolCallIds: new Set(['tc-del-large']),
+        expectedVersions: draft.draft.expectedVersions,
+        customOccToken: draft.draft.customOccToken,
+      }),
+    );
+    expect(resumed).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
   });
 });

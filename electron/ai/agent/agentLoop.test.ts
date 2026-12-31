@@ -5795,5 +5795,127 @@ describe('agentLoop', () => {
         db.close();
       }
     });
+
+    it('preserves committedMutations and undoToken when a multi-draft resume batch throws after draft #1 commits', async () => {
+      const db = new Database(':memory:');
+      ensureSchema(db);
+      const pendingRunRepo = createAgentPendingRunRepository(db);
+      try {
+        const toolBus = createMockToolBus([CREATE_TASK_TOOL]);
+        const paused = await runAgentLoop(
+          createBaseInput({ runId: 'run-partial-batch-throw', input: '帮我新建两条待办' }),
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'two-calls',
+              text: '',
+              toolCalls: [
+                { id: 'tc-batch-1', name: 'create_task', argumentsRaw: '{"title":"待办一"}' },
+                { id: 'tc-batch-2', name: 'create_task', argumentsRaw: '{"title":"待办二"}' },
+              ],
+              finishReason: 'tool_calls',
+            })),
+          },
+        );
+        expect(paused.status).toBe('awaiting_approval');
+
+        const throwingModifiedArgs: Record<string, Record<string, unknown>> = {};
+        Object.defineProperty(throwingModifiedArgs, 'tc-batch-2', {
+          enumerable: true,
+          get() {
+            throw new Error('unexpected mid-batch failure');
+          },
+        });
+
+        const res = await resumeAgentLoop(
+          {
+            runId: 'run-partial-batch-throw',
+            approvedToolCallIds: ['tc-batch-1', 'tc-batch-2'],
+            modifiedArgsByToolCallId: throwingModifiedArgs,
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            nowIso: '2026-12-11T09:35:00+08:00',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus,
+            pendingRunRepo,
+            registry: createTestRegistry(async () => ({
+              surface: 'chat-completions',
+              message: 'unreachable',
+              text: '',
+              toolCalls: [],
+              finishReason: 'stop',
+            })),
+          },
+        );
+
+        expect(res.ok).toBe(false);
+        expect(res.committedMutations).toBe(true);
+        expect(res.toolTrace).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              toolCallId: 'tc-batch-1',
+              status: 'succeeded',
+              undoToken: 'undo_tc-batch-1',
+            }),
+          ]),
+        );
+        expect(pendingRunRepo.getPendingRun('run-partial-batch-throw')?.status).not.toBe('awaiting_approval');
+      } finally {
+        db.close();
+      }
+    });
+
+    it('guards responseGuards write/delete detection against 特别/别忘/不要放香菜, strips stray </ds_safety> and cross-chunk blank-line backticks, and preserves extraContent on split settings calls', async () => {
+      const { createProviderSafetyTagStreamFilter, hasExplicitDeleteRequest } = await import('./responseGuards');
+      const { normalizeBatchToolCalls } = await import('./toolMessageFormatting');
+
+      expect(hasExplicitWriteRequest('帮我记一下今天特别累')).toBe(true);
+      expect(hasExplicitDeleteRequest('帮我把昨天特别重要的笔记删掉')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我新建一个待办提醒我明天别忘带伞')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我记住我不吃辣不要放香菜')).toBe(true);
+      expect(hasExplicitWriteRequest('先别保存，我再想想')).toBe(false);
+
+      const streamSamples: Array<[string, string]> = [
+        ['正常回答</ds_safety>继续', '正常回答继续'],
+        ['`unclosed\n\n<ds_safety>hidden</ds_safety>visible', '`unclosed\n\nvisible'],
+        ['`unclosed\r\n\r\n<ds_safety>hidden</ds_safety>visible', '`unclosed\r\n\r\nvisible'],
+      ];
+      for (const [sample, expected] of streamSamples) {
+        const filter = createProviderSafetyTagStreamFilter();
+        let out = '';
+        for (const ch of sample) {
+          out += filter.push(ch);
+        }
+        out += filter.flush();
+        expect(out).toBe(expected);
+      }
+
+      const splitCalls = normalizeBatchToolCalls(
+        [
+          {
+            id: 'call-mixed',
+            name: 'settings.update_public',
+            argumentsRaw: JSON.stringify({
+              patch: {
+                interface: { colorModePref: 'dark' },
+                ai: { allowWellnessWrites: false },
+              },
+            }),
+            extraContent: { google: { thought_signature: 'sig-123' } },
+          },
+        ],
+        [],
+        0,
+      );
+      expect(splitCalls).toHaveLength(2);
+      expect(splitCalls[0]?.extraContent).toEqual({ google: { thought_signature: 'sig-123' } });
+      expect(splitCalls[1]?.extraContent).toEqual({ google: { thought_signature: 'sig-123' } });
+    });
   });
 });

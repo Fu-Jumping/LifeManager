@@ -932,4 +932,55 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
     expect(realWhitelist).not.toContain('task');
     expect(realWhitelist).not.toContain('focus');
   });
+
+  it('does not treat past-tense narrative 只写了/只看了 as whitelist, guards invalid dates/windows, and clamps >7-day coverage to [0,1]', () => {
+    expect(detectReflectionExcludedDomains('我这周只写了2篇日记，帮我做本周复盘')).toEqual([]);
+
+    const invertedPack = buildWeeklyReflectionPack(
+      {
+        tasks: [],
+        focusLogs: [{ id: 'f-bad', date: '2026-02-30', duration: 25 }],
+        dailyStats: {},
+        sleepRecords: [
+          {
+            id: 's-1',
+            date: '2026-03-01',
+            bedTime: '23:00',
+            wakeTime: '07:00',
+            duration: 480,
+            quality: 4,
+          },
+        ],
+        dietRecords: [],
+        waterRecords: [],
+        habits: [],
+        habitRecords: [],
+        journals: {},
+      },
+      { weekStart: '2026-03-10', weekEnd: '2026-03-01' },
+    );
+    expect(invertedPack.coverage.sleep).toBe(0);
+    expect(invertedPack.sleepSummary).not.toContain('480');
+
+    const fourteenDayPack = buildWeeklyReflectionPack(
+      {
+        tasks: [],
+        focusLogs: Array.from({ length: 10 }, (_, idx) => ({
+          id: `f-${idx}`,
+          date: `2026-03-${String(idx + 1).padStart(2, '0')}`,
+          duration: 30,
+        })),
+        dailyStats: {},
+        sleepRecords: [],
+        dietRecords: [],
+        waterRecords: [],
+        habits: [],
+        habitRecords: [],
+        journals: {},
+      },
+      { weekStart: '2026-03-01', weekEnd: '2026-03-14' },
+    );
+    expect(fourteenDayPack.coverage.focus).toBeLessThanOrEqual(1);
+    expect(fourteenDayPack.coverage.focus).toBeCloseTo(10 / 14, 2);
+  });
 });

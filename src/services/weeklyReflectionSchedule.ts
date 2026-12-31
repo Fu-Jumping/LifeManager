@@ -55,7 +55,13 @@ export const hasCoveringReflectionLetter = (
   // 当周滚动 7 天窗口内已有复盘信（与 reflectionWindow 口径对齐）则不再提示：每周最多一次。
   const windowStart = dayjs(today).subtract(6, 'day').format('YYYY-MM-DD');
   return (letters ?? []).some(
-    (letter) => !letter.deletedAt && letter.weekEnd >= windowStart && letter.weekStart <= today,
+    (letter) =>
+      !letter.deletedAt
+      && isValidCalendarDate(letter.weekStart)
+      && isValidCalendarDate(letter.weekEnd)
+      && letter.weekStart <= letter.weekEnd
+      && letter.weekEnd >= windowStart
+      && letter.weekStart <= today,
   );
 };
 

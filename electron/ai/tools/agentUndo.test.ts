@@ -1225,4 +1225,48 @@ describe('executeAgentUndoToken', () => {
       updatedAt: '2026-02-01T00:00:00.000Z',
     });
   });
+
+  it('restores previousHabitRecords when undoing habit.update goal changes', async () => {
+    const h = createHarness();
+    const prevHabit = {
+      id: 'habit-goal-1',
+      title: '喝水习惯',
+      type: 'count' as const,
+      goal: 2,
+      unit: 'L',
+      frequency: { type: 'daily' as const },
+      archived: false,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    };
+    const prevRecord = {
+      id: 'hrec-goal-1',
+      habitId: 'habit-goal-1',
+      date: '2026-12-11',
+      value: 1.5,
+      completed: false,
+      createdAt: '2026-12-11T08:00:00.000Z',
+      updatedAt: '2026-12-11T08:00:00.000Z',
+    };
+    h.getDb().habits = [{ ...prevHabit, goal: 1, updatedAt: '2026-12-11T09:00:00.000Z' }];
+    h.getDb().habitRecords = [{ ...prevRecord, completed: true, updatedAt: '2026-12-11T09:00:00.000Z' }];
+
+    const undoRes = await executeAgentUndoToken(
+      {
+        undoToken: JSON.stringify({
+          version: 2,
+          kind: 'snapshot-restore',
+          domain: 'habits',
+          previousSnapshot: prevHabit,
+          previousHabitRecords: [prevRecord],
+        }),
+        toolName: 'habit.update',
+      },
+      { mutateDB: h.mutateDB, now: () => '2026-12-11T10:00:00.000Z' },
+    );
+
+    expect(undoRes.ok).toBe(true);
+    expect(h.getDb().habits?.find((item) => item.id === 'habit-goal-1')?.goal).toBe(2);
+    expect(h.getDb().habitRecords?.find((item) => item.id === 'hrec-goal-1')?.completed).toBe(false);
+  });
 });

@@ -286,7 +286,7 @@ export const ModelSelect = ({
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (target?.closest('.aiwb-model-menu__tuning, .aiwb-model-menu__meta')) {
+    if (target?.closest('.aiwb-model-menu__tuning, .aiwb-model-menu__meta, .aiwb-model-menu__providers')) {
       return;
     }
     const isFromSearch = event.target === searchRef.current;

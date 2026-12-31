@@ -567,4 +567,28 @@ describe('ChatMermaidBlock', () => {
       expect(mermaidRender).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('strips SVG desc/math HTML integration points, image-set(), escaped paint URLs, spaced !important fixed, and sibling scope escape', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="m3">',
+        '<style>#m3 + div { color: red; } .node { position: fixed ! important; cursor: image-set("https://tracker.example/c.png" 1x), auto; }</style>',
+        '<desc><img src="https://tracker.example/p.png" srcset="https://tracker.example/p2.png 1x" /></desc>',
+        '<rect filter="u\\72 l(https://tracker.example/f.svg#x)" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+    });
+    render(<ChatMermaidBlock source={'graph TD\nA-->C'} />);
+    await waitFor(() => {
+      expect(mermaidRender).toHaveBeenCalledTimes(1);
+    });
+    const canvas = document.querySelector('.aiwb-mermaid__canvas')!;
+    expect(canvas.innerHTML).not.toContain('tracker.example');
+    expect(canvas.querySelector('desc')).toBeNull();
+    expect(canvas.querySelector('img')).toBeNull();
+    const styleText = canvas.querySelector('style')?.textContent ?? '';
+    expect(styleText).not.toMatch(/position\s*:\s*fixed/i);
+    expect(styleText).not.toMatch(/image-set/i);
+    expect(styleText).not.toMatch(/#m3\s*\+/);
+  });
 });

@@ -317,16 +317,14 @@ const findSafeEmitEndOnNormalLine = (pending: string): number => {
 
   let safeEnd = scanLimit;
 
-  // 若 scanLimit == pending.length（没有未闭合反引号），循环回退可能跨边界变化的末尾片段
-  if (unclosedTickIdx < 0) {
-    while (safeEnd > 0) {
-      const slice = pending.slice(0, safeEnd);
-      const tailMatch = slice.match(POTENTIAL_EM_DASH_TAIL_PATTERN);
-      if (!tailMatch || !tailMatch[0]) {
-        break;
-      }
-      safeEnd -= tailMatch[0].length;
+  // 循环回退可能跨边界变化的末尾片段（即使后面紧跟未闭合反引号也必须回退，避免 quote-attribution —— 提前固化导致长度偏移吃掉反引号）
+  while (safeEnd > 0) {
+    const slice = pending.slice(0, safeEnd);
+    const tailMatch = slice.match(POTENTIAL_EM_DASH_TAIL_PATTERN);
+    if (!tailMatch || !tailMatch[0]) {
+      break;
     }
+    safeEnd -= tailMatch[0].length;
   }
 
   // 若切点刚好落在已有成对反引号行内代码内部（极罕见），退回到反引号起始之前

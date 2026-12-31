@@ -898,4 +898,36 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
       signal: cancelController.signal,
     })).rejects.toBeInstanceOf(ProviderRunCancelledError);
   });
+
+  it('enforces timeoutMs and external cancel during stalled Azure listModels response body reads', async () => {
+    const stalledStream = () =>
+      new ReadableStream<Uint8Array>({
+        start() {
+          // Never emits or closes after headers arrive.
+        },
+      });
+    const stalledProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(stalledStream(), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch,
+    });
+
+    await expect(stalledProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 30,
+    })).rejects.toThrow('timeout');
+
+    const cancelController = new AbortController();
+    setTimeout(() => cancelController.abort(), 20);
+    await expect(stalledProvider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      signal: cancelController.signal,
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+  });
 });

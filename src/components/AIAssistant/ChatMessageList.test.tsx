@@ -2697,4 +2697,63 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     fireEvent.click(screen.getByTestId('ai-msg-regenerate'));
     expect(onRetry).toHaveBeenLastCalledWith('总结一下', undefined, refs);
   });
+
+  it('resets ClarificationCard IME composition guard on blur or busy transition so subsequent Enter submits normally', () => {
+    const onAnswer = vi.fn();
+    const message: AIChatMessage = {
+      id: 'm-ime-blur',
+      sessionId: 's-ime',
+      role: 'assistant',
+      createdAt: '2026-12-28T09:00:00.000Z',
+      status: 'complete',
+      text: '请补充',
+      blocks: [
+        {
+          kind: 'clarification',
+          questions: [
+            {
+              id: 'q-ime-1',
+              question: '具体时间是？',
+              options: [{ id: 'opt-1', label: '晚上 8 点', contextAppend: '晚上 8 点' }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        chatBusy={false}
+        onAnswerClarification={onAnswer}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('补充回答 具体时间是？') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '晚上九点' } });
+    fireEvent.compositionStart(input);
+    // Disable mid-composition before compositionEnd fires
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        chatBusy={true}
+        onAnswerClarification={onAnswer}
+        onInspect={vi.fn()}
+      />,
+    );
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        chatBusy={false}
+        onAnswerClarification={onAnswer}
+        onInspect={vi.fn()}
+      />,
+    );
+    fireEvent.submit(input.closest('form')!);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
 });

@@ -962,6 +962,7 @@ const stripRegenerableSnapshots = (
 ): AIAssistantLocalDraftSnapshot => ({
   ...snapshot,
   parseResult: null,
+  clarificationSelections: {},
   recallResult: null,
   coachResult: null,
 });
