@@ -67,7 +67,7 @@ const formatHabitFrequency = (habit: Habit) => {
 };
 
 const formatRecordValue = (value: number) =>
-  Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
+  Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6)));
 
 const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   habits,
@@ -110,12 +110,21 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     setValuePopoverHabitId(nextId);
   };
 
+  const selectedDateKey = selectedDate.format('YYYY-MM-DD');
+
   useEffect(() => {
     if (!active) {
       valuePopoverRawTextRef.current = null;
       setActiveValuePopoverHabitId(null);
+      setValuePopoverInput(null);
     }
   }, [active]);
+
+  useEffect(() => {
+    valuePopoverRawTextRef.current = null;
+    setActiveValuePopoverHabitId(null);
+    setValuePopoverInput(null);
+  }, [activeTab, selectedDateKey]);
 
   const logicalToday = useMemo(
     () => (logicalTodayStr ? dayjs(logicalTodayStr) : resolveLogicalDate(undefined, dayStartHour)),
@@ -371,7 +380,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 aria-label={`增加${habit.title}进度`}
                 onClick={() => {
                   if (isQuickAddDisabled) return;
-                  void onCheckIn(habit, Math.min(MAX_SAFE_PROGRESS_VALUE, currentValue + 1));
+                  const nextValue = Math.min(
+                    MAX_SAFE_PROGRESS_VALUE,
+                    Math.round((currentValue + 1) * 1_000_000) / 1_000_000,
+                  );
+                  void onCheckIn(habit, nextValue);
                 }}
               >
                 +1

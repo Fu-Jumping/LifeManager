@@ -887,4 +887,64 @@ describe('ProjectCompanionProgressView', () => {
       ).toBe(true);
     });
   });
+
+  it('prevents native form submission on IME composition Enter in both note bar and custom advance popover, and closes popover on logical day change', async () => {
+    const speaking = task('speaking-ime', '输入法防误提交项目', 4);
+    const { rerender } = render(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[speaking]}
+          progressRecords={[]}
+          logicalTodayStr="2026-08-18"
+          active
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const noteInput = screen.getByLabelText('推进备注（选填）');
+    fireEvent.change(noteInput, { target: { value: 'zhongwen' } });
+    const noteEnterNotCancelled = fireEvent.keyDown(noteInput, {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 229,
+    });
+    expect(noteEnterNotCancelled).toBe(false);
+    expect(applyTaskProgress).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-speaking-ime'));
+    const popover = await screen.findByTestId('project-companion-custom-advance-popover-speaking-ime');
+    const customInput = within(popover).getByLabelText('自定义推进数量 输入法防误提交项目');
+    const customEnterNotCancelled = fireEvent.keyDown(customInput, {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 229,
+    });
+    expect(customEnterNotCancelled).toBe(false);
+    expect(applyTaskProgress).not.toHaveBeenCalled();
+
+    // 跨逻辑日刷新时自动收起已打开的自定义推进浮层
+    rerender(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[speaking]}
+          progressRecords={[]}
+          logicalTodayStr="2026-08-19"
+          active
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      const triggerBtn = screen.getByTestId('project-companion-custom-advance-trigger-speaking-ime');
+      expect(triggerBtn).not.toHaveClass('ant-popover-open');
+    });
+  });
 });

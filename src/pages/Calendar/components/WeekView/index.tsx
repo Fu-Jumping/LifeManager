@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import type { Course, CourseSchedule, DBData, Task } from '../../../../types';
@@ -191,6 +191,12 @@ const WeekView: React.FC<WeekViewProps> = ({
   const [resizingPreview, setResizingPreview] = useState<{ taskId: string; startMin: number; endMin: number } | null>(null);
   const [expandBeforeHours, setExpandBeforeHours] = useState(false);
   const [expandAfterHours, setExpandAfterHours] = useState(false);
+  const [openOverlapClusterKey, setOpenOverlapClusterKey] = useState<string | null>(null);
+  const openOverlapClusterKeyRef = useRef<string | null>(null);
+  const setActiveOverlapClusterKey = useCallback((nextKey: string | null) => {
+    openOverlapClusterKeyRef.current = nextKey;
+    setOpenOverlapClusterKey(nextKey);
+  }, []);
   const composerClosingRef = useRef(false);
   const isResizingRef = useRef(false);
   const suppressNextClickRef = useRef(false);
@@ -284,10 +290,11 @@ const WeekView: React.FC<WeekViewProps> = ({
   }), [startOfWeek, logicalToday, now]);
 
   useEffect(() => {
+    setActiveOverlapClusterKey(null);
     setIsWeekEntering(true);
     const timer = window.setTimeout(() => setIsWeekEntering(false), 220);
     return () => window.clearTimeout(timer);
-  }, [startOfWeekKey]);
+  }, [setActiveOverlapClusterKey, startOfWeekKey]);
 
   const currentSemester = useMemo(
     () => resolveSemesterForWeek(data.semesters, startOfWeekKey, weekStartDay),
@@ -1150,9 +1157,10 @@ const WeekView: React.FC<WeekViewProps> = ({
                     let group: typeof laidOut = [];
                     let groupEnd = -1;
                     sorted.forEach((entry) => {
+                      const effectiveEnd = Math.max(entry.endMin, entry.startMin + MIN_VISUAL_DURATION_MIN);
                       if (group.length === 0 || entry.startMin < groupEnd) {
                         group.push(entry);
-                        groupEnd = Math.max(groupEnd, entry.endMin);
+                        groupEnd = Math.max(groupEnd, effectiveEnd);
                       } else {
                         if (group.length >= 3) {
                           crowdedClusters.push({
@@ -1162,7 +1170,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                           });
                         }
                         group = [entry];
-                        groupEnd = entry.endMin;
+                        groupEnd = effectiveEnd;
                       }
                     });
                     if (group.length >= 3) {
@@ -1362,6 +1370,14 @@ const WeekView: React.FC<WeekViewProps> = ({
                           key={cluster.key}
                           trigger="click"
                           placement="bottomRight"
+                          open={openOverlapClusterKey === cluster.key}
+                          onOpenChange={(nextOpen) => {
+                            if (nextOpen) {
+                              setActiveOverlapClusterKey(cluster.key);
+                            } else if (openOverlapClusterKeyRef.current === cluster.key) {
+                              setActiveOverlapClusterKey(null);
+                            }
+                          }}
                           content={(
                             <div className="cal-overlap-popover" data-testid="calendar-overlap-popover">
                               {cluster.items.map((entry) => (
@@ -1371,6 +1387,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                                   className="cal-overlap-popover__item"
                                   onClick={(event) => {
                                     event.stopPropagation();
+                                    setActiveOverlapClusterKey(null);
                                     if (entry.kind === 'course' && entry.course && entry.schedule) {
                                       onCourseClick(entry.course, entry.schedule, entry.sessionDate ?? day.dateStr);
                                     } else if (entry.task) {

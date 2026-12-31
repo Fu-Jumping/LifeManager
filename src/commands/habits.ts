@@ -107,7 +107,9 @@ export const createHabitCommands = (
     archived: habit.archived ?? existingHabit?.archived ?? false,
     createdAt: habit.createdAt ?? existingHabit?.createdAt ?? nowIso,
     updatedAt: nowIso,
-    deletedAt: habit.deletedAt ?? existingHabit?.deletedAt ?? null,
+    deletedAt: habit.deletedAt !== undefined
+      ? habit.deletedAt
+      : (existingHabit?.deletedAt ?? null),
   });
 
   return {

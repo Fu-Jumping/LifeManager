@@ -770,10 +770,14 @@ export const createTaskCommands = (
     if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
       throw new Error('重复日程日期格式无效');
     }
+    const sanitizedTitle =
+      typeof nextTask.title === 'string'
+        ? (sanitizeTaskTitle(nextTask.title) || baseTask.title)
+        : baseTask.title;
     return {
       ...buildOccurrenceRecordBase(nextTask, nowIso, existingRecord),
       ...(effectiveDate ? { effectiveDate } : {}),
-      ...(nextTask.title !== baseTask.title ? { titleOverride: nextTask.title } : {}),
+      ...(sanitizedTitle !== baseTask.title ? { titleOverride: sanitizedTitle } : {}),
       ...((nextTask.description ?? '') !== (baseTask.description ?? '')
         ? { descriptionOverride: nextTask.description?.length ? nextTask.description : null }
         : {}),

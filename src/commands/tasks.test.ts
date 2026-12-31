@@ -2138,4 +2138,59 @@ describe('task commands', () => {
     const updatedSingle = await commands.updateTaskFields('single-stale-end', { planDate: '2026-06-13' }, '2026-06-11T10:02:00.000Z');
     expect(updatedSingle.task?.endDate).toBeUndefined();
   });
+
+  it('sanitizes recurring occurrence titleOverride in patchTask so whitespace-only titles fall back to template title', async () => {
+    const recurringTask: Task = {
+      id: 'rec-title-sanitize',
+      title: '每日英语精读',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let occurrences: Array<{
+      id: string;
+      taskId: string;
+      occurrenceDate: string;
+      titleOverride?: string;
+      createdAt: string;
+      updatedAt: string;
+    }> = [];
+    const commands = createTaskCommands({
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: occurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as typeof occurrences;
+          return { tasks: [recurringTask], taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    const blankRes = await commands.patchTask(
+      'rec-title-sanitize:2026-06-10',
+      (latest) => ({ ...latest, title: '   \n\t  ' }),
+      '2026-06-10T09:00:00.000Z',
+    );
+    expect(blankRes.changed).toBe(true);
+    expect(blankRes.task?.title).toBe('每日英语精读');
+    expect(occurrences[0]?.titleOverride).toBeUndefined();
+
+    const noisyRes = await commands.patchTask(
+      'rec-title-sanitize:2026-06-11',
+      (latest) => ({ ...latest, title: '  精读\n第 5 篇  ' }),
+      '2026-06-11T09:00:00.000Z',
+    );
+    expect(noisyRes.changed).toBe(true);
+    expect(noisyRes.task?.title).toBe('精读 第 5 篇');
+    expect(occurrences.find((o) => o.id === 'rec-title-sanitize:2026-06-11')?.titleOverride).toBe('精读 第 5 篇');
+  });
 });

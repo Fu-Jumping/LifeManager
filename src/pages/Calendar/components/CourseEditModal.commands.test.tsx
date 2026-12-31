@@ -862,7 +862,7 @@ describe('CourseEditModal command wiring', () => {
     expect(screen.queryByTestId('course-edit-week-overflow-warning-0')).not.toBeInTheDocument();
   });
 
-  it('shows inline week-range validation error instead of global save failure when submitting out-of-range weeks without blur', async () => {
+  it('shows inline week-range validation error instead of silently clamping when submitting out-of-range weeks after blur', async () => {
     render(
       <AntdApp>
         <CourseEditModal
@@ -896,10 +896,63 @@ describe('CourseEditModal command wiring', () => {
     await screen.findByDisplayValue('计算机网络');
     const weekInputs = screen.getAllByRole('spinbutton');
     fireEvent.change(weekInputs[1], { target: { value: '99' } });
+    // 模拟真实浏览器点击「保存」前先触发失焦，确保不会被静默夹回 maxScheduleWeek 而绕过校验
+    fireEvent.blur(weekInputs[1]);
+    expect(weekInputs[1]).toHaveValue('99');
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     expect(await screen.findByText(/周次范围需在 1–\d+ 之间/, undefined, { timeout: 8000 })).toBeInTheDocument();
     expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
     expect(document.querySelector('.ant-message-error')).toBeNull();
+  });
+
+  it('rejects non-integer week text (1.5 / 3abc) after blur instead of silently saving stale week values', async () => {
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-week-non-integer',
+            name: '编译原理',
+            color: '#10B981',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'slot-1',
+                dayOfWeek: 2,
+                startTime: '14:00',
+                endTime: '15:30',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+            ],
+            createdAt: '2026-05-01T00:00:00.000Z',
+            updatedAt: '2026-05-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('编译原理');
+    const weekInputs = screen.getAllByRole('spinbutton');
+    fireEvent.change(weekInputs[1], { target: { value: '1.5' } });
+    fireEvent.blur(weekInputs[1]);
+    expect(weekInputs[1]).toHaveValue('1.5');
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(await screen.findByText('周次必须为整数', undefined, { timeout: 8000 })).toBeInTheDocument();
+    expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
+
+    fireEvent.change(weekInputs[1], { target: { value: '3abc' } });
+    fireEvent.blur(weekInputs[1]);
+    expect(weekInputs[1]).toHaveValue('3abc');
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(await screen.findByText('周次必须为整数', undefined, { timeout: 8000 })).toBeInTheDocument();
+    expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
   });
 });

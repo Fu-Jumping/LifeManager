@@ -1,6 +1,7 @@
 import type { AppSettings, Task } from '../../types';
 import { formatMonthDay, formatTime } from '../../utils/dateFormatting';
-import { diffCalendarDaysUtc, formatLogicalDate, parseStrictDateInput, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLogicalDate, isValidCalendarDate, parseStrictDateInput, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { resolveTaskDateBounds } from '../../shared/taskDateAnchor';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../utils/constants';
@@ -54,8 +55,23 @@ const STATUS_SORT_ORDER: Record<string, number> = {
   completed: 4,
 };
 
+const pickValidTaskDate = (value?: string | null): string => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return isValidCalendarDate(trimmed) ? trimmed : '';
+};
+
+const resolveTaskSortDate = (task: Task): string => {
+  const occDate =
+    pickValidTaskDate(task.occurrenceMeta?.effectiveDate)
+    || pickValidTaskDate(task.occurrenceMeta?.occurrenceDate);
+  if (occDate) return occDate;
+  const bounds = resolveTaskDateBounds(task);
+  return bounds.startDate ?? bounds.singleDate ?? bounds.endDate ?? '';
+};
+
 export const getTaskTimeValue = (task: Task, dayStartHour = 0) => {
-  const date = task.occurrenceMeta?.effectiveDate || task.occurrenceMeta?.occurrenceDate || task.startDate || task.planDate || task.endDate;
+  const date = resolveTaskSortDate(task);
   if (!date) return '9999-12-31T99:99';
   const mins = task.startTime ? toLogicalDayMinutes(task.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
   const minsKey = Number.isFinite(mins) ? String(mins).padStart(4, '0') : '9999';
@@ -69,8 +85,8 @@ export const compareTasksByTime = (
   dayStartHour = 0,
 ): number => {
   const multiplier = direction === 'ascend' ? 1 : -1;
-  const leftDate = left.occurrenceMeta?.effectiveDate || left.occurrenceMeta?.occurrenceDate || left.startDate || left.planDate || left.endDate || '';
-  const rightDate = right.occurrenceMeta?.effectiveDate || right.occurrenceMeta?.occurrenceDate || right.startDate || right.planDate || right.endDate || '';
+  const leftDate = resolveTaskSortDate(left);
+  const rightDate = resolveTaskSortDate(right);
   if (!leftDate && !rightDate) {
     const leftMins = left.startTime ? toLogicalDayMinutes(left.startTime, dayStartHour) : Number.POSITIVE_INFINITY;
     const rightMins = right.startTime ? toLogicalDayMinutes(right.startTime, dayStartHour) : Number.POSITIVE_INFINITY;

@@ -270,4 +270,109 @@ describe('SemesterConfigModal command wiring', () => {
     expect(await screen.findAllByText('区间重叠')).toHaveLength(2);
     expect(screen.getByTestId('semester-overlap-warning')).toHaveTextContent('学期区间重叠');
   });
+
+  it('rejects out-of-range and non-integer totalWeeks after blur instead of silently clamping or reverting', async () => {
+    render(
+      <AntdApp>
+        <SemesterConfigModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          currentSemester={{
+            id: 'semester-bounds',
+            name: '2026 春',
+            startDate: '2026-03-02',
+            totalWeeks: 18,
+            isCurrent: true,
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    const weeksInput = await screen.findByRole('spinbutton', { name: '总周数' });
+    fireEvent.change(weeksInput, { target: { value: '99' } });
+    fireEvent.blur(weeksInput);
+    expect(weeksInput).toHaveValue('99');
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(await screen.findByText('总周数必须为 1–52 的整数')).toBeInTheDocument();
+    expect(saveSemesterConfigMock).not.toHaveBeenCalled();
+
+    fireEvent.change(weeksInput, { target: { value: '1.5' } });
+    fireEvent.blur(weeksInput);
+    expect(weeksInput).toHaveValue('1.5');
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(await screen.findByText('总周数必须为 1–52 的整数')).toBeInTheDocument();
+    expect(saveSemesterConfigMock).not.toHaveBeenCalled();
+  });
+
+  it('syncs isCurrent checkbox when deleting the current semester promotes the currently edited semester', async () => {
+    const semEdited = {
+      id: 'sem-edited',
+      name: '2025 秋',
+      startDate: '2025-09-01',
+      totalWeeks: 18,
+      isCurrent: false,
+      createdAt: '2025-09-01T00:00:00.000Z',
+      updatedAt: '2025-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const semCurrent = {
+      id: 'sem-current',
+      name: '2026 春',
+      startDate: '2026-02-23',
+      totalWeeks: 18,
+      isCurrent: true,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    render(
+      <AntdApp>
+        <SemesterConfigModal
+          visible
+          semesters={[semEdited, semCurrent]}
+          currentSemester={semCurrent}
+          viewedSemester={semEdited}
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByDisplayValue('2025 秋')).toBeInTheDocument();
+    const isCurrentCheckbox = screen.getByRole('checkbox', { name: '设为默认当前学期' });
+    expect(isCurrentCheckbox).not.toBeChecked();
+
+    softDeleteSemesterMock.mockResolvedValueOnce({
+      changed: true,
+      semester: { ...semCurrent, deletedAt: '2026-04-16T08:00:00.000Z' },
+      semesters: [{ ...semEdited, isCurrent: true }],
+    });
+    fireEvent.click(screen.getByTestId('semester-delete-sem-current'));
+    await waitFor(() => {
+      expect(document.body.querySelector('.ant-popconfirm-buttons .ant-btn-primary')).not.toBeNull();
+    });
+    fireEvent.click(document.body.querySelector('.ant-popconfirm-buttons .ant-btn-primary') as HTMLElement);
+
+    await waitFor(() => {
+      expect(softDeleteSemesterMock).toHaveBeenCalledWith('sem-current');
+      expect(screen.getByRole('checkbox', { name: '设为默认当前学期' })).toBeChecked();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => {
+      expect(saveSemesterConfigMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sem-edited',
+          isCurrent: true,
+        }),
+      );
+    });
+  });
 });

@@ -730,6 +730,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           <CalCompactStepper
                             min={1}
                             max={maxScheduleWeek}
+                            clampOnBlur={false}
                             ariaLabel="开始周"
                             decrementAriaLabel="减少开始周"
                             incrementAriaLabel="增加开始周"
@@ -772,6 +773,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           <CalCompactStepper
                             min={1}
                             max={maxScheduleWeek}
+                            clampOnBlur={false}
                             ariaLabel="结束周"
                             decrementAriaLabel="减少结束周"
                             incrementAriaLabel="增加结束周"

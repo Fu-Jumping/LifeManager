@@ -220,6 +220,11 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       if (editingSemesterId === semester.id) {
         const nextSelected = nextList.find((item) => item.isCurrent) ?? nextList[0];
         fillFormForSemester(nextSelected);
+      } else if (editingSemesterId) {
+        const updatedEditing = nextList.find((item) => item.id === editingSemesterId);
+        if (updatedEditing) {
+          form.setFieldValue('isCurrent', Boolean(updatedEditing.isCurrent));
+        }
       }
       message.success(`已删除学期「${semester.name}」`);
       onSemestersChanged?.();
@@ -532,6 +537,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
                 <CalCompactStepper
                   min={1}
                   max={52}
+                  clampOnBlur={false}
                   placeholder="1–52"
                   ariaLabel="总周数"
                   decrementAriaLabel="减少总周数"

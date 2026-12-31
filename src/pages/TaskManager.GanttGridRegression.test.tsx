@@ -302,4 +302,28 @@ describe('TaskManager gantt grid regression', () => {
     fireEvent.click(within(ganttSection).getByRole('button', { name: '今天' }));
     expect(content).toHaveAttribute('data-range-start', '2026-05-14');
   });
+
+  it('releases gantt label resize on lostpointercapture and ignores secondary pointers', async () => {
+    render(<TaskManager />);
+
+    await screen.findByText('Grid Task 1');
+    fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
+    await screen.findByTestId('task-gantt-content');
+
+    const header = screen.getByTestId('task-gantt-header-label');
+    const handle = screen.getByTestId('task-gantt-label-resize-handle');
+
+    fireEvent.pointerDown(handle, { clientX: 200, button: 0, pointerId: 1 });
+    // 非当前 pointerId 的移动与抬起不得干扰或提前结束拖拽
+    fireEvent.pointerMove(window, { clientX: 340, pointerId: 2 });
+    expect(header.getAttribute('style') || '').toContain('width: 200px');
+
+    fireEvent.pointerMove(window, { clientX: 260, pointerId: 1 });
+    expect(header.getAttribute('style') || '').toContain('width: 260px');
+
+    // 系统回收指针捕获时立即清理拖拽监听，后续移动不再改宽度
+    handle.dispatchEvent(new Event('lostpointercapture'));
+    fireEvent.pointerMove(window, { clientX: 320, pointerId: 1 });
+    expect(header.getAttribute('style') || '').toContain('width: 260px');
+  });
 });

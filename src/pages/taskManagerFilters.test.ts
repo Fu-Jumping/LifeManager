@@ -554,4 +554,24 @@ describe('filterTaskManagerTasks', () => {
     expect(matchesTaskTimeScope(notStartedContinuous, 'today', '2026-05-10')).toBe(false);
     expect(matchesTaskTimeScope(notStartedContinuous, 'tomorrow', '2026-05-10')).toBe(false);
   });
+
+  it('classifies tasks with only malformed calendar dates as unscheduled while respecting valid fallback dates', () => {
+    const malformedOnly = makeTask({
+      id: 'bad-date-only',
+      startDate: '2026-02-31',
+      planDate: 'not-a-date',
+      endDate: 'invalid',
+    });
+    const malformedStartValidPlan = makeTask({
+      id: 'bad-start-valid-plan',
+      dateMode: 'single',
+      startDate: 'invalid-date',
+      planDate: '2026-05-10',
+    });
+
+    expect(matchesTaskTimeScope(malformedOnly, 'unscheduled', '2026-05-10')).toBe(true);
+    expect(matchesTaskTimeScope(malformedOnly, 'today', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(malformedStartValidPlan, 'unscheduled', '2026-05-10')).toBe(false);
+    expect(matchesTaskTimeScope(malformedStartValidPlan, 'today', '2026-05-10')).toBe(true);
+  });
 });

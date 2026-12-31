@@ -683,4 +683,53 @@ describe('habit commands', () => {
     const valid = await commands.upsertHabitRecord({ habitId: habit.id, date: '2026-05-09', value: 1 }, earlyAmMay10);
     expect(valid.record.date).toBe('2026-05-09');
   });
+
+  it('clears existing deletedAt tombstone when saveHabit explicitly passes deletedAt: null, while preserving tombstone when omitted', async () => {
+    let habitsStore: Habit[] = [
+      {
+        id: 'habit-tombstone',
+        title: '冥想',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: true,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-08T08:00:00.000Z',
+        deletedAt: '2026-05-08T08:00:00.000Z',
+      },
+    ];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habitsStore,
+        writeHabits: async (next) => {
+          habitsStore = next;
+          return next;
+        },
+        readHabitRecords: async () => [],
+        writeHabitRecords: async (next) => next,
+      },
+    });
+
+    const preserved = await commands.saveHabit(
+      {
+        ...habitsStore[0],
+        deletedAt: undefined,
+        title: '冥想（仍软删）',
+      },
+      '2026-05-09T08:00:00.000Z',
+    );
+    expect(preserved.habit.deletedAt).toBe('2026-05-08T08:00:00.000Z');
+
+    const restored = await commands.saveHabit(
+      {
+        ...habitsStore[0],
+        archived: false,
+        deletedAt: null,
+      },
+      '2026-05-10T08:00:00.000Z',
+    );
+    expect(restored.habit.deletedAt).toBeNull();
+    expect(habitsStore[0].deletedAt).toBeNull();
+  });
 });

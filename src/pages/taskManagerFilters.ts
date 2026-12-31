@@ -124,13 +124,20 @@ export function matchesTaskTimeScope(
       const range = getProjectEffectiveRange(task, resolvedDate, dayStartHour);
       return !range.startDate && !range.endDate;
     }
-    return (
-      !task.occurrenceMeta?.occurrenceDate &&
-      !task.occurrenceMeta?.effectiveDate &&
-      !task.planDate &&
-      !task.startDate &&
-      !task.endDate
-    );
+    if (task.occurrenceMeta) {
+      const occDate =
+        (task.occurrenceMeta.effectiveDate && isValidCalendarDate(task.occurrenceMeta.effectiveDate)
+          ? task.occurrenceMeta.effectiveDate
+          : undefined)
+        ?? (task.occurrenceMeta.occurrenceDate && isValidCalendarDate(task.occurrenceMeta.occurrenceDate)
+          ? task.occurrenceMeta.occurrenceDate
+          : undefined);
+      if (occDate) {
+        return false;
+      }
+    }
+    const bounds = resolveTaskDateBounds(task);
+    return !bounds.singleDate && !bounds.startDate && !bounds.endDate;
   }
 
   if (scope === 'today') {

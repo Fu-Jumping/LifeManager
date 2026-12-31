@@ -332,9 +332,9 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
       });
       recordsSeqRef.current += 1;
       setRecords(result.records);
-      if (nextValue + 1e-9 >= habit.goal) {
+      if (result.record.completed) {
         showPcToast(`已完成「${habit.title}」打卡`);
-      } else if (nextValue > 0) {
+      } else if (result.record.value > 0) {
         showPcToast(`已记录「${habit.title}」进度`);
       } else {
         showPcToast(`已取消「${habit.title}」打卡`);
