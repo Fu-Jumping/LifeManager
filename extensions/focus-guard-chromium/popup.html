@@ -8,10 +8,10 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <div class="popup">
+    <main class="popup">
       <header class="header">
-        <div class="title">青竹 专注守卫</div>
-        <span class="status-pill" id="status-pill">检测中…</span>
+        <h1 class="title">青竹 专注守卫</h1>
+        <span class="status-pill" id="status-pill" role="status" aria-live="polite">检测中…</span>
       </header>
 
       <section class="summary" id="summary-box">
@@ -25,13 +25,13 @@
         </div>
       </section>
 
-      <div class="warn-box" id="incognito-warn" hidden>
+      <div class="warn-box" id="incognito-warn" role="status" hidden>
         尚未开启「在无痕模式下启用」，无痕窗口将不受网站拦截约束。请在浏览器扩展详情页中开启。
       </div>
 
-      <div class="error-box" id="error-box" hidden></div>
+      <div class="error-box" id="error-box" role="alert" hidden></div>
 
-      <form class="form" id="token-form">
+      <form class="form" id="token-form" novalidate>
         <label class="field-label" for="token-input">配对码（在青竹 设置 → 专注锁定中复制）</label>
         <input
           id="token-input"
@@ -54,7 +54,7 @@
           <button type="button" class="btn btn-secondary" id="refresh-btn">刷新状态</button>
         </div>
       </form>
-    </div>
+    </main>
     <script src="popup.js"></script>
   </body>
 </html>

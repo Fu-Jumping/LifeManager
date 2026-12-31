@@ -40,7 +40,9 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   onCancelUnlockChallenge,
   zIndex,
 }) => {
-  const isGracePhase = lockSnapshot.phase === 'grace' && lockSnapshot.graceRemainingSeconds > 0;
+  const isGracePhase =
+    (lockSnapshot.phase === 'grace' || lockSnapshot.phase === 'break-paused')
+    && lockSnapshot.graceRemainingSeconds > 0;
   const unlockMode = lockSnapshot.emergencyUnlockMode;
   const cooldownSeconds = Math.max(15, lockSnapshot.cooldownSeconds || 60);
   const minReasonLength = Math.max(6, lockSnapshot.minReasonLength || 12);

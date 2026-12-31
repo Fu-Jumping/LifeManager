@@ -180,6 +180,7 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
   'dwm',
   'searchhost',
   'searchapp',
+  'searchui',
   'shellexperiencehost',
   'startmenuexperiencehost',
   'taskmgr',
@@ -225,7 +226,11 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
   'systemuiserver',
   'com.apple.systemuiserver',
   'usernotificationcenter',
+  'com.apple.usernotificationcenter',
   'screencaptureui',
+  'com.apple.screencaptureui',
+  'coreservicesuiagent',
+  'com.apple.coreservices.uiagent',
 ]);
 
 export interface FocusLockAppPreset {
@@ -407,6 +412,9 @@ export const isAllowedSiteHostname = (hostname: string): boolean => {
   if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
     return false;
   }
+  if (/[@\\/?#]/.test(hostname)) {
+    return false;
+  }
   if (hostname === 'localhost') {
     return true;
   }
@@ -417,7 +425,22 @@ export const isAllowedSiteHostname = (hostname: string): boolean => {
     return isValidIpv4Literal(hostname);
   }
   const labels = hostname.split('.');
-  return labels.length >= 2 && labels.every((label) => label.length > 0);
+  if (labels.length < 2 || !labels.every((label) => label.length > 0)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(`https://${hostname}`);
+    return (
+      !parsed.username
+      && !parsed.password
+      && parsed.pathname === '/'
+      && Boolean(parsed.hostname)
+      && !parsed.hostname.startsWith('.')
+      && !parsed.hostname.endsWith('.')
+    );
+  } catch {
+    return false;
+  }
 };
 
 export const normalizeSitePattern = (raw: string): string => {

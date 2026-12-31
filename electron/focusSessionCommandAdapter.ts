@@ -531,9 +531,10 @@ const createMainProcessAppRepository = (
 export const createMainProcessFocusSessionCommands = (
   options: MainProcessFocusCommandOptions = {},
 ): MainProcessFocusSessionCommands => {
-  const appRepo = createMainProcessAppRepository({
-    bypassExternalWriteLeaseGuard: options.bypassExternalWriteLeaseGuard,
-  });
+  const mutationOptions = options.bypassExternalWriteLeaseGuard
+    ? { bypassExternalWriteLeaseGuard: true }
+    : undefined;
+  const appRepo = createMainProcessAppRepository(mutationOptions);
   const focusRepo: Pick<FocusRepository, 'writeAll'> = {
     writeAll: async (logs: FocusLog[]) => {
       await appRepo.writeCollection('focusLogs', logs);
@@ -794,7 +795,7 @@ export const createMainProcessFocusSessionCommands = (
           changedKeys: applied.changedKeys,
           result: receipt,
         };
-      });
+      }, mutationOptions);
     },
     replaceFocusSession: async (recordId, log, writeOptions) => {
       return runMainProcessMutation((draft) => {
@@ -838,7 +839,7 @@ export const createMainProcessFocusSessionCommands = (
           changedKeys: applied.changedKeys,
           result: { changed: applied.changedKeys.length > 0 },
         };
-      });
+      }, mutationOptions);
     },
     deleteFocusSession: async (recordId, deleteOptions) => {
       const scope: FocusDeleteScope = deleteOptions?.scope === 'single' ? 'single' : 'session';
@@ -852,7 +853,7 @@ export const createMainProcessFocusSessionCommands = (
         const nextFocusLogs = removeFocusSessionLogs(previousLogs, existingRecord, recordId, nowIso, scope);
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
         return applyDraftToDB(draft, mutation);
-      });
+      }, mutationOptions);
     },
     restoreFocusSessions: async (logs) => {
       if (logs.length === 0) {
@@ -880,7 +881,7 @@ export const createMainProcessFocusSessionCommands = (
         }
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, restoredAt, createId);
         return applyDraftToDB(draft, mutation);
-      });
+      }, mutationOptions);
     },
   };
 };

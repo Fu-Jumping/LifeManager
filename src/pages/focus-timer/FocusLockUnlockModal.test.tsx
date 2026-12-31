@@ -551,4 +551,39 @@ describe('FocusLockUnlockModal', () => {
     expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
     unmountThird();
   });
+
+  it('shows 1-minute grace cancel UI during break-paused when graceRemainingSeconds > 0', async () => {
+    const onConfirmUnlock = vi.fn(async () => ({
+      ok: true,
+      snapshot: createInactiveFocusLockSnapshot(),
+    }));
+    const onClose = vi.fn();
+
+    render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({
+          phase: 'break-paused',
+          enforcing: false,
+          graceRemainingSeconds: 25,
+          emergencyUnlockMode: 'cooldown_reason',
+        })}
+        onClose={onClose}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    expect(screen.getByText(/首分钟无责反悔期（剩余 25 秒）/)).toBeInTheDocument();
+    expect(screen.getByTestId('focus-unlock-grace-only')).toBeInTheDocument();
+    expect(screen.queryByTestId('focus-unlock-reason-input')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('focus-unlock-grace-only'));
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'grace',
+      stopFocusAfterUnlock: false,
+    }));
+  });
 });

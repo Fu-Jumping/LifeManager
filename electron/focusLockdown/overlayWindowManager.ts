@@ -382,7 +382,11 @@ export const createOverlayWindowManager = (
       if (existing && !existing.isDestroyed()) {
         setOverlayBounds(existing, display.bounds);
         existing.setAlwaysOnTop(true, 'screen-saver');
-        existing.showInactive?.();
+        if (typeof existing.showInactive === 'function') {
+          existing.showInactive();
+        } else {
+          existing.show();
+        }
         continue;
       }
       const created = await createOverlayWindow(display, 'secondary', isStillCurrent);

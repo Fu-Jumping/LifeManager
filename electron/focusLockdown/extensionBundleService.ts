@@ -131,26 +131,35 @@ const resolveCanonicalComparePath = async (targetPath: string): Promise<string> 
       ? value.toLowerCase()
       : value
   );
-  try {
-    return normalizeForPlatform(await fs.realpath(resolved));
-  } catch {
-    const parent = path.dirname(resolved);
-    if (parent !== resolved) {
-      try {
-        const realParent = await fs.realpath(parent);
-        return normalizeForPlatform(path.join(realParent, path.basename(resolved)));
-      } catch {
-        // 目标父目录尚未创建时退回绝对路径比较
+  let cursor = resolved;
+  const missingSegments: string[] = [];
+  while (true) {
+    try {
+      const realCursor = await fs.realpath(cursor);
+      const joined = missingSegments.length > 0
+        ? path.join(realCursor, ...missingSegments.reverse())
+        : realCursor;
+      return normalizeForPlatform(joined);
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return normalizeForPlatform(resolved);
       }
+      missingSegments.push(path.basename(cursor));
+      cursor = parent;
     }
-    return normalizeForPlatform(resolved);
   }
 };
 
 const isSameOrSubPath = (candidate: string, baseDir: string): boolean => {
   if (candidate === baseDir) return true;
   const rel = path.relative(baseDir, candidate);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return (
+    rel !== ''
+    && rel !== '..'
+    && !rel.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(rel)
+  );
 };
 
 const assertSafeExportDir = async (targetDir: string): Promise<void> => {
@@ -244,7 +253,8 @@ export const exportFocusLockExtensionBundle = async (
       })),
     );
 
-    const targetDir = resolveExportTargetDir(selection.filePaths[0]!);
+    const selectedDir = path.resolve(selection.filePaths[0]!);
+    const targetDir = resolveExportTargetDir(selectedDir);
     const [canonicalSourceDir, canonicalTargetDir] = await Promise.all([
       resolveCanonicalComparePath(sourceDir),
       resolveCanonicalComparePath(targetDir),
@@ -256,7 +266,10 @@ export const exportFocusLockExtensionBundle = async (
       };
     }
 
-    await assertSafeExportDir(targetDir);
+    await assertSafeExportDir(selectedDir);
+    if (targetDir !== selectedDir) {
+      await assertSafeExportDir(targetDir);
+    }
     await fs.mkdir(targetDir, { recursive: true });
 
     for (const { fileName } of filePayloads) {
@@ -303,7 +316,7 @@ export const exportFocusLockExtensionBundle = async (
       ? `已更新插件文件，并保留了文件夹内的 ${preservedEntries.length} 个其他条目（未删除）：${preservedEntries.join('、')}`
       : undefined;
 
-    void Promise.resolve(deps.shell.openPath(targetDir)).catch(() => undefined);
+    void Promise.resolve().then(() => deps.shell.openPath(targetDir)).catch(() => undefined);
 
     return {
       ok: true,

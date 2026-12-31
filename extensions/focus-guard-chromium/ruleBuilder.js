@@ -16,6 +16,8 @@ const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const ALL_NUMERIC_HOST_RE = /^\d+(?:\.\d+)*$/;
 const PORT_SUFFIX_RE = /^:([1-9]\d{0,4})$/;
 const LOCAL_ALLOW_FILTERS = ['||127.0.0.1^', '||localhost^', '||[::1]^'];
+export const DEFAULT_MAX_SESSION_RULES = 5000;
+export const DEFAULT_MAX_REGEX_RULES = 1000;
 
 const isValidPortSuffix = (portSuffix) => {
   if (!portSuffix) return true;
@@ -101,6 +103,9 @@ const parseCanonicalIpv6Literal = (hostname) => {
 
 const isAllowedSiteHostname = (hostname) => {
   if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
+    return false;
+  }
+  if (/[@\\/?#]/.test(hostname)) {
     return false;
   }
   if (hostname === 'localhost') {
@@ -399,6 +404,12 @@ const extractCountdownParams = (state) => {
   if (typeof state?.displayTime === 'string' && state.displayTime.trim()) {
     params.displayTime = state.displayTime.trim();
   }
+  if (typeof state?.focusMode === 'string' && state.focusMode.trim()) {
+    params.focusMode = state.focusMode.trim();
+  }
+  if (typeof state?.focusStatus === 'string' && state.focusStatus.trim()) {
+    params.focusStatus = state.focusStatus.trim();
+  }
   return params;
 };
 
@@ -456,10 +467,25 @@ const buildDnrRuleCondition = (parsed) => {
   };
 };
 
-export const buildSessionRules = (state, blockedPageUrl) => {
+const normalizeRuleLimit = (value, fallback) => (
+  typeof value === 'number' && Number.isFinite(value) && value >= 1
+    ? Math.floor(value)
+    : fallback
+);
+
+const getConditionDedupKey = (condition) => (
+  condition.regexFilter
+    ? `re:${condition.isUrlFilterCaseSensitive ? '1' : '0'}:${condition.regexFilter}`
+    : `uf:${condition.isUrlFilterCaseSensitive ? '1' : '0'}:${condition.urlFilter}`
+);
+
+export const buildSessionRules = (state, blockedPageUrl, options = {}) => {
   if (!state || !state.enforcing || state.mode === 'off') {
     return [];
   }
+
+  const maxSessionRules = normalizeRuleLimit(options.maxSessionRules, DEFAULT_MAX_SESSION_RULES);
+  const maxRegexRules = normalizeRuleLimit(options.maxRegexRules, DEFAULT_MAX_REGEX_RULES);
 
   const listMode = state.siteListMode === 'whitelist' ? 'whitelist' : 'blacklist';
   const enabledRules = Array.isArray(state.siteRules)
@@ -482,15 +508,33 @@ export const buildSessionRules = (state, blockedPageUrl) => {
 
   const rules = [];
   let nextId = 1;
+  let regexRuleCount = 0;
   const focusLabel = typeof state.focusLabel === 'string' && state.focusLabel.trim()
     ? state.focusLabel.trim()
     : '专注进行中';
   const countdownParams = extractCountdownParams(state);
 
-  // 1. 本地开发服务与主软件桥接地址永久放行（带 `^` 边界符，防止 localhost.evil.com 绕过）
-  for (const localFilter of LOCAL_ALLOW_FILTERS) {
+  const tryPushRule = (ruleWithoutId, reserveSlots = 0) => {
+    if (rules.length + 1 + reserveSlots > maxSessionRules) {
+      return false;
+    }
+    const isRegex = Boolean(ruleWithoutId.condition?.regexFilter);
+    if (isRegex && regexRuleCount + 1 > maxRegexRules) {
+      return false;
+    }
     rules.push({
       id: nextId++,
+      ...ruleWithoutId,
+    });
+    if (isRegex) {
+      regexRuleCount += 1;
+    }
+    return true;
+  };
+
+  // 1. 本地开发服务与主软件桥接地址永久放行（带 `^` 边界符，防止 localhost.evil.com 绕过）
+  for (const localFilter of LOCAL_ALLOW_FILTERS) {
+    tryPushRule({
       priority: 100,
       action: { type: 'allow' },
       condition: {
@@ -505,26 +549,42 @@ export const buildSessionRules = (state, blockedPageUrl) => {
   // 注意：Chrome MV3 DNR urlFilter 按字面子串匹配，对带多个查询参数的网址存在参数顺序敏感限制
   // （例如 ?a=1&v=AbCdEf 与 ?v=AbCdEf&a=1）；重排参数后的精确放行/拦截由 background.js 依赖
   // evaluateUrlAgainstLockState（基于 URLSearchParams 忽略参数顺序）扫描标签页与 SPA 路由兜底完成。
+  const seenExceptionKeys = new Set();
+  let droppedAllowRule = false;
+  const whitelistReserve = listMode === 'whitelist' ? 1 : 0;
+
   for (const { parsed } of enabledExceptions) {
     const condition = buildDnrRuleCondition(parsed);
     if (!condition) continue;
-    rules.push({
-      id: nextId++,
-      priority: 50,
-      action: { type: 'allow' },
-      condition,
-    });
+    const dedupKey = getConditionDedupKey(condition);
+    if (seenExceptionKeys.has(dedupKey)) continue;
+    seenExceptionKeys.add(dedupKey);
+    const pushed = tryPushRule(
+      {
+        priority: 50,
+        action: { type: 'allow' },
+        condition,
+      },
+      whitelistReserve,
+    );
+    if (!pushed) {
+      droppedAllowRule = true;
+    }
   }
+
+  const seenSiteKeys = new Set();
 
   if (listMode === 'blacklist') {
     for (const { item, parsed } of enabledRules) {
       const condition = buildDnrRuleCondition(parsed);
       if (!condition) continue;
+      const dedupKey = getConditionDedupKey(condition);
+      if (seenSiteKeys.has(dedupKey)) continue;
+      seenSiteKeys.add(dedupKey);
       const displayRule = (typeof item.label === 'string' && item.label.trim())
         || (typeof item.pattern === 'string' && item.pattern.trim())
         || parsed.normalized;
-      rules.push({
-        id: nextId++,
+      tryPushRule({
         priority: 10,
         action: {
           type: 'redirect',
@@ -547,33 +607,44 @@ export const buildSessionRules = (state, blockedPageUrl) => {
   for (const { parsed } of enabledRules) {
     const condition = buildDnrRuleCondition(parsed);
     if (!condition) continue;
-    rules.push({
-      id: nextId++,
-      priority: 20,
-      action: { type: 'allow' },
-      condition,
-    });
+    const dedupKey = getConditionDedupKey(condition);
+    if (seenSiteKeys.has(dedupKey)) continue;
+    seenSiteKeys.add(dedupKey);
+    const pushed = tryPushRule(
+      {
+        priority: 20,
+        action: { type: 'allow' },
+        condition,
+      },
+      whitelistReserve,
+    );
+    if (!pushed) {
+      droppedAllowRule = true;
+    }
   }
 
-  rules.push({
-    id: nextId++,
-    priority: 1,
-    action: {
-      type: 'redirect',
-      redirect: {
-        url: buildBlockedPageUrl(blockedPageUrl, {
-          mode: 'whitelist',
-          label: focusLabel,
-          ...countdownParams,
-        }),
+  // 白名单防误锁安全阀：若因超出 Chrome DNR 会话规则或正则规则上限而被迫截断了任一条放行规则，
+  // 绝不下发全站兜底重定向，避免把原本在白名单/学习例外内的站点误锁（由标签页评估兜底）。
+  if (!droppedAllowRule) {
+    tryPushRule({
+      priority: 1,
+      action: {
+        type: 'redirect',
+        redirect: {
+          url: buildBlockedPageUrl(blockedPageUrl, {
+            mode: 'whitelist',
+            label: focusLabel,
+            ...countdownParams,
+          }),
+        },
       },
-    },
-    condition: {
-      urlFilter: '|http',
-      isUrlFilterCaseSensitive: false,
-      resourceTypes: ['main_frame'],
-    },
-  });
+      condition: {
+        urlFilter: '|http',
+        isUrlFilterCaseSensitive: false,
+        resourceTypes: ['main_frame'],
+      },
+    });
+  }
 
   return rules;
 };

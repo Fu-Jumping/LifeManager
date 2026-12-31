@@ -1783,4 +1783,101 @@ describe('focus session runtime', () => {
     expect(rtStopFail.getSnapshot().pendingClockJumpGapMs).toBeUndefined();
     rtStopFail.dispose();
   });
+
+  it('queues failed startup recovery draft into pendingPersistFailures so starting a new session cannot wipe it, coalesces concurrent startup recovery, normalizes stopwatch initialTimeSeconds, and increments terminal completedFocusRounds', async () => {
+    // 1. 启动恢复写库失败后必须进入 pendingPersistFailures，新开专注不得覆盖丢失，且并发启动恢复只写一次
+    let savedDraft: FocusSessionRecoveryDraft | null = {
+      version: 1,
+      savedAtMs: Date.now(),
+      hasActiveSession: true,
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '崩溃前 12 分钟' },
+      status: 'running',
+      startedAtMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+      startedDate: '2026-06-10',
+      startedTime: '09:00',
+      elapsedMs: 12 * 60_000,
+      cumulativeFocusMs: 12 * 60_000,
+      cycle: null,
+      segments: [{
+        startMs: new Date(2026, 5, 10, 9, 0, 0).getTime(),
+        endMs: new Date(2026, 5, 10, 9, 12, 0).getTime(),
+      }],
+    };
+    const draftStore = {
+      read: () => savedDraft,
+      write: (next: FocusSessionRecoveryDraft) => { savedDraft = next; },
+      clear: () => { savedDraft = null; },
+    };
+
+    let shouldFail = true;
+    const persistedTags: string[] = [];
+    const rtRecover = createFocusSessionRuntime({
+      addFocusSession: async (log) => {
+        if (shouldFail) throw new Error('disk locked');
+        persistedTags.push(log.tag);
+      },
+      onPersistFailed: () => false,
+      recoveryDraftStore: draftStore,
+    });
+
+    const [outcome1, outcome2] = await Promise.all([
+      rtRecover.restoreOrFlushRecoveryOnStartup(),
+      rtRecover.restoreOrFlushRecoveryOnStartup(),
+    ]);
+    expect(outcome1.activeOutcome).toBe('failed');
+    expect(outcome2.activeOutcome).toBe('failed');
+    expect(rtRecover.getPendingPersistenceCount()).toBe(1);
+
+    // 开始新专注会刷新 recoveryDraftStore，但之前失败的恢复项仍随 pendingPersistFailures 一并保留
+    await rtRecover.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 1500, // 脏值：正计时必须归一为 0，展示 00:00
+      selection: { type: 'custom', label: '新一轮专注' },
+      soundsEnabled: false,
+    });
+    expect(rtRecover.getSnapshot().initialTimeSeconds).toBe(0);
+    expect(rtRecover.getSnapshot().displayTime).toBe('00:00');
+    expect(savedDraft?.pendingPersistFailures).toHaveLength(1);
+    expect(savedDraft?.pendingPersistFailures?.[0]?.tag).toBe('崩溃前 12 分钟');
+
+    shouldFail = false;
+    await expect(rtRecover.flushPendingPersistence()).resolves.toBe(1);
+    expect(persistedTags).toEqual(['崩溃前 12 分钟']);
+    expect(rtRecover.getPendingPersistenceCount()).toBe(0);
+    await rtRecover.stop({ save: false });
+    rtRecover.dispose();
+
+    // 2. 番茄钟最后一轮完成时 completedSnapshot.cycle.completedFocusRounds 必须递增至 plannedFocusRounds
+    const rtPomo = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtPomo.start({
+      mode: 'pomodoro',
+      customMinutes: 1,
+      initialTimeSeconds: 60.9,
+      selection: { type: 'custom', label: '终轮计数校验' },
+      soundsEnabled: false,
+      cycle: {
+        enabled: true,
+        rounds: 1,
+        shortBreakMinutes: 5,
+        longBreakMinutes: 15,
+        sets: 1,
+        autoStartNext: true,
+      },
+    });
+    expect(rtPomo.getSnapshot().initialTimeSeconds).toBe(60);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(rtPomo.getSnapshot().status).toBe('completed');
+    expect(rtPomo.getSnapshot().cycle?.completedFocusRounds).toBe(1);
+    expect(rtPomo.getSnapshot().cycle?.plannedFocusRounds).toBe(1);
+    rtPomo.dispose();
+  });
 });

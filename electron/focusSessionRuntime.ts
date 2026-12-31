@@ -382,6 +382,7 @@ export const createFocusSessionRuntime = ({
   let lastPhaseMutationReceipt: FocusStopMutationReceipt | null = null;
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
   let inFlightFlushPromise: Promise<number> | null = null;
+  let inFlightStartupRecoveryPromise: Promise<FocusRecoveryOutcome> | null = null;
   let lastRecoveryWriteMonoMs: number | null = null;
   const effectiveRecoveryIntervalMs = Number.isFinite(recoveryIntervalMs) && recoveryIntervalMs > 0
     ? Math.max(1000, Math.floor(recoveryIntervalMs))
@@ -1345,6 +1346,14 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       return;
     }
 
+    const completedCycle: FocusCycleState | null = ended.cycle
+      ? (
+        ended.cycle.phase === 'focus'
+          ? { ...ended.cycle, completedFocusRounds: ended.cycle.completedFocusRounds + 1 }
+          : ended.cycle
+      )
+      : null;
+
     const completedSnapshot: FocusSessionSnapshot = {
       ...ended,
       status: 'completed',
@@ -1358,7 +1367,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       progressPercent: 100,
       completedAtMs: completedWallMs,
       lastEvent: 'completed',
-      cycle: ended.cycle ?? null,
+      cycle: completedCycle,
       cumulativeFocusMs: 0,
     };
 
@@ -1753,11 +1762,13 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       return { snapshot, didStartNewSession: false };
     }
 
+    let normalizedInitialSeconds = 0;
     if (input.mode !== 'stopwatch') {
       const safeInitial = Number(input.initialTimeSeconds);
-      if (!Number.isFinite(safeInitial) || safeInitial <= 0) {
+      if (!Number.isFinite(safeInitial) || Math.floor(safeInitial) <= 0) {
         throw new Error('非正计时模式下初始时长必须大于 0 秒');
       }
+      normalizedInitialSeconds = Math.floor(safeInitial);
     }
 
     sessionGeneration += 1;
@@ -1773,12 +1784,12 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       ? normalizePomodoroSettings(input.cycle)
       : null;
     cycleConfig = config;
-    focusSecondsForCycle = Math.max(1, input.initialTimeSeconds);
+    focusSecondsForCycle = Math.max(1, normalizedInitialSeconds);
 
     const cycle = config ? buildCycleState(config) : null;
     const initialTimeSeconds = cycle && config
       ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
-      : input.initialTimeSeconds;
+      : normalizedInitialSeconds;
     const startedWallMs = wallNow();
     const startedRawMonoMs = rawMonoNow();
     const startedMonoMs = startedRawMonoMs + monoSleepOffsetMs;
@@ -2062,131 +2073,131 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       }
     },
     restoreOrFlushRecoveryOnStartup: async () => {
+      if (inFlightStartupRecoveryPromise) {
+        return inFlightStartupRecoveryPromise;
+      }
       if (snapshot.status === 'running' || snapshot.status === 'paused' || !recoveryDraftStore) {
         return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
       }
 
-      let rawDraft: unknown;
-      try {
-        rawDraft = recoveryDraftStore.read();
-      } catch (error) {
-        console.warn('[focusSessionRuntime] Failed to read recovery draft on startup:', error);
-        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
-      }
+      const recoveryTask = (async (): Promise<FocusRecoveryOutcome> => {
+        let rawDraft: unknown;
+        try {
+          rawDraft = recoveryDraftStore.read();
+        } catch (error) {
+          console.warn('[focusSessionRuntime] Failed to read recovery draft on startup:', error);
+          return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
+        }
 
-      const draft = normalizeRecoveryDraft(rawDraft);
-      if (!draft) {
-        if (rawDraft != null) {
+        const draft = normalizeRecoveryDraft(rawDraft);
+        if (!draft) {
+          if (rawDraft != null) {
+            clearRecoveryDraftNow();
+          }
+          return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
+        }
+
+        const queuedItems = draft.pendingPersistFailures ?? [];
+        const activePayload = draft.hasActiveSession !== false
+          ? buildPersistPayloadFromRecoveryDraft(draft)
+          : null;
+
+        if (queuedItems.length === 0 && !activePayload) {
           clearRecoveryDraftNow();
+          return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
         }
-        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
-      }
 
-      const queuedItems = draft.pendingPersistFailures ?? [];
-      const activePayload = draft.hasActiveSession !== false
-        ? buildPersistPayloadFromRecoveryDraft(draft)
-        : null;
+        const remainingPending: FocusSessionPersistInput[] = [];
+        let anyQueuePersisted = false;
+        let anyQueueDeferred = false;
 
-      if (queuedItems.length === 0 && !activePayload) {
+        for (const item of queuedItems) {
+          try {
+            await addFocusSession(item);
+            anyQueuePersisted = true;
+          } catch (error) {
+            let handledByDefer = false;
+            if (onPersistFailed) {
+              try {
+                const handled = await onPersistFailed(item, error);
+                if (handled !== false) {
+                  handledByDefer = true;
+                  anyQueueDeferred = true;
+                }
+              } catch (deferError) {
+                console.error('[focusSessionRuntime] onPersistFailed threw during startup queue recovery:', deferError);
+              }
+            }
+            if (!handledByDefer) {
+              remainingPending.push(structuredClone(item));
+            }
+          }
+        }
+
+        let activePersisted = false;
+        let activeDeferred = false;
+        let activeUnresolved = false;
+
+        if (activePayload) {
+          try {
+            await addFocusSession(activePayload);
+            activePersisted = true;
+          } catch (error) {
+            if (onPersistFailed) {
+              try {
+                const handled = await onPersistFailed(activePayload, error);
+                if (handled !== false) {
+                  activeDeferred = true;
+                }
+              } catch (deferError) {
+                console.error('[focusSessionRuntime] onPersistFailed threw during startup recovery:', deferError);
+              }
+            }
+            if (!activeDeferred) {
+              activeUnresolved = true;
+              remainingPending.push(structuredClone(activePayload));
+              console.warn('[focusSessionRuntime] Startup focus recovery persistence failed, queueing for retry:', error);
+            }
+          }
+        }
+
+        if (queuedItems.length > 0 || activeUnresolved) {
+          pendingPersistFailures = remainingPending.map((item) => structuredClone(item));
+        }
+
+        // 未落盘的恢复片段已纳入 pendingPersistFailures：通过队列信封持久化，
+        // 即使随后开启新专注也不会覆盖丢失，且 flushPendingPersistence / 关机 / 下次启动均可自动补写。
         clearRecoveryDraftNow();
-        return { recovered: false, persisted: false, deferred: false, activeOutcome: 'none', draft: null };
-      }
 
-      const remainingPending: FocusSessionPersistInput[] = [];
-      let anyQueuePersisted = false;
-      let anyQueueDeferred = false;
+        const allResolved = !activeUnresolved && remainingPending.length === 0;
+        const persisted = allResolved && (activePersisted || anyQueuePersisted);
+        const deferred = allResolved && !persisted && (activeDeferred || anyQueueDeferred);
 
-      for (const item of queuedItems) {
-        try {
-          await addFocusSession(item);
-          anyQueuePersisted = true;
-        } catch (error) {
-          let handledByDefer = false;
-          if (onPersistFailed) {
-            try {
-              const handled = await onPersistFailed(item, error);
-              if (handled !== false) {
-                handledByDefer = true;
-                anyQueueDeferred = true;
-              }
-            } catch (deferError) {
-              console.error('[focusSessionRuntime] onPersistFailed threw during startup queue recovery:', deferError);
-            }
-          }
-          if (!handledByDefer) {
-            remainingPending.push(structuredClone(item));
-          }
-        }
-      }
+        const activeOutcome: FocusRecoveryOutcome['activeOutcome'] = !activePayload
+          ? (draft.hasActiveSession !== false ? 'below-threshold' : 'none')
+          : activePersisted
+            ? 'persisted'
+            : activeDeferred
+              ? 'deferred'
+              : 'failed';
 
-      if (queuedItems.length > 0) {
-        pendingPersistFailures = remainingPending.map((item) => structuredClone(item));
-      }
-
-      let activePersisted = false;
-      let activeDeferred = false;
-      let activeUnresolved = false;
-
-      if (activePayload) {
-        try {
-          await addFocusSession(activePayload);
-          activePersisted = true;
-        } catch (error) {
-          if (onPersistFailed) {
-            try {
-              const handled = await onPersistFailed(activePayload, error);
-              if (handled !== false) {
-                activeDeferred = true;
-              }
-            } catch (deferError) {
-              console.error('[focusSessionRuntime] onPersistFailed threw during startup recovery:', deferError);
-            }
-          }
-          if (!activeDeferred) {
-            activeUnresolved = true;
-            console.warn('[focusSessionRuntime] Startup focus recovery persistence failed, keeping draft:', error);
-          }
-        }
-      }
-
-      if (activeUnresolved) {
-        const updatedDraft: FocusSessionRecoveryDraft = {
-          ...draft,
-          hasActiveSession: true,
+        return {
+          recovered: true,
+          persisted,
+          deferred,
+          activeOutcome,
+          draft,
         };
-        if (remainingPending.length > 0) {
-          updatedDraft.pendingPersistFailures = remainingPending.map((item) => structuredClone(item));
-        } else {
-          delete updatedDraft.pendingPersistFailures;
+      })();
+
+      inFlightStartupRecoveryPromise = recoveryTask;
+      try {
+        return await recoveryTask;
+      } finally {
+        if (inFlightStartupRecoveryPromise === recoveryTask) {
+          inFlightStartupRecoveryPromise = null;
         }
-        try {
-          recoveryDraftStore.write(updatedDraft);
-        } catch (error) {
-          console.warn('[focusSessionRuntime] Failed to write remaining recovery draft on startup:', error);
-        }
-      } else {
-        clearRecoveryDraftNow();
       }
-
-      const allResolved = !activeUnresolved && remainingPending.length === 0;
-      const persisted = allResolved && (activePersisted || anyQueuePersisted);
-      const deferred = allResolved && !persisted && (activeDeferred || anyQueueDeferred);
-
-      const activeOutcome: FocusRecoveryOutcome['activeOutcome'] = !activePayload
-        ? (draft.hasActiveSession !== false ? 'below-threshold' : 'none')
-        : activePersisted
-          ? 'persisted'
-          : activeDeferred
-            ? 'deferred'
-            : 'failed';
-
-      return {
-        recovered: true,
-        persisted,
-        deferred,
-        activeOutcome,
-        draft,
-      };
     },
     flushForShutdown: async () => {
       let draft = writeRecoveryDraftNow();

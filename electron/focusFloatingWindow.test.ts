@@ -1456,4 +1456,73 @@ describe('focus floating window manager', () => {
       vi.useRealTimers();
     }
   });
+
+  it('guards configured display size against large Windows DPI scale jumps on display-metrics-changed and unregisters cached webContents on dispose after destruction', async () => {
+    const displayListeners = new Map<string, Array<() => void>>();
+    const screenWithEvents = {
+      ...screenMock,
+      on: vi.fn((ev: string, cb: () => void) => {
+        const list = displayListeners.get(ev) ?? [];
+        list.push(cb);
+        displayListeners.set(ev, list);
+      }),
+      off: vi.fn(),
+    };
+
+    storeGetMock.mockImplementation((key: string) => {
+      if (key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY) {
+        return { layoutPreset: 'bar', showTargetName: true, width: 320, height: 72 };
+      }
+      if (key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY) {
+        return { x: 1400, y: 760, width: 320, height: 72 };
+      }
+      return undefined;
+    });
+
+    const manager = createFocusFloatingWindowManager({
+      BrowserWindowCtor: BrowserWindowMock as never,
+      screen: screenWithEvents,
+      store: { get: storeGetMock, set: storeSetMock },
+      loadWindowUrl: loadWindowUrlMock,
+      revealMainWindow: revealMainWindowMock,
+      iconPath: 'C:\\icon.ico',
+      preloadPath: 'C:\\preload.mjs',
+    });
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+    win.setContentBounds.mockClear();
+
+    // 模拟 Windows DPI 缩放从 100% 切到 150%：display-metrics-changed 后 OS 派发大幅缩放后的 resized 事件
+    displayListeners.get('display-metrics-changed')?.forEach((cb) => cb());
+    win.bounds = { x: 1400, y: 760, width: 420, height: 108 };
+    win.contentBounds = { x: 1400, y: 760, width: 420, height: 108 };
+    win.emit('resized');
+
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 320,
+      height: 72,
+    });
+    expect(storeSetMock).not.toHaveBeenCalledWith(
+      FOCUS_FLOATING_WINDOW_DISPLAY_KEY,
+      expect.anything(),
+    );
+    expect(win.setContentBounds).toHaveBeenLastCalledWith(expect.objectContaining({
+      width: 320,
+      height: 72,
+    }));
+
+    // 模拟窗口已销毁且访问 webContents 抛错时，dispose 必须安全清理且不抛错
+    win.isDestroyed = vi.fn(() => true);
+    Object.defineProperty(win, 'webContents', {
+      configurable: true,
+      get: () => {
+        throw new TypeError('Object has been destroyed');
+      },
+    });
+    expect(() => manager.dispose()).not.toThrow();
+  });
 });

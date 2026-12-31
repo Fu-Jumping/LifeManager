@@ -25,8 +25,13 @@ export const FocusLockModeToggle: React.FC<FocusLockModeToggleProps> = ({
   onOpenEmergencyUnlock,
 }) => {
   if (hasStarted && lockSnapshot.active) {
+    const isGraceWindow =
+      (lockSnapshot.phase === 'grace' || lockSnapshot.phase === 'break-paused')
+      && lockSnapshot.graceRemainingSeconds > 0;
     const statusText = lockSnapshot.phase === 'break-paused'
-      ? `${MODE_LABELS[lockSnapshot.mode]} · 休息暂解`
+      ? (isGraceWindow
+        ? `${MODE_LABELS[lockSnapshot.mode]} · 休息暂解 · 反悔期 ${lockSnapshot.graceRemainingSeconds}s`
+        : `${MODE_LABELS[lockSnapshot.mode]} · 休息暂解`)
       : lockSnapshot.phase === 'grace'
         ? `${MODE_LABELS[lockSnapshot.mode]} · 反悔期 ${lockSnapshot.graceRemainingSeconds}s`
         : `${MODE_LABELS[lockSnapshot.mode]}已开启`;
@@ -37,7 +42,7 @@ export const FocusLockModeToggle: React.FC<FocusLockModeToggleProps> = ({
           <FigmaIcon name="lock" size={13} aria-hidden={true} />
           <span>{statusText}</span>
         </span>
-        {lockSnapshot.enforcing ? (
+        {lockSnapshot.enforcing || isGraceWindow ? (
           <DSButton
             intent="solid"
             mode="outlined"
@@ -46,7 +51,7 @@ export const FocusLockModeToggle: React.FC<FocusLockModeToggleProps> = ({
             data-testid="focus-lock-emergency-trigger"
             onClick={onOpenEmergencyUnlock}
           >
-            {lockSnapshot.phase === 'grace' ? '取消锁定' : '紧急解锁'}
+            {isGraceWindow ? '取消锁定' : '紧急解锁'}
           </DSButton>
         ) : null}
       </div>

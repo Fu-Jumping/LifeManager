@@ -361,7 +361,11 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
           onClick={onOpenEmergencyUnlock}
         >
           <FigmaIcon name="unlock" size={14} className="i" aria-hidden={true} />
-          <span>{lockSnapshot.phase === 'grace' ? '取消锁定' : '紧急解锁'}</span>
+          <span>
+            {(lockSnapshot.phase === 'grace' || lockSnapshot.phase === 'break-paused') && lockSnapshot.graceRemainingSeconds > 0
+              ? '取消锁定'
+              : '紧急解锁'}
+          </span>
         </button>
       ) : (
         <button

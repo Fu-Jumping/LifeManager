@@ -800,7 +800,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     }
 
     if (!lockBridge.snapshot.enforcing) {
-      setIsUnlockModalOpen(false);
+      const isBreakGraceWindow =
+        lockBridge.snapshot.active
+        && lockBridge.snapshot.phase === 'break-paused'
+        && lockBridge.snapshot.graceRemainingSeconds > 0;
+      if (!isBreakGraceWindow) {
+        setIsUnlockModalOpen(false);
+      }
       if (autoFullscreenByLockRef.current && isFullScreen) {
         autoFullscreenByLockRef.current = false;
         handleExitFullscreen();
@@ -812,8 +818,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     handleEnterFullscreen,
     handleExitFullscreen,
     isFullScreen,
+    lockBridge.snapshot.active,
     lockBridge.snapshot.enforcing,
+    lockBridge.snapshot.graceRemainingSeconds,
     lockBridge.snapshot.mode,
+    lockBridge.snapshot.phase,
     requestWindowFullscreen,
   ]);
 

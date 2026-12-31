@@ -993,4 +993,51 @@ describe('focus session command adapter', () => {
       duration: 50,
     });
   });
+
+  it('forwards bypassExternalWriteLeaseGuard to mutateMainDB across add, replace, delete, and restore', async () => {
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    let idSeq = 0;
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `bypass-${++idSeq}`,
+      now: () => '2026-12-30T10:00:00.000Z',
+      bypassExternalWriteLeaseGuard: true,
+    });
+
+    await commands.addFocusSession({
+      date: '2026-12-30',
+      startTime: '09:00',
+      endTime: '09:25',
+      duration: 25,
+      tag: '延后补写',
+    });
+    expect(mutateMainDBMock).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ bypassExternalWriteLeaseGuard: true }),
+    );
+
+    await commands.replaceFocusSession('bypass-1', {
+      date: '2026-12-30',
+      startTime: '09:00',
+      endTime: '09:30',
+      duration: 30,
+      tag: '延后补写改',
+    });
+    expect(mutateMainDBMock).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ bypassExternalWriteLeaseGuard: true }),
+    );
+
+    await commands.deleteFocusSession('bypass-1');
+    expect(mutateMainDBMock).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ bypassExternalWriteLeaseGuard: true }),
+    );
+
+    const deletedLog = dbMock.data.focusLogs[0]!;
+    await commands.restoreFocusSessions([deletedLog]);
+    expect(mutateMainDBMock).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ bypassExternalWriteLeaseGuard: true }),
+    );
+  });
 });

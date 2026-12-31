@@ -28,7 +28,12 @@ const defaultRunOsascript: OsascriptRunner = (args) =>
     execFile(
       'osascript',
       [...args],
-      { timeout: OSASCRIPT_TIMEOUT_MS, windowsHide: true },
+      {
+        timeout: OSASCRIPT_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        maxBuffer: 256 * 1024,
+        windowsHide: true,
+      },
       (error, stdout, stderr) => {
         if (error) {
           const stderrText = String(stderr ?? '').trim();

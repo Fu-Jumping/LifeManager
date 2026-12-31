@@ -339,4 +339,58 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(reAllow443.test('https://example.com/study/allow')).toBe(true);
     expect(reAllow443.test('http://example.com:8080/study/allow')).toBe(false);
   });
+
+  it('强制去重并遵守 DNR 会话规则与正则规则上限；白名单超限时安全省略兜底拦截防止误锁白名单站点', () => {
+    // 1. 黑名单模式：去重重复站点、优先保留学习例外，且绝不超出 maxSessionRules / maxRegexRules
+    const blacklistRules = buildSessionRules(
+      {
+        enforcing: true,
+        mode: 'work-focus',
+        focusMode: 'stopwatch',
+        focusStatus: 'running',
+        siteListMode: 'blacklist',
+        siteAllowExceptions: [
+          { pattern: 'bilibili.com/video/BV1a', enabled: true },
+          { pattern: 'https://www.bilibili.com/video/BV1a/', enabled: true },
+        ],
+        siteRules: [
+          { pattern: 'example1.com:443', enabled: true },
+          { pattern: 'example2.com:443', enabled: true },
+          { pattern: 'example3.com:443', enabled: true },
+          { pattern: 'bilibili.com', enabled: true },
+          { pattern: 'https://www.bilibili.com/', enabled: true },
+          { pattern: 'weibo.com', enabled: true },
+        ],
+      },
+      BLOCKED_URL,
+      { maxSessionRules: 7, maxRegexRules: 2 },
+    );
+    expect(blacklistRules.length).toBeLessThanOrEqual(7);
+    const regexCount = blacklistRules.filter((r) => Boolean(r.condition.regexFilter)).length;
+    expect(regexCount).toBeLessThanOrEqual(2);
+    expect(blacklistRules.filter((r) => r.priority === 50)).toHaveLength(1);
+    const biliRedirects = blacklistRules.filter((r) => r.condition.urlFilter === '||bilibili.com^');
+    expect(biliRedirects).toHaveLength(1);
+    const redirectUrl = new URL(biliRedirects[0].action.redirect.url);
+    expect(redirectUrl.searchParams.get('focusMode')).toBe('stopwatch');
+    expect(redirectUrl.searchParams.get('focusStatus')).toBe('running');
+
+    // 2. 白名单模式：若因超限截断了放行规则，则绝不下发 |http 兜底拦截避免误锁白名单站点
+    const truncatedWhitelist = buildSessionRules(
+      {
+        enforcing: true,
+        mode: 'work-focus',
+        siteListMode: 'whitelist',
+        siteRules: [
+          { pattern: 'site1.example.com', enabled: true },
+          { pattern: 'site2.example.com', enabled: true },
+          { pattern: 'site3.example.com', enabled: true },
+        ],
+      },
+      BLOCKED_URL,
+      { maxSessionRules: 5, maxRegexRules: 10 },
+    );
+    expect(truncatedWhitelist.length).toBeLessThanOrEqual(5);
+    expect(truncatedWhitelist.some((r) => r.condition.urlFilter === '|http')).toBe(false);
+  });
 });

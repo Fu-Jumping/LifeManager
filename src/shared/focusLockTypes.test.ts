@@ -89,7 +89,12 @@ describe('focusLockTypes', () => {
     expect(isSystemExemptProcess('SystemUIServer')).toBe(true);
     expect(isSystemExemptProcess('com.apple.systemuiserver')).toBe(true);
     expect(isSystemExemptProcess('UserNotificationCenter')).toBe(true);
+    expect(isSystemExemptProcess('com.apple.UserNotificationCenter')).toBe(true);
     expect(isSystemExemptProcess('screencaptureui')).toBe(true);
+    expect(isSystemExemptProcess('com.apple.screencaptureui')).toBe(true);
+    expect(isSystemExemptProcess('CoreServicesUIAgent')).toBe(true);
+    expect(isSystemExemptProcess('com.apple.coreservices.uiagent')).toBe(true);
+    expect(isSystemExemptProcess('SearchUI.exe')).toBe(true);
 
     const whitelistSettings = {
       appListMode: 'whitelist' as const,
@@ -194,6 +199,9 @@ describe('focusLockTypes', () => {
     expect(normalizeSitePattern('1.2.3.4.5')).toBe('');
     expect(normalizeSitePattern('[not-ipv6]')).toBe('');
     expect(normalizeSitePattern('[2001:0db8::1]:8443/app')).toBe('[2001:db8::1]:8443/app');
+    expect(normalizeSitePattern('user@evil.com')).toBe('');
+    expect(normalizeSitePattern('evil.com@good.com')).toBe('');
+    expect(normalizeSitePattern('foo\\bar.com')).toBe('');
   });
 
   it('deduplicates site rules case-insensitively on host while preserving distinct path/query casing', () => {

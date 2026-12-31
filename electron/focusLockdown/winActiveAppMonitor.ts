@@ -60,7 +60,8 @@ let cachedBindings: Win32Bindings | null | undefined;
 
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const timer = setTimeout(resolve, ms);
+    (timer as unknown as { unref?: () => void }).unref?.();
   });
 
 const loadWin32Bindings = (): Win32Bindings | null => {

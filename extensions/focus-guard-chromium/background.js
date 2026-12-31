@@ -43,6 +43,8 @@ const stripCountdownParamsFromUrl = (rawUrl) => {
     const parsed = new URL(rawUrl);
     parsed.searchParams.delete('remainingSeconds');
     parsed.searchParams.delete('displayTime');
+    parsed.searchParams.delete('focusMode');
+    parsed.searchParams.delete('focusStatus');
     return parsed.toString();
   } catch {
     return rawUrl;
@@ -209,14 +211,22 @@ export const createFocusGuardBackground = ({
       sessionState.activeRuleCount = 0;
       sessionState.lastRulesSig = 'EMPTY';
       await persistSessionState();
+      return true;
     } catch (err) {
       console.warn('[LifeManager Focus Guard] Failed to clear session rules:', err);
+      sessionState.lastRulesSig = '';
+      await persistSessionState();
+      return false;
     }
   };
 
   const applyRulesFromState = async (state) => {
     const blockedPageUrl = chromeApi.runtime.getURL('blocked.html');
-    const nextRules = buildSessionRules(state, blockedPageUrl);
+    const dnrApi = chromeApi?.declarativeNetRequest;
+    const nextRules = buildSessionRules(state, blockedPageUrl, {
+      maxSessionRules: dnrApi?.MAX_NUMBER_OF_SESSION_RULES,
+      maxRegexRules: dnrApi?.MAX_NUMBER_OF_REGEX_RULES,
+    });
     const nextSig = computeRulesSignature(nextRules);
 
     if (sessionState.lastRulesSig !== '' && nextSig === sessionState.lastRulesSig) {
@@ -436,11 +446,11 @@ export const createFocusGuardBackground = ({
       sessionState.lastSuccessAtMs = 0;
       lastSuccessMonoMs = 0;
       sessionState.lastLockState = null;
-      await clearAllSessionRules();
+      const cleared = await clearAllSessionRules();
       await saveStatus({
         state: 'unpaired',
         connected: false,
-        enforcing: false,
+        enforcing: !cleared && sessionState.activeRuleCount > 0,
         mode: 'off',
         phase: 'inactive',
         focusMode: '',
@@ -449,8 +459,8 @@ export const createFocusGuardBackground = ({
         displayTime: '',
         remainingSeconds: 0,
         incognitoAllowed,
-        activeRuleCount: 0,
-        lastError: null,
+        activeRuleCount: cleared ? 0 : sessionState.activeRuleCount,
+        lastError: cleared ? null : '清空旧拦截规则失败，将在下次轮询自动重试。',
       });
       return;
     }
@@ -460,11 +470,11 @@ export const createFocusGuardBackground = ({
       sessionState.lastSuccessAtMs = 0;
       lastSuccessMonoMs = 0;
       sessionState.lastLockState = null;
-      await clearAllSessionRules();
+      const cleared = await clearAllSessionRules();
       await saveStatus({
         state: 'invalid_token',
         connected: false,
-        enforcing: false,
+        enforcing: !cleared && sessionState.activeRuleCount > 0,
         mode: 'off',
         phase: 'inactive',
         focusMode: '',
@@ -473,7 +483,7 @@ export const createFocusGuardBackground = ({
         displayTime: '',
         remainingSeconds: 0,
         incognitoAllowed,
-        activeRuleCount: 0,
+        activeRuleCount: cleared ? 0 : sessionState.activeRuleCount,
         lastError: '配对码格式无效，请仅粘贴 青竹 生成的英文/数字配对码。',
       });
       return;
@@ -582,11 +592,11 @@ export const createFocusGuardBackground = ({
       sessionState.lastSuccessAtMs = 0;
       lastSuccessMonoMs = 0;
       sessionState.lastLockState = null;
-      await clearAllSessionRules();
+      const cleared = await clearAllSessionRules();
       await saveStatus({
         state: 'invalid_token',
         connected: false,
-        enforcing: false,
+        enforcing: !cleared && sessionState.activeRuleCount > 0,
         mode: 'off',
         phase: 'inactive',
         focusMode: '',
@@ -595,7 +605,7 @@ export const createFocusGuardBackground = ({
         displayTime: '',
         remainingSeconds: 0,
         incognitoAllowed,
-        activeRuleCount: 0,
+        activeRuleCount: cleared ? 0 : sessionState.activeRuleCount,
         lastError: '配对码无效或已在 青竹 中重置，请重新复制粘贴配对码。',
       });
       return;
@@ -637,11 +647,11 @@ export const createFocusGuardBackground = ({
     sessionState.lastLockState = null;
     sessionState.lastSuccessAtMs = 0;
     lastSuccessMonoMs = 0;
-    await clearAllSessionRules();
+    const cleared = await clearAllSessionRules();
     await saveStatus({
       state: 'disconnected',
       connected: false,
-      enforcing: false,
+      enforcing: !cleared && sessionState.activeRuleCount > 0,
       mode: 'off',
       phase: 'inactive',
       focusMode: '',
@@ -650,8 +660,10 @@ export const createFocusGuardBackground = ({
       displayTime: '',
       remainingSeconds: 0,
       incognitoAllowed,
-      activeRuleCount: 0,
-      lastError: DISCONNECTED_ERROR_TEXT,
+      activeRuleCount: cleared ? 0 : sessionState.activeRuleCount,
+      lastError: cleared
+        ? DISCONNECTED_ERROR_TEXT
+        : '未检测到 青竹 运行，但清空拦截规则失败，将在下次轮询重试。',
     });
   };
 
@@ -743,15 +755,19 @@ export const createFocusGuardBackground = ({
           ? await chromeApi.alarms.get(KEEPALIVE_ALARM_NAME)
           : null;
         if (!existing || existing.periodInMinutes !== KEEPALIVE_ALARM_PERIOD_MINUTES) {
-          chromeApi.alarms.create(KEEPALIVE_ALARM_NAME, {
-            periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
-          });
+          await Promise.resolve(
+            chromeApi.alarms.create(KEEPALIVE_ALARM_NAME, {
+              periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
+            }),
+          );
         }
       } catch {
         try {
-          chromeApi.alarms.create(KEEPALIVE_ALARM_NAME, {
-            periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
-          });
+          await Promise.resolve(
+            chromeApi.alarms.create(KEEPALIVE_ALARM_NAME, {
+              periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
+            }),
+          );
         } catch {
           // Ignore alarm creation error in restricted test/browser contexts
         }

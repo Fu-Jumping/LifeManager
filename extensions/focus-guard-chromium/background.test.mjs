@@ -817,4 +817,66 @@ describe('focus-guard-chromium background', () => {
     expect(saveRes.ok).toBe(true);
     expect(mockRace.localData.customPort).toBeNull();
   });
+
+  it('清空 DNR 规则失败时如实保留 activeRuleCount 并在下次轮询重试，且捕获异步 alarms.create 异常', async () => {
+    let failClear = false;
+    let bridgeAlive = true;
+    const mock = createMockChrome({
+      localStore: { pairingToken: 'lmfg_clear_fail_token' },
+    });
+    const baseUpdate = mock.chromeApi.declarativeNetRequest.updateSessionRules;
+    mock.chromeApi.declarativeNetRequest.updateSessionRules = vi.fn(async (opts) => {
+      if (failClear && (!opts.addRules || opts.addRules.length === 0)) {
+        throw new Error('DNR clear transient error');
+      }
+      return baseUpdate(opts);
+    });
+    mock.chromeApi.alarms.create = vi.fn(async () => {
+      throw new Error('alarm quota error');
+    });
+
+    const fetchImpl = vi.fn(async (url) => {
+      if (bridgeAlive && String(url).includes(':47831/')) {
+        return makeJsonResponse(
+          200,
+          { ok: true, state: makeEnforcingState() },
+          { 'X-LifeManager-Bridge': 'focus-lock' },
+        );
+      }
+      throw new Error('ECONNREFUSED');
+    });
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    cleanups.push(() => warnSpy.mockRestore());
+
+    const bg = createFocusGuardBackground({
+      chromeApi: mock.chromeApi,
+      fetchImpl,
+      now: () => 3_000_000,
+    });
+    cleanups.push(() => bg.stop());
+
+    await expect(bg.ensureKeepAliveAlarm()).resolves.toBeUndefined();
+    await bg.pollOnce();
+    const initialCount = mock.getCurrentRules().length;
+    expect(initialCount).toBeGreaterThan(0);
+
+    // 断连满 3 次且清空规则失败 -> 不得谎报 activeRuleCount=0
+    bridgeAlive = false;
+    failClear = true;
+    await bg.pollOnce();
+    await bg.pollOnce();
+    await bg.pollOnce();
+    expect(mock.localData.guardStatus.state).toBe('disconnected');
+    expect(mock.localData.guardStatus.activeRuleCount).toBe(initialCount);
+    expect(mock.localData.guardStatus.enforcing).toBe(true);
+    expect(mock.localData.guardStatus.lastError).toContain('清空拦截规则失败');
+
+    // 下次轮询 DNR 恢复 -> 彻底清空并置回 activeRuleCount=0
+    failClear = false;
+    await bg.pollOnce();
+    expect(mock.localData.guardStatus.activeRuleCount).toBe(0);
+    expect(mock.localData.guardStatus.enforcing).toBe(false);
+    expect(mock.getCurrentRules()).toEqual([]);
+  });
 });

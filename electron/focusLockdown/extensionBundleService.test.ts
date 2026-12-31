@@ -130,5 +130,55 @@ describe('exportFocusLockExtensionBundle', () => {
     });
     expect(innerCollision.ok).toBe(false);
     expect(innerCollision.error).toContain('manifest.json');
+
+    // 4. sourceDir 下名为 "..foo" 的子目录不得绕过 isSameOrSubPath 检查
+    const dotDotSubDir = path.join(sourceDir, '..foo');
+    await fs.mkdir(dotDotSubDir, { recursive: true });
+    const dotDotResult = await exportFocusLockExtensionBundle({
+      appRootPath: appRoot,
+      isPackaged: false,
+      dialog: makeMockDialog(dotDotSubDir),
+      shell: { openPath },
+    });
+    expect(dotDotResult.ok).toBe(false);
+    expect(dotDotResult.error).toContain('内置插件目录');
+
+    // 5. 选择符号链接目录作为导出父目录时，即使子目录尚未创建也必须拒绝写入
+    const realSensitive = path.join(root, 'sensitive-target');
+    await fs.mkdir(realSensitive, { recursive: true });
+    const symlinkDir = path.join(root, 'symlink-out');
+    let symlinkCreated = false;
+    try {
+      await fs.symlink(realSensitive, symlinkDir, process.platform === 'win32' ? 'junction' : 'dir');
+      symlinkCreated = true;
+    } catch {
+      // 无符号链接权限的环境跳过此项
+    }
+    if (symlinkCreated) {
+      const symlinkResult = await exportFocusLockExtensionBundle({
+        appRootPath: appRoot,
+        isPackaged: false,
+        dialog: makeMockDialog(symlinkDir),
+        shell: { openPath },
+      });
+      expect(symlinkResult.ok).toBe(false);
+      expect(symlinkResult.error).toContain('符号链接');
+    }
+
+    // 6. shell.openPath 同步抛出异常不得把已成功导出的结果误判为失败
+    const syncThrowOut = path.join(root, 'sync-throw-out');
+    await fs.mkdir(syncThrowOut, { recursive: true });
+    const syncThrowResult = await exportFocusLockExtensionBundle({
+      appRootPath: appRoot,
+      isPackaged: false,
+      dialog: makeMockDialog(syncThrowOut),
+      shell: {
+        openPath: () => {
+          throw new Error('shell open failed synchronously');
+        },
+      },
+    });
+    expect(syncThrowResult.ok).toBe(true);
+    expect(syncThrowResult.exportedDir).toBe(path.join(syncThrowOut, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME));
   });
 });

@@ -211,13 +211,30 @@ export const createFocusLockCoordinator = (
     }
   };
 
+  const isGraceWindowActive = (): boolean => (
+    active
+    && !hasEnteredLocked
+    && (phase === 'grace' || phase === 'break-paused')
+    && graceEndsAtMonoMs !== null
+  );
+
   const syncGracePhaseFromMonotonicClock = (): boolean => {
-    if (!active || phase !== 'grace') {
+    if (!active || (phase !== 'grace' && phase !== 'break-paused')) {
       return false;
     }
-    if (hasEnteredLocked || graceEndsAtMonoMs === null || monotonicNow() >= graceEndsAtMonoMs) {
+    if (phase === 'grace') {
+      if (hasEnteredLocked || graceEndsAtMonoMs === null || monotonicNow() >= graceEndsAtMonoMs) {
+        hasEnteredLocked = true;
+        phase = 'locked';
+        activeChallenge = null;
+        stopTicker();
+        return true;
+      }
+      return false;
+    }
+    // break-paused 期间保持暂停执行，但首分钟反悔期到期后仍须标记 hasEnteredLocked 并停止倒计时
+    if (!hasEnteredLocked && (graceEndsAtMonoMs === null || monotonicNow() >= graceEndsAtMonoMs)) {
       hasEnteredLocked = true;
-      phase = 'locked';
       activeChallenge = null;
       stopTicker();
       return true;
@@ -259,8 +276,8 @@ export const createFocusLockCoordinator = (
     const settingsForSnap = active ? activeSettings : readLatestSettings();
     const enforcing = active && (phase === 'grace' || phase === 'locked');
     const graceRemainingSeconds =
-      phase === 'grace' && !hasEnteredLocked && graceEndsAtMonoMs !== null
-        ? Math.max(0, Math.ceil((graceEndsAtMonoMs - monotonicNow()) / 1000))
+      isGraceWindowActive()
+        ? Math.max(0, Math.ceil((graceEndsAtMonoMs! - monotonicNow()) / 1000))
         : 0;
 
     if (!active) {
@@ -322,7 +339,7 @@ export const createFocusLockCoordinator = (
         stopTicker();
         return;
       }
-      if (phase === 'grace' && graceEndsAtMonoMs !== null) {
+      if (isGraceWindowActive()) {
         syncGracePhaseFromMonotonicClock();
         emit();
       } else {
@@ -409,7 +426,7 @@ export const createFocusLockCoordinator = (
     blockedAppPrompt = null;
     blockedHitCount = 0;
     stopTicker();
-    if (phase === 'grace') {
+    if (isGraceWindowActive()) {
       ensureTicker();
     }
     return emit();
@@ -433,11 +450,15 @@ export const createFocusLockCoordinator = (
 
     if (isBreakPhase && activeSettings.pauseDuringBreak) {
       if (phase !== 'break-paused') {
-        stopTicker();
-        if (graceEndsAtMonoMs !== null && monotonicNow() >= graceEndsAtMonoMs) {
+        if (graceEndsAtMonoMs === null || monotonicNow() >= graceEndsAtMonoMs) {
           hasEnteredLocked = true;
         }
         phase = 'break-paused';
+        if (isGraceWindowActive()) {
+          ensureTicker();
+        } else {
+          stopTicker();
+        }
         activeChallenge = null;
         if (blockedAppPrompt !== null) {
           blockedAppPrompt = null;
