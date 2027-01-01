@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildStartupThemeSnapshot } from './startupTheme';
+import {
+  buildStartupThemeSnapshot,
+  isResolvedThemeMode,
+  resolveStartupAppearance,
+} from './startupTheme';
 
 describe('startup theme snapshot', () => {
   it('normalizes legacy dark theme aliases to the default accent', () => {
@@ -157,5 +161,47 @@ describe('resolveStartupAppearance & 4x6 dual-mode palette', () => {
     expect(figmaTokensCss).toContain("[data-theme='sunrise']");
     expect(figmaTokensCss).toContain("[data-theme='sky']");
     expect(figmaTokensCss).toContain('--lm-ds-theme-on-base: #1A140C;');
+  });
+
+  it('rejects Object.prototype keys in isResolvedThemeMode and safely falls back to emerald', () => {
+    const prototypeKeys = ['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty'] as const;
+    const validThemes = ['emerald', 'sunrise', 'mist', 'sky', 'sunset', 'soil'] as const;
+
+    for (const theme of validThemes) {
+      expect(isResolvedThemeMode(theme)).toBe(true);
+    }
+
+    for (const key of prototypeKeys) {
+      expect(isResolvedThemeMode(key)).toBe(false);
+
+      const legacySnapshot = buildStartupThemeSnapshot(
+        key as unknown as Parameters<typeof buildStartupThemeSnapshot>[0],
+        new Date('2026-04-23T15:00:00'),
+      );
+      expect(legacySnapshot.userTheme).toBe('emerald');
+      expect(legacySnapshot.theme).toBe('emerald');
+
+      const fromGeneral = resolveStartupAppearance({
+        general: { theme: key as unknown as 'emerald' },
+      });
+      expect(fromGeneral.themeAccent).toBe('emerald');
+      expect(fromGeneral.theme).toBe('emerald');
+      expect(fromGeneral.userTheme).toBe('emerald');
+
+      const fromInterface = resolveStartupAppearance({
+        interface: { themeAccent: key as unknown as 'emerald' },
+      });
+      expect(fromInterface.themeAccent).toBe('emerald');
+      expect(fromInterface.theme).toBe('emerald');
+      expect(fromInterface.userTheme).toBe('emerald');
+
+      const fromBoth = resolveStartupAppearance({
+        general: { theme: key as unknown as 'emerald' },
+        interface: { themeAccent: key as unknown as 'emerald' },
+      });
+      expect(fromBoth.themeAccent).toBe('emerald');
+      expect(fromBoth.theme).toBe('emerald');
+      expect(fromBoth.userTheme).toBe('emerald');
+    }
   });
 });

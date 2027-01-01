@@ -59,7 +59,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'data',
       label: '数据与备份',
       icon: 'database',
-      keywords: '数据 备份 概览 导出目录 导出 zip JSON 导入 恢复 危险区域 清除 删除 重置',
+      keywords: '数据 备份 概览 导出目录 导出 zip JSON 导入 恢复 危险区域 清除 删除 重置 手机 同步 Wi-Fi wifi 局域网 扫码 二维码 配对码 已配对 Android iOS',
     },
     {
       key: 'about',
@@ -163,6 +163,8 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   // 数据与备份
   { id: 'data-overview', section: 'data', group: 'data-overview', keywords: '数据与备份 本机数据与导出位置 本机数据概览 本机数据 概览 统计 任务 日记 习惯 专注' },
   { id: 'data-export-path', section: 'data', group: 'data-overview', keywords: '数据与备份 本机数据与导出位置 默认导出目录 导出目录 默认 路径 选择目录 恢复默认 文件夹' },
+  { id: 'data-mobile-sync-toggle', section: 'data', group: 'data-mobile-sync', keywords: '数据与备份 手机同 Wi-Fi 同步 手机 同步 Wi-Fi wifi 无线 局域网 扫码 二维码 配对码 地址 已配对 Android iOS 断开设备' },
+  { id: 'data-mobile-sync-apikey', section: 'data', group: 'data-mobile-sync', keywords: '数据与备份 手机同 Wi-Fi 同步 wifi 同步桌面 AI 密钥 加密 传输 API Key 密钥 手机' },
   { id: 'data-export', section: 'data', group: 'data-backup', keywords: '数据与备份 备份与恢复 导出本地备份 导出完整备份 导出备份包 导出 zip JSON 纯数据 备份' },
   { id: 'data-import', section: 'data', group: 'data-backup', keywords: '数据与备份 备份与恢复 导入备份恢复 选择备份文件 选择文件 导入 恢复 备份 还原 .zip' },
   { id: 'data-clear', section: 'data', group: 'data-danger', keywords: '数据与备份 危险区域 清除所有本地数据 清除所有数据 危险 清除 清空 删除 所有数据 重置' },

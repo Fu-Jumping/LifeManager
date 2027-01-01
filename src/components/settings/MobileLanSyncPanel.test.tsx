@@ -1,0 +1,393 @@
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import dayjs from 'dayjs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ElectronAPI,
+  MobileLanSyncStatusSnapshot,
+} from '../../types/electronApi';
+import { MobileLanSyncPanel } from './MobileLanSyncPanel';
+import {
+  computeSettingsSearchState,
+  normalizeUserOptionsTab,
+} from './settingsSearch';
+
+vi.mock('./clipboardUtils', () => ({
+  copyTextSafely: vi.fn(async () => undefined),
+  tryCopyTextSafely: vi.fn(async () => true),
+}));
+
+import { copyTextSafely } from './clipboardUtils';
+
+const PAIR_QR_PAYLOAD =
+  'qingzhu-sync://pair?host=http%3A%2F%2F192.168.1.24%3A54321&code=482910&deviceId=desktop-1234&deviceName=%E9%9D%92%E7%AB%B9%E7%94%B5%E8%84%91&v=1';
+
+const createStoppedStatus = (
+  overrides: Partial<MobileLanSyncStatusSnapshot> = {},
+): MobileLanSyncStatusSnapshot => ({
+  running: false,
+  host: null,
+  port: null,
+  hostUrl: null,
+  deviceId: 'desktop-1234',
+  deviceName: '青竹电脑',
+  allowApiKeyTransfer: false,
+  hasDesktopAiApiKey: true,
+  pairing: null,
+  pairedDevices: [],
+  lastReceipt: null,
+  error: null,
+  ...overrides,
+});
+
+const createRunningStatus = (
+  overrides: Partial<MobileLanSyncStatusSnapshot> = {},
+): MobileLanSyncStatusSnapshot => ({
+  running: true,
+  host: '192.168.1.24',
+  port: 54321,
+  hostUrl: 'http://192.168.1.24:54321',
+  deviceId: 'desktop-1234',
+  deviceName: '青竹电脑',
+  allowApiKeyTransfer: false,
+  hasDesktopAiApiKey: true,
+  pairing: {
+    hostUrl: 'http://192.168.1.24:54321',
+    pairingCode: '482910',
+    qrPayload: PAIR_QR_PAYLOAD,
+    deviceId: 'desktop-1234',
+    deviceName: '青竹电脑',
+    createdAt: new Date(Date.now() - 10_000).toISOString(),
+    expiresAt: new Date(Date.now() + 270_000).toISOString(),
+    allowApiKeyTransfer: false,
+    apiKeyTransferred: false,
+    failedAttempts: 0,
+    locked: false,
+  },
+  pairedDevices: [],
+  lastReceipt: null,
+  error: null,
+  ...overrides,
+});
+
+describe('MobileLanSyncPanel', () => {
+  const originalElectronAPI = window.electronAPI;
+  const allSearch = computeSettingsSearchState('');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    window.electronAPI = originalElectronAPI;
+  });
+
+  const setupMockApi = (overrides: Partial<ElectronAPI> = {}) => {
+    let statusListener: ((status: MobileLanSyncStatusSnapshot) => void) | null = null;
+    const unsubscribe = vi.fn();
+
+    const api = {
+      mobileSyncGetStatus: vi.fn(async () => createStoppedStatus()),
+      mobileSyncStart: vi.fn(async () => createRunningStatus()),
+      mobileSyncStop: vi.fn(async () => createStoppedStatus()),
+      mobileSyncRefreshPairing: vi.fn(async () =>
+        createRunningStatus({
+          pairing: {
+            ...createRunningStatus().pairing!,
+            pairingCode: '915204',
+            qrPayload: PAIR_QR_PAYLOAD.replace('482910', '915204'),
+          },
+        }),
+      ),
+      mobileSyncSetAllowApiKey: vi.fn(async (allow: boolean) =>
+        createStoppedStatus({ allowApiKeyTransfer: allow }),
+      ),
+      mobileSyncRevokeSessions: vi.fn(async () =>
+        createRunningStatus({ pairedDevices: [], lastReceipt: null }),
+      ),
+      mobileSyncSubscribeStatus: vi.fn((listener) => {
+        statusListener = listener;
+        return unsubscribe;
+      }),
+      ...overrides,
+    };
+
+    window.electronAPI = api as unknown as ElectronAPI;
+
+    return {
+      api,
+      unsubscribe,
+      emitStatus: (next: MobileLanSyncStatusSnapshot) => {
+        act(() => {
+          statusListener?.(next);
+        });
+      },
+    };
+  };
+
+  it('renders stopped state, starts sync, renders vector SVG QR, pairing code, and LAN URL, and stops cleanly', async () => {
+    const { api } = setupMockApi();
+
+    render(<MobileLanSyncPanel search={allSearch} />);
+
+    await waitFor(() => {
+      expect(api.mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText('未开启')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-sync-pairing-panel')).not.toBeInTheDocument();
+
+    const toggle = screen.getByTestId('mobile-sync-toggle-switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(api.mobileSyncStart).toHaveBeenCalledWith({ allowApiKeyTransfer: false });
+      expect(screen.getByText('运行中')).toBeInTheDocument();
+    });
+
+    const qrSvg = screen.getByRole('img', { name: '手机同步配对二维码' });
+    expect(qrSvg.tagName.toLowerCase()).toBe('svg');
+    const pathEl = qrSvg.querySelector('path');
+    expect(pathEl).not.toBeNull();
+    expect(pathEl?.getAttribute('d')).toMatch(/^M\d+/);
+    expect(pathEl?.getAttribute('fill')).toBe('#1B1C1A');
+    const bgRect = qrSvg.querySelector('rect');
+    expect(bgRect?.getAttribute('fill')).toBe('#FFFFFF');
+
+    expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('482 910');
+    expect(screen.getByTestId('mobile-sync-host-url')).toHaveTextContent('http://192.168.1.24:54321');
+    expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent(/后过期/);
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(api.mobileSyncStop).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('未开启')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('mobile-sync-pairing-panel')).not.toBeInTheDocument();
+  });
+
+  it('copies pairing code and LAN URL, clears copy badge on pairing refresh, and refreshes code', async () => {
+    const { api } = setupMockApi();
+
+    render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createRunningStatus()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '复制配对码' }));
+    await waitFor(() => {
+      expect(copyTextSafely).toHaveBeenCalledWith('482910');
+      expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    await waitFor(() => {
+      expect(api.mobileSyncRefreshPairing).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('915 204');
+    });
+    // 刷新配对码后旧“已复制”提示应立即重置
+    expect(screen.getByRole('button', { name: '复制配对码' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '复制地址' }));
+    await waitFor(() => {
+      expect(copyTextSafely).toHaveBeenCalledWith('http://192.168.1.24:54321');
+    });
+  });
+
+  it('toggles allow desktop AI API key (defaults false) and shows hint when desktop key missing', async () => {
+    const { api } = setupMockApi({
+      mobileSyncSetAllowApiKey: vi.fn(async (allow: boolean) =>
+        createStoppedStatus({
+          allowApiKeyTransfer: allow,
+          hasDesktopAiApiKey: false,
+        }),
+      ),
+    });
+
+    render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createStoppedStatus({ hasDesktopAiApiKey: false })}
+      />,
+    );
+
+    expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    const apiKeySwitch = screen.getByTestId('mobile-sync-allow-apikey-switch');
+    expect(apiKeySwitch).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(apiKeySwitch);
+    await waitFor(() => {
+      expect(api.mobileSyncSetAllowApiKey).toHaveBeenCalledWith(true);
+      expect(apiKeySwitch).toHaveAttribute('aria-checked', 'true');
+    });
+  });
+
+  it('reacts to live status push updates (paired devices, delta/notes receipts), clears stale actionError, and revokes sessions', async () => {
+    const { api, emitStatus } = setupMockApi({
+      mobileSyncRefreshPairing: vi.fn(async () => {
+        throw new Error('ECONNRESET');
+      }),
+    });
+    const deltaAt = '2026-12-28T06:22:00.000Z';
+    const notesAt = '2026-12-28T06:25:00.000Z';
+
+    render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createRunningStatus()}
+      />,
+    );
+
+    expect(screen.queryByTestId('mobile-sync-devices-row')).not.toBeInTheDocument();
+
+    // 先制造一次操作错误，验证实时推送会清除陈旧 actionError
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+
+    emitStatus(
+      createRunningStatus({
+        pairedDevices: [
+          {
+            mobileDeviceId: 'ios-1',
+            mobileDeviceName: 'iPhone 15',
+            pairedAt: deltaAt,
+            lastUsedAt: deltaAt,
+            expiresAt: '2027-01-28T06:22:00.000Z',
+          },
+        ],
+        lastReceipt: {
+          kind: 'delta',
+          mobileDeviceId: 'ios-1',
+          mobileDeviceName: 'iPhone 15',
+          at: deltaAt,
+          appliedCount: 3,
+          pulledCount: 5,
+        },
+      }),
+    );
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('已配对设备（1）')).toBeInTheDocument();
+    expect(screen.getByText('iPhone 15')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-sync-last-receipt')).toHaveTextContent(
+      `最近同步：iPhone 15 · 写入 3 条，拉取 5 条 · ${dayjs(deltaAt).format('HH:mm')}`,
+    );
+
+    emitStatus(
+      createRunningStatus({
+        pairedDevices: [
+          {
+            mobileDeviceId: 'android-1',
+            mobileDeviceName: 'Android',
+            pairedAt: notesAt,
+            lastUsedAt: notesAt,
+            expiresAt: '2027-01-28T06:25:00.000Z',
+          },
+        ],
+        lastReceipt: {
+          kind: 'notes',
+          mobileDeviceId: 'android-1',
+          mobileDeviceName: 'Android',
+          at: notesAt,
+          notesSynced: 2,
+        },
+      }),
+    );
+
+    expect(screen.getByTestId('mobile-sync-last-receipt')).toHaveTextContent(
+      `最近同步：Android · 笔记 2 篇 · ${dayjs(notesAt).format('HH:mm')}`,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '断开设备' }));
+    await waitFor(() => {
+      expect(api.mobileSyncRevokeSessions).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId('mobile-sync-devices-row')).not.toBeInTheDocument();
+  });
+
+  it('shows single locked/expired status readout with dimmed inactive digits and handles running-without-pairing fallback', async () => {
+    const { api } = setupMockApi();
+
+    const lockedStatus = createRunningStatus({
+      pairing: {
+        ...createRunningStatus().pairing!,
+        locked: true,
+        failedAttempts: 5,
+      },
+      error: '当前未连接到可用局域网',
+    });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel search={allSearch} initialStatus={lockedStatus} />,
+    );
+
+    expect(screen.getAllByText('尝试次数过多已锁定')).toHaveLength(1);
+    expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveClass('is-inactive');
+    expect(screen.getByRole('button', { name: '复制配对码' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('当前未连接到可用局域网');
+
+    // 已过期态（单一状态读数 + 置灰配对码）
+    const expiredStatus = createRunningStatus({
+      pairing: {
+        ...createRunningStatus().pairing!,
+        expiresAt: new Date(Date.now() - 5_000).toISOString(),
+      },
+    });
+    rerender(<MobileLanSyncPanel search={allSearch} initialStatus={expiredStatus} />);
+
+    expect(screen.getAllByText('已过期')).toHaveLength(1);
+    expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveClass('is-inactive');
+    expect(screen.getByRole('button', { name: '复制配对码' })).toBeDisabled();
+
+    // 超 287 字节（长中文设备名编码）自动回退到 ECC L 仍可渲染二维码
+    const longPayload = `${PAIR_QR_PAYLOAD}&note=${'a'.repeat(180)}`;
+    expect(new TextEncoder().encode(longPayload).length).toBeGreaterThan(287);
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createRunningStatus({
+          pairing: {
+            ...createRunningStatus().pairing!,
+            qrPayload: longPayload,
+          },
+        })}
+      />,
+    );
+    expect(screen.getByRole('img', { name: '手机同步配对二维码' })).toBeInTheDocument();
+
+    // 运行中但 pairing 为 null 时展示地址与“生成配对码”恢复入口
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createRunningStatus({ pairing: null })}
+      />,
+    );
+    expect(screen.getByTestId('mobile-sync-pairing-empty')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-sync-host-url')).toHaveTextContent('http://192.168.1.24:54321');
+    fireEvent.click(screen.getByRole('button', { name: '生成配对码' }));
+    await waitFor(() => {
+      expect(api.mobileSyncRefreshPairing).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('915 204');
+    });
+  });
+
+  it('integrates with settingsSearch (including wifi without hyphen) under data section', () => {
+    for (const query of ['手机', 'Wi-Fi', 'wifi', '配对码', '二维码', '已配对']) {
+      const state = computeSettingsSearchState(query);
+      expect(state.matchesSection('data')).toBe(true);
+      expect(state.matchesGroup('data-mobile-sync')).toBe(true);
+      expect(state.matchesItem('data-mobile-sync-toggle')).toBe(true);
+    }
+
+    const keySearch = computeSettingsSearchState('AI 密钥 手机');
+    expect(keySearch.matchesGroup('data-mobile-sync')).toBe(true);
+    expect(keySearch.matchesItem('data-mobile-sync-apikey')).toBe(true);
+
+    expect(normalizeUserOptionsTab('data')).toBe('data');
+  });
+});

@@ -61,6 +61,8 @@ import type {
   JournalUpsertPayload,
   JournalWriteOptions,
   MediaGrantsSnapshot,
+  MobileLanSyncStartOptions,
+  MobileLanSyncStatusSnapshot,
   NoteWriteOptions,
   NotesAPI,
   NotesExportElectronAPI,
@@ -766,6 +768,29 @@ const mainElectronAPI: ElectronAPI = {
     const handler = () => listener();
     ipcRenderer.on('external-agent:hub-updated', handler);
     return () => ipcRenderer.removeListener('external-agent:hub-updated', handler);
+  },
+  mobileSyncGetStatus: (): Promise<MobileLanSyncStatusSnapshot> =>
+    ipcRenderer.invoke('mobile-sync:get-status'),
+  mobileSyncStart: (
+    options?: MobileLanSyncStartOptions,
+  ): Promise<MobileLanSyncStatusSnapshot> =>
+    options !== undefined
+      ? ipcRenderer.invoke('mobile-sync:start', options)
+      : ipcRenderer.invoke('mobile-sync:start'),
+  mobileSyncStop: (): Promise<MobileLanSyncStatusSnapshot> =>
+    ipcRenderer.invoke('mobile-sync:stop'),
+  mobileSyncRefreshPairing: (): Promise<MobileLanSyncStatusSnapshot> =>
+    ipcRenderer.invoke('mobile-sync:refresh-pairing'),
+  mobileSyncSetAllowApiKey: (allow: boolean): Promise<MobileLanSyncStatusSnapshot> =>
+    ipcRenderer.invoke('mobile-sync:set-allow-api-key', allow),
+  mobileSyncRevokeSessions: (): Promise<MobileLanSyncStatusSnapshot> =>
+    ipcRenderer.invoke('mobile-sync:revoke-sessions'),
+  mobileSyncSubscribeStatus: (
+    listener: (status: MobileLanSyncStatusSnapshot) => void,
+  ) => {
+    const handler = (_event: unknown, status: MobileLanSyncStatusSnapshot) => listener(status);
+    ipcRenderer.on('mobile-sync:status-changed', handler);
+    return () => ipcRenderer.removeListener('mobile-sync:status-changed', handler);
   },
   // Auto Updater
   focusLockGetSnapshot: (): Promise<FocusLockSnapshot | null> =>

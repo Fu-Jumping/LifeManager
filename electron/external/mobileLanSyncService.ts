@@ -32,9 +32,12 @@ import {
   type MobileLanSyncHealthResponse,
   type MobileLanSyncNotesRequest,
   type MobileLanSyncNotesResponse,
+  type MobileLanSyncPairedDevice,
   type MobileLanSyncPairingSession,
   type MobileLanSyncPairRequest,
   type MobileLanSyncPairResponse,
+  type MobileLanSyncReceipt,
+  type MobileLanSyncStatusSnapshot,
 } from './mobileLanSyncContract';
 
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
@@ -111,6 +114,10 @@ export interface MobileLanSyncNotesStore {
     updatedAt: string,
   ) => Promise<void> | void;
   deleteFile?: (relativePosixPath: string) => Promise<void> | void;
+  renameFile?: (
+    fromRelativePosixPath: string,
+    toRelativePosixPath: string,
+  ) => Promise<void> | void;
   readMeta?: () => Promise<Record<string, LanSyncNoteMetaEntry>> | Record<string, LanSyncNoteMetaEntry>;
   writeMeta?: (merged: Record<string, LanSyncNoteMetaEntry>) => Promise<void> | void;
 }
@@ -123,6 +130,9 @@ export interface MobileLanSyncServiceOptions {
   deviceName: string;
   allowApiKeyTransfer?: boolean;
   getApiKey?: () => Promise<string | null> | string | null;
+  hasDesktopAiApiKey?: () => Promise<boolean> | boolean;
+  onStateChange?: (status: MobileLanSyncStatusSnapshot) => void;
+  withDeltaLock?: <T>(task: () => Promise<T>) => Promise<T>;
   getSnapshot: () => Promise<DBData> | DBData;
   applyMergedSnapshot: (
     snapshot: DBData,
@@ -149,6 +159,8 @@ export interface MobileLanSyncService {
     allowApiKeyTransfer?: boolean;
   }) => MobileLanSyncPairingSession;
   getActivePairingSession: () => MobileLanSyncPairingSession | null;
+  getStatusSnapshot: () => Promise<MobileLanSyncStatusSnapshot>;
+  setAllowApiKeyTransfer: (allow: boolean) => MobileLanSyncPairingSession | null;
   revokeSessions: () => void;
 }
 
@@ -1141,9 +1153,12 @@ export function createMobileLanSyncService(
 
   let server: Server | null = null;
   let activeHostUrl = `http://${host}:${configuredPort}`;
+  let allowApiKeyTransfer = Boolean(options.allowApiKeyTransfer);
   let pairingSession: MobileLanSyncPairingSession | null = null;
+  let lastReceipt: MobileLanSyncReceipt | null = null;
   const bearerSessions = new Map<string, ActiveBearerSession>();
   let syncLockChain: Promise<void> = Promise.resolve();
+  let stateNotifyChain: Promise<void> = Promise.resolve();
 
   const withSyncLock = async <T>(task: () => Promise<T>): Promise<T> => {
     const prev = syncLockChain;
@@ -1165,6 +1180,74 @@ export function createMobileLanSyncService(
         bearerSessions.delete(storedToken);
       }
     }
+  };
+
+  const resolveHasDesktopAiApiKey = async (): Promise<boolean> => {
+    try {
+      if (options.hasDesktopAiApiKey) {
+        return Boolean(await options.hasDesktopAiApiKey());
+      }
+      if (options.getApiKey) {
+        const rawKey = await options.getApiKey();
+        return typeof rawKey === 'string' && rawKey.trim().length > 0;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const getStatusSnapshot = async (): Promise<MobileLanSyncStatusSnapshot> => {
+    const currentMs = nowMs();
+    pruneExpiredBearerSessions(currentMs);
+    const rawAddress = server?.address();
+    const address = rawAddress && typeof rawAddress === 'object' ? rawAddress : null;
+    const running = Boolean(server && address);
+    const snapshotHost = running ? host : null;
+    const snapshotPort = running && address ? address.port : null;
+    const snapshotHostUrl = running ? activeHostUrl : null;
+    const snapshotAllowApiKeyTransfer = allowApiKeyTransfer;
+    const snapshotPairing = pairingSession ? { ...pairingSession } : null;
+    const snapshotLastReceipt = lastReceipt ? { ...lastReceipt } : null;
+    const pairedDevices: MobileLanSyncPairedDevice[] = Array.from(bearerSessions.values())
+      .sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs)
+      .map((session) => ({
+        mobileDeviceId: session.mobileDeviceId,
+        mobileDeviceName: session.mobileDeviceName,
+        pairedAt: session.createdAt,
+        lastUsedAt: new Date(session.lastUsedAtMs).toISOString(),
+        expiresAt: new Date(session.expiresAtMs).toISOString(),
+      }));
+    const hasDesktopAiApiKey = await resolveHasDesktopAiApiKey();
+
+    return {
+      running,
+      host: snapshotHost,
+      port: snapshotPort,
+      hostUrl: snapshotHostUrl,
+      deviceId: options.deviceId,
+      deviceName: options.deviceName,
+      allowApiKeyTransfer: snapshotAllowApiKeyTransfer,
+      hasDesktopAiApiKey,
+      pairing: snapshotPairing,
+      pairedDevices,
+      lastReceipt: snapshotLastReceipt,
+    };
+  };
+
+  const notifyStateChange = (): void => {
+    if (!options.onStateChange) {
+      return;
+    }
+    const snapshotPromise = getStatusSnapshot().catch(() => null);
+    stateNotifyChain = stateNotifyChain
+      .then(async () => {
+        const snapshot = await snapshotPromise;
+        if (snapshot) {
+          options.onStateChange?.(snapshot);
+        }
+      })
+      .catch(() => undefined);
   };
 
   const requireAuthorizedSession = (req: IncomingMessage, res: ServerResponse): ActiveBearerSession | null => {
@@ -1220,7 +1303,11 @@ export function createMobileLanSyncService(
       return;
     }
     if (activeSession.locked || activeSession.failedAttempts >= maxPairingAttempts) {
+      const wasLocked = activeSession.locked;
       activeSession.locked = true;
+      if (!wasLocked) {
+        notifyStateChange();
+      }
       sendJson(res, 429, { ok: false, error: 'PAIRING_LOCKED', message: '错误次数过多，本次配对已锁定' });
       return;
     }
@@ -1230,6 +1317,7 @@ export function createMobileLanSyncService(
       activeSession.failedAttempts += 1;
       if (activeSession.failedAttempts >= maxPairingAttempts) {
         activeSession.locked = true;
+        notifyStateChange();
         sendJson(res, 429, {
           ok: false,
           error: 'PAIRING_LOCKED',
@@ -1238,6 +1326,7 @@ export function createMobileLanSyncService(
         });
         return;
       }
+      notifyStateChange();
       sendJson(res, 401, {
         ok: false,
         error: 'INVALID_PAIRING_CODE',
@@ -1314,15 +1403,24 @@ export function createMobileLanSyncService(
       bearerSessions.delete(oldestToken);
     }
 
+    const pairedAt = nowIso();
     const sessionToken = randomBytes(32).toString('hex');
     bearerSessions.set(sessionToken, {
       token: sessionToken,
       mobileDeviceId,
       mobileDeviceName,
-      createdAt: nowIso(),
+      createdAt: pairedAt,
       lastUsedAtMs: issuedMs,
       expiresAtMs: issuedMs + sessionTtlMs,
     });
+    lastReceipt = {
+      kind: 'pair',
+      mobileDeviceId,
+      mobileDeviceName,
+      at: pairedAt,
+      apiKeyTransferred: Boolean(encryptedApiKeyEnvelope),
+    };
+    notifyStateChange();
 
     const response: MobileLanSyncPairResponse = {
       ok: true,
@@ -1455,74 +1553,115 @@ export function createMobileLanSyncService(
         sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
         return;
       }
-      const currentIso = nowIso();
-      const currentSnapshot = cloneJson(await options.getSnapshot());
-      const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
-      const defaultWaterGoal =
-        currentSnapshot.settings?.diet?.dailyWaterGoal ?? DEFAULT_SETTINGS.diet.dailyWaterGoal;
-      let appliedCount = 0;
-      const changedCollections: string[] = [];
+      const runDeltaCriticalSection = async () => {
+        const currentIso = nowIso();
+        const currentSnapshot = cloneJson(await options.getSnapshot());
+        const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
+        const defaultWaterGoal =
+          currentSnapshot.settings?.diet?.dailyWaterGoal ?? DEFAULT_SETTINGS.diet.dailyWaterGoal;
+        let appliedCount = 0;
+        const changedCollections: string[] = [];
 
-      // 合并 23 个同步数组集合（显式跳过 dailyStats）
-      const incomingCollections = isPlainRecord(clientChanges.collections)
-        ? clientChanges.collections
-        : {};
-      for (const collection of MOBILE_LAN_SYNC_ARRAY_COLLECTIONS) {
-        const incomingItems = incomingCollections[collection];
-        if (!Array.isArray(incomingItems) || incomingItems.length === 0) {
-          continue;
+        // 合并 23 个同步数组集合（显式跳过 dailyStats）
+        const incomingCollections = isPlainRecord(clientChanges.collections)
+          ? clientChanges.collections
+          : {};
+        for (const collection of MOBILE_LAN_SYNC_ARRAY_COLLECTIONS) {
+          const incomingItems = incomingCollections[collection];
+          if (!Array.isArray(incomingItems) || incomingItems.length === 0) {
+            continue;
+          }
+          const localItems = Array.isArray(snapshotRecord[collection])
+            ? (snapshotRecord[collection] as unknown[])
+            : [];
+          const result = mergeArrayCollectionLww(
+            collection,
+            localItems,
+            incomingItems,
+            defaultWaterGoal,
+          );
+          if (result.appliedCount > 0) {
+            snapshotRecord[collection] = result.merged;
+            appliedCount += result.appliedCount;
+            changedCollections.push(collection);
+          }
         }
-        const localItems = Array.isArray(snapshotRecord[collection])
-          ? (snapshotRecord[collection] as unknown[])
-          : [];
-        const result = mergeArrayCollectionLww(
-          collection,
-          localItems,
-          incomingItems,
-          defaultWaterGoal,
+
+        // 合并 journals
+        let changedJournalDates: string[] = [];
+        if (isPlainRecord(clientChanges.journals)) {
+          const journalResult = mergeJournalsLww(
+            currentSnapshot.journals ?? {},
+            clientChanges.journals as Record<string, DailyJournal>,
+          );
+          if (journalResult.changedDates.length > 0) {
+            currentSnapshot.journals = journalResult.merged;
+            changedJournalDates = journalResult.changedDates;
+            appliedCount += journalResult.changedDates.length;
+            changedCollections.push('journals');
+          }
+        }
+
+        // 仅合并 UserSettings 安全字段，严格保护桌面端 DeviceSettings
+        if (isPlainRecord(clientChanges.settings)) {
+          const baseSettings: AppSettings = currentSnapshot.settings ?? DEFAULT_SETTINGS;
+          const mergedSettings = mergeSafeUserSettings(
+            baseSettings,
+            clientChanges.settings as AppSettings | LanSyncSettingsPayload,
+          );
+          if (JSON.stringify(mergedSettings) !== JSON.stringify(currentSnapshot.settings)) {
+            currentSnapshot.settings = mergedSettings;
+            appliedCount += 1;
+            changedCollections.push('settings');
+          }
+        }
+
+        if (changedCollections.length > 0) {
+          await options.applyMergedSnapshot(currentSnapshot, {
+            changedCollections,
+            journalsChanged: changedJournalDates.length > 0,
+          });
+        }
+
+        // 合并 6 张 AI v2 表（遵守 user_locked / user_edited 保护）
+        let currentAiV2: LanSyncAiV2Payload | null = options.getAiV2Snapshot
+          ? cloneJson(await options.getAiV2Snapshot())
+          : null;
+        if (currentAiV2 && isPlainRecord(clientChanges.aiV2)) {
+          const aiResult = mergeAiV2Lww(currentAiV2, clientChanges.aiV2 as LanSyncAiV2Payload);
+          if (aiResult.appliedCount > 0) {
+            currentAiV2 = aiResult.merged;
+            appliedCount += aiResult.appliedCount;
+            await options.applyAiV2Snapshot?.(currentAiV2);
+          }
+        }
+
+        const { payload: serverChanges, pulledCount } = filterSinceCursor(
+          currentSnapshot,
+          currentAiV2,
+          body.sinceCursor,
         );
-        if (result.appliedCount > 0) {
-          snapshotRecord[collection] = result.merged;
-          appliedCount += result.appliedCount;
-          changedCollections.push(collection);
-        }
-      }
 
-      // 合并 journals
-      let changedJournalDates: string[] = [];
-      if (isPlainRecord(clientChanges.journals)) {
-        const journalResult = mergeJournalsLww(
-          currentSnapshot.journals ?? {},
-          clientChanges.journals as Record<string, DailyJournal>,
-        );
-        if (journalResult.changedDates.length > 0) {
-          currentSnapshot.journals = journalResult.merged;
-          changedJournalDates = journalResult.changedDates;
-          appliedCount += journalResult.changedDates.length;
-          changedCollections.push('journals');
-        }
-      }
+        const response: MobileLanSyncDeltaResponse = {
+          ok: true,
+          serverCursor: currentIso,
+          serverChanges,
+          appliedCount,
+          pulledCount,
+        };
 
-      // 仅合并 UserSettings 安全字段，严格保护桌面端 DeviceSettings
-      if (isPlainRecord(clientChanges.settings)) {
-        const baseSettings: AppSettings = currentSnapshot.settings ?? DEFAULT_SETTINGS;
-        const mergedSettings = mergeSafeUserSettings(
-          baseSettings,
-          clientChanges.settings as AppSettings | LanSyncSettingsPayload,
-        );
-        if (JSON.stringify(mergedSettings) !== JSON.stringify(currentSnapshot.settings)) {
-          currentSnapshot.settings = mergedSettings;
-          appliedCount += 1;
-          changedCollections.push('settings');
-        }
-      }
+        return {
+          changedJournalDates,
+          appliedCount,
+          pulledCount,
+          response,
+        };
+      };
 
-      if (changedCollections.length > 0) {
-        await options.applyMergedSnapshot(currentSnapshot, {
-          changedCollections,
-          journalsChanged: changedJournalDates.length > 0,
-        });
-      }
+      const { changedJournalDates, appliedCount, pulledCount, response } = options.withDeltaLock
+        ? await options.withDeltaLock(runDeltaCriticalSection)
+        : await runDeltaCriticalSection();
+
       if (changedJournalDates.length > 0 && options.onJournalsChanged) {
         try {
           await options.onJournalsChanged(changedJournalDates);
@@ -1530,33 +1669,15 @@ export function createMobileLanSyncService(
           console.warn('[mobileLanSyncService] onJournalsChanged callback failed:', err);
         }
       }
-
-      // 合并 6 张 AI v2 表（遵守 user_locked / user_edited 保护）
-      let currentAiV2: LanSyncAiV2Payload | null = options.getAiV2Snapshot
-        ? cloneJson(await options.getAiV2Snapshot())
-        : null;
-      if (currentAiV2 && isPlainRecord(clientChanges.aiV2)) {
-        const aiResult = mergeAiV2Lww(currentAiV2, clientChanges.aiV2 as LanSyncAiV2Payload);
-        if (aiResult.appliedCount > 0) {
-          currentAiV2 = aiResult.merged;
-          appliedCount += aiResult.appliedCount;
-          await options.applyAiV2Snapshot?.(currentAiV2);
-        }
-      }
-
-      const { payload: serverChanges, pulledCount } = filterSinceCursor(
-        currentSnapshot,
-        currentAiV2,
-        body.sinceCursor,
-      );
-
-      const response: MobileLanSyncDeltaResponse = {
-        ok: true,
-        serverCursor: currentIso,
-        serverChanges,
+      lastReceipt = {
+        kind: 'delta',
+        mobileDeviceId: session.mobileDeviceId,
+        mobileDeviceName: session.mobileDeviceName,
+        at: nowIso(),
         appliedCount,
         pulledCount,
       };
+      notifyStateChange();
       sendJson(res, 200, response);
     });
   };
@@ -1567,12 +1688,21 @@ export function createMobileLanSyncService(
       return;
     }
     if (!options.notesStore) {
-      sendJson(res, 200, {
+      const response: MobileLanSyncNotesResponse = {
         ok: true,
         pullFiles: [],
         mergedMeta: {},
         notesSynced: 0,
-      } satisfies MobileLanSyncNotesResponse);
+      };
+      lastReceipt = {
+        kind: 'notes',
+        mobileDeviceId: session.mobileDeviceId,
+        mobileDeviceName: session.mobileDeviceName,
+        at: nowIso(),
+        notesSynced: response.notesSynced,
+      };
+      notifyStateChange();
+      sendJson(res, 200, response);
       return;
     }
     const notesStore = options.notesStore;
@@ -1905,9 +2035,27 @@ export function createMobileLanSyncService(
           localSha !== pushFile.sha256.toLowerCase()
           && (basedOnServer || compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0)
         ) {
-          await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
-          if (storePath !== pushFile.path && notesStore.deleteFile) {
-            await notesStore.deleteFile(storePath);
+          if (storePath !== pushFile.path) {
+            if (notesStore.renameFile) {
+              await notesStore.renameFile(storePath, pushFile.path);
+              await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+            } else if (notesStore.deleteFile) {
+              await notesStore.deleteFile(storePath);
+              try {
+                await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+              } catch (err) {
+                try {
+                  await notesStore.writeFile(storePath, local.content, local.updatedAt);
+                } catch {
+                  // 忽略回滚写入失败，保留原始异常
+                }
+                throw err;
+              }
+            } else {
+              await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+            }
+          } else {
+            await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
           }
           rawPathByNormalized.set(pushFile.path, pushFile.path);
           notesSynced += 1;
@@ -2006,6 +2154,14 @@ export function createMobileLanSyncService(
         notesSynced: notesSynced + pullFiles.length,
         serverPaths,
       };
+      lastReceipt = {
+        kind: 'notes',
+        mobileDeviceId: session.mobileDeviceId,
+        mobileDeviceName: session.mobileDeviceName,
+        at: nowIso(),
+        notesSynced: response.notesSynced,
+      };
+      notifyStateChange();
       sendJson(res, 200, response);
     });
   };
@@ -2102,13 +2258,18 @@ export function createMobileLanSyncService(
       instance.requestTimeout = SERVER_REQUEST_TIMEOUT_MS;
       server = instance;
 
-      await new Promise<void>((resolve, reject) => {
-        instance.once('error', reject);
-        instance.listen(configuredPort, host, () => {
-          instance.removeListener('error', reject);
-          resolve();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          instance.once('error', reject);
+          instance.listen(configuredPort, host, () => {
+            instance.removeListener('error', reject);
+            resolve();
+          });
         });
-      });
+      } catch (err) {
+        server = null;
+        throw err;
+      }
 
       const address = instance.address() as AddressInfo;
       const advertisedHost =
@@ -2119,22 +2280,36 @@ export function createMobileLanSyncService(
           ? `[${advertisedHost}]`
           : advertisedHost;
       activeHostUrl = `http://${formattedHost}:${address.port}`;
+      notifyStateChange();
       return { host, port: address.port, hostUrl: activeHostUrl };
     },
 
     async stop() {
       const instance = server;
       server = null;
+      const hadPairing = pairingSession !== null;
+      pairingSession = null;
       if (!instance) {
+        if (hadPairing) {
+          notifyStateChange();
+        }
         return;
       }
-      instance.closeIdleConnections?.();
+      if (typeof instance.closeAllConnections === 'function') {
+        instance.closeAllConnections();
+      } else {
+        instance.closeIdleConnections?.();
+      }
       await new Promise<void>((resolve, reject) => {
         instance.close((err) => {
-          if (err) reject(err);
-          else resolve();
+          if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
+            reject(err);
+          } else {
+            resolve();
+          }
         });
       });
+      notifyStateChange();
     },
 
     createPairingSession(createOptions) {
@@ -2145,6 +2320,9 @@ export function createMobileLanSyncService(
           : String(randomInt(0, 1_000_000)).padStart(6, '0');
       if (!isValidPairingCode(pairingCode)) {
         throw new Error('配对码必须为 6 位数字');
+      }
+      if (createOptions?.allowApiKeyTransfer !== undefined) {
+        allowApiKeyTransfer = Boolean(createOptions.allowApiKeyTransfer);
       }
       const createdMs = nowMs();
       const createdAt = new Date(createdMs).toISOString();
@@ -2164,12 +2342,12 @@ export function createMobileLanSyncService(
         deviceName: options.deviceName,
         createdAt,
         expiresAt,
-        allowApiKeyTransfer:
-          createOptions?.allowApiKeyTransfer ?? Boolean(options.allowApiKeyTransfer),
+        allowApiKeyTransfer,
         apiKeyTransferred: false,
         failedAttempts: 0,
         locked: false,
       };
+      notifyStateChange();
       return { ...pairingSession };
     },
 
@@ -2177,9 +2355,21 @@ export function createMobileLanSyncService(
       return pairingSession ? { ...pairingSession } : null;
     },
 
+    getStatusSnapshot,
+
+    setAllowApiKeyTransfer(allow) {
+      allowApiKeyTransfer = Boolean(allow);
+      if (pairingSession) {
+        pairingSession.allowApiKeyTransfer = allowApiKeyTransfer;
+      }
+      notifyStateChange();
+      return pairingSession ? { ...pairingSession } : null;
+    },
+
     revokeSessions() {
       bearerSessions.clear();
       pairingSession = null;
+      notifyStateChange();
     },
   };
 }

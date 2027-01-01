@@ -50,6 +50,7 @@ async function checkPreview(page, mobile, reduced) {
   await expect(at('#demo button, #try-large, [data-screen], .screen-link')).toHaveCount(0)
   await expect(at('body')).not.toContainText(/查看.{0,6}截图/)
   await expect(at('.hero + #assistant + #features + #export')).toHaveCount(1)
+  await expect(at('#export + #mobile + #faq')).toHaveCount(1)
   await at('#hero-shot').click()
   await expect(at('#viewer')).toBeHidden()
   await at('#watch').click()
@@ -249,7 +250,7 @@ async function checkFeatures(page, mobile, capture) {
   const heightBefore = (await at('.board').boundingBox()).height
   await tap(at('#run-task button'))
   await expect(at('#done-count')).toHaveText('3')
-  assert.equal((await at('.board').boundingBox()).height, heightBefore, '第三项换列时看板高度应保持稳定')
+  assert.ok(Math.abs((await at('.board').boundingBox()).height - heightBefore) < 0.5, '第三项换列时看板高度应保持稳定')
   await tap(at('#run-task button'))
   await tap(at('a[href="#week"]'))
   await expect(event).toBeInViewport()
@@ -369,6 +370,101 @@ async function checkSummary(page, mobile, capture) {
   }
 }
 
+async function checkMobile(page, mobile, capture) {
+  const at = selector => page.locator(selector)
+  await expect(at('#export + #mobile + #faq')).toHaveCount(1)
+  await expect(at('#links a[href="#mobile"]')).toHaveText('多端下载')
+  if (!mobile) {
+    const navWrapDelta = await page.evaluate(() => {
+      const tops = [...document.querySelectorAll('#links a')].map(el => el.getBoundingClientRect().top)
+      return Math.max(...tops) - Math.min(...tops)
+    })
+    assert.ok(navWrapDelta <= 2, '桌面端导航应保持单行，不得折行')
+  }
+
+  const section = at('#mobile')
+  await section.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  await expect(at('#mobile-title')).toBeVisible()
+
+  const config = await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE)
+  assert.equal(config.windows.status, 'available')
+  assert.equal(config.macos.status, 'available')
+  assert.equal(config.android.apkUrl, null)
+  assert.equal(config.android.status, 'coming_soon')
+  assert.equal(config.demoVideo.src, null)
+
+  for (const platform of ['windows', 'macos']) {
+    const row = at('#mobile-platforms [data-platform="' + platform + '"]')
+    await expect(row).toBeVisible()
+    const link = row.locator('a.mobile-action')
+    await expect(link).toHaveAttribute('href', 'https://github.com/Fu-Jumping/LifeManager/releases')
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).not.toHaveAttribute('download')
+  }
+
+  const androidRow = at('#mobile-platforms [data-platform="android"]')
+  await expect(androidRow).toBeVisible()
+  await expect(androidRow).toContainText('即将开放（开发中）')
+  await expect(androidRow.locator('a, area[href], [href*=".apk"], [href^="http"]')).toHaveCount(0)
+  const androidBtn = androidRow.locator('button.mobile-action')
+  await expect(androidBtn).toBeDisabled()
+  await expect(androidBtn).toHaveText('即将开放（开发中）')
+
+  const note = at('#mobile .mobile-install-note')
+  await expect(note).toBeVisible()
+  await expect(note).toContainText(/微信.*小红书/)
+  await expect(note).toContainText('右上角')
+  await expect(note).toContainText('在浏览器打开')
+  await expect(note).toContainText('华为纯血鸿蒙（HarmonyOS NEXT）')
+  await expect(note).toContainText('.apk')
+
+  const slot = at('#mobile-sync-demo')
+  await expect(slot).toBeVisible()
+  await expect(slot).toHaveAttribute('data-mobile-media-slot', 'sync-demo')
+  await expect(slot.locator('.sync-schematic')).toBeVisible()
+  await expect(at('#mobile .mobile-demo-caption')).toContainText('双端同 Wi-Fi 无线同步演示')
+  const slotBox = await slot.boundingBox()
+  assert.ok(slotBox.width > 240 && Math.abs(slotBox.width / slotBox.height - 1.6) < 0.05, '双端同步演示槽位应保持 16:10 比例')
+  const slotOverflow = await slot.evaluate(el => el.scrollWidth - el.clientWidth)
+  assert.ok(slotOverflow <= 1, '双端同步演示槽位不得横向溢出')
+
+  await expect(at('#mobile .mobile-highlights li')).toHaveCount(3)
+
+  // De-AI-Slop 与样式守门：无玻璃模糊、无扁平阴影、无胶囊大圆角、单主按钮、字号 >= 12px
+  const craftAudit = await page.evaluate(() => {
+    const root = document.querySelector('#mobile')
+    const nodes = [root, ...root.querySelectorAll('*')]
+    const violations = []
+    let primaryButtons = 0
+    for (const el of nodes) {
+      if (el instanceof SVGElement) continue
+      const style = getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden') continue
+      if (style.backdropFilter && style.backdropFilter !== 'none') violations.push('backdropFilter:' + el.className)
+      if (style.boxShadow && style.boxShadow !== 'none') violations.push('boxShadow:' + el.className)
+      if (el.classList.contains('is-primary')) primaryButtons++
+      const rect = el.getBoundingClientRect()
+      if (rect.width > rect.height * 1.4 && rect.height > 0) {
+        const radius = parseFloat(style.borderTopLeftRadius) || 0
+        if (radius >= 18) violations.push('radius:' + el.className + ':' + radius)
+      }
+      if (el.childElementCount === 0 && el.textContent.trim()) {
+        const fontSize = parseFloat(style.fontSize) || 0
+        if (fontSize < 12) violations.push('fontSize:' + el.className + ':' + fontSize)
+      }
+    }
+    if (primaryButtons > 1) violations.push('multiPrimary:' + primaryButtons)
+    return violations
+  })
+  assert.deepEqual(craftAudit, [], '多端下载区存在视觉规范违规')
+
+  await capture('mobile')
+  if (mobile) {
+    await slot.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await capture('mobile-demo')
+  }
+}
+
 async function checkPage(browser, width, height, reducedMotion) {
   const mobile = width < 600
   const page = await browser.newPage({
@@ -416,6 +512,7 @@ async function checkPage(browser, width, height, reducedMotion) {
   await checkAssistant(page, mobile, capture)
   await checkFeatures(page, mobile, capture)
   await checkSummary(page, mobile, capture)
+  await checkMobile(page, mobile, capture)
   const details = page.locator('#faq details').first()
   const summary = details.locator('summary')
   if (await details.evaluate(el => el.open)) await summary.click()

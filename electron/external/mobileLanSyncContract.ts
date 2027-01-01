@@ -17,6 +17,54 @@ export const MOBILE_LAN_SYNC_ENDPOINTS = {
   notesSync: '/api/mobile-sync/notes/sync',
 } as const;
 
+export const MOBILE_LAN_SYNC_IPC_CHANNELS = {
+  getStatus: 'mobile-sync:get-status',
+  start: 'mobile-sync:start',
+  stop: 'mobile-sync:stop',
+  refreshPairing: 'mobile-sync:refresh-pairing',
+  setAllowApiKey: 'mobile-sync:set-allow-api-key',
+  revokeSessions: 'mobile-sync:revoke-sessions',
+  statusChanged: 'mobile-sync:status-changed',
+} as const;
+
+export interface MobileLanSyncPairedDevice {
+  mobileDeviceId: string;
+  mobileDeviceName: string;
+  pairedAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+}
+
+export interface MobileLanSyncReceipt {
+  kind: 'pair' | 'delta' | 'notes';
+  mobileDeviceId: string;
+  mobileDeviceName: string;
+  at: string;
+  appliedCount?: number;
+  pulledCount?: number;
+  notesSynced?: number;
+  apiKeyTransferred?: boolean;
+}
+
+export interface MobileLanSyncStatusSnapshot {
+  running: boolean;
+  host: string | null;
+  port: number | null;
+  hostUrl: string | null;
+  deviceId: string;
+  deviceName: string;
+  allowApiKeyTransfer: boolean;
+  hasDesktopAiApiKey: boolean;
+  pairing: MobileLanSyncPairingSession | null;
+  pairedDevices: MobileLanSyncPairedDevice[];
+  lastReceipt: MobileLanSyncReceipt | null;
+  error?: string | null;
+}
+
+export interface MobileLanSyncStartOptions {
+  allowApiKeyTransfer?: boolean;
+}
+
 export const MOBILE_LAN_SYNC_EXCLUDED_COLLECTIONS = ['dailyStats'] as const;
 
 export type LanSyncArrayCollectionKey = Exclude<ArrayCollection, 'dailyStats'>;

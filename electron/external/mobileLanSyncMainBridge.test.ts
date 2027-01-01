@@ -1,0 +1,1132 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings';
+import type { DBData } from '../../src/types';
+import { ensureSchema } from '../storage/schema';
+import { buildFtsMatchQuery } from '../storage/zhSegmenter';
+import {
+  MOBILE_LAN_SYNC_ENDPOINTS,
+  MOBILE_LAN_SYNC_IPC_CHANNELS,
+  decryptApiKeyEnvelope,
+  type LanSyncAiV2Payload,
+  type MobileLanSyncDeltaResponse,
+  type MobileLanSyncNotesResponse,
+  type MobileLanSyncPairResponse,
+  type MobileLanSyncStatusSnapshot,
+} from './mobileLanSyncContract';
+import {
+  createDesktopAiV2SyncAdapter,
+  createDesktopLanNotesStore,
+  createMobileLanSyncMainController,
+} from './mobileLanSyncMainBridge';
+
+const sha256 = (text: string): string =>
+  createHash('sha256').update(text, 'utf8').digest('hex');
+
+const createEmptyDBData = (): DBData => ({
+  tasks: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  aiChatSessions: [],
+  aiChatMessages: [],
+  aiActionProposals: [],
+  aiActionExecutions: [],
+  aiAssistantProfiles: [],
+  aiExternalToolConfigs: [],
+  reflectionLetters: [],
+  settings: structuredClone(DEFAULT_SETTINGS),
+});
+
+describe('mobileLanSyncMainBridge', () => {
+  const tempDirs: string[] = [];
+  const openDbs: Database.Database[] = [];
+  const activeCleanups: Array<() => Promise<void>> = [];
+
+  const makeTempDir = async (prefix: string): Promise<string> => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  };
+
+  const makeMemoryDb = (): Database.Database => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    ensureSchema(db);
+    openDbs.push(db);
+    return db;
+  };
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    while (activeCleanups.length > 0) {
+      const cleanup = activeCleanups.pop()!;
+      await cleanup().catch(() => undefined);
+    }
+    while (openDbs.length > 0) {
+      const db = openDbs.pop()!;
+      if (db.open) {
+        db.close();
+      }
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!;
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  describe('createDesktopLanNotesStore', () => {
+    it('supports list/read/write/delete/meta and skips internal/hidden/oversized/non-md entries', async () => {
+      const root = await makeTempDir('lm-lan-notes-');
+      const onNotesMutated = vi.fn();
+      const store = createDesktopLanNotesStore({
+        getNotesRoot: () => root,
+        onNotesMutated,
+      });
+
+      const targetTime = '2026-12-30T10:15:00.000Z';
+      await store.writeFile('projects/plan.md', '# 计划\n正文内容', targetTime);
+      await store.writeFile('daily.md', '# 日常', targetTime);
+
+      // Seed excluded directories/files directly on disk
+      await fs.mkdir(path.join(root, '.git'), { recursive: true });
+      await fs.writeFile(path.join(root, '.git', 'HEAD.md'), 'hidden', 'utf8');
+      await fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+      await fs.writeFile(path.join(root, 'node_modules', 'pkg', 'README.md'), 'pkg', 'utf8');
+      await fs.mkdir(path.join(root, '.conflicts'), { recursive: true });
+      await fs.writeFile(path.join(root, '.conflicts', 'bak.md'), 'bak', 'utf8');
+      await fs.writeFile(path.join(root, '.hidden.md'), 'secret', 'utf8');
+      await fs.writeFile(path.join(root, 'image.png'), 'not-markdown', 'utf8');
+      await fs.writeFile(path.join(root, 'huge.md'), 'a'.repeat(5 * 1024 * 1024 + 10), 'utf8');
+
+      const listed = await store.listFiles();
+      expect(listed.map((f) => f.path)).toEqual(['daily.md', 'projects/plan.md']);
+
+      const readHit = await store.readFile('projects/plan.md');
+      expect(readHit?.content).toBe('# 计划\n正文内容');
+      expect(Date.parse(readHit?.updatedAt ?? '')).toBeGreaterThan(0);
+
+      expect(await store.readFile('missing.md')).toBeNull();
+
+      // Metadata read/write round-trip
+      await store.writeMeta?.({
+        'projects/plan.md': { tags: ['规划', '重点'], starred: true },
+        'daily.md': { tags: ['日常'], starred: false },
+      });
+      const metaAfterWrite = await store.readMeta?.();
+      expect(metaAfterWrite).toEqual({
+        'projects/plan.md': { tags: ['规划', '重点'], starred: true },
+        'daily.md': { tags: ['日常'] },
+      });
+
+      // Deleting a note removes both file and its metadata entry
+      await store.deleteFile?.('daily.md');
+      expect(await store.readFile('daily.md')).toBeNull();
+      expect(await store.readMeta?.()).toEqual({
+        'projects/plan.md': { tags: ['规划', '重点'], starred: true },
+      });
+
+      // Deleting missing file is a clean no-op
+      await expect(store.deleteFile?.('never-existed.md')).resolves.toBeUndefined();
+      expect(onNotesMutated).toHaveBeenCalled();
+    });
+
+    it('performs two-hop atomic renameFile for NFD->NFC, distinct target overwrite, and rollback on failure', async () => {
+      const root = await makeTempDir('lm-lan-rename-');
+      const onNotesMutated = vi.fn();
+      const store = createDesktopLanNotesStore({
+        getNotesRoot: () => root,
+        onNotesMutated,
+      });
+
+      // 1. NFD -> NFC atomic two-hop rename
+      const nfdName = 'cafe\u0301.md';
+      const nfcName = 'caf\u00e9.md';
+      await fs.writeFile(path.join(root, nfdName), '# 旧咖啡笔记', 'utf8');
+      await store.writeMeta?.({
+        [nfcName]: { tags: ['咖啡'], starred: true },
+      });
+
+      await store.renameFile?.(nfdName, nfcName);
+
+      const entriesAfterNfc = await fs.readdir(root);
+      expect(entriesAfterNfc).toContain(nfcName);
+      if (process.platform !== 'darwin') {
+        expect(entriesAfterNfc).not.toContain(nfdName);
+      }
+      const nfcRead = await store.readFile(nfcName);
+      expect(nfcRead?.content).toBe('# 旧咖啡笔记');
+
+      // 2. Distinct-inode overwrite
+      await store.writeFile('src.md', 'source content', '2026-12-30T10:00:00.000Z');
+      await store.writeFile('dst.md', 'old destination', '2026-12-30T09:00:00.000Z');
+      await store.renameFile?.('src.md', 'dst.md');
+      expect(await store.readFile('src.md')).toBeNull();
+      expect((await store.readFile('dst.md'))?.content).toBe('source content');
+
+      // 3. Rollback absTemp -> absFrom if hop 2 fails
+      await store.writeFile('keep.md', 'precious content', '2026-12-30T11:00:00.000Z');
+      const realRename = fs.rename.bind(fs);
+      let callCount = 0;
+      const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (oldPath, newPath) => {
+        callCount += 1;
+        if (callCount === 2) {
+          const err = new Error('simulated second hop failure') as NodeJS.ErrnoException;
+          err.code = 'EXDEV';
+          throw err;
+        }
+        return realRename(oldPath, newPath);
+      });
+
+      await expect(store.renameFile?.('keep.md', 'broken.md')).rejects.toThrow(
+        /simulated second hop failure/,
+      );
+      renameSpy.mockRestore();
+
+      // Original file must still be intact and no temp files left behind
+      expect((await store.readFile('keep.md'))?.content).toBe('precious content');
+      const leftover = (await fs.readdir(root)).filter((name) => name.startsWith('.lm-rename-'));
+      expect(leftover).toEqual([]);
+      expect(onNotesMutated).toHaveBeenCalled();
+    });
+
+    it('rejects path traversal, restricted segments, and symlink traversal attacks', async () => {
+      const root = await makeTempDir('lm-lan-sec-root-');
+      const outsideDir = await makeTempDir('lm-lan-sec-outside-');
+      await fs.writeFile(path.join(outsideDir, 'secret.md'), 'top secret', 'utf8');
+
+      const store = createDesktopLanNotesStore({
+        getNotesRoot: () => root,
+      });
+
+      await expect(store.readFile('../secret.md')).rejects.toThrow();
+      await expect(store.writeFile('/etc/passwd.md', 'x', '2026-12-30T00:00:00.000Z')).rejects.toThrow();
+      await expect(store.readFile('.lifemanager/note-meta.json')).rejects.toThrow();
+      await expect(store.writeFile('node_modules/evil.md', 'x', '2026-12-30T00:00:00.000Z')).rejects.toThrow();
+      await expect(store.deleteFile!('.git/config.md')).rejects.toThrow();
+
+      // Create directory symlink (junction on Windows works without elevated privileges)
+      const linkDir = path.join(root, 'escaped-link');
+      await fs.symlink(
+        outsideDir,
+        linkDir,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+
+      // listFiles must not descend into symlinked directories
+      expect(await store.listFiles()).toEqual([]);
+
+      // Direct read/write/delete/rename through symlink must be rejected
+      await expect(store.readFile('escaped-link/secret.md')).rejects.toThrow(/符号链接|outside/);
+      await expect(
+        store.writeFile('escaped-link/pwn.md', 'hack', '2026-12-30T00:00:00.000Z'),
+      ).rejects.toThrow(/符号链接|outside/);
+      await expect(store.deleteFile!('escaped-link/secret.md')).rejects.toThrow(/符号链接|outside/);
+      await store.writeFile('legit.md', 'ok', '2026-12-30T00:00:00.000Z');
+      await expect(store.renameFile?.('legit.md', 'escaped-link/moved.md')).rejects.toThrow(
+        /符号链接|outside/,
+      );
+    });
+  });
+
+  describe('createDesktopAiV2SyncAdapter', () => {
+    it('round-trips all 6 AI v2 SQLite tables, resolves superseded_by FKs, deduplicates logs, and rebuilds memory_items_fts', () => {
+      const db = makeMemoryDb();
+      const onAiMemoryChanged = vi.fn();
+      const adapter = createDesktopAiV2SyncAdapter({
+        getSqliteDatabase: () => db,
+        onAiMemoryChanged,
+      });
+
+      const payload: LanSyncAiV2Payload = {
+        userProfileFields: [
+          {
+            fieldKey: 'sleep_goal',
+            category: 'wellness',
+            label: '理想睡眠时长',
+            valueText: '每晚保证 7.5 小时睡眠',
+            authority: 'user_locked',
+            confidence: 0.95,
+            evidenceCount: 3,
+            evidenceRefs: [{ sourceType: 'journal', sourceId: '2026-12-28', date: '2026-12-28' }],
+            privacyLevel: 'standard',
+            updatedBy: 'user',
+            createdAt: '2026-12-20T08:00:00.000Z',
+            updatedAt: '2026-12-29T09:00:00.000Z',
+          },
+        ],
+        profileRevisionProposals: [
+          {
+            id: 'prop-1',
+            fieldKey: 'study_focus',
+            currentValue: '上午高效',
+            proposedValue: '早晨图书馆复习效率最高',
+            rationale: '连续三天回顾记录提及图书馆专注体验最佳',
+            evidenceRefs: [{ sourceType: 'journal', sourceId: '2026-12-29' }],
+            confidence: 0.85,
+            status: 'pending',
+            cooldownUntil: null,
+            createdAt: '2026-12-29T10:00:00.000Z',
+            resolvedAt: null,
+          },
+        ],
+        // Put invalidated item referencing supersededBy='mem-new' BEFORE 'mem-new' to verify two-pass FK resolution
+        memoryItems: [
+          {
+            id: 'mem-old',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: '旧复习习惯',
+            content: '之前习惯在宿舍复习高数',
+            segmentedText: '',
+            tags: ['高数', '旧习惯'],
+            validFrom: '2026-12-01',
+            validTo: null,
+            createdAt: '2026-12-01T08:00:00.000Z',
+            invalidAt: '2026-12-29T10:00:00.000Z',
+            supersededBy: 'mem-new',
+            status: 'invalidated',
+            importance: 6,
+            confidence: 0.75,
+            evidenceCount: 2,
+            lastAccessedAt: null,
+            lastConfirmedAt: '2026-12-15T08:00:00.000Z',
+            pinned: false,
+            authority: 'ai_inferred',
+            privacyLevel: 'standard',
+            deletedAt: null,
+            provenance: [],
+          },
+          {
+            id: 'mem-new',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: '图书馆专注偏好',
+            content: '早晨在图书馆三楼复习高等数学效率明显更高',
+            segmentedText: '',
+            tags: ['图书馆', '高数'],
+            validFrom: '2026-12-29',
+            validTo: null,
+            createdAt: '2026-12-29T10:00:00.000Z',
+            invalidAt: null,
+            supersededBy: null,
+            status: 'active',
+            importance: 8,
+            confidence: 0.9,
+            evidenceCount: 4,
+            lastAccessedAt: '2026-12-30T08:00:00.000Z',
+            lastConfirmedAt: '2026-12-30T08:00:00.000Z',
+            pinned: true,
+            authority: 'user_explicit',
+            privacyLevel: 'standard',
+            deletedAt: null,
+            provenance: [],
+          },
+          {
+            id: 'mem-deleted',
+            memoryType: 'episodic',
+            domain: 'general',
+            title: '已遗忘记忆',
+            content: '这条软删除记忆不应出现在 FTS 索引里',
+            segmentedText: '',
+            tags: ['临时'],
+            validFrom: '2026-12-25',
+            validTo: null,
+            createdAt: '2026-12-25T08:00:00.000Z',
+            invalidAt: null,
+            supersededBy: null,
+            status: 'active',
+            importance: 3,
+            confidence: 0.6,
+            evidenceCount: 1,
+            lastAccessedAt: null,
+            lastConfirmedAt: '2026-12-25T08:00:00.000Z',
+            pinned: false,
+            authority: 'ai_inferred',
+            privacyLevel: 'standard',
+            deletedAt: '2026-12-30T09:00:00.000Z',
+            provenance: [],
+          },
+        ],
+        memoryProvenance: [
+          {
+            memoryId: 'mem-new',
+            sourceType: 'journal',
+            sourceId: '2026-12-29',
+            sourceDate: '2026-12-29',
+            sourceExcerpt: '早上在图书馆三楼刷完两章高数题',
+            createdAt: '2026-12-29T21:00:00.000Z',
+          },
+        ],
+        memoryAuditLog: [
+          {
+            targetTable: 'memory_items',
+            targetId: 'mem-new',
+            action: 'create',
+            actor: 'user',
+            beforeJson: null,
+            afterJson: '{"id":"mem-new"}',
+            reason: 'sync-test',
+            createdAt: '2026-12-29T21:00:00.000Z',
+          },
+        ],
+        agentPendingRuns: [
+          {
+            runId: 'run-sync-1',
+            sessionId: 'sess-1',
+            assistantMessageId: 'msg-1',
+            stateJson: '{"step":2}',
+            expectedVersions: [{ collection: 'tasks', entityId: 't1', updatedAt: '2026-12-30T00:00:00.000Z' }],
+            idempotencyKey: 'idem-1',
+            status: 'awaiting_approval',
+            expiresAt: '2026-12-31T00:00:00.000Z',
+            createdAt: '2026-12-30T08:00:00.000Z',
+            updatedAt: '2026-12-30T08:05:00.000Z',
+          },
+        ],
+      };
+
+      adapter.applyAiV2Snapshot(payload);
+      // Re-apply to confirm idempotent deduplication of provenance & audit log
+      adapter.applyAiV2Snapshot(payload);
+
+      expect(onAiMemoryChanged).toHaveBeenCalledTimes(2);
+
+      const snapshot = adapter.getAiV2Snapshot();
+      expect(snapshot.userProfileFields).toHaveLength(1);
+      expect(snapshot.userProfileFields?.[0]?.fieldKey).toBe('sleep_goal');
+      expect(snapshot.userProfileFields?.[0]?.authority).toBe('user_locked');
+
+      expect(snapshot.profileRevisionProposals).toHaveLength(1);
+      expect(snapshot.profileRevisionProposals?.[0]?.id).toBe('prop-1');
+
+      expect(snapshot.memoryItems).toHaveLength(3);
+      const oldMem = snapshot.memoryItems?.find((m) => m.id === 'mem-old');
+      const newMem = snapshot.memoryItems?.find((m) => m.id === 'mem-new');
+      expect(oldMem?.supersededBy).toBe('mem-new');
+      expect(newMem?.pinned).toBe(true);
+      expect(newMem?.segmentedText).toContain('图书');
+      expect(newMem?.segmentedText).toContain('书馆');
+      expect(newMem?.provenance).toHaveLength(1);
+
+      expect(snapshot.memoryProvenance).toHaveLength(1);
+      expect(snapshot.memoryAuditLog).toHaveLength(1);
+      expect(snapshot.agentPendingRuns).toHaveLength(1);
+      expect(snapshot.agentPendingRuns?.[0]?.runId).toBe('run-sync-1');
+      expect(snapshot.agentPendingRuns?.[0]?.expectedVersions).toHaveLength(1);
+
+      // Verify memory_items_fts only indexes active non-deleted items and matches Chinese segmented terms
+      const ftsAll = db
+        .prepare('SELECT memory_id FROM "memory_items_fts"')
+        .all() as Array<{ memory_id: string }>;
+      expect(ftsAll.map((r) => r.memory_id)).toEqual(['mem-new']);
+
+      const matchQuery = buildFtsMatchQuery('图书馆 高数');
+      expect(matchQuery).toBeTruthy();
+      const ftsHits = db
+        .prepare('SELECT memory_id FROM "memory_items_fts" WHERE memory_items_fts MATCH ?')
+        .all(matchQuery!) as Array<{ memory_id: string }>;
+      expect(ftsHits.map((r) => r.memory_id)).toEqual(['mem-new']);
+    });
+
+    it('gracefully degrades to empty snapshot / no-op when SQLite DB is null or closed', () => {
+      const nullAdapter = createDesktopAiV2SyncAdapter({
+        getSqliteDatabase: () => null,
+      });
+      expect(nullAdapter.getAiV2Snapshot()).toEqual({});
+      expect(() => nullAdapter.applyAiV2Snapshot({ userProfileFields: [] })).not.toThrow();
+
+      const closedDb = makeMemoryDb();
+      closedDb.close();
+      const closedAdapter = createDesktopAiV2SyncAdapter({
+        getSqliteDatabase: () => closedDb,
+      });
+      expect(closedAdapter.getAiV2Snapshot()).toEqual({});
+      expect(() => closedAdapter.applyAiV2Snapshot({ userProfileFields: [] })).not.toThrow();
+    });
+  });
+
+  describe('createMobileLanSyncMainController (end-to-end HTTP)', () => {
+    it('runs full lifecycle: start -> pair -> delta -> notes -> API key toggle -> revoke -> stop', async () => {
+      const notesRoot = await makeTempDir('lm-lan-e2e-notes-');
+      const db = makeMemoryDb();
+      let storedDeviceId: string | null = null;
+      let dbData = createEmptyDBData();
+      let backupInFlight = false;
+      let externalLeaseActive = false;
+
+      const replaceAllSnapshot = vi.fn(async (next: DBData) => {
+        dbData = structuredClone(next);
+      });
+      const syncFtsRecords = vi.fn();
+      const reconcileJournalMirror = vi.fn();
+      const broadcastJournalLibraryChanged = vi.fn();
+      const broadcastAllDBCollections = vi.fn();
+      const syncNotesFtsBestEffort = vi.fn();
+      const broadcastNotesChanged = vi.fn();
+      const onAiMemoryChanged = vi.fn();
+      const statusEvents: MobileLanSyncStatusSnapshot[] = [];
+
+      const desktopSecret = 'sk-qingzhu-lan-secret-2026';
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => storedDeviceId,
+        writeStoredDeviceId: (id) => {
+          storedDeviceId = id;
+        },
+        getDeviceName: () => 'Test-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot,
+        withDBLock: async (task) => task(),
+        isBackupInFlight: () => backupInFlight,
+        isExternalWriteLeaseActive: () => externalLeaseActive,
+        syncFtsRecords,
+        reconcileJournalMirror,
+        broadcastJournalLibraryChanged,
+        broadcastAllDBCollections,
+        getNotesRoot: () => notesRoot,
+        syncNotesFtsBestEffort,
+        broadcastNotesChanged,
+        getSqliteDatabase: () => db,
+        onAiMemoryChanged,
+        getApiKey: () => desktopSecret,
+        hasDesktopAiApiKey: () => true,
+        onStatusChanged: (status) => {
+          statusEvents.push(status);
+        },
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      // Persisted deviceId generated on first creation
+      expect(storedDeviceId).toMatch(/^desktop-[0-9a-f-]{36}$/i);
+
+      // Before start: refreshPairing rejects with user-friendly message
+      const initialStatus = await controller.getStatus();
+      expect(initialStatus.running).toBe(false);
+      expect(initialStatus.pairing).toBeNull();
+      expect(initialStatus.hasDesktopAiApiKey).toBe(true);
+      await expect(controller.refreshPairing()).rejects.toThrow('请先开启同 Wi-Fi 同步服务');
+
+      // Start service
+      const started = await controller.start();
+      expect(started.running).toBe(true);
+      expect(started.port).toBeGreaterThan(0);
+      expect(started.hostUrl).toBe(`http://127.0.0.1:${started.port}`);
+      expect(started.allowApiKeyTransfer).toBe(false);
+      expect(started.pairing?.pairingCode).toMatch(/^\d{6}$/);
+      const baseUrl = started.hostUrl!;
+
+      // Pair over real HTTP (with allowApiKeyTransfer = false)
+      const pairRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'mobile-iphone-1',
+          mobileDeviceName: 'iPhone 测试机',
+          requestApiKey: true,
+        }),
+      });
+      expect(pairRes.status).toBe(200);
+      const pairJson = (await pairRes.json()) as MobileLanSyncPairResponse;
+      expect(pairJson.ok).toBe(true);
+      expect(pairJson.sessionToken).toBeTruthy();
+      expect(pairJson.encryptedApiKeyEnvelope).toBeUndefined();
+
+      const statusAfterPair = await controller.getStatus();
+      expect(statusAfterPair.pairedDevices).toHaveLength(1);
+      expect(statusAfterPair.pairedDevices[0]?.mobileDeviceId).toBe('mobile-iphone-1');
+      expect(statusAfterPair.lastReceipt?.kind).toBe('pair');
+      // Never leak plaintext API key or session token in status snapshot
+      expect(JSON.stringify(statusAfterPair)).not.toContain(desktopSecret);
+      expect(JSON.stringify(statusAfterPair)).not.toContain(pairJson.sessionToken);
+
+      // Delta sync with task + journal + AI v2 memory item
+      const deltaRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${pairJson.sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'task-mobile-1',
+                  title: '手机端新增待办',
+                  completed: false,
+                  priority: 'medium',
+                  quadrant: 'q2',
+                  tags: ['同步'],
+                  createdAt: '2026-12-30T10:00:00.000Z',
+                  updatedAt: '2026-12-30T10:00:00.000Z',
+                },
+              ],
+            },
+            journals: {
+              '2026-12-30': {
+                date: '2026-12-30',
+                mood: 'good',
+                lifeLog: '手机同步写下的今日随笔',
+                updatedAt: '2026-12-30T10:05:00.000Z',
+              },
+            },
+            aiV2: {
+              memoryItems: [
+                {
+                  id: 'mem-mobile-1',
+                  memoryType: 'semantic',
+                  domain: 'wellness',
+                  title: '晚间拉伸习惯',
+                  content: '睡前十分钟肩颈拉伸有助于入睡',
+                  segmentedText: '',
+                  tags: ['拉伸', '睡眠'],
+                  validFrom: '2026-12-30',
+                  validTo: null,
+                  createdAt: '2026-12-30T10:00:00.000Z',
+                  invalidAt: null,
+                  supersededBy: null,
+                  status: 'active',
+                  importance: 7,
+                  confidence: 0.88,
+                  evidenceCount: 1,
+                  lastAccessedAt: null,
+                  lastConfirmedAt: '2026-12-30T10:00:00.000Z',
+                  pinned: false,
+                  authority: 'user_explicit',
+                  privacyLevel: 'standard',
+                  deletedAt: null,
+                  provenance: [],
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(deltaRes.status).toBe(200);
+      const deltaJson = (await deltaRes.json()) as MobileLanSyncDeltaResponse;
+      expect(deltaJson.ok).toBe(true);
+      expect(deltaJson.appliedCount).toBe(3);
+
+      expect(replaceAllSnapshot).toHaveBeenCalledTimes(1);
+      expect(syncFtsRecords).toHaveBeenCalledTimes(1);
+      expect(reconcileJournalMirror).toHaveBeenCalledTimes(1);
+      expect(broadcastJournalLibraryChanged).toHaveBeenCalledTimes(1);
+      expect(broadcastAllDBCollections).toHaveBeenCalledTimes(1);
+      expect(onAiMemoryChanged).toHaveBeenCalledTimes(1);
+
+      expect(dbData.tasks).toHaveLength(1);
+      expect(dbData.journals['2026-12-30']?.lifeLog).toBe('手机同步写下的今日随笔');
+      const memRow = db
+        .prepare('SELECT id, title FROM "memory_items" WHERE id = ?')
+        .get('mem-mobile-1') as { id: string; title: string } | undefined;
+      expect(memRow?.title).toBe('晚间拉伸习惯');
+
+      // Backup / external write lease mutex must block delta writes cleanly
+      backupInFlight = true;
+      const blockedRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${pairJson.sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'task-blocked',
+                  title: '备份期间写入',
+                  completed: false,
+                  priority: 'low',
+                  quadrant: 'q4',
+                  tags: [],
+                  createdAt: '2026-12-30T11:00:00.000Z',
+                  updatedAt: '2026-12-30T11:00:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(blockedRes.status).toBe(500);
+      expect(dbData.tasks.find((t) => t.id === 'task-blocked')).toBeUndefined();
+      backupInFlight = false;
+
+      externalLeaseActive = true;
+      const leaseBlockedRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${pairJson.sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'task-lease-blocked',
+                  title: '外部租约期间写入',
+                  completed: false,
+                  priority: 'low',
+                  quadrant: 'q4',
+                  tags: [],
+                  createdAt: '2026-12-30T11:05:00.000Z',
+                  updatedAt: '2026-12-30T11:05:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(leaseBlockedRes.status).toBe(500);
+      expect(dbData.tasks.find((t) => t.id === 'task-lease-blocked')).toBeUndefined();
+      externalLeaseActive = false;
+
+      // Notes sync: seed an existing file to delete + an NFD file to overwrite as NFC, and push a new note
+      await fs.writeFile(path.join(notesRoot, 'to-delete.md'), 'bye', 'utf8');
+      await fs.writeFile(path.join(notesRoot, 'cafe\u0301.md'), 'old-nfd', 'utf8');
+
+      const newContent = '# 手机同步笔记\n内容正文';
+      const nfcContent = '# 更新后的 NFC 笔记';
+      const notesRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${pairJson.sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [
+            { path: 'mobile/note.md', sha256: sha256(newContent), updatedAt: '2026-12-30T12:00:00.000Z' },
+          ],
+          pushFiles: [
+            {
+              path: 'mobile/note.md',
+              content: newContent,
+              sha256: sha256(newContent),
+              updatedAt: '2026-12-30T12:00:00.000Z',
+            },
+            {
+              path: 'caf\u00e9.md',
+              content: nfcContent,
+              sha256: sha256(nfcContent),
+              updatedAt: '2026-12-30T12:01:00.000Z',
+              prevSha256: sha256('old-nfd'),
+            },
+          ],
+          deletedFiles: [{ path: 'to-delete.md', prevSha256: sha256('bye') }],
+          noteMeta: {
+            'mobile/note.md': { tags: ['手机'], starred: true },
+          },
+        }),
+      });
+      expect(notesRes.status).toBe(200);
+      const notesJson = (await notesRes.json()) as MobileLanSyncNotesResponse;
+      expect(notesJson.ok).toBe(true);
+      expect(notesJson.notesSynced).toBeGreaterThanOrEqual(3);
+      expect(syncNotesFtsBestEffort).toHaveBeenCalled();
+      expect(broadcastNotesChanged).toHaveBeenCalled();
+      expect(await fs.readFile(path.join(notesRoot, 'mobile', 'note.md'), 'utf8')).toBe(newContent);
+      expect(await fs.readFile(path.join(notesRoot, 'caf\u00e9.md'), 'utf8')).toBe(nfcContent);
+      await expect(fs.access(path.join(notesRoot, 'to-delete.md'))).rejects.toThrow();
+
+      // Enable API key transfer + refreshPairing -> new code pairs & delivers encrypted API key envelope
+      const toggledStatus = await controller.setAllowApiKeyTransfer(true);
+      expect(toggledStatus.allowApiKeyTransfer).toBe(true);
+      const refreshed = await controller.refreshPairing();
+      expect(refreshed.allowApiKeyTransfer).toBe(true);
+      const newCode = refreshed.pairing!.pairingCode;
+
+      const pairWithKeyRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: newCode,
+          mobileDeviceId: 'mobile-iphone-2',
+          mobileDeviceName: 'iPhone 2',
+          requestApiKey: true,
+        }),
+      });
+      expect(pairWithKeyRes.status).toBe(200);
+      const pairWithKeyJson = (await pairWithKeyRes.json()) as MobileLanSyncPairResponse;
+      expect(pairWithKeyJson.encryptedApiKeyEnvelope).toBeDefined();
+      expect(decryptApiKeyEnvelope(pairWithKeyJson.encryptedApiKeyEnvelope!, newCode)).toBe(
+        desktopSecret,
+      );
+
+      // revokeSessions kicks paired devices AND regenerates fresh pairing code while running
+      const revokedStatus = await controller.revokeSessions();
+      expect(revokedStatus.running).toBe(true);
+      expect(revokedStatus.pairedDevices).toHaveLength(0);
+      expect(revokedStatus.pairing).not.toBeNull();
+      expect(revokedStatus.pairing?.apiKeyTransferred).toBe(false);
+
+      const kickedDelta = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${pairJson.sessionToken}`,
+        },
+        body: JSON.stringify({ sinceCursor: null, clientChanges: {} }),
+      });
+      expect(kickedDelta.status).toBe(401);
+
+      // Stop cleanly closes HTTP socket
+      const stoppedStatus = await controller.stop();
+      expect(stoppedStatus.running).toBe(false);
+      expect(stoppedStatus.pairing).toBeNull();
+      expect(stoppedStatus.hostUrl).toBeNull();
+      await expect(fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.health}`)).rejects.toThrow();
+
+      // Verify state change notifications were delivered
+      expect(statusEvents.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('preload mobileSync IPC contract', () => {
+    it('exposes all 7 mobileSync* methods bound to exact MOBILE_LAN_SYNC_IPC_CHANNELS', async () => {
+      const exposedApis: Record<string, Record<string, unknown>> = {};
+      const invokeMock = vi.fn(async () => ({}));
+      const onMock = vi.fn();
+      const removeListenerMock = vi.fn();
+
+      vi.resetModules();
+      vi.doMock('electron', () => ({
+        contextBridge: {
+          exposeInMainWorld: vi.fn((key: string, api: Record<string, unknown>) => {
+            exposedApis[key] = api;
+          }),
+        },
+        ipcRenderer: {
+          invoke: invokeMock,
+          on: onMock,
+          removeListener: removeListenerMock,
+          send: vi.fn(),
+          sendSync: vi.fn(),
+        },
+        webUtils: {
+          getPathForFile: vi.fn(),
+        },
+      }));
+
+      (globalThis as { window?: unknown }).window = {
+        location: { protocol: 'file:', search: '' },
+      };
+
+      try {
+        await import('../preload');
+        const api = exposedApis.electronAPI as Record<string, (...args: unknown[]) => unknown>;
+        expect(api).toBeDefined();
+
+        await api.mobileSyncGetStatus();
+        expect(invokeMock).toHaveBeenLastCalledWith(MOBILE_LAN_SYNC_IPC_CHANNELS.getStatus);
+
+        await api.mobileSyncStart();
+        expect(invokeMock).toHaveBeenLastCalledWith(MOBILE_LAN_SYNC_IPC_CHANNELS.start);
+
+        await api.mobileSyncStart({ allowApiKeyTransfer: true });
+        expect(invokeMock).toHaveBeenLastCalledWith(MOBILE_LAN_SYNC_IPC_CHANNELS.start, {
+          allowApiKeyTransfer: true,
+        });
+
+        await api.mobileSyncStop();
+        expect(invokeMock).toHaveBeenLastCalledWith(MOBILE_LAN_SYNC_IPC_CHANNELS.stop);
+
+        await api.mobileSyncRefreshPairing();
+        expect(invokeMock).toHaveBeenLastCalledWith(MOBILE_LAN_SYNC_IPC_CHANNELS.refreshPairing);
+
+        await api.mobileSyncSetAllowApiKey(true);
+        expect(invokeMock).toHaveBeenLastCalledWith(
+          MOBILE_LAN_SYNC_IPC_CHANNELS.setAllowApiKey,
+          true,
+        );
+
+        await api.mobileSyncRevokeSessions();
+        expect(invokeMock).toHaveBeenLastCalledWith(MOBILE_LAN_SYNC_IPC_CHANNELS.revokeSessions);
+
+        const listener = vi.fn();
+        const unsubscribe = api.mobileSyncSubscribeStatus(listener) as () => void;
+        expect(onMock).toHaveBeenCalledWith(
+          MOBILE_LAN_SYNC_IPC_CHANNELS.statusChanged,
+          expect.any(Function),
+        );
+        const registeredHandler = onMock.mock.calls.find(
+          (call) => call[0] === MOBILE_LAN_SYNC_IPC_CHANNELS.statusChanged,
+        )?.[1] as ((event: unknown, payload: unknown) => void) | undefined;
+        expect(registeredHandler).toBeTypeOf('function');
+        const mockSnapshot = { running: true };
+        registeredHandler?.({}, mockSnapshot);
+        expect(listener).toHaveBeenCalledWith(mockSnapshot);
+
+        unsubscribe();
+        expect(removeListenerMock).toHaveBeenCalledWith(
+          MOBILE_LAN_SYNC_IPC_CHANNELS.statusChanged,
+          registeredHandler,
+        );
+      } finally {
+        delete (globalThis as { window?: unknown }).window;
+        vi.doUnmock('electron');
+        vi.resetModules();
+      }
+    });
+  });
+
+  describe('M5-A cross-cutting audit hardening regressions', () => {
+    it('rejects non-Markdown files for read/write/delete/rename and enforces 5MB write cap', async () => {
+      const root = await makeTempDir('lm-lan-md-only-');
+      await fs.writeFile(path.join(root, 'photo.png'), 'pngdata', 'utf8');
+      const store = createDesktopLanNotesStore({ getNotesRoot: () => root });
+
+      await expect(store.readFile('photo.png')).rejects.toThrow(/Markdown/);
+      await expect(
+        store.writeFile('script.bat', 'echo hi', '2026-12-30T00:00:00.000Z'),
+      ).rejects.toThrow(/Markdown/);
+      await expect(store.deleteFile!('photo.png')).rejects.toThrow(/Markdown/);
+      await store.writeFile('valid.md', '# ok', '2026-12-30T00:00:00.000Z');
+      await expect(store.renameFile!('valid.md', 'valid.ps1')).rejects.toThrow(/Markdown/);
+
+      // Exceeding 5MB UTF-8 limit must reject before touching disk
+      const oversized = 'a'.repeat(5 * 1024 * 1024 + 1);
+      await expect(
+        store.writeFile('huge.md', oversized, '2026-12-30T00:00:00.000Z'),
+      ).rejects.toThrow(/5MB/);
+      expect(await store.readFile('huge.md')).toBeNull();
+      // Original non-md file untouched
+      expect(await fs.readFile(path.join(root, 'photo.png'), 'utf8')).toBe('pngdata');
+    });
+
+    it('clears stale NFD keys in writeMeta and rejects symlinked .lifemanager directory', async () => {
+      const root = await makeTempDir('lm-lan-meta-nfd-');
+      const nfdKey = 'Cafe\u0301/note.md';
+      const nfcKey = nfdKey.normalize('NFC');
+      await fs.mkdir(path.join(root, '.lifemanager'), { recursive: true });
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfdKey]: { tags: ['old-tag'], starred: true },
+          },
+        }),
+        'utf8',
+      );
+
+      const store = createDesktopLanNotesStore({ getNotesRoot: () => root });
+      await store.writeMeta!({ [nfcKey]: { tags: ['new-tag'], starred: false } });
+      const rawAfterUpdate = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.prototype.hasOwnProperty.call(rawAfterUpdate.docs, nfdKey)).toBe(false);
+      expect(rawAfterUpdate.docs[nfcKey]).toEqual({ tags: ['new-tag'] });
+
+      // Clearing tags & star removes both NFC and any NFD keys
+      await store.writeMeta!({ [nfcKey]: { tags: [], starred: false } });
+      const rawAfterClear = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.keys(rawAfterClear.docs)).toHaveLength(0);
+
+      // Symlinked .lifemanager must be rejected
+      const symRoot = await makeTempDir('lm-lan-meta-sym-');
+      const outside = await makeTempDir('lm-lan-meta-outside-');
+      await fs.symlink(
+        outside,
+        path.join(symRoot, '.lifemanager'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      const symStore = createDesktopLanNotesStore({ getNotesRoot: () => symRoot });
+      await expect(symStore.writeMeta!({ 'a.md': { tags: ['t'] } })).rejects.toThrow(
+        /符号链接|outside/,
+      );
+    });
+
+    it('executes delta read-merge-write atomically under withDBLock, preserves broadcast when journal mirror fails, preserves allowApiKeyTransfer across start(), and stops cleanly with open keep-alive sockets', async () => {
+      const notesRoot = await makeTempDir('lm-lan-audit-ctrl-');
+      const sqliteDb = makeMemoryDb();
+      let dbSnapshot: DBData = createEmptyDBData();
+      let lockActive = false;
+      let snapshotReadInsideLock = false;
+      let lockQueue: Promise<void> = Promise.resolve();
+      const withDBLock = async <T>(task: () => Promise<T>): Promise<T> => {
+        const prev = lockQueue;
+        let release!: () => void;
+        lockQueue = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        lockActive = true;
+        try {
+          return await task();
+        } finally {
+          lockActive = false;
+          release();
+        }
+      };
+
+      const broadcastAllDBCollections = vi.fn();
+      const reconcileJournalMirror = vi.fn(async () => {
+        throw new Error('simulated EBUSY on journal mirror');
+      });
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        advertiseHost: '127.0.0.1',
+        getDeviceName: () => 'Audit Desktop',
+        readStoredDeviceId: () => 'desktop-audit-1',
+        writeStoredDeviceId: () => undefined,
+        getSnapshot: () => {
+          snapshotReadInsideLock = lockActive;
+          return dbSnapshot;
+        },
+        replaceAllSnapshot: (next) => {
+          dbSnapshot = next;
+        },
+        withDBLock,
+        isBackupInFlight: () => false,
+        isExternalWriteLeaseActive: () => false,
+        reconcileJournalMirror,
+        broadcastAllDBCollections,
+        getNotesRoot: () => notesRoot,
+        getSqliteDatabase: () => sqliteDb,
+        getApiKey: () => 'sk-audit-key',
+        hasDesktopAiApiKey: () => true,
+      });
+
+      // Pre-configuring allowApiKeyTransfer while stopped must persist across start() without options
+      await controller.setAllowApiKeyTransfer(true);
+      const started = await controller.start();
+      expect(started.allowApiKeyTransfer).toBe(true);
+      expect(started.pairing?.allowApiKeyTransfer).toBe(true);
+
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-audit',
+          mobileDeviceName: 'Audit Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      // Concurrent desktop write enters withDBLock before delta arrives; delta must wait and preserve desktop task
+      let releaseDesktopWrite!: () => void;
+      const desktopWritePromise = withDBLock(async () => {
+        await new Promise<void>((resolve) => {
+          releaseDesktopWrite = resolve;
+        });
+        dbSnapshot = {
+          ...dbSnapshot,
+          tasks: [
+            ...dbSnapshot.tasks,
+            {
+              id: 'desktop-concurrent-task',
+              title: '桌面并发写入任务',
+              status: 'todo',
+              dateMode: 'single',
+              planDate: '2026-12-30',
+              isDailyPlan: true,
+              timeSpent: 0,
+              createdAt: '2026-12-30T09:00:00.000Z',
+              updatedAt: '2026-12-30T09:00:00.000Z',
+            },
+          ],
+        };
+      });
+
+      const deltaPromise = fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientChanges: {
+            journals: {
+              '2026-12-30': {
+                date: '2026-12-30',
+                lifeLog: '手机日记变更',
+                updatedAt: '2026-12-30T10:00:00.000Z',
+              },
+            },
+            aiV2: {
+              userProfileFields: [
+                {
+                  fieldKey: 'audit_key',
+                  category: 'test',
+                  label: '审计验证',
+                  valueText: '保留成功',
+                  authority: 'user_edited',
+                  confidence: 1,
+                  evidenceCount: 1,
+                  evidenceRefs: [],
+                  privacyLevel: 'standard',
+                  updatedBy: 'user',
+                  createdAt: '2026-12-30T10:00:00.000Z',
+                  updatedAt: '2026-12-30T10:00:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+
+      await new Promise((r) => setTimeout(r, 20));
+      releaseDesktopWrite();
+      await desktopWritePromise;
+
+      const deltaRes = await deltaPromise;
+      expect(deltaRes.status).toBe(200);
+      expect(snapshotReadInsideLock).toBe(true);
+      expect(dbSnapshot.tasks.some((t) => t.id === 'desktop-concurrent-task')).toBe(true);
+      expect(reconcileJournalMirror).toHaveBeenCalledTimes(1);
+      // Even though reconcileJournalMirror threw, broadcastAllDBCollections & AI v2 merge MUST succeed
+      expect(broadcastAllDBCollections).toHaveBeenCalledTimes(1);
+      const profileRows = sqliteDb
+        .prepare('SELECT field_key FROM user_profile_fields WHERE field_key = ?')
+        .all('audit_key');
+      expect(profileRows).toHaveLength(1);
+
+      // Hold a raw stalled TCP socket open and confirm stop() still resolves promptly (< 2s)
+      const net = await import('node:net');
+      const parsedUrl = new URL(started.hostUrl!);
+      const stalledSocket = net.connect(Number(parsedUrl.port), parsedUrl.hostname);
+      await new Promise<void>((resolve) => stalledSocket.once('connect', resolve));
+      stalledSocket.write(
+        `POST ${MOBILE_LAN_SYNC_ENDPOINTS.pair} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\n{`,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      const stopStartedAt = Date.now();
+      const stopped = await controller.stop();
+      expect(stopped.running).toBe(false);
+      expect(Date.now() - stopStartedAt).toBeLessThan(2_000);
+      stalledSocket.destroy();
+    });
+  });
+});

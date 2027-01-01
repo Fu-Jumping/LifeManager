@@ -193,7 +193,7 @@ export interface ResolvedStartupAppearance extends StartupThemeSnapshot {
 }
 
 export const isResolvedThemeMode = (value: unknown): value is ResolvedThemeMode =>
-  typeof value === 'string' && value in THEME_PALETTES;
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(THEME_PALETTES, value);
 
 export const isColorModePreference = (value: unknown): value is ColorModePreference =>
   value === 'light' || value === 'dark' || value === 'schedule' || value === 'system';

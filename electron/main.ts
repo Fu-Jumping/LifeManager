@@ -154,6 +154,14 @@ import {
 } from './ipcSenderGuard';
 import { getSharedConfigStore } from './safeStore';
 import { createMcpHttpHandler, type McpHttpHandler } from './external/mcpServer';
+import {
+  MOBILE_LAN_SYNC_IPC_CHANNELS,
+  type MobileLanSyncStartOptions,
+} from './external/mobileLanSyncContract';
+import {
+  createMobileLanSyncMainController,
+  type MobileLanSyncMainController,
+} from './external/mobileLanSyncMainBridge';
 import { createExternalSnapshotService } from './external/snapshotService';
 import { FOCUS_FLOATING_WINDOW_DISPLAY_KEY } from './focusFloatingWindow';
 import type { BackupRendererPrefs, BackupSafeStorePrefs } from '../src/types/backup';
@@ -397,6 +405,7 @@ let focusIpcRegistered = false;
 let focusLockIpcRegistered = false;
 let backupIpcRegistered = false;
 let externalAgentIpcRegistered = false;
+let mobileLanSyncIpcRegistered = false;
 let guiShellInitialized = false;
 let appReadyCompleted = false;
 let isAppQuitting = false;
@@ -426,6 +435,7 @@ let focusDeferralTray: FocusDeferralTray | null = null;
 let leaseManager: ExternalAgentLeaseManager | null = null;
 let mcpHttpHandler: McpHttpHandler | null = null;
 let externalBridgeServer: ExternalBridgeServer | null = null;
+let mobileLanSyncController: MobileLanSyncMainController | null = null;
 let headlessLifecycle: HeadlessBridgeLifecycle | null = null;
 let bridgeStartedAt: string | null = null;
 
@@ -3828,6 +3838,160 @@ function registerExternalAgentIpc () {
   });
 }
 
+const MOBILE_LAN_SYNC_DEVICE_ID_KEY = 'mobileLanSync.deviceId';
+
+const readDesktopAiApiKeyForMobileSync = (): string | null => {
+  if (typeof getAiSecretStore !== 'function') {
+    return null;
+  }
+  try {
+    const secretStore = getAiSecretStore();
+    const providerPreset = getMainDB()?.data?.settings?.ai?.providerPreset ?? 'openai';
+    const directKey = secretStore.readApiKey(providerPreset);
+    if (typeof directKey === 'string' && directKey.trim()) {
+      return directKey.trim();
+    }
+    const fallbackKey = secretStore.readApiKey();
+    return typeof fallbackKey === 'string' && fallbackKey.trim() ? fallbackKey.trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
+  if (mobileLanSyncController) {
+    return mobileLanSyncController;
+  }
+  mobileLanSyncController = createMobileLanSyncMainController({
+    readStoredDeviceId: () => {
+      try {
+        const stored = store?.get?.(MOBILE_LAN_SYNC_DEVICE_ID_KEY);
+        return typeof stored === 'string' && stored.trim() ? stored.trim() : null;
+      } catch {
+        return null;
+      }
+    },
+    writeStoredDeviceId: (deviceId) => {
+      try {
+        store?.set?.(MOBILE_LAN_SYNC_DEVICE_ID_KEY, deviceId);
+      } catch {
+        // Ignore store persistence errors when running in restricted mode
+      }
+    },
+    getSnapshot: () => getMainDB().data,
+    replaceAllSnapshot: async (snapshot) => {
+      await replaceAllDBData(getMainDB(), snapshot);
+    },
+    withDBLock: runWithMainDBWriteLock,
+    isBackupInFlight: () => isBackupInFlightSafe(),
+    isExternalWriteLeaseActive: () => Boolean(leaseManager?.isWriteLeaseActive()),
+    syncFtsRecords: () => {
+      const sqliteDb = getMainSqliteDatabase();
+      if (!sqliteDb || !sqliteDb.open) {
+        return;
+      }
+      getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(getMainDB().data);
+    },
+    reconcileJournalMirror: async (journals) => {
+      const result = await reconcileJournalLibraryMirror(getJournalRoot(), journals || {});
+      broadcastJournalMirrorConflicts(result?.conflicts);
+    },
+    broadcastJournalLibraryChanged: () => {
+      broadcastJournalLibraryChanged({ forceReload: true, reason: 'mobile-lan-sync' });
+    },
+    broadcastAllDBCollections: () => {
+      broadcastAllDBCollections(null);
+    },
+    getNotesRoot,
+    syncNotesFtsBestEffort: () => syncAllNotesFtsBestEffort(getNotesRoot()),
+    broadcastNotesChanged: () => {
+      broadcastNotesChanged({ forceReload: true, reason: 'mobile-lan-sync' });
+    },
+    getSqliteDatabase: getMainSqliteDatabase,
+    onAiMemoryChanged: () => {
+      if (typeof resetSharedAIMemoryCache === 'function') {
+        resetSharedAIMemoryCache();
+      }
+    },
+    getApiKey: () => readDesktopAiApiKeyForMobileSync(),
+    hasDesktopAiApiKey: () => Boolean(readDesktopAiApiKeyForMobileSync()),
+    onStatusChanged: (status) => {
+      sendToMainRendererWindows(MOBILE_LAN_SYNC_IPC_CHANNELS.statusChanged, status);
+    },
+  });
+  return mobileLanSyncController;
+};
+
+function registerMobileLanSyncIpc () {
+  if (mobileLanSyncIpcRegistered) return;
+  mobileLanSyncIpcRegistered = true;
+
+  const registerMobileSyncHandle = (
+    channel: string,
+    handler: Parameters<typeof ipcMain.handle>[1],
+  ) => {
+    ipcMain.removeHandler?.(channel);
+    ipcMain.handle(channel, (event, ...args) => {
+      assertMainWindowSender(event, channel);
+      return handler(event, ...args);
+    });
+  };
+
+  registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.getStatus, async () => {
+    return ensureMobileLanSyncController().getStatus();
+  });
+
+  registerMobileSyncHandle(
+    MOBILE_LAN_SYNC_IPC_CHANNELS.start,
+    async (_event, rawOptions?: unknown) => {
+      if (isAppQuitting) {
+        throw new Error('应用正在退出，无法开启同 Wi-Fi 同步');
+      }
+      let options: MobileLanSyncStartOptions | undefined;
+      if (rawOptions !== undefined && rawOptions !== null) {
+        if (typeof rawOptions !== 'object' || Array.isArray(rawOptions)) {
+          throw new Error('同 Wi-Fi 同步启动参数无效：options 必须为对象');
+        }
+        const record = rawOptions as Record<string, unknown>;
+        if (
+          record.allowApiKeyTransfer !== undefined
+          && typeof record.allowApiKeyTransfer !== 'boolean'
+        ) {
+          throw new Error('同 Wi-Fi 同步启动参数无效：allowApiKeyTransfer 必须为布尔值');
+        }
+        options = {
+          ...(record.allowApiKeyTransfer !== undefined
+            ? { allowApiKeyTransfer: record.allowApiKeyTransfer }
+            : {}),
+        };
+      }
+      return ensureMobileLanSyncController().start(options);
+    },
+  );
+
+  registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.stop, async () => {
+    return ensureMobileLanSyncController().stop();
+  });
+
+  registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.refreshPairing, async () => {
+    return ensureMobileLanSyncController().refreshPairing();
+  });
+
+  registerMobileSyncHandle(
+    MOBILE_LAN_SYNC_IPC_CHANNELS.setAllowApiKey,
+    async (_event, allow: unknown) => {
+      if (typeof allow !== 'boolean') {
+        throw new Error('参数 allow 必须为布尔值');
+      }
+      return ensureMobileLanSyncController().setAllowApiKeyTransfer(allow);
+    },
+  );
+
+  registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.revokeSessions, async () => {
+    return ensureMobileLanSyncController().revokeSessions();
+  });
+}
+
 const setupExternalAgentRuntime = () => {
   const userDataDir = app.getPath('userData');
   let cachedSqliteDb: ReturnType<typeof getMainSqliteDatabase> = null;
@@ -4583,6 +4747,7 @@ if (acquiredSingleInstanceLock) {
   registerFocusLockdownIpcHandlers();
   registerBackupIpc();
   registerExternalAgentIpc();
+  registerMobileLanSyncIpc();
 
   if (!isHeadlessBridgeMode) {
     ensureGuiShellInitialized();
@@ -7009,6 +7174,8 @@ if (acquiredSingleInstanceLock) {
     mcpHttpHandler = null;
     const serverToStop = externalBridgeServer;
     externalBridgeServer = null;
+    const mobileLanSyncToStop = mobileLanSyncController;
+    mobileLanSyncController = null;
     bridgeAuthManager = null;
     agentService = null;
 
@@ -7076,6 +7243,9 @@ if (acquiredSingleInstanceLock) {
       if (serverToStop && typeof serverToStop.stop === 'function') {
         invokeDrainTask(() => serverToStop.stop());
       }
+      if (mobileLanSyncToStop && typeof mobileLanSyncToStop.stop === 'function') {
+        invokeDrainTask(() => mobileLanSyncToStop.stop());
+      }
       if (drainTasks.length > 0 && event && typeof event.preventDefault === 'function') {
         event.preventDefault();
         finalTeardownDrainInFlight = true;
@@ -7101,8 +7271,13 @@ if (acquiredSingleInstanceLock) {
         void Promise.allSettled(drainTasks);
       }
       finalTeardownDrained = true;
-    } else if (serverToStop && typeof serverToStop.stop === 'function') {
-      void Promise.resolve(serverToStop.stop()).catch(() => undefined);
+    } else {
+      if (serverToStop && typeof serverToStop.stop === 'function') {
+        void Promise.resolve(serverToStop.stop()).catch(() => undefined);
+      }
+      if (mobileLanSyncToStop && typeof mobileLanSyncToStop.stop === 'function') {
+        void Promise.resolve(mobileLanSyncToStop.stop()).catch(() => undefined);
+      }
     }
   });
 

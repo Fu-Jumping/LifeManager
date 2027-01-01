@@ -278,3 +278,105 @@ function enableViewerSwipe() {
   }, { passive:false });
 }
 enableViewerSwipe();
+
+// 多端下载与双端同步演示槽位配置（M8 仅需在此处填入 android.apkUrl 与 demoVideo.src）。
+const MOBILE_RELEASE_CONFIG = {
+  windows: { label: 'Windows', format: '安装包（.exe）', url: 'https://github.com/Fu-Jumping/LifeManager/releases', status: 'available' },
+  macos: { label: 'macOS', format: 'Apple Silicon / Intel（.dmg）', url: 'https://github.com/Fu-Jumping/LifeManager/releases', status: 'available' },
+  android: { label: 'Android', format: '安装包（.apk）', apkUrl: null, status: 'coming_soon', statusText: '即将开放（开发中）' },
+  demoVideo: { src: null, poster: null },
+};
+window.QINGZHU_MOBILE_RELEASE = MOBILE_RELEASE_CONFIG;
+
+function detectPrimaryPlatform(config) {
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua) && config.android && config.android.apkUrl) return 'android';
+  if (/Mac OS X|Macintosh/i.test(ua) && config.macos && config.macos.url) return 'macos';
+  return 'windows';
+}
+
+function createSymbolSvg(name, extraClass) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', extraClass ? 'icon ' + extraClass : 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
+}
+
+function renderMobileReleaseSection(config) {
+  const list = $('#mobile-platforms');
+  if (list && config) {
+    const primaryKey = detectPrimaryPlatform(config);
+    const entries = [
+      { key: 'windows', iconName: 'desktop', item: config.windows },
+      { key: 'macos', iconName: 'laptop', item: config.macos },
+      { key: 'android', iconName: 'smartphone', item: config.android },
+    ];
+    const fragment = document.createDocumentFragment();
+    for (const { key, iconName, item } of entries) {
+      if (!item) continue;
+      const href = key === 'android' ? item.apkUrl : item.url;
+      const ready = Boolean(typeof href === 'string' && href.trim()) && (key === 'android' || item.status === 'available');
+      const row = document.createElement('li');
+      row.className = ready ? 'platform-row' : 'platform-row is-pending';
+      row.dataset.platform = key;
+
+      const meta = document.createElement('div');
+      meta.className = 'platform-meta';
+      meta.append(createSymbolSvg(iconName, 'platform-icon'));
+
+      const info = document.createElement('div');
+      info.className = 'platform-info';
+      const nameEl = document.createElement('strong');
+      nameEl.className = 'platform-name';
+      nameEl.textContent = item.label;
+      const formatEl = document.createElement('span');
+      formatEl.className = 'platform-format';
+      formatEl.textContent = item.format;
+      info.append(nameEl, formatEl);
+      meta.append(info);
+      row.append(meta);
+
+      if (ready) {
+        const link = document.createElement('a');
+        link.className = key === primaryKey ? 'mobile-action is-primary' : 'mobile-action';
+        link.href = href.trim();
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = '获取安装包';
+        link.append(createSymbolSvg('download'), labelSpan);
+        row.append(link);
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'mobile-action is-disabled';
+        btn.disabled = true;
+        btn.textContent = item.statusText || '即将开放（开发中）';
+        row.append(btn);
+      }
+      fragment.append(row);
+    }
+    list.replaceChildren(fragment);
+  }
+
+  const slot = $('#mobile-sync-demo');
+  const videoSrc = config && config.demoVideo && typeof config.demoVideo.src === 'string' ? config.demoVideo.src.trim() : '';
+  if (slot && videoSrc) {
+    const video = document.createElement('video');
+    video.className = 'mobile-demo-video';
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.src = videoSrc;
+    if (config.demoVideo.poster) video.poster = config.demoVideo.poster;
+    slot.replaceChildren(video);
+    slot.dataset.mediaMode = 'video';
+    const caption = $('.mobile-demo-caption');
+    if (caption) caption.textContent = '双端同 Wi-Fi 无线同步实机演示';
+  }
+}
+
+renderMobileReleaseSection(MOBILE_RELEASE_CONFIG);

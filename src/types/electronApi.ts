@@ -551,6 +551,58 @@ export interface FocusFloatingElectronAPI {
   focusLockRevealMain?: (options?: { openUnlockModal?: boolean }) => Promise<boolean>;
 }
 
+export interface MobileLanSyncPairedDevice {
+  mobileDeviceId: string;
+  mobileDeviceName: string;
+  pairedAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+}
+
+export interface MobileLanSyncReceipt {
+  kind: 'pair' | 'delta' | 'notes';
+  mobileDeviceId: string;
+  mobileDeviceName: string;
+  at: string;
+  appliedCount?: number;
+  pulledCount?: number;
+  notesSynced?: number;
+  apiKeyTransferred?: boolean;
+}
+
+export interface MobileLanSyncPairingView {
+  hostUrl: string;
+  pairingCode: string;
+  qrPayload: string;
+  deviceId: string;
+  deviceName: string;
+  createdAt: string;
+  expiresAt: string;
+  allowApiKeyTransfer: boolean;
+  apiKeyTransferred: boolean;
+  failedAttempts: number;
+  locked: boolean;
+}
+
+export interface MobileLanSyncStatusSnapshot {
+  running: boolean;
+  host: string | null;
+  port: number | null;
+  hostUrl: string | null;
+  deviceId: string;
+  deviceName: string;
+  allowApiKeyTransfer: boolean;
+  hasDesktopAiApiKey: boolean;
+  pairing: MobileLanSyncPairingView | null;
+  pairedDevices: MobileLanSyncPairedDevice[];
+  lastReceipt: MobileLanSyncReceipt | null;
+  error?: string | null;
+}
+
+export interface MobileLanSyncStartOptions {
+  allowApiKeyTransfer?: boolean;
+}
+
 /**
  * 主窗口暴露的完整 `window.electronAPI` 强类型契约（唯一真源）。
  */
@@ -798,6 +850,19 @@ export interface ElectronAPI {
     listener: (state: ExternalAgentLeaseState) => void,
   ) => (() => void);
   externalAgentSubscribeHubUpdated?: (listener: () => void) => (() => void);
+
+  // 手机同 Wi-Fi 无线同步
+  mobileSyncGetStatus?: () => Promise<MobileLanSyncStatusSnapshot>;
+  mobileSyncStart?: (
+    options?: MobileLanSyncStartOptions,
+  ) => Promise<MobileLanSyncStatusSnapshot>;
+  mobileSyncStop?: () => Promise<MobileLanSyncStatusSnapshot>;
+  mobileSyncRefreshPairing?: () => Promise<MobileLanSyncStatusSnapshot>;
+  mobileSyncSetAllowApiKey?: (allow: boolean) => Promise<MobileLanSyncStatusSnapshot>;
+  mobileSyncRevokeSessions?: () => Promise<MobileLanSyncStatusSnapshot>;
+  mobileSyncSubscribeStatus?: (
+    listener: (status: MobileLanSyncStatusSnapshot) => void,
+  ) => (() => void);
 
   // 自动更新
   checkForUpdates: () => Promise<CheckForUpdatesResult>;

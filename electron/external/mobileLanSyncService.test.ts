@@ -16,6 +16,7 @@ import {
   normalizeLanNotePosixPath,
   type LanSyncAiV2Payload,
   type LanSyncNoteMetaEntry,
+  type MobileLanSyncStatusSnapshot,
 } from './mobileLanSyncContract';
 import {
   createMobileLanSyncService,
@@ -28,7 +29,7 @@ const ANCHOR_DATE = '2027-01-01';
 const ANCHOR_MS = Date.parse('2027-01-01T09:00:00.000+08:00');
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
-function createEmptyDbSnapshot(): DBData {
+function createEmptyDbSnapshot(): DBData & { settings: NonNullable<DBData['settings']> } {
   return {
     tasks: [],
     taskOccurrences: [],
@@ -38,7 +39,7 @@ function createEmptyDbSnapshot(): DBData {
     progressRecords: [],
     countdowns: [],
     journals: {},
-    dailyStats: [{ date: ANCHOR_DATE, totalFocusMinutes: 95, completedTasks: 1 }],
+    dailyStats: [{ date: ANCHOR_DATE, focusDuration: 95 }],
     semesters: [],
     courses: [],
     courseExceptions: [],
@@ -168,7 +169,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       getApiKey: () => 'sk-desktop-secret-998877',
       getSnapshot: () => db,
       applyMergedSnapshot: (next) => {
-        db = next;
+        db = { ...next, settings: next.settings ?? db.settings };
       },
       now: () => clockMs,
       nowIso: () => new Date(clockMs).toISOString(),
@@ -355,7 +356,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       deviceName: '测试桌面端',
       getSnapshot: () => db,
       applyMergedSnapshot: (next) => {
-        db = next;
+        db = { ...next, settings: next.settings ?? db.settings };
       },
       getAiV2Snapshot: () => aiV2,
       applyAiV2Snapshot: (next) => {
@@ -474,7 +475,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     expect(db.tasks.find((t) => t.id === 'task-del')?.deletedAt).toBe(
       '2027-01-01T09:12:00.000+08:00',
     );
-    expect(db.dailyStats?.[0]?.totalFocusMinutes).toBe(95);
+    expect(db.dailyStats?.[0]?.focusDuration).toBe(95);
     expect(onJournalsChanged).toHaveBeenCalledWith([ANCHOR_DATE]);
     expect(aiV2.userProfileFields?.[0]?.valueText).toBe('上午 09:30–11:30（用户锁定）');
     expect(aiV2.memoryItems?.some((m) => m.id === 'mem-mobile-1')).toBe(true);
@@ -663,7 +664,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       getSnapshot: () => db,
       applyMergedSnapshot: async (next) => {
         await new Promise((resolve) => setTimeout(resolve, 15));
-        db = next;
+        db = { ...next, settings: next.settings ?? db.settings };
       },
       getAiV2Snapshot: () => aiV2,
       applyAiV2Snapshot: (next) => {
@@ -1143,7 +1144,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       deviceName: 'R3 测试主机',
       getSnapshot: () => db,
       applyMergedSnapshot: (next) => {
-        db = next;
+        db = { ...next, settings: next.settings ?? db.settings };
       },
       getAiV2Snapshot: () => aiV2,
       applyAiV2Snapshot: (next) => {
@@ -1384,7 +1385,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     });
     await new Promise((r) => setTimeout(r, 20));
     svcRef?.createPairingSession({ pairingCode: '998877', allowApiKeyTransfer: false });
-    releaseGetApiKey?.();
+    (releaseGetApiKey as (() => void) | null)?.();
     const inFlightRes = await inFlightPairPromise;
     expect(inFlightRes.status).toBe(410);
 
@@ -1558,7 +1559,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
             blockInLock = resolve;
           });
         }
-        db = next;
+        db = { ...next, settings: next.settings ?? db.settings };
       },
       getAiV2Snapshot: () => aiV2,
       applyAiV2Snapshot: (next) => {
@@ -1803,8 +1804,8 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       {},
     );
     const origListFiles = notesStore.listFiles.bind(notesStore);
-    notesStore.listFiles = () => [
-      ...origListFiles(),
+    notesStore.listFiles = async () => [
+      ...(await origListFiles()),
       { path: ghostPath, updatedAt: '2027-01-01T08:00:00.000+08:00' },
     ];
 
@@ -1813,7 +1814,7 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       deviceName: 'R5 主机',
       getSnapshot: () => db,
       applyMergedSnapshot: (next) => {
-        db = next;
+        db = { ...next, settings: next.settings ?? db.settings };
       },
       notesStore,
       now: () => ANCHOR_MS,
@@ -1995,5 +1996,574 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     const matchedPulls = dupJson.pullFiles.filter((f) => f.path === dupNfc);
     expect(matchedPulls).toEqual([{ path: dupNfc, content: '# NFC 正本', sha256: sha256('# NFC 正本'), updatedAt: '2027-01-01T09:00:00.000+08:00' }]);
     expect(dupJson.serverPaths.filter((p) => p === dupNfc)).toHaveLength(1);
+  });
+
+  it('M5-A Task 1: macOS 规范化不敏感与 Linux 规范化敏感存储下 NFD->NFC 覆盖原子改名与无 renameFile 安全回退', async () => {
+    const nfdPath = 'Cafe\u0301/笔记.md';
+    const nfcPath = nfdPath.normalize('NFC');
+    const initialContent = '# 旧 NFD 内容';
+    const updatedContent = '# 新 NFC 内容';
+
+    const createMacOsInsensitiveStore = (withRename: boolean) => {
+      const inodes = new Map<string, { rawPath: string; content: string; updatedAt: string }>([
+        [nfcPath, { rawPath: nfdPath, content: initialContent, updatedAt: '2027-01-01T08:00:00.000+08:00' }],
+      ]);
+      const ops: string[] = [];
+      let failNextWritePath: string | null = null;
+
+      const store: MobileLanSyncNotesStore & {
+        inodes: typeof inodes;
+        ops: string[];
+        setFailNextWritePath: (p: string | null) => void;
+      } = {
+        inodes,
+        ops,
+        setFailNextWritePath(p) {
+          failNextWritePath = p;
+        },
+        listFiles() {
+          return Array.from(inodes.values()).map((entry) => ({
+            path: entry.rawPath,
+            updatedAt: entry.updatedAt,
+          }));
+        },
+        readFile(relativePosixPath) {
+          const entry = inodes.get(relativePosixPath.normalize('NFC'));
+          return entry ? { content: entry.content, updatedAt: entry.updatedAt } : null;
+        },
+        writeFile(relativePosixPath, content, updatedAt) {
+          ops.push(`writeFile:${relativePosixPath}`);
+          if (failNextWritePath === relativePosixPath) {
+            failNextWritePath = null;
+            throw new Error('simulated write failure');
+          }
+          const key = relativePosixPath.normalize('NFC');
+          const existing = inodes.get(key);
+          if (existing) {
+            // APFS/HFS+ 覆盖既有同 inode 文件时沿用原目录项名称
+            existing.content = content;
+            existing.updatedAt = updatedAt;
+          } else {
+            inodes.set(key, { rawPath: relativePosixPath, content, updatedAt });
+          }
+        },
+        deleteFile(relativePosixPath) {
+          ops.push(`deleteFile:${relativePosixPath}`);
+          inodes.delete(relativePosixPath.normalize('NFC'));
+        },
+        ...(withRename
+          ? {
+              renameFile(fromPath: string, toPath: string) {
+                ops.push(`renameFile:${fromPath}->${toPath}`);
+                const fromKey = fromPath.normalize('NFC');
+                const existing = inodes.get(fromKey);
+                if (!existing) {
+                  throw new Error(`ENOENT: ${fromPath}`);
+                }
+                const toKey = toPath.normalize('NFC');
+                if (fromKey !== toKey) {
+                  inodes.delete(fromKey);
+                }
+                inodes.set(toKey, { ...existing, rawPath: toPath });
+              },
+            }
+          : {}),
+      };
+      return store;
+    };
+
+    const createLinuxSensitiveStore = (withRename: boolean) => {
+      const files = new Map<string, { content: string; updatedAt: string }>([
+        [nfdPath, { content: initialContent, updatedAt: '2027-01-01T08:00:00.000+08:00' }],
+      ]);
+      const ops: string[] = [];
+      const store: MobileLanSyncNotesStore & { files: typeof files; ops: string[] } = {
+        files,
+        ops,
+        listFiles() {
+          return Array.from(files.entries()).map(([path, entry]) => ({
+            path,
+            updatedAt: entry.updatedAt,
+          }));
+        },
+        readFile(relativePosixPath) {
+          return files.get(relativePosixPath) ?? null;
+        },
+        writeFile(relativePosixPath, content, updatedAt) {
+          ops.push(`writeFile:${relativePosixPath}`);
+          files.set(relativePosixPath, { content, updatedAt });
+        },
+        deleteFile(relativePosixPath) {
+          ops.push(`deleteFile:${relativePosixPath}`);
+          files.delete(relativePosixPath);
+        },
+        ...(withRename
+          ? {
+              renameFile(fromPath: string, toPath: string) {
+                ops.push(`renameFile:${fromPath}->${toPath}`);
+                const existing = files.get(fromPath);
+                if (!existing) {
+                  throw new Error(`ENOENT: ${fromPath}`);
+                }
+                files.delete(fromPath);
+                files.set(toPath, existing);
+              },
+            }
+          : {}),
+      };
+      return store;
+    };
+
+    const runOverwriteSync = async (notesStore: MobileLanSyncNotesStore) => {
+      const svc = createMobileLanSyncService({
+        deviceId: 'desktop-nfd-nfc',
+        deviceName: 'NFD 测试主机',
+        getSnapshot: () => createEmptyDbSnapshot(),
+        applyMergedSnapshot: () => {},
+        notesStore,
+        now: () => ANCHOR_MS,
+        nowIso: () => '2027-01-01T10:00:00.000+08:00',
+      });
+      activeServices.push(svc);
+      const { hostUrl } = await svc.start();
+      const session = svc.createPairingSession({ pairingCode: '114477' });
+      const { sessionToken } = (await (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pairingCode: session.pairingCode,
+            mobileDeviceId: 'phone-nfd',
+            mobileDeviceName: '青竹手机',
+          }),
+        })
+      ).json()) as { sessionToken: string };
+
+      return fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: nfcPath,
+              content: updatedContent,
+              sha256: sha256(updatedContent),
+              updatedAt: '2027-01-01T10:00:00.000+08:00',
+              prevSha256: sha256(initialContent),
+            },
+          ],
+        }),
+      });
+    };
+
+    // 1. macOS 规范化不敏感 + renameFile：先 renameFile 再 writeFile，禁止 deleteFile，内容与 NFC 路径均保留
+    const macWithRename = createMacOsInsensitiveStore(true);
+    const macRenameRes = await runOverwriteSync(macWithRename);
+    expect(macRenameRes.status).toBe(200);
+    expect(macWithRename.ops).toEqual([
+      `renameFile:${nfdPath}->${nfcPath}`,
+      `writeFile:${nfcPath}`,
+    ]);
+    expect(macWithRename.listFiles()).toEqual([
+      { path: nfcPath, updatedAt: '2027-01-01T10:00:00.000+08:00' },
+    ]);
+    expect((await macWithRename.readFile(nfcPath))?.content).toBe(updatedContent);
+
+    // 2. macOS 规范化不敏感 + 无 renameFile 回退：先 deleteFile(nfd) 再 writeFile(nfc)，绝不误删新写入的 NFC 文件
+    const macWithoutRename = createMacOsInsensitiveStore(false);
+    const macFallbackRes = await runOverwriteSync(macWithoutRename);
+    expect(macFallbackRes.status).toBe(200);
+    expect(macWithoutRename.ops).toEqual([
+      `deleteFile:${nfdPath}`,
+      `writeFile:${nfcPath}`,
+    ]);
+    expect(macWithoutRename.listFiles()).toEqual([
+      { path: nfcPath, updatedAt: '2027-01-01T10:00:00.000+08:00' },
+    ]);
+    expect((await macWithoutRename.readFile(nfcPath))?.content).toBe(updatedContent);
+
+    // 2b. 无 renameFile 回退时若 writeFile(nfc) 抛错，必须自动恢复原 NFD 文件内容
+    const macRollbackStore = createMacOsInsensitiveStore(false);
+    macRollbackStore.setFailNextWritePath(nfcPath);
+    const macRollbackRes = await runOverwriteSync(macRollbackStore);
+    expect(macRollbackRes.status).toBe(500);
+    expect(macRollbackStore.ops).toEqual([
+      `deleteFile:${nfdPath}`,
+      `writeFile:${nfcPath}`,
+      `writeFile:${nfdPath}`,
+    ]);
+    expect(macRollbackStore.listFiles()).toEqual([
+      { path: nfdPath, updatedAt: '2027-01-01T08:00:00.000+08:00' },
+    ]);
+    expect((await macRollbackStore.readFile(nfdPath))?.content).toBe(initialContent);
+
+    // 3. Linux/ext4 规范化敏感 + renameFile：旧 NFD 条目消失，NFC 条目持有新内容，且未调用 deleteFile
+    const linuxWithRename = createLinuxSensitiveStore(true);
+    const linuxRenameRes = await runOverwriteSync(linuxWithRename);
+    expect(linuxRenameRes.status).toBe(200);
+    expect(linuxWithRename.ops).toEqual([
+      `renameFile:${nfdPath}->${nfcPath}`,
+      `writeFile:${nfcPath}`,
+    ]);
+    expect(linuxWithRename.files.has(nfdPath)).toBe(false);
+    expect(linuxWithRename.files.get(nfcPath)?.content).toBe(updatedContent);
+
+    // 4. Linux/ext4 规范化敏感 + 无 renameFile：先 deleteFile(nfd) 再 writeFile(nfc)，旧 NFD 消失且 NFC 持有新内容
+    const linuxWithoutRename = createLinuxSensitiveStore(false);
+    const linuxFallbackRes = await runOverwriteSync(linuxWithoutRename);
+    expect(linuxFallbackRes.status).toBe(200);
+    expect(linuxWithoutRename.ops).toEqual([
+      `deleteFile:${nfdPath}`,
+      `writeFile:${nfcPath}`,
+    ]);
+    expect(linuxWithoutRename.files.has(nfdPath)).toBe(false);
+    expect(linuxWithoutRename.files.get(nfcPath)?.content).toBe(updatedContent);
+  });
+
+  it('M5-A Task 2: 状态快照、动态密钥开关、已配对设备排序与过期清理、三类回执追踪、onStateChange 回调及零密钥泄露', async () => {
+    let clockMs = ANCHOR_MS;
+    const desktopSecretKey = 'sk-ultra-secret-desktop-key-2027';
+    let hasKeyFlag = true;
+    let db = createEmptyDbSnapshot();
+    const notesStore = createMemoryNotesStore({
+      'desk.md': { content: '# 桌面', updatedAt: '2027-01-01T08:00:00.000+08:00' },
+    });
+    const stateEvents: MobileLanSyncStatusSnapshot[] = [];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-status-01',
+      deviceName: '桌面控制面板主机',
+      sessionTtlMs: 10_000,
+      maxPairingAttempts: 2,
+      hasDesktopAiApiKey: () => hasKeyFlag,
+      getApiKey: () => desktopSecretKey,
+      onStateChange: (snapshot) => {
+        stateEvents.push(snapshot);
+      },
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      notesStore,
+      now: () => clockMs,
+      nowIso: () => new Date(clockMs).toISOString(),
+    });
+    activeServices.push(svc);
+
+    const flushStateEvents = async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    };
+
+    // 1. 启动前初始状态快照
+    const beforeStart = await svc.getStatusSnapshot();
+    expect(beforeStart).toEqual({
+      running: false,
+      host: null,
+      port: null,
+      hostUrl: null,
+      deviceId: 'desktop-status-01',
+      deviceName: '桌面控制面板主机',
+      allowApiKeyTransfer: false,
+      hasDesktopAiApiKey: true,
+      pairing: null,
+      pairedDevices: [],
+      lastReceipt: null,
+    });
+
+    // 无活跃配对会话时切换允许密钥传输返回 null，但保留开关状态并通知状态变更
+    expect(svc.setAllowApiKeyTransfer(true)).toBeNull();
+    expect((await svc.getStatusSnapshot()).allowApiKeyTransfer).toBe(true);
+    expect(svc.setAllowApiKeyTransfer(false)).toBeNull();
+
+    // 2. 启动服务后快照返回真实监听端口，并触发 onStateChange
+    const { host, port, hostUrl } = await svc.start();
+    const afterStart = await svc.getStatusSnapshot();
+    expect(afterStart.running).toBe(true);
+    expect(afterStart.host).toBe(host);
+    expect(afterStart.port).toBe(port);
+    expect(afterStart.hostUrl).toBe(hostUrl);
+
+    // 3. 创建配对会话后动态切换 setAllowApiKeyTransfer（关闭 -> 开启允许传输 -> 传输后二次切换不可重置 apiKeyTransferred）
+    const createdPairing = svc.createPairingSession({ pairingCode: '202701', ttlMs: 60_000 });
+    expect(createdPairing.allowApiKeyTransfer).toBe(false);
+    expect(createdPairing.apiKeyTransferred).toBe(false);
+
+    const toggledOn = svc.setAllowApiKeyTransfer(true);
+    expect(toggledOn?.allowApiKeyTransfer).toBe(true);
+    expect(toggledOn?.apiKeyTransferred).toBe(false);
+
+    // 第一次配对（phone-1）携带 requestApiKey: true 应成功传输一次密钥并写入 pair 回执
+    const pair1Res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '202701',
+        mobileDeviceId: 'phone-1',
+        mobileDeviceName: '青竹一加',
+        requestApiKey: true,
+      }),
+    });
+    expect(pair1Res.status).toBe(200);
+    const pair1 = (await pair1Res.json()) as {
+      sessionToken: string;
+      encryptedApiKeyEnvelope?: {
+        saltHex: string;
+        ivHex: string;
+        ciphertextBase64: string;
+        macHex: string;
+      };
+    };
+    expect(pair1.encryptedApiKeyEnvelope).toBeDefined();
+    expect(decryptApiKeyEnvelope(pair1.encryptedApiKeyEnvelope!, '202701')).toBe(desktopSecretKey);
+
+    const afterPair1 = await svc.getStatusSnapshot();
+    expect(afterPair1.pairing?.apiKeyTransferred).toBe(true);
+    expect(afterPair1.lastReceipt).toEqual({
+      kind: 'pair',
+      mobileDeviceId: 'phone-1',
+      mobileDeviceName: '青竹一加',
+      at: new Date(clockMs).toISOString(),
+      apiKeyTransferred: true,
+    });
+
+    // 已传输后反复开关 setAllowApiKeyTransfer 不得重置 apiKeyTransferred
+    const toggledOffAfterTransfer = svc.setAllowApiKeyTransfer(false);
+    expect(toggledOffAfterTransfer?.apiKeyTransferred).toBe(true);
+    const toggledOnAfterTransfer = svc.setAllowApiKeyTransfer(true);
+    expect(toggledOnAfterTransfer?.apiKeyTransferred).toBe(true);
+
+    // 第二台设备（phone-2）在更晚时间配对：不应再次导出密钥，且 pairedDevices 按 lastUsedAt 降序排列
+    clockMs += 2_000;
+    const pair2Res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '202701',
+        mobileDeviceId: 'phone-2',
+        mobileDeviceName: '青竹像素',
+        requestApiKey: true,
+      }),
+    });
+    expect(pair2Res.status).toBe(200);
+    const pair2 = (await pair2Res.json()) as {
+      sessionToken: string;
+      encryptedApiKeyEnvelope?: unknown;
+    };
+    expect(pair2.encryptedApiKeyEnvelope).toBeUndefined();
+
+    const afterPair2 = await svc.getStatusSnapshot();
+    expect(afterPair2.pairedDevices.map((d) => d.mobileDeviceId)).toEqual(['phone-2', 'phone-1']);
+    expect(afterPair2.lastReceipt).toEqual({
+      kind: 'pair',
+      mobileDeviceId: 'phone-2',
+      mobileDeviceName: '青竹像素',
+      at: new Date(clockMs).toISOString(),
+      apiKeyTransferred: false,
+    });
+
+    // 4. phone-1 发起 /delta 后刷新其 lastUsedAt 跃升首位，并写入 delta 回执
+    clockMs += 2_000;
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${pair1.sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                id: 'status-task-1',
+                title: '回执验证任务',
+                status: 'todo',
+                dateMode: 'single',
+                planDate: ANCHOR_DATE,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: new Date(clockMs).toISOString(),
+                updatedAt: new Date(clockMs).toISOString(),
+                deletedAt: null,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    const deltaJson = (await deltaRes.json()) as { appliedCount: number; pulledCount: number };
+
+    const afterDelta = await svc.getStatusSnapshot();
+    expect(afterDelta.pairedDevices.map((d) => d.mobileDeviceId)).toEqual(['phone-1', 'phone-2']);
+    expect(afterDelta.lastReceipt).toEqual({
+      kind: 'delta',
+      mobileDeviceId: 'phone-1',
+      mobileDeviceName: '青竹一加',
+      at: new Date(clockMs).toISOString(),
+      appliedCount: deltaJson.appliedCount,
+      pulledCount: deltaJson.pulledCount,
+    });
+
+    // 5. phone-1 发起 /notes/sync 后写入 notes 回执
+    clockMs += 1_000;
+    const notesRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${pair1.sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+      }),
+    });
+    expect(notesRes.status).toBe(200);
+    const notesJson = (await notesRes.json()) as { notesSynced: number };
+    const afterNotes = await svc.getStatusSnapshot();
+    expect(afterNotes.lastReceipt).toEqual({
+      kind: 'notes',
+      mobileDeviceId: 'phone-1',
+      mobileDeviceName: '青竹一加',
+      at: new Date(clockMs).toISOString(),
+      notesSynced: notesJson.notesSynced,
+    });
+
+    // 6. 零密钥与零会话令牌泄露检查 + 返回对象克隆隔离
+    const serializedStatus = JSON.stringify(afterNotes);
+    expect(serializedStatus).not.toContain(desktopSecretKey);
+    expect(serializedStatus).not.toContain(pair1.sessionToken);
+    expect(serializedStatus).not.toContain(pair2.sessionToken);
+    expect(serializedStatus).not.toContain('encryptedApiKeyEnvelope');
+    for (const dev of afterNotes.pairedDevices) {
+      expect('token' in dev).toBe(false);
+    }
+    afterNotes.pairing!.pairingCode = '000000';
+    afterNotes.lastReceipt!.mobileDeviceName = 'tampered';
+    const freshCheck = await svc.getStatusSnapshot();
+    expect(freshCheck.pairing?.pairingCode).toBe('202701');
+    expect(freshCheck.lastReceipt?.mobileDeviceName).toBe('青竹一加');
+
+    // 7. 过期设备裁剪（phone-2 过期，phone-1 仍在滑动续期窗口内）
+    clockMs += 8_000; // 距离 phone-2 (t+2000) 已 11_000ms > 10_000ms；距离 phone-1 (t+5000) 为 8_000ms <= 10_000ms
+    const afterPrune = await svc.getStatusSnapshot();
+    expect(afterPrune.pairedDevices.map((d) => d.mobileDeviceId)).toEqual(['phone-1']);
+
+    // 8. 错误配对码失败次数增加与锁定均触发 onStateChange，且 getStatusSnapshot 保留锁定/过期 pairing 供 UI 提示刷新
+    await flushStateEvents();
+    const eventsBeforeFail = stateEvents.length;
+    const wrong1 = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '999999',
+        mobileDeviceId: 'attacker',
+        mobileDeviceName: '错误端',
+      }),
+    });
+    expect(wrong1.status).toBe(401);
+    const wrong2 = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '999999',
+        mobileDeviceId: 'attacker',
+        mobileDeviceName: '错误端',
+      }),
+    });
+    expect(wrong2.status).toBe(429);
+    await flushStateEvents();
+    const failEvents = stateEvents.slice(eventsBeforeFail);
+    expect(failEvents.some((e) => e.pairing?.failedAttempts === 1 && !e.pairing?.locked)).toBe(true);
+    expect(failEvents.some((e) => e.pairing?.failedAttempts === 2 && e.pairing?.locked)).toBe(true);
+    const lockedStatus = await svc.getStatusSnapshot();
+    expect(lockedStatus.pairing?.locked).toBe(true);
+    expect(lockedStatus.pairing?.failedAttempts).toBe(2);
+
+    // 9. hasDesktopAiApiKey 动态反映桌面密钥变更，revokeSessions 清空已配对设备与配对码，stop 清空 pairing 且 running=false
+    hasKeyFlag = false;
+    svc.revokeSessions();
+    const afterRevoke = await svc.getStatusSnapshot();
+    expect(afterRevoke.hasDesktopAiApiKey).toBe(false);
+    expect(afterRevoke.pairedDevices).toEqual([]);
+    expect(afterRevoke.pairing).toBeNull();
+
+    svc.createPairingSession({ pairingCode: '505050' });
+    await svc.stop();
+    const afterStop = await svc.getStatusSnapshot();
+    expect(afterStop.running).toBe(false);
+    expect(afterStop.host).toBeNull();
+    expect(afterStop.port).toBeNull();
+    expect(afterStop.hostUrl).toBeNull();
+    expect(afterStop.pairing).toBeNull();
+
+    await flushStateEvents();
+    expect(stateEvents.some((e) => e.running && e.lastReceipt?.kind === 'pair')).toBe(true);
+    expect(stateEvents.some((e) => e.running && e.lastReceipt?.kind === 'delta')).toBe(true);
+    expect(stateEvents.some((e) => e.running && e.lastReceipt?.kind === 'notes')).toBe(true);
+    expect(stateEvents[stateEvents.length - 1]?.running).toBe(false);
+    expect(JSON.stringify(stateEvents)).not.toContain(desktopSecretKey);
+    expect(JSON.stringify(stateEvents)).not.toContain(pair1.sessionToken);
+    expect(JSON.stringify(stateEvents)).not.toContain(pair2.sessionToken);
+  });
+
+  it('M5-A Task 2 边界: getStatusSnapshot 回退检查 getApiKey，且 onStateChange 异常不影响同步响应', async () => {
+    let apiKeyValue: string | null = '   ';
+    const onStateChange = vi.fn(() => {
+      throw new Error('UI callback exploded');
+    });
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-fallback-key',
+      deviceName: '回退与异常隔离主机',
+      getApiKey: async () => apiKeyValue,
+      onStateChange,
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T09:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+
+    expect((await svc.getStatusSnapshot()).hasDesktopAiApiKey).toBe(false);
+    apiKeyValue = 'sk-valid-fallback-key';
+    expect((await svc.getStatusSnapshot()).hasDesktopAiApiKey).toBe(true);
+
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '808080' });
+    const pairRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: session.pairingCode,
+        mobileDeviceId: 'phone-resilient',
+        mobileDeviceName: '抗异常手机',
+      }),
+    });
+    expect(pairRes.status).toBe(200);
+    const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+    // 无 notesStore 时 /notes/sync 仍成功并记录 notesSynced: 0 回执
+    const notesRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({ clientManifest: [], pushFiles: [] }),
+    });
+    expect(notesRes.status).toBe(200);
+    const snapshot = await svc.getStatusSnapshot();
+    expect(snapshot.lastReceipt).toEqual({
+      kind: 'notes',
+      mobileDeviceId: 'phone-resilient',
+      mobileDeviceName: '抗异常手机',
+      at: '2027-01-01T09:00:00.000+08:00',
+      notesSynced: 0,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onStateChange).toHaveBeenCalled();
   });
 });

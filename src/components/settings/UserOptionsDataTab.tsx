@@ -3,6 +3,7 @@ import type { UploadProps } from 'antd';
 import { normalizeExportDir } from '../../utils/exportPath';
 import type { AppSettings } from '../../types';
 import { DSButton } from '../design-system';
+import MobileLanSyncPanel from './MobileLanSyncPanel';
 import { SettingsGroup, SettingsRow, SettingsSection } from './SettingsControls';
 import type { SettingsSearchMatchState } from './settingsSearch';
 
@@ -106,6 +107,8 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
           )}
         />
       </SettingsGroup>
+
+      <MobileLanSyncPanel search={search} disabled={backupBusy} />
 
       <SettingsGroup title="备份与恢复" hidden={!search.matchesGroup('data-backup')}>
         <SettingsRow
