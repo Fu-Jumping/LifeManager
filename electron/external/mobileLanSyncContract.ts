@@ -304,11 +304,13 @@ export function normalizeLanNotePosixPath(rawPath: string): string {
   if (CONTROL_CHAR_PATTERN.test(nfcPath)) {
     throw new Error('笔记路径包含非法控制字符');
   }
-  const trimmed = nfcPath.trim();
-  if (!trimmed) {
+  if (!nfcPath.trim()) {
     throw new Error('笔记路径不能为空');
   }
-  const slashNormalized = trimmed.replace(/\\/g, '/');
+  if (nfcPath !== nfcPath.trim()) {
+    throw new Error('笔记路径片段不能包含首尾空白字符');
+  }
+  const slashNormalized = nfcPath.replace(/\\/g, '/');
   if (slashNormalized.startsWith('/')) {
     throw new Error('笔记路径不能是绝对路径');
   }

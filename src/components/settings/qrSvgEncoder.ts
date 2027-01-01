@@ -600,6 +600,9 @@ export function encodeQrMatrix(text: string, ecc: QrEccLevel = 'M'): QrMatrixRes
   if (typeof text !== 'string' || text.length === 0) {
     throw new Error('QR 编码内容不能为空');
   }
+  if (ecc !== 'L' && ecc !== 'M') {
+    throw new Error(`不支持的 QR 纠错等级：${String(ecc)}（仅支持 L / M）`);
+  }
 
   const payload = new TextEncoder().encode(text);
   const version = selectVersion(payload.length, ecc);
@@ -634,7 +637,7 @@ export function encodeQrMatrix(text: string, ecc: QrEccLevel = 'M'): QrMatrixRes
 }
 
 export function buildQrSvgPath(matrix: boolean[][], quietZone = 4): QrSvgPathResult {
-  const safeQuiet = Math.max(0, Math.floor(quietZone));
+  const safeQuiet = Number.isFinite(quietZone) ? Math.max(0, Math.floor(quietZone)) : 4;
   const size = matrix.length;
   const viewBoxSize = size + safeQuiet * 2;
   const segments: string[] = [];

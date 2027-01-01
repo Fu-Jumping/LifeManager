@@ -125,12 +125,14 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     if (!getStatus) return;
 
     const fetchSeq = ++statusSeqRef.current;
+    const visibilityEpoch = visibilityEpochRef.current;
     void getStatus()
       .then((snapshot) => {
         if (
           mountedRef.current &&
           visibleRef.current &&
           initialStatusRef.current === undefined &&
+          visibilityEpoch === visibilityEpochRef.current &&
           fetchSeq === statusSeqRef.current
         ) {
           setStatus(snapshot);
@@ -143,6 +145,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
           mountedRef.current &&
           visibleRef.current &&
           initialStatusRef.current === undefined &&
+          visibilityEpoch === visibilityEpochRef.current &&
           fetchSeq === statusSeqRef.current
         ) {
           setFetchError(toAppUserFriendlyError(error, '读取手机同步状态失败'));
@@ -176,7 +179,6 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
         urlCopyTimerRef.current = null;
       }
       pendingStatusRefreshRef.current = false;
-      statusSeqRef.current += 1;
       mutationSeqRef.current += 1;
     }
   }, [visible]);

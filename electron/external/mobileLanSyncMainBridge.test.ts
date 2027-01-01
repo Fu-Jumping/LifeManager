@@ -2327,4 +2327,462 @@ describe('mobileLanSyncMainBridge', () => {
       expect(await fs.readFile(outsideMetaPath, 'utf8')).toBe(untouchedOutsideMeta);
     });
   });
+
+  describe('Round-5 audit fixes', () => {
+    it('rebuilds derived dailyStats accurately via buildDailyStatsFromFocusLogs when added, updated, and soft-deleted focusLogs sync over /delta while dailyStats is already non-empty', async () => {
+      const notesRoot = await makeTempDir('lm-lan-r5-daily-stats-');
+      const db = makeMemoryDb();
+      let dbData = createEmptyDBData();
+      dbData.focusLogs = [
+        {
+          id: 'focus-1',
+          date: '2026-12-28',
+          startTime: '09:00',
+          endTime: '09:25',
+          duration: 25,
+          tag: '学习',
+          createdAt: '2026-12-28T09:25:00.000Z',
+          updatedAt: '2026-12-28T09:25:00.000Z',
+        },
+        {
+          id: 'focus-2',
+          date: '2026-12-29',
+          startTime: '14:00',
+          endTime: '14:30',
+          duration: 30,
+          tag: '阅读',
+          createdAt: '2026-12-29T14:30:00.000Z',
+          updatedAt: '2026-12-29T14:30:00.000Z',
+        },
+      ];
+      // Pre-populate non-empty dailyStats (including a stale date to verify full derived rebuild only when focusLogs changes)
+      dbData.dailyStats = [
+        { date: '2026-12-27', focusDuration: 99 },
+        { date: '2026-12-28', focusDuration: 25 },
+        { date: '2026-12-29', focusDuration: 30 },
+      ];
+
+      const replaceAllSnapshot = vi.fn(async (next: DBData) => {
+        dbData = structuredClone(next);
+      });
+      const broadcastAllDBCollections = vi.fn();
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r5-daily-stats',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R5-DailyStats-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot,
+        withDBLock: async (task) => task(),
+        broadcastAllDBCollections,
+        getNotesRoot: () => notesRoot,
+        getSqliteDatabase: () => db,
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r5-stats',
+          mobileDeviceName: 'R5 Stats Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      // 0. Non-focusLogs delta should leave existing dailyStats untouched
+      const taskOnlyRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'task-r5-1',
+                  title: '不涉及专注日志的任务',
+                  completed: false,
+                  priority: 'medium',
+                  quadrant: 'q2',
+                  tags: [],
+                  createdAt: '2026-12-30T08:00:00.000Z',
+                  updatedAt: '2026-12-30T08:00:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(taskOnlyRes.status).toBe(200);
+      expect(dbData.dailyStats).toEqual([
+        { date: '2026-12-27', focusDuration: 99 },
+        { date: '2026-12-28', focusDuration: 25 },
+        { date: '2026-12-29', focusDuration: 30 },
+      ]);
+
+      // 1. Add focusLogs on an existing date (2026-12-28) and a new date (2026-12-30)
+      const addRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              focusLogs: [
+                {
+                  id: 'focus-3',
+                  date: '2026-12-28',
+                  startTime: '15:00',
+                  endTime: '15:20',
+                  duration: 20,
+                  tag: '复习',
+                  createdAt: '2026-12-28T15:20:00.000Z',
+                  updatedAt: '2026-12-28T15:20:00.000Z',
+                },
+                {
+                  id: 'focus-4',
+                  date: '2026-12-30',
+                  startTime: '10:00',
+                  endTime: '10:45',
+                  duration: 45,
+                  tag: '写作',
+                  createdAt: '2026-12-30T10:45:00.000Z',
+                  updatedAt: '2026-12-30T10:45:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(addRes.status).toBe(200);
+      expect(dbData.dailyStats).toEqual([
+        { date: '2026-12-28', focusDuration: 45 },
+        { date: '2026-12-29', focusDuration: 30 },
+        { date: '2026-12-30', focusDuration: 45 },
+      ]);
+
+      // 2. Update an existing focusLog's duration (focus-1: 25 -> 50)
+      const updateRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              focusLogs: [
+                {
+                  id: 'focus-1',
+                  date: '2026-12-28',
+                  startTime: '09:00',
+                  endTime: '09:50',
+                  duration: 50,
+                  tag: '学习',
+                  createdAt: '2026-12-28T09:25:00.000Z',
+                  updatedAt: '2026-12-30T11:00:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(updateRes.status).toBe(200);
+      expect(dbData.dailyStats).toEqual([
+        { date: '2026-12-28', focusDuration: 70 },
+        { date: '2026-12-29', focusDuration: 30 },
+        { date: '2026-12-30', focusDuration: 45 },
+      ]);
+
+      // 3. Soft-delete focusLogs (focus-2 removes 2026-12-29 entirely; focus-3 reduces 2026-12-28 to 50)
+      const deleteRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              focusLogs: [
+                {
+                  id: 'focus-2',
+                  date: '2026-12-29',
+                  startTime: '14:00',
+                  endTime: '14:30',
+                  duration: 30,
+                  tag: '阅读',
+                  createdAt: '2026-12-29T14:30:00.000Z',
+                  updatedAt: '2026-12-30T12:00:00.000Z',
+                  deletedAt: '2026-12-30T12:00:00.000Z',
+                },
+                {
+                  id: 'focus-3',
+                  date: '2026-12-28',
+                  startTime: '15:00',
+                  endTime: '15:20',
+                  duration: 20,
+                  tag: '复习',
+                  createdAt: '2026-12-28T15:20:00.000Z',
+                  updatedAt: '2026-12-30T12:05:00.000Z',
+                  deletedAt: '2026-12-30T12:05:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(deleteRes.status).toBe(200);
+      expect(dbData.dailyStats).toEqual([
+        { date: '2026-12-28', focusDuration: 50 },
+        { date: '2026-12-30', focusDuration: 45 },
+      ]);
+      expect(broadcastAllDBCollections).toHaveBeenCalledTimes(4);
+
+      // 4. Pre-existing corrupted local focusLogs (missing date / non-finite duration / padded date) must not crash dailyStats rebuild
+      dbData.focusLogs = [
+        ...dbData.focusLogs,
+        { id: 'corrupt-no-date', duration: 99 } as unknown as DBData['focusLogs'][number],
+        { id: 'corrupt-inf-dur', date: '2026-12-31', duration: Number.POSITIVE_INFINITY } as unknown as DBData['focusLogs'][number],
+        {
+          id: 'corrupt-pad-date',
+          date: ' 2026-12-30 ',
+          startTime: '16:00',
+          endTime: '16:15',
+          duration: 15,
+          tag: '补录',
+          createdAt: '2026-12-30T16:15:00.000Z',
+          updatedAt: '2026-12-30T16:15:00.000Z',
+        },
+      ];
+      const resilientRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              focusLogs: [
+                {
+                  id: 'focus-5',
+                  date: ' 2026-12-30 ',
+                  startTime: '17:00',
+                  endTime: '17:10',
+                  duration: 10,
+                  tag: '收尾',
+                  createdAt: '2026-12-30T17:10:00.000Z',
+                  updatedAt: '2026-12-30T17:10:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(resilientRes.status).toBe(200);
+      expect(dbData.dailyStats).toEqual([
+        { date: '2026-12-28', focusDuration: 50 },
+        { date: '2026-12-30', focusDuration: 70 },
+      ]);
+    });
+
+    it('blocks /delta and /notes/sync with HTTP 409 INTERNAL_AGENT_RUN_ACTIVE when isInternalAgentRunActive() is true and resumes cleanly once false', async () => {
+      const notesRoot = await makeTempDir('lm-lan-r5-agent-mutex-');
+      const db = makeMemoryDb();
+      let dbData = createEmptyDBData();
+      let internalAgentActive = true;
+
+      const replaceAllSnapshot = vi.fn(async (next: DBData) => {
+        dbData = structuredClone(next);
+      });
+      const syncNotesFtsBestEffort = vi.fn();
+      const broadcastNotesChanged = vi.fn();
+      const broadcastAllDBCollections = vi.fn();
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r5-agent-mutex',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R5-AgentMutex-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot,
+        withDBLock: async (task) => task(),
+        isInternalAgentRunActive: () => internalAgentActive,
+        broadcastAllDBCollections,
+        getNotesRoot: () => notesRoot,
+        syncNotesFtsBestEffort,
+        broadcastNotesChanged,
+        getSqliteDatabase: () => db,
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r5-agent-mutex',
+          mobileDeviceName: 'R5 Agent Mutex Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      // 1. /delta blocked with 409 INTERNAL_AGENT_RUN_ACTIVE while internal agent is running
+      const blockedDeltaRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'task-agent-mutex',
+                  title: '内置助手运行时同步任务',
+                  completed: false,
+                  priority: 'high',
+                  quadrant: 'q1',
+                  tags: [],
+                  createdAt: '2026-12-30T13:00:00.000Z',
+                  updatedAt: '2026-12-30T13:00:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(blockedDeltaRes.status).toBe(409);
+      expect(blockedDeltaRes.headers.get('retry-after')).toBe('2');
+      expect(await blockedDeltaRes.json()).toMatchObject({
+        ok: false,
+        error: 'INTERNAL_AGENT_RUN_ACTIVE',
+        message: '内置 AI 助手正在处理对话，请稍后再同步',
+      });
+      expect(replaceAllSnapshot).not.toHaveBeenCalled();
+      expect(dbData.tasks).toEqual([]);
+
+      // 2. /notes/sync blocked with 409 INTERNAL_AGENT_RUN_ACTIVE while internal agent is running
+      const noteContent = '# 助手运行结束后同步的笔记';
+      const blockedNotesRes = await fetch(
+        `${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionToken}`,
+          },
+          body: JSON.stringify({
+            clientManifest: [],
+            pushFiles: [
+              {
+                path: 'agent-mutex/note.md',
+                content: noteContent,
+                sha256: sha256(noteContent),
+                updatedAt: '2026-12-30T13:01:00.000Z',
+              },
+            ],
+          }),
+        },
+      );
+      expect(blockedNotesRes.status).toBe(409);
+      expect(blockedNotesRes.headers.get('retry-after')).toBe('2');
+      expect(await blockedNotesRes.json()).toMatchObject({
+        ok: false,
+        error: 'INTERNAL_AGENT_RUN_ACTIVE',
+        message: '内置 AI 助手正在处理对话，请稍后再同步',
+      });
+      expect(controller.isNotesSyncActive()).toBe(false);
+      await expect(fs.access(path.join(notesRoot, 'agent-mutex', 'note.md'))).rejects.toThrow();
+      expect(syncNotesFtsBestEffort).not.toHaveBeenCalled();
+      expect(broadcastNotesChanged).not.toHaveBeenCalled();
+
+      // 3. Once internal agent run finishes (false), both /delta and /notes/sync succeed cleanly
+      internalAgentActive = false;
+
+      const allowedDeltaRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'task-agent-mutex',
+                  title: '内置助手运行时同步任务',
+                  completed: false,
+                  priority: 'high',
+                  quadrant: 'q1',
+                  tags: [],
+                  createdAt: '2026-12-30T13:00:00.000Z',
+                  updatedAt: '2026-12-30T13:00:00.000Z',
+                },
+              ],
+            },
+          },
+        }),
+      });
+      expect(allowedDeltaRes.status).toBe(200);
+      expect(replaceAllSnapshot).toHaveBeenCalledTimes(1);
+      expect(dbData.tasks.map((t) => t.id)).toEqual(['task-agent-mutex']);
+
+      const allowedNotesRes = await fetch(
+        `${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionToken}`,
+          },
+          body: JSON.stringify({
+            clientManifest: [],
+            pushFiles: [
+              {
+                path: 'agent-mutex/note.md',
+                content: noteContent,
+                sha256: sha256(noteContent),
+                updatedAt: '2026-12-30T13:01:00.000Z',
+              },
+            ],
+          }),
+        },
+      );
+      expect(allowedNotesRes.status).toBe(200);
+      expect(controller.isNotesSyncActive()).toBe(false);
+      expect(await fs.readFile(path.join(notesRoot, 'agent-mutex', 'note.md'), 'utf8')).toBe(
+        noteContent,
+      );
+      expect(syncNotesFtsBestEffort).toHaveBeenCalledTimes(1);
+      expect(broadcastNotesChanged).toHaveBeenCalledTimes(1);
+    });
+  });
 });

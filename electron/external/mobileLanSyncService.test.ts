@@ -4608,4 +4608,887 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       warnSpy.mockRestore();
     }
   });
+
+  it('R5-M5-A #1: mergeArrayCollectionLww 规范化非饮水集合 id 空白并按 LWW 合并本地重复键，且 /delta 严格校验 22 个非饮水集合', async () => {
+    const t08 = '2027-01-01T08:00:00.000+08:00';
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t10 = '2027-01-01T10:00:00.000+08:00';
+    let db = createEmptyDbSnapshot();
+    const baseTask: Task = {
+      id: 'task-fk',
+      title: '桌面旧任务',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q1',
+      planDate: ANCHOR_DATE,
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 30,
+      timeSpent: 0,
+      createdAt: t08,
+      updatedAt: t08,
+      deletedAt: null,
+    };
+    // 故意植入共享去空格键的重复本地条目（较新在前、较旧在后，以及同时间戳软删 tie-break）
+    db.tasks = [
+      baseTask,
+      { ...baseTask, id: ' task-local-dup ', title: '较新本地标题', updatedAt: t10 },
+      { ...baseTask, id: 'task-local-dup', title: '较旧本地标题', updatedAt: t08 },
+      { ...baseTask, id: 'task-local-del', title: '未删版本', updatedAt: t09, deletedAt: null },
+      { ...baseTask, id: ' task-local-del ', title: '软删版本', updatedAt: t09, deletedAt: t09 },
+    ];
+    db.progressRecords = [
+      {
+        id: 'prog-1',
+        taskId: 'task-fk',
+        date: ANCHOR_DATE,
+        unitType: 'count',
+        delta: 1,
+        createdAt: t08,
+        updatedAt: t08,
+      },
+    ];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r5-col-val',
+      deviceName: 'R5 非饮水集合校验主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '505001' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r5-col',
+          mobileDeviceName: '集合校验测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. 畸形 collections 及全部 22 个非饮水集合异常负载均返回 400 INVALID_COLLECTION_RECORD
+    const malformedBodies: Array<Record<string, unknown>> = [
+      { clientChanges: { collections: null } },
+      { clientChanges: { collections: 'not-a-record' } },
+      { clientChanges: { collections: { tasks: 'not-an-array' } } },
+      { clientChanges: { collections: { habits: {} } } },
+      { clientChanges: { collections: { tasks: [null] } } },
+      { clientChanges: { collections: { courses: ['bad-item'] } } },
+      { clientChanges: { collections: { tasks: [{}] } } },
+      { clientChanges: { collections: { tasks: [{ id: '   ' }] } } },
+      { clientChanges: { collections: { habits: [{ id: 123 }] } } },
+      { clientChanges: { collections: { aiChatMessages: [{ id: null }] } } },
+      { clientChanges: { collections: { tasks: [{ id: 't1', createdAt: 123 }] } } },
+      { clientChanges: { collections: { tasks: [{ id: 't1', updatedAt: {} }] } } },
+      { clientChanges: { collections: { tasks: [{ id: 't1', deletedAt: true }] } } },
+      { clientChanges: { collections: { aiActionExecutions: [{ id: 'e1', undoneAt: 1 }] } } },
+      { clientChanges: { collections: { aiChatMessages: [{ id: 'm1', clearedAt: [] }] } } },
+      { clientChanges: { collections: { aiActionExecutions: [{ id: 'e1', executedAt: 99 }] } } },
+      { clientChanges: { collections: { reflectionLetters: [{ id: 'r1', generatedAt: false }] } } },
+      { clientChanges: { collections: { dietFavorites: [{ id: 'f1', lastUsedAt: 0 }] } } },
+      { clientChanges: { collections: { aiChatSessions: [{ id: 's1', archivedAt: 123 }] } } },
+      { clientChanges: { collections: { aiChatSessions: [{ id: 's1', contextClearedAt: {} }] } } },
+      { clientChanges: { collections: { tasks: [{ id: 't1', title: 123 }] } } },
+      { clientChanges: { collections: { tasks: [{ id: 't1', description: [] }] } } },
+      { clientChanges: { collections: { weeklyReviews: [{ id: 'w1', content: 456 }] } } },
+      { clientChanges: { collections: { weeklyReviews: [{ id: 'w1', nextWeekPlan: {} }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-no-date', duration: 20 }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-null-date', date: null, duration: 20 }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-num-date', date: 20270101, duration: 20 }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-bad-cal', date: '2027-02-30', duration: 20 }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-inf-dur', date: ANCHOR_DATE, duration: 'Infinity' }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-neg-dur', date: ANCHOR_DATE, duration: -5 }] } } },
+      { clientChanges: { collections: { focusLogs: [{ id: 'fl-null-dur', date: ANCHOR_DATE, duration: null }] } } },
+    ];
+    for (const payload of malformedBodies) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(payload),
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toMatchObject({ ok: false, error: 'INVALID_COLLECTION_RECORD' });
+    }
+
+    // 2. 合法负载（含可选字段为 null、外层带空白的 task id）成功合并且彻底规范化 id，维持外键引用一致
+    const okRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                ...baseTask,
+                id: ' task-fk ',
+                title: '手机新标题',
+                description: null,
+                updatedAt: t10,
+                deletedAt: null,
+              },
+              {
+                ...baseTask,
+                id: '  task-new  ',
+                title: '带空白的新增任务',
+                description: null,
+                createdAt: t10,
+                updatedAt: t10,
+                deletedAt: null,
+              },
+            ],
+            weeklyReviews: [
+              {
+                id: ' wr-1 ',
+                startDate: '2026-12-28',
+                endDate: '2027-01-03',
+                content: '本周总结',
+                nextWeekPlan: null,
+                createdAt: t10,
+                updatedAt: t10,
+                deletedAt: null,
+              },
+            ],
+            aiChatSessions: [
+              {
+                id: ' sess-1 ',
+                title: '会话一',
+                source: 'ai-assistant',
+                createdAt: t10,
+                updatedAt: t10,
+                archivedAt: null,
+                contextClearedAt: null,
+              },
+            ],
+            focusLogs: [
+              {
+                id: ' fl-pad ',
+                date: ` ${ANCHOR_DATE} `,
+                startTime: '10:00',
+                endTime: '10:25',
+                duration: 25,
+                tag: '专注',
+                createdAt: t10,
+                updatedAt: t10,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(okRes.status).toBe(200);
+
+    const taskById = new Map(db.tasks.map((task) => [task.id, task]));
+    expect(db.tasks).toHaveLength(4);
+    expect(taskById.has(' task-fk ')).toBe(false);
+    expect(taskById.has('  task-new  ')).toBe(false);
+    expect(taskById.has(' task-local-dup ')).toBe(false);
+    expect(taskById.has(' task-local-del ')).toBe(false);
+    expect(taskById.get('task-fk')).toMatchObject({ id: 'task-fk', title: '手机新标题' });
+    expect(taskById.get('task-new')).toMatchObject({ id: 'task-new', title: '带空白的新增任务' });
+    expect(taskById.get('task-local-dup')).toMatchObject({ id: 'task-local-dup', title: '较新本地标题' });
+    expect(taskById.get('task-local-del')).toMatchObject({ id: 'task-local-del', deletedAt: t09 });
+    expect(db.progressRecords?.[0]?.taskId).toBe('task-fk');
+    expect(db.weeklyReviews[0]?.id).toBe('wr-1');
+    expect(db.aiChatSessions?.[0]?.id).toBe('sess-1');
+    expect(db.focusLogs[0]).toMatchObject({ id: 'fl-pad', date: ANCHOR_DATE, duration: 25 });
+  });
+
+  it('R5-M5-A #2: waterRecords 预留无日期匿名记录 id 防 ext_id 冲突，并清理空白可选字符串防止 blank intakeId 坍缩', async () => {
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    let db = createEmptyDbSnapshot();
+    db.waterRecords = [
+      // 无日期匿名记录（字符串 id 占用了 2027-01-02 的规范 id）
+      { id: 'water:2027-01-02', amount: 100 } as unknown as DBData['waterRecords'][number],
+      // 空白日期匿名记录（有限数字 id）
+      { date: '   ', id: 9001, amount: 50 } as unknown as DBData['waterRecords'][number],
+      // 有日期记录在前、同 id 匿名记录在后，验证预扫描同样防冲突
+      {
+        id: 'water:2027-01-03',
+        date: '2027-01-03',
+        amount: 150,
+        goal: 2000,
+        goalUpdatedAt: t09,
+        intakes: [
+          {
+            intakeId: 'i-desk-jan3',
+            time: '09:00',
+            amount: 150,
+            createdAt: t09,
+            updatedAt: t09,
+            deletedAt: null,
+          },
+        ],
+        createdAt: t09,
+        updatedAt: t09,
+        deletedAt: null,
+      },
+      { id: 'water:2027-01-03', amount: 80 } as unknown as DBData['waterRecords'][number],
+    ];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r5-water',
+      deviceName: 'R5 饮水匿名冲突主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '505002' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r5-water',
+          mobileDeviceName: '饮水匿名测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            waterRecords: [
+              // 未提供 id -> 规范 id water:2027-01-02 已被匿名记录占用，必须分配后缀
+              {
+                date: '2027-01-02',
+                intakes: [{ intakeId: 'i-jan2', time: '09:00', amount: 300 }],
+              },
+              // 显式 id '9001' 已被数字匿名记录 9001 占用，必须改配规范 id water:2027-01-04
+              {
+                id: '9001',
+                date: '2027-01-04',
+                intakes: [{ intakeId: 'i-jan4', time: '10:00', amount: 200 }],
+              },
+              // 顶层与 intakes 包含大量空串/纯空白字符串，必须清掉让 waterModel ?? 默认生效且两笔 intake 绝不坍缩
+              {
+                date: ' 2027-01-05 ',
+                id: '   ',
+                createdAt: '',
+                updatedAt: '   ',
+                goalUpdatedAt: '',
+                deletedAt: '   ',
+                intakes: [
+                  {
+                    intakeId: '',
+                    time: ' 09:00 ',
+                    amount: 250,
+                    createdAt: '',
+                    updatedAt: ' ',
+                    deletedAt: '',
+                  },
+                  {
+                    intakeId: '   ',
+                    time: ' 11:30 ',
+                    amount: 350,
+                    createdAt: '  ',
+                    updatedAt: '',
+                    deletedAt: '  ',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(res.status).toBe(200);
+
+    const datedRecords = db.waterRecords.filter(
+      (rec) => typeof rec.date === 'string' && rec.date.trim().length > 0,
+    );
+    const byDate = new Map(datedRecords.map((rec) => [rec.date, rec]));
+    expect(byDate.get('2027-01-02')?.id).toBe('water:2027-01-02:2');
+    expect(byDate.get('2027-01-03')?.id).toBe('water:2027-01-03:2');
+    expect(byDate.get('2027-01-04')?.id).toBe('water:2027-01-04');
+
+    const jan5 = byDate.get('2027-01-05');
+    expect(jan5).toBeDefined();
+    expect(jan5?.id).toBe('water:2027-01-05');
+    expect(jan5?.deletedAt).toBeNull();
+    expect(jan5?.createdAt.trim().length).toBeGreaterThan(0);
+    expect(jan5?.updatedAt.trim().length).toBeGreaterThan(0);
+    expect(jan5?.goalUpdatedAt.trim().length).toBeGreaterThan(0);
+    expect(jan5?.intakes).toHaveLength(2);
+    expect(jan5?.amount).toBe(600);
+    expect(new Set(jan5?.intakes.map((i) => i.intakeId)).size).toBe(2);
+    expect(jan5?.intakes.every((i) => i.intakeId.trim().length > 0 && i.deletedAt === null)).toBe(true);
+    expect(jan5?.intakes.every((i) => i.createdAt.trim().length > 0 && i.updatedAt.trim().length > 0)).toBe(true);
+
+    // 所有记录（含匿名记录与有日期记录）的规范化 id 必须全局无冲突
+    const allIds = db.waterRecords.map((rec) => String(rec.id).trim());
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
+
+  it('R5-M5-A #3: /delta 与 mergeJournalsLww 严格校验日记日期/字段并去重合并本地空白键、规范化 date 字段', async () => {
+    const t08 = '2027-01-01T08:00:00.000+08:00';
+    const t10 = '2027-01-01T10:00:00.000+08:00';
+    const onJournalsChanged = vi.fn();
+    let db = createEmptyDbSnapshot();
+    db.journals = {
+      ' 2027-01-01 ': {
+        date: ' 2027-01-01 ',
+        lifeLog: '较新本地日记',
+        showInLibrary: true,
+        updatedAt: t10,
+      },
+      '2027-01-01': {
+        date: '2027-01-01',
+        lifeLog: '较旧本地日记',
+        showInLibrary: true,
+        updatedAt: t08,
+      },
+    };
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r5-journal',
+      deviceName: 'R5 日记校验主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      onJournalsChanged,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '505003' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r5-journal',
+          mobileDeviceName: '日记校验测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    const badJournalRawBodies: string[] = [
+      JSON.stringify({ clientChanges: { journals: null } }),
+      JSON.stringify({ clientChanges: { journals: [] } }),
+      JSON.stringify({ clientChanges: { journals: 'bad' } }),
+      '{"clientChanges":{"journals":{"__proto__":{"lifeLog":"x"}}}}',
+      '{"clientChanges":{"journals":{"constructor":{"lifeLog":"x"}}}}',
+      '{"clientChanges":{"journals":{"prototype":{"lifeLog":"x"}}}}',
+      JSON.stringify({ clientChanges: { journals: { '2027-02-30': { lifeLog: 'bad date' } } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-02-29': { lifeLog: 'non leap' } } } }),
+      JSON.stringify({ clientChanges: { journals: { 'not-a-date': { lifeLog: 'bad' } } } }),
+      JSON.stringify({ clientChanges: { journals: { '   ': { lifeLog: 'blank' } } } }),
+      JSON.stringify({
+        clientChanges: {
+          journals: {
+            '2027-01-02': { lifeLog: 'a' },
+            ' 2027-01-02 ': { lifeLog: 'b' },
+          },
+        },
+      }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': null } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': 'text' } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': { date: 20270102 } } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': { lifeLog: 123 } } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': { mood: ['happy'] } } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': { updatedAt: {} } } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': { showInLibrary: 'yes' } } } }),
+      JSON.stringify({ clientChanges: { journals: { '2027-01-02': { starred: 1 } } } }),
+    ];
+    for (const rawBody of badJournalRawBodies) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: rawBody,
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toMatchObject({ ok: false, error: 'INVALID_JOURNAL_RECORD' });
+    }
+
+    // 合法但带首尾空白的日期键 + null 可选字段：合并后规范化键名与 entry.date，并按 LWW 合并本地重复空白键
+    const okRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          journals: {
+            ' 2027-01-02 ': {
+              date: ' 2027-01-02 ',
+              lifeLog: '规范化后的新日记',
+              mood: null,
+              showInLibrary: true,
+              starred: null,
+              updatedAt: t10,
+            },
+          },
+        },
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(onJournalsChanged).toHaveBeenCalledWith(['2027-01-02']);
+    expect(Object.keys(db.journals).sort()).toEqual(['2027-01-01', '2027-01-02']);
+    expect(db.journals['2027-01-01']).toMatchObject({
+      date: '2027-01-01',
+      lifeLog: '较新本地日记',
+    });
+    expect(db.journals['2027-01-02']).toMatchObject({
+      date: '2027-01-02',
+      lifeLog: '规范化后的新日记',
+      showInLibrary: true,
+    });
+  });
+
+  it('R5-M5-A #4: mergeAiV2Lww 保证 memoryItems active->archived 与 supersededBy 交换律，并对 6 表畸形/非法枚举记录容错且收敛未知挂起运行态', () => {
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t18 = '2027-01-01T18:00:00.000+08:00';
+
+    const makeMem = (
+      id: string,
+      overrides: Partial<NonNullable<LanSyncAiV2Payload['memoryItems']>[number]> = {},
+    ): NonNullable<LanSyncAiV2Payload['memoryItems']>[number] => ({
+      id,
+      memoryType: 'semantic',
+      domain: 'study',
+      title: `记忆 ${id}`,
+      content: '正文',
+      segmentedText: '正文',
+      tags: ['测试'],
+      validFrom: ANCHOR_DATE,
+      validTo: null,
+      createdAt: t09,
+      invalidAt: null,
+      supersededBy: null,
+      status: 'active',
+      importance: 5,
+      confidence: 0.9,
+      evidenceCount: 1,
+      lastAccessedAt: null,
+      lastConfirmedAt: t09,
+      pinned: false,
+      authority: 'user_explicit',
+      privacyLevel: 'standard',
+      deletedAt: null,
+      provenance: [],
+      ...overrides,
+    });
+
+    // 1. active -> archived -> invalidated -> invalidated(supersededBy) -> deleted 同时间戳交换律
+    const memActive = makeMem('m-arch', { status: 'active' });
+    const memArchived = makeMem('m-arch', { status: 'archived' });
+    const memArch2 = makeMem('m-inv', { status: 'archived' });
+    const memInv = makeMem('m-inv', { status: 'invalidated', invalidAt: t09 });
+    const memInvNoSup = makeMem('m-sup', { status: 'invalidated', invalidAt: t09, supersededBy: null });
+    const memInvWithSup = makeMem('m-sup', {
+      status: 'invalidated',
+      invalidAt: t09,
+      supersededBy: 'm-replacement',
+    });
+    const memInvDel = makeMem('m-del', { status: 'invalidated', invalidAt: t09 });
+    const memDeleted = makeMem('m-del', { status: 'invalidated', invalidAt: t09, deletedAt: t09 });
+
+    const fwd = mergeAiV2Lww(
+      { memoryItems: [memActive, memArch2, memInvNoSup, memInvDel] },
+      { memoryItems: [memArchived, memInv, memInvWithSup, memDeleted] },
+    );
+    const rev = mergeAiV2Lww(
+      { memoryItems: [memArchived, memInv, memInvWithSup, memDeleted] },
+      { memoryItems: [memActive, memArch2, memInvNoSup, memInvDel] },
+    );
+
+    const byMemId = (items: LanSyncAiV2Payload['memoryItems']) =>
+      Object.fromEntries((items ?? []).map((m) => [m.id, m]));
+    expect(byMemId(fwd.merged.memoryItems)).toEqual(byMemId(rev.merged.memoryItems));
+    expect(byMemId(fwd.merged.memoryItems)['m-arch']?.status).toBe('archived');
+    expect(byMemId(fwd.merged.memoryItems)['m-inv']?.status).toBe('invalidated');
+    expect(byMemId(fwd.merged.memoryItems)['m-sup']?.supersededBy).toBe('m-replacement');
+    expect(byMemId(fwd.merged.memoryItems)['m-del']?.deletedAt).toBe(t09);
+    expect(fwd.appliedCount).toBe(4);
+    expect(rev.appliedCount).toBe(0);
+
+    // 2. 6 张表在 localAi 与 incomingAi 中混入 null/非对象/缺键/空键/非法枚举均不抛错且严格过滤
+    const malformedLocal = {
+      userProfileFields: [null, 'bad', {}, { fieldKey: '   ' }],
+      profileRevisionProposals: [null, 123, { id: '' }],
+      memoryItems: [null, [], { id: '   ' }],
+      memoryProvenance: [null, { memoryId: 'm1', sourceType: 'task', sourceId: '', sourceDate: ANCHOR_DATE }],
+      memoryAuditLog: [null, { targetTable: 'memory_items', targetId: 'm1', action: 'edit', actor: 'user', createdAt: '' }],
+      agentPendingRuns: [
+        null,
+        { runId: '' },
+        // 本地异常非终态状态（非 awaiting_approval 且非终态），应允许合法终态无视时间戳收敛覆盖
+        {
+          runId: 'run-heal-1',
+          sessionId: 'sess-1',
+          assistantMessageId: 'msg-1',
+          stateJson: '{}',
+          expectedVersions: [],
+          idempotencyKey: null,
+          status: 'corrupted_non_terminal',
+          expiresAt: t18,
+          createdAt: t09,
+          updatedAt: t18,
+        },
+      ],
+    } as unknown as LanSyncAiV2Payload;
+
+    const incomingWithBadAndHeal = {
+      userProfileFields: [
+        null,
+        { fieldKey: '' },
+        {
+          fieldKey: 'bad-privacy',
+          category: 'c',
+          label: 'l',
+          valueText: 'v',
+          authority: 'user_edited',
+          confidence: 1,
+          evidenceCount: 1,
+          evidenceRefs: [],
+          privacyLevel: 'secret_invalid',
+          updatedBy: 'user',
+          createdAt: t09,
+          updatedAt: t09,
+        },
+        {
+          fieldKey: 'bad-actor',
+          category: 'c',
+          label: 'l',
+          valueText: 'v',
+          authority: 'user_edited',
+          confidence: 1,
+          evidenceCount: 1,
+          evidenceRefs: [],
+          privacyLevel: 'standard',
+          updatedBy: 'robot',
+          createdAt: t09,
+          updatedAt: t09,
+        },
+      ],
+      profileRevisionProposals: [null, { id: '   ', status: 'pending' }],
+      memoryItems: [
+        null,
+        { id: '' },
+        makeMem('m-bad-auth', { authority: 'invalid_auth' as unknown as 'user_explicit' }),
+        makeMem('m-bad-priv', { privacyLevel: 'invalid_priv' as unknown as 'standard' }),
+      ],
+      memoryProvenance: [
+        null,
+        { memoryId: 'm1', sourceType: 'task', sourceId: 't1', sourceDate: '   ', createdAt: t09 },
+      ],
+      memoryAuditLog: [
+        null,
+        { targetTable: 'memory_items', targetId: 'm1', action: 'edit', actor: '   ', createdAt: t09 },
+      ],
+      agentPendingRuns: [
+        null,
+        { runId: '   ', status: 'rejected' },
+        {
+          runId: 'run-heal-1',
+          sessionId: 'sess-1',
+          assistantMessageId: 'msg-1',
+          stateJson: '{}',
+          expectedVersions: [],
+          idempotencyKey: null,
+          status: 'rejected',
+          expiresAt: t18,
+          createdAt: t09,
+          updatedAt: t09,
+        },
+      ],
+    } as unknown as LanSyncAiV2Payload;
+
+    const guardedResult = mergeAiV2Lww(malformedLocal, incomingWithBadAndHeal);
+    expect(guardedResult.merged.userProfileFields).toEqual([]);
+    expect(guardedResult.merged.profileRevisionProposals).toEqual([]);
+    expect(guardedResult.merged.memoryItems).toEqual([]);
+    expect(guardedResult.merged.memoryProvenance).toEqual([]);
+    expect(guardedResult.merged.memoryAuditLog).toEqual([]);
+    expect(guardedResult.merged.agentPendingRuns).toHaveLength(1);
+    expect(guardedResult.merged.agentPendingRuns?.[0]).toMatchObject({
+      runId: 'run-heal-1',
+      status: 'rejected',
+    });
+    expect(guardedResult.appliedCount).toBe(1);
+  });
+
+  it('R5-M5-A #5: mergeArrayCollectionLww 支持 archivedAt/contextClearedAt、同时间戳 deletedAt/clearedAt/undoneAt 对称胜出与 aiActionProposals 单调状态秩', async () => {
+    const t08 = '2027-01-01T08:00:00.000+08:00';
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t10 = '2027-01-01T10:00:00.000+08:00';
+
+    let db = createEmptyDbSnapshot();
+    const initialSessions: NonNullable<DBData['aiChatSessions']> = [
+      {
+        id: 'sess-arch',
+        title: '归档会话',
+        source: 'ai-assistant',
+        createdAt: t08,
+        updatedAt: t08,
+        archivedAt: null,
+        contextClearedAt: null,
+      },
+      {
+        id: 'sess-ctx',
+        title: '清空上下文会话',
+        source: 'ai-assistant',
+        createdAt: t08,
+        updatedAt: t08,
+        archivedAt: null,
+        contextClearedAt: null,
+      },
+    ];
+    const initialMessages: NonNullable<DBData['aiChatMessages']> = [
+      {
+        id: 'msg-clear-fwd',
+        sessionId: 'sess-arch',
+        role: 'user',
+        createdAt: t09,
+        blocks: [],
+        status: 'complete',
+        clearedAt: null,
+      },
+      {
+        id: 'msg-clear-keep',
+        sessionId: 'sess-arch',
+        role: 'user',
+        createdAt: t09,
+        blocks: [],
+        status: 'complete',
+        clearedAt: t09,
+      },
+    ];
+    const initialExecutions: NonNullable<DBData['aiActionExecutions']> = [
+      {
+        id: 'exec-undo-fwd',
+        proposalId: 'prop-1',
+        executedAt: t09,
+        executor: 'user-confirmed',
+        commandName: 'createTask',
+        resultSummary: '已创建',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-undo-keep',
+        proposalId: 'prop-2',
+        executedAt: t09,
+        executor: 'user-confirmed',
+        commandName: 'createTask',
+        resultSummary: '已撤销',
+        undoAvailable: false,
+        undoneAt: t09,
+      },
+    ];
+    db.aiChatSessions = initialSessions;
+    db.aiChatMessages = initialMessages;
+    db.aiActionExecutions = initialExecutions;
+    const baseProposal = {
+      sessionId: 'sess-arch',
+      messageId: 'msg-clear-fwd',
+      toolName: 'create_task',
+      title: '创建任务',
+      summary: '摘要',
+      arguments: {},
+      riskLevel: 'low' as const,
+      executionMode: 'confirm' as const,
+      confidence: 0.9,
+      targetRefs: [],
+      createdAt: t09,
+    };
+    db.aiActionProposals = [
+      { ...baseProposal, id: 'prop-p2e', status: 'pending' },
+      { ...baseProposal, id: 'prop-p2r', status: 'pending' },
+      { ...baseProposal, id: 'prop-e2u', status: 'executed' },
+      { ...baseProposal, id: 'prop-e-keep', status: 'executed' },
+      { ...baseProposal, id: 'prop-u-keep', status: 'undone' },
+    ];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r5-rank',
+      deviceName: 'R5 单调秩主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '505005' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r5-rank',
+          mobileDeviceName: '单调秩测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        sinceCursor: t09,
+        clientChanges: {
+          collections: {
+            aiChatSessions: [
+              {
+                ...initialSessions[0],
+                archivedAt: t10,
+              },
+              {
+                ...initialSessions[1],
+                contextClearedAt: t10,
+              },
+            ],
+            aiChatMessages: [
+              { ...initialMessages[0], clearedAt: t09 },
+              { ...initialMessages[1], clearedAt: null },
+            ],
+            aiActionExecutions: [
+              { ...initialExecutions[0], undoneAt: t09, undoAvailable: false },
+              {
+                id: 'exec-undo-keep',
+                proposalId: 'prop-2',
+                executedAt: t09,
+                executor: 'user-confirmed',
+                commandName: 'createTask',
+                resultSummary: '尝试回退未撤销',
+                undoAvailable: true,
+              },
+            ],
+            aiActionProposals: [
+              { ...baseProposal, id: 'prop-p2e', status: 'executed' },
+              { ...baseProposal, id: 'prop-p2r', status: 'rejected' },
+              { ...baseProposal, id: 'prop-e2u', status: 'undone' },
+              // 反向降级尝试（executed -> pending / undone -> executed）均不得覆盖
+              { ...baseProposal, id: 'prop-e-keep', status: 'pending' },
+              { ...baseProposal, id: 'prop-u-keep', status: 'executed' },
+            ],
+          },
+        },
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    const deltaJson = (await deltaRes.json()) as {
+      serverChanges: { collections?: Record<string, Array<{ id: string }>> };
+    };
+
+    // archivedAt / contextClearedAt 不仅在 LWW 中生效，且被 filterSinceCursor(t09) 正确拉取
+    expect(db.aiChatSessions?.find((s) => s.id === 'sess-arch')?.archivedAt).toBe(t10);
+    expect(db.aiChatSessions?.find((s) => s.id === 'sess-ctx')?.contextClearedAt).toBe(t10);
+    const pulledSessions = deltaJson.serverChanges.collections?.aiChatSessions?.map((s) => s.id) ?? [];
+    expect(pulledSessions).toContain('sess-arch');
+    expect(pulledSessions).toContain('sess-ctx');
+
+    // 同时间戳 clearedAt / undoneAt 对称保留墓碑
+    expect(db.aiChatMessages?.find((m) => m.id === 'msg-clear-fwd')?.clearedAt).toBe(t09);
+    expect(db.aiChatMessages?.find((m) => m.id === 'msg-clear-keep')?.clearedAt).toBe(t09);
+    expect(db.aiActionExecutions?.find((e) => e.id === 'exec-undo-fwd')?.undoneAt).toBe(t09);
+    expect(db.aiActionExecutions?.find((e) => e.id === 'exec-undo-keep')?.undoneAt).toBe(t09);
+
+    // 同时间戳 aiActionProposals 单调状态秩：pending(0) < executed/rejected/failed/blocked(1) < undone(2)
+    const propStatusById = new Map(db.aiActionProposals?.map((p) => [p.id, p.status]));
+    expect(propStatusById.get('prop-p2e')).toBe('executed');
+    expect(propStatusById.get('prop-p2r')).toBe('rejected');
+    expect(propStatusById.get('prop-e2u')).toBe('undone');
+    expect(propStatusById.get('prop-e-keep')).toBe('executed');
+    expect(propStatusById.get('prop-u-keep')).toBe('undone');
+  });
+
+  it('R5-M5-A #6: normalizeLanNotePosixPath 与 /notes/sync 拒绝外层首尾空白路径', async () => {
+    for (const outerSpacePath of [
+      ' foo.md',
+      'foo.md ',
+      'a/foo.md ',
+      ' a/foo.md',
+      '\u00A0foo.md',
+      'foo.md\u3000',
+    ]) {
+      expect(() => normalizeLanNotePosixPath(outerSpacePath)).toThrow('笔记路径片段不能包含首尾空白字符');
+    }
+    expect(() => normalizeLanNotePosixPath('   ')).toThrow('笔记路径不能为空');
+    expect(normalizeLanNotePosixPath('foo bar.md')).toBe('foo bar.md');
+    expect(normalizeLanNotePosixPath('dir/my note.md')).toBe('dir/my note.md');
+
+    const notesStore = createMemoryNotesStore();
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r5-note-space',
+      deviceName: 'R5 笔记外层空白拦截主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '505006' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r5-note',
+          mobileDeviceName: '笔记外层空白测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    for (const badPath of [' foo.md', 'a/foo.md ']) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: badPath,
+              content: '# note',
+              sha256: sha256('# note'),
+              updatedAt: '2027-01-01T12:00:00.000+08:00',
+            },
+          ],
+        }),
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
+    }
+  });
 });

@@ -237,11 +237,59 @@ const WATER_INTAKE_STRING_FIELDS = [
   'deletedAt',
 ] as const;
 
+const COLLECTION_OPTIONAL_TIMESTAMP_FIELDS = [
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+  'undoneAt',
+  'clearedAt',
+  'executedAt',
+  'generatedAt',
+  'lastUsedAt',
+  'archivedAt',
+  'contextClearedAt',
+] as const;
+
+const COLLECTION_OPTIONAL_TEXT_FIELDS = [
+  'title',
+  'description',
+  'content',
+  'nextWeekPlan',
+] as const;
+
+const JOURNAL_OPTIONAL_STRING_FIELDS = ['date', 'lifeLog', 'mood', 'updatedAt'] as const;
+const JOURNAL_OPTIONAL_BOOLEAN_FIELDS = ['showInLibrary', 'starred'] as const;
+
+const AI_ACTION_PROPOSAL_STATUS_RANK: ReadonlyMap<string, number> = new Map([
+  ['pending', 0],
+  ['executed', 1],
+  ['rejected', 1],
+  ['failed', 1],
+  ['blocked', 1],
+  ['undone', 2],
+]);
+
+const WATER_ANONYMOUS_OWNER = Symbol('__anonymous__');
+
 const isOptionalString = (value: unknown): boolean =>
   value === undefined || value === null || typeof value === 'string';
 
+const isOptionalBoolean = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === 'boolean';
+
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
+
+function isValidAiV2Record(
+  field: (typeof AI_V2_ARRAY_FIELDS)[number],
+  item: unknown,
+): item is Record<string, unknown> {
+  if (!isPlainRecord(item)) {
+    return false;
+  }
+  const requiredKeys = AI_V2_REQUIRED_STRING_KEYS[field];
+  return requiredKeys.every((key) => isNonEmptyString(item[key]));
+}
 
 export interface MobileLanSyncNoteRecord {
   path: string;
@@ -320,9 +368,12 @@ interface SyncEntityLike {
   deletedAt?: string | null;
   undoneAt?: string | null;
   clearedAt?: string | null;
+  archivedAt?: string | null;
+  contextClearedAt?: string | null;
   executedAt?: string;
   generatedAt?: string;
   lastUsedAt?: string;
+  status?: string;
 }
 
 interface ActiveBearerSession {
@@ -365,11 +416,47 @@ function resolveEntityTimestamp(item: SyncEntityLike): string | null {
     item.deletedAt,
     item.undoneAt,
     item.clearedAt,
+    item.archivedAt,
+    item.contextClearedAt,
     item.executedAt,
     item.generatedAt,
     item.lastUsedAt,
     item.createdAt,
   );
+}
+
+function shouldIncomingEntityWin(
+  collection: LanSyncArrayCollectionKey,
+  existing: SyncEntityLike,
+  incoming: SyncEntityLike,
+): boolean {
+  const existingTs = resolveEntityTimestamp(existing);
+  const incomingTs = resolveEntityTimestamp(incoming);
+  const cmp = compareIsoTimestamps(incomingTs, existingTs);
+  if (cmp !== 0) {
+    return cmp > 0;
+  }
+  for (const field of ['deletedAt', 'clearedAt', 'undoneAt'] as const) {
+    const existingHas = isSoftDeleted(existing[field]);
+    const incomingHas = isSoftDeleted(incoming[field]);
+    if (existingHas !== incomingHas) {
+      return incomingHas;
+    }
+  }
+  if (collection === 'aiActionProposals') {
+    const existingRank =
+      typeof existing.status === 'string'
+        ? (AI_ACTION_PROPOSAL_STATUS_RANK.get(existing.status) ?? -1)
+        : -1;
+    const incomingRank =
+      typeof incoming.status === 'string'
+        ? (AI_ACTION_PROPOSAL_STATUS_RANK.get(incoming.status) ?? -1)
+        : -1;
+    if (incomingRank !== existingRank) {
+      return incomingRank > existingRank;
+    }
+  }
+  return false;
 }
 
 function constantTimeStringEqual(left: string, right: string): boolean {
@@ -422,16 +509,15 @@ function sanitizeWaterRecordForMerge(raw: Record<string, unknown>): Partial<Dail
   const cloned = cloneJson(raw);
   for (const field of WATER_RECORD_STRING_FIELDS) {
     const val = cloned[field];
-    if (val !== undefined && val !== null && typeof val !== 'string') {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed) {
+        cloned[field] = trimmed;
+      } else {
+        delete cloned[field];
+      }
+    } else if (val !== undefined && val !== null) {
       delete cloned[field];
-    }
-  }
-  if (typeof cloned.id === 'string') {
-    const trimmedId = cloned.id.trim();
-    if (trimmedId) {
-      cloned.id = trimmedId;
-    } else {
-      delete cloned.id;
     }
   }
   if (cloned.intakes !== undefined) {
@@ -442,7 +528,14 @@ function sanitizeWaterRecordForMerge(raw: Record<string, unknown>): Partial<Dail
           const cleanIntake = { ...intake };
           for (const field of WATER_INTAKE_STRING_FIELDS) {
             const val = cleanIntake[field];
-            if (val !== undefined && val !== null && typeof val !== 'string') {
+            if (typeof val === 'string') {
+              const trimmed = val.trim();
+              if (trimmed) {
+                cleanIntake[field] = trimmed;
+              } else {
+                delete cleanIntake[field];
+              }
+            } else if (val !== undefined && val !== null) {
               delete cleanIntake[field];
             }
           }
@@ -1001,7 +1094,7 @@ function mergeArrayCollectionLww(
   defaultWaterGoal = DEFAULT_SETTINGS.diet.dailyWaterGoal,
 ): { merged: unknown[]; appliedCount: number } {
   const byId = new Map<string, SyncEntityLike>();
-  const waterIdOwner = new Map<string, string>();
+  const waterIdOwner = new Map<string, string | symbol>();
   const anonymous: unknown[] = [];
   let appliedCount = 0;
 
@@ -1028,6 +1121,24 @@ function mergeArrayCollectionLww(
       suffix += 1;
     }
   };
+
+  if (collection === 'waterRecords') {
+    for (const item of localRaw) {
+      if (!isPlainRecord(item)) {
+        continue;
+      }
+      const rawDate = item.date;
+      if (typeof rawDate === 'string' && rawDate.trim().length > 0) {
+        continue;
+      }
+      const rawId = item.id;
+      if (typeof rawId === 'string' && rawId.trim().length > 0) {
+        waterIdOwner.set(rawId.trim(), WATER_ANONYMOUS_OWNER);
+      } else if (typeof rawId === 'number' && Number.isFinite(rawId)) {
+        waterIdOwner.set(String(rawId), WATER_ANONYMOUS_OWNER);
+      }
+    }
+  }
 
   for (const item of localRaw) {
     if (!isPlainRecord(item)) {
@@ -1066,7 +1177,14 @@ function mergeArrayCollectionLww(
         waterIdOwner.set(finalLocal.id, normalizedKey);
       }
     } else {
-      byId.set(normalizedKey, cloneJson(entity));
+      const clonedEntity = cloneJson(entity);
+      clonedEntity.id = normalizedKey;
+      if (collection === 'focusLogs' && typeof clonedEntity.date === 'string' && clonedEntity.date.trim()) {
+        clonedEntity.date = clonedEntity.date.trim();
+      }
+      if (!existingLocal || shouldIncomingEntityWin(collection, existingLocal, clonedEntity)) {
+        byId.set(normalizedKey, clonedEntity);
+      }
     }
   }
 
@@ -1086,6 +1204,19 @@ function mergeArrayCollectionLww(
     if (collection === 'waterRecords' && !isValidCalendarDate(normalizedKey)) {
       continue;
     }
+    if (collection === 'focusLogs') {
+      if (typeof incoming.date !== 'string' || !isValidCalendarDate(incoming.date.trim())) {
+        continue;
+      }
+      const incomingDuration = (incoming as Record<string, unknown>).duration;
+      if (
+        incomingDuration !== undefined &&
+        (typeof incomingDuration !== 'number' || !Number.isFinite(incomingDuration) || incomingDuration < 0)
+      ) {
+        continue;
+      }
+      incoming.date = incoming.date.trim();
+    }
 
     const existing = byId.get(normalizedKey);
     if (!existing) {
@@ -1101,6 +1232,7 @@ function mergeArrayCollectionLww(
         byId.set(normalizedKey, finalCandidate as unknown as SyncEntityLike);
         waterIdOwner.set(finalCandidate.id, normalizedKey);
       } else {
+        incoming.id = normalizedKey;
         byId.set(normalizedKey, incoming);
       }
       appliedCount += 1;
@@ -1121,16 +1253,8 @@ function mergeArrayCollectionLww(
       continue;
     }
 
-    const existingTs = resolveEntityTimestamp(existing);
-    const incomingTs = resolveEntityTimestamp(incoming);
-    if (compareIsoTimestamps(incomingTs, existingTs) > 0) {
-      byId.set(normalizedKey, incoming);
-      appliedCount += 1;
-    } else if (
-      compareIsoTimestamps(incomingTs, existingTs) === 0
-      && isSoftDeleted(incoming.deletedAt)
-      && !isSoftDeleted(existing.deletedAt)
-    ) {
+    incoming.id = normalizedKey;
+    if (shouldIncomingEntityWin(collection, existing, incoming)) {
       byId.set(normalizedKey, incoming);
       appliedCount += 1;
     }
@@ -1147,32 +1271,48 @@ function mergeJournalsLww(
   incomingJournals: Record<string, DailyJournal>,
 ): { merged: Record<string, DailyJournal>; changedDates: string[] } {
   const merged: Record<string, DailyJournal> = Object.create(null) as Record<string, DailyJournal>;
-  for (const [date, entry] of Object.entries(localJournals)) {
-    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainRecord(entry)) {
+  for (const [rawDate, entry] of Object.entries(localJournals)) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawDate) || !isPlainRecord(entry)) {
       continue;
     }
-    merged[date] = cloneJson(entry);
+    const normalizedDate = rawDate.trim();
+    if (!normalizedDate || DANGEROUS_OBJECT_KEYS.has(normalizedDate)) {
+      continue;
+    }
+    const clonedEntry = cloneJson(entry) as DailyJournal;
+    clonedEntry.date = normalizedDate;
+    if (!Object.prototype.hasOwnProperty.call(merged, normalizedDate)) {
+      merged[normalizedDate] = clonedEntry;
+    } else if (compareIsoTimestamps(clonedEntry.updatedAt, merged[normalizedDate].updatedAt) > 0) {
+      merged[normalizedDate] = clonedEntry;
+    }
   }
-  const changedDates: string[] = [];
+  const changedDateSet = new Set<string>();
 
-  for (const [date, incoming] of Object.entries(incomingJournals)) {
-    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainRecord(incoming)) {
+  for (const [rawDate, incoming] of Object.entries(incomingJournals)) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawDate) || !isPlainRecord(incoming)) {
       continue;
     }
-    const hasExisting = Object.prototype.hasOwnProperty.call(merged, date);
+    const normalizedDate = rawDate.trim();
+    if (DANGEROUS_OBJECT_KEYS.has(normalizedDate) || !isValidCalendarDate(normalizedDate)) {
+      continue;
+    }
+    const clonedIncoming = cloneJson(incoming) as DailyJournal;
+    clonedIncoming.date = normalizedDate;
+    const hasExisting = Object.prototype.hasOwnProperty.call(merged, normalizedDate);
     if (!hasExisting) {
-      merged[date] = cloneJson(incoming);
-      changedDates.push(date);
+      merged[normalizedDate] = clonedIncoming;
+      changedDateSet.add(normalizedDate);
       continue;
     }
-    const existing = merged[date];
-    if (compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
-      merged[date] = cloneJson(incoming);
-      changedDates.push(date);
+    const existing = merged[normalizedDate];
+    if (compareIsoTimestamps(clonedIncoming.updatedAt, existing.updatedAt) > 0) {
+      merged[normalizedDate] = clonedIncoming;
+      changedDateSet.add(normalizedDate);
     }
   }
 
-  return { merged, changedDates };
+  return { merged, changedDates: Array.from(changedDateSet) };
 }
 
 export function mergeAiV2Lww(
@@ -1182,13 +1322,27 @@ export function mergeAiV2Lww(
   let appliedCount = 0;
 
   // 1. user_profile_fields — 权威等级单调偏序（user_locked > user_edited > ai_inferred）+ 同级 LWW，满足交换律
-  const profileMap = new Map(
-    (localAi.userProfileFields ?? []).map((field) => [field.fieldKey, cloneJson(field)]),
-  );
-  for (const incoming of incomingAi.userProfileFields ?? []) {
-    if (!AI_V2_PROFILE_AUTHORITIES.has(incoming.authority)) {
+  const profileMap = new Map<
+    string,
+    NonNullable<LanSyncAiV2Payload['userProfileFields']>[number]
+  >();
+  for (const item of Array.isArray(localAi?.userProfileFields) ? localAi.userProfileFields : []) {
+    if (!isValidAiV2Record('userProfileFields', item)) {
       continue;
     }
+    const field = item as unknown as NonNullable<LanSyncAiV2Payload['userProfileFields']>[number];
+    profileMap.set(field.fieldKey, cloneJson(field));
+  }
+  for (const rawIncoming of Array.isArray(incomingAi?.userProfileFields) ? incomingAi.userProfileFields : []) {
+    if (
+      !isValidAiV2Record('userProfileFields', rawIncoming)
+      || validateAiV2ItemEnums('userProfileFields', rawIncoming) !== null
+    ) {
+      continue;
+    }
+    const incoming = rawIncoming as unknown as NonNullable<
+      LanSyncAiV2Payload['userProfileFields']
+    >[number];
     const existing = profileMap.get(incoming.fieldKey);
     if (!existing) {
       profileMap.set(incoming.fieldKey, cloneJson(incoming));
@@ -1210,13 +1364,29 @@ export function mergeAiV2Lww(
   }
 
   // 2. profile_revision_proposals — 已决议状态单调优先于 pending（无视时钟偏移），同阶段按时间戳 LWW，满足交换律
-  const proposalMap = new Map(
-    (localAi.profileRevisionProposals ?? []).map((prop) => [prop.id, cloneJson(prop)]),
-  );
-  for (const incoming of incomingAi.profileRevisionProposals ?? []) {
-    if (!AI_V2_PROPOSAL_STATUSES.has(incoming.status)) {
+  const proposalMap = new Map<
+    string,
+    NonNullable<LanSyncAiV2Payload['profileRevisionProposals']>[number]
+  >();
+  for (const item of Array.isArray(localAi?.profileRevisionProposals) ? localAi.profileRevisionProposals : []) {
+    if (!isValidAiV2Record('profileRevisionProposals', item)) {
       continue;
     }
+    const prop = item as unknown as NonNullable<
+      LanSyncAiV2Payload['profileRevisionProposals']
+    >[number];
+    proposalMap.set(prop.id, cloneJson(prop));
+  }
+  for (const rawIncoming of Array.isArray(incomingAi?.profileRevisionProposals) ? incomingAi.profileRevisionProposals : []) {
+    if (
+      !isValidAiV2Record('profileRevisionProposals', rawIncoming)
+      || validateAiV2ItemEnums('profileRevisionProposals', rawIncoming) !== null
+    ) {
+      continue;
+    }
+    const incoming = rawIncoming as unknown as NonNullable<
+      LanSyncAiV2Payload['profileRevisionProposals']
+    >[number];
     const existing = proposalMap.get(incoming.id);
     if (!existing) {
       proposalMap.set(incoming.id, cloneJson(incoming));
@@ -1241,23 +1411,33 @@ export function mergeAiV2Lww(
     }
   }
 
-  // 3. memory_items — 包含 invalidAt，同时间戳单调优先 deleted > invalidated > active
+  // 3. memory_items — 包含 invalidAt，同时间戳单调优先 deleted(3) > invalidated(2) > archived(1) > active(0)
   const memoryLifecycleRank = (mem: {
     deletedAt?: string | null;
     invalidAt?: string | null;
     status?: string | null;
   }): number => {
-    if (isSoftDeleted(mem.deletedAt)) return 2;
-    if (mem.status === 'invalidated' || isSoftDeleted(mem.invalidAt)) return 1;
+    if (isSoftDeleted(mem.deletedAt)) return 3;
+    if (mem.status === 'invalidated' || isSoftDeleted(mem.invalidAt)) return 2;
+    if (mem.status === 'archived') return 1;
     return 0;
   };
-  const memoryMap = new Map<string, LanSyncMemoryItemRecord>(
-    (localAi.memoryItems ?? []).map((mem) => [mem.id, cloneJson(mem)]),
-  );
-  for (const incoming of incomingAi.memoryItems ?? []) {
-    if (!AI_V2_MEMORY_TYPES.has(incoming.memoryType) || !AI_V2_MEMORY_STATUSES.has(incoming.status)) {
+  const memoryMap = new Map<string, LanSyncMemoryItemRecord>();
+  for (const item of Array.isArray(localAi?.memoryItems) ? localAi.memoryItems : []) {
+    if (!isValidAiV2Record('memoryItems', item)) {
       continue;
     }
+    const mem = item as unknown as LanSyncMemoryItemRecord;
+    memoryMap.set(mem.id, cloneJson(mem));
+  }
+  for (const rawIncoming of Array.isArray(incomingAi?.memoryItems) ? incomingAi.memoryItems : []) {
+    if (
+      !isValidAiV2Record('memoryItems', rawIncoming)
+      || validateAiV2ItemEnums('memoryItems', rawIncoming) !== null
+    ) {
+      continue;
+    }
+    const incoming = rawIncoming as unknown as LanSyncMemoryItemRecord;
     const existing = memoryMap.get(incoming.id);
     if (!existing) {
       memoryMap.set(incoming.id, cloneJson(incoming));
@@ -1277,7 +1457,17 @@ export function mergeAiV2Lww(
       existing.createdAt,
     );
     const cmp = compareIsoTimestamps(incomingTs, existingTs);
-    if (cmp > 0 || (cmp === 0 && memoryLifecycleRank(incoming) > memoryLifecycleRank(existing))) {
+    const incomingRank = memoryLifecycleRank(incoming);
+    const existingRank = memoryLifecycleRank(existing);
+    if (
+      cmp > 0
+      || (cmp === 0
+        && (incomingRank > existingRank
+          || (incomingRank === 2
+            && existingRank === 2
+            && !isNonEmptyString(existing.supersededBy)
+            && isNonEmptyString(incoming.supersededBy))))
+    ) {
       memoryMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -1287,10 +1477,21 @@ export function mergeAiV2Lww(
   const provMap = new Map<string, LanSyncMemoryProvenanceRecord>();
   const provKey = (item: LanSyncMemoryProvenanceRecord): string =>
     `${item.memoryId}|${item.sourceType}|${item.sourceId}|${item.sourceDate}`;
-  for (const item of localAi.memoryProvenance ?? []) {
-    provMap.set(provKey(item), cloneJson(item));
+  for (const item of Array.isArray(localAi?.memoryProvenance) ? localAi.memoryProvenance : []) {
+    if (!isValidAiV2Record('memoryProvenance', item)) {
+      continue;
+    }
+    const prov = item as unknown as LanSyncMemoryProvenanceRecord;
+    provMap.set(provKey(prov), cloneJson(prov));
   }
-  for (const incoming of incomingAi.memoryProvenance ?? []) {
+  for (const rawIncoming of Array.isArray(incomingAi?.memoryProvenance) ? incomingAi.memoryProvenance : []) {
+    if (
+      !isValidAiV2Record('memoryProvenance', rawIncoming)
+      || validateAiV2ItemEnums('memoryProvenance', rawIncoming) !== null
+    ) {
+      continue;
+    }
+    const incoming = rawIncoming as unknown as LanSyncMemoryProvenanceRecord;
     const key = provKey(incoming);
     if (!provMap.has(key)) {
       provMap.set(key, cloneJson(incoming));
@@ -1302,10 +1503,21 @@ export function mergeAiV2Lww(
   const auditMap = new Map<string, LanSyncMemoryAuditLogRecord>();
   const auditKey = (item: LanSyncMemoryAuditLogRecord): string =>
     `${item.targetTable}|${item.targetId}|${item.action}|${item.actor}|${item.createdAt}`;
-  for (const item of localAi.memoryAuditLog ?? []) {
-    auditMap.set(auditKey(item), cloneJson(item));
+  for (const item of Array.isArray(localAi?.memoryAuditLog) ? localAi.memoryAuditLog : []) {
+    if (!isValidAiV2Record('memoryAuditLog', item)) {
+      continue;
+    }
+    const audit = item as unknown as LanSyncMemoryAuditLogRecord;
+    auditMap.set(auditKey(audit), cloneJson(audit));
   }
-  for (const incoming of incomingAi.memoryAuditLog ?? []) {
+  for (const rawIncoming of Array.isArray(incomingAi?.memoryAuditLog) ? incomingAi.memoryAuditLog : []) {
+    if (
+      !isValidAiV2Record('memoryAuditLog', rawIncoming)
+      || validateAiV2ItemEnums('memoryAuditLog', rawIncoming) !== null
+    ) {
+      continue;
+    }
+    const incoming = rawIncoming as unknown as LanSyncMemoryAuditLogRecord;
     const key = auditKey(incoming);
     if (!auditMap.has(key)) {
       auditMap.set(key, cloneJson(incoming));
@@ -1314,13 +1526,22 @@ export function mergeAiV2Lww(
   }
 
   // 6. agent_pending_runs — 终态单调优先于 awaiting_approval（无视时钟偏移），同阶段按时间戳 LWW，满足交换律
-  const runMap = new Map<string, LanSyncPendingRunRecord>(
-    (localAi.agentPendingRuns ?? []).map((run) => [run.runId, cloneJson(run)]),
-  );
-  for (const incoming of incomingAi.agentPendingRuns ?? []) {
-    if (!AI_V2_PENDING_RUN_STATUSES.has(incoming.status)) {
+  const runMap = new Map<string, LanSyncPendingRunRecord>();
+  for (const item of Array.isArray(localAi?.agentPendingRuns) ? localAi.agentPendingRuns : []) {
+    if (!isValidAiV2Record('agentPendingRuns', item)) {
       continue;
     }
+    const run = item as unknown as LanSyncPendingRunRecord;
+    runMap.set(run.runId, cloneJson(run));
+  }
+  for (const rawIncoming of Array.isArray(incomingAi?.agentPendingRuns) ? incomingAi.agentPendingRuns : []) {
+    if (
+      !isValidAiV2Record('agentPendingRuns', rawIncoming)
+      || validateAiV2ItemEnums('agentPendingRuns', rawIncoming) !== null
+    ) {
+      continue;
+    }
+    const incoming = rawIncoming as unknown as LanSyncPendingRunRecord;
     const existing = runMap.get(incoming.runId);
     if (!existing) {
       runMap.set(incoming.runId, cloneJson(incoming));
@@ -1332,7 +1553,7 @@ export function mergeAiV2Lww(
     if (existingIsTerminal && !incomingIsTerminal) {
       continue;
     }
-    if (existing.status === 'awaiting_approval' && incomingIsTerminal) {
+    if (!existingIsTerminal && incomingIsTerminal) {
       runMap.set(incoming.runId, cloneJson(incoming));
       appliedCount += 1;
       continue;
@@ -1901,56 +2122,54 @@ export function createMobileLanSyncService(
       ? body.clientChanges
       : {};
 
-    if (
-      isPlainRecord(clientChanges.collections)
-      && clientChanges.collections.waterRecords !== undefined
-    ) {
-      if (!Array.isArray(clientChanges.collections.waterRecords)) {
+    if (clientChanges.collections !== undefined) {
+      if (!isPlainRecord(clientChanges.collections)) {
         sendJson(res, 400, {
           ok: false,
-          error: 'INVALID_WATER_RECORD',
-          message: 'clientChanges.collections.waterRecords 必须是数组',
+          error: 'INVALID_COLLECTION_RECORD',
+          message: 'clientChanges.collections 必须是对象',
         });
         return;
       }
-      for (const rec of clientChanges.collections.waterRecords) {
-        if (!isPlainRecord(rec)) {
+
+      if (clientChanges.collections.waterRecords !== undefined) {
+        if (!Array.isArray(clientChanges.collections.waterRecords)) {
           sendJson(res, 400, {
             ok: false,
             error: 'INVALID_WATER_RECORD',
-            message: 'clientChanges.collections.waterRecords 条目必须是对象',
+            message: 'clientChanges.collections.waterRecords 必须是数组',
           });
           return;
         }
-        if (!isNonEmptyString(rec.date) || !isValidCalendarDate(rec.date.trim())) {
-          sendJson(res, 400, {
-            ok: false,
-            error: 'INVALID_WATER_RECORD',
-            message: 'waterRecords[].date 必须是合法日历日期（YYYY-MM-DD）',
-          });
-          return;
-        }
-        for (const field of WATER_RECORD_STRING_FIELDS) {
-          if (!isOptionalString(rec[field])) {
+        for (const rec of clientChanges.collections.waterRecords) {
+          if (!isPlainRecord(rec)) {
             sendJson(res, 400, {
               ok: false,
               error: 'INVALID_WATER_RECORD',
-              message: `waterRecords[].${field} 必须是字符串或 null`,
+              message: 'clientChanges.collections.waterRecords 条目必须是对象',
             });
             return;
           }
-        }
-        if (rec.intakes !== undefined) {
-          if (!Array.isArray(rec.intakes)) {
+          if (!isNonEmptyString(rec.date) || !isValidCalendarDate(rec.date.trim())) {
             sendJson(res, 400, {
               ok: false,
               error: 'INVALID_WATER_RECORD',
-              message: 'waterRecords[].intakes 必须是对象数组',
+              message: 'waterRecords[].date 必须是合法日历日期（YYYY-MM-DD）',
             });
             return;
           }
-          for (const intake of rec.intakes) {
-            if (!isPlainRecord(intake)) {
+          for (const field of WATER_RECORD_STRING_FIELDS) {
+            if (!isOptionalString(rec[field])) {
+              sendJson(res, 400, {
+                ok: false,
+                error: 'INVALID_WATER_RECORD',
+                message: `waterRecords[].${field} 必须是字符串或 null`,
+              });
+              return;
+            }
+          }
+          if (rec.intakes !== undefined) {
+            if (!Array.isArray(rec.intakes)) {
               sendJson(res, 400, {
                 ok: false,
                 error: 'INVALID_WATER_RECORD',
@@ -1958,16 +2177,174 @@ export function createMobileLanSyncService(
               });
               return;
             }
-            for (const field of WATER_INTAKE_STRING_FIELDS) {
-              if (!isOptionalString(intake[field])) {
+            for (const intake of rec.intakes) {
+              if (!isPlainRecord(intake)) {
                 sendJson(res, 400, {
                   ok: false,
                   error: 'INVALID_WATER_RECORD',
-                  message: `waterRecords[].intakes[].${field} 必须是字符串或 null`,
+                  message: 'waterRecords[].intakes 必须是对象数组',
+                });
+                return;
+              }
+              for (const field of WATER_INTAKE_STRING_FIELDS) {
+                if (!isOptionalString(intake[field])) {
+                  sendJson(res, 400, {
+                    ok: false,
+                    error: 'INVALID_WATER_RECORD',
+                    message: `waterRecords[].intakes[].${field} 必须是字符串或 null`,
+                  });
+                  return;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (const col of MOBILE_LAN_SYNC_ARRAY_COLLECTIONS) {
+        if (col === 'waterRecords') {
+          continue;
+        }
+        const rawItems = clientChanges.collections[col];
+        if (rawItems === undefined) {
+          continue;
+        }
+        if (!Array.isArray(rawItems)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_COLLECTION_RECORD',
+            message: `clientChanges.collections.${col} 必须是数组`,
+          });
+          return;
+        }
+        const checkOptionalTextFields = col === 'tasks' || col === 'weeklyReviews';
+        for (const rec of rawItems) {
+          if (!isPlainRecord(rec)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_COLLECTION_RECORD',
+              message: `clientChanges.collections.${col} 条目必须是对象`,
+            });
+            return;
+          }
+          if (!isNonEmptyString(rec.id)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_COLLECTION_RECORD',
+              message: `clientChanges.collections.${col}[].id 必须是非空字符串`,
+            });
+            return;
+          }
+          for (const field of COLLECTION_OPTIONAL_TIMESTAMP_FIELDS) {
+            if (!isOptionalString(rec[field])) {
+              sendJson(res, 400, {
+                ok: false,
+                error: 'INVALID_COLLECTION_RECORD',
+                message: `clientChanges.collections.${col}[].${field} 必须是字符串或 null`,
+              });
+              return;
+            }
+          }
+          if (checkOptionalTextFields) {
+            for (const field of COLLECTION_OPTIONAL_TEXT_FIELDS) {
+              if (!isOptionalString(rec[field])) {
+                sendJson(res, 400, {
+                  ok: false,
+                  error: 'INVALID_COLLECTION_RECORD',
+                  message: `clientChanges.collections.${col}[].${field} 必须是字符串或 null`,
                 });
                 return;
               }
             }
+          }
+          if (col === 'focusLogs') {
+            if (!isNonEmptyString(rec.date) || !isValidCalendarDate(rec.date.trim())) {
+              sendJson(res, 400, {
+                ok: false,
+                error: 'INVALID_COLLECTION_RECORD',
+                message: 'clientChanges.collections.focusLogs[].date 必须是有效的 YYYY-MM-DD 日期字符串',
+              });
+              return;
+            }
+            if (
+              rec.duration !== undefined &&
+              (typeof rec.duration !== 'number' || !Number.isFinite(rec.duration) || rec.duration < 0)
+            ) {
+              sendJson(res, 400, {
+                ok: false,
+                error: 'INVALID_COLLECTION_RECORD',
+                message: 'clientChanges.collections.focusLogs[].duration 必须是非负有限数字',
+              });
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    if (clientChanges.journals !== undefined) {
+      if (!isPlainRecord(clientChanges.journals)) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'INVALID_JOURNAL_RECORD',
+          message: 'clientChanges.journals 必须是对象映射',
+        });
+        return;
+      }
+      const seenJournalDates = new Set<string>();
+      for (const [rawDate, entry] of Object.entries(clientChanges.journals)) {
+        if (DANGEROUS_OBJECT_KEYS.has(rawDate)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_JOURNAL_RECORD',
+            message: 'clientChanges.journals 包含非法保留键名',
+          });
+          return;
+        }
+        const normalizedDate = rawDate.trim();
+        if (!isValidCalendarDate(normalizedDate)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_JOURNAL_RECORD',
+            message: 'clientChanges.journals 的日期键必须是合法日历日期（YYYY-MM-DD）',
+          });
+          return;
+        }
+        if (seenJournalDates.has(normalizedDate)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_JOURNAL_RECORD',
+            message: `clientChanges.journals 包含重复日期键：${normalizedDate}`,
+          });
+          return;
+        }
+        seenJournalDates.add(normalizedDate);
+        if (!isPlainRecord(entry)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_JOURNAL_RECORD',
+            message: `clientChanges.journals[${normalizedDate}] 条目必须是对象`,
+          });
+          return;
+        }
+        for (const field of JOURNAL_OPTIONAL_STRING_FIELDS) {
+          if (!isOptionalString(entry[field])) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_JOURNAL_RECORD',
+              message: `clientChanges.journals[${normalizedDate}].${field} 必须是字符串或 null`,
+            });
+            return;
+          }
+        }
+        for (const field of JOURNAL_OPTIONAL_BOOLEAN_FIELDS) {
+          if (!isOptionalBoolean(entry[field])) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_JOURNAL_RECORD',
+              message: `clientChanges.journals[${normalizedDate}].${field} 必须是布尔值或 null`,
+            });
+            return;
           }
         }
       }
@@ -1995,9 +2372,8 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const requiredKeys = AI_V2_REQUIRED_STRING_KEYS[field];
         for (const item of fieldValue) {
-          if (!isPlainRecord(item) || !requiredKeys.every((key) => isNonEmptyString(item[key]))) {
+          if (!isValidAiV2Record(field, item)) {
             sendJson(res, 400, {
               ok: false,
               error: 'INVALID_AI_V2_PAYLOAD',

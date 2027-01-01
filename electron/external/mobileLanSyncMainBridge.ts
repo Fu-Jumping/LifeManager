@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
+import { buildDailyStatsFromFocusLogs } from '../../src/commands/focusDerived';
 import type { DBData } from '../../src/types';
 import type {
   MemoryAuthority,
@@ -1741,6 +1742,7 @@ export interface MobileLanSyncMainControllerDeps {
   isShuttingDown?: () => boolean;
   isBackupInFlight?: () => boolean;
   isExternalWriteLeaseActive?: () => boolean;
+  isInternalAgentRunActive?: () => boolean;
   onCollectionsSynced?: (changedCollections: string[]) => void;
   syncFtsRecords?: () => Promise<void> | void;
   reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void> | void;
@@ -1826,6 +1828,14 @@ export function createMobileLanSyncMainController(
         409,
         'EXTERNAL_WRITE_LEASE_ACTIVE',
         '外部 AI 正在协同写入数据，请稍后再同步',
+        2,
+      );
+    }
+    if (deps.isInternalAgentRunActive?.()) {
+      throw new MobileLanSyncHttpError(
+        409,
+        'INTERNAL_AGENT_RUN_ACTIVE',
+        '内置 AI 助手正在处理对话，请稍后再同步',
         2,
       );
     }
@@ -1923,7 +1933,28 @@ export function createMobileLanSyncMainController(
     withNotesLock: runNotesSerialized,
     getSnapshot: deps.getSnapshot,
     applyMergedSnapshot: async (snapshot, meta) => {
-      await deps.replaceAllSnapshot(snapshot);
+      const nextSnapshot = meta.changedCollections.includes('focusLogs')
+        ? {
+            ...snapshot,
+            dailyStats: buildDailyStatsFromFocusLogs(
+              (snapshot.focusLogs ?? []).flatMap((log) => {
+                if (
+                  !log ||
+                  typeof log.date !== 'string' ||
+                  !log.date.trim() ||
+                  typeof log.duration !== 'number' ||
+                  !Number.isFinite(log.duration) ||
+                  log.duration < 0
+                ) {
+                  return [];
+                }
+                const trimmedDate = log.date.trim();
+                return trimmedDate === log.date ? [log] : [{ ...log, date: trimmedDate }];
+              }),
+            ),
+          }
+        : snapshot;
+      await deps.replaceAllSnapshot(nextSnapshot);
       try {
         deps.onCollectionsSynced?.(meta.changedCollections);
       } catch (error) {
@@ -1938,7 +1969,7 @@ export function createMobileLanSyncMainController(
       if (meta.journalsChanged) {
         if (deps.reconcileJournalMirror) {
           try {
-            await deps.reconcileJournalMirror(snapshot.journals ?? {});
+            await deps.reconcileJournalMirror(nextSnapshot.journals ?? {});
           } catch (error) {
             console.warn('[MobileLanSync] Failed to reconcile journal mirror after delta sync:', error);
           }

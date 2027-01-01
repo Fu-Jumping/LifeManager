@@ -983,4 +983,229 @@ describe('MobileLanSyncPanel', () => {
     });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  it('preserves authoritative mutation success snapshot across modal hide/reopen before deferred status fetch resolves and even when deferred fetch rejects', async () => {
+    let resolveFirstRefresh!: (snapshot: MobileLanSyncStatusSnapshot) => void;
+    const firstRefreshPromise = new Promise<MobileLanSyncStatusSnapshot>((resolve) => {
+      resolveFirstRefresh = resolve;
+    });
+    let rejectDeferredFetch!: (error: Error) => void;
+    const deferredFetchRejectPromise = new Promise<MobileLanSyncStatusSnapshot>((_resolve, reject) => {
+      rejectDeferredFetch = reject;
+    });
+
+    let resolveSecondRefresh!: (snapshot: MobileLanSyncStatusSnapshot) => void;
+    const secondRefreshPromise = new Promise<MobileLanSyncStatusSnapshot>((resolve) => {
+      resolveSecondRefresh = resolve;
+    });
+    let resolveDeferredFetchSuccess!: (snapshot: MobileLanSyncStatusSnapshot) => void;
+    const deferredFetchSuccessPromise = new Promise<MobileLanSyncStatusSnapshot>((resolve) => {
+      resolveDeferredFetchSuccess = resolve;
+    });
+
+    const firstMutationSnapshot = createRunningStatus({
+      hasDesktopAiApiKey: true,
+      pairing: {
+        ...createRunningStatus().pairing!,
+        pairingCode: '654321',
+        qrPayload: PAIR_QR_PAYLOAD.replace('482910', '654321'),
+      },
+    });
+    const secondMutationSnapshot = createRunningStatus({
+      hasDesktopAiApiKey: true,
+      pairing: {
+        ...createRunningStatus().pairing!,
+        pairingCode: '888999',
+        qrPayload: PAIR_QR_PAYLOAD.replace('482910', '888999'),
+      },
+    });
+    const outOfBandRefreshedSnapshot = createRunningStatus({
+      hasDesktopAiApiKey: false,
+      pairing: {
+        ...createRunningStatus().pairing!,
+        pairingCode: '888999',
+        qrPayload: PAIR_QR_PAYLOAD.replace('482910', '888999'),
+      },
+    });
+
+    const mobileSyncGetStatus = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockResolvedValueOnce(createRunningStatus({ hasDesktopAiApiKey: true }))
+      .mockReturnValueOnce(deferredFetchRejectPromise)
+      .mockReturnValueOnce(deferredFetchSuccessPromise);
+
+    const mobileSyncRefreshPairing = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockReturnValueOnce(firstRefreshPromise)
+      .mockReturnValueOnce(secondRefreshPromise);
+
+    setupMockApi({
+      mobileSyncGetStatus,
+      mobileSyncRefreshPairing,
+    });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel search={allSearch} visible />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('482 910');
+    });
+
+    // 1. Start refresh mutation -> hide modal -> reopen modal before mutation resolves
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    expect(mobileSyncRefreshPairing).toHaveBeenCalledTimes(1);
+
+    rerender(<MobileLanSyncPanel search={allSearch} visible={false} />);
+    rerender(<MobileLanSyncPanel search={allSearch} visible />);
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+
+    // Resolve mutation while deferred mobileSyncGetStatus is still pending
+    await act(async () => {
+      resolveFirstRefresh(firstMutationSnapshot);
+      await Promise.resolve();
+    });
+
+    // Authoritative mutation result renders immediately BEFORE deferred fetch settles
+    await waitFor(() => {
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('654 321');
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByRole('button', { name: '刷新配对码' })).not.toBeDisabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Deferred status fetch rejects -> authoritative mutation snapshot survives intact
+    await act(async () => {
+      rejectDeferredFetch(new Error('重开刷新状态失败'));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('重开刷新状态失败');
+    });
+    expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('654 321');
+
+    // 2. Second hide/reopen mutation success -> renders immediately, then deferred fetch updates out-of-band hasDesktopAiApiKey
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    rerender(<MobileLanSyncPanel search={allSearch} visible={false} />);
+    rerender(<MobileLanSyncPanel search={allSearch} visible />);
+
+    await act(async () => {
+      resolveSecondRefresh(secondMutationSnapshot);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('888 999');
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.queryByText(/桌面端尚未保存 AI 密钥/)).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveDeferredFetchSuccess(outOfBandRefreshedSnapshot);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('888 999');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('discards pre-hide read fetches across modal hide and reopen via visibilityEpoch even without a newer fetch bumping statusSeq', async () => {
+    let resolvePreHideFetch!: (snapshot: MobileLanSyncStatusSnapshot) => void;
+    const preHideResolvePromise = new Promise<MobileLanSyncStatusSnapshot>((resolve) => {
+      resolvePreHideFetch = resolve;
+    });
+    let rejectPreHideFetch!: (error: Error) => void;
+    const preHideRejectPromise = new Promise<MobileLanSyncStatusSnapshot>((_resolve, reject) => {
+      rejectPreHideFetch = reject;
+    });
+
+    const mobileSyncGetStatus = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockResolvedValueOnce(createStoppedStatus({ hasDesktopAiApiKey: true }))
+      .mockReturnValueOnce(preHideResolvePromise)
+      .mockReturnValueOnce(preHideRejectPromise);
+
+    setupMockApi({ mobileSyncGetStatus });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel search={allSearch} visible statusRefreshKey="k1" />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('未开启')).toBeInTheDocument();
+    });
+
+    // Trigger read fetch #2, hide modal, temporarily remove getStatus so reopen does NOT bump statusSeqRef
+    rerender(<MobileLanSyncPanel search={allSearch} visible statusRefreshKey="k2" />);
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+
+    rerender(<MobileLanSyncPanel search={allSearch} visible={false} statusRefreshKey="k2" />);
+    const savedGetStatus = window.electronAPI!.mobileSyncGetStatus;
+    window.electronAPI = {
+      ...window.electronAPI!,
+      mobileSyncGetStatus: undefined,
+    };
+    rerender(<MobileLanSyncPanel search={allSearch} visible statusRefreshKey="k2" />);
+
+    // Pre-hide fetch #2 resolves after reopen -> must be discarded by visibilityEpoch
+    await act(async () => {
+      resolvePreHideFetch(createRunningStatus());
+      await Promise.resolve();
+    });
+    expect(screen.getByText('未开启')).toBeInTheDocument();
+    expect(screen.queryByTestId('mobile-sync-pairing-panel')).not.toBeInTheDocument();
+
+    // Restore getStatus, trigger read fetch #3, hide & reopen without bumping statusSeqRef, then reject #3
+    window.electronAPI = {
+      ...window.electronAPI!,
+      mobileSyncGetStatus: savedGetStatus,
+    };
+    rerender(<MobileLanSyncPanel search={allSearch} visible statusRefreshKey="k3" />);
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(3);
+
+    rerender(<MobileLanSyncPanel search={allSearch} visible={false} statusRefreshKey="k3" />);
+    window.electronAPI = {
+      ...window.electronAPI!,
+      mobileSyncGetStatus: undefined,
+    };
+    rerender(<MobileLanSyncPanel search={allSearch} visible statusRefreshKey="k3" />);
+
+    await act(async () => {
+      rejectPreHideFetch(new Error('隐藏前发起的读取失败'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('degrades gracefully without crashing when qrPayload exceeds 367 UTF-8 bytes while keeping pairing code visible', () => {
+    setupMockApi();
+
+    const oversizedPayload = `${PAIR_QR_PAYLOAD}&extra=${'x'.repeat(300)}`;
+    expect(new TextEncoder().encode(oversizedPayload).length).toBeGreaterThan(367);
+
+    render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createRunningStatus({
+          pairing: {
+            ...createRunningStatus().pairing!,
+            qrPayload: oversizedPayload,
+          },
+        })}
+      />,
+    );
+
+    expect(screen.queryByRole('img', { name: '手机同步配对二维码' })).not.toBeInTheDocument();
+    const panel = screen.getByTestId('mobile-sync-pairing-panel');
+    expect(panel.querySelector('.mobile-sync-panel__grid--no-qr')).not.toBeNull();
+    expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('482 910');
+    expect(screen.getByTestId('mobile-sync-host-url')).toHaveTextContent('http://192.168.1.24:54321');
+    expect(screen.getByRole('button', { name: '复制配对码' })).not.toBeDisabled();
+  });
 });

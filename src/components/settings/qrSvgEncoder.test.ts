@@ -391,4 +391,40 @@ describe('qrSvgEncoder', () => {
     expect(() => encodeQrMatrix('x'.repeat(288), 'M')).toThrow(/过长/);
     expect(() => encodeQrMatrix('x'.repeat(368), 'L')).toThrow(/过长/);
   });
+
+  it('rejects unsupported runtime ecc levels including prototype property names', () => {
+    expect(() => encodeQrMatrix('hello', 'H' as unknown as QrEccLevel)).toThrow(
+      '不支持的 QR 纠错等级：H（仅支持 L / M）',
+    );
+    expect(() => encodeQrMatrix('hello', 'toString' as unknown as QrEccLevel)).toThrow(
+      '不支持的 QR 纠错等级：toString（仅支持 L / M）',
+    );
+    expect(() => encodeQrMatrix('hello', 'Q' as unknown as QrEccLevel)).toThrow(
+      '不支持的 QR 纠错等级：Q（仅支持 L / M）',
+    );
+    expect(() => encodeQrMatrix('hello', null as unknown as QrEccLevel)).toThrow(
+      '不支持的 QR 纠错等级：null（仅支持 L / M）',
+    );
+  });
+
+  it('falls back to default quietZone (4) for non-finite quietZone inputs in buildQrSvgPath', () => {
+    const qr = encodeQrMatrix('hello', 'M');
+    const baseline = buildQrSvgPath(qr.modules, 4);
+
+    for (const invalidQuiet of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
+      const result = buildQrSvgPath(qr.modules, invalidQuiet);
+      expect(result).toEqual(baseline);
+      expect(result.viewBoxSize).toBe(qr.size + 8);
+      expect(result.pathData).not.toContain('NaN');
+      expect(result.pathData).not.toContain('Infinity');
+    }
+
+    // Finite negative quietZone clamps to 0 and fractional quietZone floors cleanly
+    expect(buildQrSvgPath(qr.modules, -3).viewBoxSize).toBe(qr.size);
+    expect(buildQrSvgPath(qr.modules, 2.9).viewBoxSize).toBe(qr.size + 4);
+  });
 });
