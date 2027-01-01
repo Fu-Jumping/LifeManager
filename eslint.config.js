@@ -24,7 +24,7 @@ const VITEST_GLOBALS = {
 }
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist-electron', 'dist-extension', 'release']),
+  globalIgnores(['dist', 'dist-electron', 'dist-extension', 'release', 'mobile']),
   {
     name: 'src-renderer',
     files: ['src/**/*.{ts,tsx}'],

@@ -1,0 +1,83 @@
+{
+  "track": "A",
+  "machineLabel": "1 号电脑（A 轨：底层数据、AI 助手、无线同步与打包）",
+  "branch": "feat/mobile-main",
+  "percent": 0,
+  "currentMilestone": "M0",
+  "status": "ready",
+  "updatedAt": "2027-01-01T05:19:38.075Z",
+  "lastSummary": "搭建移动端 Expo 新架构底座与双机零冲突协同基建",
+  "checks": [
+    {
+      "label": "移动端类型检查",
+      "command": "npm.cmd --prefix mobile run typecheck",
+      "passed": true
+    },
+    {
+      "label": "移动端代码规范检查",
+      "command": "npm.cmd --prefix mobile run lint",
+      "passed": true
+    },
+    {
+      "label": "移动端自动化测试",
+      "command": "npm.cmd --prefix mobile run test",
+      "passed": true
+    }
+  ],
+  "milestones": [
+    {
+      "id": "M0",
+      "title": "总施工图、零冲突底座与自动同步看板",
+      "status": "completed",
+      "percent": 0,
+      "summary": "搭建移动端 Expo 新架构底座与双机零冲突协同基建",
+      "updatedAt": "2027-01-01T05:19:38.075Z",
+      "details": [
+        "初始化 Expo SDK 58 新架构工程并通过 Android Hermes 真包导出校验",
+        "打通 @desktop-core 桌面纯 TS 共享核心与 149 枚纸面矢量图标",
+        "冻结 MobilePlatformAdapter、MockPlatformAdapter 与 5 标签导航挂载壳",
+        "落地双轨目录白名单自动同步脚本与深色大白话双机进度看板"
+      ]
+    },
+    {
+      "id": "M1-A",
+      "title": "手机本地数据库与安全密钥库",
+      "status": "pending",
+      "percent": 25,
+      "summary": "待 1 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M2-A",
+      "title": "AI 助手全套能力与可微调确认卡",
+      "status": "pending",
+      "percent": 55,
+      "summary": "待 1 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M3-A",
+      "title": "电脑与手机同 Wi-Fi 无线同步及备份设置页",
+      "status": "pending",
+      "percent": 85,
+      "summary": "待 1 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M4-A",
+      "title": "双端账本一致性对账与安装包构建配置",
+      "status": "pending",
+      "percent": 100,
+      "summary": "待 1 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M8",
+      "title": "双轨合流总装、产出安卓安装包与更新官网",
+      "status": "pending",
+      "percent": 100,
+      "summary": "待 A 轨与 B 轨均达到 100% 后自动合流",
+      "updatedAt": ""
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "track": "B",
+  "machineLabel": "2 号电脑（B 轨：纸面视觉与八大日常业务页面）",
+  "branch": "feat/mobile-main",
+  "percent": 0,
+  "currentMilestone": "M0",
+  "status": "ready",
+  "updatedAt": "2027-01-01T13:15:00.000+08:00",
+  "lastSummary": "M0 阶段免密钥演示数据插头已就绪，2 号电脑拉取代码即可直接开跑 M1-B 至 M4-B",
+  "checks": [
+    {
+      "label": "免密钥演示插头就绪",
+      "command": "npm --prefix mobile run test",
+      "passed": true
+    }
+  ],
+  "milestones": [
+    {
+      "id": "M1-B",
+      "title": "纸面视觉组件、每日总结首页与高清总结长图",
+      "status": "pending",
+      "percent": 25,
+      "summary": "待 2 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M2-B",
+      "title": "健康快记（饮食/喝水/睡眠）与项目陪跑（习惯/进度/倒计时）",
+      "status": "pending",
+      "percent": 50,
+      "summary": "待 2 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M3-B",
+      "title": "任务管理全视图与周历大学课程表",
+      "status": "pending",
+      "percent": 75,
+      "summary": "待 2 号电脑执行",
+      "updatedAt": ""
+    },
+    {
+      "id": "M4-B",
+      "title": "笔记与日记库、数据统计图表与专注时钟",
+      "status": "pending",
+      "percent": 100,
+      "summary": "待 2 号电脑执行",
+      "updatedAt": ""
+    }
+  ]
+}

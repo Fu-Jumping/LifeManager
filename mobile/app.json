@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "青竹",
+    "slug": "qingzhu-mobile",
+    "version": "1.0.0",
+    "scheme": "qingzhu",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FBF9F6"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "cn.qingzhuapp.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "青竹需要相机权限以扫描桌面端二维码建立同 Wi-Fi 局域网同步连接。",
+        "NSPhotoLibraryAddUsageDescription": "青竹需要相册写入权限以保存 1080px 纸面每日总结高清长图。",
+        "NSPhotoLibraryUsageDescription": "青竹需要相册读取权限以添加饮食照片或导入本地记录图片。",
+        "NSLocalNetworkUsageDescription": "青竹需要局域网权限以在同 Wi-Fi 下与电脑桌面端安全双向同步数据。"
+      }
+    },
+    "android": {
+      "package": "cn.qingzhuapp.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FBF9F6"
+      },
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "允许青竹使用相机扫描桌面端同步配对二维码。"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "允许青竹访问相册以选择饮食或笔记配图。",
+          "savePhotosPermission": "允许青竹将纸面每日总结高清长图保存到系统相册。"
+        }
+      ],
+      "expo-audio"
+    ],
+    "experiments": {
+      "typedRoutes": false,
+      "tsconfigPaths": true
+    }
+  }
+}
