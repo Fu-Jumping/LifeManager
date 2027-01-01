@@ -22,9 +22,8 @@ import {
   assertRealRelativePathSafe,
 } from '../ai/tools/notes/notesSecurity';
 import {
-  cleanupNotesMetaOnDelete,
+  getRelativeWithinRoot,
   isMarkdownFileName,
-  migrateNotesMetaOnPathChange,
   readNotesMetaFromRoot,
   resolvePathInRoot,
   writeMergedNotesMetaToRoot,
@@ -34,6 +33,7 @@ import { segmentForFtsIndex } from '../storage/zhSegmenter';
 import { atomicWriteFileSafe } from './atomicFile';
 import {
   DANGEROUS_OBJECT_KEYS,
+  MobileLanSyncHttpError,
   normalizeLanNotePosixPath,
   type LanSyncAiV2Payload,
   type LanSyncMemoryAuditLogRecord,
@@ -98,6 +98,234 @@ const getErrnoCode = (error: unknown): string => {
 
 const isSkippedSegment = (segment: string): boolean =>
   segment.startsWith('.') || SKIPPED_NOTE_SEGMENTS.has(segment.toLowerCase());
+
+const isCaseInsensitiveFs = (): boolean =>
+  process.platform === 'win32' || process.platform === 'darwin';
+
+const isSameMetaNormalizedPath = (leftNormalized: string, rightNormalized: string): boolean =>
+  isCaseInsensitiveFs()
+    ? leftNormalized.toLowerCase() === rightNormalized.toLowerCase()
+    : leftNormalized === rightNormalized;
+
+const normalizeSafeLanMetaKey = (rawKey: string): string | null => {
+  if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
+    return null;
+  }
+  let normalizedKey: string;
+  try {
+    normalizedKey = normalizeLanNotePosixPath(rawKey);
+  } catch {
+    return null;
+  }
+  const segments = normalizedKey.split('/');
+  if (segments.length === 0 || segments.some((seg) => isSkippedSegment(seg))) {
+    return null;
+  }
+  const leaf = segments[segments.length - 1];
+  if (!leaf || !isMarkdownFileName(leaf)) {
+    return null;
+  }
+  return normalizedKey;
+};
+
+const assertNotesMetaPathSafe = async (resolvedRoot: string): Promise<void> => {
+  let rootStat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
+  try {
+    rootStat = await fs.lstat(resolvedRoot);
+  } catch (error) {
+    const code = getErrnoCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return;
+    }
+    throw error;
+  }
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error('笔记根目录路径异常，已拒绝访问元数据');
+  }
+
+  const metaDirPath = path.join(resolvedRoot, '.lifemanager');
+  const metaFilePath = path.join(metaDirPath, 'note-meta.json');
+  const metaSec = await assertNoSymlinkSegments(resolvedRoot, metaFilePath);
+  if (!metaSec.ok) {
+    throw new Error(metaSec.reason);
+  }
+
+  const realRoot = await fs.realpath(resolvedRoot);
+
+  let metaDirStat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
+  try {
+    metaDirStat = await fs.lstat(metaDirPath);
+  } catch (error) {
+    const code = getErrnoCode(error);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      throw error;
+    }
+  }
+  let realMetaDir: string | null = null;
+  if (metaDirStat) {
+    if (metaDirStat.isSymbolicLink() || !metaDirStat.isDirectory()) {
+      throw new Error('检测到符号链接或非法元数据目录，出于安全边界已拒绝访问');
+    }
+    realMetaDir = await fs.realpath(metaDirPath);
+    const relMetaDir = getRelativeWithinRoot(realMetaDir, realRoot);
+    const expectedMetaDir = '.lifemanager';
+    const isExactMetaDir =
+      relMetaDir !== null
+      && (isCaseInsensitiveFs()
+        ? relMetaDir.toLowerCase() === expectedMetaDir
+        : relMetaDir === expectedMetaDir);
+    if (!isExactMetaDir) {
+      throw new Error('检测到符号链接越界，已拒绝访问元数据目录');
+    }
+  }
+
+  let metaFileStat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
+  try {
+    metaFileStat = await fs.lstat(metaFilePath);
+  } catch (error) {
+    const code = getErrnoCode(error);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      throw error;
+    }
+  }
+  if (metaFileStat) {
+    if (metaFileStat.isSymbolicLink() || !metaFileStat.isFile()) {
+      throw new Error('检测到符号链接或非法元数据文件，出于安全边界已拒绝访问');
+    }
+    const realMetaFile = await fs.realpath(metaFilePath);
+    const relMetaFile = getRelativeWithinRoot(realMetaFile, realRoot);
+    const expectedMetaFile = path.join('.lifemanager', 'note-meta.json');
+    const isExactMetaFile =
+      relMetaFile !== null
+      && (isCaseInsensitiveFs()
+        ? relMetaFile.toLowerCase() === expectedMetaFile
+        : relMetaFile === expectedMetaFile);
+    if (!isExactMetaFile) {
+      throw new Error('检测到符号链接越界，已拒绝访问元数据文件');
+    }
+    if (realMetaDir) {
+      const fileInMetaDirCheck = assertRealRelativePathSafe(realMetaDir, realMetaFile);
+      if (!fileInMetaDirCheck.ok) {
+        throw new Error(fileInMetaDirCheck.reason);
+      }
+    }
+  }
+};
+
+const cleanupLanNotesMetaOnDelete = async (
+  resolvedRoot: string,
+  deletedNormalizedPosix: string,
+): Promise<void> => {
+  const existing = await readNotesMetaFromRoot(resolvedRoot);
+  const patchDocs: Record<string, NoteMetaEntry | null> = {};
+  let changed = false;
+  for (const rawKey of Object.keys(existing.docs ?? {})) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
+      continue;
+    }
+    let normKey: string;
+    try {
+      normKey = normalizeLanNotePosixPath(rawKey);
+    } catch {
+      continue;
+    }
+    if (isSameMetaNormalizedPath(normKey, deletedNormalizedPosix)) {
+      patchDocs[rawKey] = null;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await writeMergedNotesMetaToRoot(resolvedRoot, {
+      version: 1,
+      docs: patchDocs,
+    });
+  }
+};
+
+const migrateLanNotesMetaOnRename = async (
+  resolvedRoot: string,
+  fromNormalizedPosix: string,
+  toNormalizedPosix: string,
+): Promise<void> => {
+  const existing = await readNotesMetaFromRoot(resolvedRoot);
+  const matchedRawKeys: string[] = [];
+  const mergedTags: string[] = [];
+  const seenTags = new Set<string>();
+  let mergedStarred = false;
+  let baseEntry: NoteMetaEntry | null = null;
+
+  for (const [rawKey, entry] of Object.entries(existing.docs ?? {})) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !entry || typeof entry !== 'object') {
+      continue;
+    }
+    let normKey: string;
+    try {
+      normKey = normalizeLanNotePosixPath(rawKey);
+    } catch {
+      continue;
+    }
+    if (!isSameMetaNormalizedPath(normKey, fromNormalizedPosix)) {
+      continue;
+    }
+    matchedRawKeys.push(rawKey);
+    if (!baseEntry || rawKey === fromNormalizedPosix) {
+      baseEntry = entry;
+    }
+    if (Array.isArray(entry.tags)) {
+      for (const tag of entry.tags) {
+        if (typeof tag === 'string') {
+          const trimmed = tag.trim();
+          if (trimmed && !seenTags.has(trimmed)) {
+            seenTags.add(trimmed);
+            mergedTags.push(trimmed);
+          }
+        }
+      }
+    }
+    if (entry.starred === true) {
+      mergedStarred = true;
+    }
+  }
+
+  if (matchedRawKeys.length === 0) {
+    return;
+  }
+  if (matchedRawKeys.length === 1 && matchedRawKeys[0] === toNormalizedPosix) {
+    return;
+  }
+
+  const patchDocs: Record<string, NoteMetaEntry | null> = {};
+  for (const rawKey of matchedRawKeys) {
+    if (rawKey !== toNormalizedPosix) {
+      patchDocs[rawKey] = null;
+    }
+  }
+  for (const rawKey of Object.keys(existing.docs ?? {})) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey) || rawKey === toNormalizedPosix) {
+      continue;
+    }
+    let normKey: string;
+    try {
+      normKey = normalizeLanNotePosixPath(rawKey);
+    } catch {
+      continue;
+    }
+    if (isSameMetaNormalizedPath(normKey, toNormalizedPosix)) {
+      patchDocs[rawKey] = null;
+    }
+  }
+
+  patchDocs[toNormalizedPosix] = {
+    ...(baseEntry ?? {}),
+    tags: mergedTags,
+    ...(mergedStarred ? { starred: true } : { starred: false }),
+  };
+
+  await writeMergedNotesMetaToRoot(resolvedRoot, {
+    version: 1,
+    docs: patchDocs,
+  });
+};
 
 const extractExactSegmentsPreservingUnicode = (rawRelPosix: string): string[] => {
   // Always run full canonical validation first (throws on traversal, control chars, hidden, reserved, etc.)
@@ -207,6 +435,7 @@ export function createDesktopLanNotesStore(
 
   return {
     async listFiles(): Promise<MobileLanSyncNoteRecord[]> {
+      deps.assertWriteAllowed?.();
       const resolvedRoot = path.resolve(deps.getNotesRoot());
       let rootStat;
       try {
@@ -284,6 +513,7 @@ export function createDesktopLanNotesStore(
     async readFile(
       relativePosixPath: string,
     ): Promise<{ content: string; updatedAt: string } | null> {
+      deps.assertWriteAllowed?.();
       const { absPath, resolvedRoot } = await resolveSafeTarget(relativePosixPath, 'exact');
       let stat;
       try {
@@ -359,7 +589,11 @@ export function createDesktopLanNotesStore(
 
     async deleteFile(relativePosixPath: string): Promise<void> {
       deps.assertWriteAllowed?.();
-      const { absPath, resolvedRoot } = await resolveSafeTarget(relativePosixPath, 'exact');
+      const { absPath, resolvedRoot, normalizedPosix } = await resolveSafeTarget(
+        relativePosixPath,
+        'exact',
+      );
+      await assertNotesMetaPathSafe(resolvedRoot);
       let stat;
       try {
         stat = await fs.lstat(absPath);
@@ -385,7 +619,8 @@ export function createDesktopLanNotesStore(
           throw error;
         }
       }
-      await cleanupNotesMetaOnDelete(resolvedRoot, absPath).catch(() => undefined);
+      await assertNotesMetaPathSafe(resolvedRoot);
+      await cleanupLanNotesMetaOnDelete(resolvedRoot, normalizedPosix).catch(() => undefined);
       await deps.onNotesMutated?.();
     },
 
@@ -399,6 +634,7 @@ export function createDesktopLanNotesStore(
       const absFrom = fromTarget.absPath;
       const absTo = toTarget.absPath;
       const resolvedRoot = toTarget.resolvedRoot;
+      await assertNotesMetaPathSafe(resolvedRoot);
 
       const fromStat = await fs.lstat(absFrom, { bigint: true });
       if (fromStat.isSymbolicLink()) {
@@ -476,17 +712,20 @@ export function createDesktopLanNotesStore(
         }
       }
 
-      await migrateNotesMetaOnPathChange(resolvedRoot, absFrom, absTo).catch(() => undefined);
+      await assertNotesMetaPathSafe(resolvedRoot);
+      await migrateLanNotesMetaOnRename(
+        resolvedRoot,
+        fromTarget.normalizedPosix,
+        toTarget.normalizedPosix,
+      ).catch(() => undefined);
       await deps.onNotesMutated?.();
     },
 
     async readMeta(): Promise<Record<string, LanSyncNoteMetaEntry>> {
+      deps.assertWriteAllowed?.();
       const resolvedRoot = path.resolve(deps.getNotesRoot());
       try {
-        const stat = await fs.lstat(resolvedRoot);
-        if (stat.isSymbolicLink() || !stat.isDirectory()) {
-          return {};
-        }
+        await fs.lstat(resolvedRoot);
       } catch (error) {
         const code = getErrnoCode(error);
         if (code === 'ENOENT' || code === 'ENOTDIR') {
@@ -494,6 +733,7 @@ export function createDesktopLanNotesStore(
         }
         throw error;
       }
+      await assertNotesMetaPathSafe(resolvedRoot);
 
       const rawMeta = await readNotesMetaFromRoot(resolvedRoot);
       const result: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
@@ -501,22 +741,30 @@ export function createDesktopLanNotesStore(
         LanSyncNoteMetaEntry
       >;
       for (const [rawKey, entry] of Object.entries(rawMeta.docs ?? {})) {
-        if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !entry || typeof entry !== 'object') {
+        if (!entry || typeof entry !== 'object') {
           continue;
         }
-        let normalizedKey: string;
-        try {
-          normalizedKey = normalizeLanNotePosixPath(rawKey);
-        } catch {
+        const normalizedKey = normalizeSafeLanMetaKey(rawKey);
+        if (!normalizedKey) {
           continue;
         }
         const tags = Array.isArray(entry.tags)
           ? Array.from(new Set(entry.tags.filter((t): t is string => typeof t === 'string')))
           : [];
-        result[normalizedKey] = {
-          tags,
-          ...(typeof entry.starred === 'boolean' ? { starred: entry.starred } : {}),
-        };
+        const existing = result[normalizedKey];
+        if (existing) {
+          const mergedTags = Array.from(new Set([...existing.tags, ...tags]));
+          const mergedStarred = existing.starred === true || entry.starred === true;
+          result[normalizedKey] = {
+            tags: mergedTags,
+            ...(mergedStarred ? { starred: true } : {}),
+          };
+        } else {
+          result[normalizedKey] = {
+            tags,
+            ...(typeof entry.starred === 'boolean' ? { starred: entry.starred } : {}),
+          };
+        }
       }
       return result;
     },
@@ -524,54 +772,39 @@ export function createDesktopLanNotesStore(
     async writeMeta(merged: Record<string, LanSyncNoteMetaEntry>): Promise<void> {
       deps.assertWriteAllowed?.();
       const resolvedRoot = path.resolve(deps.getNotesRoot());
-      try {
-        const rootStat = await fs.lstat(resolvedRoot);
-        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-          throw new Error('笔记根目录路径异常，已拒绝写入元数据');
-        }
-      } catch (error) {
-        if (getErrnoCode(error) !== 'ENOENT') {
-          throw error;
-        }
-      }
+      await assertNotesMetaPathSafe(resolvedRoot);
       await fs.mkdir(resolvedRoot, { recursive: true });
-      const metaTargetPath = path.join(resolvedRoot, '.lifemanager', 'note-meta.json');
-      const metaSec = await assertNoSymlinkSegments(resolvedRoot, metaTargetPath);
-      if (!metaSec.ok) {
-        throw new Error(metaSec.reason);
-      }
+      await assertNotesMetaPathSafe(resolvedRoot);
       const existing = await readNotesMetaFromRoot(resolvedRoot);
 
       const existingByNorm = new Map<string, { rawKeys: string[]; entry: NoteMetaEntry }>();
       for (const [rawKey, entry] of Object.entries(existing.docs ?? {})) {
-        if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !entry || typeof entry !== 'object') {
+        if (!entry || typeof entry !== 'object') {
           continue;
         }
-        try {
-          const normKey = normalizeLanNotePosixPath(rawKey);
-          const prev = existingByNorm.get(normKey);
-          if (prev) {
-            prev.rawKeys.push(rawKey);
-            if (rawKey === normKey) {
-              prev.entry = entry;
-            }
-          } else {
-            existingByNorm.set(normKey, { rawKeys: [rawKey], entry });
+        const normKey = normalizeSafeLanMetaKey(rawKey);
+        if (!normKey) {
+          // 保留非标准键（如非 .md 或受限目录）原样不误删
+          continue;
+        }
+        const prev = existingByNorm.get(normKey);
+        if (prev) {
+          prev.rawKeys.push(rawKey);
+          if (rawKey === normKey) {
+            prev.entry = entry;
           }
-        } catch {
-          // 保留非标准键原样不误删
+        } else {
+          existingByNorm.set(normKey, { rawKeys: [rawKey], entry });
         }
       }
 
       const incomingByNorm = new Map<string, LanSyncNoteMetaEntry>();
       for (const [rawKey, entry] of Object.entries(merged ?? {})) {
-        if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !entry || typeof entry !== 'object') {
+        if (!entry || typeof entry !== 'object') {
           continue;
         }
-        let normKey: string;
-        try {
-          normKey = normalizeLanNotePosixPath(rawKey);
-        } catch {
+        const normKey = normalizeSafeLanMetaKey(rawKey);
+        if (!normKey) {
           continue;
         }
         const tags = Array.isArray(entry.tags)
@@ -1376,8 +1609,10 @@ export interface MobileLanSyncMainControllerDeps {
   getSnapshot: () => Promise<DBData> | DBData;
   replaceAllSnapshot: (snapshot: DBData) => Promise<void> | void;
   withDBLock: <T>(task: () => Promise<T>) => Promise<T>;
+  isShuttingDown?: () => boolean;
   isBackupInFlight?: () => boolean;
   isExternalWriteLeaseActive?: () => boolean;
+  onCollectionsSynced?: (changedCollections: string[]) => void;
   syncFtsRecords?: () => Promise<void> | void;
   reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void> | void;
   broadcastJournalLibraryChanged?: () => void;
@@ -1401,6 +1636,7 @@ export interface MobileLanSyncMainController {
   refreshPairing: () => Promise<MobileLanSyncStatusSnapshot>;
   setAllowApiKeyTransfer: (allow: boolean) => Promise<MobileLanSyncStatusSnapshot>;
   revokeSessions: () => Promise<MobileLanSyncStatusSnapshot>;
+  notifyStatusChanged: () => void;
 }
 
 const resolveOrCreateDeviceId = (deps: {
@@ -1438,11 +1674,46 @@ export function createMobileLanSyncMainController(
   const deviceName = (deps.getDeviceName?.() ?? os.hostname() ?? '').trim() || '青竹桌面端';
 
   const assertSyncWriteAllowed = (): void => {
+    if (deps.isShuttingDown?.()) {
+      throw new MobileLanSyncHttpError(
+        503,
+        'APP_SHUTTING_DOWN',
+        '桌面端正在退出，已暂停同 Wi-Fi 同步',
+      );
+    }
     if (deps.isBackupInFlight?.()) {
-      throw new Error('正在执行备份或恢复操作，请等待完成后再同步');
+      throw new MobileLanSyncHttpError(
+        503,
+        'BACKUP_IN_FLIGHT',
+        '正在执行备份或恢复操作，请等待完成后再同步',
+        3,
+      );
     }
     if (deps.isExternalWriteLeaseActive?.()) {
-      throw new Error('外部 AI 工具正在写入数据，请等待完成后再同步');
+      throw new MobileLanSyncHttpError(
+        409,
+        'EXTERNAL_WRITE_LEASE_ACTIVE',
+        '外部 AI 正在协同写入数据，请稍后再同步',
+        2,
+      );
+    }
+  };
+
+  let notesSyncQueue: Promise<void> = Promise.resolve();
+  const runNotesSerialized = async <T>(task: () => Promise<T>): Promise<T> => {
+    const prev = notesSyncQueue;
+    let release!: () => void;
+    notesSyncQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      assertSyncWriteAllowed();
+      const result = await task();
+      assertSyncWriteAllowed();
+      return result;
+    } finally {
+      release();
     }
   };
 
@@ -1473,14 +1744,21 @@ export function createMobileLanSyncMainController(
     allowApiKeyTransfer: false,
     getApiKey: deps.getApiKey,
     hasDesktopAiApiKey: deps.hasDesktopAiApiKey,
+    assertSyncAllowed: assertSyncWriteAllowed,
     withDeltaLock: (task) =>
       deps.withDBLock(async () => {
         assertSyncWriteAllowed();
         return task();
       }),
+    withNotesLock: runNotesSerialized,
     getSnapshot: deps.getSnapshot,
     applyMergedSnapshot: async (snapshot, meta) => {
       await deps.replaceAllSnapshot(snapshot);
+      try {
+        deps.onCollectionsSynced?.(meta.changedCollections);
+      } catch (error) {
+        console.warn('[MobileLanSync] onCollectionsSynced listener threw:', error);
+      }
       try {
         await deps.syncFtsRecords?.();
       } catch (error) {
@@ -1603,6 +1881,10 @@ export function createMobileLanSyncMainController(
         }
         return service.getStatusSnapshot();
       });
+    },
+
+    notifyStatusChanged(): void {
+      service.refreshStatus();
     },
   };
 }

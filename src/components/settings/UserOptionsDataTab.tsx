@@ -18,6 +18,8 @@ interface UserOptionsDataTabProps {
   settings: AppSettings;
   dataCounts: DataOverviewCounts | null;
   search: SettingsSearchMatchState;
+  visible?: boolean;
+  mobileSyncRefreshKey?: string | number;
   sectionRef?: (node: HTMLElement | null) => void;
   backupBusy?: boolean;
   onSelectExportPath: () => void | Promise<void>;
@@ -34,6 +36,8 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
   settings,
   dataCounts,
   search,
+  visible,
+  mobileSyncRefreshKey,
   sectionRef,
   backupBusy = false,
   onSelectExportPath,
@@ -108,7 +112,12 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
         />
       </SettingsGroup>
 
-      <MobileLanSyncPanel search={search} disabled={backupBusy} />
+      <MobileLanSyncPanel
+        search={search}
+        disabled={backupBusy}
+        visible={visible}
+        statusRefreshKey={mobileSyncRefreshKey}
+      />
 
       <SettingsGroup title="备份与恢复" hidden={!search.matchesGroup('data-backup')}>
         <SettingsRow

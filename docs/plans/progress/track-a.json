@@ -5,8 +5,8 @@
   "percent": 100,
   "currentMilestone": "M5-A",
   "status": "completed",
-  "updatedAt": "2027-01-01T12:44:00.000Z",
-  "lastSummary": "完成 M5-A 桌面端同 Wi-Fi 手机同步正式接线、设置页二维码同步区、两项交接加固与官网移动端框架（全量验证及独立只读复核零违规通过）",
+  "updatedAt": "2027-01-01T14:12:00.000Z",
+  "lastSummary": "完成 M5-A 第二轮 4 组独立只读全面审查与 25 项深层加固修复（全量类型/规范/测试/官网多尺寸及本地 HTTP 巡检、独立复核与开发态启动校验零违规全绿）",
   "checks": [
     {
       "label": "应用端类型检查",
@@ -107,13 +107,14 @@
       "status": "completed",
       "percent": 100,
       "summary": "完成桌面端同 Wi-Fi 同步主进程接线、设置页纯矢量二维码配对区、NFD 原子重命名与主题原型键加固、官网移动端下载与演示槽位框架，并通过全部检查与独立只读复核",
-      "updatedAt": "2027-01-01T12:44:00.000Z",
+      "updatedAt": "2027-01-01T14:12:00.000Z",
       "details": [
         "同步核心与加固：mobileLanSyncService.ts 增加跨平台 NFD→NFC 原子重命名 renameFile 与回退恢复、withDeltaLock 原子读合写锁、closeAllConnections 干净停服及桌面状态快照/配对设备/同步回执/实时推送；startupTheme.ts 改为 Object.prototype.hasOwnProperty.call 并补齐边界测试",
         "桌面主进程与预加载接线：新增 electron/external/mobileLanSyncMainBridge.ts（仅允许 Markdown 且限 5MB、符号链接校验、两跳原子重命名、AI v2 六表与 FTS5 事务同步、合并后双轨广播 broadcastAllDBCollections(null) 与日记镜像协调）；接入 electron/main.ts（6 个强类型通道 + status-changed 推送 + before-quit 干净停服）与 electron/preload.ts / src/types/electronApi.ts",
         "桌面设置页：新增零依赖纯矢量 SVG 二维码编码器 qrSvgEncoder.ts 与 MobileLanSyncPanel.tsx（严守 GUARDRAILS 2.10 仅用 DS* 与 FigmaIcon），集成至 UserOptionsDataTab.tsx 与 settingsSearch.ts，通过独立 UI 只读审查零违规",
         "产品官网：在 website/index.html、site.css、site.js 中于 #export 与 #faq 之间新增暖纸面风格 #mobile 区块（Windows/macOS 正式入口、Android 明确标为即将开放并预留 M8 统一配置位、微信/小红书与华为纯血鸿蒙安装说明、第 4 周云端虚拟 iPhone 双端无线同步演示视频槽位），扩展 scripts/visual-qa/website-check.mjs 并 4 视口全绿通过",
-        "白名单与独立审查：严格零触碰 mobile/** 与 track-b.json；通过独立只读跨模块复查发现并修复 6 项深层缺陷后获 FINAL PASS（0 违规）"
+        "第一轮审查与修复：严格零触碰 mobile/** 与 track-b.json；跨模块复查发现并修复 6 项深层缺陷后获 FINAL PASS",
+        "第二轮 4 组独立全面审查与加固：修复 25 项深层缺陷——含备份/外部写入期间拦截 /notes/sync（防手机误删笔记）与 503/409 状态码、stop() 排空在途写锁、.lifemanager 符号链接全路径防护与 NFC 元数据清理、前置校验 .md/5MB/AI v2 枚举、去除跨服务商 AI Key 误传回退、quit-and-install/before-quit 停服顺序与退出门禁、设置页 AI Key 实时刷新/倒计时防泄漏/错误防吞没、官网 URL 白名单防 XSS/视频 contain 与出错恢复/scrollspy 与高对比度及本地 HTTP 冒烟巡检"
       ]
     }
   ]

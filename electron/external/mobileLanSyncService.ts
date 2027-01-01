@@ -11,6 +11,7 @@ import {
   MOBILE_LAN_SYNC_ARRAY_COLLECTIONS,
   MOBILE_LAN_SYNC_ENDPOINTS,
   MOBILE_LAN_SYNC_PROTOCOL_VERSION,
+  MobileLanSyncHttpError,
   encodePairingQrPayload,
   encryptApiKeyEnvelope,
   isValidPairingCode,
@@ -41,6 +42,7 @@ import {
 } from './mobileLanSyncContract';
 
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_NOTE_CONTENT_BYTES = 5 * 1024 * 1024;
 const DEFAULT_PAIRING_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BEARER_SESSIONS = 32;
@@ -62,9 +64,134 @@ const AI_V2_REQUIRED_STRING_KEYS: Record<(typeof AI_V2_ARRAY_FIELDS)[number], re
   profileRevisionProposals: ['id'],
   memoryItems: ['id'],
   memoryProvenance: ['memoryId', 'sourceType', 'sourceId', 'sourceDate'],
-  memoryAuditLog: ['targetTable', 'targetId', 'action', 'actor'],
+  memoryAuditLog: ['targetTable', 'targetId', 'action', 'actor', 'createdAt'],
   agentPendingRuns: ['runId'],
 };
+
+const AI_V2_PROFILE_AUTHORITIES: ReadonlySet<string> = new Set([
+  'user_locked',
+  'user_edited',
+  'ai_inferred',
+]);
+
+const AI_V2_PRIVACY_LEVELS: ReadonlySet<string> = new Set([
+  'standard',
+  'local_only',
+  'excluded_from_ai',
+]);
+
+const AI_V2_PROFILE_ACTORS: ReadonlySet<string> = new Set(['user', 'ai']);
+
+const AI_V2_PROPOSAL_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'accepted',
+  'rejected',
+  'expired',
+]);
+
+const AI_V2_RESOLVED_PROPOSAL_STATUSES: ReadonlySet<string> = new Set([
+  'accepted',
+  'rejected',
+  'expired',
+]);
+
+const AI_V2_MEMORY_TYPES: ReadonlySet<string> = new Set([
+  'episodic',
+  'semantic',
+  'procedural',
+]);
+
+const AI_V2_MEMORY_STATUSES: ReadonlySet<string> = new Set([
+  'active',
+  'archived',
+  'invalidated',
+]);
+
+const AI_V2_MEMORY_AUTHORITIES: ReadonlySet<string> = new Set([
+  'user_explicit',
+  'user_edited',
+  'ai_inferred',
+  'log_derived',
+]);
+
+const AI_V2_PENDING_RUN_STATUSES: ReadonlySet<string> = new Set([
+  'awaiting_approval',
+  'resumed',
+  'rejected',
+  'expired',
+]);
+
+const AI_V2_TERMINAL_PENDING_RUN_STATUSES: ReadonlySet<string> = new Set([
+  'resumed',
+  'rejected',
+  'expired',
+]);
+
+const isAllowedEnum = (value: unknown, allowed: ReadonlySet<string>): boolean =>
+  typeof value === 'string' && allowed.has(value);
+
+const isOptionalAllowedEnum = (value: unknown, allowed: ReadonlySet<string>): boolean =>
+  value === undefined || (typeof value === 'string' && allowed.has(value));
+
+function validateLanNotePathStrict(rawPath: string): string {
+  const normalized = normalizeLanNotePosixPath(rawPath);
+  const segments = normalized.split('/');
+  for (const segment of segments) {
+    if (segment.toLowerCase() === 'node_modules') {
+      throw new Error('笔记路径禁止包含受限目录 node_modules');
+    }
+  }
+  const leaf = segments[segments.length - 1] ?? '';
+  if (!/\.md$/i.test(leaf)) {
+    throw new Error('仅允许同步 Markdown（.md）笔记文件');
+  }
+  return normalized;
+}
+
+function validateAiV2ItemEnums(
+  field: (typeof AI_V2_ARRAY_FIELDS)[number],
+  item: Record<string, unknown>,
+): string | null {
+  switch (field) {
+    case 'userProfileFields':
+      if (!isAllowedEnum(item.authority, AI_V2_PROFILE_AUTHORITIES)) {
+        return 'clientChanges.aiV2.userProfileFields[].authority 枚举值无效';
+      }
+      if (!isOptionalAllowedEnum(item.privacyLevel, AI_V2_PRIVACY_LEVELS)) {
+        return 'clientChanges.aiV2.userProfileFields[].privacyLevel 枚举值无效';
+      }
+      if (!isOptionalAllowedEnum(item.updatedBy, AI_V2_PROFILE_ACTORS)) {
+        return 'clientChanges.aiV2.userProfileFields[].updatedBy 枚举值无效';
+      }
+      return null;
+    case 'profileRevisionProposals':
+      if (!isAllowedEnum(item.status, AI_V2_PROPOSAL_STATUSES)) {
+        return 'clientChanges.aiV2.profileRevisionProposals[].status 枚举值无效';
+      }
+      return null;
+    case 'memoryItems':
+      if (!isAllowedEnum(item.memoryType, AI_V2_MEMORY_TYPES)) {
+        return 'clientChanges.aiV2.memoryItems[].memoryType 枚举值无效';
+      }
+      if (!isAllowedEnum(item.status, AI_V2_MEMORY_STATUSES)) {
+        return 'clientChanges.aiV2.memoryItems[].status 枚举值无效';
+      }
+      if (!isOptionalAllowedEnum(item.authority, AI_V2_MEMORY_AUTHORITIES)) {
+        return 'clientChanges.aiV2.memoryItems[].authority 枚举值无效';
+      }
+      if (!isOptionalAllowedEnum(item.privacyLevel, AI_V2_PRIVACY_LEVELS)) {
+        return 'clientChanges.aiV2.memoryItems[].privacyLevel 枚举值无效';
+      }
+      return null;
+    case 'agentPendingRuns':
+      if (!isAllowedEnum(item.status, AI_V2_PENDING_RUN_STATUSES)) {
+        return 'clientChanges.aiV2.agentPendingRuns[].status 枚举值无效';
+      }
+      return null;
+    default:
+      return null;
+  }
+}
 
 const ALLOWED_THEME_MODES: ReadonlySet<string> = new Set([
   'emerald',
@@ -133,6 +260,8 @@ export interface MobileLanSyncServiceOptions {
   hasDesktopAiApiKey?: () => Promise<boolean> | boolean;
   onStateChange?: (status: MobileLanSyncStatusSnapshot) => void;
   withDeltaLock?: <T>(task: () => Promise<T>) => Promise<T>;
+  withNotesLock?: <T>(task: () => Promise<T>) => Promise<T>;
+  assertSyncAllowed?: () => void;
   getSnapshot: () => Promise<DBData> | DBData;
   applyMergedSnapshot: (
     snapshot: DBData,
@@ -162,6 +291,7 @@ export interface MobileLanSyncService {
   getStatusSnapshot: () => Promise<MobileLanSyncStatusSnapshot>;
   setAllowApiKeyTransfer: (allow: boolean) => MobileLanSyncPairingSession | null;
   revokeSessions: () => void;
+  refreshStatus: () => void;
 }
 
 interface SyncEntityLike {
@@ -761,13 +891,13 @@ function mergeJournalsLww(
   return { merged, changedDates };
 }
 
-function mergeAiV2Lww(
+export function mergeAiV2Lww(
   localAi: LanSyncAiV2Payload,
   incomingAi: LanSyncAiV2Payload,
 ): { merged: LanSyncAiV2Payload; appliedCount: number } {
   let appliedCount = 0;
 
-  // 1. user_profile_fields — 保护本地 user_locked 以及防 ai_inferred 覆写 user_edited
+  // 1. user_profile_fields — 正向白名单保护 user_locked 与 user_edited
   const profileMap = new Map(
     (localAi.userProfileFields ?? []).map((field) => [field.fieldKey, cloneJson(field)]),
   );
@@ -781,7 +911,11 @@ function mergeAiV2Lww(
     if (existing.authority === 'user_locked' && incoming.authority !== 'user_locked') {
       continue;
     }
-    if (existing.authority === 'user_edited' && incoming.authority === 'ai_inferred') {
+    if (
+      existing.authority === 'user_edited'
+      && incoming.authority !== 'user_edited'
+      && incoming.authority !== 'user_locked'
+    ) {
       continue;
     }
     if (compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
@@ -790,7 +924,7 @@ function mergeAiV2Lww(
     }
   }
 
-  // 2. profile_revision_proposals — 保护已决议提议不被 pending 覆写
+  // 2. profile_revision_proposals — 正向白名单保护已决议提议
   const proposalMap = new Map(
     (localAi.profileRevisionProposals ?? []).map((prop) => [prop.id, cloneJson(prop)]),
   );
@@ -801,13 +935,18 @@ function mergeAiV2Lww(
       appliedCount += 1;
       continue;
     }
-    if (existing.status !== 'pending' && incoming.status === 'pending') {
+    if (existing.status !== 'pending' && !AI_V2_RESOLVED_PROPOSAL_STATUSES.has(incoming.status)) {
       continue;
     }
     const incomingTs = pickLatestIso(incoming.resolvedAt, incoming.createdAt);
     const existingTs = pickLatestIso(existing.resolvedAt, existing.createdAt);
     const cmp = compareIsoTimestamps(incomingTs, existingTs);
-    if (cmp > 0 || (cmp === 0 && existing.status === 'pending' && incoming.status !== 'pending')) {
+    if (
+      cmp > 0
+      || (cmp === 0
+        && existing.status === 'pending'
+        && AI_V2_RESOLVED_PROPOSAL_STATUSES.has(incoming.status))
+    ) {
       proposalMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -882,7 +1021,7 @@ function mergeAiV2Lww(
     }
   }
 
-  // 6. agent_pending_runs — 终态单调保护：禁止非 awaiting_approval 回退为 awaiting_approval，跳过同时间戳同状态
+  // 6. agent_pending_runs — 正向白名单终态单调保护：仅允许终态覆写既有终态，跳过同时间戳同状态
   const runMap = new Map<string, LanSyncPendingRunRecord>(
     (localAi.agentPendingRuns ?? []).map((run) => [run.runId, cloneJson(run)]),
   );
@@ -893,7 +1032,10 @@ function mergeAiV2Lww(
       appliedCount += 1;
       continue;
     }
-    if (existing.status !== 'awaiting_approval' && incoming.status === 'awaiting_approval') {
+    if (
+      existing.status !== 'awaiting_approval'
+      && !AI_V2_TERMINAL_PENDING_RUN_STATUSES.has(incoming.status)
+    ) {
       continue;
     }
     const cmp = compareIsoTimestamps(incoming.updatedAt, existing.updatedAt);
@@ -903,7 +1045,7 @@ function mergeAiV2Lww(
     } else if (
       cmp === 0
       && existing.status === 'awaiting_approval'
-      && incoming.status !== 'awaiting_approval'
+      && AI_V2_TERMINAL_PENDING_RUN_STATUSES.has(incoming.status)
     ) {
       runMap.set(incoming.runId, cloneJson(incoming));
       appliedCount += 1;
@@ -1054,7 +1196,7 @@ function mergeNoteMetaMaps(
     if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
     let normalizedKey: string;
     try {
-      normalizedKey = normalizeLanNotePosixPath(k);
+      normalizedKey = validateLanNotePathStrict(k);
     } catch {
       continue;
     }
@@ -1078,7 +1220,7 @@ function mergeNoteMetaMaps(
 
   for (const rawKey of touchedPaths) {
     if (DANGEROUS_OBJECT_KEYS.has(rawKey)) continue;
-    const normalizedPath = normalizeLanNotePosixPath(rawKey);
+    const normalizedPath = validateLanNotePathStrict(rawKey);
     if (deletedPaths.has(normalizedPath)) {
       continue;
     }
@@ -1152,6 +1294,7 @@ export function createMobileLanSyncService(
   const nowIso = options.nowIso ?? (() => new Date(nowMs()).toISOString());
 
   let server: Server | null = null;
+  let startPromise: Promise<{ host: string; port: number; hostUrl: string }> | null = null;
   let activeHostUrl = `http://${host}:${configuredPort}`;
   let allowApiKeyTransfer = Boolean(options.allowApiKeyTransfer);
   let pairingSession: MobileLanSyncPairingSession | null = null;
@@ -1354,7 +1497,10 @@ export function createMobileLanSyncService(
       activeSession.apiKeyTransferred = true;
       try {
         const rawKey = (await options.getApiKey())?.trim() ?? '';
-        if (rawKey) {
+        if (!activeSession.allowApiKeyTransfer) {
+          encryptedApiKeyEnvelope = undefined;
+          activeSession.apiKeyTransferred = false;
+        } else if (rawKey) {
           encryptedApiKeyEnvelope = encryptApiKeyEnvelope(rawKey, activeSession.pairingCode);
         } else {
           activeSession.apiKeyTransferred = false;
@@ -1368,6 +1514,10 @@ export function createMobileLanSyncService(
     // 在任何异步步骤完成后再次确认配对会话未被轮换、锁定或过期，才签发 bearer token
     const issuedMs = nowMs();
     if (pairingSession !== activeSession || issuedMs > Date.parse(activeSession.expiresAt)) {
+      if (encryptedApiKeyEnvelope) {
+        encryptedApiKeyEnvelope = undefined;
+        activeSession.apiKeyTransferred = false;
+      }
       sendJson(res, 410, {
         ok: false,
         error: 'PAIRING_EXPIRED',
@@ -1376,6 +1526,10 @@ export function createMobileLanSyncService(
       return;
     }
     if (activeSession.locked) {
+      if (encryptedApiKeyEnvelope) {
+        encryptedApiKeyEnvelope = undefined;
+        activeSession.apiKeyTransferred = false;
+      }
       sendJson(res, 429, {
         ok: false,
         error: 'PAIRING_LOCKED',
@@ -1544,16 +1698,29 @@ export function createMobileLanSyncService(
             });
             return;
           }
+          const enumError = validateAiV2ItemEnums(field, item);
+          if (enumError) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_AI_V2_PAYLOAD',
+              message: enumError,
+            });
+            return;
+          }
         }
       }
     }
 
     await withSyncLock(async () => {
+      if (!server || res.destroyed || res.writableEnded) {
+        return;
+      }
       if (bearerSessions.get(session.token) !== session || nowMs() > session.expiresAtMs) {
         sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
         return;
       }
       const runDeltaCriticalSection = async () => {
+        options.assertSyncAllowed?.();
         const currentIso = nowIso();
         const currentSnapshot = cloneJson(await options.getSnapshot());
         const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
@@ -1688,6 +1855,7 @@ export function createMobileLanSyncService(
       return;
     }
     if (!options.notesStore) {
+      options.assertSyncAllowed?.();
       const response: MobileLanSyncNotesResponse = {
         ok: true,
         pullFiles: [],
@@ -1773,7 +1941,7 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const normalizedPath = normalizeLanNotePosixPath(entry.path);
+        const normalizedPath = validateLanNotePathStrict(entry.path);
         clientManifestMap.set(normalizedPath, {
           path: normalizedPath,
           sha256: typeof entry.sha256 === 'string' ? entry.sha256 : '',
@@ -1795,7 +1963,7 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const normalizedPath = normalizeLanNotePosixPath(file.path);
+        const normalizedPath = validateLanNotePathStrict(file.path);
         const lowerKey = normalizedPath.toLowerCase();
         if (seenPushLower.has(lowerKey)) {
           sendJson(res, 400, {
@@ -1806,6 +1974,15 @@ export function createMobileLanSyncService(
           return;
         }
         seenPushLower.add(lowerKey);
+
+        if (Buffer.byteLength(file.content, 'utf8') > MAX_NOTE_CONTENT_BYTES) {
+          sendJson(res, 413, {
+            ok: false,
+            error: 'NOTE_TOO_LARGE',
+            message: '单篇笔记体积超出同步上限（5MB）',
+          });
+          return;
+        }
 
         const actualSha = sha256HexUtf8(file.content);
         if (typeof file.sha256 === 'string' && file.sha256 && file.sha256.toLowerCase() !== actualSha) {
@@ -1865,7 +2042,7 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const normalizedPath = normalizeLanNotePosixPath(entry.path);
+        const normalizedPath = validateLanNotePathStrict(entry.path);
         const lowerKey = normalizedPath.toLowerCase();
         if (seenDeletedLower.has(lowerKey)) {
           sendJson(res, 400, {
@@ -1895,7 +2072,7 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const normalizedPath = normalizeLanNotePosixPath(rawKey);
+        const normalizedPath = validateLanNotePathStrict(rawKey);
         const lowerKey = normalizedPath.toLowerCase();
         if (seenMetaLower.has(lowerKey)) {
           sendJson(res, 400, {
@@ -1936,7 +2113,7 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const normalizedPath = normalizeLanNotePosixPath(rawKey);
+        const normalizedPath = validateLanNotePathStrict(rawKey);
         const lowerKey = normalizedPath.toLowerCase();
         if (seenRemovedTagsLower.has(lowerKey)) {
           sendJson(res, 400, {
@@ -1968,192 +2145,205 @@ export function createMobileLanSyncService(
     }
 
     await withSyncLock(async () => {
+      if (!server || res.destroyed || res.writableEnded) {
+        return;
+      }
       if (bearerSessions.get(session.token) !== session || nowMs() > session.expiresAtMs) {
         sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
         return;
       }
-      const rawPathByNormalized = new Map<string, string>();
-      for (const rec of await notesStore.listFiles()) {
-        let normalizedPath: string;
-        try {
-          normalizedPath = normalizeLanNotePosixPath(rec.path);
-        } catch {
-          continue;
-        }
-        const existingRaw = rawPathByNormalized.get(normalizedPath);
-        if (existingRaw === undefined || (existingRaw !== normalizedPath && rec.path === normalizedPath)) {
-          rawPathByNormalized.set(normalizedPath, rec.path);
-        }
-      }
 
-      let notesSynced = 0;
-      const actuallyDeletedPaths = new Set<string>();
-      const pendingResurrectMeta = new Map<string, LanSyncNoteMetaEntry>();
-      const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
-
-      if (notesStore.deleteFile) {
-        for (const deleted of validatedDeletedFiles) {
-          if (pushedPaths.has(deleted.path)) {
+      const run = async (): Promise<MobileLanSyncNotesResponse> => {
+        options.assertSyncAllowed?.();
+        const rawPathByNormalized = new Map<string, string>();
+        for (const rec of await notesStore.listFiles()) {
+          let normalizedPath: string;
+          try {
+            normalizedPath = validateLanNotePathStrict(rec.path);
+          } catch {
             continue;
           }
-          const storePath = rawPathByNormalized.get(deleted.path) ?? deleted.path;
+          const existingRaw = rawPathByNormalized.get(normalizedPath);
+          if (existingRaw === undefined || (existingRaw !== normalizedPath && rec.path === normalizedPath)) {
+            rawPathByNormalized.set(normalizedPath, rec.path);
+          }
+        }
+
+        let notesSynced = 0;
+        const actuallyDeletedPaths = new Set<string>();
+        const pendingResurrectMeta = new Map<string, LanSyncNoteMetaEntry>();
+        const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
+
+        if (notesStore.deleteFile) {
+          for (const deleted of validatedDeletedFiles) {
+            if (pushedPaths.has(deleted.path)) {
+              continue;
+            }
+            const storePath = rawPathByNormalized.get(deleted.path) ?? deleted.path;
+            const local = await notesStore.readFile(storePath);
+            if (!local) {
+              continue;
+            }
+            const localSha = sha256HexUtf8(local.content).toLowerCase();
+            // 编辑优先于删除：仅当未提供 prevSha256 或服务端内容摘要仍与删除基线一致时才执行删除
+            if (!deleted.prevSha256 || localSha === deleted.prevSha256.toLowerCase()) {
+              await notesStore.deleteFile(storePath);
+              rawPathByNormalized.delete(deleted.path);
+              actuallyDeletedPaths.add(deleted.path);
+              notesSynced += 1;
+            }
+          }
+        }
+
+        for (const pushFile of validatedPushFiles) {
+          const storePath = rawPathByNormalized.get(pushFile.path) ?? pushFile.path;
           const local = await notesStore.readFile(storePath);
           if (!local) {
+            await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+            rawPathByNormalized.set(pushFile.path, pushFile.path);
+            if (
+              pushFile.resurrectMeta
+              && !Object.prototype.hasOwnProperty.call(validatedIncomingMeta, pushFile.path)
+            ) {
+              pendingResurrectMeta.set(pushFile.path, pushFile.resurrectMeta);
+            }
+            notesSynced += 1;
             continue;
           }
           const localSha = sha256HexUtf8(local.content).toLowerCase();
-          // 编辑优先于删除：仅当未提供 prevSha256 或服务端内容摘要仍与删除基线一致时才执行删除
-          if (!deleted.prevSha256 || localSha === deleted.prevSha256.toLowerCase()) {
-            await notesStore.deleteFile(storePath);
-            rawPathByNormalized.delete(deleted.path);
-            actuallyDeletedPaths.add(deleted.path);
-            notesSynced += 1;
-          }
-        }
-      }
-
-      for (const pushFile of validatedPushFiles) {
-        const storePath = rawPathByNormalized.get(pushFile.path) ?? pushFile.path;
-        const local = await notesStore.readFile(storePath);
-        if (!local) {
-          await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
-          rawPathByNormalized.set(pushFile.path, pushFile.path);
+          const basedOnServer =
+            Boolean(pushFile.prevSha256)
+            && localSha === pushFile.prevSha256!.toLowerCase();
           if (
-            pushFile.resurrectMeta
-            && !Object.prototype.hasOwnProperty.call(validatedIncomingMeta, pushFile.path)
+            localSha !== pushFile.sha256.toLowerCase()
+            && (basedOnServer || compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0)
           ) {
-            pendingResurrectMeta.set(pushFile.path, pushFile.resurrectMeta);
-          }
-          notesSynced += 1;
-          continue;
-        }
-        const localSha = sha256HexUtf8(local.content).toLowerCase();
-        const basedOnServer =
-          Boolean(pushFile.prevSha256)
-          && localSha === pushFile.prevSha256!.toLowerCase();
-        if (
-          localSha !== pushFile.sha256.toLowerCase()
-          && (basedOnServer || compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0)
-        ) {
-          if (storePath !== pushFile.path) {
-            if (notesStore.renameFile) {
-              await notesStore.renameFile(storePath, pushFile.path);
-              await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
-            } else if (notesStore.deleteFile) {
-              await notesStore.deleteFile(storePath);
-              try {
+            if (storePath !== pushFile.path) {
+              if (notesStore.renameFile) {
+                await notesStore.renameFile(storePath, pushFile.path);
                 await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
-              } catch (err) {
+              } else if (notesStore.deleteFile) {
+                await notesStore.deleteFile(storePath);
                 try {
-                  await notesStore.writeFile(storePath, local.content, local.updatedAt);
-                } catch {
-                  // 忽略回滚写入失败，保留原始异常
+                  await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+                } catch (err) {
+                  try {
+                    await notesStore.writeFile(storePath, local.content, local.updatedAt);
+                  } catch {
+                    // 忽略回滚写入失败，保留原始异常
+                  }
+                  throw err;
                 }
-                throw err;
+              } else {
+                await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
               }
             } else {
               await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
             }
-          } else {
-            await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+            rawPathByNormalized.set(pushFile.path, pushFile.path);
+            notesSynced += 1;
           }
-          rawPathByNormalized.set(pushFile.path, pushFile.path);
-          notesSynced += 1;
         }
-      }
 
-      const pullFiles: LanSyncNoteFilePayload[] = [];
-      const serverPathsSet = new Set<string>();
-      const seenServerNormalized = new Set<string>();
-      const serverFiles = await notesStore.listFiles();
-      const orderedServerFiles = [...serverFiles].sort((a, b) => {
-        let aExact = false;
-        let bExact = false;
-        try {
-          aExact = normalizeLanNotePosixPath(a.path) === a.path;
-        } catch {
-          aExact = false;
-        }
-        try {
-          bExact = normalizeLanNotePosixPath(b.path) === b.path;
-        } catch {
-          bExact = false;
-        }
-        if (aExact !== bExact) return aExact ? -1 : 1;
-        return 0;
-      });
-      for (const serverMeta of orderedServerFiles) {
-        let normalizedPath: string;
-        try {
-          normalizedPath = normalizeLanNotePosixPath(serverMeta.path);
-        } catch {
-          continue;
-        }
-        if (seenServerNormalized.has(normalizedPath)) {
-          continue;
-        }
-        const serverEntry = await notesStore.readFile(serverMeta.path);
-        if (!serverEntry) {
-          continue;
-        }
-        seenServerNormalized.add(normalizedPath);
-        serverPathsSet.add(normalizedPath);
-        const serverSha = sha256HexUtf8(serverEntry.content);
-        const clientEntry = clientManifestMap.get(normalizedPath);
-        if (
-          !clientEntry
-          || (clientEntry.sha256.toLowerCase() !== serverSha
-            && (!pushedPaths.has(normalizedPath)
-              || compareIsoTimestamps(serverEntry.updatedAt, clientEntry.updatedAt) >= 0))
-        ) {
-          pullFiles.push({
-            path: normalizedPath,
-            content: serverEntry.content,
-            sha256: serverSha,
-            updatedAt: serverEntry.updatedAt,
-          });
-        }
-      }
-      const serverPaths = Array.from(serverPathsSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-
-      const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
-      for (const [path, resurrectMeta] of pendingResurrectMeta.entries()) {
-        if (Object.prototype.hasOwnProperty.call(validatedIncomingMeta, path)) {
-          continue;
-        }
-        let hasLocalEntry = false;
-        for (const [k, v] of Object.entries(localMeta)) {
-          if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
+        const pullFiles: LanSyncNoteFilePayload[] = [];
+        const serverPathsSet = new Set<string>();
+        const seenServerNormalized = new Set<string>();
+        const serverFiles = await notesStore.listFiles();
+        const orderedServerFiles = [...serverFiles].sort((a, b) => {
+          let aExact = false;
+          let bExact = false;
           try {
-            if (normalizeLanNotePosixPath(k) === path) {
-              hasLocalEntry = true;
-              break;
-            }
+            aExact = validateLanNotePathStrict(a.path) === a.path;
+          } catch {
+            aExact = false;
+          }
+          try {
+            bExact = validateLanNotePathStrict(b.path) === b.path;
+          } catch {
+            bExact = false;
+          }
+          if (aExact !== bExact) return aExact ? -1 : 1;
+          return 0;
+        });
+        for (const serverMeta of orderedServerFiles) {
+          let normalizedPath: string;
+          try {
+            normalizedPath = validateLanNotePathStrict(serverMeta.path);
           } catch {
             continue;
           }
+          if (seenServerNormalized.has(normalizedPath)) {
+            continue;
+          }
+          const serverEntry = await notesStore.readFile(serverMeta.path);
+          if (!serverEntry) {
+            continue;
+          }
+          seenServerNormalized.add(normalizedPath);
+          serverPathsSet.add(normalizedPath);
+          const serverSha = sha256HexUtf8(serverEntry.content);
+          const clientEntry = clientManifestMap.get(normalizedPath);
+          if (
+            !clientEntry
+            || (clientEntry.sha256.toLowerCase() !== serverSha
+              && (!pushedPaths.has(normalizedPath)
+                || compareIsoTimestamps(serverEntry.updatedAt, clientEntry.updatedAt) >= 0))
+          ) {
+            pullFiles.push({
+              path: normalizedPath,
+              content: serverEntry.content,
+              sha256: serverSha,
+              updatedAt: serverEntry.updatedAt,
+            });
+          }
         }
-        if (!hasLocalEntry) {
-          validatedIncomingMeta[path] = resurrectMeta;
-        }
-      }
-      const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(
-        localMeta,
-        validatedIncomingMeta,
-        validatedRemovedTags,
-        actuallyDeletedPaths,
-      );
-      if (metaChanged && notesStore.writeMeta) {
-        await notesStore.writeMeta(mergedMeta);
-      }
+        const serverPaths = Array.from(serverPathsSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-      const response: MobileLanSyncNotesResponse = {
-        ok: true,
-        pullFiles,
-        mergedMeta,
-        notesSynced: notesSynced + pullFiles.length,
-        serverPaths,
+        const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
+        for (const [path, resurrectMeta] of pendingResurrectMeta.entries()) {
+          if (Object.prototype.hasOwnProperty.call(validatedIncomingMeta, path)) {
+            continue;
+          }
+          let hasLocalEntry = false;
+          for (const [k, v] of Object.entries(localMeta)) {
+            if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
+            try {
+              if (validateLanNotePathStrict(k) === path) {
+                hasLocalEntry = true;
+                break;
+              }
+            } catch {
+              continue;
+            }
+          }
+          if (!hasLocalEntry) {
+            validatedIncomingMeta[path] = resurrectMeta;
+          }
+        }
+        const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(
+          localMeta,
+          validatedIncomingMeta,
+          validatedRemovedTags,
+          actuallyDeletedPaths,
+        );
+        if (metaChanged && notesStore.writeMeta) {
+          await notesStore.writeMeta(mergedMeta);
+        }
+
+        return {
+          ok: true,
+          pullFiles,
+          mergedMeta,
+          notesSynced: notesSynced + pullFiles.length,
+          serverPaths,
+        };
       };
+
+      const response = options.withNotesLock ? await options.withNotesLock(run) : await run();
+      if (!server || res.destroyed || res.writableEnded) {
+        return;
+      }
+      options.assertSyncAllowed?.();
       lastReceipt = {
         kind: 'notes',
         mobileDeviceId: session.mobileDeviceId,
@@ -2209,6 +2399,15 @@ export function createMobileLanSyncService(
 
       sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
     } catch (error) {
+      if (error instanceof MobileLanSyncHttpError) {
+        sendJson(
+          res,
+          error.statusCode,
+          { ok: false, error: error.errorCode, message: error.message },
+          error.retryAfterSeconds ? { 'Retry-After': String(error.retryAfterSeconds) } : undefined,
+        );
+        return;
+      }
       if (error instanceof Error && error.message === 'REQUEST_ABORTED') {
         if (res.writableEnded || res.destroyed || res.closed) {
           return;
@@ -2246,9 +2445,15 @@ export function createMobileLanSyncService(
 
   return {
     async start() {
+      if (startPromise) {
+        return startPromise;
+      }
       if (server) {
-        const address = server.address() as AddressInfo;
-        return { host, port: address.port, hostUrl: activeHostUrl };
+        const rawAddress = server.address();
+        if (!rawAddress || typeof rawAddress !== 'object') {
+          throw new Error('同步服务监听地址不可用');
+        }
+        return { host, port: rawAddress.port, hostUrl: activeHostUrl };
       }
 
       const instance = http.createServer((req, res) => {
@@ -2258,58 +2463,115 @@ export function createMobileLanSyncService(
       instance.requestTimeout = SERVER_REQUEST_TIMEOUT_MS;
       server = instance;
 
-      try {
-        await new Promise<void>((resolve, reject) => {
-          instance.once('error', reject);
-          instance.listen(configuredPort, host, () => {
-            instance.removeListener('error', reject);
-            resolve();
+      const pending = (async (): Promise<{ host: string; port: number; hostUrl: string }> => {
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const cleanup = (): void => {
+              instance.removeListener('error', onError);
+              instance.removeListener('close', onClose);
+            };
+            const onError = (err: Error): void => {
+              cleanup();
+              reject(err);
+            };
+            const onClose = (): void => {
+              cleanup();
+              reject(new Error('同步服务在启动过程中已被停止'));
+            };
+            instance.once('error', onError);
+            instance.once('close', onClose);
+            instance.listen(configuredPort, host, () => {
+              cleanup();
+              resolve();
+            });
           });
-        });
-      } catch (err) {
-        server = null;
-        throw err;
-      }
+        } catch (err) {
+          if (server === instance) {
+            server = null;
+          }
+          throw err;
+        }
 
-      const address = instance.address() as AddressInfo;
-      const advertisedHost =
-        options.advertiseHost?.trim()
-        || (host === '0.0.0.0' || host === '::' ? detectPrimaryLanIpv4() : host);
-      const formattedHost =
-        advertisedHost.includes(':') && !advertisedHost.startsWith('[')
-          ? `[${advertisedHost}]`
-          : advertisedHost;
-      activeHostUrl = `http://${formattedHost}:${address.port}`;
-      notifyStateChange();
-      return { host, port: address.port, hostUrl: activeHostUrl };
+        if (server !== instance) {
+          if (typeof instance.closeAllConnections === 'function') {
+            instance.closeAllConnections();
+          } else {
+            instance.closeIdleConnections?.();
+          }
+          await new Promise<void>((resolve) => {
+            instance.close(() => resolve());
+          });
+          throw new Error('同步服务在启动过程中已被停止');
+        }
+
+        const rawAddress = instance.address();
+        if (!rawAddress || typeof rawAddress !== 'object') {
+          if (server === instance) {
+            server = null;
+          }
+          await new Promise<void>((resolve) => {
+            instance.close(() => resolve());
+          });
+          throw new Error('同步服务监听地址不可用');
+        }
+
+        const address: AddressInfo = rawAddress;
+        const advertisedHost =
+          options.advertiseHost?.trim()
+          || (host === '0.0.0.0' || host === '::' ? detectPrimaryLanIpv4() : host);
+        const formattedHost =
+          advertisedHost.includes(':') && !advertisedHost.startsWith('[')
+            ? `[${advertisedHost}]`
+            : advertisedHost;
+        activeHostUrl = `http://${formattedHost}:${address.port}`;
+        notifyStateChange();
+        return { host, port: address.port, hostUrl: activeHostUrl };
+      })();
+
+      startPromise = pending;
+      try {
+        return await pending;
+      } finally {
+        if (startPromise === pending) {
+          startPromise = null;
+        }
+      }
     },
 
     async stop() {
       const instance = server;
+      const pendingStart = startPromise;
       server = null;
+      startPromise = null;
       const hadPairing = pairingSession !== null;
       pairingSession = null;
-      if (!instance) {
-        if (hadPairing) {
-          notifyStateChange();
+      if (instance) {
+        if (typeof instance.closeAllConnections === 'function') {
+          instance.closeAllConnections();
+        } else {
+          instance.closeIdleConnections?.();
         }
-        return;
-      }
-      if (typeof instance.closeAllConnections === 'function') {
-        instance.closeAllConnections();
-      } else {
-        instance.closeIdleConnections?.();
-      }
-      await new Promise<void>((resolve, reject) => {
-        instance.close((err) => {
-          if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
-            reject(err);
-          } else {
-            resolve();
-          }
+        await new Promise<void>((resolve, reject) => {
+          instance.close((err) => {
+            if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
+              reject(err);
+            } else {
+              resolve();
+            }
+          });
         });
-      });
-      notifyStateChange();
+      }
+      if (pendingStart) {
+        await pendingStart.catch(() => undefined);
+      }
+      let lastChain: Promise<void> | null = null;
+      while (lastChain !== syncLockChain) {
+        lastChain = syncLockChain;
+        await lastChain.catch(() => undefined);
+      }
+      if (instance || hadPairing) {
+        notifyStateChange();
+      }
     },
 
     createPairingSession(createOptions) {
@@ -2369,6 +2631,10 @@ export function createMobileLanSyncService(
     revokeSessions() {
       bearerSessions.clear();
       pairingSession = null;
+      notifyStateChange();
+    },
+
+    refreshStatus() {
       notifyStateChange();
     },
   };

@@ -15,6 +15,8 @@ export interface MobileLanSyncPanelProps {
   search: SettingsSearchMatchState;
   disabled?: boolean;
   initialStatus?: MobileLanSyncStatusSnapshot | null;
+  visible?: boolean;
+  statusRefreshKey?: string | number;
 }
 
 const COPY_FEEDBACK_MS = 1800;
@@ -69,6 +71,8 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   search,
   disabled = false,
   initialStatus,
+  visible = true,
+  statusRefreshKey,
 }) => {
   const [status, setStatus] = useState<MobileLanSyncStatusSnapshot | null>(
     initialStatus ?? null,
@@ -84,6 +88,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
 
   const mountedRef = useRef(true);
   const statusSeqRef = useRef(0);
+  const mutationSeqRef = useRef(0);
   const mutationInFlightRef = useRef(false);
   const codeCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const urlCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -93,6 +98,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   const pairing = isRunning ? status?.pairing ?? null : null;
   const pairingCode = pairing?.pairingCode ?? null;
   const hostUrl = pairing?.hostUrl ?? (isRunning ? status?.hostUrl ?? null : null);
+  const expiresAtMs = pairing?.expiresAt ? Date.parse(pairing.expiresAt) : Number.NaN;
 
   const currentPairingCodeRef = useRef<string | null>(pairingCode);
   currentPairingCodeRef.current = pairingCode;
@@ -133,9 +139,11 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     };
   }, []);
 
-  // 未注入 initialStatus 时拉取初始状态
+  // 未注入 initialStatus 且可见时拉取同步状态（初始挂载、关闭重开、AI 密钥或服务商切换时刷新）
   useEffect(() => {
-    if (initialStatus !== undefined) return undefined;
+    if (initialStatus !== undefined || !visible || mutationInFlightRef.current) {
+      return undefined;
+    }
     const getStatus = window.electronAPI?.mobileSyncGetStatus;
     if (!getStatus) return undefined;
 
@@ -158,7 +166,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [initialStatus]);
+  }, [initialStatus, visible, statusRefreshKey]);
 
   // 配对码或地址变更 / 停止时立即清除旧的“已复制”提示
   useEffect(() => {
@@ -178,15 +186,23 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   }, [hostUrl]);
 
   useEffect(() => {
-    if (!isRunning || !pairing?.expiresAt || pairing.locked) {
+    if (!visible || !isRunning || pairing?.locked || !Number.isFinite(expiresAtMs)) {
       return undefined;
     }
-    setNowMs(Date.now());
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
+    const now = Date.now();
+    setNowMs(now);
+    if (now >= expiresAtMs) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      const nextNow = Date.now();
+      setNowMs(nextNow);
+      if (nextNow >= expiresAtMs) {
+        window.clearInterval(timer);
+      }
     }, 1000);
-    return () => clearInterval(timer);
-  }, [isRunning, pairing?.expiresAt, pairing?.locked]);
+    return () => window.clearInterval(timer);
+  }, [visible, isRunning, pairing?.locked, expiresAtMs]);
 
   const remainingSeconds = pairing ? computeRemainingSeconds(pairing.expiresAt, nowMs) : 0;
   const isExpired = Boolean(pairing && !pairing.locked && remainingSeconds <= 0);
@@ -219,6 +235,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     setActionError(null);
     setPending(true);
     const reqSeq = ++statusSeqRef.current;
+    const mutSeq = ++mutationSeqRef.current;
     try {
       const next = await executor();
       if (mountedRef.current && reqSeq === statusSeqRef.current) {
@@ -226,7 +243,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
         setNowMs(Date.now());
       }
     } catch (error) {
-      if (mountedRef.current && reqSeq === statusSeqRef.current) {
+      if (mountedRef.current && mutSeq === mutationSeqRef.current) {
         setActionError(toAppUserFriendlyError(error, fallbackError));
       }
     } finally {
@@ -247,9 +264,9 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
           if (!api?.mobileSyncStart) {
             throw new Error('当前环境暂不支持同 Wi-Fi 同步');
           }
-          return api.mobileSyncStart({
-            allowApiKeyTransfer: Boolean(status?.allowApiKeyTransfer),
-          });
+          return api.mobileSyncStart(
+            status ? { allowApiKeyTransfer: Boolean(status.allowApiKeyTransfer) } : undefined,
+          );
         }
         if (!api?.mobileSyncStop) {
           throw new Error('当前环境暂不支持关闭同 Wi-Fi 同步');

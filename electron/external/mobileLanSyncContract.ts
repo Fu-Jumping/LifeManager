@@ -10,6 +10,25 @@ import { ARRAY_COLLECTIONS, type ArrayCollection } from '../storage/schema';
 
 export const MOBILE_LAN_SYNC_PROTOCOL_VERSION = 1 as const;
 
+export class MobileLanSyncHttpError extends Error {
+  readonly statusCode: number;
+  readonly errorCode: string;
+  readonly retryAfterSeconds?: number;
+
+  constructor(
+    statusCode: number,
+    errorCode: string,
+    message: string,
+    retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = 'MobileLanSyncHttpError';
+    this.statusCode = statusCode;
+    this.errorCode = errorCode;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export const MOBILE_LAN_SYNC_ENDPOINTS = {
   health: '/api/mobile-sync/health',
   pair: '/api/mobile-sync/pair',

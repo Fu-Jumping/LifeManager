@@ -5,6 +5,7 @@ import type { DBData, ResolvedColorMode, ResolvedThemeMode } from '../src/types'
 import dayjs from 'dayjs';
 import { autoUpdater } from 'electron-updater';
 import { execFileSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { resolveTrustedDevServerOrigin, resolveTrustedDevServerUrl } from './shared/devServerUrl';
@@ -157,6 +158,7 @@ import { createMcpHttpHandler, type McpHttpHandler } from './external/mcpServer'
 import {
   MOBILE_LAN_SYNC_IPC_CHANNELS,
   type MobileLanSyncStartOptions,
+  type MobileLanSyncStatusSnapshot,
 } from './external/mobileLanSyncContract';
 import {
   createMobileLanSyncMainController,
@@ -3848,14 +3850,44 @@ const readDesktopAiApiKeyForMobileSync = (): string | null => {
     const secretStore = getAiSecretStore();
     const providerPreset = getMainDB()?.data?.settings?.ai?.providerPreset ?? 'openai';
     const directKey = secretStore.readApiKey(providerPreset);
-    if (typeof directKey === 'string' && directKey.trim()) {
-      return directKey.trim();
-    }
-    const fallbackKey = secretStore.readApiKey();
-    return typeof fallbackKey === 'string' && fallbackKey.trim() ? fallbackKey.trim() : null;
+    return typeof directKey === 'string' && directKey.trim() ? directKey.trim() : null;
   } catch {
     return null;
   }
+};
+
+const buildStoppedMobileLanSyncStatus = (): MobileLanSyncStatusSnapshot => {
+  let deviceId = '';
+  try {
+    const stored = store?.get?.(MOBILE_LAN_SYNC_DEVICE_ID_KEY);
+    if (typeof stored === 'string' && stored.trim()) {
+      deviceId = stored.trim();
+    }
+  } catch {
+    // Ignore store read errors during shutdown
+  }
+  let deviceName = '青竹桌面端';
+  try {
+    const hostName = os.hostname().trim();
+    if (hostName) {
+      deviceName = hostName;
+    }
+  } catch {
+    // Ignore hostname lookup errors during shutdown
+  }
+  return {
+    running: false,
+    host: null,
+    port: null,
+    hostUrl: null,
+    deviceId,
+    deviceName,
+    allowApiKeyTransfer: false,
+    hasDesktopAiApiKey: Boolean(readDesktopAiApiKeyForMobileSync()),
+    pairing: null,
+    pairedDevices: [],
+    lastReceipt: null,
+  };
 };
 
 const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
@@ -3883,8 +3915,19 @@ const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
       await replaceAllDBData(getMainDB(), snapshot);
     },
     withDBLock: runWithMainDBWriteLock,
+    isShuttingDown: () => isAppQuitting || isQuitPipelineClosingExternal,
     isBackupInFlight: () => isBackupInFlightSafe(),
     isExternalWriteLeaseActive: () => Boolean(leaseManager?.isWriteLeaseActive()),
+    onCollectionsSynced: (changedCollections) => {
+      if (changedCollections.includes('dietRecords')) {
+        scheduleDietMediaCleanup();
+      }
+      if (changedCollections.includes('settings')) {
+        reconcileTempColorModeOverride({ broadcastIfCleared: true });
+        syncAppearanceBackgroundColors();
+        notificationManager?.tickDailySummaryReminder?.();
+      }
+    },
     syncFtsRecords: () => {
       const sqliteDb = getMainSqliteDatabase();
       if (!sqliteDb || !sqliteDb.open) {
@@ -3892,8 +3935,11 @@ const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
       }
       getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(getMainDB().data);
     },
-    reconcileJournalMirror: async (journals) => {
-      const result = await reconcileJournalLibraryMirror(getJournalRoot(), journals || {});
+    reconcileJournalMirror: async () => {
+      const result = await reconcileJournalLibraryMirror(
+        getJournalRoot(),
+        getMainDB().data.journals || {},
+      );
       broadcastJournalMirrorConflicts(result?.conflicts);
     },
     broadcastJournalLibraryChanged: () => {
@@ -3916,6 +3962,9 @@ const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
     getApiKey: () => readDesktopAiApiKeyForMobileSync(),
     hasDesktopAiApiKey: () => Boolean(readDesktopAiApiKeyForMobileSync()),
     onStatusChanged: (status) => {
+      if (isAppQuitting) {
+        return;
+      }
       sendToMainRendererWindows(MOBILE_LAN_SYNC_IPC_CHANNELS.statusChanged, status);
     },
   });
@@ -3938,14 +3987,17 @@ function registerMobileLanSyncIpc () {
   };
 
   registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.getStatus, async () => {
+    if (!mobileLanSyncController && (isAppQuitting || isQuitPipelineInFlight)) {
+      return buildStoppedMobileLanSyncStatus();
+    }
     return ensureMobileLanSyncController().getStatus();
   });
 
   registerMobileSyncHandle(
     MOBILE_LAN_SYNC_IPC_CHANNELS.start,
     async (_event, rawOptions?: unknown) => {
-      if (isAppQuitting) {
-        throw new Error('应用正在退出，无法开启同 Wi-Fi 同步');
+      if (isAppQuitting || isQuitPipelineInFlight) {
+        throw new Error('应用正在退出，无法执行同 Wi-Fi 同步操作');
       }
       let options: MobileLanSyncStartOptions | undefined;
       if (rawOptions !== undefined && rawOptions !== null) {
@@ -3970,16 +4022,28 @@ function registerMobileLanSyncIpc () {
   );
 
   registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.stop, async () => {
+    if (mobileLanSyncController) {
+      return mobileLanSyncController.stop();
+    }
+    if (isAppQuitting || isQuitPipelineInFlight) {
+      return buildStoppedMobileLanSyncStatus();
+    }
     return ensureMobileLanSyncController().stop();
   });
 
   registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.refreshPairing, async () => {
+    if (isAppQuitting || isQuitPipelineInFlight) {
+      throw new Error('应用正在退出，无法执行同 Wi-Fi 同步操作');
+    }
     return ensureMobileLanSyncController().refreshPairing();
   });
 
   registerMobileSyncHandle(
     MOBILE_LAN_SYNC_IPC_CHANNELS.setAllowApiKey,
     async (_event, allow: unknown) => {
+      if (isAppQuitting || isQuitPipelineInFlight) {
+        throw new Error('应用正在退出，无法执行同 Wi-Fi 同步操作');
+      }
       if (typeof allow !== 'boolean') {
         throw new Error('参数 allow 必须为布尔值');
       }
@@ -3988,6 +4052,9 @@ function registerMobileLanSyncIpc () {
   );
 
   registerMobileSyncHandle(MOBILE_LAN_SYNC_IPC_CHANNELS.revokeSessions, async () => {
+    if (isAppQuitting || isQuitPipelineInFlight) {
+      throw new Error('应用正在退出，无法执行同 Wi-Fi 同步操作');
+    }
     return ensureMobileLanSyncController().revokeSessions();
   });
 }
@@ -4117,6 +4184,7 @@ const setupExternalAgentRuntime = () => {
         reconcileTempColorModeOverride({ broadcastIfCleared: true });
         syncAppearanceBackgroundColors();
         notificationManager?.tickDailySummaryReminder?.();
+        mobileLanSyncController?.notifyStatusChanged();
       }
     },
     onSqliteSwapped: () => {
@@ -5677,6 +5745,8 @@ if (acquiredSingleInstanceLock) {
       }
 
       if (!finalTeardownDrained) {
+        const ctrl = mobileLanSyncController;
+        mobileLanSyncController = null;
         const drainTasks: Array<Promise<unknown>> = [];
         const invokeDrainTask = (fn: () => unknown) => {
           try {
@@ -5685,11 +5755,35 @@ if (acquiredSingleInstanceLock) {
             drainTasks.push(Promise.reject(err));
           }
         };
-        if (typeof drainNotesRootQueue === 'function') {
-          invokeDrainTask(() => drainNotesRootQueue());
-        }
-        if (typeof drainJournalMirrorQueue === 'function') {
-          invokeDrainTask(() => drainJournalMirrorQueue());
+        const invokeQueueDrains = (): Array<Promise<unknown>> => {
+          const queueTasks: Array<Promise<unknown>> = [];
+          const pushTask = (fn: () => unknown) => {
+            try {
+              queueTasks.push(Promise.resolve(fn()));
+            } catch (err) {
+              queueTasks.push(Promise.reject(err));
+            }
+          };
+          if (typeof drainNotesRootQueue === 'function') {
+            pushTask(() => drainNotesRootQueue());
+          }
+          if (typeof drainJournalMirrorQueue === 'function') {
+            pushTask(() => drainJournalMirrorQueue());
+          }
+          return queueTasks;
+        };
+        if (ctrl && typeof ctrl.stop === 'function') {
+          invokeDrainTask(async () => {
+            await Promise.resolve(ctrl.stop()).catch(() => undefined);
+            const queueTasks = invokeQueueDrains();
+            if (queueTasks.length > 0) {
+              await Promise.allSettled(queueTasks);
+            }
+          });
+        } else {
+          for (const task of invokeQueueDrains()) {
+            drainTasks.push(task);
+          }
         }
         if (drainTasks.length > 0) {
           let teardownTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -7234,17 +7328,38 @@ if (acquiredSingleInstanceLock) {
           drainTasks.push(Promise.reject(err));
         }
       };
-      if (typeof drainNotesRootQueue === 'function') {
-        invokeDrainTask(() => drainNotesRootQueue());
-      }
-      if (typeof drainJournalMirrorQueue === 'function') {
-        invokeDrainTask(() => drainJournalMirrorQueue());
-      }
+      const invokeQueueDrains = (): Array<Promise<unknown>> => {
+        const queueTasks: Array<Promise<unknown>> = [];
+        const pushTask = (fn: () => unknown) => {
+          try {
+            queueTasks.push(Promise.resolve(fn()));
+          } catch (err) {
+            queueTasks.push(Promise.reject(err));
+          }
+        };
+        if (typeof drainNotesRootQueue === 'function') {
+          pushTask(() => drainNotesRootQueue());
+        }
+        if (typeof drainJournalMirrorQueue === 'function') {
+          pushTask(() => drainJournalMirrorQueue());
+        }
+        return queueTasks;
+      };
       if (serverToStop && typeof serverToStop.stop === 'function') {
         invokeDrainTask(() => serverToStop.stop());
       }
       if (mobileLanSyncToStop && typeof mobileLanSyncToStop.stop === 'function') {
-        invokeDrainTask(() => mobileLanSyncToStop.stop());
+        invokeDrainTask(async () => {
+          await Promise.resolve(mobileLanSyncToStop.stop()).catch(() => undefined);
+          const queueTasks = invokeQueueDrains();
+          if (queueTasks.length > 0) {
+            await Promise.allSettled(queueTasks);
+          }
+        });
+      } else {
+        for (const task of invokeQueueDrains()) {
+          drainTasks.push(task);
+        }
       }
       if (drainTasks.length > 0 && event && typeof event.preventDefault === 'function') {
         event.preventDefault();
@@ -7283,6 +7398,11 @@ if (acquiredSingleInstanceLock) {
 
   app.on('will-quit', () => {
     isAppQuitting = true;
+    if (mobileLanSyncController) {
+      const ctrl = mobileLanSyncController;
+      mobileLanSyncController = null;
+      void Promise.resolve(ctrl.stop()).catch(() => undefined);
+    }
     cleanupAutoUpdaterListeners();
     isQuitPipelineInFlight = false;
     isQuitPipelineClosingExternal = false;

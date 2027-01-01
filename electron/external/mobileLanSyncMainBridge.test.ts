@@ -12,6 +12,7 @@ import { buildFtsMatchQuery } from '../storage/zhSegmenter';
 import {
   MOBILE_LAN_SYNC_ENDPOINTS,
   MOBILE_LAN_SYNC_IPC_CHANNELS,
+  MobileLanSyncHttpError,
   decryptApiKeyEnvelope,
   type LanSyncAiV2Payload,
   type MobileLanSyncDeltaResponse,
@@ -645,7 +646,7 @@ describe('mobileLanSyncMainBridge', () => {
         .get('mem-mobile-1') as { id: string; title: string } | undefined;
       expect(memRow?.title).toBe('晚间拉伸习惯');
 
-      // Backup / external write lease mutex must block delta writes cleanly
+      // Backup / external write lease mutex must block delta writes cleanly with typed HTTP codes
       backupInFlight = true;
       const blockedRes = await fetch(`${baseUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
         method: 'POST',
@@ -673,7 +674,10 @@ describe('mobileLanSyncMainBridge', () => {
           },
         }),
       });
-      expect(blockedRes.status).toBe(500);
+      expect(blockedRes.status).toBe(503);
+      expect(blockedRes.headers.get('retry-after')).toBe('3');
+      const blockedBody = (await blockedRes.json()) as { ok: boolean; error: string };
+      expect(blockedBody).toMatchObject({ ok: false, error: 'BACKUP_IN_FLIGHT' });
       expect(dbData.tasks.find((t) => t.id === 'task-blocked')).toBeUndefined();
       backupInFlight = false;
 
@@ -704,7 +708,10 @@ describe('mobileLanSyncMainBridge', () => {
           },
         }),
       });
-      expect(leaseBlockedRes.status).toBe(500);
+      expect(leaseBlockedRes.status).toBe(409);
+      expect(leaseBlockedRes.headers.get('retry-after')).toBe('2');
+      const leaseBlockedBody = (await leaseBlockedRes.json()) as { ok: boolean; error: string };
+      expect(leaseBlockedBody).toMatchObject({ ok: false, error: 'EXTERNAL_WRITE_LEASE_ACTIVE' });
       expect(dbData.tasks.find((t) => t.id === 'task-lease-blocked')).toBeUndefined();
       externalLeaseActive = false;
 
@@ -1127,6 +1134,393 @@ describe('mobileLanSyncMainBridge', () => {
       expect(stopped.running).toBe(false);
       expect(Date.now() - stopStartedAt).toBeLessThan(2_000);
       stalledSocket.destroy();
+    });
+  });
+
+  describe('Round-2 audit fixes', () => {
+    it('blocks pull-only /notes/sync and /delta with 503 during backup/shutdown and 409 during external write lease, and guards notes store reads', async () => {
+      const notesRoot = await makeTempDir('lm-lan-r2-gate-');
+      await fs.writeFile(path.join(notesRoot, 'hello.md'), '# hello\nbody', 'utf8');
+
+      let backupInFlight = false;
+      let externalLeaseActive = false;
+      let shuttingDown = false;
+      let dbData = createEmptyDBData();
+      const db = makeMemoryDb();
+
+      // Direct notes store reads must enforce assertWriteAllowed too
+      const guardedStore = createDesktopLanNotesStore({
+        getNotesRoot: () => notesRoot,
+        assertWriteAllowed: () => {
+          if (backupInFlight) {
+            throw new MobileLanSyncHttpError(
+              503,
+              'BACKUP_IN_FLIGHT',
+              '正在执行备份或恢复操作，请等待完成后再同步',
+              3,
+            );
+          }
+        },
+      });
+      backupInFlight = true;
+      await expect(guardedStore.listFiles()).rejects.toThrow(MobileLanSyncHttpError);
+      await expect(guardedStore.readFile('hello.md')).rejects.toThrow(MobileLanSyncHttpError);
+      await expect(guardedStore.readMeta!()).rejects.toThrow(MobileLanSyncHttpError);
+      backupInFlight = false;
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r2-gate',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R2-Gate-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot: (next) => {
+          dbData = next;
+        },
+        withDBLock: async (task) => task(),
+        isShuttingDown: () => shuttingDown,
+        isBackupInFlight: () => backupInFlight,
+        isExternalWriteLeaseActive: () => externalLeaseActive,
+        broadcastAllDBCollections: vi.fn(),
+        getNotesRoot: () => notesRoot,
+        getSqliteDatabase: () => db,
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r2-gate',
+          mobileDeviceName: 'R2 Gate Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+      const pullOnlyBody = JSON.stringify({ clientManifest: [], pushFiles: [] });
+
+      // 1. Backup in flight -> 503 BACKUP_IN_FLIGHT + Retry-After: 3
+      backupInFlight = true;
+      const notesBackupRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: pullOnlyBody,
+      });
+      expect(notesBackupRes.status).toBe(503);
+      expect(notesBackupRes.headers.get('retry-after')).toBe('3');
+      expect(await notesBackupRes.json()).toMatchObject({ ok: false, error: 'BACKUP_IN_FLIGHT' });
+      backupInFlight = false;
+
+      // 2. External write lease active -> 409 EXTERNAL_WRITE_LEASE_ACTIVE + Retry-After: 2
+      externalLeaseActive = true;
+      const notesLeaseRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: pullOnlyBody,
+      });
+      expect(notesLeaseRes.status).toBe(409);
+      expect(notesLeaseRes.headers.get('retry-after')).toBe('2');
+      expect(await notesLeaseRes.json()).toMatchObject({
+        ok: false,
+        error: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      externalLeaseActive = false;
+
+      // 3. App shutting down -> 503 APP_SHUTTING_DOWN on both /notes/sync and /delta
+      shuttingDown = true;
+      const notesShutdownRes = await fetch(
+        `${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionToken}`,
+          },
+          body: pullOnlyBody,
+        },
+      );
+      expect(notesShutdownRes.status).toBe(503);
+      expect(await notesShutdownRes.json()).toMatchObject({ ok: false, error: 'APP_SHUTTING_DOWN' });
+
+      const deltaShutdownRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ sinceCursor: null, clientChanges: {} }),
+      });
+      expect(deltaShutdownRes.status).toBe(503);
+      expect(await deltaShutdownRes.json()).toMatchObject({ ok: false, error: 'APP_SHUTTING_DOWN' });
+      shuttingDown = false;
+
+      // 4. Once clear, pull-only /notes/sync succeeds and returns hello.md
+      const okNotesRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: pullOnlyBody,
+      });
+      expect(okNotesRes.status).toBe(200);
+      const okNotesJson = (await okNotesRes.json()) as MobileLanSyncNotesResponse;
+      expect(okNotesJson.pullFiles.map((f) => f.path)).toEqual(['hello.md']);
+    });
+
+    it('rejects symlinked .lifemanager in readMeta/deleteFile/renameFile and filters non-.md/skipped keys in readMeta/writeMeta', async () => {
+      const symRoot = await makeTempDir('lm-lan-r2-sym-meta-');
+      const outside = await makeTempDir('lm-lan-r2-outside-');
+      await fs.writeFile(
+        path.join(outside, 'note-meta.json'),
+        JSON.stringify({ version: 1, docs: { 'a.md': { tags: ['outside'] } } }),
+        'utf8',
+      );
+      await fs.symlink(
+        outside,
+        path.join(symRoot, '.lifemanager'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      await fs.writeFile(path.join(symRoot, 'a.md'), '# keep me', 'utf8');
+
+      const symStore = createDesktopLanNotesStore({ getNotesRoot: () => symRoot });
+      await expect(symStore.readMeta!()).rejects.toThrow(/符号链接|outside/);
+      await expect(symStore.deleteFile!('a.md')).rejects.toThrow(/符号链接|outside/);
+      await expect(symStore.renameFile!('a.md', 'b.md')).rejects.toThrow(/符号链接|outside/);
+      // File must not be deleted or renamed when metadata directory symlink guard trips
+      expect(await fs.readFile(path.join(symRoot, 'a.md'), 'utf8')).toBe('# keep me');
+
+      // Filter non-.md and skipped-segment keys in readMeta and writeMeta
+      const filterRoot = await makeTempDir('lm-lan-r2-filter-meta-');
+      await fs.mkdir(path.join(filterRoot, '.lifemanager'), { recursive: true });
+      await fs.writeFile(
+        path.join(filterRoot, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            'valid.md': { tags: ['ok'], starred: true },
+            'photo.png': { tags: ['img'] },
+            'node_modules/pkg/README.md': { tags: ['dep'] },
+          },
+        }),
+        'utf8',
+      );
+
+      const filterStore = createDesktopLanNotesStore({ getNotesRoot: () => filterRoot });
+      expect(await filterStore.readMeta!()).toEqual({
+        'valid.md': { tags: ['ok'], starred: true },
+      });
+
+      await filterStore.writeMeta!({
+        'valid.md': { tags: ['updated'], starred: false },
+        'evil.png': { tags: ['bad'] },
+        'node_modules/evil/hack.md': { tags: ['bad'] },
+      });
+
+      const rawMeta = JSON.parse(
+        await fs.readFile(path.join(filterRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(rawMeta.docs['valid.md']).toEqual({ tags: ['updated'] });
+      expect(Object.prototype.hasOwnProperty.call(rawMeta.docs, 'evil.png')).toBe(false);
+      expect(
+        Object.prototype.hasOwnProperty.call(rawMeta.docs, 'node_modules/evil/hack.md'),
+      ).toBe(false);
+      // Pre-existing non-LAN keys remain untouched
+      expect(rawMeta.docs['photo.png']).toEqual({ tags: ['img'] });
+      expect(rawMeta.docs['node_modules/pkg/README.md']).toEqual({ tags: ['dep'] });
+    });
+
+    it('cleans and migrates note-meta.json across NFD/NFC keys on deleteFile and renameFile', async () => {
+      const root = await makeTempDir('lm-lan-r2-nfc-meta-');
+      const store = createDesktopLanNotesStore({ getNotesRoot: () => root });
+      const nfdName = 'cafe\u0301.md';
+      const nfcName = 'caf\u00e9.md';
+
+      // 1. deleteFile(NFD) removes NFC metadata entry while preserving unrelated keys
+      await fs.writeFile(path.join(root, nfdName), '# nfd note', 'utf8');
+      await fs.mkdir(path.join(root, '.lifemanager'), { recursive: true });
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfcName]: { tags: ['咖啡'], starred: true },
+            'keep.md': { tags: ['保留'] },
+          },
+        }),
+        'utf8',
+      );
+
+      await store.deleteFile!(nfdName);
+      const afterDeleteNfd = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.prototype.hasOwnProperty.call(afterDeleteNfd.docs, nfcName)).toBe(false);
+      expect(afterDeleteNfd.docs['keep.md']).toEqual({ tags: ['保留'] });
+
+      // 2. deleteFile(NFC) removes NFD metadata entry
+      await fs.writeFile(path.join(root, nfcName), '# nfc note', 'utf8');
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfdName]: { tags: ['拿铁'], starred: true },
+          },
+        }),
+        'utf8',
+      );
+      await store.deleteFile!(nfcName);
+      const afterDeleteNfc = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.keys(afterDeleteNfc.docs)).toEqual([]);
+
+      // 3. renameFile(NFD -> NFC) migrates NFD metadata key to canonical NFC key
+      await fs.writeFile(path.join(root, nfdName), '# rename nfd->nfc', 'utf8');
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfdName]: { tags: ['手冲'], starred: true },
+          },
+        }),
+        'utf8',
+      );
+      await store.renameFile!(nfdName, nfcName);
+      const afterRenameToNfc = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.prototype.hasOwnProperty.call(afterRenameToNfc.docs, nfdName)).toBe(false);
+      expect(afterRenameToNfc.docs[nfcName]).toEqual({ tags: ['手冲'], starred: true });
+
+      // 4. renameFile(NFD -> other.md) migrates NFC metadata key to other.md
+      await fs.unlink(path.join(root, nfcName));
+      await fs.writeFile(path.join(root, nfdName), '# rename nfd->other', 'utf8');
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfcName]: { tags: ['美式'], starred: true },
+          },
+        }),
+        'utf8',
+      );
+      await store.renameFile!(nfdName, 'latte.md');
+      const afterRenameToOther = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.prototype.hasOwnProperty.call(afterRenameToOther.docs, nfcName)).toBe(false);
+      expect(afterRenameToOther.docs['latte.md']).toEqual({ tags: ['美式'], starred: true });
+    });
+
+    it('invokes onCollectionsSynced with changedCollections (isolated from broadcast) and emits fresh status on notifyStatusChanged()', async () => {
+      const notesRoot = await makeTempDir('lm-lan-r2-hooks-');
+      const db = makeMemoryDb();
+      let dbData = createEmptyDBData();
+      let hasApiKey = true;
+
+      const syncedCalls: string[][] = [];
+      const onCollectionsSynced = vi.fn((changed: string[]) => {
+        syncedCalls.push([...changed]);
+        throw new Error('simulated side-effect failure');
+      });
+      const broadcastAllDBCollections = vi.fn();
+      const statusEvents: MobileLanSyncStatusSnapshot[] = [];
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r2-hooks',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R2-Hooks-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot: (next) => {
+          dbData = structuredClone(next);
+        },
+        withDBLock: async (task) => task(),
+        onCollectionsSynced,
+        broadcastAllDBCollections,
+        getNotesRoot: () => notesRoot,
+        getSqliteDatabase: () => db,
+        hasDesktopAiApiKey: () => hasApiKey,
+        onStatusChanged: (status) => {
+          statusEvents.push(status);
+        },
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r2-hooks',
+          mobileDeviceName: 'R2 Hooks Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      const deltaRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            collections: {
+              dietRecords: [
+                {
+                  id: 'diet-r2-1',
+                  date: '2026-12-30',
+                  mealType: 'lunch',
+                  foods: [{ name: '番茄炒蛋' }],
+                  createdAt: '2026-12-30T12:00:00.000Z',
+                  updatedAt: '2026-12-30T12:00:00.000Z',
+                },
+              ],
+            },
+            settings: {
+              general: {
+                username: '同步新昵称',
+              },
+            },
+          },
+        }),
+      });
+      expect(deltaRes.status).toBe(200);
+      expect(onCollectionsSynced).toHaveBeenCalledTimes(1);
+      expect(syncedCalls[0]).toEqual(expect.arrayContaining(['dietRecords', 'settings']));
+      // Hook exception must NOT abort broadcastAllDBCollections
+      expect(broadcastAllDBCollections).toHaveBeenCalledTimes(1);
+
+      // notifyStatusChanged() emits fresh snapshot reflecting updated hasDesktopAiApiKey
+      statusEvents.length = 0;
+      hasApiKey = false;
+      controller.notifyStatusChanged();
+      await vi.waitFor(() => {
+        expect(statusEvents.length).toBeGreaterThanOrEqual(1);
+        expect(statusEvents[statusEvents.length - 1]?.hasDesktopAiApiKey).toBe(false);
+      });
     });
   });
 });

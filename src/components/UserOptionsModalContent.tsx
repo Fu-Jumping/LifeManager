@@ -3007,6 +3007,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 />
 
                 <UserOptionsDataTab
+                  visible={visible}
+                  mobileSyncRefreshKey={`${aiSecretStatus?.hasKey ?? ''}:${aiSecretStatus?.secretVersion ?? ''}:${activeSettings.ai?.providerPreset ?? ''}`}
                   settings={activeSettings}
                   dataCounts={dataCounts}
                   search={searchState}

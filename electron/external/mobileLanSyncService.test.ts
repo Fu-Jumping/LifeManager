@@ -9,6 +9,7 @@ import {
   MOBILE_LAN_SYNC_ARRAY_COLLECTIONS,
   MOBILE_LAN_SYNC_ENDPOINTS,
   MOBILE_LAN_SYNC_PROTOCOL_VERSION,
+  MobileLanSyncHttpError,
   decodePairingQrPayload,
   decryptApiKeyEnvelope,
   encodePairingQrPayload,
@@ -21,6 +22,7 @@ import {
 import {
   createMobileLanSyncService,
   detectPrimaryLanIpv4,
+  mergeAiV2Lww,
   type MobileLanSyncNotesStore,
   type MobileLanSyncService,
 } from './mobileLanSyncService';
@@ -2565,5 +2567,706 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     });
     await new Promise((r) => setTimeout(r, 20));
     expect(onStateChange).toHaveBeenCalled();
+  });
+
+  it('R2-M5-A #1/#2: MobileLanSyncHttpError 映射为 503/409 + Retry-After，且 /notes/sync 扫描中途触发 assertSyncAllowed 必须中止而不返回空 serverPaths', async () => {
+    let blockedError: MobileLanSyncHttpError | null = null;
+    let triggerMidScanBackup = false;
+    let notesLockCalls = 0;
+    const notesStore = createMemoryNotesStore({
+      'safe/keep.md': {
+        content: '# 桌面原有笔记',
+        updatedAt: '2027-01-01T08:00:00.000+08:00',
+      },
+    });
+    const baseListFiles = notesStore.listFiles.bind(notesStore);
+    notesStore.listFiles = async () => {
+      if (triggerMidScanBackup) {
+        // 模拟扫描中途备份恢复清空目录并进入阻塞态
+        blockedError = new MobileLanSyncHttpError(
+          503,
+          'BACKUP_IN_FLIGHT',
+          '正在执行备份或恢复操作，请等待完成后再同步',
+          3,
+        );
+        return [];
+      }
+      return baseListFiles();
+    };
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r2-http-err',
+      deviceName: 'R2 错误映射主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      withDeltaLock: async (task) => {
+        if (blockedError) {
+          throw blockedError;
+        }
+        return task();
+      },
+      withNotesLock: async (task) => {
+        notesLockCalls += 1;
+        return task();
+      },
+      assertSyncAllowed: () => {
+        if (blockedError) {
+          throw blockedError;
+        }
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T09:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '202711' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-err-1',
+          mobileDeviceName: '错误映射测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. /delta 遇到 503 MobileLanSyncHttpError 返回结构化 503 与 Retry-After
+    blockedError = new MobileLanSyncHttpError(
+      503,
+      'BACKUP_IN_FLIGHT',
+      '正在执行备份或恢复操作，请等待完成后再同步',
+      3,
+    );
+    const delta503 = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ clientChanges: {} }),
+    });
+    expect(delta503.status).toBe(503);
+    expect(delta503.headers.get('retry-after')).toBe('3');
+    expect(await delta503.json()).toEqual({
+      ok: false,
+      error: 'BACKUP_IN_FLIGHT',
+      message: '正在执行备份或恢复操作，请等待完成后再同步',
+    });
+
+    // 2. /notes/sync 入口被 409 EXTERNAL_WRITE_LEASE_ACTIVE 拒绝（不调用 listFiles）
+    blockedError = new MobileLanSyncHttpError(
+      409,
+      'EXTERNAL_WRITE_LEASE_ACTIVE',
+      '外部 AI 正在协同写入数据，请稍后再同步',
+      2,
+    );
+    const notes409 = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ clientManifest: [], pushFiles: [] }),
+    });
+    expect(notes409.status).toBe(409);
+    expect(notes409.headers.get('retry-after')).toBe('2');
+    expect(await notes409.json()).toEqual({
+      ok: false,
+      error: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      message: '外部 AI 正在协同写入数据，请稍后再同步',
+    });
+
+    // 3. /notes/sync 扫描中途触发备份恢复，发送响应前二次校验必须拦截为 503，绝不返回截断的 serverPaths: []
+    blockedError = null;
+    triggerMidScanBackup = true;
+    const midScanRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [
+          {
+            path: 'safe/keep.md',
+            sha256: sha256('# 桌面原有笔记'),
+            updatedAt: '2027-01-01T08:00:00.000+08:00',
+          },
+        ],
+        pushFiles: [],
+      }),
+    });
+    expect(midScanRes.status).toBe(503);
+    expect(midScanRes.headers.get('retry-after')).toBe('3');
+    const midScanBody = (await midScanRes.json()) as { ok: boolean; error: string; serverPaths?: unknown };
+    expect(midScanBody.ok).toBe(false);
+    expect(midScanBody.error).toBe('BACKUP_IN_FLIGHT');
+    expect(midScanBody.serverPaths).toBeUndefined();
+    expect(notesLockCalls).toBe(2);
+    expect((await svc.getStatusSnapshot()).lastReceipt?.kind).toBe('pair');
+  });
+
+  it('R2-M5-A #3: stop() 等待在途同步落盘完成后才 resolve，同时直接中止排队中的 /delta 与 /notes/sync 零写入', async () => {
+    let db = createEmptyDbSnapshot();
+    const notesStore = createMemoryNotesStore();
+    let releaseInFlight: (() => void) | null = null;
+    let inFlightEnteredResolve: (() => void) | null = null;
+    const inFlightEntered = new Promise<void>((resolve) => {
+      inFlightEnteredResolve = resolve;
+    });
+    let applyCallCount = 0;
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r2-drain',
+      deviceName: 'R2 停机排空主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: async (next) => {
+        applyCallCount += 1;
+        if (applyCallCount === 1) {
+          inFlightEnteredResolve?.();
+          await new Promise<void>((resolve) => {
+            releaseInFlight = resolve;
+          });
+        }
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '202712' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-drain-1',
+          mobileDeviceName: '排空测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. 发起在途 /delta（停在 applyMergedSnapshot 中）
+    const inFlightDeltaPromise = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                id: 'task-in-flight-ok',
+                title: '在途任务必须落盘',
+                status: 'todo',
+                dateMode: 'single',
+                planDate: ANCHOR_DATE,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: '2027-01-01T10:00:00.000+08:00',
+                updatedAt: '2027-01-01T10:00:00.000+08:00',
+                deletedAt: null,
+              },
+            ],
+          },
+        },
+      }),
+    }).catch(() => null);
+    await inFlightEntered;
+
+    // 2. 发起排队的 /delta 与 /notes/sync（均阻塞在 withSyncLock 上）
+    const queuedDeltaPromise = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                id: 'task-queued-aborted',
+                title: '停机后排队任务禁止写入',
+                status: 'todo',
+                dateMode: 'single',
+                planDate: ANCHOR_DATE,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: '2027-01-01T10:01:00.000+08:00',
+                updatedAt: '2027-01-01T10:01:00.000+08:00',
+                deletedAt: null,
+              },
+            ],
+          },
+        },
+      }),
+    }).catch(() => null);
+
+    const queuedNotesPromise = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'queued-must-not-write.md',
+            content: '# forbidden after stop',
+            sha256: sha256('# forbidden after stop'),
+            updatedAt: '2027-01-01T10:01:00.000+08:00',
+          },
+        ],
+      }),
+    }).catch(() => null);
+
+    // 给排队请求进入 withSyncLock 队列的短暂时间
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 3. 调用 stop()：在途请求尚未释放前 stop() 绝不能提前 resolve
+    let stopResolved = false;
+    const stopPromise = svc.stop().then(() => {
+      stopResolved = true;
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(stopResolved).toBe(false);
+
+    // 4. 释放第一个在途请求 -> stop() 应排空后 resolve，仅在途任务落盘，排队请求零写入
+    (releaseInFlight as (() => void) | null)?.();
+    await stopPromise;
+    await Promise.all([inFlightDeltaPromise, queuedDeltaPromise, queuedNotesPromise]);
+
+    expect(stopResolved).toBe(true);
+    expect(applyCallCount).toBe(1);
+    expect(db.tasks.map((t) => t.id)).toEqual(['task-in-flight-ok']);
+    expect(notesStore.files.has('queued-must-not-write.md')).toBe(false);
+  });
+
+  it('R2-M5-A #4: /notes/sync 前置校验拒绝非 .md、node_modules 与超 5MB 笔记（400/413 且零部分写入）', async () => {
+    const notesStore = createMemoryNotesStore();
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r2-notes-val',
+      deviceName: 'R2 笔记前置校验主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '202713' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-val-1',
+          mobileDeviceName: '校验测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    const validPush = {
+      path: 'valid-first.md',
+      content: '# 合法首个笔记',
+      sha256: sha256('# 合法首个笔记'),
+      updatedAt: '2027-01-01T10:00:00.000+08:00',
+    };
+
+    // 1. 跨 5 个字段拒绝非 .md 与 node_modules（大小写不敏感）且整批零部分写入
+    const invalidPathPayloads = [
+      {
+        clientManifest: [{ path: 'docs/readme.txt', sha256: sha256('x'), updatedAt: '2027-01-01T10:00:00.000+08:00' }],
+        pushFiles: [validPush],
+      },
+      {
+        clientManifest: [],
+        pushFiles: [
+          validPush,
+          { path: 'plain.txt', content: 'hi', sha256: sha256('hi'), updatedAt: '2027-01-01T10:00:00.000+08:00' },
+        ],
+      },
+      {
+        clientManifest: [],
+        pushFiles: [
+          validPush,
+          { path: 'sub/Node_Modules/pkg.md', content: 'x', sha256: sha256('x'), updatedAt: '2027-01-01T10:00:00.000+08:00' },
+        ],
+      },
+      {
+        clientManifest: [],
+        pushFiles: [validPush],
+        deletedFiles: [{ path: 'node_modules/a.md' }],
+      },
+      {
+        clientManifest: [],
+        pushFiles: [validPush],
+        noteMeta: { 'folder/not-markdown': { tags: ['x'] } },
+      },
+      {
+        clientManifest: [],
+        pushFiles: [validPush],
+        noteMetaRemovedTags: { 'NODE_MODULES/a.md': ['x'] },
+      },
+    ];
+
+    for (const payload of invalidPathPayloads) {
+      const res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(payload),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
+    }
+    expect(notesStore.files.size).toBe(0);
+
+    // 2. 单篇超过 5MB（但整包未超 8MB）返回 413 NOTE_TOO_LARGE 且同批前面合法笔记零写入
+    const oversizedContent = 'a'.repeat(5 * 1024 * 1024 + 1);
+    const oversizedRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          validPush,
+          {
+            path: 'too-big.md',
+            content: oversizedContent,
+            sha256: sha256(oversizedContent),
+            updatedAt: '2027-01-01T10:00:00.000+08:00',
+          },
+        ],
+      }),
+    });
+    expect(oversizedRes.status).toBe(413);
+    expect(await oversizedRes.json()).toEqual({
+      ok: false,
+      error: 'NOTE_TOO_LARGE',
+      message: '单篇笔记体积超出同步上限（5MB）',
+    });
+    expect(notesStore.files.size).toBe(0);
+  });
+
+  it('R2-M5-A #5: AI v2 枚举前置校验、memoryAuditLog.createdAt 必填与 mergeAiV2Lww 正向白名单保护', async () => {
+    const baseTs = '2027-01-01T08:00:00.000+08:00';
+    const newerTs = '2027-01-01T10:00:00.000+08:00';
+    let aiV2: LanSyncAiV2Payload = {
+      userProfileFields: [
+        {
+          fieldKey: 'edited_key',
+          category: '习惯',
+          label: '手改字段',
+          valueText: '手改原值',
+          authority: 'user_edited',
+          confidence: 1,
+          evidenceCount: 2,
+          evidenceRefs: [],
+          privacyLevel: 'standard',
+          updatedBy: 'user',
+          createdAt: baseTs,
+          updatedAt: baseTs,
+        },
+      ],
+      profileRevisionProposals: [
+        {
+          id: 'prop-accepted',
+          fieldKey: 'edited_key',
+          currentValue: null,
+          proposedValue: '23:00',
+          rationale: '已接受',
+          evidenceRefs: [],
+          confidence: 0.9,
+          status: 'accepted',
+          cooldownUntil: null,
+          createdAt: baseTs,
+          resolvedAt: baseTs,
+        },
+      ],
+      memoryItems: [],
+      memoryProvenance: [],
+      memoryAuditLog: [],
+      agentPendingRuns: [
+        {
+          runId: 'run-resumed',
+          sessionId: 's1',
+          assistantMessageId: 'm1',
+          stateJson: '{}',
+          expectedVersions: [],
+          idempotencyKey: null,
+          status: 'resumed',
+          expiresAt: newerTs,
+          createdAt: baseTs,
+          updatedAt: baseTs,
+        },
+      ],
+    };
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r2-aiv2',
+      deviceName: 'R2 AI v2 校验主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      getAiV2Snapshot: () => aiV2,
+      applyAiV2Snapshot: (next) => {
+        aiV2 = next;
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => newerTs,
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '202714' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-aiv2-1',
+          mobileDeviceName: 'AI v2 测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. 各类非法枚举与缺失 memoryAuditLog.createdAt 均须返回 400 INVALID_AI_V2_PAYLOAD
+    const invalidPayloads = [
+      { userProfileFields: [{ fieldKey: 'k1', authority: 'bogus' }] },
+      { userProfileFields: [{ fieldKey: 'k1', authority: 'ai_inferred', privacyLevel: 'public' }] },
+      { userProfileFields: [{ fieldKey: 'k1', authority: 'ai_inferred', updatedBy: 'system' }] },
+      { profileRevisionProposals: [{ id: 'p1', status: 'unknown' }] },
+      { memoryItems: [{ id: 'm1', memoryType: 'invalid_type', status: 'active' }] },
+      { memoryItems: [{ id: 'm1', memoryType: 'semantic', status: 'deleted' }] },
+      { memoryItems: [{ id: 'm1', memoryType: 'semantic', status: 'active', authority: 'unknown_auth' }] },
+      { memoryItems: [{ id: 'm1', memoryType: 'semantic', status: 'active', privacyLevel: 'secret' }] },
+      { agentPendingRuns: [{ runId: 'r1', status: 'running' }] },
+      {
+        memoryAuditLog: [
+          { targetTable: 'memory_items', targetId: 'm1', action: 'create', actor: 'user' },
+        ],
+      },
+      {
+        memoryAuditLog: [
+          { targetTable: 'memory_items', targetId: 'm1', action: 'create', actor: 'user', createdAt: '   ' },
+        ],
+      },
+    ];
+
+    for (const badAiV2 of invalidPayloads) {
+      const res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ clientChanges: { aiV2: badAiV2 } }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false, error: 'INVALID_AI_V2_PAYLOAD' });
+    }
+
+    // 2. 直接验证 mergeAiV2Lww 正向白名单：即使传入非法枚举值也绝不覆写 user_edited / 已决议提议 / 终态运行
+    const defensiveMerge = mergeAiV2Lww(aiV2, {
+      userProfileFields: [
+        {
+          ...aiV2.userProfileFields![0],
+          valueText: '恶意伪造权威覆盖',
+          authority: 'unknown_authority' as unknown as 'ai_inferred',
+          updatedAt: newerTs,
+        },
+      ],
+      profileRevisionProposals: [
+        {
+          ...aiV2.profileRevisionProposals![0],
+          status: 'unknown_status' as unknown as 'pending',
+          resolvedAt: newerTs,
+        },
+      ],
+      agentPendingRuns: [
+        {
+          ...aiV2.agentPendingRuns![0],
+          status: 'unknown_run_status' as unknown as 'awaiting_approval',
+          updatedAt: newerTs,
+        },
+      ],
+    });
+    expect(defensiveMerge.appliedCount).toBe(0);
+    expect(defensiveMerge.merged.userProfileFields?.[0]?.valueText).toBe('手改原值');
+    expect(defensiveMerge.merged.profileRevisionProposals?.[0]?.status).toBe('accepted');
+    expect(defensiveMerge.merged.agentPendingRuns?.[0]?.status).toBe('resumed');
+
+    // 3. 合法正向转换（user_edited -> user_locked、accepted -> rejected、resumed -> expired）及带 createdAt 的 auditLog 放行
+    const validRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          aiV2: {
+            userProfileFields: [
+              {
+                ...aiV2.userProfileFields![0],
+                valueText: '用户锁定新值',
+                authority: 'user_locked',
+                updatedAt: newerTs,
+              },
+            ],
+            profileRevisionProposals: [
+              {
+                ...aiV2.profileRevisionProposals![0],
+                status: 'rejected',
+                resolvedAt: newerTs,
+              },
+            ],
+            agentPendingRuns: [
+              {
+                ...aiV2.agentPendingRuns![0],
+                status: 'expired',
+                updatedAt: newerTs,
+              },
+            ],
+            memoryAuditLog: [
+              {
+                targetTable: 'memory_items',
+                targetId: 'm1',
+                action: 'create',
+                actor: 'user',
+                beforeJson: null,
+                afterJson: '{}',
+                reason: 'valid',
+                createdAt: newerTs,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(validRes.status).toBe(200);
+    expect(aiV2.userProfileFields?.[0]?.authority).toBe('user_locked');
+    expect(aiV2.userProfileFields?.[0]?.valueText).toBe('用户锁定新值');
+    expect(aiV2.profileRevisionProposals?.[0]?.status).toBe('rejected');
+    expect(aiV2.agentPendingRuns?.[0]?.status).toBe('expired');
+    expect(aiV2.memoryAuditLog).toHaveLength(1);
+  });
+
+  it('R2-M5-A #6: 并发 start() 去重、start()/stop() 竞态安全中止、refreshStatus() 推流及 /pair 在 getApiKey 期间撤销密钥授权', async () => {
+    let releaseGetApiKey: (() => void) | null = null;
+    let getApiKeyEnteredResolve: (() => void) | null = null;
+    let getApiKeyEntered = new Promise<void>((resolve) => {
+      getApiKeyEnteredResolve = resolve;
+    });
+    let hasKeyFlag = false;
+    const stateEvents: MobileLanSyncStatusSnapshot[] = [];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r2-race',
+      deviceName: 'R2 并发与撤销主机',
+      allowApiKeyTransfer: true,
+      hasDesktopAiApiKey: () => hasKeyFlag,
+      getApiKey: async () => {
+        getApiKeyEnteredResolve?.();
+        await new Promise<void>((resolve) => {
+          releaseGetApiKey = resolve;
+        });
+        return 'sk-revoked-mid-flight';
+      },
+      onStateChange: (snapshot) => {
+        stateEvents.push(snapshot);
+      },
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+
+    // 1. 并发 start() 必须共享同一次 listen，返回完全相同的端口与 hostUrl
+    const [startedA, startedB] = await Promise.all([svc.start(), svc.start()]);
+    expect(startedA).toEqual(startedB);
+    expect(startedA.port).toBeGreaterThan(0);
+
+    // 2. refreshStatus() 主动广播最新桌面密钥状态
+    hasKeyFlag = true;
+    const beforeRefreshCount = stateEvents.length;
+    svc.refreshStatus();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stateEvents.length).toBeGreaterThan(beforeRefreshCount);
+    expect(stateEvents[stateEvents.length - 1]?.hasDesktopAiApiKey).toBe(true);
+
+    // 3. /pair 等待 getApiKey 期间桌面关闭 allowApiKeyTransfer：必须丢弃信封并重置 apiKeyTransferred=false
+    svc.createPairingSession({ pairingCode: '202715', allowApiKeyTransfer: true });
+    const pairPromise = fetch(`${startedA.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '202715',
+        mobileDeviceId: 'phone-revoke-key-1',
+        mobileDeviceName: '撤销密钥测试手机1',
+        requestApiKey: true,
+      }),
+    });
+    await getApiKeyEntered;
+    svc.setAllowApiKeyTransfer(false);
+    (releaseGetApiKey as (() => void) | null)?.();
+
+    const pairRes = await pairPromise;
+    expect(pairRes.status).toBe(200);
+    const pairJson = (await pairRes.json()) as {
+      ok: boolean;
+      sessionToken: string;
+      encryptedApiKeyEnvelope?: unknown;
+    };
+    expect(pairJson.ok).toBe(true);
+    expect(pairJson.sessionToken).toBeTruthy();
+    expect(pairJson.encryptedApiKeyEnvelope).toBeUndefined();
+    const statusAfterRevoke = await svc.getStatusSnapshot();
+    expect(statusAfterRevoke.pairing?.apiKeyTransferred).toBe(false);
+    expect(statusAfterRevoke.lastReceipt?.apiKeyTransferred).toBe(false);
+
+    // 再次开启 allowApiKeyTransfer 后，该配对会话仍可一次性导出密钥
+    getApiKeyEntered = new Promise<void>((resolve) => {
+      getApiKeyEnteredResolve = resolve;
+    });
+    svc.setAllowApiKeyTransfer(true);
+    const pairRetryPromise = fetch(`${startedA.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '202715',
+        mobileDeviceId: 'phone-revoke-key-2',
+        mobileDeviceName: '撤销密钥测试手机2',
+        requestApiKey: true,
+      }),
+    });
+    await getApiKeyEntered;
+    (releaseGetApiKey as (() => void) | null)?.();
+    const pairRetryRes = await pairRetryPromise;
+    expect(pairRetryRes.status).toBe(200);
+    const pairRetryJson = (await pairRetryRes.json()) as {
+      encryptedApiKeyEnvelope?: {
+        saltHex: string;
+        ivHex: string;
+        ciphertextBase64: string;
+        macHex: string;
+      };
+    };
+    expect(pairRetryJson.encryptedApiKeyEnvelope).toBeDefined();
+    expect(decryptApiKeyEnvelope(pairRetryJson.encryptedApiKeyEnvelope!, '202715')).toBe(
+      'sk-revoked-mid-flight',
+    );
+
+    // 4. stop() 后立即再次并发 start() + stop() 竞态不会挂死或泄漏监听
+    await svc.stop();
+    const racingStart = svc.start();
+    const racingStop = svc.stop();
+    const [startOutcome] = await Promise.allSettled([racingStart, racingStop]);
+    expect(startOutcome.status).toBe('rejected');
+    expect((await svc.getStatusSnapshot()).running).toBe(false);
   });
 });

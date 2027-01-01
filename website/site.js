@@ -8,6 +8,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 // 以同一条曲线的亮面与背面形成层次。指针只移动已绘制的图层。
 function drawLight() {
   const canvas = $('#silk');
+  if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   canvas.width = Math.min(3200, Math.ceil(canvas.clientWidth * Math.max(1.5,devicePixelRatio)));
@@ -51,6 +52,7 @@ function drawLight() {
     ctx.stroke();
   }
   const hero = $('.hero');
+  if (!hero) return;
   hero.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse' || reduced.matches) return;
     const x = (event.clientX / innerWidth - .5) * 32;
@@ -61,42 +63,67 @@ function drawLight() {
 }
 
 const menu = $('#menu-toggle');
-function toggleMenu(show) {
-  menu.setAttribute('aria-expanded', String(show));
-  $('#links').classList.toggle('open', show);
+const navMenu = $('#links');
+if (menu && navMenu) {
+  const toggleMenu = (show) => {
+    menu.setAttribute('aria-expanded', String(show));
+    navMenu.classList.toggle('open', show);
+  };
+  menu.onclick = () => {
+    const opening = menu.getAttribute('aria-expanded') === 'false';
+    toggleMenu(opening);
+    const firstLink = navMenu.querySelector('a');
+    if (opening && firstLink) firstLink.focus({preventScroll:true});
+  };
+  document.addEventListener('focusin', event => {
+    if (event.target !== menu && !navMenu.contains(event.target)) toggleMenu(false);
+  });
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target)) toggleMenu(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && navMenu.classList.contains('open')) {
+      toggleMenu(false);
+      menu.focus();
+    }
+  });
 }
-menu.onclick = () => {
-  const opening = menu.getAttribute('aria-expanded') === 'false';
-  toggleMenu(opening);
-  if (opening) $('#links a').focus({preventScroll:true});
-};
-document.addEventListener('focusin', event => {
-  if (event.target !== menu && !$('#links').contains(event.target)) toggleMenu(false);
-});
-document.addEventListener('click', event => {
-  if (!menu.contains(event.target)) toggleMenu(false);
-});
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('#links').classList.contains('open')) {
-    toggleMenu(false);
-    menu.focus();
-  }
-});
 const navLinks = all('#links a');
 const sections = all('main > section');
 function updateNav() {
+  if (!sections.length || !navLinks.length) return;
   // 快速跳转时浏览器的 :target-current 可能仍指向前一段。以当前视口内的位置同步标记。
+  const lastSection = sections.at(-1);
   const bottom = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight;
-  const current = bottom ? sections.at(-1) : sections.findLast(section => section.getBoundingClientRect().top <= innerHeight * .4);
+  const forceLast = bottom && (
+    lastSection.getBoundingClientRect().top <= innerHeight * .55 ||
+    location.hash === '#' + lastSection.id
+  );
+  const current = forceLast
+    ? lastSection
+    : (sections.findLast(section => section.getBoundingClientRect().top <= innerHeight * .4) || sections[0]);
   for (const link of navLinks) {
     if (link.hash === '#' + current?.id) link.setAttribute('aria-current','location');
     else link.removeAttribute('aria-current');
   }
 }
-const navObserver = new IntersectionObserver(updateNav, {threshold: [0, .25, .5, .75, 1]});
-for (const section of sections) navObserver.observe(section);
-document.addEventListener('scrollend', updateNav);
-window.addEventListener('pageshow', updateNav);
+if (navLinks.length && sections.length) {
+  let navFrame = 0;
+  const scheduleNavUpdate = () => {
+    if (navFrame) return;
+    navFrame = requestAnimationFrame(() => {
+      navFrame = 0;
+      updateNav();
+    });
+  };
+  const navObserver = new IntersectionObserver(updateNav, {threshold: [0, .25, .5, .75, 1]});
+  for (const section of sections) navObserver.observe(section);
+  window.addEventListener('scroll', scheduleNavUpdate, {passive: true});
+  window.addEventListener('hashchange', updateNav);
+  document.addEventListener('scrollend', updateNav);
+  window.addEventListener('pageshow', updateNav);
+  updateNav();
+}
 
 drawLight();
 
@@ -112,6 +139,8 @@ const full = $('#full-shot');
 const photo = $('.photo');
 const playback = $('#playback');
 const timeline = $('.timeline');
+const actualBtn = $('#actual');
+const watchBtn = $('#watch');
 const stepTime = 6000;
 let current = 0;
 let playing = false;
@@ -130,6 +159,7 @@ function displayImage(element, scene) {
 
 function setPlaying(on) {
   clearTimeout(timer);
+  if (!playback) return;
   if (playing && !on) remaining = Math.max(0,deadline - performance.now());
   playing = on;
   const ended = remaining === 0 && current === tour.length - 1;
@@ -149,20 +179,24 @@ function setPlaying(on) {
 }
 
 function actualSize(actual, x = 0, y = 0) {
+  if (!photo || !full || !actualBtn) return;
   photo.classList.toggle('actual', actual);
-  $('#actual').setAttribute('aria-pressed', String(actual));
-  $('#actual').title = actual ? '适应窗口' : '原始尺寸';
-  $('#actual').innerHTML = icon(actual ? 'minimize' : 'expand') + (actual ? '适应窗口' : '查看原图');
+  actualBtn.setAttribute('aria-pressed', String(actual));
+  actualBtn.title = actual ? '适应窗口' : '原始尺寸';
+  actualBtn.innerHTML = icon(actual ? 'minimize' : 'expand') + (actual ? '适应窗口' : '查看原图');
   photo.scrollTo(x * full.clientWidth - photo.clientWidth / 2, y * full.clientHeight - photo.clientHeight / 2);
   if (actual) setPlaying(false);
 }
 function showSlide(index) {
+  if (!full || !photo || !timeline) return;
   current = (index + tour.length) % tour.length;
   const scene = tour[current];
   displayImage(full, scene);
   photo.scrollTo(0,0);
-  $('#viewer-title').textContent = scene.title;
-  $('#viewer-caption').textContent = scene.caption;
+  const viewerTitle = $('#viewer-title');
+  if (viewerTitle) viewerTitle.textContent = scene.title;
+  const viewerCaption = $('#viewer-caption');
+  if (viewerCaption) viewerCaption.textContent = scene.caption;
   [...timeline.children].forEach((button,i) => {
     if (i === current) button.setAttribute('aria-current','step');
     else button.removeAttribute('aria-current');
@@ -170,82 +204,88 @@ function showSlide(index) {
   remaining = stepTime;
   setPlaying(playing);
 }
-tour.forEach((scene,i) => {
-  const button = document.createElement('button');
-  button.setAttribute('aria-label',scene.title);
-  button.title = scene.title;
-  button.onclick = () => showSlide(i);
-  timeline.append(button);
-});
-playback.onclick = () => {
-  if (playing) return setPlaying(false);
-  if (remaining === 0) showSlide(0);
-  actualSize(false);
-  setPlaying(true);
-};
-$('#actual').onclick = () => actualSize(!photo.classList.contains('actual'));
 // 在小屏上可直接点感兴趣的文字，原图围绕点击位置展开。
 function togglePhotoAt(point) {
+  if (!full || !photo) return;
   const rect = full.getBoundingClientRect();
   if (photo.classList.contains('actual')) actualSize(false);
   else actualSize(true, (point.clientX - rect.left) / rect.width, (point.clientY - rect.top) / rect.height);
 }
-full.onclick = togglePhotoAt;
-$('#watch').onclick = () => {
-  actualSize(false);
-  playing = !reduced.matches;
-  viewer.showModal();
-  showSlide(0);
-};
-for (const button of all('#viewer [data-dir]')) button.onclick = () => showSlide(current + Number(button.dataset.dir));
-viewer.onclose = () => setPlaying(false);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && viewer.open) setPlaying(false);
-});
 function arrows(event, navigate) {
   if (event.key === 'ArrowLeft') navigate(-1);
   if (event.key === 'ArrowRight') navigate(1);
 }
-viewer.onkeydown = event => {
-  if (event.target !== photo || !photo.classList.contains('actual')) arrows(event, dir => showSlide(current + dir));
-};
+if (viewer && full && photo && playback && timeline && actualBtn && watchBtn) {
+  tour.forEach((scene,i) => {
+    const button = document.createElement('button');
+    button.setAttribute('aria-label',scene.title);
+    button.title = scene.title;
+    button.onclick = () => showSlide(i);
+    timeline.append(button);
+  });
+  playback.onclick = () => {
+    if (playing) return setPlaying(false);
+    if (remaining === 0) showSlide(0);
+    actualSize(false);
+    setPlaying(true);
+  };
+  actualBtn.onclick = () => actualSize(!photo.classList.contains('actual'));
+  full.onclick = togglePhotoAt;
+  watchBtn.onclick = () => {
+    actualSize(false);
+    playing = !reduced.matches;
+    viewer.showModal();
+    showSlide(0);
+  };
+  for (const button of all('#viewer [data-dir]')) button.onclick = () => showSlide(current + Number(button.dataset.dir));
+  viewer.onclose = () => setPlaying(false);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && viewer.open) setPlaying(false);
+  });
+  viewer.onkeydown = event => {
+    if (event.target !== photo || !photo.classList.contains('actual')) arrows(event, dir => showSlide(current + dir));
+  };
+}
 
 // 查看细节时仍使用同一张原图，缩放不改变布局。
 {
   const preview = $('#hero-zoom');
-  const lens = preview.querySelector('.lens');
-  const image = preview.querySelector('img');
-  let frame;
-  let pointerScrollY;
-  const clearLens = () => {
-    cancelAnimationFrame(frame);
-    lens.hidden = true;
-  };
-  preview.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'mouse' || reduced.matches || !image.complete || innerWidth < 900) return clearLens();
-    pointerScrollY = window.scrollY;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      const rect = image.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
-      if (x < 0 || y < 0 || x > rect.width || y > rect.height || viewer.open) return clearLens();
-      const radius = 103;
-      const scale = 1.86;
-      lens.style.backgroundImage = 'url("' + image.src + '")';
-      lens.style.backgroundSize = rect.width * scale + 'px auto';
-      lens.style.backgroundPosition = (radius - x*scale) + 'px ' + (radius - y*scale) + 'px';
-      lens.style.transform = 'translate3d(' + (x-radius) + 'px,' + (y-radius) + 'px,0)';
-      lens.hidden = false;
+  const lens = preview ? preview.querySelector('.lens') : null;
+  const image = preview ? preview.querySelector('img') : null;
+  if (preview && lens && image) {
+    let frame;
+    let pointerScrollY;
+    const clearLens = () => {
+      cancelAnimationFrame(frame);
+      lens.hidden = true;
+    };
+    preview.addEventListener('pointermove', event => {
+      if (event.pointerType !== 'mouse' || reduced.matches || !image.complete || innerWidth < 900) return clearLens();
+      pointerScrollY = window.scrollY;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const rect = image.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        if (x < 0 || y < 0 || x > rect.width || y > rect.height || viewer?.open) return clearLens();
+        const radius = 103;
+        const scale = 1.86;
+        lens.style.backgroundImage = 'url("' + image.src + '")';
+        lens.style.backgroundSize = rect.width * scale + 'px auto';
+        lens.style.backgroundPosition = (radius - x*scale) + 'px ' + (radius - y*scale) + 'px';
+        lens.style.transform = 'translate3d(' + (x-radius) + 'px,' + (y-radius) + 'px,0)';
+        lens.hidden = false;
+      });
     });
-  });
-  preview.onpointerleave = clearLens;
-  // 自动滚动结束的通知可能晚于鼠标移入，只在图片确实又移动时收起。
-  window.addEventListener('scroll', () => {
-    if (window.scrollY !== pointerScrollY) clearLens();
-  }, {passive:true});
+    preview.onpointerleave = clearLens;
+    // 自动滚动结束的通知可能晚于鼠标移入，只在图片确实又移动时收起。
+    window.addEventListener('scroll', () => {
+      if (window.scrollY !== pointerScrollY) clearLens();
+    }, {passive:true});
+  }
 }
 function enableViewerSwipe() {
+  if (!full || !photo) return;
   let start;
   let moved;
   full.addEventListener('touchstart', event => {
@@ -280,19 +320,64 @@ function enableViewerSwipe() {
 enableViewerSwipe();
 
 // 多端下载与双端同步演示槽位配置（M8 仅需在此处填入 android.apkUrl 与 demoVideo.src）。
-const MOBILE_RELEASE_CONFIG = {
+const DEFAULT_MOBILE_RELEASE_CONFIG = {
   windows: { label: 'Windows', format: '安装包（.exe）', url: 'https://github.com/Fu-Jumping/LifeManager/releases', status: 'available' },
   macos: { label: 'macOS', format: 'Apple Silicon / Intel（.dmg）', url: 'https://github.com/Fu-Jumping/LifeManager/releases', status: 'available' },
   android: { label: 'Android', format: '安装包（.apk）', apkUrl: null, status: 'coming_soon', statusText: '即将开放（开发中）' },
   demoVideo: { src: null, poster: null },
 };
-window.QINGZHU_MOBILE_RELEASE = MOBILE_RELEASE_CONFIG;
+
+function mergeMobileReleaseConfig(override) {
+  const src = override && typeof override === 'object' ? override : {};
+  return {
+    windows: { ...DEFAULT_MOBILE_RELEASE_CONFIG.windows, ...(src.windows && typeof src.windows === 'object' ? src.windows : {}) },
+    macos: { ...DEFAULT_MOBILE_RELEASE_CONFIG.macos, ...(src.macos && typeof src.macos === 'object' ? src.macos : {}) },
+    android: { ...DEFAULT_MOBILE_RELEASE_CONFIG.android, ...(src.android && typeof src.android === 'object' ? src.android : {}) },
+    demoVideo: { ...DEFAULT_MOBILE_RELEASE_CONFIG.demoVideo, ...(src.demoVideo && typeof src.demoVideo === 'object' ? src.demoVideo : {}) },
+  };
+}
+
+function hasDisallowedUrlChars(raw) {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
+function sanitizeSafeUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  if (hasDisallowedUrlChars(raw)) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('//') || trimmed.startsWith('#')) return '';
+  const schemeStop = trimmed.search(/[/?#]/);
+  const head = schemeStop === -1 ? trimmed : trimmed.slice(0, schemeStop);
+  if (!head.includes(':')) return trimmed;
+  if (!/^https:\/\/[^/]/i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && parsed.hostname ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function resolvePlatformUrl(key, item) {
+  if (!item || typeof item !== 'object') return '';
+  if (key !== 'android' && item.status !== 'available') return '';
+  const raw = key === 'android' ? item.apkUrl : item.url;
+  return sanitizeSafeUrl(raw);
+}
 
 function detectPrimaryPlatform(config) {
+  if (!config || typeof config !== 'object') return null;
   const ua = navigator.userAgent || '';
-  if (/Android/i.test(ua) && config.android && config.android.apkUrl) return 'android';
-  if (/Mac OS X|Macintosh/i.test(ua) && config.macos && config.macos.url) return 'macos';
-  return 'windows';
+  const isReady = (key) => Boolean(resolvePlatformUrl(key, config[key]));
+  if (/Android/i.test(ua) && isReady('android')) return 'android';
+  if (/Mac OS X|Macintosh/i.test(ua) && !/iPhone|iPad|iPod/i.test(ua) && isReady('macos')) return 'macos';
+  if (/Windows/i.test(ua) && isReady('windows')) return 'windows';
+  return ['windows', 'macos', 'android'].find(isReady) || null;
 }
 
 function createSymbolSvg(name, extraClass) {
@@ -305,20 +390,56 @@ function createSymbolSvg(name, extraClass) {
   return svg;
 }
 
-function renderMobileReleaseSection(config) {
+const initialDemoSlot = $('#mobile-sync-demo');
+const initialSyncSchematic = initialDemoSlot ? initialDemoSlot.querySelector('.sync-schematic') : null;
+const initialDemoCaptionEl = $('.mobile-demo-caption');
+const DEFAULT_DEMO_CAPTION = initialDemoCaptionEl
+  ? initialDemoCaptionEl.textContent
+  : '双端同 Wi-Fi 无线同步演示 · 实机录制完成后上线';
+
+function restoreSyncSchematic(slot) {
+  if (!slot) return;
+  if (initialSyncSchematic && !slot.contains(initialSyncSchematic)) {
+    slot.replaceChildren(initialSyncSchematic);
+  }
+  slot.dataset.mediaMode = 'schematic';
+  const caption = $('.mobile-demo-caption');
+  if (caption) caption.textContent = DEFAULT_DEMO_CAPTION;
+}
+
+const MOBILE_RELEASE_CONFIG = mergeMobileReleaseConfig(window.QINGZHU_MOBILE_RELEASE);
+window.QINGZHU_MOBILE_RELEASE = MOBILE_RELEASE_CONFIG;
+
+function renderMobileReleaseSection(inputConfig) {
+  const sourceConfig = inputConfig && typeof inputConfig === 'object'
+    ? inputConfig
+    : (window.QINGZHU_MOBILE_RELEASE && typeof window.QINGZHU_MOBILE_RELEASE === 'object'
+      ? window.QINGZHU_MOBILE_RELEASE
+      : MOBILE_RELEASE_CONFIG);
+  const activeConfig = mergeMobileReleaseConfig(sourceConfig);
+
+  if (activeConfig.android && typeof activeConfig.android === 'object') {
+    const androidHref = resolvePlatformUrl('android', activeConfig.android);
+    activeConfig.android.status = androidHref ? 'available' : 'coming_soon';
+    if (sourceConfig && sourceConfig.android && typeof sourceConfig.android === 'object') {
+      sourceConfig.android.status = activeConfig.android.status;
+    }
+  }
+  window.QINGZHU_MOBILE_RELEASE = activeConfig;
+
   const list = $('#mobile-platforms');
-  if (list && config) {
-    const primaryKey = detectPrimaryPlatform(config);
+  if (list && activeConfig) {
+    const primaryKey = detectPrimaryPlatform(activeConfig);
     const entries = [
-      { key: 'windows', iconName: 'desktop', item: config.windows },
-      { key: 'macos', iconName: 'laptop', item: config.macos },
-      { key: 'android', iconName: 'smartphone', item: config.android },
+      { key: 'windows', iconName: 'desktop', item: activeConfig.windows },
+      { key: 'macos', iconName: 'laptop', item: activeConfig.macos },
+      { key: 'android', iconName: 'smartphone', item: activeConfig.android },
     ];
     const fragment = document.createDocumentFragment();
     for (const { key, iconName, item } of entries) {
       if (!item) continue;
-      const href = key === 'android' ? item.apkUrl : item.url;
-      const ready = Boolean(typeof href === 'string' && href.trim()) && (key === 'android' || item.status === 'available');
+      const safeHref = resolvePlatformUrl(key, item);
+      const ready = Boolean(safeHref);
       const row = document.createElement('li');
       row.className = ready ? 'platform-row' : 'platform-row is-pending';
       row.dataset.platform = key;
@@ -342,9 +463,10 @@ function renderMobileReleaseSection(config) {
       if (ready) {
         const link = document.createElement('a');
         link.className = key === primaryKey ? 'mobile-action is-primary' : 'mobile-action';
-        link.href = href.trim();
+        link.href = safeHref;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
+        link.setAttribute('aria-label', '获取 ' + item.label + ' 安装包');
         const labelSpan = document.createElement('span');
         labelSpan.textContent = '获取安装包';
         link.append(createSymbolSvg('download'), labelSpan);
@@ -363,20 +485,35 @@ function renderMobileReleaseSection(config) {
   }
 
   const slot = $('#mobile-sync-demo');
-  const videoSrc = config && config.demoVideo && typeof config.demoVideo.src === 'string' ? config.demoVideo.src.trim() : '';
-  if (slot && videoSrc) {
-    const video = document.createElement('video');
-    video.className = 'mobile-demo-video';
-    video.controls = true;
-    video.playsInline = true;
-    video.preload = 'metadata';
-    video.src = videoSrc;
-    if (config.demoVideo.poster) video.poster = config.demoVideo.poster;
-    slot.replaceChildren(video);
-    slot.dataset.mediaMode = 'video';
-    const caption = $('.mobile-demo-caption');
-    if (caption) caption.textContent = '双端同 Wi-Fi 无线同步实机演示';
+  const videoSrc = activeConfig && activeConfig.demoVideo ? sanitizeSafeUrl(activeConfig.demoVideo.src) : '';
+  const posterSrc = activeConfig && activeConfig.demoVideo ? sanitizeSafeUrl(activeConfig.demoVideo.poster) : '';
+  if (slot) {
+    if (videoSrc) {
+      const video = document.createElement('video');
+      video.className = 'mobile-demo-video';
+      video.controls = true;
+      video.playsInline = true;
+      video.setAttribute('playsinline', '');
+      video.preload = 'metadata';
+      video.autoplay = false;
+      video.setAttribute('aria-label', '青竹电脑与手机同 Wi-Fi 无线同步实机演示视频');
+      video.src = videoSrc;
+      if (posterSrc) video.poster = posterSrc;
+      const fallbackText = document.createElement('p');
+      fallbackText.textContent = '当前浏览器暂不支持播放演示视频。';
+      video.append(fallbackText);
+      video.addEventListener('error', () => {
+        if (slot.contains(video)) restoreSyncSchematic(slot);
+      });
+      slot.replaceChildren(video);
+      slot.dataset.mediaMode = 'video';
+      const caption = $('.mobile-demo-caption');
+      if (caption) caption.textContent = '双端同 Wi-Fi 无线同步实机演示';
+    } else {
+      restoreSyncSchematic(slot);
+    }
   }
 }
 
+window.renderMobileReleaseSection = renderMobileReleaseSection;
 renderMobileReleaseSection(MOBILE_RELEASE_CONFIG);

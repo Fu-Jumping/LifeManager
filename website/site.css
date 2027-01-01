@@ -74,7 +74,7 @@ button, .btn, .brand, .utilities, footer a, .transport, .choices, .viewer-tools 
   border-bottom: 1px solid transparent;
 }
 .nav-wrap, .section { width: min(1160px, 89%); margin-inline: auto }
-.nav-wrap { height: var(--nav); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center }
+.nav-wrap { height: var(--nav); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; column-gap: 16px }
 .brand { justify-self: start; font-size: 23px; font-weight: 700; letter-spacing: -.05em; gap: 10px }
 .brand img { display: block; object-fit: contain }
 #links { display: flex; align-items: center; gap: clamp(20px,2.5vw,42px) }
@@ -311,7 +311,33 @@ main > .section, .split { padding-block: clamp(64px,8vw,128px) }
   flex: 1;
   min-height: 0;
   display: block;
+  --sd-surface: var(--page);
+  --sd-panel: var(--paper);
+  --sd-subtle: #efece4;
+  --sd-border: #d9d5ca;
+  --sd-line: var(--line);
+  --sd-code-border: #cfcac0;
+  --sd-ink-muted: var(--muted);
+  --sd-accent: var(--green);
+  --sd-accent-soft: var(--green-soft);
+  --sd-accent-line: var(--green-line);
+  --sd-on-accent: var(--page);
 }
+.sync-diagram .sd-device { fill: var(--sd-surface); stroke: var(--sd-border) }
+.sync-diagram .sd-panel { fill: var(--sd-panel); stroke: var(--sd-line) }
+.sync-diagram .sd-code { fill: var(--sd-panel); stroke: var(--sd-code-border) }
+.sync-diagram .sd-divider { stroke: var(--sd-line) }
+.sync-diagram .sd-base { stroke: var(--sd-border) }
+.sync-diagram .sd-muted { fill: var(--sd-border) }
+.sync-diagram .sd-line-fill { fill: var(--sd-line) }
+.sync-diagram .sd-subtle-fill { fill: var(--sd-subtle) }
+.sync-diagram .sd-ink-muted { fill: var(--sd-ink-muted) }
+.sync-diagram .sd-accent-stroke { stroke: var(--sd-accent); fill: none }
+.sync-diagram .sd-accent-fill { fill: var(--sd-accent) }
+.sync-diagram .sd-accent-check { stroke: var(--sd-on-accent); fill: none }
+.sync-diagram .sd-accent-soft { fill: var(--sd-accent-soft) }
+.sync-diagram .sd-accent-badge { fill: var(--sd-accent-soft); stroke: var(--sd-accent-line) }
+.sync-diagram .sd-accent-dash { stroke: var(--sd-accent-line) }
 .sync-steps {
   display: grid;
   grid-template-columns: 1.32fr auto 1fr;
@@ -338,7 +364,7 @@ main > .section, .split { padding-block: clamp(64px,8vw,128px) }
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: cover;
+  object-fit: contain;
   background: var(--ink);
 }
 .mobile-demo-caption {
@@ -440,8 +466,9 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
   .split { gap: 5% }
 }
 @media (max-width: 940px) {
+  .nav-wrap { width: min(1160px, 92%); column-gap: 12px }
   .utilities { gap: 10px }
-  #links { gap: 18px }
+  #links { gap: clamp(12px, 1.8vw, 18px) }
   .split, #faq, .mobile-layout { grid-template-columns: minmax(0,1fr); gap: 36px }
   .feature-copy p, .mobile-lede { max-width: none }
   .hero { padding-bottom: 52px }
@@ -520,4 +547,22 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
 @media (forced-colors: active) {
   .intro h1 span { -webkit-text-fill-color: currentColor }
   .ribbons, .aurora { visibility: hidden }
+  .mobile-action.is-primary { border-width: 2px; font-weight: 700 }
+  #links a[aria-current]::after { background: Highlight }
+  .sync-diagram {
+    --sd-surface: Canvas;
+    --sd-panel: Canvas;
+    --sd-subtle: CanvasText;
+    --sd-border: CanvasText;
+    --sd-line: CanvasText;
+    --sd-code-border: CanvasText;
+    --sd-ink-muted: CanvasText;
+    --sd-accent: Highlight;
+    --sd-accent-soft: Canvas;
+    --sd-accent-line: Highlight;
+    --sd-on-accent: Canvas;
+  }
+  .sync-diagram .sd-accent-soft { stroke: Highlight; stroke-width: 1.25 }
+  .sync-diagram .sd-accent-fill,
+  .sync-diagram .sd-ink-muted { opacity: 1 }
 }

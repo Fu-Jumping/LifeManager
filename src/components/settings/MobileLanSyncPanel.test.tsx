@@ -390,4 +390,251 @@ describe('MobileLanSyncPanel', () => {
 
     expect(normalizeUserOptionsTab('data')).toBe('data');
   });
+
+  it('re-fetches mobileSyncGetStatus on statusRefreshKey change and visible false -> true transitions to refresh hasDesktopAiApiKey', async () => {
+    const mobileSyncGetStatus = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockResolvedValueOnce(createStoppedStatus({ hasDesktopAiApiKey: false }))
+      .mockResolvedValueOnce(createStoppedStatus({ hasDesktopAiApiKey: true }))
+      .mockResolvedValueOnce(createStoppedStatus({ hasDesktopAiApiKey: false }));
+
+    setupMockApi({ mobileSyncGetStatus });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="false:0:openai"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    });
+
+    // AI tab saves a key -> statusRefreshKey changes -> re-fetches and removes missing-key notice
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="true:1:openai"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText(/桌面端尚未保存 AI 密钥/)).not.toBeInTheDocument();
+    });
+
+    // Modal hidden -> refreshKey changes while hidden must not trigger fetch
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible={false}
+        statusRefreshKey="false:2:anthropic"
+      />,
+    );
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+
+    // Modal reopened (visible false -> true) -> re-fetches and restores missing-key notice
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="false:2:anthropic"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(3);
+      expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    });
+  });
+
+  it('stops countdown interval at expiry and skips scheduling for invalid expiresAt or hidden modal', () => {
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    try {
+      const baseNow = new Date('2026-12-28T10:00:00.000Z').getTime();
+      vi.setSystemTime(baseNow);
+      setupMockApi();
+
+      const expiringStatus = createRunningStatus({
+        pairing: {
+          ...createRunningStatus().pairing!,
+          createdAt: new Date(baseNow - 10_000).toISOString(),
+          expiresAt: new Date(baseNow + 2_000).toISOString(),
+        },
+      });
+
+      const { rerender } = render(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible
+          initialStatus={expiringStatus}
+        />,
+      );
+
+      expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent('2 秒后过期');
+      expect(vi.getTimerCount()).toBe(1);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent('1 秒后过期');
+      expect(vi.getTimerCount()).toBe(1);
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent('已过期');
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Advancing further after expiry keeps timer count at 0
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      // Invalid expiresAt must not schedule an interval
+      const invalidExpiryStatus = createRunningStatus({
+        pairing: {
+          ...createRunningStatus().pairing!,
+          expiresAt: 'not-a-valid-date',
+        },
+      });
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible
+          initialStatus={invalidExpiryStatus}
+        />,
+      );
+      expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent('已过期');
+      expect(vi.getTimerCount()).toBe(0);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      // Hidden modal (visible={false}) must not schedule an interval even with valid future expiresAt
+      const futureStatus = createRunningStatus({
+        pairing: {
+          ...createRunningStatus().pairing!,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      });
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible={false}
+          initialStatus={futureStatus}
+        />,
+      );
+      expect(vi.getTimerCount()).toBe(0);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+      // Showing modal starts countdown; hiding modal cleans it up
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible
+          initialStatus={futureStatus}
+        />,
+      );
+      expect(vi.getTimerCount()).toBe(1);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible={false}
+          initialStatus={futureStatus}
+        />,
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      setIntervalSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not swallow mutation error banner when a background status push arrives while refresh fails', async () => {
+    let rejectRefresh!: (error: Error) => void;
+    const refreshPromise = new Promise<MobileLanSyncStatusSnapshot>((_resolve, reject) => {
+      rejectRefresh = reject;
+    });
+
+    const { emitStatus } = setupMockApi({
+      mobileSyncRefreshPairing: vi.fn(() => refreshPromise),
+    });
+
+    render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        initialStatus={createRunningStatus()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+
+    // Background status push arrives before refresh rejects
+    emitStatus(
+      createRunningStatus({
+        pairedDevices: [
+          {
+            mobileDeviceId: 'ios-2',
+            mobileDeviceName: 'iPhone 16',
+            pairedAt: '2026-12-28T08:00:00.000Z',
+            lastUsedAt: '2026-12-28T08:00:00.000Z',
+            expiresAt: '2027-01-28T08:00:00.000Z',
+          },
+        ],
+      }),
+    );
+    expect(screen.getByText('已配对设备（1）')).toBeInTheDocument();
+
+    act(() => {
+      rejectRefresh(new Error('刷新配对码请求超时'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('刷新配对码请求超时');
+  });
+
+  it('calls mobileSyncStart(undefined) when toggling ON before initial mobileSyncGetStatus resolves', async () => {
+    let resolveInitialStatus!: (snapshot: MobileLanSyncStatusSnapshot) => void;
+    const pendingInitialStatus = new Promise<MobileLanSyncStatusSnapshot>((resolve) => {
+      resolveInitialStatus = resolve;
+    });
+
+    const { api } = setupMockApi({
+      mobileSyncGetStatus: vi.fn(() => pendingInitialStatus),
+      mobileSyncStart: vi.fn(async () => createRunningStatus({ allowApiKeyTransfer: true })),
+    });
+
+    render(<MobileLanSyncPanel search={allSearch} />);
+
+    expect(api.mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+
+    const toggle = screen.getByTestId('mobile-sync-toggle-switch');
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(api.mobileSyncStart).toHaveBeenCalledTimes(1);
+      expect(api.mobileSyncStart).toHaveBeenCalledWith(undefined);
+      expect(screen.getByText('运行中')).toBeInTheDocument();
+    });
+
+    // Late resolution of initial status must not overwrite newer start snapshot
+    act(() => {
+      resolveInitialStatus(createStoppedStatus({ allowApiKeyTransfer: false }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('运行中')).toBeInTheDocument();
+      expect(screen.getByTestId('mobile-sync-allow-apikey-switch')).toHaveAttribute('aria-checked', 'true');
+    });
+  });
 });
