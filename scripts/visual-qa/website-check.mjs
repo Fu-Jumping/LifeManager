@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 
@@ -14,10 +14,12 @@ const images = ['daily','calendar','tasks','focus']
 
 async function expectScreenshot(locator, index) {
   // 产品画面直接使用实机原图，不能另加一套仿制控件或把截图挤压成长条。
-  await expect(locator).toHaveAttribute('src', 'assets/' + images[index] + '.webp')
+  const hero = await locator.getAttribute('id') === 'hero-shot'
+  await expect(locator).toHaveAttribute('src', 'assets/' + (hero ? 'hero' : images[index]) + '.webp')
   await locator.evaluate(img => img.decode())
   const size = await locator.evaluate(img => [img.naturalWidth, img.naturalHeight, img.clientWidth, img.clientHeight])
-  assert.deepEqual(size.slice(0, 2), [1600, 1000])
+  assert.deepEqual(size.slice(0, 2), hero ? [2880, 1800] : [1600, 1000])
+  if (hero) assert.ok(size[0] >= 2 * size[2], '首屏需覆盖双倍设备像素')
   assert.ok(size[2] > 0 && Math.abs(size[2] / size[3] - 1.6) < .012, '整窗截图应保持 16:10')
 }
 
@@ -125,6 +127,7 @@ async function checkPreview(page, mobile, reduced) {
   if (!mobile && !reduced) {
     await at('#hero-shot').hover({position:{x:255, y:206}})
     await expect(at('#hero-zoom .lens')).toBeVisible()
+    await expect(at('#hero-zoom .lens')).toHaveCSS('background-image', /assets\/hero\.webp/)
   }
 }
 
@@ -291,7 +294,8 @@ async function checkAssistant(page, mobile, capture) {
   const at = selector => page.locator(selector)
   const press = selector => mobile ? at(selector).tap() : at(selector).click()
   const current = at('#assistant .dialogue:not([inert])')
-  await press('#try')
+  if (mobile) await press('#menu-toggle')
+  await press('#links a[href="#assistant"]')
   await expect(at('#assistant')).toBeInViewport()
   await expect(at('#assistant')).toContainText('模拟对话')
   await expect(at('#assistant .split, .topics button')).toHaveCount(0)
@@ -369,6 +373,99 @@ async function checkSummary(page, mobile, capture) {
   }
 }
 
+// 用拦截的站点和纯文本附件验证分平台下载，不访问发布服务或执行文件。
+async function checkDownloads(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(5000)
+  await page.clock.install({ time: ANCHOR_DATE + 'T12:00:00+08:00' })
+  const at = selector => page.locator(selector)
+  const home = 'https://site.test/'
+  const files = 'https://packages.test/'
+  const win = 'Qingzhu-Setup-0.0.0.exe'
+  const arm = 'Qingzhu-0.0.0-arm64.dmg'
+  const intel = 'Qingzhu-0.0.0-x64.dmg'
+  const apk = 'Qingzhu-0.0.0.apk'
+  const html = await readFile(entry, 'utf8')
+  const requested = []
+  let body
+  await page.route('**/*', route => {
+    const url = route.request().url()
+    if (url === home) return route.fulfill({ contentType: 'text/html', body })
+    if (url.startsWith(home)) return route.fulfill({ path: fileURLToPath(new URL(url.slice(home.length), entry)) })
+    if (url.startsWith(files)) {
+      requested.push(url)
+      return route.fulfill({ contentType: 'application/octet-stream', body: 'download test',
+        headers: { 'Content-Disposition': 'attachment' } })
+    }
+    return route.abort()
+  })
+  async function open(windows = '', arm64 = '', x64 = '', androidUrl = '') {
+    body = html.replace(/data-windows="[^"]*"/, 'data-windows="' + windows + '"')
+      .replace(/data-mac-arm64="[^"]*"/, 'data-mac-arm64="' + arm64 + '"')
+      .replace(/data-mac-x64="[^"]*"/, 'data-mac-x64="' + x64 + '"')
+      .replace(/data-android="[^"]*"/, 'data-android="' + androidUrl + '"')
+    await page.goto(home)
+  }
+  const android = at('#download-android')
+  const windows = at('#download-windows')
+  const mac = at('#download-mac')
+  const status = at('#download-status')
+  await open()
+  await expect(android).toBeDisabled()
+  await expect(windows).toBeDisabled()
+  await expect(mac).toBeDisabled()
+  await expect(at('[download]')).toHaveCount(0)
+  await expect(status).toHaveText('暂未开放下载')
+  await open(files + win, files + win, 'http://packages.test/' + intel, files + win)
+  await expect(android).toBeDisabled()
+  await expect(windows).toHaveAttribute('href', files + win)
+  await expect(mac).toBeDisabled()
+  await expect(status).toHaveText('macOS、Android 版暂未开放下载')
+  await open('', '', files + intel, 'http://packages.test/' + apk)
+  await expect(android).toBeDisabled()
+  await expect(windows).toBeDisabled()
+  await expect(status).toHaveText('Windows、Android 版暂未开放下载')
+  await expect(mac).toHaveClass(/green/)
+  await mac.press('Enter')
+  await expect(at('#mac-arm64')).toBeDisabled()
+  await expect(at('#mac-x64')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(mac).toBeFocused()
+  await open(files + win, files + arm, files + intel)
+  await expect(android).toBeDisabled()
+  await expect(status).toHaveText('Android 版暂未开放下载')
+  await open('', '', '', files + apk)
+  await expect(android).toHaveClass(/green/)
+  await expect(android).toHaveAttribute('href', files + apk)
+  await expect(status).toHaveText('Windows、macOS 版暂未开放下载')
+  await open(files + win, files + arm, files + intel, files + apk)
+  await expect(status).toBeHidden()
+  await page.screenshot({ path: fileURLToPath(new URL('downloads-ready.png', output)), animations: 'disabled' })
+  assert.deepEqual(requested, [])
+  const download = async (link, filename) => {
+    const [file] = await Promise.all([page.waitForEvent('download'), link.click()])
+    assert.equal(file.url(), files + filename)
+    assert.equal(file.suggestedFilename(), filename)
+    assert.equal(await file.failure(), null)
+    await file.delete()
+  }
+  await download(windows, win)
+  await page.setViewportSize({ width: 320, height: 720 })
+  await expect(android).toBeInViewport({ratio: 1})
+  await download(android, apk)
+  await mac.click()
+  await expect(at('#mac-arm64')).toBeFocused()
+  await expect(at('#mac-downloads')).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: fileURLToPath(new URL('downloads-mac.png', output)) })
+  await download(at('#mac-arm64'), arm)
+  await download(at('#mac-x64'), intel)
+  await at('#mac-downloads form button').click()
+  await expect(mac).toBeFocused()
+  assert.deepEqual(requested, [files + win, files + apk, files + arm, files + intel])
+  await page.close()
+  return { simulated: true, files: [win, arm, intel, apk] }
+}
+
 async function checkPage(browser, width, height, reducedMotion) {
   const mobile = width < 600
   const page = await browser.newPage({
@@ -389,7 +486,13 @@ async function checkPage(browser, width, height, reducedMotion) {
   await expect(page.locator('main h1')).toBeVisible()
   const missing = await page.evaluate(() => [...document.querySelectorAll('use')].map(use => use.getAttribute('href')).filter(id => !document.querySelector(id)))
   assert.deepEqual(missing, [])
-  await expect(page.locator('#try')).toBeInViewport()
+  const actions = page.locator('.intro .actions')
+  await expect(actions.locator('.btn')).toHaveText(['下载 Windows 版', '下载 macOS 版', '下载 Android 版'])
+  await expect(actions.locator('#download-android')).toBeInViewport({ratio: 1})
+  await expect(actions.locator('#download-windows')).toBeInViewport({ratio: 1})
+  await expect(actions.locator('#download-mac')).toBeInViewport({ratio: 1})
+  await expect(page.locator('.intro #watch, #try')).toHaveCount(0)
+  await expect(page.locator('.stage + #watch')).toHaveCount(1)
   const checkLayout = async () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
     assert.ok(overflow <= 1, width + 'px 窗口横向超出 ' + overflow + 'px')
@@ -409,7 +512,7 @@ async function checkPage(browser, width, height, reducedMotion) {
   }
   await expect(page.locator('#week-title')).not.toContainText('课表')
   await expect(page.locator('#week-grid')).toContainText('摄影社选片')
-  await expect(page.locator('[download], #save-summary, #export a, .paper-controls, .topics button')).toHaveCount(0)
+  await expect(page.locator('#export [download], #save-summary, #export a, .paper-controls, .topics button')).toHaveCount(0)
   await checkLoops(page, capture, reducedMotion === 'reduce')
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}))
   await checkPreview(page, mobile, reducedMotion === 'reduce')
@@ -431,18 +534,196 @@ async function checkPage(browser, width, height, reducedMotion) {
   return { width, height, reducedMotion, issues }
 }
 
+async function checkBilingual(browser) {
+  const results = []
+  const home = 'https://site.test/'
+  const html = await readFile(entry, 'utf8')
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 720]]) {
+    const mobile = width < 600
+    const page = await browser.newPage({
+      viewport: { width, height }, isMobile: mobile, hasTouch: mobile,
+      reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'Asia/Shanghai',
+    })
+    page.setDefaultTimeout(5000)
+    const issues = []
+    page.on('pageerror', error => issues.push(error.message))
+    page.on('console', msg => { if (msg.type() === 'error') issues.push(msg.text()) })
+    page.on('requestfailed', req => issues.push(req.url()))
+    await page.route('**/*', route => {
+      const url = route.request().url()
+      if (url === home || url.startsWith(home + '?')) return route.fulfill({ contentType: 'text/html', body: html })
+      if (url.startsWith(home)) return route.fulfill({ path: fileURLToPath(new URL(url.slice(home.length), entry)) })
+      return route.abort()
+    })
+    await page.clock.install({ time: ANCHOR_DATE + 'T12:00:00+08:00' })
+    const at = selector => page.locator(selector)
+    const tap = locator => mobile ? locator.tap() : locator.click()
+    const checkNoOverflow = async (label) => {
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+      assert.ok(overflow <= 1, width + 'px 英文 ' + label + ' 横向超出 ' + overflow + 'px')
+    }
+    const checkButtonClipping = async () => {
+      const clipped = await page.evaluate(() => {
+        const selectors = ['.lang-switch', '.github', '.actions .btn', '#watch', '.choices .btn', '.summary-switch [data-summary]', '#toggle-focus']
+        const bad = []
+        for (const selector of selectors) {
+          for (const el of document.querySelectorAll(selector)) {
+            const style = getComputedStyle(el)
+            if (el.hidden || style.display === 'none' || style.visibility === 'hidden') continue
+            const rect = el.getBoundingClientRect()
+            if (rect.width === 0 || rect.height === 0) continue
+            if (el.scrollWidth > el.clientWidth + 2) bad.push(selector + ' (' + el.textContent.trim() + ')')
+          }
+        }
+        return bad
+      })
+      assert.deepEqual(clipped, [], width + 'px 英文存在按钮文字裁切')
+    }
+
+    await page.goto(home)
+    await page.evaluate(() => document.fonts.ready)
+    await expect(at('html')).toHaveAttribute('lang', 'zh-CN')
+    await expect(at('#lang-toggle')).toHaveText('EN')
+    await tap(at('#lang-toggle'))
+    await expect(at('html')).toHaveAttribute('lang', 'en')
+    await expect(page).toHaveTitle(/Qingzhu/)
+    await expect(at('#lang-toggle')).toHaveText('中文')
+    await expect(at('#slogan')).toContainText('clear and calm')
+    await expect(at('.intro .actions .btn')).toHaveText(['Download for Windows', 'Download for macOS', 'Download for Android'])
+    await expect(at('#download-windows')).toBeInViewport({ ratio: 1 })
+    await expect(at('#download-mac')).toBeInViewport({ ratio: 1 })
+    await expect(at('#download-android')).toBeInViewport({ ratio: 1 })
+    await expect(at('#download-status')).toContainText('macOS and Android coming soon')
+    await checkNoOverflow('hero')
+    await checkButtonClipping()
+    const capture = (name, fullPage = false) => page.screenshot({
+      path: fileURLToPath(new URL(width + '-' + name + '.png', output)), fullPage, animations: 'disabled',
+    })
+    await capture('hero-en')
+
+    // 确认英文菜单与顶栏按钮不重叠且无溢出
+    const headerOverlap = await page.evaluate(() => {
+      const items = [...document.querySelectorAll('.nav-wrap .brand, .nav-wrap .lang-switch, .nav-wrap .github, .nav-wrap #menu-toggle')]
+        .filter(el => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0)
+        .map(el => ({ name: el.className || el.id, r: el.getBoundingClientRect() }))
+      const hits = []
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i].r, b = items[j].r
+          if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) {
+            hits.push(items[i].name + ' x ' + items[j].name)
+          }
+        }
+      }
+      return hits
+    })
+    assert.deepEqual(headerOverlap, [], width + 'px 英文顶栏元素重叠')
+    if (mobile) {
+      await tap(at('#menu-toggle'))
+      await expect(at('#links')).toBeVisible()
+      await expect(at('#links a[href="#assistant"]')).toHaveText('AI Assistant')
+      await checkNoOverflow('menu')
+      await tap(at('#menu-toggle'))
+    }
+
+    // 验证 AI 状态跨语言保留
+    await at('#ai-plan').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await expect(at('#ai-status')).toContainText('annual review ends at 16:30')
+    await capture('ai-en')
+    await checkNoOverflow('ai')
+    await tap(at('#approve'))
+    await expect(at('#ai-status')).toContainText('Rescheduled.')
+    await tap(at('#lang-toggle'))
+    await expect(at('#ai-status')).toContainText('已批量改期')
+    await tap(at('#lang-toggle'))
+    await expect(at('#ai-status')).toContainText('Rescheduled.')
+
+    // 验证周历、看板（含跨语言同步与高度稳定）、番茄钟与导出长图
+    await at('#week').evaluate(el => el.closest('article').scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await expect(at('#week-grid')).toContainText('Photo picks')
+    await checkNoOverflow('week')
+    await capture('calendar-en')
+
+    await at('.board').evaluate(el => el.closest('article').scrollIntoView({ block: 'center', behavior: 'instant' }))
+    const boardHeightBefore = (await at('.board').boundingBox()).height
+    await tap(at('#notes-task button'))
+    await expect(at('#notes-task button')).toHaveAccessibleName('Mark as to-do')
+    await expect(at('#notes-task small')).toHaveText('Done')
+    await tap(at('#run-task button'))
+    await expect(at('#done-count')).toHaveText('3')
+    assert.equal((await at('.board').boundingBox()).height, boardHeightBefore, width + 'px 英文看板换列高度应保持稳定')
+    await tap(at('#run-task button'))
+    await tap(at('#lang-toggle'))
+    await expect(at('#notes-task small')).toHaveText('已完成')
+    await tap(at('#lang-toggle'))
+    await expect(at('#notes-task small')).toHaveText('Done')
+    await at('.board').evaluate(el => el.closest('article').scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await checkNoOverflow('board')
+    await capture('tasks-en')
+
+    await at('.pomodoro').evaluate(el => el.closest('article').scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await expect(at('#toggle-focus')).toHaveAccessibleName('Start focus')
+    await tap(at('#toggle-focus'))
+    await expect(at('#toggle-focus')).toHaveAccessibleName('Pause')
+    await expect(at('#focus-status')).toContainText('Focusing')
+    await capture('focus-en')
+    await checkNoOverflow('focus')
+    await tap(at('#reset-focus'))
+
+    await at('#export').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+    await expect(at('#export-title')).toContainText('One day')
+    await tap(at('[data-summary="weekly"]'))
+    await expect(at('#export-title')).toContainText('One week')
+    await at('#paper img:not([hidden])').evaluate(img => img.decode())
+    await capture('export-en')
+    await checkNoOverflow('export')
+    await checkButtonClipping()
+
+    // 验证导览弹窗英文文案
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    await tap(at('#watch'))
+    await expect(at('#viewer-title')).toHaveText('Daily Summary')
+    await expect(at('#actual')).toHaveAccessibleName('Full size')
+    await at('#full-shot').evaluate(img => img.decode().catch(() => {}))
+    await page.keyboard.press('Escape')
+
+    // 验证刷新记忆与 ?lang=zh 覆盖
+    if (width === 1440) {
+      await page.reload()
+      await expect(at('html')).toHaveAttribute('lang', 'en')
+      await page.goto(home + '?lang=zh')
+      await expect(at('html')).toHaveAttribute('lang', 'zh-CN')
+      await page.goto(home + '?lang=en')
+      await expect(at('html')).toHaveAttribute('lang', 'en')
+    }
+    if (width === 390) await capture('full-en', true)
+    assert.deepEqual(issues, [], width + 'px 英文模式存在异常')
+    await page.close()
+    results.push({ width, height, lang: 'en', issues })
+  }
+  return results
+}
+
 const browser = await chromium.launch({ channel: 'chrome' })
 const checks = []
+let downloads
+let bilingual
 try {
+  downloads = await checkDownloads(browser)
+  console.log('通过', '下载入口及四种模拟附件')
   for (const viewport of [[1440, 900], [1280, 800], [390, 844], [320, 720]]) {
     const [width, height] = viewport
     const motion = width === 1280 || width === 320 ? 'reduce' : 'no-preference'
     checks.push(await checkPage(browser, width, height, motion))
     console.log('通过', width, height, motion)
   }
+  bilingual = await checkBilingual(browser)
+  console.log('通过', '双语切换及英文版 1440/390/320 回归')
 } finally {
   await browser.close()
   const report = { anchorDate: ANCHOR_DATE, url: entry.href, summaryRange: ['2026-12-28','2027-01-03'],
-    rangeReason: '12 月 30 日所在的自然周，周日从客户端导出本周总结', passed: checks.length === 4, checks }
+    rangeReason: '12 月 30 日所在的自然周，周日从客户端导出本周总结',
+    passed: !!downloads && checks.length === 4 && !!bilingual && bilingual.length === 3,
+    downloads, checks, bilingual }
   await writeFile(new URL('verify-report.json', output), JSON.stringify(report, null, 2))
 }

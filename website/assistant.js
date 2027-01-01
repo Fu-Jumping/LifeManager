@@ -3,18 +3,26 @@
 // 三个例子共用实拍时的虚构记录。切换场景保留访客上一次的选择。
 (() => {
   const section = document.querySelector('#assistant');
+  const i18n = window.QingzhuI18n;
   const topics = [...section.querySelectorAll('[data-topic]')];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const plan = document.getElementById('ai-plan');
   const status = document.getElementById('ai-status');
-  const initial = status.textContent;
+  const STATUS_KEYS = {
+    initial: 'aiPlanInitial',
+    approved: 'aiPlanApproved',
+    rejected: 'aiPlanRejected',
+    undone: 'aiPlanUndone',
+  };
+  let planState = 'initial';
   const approve = document.getElementById('approve');
   const reject = document.getElementById('reject');
   const undo = document.getElementById('undo');
   const retry = document.getElementById('retry');
-  function updatePlan(result, message) {
+  function updatePlan(result, nextState) {
+    planState = nextState;
     plan.dataset.result = result;
-    status.textContent = message;
+    status.textContent = i18n.t(STATUS_KEYS[planState]);
     approve.hidden = reject.hidden = result !== 'pending';
     undo.hidden = result !== 'approved';
     retry.hidden = result !== 'restored';
@@ -24,10 +32,11 @@
       status.animate([{opacity: .5, transform: 'translateY(4px)'}, {opacity: 1, transform: 'none'}], {duration: 250});
     }
   }
-  approve.onclick = () => updatePlan('approved', '已批量改期。校对调研报告和傍晚慢跑都移到了明天。');
-  reject.onclick = () => updatePlan('restored', '已保留原计划。今天 15:30 校对报告，17:30 出门慢跑。');
-  undo.onclick = () => updatePlan('restored', '已撤销改期。校对调研报告和傍晚慢跑都恢复到今天。');
-  retry.onclick = () => updatePlan('pending', initial);
+  approve.onclick = () => updatePlan('approved', 'approved');
+  reject.onclick = () => updatePlan('restored', 'rejected');
+  undo.onclick = () => updatePlan('restored', 'undone');
+  retry.onclick = () => updatePlan('pending', 'initial');
+  status.textContent = i18n.t(STATUS_KEYS[planState]);
 
   const canvas = document.getElementById('threads');
   const frame = section.querySelector('.ai-frame');
@@ -85,6 +94,10 @@
   window.addEventListener('resize', layout);
   window.addEventListener('scroll', track, {passive: true});
   window.addEventListener('pageshow', layout);
+  window.addEventListener('qingzhu:langchange', () => {
+    status.textContent = i18n.t(STATUS_KEYS[planState]);
+    layout();
+  });
 
   // 背景只绘制一次，后续位移由页面滚动进度控制。
   function drawThreads() {

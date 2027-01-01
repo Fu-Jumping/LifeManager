@@ -4,6 +4,64 @@ const $ = (selector) => document.querySelector(selector);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const i18n = window.QingzhuI18n;
+
+// 仅在发布者配置了对应平台的直链后启用，离线打开时也不查询发行服务。
+function setupDownloads() {
+  const {windows, macArm64, macX64, android} = $('#downloads').dataset;
+  function connect(link, address, extension) {
+    if (!address) return false;
+    let url;
+    try { url = new URL(address); } catch { return false; }
+    if (url.protocol !== 'https:' || !url.pathname.toLowerCase().endsWith(extension)) return false;
+    link.href = url.href;
+    link.download = '';
+    link.removeAttribute('role');
+    link.removeAttribute('aria-disabled');
+    link.removeAttribute('aria-describedby');
+    return true;
+  }
+  const win = $('#download-windows');
+  const windowsReady = connect(win, windows, '.exe');
+  const appleReady = connect($('#mac-arm64'), macArm64, '.dmg');
+  const intelReady = connect($('#mac-x64'), macX64, '.dmg');
+  const mac = $('#download-mac');
+  const mobile = $('#download-android');
+  const androidReady = connect(mobile, android, '.apk');
+  const status = $('#download-status');
+  if (appleReady || intelReady) {
+    const chooser = $('#mac-downloads');
+    chooser.querySelector('a[href]').autofocus = true;
+    mac.disabled = false;
+    mac.removeAttribute('aria-describedby');
+    mac.addEventListener('click', () => chooser.showModal());
+  }
+  const platforms = [
+    { button: win, name: 'Windows', ready: windowsReady },
+    { button: mac, name: 'macOS', ready: appleReady || intelReady },
+    { button: mobile, name: 'Android', ready: androidReady },
+  ];
+  const primary = platforms.find(platform => platform.ready);
+  if (primary) {
+    win.classList.replace('green', 'light');
+    primary.button.classList.replace('light', 'green');
+  }
+  function renderStatus() {
+    if (!primary) {
+      status.hidden = false;
+      status.textContent = i18n.t('downloadNone');
+      return;
+    }
+    const pending = platforms.filter(platform => !platform.ready).map(platform => platform.name);
+    status.hidden = pending.length === 0;
+    if (pending.length) {
+      status.textContent = i18n.t('downloadPending', { platforms: i18n.formatList(pending) });
+    }
+  }
+  renderStatus();
+  window.addEventListener('qingzhu:langchange', renderStatus);
+}
+setupDownloads();
 
 // 以同一条曲线的亮面与背面形成层次。指针只移动已绘制的图层。
 function drawLight() {
@@ -58,6 +116,7 @@ function drawLight() {
     canvas.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
   });
   hero.addEventListener('pointerleave', () => { canvas.style.transform = ''; });
+  reduced.addEventListener('change', () => { if (reduced.matches) canvas.style.transform = ''; });
 }
 
 const menu = $('#menu-toggle');
@@ -102,10 +161,10 @@ drawLight();
 
 // 这些窗口必须取自 website-capture.mjs。浏览控件和解说在原图外，不能重画桌面 UI。
 const tour = [
-  { file: 'daily', title: '每日总结', caption: '打开每日总结，查看今天的计划、专注时长和习惯打卡，写下当天的收获。' },
-  { file: 'calendar', title: '周历面板', caption: '在周历里查看每天的安排，拖动任务就能调整时间。' },
-  { file: 'tasks', title: '任务管理', caption: '在任务看板里查看每件事的进度，选出接下来要做的事。' },
-  { file: 'focus', title: '专注时钟', caption: '选中「阅读《设计心理学》」，开启一轮番茄钟。专注时长会记在这项任务下。' },
+  { file: 'daily', titleKey: 'tourDailyTitle', captionKey: 'tourDailyCaption' },
+  { file: 'calendar', titleKey: 'tourCalendarTitle', captionKey: 'tourCalendarCaption' },
+  { file: 'tasks', titleKey: 'tourTasksTitle', captionKey: 'tourTasksCaption' },
+  { file: 'focus', titleKey: 'tourFocusTitle', captionKey: 'tourFocusCaption' },
 ];
 const viewer = $('#viewer');
 const full = $('#full-shot');
@@ -119,24 +178,28 @@ let remaining = stepTime;
 let deadline;
 let timer;
 
-function displayImage(element, scene) {
+function displayImage(element, scene, animate = true) {
   element.src = 'assets/' + scene.file + '.webp';
-  element.alt = '青竹' + scene.title + '界面截图';
-  if (!reduced.matches) {
+  element.alt = i18n.t('viewerAlt', { title: i18n.t(scene.titleKey) });
+  if (animate && !reduced.matches) {
     element.animate([{ opacity:.55, transform:'translateY(4px)' }, { opacity:1, transform:'none' }],
       { duration: 260, easing:'ease-out' });
   }
+}
+
+function syncPlaybackLabel(on) {
+  const ended = remaining === 0 && current === tour.length - 1;
+  const label = i18n.t(on ? 'viewerPause' : ended ? 'viewerReplay' : 'viewerPlay');
+  playback.title = label;
+  playback.setAttribute('aria-label', label);
+  playback.innerHTML = icon(on ? 'pause' : ended ? 'refresh' : 'play');
 }
 
 function setPlaying(on) {
   clearTimeout(timer);
   if (playing && !on) remaining = Math.max(0,deadline - performance.now());
   playing = on;
-  const ended = remaining === 0 && current === tour.length - 1;
-  const label = on ? '暂停导览' : ended ? '重新播放' : '播放导览';
-  playback.title = label;
-  playback.setAttribute('aria-label', label);
-  playback.innerHTML = icon(on ? 'pause' : ended ? 'refresh' : 'play');
+  syncPlaybackLabel(on);
   if (!on) return;
   deadline = performance.now() + remaining;
   timer = setTimeout(() => {
@@ -148,34 +211,62 @@ function setPlaying(on) {
   }, remaining);
 }
 
+function syncActualButton(actual) {
+  const btn = $('#actual');
+  btn.setAttribute('aria-pressed', String(actual));
+  btn.title = i18n.t(actual ? 'viewerFitTitle' : 'viewerActualTitle');
+  btn.innerHTML = icon(actual ? 'minimize' : 'expand') + '<span>' + i18n.t(actual ? 'viewerFit' : 'viewerActual') + '</span>';
+}
+
 function actualSize(actual, x = 0, y = 0) {
   photo.classList.toggle('actual', actual);
-  $('#actual').setAttribute('aria-pressed', String(actual));
-  $('#actual').title = actual ? '适应窗口' : '原始尺寸';
-  $('#actual').innerHTML = icon(actual ? 'minimize' : 'expand') + (actual ? '适应窗口' : '查看原图');
+  syncActualButton(actual);
   photo.scrollTo(x * full.clientWidth - photo.clientWidth / 2, y * full.clientHeight - photo.clientHeight / 2);
   if (actual) setPlaying(false);
 }
-function showSlide(index) {
+
+function syncTimelineLabels() {
+  [...timeline.children].forEach((button, i) => {
+    const title = i18n.t(tour[i].titleKey);
+    button.setAttribute('aria-label', title);
+    button.title = title;
+  });
+}
+
+function showSlide(index, animate = true) {
   current = (index + tour.length) % tour.length;
   const scene = tour[current];
-  displayImage(full, scene);
-  photo.scrollTo(0,0);
-  $('#viewer-title').textContent = scene.title;
-  $('#viewer-caption').textContent = scene.caption;
+  displayImage(full, scene, animate);
+  if (animate) photo.scrollTo(0,0);
+  $('#viewer-title').textContent = i18n.t(scene.titleKey);
+  $('#viewer-caption').textContent = i18n.t(scene.captionKey);
   [...timeline.children].forEach((button,i) => {
     if (i === current) button.setAttribute('aria-current','step');
     else button.removeAttribute('aria-current');
   });
-  remaining = stepTime;
-  setPlaying(playing);
+  if (animate) {
+    remaining = stepTime;
+    setPlaying(playing);
+  }
 }
 tour.forEach((scene,i) => {
   const button = document.createElement('button');
-  button.setAttribute('aria-label',scene.title);
-  button.title = scene.title;
   button.onclick = () => showSlide(i);
   timeline.append(button);
+});
+syncTimelineLabels();
+syncActualButton(false);
+syncPlaybackLabel(false);
+window.addEventListener('qingzhu:langchange', () => {
+  syncTimelineLabels();
+  syncActualButton(photo.classList.contains('actual'));
+  syncPlaybackLabel(playing);
+  if (viewer.open || $('#viewer-title').textContent) {
+    const scene = tour[current];
+    full.alt = i18n.t('viewerAlt', { title: i18n.t(scene.titleKey) });
+    $('#viewer-title').textContent = i18n.t(scene.titleKey);
+    $('#viewer-caption').textContent = i18n.t(scene.captionKey);
+  }
 });
 playback.onclick = () => {
   if (playing) return setPlaying(false);
@@ -222,7 +313,7 @@ viewer.onkeydown = event => {
     lens.hidden = true;
   };
   preview.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'mouse' || reduced.matches || !image.complete || innerWidth < 900) return clearLens();
+    if (event.pointerType !== 'mouse' || reduced.matches || !image.complete || !image.naturalWidth || innerWidth < 900) return clearLens();
     pointerScrollY = window.scrollY;
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
@@ -244,6 +335,7 @@ viewer.onkeydown = event => {
   window.addEventListener('scroll', () => {
     if (window.scrollY !== pointerScrollY) clearLens();
   }, {passive:true});
+  window.addEventListener('resize', clearLens);
 }
 function enableViewerSwipe() {
   let start;

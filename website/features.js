@@ -3,6 +3,7 @@
 // 取自同一周的虚构日程，只维护这些片段的页面状态。
 (() => {
   const find = selector => document.querySelector(selector);
+  const i18n = window.QingzhuI18n;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const two = value => String(value).padStart(2, '0');
   const task = find('#move-event');
@@ -39,7 +40,7 @@
   document.addEventListener('scrollend', chooseScene);
 
   // 每一步等待指针动画完成或停留指定时长，离开时取消当前步骤。
-  function autoplay(root, name, script, reset) {
+  function autoplay(root, nameKey, script, reset) {
     root.append(find('#demo-tools').content.cloneNode(true));
     const arrow = root.querySelector('.demo-cursor');
     const control = root.querySelector('.demo-toggle');
@@ -129,13 +130,17 @@
       sequence = loop();
       advance();
     }
-    function setEnabled(value) {
-      enabled = value;
-      control.title = (enabled ? '停止' : '播放') + name + '演示';
+    function syncControlLabel() {
+      control.title = i18n.t(enabled ? 'demoStop' : 'demoPlay', { name: i18n.t(nameKey) });
       control.setAttribute('aria-label', control.title);
       control.querySelector('use').setAttribute('href', enabled ? '#i-pause' : '#i-play');
+    }
+    function setEnabled(value) {
+      enabled = value;
+      syncControlLabel();
       sync();
     }
+    window.addEventListener('qingzhu:langchange', syncControlLabel);
     // 不向网页派发模拟点击。真实的按下或键盘聚焦直接接管当前状态。
     function takeOver(event) {
       const button = event.target.closest('button');
@@ -169,7 +174,6 @@
 
   function setupWeek() {
     const grid = find('#week-grid');
-    const days = ['周二', '周三', '周四'];
     // 从 13:00 起每刻钟一格。只展示三个下午，给已有任务留出时间。
     const openings = [
       { min: 0, max: 2, suggested: 0 },
@@ -184,15 +188,16 @@
     let suppressClick = false;
 
     function render(col, quarter, commit, announce = true) {
+      const days = i18n.t('weekDays');
       const time = clock(quarter) + ' – ' + clock(quarter + 6);
-      const description = '整理访谈笔记，' + days[col] + ' ' + time;
+      const description = i18n.t('weekMoveAria', { day: days[col], time });
       task.style.setProperty('--day', col);
       task.style.setProperty('--slot', quarter);
       task.querySelector('time').textContent = time;
       task.setAttribute('aria-label', description);
       if (commit) {
         if (announce && (day !== col || start !== quarter)) {
-          find('#week-feedback').textContent = '任务已移动，' + description;
+          find('#week-feedback').textContent = i18n.t('weekMovedFeedback', { description });
         }
         day = col;
         start = quarter;
@@ -204,9 +209,10 @@
       render(next, clamp(quarter, min, max), commit);
     }
     render(day, start, true);
+    window.addEventListener('qingzhu:langchange', () => render(day, start, false, false));
 
     function nextGap() {
-      const next = (day + 1) % days.length;
+      const next = (day + 1) % openings.length;
       move(next, openings[next].suggested);
     }
     task.onclick = event => {
@@ -284,7 +290,7 @@
       yield 260;
       yield cursor.withdraw(col === 2 ? -48 : 50, 36);
     }
-    autoplay(find('#week'), '周历', function* (cursor) {
+    autoplay(find('#week'), 'demoNameWeek', function* (cursor) {
       yield* dragTo(cursor, 2, openings[2].suggested);
       yield 1300;
       yield* dragTo(cursor, 1, openings[1].suggested);
@@ -295,19 +301,26 @@
     const cards = [...document.querySelectorAll('.board-card')];
     const pending = find('#pending-tasks');
     const done = find('#done-tasks');
+    function syncCardText(card, completed) {
+      const button = card.querySelector('button');
+      button.title = i18n.t(completed ? 'markUndone' : 'markDone');
+      button.setAttribute('aria-label', button.title);
+      card.querySelector('small').textContent = i18n.t(completed ? 'laneDone' : 'lanePending');
+    }
     function changeColumn(card, button, manual = true, animate = true) {
       const before = cards.map(item => item.getBoundingClientRect());
       const completed = card.parentElement === pending;
       const column = completed ? done : pending;
       column.prepend(card);
-      button.title = completed ? '标记为未完成' : '标记为完成';
-      button.setAttribute('aria-label', button.title);
-      const status = completed ? '已完成' : '待办';
-      card.querySelector('small').textContent = status;
+      syncCardText(card, completed);
+      const status = i18n.t(completed ? 'laneDone' : 'lanePending');
       find('#pending-count').textContent = pending.childElementCount;
       find('#done-count').textContent = done.childElementCount;
       if (manual) {
-        find('#board-feedback').textContent = card.querySelector('b').textContent + '已移入' + status;
+        find('#board-feedback').textContent = i18n.t('boardMovedFeedback', {
+          title: card.querySelector('b').textContent,
+          status,
+        });
         button.focus({preventScroll:true});
       }
       if (card.id === 'notes-task') task.classList.toggle('finished', completed);
@@ -327,11 +340,15 @@
     }
     for (const card of cards) {
       const button = card.querySelector('button');
+      syncCardText(card, card.parentElement === done);
       button.onclick = () => changeColumn(card, button);
     }
+    window.addEventListener('qingzhu:langchange', () => {
+      for (const card of cards) syncCardText(card, card.parentElement === done);
+    });
     const notes = find('#notes-task');
     const mark = notes.querySelector('button');
-    autoplay(find('.board'), '任务看板', function* (cursor) {
+    autoplay(find('.board'), 'demoNameBoard', function* (cursor) {
       yield* cursor.click(mark, () => changeColumn(notes, mark, false));
       yield cursor.withdraw(-42, 55);
       yield 1600;
@@ -370,15 +387,15 @@
       timer.textContent = two(Math.floor(seconds / 60)) + ':' + two(seconds % 60);
       ring.style.strokeDashoffset = 1 - left / total;
       const eta = new Date(now + left);
-      const prefix = end !== null ? '专注中 · ' : started ? '已暂停 · ' : '';
-      const text = left === 0 ? '本轮已完成'
-        : prefix + '预计 ' + two(eta.getHours()) + ':' + two(eta.getMinutes()) + ' 完成本轮';
+      const etaTime = two(eta.getHours()) + ':' + two(eta.getMinutes());
+      const statusKey = end !== null ? 'focusEtaRunning' : started ? 'focusEtaPaused' : 'focusEtaIdle';
+      const text = left === 0 ? i18n.t('focusDone') : i18n.t(statusKey, { time: etaTime });
       if (status.textContent !== text) status.textContent = text;
       if (left) tick = setTimeout(paint, end === null ? 60000 - ((now + left) % 60000) : left % 1000 || 1000);
     }
     function updateControls() {
       const running = end !== null;
-      const label = running ? '暂停' : !left ? '再来一轮' : started ? '继续' : '开始专注';
+      const label = i18n.t(running ? 'focusPause' : !left ? 'focusAgain' : started ? 'focusResume' : 'focusStart');
       toggle.querySelector('use').setAttribute('href', running ? '#i-pause' : '#i-play');
       toggle.querySelector('span').textContent = label;
       reset.hidden = !started;
@@ -408,7 +425,7 @@
       resetTimer();
       toggle.focus({preventScroll:true});
     };
-    autoplay(find('.pomodoro'), '专注时钟', function* (cursor) {
+    autoplay(find('.pomodoro'), 'demoNameFocus', function* (cursor) {
       yield* cursor.click(toggle, toggleTimer);
       yield cursor.withdraw(70, -38);
       yield 1660;
@@ -422,21 +439,37 @@
       yield cursor.withdraw(44, -40);
     }, resetTimer);
     document.addEventListener('visibilitychange', paint);
+    window.addEventListener('qingzhu:langchange', () => {
+      updateControls();
+      paint();
+    });
+    updateControls();
     paint();
   }
 
   function setupExport() {
     const options = [...document.querySelectorAll('[data-summary]')];
     const posters = [...document.querySelectorAll('#paper img')];
+    const titleEl = find('#export-title');
+    function renderTitle(period) {
+      titleEl.innerHTML = i18n.t('exportTitleDaily');
+      titleEl.querySelector('span').textContent = i18n.t(period === 'weekly' ? 'exportPeriodWeekly' : 'exportPeriodDaily');
+    }
     function show(button) {
       if (button.getAttribute('aria-pressed') === 'true') return;
       const period = button.dataset.summary;
-      find('#export-title span').textContent = period === 'weekly' ? '一周' : '一天';
+      renderTitle(period);
       for (const option of options) option.setAttribute('aria-pressed', String(button === option));
       for (const poster of posters) poster.hidden = poster.id !== 'summary-' + period;
     }
     for (const button of options) button.onclick = () => show(button);
-    autoplay(find('.summary-switch'), '总结长图', function* (cursor) {
+    const activeOption = options.find(button => button.getAttribute('aria-pressed') === 'true') || options[0];
+    renderTitle(activeOption.dataset.summary);
+    window.addEventListener('qingzhu:langchange', () => {
+      const currentOption = options.find(button => button.getAttribute('aria-pressed') === 'true') || options[0];
+      renderTitle(currentOption.dataset.summary);
+    });
+    autoplay(find('.summary-switch'), 'demoNameExport', function* (cursor) {
       // 保留离开开关时选择的图片，向下看页脚时不再切换。
       const current = options.find(button => button.getAttribute('aria-pressed') === 'true');
       const next = options.find(button => button !== current);

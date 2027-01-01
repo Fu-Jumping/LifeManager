@@ -2,13 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>青竹 Qingzhu · 让每一天，清晰有序</title>
-  <meta name="description" content="在青竹桌面应用里安排任务、保持专注、写下日记，回顾每周的进步。体验 AI 助手，用一张长图分享总结。">
+  <meta name="description" content="在青竹桌面应用里规划任务、专注当下、写下日记，并通过 AI 助手整理安排，用一张长图回顾每天与每周的成长。">
   <link rel="icon" type="image/webp" href="assets/qingzhu.webp">
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="features.css">
   <link rel="stylesheet" href="assistant.css">
+  <script defer src="i18n.js"></script>
   <script defer src="assistant.js"></script>
   <script defer src="site.js"></script>
   <script defer src="features.js"></script>
@@ -17,6 +18,7 @@
   <a class="skip" href="#main">跳至正文</a>
   <!-- 内嵌仓库 FigmaIcon 的子集，直接从本地文件打开时也能显示。 -->
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true" width="0" height="0">
+    <symbol id="i-download" viewBox="0 0 96 96"><path d="M47.9998 12C49.6565 12.0001 50.9998 13.3432 50.9998 15V61.7578L66.8787 45.8789C68.0503 44.7074 69.9493 44.7074 71.1209 45.8789C72.2923 47.0504 72.2923 48.9496 71.1209 50.1211L50.1209 71.1211C48.9493 72.2926 47.0503 72.2926 45.8787 71.1211L24.8787 50.1211C23.7071 48.9495 23.7071 47.0505 24.8787 45.8789C26.0503 44.7074 27.9493 44.7074 29.1209 45.8789L44.9998 61.7578V15C44.9998 13.3431 46.3429 12 47.9998 12Z" fill="currentColor"/> <path d="M81 60C82.6569 60 84 61.3431 84 63V65.7002C84 68.5879 84.0027 70.9644 83.8203 72.8828C83.6337 74.8459 83.2319 76.6369 82.2314 78.2695C81.242 79.8842 79.8842 81.242 78.2695 82.2314C76.6369 83.2319 74.8459 83.6337 72.8828 83.8203C70.9644 84.0027 68.5879 84 65.7002 84H30.2998C27.4121 84 25.0356 84.0027 23.1172 83.8203C21.1541 83.6337 19.3631 83.2319 17.7305 82.2314C16.1158 81.242 14.758 79.8842 13.7686 78.2695C12.7681 76.6369 12.3663 74.8459 12.1797 72.8828C11.9973 70.9644 12 68.5879 12 65.7002V63C12 61.3431 13.3431 60 15 60C16.6569 60 18 61.3431 18 63V65.7002C18 68.7043 18.0032 70.7468 18.1523 72.3154C18.2972 73.839 18.5582 74.6033 18.8838 75.1348C19.3785 75.9421 20.0579 76.6215 20.8652 77.1162C21.3967 77.4418 22.161 77.7028 23.6846 77.8477C25.2532 77.9968 27.2957 78 30.2998 78H65.7002C68.7043 78 70.7468 77.9968 72.3154 77.8477C73.839 77.7028 74.6033 77.4418 75.1348 77.1162C75.9421 76.6215 76.6215 75.9421 77.1162 75.1348C77.4418 74.6033 77.7028 73.839 77.8477 72.3154C77.9968 70.7468 78 68.7043 78 65.7002V63C78 61.3431 79.3431 60 81 60Z" fill="currentColor"/></symbol>
     <symbol id="i-arrow-right" viewBox="0 0 96 96"><path d="M54.8789 18.8791C56.0505 17.7076 57.9495 17.7076 59.1211 18.8791L86.1211 45.8791C87.2925 47.0507 87.2926 48.9498 86.1211 50.1213L59.1211 77.1213C57.9496 78.2927 56.0504 78.2927 54.8789 77.1213C53.7074 75.9498 53.7074 74.0507 54.8789 72.8791L76.7578 51.0002H12C10.3432 51.0002 9.00012 49.657 9 48.0002C9 46.3434 10.3431 45.0002 12 45.0002H76.7578L54.8789 23.1213C53.7074 21.9498 53.7074 20.0507 54.8789 18.8791Z" fill="currentColor"/></symbol>
     <symbol id="i-play" viewBox="0 0 96 96"><path d="M22 74.0674L22 21.9326C22 18.9727 22 17.4928 22.6686 16.6672C23.1351 16.091 23.7985 15.708 24.5307 15.5921C25.58 15.4259 26.8617 16.1659 29.425 17.6458L74.575 43.7132C77.1384 45.1931 78.42 45.9331 78.8007 46.9249C79.0664 47.617 79.0664 48.383 78.8007 49.0751C78.42 50.0669 77.1384 50.8069 74.575 52.2868L29.425 78.3542C26.8616 79.8341 25.58 80.5741 24.5307 80.4079C23.7985 80.292 23.1351 79.909 22.6686 79.3328C22 78.5072 22 77.0273 22 74.0674Z" stroke-width="6" stroke="currentColor"/></symbol>
     <symbol id="i-check-square" viewBox="0 0 96 96"><rect x="18" y="18" width="60" height="60" rx="12" stroke="currentColor" stroke-width="6" fill="none"/><path d="M33 49L44 60L64 37" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
@@ -42,6 +44,7 @@
     <symbol id="i-leaf" viewBox="0 0 96 96"><path d="M76 20C50 20 22 34 22 62C22 70 28 76 36 76C64 76 76 48 76 20Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M20 76C32 64 46 50 62 36" stroke="currentColor" stroke-width="6" stroke-linecap="round"/></symbol>
     <symbol id="i-clipboard" viewBox="0 0 96 96"><path d="M65 16.0244C65.5881 16.0397 66.1334 16.0632 66.6338 16.1074C67.9178 16.2209 69.1912 16.4719 70.3975 17.1475C71.8456 17.9585 73.0415 19.1544 73.8525 20.6025C74.5281 21.8088 74.7791 23.0822 74.8926 24.3662C75.0026 25.6106 75 27.1325 75 28.9004V71.0996C75 72.8675 75.0026 74.3894 74.8926 75.6338C74.7791 76.9178 74.5281 78.1912 73.8525 79.3975C73.0415 80.8456 71.8456 82.0415 70.3975 82.8525C69.1912 83.5281 67.9178 83.7791 66.6338 83.8926C65.3894 84.0026 63.8675 84 62.0996 84H33.9004C32.1325 84 30.6106 84.0026 29.3662 83.8926C28.0822 83.7791 26.8088 83.5281 25.6025 82.8525C24.1544 82.0415 22.9585 80.8456 22.1475 79.3975C21.4719 78.1912 21.2209 76.9178 21.1074 75.6338C20.9974 74.3894 21 72.8675 21 71.0996V28.9004C21 27.1325 20.9974 25.6106 21.1074 24.3662C21.2209 23.0822 21.4719 21.8088 22.1475 20.6025C22.9585 19.1544 24.1544 17.9585 25.6025 17.1475C26.8088 16.4719 28.0822 16.2209 29.3662 16.1074C29.8666 16.0632 30.4119 16.0397 31 16.0244V22.0264C30.5836 22.0388 30.2206 22.0552 29.8945 22.084C29.0152 22.1617 28.6939 22.2934 28.5342 22.3828C28.0515 22.6531 27.6531 23.0515 27.3828 23.5342C27.2934 23.6939 27.1617 24.0152 27.084 24.8945C27.0028 25.8134 27 27.025 27 28.9004V71.0996C27 72.975 27.0028 74.1866 27.084 75.1055C27.1617 75.9848 27.2934 76.3061 27.3828 76.4658C27.6531 76.9485 28.0515 77.3469 28.5342 77.6172C28.6939 77.7066 29.0152 77.8383 29.8945 77.916C30.8134 77.9972 32.025 78 33.9004 78H62.0996C63.975 78 65.1866 77.9972 66.1055 77.916C66.9848 77.8383 67.3061 77.7066 67.4658 77.6172C67.9485 77.3469 68.3469 76.9485 68.6172 76.4658C68.7066 76.3061 68.8383 75.9848 68.916 75.1055C68.9972 74.1866 69 72.975 69 71.0996V28.9004C69 27.025 68.9972 25.8134 68.916 24.8945C68.8383 24.0152 68.7066 23.6939 68.6172 23.5342C68.3469 23.0515 67.9485 22.6531 67.4658 22.3828C67.3061 22.2934 66.9848 22.1617 66.1055 22.084C65.7794 22.0552 65.4164 22.0388 65 22.0264V16.0244Z" fill="currentColor"/> <path d="M48 7.5C52.1421 7.5 55.5 10.8579 55.5 15C55.5 15.3392 55.4753 15.6728 55.4316 16H57.7002C58.9147 16 59.5222 15.9999 59.9775 16.2549C60.2992 16.4351 60.5649 16.7008 60.7451 17.0225C61.0001 17.4778 61 18.0853 61 19.2998V20.7002C61 21.9147 61.0001 22.5222 60.7451 22.9775C60.5649 23.2992 60.2992 23.5649 59.9775 23.7451C59.5222 24.0001 58.9147 24 57.7002 24H38.2998C37.0854 24 36.4778 24.0001 36.0225 23.7451C35.7008 23.5649 35.4351 23.2992 35.2549 22.9775C34.9999 22.5222 35 21.9147 35 20.7002V19.2998C35 18.0853 34.9999 17.4778 35.2549 17.0225C35.4351 16.7008 35.7008 16.4351 36.0225 16.2549C36.4778 15.9999 37.0854 16 38.2998 16H40.5684C40.5248 15.6728 40.5 15.3392 40.5 15C40.5 10.8579 43.8579 7.5 48 7.5ZM48 12.5C46.6193 12.5 45.5 13.6193 45.5 15C45.5 16.3807 46.6193 17.5 48 17.5C49.3807 17.5 50.5 16.3807 50.5 15C50.5 13.6193 49.3807 12.5 48 12.5Z" fill-rule="evenodd" clip-rule="evenodd" fill="currentColor"/></symbol>
     <symbol id="i-file-image" viewBox="0 0 96 96"><path d="M73.5502 31.5502L55.4498 13.4498C54.8876 12.8876 54.6065 12.6065 54.2743 12.4118C54.0368 12.2726 53.7812 12.1667 53.5148 12.0972C53.1423 12 52.7448 12 51.9496 12H35.85C30.3843 12 27.6515 12 25.6024 13.1475C24.1542 13.9585 22.9585 15.1542 22.1475 16.6024C21 18.6515 21 21.3843 21 26.85V69.15C21 74.6157 21 77.3485 22.1475 79.3976C22.9585 80.8458 24.1542 82.0415 25.6024 82.8525C27.6515 84 30.3843 84 35.85 84H60.15C65.6157 84 68.3485 84 70.3976 82.8525C71.8458 82.0415 73.0415 80.8458 73.8525 79.3976C75 77.3485 75 74.6157 75 69.15V35.0504C75 34.2552 75 33.8577 74.9028 33.4852C74.8333 33.2188 74.7274 32.9632 74.5882 32.7257C74.3935 32.3935 74.1124 32.1124 73.5502 31.5502Z" stroke-width="6" stroke-linejoin="round" stroke="currentColor"/> <path d="M54 12V23.1C54 26.7438 54 28.5657 54.765 29.9317C55.3057 30.8972 56.1028 31.6943 57.0683 32.235C58.4343 33 60.2562 33 63.9 33H75" stroke-width="6" stroke-linejoin="round" stroke="currentColor"/> <path d="M73.3359 70.4962C74.7145 71.4152 76.5771 71.0427 77.4962 69.6641C78.4152 68.2855 78.0427 66.4229 76.6641 65.5038L75 68L73.3359 70.4962ZM55.8005 57.1517L55.3067 54.1926L55.8005 57.1517ZM58.1284 57.2214L58.7985 54.2972L58.1284 57.2214ZM21 77L22.5116 79.5913L53.1737 61.7051L51.662 59.1138L50.1504 56.5225L19.4884 74.4087L21 77ZM62.1419 59.4279L60.4778 61.9241L73.3359 70.4962L75 68L76.6641 65.5038L63.806 56.9318L62.1419 59.4279ZM51.662 59.1138L53.1737 61.7051C55.4159 60.3972 55.8813 60.1797 56.2943 60.1108L55.8005 57.1517L55.3067 54.1926C53.5492 54.4859 51.9791 55.4557 50.1504 56.5225L51.662 59.1138ZM62.1419 59.4279L63.806 56.9318C62.0444 55.7574 60.5353 54.6953 58.7985 54.2972L58.1284 57.2214L57.4582 60.1456C57.8663 60.2392 58.3179 60.4842 60.4778 61.9241L62.1419 59.4279ZM55.8005 57.1517L56.2943 60.1108C56.6808 60.0462 57.0763 60.0581 57.4582 60.1456L58.1284 57.2214L58.7985 54.2972C57.6526 54.0346 56.4663 53.9991 55.3067 54.1926L55.8005 57.1517Z" fill="currentColor"/> <circle cx="38" cy="48" r="5.5" stroke-width="5" stroke="currentColor"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.9" fill="none"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></symbol>
   </svg>
   <template id="demo-tools">
     <span class="demo-cursor" aria-hidden="true">
@@ -53,7 +56,7 @@
   </template>
   <header class="mast">
     <div class="nav-wrap">
-      <a class="brand" href="#top"><img width="36" height="36" alt="" src="assets/qingzhu.webp">青竹</a>
+      <a class="brand" href="#top"><img width="36" height="36" alt="" src="assets/qingzhu.webp"><span class="brand-name">青竹</span></a>
       <nav id="links" aria-label="网站导航">
         <a href="#top" aria-current="location">产品概览</a>
         <a href="#assistant">AI 助手</a>
@@ -62,8 +65,11 @@
         <a href="#faq">常见问题</a>
       </nav>
       <div class="utilities">
+        <button id="lang-toggle" class="lang-switch" type="button" aria-label="Switch to English" title="切换到英文 / Switch to English" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span class="lang-label">EN</span>
+        </button>
         <a class="github" aria-label="青竹的 GitHub 仓库" title="GitHub 仓库" href="https://github.com/Fu-Jumping/LifeManager" target="_blank" rel="noopener noreferrer">
-          <svg viewBox="0 0 24 24" aria-hidden="true" width="22" height="22" fill="currentColor"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.8-.25.8-.55v-2.04c-3.25.71-3.93-1.37-3.93-1.37-.53-1.35-1.3-1.71-1.3-1.71-1.06-.73.08-.71.08-.71 1.18.08 1.8 1.2 1.8 1.2 1.04 1.8 2.74 1.28 3.4.98.1-.76.4-1.28.74-1.57-2.59-.29-5.32-1.3-5.32-5.76 0-1.28.46-2.32 1.2-3.14-.12-.29-.52-1.48.12-3.09 0 0 .98-.31 3.2 1.2a11 11 0 0 1 5.85 0c2.22-1.51 3.2-1.2 3.2-1.2.64 1.61.24 2.8.12 3.09.75.82 1.2 1.86 1.2 3.14 0 4.48-2.73 5.46-5.34 5.75.42.36.79 1.08.79 2.18v3.05c0 .3.21.67.81.55A11.6 11.6 0 0 0 12 .7Z"/></svg><span>GitHub</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="20" height="20" fill="currentColor"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.8-.25.8-.55v-2.04c-3.25.71-3.93-1.37-3.93-1.37-.53-1.35-1.3-1.71-1.3-1.71-1.06-.73.08-.71.08-.71 1.18.08 1.8 1.2 1.8 1.2 1.04 1.8 2.74 1.28 3.4.98.1-.76.4-1.28.74-1.57-2.59-.29-5.32-1.3-5.32-5.76 0-1.28.46-2.32 1.2-3.14-.12-.29-.52-1.48.12-3.09 0 0 .98-.31 3.2 1.2a11 11 0 0 1 5.85 0c2.22-1.51 3.2-1.2 3.2-1.2.64 1.61.24 2.8.12 3.09.75.82 1.2 1.86 1.2 3.14 0 4.48-2.73 5.46-5.34 5.75.42.36.79 1.08.79 2.18v3.05c0 .3.21.67.81.55A11.6 11.6 0 0 0 12 .7Z"/></svg><span class="github-label">GitHub</span>
         </a>
 
         <button id="menu-toggle" class="icon-btn" aria-expanded="false" aria-controls="links" aria-label="导航菜单"><span></span></button>
@@ -75,20 +81,31 @@
       <div class="ribbons" aria-hidden="true"><canvas id="silk"></canvas></div>
       <div class="intro">
         <h1 id="slogan">让每一天，<span>清晰有序</span></h1>
-        <p><span>用青竹规划任务、专注当下，</span><span>记录每一天的成长。</span></p>
-        <div class="actions">
-          <a id="try" class="btn green" href="#assistant"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>体验 AI 助手</a>
-          <button class="btn light" id="watch" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg> 播放导览</button>
+        <p><span>规划任务、保持专注、记录日常，</span><span>让每一天的成长清晰可见。</span></p>
+        <!-- 发布时逐项填入已核实的 HTTPS 安装包直链，未开放的平台留空。 -->
+        <div id="downloads" class="actions" role="group" aria-label="下载青竹"
+             data-windows="https://qingzhuapp.cn/download/Qingzhu-Setup-1.0.0.exe" data-mac-arm64="" data-mac-x64="" data-android="">
+          <a id="download-windows" class="btn green" role="link" aria-disabled="true" aria-describedby="download-status">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M1 1h8.25v8.25H1zm9.75 0H19v8.25h-8.25zM1 10.75h8.25V19H1zm9.75 0H19V19h-8.25z"/></svg><span class="btn-label">下载 Windows 版</span>
+          </a>
+          <button id="download-mac" class="btn light" type="button" aria-haspopup="dialog" aria-controls="mac-downloads" aria-describedby="download-status" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.8.8c.1 1.4-.4 2.7-1.3 3.8-.9 1-2.2 1.7-3.6 1.6-.1-1.3.5-2.7 1.4-3.6A5.7 5.7 0 0 1 16.8.8ZM20.7 8.4a5.2 5.2 0 0 0-2.5 4.4c0 2.1 1.2 3.8 3 4.6-.4 1.2-1 2.3-1.7 3.4-1 1.4-2 2.6-3.4 2.6s-1.9-.9-3.9-.9-2.6.9-3.9.9c-1.4 0-2.5-1.3-3.5-2.7-2-3-3.6-8.3-1.5-11.9a5.8 5.8 0 0 1 5-3c1.5 0 2.9 1 3.8 1s2.6-1.1 4.3-1.1c1.8.1 3.3.9 4.3 2.7Z"/></svg><span class="btn-label">下载 macOS 版</span>
+          </button>
+          <a id="download-android" class="btn light" role="link" aria-disabled="true" aria-describedby="download-status">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l2.4 4m9.6-4-2.4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path fill="currentColor" fill-rule="evenodd" d="M.5 18a11.5 11.5 0 0 1 23 0ZM7 14a1.2 1.2 0 1 0 0-2.4A1.2 1.2 0 0 0 7 14Zm10 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z"/></svg><span class="btn-label">下载 Android 版</span>
+          </a>
         </div>
+        <small id="download-status">暂未开放下载</small>
       </div>
       <div class="stage" id="demo">
         <div class="bezel">
           <div id="hero-zoom" class="preview">
-            <img id="hero-shot" src="assets/daily.webp" width="1600" height="1000" alt="青竹桌面端每日总结，展示当天的记录、目标计划、习惯和专注" fetchpriority="high" draggable="false">
+            <img id="hero-shot" src="assets/hero.webp" width="2880" height="1800" alt="青竹桌面端每日总结，展示当天的记录、目标计划、习惯和专注" fetchpriority="high" draggable="false">
             <i class="lens" aria-hidden="true" hidden></i>
           </div>
         </div>
       </div>
+      <button class="btn light small" id="watch" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span class="btn-label">播放导览</span></button>
     </section>
 
     <section id="assistant" tabindex="-1" aria-labelledby="ai-title">
@@ -108,17 +125,17 @@
                 <path fill="url(#leaf-light-reflect)" d="M40 7C42 48 42 48 81 46C60 52 48 61 43 84C44 54 39 48 4 47C26 41 37 35 40 7Z"/>
                 <path fill="url(#leaf-light)" d="M74 4Q75 0 76 4Q78 14 88 16Q92 17 88 18Q78 20 76 30Q75 34 74 30Q72 20 62 18Q58 17 62 16Q72 14 74 4Z"/>
               </svg><span>青竹 AI 助手</span></h2>
-          <p class="ai-lede"><span>用一句话改计划、查专注时长，</span><span>或从日记里找回思路。</span></p>
+          <p class="ai-lede"><span>一句话调整计划、查看专注时长，</span><span>或从日记里快速找回思路。</span></p>
           <ol class="topics" aria-label="对话进度">
-            <li data-topic="plan" aria-current="step"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>改计划</li>
-            <li data-topic="focus"><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>查专注</li>
-            <li data-topic="journal"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>读日记</li>
+            <li data-topic="plan" aria-current="step"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><span>改计划</span></li>
+            <li data-topic="focus"><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg><span>查专注</span></li>
+            <li data-topic="journal"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>读日记</span></li>
           </ol>
           <div class="conversation" aria-label="青竹 AI 模拟对话" role="group">
             <div class="dialogue" id="ai-plan">
               <p class="ask"><span>把校对报告和慢跑挪到明天，</span><span>避开已有安排。</span></p>
               <div class="reply">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>青竹 AI<span>模拟对话</span></h3>
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span class="ai-name">青竹 AI</span><span class="ai-badge">模拟对话</span></h3>
                 <p id="ai-status" role="status">明天 16:30 结束年度回顾。之后先校对，再去慢跑，可以吗？</p>
                 <div class="schedule">
                   <div><strong>校对调研报告</strong><span>今天 15:30</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg><b>明天 16:30 – 17:30</b></div>
@@ -126,39 +143,39 @@
                 </div>
                 <div class="choices">
                   <button class="btn light small" id="reject">取消操作</button>
-                  <button class="btn green small" id="approve"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>确认执行</button>
-                  <button class="btn light small" id="undo" hidden><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg>撤销</button>
-                  <button class="btn light small" id="retry" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>重新演示</button>
+                  <button class="btn green small" id="approve"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span class="btn-label">确认执行</span></button>
+                  <button class="btn light small" id="undo" hidden><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span class="btn-label">撤销</span></button>
+                  <button class="btn light small" id="retry" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span class="btn-label">重新演示</span></button>
                 </div>
               </div>
             </div>
             <div class="dialogue" id="ai-focus">
               <p class="ask">这周我专注了多久？今天呢？</p>
               <div class="reply">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>青竹 AI<span>模拟对话</span></h3>
-                <p>这周专注了 <strong>1 小时 35 分钟</strong>。今天的 <span>50 分钟</span>都用来梳理课程重点了。</p>
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span class="ai-name">青竹 AI</span><span class="ai-badge">模拟对话</span></h3>
+                <p>这周累计专注 <strong>1 小时 35 分钟</strong>，今天的 <span>50 分钟</span>都用在梳理课程重点上。</p>
                 <div class="focus-bars">
-                  <div>周二<i style="--value:75%"></i><strong>45 分钟</strong></div>
-                  <div>周三<i style="--value:83.333%"></i><strong>50 分钟</strong></div>
+                  <div><span class="bar-day">周二</span><i style="--value:75%"></i><strong>45 分钟</strong></div>
+                  <div><span class="bar-day">周三</span><i style="--value:83.333%"></i><strong>50 分钟</strong></div>
                 </div>
                 <details>
-                  <summary><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>查看两条专注记录</summary>
-                  <p>12 月 29 日　15:00 – 15:45　摄影社选片</p>
-                  <p>12 月 30 日　09:00 – 09:50　梳理课程重点</p>
+                  <summary><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg><span>查看两条专注记录</span></summary>
+                  <p class="focus-log"><span>12 月 29 日</span><span>15:00 – 15:45</span><span>摄影社选片</span></p>
+                  <p class="focus-log"><span>12 月 30 日</span><span>09:00 – 09:50</span><span>梳理课程重点</span></p>
                 </details>
               </div>
             </div>
             <div class="dialogue" id="ai-journal">
               <p class="ask">翻一下今天的日记，下午访谈要留意什么？</p>
               <div class="reply">
-                <h3><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>青竹 AI<span>模拟对话</span></h3>
+                <h3><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span class="ai-name">青竹 AI</span><span class="ai-badge">模拟对话</span></h3>
                 <p>你在日记里记了两件事，下午可以对照着看。</p>
                 <ol class="reading">
                   <li><strong>在哪里停顿？</strong>记下受访者犹豫的那一步。</li>
                   <li><strong>提示有用吗？</strong>对比界面的提示和他们实际做的动作。</li>
                 </ol>
                 <details>
-                  <summary><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>查看 12 月 30 日的日记原文</summary>
+                  <summary><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>查看 12 月 30 日的日记原文</span></summary>
                   <blockquote>下午的访谈笔记<br>· 标出大家操作时停顿的地方<br>· 把当时看到的提示和实际动作放在一起</blockquote>
                 </details>
               </div>
@@ -205,7 +222,7 @@
           </div>
           <div class="sample board" role="group" aria-label="任务看板交互示例">
             <div class="lane">
-              <h3><svg class="icon" aria-hidden="true"><use href="#i-clipboard"/></svg>待办<span id="pending-count">2</span></h3>
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-clipboard"/></svg><span class="lane-title">待办</span><span id="pending-count">2</span></h3>
               <div id="pending-tasks">
                 <div class="board-card work" id="notes-task" role="group" aria-label="整理访谈笔记">
                   <b>整理访谈<wbr>笔记</b>
@@ -220,7 +237,7 @@
               </div>
             </div>
             <div class="lane">
-              <h3><svg class="icon" aria-hidden="true"><use href="#i-check-circle-filled"/></svg>已完成<span id="done-count">1</span></h3>
+              <h3><svg class="icon" aria-hidden="true"><use href="#i-check-circle-filled"/></svg><span class="lane-title">已完成</span><span id="done-count">1</span></h3>
               <div id="done-tasks">
                 <div class="board-card life" id="walk-task" role="group" aria-label="晨间散步">
                   <b>晨间散步</b>
@@ -241,7 +258,7 @@
             <p>从阅读任务开始一轮番茄钟。中途有事，按下暂停，回来后接着读。</p>
           </div>
           <div class="sample pomodoro" role="group" aria-label="番茄钟交互示例">
-            <div class="focus-target"><svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg><span>第 1/4 轮</span>阅读《设计心理学》</div>
+            <div class="focus-target"><svg class="icon" aria-hidden="true"><use href="#i-leaf"/></svg><span class="focus-round">第 1/4 轮</span><span class="focus-book">阅读《设计心理学》</span></div>
             <div class="dial">
               <svg viewBox="0 0 304 304" aria-hidden="true">
                 <circle cx="152" cy="152" r="148"/>
@@ -290,10 +307,18 @@
     </section>
   </main>
   <footer><div class="section">
-    <a class="brand" href="#top"><img width="28" height="28" alt="" src="assets/qingzhu.webp">青竹</a>
+    <a class="brand" href="#top"><img width="28" height="28" alt="" src="assets/qingzhu.webp"><span class="brand-name">青竹</span></a>
     <a href="https://github.com/Fu-Jumping/LifeManager" target="_blank" rel="noopener noreferrer">GitHub <svg class="icon" aria-hidden="true"><use href="#i-external-link"/></svg></a>
-    <a href="#top">回到顶部 <svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
+    <a href="#top"><span class="footer-top-label">回到顶部</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow-up"/></svg></a>
   </div></footer>
+
+  <dialog id="mac-downloads" aria-labelledby="mac-title" aria-describedby="mac-help" closedby="any">
+    <form method="dialog"><button class="icon-btn" aria-label="关闭下载选择"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
+    <h1 id="mac-title">下载 macOS 版</h1>
+    <p id="mac-help">在苹果菜单的「关于本机」中查看芯片或处理器。</p>
+    <a id="mac-arm64" class="btn light" role="link" aria-disabled="true"><span class="chip-name">Apple 芯片</span><span class="chip-status">暂未开放</span><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a>
+    <a id="mac-x64" class="btn light" role="link" aria-disabled="true"><span class="chip-name">Intel 处理器</span><span class="chip-status">暂未开放</span><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a>
+  </dialog>
 
   <dialog id="viewer" aria-labelledby="viewer-title" closedby="any">
     <div class="viewer-tools">

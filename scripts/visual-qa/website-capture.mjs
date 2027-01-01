@@ -7,10 +7,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
 const summariesOnly = process.argv.includes('--summaries');
-assert.deepEqual(process.argv.slice(2), summariesOnly ? ['--summaries'] : [], '可用参数为 --summaries');
+const heroOnly = process.argv.includes('--hero');
+assert.deepEqual(process.argv.slice(2), summariesOnly ? ['--summaries'] : heroOnly ? ['--hero'] : [], '可用参数为 --summaries 或 --hero');
+const scale = heroOnly ? 2 : 1;
 const ANCHOR_DATE = '2026-12-30';
 const CAPTURE_TIME = ANCHOR_DATE + 'T10:15:00+08:00';
-const viewport = { width: 1600, height: 1000 };
+const viewport = heroOnly ? { width: 1440, height: 900 } : { width: 1600, height: 1000 };
 const output = path.resolve('website/assets');
 const week = ['2026-12-28', '2026-12-29', ANCHOR_DATE, '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'];
 const weekEndTime = week[6] + 'T20:30:00+08:00';
@@ -137,7 +139,7 @@ async function capture(page, name) {
   if (!text.includes('整理访谈笔记') || /测试|验收|加载失败|\uFFFD|undefined/.test(text)) {
     throw new Error('Unexpected content in ' + name);
   }
-  if (name === 'daily') {
+  if (name === 'daily' || name === 'hero') {
     for (const marker of ['小竹', '清晨的散步', '起身拉伸', '专心阅读', '今天绕湖多走了一圈']) {
       assert.ok(text.includes(marker), '每日总结缺少样例内容 ' + marker);
     }
@@ -151,8 +153,8 @@ async function capture(page, name) {
   const png = await handle.evaluate(async win => (await win.webContents.capturePage()).toPNG().toString('base64'));
   const image = Buffer.from(png, 'base64');
   const dimensions = [image.readUInt32BE(16), image.readUInt32BE(20)];
-  assert.deepEqual(dimensions, [viewport.width, viewport.height], '窗口应保持完整的截图尺寸');
-  const webp = execFileSync('magick', ['png:-', '-strip', '-define', 'webp:lossless=true', 'webp:-'], { input: image });
+  assert.deepEqual(dimensions, [viewport.width * scale, viewport.height * scale], '窗口应保持完整的截图尺寸');
+  const webp = execFileSync('magick', ['png:-', '-strip', '-define', 'webp:lossless=true', 'webp:-'], { input: image, maxBuffer: 8 * 1024 * 1024 });
   originals.set(name + '.webp', webp);
   console.log(name, webp.length);
 }
@@ -250,7 +252,7 @@ if (summariesOnly) {
   snapshot.settings.general.exportPath = exportDir;
 }
 const desktop = await electron.launch({
-  args: ['--force-device-scale-factor=1', path.resolve('.')], env,
+  args: ['--force-device-scale-factor=' + scale, ...(heroOnly ? ['--disable-lcd-text'] : []), path.resolve('.')], env,
 });
 try {
   const active = await desktop.evaluate(({ app }) => app.getPath('userData'));
@@ -300,6 +302,7 @@ async function captureScreens(page) {
   const sidebar = page.getByTestId('sidebar-collapse-toggle');
   if (await sidebar.getAttribute('aria-label') === '展开侧边栏') await sidebar.click();
   await page.getByTestId('sidebar-nav-7').getByText('周历面板').waitFor();
+  if (heroOnly) return capture(page, 'hero');
   await capture(page, 'daily');
   await sidebar.click();
   await page.getByTestId('sidebar-nav-7').click();

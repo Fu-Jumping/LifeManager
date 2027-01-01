@@ -84,7 +84,7 @@
   height: 59px; padding-inline: 17px; background: #fffefb; border-radius: 16px 16px 0 0;
   border-bottom: 1px solid var(--line); gap: 8px;
 }
-.lane h3 span {
+.lane h3 span:not(.lane-title) {
   display: inline-grid; place-items: center; min-width: 29px; height: 24px; margin-left: auto;
   background: white; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; font-weight: 500;
 }
@@ -98,7 +98,8 @@
 }
 .board-card.life { --tag: #8e5d2d }
 .board-card b { position: relative; display: block; padding: 4px 34px 0 12px; font-weight: 600; min-height: 43px; line-height: 1.4; word-break: keep-all }
-.board-card b::before { content: ""; position: absolute; inset: 3px auto 0 0; width: 3px; background: #579251; border-radius: 2px }
+:lang(en) .board-card b { word-break: normal; overflow-wrap: break-word; line-height: 1.32 }
+.board-card b::before { content: ""; position: absolute; inset: 5px auto auto 0; width: 3px; height: 1.25em; background: #579251; border-radius: 2px }
 .life b::before { background: #d99a48 }
 .board-card button {
   position: absolute; top: 9px; right: 9px; width: 35px; height: 35px; color: #51554a;
@@ -122,17 +123,18 @@
 .pomodoro { display: grid; justify-items: center; gap: 20px; font-variant-numeric: tabular-nums }
 .pomodoro::before { background: radial-gradient(closest-side,#bbd99394,#e1edc574 53%,transparent 90%) }
 .focus-target {
-  display: flex; align-items: center; gap: 9px; padding: 8px 14px;
-  background: var(--paper); border: 1px solid #dedcd3; color: var(--ink); font-size: 14px; font-weight: 600; border-radius: 10px;
+  display: flex; flex-wrap: wrap; justify-content: center; text-align: center;
+  align-items: center; gap: 4px 9px; padding: 8px 14px; max-width: 100%; line-height: 1.4;
+  background: var(--paper); border: 1px solid #dedcd3; color: var(--ink); font-size: 14px; font-weight: 600; border-radius: 12px;
 }
 .focus-target .icon { width: 17px; height: 17px; color: var(--green-hover) }
-.focus-target span { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 400; color: var(--muted) }
-.focus-target span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ochre) }
+.focus-target .focus-round { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 400; color: var(--muted) }
+.focus-target .focus-round::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ochre) }
 .dial { width: min(304px,84%); aspect-ratio: 1; display: grid; justify-items: center; align-content: center; position: relative; border-radius: 50%; background: #ffffffe0; box-shadow: 0 18px 52px -14px #4d6c3028 }
 .dial svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); stroke-width: 6; stroke: #e6eddd; fill: none }
 #remaining-ring { stroke: var(--green); stroke-dasharray: 1 1; stroke-linecap: round }
 #focus-time { font: 700 clamp(52px,5.2vw,68px)/1.2 "Segoe UI",sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -.03em }
-#focus-status { position: absolute; top: 62%; font-size: 13px; color: var(--muted); white-space: nowrap }
+#focus-status { position: absolute; top: 63%; max-width: 78%; text-align: center; font-size: 13px; line-height: 1.35; color: var(--muted); white-space: normal }
 .focus-controls { display: flex; gap: 10px }
 .focus-controls button { height: 44px; border-radius: 10px; border: 1px solid #dad9cf; min-width: 44px; background: white }
 #toggle-focus { min-width: 142px; font-size: 15px; font-weight: 600; color: white; background: var(--green); border-color: var(--green) }
@@ -160,50 +162,64 @@
 @media (max-width: 580px) {
   #features .split { padding-block: 56px; gap: 34px }
   .week { --header: 56px; --rail: 41px; --hour: 76px; font-size: 12px }
+  :lang(en) .week { --hour: 84px }
   .week-head div { font-size: 12px }
   .week-head b { line-height: 25px; font-size: 15px; width: 26px; border-radius: 7px }
   .hours { font-size: 10px }
   .hours span { padding-right: 6px }
   .appointment { padding: 7px 5px; width: calc(100% / 3 - 4px); left: calc(var(--day) * 100% / 3 + 2px) }
-  .appointment b { display: block; line-height: 1.45 }
+  .appointment b { display: block; line-height: 1.3; overflow-wrap: break-word }
   .appointment b::before { display: inline-block; margin-inline-end: 4px; width: 8px; height: 8px }
   .appointment time, .appointment span { font-size: 10px; letter-spacing: -.025em }
   #move-event .icon { width: 16px; height: 16px }
   .board { gap: 7px }
   .lane { min-height: 326px; border-radius: 13px }
   .lane h3 { height: 46px; font-size: 14px; padding-inline: 10px; gap: 5px; border-radius: 12px 12px 0 0 }
-  .lane h3 span { font-size: 12px; height: 21px; min-width: 23px }
+  .lane h3 span:not(.lane-title) { font-size: 12px; height: 21px; min-width: 23px }
   .lane > div { padding: 6px; gap: 7px }
   .board-card { padding: 9px; font-size: 14px; border-radius: 9px }
+  :lang(en) .board-card { padding: 9px 7px; font-size: 13px }
   .board-card button { top: 6px; right: 5px; width: 32px; height: 32px }
   .board-card b { padding-inline: 8px 32px; min-height: 44px }
+  :lang(en) .board-card b { padding-inline: 8px 30px; font-size: 12.5px }
   .board-card span { font-size: 12px }
-  .focus-target { font-size: 13px; padding-inline: 10px }
+  .focus-target { font-size: 13px; padding-inline: 12px }
   #focus-status { font-size: 12px }
 }
 @media (max-width: 375px) {
   .week { --rail: 33px; --hour: 80px }
+  :lang(en) .week { --hour: 92px }
   .hours span { padding-right: 3px }
   .appointment { padding-inline: 3px }
   .appointment time { letter-spacing: -.05em }
+  :lang(en) .appointment time { font-size: 9.5px }
   .appointment b { font-size: 11px; letter-spacing: -.025em }
+  :lang(en) .appointment b { font-size: 10.5px; line-height: 1.22 }
   .appointment b::before { display: none }
   #move-event.finished b::before { display: block; position: absolute; bottom: 10px; left: 7px; width: 11px; height: 11px }
   .lane h3 .icon { display: none }
-  .focus-target { gap: 5px }
+  .focus-target { gap: 4px 6px }
 }
 
 /* 原始纸张完整显示，阅读时只滚动页面。 */
 #export { background: var(--paper); overflow: clip }
 #export p span { display: inline-block }
+:lang(en) #export p span { display: inline }
 #export .split { padding-block: clamp(62px,6.2vw,96px) }
-.summary-switch { display: flex; position: relative; align-items: center; gap: 25px; margin-top: 21px; width: fit-content }
-.summary-switch [data-summary] {
-  min-height: 44px; font-size: 15px; color: var(--muted); border-bottom: 2px solid #dcd9ce;
-  transition: color .2s, border-color .2s;
+.summary-switch {
+  display: flex; flex-wrap: wrap; position: relative; align-items: center;
+  gap: 10px; margin-top: 22px; width: auto; max-width: 100%;
 }
-.summary-switch [data-summary]:hover { color: var(--green); border-color: #759d65 }
-.summary-switch [aria-pressed=true] { color: var(--green-strong); border-color: currentColor; font-weight: 600 }
+.summary-switch [data-summary] {
+  min-height: 42px; padding: 0 18px; font-size: 14.5px; font-weight: 550;
+  color: var(--ink); background: #ffffffed; border: 1px solid #dcdad1; border-radius: 999px;
+  box-shadow: 0 2px 4px #2b251e0a;
+  transition: color .2s, border-color .2s, background-color .2s, box-shadow .2s;
+}
+.summary-switch [data-summary]:hover { color: var(--green-strong); border-color: var(--green-line); background: var(--paper) }
+.summary-switch [aria-pressed=true] {
+  color: var(--green-strong); background: var(--green-soft); border-color: var(--green-line); font-weight: 650;
+}
 .sheet { position: relative; isolation: isolate; width: min(95%,455px); margin-inline: auto; aspect-ratio: 2160 / 3420 }
 .sheet::before, .sheet::after {
   content: ''; position: absolute; z-index: -1; inset: 2% 0 0; border-radius: 6px; background: white;
@@ -249,10 +265,13 @@
 .demo-toggle::after { content: ''; position: absolute; inset: -6px }
 .demo-toggle:hover, .demo-toggle:focus-visible { color: var(--green-strong); background: white; border-color: var(--green-line) }
 .demo-toggle .icon { width: 16px; height: 16px; fill: currentColor }
-.summary-switch .demo-toggle { right: -56px; bottom: 6px }
+.summary-switch .demo-toggle { position: relative; right: auto; bottom: auto; margin-left: 2px; flex: none }
 @media (max-width: 580px) {
   .demo-cursor svg { width: 24px; height: 28px }
   .demo-toggle { bottom: -42px }
+  .summary-switch { gap: 8px }
+  .summary-switch [data-summary] { min-height: 40px; padding: 0 13px; font-size: 13.5px }
+  .summary-switch .demo-toggle { bottom: auto }
 }
 @media (prefers-reduced-motion: reduce) {
   .demo-cursor, .demo-toggle { display: none }

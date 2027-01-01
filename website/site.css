@@ -60,9 +60,9 @@ button, .btn, .brand, .utilities, footer a, .transport, .choices, .viewer-tools 
 .black { background: var(--ink); color: white }
 .black:hover { background: #393b34 }
 .green { color: white; background: var(--green) linear-gradient(160deg,#79a64426,transparent 78%); box-shadow: inset 0 1px 2px #ffffff47, 0 5px 14px #36642521, 0 1px 2px #202f181f }
-.green:hover { background-color: var(--green-hover); box-shadow: 0 7px 22px #36642530 }
+.green:not([aria-disabled]):hover { background-color: var(--green-hover); box-shadow: 0 7px 22px #36642530 }
 .light, .round { background: #ffffffed; border-color: #dcdad1; box-shadow: 0 2px 4px #2b251e0a }
-.light:hover, .round:hover { border-color: #a9ab9f; background: var(--paper) }
+.light:not(:disabled, [aria-disabled]):hover, .round:hover { border-color: #a9ab9f; background: var(--paper) }
 .icon-btn, .round { width: 35px; height: 35px; flex: none }
 .round { width: 44px; height: 44px }
 .icon-btn { color: var(--muted); border-radius: 9px }
@@ -73,18 +73,32 @@ button, .btn, .brand, .utilities, footer a, .transport, .choices, .viewer-tools 
   position: sticky; top: 0; z-index: 5; background: var(--page);
   border-bottom: 1px solid transparent;
 }
-.nav-wrap, .section { width: min(1160px, 89%); margin-inline: auto }
-.nav-wrap { height: var(--nav); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center }
-.brand { justify-self: start; font-size: 23px; font-weight: 700; letter-spacing: -.05em; gap: 10px }
+.nav-wrap, .section { width: min(1160px, calc(100% - 32px)); margin-inline: auto }
+.nav-wrap {
+  height: var(--nav); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 16px;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+.brand { justify-self: start; font-size: 23px; font-weight: 700; letter-spacing: -.04em; gap: 10px; white-space: nowrap }
 .brand img { display: block; object-fit: contain }
-#links { display: flex; align-items: center; gap: clamp(28px,3.2vw,50px) }
+#links { display: flex; align-items: center; gap: clamp(18px, 2.6vw, 44px); white-space: nowrap }
 #links a { position: relative; font-size: 14px; font-weight: 500; line-height: 40px; color: #4e5048 }
 #links a:hover, #links a[aria-current] { color: var(--ink) }
 #links a[aria-current] { font-weight: 650 }
 #links a[aria-current]::after { content:""; position:absolute; inset: auto 40% 1px; height: 3px; border-radius:99px; background: var(--green) }
-.utilities { justify-self: end; gap: 21px }
-.github { display: inline-flex; align-items: center; gap: 8px; height: 40px; font-size: 15px; font-weight: 600 }
-.github:hover, footer a:hover { color: var(--green) }
+.utilities { justify-self: end; gap: 10px }
+.lang-switch, .github {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 36px; padding: 0 12px; border: 1px solid #dcdad1; border-radius: 999px;
+  background: #ffffffed; color: var(--ink); font-size: 13.5px; font-weight: 600;
+  box-shadow: 0 2px 4px #2b251e0a; white-space: nowrap;
+  transition: background-color .2s, border-color .2s, color .2s;
+}
+.lang-switch .icon { width: 16px; height: 16px; color: var(--green) }
+.lang-switch:hover, .github:hover {
+  background: var(--green-soft); border-color: var(--green-line); color: var(--green-strong);
+}
+footer a:hover { color: var(--green) }
 #menu-toggle { display: none }
 
 /* 首屏的光带与窗口分别运动。 */
@@ -100,9 +114,20 @@ h1, h2, h3 { text-wrap: balance }
 }
 .intro p span { display: inline-block }
 .intro p { color: var(--muted); margin: 23px auto 0; font-size: clamp(1rem,.78rem + .48vw,1.25rem); letter-spacing: .02em; line-height: 1.7; text-wrap: balance }
-.actions { margin-top: 31px; display: flex; justify-content: center; gap: 15px }
+:lang(en) .intro h1 { font-size: clamp(2.35rem, 1.35rem + 3vw, 4.65rem); line-height: 1.12; letter-spacing: -.028em }
+:lang(en) .intro p { max-width: 44ch; letter-spacing: 0 }
+:lang(en) .intro p span { display: inline }
+.actions { margin-top: 31px; display: flex; flex-wrap: wrap; justify-content: center; gap: 15px }
+.actions .btn { gap: 10px }
+.actions .icon { width: 18px; height: 18px }
+#download-mac .icon { width: 21px; height: 21px; margin-top: -2px }
+.btn:is(:disabled, [aria-disabled]) { cursor: not-allowed; box-shadow: none }
+.btn.green[aria-disabled] { background: #487551 }
+.btn.light:is(:disabled, [aria-disabled]) { background: var(--paper); color: var(--muted); border-color: #d9d8cf }
+#download-status { display: block; margin-top: 12px; font-size: 13px; line-height: 20px; color: var(--muted) }
+.hero:has(#download-status:not([hidden])) .stage { margin-top: clamp(30px, 4.25vw - 32px, 44px) }
+#watch { display: flex; margin: 30px auto 0; min-height: 44px; padding-inline: 21px }
 #watch .icon, #playback .icon { fill: currentColor; width: 17px; height: 17px }
-#try { gap: 13px }
 .ribbons {
   position: absolute; z-index: -1; pointer-events: none;
   top: clamp(72px,9vw,160px); height: clamp(640px,60vw,1000px); left: -4%; width: 108%;
@@ -110,7 +135,7 @@ h1, h2, h3 { text-wrap: balance }
     radial-gradient(ellipse 50% 47% at 86% 58%, #f5e3aa76, transparent);
 }
 #silk { mask-image: linear-gradient(transparent, black 12%, black 67%, transparent 95%); width: 100%; height: 100%; display: block; transition: transform .95s cubic-bezier(.18,.7,.22,1) }
-.stage { width: min(1160px, 81%); margin: clamp(54px, 4.25vw, 76px) auto 0; perspective: 1600px; outline: 0 }
+.stage { width: min(1220px, 86%); margin: clamp(54px, 4.25vw, 76px) auto 0; perspective: 1600px; outline: 0 }
 .bezel {
   background: linear-gradient(130deg,#ffffffcc, #ffffff66 35%,#fff9 80%,#ffffff);
   padding: 8px; border: 1px solid #ffffffdb; border-radius: 25px;
@@ -127,7 +152,11 @@ h3 .icon { color: var(--green); width: 21px; height: 21px }
 main > .section, .split { padding-block: clamp(64px,8vw,128px) }
 .section h2 { font-size: clamp(2rem,1.4rem + 2.2vw,3.75rem); letter-spacing: -.02em; line-height: 1.24 }
 .preview { display: block; position: relative; width: 100%; border-radius: 14px }
-#hero-zoom { border-radius: 16px; box-shadow: 0 0 0 1px #33302420 }
+#hero-zoom { border-radius: 16px; box-shadow: 0 0 0 1px #4148221c }
+/* 只调整首屏纸面与图标的显示，镜片与下方实拍保持一致。 */
+@media (forced-colors: none) {
+  #hero-shot, #hero-zoom .lens { filter: contrast(1.065) saturate(1.32) brightness(1.008) }
+}
 .lens { pointer-events: none; position: absolute; top: 0; left: 0; width: 206px; height: 206px; border-radius: 50%; background-color: white; background-repeat: no-repeat; box-shadow: 0 0 0 3px white, 0 6px 30px #2b251e40, inset 0 0 12px #2b251e14 }
 .preview img { display: block; width: 100%; height: auto; aspect-ratio: 1.6; border-radius: inherit; touch-action: pan-y pinch-zoom }
 .feature-copy p, details p { color: var(--muted); line-height: 1.85; text-wrap: pretty }
@@ -144,19 +173,28 @@ summary::after { content: "+"; font: 300 24px/1 "Segoe UI",sans-serif }
 details[open] summary::after { content: "−" }
 details p { padding: 0 32px 25px 0 }
 footer { border-top: 1px solid var(--line) }
-footer .section { padding-block: 40px; gap: 28px; align-items: center; font-size: 14px }
+footer .section { padding-block: 36px; gap: 16px 24px; flex-wrap: wrap; align-items: center; font-size: 14px }
 footer .brand { margin-right: auto; font-size: 20px }
-footer a:not(.brand) { color: var(--muted); min-height: 36px }
+footer a:not(.brand) { color: var(--muted); min-height: 40px }
 footer .icon { width: 16px; height: 16px }
 
 /* 原生弹窗 */
 dialog { border: none; background: white; padding: 0; color: inherit; border-radius: 23px; box-shadow: 0 28px 110px #0003; max-width: calc(100% - 32px); max-height: 91dvh }
 dialog:modal { overscroll-behavior: contain }
 dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior: contain }
+#mac-downloads { width: 400px; padding: 30px; background: var(--page) }
+#mac-downloads form { position: absolute; right: 14px; top: 14px }
+#mac-title { padding-right: 26px; font-size: 23px; letter-spacing: -.025em }
+#mac-help { margin: 9px 0 23px; color: var(--muted); font-size: 14px; line-height: 1.7; text-wrap: pretty }
+#mac-downloads .btn { width: 100%; padding-inline: 17px; justify-content: space-between; border-radius: 13px }
+#mac-downloads .btn + .btn { margin-top: 10px }
+#mac-downloads .icon { color: var(--green) }
+#mac-downloads .chip-status { font-size: 13px; font-weight: 400 }
+#mac-downloads a[href] .chip-status, #mac-downloads a:not([href]) .icon { display: none }
 #viewer { width: min(96%, 1320px, calc((92dvh - 166px) * 1.6)); max-height: 96dvh; border-radius: 18px }
-.viewer-tools { padding: 8px 12px; display: flex; gap: 4px }
-#viewer-title { margin-right: auto; font-size: 16px; font-weight: 600; margin-left: 5px }
-#actual { width: auto; padding-inline: 9px; gap: 4px; font-size: 13px; background: var(--subtle); color: var(--ink) }
+.viewer-tools { padding: 8px 12px; display: flex; gap: 8px; align-items: center }
+#viewer-title { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; margin-left: 5px }
+#actual { width: auto; min-height: 36px; flex: none; padding-inline: 11px; gap: 6px; font-size: 13px; background: var(--subtle); border: 1px solid var(--line); color: var(--ink) }
 #actual:hover { background: #ebe7de }
 .photo { max-height: calc(92dvh - 166px); overflow: auto; overscroll-behavior: contain }
 #full-shot { width: 100%; height: auto; display: block; touch-action: pan-y pinch-zoom; cursor: zoom-in }
@@ -164,6 +202,8 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
 .player { gap: 18px; padding: 16px 20px 0 }
 .player p { font-size: 14px; line-height: 1.6; text-wrap: pretty }
 .transport { flex: none }
+.transport .icon-btn { border: 1px solid var(--line); background: var(--paper); color: var(--ink) }
+.transport .icon-btn:hover { border-color: var(--green-line); background: var(--green-soft); color: var(--green-strong) }
 #playback { color: white; background: var(--ink); border-color: transparent }
 #playback:hover { background: var(--green) }
 .timeline { display: flex; gap: 8px; margin: 4px 20px 9px }
@@ -176,9 +216,9 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
 @media (prefers-reduced-motion:no-preference) {
   :root { scroll-behavior: smooth }
   .btn, .round, .btn .icon { transition: transform .23s, box-shadow .23s, background-color .2s, border-color .2s }
-  .btn:hover, .round:enabled:hover { transform: translateY(-2px) }
-  .btn:active, .round:active { transform: scale(.97) }
-  a.btn:hover .icon { transform: translateX(3px) }
+  .btn:not(:disabled, [aria-disabled]):hover, .round:enabled:hover { transform: translateY(-2px) }
+  .btn:not(:disabled, [aria-disabled]):active, .round:active { transform: scale(.97) }
+  #mac-downloads a[href]:hover .icon { transform: translateY(2px) }
   dialog[open], details[open] p, .intro { animation: rise .52s cubic-bezier(.2,.7,.2,1) }
   @keyframes rise { from { opacity: 0; transform: translateY(10px) } }
   @keyframes land { from { transform: translateY(16px) } to { transform: none } }
@@ -197,35 +237,42 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
   .split { gap: 5% }
 }
 @media (max-width: 940px) {
-  .utilities { gap: 10px }
-  #links { gap: 23px }
+  .utilities { gap: 8px }
+  #links { gap: 18px }
   .split, #faq { grid-template-columns: minmax(0,1fr); gap: 32px }
   .feature-copy p { max-width: none }
   .hero { padding-bottom: 52px }
   .intro p { max-width: 32em }
 }
 @media (max-width: 800px) {
-  :root { --nav: 62px }
-  .nav-wrap { grid-template-columns: 1fr auto }
+  :root { --nav: 64px }
+  .nav-wrap { grid-template-columns: minmax(0, 1fr) auto; gap: 10px }
   .brand { font-size: 20px; gap: 7px }
   .brand img { width: 30px; height: 30px }
-  #menu-toggle { display: flex }
-  #menu-toggle span { width: 20px; height: 10px; border-block: 1.6px solid currentColor }
+  #menu-toggle {
+    display: flex; width: 40px; height: 40px; border: 1px solid #dcdad1;
+    border-radius: 10px; background: #ffffffed; color: var(--ink);
+    box-shadow: 0 2px 4px #2b251e0a;
+  }
+  #menu-toggle:hover { border-color: var(--green-line); background: var(--green-soft); color: var(--green-strong) }
+  #menu-toggle span { width: 18px; height: 10px; border-block: 1.8px solid currentColor }
   #menu-toggle[aria-expanded=true] span { transform: rotate(-15deg) }
-  #links { display: none; position: absolute; top: var(--nav); inset-inline: 0; background: var(--page); padding: 12px 5.5% 20px; box-shadow: 0 24px 35px #2b251e14 }
-  #links.open { display: grid; gap: 2px }
-  #links a { padding-inline: 12px; line-height: 46px; border-radius: 8px }
-  #links a[aria-current] { background: var(--green-soft) }
+  #links { display: none; position: absolute; top: var(--nav); inset-inline: 0; background: var(--page); padding: 12px 16px 20px; border-bottom: 1px solid var(--line); box-shadow: 0 24px 35px #2b251e14 }
+  #links.open { display: grid; gap: 4px }
+  #links a { padding-inline: 14px; line-height: 46px; border-radius: 10px }
+  #links a[aria-current] { background: var(--green-soft); color: var(--green-strong) }
   #links a::after { display: none }
-  .stage { width: 94% }
+  .stage { width: calc(100% - 28px) }
   .intro h1 { font-size: clamp(2rem, .5rem + 5.9vw,3.4rem) }
+  :lang(en) .intro h1 { font-size: clamp(1.95rem, .85rem + 4.1vw, 3rem) }
   .intro p { max-width: 23em }
+  :lang(en) .intro p { max-width: 36ch }
   .bezel {
-    padding: 5px; border-radius: 22px;
+    padding: 5px; border-radius: 20px;
     box-shadow: 0 22px 42px -18px #3b452b36, 0 6px 15px #332c2110, 0 0 0 1px #45452b14;
   }
-  .hero { padding-top: 56px }
-  .ribbons { top: 110px; height: 520px; mask-image: linear-gradient(black 70%, transparent 96%) }
+  .hero { padding-top: 38px }
+  .ribbons { top: 96px; height: 520px; mask-image: linear-gradient(black 70%, transparent 96%) }
 }
 @media (max-width: 700px) {
   h3 { font-size: 15px }
@@ -234,28 +281,74 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
   .feature-copy p { font-size: 15px; margin-top: 16px }
   summary { font-size: 16px }
   details p { padding-right: 4px; font-size: 14px }
-  footer .section { gap: 14px; padding-block: 28px; font-size: 13px }
-  footer a { gap: 4px }
+  footer .section { gap: 12px 16px; padding-block: 28px; font-size: 13px }
+  footer a { gap: 5px }
   #viewer { width: calc(100% - 16px); max-width: none }
   .photo.actual { max-height: calc(96dvh - 246px) }
   .player { flex-direction: column; align-items: stretch; padding: 16px 14px 0; gap: 10px }
-  .player p { min-height: 4.8em }
+  .player p { min-height: 4.4em }
   .timeline { margin: 6px 14px 10px }
-  .viewer-tools { font-size: 14px; padding: 6px 9px }
+  .viewer-tools { font-size: 14px; padding: 8px 10px }
+}
+@media (max-width: 680px) {
+  .hero { padding: 30px 0 46px }
+  .actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: min(100%, 340px);
+    margin-inline: auto;
+    margin-top: 22px;
+    gap: 10px;
+  }
+  .actions .btn {
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 18px;
+    font-size: 15px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+  }
+  #download-status { margin-top: 10px }
+  .hero:has(#download-status:not([hidden])) .stage { margin-top: 24px }
 }
 @media (max-width: 480px) {
-  .utilities { gap: 6px }
-  .github { padding-inline: 9px; font-size: 14px }
-  .intro { padding: 0 12px }
-  .intro h1 { font-size: clamp(1.75rem, .5rem + 7.55vw, 2.75rem) }
-  .intro p { font-size: 15px; margin-top: 20px; padding-inline: 6px; max-width: 22em }
-  .actions { gap: 10px; margin-top: 24px }
-  .actions .btn { padding: 0 20px; font-size: 14px; min-height: 46px }
-  .stage { margin-top: 46px }
-  .ribbons { top: 127px; height: 461px }
+  .utilities { gap: 8px }
+  .lang-switch { min-height: 40px; padding: 0 11px; font-size: 13px }
+  .github { width: 40px; min-height: 40px; padding: 0 }
+  .github-label { display: none }
+  .hero { padding: 24px 0 40px }
+  .intro { padding: 0 16px }
+  .intro h1 { font-size: clamp(1.85rem, 1.1rem + 3.5vw, 2.5rem) }
+  :lang(en) .intro h1 { font-size: clamp(1.75rem, 1rem + 3.8vw, 2.3rem) }
+  .intro p { font-size: 15px; line-height: 1.55; margin-top: 14px; padding-inline: 0; max-width: 22em }
+  :lang(en) .intro p { font-size: 14.5px; max-width: 34ch }
+  .actions { gap: 9px; margin-top: 20px; width: min(100%, 320px) }
+  .actions .btn { min-height: 46px; padding: 9px 16px; gap: 8px; font-size: 14.5px }
+  .actions .icon { width: 17px; height: 17px }
+  #download-mac .icon { width: 19px; height: 19px }
+  #watch { margin-top: 18px }
+  #mac-downloads { padding: 25px 20px 20px }
+  .stage { margin-top: 22px }
+  .ribbons { top: 108px; height: 461px }
 }
-@media (max-width: 375px) {
-  .actions .btn { padding: 0 16px }
+@media (max-width: 360px) {
+  .nav-wrap { width: calc(100% - 24px); gap: 8px }
+  .brand { font-size: 18px }
+  .brand img { width: 28px; height: 28px }
+  .lang-switch { padding: 0 9px; gap: 5px; font-size: 12.5px }
+  .hero { padding-top: 20px }
+  .intro { padding: 0 12px }
+  .intro h1 { font-size: 1.85rem }
+  :lang(en) .intro h1 { font-size: 1.72rem }
+  .actions { gap: 8px; margin-top: 16px }
+  .actions .btn { min-height: 44px; padding: 8px 14px; font-size: 14px }
+  #download-status { font-size: 12.5px; margin-top: 8px }
+  .hero:has(#download-status:not([hidden])) .stage { margin-top: 18px }
+}
+@media (pointer: coarse) {
+  .lang-switch, .github, #menu-toggle, .transport .icon-btn, #viewer form button { min-height: 44px; min-width: 44px }
+  #watch, #actual { min-height: 44px }
 }
 @media (max-height: 530px) {
   #viewer { width: min(92%, 1120px) }
