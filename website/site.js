@@ -326,20 +326,43 @@ function enableViewerSwipe() {
 enableViewerSwipe();
 
 // 多端下载与双端同步演示槽位配置（M8 仅需在此处填入 android.apkUrl 与 demoVideo.src）。
+const DEFAULT_PENDING_STATUS_TEXT = '即将开放（开发中）';
 const DEFAULT_MOBILE_RELEASE_CONFIG = {
   windows: { label: 'Windows', format: '安装包（.exe）', url: 'https://github.com/Fu-Jumping/LifeManager/releases', status: 'available' },
   macos: { label: 'macOS', format: 'Apple Silicon / Intel（.dmg）', url: 'https://github.com/Fu-Jumping/LifeManager/releases', status: 'available' },
-  android: { label: 'Android', format: '安装包（.apk）', apkUrl: null, status: 'coming_soon', statusText: '即将开放（开发中）' },
+  android: { label: 'Android', format: '安装包（.apk）', apkUrl: null, status: 'coming_soon', statusText: DEFAULT_PENDING_STATUS_TEXT },
   demoVideo: { src: null, poster: null },
 };
 
+function isPlainObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function nonEmptyText(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+function mergePlatformRelease(base, override) {
+  const raw = isPlainObject(override) ? override : {};
+  const merged = { ...base, ...raw };
+  merged.label = nonEmptyText(merged.label, base.label);
+  merged.format = nonEmptyText(merged.format, base.format);
+  if ('statusText' in base || 'statusText' in raw) {
+    merged.statusText = nonEmptyText(merged.statusText, base.statusText || DEFAULT_PENDING_STATUS_TEXT);
+  }
+  return merged;
+}
+
 function mergeMobileReleaseConfig(override) {
-  const src = override && typeof override === 'object' ? override : {};
+  const src = isPlainObject(override) ? override : {};
   return {
-    windows: { ...DEFAULT_MOBILE_RELEASE_CONFIG.windows, ...(src.windows && typeof src.windows === 'object' ? src.windows : {}) },
-    macos: { ...DEFAULT_MOBILE_RELEASE_CONFIG.macos, ...(src.macos && typeof src.macos === 'object' ? src.macos : {}) },
-    android: { ...DEFAULT_MOBILE_RELEASE_CONFIG.android, ...(src.android && typeof src.android === 'object' ? src.android : {}) },
-    demoVideo: { ...DEFAULT_MOBILE_RELEASE_CONFIG.demoVideo, ...(src.demoVideo && typeof src.demoVideo === 'object' ? src.demoVideo : {}) },
+    windows: mergePlatformRelease(DEFAULT_MOBILE_RELEASE_CONFIG.windows, src.windows),
+    macos: mergePlatformRelease(DEFAULT_MOBILE_RELEASE_CONFIG.macos, src.macos),
+    android: mergePlatformRelease(DEFAULT_MOBILE_RELEASE_CONFIG.android, src.android),
+    demoVideo: {
+      ...DEFAULT_MOBILE_RELEASE_CONFIG.demoVideo,
+      ...(isPlainObject(src.demoVideo) ? src.demoVideo : {}),
+    },
   };
 }
 
@@ -360,19 +383,37 @@ function sanitizeSafeUrl(raw) {
   const schemeStop = trimmed.search(/[/?#]/);
   const head = schemeStop === -1 ? trimmed : trimmed.slice(0, schemeStop);
   if (!head.includes(':')) {
+    if (trimmed.startsWith('/')) return '';
     const pathPart = trimmed.split(/[?#]/, 1)[0];
+    const segments = [];
     for (const segment of pathPart.split('/')) {
       let decoded = segment;
       try { decoded = decodeURIComponent(segment); } catch { return ''; }
+      if (hasDisallowedUrlChars(decoded)) return '';
       if (decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return '';
+      if (decoded && decoded !== '.') segments.push(decoded);
+    }
+    if (!segments.length || /^[a-zA-Z][:|]$/.test(segments[0])) return '';
+    try {
+      const baseDir = new URL('./', document.baseURI);
+      const resolved = new URL(trimmed, baseDir);
+      if (
+        resolved.protocol !== baseDir.protocol ||
+        resolved.origin !== baseDir.origin ||
+        !resolved.href.startsWith(baseDir.href) ||
+        resolved.pathname === baseDir.pathname
+      ) return '';
+    } catch {
+      return '';
     }
     return trimmed;
   }
   if (!/^https:\/\/[^/]/i.test(trimmed)) return '';
+  if (trimmed.slice(8).split(/[/?#]/, 1)[0].includes('@')) return '';
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return '';
-    if (parsed.hostname === '.' || parsed.hostname === '..') return '';
+    if (parsed.hostname.startsWith('.') || parsed.hostname.includes('..')) return '';
     return parsed.href;
   } catch {
     return '';
@@ -380,14 +421,14 @@ function sanitizeSafeUrl(raw) {
 }
 
 function resolvePlatformUrl(key, item) {
-  if (!item || typeof item !== 'object') return '';
+  if (!isPlainObject(item)) return '';
   if (key !== 'android' && item.status !== 'available') return '';
   const raw = key === 'android' ? item.apkUrl : item.url;
   return sanitizeSafeUrl(raw);
 }
 
 function detectPrimaryPlatform(config) {
-  if (!config || typeof config !== 'object') return null;
+  if (!isPlainObject(config)) return null;
   const ua = navigator.userAgent || '';
   const isReady = (key) => Boolean(resolvePlatformUrl(key, config[key]));
   if (/Android/i.test(ua) && isReady('android')) return 'android';
@@ -413,10 +454,24 @@ const DEFAULT_DEMO_CAPTION = initialDemoCaptionEl
   ? initialDemoCaptionEl.textContent
   : '双端同 Wi-Fi 无线同步演示 · 实机录制完成后上线';
 
+function stopSlotVideo(slot) {
+  const prev = slot ? slot.querySelector('video') : null;
+  if (prev) {
+    prev.pause();
+    prev.removeAttribute('src');
+    prev.load();
+  }
+}
+
 function restoreSyncSchematic(slot) {
   if (!slot) return;
-  if (initialSyncSchematic && !slot.contains(initialSyncSchematic)) {
-    slot.replaceChildren(initialSyncSchematic);
+  stopSlotVideo(slot);
+  if (initialSyncSchematic) {
+    if (!slot.contains(initialSyncSchematic)) {
+      slot.replaceChildren(initialSyncSchematic);
+    }
+  } else {
+    slot.replaceChildren();
   }
   slot.dataset.mediaMode = 'schematic';
   const caption = $('.mobile-demo-caption');
@@ -427,16 +482,15 @@ const MOBILE_RELEASE_CONFIG = mergeMobileReleaseConfig(window.QINGZHU_MOBILE_REL
 window.QINGZHU_MOBILE_RELEASE = MOBILE_RELEASE_CONFIG;
 
 function renderMobileReleaseSection(inputConfig) {
-  const sourceConfig = inputConfig && typeof inputConfig === 'object'
+  const sourceConfig = isPlainObject(inputConfig)
     ? inputConfig
-    : (window.QINGZHU_MOBILE_RELEASE && typeof window.QINGZHU_MOBILE_RELEASE === 'object'
+    : (isPlainObject(window.QINGZHU_MOBILE_RELEASE)
       ? window.QINGZHU_MOBILE_RELEASE
       : MOBILE_RELEASE_CONFIG);
   const activeConfig = mergeMobileReleaseConfig(sourceConfig);
 
-  if (activeConfig.android && typeof activeConfig.android === 'object') {
-    const androidHref = resolvePlatformUrl('android', activeConfig.android);
-    activeConfig.android.status = androidHref ? 'available' : 'coming_soon';
+  for (const key of ['windows', 'macos', 'android']) {
+    activeConfig[key].status = resolvePlatformUrl(key, activeConfig[key]) ? 'available' : 'coming_soon';
   }
   window.QINGZHU_MOBILE_RELEASE = activeConfig;
 
@@ -489,7 +543,7 @@ function renderMobileReleaseSection(inputConfig) {
         btn.type = 'button';
         btn.className = 'mobile-action is-disabled';
         btn.disabled = true;
-        btn.textContent = item.statusText || '即将开放（开发中）';
+        btn.textContent = nonEmptyText(item.statusText, DEFAULT_PENDING_STATUS_TEXT);
         row.append(btn);
       }
       fragment.append(row);
@@ -518,6 +572,7 @@ function renderMobileReleaseSection(inputConfig) {
       video.addEventListener('error', () => {
         if (slot.contains(video)) restoreSyncSchematic(slot);
       });
+      stopSlotVideo(slot);
       slot.replaceChildren(video);
       slot.dataset.mediaMode = 'video';
       const caption = $('.mobile-demo-caption');

@@ -55,7 +55,10 @@ async function startLocalWebsiteServer() {
   return {
     origin,
     url: origin + '/index.html',
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise(resolve => {
+      server.closeAllConnections?.()
+      server.close(resolve)
+    }),
   }
 }
 
@@ -718,7 +721,62 @@ async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
     })
   }
 
-  // 1) 恶意 URL 拦截 + 有效 https apkUrl 升级 + 视频加载与 error 回退
+  const badUrls = [
+    'javascript:alert(1)',
+    'JavaScript://comment/%0aalert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'http://evil.example/qingzhu.apk',
+    'file:///C:/Windows/win.ini',
+    '//evil.example/qingzhu.apk',
+    'assets\\evil.mp4',
+    'java\tscript:alert(1)',
+    'https://user:pass@evil.com/x.apk',
+    'https://releases.qingzhuapp.cn@evil.com/x.apk',
+    'https://@evil.com/a.apk',
+    'https://..',
+    'https://.../a.apk',
+    'https://.evil.com/a.apk',
+    'https://a..b.com/a.apk',
+    '../../etc/passwd',
+    'assets/../../secret.txt',
+    '%2e%2e/package.json',
+    'assets/%00evil.mp4',
+    'assets/%5cevil.mp4',
+    '/C:/Windows/win.ini',
+    'C|/Windows/win.ini',
+    '/C|/Windows/win.ini',
+    'C|',
+    '/etc/passwd',
+    '/',
+    '.',
+    './',
+    './.',
+    '/?x=1',
+    '.?x=1',
+    '.#x',
+    '?foo=bar',
+  ]
+
+  const assertBadUrlsRejected = async (page, modeLabel) => {
+    for (const bad of badUrls) {
+      await page.evaluate((url) => {
+        window.renderMobileReleaseSection({
+          android: { apkUrl: url },
+          demoVideo: { src: url, poster: url },
+        })
+      }, bad)
+      const androidRow = page.locator('#mobile-platforms [data-platform="android"]')
+      await expect(androidRow.locator('a')).toHaveCount(0)
+      await expect(androidRow.locator('button.mobile-action')).toBeDisabled()
+      assert.equal(await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE.android.status), 'coming_soon', modeLabel + ' 恶意地址应保持 coming_soon: ' + bad)
+      await expect(page.locator('#mobile-sync-demo')).toHaveAttribute('data-media-mode', 'schematic')
+      await expect(page.locator('#mobile-sync-demo video')).toHaveCount(0)
+      await expect(page.locator('#mobile-sync-demo .sync-schematic')).toBeVisible()
+    }
+  }
+
+  // 1) 恶意 URL 拦截 + 有效 https apkUrl 升级 + 视频加载/焦点/error 回退 + 畸形字段防御
   {
     const issues = []
     const brokenVideoUrl = localOrigin + '/__missing-sync-demo.mp4'
@@ -731,141 +789,234 @@ async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
       reducedMotion: 'reduce', locale: 'zh-CN', timezoneId: 'Asia/Shanghai',
     })
     page.setDefaultTimeout(5000)
-    let releasePendingVideo
+    let releasePendingVideo = null
     const pendingGate = new Promise(resolve => { releasePendingVideo = resolve })
-    await allowOnlyLocal(page, issues, ignoredUrls)
-    for (const gatedUrl of [pendingVideoUrl, relQueryVideoUrl, relAssetVideoUrl]) {
-      await page.route(gatedUrl, async route => {
-        await pendingGate
-        await route.abort()
-      })
-    }
-    await page.goto(localUrl)
-    await page.evaluate(() => document.fonts.ready)
-
-    // 恶意 scheme / userinfo / 路径穿越 / 纯查询串全部应被拒绝
-    const badUrls = [
-      'javascript:alert(1)',
-      'JavaScript://comment/%0aalert(1)',
-      'data:text/html,<script>alert(1)</script>',
-      'vbscript:msgbox(1)',
-      'http://evil.example/qingzhu.apk',
-      'file:///C:/Windows/win.ini',
-      '//evil.example/qingzhu.apk',
-      'assets\\evil.mp4',
-      'java\tscript:alert(1)',
-      'https://user:pass@evil.com/x.apk',
-      'https://releases.qingzhuapp.cn@evil.com/x.apk',
-      'https://..',
-      '../../etc/passwd',
-      'assets/../../secret.txt',
-      '%2e%2e/package.json',
-      '?foo=bar',
-    ]
-    for (const bad of badUrls) {
-      await page.evaluate((url) => {
-        window.renderMobileReleaseSection({
-          android: { apkUrl: url },
-          demoVideo: { src: url, poster: url },
+    try {
+      await allowOnlyLocal(page, issues, ignoredUrls)
+      for (const gatedUrl of [pendingVideoUrl, relQueryVideoUrl, relAssetVideoUrl]) {
+        await page.route(gatedUrl, async route => {
+          await pendingGate
+          await route.abort().catch(() => {})
         })
-      }, bad)
-      const androidRow = page.locator('#mobile-platforms [data-platform="android"]')
-      await expect(androidRow.locator('a')).toHaveCount(0)
-      await expect(androidRow.locator('button.mobile-action')).toBeDisabled()
-      assert.equal(await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE.android.status), 'coming_soon', '恶意地址应保持 coming_soon: ' + bad)
-      await expect(page.locator('#mobile-sync-demo')).toHaveAttribute('data-media-mode', 'schematic')
-      await expect(page.locator('#mobile-sync-demo video')).toHaveCount(0)
-      await expect(page.locator('#mobile-sync-demo .sync-schematic')).toBeVisible()
-    }
-
-    // 有效 https:// apkUrl 升级 Android 为外链 <a> 且无 [download]
-    const validApk = 'https://releases.qingzhuapp.cn/qingzhu-v1.0.0.apk'
-    await page.evaluate((apkUrl) => {
-      window.renderMobileReleaseSection({ android: { apkUrl } })
-    }, validApk)
-    const androidLink = page.locator('#mobile-platforms [data-platform="android"] a.mobile-action')
-    await expect(androidLink).toBeVisible()
-    await expect(androidLink).toHaveAttribute('href', validApk)
-    await expect(androidLink).toHaveAttribute('target', '_blank')
-    await expect(androidLink).toHaveAttribute('rel', 'noopener noreferrer')
-    await expect(androidLink).toHaveAttribute('aria-label', '获取 Android 安装包')
-    await expect(androidLink).not.toHaveAttribute('download')
-    await expect(page.locator('[download]')).toHaveCount(0)
-    assert.equal(await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE.android.status), 'available')
-    await runMobileCraftAudit(page)
-
-    // 冻结配置对象（Object.freeze）传入 renderMobileReleaseSection 不得抛出异常且不得被就地修改
-    const freezeCheck = await page.evaluate(() => {
-      const frozenAndroid = Object.freeze({
-        apkUrl: 'https://releases.qingzhuapp.cn/qingzhu-frozen.apk',
-        status: 'coming_soon',
-      })
-      const frozenConfig = Object.freeze({ android: frozenAndroid })
-      window.renderMobileReleaseSection(frozenConfig)
-      return {
-        originalStatus: frozenConfig.android.status,
-        activeStatus: window.QINGZHU_MOBILE_RELEASE.android.status,
-        renderedHref: document.querySelector('#mobile-platforms [data-platform="android"] a.mobile-action')?.getAttribute('href'),
       }
-    })
-    assert.equal(freezeCheck.originalStatus, 'coming_soon', '传入的冻结配置对象不得被原地修改')
-    assert.equal(freezeCheck.activeStatus, 'available', '冻结配置水合后的生效状态应为 available')
-    assert.equal(freezeCheck.renderedHref, 'https://releases.qingzhuapp.cn/qingzhu-frozen.apk')
+      await page.goto(localUrl)
+      await page.evaluate(() => document.fonts.ready)
 
-    // 合法相对路径（含查询串冒号与普通素材路径）必须放行
-    for (const safeRel of ['./demo.mp4?t=0:10', 'assets/sync-demo.mp4']) {
+      // 恶意 scheme / userinfo / 路径穿越 / 根路径 / 盘符 / 空段全部应被拒绝（HTTP）
+      await assertBadUrlsRejected(page, 'http')
+
+      // 有效 https:// apkUrl 升级 Android 为外链 <a> 且无 [download]
+      const validApk = 'https://releases.qingzhuapp.cn/qingzhu-v1.0.0.apk'
+      await page.evaluate((apkUrl) => {
+        window.renderMobileReleaseSection({ android: { apkUrl } })
+      }, validApk)
+      const androidLink = page.locator('#mobile-platforms [data-platform="android"] a.mobile-action')
+      await expect(androidLink).toBeVisible()
+      await expect(androidLink).toHaveAttribute('href', validApk)
+      await expect(androidLink).toHaveAttribute('target', '_blank')
+      await expect(androidLink).toHaveAttribute('rel', 'noopener noreferrer')
+      await expect(androidLink).toHaveAttribute('aria-label', '获取 Android 安装包')
+      await expect(androidLink).not.toHaveAttribute('download')
+      await expect(page.locator('[download]')).toHaveCount(0)
+      assert.equal(await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE.android.status), 'available')
+      await runMobileCraftAudit(page)
+
+      // 冻结配置对象（Object.freeze）传入 renderMobileReleaseSection 不得抛出异常且不得被就地修改
+      const freezeCheck = await page.evaluate(() => {
+        const frozenAndroid = Object.freeze({
+          apkUrl: 'https://releases.qingzhuapp.cn/qingzhu-frozen.apk',
+          status: 'coming_soon',
+        })
+        const frozenConfig = Object.freeze({ android: frozenAndroid })
+        window.renderMobileReleaseSection(frozenConfig)
+        return {
+          originalStatus: frozenConfig.android.status,
+          activeStatus: window.QINGZHU_MOBILE_RELEASE.android.status,
+          renderedHref: document.querySelector('#mobile-platforms [data-platform="android"] a.mobile-action')?.getAttribute('href'),
+        }
+      })
+      assert.equal(freezeCheck.originalStatus, 'coming_soon', '传入的冻结配置对象不得被原地修改')
+      assert.equal(freezeCheck.activeStatus, 'available', '冻结配置水合后的生效状态应为 available')
+      assert.equal(freezeCheck.renderedHref, 'https://releases.qingzhuapp.cn/qingzhu-frozen.apk')
+
+      // 合法相对路径（含查询串冒号与普通素材路径）必须放行
+      for (const safeRel of ['./demo.mp4?t=0:10', 'assets/sync-demo.mp4']) {
+        await page.evaluate((videoSrc) => {
+          window.renderMobileReleaseSection({ demoVideo: { src: videoSrc } })
+        }, safeRel)
+        await expect(page.locator('#mobile-sync-demo')).toHaveAttribute('data-media-mode', 'video')
+        await expect(page.locator('#mobile-sync-demo video.mobile-demo-video')).toHaveAttribute('src', safeRel)
+      }
+
+      // 有效 demoVideo.src 升级为 <video controls playsinline> 并具备 object-fit: contain、aria-label 与内缩焦点环
       await page.evaluate((videoSrc) => {
         window.renderMobileReleaseSection({ demoVideo: { src: videoSrc } })
-      }, safeRel)
-      await expect(page.locator('#mobile-sync-demo')).toHaveAttribute('data-media-mode', 'video')
-      await expect(page.locator('#mobile-sync-demo video.mobile-demo-video')).toHaveAttribute('src', safeRel)
-    }
+      }, './__pending-sync-demo.mp4')
+      const slot = page.locator('#mobile-sync-demo')
+      await expect(slot).toHaveAttribute('data-media-mode', 'video')
+      const video = slot.locator('video.mobile-demo-video')
+      await expect(video).toBeVisible()
+      await expect(video).toHaveAttribute('controls', '')
+      await expect(video).toHaveAttribute('playsinline', '')
+      await expect(video).toHaveAttribute('aria-label', '青竹电脑与手机同 Wi-Fi 无线同步实机演示视频')
+      await expect(video).not.toHaveAttribute('autoplay')
+      const videoProps = await video.evaluate(el => ({
+        preload: el.preload,
+        autoplay: el.autoplay,
+        objectFit: getComputedStyle(el).objectFit,
+        fallbackText: el.querySelector('p')?.textContent,
+      }))
+      assert.equal(videoProps.preload, 'metadata')
+      assert.equal(videoProps.autoplay, false)
+      assert.equal(videoProps.objectFit, 'contain', '实机录屏必须使用 object-fit: contain 防止裁切')
+      assert.equal(videoProps.fallbackText, '当前浏览器暂不支持播放演示视频。')
+      await expect(page.locator('.mobile-demo-caption')).toHaveText('双端同 Wi-Fi 无线同步实机演示')
 
-    // 有效 demoVideo.src 升级为 <video controls playsinline> 并具备 object-fit: contain 与 aria-label
-    await page.evaluate((videoSrc) => {
-      window.renderMobileReleaseSection({ demoVideo: { src: videoSrc } })
-    }, '/__pending-sync-demo.mp4')
-    const slot = page.locator('#mobile-sync-demo')
-    await expect(slot).toHaveAttribute('data-media-mode', 'video')
-    const video = slot.locator('video.mobile-demo-video')
-    await expect(video).toBeVisible()
-    await expect(video).toHaveAttribute('controls', '')
-    await expect(video).toHaveAttribute('playsinline', '')
-    await expect(video).toHaveAttribute('aria-label', '青竹电脑与手机同 Wi-Fi 无线同步实机演示视频')
-    await expect(video).not.toHaveAttribute('autoplay')
-    const videoProps = await video.evaluate(el => ({
-      preload: el.preload,
-      autoplay: el.autoplay,
-      objectFit: getComputedStyle(el).objectFit,
-      fallbackText: el.querySelector('p')?.textContent,
-    }))
-    assert.equal(videoProps.preload, 'metadata')
-    assert.equal(videoProps.autoplay, false)
-    assert.equal(videoProps.objectFit, 'contain', '实机录屏必须使用 object-fit: contain 防止裁切')
-    assert.equal(videoProps.fallbackText, '当前浏览器暂不支持播放演示视频。')
-    await expect(page.locator('.mobile-demo-caption')).toHaveText('双端同 Wi-Fi 无线同步实机演示')
-
-    // 损坏的视频链接触发 error 回退，自动恢复 .sync-schematic 与默认说明文案
-    releasePendingVideo()
-    await page.evaluate(() => {
-      window.renderMobileReleaseSection({ demoVideo: { src: '/__missing-sync-demo.mp4' } })
-    })
-    await expect(slot).toHaveAttribute('data-media-mode', 'schematic')
-    await expect(slot.locator('.sync-schematic')).toBeVisible()
-    await expect(slot.locator('video')).toHaveCount(0)
-    await expect(page.locator('.mobile-demo-caption')).toHaveText('双端同 Wi-Fi 无线同步演示 · 实机录制完成后上线')
-
-    // 当默认命中平台不可用时，仍自动回退到第一个可用平台确保始终恰好 1 个主按钮
-    await page.evaluate(() => {
-      window.renderMobileReleaseSection({
-        windows: { url: null, status: 'coming_soon' },
+      // 键盘聚焦 <video> 时焦点环必须内缩为 -3px，不被 .mobile-demo-stage overflow: hidden 裁切
+      await page.locator('#mobile-platforms a.mobile-action').last().focus()
+      await page.keyboard.press('Tab')
+      const videoFocus = await video.evaluate(el => {
+        const s = getComputedStyle(el)
+        return {
+          matchesFocusVisible: el.matches(':focus-visible'),
+          outlineOffset: s.outlineOffset,
+          outlineWidth: s.outlineWidth,
+          outlineStyle: s.outlineStyle,
+        }
       })
-    })
-    await expect(page.locator('#mobile-platforms [data-platform="macos"] a.mobile-action.is-primary')).toHaveCount(1)
-    await runMobileCraftAudit(page)
+      assert.equal(videoFocus.matchesFocusVisible, true, '键盘 Tab 聚焦视频时应命中 :focus-visible')
+      assert.equal(videoFocus.outlineOffset, '-3px', '.mobile-demo-video:focus-visible 必须使用 outline-offset: -3px 避免被容器裁切')
+      assert.equal(videoFocus.outlineWidth, '3px', '.mobile-demo-video:focus-visible 焦点环宽度应为 3px')
+      assert.notEqual(videoFocus.outlineStyle, 'none', '.mobile-demo-video:focus-visible 必须有可见轮廓')
 
-    await page.close()
+      // 损坏的视频链接触发 error 回退，自动恢复 .sync-schematic 与默认说明文案
+      releasePendingVideo()
+      await page.evaluate(() => {
+        window.renderMobileReleaseSection({ demoVideo: { src: './__missing-sync-demo.mp4' } })
+      })
+      await expect(slot).toHaveAttribute('data-media-mode', 'schematic')
+      await expect(slot.locator('.sync-schematic')).toBeVisible()
+      await expect(slot.locator('video')).toHaveCount(0)
+      await expect(page.locator('.mobile-demo-caption')).toHaveText('双端同 Wi-Fi 无线同步演示 · 实机录制完成后上线')
+
+      // 畸形字段防御：null/空白文案回退默认、无效 windows.url 同步 status='coming_soon'、数组覆盖不污染配置
+      await page.evaluate(() => {
+        window.renderMobileReleaseSection({
+          windows: { label: null, format: '   ', statusText: '   ', url: 'javascript:alert(1)' },
+          macos: { label: undefined, format: '   ' },
+          android: { label: '   ', format: null, statusText: '   ', apkUrl: null },
+        })
+      })
+      const malformedState = await page.evaluate(() => ({
+        winStatus: window.QINGZHU_MOBILE_RELEASE.windows.status,
+        winLabel: window.QINGZHU_MOBILE_RELEASE.windows.label,
+        winFormat: window.QINGZHU_MOBILE_RELEASE.windows.format,
+        winStatusText: window.QINGZHU_MOBILE_RELEASE.windows.statusText,
+        macStatus: window.QINGZHU_MOBILE_RELEASE.macos.status,
+        androidStatus: window.QINGZHU_MOBILE_RELEASE.android.status,
+      }))
+      assert.equal(malformedState.winStatus, 'coming_soon', '无效 windows.url 必须同步更新 windows.status 为 coming_soon')
+      assert.equal(malformedState.winLabel, 'Windows')
+      assert.equal(malformedState.winFormat, '安装包（.exe）')
+      assert.equal(malformedState.winStatusText, '即将开放（开发中）')
+      assert.equal(malformedState.macStatus, 'available')
+      assert.equal(malformedState.androidStatus, 'coming_soon')
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] a')).toHaveCount(0)
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] .platform-name')).toHaveText('Windows')
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] .platform-format')).toHaveText('安装包（.exe）')
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] button.mobile-action')).toBeDisabled()
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] button.mobile-action')).toHaveText('即将开放（开发中）')
+      await expect(page.locator('#mobile-platforms [data-platform="macos"] a.mobile-action.is-primary')).toHaveAttribute('aria-label', '获取 macOS 安装包')
+      await expect(page.locator('#mobile-platforms [data-platform="macos"] .platform-format')).toHaveText('Apple Silicon / Intel（.dmg）')
+      await expect(page.locator('#mobile-platforms [data-platform="android"] .platform-name')).toHaveText('Android')
+      await expect(page.locator('#mobile-platforms [data-platform="android"] .platform-format')).toHaveText('安装包（.apk）')
+      await expect(page.locator('#mobile-platforms [data-platform="android"] button.mobile-action')).toHaveText('即将开放（开发中）')
+
+      // 有效链接但 label: null / format 空白时不得出现 "获取 null 安装包"
+      await page.evaluate(() => {
+        window.renderMobileReleaseSection({
+          windows: { label: null, format: '   ' },
+        })
+      })
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] a.mobile-action')).toHaveAttribute('aria-label', '获取 Windows 安装包')
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] .platform-name')).toHaveText('Windows')
+      await expect(page.locator('#mobile-platforms [data-platform="windows"] .platform-format')).toHaveText('安装包（.exe）')
+
+      // 数组覆盖（顶层与嵌套）必须被忽略且不污染配置对象键
+      const arrayOverrideCheck = await page.evaluate(() => {
+        window.renderMobileReleaseSection({
+          windows: ['bad'],
+          macos: ['bad'],
+          android: ['bad'],
+          demoVideo: ['bad'],
+        })
+        const nestedKeysOk = ['windows', 'macos', 'android', 'demoVideo'].every(
+          k => !('0' in window.QINGZHU_MOBILE_RELEASE[k])
+        )
+        const nestedWinStatus = window.QINGZHU_MOBILE_RELEASE.windows.status
+        window.QINGZHU_MOBILE_RELEASE = ['bad']
+        window.renderMobileReleaseSection(['bad'])
+        return {
+          nestedKeysOk,
+          nestedWinStatus,
+          topIsArray: Array.isArray(window.QINGZHU_MOBILE_RELEASE),
+          topWinStatus: window.QINGZHU_MOBILE_RELEASE.windows?.status,
+          topAndroidStatus: window.QINGZHU_MOBILE_RELEASE.android?.status,
+        }
+      })
+      assert.equal(arrayOverrideCheck.nestedKeysOk, true, '嵌套数组覆盖不得向配置注入数字索引键')
+      assert.equal(arrayOverrideCheck.nestedWinStatus, 'available')
+      assert.equal(arrayOverrideCheck.topIsArray, false, '顶层数组覆盖不得污染 window.QINGZHU_MOBILE_RELEASE')
+      assert.equal(arrayOverrideCheck.topWinStatus, 'available')
+      assert.equal(arrayOverrideCheck.topAndroidStatus, 'coming_soon')
+
+      // 当默认命中平台不可用时，仍自动回退到第一个可用平台确保始终恰好 1 个主按钮
+      await page.evaluate(() => {
+        window.renderMobileReleaseSection({
+          windows: { url: null, status: 'coming_soon' },
+        })
+      })
+      await expect(page.locator('#mobile-platforms [data-platform="macos"] a.mobile-action.is-primary')).toHaveCount(1)
+      await runMobileCraftAudit(page)
+    } finally {
+      releasePendingVideo?.()
+      await page.close().catch(() => {})
+    }
     assert.deepEqual(issues, [], 'M8 注入与安全回归存在异常')
+  }
+
+  // 1b) file:// 协议下同样拦截全部恶意/越界 URL，同时放行同目录相对路径与 https://
+  {
+    const issues = []
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 800 },
+      reducedMotion: 'reduce', locale: 'zh-CN', timezoneId: 'Asia/Shanghai',
+    })
+    page.setDefaultTimeout(5000)
+    try {
+      await page.route(/^https?:/, route => {
+        issues.push('blocked-external:' + route.request().url())
+        return route.abort()
+      })
+      page.on('pageerror', error => issues.push('pageerror:' + error.message))
+      page.on('console', msg => { if (msg.type() === 'error') issues.push('console:' + msg.text()) })
+      page.on('requestfailed', req => issues.push('requestfailed:' + req.url()))
+      await page.goto(entry.href)
+      await page.evaluate(() => document.fonts.ready)
+
+      await assertBadUrlsRejected(page, 'file://')
+
+      for (const safeRel of ['./demo.apk?t=0:10', 'assets/sync-demo.apk']) {
+        await page.evaluate((apkUrl) => {
+          window.renderMobileReleaseSection({ android: { apkUrl } })
+        }, safeRel)
+        await expect(page.locator('#mobile-platforms [data-platform="android"] a.mobile-action')).toHaveAttribute('href', safeRel)
+        assert.equal(await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE.android.status), 'available', 'file:// 下合法同目录相对路径应放行: ' + safeRel)
+      }
+    } finally {
+      await page.close().catch(() => {})
+    }
+    assert.deepEqual(issues, [], 'file:// 协议下 M8 安全过滤检查存在异常')
   }
 
   // 2) 预注入 window.QINGZHU_MOBILE_RELEASE 合并 + Android UA 优先高亮 Android
@@ -977,13 +1128,15 @@ async function checkLocalHttpSmoke(browser, localUrl, localOrigin) {
   return { url: localUrl, issues }
 }
 
-const browser = await chromium.launch({ channel: 'chrome' })
-const localServer = await startLocalWebsiteServer()
+let browser = null
+let localServer = null
 const checks = []
 let narrowDesktopAndScrollspy = null
 let m8HydrationAndSecurity = null
 let httpSmoke = null
 try {
+  browser = await chromium.launch({ channel: 'chrome' })
+  localServer = await startLocalWebsiteServer()
   for (const viewport of [[1440, 900], [1280, 800], [390, 844], [320, 720]]) {
     const [width, height] = viewport
     const motion = width === 1280 || width === 320 ? 'reduce' : 'no-preference'
@@ -997,13 +1150,12 @@ try {
   httpSmoke = await checkLocalHttpSmoke(browser, localServer.url, localServer.origin)
   console.log('通过 本地 HTTP 冒烟', localServer.origin)
 } finally {
-  await browser.close()
-  await localServer.close()
+  await Promise.allSettled([browser?.close(), localServer?.close()])
   const passed = checks.length === 4 && Boolean(narrowDesktopAndScrollspy) && Boolean(m8HydrationAndSecurity?.passed) && Boolean(httpSmoke)
   const report = {
     anchorDate: ANCHOR_DATE,
     url: entry.href,
-    httpSmokeUrl: localServer.url,
+    httpSmokeUrl: localServer?.url || null,
     summaryRange: ['2026-12-28','2027-01-03'],
     rangeReason: '12 月 30 日所在的自然周，周日从客户端导出本周总结',
     passed,

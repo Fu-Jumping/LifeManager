@@ -893,4 +893,94 @@ describe('MobileLanSyncPanel', () => {
       vi.useRealTimers();
     }
   });
+
+  it('does not resurrect stale mutation actionError across modal close and reopen, clears busy state, and runs deferred status refresh cleanly', async () => {
+    let rejectFirstRefresh!: (error: Error) => void;
+    const firstRefreshPromise = new Promise<MobileLanSyncStatusSnapshot>((_resolve, reject) => {
+      rejectFirstRefresh = reject;
+    });
+
+    const refreshedAfterReopen = createRunningStatus({
+      hasDesktopAiApiKey: false,
+      pairing: {
+        ...createRunningStatus().pairing!,
+        pairingCode: '734821',
+        qrPayload: PAIR_QR_PAYLOAD.replace('482910', '734821'),
+      },
+    });
+    const secondRefreshResult = createRunningStatus({
+      hasDesktopAiApiKey: false,
+      pairing: {
+        ...createRunningStatus().pairing!,
+        pairingCode: '915204',
+        qrPayload: PAIR_QR_PAYLOAD.replace('482910', '915204'),
+      },
+    });
+
+    const mobileSyncGetStatus = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockResolvedValueOnce(createRunningStatus({ hasDesktopAiApiKey: true }))
+      .mockResolvedValueOnce(refreshedAfterReopen);
+
+    const mobileSyncRefreshPairing = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockReturnValueOnce(firstRefreshPromise)
+      .mockResolvedValueOnce(secondRefreshResult);
+
+    setupMockApi({
+      mobileSyncGetStatus,
+      mobileSyncRefreshPairing,
+    });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel search={allSearch} visible />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('482 910');
+    });
+
+    // Start refresh mutation (pending), then close and reopen Settings modal before it settles
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    expect(mobileSyncRefreshPairing).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '刷新配对码' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '刷新配对码' })).toHaveAttribute('aria-busy', 'true');
+
+    rerender(<MobileLanSyncPanel search={allSearch} visible={false} />);
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+
+    rerender(<MobileLanSyncPanel search={allSearch} visible />);
+    // Reopen fetch is deferred until the in-flight mutation settles
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Reject the pre-close mutation after modal has reopened
+    act(() => {
+      rejectFirstRefresh(new Error('关闭前发起的刷新配对码失败'));
+    });
+
+    // Deferred status refresh executes and resolves cleanly
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('734 821');
+      expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    });
+
+    // Zero stale alert banner and busy/loading state is fully cleared
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const refreshButton = screen.getByRole('button', { name: '刷新配对码' });
+    expect(refreshButton).not.toBeDisabled();
+    expect(refreshButton).not.toHaveAttribute('aria-busy');
+    expect(screen.getByTestId('mobile-sync-toggle-switch')).not.toBeDisabled();
+    expect(screen.getByTestId('mobile-sync-allow-apikey-switch')).not.toBeDisabled();
+
+    // Subsequent mutation after reopen still works normally
+    fireEvent.click(refreshButton);
+    await waitFor(() => {
+      expect(mobileSyncRefreshPairing).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveTextContent('915 204');
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });

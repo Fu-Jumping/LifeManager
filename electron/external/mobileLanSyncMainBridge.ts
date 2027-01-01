@@ -102,10 +102,30 @@ const isSkippedSegment = (segment: string): boolean =>
 const isCaseInsensitiveFs = (): boolean =>
   process.platform === 'win32' || process.platform === 'darwin';
 
+const toMetaGroupKey = (normalizedPosix: string): string =>
+  isCaseInsensitiveFs() ? normalizedPosix.toLowerCase() : normalizedPosix;
+
 const isSameMetaNormalizedPath = (leftNormalized: string, rightNormalized: string): boolean =>
-  isCaseInsensitiveFs()
-    ? leftNormalized.toLowerCase() === rightNormalized.toLowerCase()
-    : leftNormalized === rightNormalized;
+  toMetaGroupKey(leftNormalized) === toMetaGroupKey(rightNormalized);
+
+const assertNotesRootSafe = async (
+  resolvedRoot: string,
+  allowMissing: boolean,
+): Promise<void> => {
+  let rootStat: Awaited<ReturnType<typeof fs.lstat>>;
+  try {
+    rootStat = await fs.lstat(resolvedRoot);
+  } catch (error) {
+    const code = getErrnoCode(error);
+    if (allowMissing && (code === 'ENOENT' || code === 'ENOTDIR')) {
+      return;
+    }
+    throw error;
+  }
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error('笔记根目录为符号链接或非法目录，出于安全边界已拒绝访问');
+  }
+};
 
 const normalizeSafeLanMetaKey = (rawKey: string): string | null => {
   if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
@@ -437,6 +457,7 @@ export function createDesktopLanNotesStore(
       throw new Error('仅允许同步 Markdown（.md）笔记文件');
     }
     const resolvedRoot = path.resolve(overrideRoot ?? deps.getNotesRoot());
+    await assertNotesRootSafe(resolvedRoot, true);
     const candidate = path.join(resolvedRoot, ...segments);
     const absPath = resolvePathInRoot(candidate, resolvedRoot);
     const sec = await assertNoSymlinkSegments(resolvedRoot, absPath);
@@ -582,12 +603,14 @@ export function createDesktopLanNotesStore(
       const parentDir = path.dirname(absPath);
       await fs.mkdir(parentDir, { recursive: true });
 
-      // 创建父目录后二次复检路径与符号链接，避免 TOCTOU 竞争
+      // 创建父目录后二次复检根目录、路径与符号链接，避免 TOCTOU 竞争
+      await assertNotesRootSafe(resolvedRoot, false);
       resolvePathInRoot(absPath, resolvedRoot);
       const secAfterMkdir = await assertNoSymlinkSegments(resolvedRoot, absPath);
       if (!secAfterMkdir.ok) {
         throw new Error(secAfterMkdir.reason);
       }
+      await verifyRealTargetInsideRoot(resolvedRoot, parentDir);
 
       try {
         const existingStat = await fs.lstat(absPath);
@@ -646,9 +669,14 @@ export function createDesktopLanNotesStore(
           throw error;
         }
       }
-      await assertNotesMetaPathSafe(resolvedRoot);
-      await cleanupLanNotesMetaOnDelete(resolvedRoot, normalizedPosix).catch(() => undefined);
-      await deps.onNotesMutated?.();
+      try {
+        await assertNotesMetaPathSafe(resolvedRoot);
+        await cleanupLanNotesMetaOnDelete(resolvedRoot, normalizedPosix);
+      } catch (metaError) {
+        console.warn('[MobileLanSync] Failed to clean up note metadata after deleteFile:', metaError);
+      } finally {
+        await deps.onNotesMutated?.();
+      }
     },
 
     async renameFile(
@@ -679,11 +707,13 @@ export function createDesktopLanNotesStore(
 
       const targetParentDir = path.dirname(absTo);
       await fs.mkdir(targetParentDir, { recursive: true });
+      await assertNotesRootSafe(resolvedRoot, false);
       resolvePathInRoot(absTo, resolvedRoot);
       const secAfterMkdir = await assertNoSymlinkSegments(resolvedRoot, absTo);
       if (!secAfterMkdir.ok) {
         throw new Error(secAfterMkdir.reason);
       }
+      await verifyRealTargetInsideRoot(resolvedRoot, targetParentDir);
 
       let toStat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
       let sameInode = false;
@@ -740,13 +770,18 @@ export function createDesktopLanNotesStore(
         }
       }
 
-      await assertNotesMetaPathSafe(resolvedRoot);
-      await migrateLanNotesMetaOnRename(
-        resolvedRoot,
-        fromTarget.normalizedPosix,
-        toTarget.normalizedPosix,
-      ).catch(() => undefined);
-      await deps.onNotesMutated?.();
+      try {
+        await assertNotesMetaPathSafe(resolvedRoot);
+        await migrateLanNotesMetaOnRename(
+          resolvedRoot,
+          fromTarget.normalizedPosix,
+          toTarget.normalizedPosix,
+        );
+      } catch (metaError) {
+        console.warn('[MobileLanSync] Failed to migrate note metadata after renameFile:', metaError);
+      } finally {
+        await deps.onNotesMutated?.();
+      }
     },
 
     async readMeta(): Promise<Record<string, LanSyncNoteMetaEntry>> {
@@ -764,10 +799,10 @@ export function createDesktopLanNotesStore(
       await assertNotesMetaPathSafe(resolvedRoot);
 
       const rawMeta = await readNotesMetaFromRoot(resolvedRoot);
-      const result: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
+      const grouped = new Map<
         string,
-        LanSyncNoteMetaEntry
-      >;
+        { canonicalKey: string; hasExactRawKey: boolean; tags: string[]; starred?: boolean }
+      >();
       for (const [rawKey, entry] of Object.entries(rawMeta.docs ?? {})) {
         if (!entry || typeof entry !== 'object') {
           continue;
@@ -776,23 +811,50 @@ export function createDesktopLanNotesStore(
         if (!normalizedKey) {
           continue;
         }
+        const groupKey = toMetaGroupKey(normalizedKey);
+        const isExactRawKey = rawKey === normalizedKey;
         const tags = Array.isArray(entry.tags)
-          ? Array.from(new Set(entry.tags.filter((t): t is string => typeof t === 'string')))
+          ? Array.from(
+              new Set(
+                entry.tags
+                  .filter((t): t is string => typeof t === 'string')
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              ),
+            )
           : [];
-        const existing = result[normalizedKey];
-        if (existing) {
-          const mergedTags = Array.from(new Set([...existing.tags, ...tags]));
-          const mergedStarred = existing.starred === true || entry.starred === true;
-          result[normalizedKey] = {
+        const prev = grouped.get(groupKey);
+        if (prev) {
+          const mergedTags = Array.from(new Set([...prev.tags, ...tags]));
+          const mergedStarred = prev.starred === true || entry.starred === true;
+          const canonicalKey = !prev.hasExactRawKey && isExactRawKey
+            ? normalizedKey
+            : prev.canonicalKey;
+          grouped.set(groupKey, {
+            canonicalKey,
+            hasExactRawKey: prev.hasExactRawKey || isExactRawKey,
             tags: mergedTags,
             ...(mergedStarred ? { starred: true } : {}),
-          };
+          });
         } else {
-          result[normalizedKey] = {
+          grouped.set(groupKey, {
+            canonicalKey: normalizedKey,
+            hasExactRawKey: isExactRawKey,
             tags,
             ...(typeof entry.starred === 'boolean' ? { starred: entry.starred } : {}),
-          };
+          });
         }
+      }
+
+      const result: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
+        string,
+        LanSyncNoteMetaEntry
+      >;
+      for (const { canonicalKey, tags, starred } of grouped.values()) {
+        result[canonicalKey] = {
+          tags,
+          ...(typeof starred === 'boolean' ? { starred } : {}),
+        };
       }
       return result;
     },
@@ -805,7 +867,10 @@ export function createDesktopLanNotesStore(
       await assertNotesMetaPathSafe(resolvedRoot);
       const existing = await readNotesMetaFromRoot(resolvedRoot);
 
-      const existingByNorm = new Map<string, { rawKeys: string[]; entry: NoteMetaEntry }>();
+      const existingByNorm = new Map<
+        string,
+        { canonicalKey: string; hasExactRawKey: boolean; rawKeys: string[]; entry: NoteMetaEntry }
+      >();
       for (const [rawKey, entry] of Object.entries(existing.docs ?? {})) {
         if (!entry || typeof entry !== 'object') {
           continue;
@@ -815,18 +880,32 @@ export function createDesktopLanNotesStore(
           // 保留非标准键（如非 .md 或受限目录）原样不误删
           continue;
         }
-        const prev = existingByNorm.get(normKey);
+        const groupKey = toMetaGroupKey(normKey);
+        const isExactRawKey = rawKey === normKey;
+        const prev = existingByNorm.get(groupKey);
         if (prev) {
           prev.rawKeys.push(rawKey);
-          if (rawKey === normKey) {
+          if (isExactRawKey && !prev.hasExactRawKey) {
+            prev.canonicalKey = normKey;
+            prev.hasExactRawKey = true;
+            prev.entry = entry;
+          } else if (isExactRawKey && rawKey === prev.canonicalKey) {
             prev.entry = entry;
           }
         } else {
-          existingByNorm.set(normKey, { rawKeys: [rawKey], entry });
+          existingByNorm.set(groupKey, {
+            canonicalKey: normKey,
+            hasExactRawKey: isExactRawKey,
+            rawKeys: [rawKey],
+            entry,
+          });
         }
       }
 
-      const incomingByNorm = new Map<string, LanSyncNoteMetaEntry>();
+      const incomingByNorm = new Map<
+        string,
+        { canonicalKey: string; tags: string[]; starred?: boolean }
+      >();
       for (const [rawKey, entry] of Object.entries(merged ?? {})) {
         if (!entry || typeof entry !== 'object') {
           continue;
@@ -835,6 +914,7 @@ export function createDesktopLanNotesStore(
         if (!normKey) {
           continue;
         }
+        const groupKey = toMetaGroupKey(normKey);
         const tags = Array.isArray(entry.tags)
           ? Array.from(
               new Set(
@@ -845,33 +925,54 @@ export function createDesktopLanNotesStore(
               ),
             )
           : [];
-        incomingByNorm.set(normKey, {
-          tags,
-          ...(typeof entry.starred === 'boolean' ? { starred: entry.starred } : {}),
-        });
+        const nextStarred = entry.starred === true;
+        const prev = incomingByNorm.get(groupKey);
+        if (prev) {
+          const mergedTags = Array.from(new Set([...prev.tags, ...tags]));
+          const mergedStarred = prev.starred === true || nextStarred;
+          const canonicalKey = existingByNorm.get(groupKey)?.canonicalKey ?? prev.canonicalKey;
+          incomingByNorm.set(groupKey, {
+            canonicalKey,
+            tags: mergedTags,
+            ...(mergedStarred ? { starred: true } : {}),
+          });
+        } else {
+          const canonicalKey = existingByNorm.get(groupKey)?.canonicalKey ?? normKey;
+          incomingByNorm.set(groupKey, {
+            canonicalKey,
+            tags,
+            ...(typeof entry.starred === 'boolean' ? { starred: entry.starred } : {}),
+          });
+        }
       }
 
-      const patchDocs: Record<string, NoteMetaEntry | null> = {};
-      for (const [normKey, { rawKeys }] of existingByNorm.entries()) {
-        if (!incomingByNorm.has(normKey)) {
+      const patchDocs: Record<string, NoteMetaEntry | null> = Object.create(null) as Record<
+        string,
+        NoteMetaEntry | null
+      >;
+      for (const [groupKey, { rawKeys }] of existingByNorm.entries()) {
+        if (!incomingByNorm.has(groupKey)) {
           for (const rk of rawKeys) {
             patchDocs[rk] = null;
           }
         }
       }
-      for (const [normKey, entry] of incomingByNorm.entries()) {
-        const existingGroup = existingByNorm.get(normKey);
+      for (const [groupKey, entry] of incomingByNorm.entries()) {
+        const existingGroup = existingByNorm.get(groupKey);
         const existingRecord = existingGroup?.entry;
+        const targetKey = entry.canonicalKey;
         const starred = entry.starred === true;
         if (entry.tags.length === 0 && !starred) {
-          patchDocs[normKey] = null;
           for (const rk of existingGroup?.rawKeys ?? []) {
-            patchDocs[rk] = null;
+            if (rk !== targetKey) {
+              patchDocs[rk] = null;
+            }
           }
+          patchDocs[targetKey] = null;
           continue;
         }
         for (const rk of existingGroup?.rawKeys ?? []) {
-          if (rk !== normKey) {
+          if (rk !== targetKey) {
             patchDocs[rk] = null;
           }
         }
@@ -880,7 +981,7 @@ export function createDesktopLanNotesStore(
           tags: entry.tags,
           ...(starred ? { starred: true } : { starred: false }),
         };
-        patchDocs[normKey] = nextEntry;
+        patchDocs[targetKey] = nextEntry;
       }
 
       await writeMergedNotesMetaToRoot(resolvedRoot, {
@@ -1835,13 +1936,17 @@ export function createMobileLanSyncMainController(
       }
       deps.broadcastAllDBCollections();
       if (meta.journalsChanged) {
-        try {
-          if (deps.reconcileJournalMirror) {
+        if (deps.reconcileJournalMirror) {
+          try {
             await deps.reconcileJournalMirror(snapshot.journals ?? {});
+          } catch (error) {
+            console.warn('[MobileLanSync] Failed to reconcile journal mirror after delta sync:', error);
           }
+        }
+        try {
           deps.broadcastJournalLibraryChanged?.();
         } catch (error) {
-          console.warn('[MobileLanSync] Failed to reconcile journal mirror after delta sync:', error);
+          console.warn('[MobileLanSync] Failed to broadcast journal library changed after delta sync:', error);
         }
       }
     },

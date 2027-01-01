@@ -281,8 +281,10 @@ const DRIVE_PREFIX_PATTERN = /^[a-zA-Z]:/;
 const SCHEME_PREFIX_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const WINDOWS_ILLEGAL_CHAR_PATTERN = /[<>:"|?*]/;
 const WINDOWS_TRAILING_DOT_OR_SPACE_PATTERN = /[. ]$/;
-const WINDOWS_RESERVED_NAME_PATTERN = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+const WINDOWS_RESERVED_NAME_PATTERN =
+  /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9\u00B9\u00B2\u00B3]|LPT[1-9\u00B9\u00B2\u00B3])(\s*\..*)?$/i;
 const MAX_NOTE_POSIX_PATH_LENGTH = 255;
+const UTF8_TEXT_ENCODER = new TextEncoder();
 
 export const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
@@ -351,6 +353,9 @@ export function normalizeLanNotePosixPath(rawPath: string): string {
     }
     if (WINDOWS_RESERVED_NAME_PATTERN.test(segment)) {
       throw new Error('笔记路径包含系统保留文件名');
+    }
+    if (UTF8_TEXT_ENCODER.encode(segment).length > MAX_NOTE_POSIX_PATH_LENGTH) {
+      throw new Error(`笔记路径片段字节长度超出限制（最多 ${MAX_NOTE_POSIX_PATH_LENGTH} 字节）`);
     }
     segments.push(segment);
   }

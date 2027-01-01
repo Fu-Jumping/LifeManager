@@ -2,9 +2,10 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
-import { mergeWaterRecords } from '../../src/commands/waterModel';
+import { createWaterRecordId, mergeWaterRecords } from '../../src/commands/waterModel';
 import { DEFAULT_SETTINGS, mergeSettingsPatch } from '../../src/shared/settings';
 import type { AppSettings, AppSettingsPatch, DailyJournal, DailyWater, DBData } from '../../src/types';
+import { isValidCalendarDate } from '../../src/utils/logicalDate';
 import { compareIsoTimestamps, isSoftDeleted } from '../../src/utils/syncFilters';
 import {
   DANGEROUS_OBJECT_KEYS,
@@ -425,6 +426,14 @@ function sanitizeWaterRecordForMerge(raw: Record<string, unknown>): Partial<Dail
       delete cloned[field];
     }
   }
+  if (typeof cloned.id === 'string') {
+    const trimmedId = cloned.id.trim();
+    if (trimmedId) {
+      cloned.id = trimmedId;
+    } else {
+      delete cloned.id;
+    }
+  }
   if (cloned.intakes !== undefined) {
     if (Array.isArray(cloned.intakes)) {
       cloned.intakes = cloned.intakes
@@ -693,7 +702,7 @@ function extractSafeUserSettings(
   return out;
 }
 
-function mergeSafeUserSettings(
+export function mergeSafeUserSettings(
   baseSettings: AppSettings,
   incomingRaw: AppSettings | LanSyncSettingsPayload,
 ): AppSettings {
@@ -719,7 +728,7 @@ function mergeSafeUserSettings(
       generalPatch.signature = safeIncoming.general.signature;
     }
     if (safeIncoming.general.greetings !== undefined) {
-      const mergedGreetings: Record<string, string> = { ...(baseSettings.general.greetings ?? {}) };
+      const mergedGreetings: Record<string, string> = { ...(baseSettings.general?.greetings ?? {}) };
       let hasValidGreeting = false;
       for (const [k, v] of Object.entries(safeIncoming.general.greetings)) {
         if (!DANGEROUS_OBJECT_KEYS.has(k) && typeof v === 'string') {
@@ -818,7 +827,7 @@ function mergeSafeUserSettings(
     }
     const incomingJt = safeIncoming.dailySummary.journalTemplates;
     if (incomingJt) {
-      const baseJt = baseSettings.dailySummary.journalTemplates;
+      const baseJt = baseSettings.dailySummary?.journalTemplates;
       const hasCustomTemplates = Array.isArray(incomingJt.customTemplates);
       const hasValidDefaultId =
         incomingJt.defaultTemplateId === null
@@ -888,8 +897,8 @@ function sendJson(
   res.end(payload);
 }
 
-function destroyReqAfterResponse(req: IncomingMessage, res: ServerResponse): void {
-  if (res.writableEnded || res.destroyed || res.writableFinished) {
+export function destroyReqAfterResponse(req: IncomingMessage, res: ServerResponse): void {
+  if (res.destroyed || res.writableFinished) {
     req.destroy();
     return;
   }
@@ -992,8 +1001,33 @@ function mergeArrayCollectionLww(
   defaultWaterGoal = DEFAULT_SETTINGS.diet.dailyWaterGoal,
 ): { merged: unknown[]; appliedCount: number } {
   const byId = new Map<string, SyncEntityLike>();
+  const waterIdOwner = new Map<string, string>();
   const anonymous: unknown[] = [];
   let appliedCount = 0;
+
+  const allocateUniqueWaterId = (dateKey: string, preferredId?: string): string => {
+    const trimmedPreferred = typeof preferredId === 'string' ? preferredId.trim() : '';
+    if (trimmedPreferred) {
+      const owner = waterIdOwner.get(trimmedPreferred);
+      if (!owner || owner === dateKey) {
+        return trimmedPreferred;
+      }
+    }
+    const canonical = createWaterRecordId(dateKey);
+    const canonicalOwner = waterIdOwner.get(canonical);
+    if (!canonicalOwner || canonicalOwner === dateKey) {
+      return canonical;
+    }
+    let suffix = 2;
+    while (true) {
+      const candidate = `${canonical}:${suffix}`;
+      const owner = waterIdOwner.get(candidate);
+      if (!owner || owner === dateKey) {
+        return candidate;
+      }
+      suffix += 1;
+    }
+  };
 
   for (const item of localRaw) {
     if (!isPlainRecord(item)) {
@@ -1020,11 +1054,16 @@ function mergeArrayCollectionLww(
           defaultWaterGoal,
         );
         byId.set(normalizedKey, mergedLocal as unknown as SyncEntityLike);
+        waterIdOwner.set(mergedLocal.id, normalizedKey);
       } else {
-        byId.set(
-          normalizedKey,
-          mergeWaterRecords(null, sanitizedEntity, defaultWaterGoal) as unknown as SyncEntityLike,
-        );
+        const normalizedLocal = mergeWaterRecords(null, sanitizedEntity, defaultWaterGoal);
+        const owner = waterIdOwner.get(normalizedLocal.id);
+        const finalLocal =
+          owner && owner !== normalizedKey
+            ? { ...normalizedLocal, id: allocateUniqueWaterId(normalizedKey) }
+            : normalizedLocal;
+        byId.set(normalizedKey, finalLocal as unknown as SyncEntityLike);
+        waterIdOwner.set(finalLocal.id, normalizedKey);
       }
     } else {
       byId.set(normalizedKey, cloneJson(entity));
@@ -1044,19 +1083,26 @@ function mergeArrayCollectionLww(
       continue;
     }
     const normalizedKey = key.trim();
+    if (collection === 'waterRecords' && !isValidCalendarDate(normalizedKey)) {
+      continue;
+    }
 
     const existing = byId.get(normalizedKey);
     if (!existing) {
-      byId.set(
-        normalizedKey,
-        collection === 'waterRecords'
-          ? (mergeWaterRecords(
-              null,
-              sanitizeWaterRecordForMerge(incoming as Record<string, unknown>),
-              defaultWaterGoal,
-            ) as unknown as SyncEntityLike)
-          : incoming,
-      );
+      if (collection === 'waterRecords') {
+        const candidate = mergeWaterRecords(
+          null,
+          sanitizeWaterRecordForMerge(incoming as Record<string, unknown>),
+          defaultWaterGoal,
+        );
+        const resolvedId = allocateUniqueWaterId(normalizedKey, candidate.id);
+        const finalCandidate =
+          resolvedId === candidate.id ? candidate : { ...candidate, id: resolvedId };
+        byId.set(normalizedKey, finalCandidate as unknown as SyncEntityLike);
+        waterIdOwner.set(finalCandidate.id, normalizedKey);
+      } else {
+        byId.set(normalizedKey, incoming);
+      }
       appliedCount += 1;
       continue;
     }
@@ -1069,6 +1115,7 @@ function mergeArrayCollectionLww(
       );
       if (JSON.stringify(mergedWater) !== JSON.stringify(existing)) {
         byId.set(normalizedKey, mergedWater as unknown as SyncEntityLike);
+        waterIdOwner.set(mergedWater.id, normalizedKey);
         appliedCount += 1;
       }
       continue;
@@ -1162,29 +1209,33 @@ export function mergeAiV2Lww(
     }
   }
 
-  // 2. profile_revision_proposals — 正向白名单保护已决议提议
+  // 2. profile_revision_proposals — 已决议状态单调优先于 pending（无视时钟偏移），同阶段按时间戳 LWW，满足交换律
   const proposalMap = new Map(
     (localAi.profileRevisionProposals ?? []).map((prop) => [prop.id, cloneJson(prop)]),
   );
   for (const incoming of incomingAi.profileRevisionProposals ?? []) {
+    if (!AI_V2_PROPOSAL_STATUSES.has(incoming.status)) {
+      continue;
+    }
     const existing = proposalMap.get(incoming.id);
     if (!existing) {
       proposalMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
       continue;
     }
-    if (existing.status !== 'pending' && !AI_V2_RESOLVED_PROPOSAL_STATUSES.has(incoming.status)) {
+    const existingIsResolved = AI_V2_RESOLVED_PROPOSAL_STATUSES.has(existing.status);
+    const incomingIsResolved = AI_V2_RESOLVED_PROPOSAL_STATUSES.has(incoming.status);
+    if (existingIsResolved && !incomingIsResolved) {
+      continue;
+    }
+    if (!existingIsResolved && incomingIsResolved) {
+      proposalMap.set(incoming.id, cloneJson(incoming));
+      appliedCount += 1;
       continue;
     }
     const incomingTs = pickLatestIso(incoming.resolvedAt, incoming.createdAt);
     const existingTs = pickLatestIso(existing.resolvedAt, existing.createdAt);
-    const cmp = compareIsoTimestamps(incomingTs, existingTs);
-    if (
-      cmp > 0
-      || (cmp === 0
-        && existing.status === 'pending'
-        && AI_V2_RESOLVED_PROPOSAL_STATUSES.has(incoming.status))
-    ) {
+    if (compareIsoTimestamps(incomingTs, existingTs) > 0) {
       proposalMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -1204,6 +1255,9 @@ export function mergeAiV2Lww(
     (localAi.memoryItems ?? []).map((mem) => [mem.id, cloneJson(mem)]),
   );
   for (const incoming of incomingAi.memoryItems ?? []) {
+    if (!AI_V2_MEMORY_TYPES.has(incoming.memoryType) || !AI_V2_MEMORY_STATUSES.has(incoming.status)) {
+      continue;
+    }
     const existing = memoryMap.get(incoming.id);
     if (!existing) {
       memoryMap.set(incoming.id, cloneJson(incoming));
@@ -1868,11 +1922,11 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        if (!isNonEmptyString(rec.date)) {
+        if (!isNonEmptyString(rec.date) || !isValidCalendarDate(rec.date.trim())) {
           sendJson(res, 400, {
             ok: false,
             error: 'INVALID_WATER_RECORD',
-            message: 'waterRecords[].date 必须是非空字符串',
+            message: 'waterRecords[].date 必须是合法日历日期（YYYY-MM-DD）',
           });
           return;
         }
@@ -2741,6 +2795,9 @@ export function createMobileLanSyncService(
             instance.once('close', onClose);
             instance.listen(configuredPort, host, () => {
               cleanup();
+              instance.on('error', (err) => {
+                console.warn('[mobileLanSyncService] HTTP server runtime error:', err);
+              });
               resolve();
             });
           });

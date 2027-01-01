@@ -3949,8 +3949,8 @@ const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
       broadcastAllDBCollections(null);
     },
     getNotesRoot,
-    drainNotesRootQueue: (root) => (
-      typeof drainNotesRootQueue === 'function' ? drainNotesRootQueue(root) : undefined
+    drainNotesRootQueue: () => (
+      typeof drainNotesRootQueue === 'function' ? drainNotesRootQueue() : undefined
     ),
     syncNotesFtsBestEffort: () => syncAllNotesFtsBestEffort(getNotesRoot()),
     broadcastNotesChanged: () => {
@@ -4298,6 +4298,9 @@ const setupExternalAgentRuntime = () => {
         assertNoBackupInFlight();
       } else if (isBackupInFlightSafe()) {
         throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+      }
+      if (mobileLanSyncController?.isNotesSyncActive()) {
+        throw new Error('正在执行手机同 Wi-Fi 笔记同步，请稍候片刻再试');
       }
     },
     executeToolCall: async (call, ctx) => {
@@ -5700,6 +5703,37 @@ if (acquiredSingleInstanceLock) {
       focusQuitConfirmed = true;
       isQuitPipelineClosingExternal = true;
 
+      const detachMobileLanSyncForQuit = (): MobileLanSyncMainController | null => {
+        const current = mobileLanSyncController;
+        mobileLanSyncController = null;
+        return current;
+      };
+
+      const preFlushMobileSync = detachMobileLanSyncForQuit();
+      if (preFlushMobileSync && typeof preFlushMobileSync.stop === 'function') {
+        let mobileSyncTimeoutId: ReturnType<typeof setTimeout> | null = null;
+        const stopPromise = (() => {
+          try {
+            return Promise.resolve(preFlushMobileSync.stop());
+          } catch (syncError) {
+            return Promise.reject(syncError);
+          }
+        })().catch((error) => {
+          console.error('[update:quit-and-install] Failed to stop mobile LAN sync:', error);
+        });
+        await Promise.race([
+          stopPromise,
+          new Promise<void>((resolve) => {
+            mobileSyncTimeoutId = setTimeout(resolve, FINAL_QUIT_DRAIN_TIMEOUT_MS);
+            mobileSyncTimeoutId.unref?.();
+          }),
+        ]).finally(() => {
+          if (mobileSyncTimeoutId !== null) {
+            clearTimeout(mobileSyncTimeoutId);
+          }
+        });
+      }
+
       if (leaseManager?.isWriteLeaseActive()) {
         await leaseManager.forceAbortAndRestore('应用即将安装更新并重启，自动收回未提交外部写入并还原快照').catch((error) => {
           console.error('[update:quit-and-install] Failed to abort write lease:', error);
@@ -5753,8 +5787,7 @@ if (acquiredSingleInstanceLock) {
       }
 
       if (!finalTeardownDrained) {
-        const ctrl = mobileLanSyncController;
-        mobileLanSyncController = null;
+        const ctrl = detachMobileLanSyncForQuit();
         const drainTasks: Array<Promise<unknown>> = [];
         const invokeDrainTask = (fn: () => unknown) => {
           try {
@@ -6222,7 +6255,7 @@ if (acquiredSingleInstanceLock) {
         return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:export-package');
           if (typeof drainNotesRootQueue === 'function') {
-            await drainNotesRootQueue(getNotesRoot());
+            await drainNotesRootQueue();
           }
           await mobileLanSyncController?.waitForNotesSyncIdle();
           if (typeof drainJournalMirrorQueue === 'function') {
@@ -6312,7 +6345,7 @@ if (acquiredSingleInstanceLock) {
         return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:restore-package');
           if (typeof drainNotesRootQueue === 'function') {
-            await drainNotesRootQueue(getNotesRoot());
+            await drainNotesRootQueue();
           }
           await mobileLanSyncController?.waitForNotesSyncIdle();
           if (typeof drainJournalMirrorQueue === 'function') {
@@ -7048,14 +7081,27 @@ if (acquiredSingleInstanceLock) {
 
     const hasPendingExternalCleanup =
       !externalShutdownDrained
-      && (Boolean(leaseManager?.isWriteLeaseActive()) || (focusDeferralTray?.getPendingCount() ?? 0) > 0);
+      && (
+        Boolean(leaseManager?.isWriteLeaseActive())
+        || (focusDeferralTray?.getPendingCount() ?? 0) > 0
+        || Boolean(mobileLanSyncController)
+      );
     if (hasPendingExternalCleanup) {
-      event.preventDefault();
+      event?.preventDefault?.();
       if (externalShutdownDrainInFlight) return;
 
       externalShutdownDrainInFlight = true;
       const serverForDrain = externalBridgeServer;
       const drainPromise = (async () => {
+        const mobileSyncForDrain = mobileLanSyncController;
+        mobileLanSyncController = null;
+        if (mobileSyncForDrain && typeof mobileSyncForDrain.stop === 'function') {
+          try {
+            await Promise.resolve(mobileSyncForDrain.stop());
+          } catch (stopError) {
+            console.error('[MobileLanSync] Failed to stop mobile LAN sync before quit drain:', stopError);
+          }
+        }
         if (serverForDrain && typeof serverForDrain.stop === 'function') {
           await serverForDrain.stop().catch((stopError) => {
             console.error('[ExternalBridge] Failed to stop bridge server before quit drain:', stopError);
@@ -7072,14 +7118,18 @@ if (acquiredSingleInstanceLock) {
           await focusDeferralTray?.flushPendingFocusCompletions();
         }
       })();
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
       const timeoutPromise = new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 5_000);
-        timer.unref?.();
+        timeoutId = setTimeout(resolve, 5_000);
+        timeoutId.unref?.();
       });
 
       void Promise.race([drainPromise, timeoutPromise])
         .catch(() => undefined)
         .finally(() => {
+          if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+          }
           externalShutdownDrained = true;
           externalShutdownDrainInFlight = false;
           app.quit();

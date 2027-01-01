@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
-import type { DBData, Task } from '../../src/types';
+import type { AppSettings, DBData, Task } from '../../src/types';
 import {
   MOBILE_LAN_SYNC_ARRAY_COLLECTIONS,
   MOBILE_LAN_SYNC_ENDPOINTS,
@@ -21,8 +22,10 @@ import {
 } from './mobileLanSyncContract';
 import {
   createMobileLanSyncService,
+  destroyReqAfterResponse,
   detectPrimaryLanIpv4,
   mergeAiV2Lww,
+  mergeSafeUserSettings,
   type MobileLanSyncNotesStore,
   type MobileLanSyncService,
 } from './mobileLanSyncService';
@@ -4078,5 +4081,531 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       id: `water:${ANCHOR_DATE}`,
       amount: 350,
     });
+  });
+
+  it('R4-M5-A #1: mergeAiV2Lww 对 profileRevisionProposals 满足时钟偏移交换律并过滤非法提议状态与非法 memoryItems 枚举', () => {
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t18 = '2027-01-01T18:00:00.000+08:00';
+
+    const makeProposal = (
+      id: string,
+      status: 'pending' | 'accepted' | 'rejected' | 'expired',
+      createdAt: string,
+      resolvedAt: string | null,
+    ) => ({
+      id,
+      fieldKey: `field_${id}`,
+      currentValue: null,
+      proposedValue: `val_${status}`,
+      rationale: '测试提议',
+      evidenceRefs: [],
+      confidence: 0.9,
+      status,
+      cooldownUntil: null,
+      createdAt,
+      resolvedAt,
+    });
+
+    const pendingSkewedAcc = makeProposal('prop-skew-acc', 'pending', t18, null);
+    const acceptedEarlier = makeProposal('prop-skew-acc', 'accepted', t09, t09);
+    const pendingSkewedRej = makeProposal('prop-skew-rej', 'pending', t18, null);
+    const rejectedEarlier = makeProposal('prop-skew-rej', 'rejected', t09, t09);
+    const resolvedOld = makeProposal('prop-resolved', 'accepted', t09, t09);
+    const resolvedNew = makeProposal('prop-resolved', 'rejected', t09, t18);
+
+    const forward = mergeAiV2Lww(
+      { profileRevisionProposals: [pendingSkewedAcc, pendingSkewedRej, resolvedOld] },
+      { profileRevisionProposals: [acceptedEarlier, rejectedEarlier, resolvedNew] },
+    );
+    const reverse = mergeAiV2Lww(
+      { profileRevisionProposals: [acceptedEarlier, rejectedEarlier, resolvedNew] },
+      { profileRevisionProposals: [pendingSkewedAcc, pendingSkewedRej, resolvedOld] },
+    );
+
+    const byPropId = (items: LanSyncAiV2Payload['profileRevisionProposals']) =>
+      Object.fromEntries((items ?? []).map((item) => [item.id, item]));
+    expect(byPropId(forward.merged.profileRevisionProposals)).toEqual(
+      byPropId(reverse.merged.profileRevisionProposals),
+    );
+    expect(byPropId(forward.merged.profileRevisionProposals)['prop-skew-acc']?.status).toBe('accepted');
+    expect(byPropId(forward.merged.profileRevisionProposals)['prop-skew-rej']?.status).toBe('rejected');
+    expect(byPropId(forward.merged.profileRevisionProposals)['prop-resolved']?.status).toBe('rejected');
+    expect(forward.appliedCount).toBe(3);
+    expect(reverse.appliedCount).toBe(0);
+
+    // 非法提议状态即使对应全新 id 也必须跳过
+    const badProposalNew = mergeAiV2Lww(
+      { profileRevisionProposals: [] },
+      {
+        profileRevisionProposals: [
+          {
+            ...pendingSkewedAcc,
+            id: 'prop-bad-new',
+            status: 'unknown_status' as unknown as 'pending',
+          },
+        ],
+      },
+    );
+    expect(badProposalNew.appliedCount).toBe(0);
+    expect(badProposalNew.merged.profileRevisionProposals).toEqual([]);
+
+    // memoryItems 非法 memoryType / status 无论新增还是覆盖既有条目均必须跳过
+    const validMem = {
+      id: 'mem-valid-1',
+      memoryType: 'semantic' as const,
+      domain: 'study',
+      title: '合法记忆',
+      content: '原始内容',
+      segmentedText: '原始 内容',
+      tags: ['核心'],
+      validFrom: ANCHOR_DATE,
+      validTo: null,
+      createdAt: t09,
+      invalidAt: null,
+      supersededBy: null,
+      authority: 'user_explicit' as const,
+      importance: 5,
+      confidence: 1,
+      evidenceCount: 1,
+      privacyLevel: 'standard' as const,
+      status: 'active' as const,
+      lastAccessedAt: null,
+      lastConfirmedAt: t09,
+      pinned: false,
+      deletedAt: null,
+      provenance: [],
+    };
+    const badMemMerge = mergeAiV2Lww(
+      { memoryItems: [validMem] },
+      {
+        memoryItems: [
+          {
+            ...validMem,
+            id: 'mem-bad-type-new',
+            memoryType: 'bogus_type' as unknown as 'semantic',
+            createdAt: t18,
+          },
+          {
+            ...validMem,
+            id: 'mem-bad-status-new',
+            status: 'deleted' as unknown as 'active',
+            createdAt: t18,
+          },
+          {
+            ...validMem,
+            memoryType: 'bogus_type' as unknown as 'semantic',
+            content: '非法类型覆写',
+            lastConfirmedAt: t18,
+          },
+          {
+            ...validMem,
+            status: 'deleted' as unknown as 'active',
+            content: '非法状态覆写',
+            lastConfirmedAt: t18,
+          },
+        ],
+      },
+    );
+    expect(badMemMerge.appliedCount).toBe(0);
+    expect(badMemMerge.merged.memoryItems).toEqual([validMem]);
+  });
+
+  it('R4-M5-A #2: /delta 拦截非法日历日期饮水记录并防止跨日期 id 冲突，同时保留同日既有 id 与正常自定义 id', async () => {
+    let db = createEmptyDbSnapshot();
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    db.waterRecords = [
+      {
+        id: 'water-shared-id',
+        date: '2027-01-01',
+        amount: 200,
+        goal: 2000,
+        goalUpdatedAt: t09,
+        intakes: [
+          {
+            intakeId: 'i-desk-jan1',
+            time: '09:00',
+            amount: 200,
+            createdAt: t09,
+            updatedAt: t09,
+            deletedAt: null,
+          },
+        ],
+        createdAt: t09,
+        updatedAt: t09,
+        deletedAt: null,
+      },
+      {
+        // 故意让 2027-01-03 占用 water:2027-01-04，验证二次冲突保底唯一化
+        id: 'water:2027-01-04',
+        date: '2027-01-03',
+        amount: 150,
+        goal: 2000,
+        goalUpdatedAt: t09,
+        intakes: [
+          {
+            intakeId: 'i-desk-jan3',
+            time: '09:00',
+            amount: 150,
+            createdAt: t09,
+            updatedAt: t09,
+            deletedAt: null,
+          },
+        ],
+        createdAt: t09,
+        updatedAt: t09,
+        deletedAt: null,
+      },
+    ];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r4-water',
+      deviceName: 'R4 饮水校验主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '404002' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r4-water',
+          mobileDeviceName: '饮水测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. 非法日历日期均返回 400 INVALID_WATER_RECORD
+    for (const invalidDate of ['2027-02-30', '2027-02-29', '2027-13-01', 'not-a-date', '2027/01/01']) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          clientChanges: {
+            collections: {
+              waterRecords: [{ date: invalidDate, amount: 250 }],
+            },
+          },
+        }),
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toMatchObject({ ok: false, error: 'INVALID_WATER_RECORD' });
+    }
+    expect(db.waterRecords).toHaveLength(2);
+
+    // 2. 跨日期重复 id 规范化 + 同批重复 id + 规范 id 二次冲突保底 + 正常唯一 id 保留 + 同日合并保留既有 id
+    const t11 = '2027-01-01T11:00:00.000+08:00';
+    const mergeRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            waterRecords: [
+              // 同日合并：必须保留 local 的 water-shared-id
+              {
+                id: 'mobile-other-jan1',
+                date: '2027-01-01',
+                intakes: [{ intakeId: 'i-mob-jan1', time: '11:00', amount: 300, createdAt: t11, updatedAt: t11 }],
+              },
+              // 跨日与 2027-01-01 撞 id：必须改写为 water:2027-01-02
+              {
+                id: 'water-shared-id',
+                date: '2027-01-02',
+                intakes: [{ intakeId: 'i-mob-jan2', time: '10:00', amount: 400 }],
+              },
+              // 跨日与 2027-01-03 撞规范 id（water:2027-01-04 已被 2027-01-03 占用）：必须生成唯一后缀
+              {
+                id: 'water:2027-01-04',
+                date: '2027-01-04',
+                intakes: [{ intakeId: 'i-mob-jan4', time: '10:00', amount: 350 }],
+              },
+              // 同批次两条不同日期共享 id
+              {
+                id: 'batch-dup-id',
+                date: '2027-01-05',
+                intakes: [{ intakeId: 'i-mob-jan5', time: '10:00', amount: 250 }],
+              },
+              {
+                id: 'batch-dup-id',
+                date: '2027-01-06',
+                intakes: [{ intakeId: 'i-mob-jan6', time: '10:00', amount: 260 }],
+              },
+              // 正常自定义唯一 id 原样保留
+              {
+                id: 'mobile-unique-jan7',
+                date: '2027-01-07',
+                intakes: [{ intakeId: 'i-mob-jan7', time: '10:00', amount: 500 }],
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(mergeRes.status).toBe(200);
+
+    const byDate = new Map(db.waterRecords.map((rec) => [rec.date, rec]));
+    expect(byDate.size).toBe(7);
+    expect(byDate.get('2027-01-01')).toMatchObject({ id: 'water-shared-id', amount: 500 });
+    expect(byDate.get('2027-01-02')).toMatchObject({ id: 'water:2027-01-02', amount: 400 });
+    expect(byDate.get('2027-01-03')).toMatchObject({ id: 'water:2027-01-04', amount: 150 });
+    expect(byDate.get('2027-01-04')?.id).toBe('water:2027-01-04:2');
+    expect(byDate.get('2027-01-04')?.amount).toBe(350);
+    expect(byDate.get('2027-01-05')).toMatchObject({ id: 'batch-dup-id', amount: 250 });
+    expect(byDate.get('2027-01-06')).toMatchObject({ id: 'water:2027-01-06', amount: 260 });
+    expect(byDate.get('2027-01-07')).toMatchObject({ id: 'mobile-unique-jan7', amount: 500 });
+
+    const allIds = db.waterRecords.map((rec) => rec.id);
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
+
+  it('R4-M5-A #3: normalizeLanNotePosixPath 拦截扩展 Windows 保留设备名、空格加扩展名及单段超 255 UTF-8 字节', () => {
+    for (const invalidPath of [
+      'CONIN$/a.md',
+      'CONOUT$.md',
+      'conin$.md',
+      'COM\u00B9/a.md',
+      'COM\u00B2.md',
+      'COM\u00B3/note.md',
+      'LPT\u00B9/a.md',
+      'LPT\u00B2.md',
+      'LPT\u00B3/note.md',
+      'CON .md',
+      'dir/NUL   .md',
+      `${'字'.repeat(86)}.md`,
+      `a/${'字'.repeat(86)}/b.md`,
+    ]) {
+      expect(() => normalizeLanNotePosixPath(invalidPath)).toThrow();
+    }
+
+    expect(normalizeLanNotePosixPath('CON notes.md')).toBe('CON notes.md');
+    expect(normalizeLanNotePosixPath('dir/CON notes.md')).toBe('dir/CON notes.md');
+    // 84 个汉字（252 字节）+ ".md"（3 字节）= 255 UTF-8 字节，边界合法
+    const boundarySegment = `${'字'.repeat(84)}.md`;
+    expect(new TextEncoder().encode(boundarySegment).length).toBe(255);
+    expect(normalizeLanNotePosixPath(boundarySegment)).toBe(boundarySegment);
+  });
+
+  it('R4-M5-A #4: destroyReqAfterResponse 在 writableEnded 但未 writableFinished 时等待 finish/close 再销毁连接', async () => {
+    // 1. 直接验证背压场景：res.end() 刚返回时 writableEnded=true, writableFinished=false
+    const mockResA = Object.assign(new EventEmitter(), {
+      writableEnded: true,
+      writableFinished: false,
+      destroyed: false,
+    });
+    const mockReqA = { destroy: vi.fn() };
+    destroyReqAfterResponse(
+      mockReqA as unknown as http.IncomingMessage,
+      mockResA as unknown as http.ServerResponse,
+    );
+    expect(mockReqA.destroy).not.toHaveBeenCalled();
+    mockResA.emit('finish');
+    expect(mockReqA.destroy).toHaveBeenCalledTimes(1);
+    mockResA.emit('close');
+    expect(mockReqA.destroy).toHaveBeenCalledTimes(1);
+
+    // 2. 提前触发 close 时也只销毁一次且解绑 finish
+    const mockResB = Object.assign(new EventEmitter(), {
+      writableEnded: true,
+      writableFinished: false,
+      destroyed: false,
+    });
+    const mockReqB = { destroy: vi.fn() };
+    destroyReqAfterResponse(
+      mockReqB as unknown as http.IncomingMessage,
+      mockResB as unknown as http.ServerResponse,
+    );
+    expect(mockReqB.destroy).not.toHaveBeenCalled();
+    mockResB.emit('close');
+    expect(mockReqB.destroy).toHaveBeenCalledTimes(1);
+    mockResB.emit('finish');
+    expect(mockReqB.destroy).toHaveBeenCalledTimes(1);
+
+    // 3. 已 writableFinished 或 destroyed 时立即销毁
+    const mockResC = Object.assign(new EventEmitter(), {
+      writableEnded: true,
+      writableFinished: true,
+      destroyed: false,
+    });
+    const mockReqC = { destroy: vi.fn() };
+    destroyReqAfterResponse(
+      mockReqC as unknown as http.IncomingMessage,
+      mockResC as unknown as http.ServerResponse,
+    );
+    expect(mockReqC.destroy).toHaveBeenCalledTimes(1);
+
+    // 4. 真实回环 HTTP 验证 408 响应体完整送达且携带 Connection: close
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r4-destroy',
+      deviceName: 'R4 背压释放主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      bodyReadTimeoutMs: 100,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { host, port } = await svc.start();
+    const timeoutRes = await new Promise<{ statusCode?: number; body: string; connection?: string }>(
+      (resolve, reject) => {
+        const req = http.request(
+          {
+            host,
+            port,
+            method: 'POST',
+            path: MOBILE_LAN_SYNC_ENDPOINTS.pair,
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': '64',
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => {
+              resolve({
+                statusCode: res.statusCode,
+                connection: res.headers.connection,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          },
+        );
+        req.on('error', reject);
+        req.write('{"partial":');
+      },
+    );
+    expect(timeoutRes.statusCode).toBe(408);
+    expect(timeoutRes.connection?.toLowerCase()).toBe('close');
+    expect(JSON.parse(timeoutRes.body)).toMatchObject({ ok: false, error: 'REQUEST_TIMEOUT' });
+  });
+
+  it('R4-M5-A #5: mergeSafeUserSettings 兼容缺失 general 与 dailySummary 的残缺 baseSettings 且 /delta 不抛错', async () => {
+    const partialBase = {
+      diet: { dailyWaterGoal: 2400 },
+    } as unknown as AppSettings;
+
+    const mergedDirect = mergeSafeUserSettings(partialBase, {
+      general: {
+        greetings: { morning: '早安青竹' },
+      },
+      dailySummary: {
+        journalTemplates: {
+          autoApplyOnNewDay: false,
+          defaultTemplateId: 'tpl-r4',
+        },
+      },
+    });
+    expect(mergedDirect.diet.dailyWaterGoal).toBe(2400);
+    expect(mergedDirect.general.greetings).toEqual({ morning: '早安青竹' });
+    expect(mergedDirect.dailySummary.journalTemplates).toMatchObject({
+      version: 2,
+      defaultTemplateId: 'tpl-r4',
+      autoApplyOnNewDay: false,
+    });
+
+    // 通过真实 /delta 验证 getSnapshot() 返回残缺 settings 时不抛出 500
+    let db = {
+      ...createEmptyDbSnapshot(),
+      settings: {} as unknown as AppSettings,
+    };
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r4-partial-settings',
+      deviceName: 'R4 残缺设置主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '404005' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r4-settings',
+          mobileDeviceName: '残缺设置测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientChanges: {
+          settings: {
+            general: { greetings: { evening: '晚安青竹' } },
+            dailySummary: { journalTemplates: { autoApplyOnNewDay: true } },
+          },
+        },
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    expect(db.settings.general.greetings).toEqual({ evening: '晚安青竹' });
+    expect(db.settings.dailySummary.journalTemplates?.autoApplyOnNewDay).toBe(true);
+  });
+
+  it('R4-M5-A #6: start() 绑定后保留运行期 error 监听器，触发 error 事件仅打印警告不崩溃', async () => {
+    let capturedServer: http.Server | null = null;
+    const origCreateServer = http.createServer;
+    const createServerSpy = vi.spyOn(http, 'createServer').mockImplementation(((
+      ...args: Parameters<typeof http.createServer>
+    ) => {
+      const instance = origCreateServer(...args);
+      capturedServer = instance;
+      return instance;
+    }) as typeof http.createServer);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const svc = createMobileLanSyncService({
+        deviceId: 'desktop-r4-server-err',
+        deviceName: 'R4 运行期错误保护主机',
+        getSnapshot: () => createEmptyDbSnapshot(),
+        applyMergedSnapshot: () => {},
+        now: () => ANCHOR_MS,
+        nowIso: () => '2027-01-01T12:00:00.000+08:00',
+      });
+      activeServices.push(svc);
+      const { hostUrl } = await svc.start();
+
+      expect(capturedServer).not.toBeNull();
+      const serverInstance = capturedServer!;
+      expect(serverInstance.listenerCount('error')).toBeGreaterThanOrEqual(1);
+
+      const runtimeErr = new Error('simulated runtime server error');
+      expect(() => serverInstance.emit('error', runtimeErr)).not.toThrow();
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[mobileLanSyncService] HTTP server runtime error:',
+        runtimeErr,
+      );
+
+      // 触发运行期错误事件后服务仍可正常响应健康检查
+      const healthRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.health}`);
+      expect(healthRes.status).toBe(200);
+    } finally {
+      createServerSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

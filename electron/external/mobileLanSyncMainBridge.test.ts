@@ -1969,4 +1969,362 @@ describe('mobileLanSyncMainBridge', () => {
       expect(await fs.readdir(otherRoot)).toEqual([]);
     });
   });
+
+  describe('Round-4 audit fixes', () => {
+    it('preserves desktop tags, starred state, and canonical casing on NFD/NFC and case-variant collisions in writeMeta & readMeta', async () => {
+      // 1. NFD/NFC collision in readMeta and writeMeta (all platforms)
+      const nfdRoot = await makeTempDir('lm-lan-r4-meta-nfd-');
+      const nfdKey = 'Cafe\u0301/Plan.md';
+      const nfcKey = nfdKey.normalize('NFC');
+      await fs.mkdir(path.join(nfdRoot, '.lifemanager'), { recursive: true });
+      await fs.writeFile(
+        path.join(nfdRoot, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfdKey]: { tags: ['手冲', '共享'], starred: true },
+            [nfcKey]: { tags: ['共享', '拿铁'] },
+          },
+        }),
+        'utf8',
+      );
+
+      const nfdStore = createDesktopLanNotesStore({ getNotesRoot: () => nfdRoot });
+      const readNfdMerged = await nfdStore.readMeta!();
+      expect(Object.keys(readNfdMerged)).toEqual([nfcKey]);
+      expect(readNfdMerged[nfcKey]).toEqual({
+        tags: ['手冲', '共享', '拿铁'],
+        starred: true,
+      });
+
+      // Colliding NFD + NFC entries in writeMeta merge union tags/starred and purge NFD without wiping NFC
+      await nfdStore.writeMeta!({
+        [nfdKey]: { tags: ['桌面标签', '重合'], starred: true },
+        [nfcKey]: { tags: ['重合', '手机标签'], starred: false },
+      });
+      const rawNfdAfterMerge = JSON.parse(
+        await fs.readFile(path.join(nfdRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.keys(rawNfdAfterMerge.docs)).toEqual([nfcKey]);
+      expect(rawNfdAfterMerge.docs[nfcKey]).toEqual({
+        tags: ['桌面标签', '重合', '手机标签'],
+        starred: true,
+      });
+
+      // Colliding NFD (empty/unstarred) + NFC (tagged/starred) must NOT wipe tags or star
+      await nfdStore.writeMeta!({
+        [nfcKey]: { tags: ['保底标签'], starred: true },
+        [nfdKey]: { tags: [], starred: false },
+      });
+      const rawNfdAfterEmptyCollision = JSON.parse(
+        await fs.readFile(path.join(nfdRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.keys(rawNfdAfterEmptyCollision.docs)).toEqual([nfcKey]);
+      expect(rawNfdAfterEmptyCollision.docs[nfcKey]).toEqual({
+        tags: ['保底标签'],
+        starred: true,
+      });
+
+      // 2. Case-variant collision on win32 / darwin
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        const caseRoot = await makeTempDir('lm-lan-r4-meta-case-');
+        await fs.mkdir(path.join(caseRoot, '.lifemanager'), { recursive: true });
+        await fs.writeFile(
+          path.join(caseRoot, '.lifemanager', 'note-meta.json'),
+          JSON.stringify({
+            version: 1,
+            docs: {
+              'Projects/Plan.md': { tags: ['桌面'], starred: true },
+              'Cafe\u0301.md': { tags: ['大写NFD'], starred: true },
+              'caf\u00e9.md': { tags: ['小写NFC'] },
+            },
+          }),
+          'utf8',
+        );
+
+        const caseStore = createDesktopLanNotesStore({ getNotesRoot: () => caseRoot });
+
+        // readMeta merges NFD uppercase + NFC lowercase into a single canonical entry preferring exact NFC rawKey
+        const readCaseMeta = await caseStore.readMeta!();
+        expect(Object.keys(readCaseMeta).sort()).toEqual(['Projects/Plan.md', 'caf\u00e9.md']);
+        expect(readCaseMeta['caf\u00e9.md']).toEqual({
+          tags: ['大写NFD', '小写NFC'],
+          starred: true,
+        });
+
+        // writeMeta with case-variant collision (desktop key + lowercase mobile key) retains desktop canonical casing & merges union
+        await caseStore.writeMeta!({
+          'projects/plan.md': { tags: ['手机', '桌面'], starred: false },
+          'Projects/Plan.md': { tags: ['桌面', '重要'], starred: true },
+          'Cafe\u0301.md': { tags: ['合入A'], starred: true },
+          'caf\u00e9.md': { tags: ['合入B'], starred: false },
+        });
+        const rawCaseAfterCollision = JSON.parse(
+          await fs.readFile(path.join(caseRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+        ) as { docs: Record<string, unknown> };
+        expect(Object.keys(rawCaseAfterCollision.docs).sort()).toEqual([
+          'Projects/Plan.md',
+          'caf\u00e9.md',
+        ]);
+        expect(rawCaseAfterCollision.docs['Projects/Plan.md']).toEqual({
+          tags: ['手机', '桌面', '重要'],
+          starred: true,
+        });
+        expect(rawCaseAfterCollision.docs['caf\u00e9.md']).toEqual({
+          tags: ['合入A', '合入B'],
+          starred: true,
+        });
+
+        // Case-variant collision where mobile sends empty entry after desktop entry must NOT wipe desktop tags
+        await caseStore.writeMeta!({
+          'Projects/Plan.md': { tags: ['保留标签'], starred: true },
+          'projects/plan.md': { tags: [], starred: false },
+        });
+        const rawCaseAfterEmpty = JSON.parse(
+          await fs.readFile(path.join(caseRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+        ) as { docs: Record<string, unknown> };
+        expect(Object.keys(rawCaseAfterEmpty.docs)).toEqual(['Projects/Plan.md']);
+        expect(rawCaseAfterEmpty.docs['Projects/Plan.md']).toEqual({
+          tags: ['保留标签'],
+          starred: true,
+        });
+
+        // Single lowercase incoming update still retains desktop's canonical casing
+        await caseStore.writeMeta!({
+          'projects/plan.md': { tags: ['更新标签'], starred: true },
+        });
+        const rawCaseSingleLower = JSON.parse(
+          await fs.readFile(path.join(caseRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+        ) as { docs: Record<string, unknown> };
+        expect(Object.keys(rawCaseSingleLower.docs)).toEqual(['Projects/Plan.md']);
+        expect(rawCaseSingleLower.docs['Projects/Plan.md']).toEqual({
+          tags: ['更新标签'],
+          starred: true,
+        });
+
+        // Explicit clear via case-variant key removes desktop entry cleanly
+        await caseStore.writeMeta!({
+          'projects/plan.md': { tags: [], starred: false },
+        });
+        const rawCaseAfterClear = JSON.parse(
+          await fs.readFile(path.join(caseRoot, '.lifemanager', 'note-meta.json'), 'utf8'),
+        ) as { docs: Record<string, unknown> };
+        expect(Object.keys(rawCaseAfterClear.docs)).toEqual([]);
+      }
+    });
+
+    it('rejects a symlinked/junctioned or non-directory notesRoot in readFile and writeFile', async () => {
+      const realOutsideDir = await makeTempDir('lm-lan-r4-symroot-outside-');
+      const parentDir = await makeTempDir('lm-lan-r4-symroot-parent-');
+      await fs.writeFile(path.join(realOutsideDir, 'secret.md'), '# top secret', 'utf8');
+
+      const symlinkNotesRoot = path.join(parentDir, 'linked-notes-root');
+      await fs.symlink(
+        realOutsideDir,
+        symlinkNotesRoot,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+
+      const symRootStore = createDesktopLanNotesStore({
+        getNotesRoot: () => symlinkNotesRoot,
+      });
+
+      await expect(symRootStore.readFile('secret.md')).rejects.toThrow(/符号链接|笔记根目录/);
+      await expect(
+        symRootStore.writeFile('pwn.md', '# hack', '2026-12-30T10:00:00.000Z'),
+      ).rejects.toThrow(/符号链接|笔记根目录/);
+      await expect(
+        symRootStore.writeFile('nested/pwn.md', '# hack', '2026-12-30T10:00:00.000Z'),
+      ).rejects.toThrow(/符号链接|笔记根目录/);
+      await expect(fs.access(path.join(realOutsideDir, 'pwn.md'))).rejects.toThrow();
+      await expect(fs.access(path.join(realOutsideDir, 'nested', 'pwn.md'))).rejects.toThrow();
+
+      // A regular file as notesRoot must also be rejected
+      const fileAsRoot = path.join(parentDir, 'not-a-dir');
+      await fs.writeFile(fileAsRoot, 'plain file', 'utf8');
+      const fileRootStore = createDesktopLanNotesStore({
+        getNotesRoot: () => fileAsRoot,
+      });
+      await expect(fileRootStore.readFile('any.md')).rejects.toThrow(/符号链接|笔记根目录/);
+      await expect(
+        fileRootStore.writeFile('any.md', '# body', '2026-12-30T10:00:00.000Z'),
+      ).rejects.toThrow(/符号链接|笔记根目录/);
+
+      // A missing notesRoot still allows readFile -> null and writeFile -> creates root safely
+      const missingRoot = path.join(parentDir, 'fresh-notes-root');
+      const freshStore = createDesktopLanNotesStore({
+        getNotesRoot: () => missingRoot,
+      });
+      expect(await freshStore.readFile('missing.md')).toBeNull();
+      await freshStore.writeFile('sub/welcome.md', '# hello', '2026-12-30T10:00:00.000Z');
+      expect((await freshStore.readFile('sub/welcome.md'))?.content).toBe('# hello');
+    });
+
+    it('still invokes broadcastJournalLibraryChanged when reconcileJournalMirror rejects during delta sync', async () => {
+      const notesRoot = await makeTempDir('lm-lan-r4-journal-iso-');
+      const db = makeMemoryDb();
+      let dbData = createEmptyDBData();
+
+      const reconcileJournalMirror = vi.fn(async () => {
+        throw new Error('simulated EIO during journal mirror reconcile');
+      });
+      const broadcastJournalLibraryChanged = vi.fn();
+      const broadcastAllDBCollections = vi.fn();
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r4-journal-iso',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R4-Journal-Iso-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot: (next) => {
+          dbData = structuredClone(next);
+        },
+        withDBLock: async (task) => task(),
+        reconcileJournalMirror,
+        broadcastJournalLibraryChanged,
+        broadcastAllDBCollections,
+        getNotesRoot: () => notesRoot,
+        getSqliteDatabase: () => db,
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r4-journal-iso',
+          mobileDeviceName: 'R4 Journal Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      const deltaRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            journals: {
+              '2026-12-31': {
+                date: '2026-12-31',
+                lifeLog: '跨年日记同步',
+                updatedAt: '2026-12-31T20:00:00.000Z',
+              },
+            },
+          },
+        }),
+      });
+      expect(deltaRes.status).toBe(200);
+      expect(reconcileJournalMirror).toHaveBeenCalledTimes(1);
+      expect(broadcastAllDBCollections).toHaveBeenCalledTimes(1);
+      expect(broadcastJournalLibraryChanged).toHaveBeenCalledTimes(1);
+
+      // Even if broadcastJournalLibraryChanged itself throws, delta sync remains isolated and returns 200
+      broadcastJournalLibraryChanged.mockImplementationOnce(() => {
+        throw new Error('simulated broadcast window destroyed');
+      });
+      const deltaRes2 = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          sinceCursor: null,
+          clientChanges: {
+            journals: {
+              '2026-12-31': {
+                date: '2026-12-31',
+                lifeLog: '跨年日记同步二次更新',
+                updatedAt: '2026-12-31T21:00:00.000Z',
+              },
+            },
+          },
+        }),
+      });
+      expect(deltaRes2.status).toBe(200);
+      expect(reconcileJournalMirror).toHaveBeenCalledTimes(2);
+      expect(broadcastJournalLibraryChanged).toHaveBeenCalledTimes(2);
+    });
+
+    it('still invokes onNotesMutated in deleteFile and renameFile even when post-mutation metadata cleanup errors or .lifemanager becomes a symlink mid-flight', async () => {
+      // 1. deleteFile: .lifemanager turns into a symlink immediately after fs.unlink
+      const deleteRoot = await makeTempDir('lm-lan-r4-del-postmeta-');
+      const outsideMetaDir = await makeTempDir('lm-lan-r4-outside-meta-');
+      const outsideMetaPath = path.join(outsideMetaDir, 'note-meta.json');
+      const untouchedOutsideMeta = JSON.stringify({
+        version: 1,
+        docs: { 'victim.md': { tags: ['outside'], starred: true } },
+      });
+      await fs.writeFile(outsideMetaPath, untouchedOutsideMeta, 'utf8');
+      await fs.writeFile(path.join(deleteRoot, 'victim.md'), '# to delete', 'utf8');
+
+      const onDeleteMutated = vi.fn();
+      const deleteStore = createDesktopLanNotesStore({
+        getNotesRoot: () => deleteRoot,
+        onNotesMutated: onDeleteMutated,
+      });
+
+      const realUnlink = fs.unlink.bind(fs);
+      const unlinkSpy = vi.spyOn(fs, 'unlink').mockImplementation(async (target) => {
+        await realUnlink(target);
+        await fs.symlink(
+          outsideMetaDir,
+          path.join(deleteRoot, '.lifemanager'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
+      });
+
+      await deleteStore.deleteFile!('victim.md');
+      unlinkSpy.mockRestore();
+
+      await expect(fs.access(path.join(deleteRoot, 'victim.md'))).rejects.toThrow();
+      expect(onDeleteMutated).toHaveBeenCalledTimes(1);
+      // Symlinked outside metadata must NOT be touched
+      expect(await fs.readFile(outsideMetaPath, 'utf8')).toBe(untouchedOutsideMeta);
+
+      // 2. renameFile: .lifemanager turns into a symlink immediately after the 2nd rename hop
+      const renameRoot = await makeTempDir('lm-lan-r4-ren-postmeta-');
+      await fs.writeFile(path.join(renameRoot, 'src.md'), '# moved note', 'utf8');
+
+      const onRenameMutated = vi.fn();
+      const renameStore = createDesktopLanNotesStore({
+        getNotesRoot: () => renameRoot,
+        onNotesMutated: onRenameMutated,
+      });
+
+      const realRename = fs.rename.bind(fs);
+      let renameCalls = 0;
+      const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+        await realRename(from, to);
+        renameCalls += 1;
+        if (renameCalls === 2) {
+          await fs.symlink(
+            outsideMetaDir,
+            path.join(renameRoot, '.lifemanager'),
+            process.platform === 'win32' ? 'junction' : 'dir',
+          );
+        }
+      });
+
+      await renameStore.renameFile!('src.md', 'dst.md');
+      renameSpy.mockRestore();
+
+      await expect(fs.access(path.join(renameRoot, 'src.md'))).rejects.toThrow();
+      expect(await fs.readFile(path.join(renameRoot, 'dst.md'), 'utf8')).toBe('# moved note');
+      expect(onRenameMutated).toHaveBeenCalledTimes(1);
+      // Symlinked outside metadata must NOT be touched
+      expect(await fs.readFile(outsideMetaPath, 'utf8')).toBe(untouchedOutsideMeta);
+    });
+  });
 });

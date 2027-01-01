@@ -367,6 +367,7 @@ main > .section, .split { padding-block: clamp(64px,8vw,128px) }
   object-fit: contain;
   background: var(--ink);
 }
+.mobile-demo-video:focus-visible { outline-offset: -3px }
 .mobile-demo-caption {
   margin-top: 10px;
   font-size: 13px;

@@ -159,7 +159,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     };
   }, []);
 
-  // 面板隐藏时清理瞬态反馈与复制定时器，并作废在途状态拉取
+  // 面板隐藏时清理瞬态反馈与复制定时器，并作废在途状态拉取与变更错误反馈
   useEffect(() => {
     if (!visible) {
       visibilityEpochRef.current += 1;
@@ -177,6 +177,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
       }
       pendingStatusRefreshRef.current = false;
       statusSeqRef.current += 1;
+      mutationSeqRef.current += 1;
     }
   }, [visible]);
 
@@ -289,6 +290,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     setPending(true);
     const reqSeq = ++statusSeqRef.current;
     const mutSeq = ++mutationSeqRef.current;
+    const visibilityEpoch = visibilityEpochRef.current;
     try {
       const next = await executor();
       if (mountedRef.current && reqSeq === statusSeqRef.current) {
@@ -299,6 +301,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
       if (
         mountedRef.current &&
         visibleRef.current &&
+        visibilityEpoch === visibilityEpochRef.current &&
         mutSeq === mutationSeqRef.current
       ) {
         setActionError(toAppUserFriendlyError(error, fallbackError));
