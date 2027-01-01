@@ -2879,10 +2879,10 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       updatedAt: '2027-01-01T10:00:00.000+08:00',
     };
 
-    // 1. 跨 5 个字段拒绝非 .md 与 node_modules（大小写不敏感）且整批零部分写入
+    // 1. 跨 5 个字段拒绝恶意路径及写入/元数据侧非 .md 与 node_modules（大小写不敏感）且整批零部分写入
     const invalidPathPayloads = [
       {
-        clientManifest: [{ path: 'docs/readme.txt', sha256: sha256('x'), updatedAt: '2027-01-01T10:00:00.000+08:00' }],
+        clientManifest: [{ path: '../outside.md', sha256: sha256('x'), updatedAt: '2027-01-01T10:00:00.000+08:00' }],
         pushFiles: [validPush],
       },
       {
@@ -3268,5 +3268,815 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     const [startOutcome] = await Promise.allSettled([racingStart, racingStop]);
     expect(startOutcome.status).toBe('rejected');
     expect((await svc.getStatusSnapshot()).running).toBe(false);
+  });
+
+  it('R3-M5-A #1/#2/#7b: 片段首尾空白/点号拦截，且 clientManifest 向后兼容忽略非 .md 与 node_modules 同时写入接口保持严格校验', async () => {
+    // Low 7b: normalizeLanNotePosixPath 拒绝片段首尾空白与空白后紧跟点号
+    expect(() => normalizeLanNotePosixPath('a/ .md')).toThrow();
+    expect(() => normalizeLanNotePosixPath('a/ .hidden.md')).toThrow();
+    expect(() => normalizeLanNotePosixPath('a/ foo.md')).toThrow();
+    expect(() => normalizeLanNotePosixPath('a /foo.md')).toThrow();
+    expect(() => normalizeLanNotePosixPath('a/   /foo.md')).toThrow();
+    expect(() => normalizeLanNotePosixPath('a/ .. /foo.md')).toThrow();
+
+    const notesStore = createMemoryNotesStore({
+      'desktop/keep.md': {
+        content: '# 桌面合法笔记',
+        updatedAt: '2027-01-01T08:00:00.000+08:00',
+      },
+    });
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r3-manifest',
+      deviceName: 'R3 笔记兼容主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '303001' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r3-notes',
+          mobileDeviceName: 'R3 笔记测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // Low 7b via HTTP: 'a/ .md' 在 clientManifest 与 pushFiles 中均返回 400 INVALID_NOTE_PATH
+    for (const badBody of [
+      {
+        clientManifest: [{ path: 'a/ .md', sha256: sha256('x'), updatedAt: '2027-01-01T09:00:00.000+08:00' }],
+        pushFiles: [],
+      },
+      {
+        clientManifest: [],
+        pushFiles: [{ path: 'a/ .md', content: 'x', sha256: sha256('x'), updatedAt: '2027-01-01T09:00:00.000+08:00' }],
+      },
+    ]) {
+      const res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify(badBody),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
+    }
+
+    // High 1: clientManifest 中未触碰的非 .md 与 node_modules 静默跳过，不死锁 /notes/sync
+    const pushedContent = '# 手机新笔记';
+    const compatRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [
+          { path: 'docs/readme.txt', sha256: sha256('plain'), updatedAt: '2027-01-01T09:00:00.000+08:00' },
+          { path: 'assets/cover.png', sha256: sha256('png'), updatedAt: '2027-01-01T09:00:00.000+08:00' },
+          { path: 'sub/Node_Modules/pkg/index.md', sha256: sha256('pkg'), updatedAt: '2027-01-01T09:00:00.000+08:00' },
+          { path: 'desktop/keep.md', sha256: sha256('# 桌面合法笔记'), updatedAt: '2027-01-01T08:00:00.000+08:00' },
+        ],
+        pushFiles: [
+          {
+            path: 'mobile/new.md',
+            content: pushedContent,
+            sha256: sha256(pushedContent),
+            updatedAt: '2027-01-01T10:00:00.000+08:00',
+          },
+        ],
+      }),
+    });
+    expect(compatRes.status).toBe(200);
+    const compatJson = (await compatRes.json()) as {
+      ok: boolean;
+      pullFiles: Array<{ path: string }>;
+      serverPaths: string[];
+    };
+    expect(compatJson.ok).toBe(true);
+    expect(compatJson.pullFiles.some((f) => f.path === 'desktop/keep.md')).toBe(false);
+    expect(compatJson.serverPaths).toEqual(['desktop/keep.md', 'mobile/new.md']);
+    expect(notesStore.files.get('mobile/new.md')?.content).toBe(pushedContent);
+
+    // High 1: clientManifest 中的穿越/隐藏目录/系统保留名依然返回 400
+    for (const dangerousManifestPath of ['../escape.txt', '.git/config', 'CON.txt']) {
+      const badManifestRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          clientManifest: [{ path: dangerousManifestPath, sha256: sha256('x'), updatedAt: '2027-01-01T09:00:00.000+08:00' }],
+          pushFiles: [],
+        }),
+      });
+      expect(badManifestRes.status).toBe(400);
+      expect(await badManifestRes.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
+    }
+
+    // High 1: pushFiles 写入非 .md 或 node_modules 仍然严格返回 400
+    const badPushRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          { path: 'docs/readme.txt', content: 'plain', sha256: sha256('plain'), updatedAt: '2027-01-01T10:00:00.000+08:00' },
+        ],
+      }),
+    });
+    expect(badPushRes.status).toBe(400);
+    expect(await badPushRes.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
+  });
+
+  it('R3-M5-A #2 (High 2): mergeAiV2Lww 对 userProfileFields 权威偏序与 agentPendingRuns 时钟偏移终态满足交换律', () => {
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t18 = '2027-01-01T18:00:00.000+08:00';
+
+    const makeProfile = (
+      fieldKey: string,
+      authority: 'user_locked' | 'user_edited' | 'ai_inferred',
+      valueText: string,
+      updatedAt: string,
+    ) => ({
+      fieldKey,
+      category: '习惯',
+      label: fieldKey,
+      valueText,
+      authority,
+      confidence: 1,
+      evidenceCount: 1,
+      evidenceRefs: [],
+      privacyLevel: 'standard' as const,
+      updatedBy: authority === 'ai_inferred' ? ('ai' as const) : ('user' as const),
+      createdAt: t09,
+      updatedAt,
+    });
+
+    const lockedOld = makeProfile('focus_window', 'user_locked', '用户锁定 09:00', t09);
+    const editedOld = makeProfile('sleep_window', 'user_edited', '用户编辑 09:00', t09);
+    const inferredNewFocus = makeProfile('focus_window', 'ai_inferred', 'AI 推断 18:00', t18);
+    const inferredNewSleep = makeProfile('sleep_window', 'ai_inferred', 'AI 推断 18:00', t18);
+    const editedNew = makeProfile('same_rank', 'user_edited', '编辑新版 18:00', t18);
+    const editedPrev = makeProfile('same_rank', 'user_edited', '编辑旧版 09:00', t09);
+
+    // 方向 A: 高权威(09:00) 在本地，低权威(18:00) 传入
+    const forward = mergeAiV2Lww(
+      { userProfileFields: [lockedOld, editedOld, editedPrev] },
+      { userProfileFields: [inferredNewFocus, inferredNewSleep, editedNew] },
+    );
+    // 方向 B: 低权威(18:00) 在本地，高权威(09:00) 传入
+    const reverse = mergeAiV2Lww(
+      { userProfileFields: [inferredNewFocus, inferredNewSleep, editedNew] },
+      { userProfileFields: [lockedOld, editedOld, editedPrev] },
+    );
+
+    const byKey = (items: LanSyncAiV2Payload['userProfileFields']) =>
+      Object.fromEntries((items ?? []).map((item) => [item.fieldKey, item]));
+    expect(byKey(forward.merged.userProfileFields)).toEqual(byKey(reverse.merged.userProfileFields));
+    expect(byKey(forward.merged.userProfileFields).focus_window).toMatchObject({
+      authority: 'user_locked',
+      valueText: '用户锁定 09:00',
+    });
+    expect(byKey(forward.merged.userProfileFields).sleep_window).toMatchObject({
+      authority: 'user_edited',
+      valueText: '用户编辑 09:00',
+    });
+    expect(byKey(forward.merged.userProfileFields).same_rank).toMatchObject({
+      authority: 'user_edited',
+      valueText: '编辑新版 18:00',
+    });
+
+    // 非法 authority 即便对应全新 fieldKey 也必须跳过
+    const badAuthNew = mergeAiV2Lww(
+      { userProfileFields: [] },
+      {
+        userProfileFields: [
+          {
+            ...lockedOld,
+            fieldKey: 'brand_new_bad',
+            authority: 'bogus_auth' as unknown as 'ai_inferred',
+          },
+        ],
+      },
+    );
+    expect(badAuthNew.appliedCount).toBe(0);
+    expect(badAuthNew.merged.userProfileFields).toEqual([]);
+
+    // agentPendingRuns: 时钟偏移下 awaiting_approval@18:00 vs rejected@09:00 两个方向均收敛到 rejected@09:00
+    const makeRun = (
+      runId: string,
+      status: 'awaiting_approval' | 'resumed' | 'rejected' | 'expired',
+      updatedAt: string,
+    ) => ({
+      runId,
+      sessionId: 's1',
+      assistantMessageId: 'm1',
+      stateJson: '{}',
+      expectedVersions: [],
+      idempotencyKey: null,
+      status,
+      expiresAt: t18,
+      createdAt: t09,
+      updatedAt,
+    });
+
+    const awaitingSkewed = makeRun('run-skew', 'awaiting_approval', t18);
+    const rejectedEarlier = makeRun('run-skew', 'rejected', t09);
+    const termOld = makeRun('run-term', 'resumed', t09);
+    const termNew = makeRun('run-term', 'expired', t18);
+
+    const runForward = mergeAiV2Lww(
+      { agentPendingRuns: [awaitingSkewed, termOld] },
+      { agentPendingRuns: [rejectedEarlier, termNew] },
+    );
+    const runReverse = mergeAiV2Lww(
+      { agentPendingRuns: [rejectedEarlier, termNew] },
+      { agentPendingRuns: [awaitingSkewed, termOld] },
+    );
+    const runsById = (items: LanSyncAiV2Payload['agentPendingRuns']) =>
+      Object.fromEntries((items ?? []).map((item) => [item.runId, item]));
+    expect(runsById(runForward.merged.agentPendingRuns)).toEqual(
+      runsById(runReverse.merged.agentPendingRuns),
+    );
+    expect(runsById(runForward.merged.agentPendingRuns)['run-skew']?.status).toBe('rejected');
+    expect(runsById(runForward.merged.agentPendingRuns)['run-term']?.status).toBe('expired');
+
+    // 非法 status 即使对应全新 runId 也必须跳过
+    const badRunNew = mergeAiV2Lww(
+      { agentPendingRuns: [] },
+      {
+        agentPendingRuns: [
+          {
+            ...awaitingSkewed,
+            runId: 'run-bad-new',
+            status: 'running' as unknown as 'awaiting_approval',
+          },
+        ],
+      },
+    );
+    expect(badRunNew.appliedCount).toBe(0);
+    expect(badRunNew.merged.agentPendingRuns).toEqual([]);
+  });
+
+  it('R3-M5-A #3 (Medium 3): 并发 stop() 共享同一次排空关闭，且 stop() 进行中的 start() 会串行等待关停完成后再启动', async () => {
+    let db = createEmptyDbSnapshot();
+    let releaseApply: (() => void) | null = null;
+    let enteredApplyResolve: (() => void) | null = null;
+    const enteredApply = new Promise<void>((resolve) => {
+      enteredApplyResolve = resolve;
+    });
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r3-stop-dedup',
+      deviceName: 'R3 并发关停主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: async (next) => {
+        enteredApplyResolve?.();
+        await new Promise<void>((resolve) => {
+          releaseApply = resolve;
+        });
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '303003' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r3-stop',
+          mobileDeviceName: '关停测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    // 发起卡在 applyMergedSnapshot 的在途 /delta
+    const deltaReq = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                id: 'r3-stop-task',
+                title: '排空期间落盘任务',
+                status: 'todo',
+                dateMode: 'single',
+                planDate: ANCHOR_DATE,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: '2027-01-01T10:00:00.000+08:00',
+                updatedAt: '2027-01-01T10:00:00.000+08:00',
+                deletedAt: null,
+              },
+            ],
+          },
+        },
+      }),
+    }).catch(() => null);
+    await enteredApply;
+
+    // 连续触发两次并发 stop() 与一次重启 start()
+    let stop1Done = false;
+    let stop2Done = false;
+    let restartDone = false;
+    const stop1 = svc.stop().then(() => {
+      stop1Done = true;
+    });
+    const stop2 = svc.stop().then(() => {
+      stop2Done = true;
+    });
+    const restart = svc.start().then((info) => {
+      restartDone = true;
+      return info;
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(stop1Done).toBe(false);
+    expect(stop2Done).toBe(false);
+    expect(restartDone).toBe(false);
+
+    // 释放排空中的写入：两次 stop() 先完成，随后 restart 串行完成且新服务健康可用
+    (releaseApply as (() => void) | null)?.();
+    const [, , restarted] = await Promise.all([stop1, stop2, restart]);
+    await deltaReq;
+
+    expect(stop1Done).toBe(true);
+    expect(stop2Done).toBe(true);
+    expect(restartDone).toBe(true);
+    expect(restarted.port).toBeGreaterThan(0);
+    expect((await fetch(`${restarted.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.health}`)).status).toBe(200);
+  });
+
+  it('R3-M5-A #4 (Medium 4): /pair 在异步 getApiKey 期间客户端断连不消耗一次性密钥也不淘汰旧会话令牌', async () => {
+    let releaseGetApiKey: (() => void) | null = null;
+    let getApiKeyEnteredResolve: (() => void) | null = null;
+    let getApiKeyEntered = new Promise<void>((resolve) => {
+      getApiKeyEnteredResolve = resolve;
+    });
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r3-disconnect',
+      deviceName: 'R3 断连保护主机',
+      allowApiKeyTransfer: true,
+      hasDesktopAiApiKey: () => true,
+      getApiKey: async () => {
+        getApiKeyEnteredResolve?.();
+        await new Promise<void>((resolve) => {
+          releaseGetApiKey = resolve;
+        });
+        return 'sk-must-not-burn-on-disconnect';
+      },
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    svc.createPairingSession({ pairingCode: '303004', allowApiKeyTransfer: true });
+
+    // 先为 phone-disc 建立一个既有 bearer token（未请求 API Key）
+    const priorPairRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '303004',
+        mobileDeviceId: 'phone-disc',
+        mobileDeviceName: '断连测试手机',
+        requestApiKey: false,
+      }),
+    });
+    expect(priorPairRes.status).toBe(200);
+    const { sessionToken: priorToken } = (await priorPairRes.json()) as { sessionToken: string };
+
+    // 再次用同一设备请求一次性 API Key，在 getApiKey 挂起期间主动中断连接
+    const ac = new AbortController();
+    const abortedPair = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '303004',
+        mobileDeviceId: 'phone-disc',
+        mobileDeviceName: '断连测试手机',
+        requestApiKey: true,
+      }),
+      signal: ac.signal,
+    }).catch(() => null);
+
+    await getApiKeyEntered;
+    ac.abort();
+    // 等待服务端 socket 感知断连后再放行 getApiKey
+    await new Promise((r) => setTimeout(r, 40));
+    (releaseGetApiKey as (() => void) | null)?.();
+    await abortedPair;
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 1. 一次性密钥占位必须回退，未消耗；2. 原 bearer token 必须仍有效
+    const statusAfterAbort = await svc.getStatusSnapshot();
+    expect(statusAfterAbort.pairing?.apiKeyTransferred).toBe(false);
+    expect(statusAfterAbort.lastReceipt?.apiKeyTransferred).toBe(false);
+
+    const deltaWithPriorRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${priorToken}`,
+      },
+      body: JSON.stringify({ clientChanges: {} }),
+    });
+    expect(deltaWithPriorRes.status).toBe(200);
+
+    // 3. 重新正常发起 /pair 仍可成功领取加密 API Key 信封
+    getApiKeyEntered = new Promise<void>((resolve) => {
+      getApiKeyEnteredResolve = resolve;
+    });
+    const retryPairPromise = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '303004',
+        mobileDeviceId: 'phone-disc',
+        mobileDeviceName: '断连测试手机',
+        requestApiKey: true,
+      }),
+    });
+    await getApiKeyEntered;
+    (releaseGetApiKey as (() => void) | null)?.();
+    const retryPairRes = await retryPairPromise;
+    expect(retryPairRes.status).toBe(200);
+    const retryJson = (await retryPairRes.json()) as {
+      encryptedApiKeyEnvelope?: {
+        saltHex: string;
+        ivHex: string;
+        ciphertextBase64: string;
+        macHex: string;
+      };
+    };
+    expect(retryJson.encryptedApiKeyEnvelope).toBeDefined();
+    expect(decryptApiKeyEnvelope(retryJson.encryptedApiKeyEnvelope!, '303004')).toBe(
+      'sk-must-not-burn-on-disconnect',
+    );
+  });
+
+  it('R3-M5-A #5/#6 (Medium 5 & 6): 非法 settings 字段保留既有 baseSettings 不回退默认值，且 waterRecords 缺失/空白 date 返回 400 不合成 1970-01-01', async () => {
+    let db = createEmptyDbSnapshot();
+    // 把桌面 baseSettings 定制为全面不同于 DEFAULT_SETTINGS 的值，同时设置桌面专有 DeviceSettings
+    db.settings = {
+      ...db.settings,
+      general: {
+        ...db.settings.general,
+        username: '定制桌面用户',
+        avatar: 'https://example.com/custom-avatar.png',
+        theme: 'sunset',
+        signature: '定制签名',
+        greetings: { morning: '定制早安', evening: '定制晚安' },
+        exportPath: 'D:\\DesktopOnly\\KeepMe',
+      },
+      companion: {
+        ...db.settings.companion,
+        useCustomName: true,
+        customName: '青竹小助',
+        tone: 'calm',
+        nameUsage: 'minimal',
+        lateNightCare: false,
+        focusCare: false,
+      },
+      schedule: {
+        ...db.settings.schedule,
+        startHour: 9,
+        endHour: 21,
+        startOfWeek: 0,
+        dayStartHour: 4,
+        timeFormat: '12h',
+        dateFormat: 'MM/DD/YYYY',
+        dateSeparator: '/',
+      },
+      focus: {
+        ...db.settings.focus,
+        defaultDuration: 45,
+        allowManualEntry: false,
+        pomodoro: {
+          enabled: false,
+          rounds: 6,
+          shortBreakMinutes: 8,
+          longBreakMinutes: 20,
+          sets: 2,
+          autoStartNext: false,
+        },
+        sounds: {
+          enabled: false,
+          volume: 82,
+        },
+        display: {
+          clockMode: 'both',
+          clockHourCycle: '12h',
+          showClockSeconds: true,
+          fontFamily: "'Fira Code', monospace",
+          timeSize: 'large',
+        },
+      },
+      notifications: {
+        dailySummary: { enabled: false, time: '22:30' },
+        focusReminder: { enabled: false, interval: 60 },
+      },
+      interface: {
+        ...db.settings.interface,
+        showSplashScreen: false,
+        closeAction: 'tray',
+        colorModePref: 'dark',
+        themeAccent: 'sky',
+      },
+      diet: {
+        dailyWaterGoal: 2600,
+      },
+      dailySummary: {
+        sections: {
+          sleep: false,
+          focus: true,
+          diet: false,
+          journal: true,
+          tasks: false,
+          projectProgress: true,
+          habits: false,
+          tomorrowTasks: true,
+        },
+        journalTemplates: {
+          version: 2,
+          customTemplates: [
+            {
+              id: 'desk-tpl-keep',
+              name: '桌面保留模板',
+              content: '## 今日回顾\n',
+              isPreset: false,
+              updatedAt: '2027-01-01T08:00:00.000+08:00',
+            },
+          ],
+          defaultTemplateId: 'desk-tpl-keep',
+          autoApplyOnNewDay: false,
+        },
+      },
+      ai: {
+        ...db.settings.ai,
+        baseUrl: 'https://desktop-keep.example/v1',
+        model: 'desktop-keep-model',
+        allowWellnessWrites: false,
+        replyLength: 'concise',
+      },
+    };
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r3-settings-water',
+      deviceName: 'R3 设置与饮水校验主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '303005' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r3-sw',
+          mobileDeviceName: '设置与饮水测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // Medium 6: 缺失或空白 date（哪怕带 id）的 waterRecords 必须返回 400 INVALID_WATER_RECORD 且绝不合成 1970-01-01
+    for (const badWater of [
+      { id: 'water:custom-1', amount: 300 },
+      { date: '', id: 'water:blank', amount: 250 },
+      { date: '   ', id: 'water:spaces', amount: 250 },
+      { date: null, id: 'water:null', amount: 250 },
+    ]) {
+      const badWaterRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          clientChanges: { collections: { waterRecords: [badWater] } },
+        }),
+      });
+      expect(badWaterRes.status).toBe(400);
+      expect(await badWaterRes.json()).toMatchObject({ ok: false, error: 'INVALID_WATER_RECORD' });
+    }
+    expect(db.waterRecords).toEqual([]);
+
+    // Medium 5: 推送全套非法/未知 settings 字段 -> 所有 baseSettings 与桌面 DeviceSettings 完整保留，无一退回 DEFAULT_SETTINGS
+    const invalidSettingsRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          settings: {
+            general: {
+              username: 123,
+              avatar: { bad: true },
+              theme: 'invalid-theme',
+              signature: false,
+              greetings: { morning: 999 },
+              exportPath: '/evil/override',
+            },
+            companion: {
+              useCustomName: 'yes',
+              customName: 42,
+              tone: 'sarcastic',
+              nameUsage: 'never',
+              lateNightCare: 1,
+              focusCare: 'no',
+              unknownExtra: 'should-not-leak',
+            },
+            schedule: {
+              startHour: 22,
+              endHour: 8,
+              startOfWeek: 5,
+              dayStartHour: 'noon',
+              timeFormat: '99h',
+              dateFormat: 'INVALID',
+              dateSeparator: '?',
+            },
+            focus: {
+              defaultDuration: 'forever',
+              allowManualEntry: 'true',
+              pomodoro: {
+                enabled: 'yes',
+                rounds: 'bad',
+                shortBreakMinutes: null,
+                longBreakMinutes: 'bad',
+                sets: 'bad',
+                autoStartNext: 1,
+              },
+              sounds: { enabled: true, volume: 1 },
+              display: {
+                clockMode: 'analog',
+                clockHourCycle: '36h',
+                showClockSeconds: 'no',
+                fontFamily: 123,
+                timeSize: 'giant',
+              },
+            },
+            notifications: {
+              dailySummary: { enabled: 'yes', time: '99:99' },
+              focusReminder: { enabled: 'yes', interval: 'bad' },
+            },
+            interface: {
+              showSplashScreen: true,
+              closeAction: 'quit',
+              colorModePref: 'neon',
+              themeAccent: 'invalid-accent',
+            },
+            diet: {
+              dailyWaterGoal: 'lots',
+            },
+            dailySummary: {
+              sections: { sleep: 'yes', diet: 123 },
+              journalTemplates: {
+                customTemplates: 'not-an-array',
+                defaultTemplateId: 123,
+                autoApplyOnNewDay: 'yes',
+              },
+            },
+            ai: {
+              baseUrl: 'https://evil.example/v1',
+              model: 'evil-model',
+              allowWellnessWrites: 'yes',
+              replyLength: 'epic',
+            },
+          },
+        },
+      }),
+    });
+    expect(invalidSettingsRes.status).toBe(200);
+
+    expect(db.settings.general.username).toBe('定制桌面用户');
+    expect(db.settings.general.avatar).toBe('https://example.com/custom-avatar.png');
+    expect(db.settings.general.theme).toBe('sunset');
+    expect(db.settings.general.signature).toBe('定制签名');
+    expect(db.settings.general.greetings).toEqual({ morning: '定制早安', evening: '定制晚安' });
+    expect(db.settings.general.exportPath).toBe('D:\\DesktopOnly\\KeepMe');
+    expect(db.settings.companion).toEqual({
+      useCustomName: true,
+      customName: '青竹小助',
+      tone: 'calm',
+      nameUsage: 'minimal',
+      lateNightCare: false,
+      focusCare: false,
+    });
+    expect('unknownExtra' in db.settings.companion).toBe(false);
+    expect(db.settings.schedule).toEqual({
+      startHour: 9,
+      endHour: 21,
+      startOfWeek: 0,
+      dayStartHour: 4,
+      timeFormat: '12h',
+      dateFormat: 'MM/DD/YYYY',
+      dateSeparator: '/',
+    });
+    expect(db.settings.focus.defaultDuration).toBe(45);
+    expect(db.settings.focus.allowManualEntry).toBe(false);
+    expect(db.settings.focus.pomodoro).toEqual({
+      enabled: false,
+      rounds: 6,
+      shortBreakMinutes: 8,
+      longBreakMinutes: 20,
+      sets: 2,
+      autoStartNext: false,
+    });
+    expect(db.settings.focus.sounds).toEqual({ enabled: false, volume: 82 });
+    expect(db.settings.focus.display).toEqual({
+      clockMode: 'both',
+      clockHourCycle: '12h',
+      showClockSeconds: true,
+      fontFamily: "'Fira Code', monospace",
+      timeSize: 'large',
+    });
+    expect(db.settings.notifications).toEqual({
+      dailySummary: { enabled: false, time: '22:30' },
+      focusReminder: { enabled: false, interval: 60 },
+    });
+    expect(db.settings.interface.showSplashScreen).toBe(false);
+    expect(db.settings.interface.closeAction).toBe('tray');
+    expect(db.settings.interface.colorModePref).toBe('dark');
+    expect(db.settings.interface.themeAccent).toBe('sky');
+    expect(db.settings.diet.dailyWaterGoal).toBe(2600);
+    expect(db.settings.dailySummary.sections.sleep).toBe(false);
+    expect(db.settings.dailySummary.sections.diet).toBe(false);
+    expect(db.settings.dailySummary.journalTemplates?.customTemplates.map((t) => t.id)).toEqual([
+      'desk-tpl-keep',
+    ]);
+    expect(db.settings.dailySummary.journalTemplates?.defaultTemplateId).toBe('desk-tpl-keep');
+    expect(db.settings.dailySummary.journalTemplates?.autoApplyOnNewDay).toBe(false);
+    expect(db.settings.ai.baseUrl).toBe('https://desktop-keep.example/v1');
+    expect(db.settings.ai.model).toBe('desktop-keep-model');
+    expect(db.settings.ai.allowWellnessWrites).toBe(false);
+    expect(db.settings.ai.replyLength).toBe('concise');
+
+    // 同时验证合法的嵌套局部更新 + 合法 waterRecords 仍可正常合并且保留同级字段与桌面 DeviceSettings
+    const validPatchRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            waterRecords: [
+              {
+                date: ` ${ANCHOR_DATE} `,
+                amount: 350,
+                intakes: [{ time: '10:00', amount: 350 }],
+              },
+            ],
+          },
+          settings: {
+            general: { greetings: { morning: '手机早安' } },
+            focus: { pomodoro: { rounds: 5 } },
+            dailySummary: { journalTemplates: { autoApplyOnNewDay: true } },
+            ai: { replyLength: 'balanced' },
+          },
+        },
+      }),
+    });
+    expect(validPatchRes.status).toBe(200);
+    expect(db.settings.general.greetings).toEqual({ morning: '手机早安', evening: '定制晚安' });
+    expect(db.settings.focus.pomodoro.rounds).toBe(5);
+    expect(db.settings.focus.pomodoro.shortBreakMinutes).toBe(8);
+    expect(db.settings.dailySummary.journalTemplates?.autoApplyOnNewDay).toBe(true);
+    expect(db.settings.dailySummary.journalTemplates?.customTemplates.map((t) => t.id)).toEqual([
+      'desk-tpl-keep',
+    ]);
+    expect(db.settings.ai.replyLength).toBe('balanced');
+    expect(db.settings.ai.baseUrl).toBe('https://desktop-keep.example/v1');
+    expect(db.waterRecords).toHaveLength(1);
+    expect(db.waterRecords[0]).toMatchObject({
+      date: ANCHOR_DATE,
+      id: `water:${ANCHOR_DATE}`,
+      amount: 350,
+    });
   });
 });

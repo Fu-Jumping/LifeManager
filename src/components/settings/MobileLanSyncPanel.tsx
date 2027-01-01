@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import type {
   MobileLanSyncReceipt,
@@ -84,15 +84,23 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const mountedRef = useRef(true);
   const statusSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
   const mutationInFlightRef = useRef(false);
+  const pendingStatusRefreshRef = useRef(false);
+  const visibilityEpochRef = useRef(0);
   const codeCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const urlCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevInitialStatusRef = useRef(initialStatus);
+
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const initialStatusRef = useRef(initialStatus);
+  initialStatusRef.current = initialStatus;
 
   const isRunning = Boolean(status?.running);
   const pairing = isRunning ? status?.pairing ?? null : null;
@@ -105,6 +113,43 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   const currentHostUrlRef = useRef<string | null>(hostUrl);
   currentHostUrlRef.current = hostUrl;
 
+  const runStatusFetch = useCallback(() => {
+    if (
+      !mountedRef.current ||
+      !visibleRef.current ||
+      initialStatusRef.current !== undefined
+    ) {
+      return;
+    }
+    const getStatus = window.electronAPI?.mobileSyncGetStatus;
+    if (!getStatus) return;
+
+    const fetchSeq = ++statusSeqRef.current;
+    void getStatus()
+      .then((snapshot) => {
+        if (
+          mountedRef.current &&
+          visibleRef.current &&
+          initialStatusRef.current === undefined &&
+          fetchSeq === statusSeqRef.current
+        ) {
+          setStatus(snapshot);
+          setFetchError(null);
+          setNowMs(Date.now());
+        }
+      })
+      .catch((error) => {
+        if (
+          mountedRef.current &&
+          visibleRef.current &&
+          initialStatusRef.current === undefined &&
+          fetchSeq === statusSeqRef.current
+        ) {
+          setFetchError(toAppUserFriendlyError(error, '读取手机同步状态失败'));
+        }
+      });
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -113,6 +158,27 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
       if (urlCopyTimerRef.current) clearTimeout(urlCopyTimerRef.current);
     };
   }, []);
+
+  // 面板隐藏时清理瞬态反馈与复制定时器，并作废在途状态拉取
+  useEffect(() => {
+    if (!visible) {
+      visibilityEpochRef.current += 1;
+      setCopiedCode(false);
+      setCopiedUrl(false);
+      setActionError(null);
+      setFetchError(null);
+      if (codeCopyTimerRef.current) {
+        clearTimeout(codeCopyTimerRef.current);
+        codeCopyTimerRef.current = null;
+      }
+      if (urlCopyTimerRef.current) {
+        clearTimeout(urlCopyTimerRef.current);
+        urlCopyTimerRef.current = null;
+      }
+      pendingStatusRefreshRef.current = false;
+      statusSeqRef.current += 1;
+    }
+  }, [visible]);
 
   useEffect(() => {
     if (initialStatus !== undefined && initialStatus !== prevInitialStatusRef.current) {
@@ -131,6 +197,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
       statusSeqRef.current += 1;
       setStatus(nextStatus);
       setActionError(null);
+      setFetchError(null);
       setNowMs(Date.now());
     });
     return () => {
@@ -141,32 +208,17 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
 
   // 未注入 initialStatus 且可见时拉取同步状态（初始挂载、关闭重开、AI 密钥或服务商切换时刷新）
   useEffect(() => {
-    if (initialStatus !== undefined || !visible || mutationInFlightRef.current) {
-      return undefined;
+    if (initialStatus !== undefined || !visible) {
+      pendingStatusRefreshRef.current = false;
+      return;
     }
-    const getStatus = window.electronAPI?.mobileSyncGetStatus;
-    if (!getStatus) return undefined;
-
-    let cancelled = false;
-    const fetchSeq = ++statusSeqRef.current;
-    void getStatus()
-      .then((snapshot) => {
-        if (!cancelled && mountedRef.current && fetchSeq === statusSeqRef.current) {
-          setStatus(snapshot);
-          setActionError(null);
-          setNowMs(Date.now());
-        }
-      })
-      .catch((error) => {
-        if (!cancelled && mountedRef.current && fetchSeq === statusSeqRef.current) {
-          setActionError(toAppUserFriendlyError(error, '读取手机同步状态失败'));
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [initialStatus, visible, statusRefreshKey]);
+    if (mutationInFlightRef.current) {
+      pendingStatusRefreshRef.current = true;
+      return;
+    }
+    pendingStatusRefreshRef.current = false;
+    runStatusFetch();
+  }, [initialStatus, visible, statusRefreshKey, runStatusFetch]);
 
   // 配对码或地址变更 / 停止时立即清除旧的“已复制”提示
   useEffect(() => {
@@ -185,7 +237,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     }
   }, [hostUrl]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible || !isRunning || pairing?.locked || !Number.isFinite(expiresAtMs)) {
       return undefined;
     }
@@ -233,6 +285,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
     if (disabled || mutationInFlightRef.current) return;
     mutationInFlightRef.current = true;
     setActionError(null);
+    setFetchError(null);
     setPending(true);
     const reqSeq = ++statusSeqRef.current;
     const mutSeq = ++mutationSeqRef.current;
@@ -243,13 +296,26 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
         setNowMs(Date.now());
       }
     } catch (error) {
-      if (mountedRef.current && mutSeq === mutationSeqRef.current) {
+      if (
+        mountedRef.current &&
+        visibleRef.current &&
+        mutSeq === mutationSeqRef.current
+      ) {
         setActionError(toAppUserFriendlyError(error, fallbackError));
       }
     } finally {
       mutationInFlightRef.current = false;
       if (mountedRef.current) {
         setPending(false);
+      }
+      if (
+        pendingStatusRefreshRef.current &&
+        mountedRef.current &&
+        visibleRef.current &&
+        initialStatusRef.current === undefined
+      ) {
+        pendingStatusRefreshRef.current = false;
+        runStatusFetch();
       }
     }
   };
@@ -317,10 +383,19 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   const handleCopyPairingCode = async () => {
     const codeToCopy = currentPairingCodeRef.current;
     if (!codeToCopy) return;
+    const visibilityEpoch = visibilityEpochRef.current;
     setActionError(null);
+    setFetchError(null);
     try {
       await copyTextSafely(codeToCopy);
-      if (!mountedRef.current || currentPairingCodeRef.current !== codeToCopy) return;
+      if (
+        !mountedRef.current ||
+        !visibleRef.current ||
+        visibilityEpoch !== visibilityEpochRef.current ||
+        currentPairingCodeRef.current !== codeToCopy
+      ) {
+        return;
+      }
       setCopiedCode(true);
       if (codeCopyTimerRef.current) clearTimeout(codeCopyTimerRef.current);
       codeCopyTimerRef.current = setTimeout(() => {
@@ -328,7 +403,12 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
         codeCopyTimerRef.current = null;
       }, COPY_FEEDBACK_MS);
     } catch (error) {
-      if (mountedRef.current && currentPairingCodeRef.current === codeToCopy) {
+      if (
+        mountedRef.current &&
+        visibleRef.current &&
+        visibilityEpoch === visibilityEpochRef.current &&
+        currentPairingCodeRef.current === codeToCopy
+      ) {
         setActionError(toAppUserFriendlyError(error, '复制配对码失败，请手动输入'));
       }
     }
@@ -337,10 +417,19 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   const handleCopyHostUrl = async () => {
     const urlToCopy = currentHostUrlRef.current;
     if (!urlToCopy) return;
+    const visibilityEpoch = visibilityEpochRef.current;
     setActionError(null);
+    setFetchError(null);
     try {
       await copyTextSafely(urlToCopy);
-      if (!mountedRef.current || currentHostUrlRef.current !== urlToCopy) return;
+      if (
+        !mountedRef.current ||
+        !visibleRef.current ||
+        visibilityEpoch !== visibilityEpochRef.current ||
+        currentHostUrlRef.current !== urlToCopy
+      ) {
+        return;
+      }
       setCopiedUrl(true);
       if (urlCopyTimerRef.current) clearTimeout(urlCopyTimerRef.current);
       urlCopyTimerRef.current = setTimeout(() => {
@@ -348,7 +437,12 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
         urlCopyTimerRef.current = null;
       }, COPY_FEEDBACK_MS);
     } catch (error) {
-      if (mountedRef.current && currentHostUrlRef.current === urlToCopy) {
+      if (
+        mountedRef.current &&
+        visibleRef.current &&
+        visibilityEpoch === visibilityEpochRef.current &&
+        currentHostUrlRef.current === urlToCopy
+      ) {
         setActionError(toAppUserFriendlyError(error, '复制地址失败，请手动输入'));
       }
     }
@@ -357,7 +451,7 @@ export const MobileLanSyncPanel: React.FC<MobileLanSyncPanelProps> = ({
   const pairedDevices = status?.pairedDevices ?? [];
   const lastReceipt = status?.lastReceipt ?? null;
   const showDevicesRow = pairedDevices.length > 0 || lastReceipt !== null;
-  const displayError = actionError ?? (status?.error ? status.error : null);
+  const displayError = actionError ?? fetchError ?? (status?.error ? status.error : null);
   const toggleMatched = search.matchesItem('data-mobile-sync-toggle');
   const apiKeyMatched = search.matchesItem('data-mobile-sync-apikey');
 

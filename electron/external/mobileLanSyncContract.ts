@@ -330,13 +330,17 @@ export function normalizeLanNotePosixPath(rawPath: string): string {
     if (!segment || segment === '.') {
       continue;
     }
-    if (segment === '..') {
+    const trimmedSegment = segment.trim();
+    if (trimmedSegment === '..') {
       throw new Error('笔记路径禁止包含上级目录跳转（..）');
     }
-    if (DANGEROUS_OBJECT_KEYS.has(segment)) {
+    if (segment !== trimmedSegment) {
+      throw new Error('笔记路径片段不能包含首尾空白字符');
+    }
+    if (DANGEROUS_OBJECT_KEYS.has(trimmedSegment)) {
       throw new Error('笔记路径包含非法保留键名');
     }
-    if (segment.startsWith('.')) {
+    if (trimmedSegment.startsWith('.')) {
       throw new Error('禁止直接同步隐藏目录或内部元数据路径');
     }
     if (WINDOWS_ILLEGAL_CHAR_PATTERN.test(segment)) {

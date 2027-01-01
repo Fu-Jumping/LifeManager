@@ -640,6 +640,28 @@ async function checkNarrowDesktopAndScrollspy(browser) {
   await tallPage.close()
   assert.deepEqual(tallIssues, [], '1440x1600 滚动定位检查存在页面异常')
 
+  // 2b) 超高视口（1440x1900）展开全部 FAQ 后点击 #mobile，scrollspy 必须保持高亮 #mobile
+  const tallFaqPage = await browser.newPage({
+    viewport: { width: 1440, height: 1900 },
+    reducedMotion: 'reduce', locale: 'zh-CN', timezoneId: 'Asia/Shanghai',
+  })
+  tallFaqPage.setDefaultTimeout(5000)
+  const tallFaqIssues = []
+  tallFaqPage.on('pageerror', error => tallFaqIssues.push(error.message))
+  await tallFaqPage.route(/^https?:/, route => route.abort())
+  await tallFaqPage.goto(entry.href)
+  await tallFaqPage.evaluate(() => {
+    for (const details of document.querySelectorAll('#faq details')) details.open = true
+  })
+  await tallFaqPage.evaluate(() => document.fonts.ready)
+  await tallFaqPage.locator('#links a[href="#mobile"]').click()
+  await expect(tallFaqPage.locator('#links a[href="#mobile"]')).toHaveAttribute('aria-current', 'location')
+  await expect(tallFaqPage.locator('#links a[href="#faq"]')).not.toHaveAttribute('aria-current')
+  await tallFaqPage.locator('#links a[href="#faq"]').click()
+  await expect(tallFaqPage.locator('#links a[href="#faq"]')).toHaveAttribute('aria-current', 'location')
+  await tallFaqPage.close()
+  assert.deepEqual(tallFaqIssues, [], '1440x1900 展开 FAQ 滚动定位检查存在页面异常')
+
   // 3) forced-colors: active 高对比度模式检查
   const hcPage = await browser.newPage({
     viewport: { width: 1440, height: 900 },
@@ -667,7 +689,12 @@ async function checkNarrowDesktopAndScrollspy(browser) {
   await hcPage.close()
   assert.deepEqual(hcIssues, [], '高对比度模式存在页面异常')
 
-  return { narrowWidths: [801, 820], tallScrollspy: '1440x1600', forcedColors: 'ok' }
+  return {
+    narrowWidths: [801, 820],
+    tallScrollspy: '1440x1600',
+    tallExpandedFaqScrollspy: '1440x1900',
+    forcedColors: 'ok',
+  }
 }
 
 async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
@@ -696,7 +723,9 @@ async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
     const issues = []
     const brokenVideoUrl = localOrigin + '/__missing-sync-demo.mp4'
     const pendingVideoUrl = localOrigin + '/__pending-sync-demo.mp4'
-    const ignoredUrls = new Set([brokenVideoUrl, pendingVideoUrl])
+    const relQueryVideoUrl = localOrigin + '/demo.mp4?t=0:10'
+    const relAssetVideoUrl = localOrigin + '/assets/sync-demo.mp4'
+    const ignoredUrls = new Set([brokenVideoUrl, pendingVideoUrl, relQueryVideoUrl, relAssetVideoUrl])
     const page = await browser.newPage({
       viewport: { width: 1280, height: 800 },
       reducedMotion: 'reduce', locale: 'zh-CN', timezoneId: 'Asia/Shanghai',
@@ -705,14 +734,16 @@ async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
     let releasePendingVideo
     const pendingGate = new Promise(resolve => { releasePendingVideo = resolve })
     await allowOnlyLocal(page, issues, ignoredUrls)
-    await page.route(pendingVideoUrl, async route => {
-      await pendingGate
-      await route.abort()
-    })
+    for (const gatedUrl of [pendingVideoUrl, relQueryVideoUrl, relAssetVideoUrl]) {
+      await page.route(gatedUrl, async route => {
+        await pendingGate
+        await route.abort()
+      })
+    }
     await page.goto(localUrl)
     await page.evaluate(() => document.fonts.ready)
 
-    // 恶意 scheme 全部应被拒绝
+    // 恶意 scheme / userinfo / 路径穿越 / 纯查询串全部应被拒绝
     const badUrls = [
       'javascript:alert(1)',
       'JavaScript://comment/%0aalert(1)',
@@ -723,6 +754,13 @@ async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
       '//evil.example/qingzhu.apk',
       'assets\\evil.mp4',
       'java\tscript:alert(1)',
+      'https://user:pass@evil.com/x.apk',
+      'https://releases.qingzhuapp.cn@evil.com/x.apk',
+      'https://..',
+      '../../etc/passwd',
+      'assets/../../secret.txt',
+      '%2e%2e/package.json',
+      '?foo=bar',
     ]
     for (const bad of badUrls) {
       await page.evaluate((url) => {
@@ -755,6 +793,33 @@ async function checkM8HydrationAndSecurity(browser, localUrl, localOrigin) {
     await expect(page.locator('[download]')).toHaveCount(0)
     assert.equal(await page.evaluate(() => window.QINGZHU_MOBILE_RELEASE.android.status), 'available')
     await runMobileCraftAudit(page)
+
+    // 冻结配置对象（Object.freeze）传入 renderMobileReleaseSection 不得抛出异常且不得被就地修改
+    const freezeCheck = await page.evaluate(() => {
+      const frozenAndroid = Object.freeze({
+        apkUrl: 'https://releases.qingzhuapp.cn/qingzhu-frozen.apk',
+        status: 'coming_soon',
+      })
+      const frozenConfig = Object.freeze({ android: frozenAndroid })
+      window.renderMobileReleaseSection(frozenConfig)
+      return {
+        originalStatus: frozenConfig.android.status,
+        activeStatus: window.QINGZHU_MOBILE_RELEASE.android.status,
+        renderedHref: document.querySelector('#mobile-platforms [data-platform="android"] a.mobile-action')?.getAttribute('href'),
+      }
+    })
+    assert.equal(freezeCheck.originalStatus, 'coming_soon', '传入的冻结配置对象不得被原地修改')
+    assert.equal(freezeCheck.activeStatus, 'available', '冻结配置水合后的生效状态应为 available')
+    assert.equal(freezeCheck.renderedHref, 'https://releases.qingzhuapp.cn/qingzhu-frozen.apk')
+
+    // 合法相对路径（含查询串冒号与普通素材路径）必须放行
+    for (const safeRel of ['./demo.mp4?t=0:10', 'assets/sync-demo.mp4']) {
+      await page.evaluate((videoSrc) => {
+        window.renderMobileReleaseSection({ demoVideo: { src: videoSrc } })
+      }, safeRel)
+      await expect(page.locator('#mobile-sync-demo')).toHaveAttribute('data-media-mode', 'video')
+      await expect(page.locator('#mobile-sync-demo video.mobile-demo-video')).toHaveAttribute('src', safeRel)
+    }
 
     // 有效 demoVideo.src 升级为 <video controls playsinline> 并具备 object-fit: contain 与 aria-label
     await page.evaluate((videoSrc) => {

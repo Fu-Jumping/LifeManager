@@ -3949,6 +3949,9 @@ const ensureMobileLanSyncController = (): MobileLanSyncMainController => {
       broadcastAllDBCollections(null);
     },
     getNotesRoot,
+    drainNotesRootQueue: (root) => (
+      typeof drainNotesRootQueue === 'function' ? drainNotesRootQueue(root) : undefined
+    ),
     syncNotesFtsBestEffort: () => syncAllNotesFtsBestEffort(getNotesRoot()),
     broadcastNotesChanged: () => {
       broadcastNotesChanged({ forceReload: true, reason: 'mobile-lan-sync' });
@@ -4424,7 +4427,12 @@ const setupExternalAgentRuntime = () => {
     leaseManager?.assertCanHumanEdit(channel);
   };
   setDBExternalWriteLeaseGuard(humanEditGuard);
-  setNotesExternalWriteLeaseGuard(humanEditGuard);
+  setNotesExternalWriteLeaseGuard((channel) => {
+    humanEditGuard(channel);
+    if (mobileLanSyncController?.isNotesSyncActive()) {
+      throw new Error('正在执行手机同 Wi-Fi 笔记同步，请稍候片刻再操作');
+    }
+  });
   setJournalExternalWriteLeaseGuard(humanEditGuard);
   setAIMemoryExternalWriteLeaseGuard(humanEditGuard);
   setAIAgentExternalWriteLeaseGuard(humanEditGuard);
@@ -6216,6 +6224,7 @@ if (acquiredSingleInstanceLock) {
           if (typeof drainNotesRootQueue === 'function') {
             await drainNotesRootQueue(getNotesRoot());
           }
+          await mobileLanSyncController?.waitForNotesSyncIdle();
           if (typeof drainJournalMirrorQueue === 'function') {
             await drainJournalMirrorQueue();
           }
@@ -6305,6 +6314,7 @@ if (acquiredSingleInstanceLock) {
           if (typeof drainNotesRootQueue === 'function') {
             await drainNotesRootQueue(getNotesRoot());
           }
+          await mobileLanSyncController?.waitForNotesSyncIdle();
           if (typeof drainJournalMirrorQueue === 'function') {
             await drainJournalMirrorQueue();
           }

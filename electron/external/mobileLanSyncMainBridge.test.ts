@@ -1523,4 +1523,450 @@ describe('mobileLanSyncMainBridge', () => {
       });
     });
   });
+
+  describe('Round-3 audit fixes', () => {
+    it('coalesces FTS & notes:changed once per /notes/sync batch, drains desktop queue first, pins notesRoot mid-batch, exposes isNotesSyncActive(), and blocks waitForNotesSyncIdle() until completion', async () => {
+      const rootA = await makeTempDir('lm-lan-r3-root-a-');
+      const rootB = await makeTempDir('lm-lan-r3-root-b-');
+      const db = makeMemoryDb();
+      let dbData = createEmptyDBData();
+      let currentRoot = rootA;
+      let backupInFlight = false;
+
+      let resolveDrainGate!: () => void;
+      let resolveDrainStarted!: () => void;
+      let drainGate: Promise<void> | null = new Promise<void>((resolve) => {
+        resolveDrainGate = resolve;
+      });
+      const drainStarted = new Promise<void>((resolve) => {
+        resolveDrainStarted = resolve;
+      });
+
+      let resolveFtsGate!: () => void;
+      let resolveFtsStarted!: () => void;
+      let ftsGate: Promise<void> | null = new Promise<void>((resolve) => {
+        resolveFtsGate = resolve;
+      });
+      const ftsStarted = new Promise<void>((resolve) => {
+        resolveFtsStarted = resolve;
+      });
+
+      let activeDuringDrain = false;
+      let activeDuringWrite = false;
+      let activeDuringFts = false;
+      let activeDuringBroadcast = false;
+
+      const drainNotesRootQueue = vi.fn(async (_root: string) => {
+        activeDuringDrain = controller.isNotesSyncActive();
+        if (drainGate) {
+          resolveDrainStarted();
+          const gate = drainGate;
+          drainGate = null;
+          await gate;
+        }
+      });
+      const syncNotesFtsBestEffort = vi.fn(async () => {
+        activeDuringFts = controller.isNotesSyncActive();
+        if (ftsGate) {
+          resolveFtsStarted();
+          const gate = ftsGate;
+          ftsGate = null;
+          await gate;
+        }
+      });
+      const broadcastNotesChanged = vi.fn(() => {
+        activeDuringBroadcast = controller.isNotesSyncActive();
+      });
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r3-batch',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R3-Batch-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot: (next) => {
+          dbData = structuredClone(next);
+        },
+        withDBLock: async (task) => task(),
+        isBackupInFlight: () => backupInFlight,
+        broadcastAllDBCollections: vi.fn(),
+        getNotesRoot: () => currentRoot,
+        drainNotesRootQueue,
+        syncNotesFtsBestEffort,
+        broadcastNotesChanged,
+        getSqliteDatabase: () => db,
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      expect(controller.isNotesSyncActive()).toBe(false);
+      await expect(controller.waitForNotesSyncIdle()).resolves.toBeUndefined();
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r3-batch',
+          mobileDeviceName: 'R3 Batch Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      // Flip currentRoot to rootB after the first pushed note finishes writing to verify pinnedNotesRoot
+      const realUtimes = fs.utimes.bind(fs);
+      let utimesCallCount = 0;
+      const utimesSpy = vi.spyOn(fs, 'utimes').mockImplementation(async (targetPath, atime, mtime) => {
+        utimesCallCount += 1;
+        if (utimesCallCount === 1) {
+          activeDuringWrite = controller.isNotesSyncActive();
+          currentRoot = rootB;
+        }
+        return realUtimes(targetPath, atime, mtime);
+      });
+
+      const content1 = '# 笔记一\n第一篇';
+      const content2 = '# 笔记二\n第二篇';
+      const content3 = '# 笔记三\n第三篇';
+      const batchPromise = fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: 'batch/a.md',
+              content: content1,
+              sha256: sha256(content1),
+              updatedAt: '2026-12-30T10:00:00.000Z',
+            },
+            {
+              path: 'batch/b.md',
+              content: content2,
+              sha256: sha256(content2),
+              updatedAt: '2026-12-30T10:01:00.000Z',
+            },
+            {
+              path: 'batch/c.md',
+              content: content3,
+              sha256: sha256(content3),
+              updatedAt: '2026-12-30T10:02:00.000Z',
+            },
+          ],
+          noteMeta: {
+            'batch/a.md': { tags: ['一'], starred: true },
+            'batch/b.md': { tags: ['二'], starred: false },
+          },
+        }),
+      });
+
+      // Wait until drainNotesRootQueue has started
+      await drainStarted;
+      expect(drainNotesRootQueue).toHaveBeenCalledTimes(1);
+      expect(drainNotesRootQueue).toHaveBeenCalledWith(rootA);
+      expect(activeDuringDrain).toBe(true);
+      expect(controller.isNotesSyncActive()).toBe(true);
+      // No mutations may happen before drainNotesRootQueue completes
+      expect(await fs.readdir(rootA)).toEqual([]);
+
+      let idleResolved = false;
+      const idlePromise = controller.waitForNotesSyncIdle().then(() => {
+        idleResolved = true;
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(idleResolved).toBe(false);
+
+      // Release drain -> batch writes 3 files + meta, then coalesces into 1 FTS flush
+      resolveDrainGate();
+      await ftsStarted;
+      expect(activeDuringWrite).toBe(true);
+      expect(activeDuringFts).toBe(true);
+      // waitForNotesSyncIdle must STILL wait until FTS flush & broadcast complete
+      await new Promise((r) => setTimeout(r, 20));
+      expect(idleResolved).toBe(false);
+
+      resolveFtsGate();
+      const [batchRes] = await Promise.all([batchPromise, idlePromise]);
+      utimesSpy.mockRestore();
+
+      expect(batchRes.status).toBe(200);
+      expect(idleResolved).toBe(true);
+      expect(controller.isNotesSyncActive()).toBe(false);
+      expect(activeDuringBroadcast).toBe(true);
+
+      // Coalesced: 3 files + 1 meta write -> exactly 1 FTS rebuild & 1 broadcast
+      expect(syncNotesFtsBestEffort).toHaveBeenCalledTimes(1);
+      expect(broadcastNotesChanged).toHaveBeenCalledTimes(1);
+
+      // All 3 files + metadata landed in pinned rootA, nothing leaked into rootB
+      expect(await fs.readFile(path.join(rootA, 'batch', 'a.md'), 'utf8')).toBe(content1);
+      expect(await fs.readFile(path.join(rootA, 'batch', 'b.md'), 'utf8')).toBe(content2);
+      expect(await fs.readFile(path.join(rootA, 'batch', 'c.md'), 'utf8')).toBe(content3);
+      const rawMetaA = JSON.parse(
+        await fs.readFile(path.join(rootA, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(rawMetaA.docs['batch/a.md']).toEqual({ tags: ['一'], starred: true });
+      expect(await fs.readdir(rootB)).toEqual([]);
+
+      // Pull-only sync does not trigger FTS or broadcast
+      currentRoot = rootA;
+      const pullRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ clientManifest: [], pushFiles: [] }),
+      });
+      expect(pullRes.status).toBe(200);
+      expect(syncNotesFtsBestEffort).toHaveBeenCalledTimes(1);
+      expect(broadcastNotesChanged).toHaveBeenCalledTimes(1);
+
+      // Partial batch failure (backup starts after file 1) still flushes FTS & broadcast once and clears active state
+      const partial1 = '# 部分写入一';
+      const partial2 = '# 部分写入二';
+      let partialUtimesSeen = 0;
+      const partialSpy = vi.spyOn(fs, 'utimes').mockImplementation(async (targetPath, atime, mtime) => {
+        partialUtimesSeen += 1;
+        if (partialUtimesSeen === 1) {
+          backupInFlight = true;
+        }
+        return realUtimes(targetPath, atime, mtime);
+      });
+      const partialRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: 'partial/one.md',
+              content: partial1,
+              sha256: sha256(partial1),
+              updatedAt: '2026-12-30T11:00:00.000Z',
+            },
+            {
+              path: 'partial/two.md',
+              content: partial2,
+              sha256: sha256(partial2),
+              updatedAt: '2026-12-30T11:01:00.000Z',
+            },
+          ],
+        }),
+      });
+      partialSpy.mockRestore();
+      backupInFlight = false;
+
+      expect(partialRes.status).toBe(503);
+      expect(controller.isNotesSyncActive()).toBe(false);
+      expect(await fs.readFile(path.join(rootA, 'partial', 'one.md'), 'utf8')).toBe(partial1);
+      await expect(fs.access(path.join(rootA, 'partial', 'two.md'))).rejects.toThrow();
+      expect(syncNotesFtsBestEffort).toHaveBeenCalledTimes(2);
+      expect(broadcastNotesChanged).toHaveBeenCalledTimes(2);
+    });
+
+    it('picks up a just-finished root switch during drainNotesRootQueue and re-checks write guard after drain', async () => {
+      const rootA = await makeTempDir('lm-lan-r3-switch-a-');
+      const rootB = await makeTempDir('lm-lan-r3-switch-b-');
+      const db = makeMemoryDb();
+      let dbData = createEmptyDBData();
+      let currentRoot = rootA;
+      let backupInFlight = false;
+      let triggerBackupOnDrain = false;
+      let switchRootOnDrain = true;
+
+      const drainedRoots: string[] = [];
+      const syncNotesFtsBestEffort = vi.fn();
+      const broadcastNotesChanged = vi.fn();
+
+      const controller = createMobileLanSyncMainController({
+        host: '127.0.0.1',
+        port: 0,
+        advertiseHost: '127.0.0.1',
+        readStoredDeviceId: () => 'desktop-r3-drain-switch',
+        writeStoredDeviceId: () => undefined,
+        getDeviceName: () => 'R3-Switch-Desktop',
+        getSnapshot: () => dbData,
+        replaceAllSnapshot: (next) => {
+          dbData = structuredClone(next);
+        },
+        withDBLock: async (task) => task(),
+        isBackupInFlight: () => backupInFlight,
+        broadcastAllDBCollections: vi.fn(),
+        getNotesRoot: () => currentRoot,
+        drainNotesRootQueue: async (root) => {
+          drainedRoots.push(root);
+          if (switchRootOnDrain && root === rootA) {
+            switchRootOnDrain = false;
+            currentRoot = rootB;
+          }
+          if (triggerBackupOnDrain) {
+            backupInFlight = true;
+          }
+        },
+        syncNotesFtsBestEffort,
+        broadcastNotesChanged,
+        getSqliteDatabase: () => db,
+      });
+      activeCleanups.push(async () => {
+        await controller.stop();
+      });
+
+      const started = await controller.start();
+      const pairRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: started.pairing!.pairingCode,
+          mobileDeviceId: 'phone-r3-switch',
+          mobileDeviceName: 'R3 Switch Phone',
+        }),
+      });
+      const { sessionToken } = (await pairRes.json()) as { sessionToken: string };
+
+      const content = '# 切根后写入';
+      const switchedRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: 'switched.md',
+              content,
+              sha256: sha256(content),
+              updatedAt: '2026-12-30T12:00:00.000Z',
+            },
+          ],
+        }),
+      });
+      expect(switchedRes.status).toBe(200);
+      expect(drainedRoots).toEqual([rootA, rootB]);
+      expect(await fs.readdir(rootA)).toEqual([]);
+      expect(await fs.readFile(path.join(rootB, 'switched.md'), 'utf8')).toBe(content);
+      expect(syncNotesFtsBestEffort).toHaveBeenCalledTimes(1);
+      expect(broadcastNotesChanged).toHaveBeenCalledTimes(1);
+
+      // If backup starts while draining, post-drain assertSyncWriteAllowed aborts before mutating
+      triggerBackupOnDrain = true;
+      const blockedContent = '# 不应落盘';
+      const abortedRes = await fetch(`${started.hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: 'aborted.md',
+              content: blockedContent,
+              sha256: sha256(blockedContent),
+              updatedAt: '2026-12-30T12:05:00.000Z',
+            },
+          ],
+        }),
+      });
+      expect(abortedRes.status).toBe(503);
+      expect(await abortedRes.json()).toMatchObject({ ok: false, error: 'BACKUP_IN_FLIGHT' });
+      expect(controller.isNotesSyncActive()).toBe(false);
+      await expect(fs.access(path.join(rootB, 'aborted.md'))).rejects.toThrow();
+      expect(syncNotesFtsBestEffort).toHaveBeenCalledTimes(1);
+      expect(broadcastNotesChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears stale target metadata when renameFile source has no metadata, does not create note-meta.json on NFD->NFC without metadata, and captures root once in standalone renameFile', async () => {
+      // 1. Source has no metadata, destination has stale metadata -> destination metadata is cleared
+      const root = await makeTempDir('lm-lan-r3-rename-meta-');
+      const store = createDesktopLanNotesStore({ getNotesRoot: () => root });
+      await fs.writeFile(path.join(root, 'src.md'), '# source without meta', 'utf8');
+      await fs.writeFile(path.join(root, 'dst.md'), '# old destination', 'utf8');
+      await fs.mkdir(path.join(root, '.lifemanager'), { recursive: true });
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            'dst.md': { tags: ['old'], starred: true },
+            'keep.md': { tags: ['保留'], starred: true },
+          },
+        }),
+        'utf8',
+      );
+
+      await store.renameFile!('src.md', 'dst.md');
+      expect((await store.readFile('dst.md'))?.content).toBe('# source without meta');
+      const rawAfterOverwrite = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.prototype.hasOwnProperty.call(rawAfterOverwrite.docs, 'dst.md')).toBe(false);
+      expect(rawAfterOverwrite.docs['keep.md']).toEqual({ tags: ['保留'], starred: true });
+
+      // 2. Source has no metadata, destination has stale NFD key -> cleared cleanly too
+      const nfdTarget = 'cafe\u0301.md';
+      const nfcTarget = 'caf\u00e9.md';
+      await fs.writeFile(path.join(root, 'plain.md'), '# plain source', 'utf8');
+      await fs.writeFile(
+        path.join(root, '.lifemanager', 'note-meta.json'),
+        JSON.stringify({
+          version: 1,
+          docs: {
+            [nfdTarget]: { tags: ['stale-nfd'], starred: true },
+          },
+        }),
+        'utf8',
+      );
+      await store.renameFile!('plain.md', nfcTarget);
+      const rawAfterNfdClear = JSON.parse(
+        await fs.readFile(path.join(root, '.lifemanager', 'note-meta.json'), 'utf8'),
+      ) as { docs: Record<string, unknown> };
+      expect(Object.keys(rawAfterNfdClear.docs)).toEqual([]);
+
+      // 3. NFD -> NFC rename when NO note-meta.json exists must NOT create .lifemanager/note-meta.json
+      const cleanRoot = await makeTempDir('lm-lan-r3-clean-nfd-');
+      const cleanStore = createDesktopLanNotesStore({ getNotesRoot: () => cleanRoot });
+      await fs.writeFile(path.join(cleanRoot, nfdTarget), '# no metadata at all', 'utf8');
+      await cleanStore.renameFile!(nfdTarget, nfcTarget);
+      expect((await cleanStore.readFile(nfcTarget))?.content).toBe('# no metadata at all');
+      await expect(
+        fs.access(path.join(cleanRoot, '.lifemanager', 'note-meta.json')),
+      ).rejects.toThrow();
+
+      // 4. Plain src -> dst rename when neither has metadata must also NOT create note-meta.json
+      await fs.writeFile(path.join(cleanRoot, 'alpha.md'), '# alpha', 'utf8');
+      await cleanStore.renameFile!('alpha.md', 'beta.md');
+      expect((await cleanStore.readFile('beta.md'))?.content).toBe('# alpha');
+      await expect(
+        fs.access(path.join(cleanRoot, '.lifemanager', 'note-meta.json')),
+      ).rejects.toThrow();
+
+      // 5. Standalone renameFile captures getNotesRoot() once per call
+      const otherRoot = await makeTempDir('lm-lan-r3-other-root-');
+      let rootCalls = 0;
+      const singleCaptureStore = createDesktopLanNotesStore({
+        getNotesRoot: () => {
+          rootCalls += 1;
+          return rootCalls === 1 ? cleanRoot : otherRoot;
+        },
+      });
+      await singleCaptureStore.renameFile!('beta.md', 'gamma.md');
+      expect(rootCalls).toBe(1);
+      expect(await fs.readFile(path.join(cleanRoot, 'gamma.md'), 'utf8')).toBe('# alpha');
+      expect(await fs.readdir(otherRoot)).toEqual([]);
+    });
+  });
 });

@@ -637,4 +637,260 @@ describe('MobileLanSyncPanel', () => {
       expect(screen.getByTestId('mobile-sync-allow-apikey-switch')).toHaveAttribute('aria-checked', 'true');
     });
   });
+
+  it('defers statusRefreshKey fetch while a mutation is in flight, executes immediately after settlement, and preserves mutation actionError', async () => {
+    let rejectRefresh!: (error: Error) => void;
+    const refreshPromise = new Promise<MobileLanSyncStatusSnapshot>((_resolve, reject) => {
+      rejectRefresh = reject;
+    });
+    let resolveToggleApiKey!: (snapshot: MobileLanSyncStatusSnapshot) => void;
+    const toggleApiKeyPromise = new Promise<MobileLanSyncStatusSnapshot>((resolve) => {
+      resolveToggleApiKey = resolve;
+    });
+
+    const mobileSyncGetStatus = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockResolvedValueOnce(createRunningStatus({ hasDesktopAiApiKey: true }))
+      .mockResolvedValueOnce(createRunningStatus({ hasDesktopAiApiKey: false }))
+      .mockResolvedValueOnce(
+        createRunningStatus({ allowApiKeyTransfer: true, hasDesktopAiApiKey: true }),
+      );
+
+    setupMockApi({
+      mobileSyncGetStatus,
+      mobileSyncRefreshPairing: vi.fn(() => refreshPromise),
+      mobileSyncSetAllowApiKey: vi.fn(() => toggleApiKeyPromise),
+    });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="true:0:openai"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('运行中')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/桌面端尚未保存 AI 密钥/)).not.toBeInTheDocument();
+
+    // Start mutation, then trigger statusRefreshKey change while mutation is in flight
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="false:1:openai"
+      />,
+    );
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(1);
+
+    // Reject mutation -> deferred fetch must run immediately AND must not clear mutation actionError
+    act(() => {
+      rejectRefresh(new Error('刷新配对码请求超时'));
+    });
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('刷新配对码请求超时');
+
+    // Start a succeeding mutation -> clears prior actionError; statusRefreshKey change during it also defers & runs on resolve
+    fireEvent.click(screen.getByTestId('mobile-sync-allow-apikey-switch'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="true:2:openai"
+      />,
+    );
+    expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      resolveToggleApiKey(createRunningStatus({ allowApiKeyTransfer: true, hasDesktopAiApiKey: false }));
+    });
+
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText(/桌面端尚未保存 AI 密钥/)).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('mobile-sync-allow-apikey-switch')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('keeps existing failed-action alert when a background statusRefreshKey fetch succeeds, while fetchError clears on recovery', async () => {
+    const mobileSyncGetStatus = vi
+      .fn<() => Promise<MobileLanSyncStatusSnapshot>>()
+      .mockRejectedValueOnce(new Error('读取状态超时'))
+      .mockResolvedValueOnce(createRunningStatus({ hasDesktopAiApiKey: true }))
+      .mockResolvedValueOnce(createRunningStatus({ hasDesktopAiApiKey: false }));
+
+    setupMockApi({
+      mobileSyncGetStatus,
+      mobileSyncRefreshPairing: vi.fn(async () => {
+        throw new Error('配对服务繁忙，请稍后重试');
+      }),
+    });
+
+    const { rerender } = render(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="k1"
+      />,
+    );
+
+    // Initial fetch failure surfaces fetchError alert
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('读取状态超时');
+    });
+
+    // Subsequent statusRefreshKey fetch success clears fetchError
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="k2"
+      />,
+    );
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    // Trigger an action failure -> role="alert" displays actionError
+    fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('配对服务繁忙，请稍后重试');
+    });
+
+    // Background statusRefreshKey fetch succeeds -> updates status without wiping actionError
+    rerender(
+      <MobileLanSyncPanel
+        search={allSearch}
+        visible
+        statusRefreshKey="k3"
+      />,
+    );
+    await waitFor(() => {
+      expect(mobileSyncGetStatus).toHaveBeenCalledTimes(3);
+      expect(screen.getByText(/桌面端尚未保存 AI 密钥/)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('配对服务繁忙，请稍后重试');
+  });
+
+  it('clears stale actionError, copy feedback, timers, and late copy updates on hide, and immediately shows 已过期 on reopen', async () => {
+    vi.useFakeTimers();
+    const copyMock = vi.mocked(copyTextSafely);
+    try {
+      const baseNow = new Date('2026-12-28T10:00:00.000Z').getTime();
+      vi.setSystemTime(baseNow);
+
+      setupMockApi({
+        mobileSyncRefreshPairing: vi.fn(async () => {
+          throw new Error('刷新失败测试错误');
+        }),
+      });
+
+      const expiringStatus = createRunningStatus({
+        pairing: {
+          ...createRunningStatus().pairing!,
+          createdAt: new Date(baseNow - 10_000).toISOString(),
+          expiresAt: new Date(baseNow + 5_000).toISOString(),
+        },
+      });
+
+      const { rerender } = render(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible
+          initialStatus={expiringStatus}
+        />,
+      );
+
+      expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent('5 秒后过期');
+
+      // Copy host URL -> shows 已复制 + schedules copy feedback timer
+      fireEvent.click(screen.getByRole('button', { name: '复制地址' }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument();
+
+      // Trigger actionError while 已复制 is active
+      fireEvent.click(screen.getByRole('button', { name: '刷新配对码' }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('刷新失败测试错误');
+      expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument();
+      // 1 countdown interval + 1 copy feedback timer
+      expect(vi.getTimerCount()).toBe(2);
+
+      // Hide panel (visible: true -> false) -> resets transient error, copy badge, and cancels all timers
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible={false}
+          initialStatus={expiringStatus}
+        />,
+      );
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '已复制' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '复制地址' })).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Advance time while hidden so pairing expires
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Reopen panel (visible: false -> true) -> useLayoutEffect syncs nowMs synchronously so 已过期 renders immediately
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible
+          initialStatus={expiringStatus}
+        />,
+      );
+      expect(screen.getByTestId('mobile-sync-pairing-expiry')).toHaveTextContent('已过期');
+      expect(screen.getByTestId('mobile-sync-pairing-code')).toHaveClass('is-inactive');
+      expect(screen.getByRole('button', { name: '复制配对码' })).toBeDisabled();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '已复制' })).not.toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Late copyTextSafely resolution after hide must not resurrect 已复制 or copy timer
+      let resolveLateCopy!: () => void;
+      copyMock.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveLateCopy = resolve;
+          }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: '复制地址' }));
+      rerender(
+        <MobileLanSyncPanel
+          search={allSearch}
+          visible={false}
+          initialStatus={expiringStatus}
+        />,
+      );
+      await act(async () => {
+        resolveLateCopy();
+        await Promise.resolve();
+      });
+      expect(screen.queryByRole('button', { name: '已复制' })).not.toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      copyMock.mockReset();
+      copyMock.mockImplementation(async () => undefined);
+      vi.useRealTimers();
+    }
+  });
 });

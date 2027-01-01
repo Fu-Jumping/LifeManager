@@ -288,6 +288,32 @@ const migrateLanNotesMetaOnRename = async (
   }
 
   if (matchedRawKeys.length === 0) {
+    if (isSameMetaNormalizedPath(fromNormalizedPosix, toNormalizedPosix)) {
+      return;
+    }
+    const patchDocs: Record<string, NoteMetaEntry | null> = {};
+    let hasStaleTarget = false;
+    for (const rawKey of Object.keys(existing.docs ?? {})) {
+      if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
+        continue;
+      }
+      let normKey: string;
+      try {
+        normKey = normalizeLanNotePosixPath(rawKey);
+      } catch {
+        continue;
+      }
+      if (isSameMetaNormalizedPath(normKey, toNormalizedPosix)) {
+        patchDocs[rawKey] = null;
+        hasStaleTarget = true;
+      }
+    }
+    if (hasStaleTarget) {
+      await writeMergedNotesMetaToRoot(resolvedRoot, {
+        version: 1,
+        docs: patchDocs,
+      });
+    }
     return;
   }
   if (matchedRawKeys.length === 1 && matchedRawKeys[0] === toNormalizedPosix) {
@@ -394,6 +420,7 @@ export function createDesktopLanNotesStore(
   const resolveSafeTarget = async (
     rawRelPosix: string,
     mode: 'exact' | 'canonical',
+    overrideRoot?: string,
   ): Promise<{ absPath: string; resolvedRoot: string; normalizedPosix: string }> => {
     const normalizedPosix = normalizeLanNotePosixPath(rawRelPosix);
     const segments =
@@ -409,7 +436,7 @@ export function createDesktopLanNotesStore(
     if (!leafName || !isMarkdownFileName(leafName)) {
       throw new Error('仅允许同步 Markdown（.md）笔记文件');
     }
-    const resolvedRoot = path.resolve(deps.getNotesRoot());
+    const resolvedRoot = path.resolve(overrideRoot ?? deps.getNotesRoot());
     const candidate = path.join(resolvedRoot, ...segments);
     const absPath = resolvePathInRoot(candidate, resolvedRoot);
     const sec = await assertNoSymlinkSegments(resolvedRoot, absPath);
@@ -629,8 +656,9 @@ export function createDesktopLanNotesStore(
       toRelativePosixPath: string,
     ): Promise<void> {
       deps.assertWriteAllowed?.();
-      const fromTarget = await resolveSafeTarget(fromRelativePosixPath, 'exact');
-      const toTarget = await resolveSafeTarget(toRelativePosixPath, 'canonical');
+      const activeRoot = deps.getNotesRoot();
+      const fromTarget = await resolveSafeTarget(fromRelativePosixPath, 'exact', activeRoot);
+      const toTarget = await resolveSafeTarget(toRelativePosixPath, 'canonical', activeRoot);
       const absFrom = fromTarget.absPath;
       const absTo = toTarget.absPath;
       const resolvedRoot = toTarget.resolvedRoot;
@@ -1618,6 +1646,7 @@ export interface MobileLanSyncMainControllerDeps {
   broadcastJournalLibraryChanged?: () => void;
   broadcastAllDBCollections: () => void;
   getNotesRoot: () => string;
+  drainNotesRootQueue?: (root: string) => Promise<void> | void;
   syncNotesFtsBestEffort?: () => Promise<void> | void;
   broadcastNotesChanged?: () => void;
   getSqliteDatabase: () => Database.Database | null;
@@ -1637,6 +1666,8 @@ export interface MobileLanSyncMainController {
   setAllowApiKeyTransfer: (allow: boolean) => Promise<MobileLanSyncStatusSnapshot>;
   revokeSessions: () => Promise<MobileLanSyncStatusSnapshot>;
   notifyStatusChanged: () => void;
+  isNotesSyncActive: () => boolean;
+  waitForNotesSyncIdle: () => Promise<void>;
 }
 
 const resolveOrCreateDeviceId = (deps: {
@@ -1700,6 +1731,24 @@ export function createMobileLanSyncMainController(
   };
 
   let notesSyncQueue: Promise<void> = Promise.resolve();
+  let notesSyncActive = false;
+  let pinnedNotesRoot: string | null = null;
+  let inNotesBatch = false;
+  let mutatedInBatch = false;
+
+  const flushNotesBatchNotifications = async (): Promise<void> => {
+    try {
+      await deps.syncNotesFtsBestEffort?.();
+    } catch (error) {
+      console.warn('[MobileLanSync] Failed to sync notes FTS after mobile sync:', error);
+    }
+    try {
+      deps.broadcastNotesChanged?.();
+    } catch (error) {
+      console.warn('[MobileLanSync] Failed to broadcast notes changed after mobile sync:', error);
+    }
+  };
+
   const runNotesSerialized = async <T>(task: () => Promise<T>): Promise<T> => {
     const prev = notesSyncQueue;
     let release!: () => void;
@@ -1709,11 +1758,32 @@ export function createMobileLanSyncMainController(
     await prev;
     try {
       assertSyncWriteAllowed();
+      notesSyncActive = true;
+      const initialRoot = deps.getNotesRoot();
+      await deps.drainNotesRootQueue?.(initialRoot);
+      const postDrainRoot = deps.getNotesRoot();
+      if (postDrainRoot !== initialRoot) {
+        await deps.drainNotesRootQueue?.(postDrainRoot);
+      }
+      assertSyncWriteAllowed();
+      pinnedNotesRoot = deps.getNotesRoot();
+      inNotesBatch = true;
+      mutatedInBatch = false;
       const result = await task();
       assertSyncWriteAllowed();
       return result;
     } finally {
-      release();
+      try {
+        if (mutatedInBatch) {
+          await flushNotesBatchNotifications();
+        }
+      } finally {
+        inNotesBatch = false;
+        mutatedInBatch = false;
+        pinnedNotesRoot = null;
+        notesSyncActive = false;
+        release();
+      }
     }
   };
 
@@ -1723,15 +1793,14 @@ export function createMobileLanSyncMainController(
   });
 
   const notesStore = createDesktopLanNotesStore({
-    getNotesRoot: deps.getNotesRoot,
+    getNotesRoot: () => pinnedNotesRoot ?? deps.getNotesRoot(),
     assertWriteAllowed: assertSyncWriteAllowed,
     onNotesMutated: async () => {
-      try {
-        await deps.syncNotesFtsBestEffort?.();
-      } catch (error) {
-        console.warn('[MobileLanSync] Failed to sync notes FTS after mobile sync:', error);
+      if (inNotesBatch) {
+        mutatedInBatch = true;
+        return;
       }
-      deps.broadcastNotesChanged?.();
+      await flushNotesBatchNotifications();
     },
   });
 
@@ -1885,6 +1954,18 @@ export function createMobileLanSyncMainController(
 
     notifyStatusChanged(): void {
       service.refreshStatus();
+    },
+
+    isNotesSyncActive(): boolean {
+      return notesSyncActive;
+    },
+
+    async waitForNotesSyncIdle(): Promise<void> {
+      let last: Promise<void> | null = null;
+      while (last !== notesSyncQueue) {
+        last = notesSyncQueue;
+        await last.catch(() => undefined);
+      }
     },
   };
 }

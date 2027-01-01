@@ -95,7 +95,13 @@ function updateNav() {
   // 快速跳转时浏览器的 :target-current 可能仍指向前一段。以当前视口内的位置同步标记。
   const lastSection = sections.at(-1);
   const bottom = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight;
-  const forceLast = bottom && (
+  const hashTarget = location.hash ? sections.find(section => '#' + section.id === location.hash) : null;
+  const hashTargetActive = Boolean(
+    hashTarget && hashTarget !== lastSection &&
+    hashTarget.getBoundingClientRect().top >= 0 &&
+    hashTarget.getBoundingClientRect().top <= innerHeight * .4
+  );
+  const forceLast = bottom && !hashTargetActive && (
     lastSection.getBoundingClientRect().top <= innerHeight * .55 ||
     location.hash === '#' + lastSection.id
   );
@@ -350,14 +356,24 @@ function sanitizeSafeUrl(raw) {
   if (hasDisallowedUrlChars(raw)) return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('//') || trimmed.startsWith('#')) return '';
+  if (trimmed.startsWith('//') || trimmed.startsWith('#') || trimmed.startsWith('?')) return '';
   const schemeStop = trimmed.search(/[/?#]/);
   const head = schemeStop === -1 ? trimmed : trimmed.slice(0, schemeStop);
-  if (!head.includes(':')) return trimmed;
+  if (!head.includes(':')) {
+    const pathPart = trimmed.split(/[?#]/, 1)[0];
+    for (const segment of pathPart.split('/')) {
+      let decoded = segment;
+      try { decoded = decodeURIComponent(segment); } catch { return ''; }
+      if (decoded === '..' || decoded.includes('/') || decoded.includes('\\')) return '';
+    }
+    return trimmed;
+  }
   if (!/^https:\/\/[^/]/i.test(trimmed)) return '';
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' && parsed.hostname ? parsed.href : '';
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return '';
+    if (parsed.hostname === '.' || parsed.hostname === '..') return '';
+    return parsed.href;
   } catch {
     return '';
   }
@@ -421,9 +437,6 @@ function renderMobileReleaseSection(inputConfig) {
   if (activeConfig.android && typeof activeConfig.android === 'object') {
     const androidHref = resolvePlatformUrl('android', activeConfig.android);
     activeConfig.android.status = androidHref ? 'available' : 'coming_soon';
-    if (sourceConfig && sourceConfig.android && typeof sourceConfig.android === 'object') {
-      sourceConfig.android.status = activeConfig.android.status;
-    }
   }
   window.QINGZHU_MOBILE_RELEASE = activeConfig;
 

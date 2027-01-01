@@ -3,8 +3,8 @@ import http, { type IncomingMessage, type Server, type ServerResponse } from 'no
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import { mergeWaterRecords } from '../../src/commands/waterModel';
-import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
-import type { AppSettings, DailyJournal, DailyWater, DBData } from '../../src/types';
+import { DEFAULT_SETTINGS, mergeSettingsPatch } from '../../src/shared/settings';
+import type { AppSettings, AppSettingsPatch, DailyJournal, DailyWater, DBData } from '../../src/types';
 import { compareIsoTimestamps, isSoftDeleted } from '../../src/utils/syncFilters';
 import {
   DANGEROUS_OBJECT_KEYS,
@@ -67,6 +67,12 @@ const AI_V2_REQUIRED_STRING_KEYS: Record<(typeof AI_V2_ARRAY_FIELDS)[number], re
   memoryAuditLog: ['targetTable', 'targetId', 'action', 'actor', 'createdAt'],
   agentPendingRuns: ['runId'],
 };
+
+const AI_V2_PROFILE_AUTHORITY_RANK: ReadonlyMap<string, number> = new Map([
+  ['ai_inferred', 0],
+  ['user_edited', 1],
+  ['user_locked', 2],
+]);
 
 const AI_V2_PROFILE_AUTHORITIES: ReadonlySet<string> = new Set([
   'user_locked',
@@ -132,6 +138,17 @@ const isAllowedEnum = (value: unknown, allowed: ReadonlySet<string>): boolean =>
 
 const isOptionalAllowedEnum = (value: unknown, allowed: ReadonlySet<string>): boolean =>
   value === undefined || (typeof value === 'string' && allowed.has(value));
+
+function isSyncableLanNotePath(normalizedPath: string): boolean {
+  const segments = normalizedPath.split('/');
+  for (const segment of segments) {
+    if (segment.toLowerCase() === 'node_modules') {
+      return false;
+    }
+  }
+  const leaf = segments[segments.length - 1] ?? '';
+  return /\.md$/i.test(leaf);
+}
 
 function validateLanNotePathStrict(rawPath: string): string {
   const normalized = normalizeLanNotePosixPath(rawPath);
@@ -429,6 +446,69 @@ function sanitizeWaterRecordForMerge(raw: Record<string, unknown>): Partial<Dail
   return cloned as Partial<DailyWater>;
 }
 
+const COMPANION_SAFE_KEYS = [
+  'useCustomName',
+  'customName',
+  'tone',
+  'nameUsage',
+  'lateNightCare',
+  'focusCare',
+] as const;
+
+const SCHEDULE_SAFE_KEYS = [
+  'startHour',
+  'endHour',
+  'startOfWeek',
+  'dayStartHour',
+  'timeFormat',
+  'dateFormat',
+  'dateSeparator',
+] as const;
+
+const POMODORO_SAFE_KEYS = [
+  'enabled',
+  'rounds',
+  'shortBreakMinutes',
+  'longBreakMinutes',
+  'sets',
+  'autoStartNext',
+] as const;
+
+const FOCUS_DISPLAY_SAFE_KEYS = [
+  'clockMode',
+  'clockHourCycle',
+  'showClockSeconds',
+  'fontFamily',
+  'timeSize',
+] as const;
+
+const NOTIFICATION_DAILY_SUMMARY_SAFE_KEYS = ['enabled', 'time'] as const;
+const NOTIFICATION_FOCUS_REMINDER_SAFE_KEYS = ['enabled', 'interval'] as const;
+const DIET_SAFE_KEYS = ['dailyWaterGoal'] as const;
+const DAILY_SUMMARY_SECTION_SAFE_KEYS = [
+  'sleep',
+  'focus',
+  'diet',
+  'journal',
+  'tasks',
+  'projectProgress',
+  'habits',
+  'tomorrowTasks',
+] as const;
+
+function pickAllowedFields<T extends object>(
+  raw: Record<string, unknown>,
+  keys: readonly (keyof T & string)[],
+): Partial<T> {
+  const out: Partial<T> = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined) {
+      (out as Record<string, unknown>)[key] = cloneJson(raw[key]);
+    }
+  }
+  return out;
+}
+
 function extractSafeUserSettings(
   settings: AppSettings | LanSyncSettingsPayload | null | undefined,
 ): LanSyncSettingsPayload | undefined {
@@ -449,62 +529,141 @@ function extractSafeUserSettings(
   const out: LanSyncSettingsPayload = {};
 
   if (general) {
-    out.general = {
-      ...(general.username !== undefined ? { username: general.username as AppSettings['general']['username'] } : {}),
-      ...(general.avatar !== undefined ? { avatar: general.avatar as AppSettings['general']['avatar'] } : {}),
+    let safeGreetings: Record<string, string> | undefined;
+    if (isPlainRecord(general.greetings)) {
+      const cleaned: Record<string, string> = {};
+      for (const [k, v] of Object.entries(general.greetings)) {
+        if (!DANGEROUS_OBJECT_KEYS.has(k) && typeof v === 'string') {
+          cleaned[k] = v;
+        }
+      }
+      safeGreetings = cleaned;
+    }
+    const safeGeneral: NonNullable<LanSyncSettingsPayload['general']> = {
+      ...(typeof general.username === 'string' && general.username.length > 0
+        ? { username: general.username }
+        : {}),
+      ...(typeof general.avatar === 'string' || general.avatar === null
+        ? { avatar: general.avatar as AppSettings['general']['avatar'] }
+        : {}),
       ...(typeof general.theme === 'string' && ALLOWED_THEME_MODES.has(general.theme)
         ? { theme: general.theme as AppSettings['general']['theme'] }
         : {}),
-      ...(general.signature !== undefined ? { signature: general.signature as AppSettings['general']['signature'] } : {}),
-      ...(isPlainRecord(general.greetings)
-        ? { greetings: cloneJson(general.greetings) as AppSettings['general']['greetings'] }
-        : {}),
+      ...(typeof general.signature === 'string' ? { signature: general.signature } : {}),
+      ...(safeGreetings !== undefined ? { greetings: safeGreetings } : {}),
     };
+    if (Object.keys(safeGeneral).length > 0) {
+      out.general = safeGeneral;
+    }
   }
   if (companion) {
-    out.companion = cloneJson(companion) as Partial<AppSettings['companion']>;
+    const picked = pickAllowedFields<AppSettings['companion']>(companion, COMPANION_SAFE_KEYS);
+    if (Object.keys(picked).length > 0) {
+      out.companion = picked;
+    }
   }
   if (schedule) {
-    out.schedule = cloneJson(schedule) as Partial<AppSettings['schedule']>;
+    const picked = pickAllowedFields<AppSettings['schedule']>(schedule, SCHEDULE_SAFE_KEYS);
+    if (Object.keys(picked).length > 0) {
+      out.schedule = picked;
+    }
   }
   if (focus) {
-    out.focus = {
+    const pomodoro = isPlainRecord(focus.pomodoro)
+      ? pickAllowedFields<AppSettings['focus']['pomodoro']>(focus.pomodoro, POMODORO_SAFE_KEYS)
+      : undefined;
+    const display = isPlainRecord(focus.display)
+      ? pickAllowedFields<AppSettings['focus']['display']>(focus.display, FOCUS_DISPLAY_SAFE_KEYS)
+      : undefined;
+    const safeFocus: NonNullable<LanSyncSettingsPayload['focus']> = {
       ...(focus.defaultDuration !== undefined
         ? { defaultDuration: focus.defaultDuration as AppSettings['focus']['defaultDuration'] }
         : {}),
       ...(focus.allowManualEntry !== undefined
         ? { allowManualEntry: focus.allowManualEntry as AppSettings['focus']['allowManualEntry'] }
         : {}),
-      ...(isPlainRecord(focus.pomodoro)
-        ? { pomodoro: cloneJson(focus.pomodoro) as Partial<AppSettings['focus']['pomodoro']> }
-        : {}),
-      ...(isPlainRecord(focus.display)
-        ? { display: cloneJson(focus.display) as Partial<AppSettings['focus']['display']> }
-        : {}),
+      ...(pomodoro && Object.keys(pomodoro).length > 0 ? { pomodoro } : {}),
+      ...(display && Object.keys(display).length > 0 ? { display } : {}),
     };
+    if (Object.keys(safeFocus).length > 0) {
+      out.focus = safeFocus;
+    }
   }
   if (notifications) {
-    out.notifications = {
-      ...(isPlainRecord(notifications.dailySummary)
-        ? { dailySummary: cloneJson(notifications.dailySummary) as Partial<AppSettings['notifications']['dailySummary']> }
+    const dailySummaryNotif = isPlainRecord(notifications.dailySummary)
+      ? pickAllowedFields<AppSettings['notifications']['dailySummary']>(
+          notifications.dailySummary,
+          NOTIFICATION_DAILY_SUMMARY_SAFE_KEYS,
+        )
+      : undefined;
+    const focusReminder = isPlainRecord(notifications.focusReminder)
+      ? pickAllowedFields<AppSettings['notifications']['focusReminder']>(
+          notifications.focusReminder,
+          NOTIFICATION_FOCUS_REMINDER_SAFE_KEYS,
+        )
+      : undefined;
+    const safeNotifications: NonNullable<LanSyncSettingsPayload['notifications']> = {
+      ...(dailySummaryNotif && Object.keys(dailySummaryNotif).length > 0
+        ? { dailySummary: dailySummaryNotif }
         : {}),
-      ...(isPlainRecord(notifications.focusReminder)
-        ? { focusReminder: cloneJson(notifications.focusReminder) as Partial<AppSettings['notifications']['focusReminder']> }
-        : {}),
+      ...(focusReminder && Object.keys(focusReminder).length > 0 ? { focusReminder } : {}),
     };
+    if (Object.keys(safeNotifications).length > 0) {
+      out.notifications = safeNotifications;
+    }
   }
   if (diet) {
-    out.diet = cloneJson(diet) as Partial<AppSettings['diet']>;
+    const picked = pickAllowedFields<AppSettings['diet']>(diet, DIET_SAFE_KEYS);
+    if (Object.keys(picked).length > 0) {
+      out.diet = picked;
+    }
   }
   if (dailySummary) {
-    out.dailySummary = {
-      ...(isPlainRecord(dailySummary.sections)
-        ? { sections: cloneJson(dailySummary.sections) as Partial<AppSettings['dailySummary']['sections']> }
-        : {}),
-      ...(isPlainRecord(dailySummary.journalTemplates)
-        ? { journalTemplates: cloneJson(dailySummary.journalTemplates) as Partial<AppSettings['dailySummary']['journalTemplates']> }
-        : {}),
+    const sections = isPlainRecord(dailySummary.sections)
+      ? pickAllowedFields<AppSettings['dailySummary']['sections']>(
+          dailySummary.sections,
+          DAILY_SUMMARY_SECTION_SAFE_KEYS,
+        )
+      : undefined;
+    let journalTemplates: Partial<AppSettings['dailySummary']['journalTemplates']> | undefined;
+    if (isPlainRecord(dailySummary.journalTemplates)) {
+      const jt = dailySummary.journalTemplates;
+      const safeJt: Partial<NonNullable<AppSettings['dailySummary']['journalTemplates']>> = {};
+      if (Array.isArray(jt.customTemplates)) {
+        safeJt.customTemplates = cloneJson(
+          jt.customTemplates,
+        ) as NonNullable<AppSettings['dailySummary']['journalTemplates']>['customTemplates'];
+      }
+      if (
+        jt.defaultTemplateId === null
+        || (typeof jt.defaultTemplateId === 'string' && jt.defaultTemplateId.trim().length > 0)
+      ) {
+        safeJt.defaultTemplateId =
+          typeof jt.defaultTemplateId === 'string' ? jt.defaultTemplateId.trim() : null;
+      }
+      if (typeof jt.autoApplyOnNewDay === 'boolean') {
+        safeJt.autoApplyOnNewDay = jt.autoApplyOnNewDay;
+      }
+      if (typeof jt.migratedFromLegacy === 'boolean') {
+        safeJt.migratedFromLegacy = jt.migratedFromLegacy;
+      }
+      if (typeof jt.updatedAt === 'string' && jt.updatedAt.trim().length > 0) {
+        safeJt.updatedAt = jt.updatedAt.trim();
+      }
+      if (Object.keys(safeJt).length > 0) {
+        if (jt.version === 2) {
+          safeJt.version = 2;
+        }
+        journalTemplates = safeJt;
+      }
+    }
+    const safeDailySummary: NonNullable<LanSyncSettingsPayload['dailySummary']> = {
+      ...(sections && Object.keys(sections).length > 0 ? { sections } : {}),
+      ...(journalTemplates ? { journalTemplates } : {}),
     };
+    if (Object.keys(safeDailySummary).length > 0) {
+      out.dailySummary = safeDailySummary;
+    }
   }
   if (iface) {
     const safeThemeAccent =
@@ -542,94 +701,172 @@ function mergeSafeUserSettings(
   if (!safeIncoming) {
     return baseSettings;
   }
-  return normalizeSettings({
-    ...baseSettings,
-    general: {
-      ...baseSettings.general,
-      ...(safeIncoming.general?.username ? { username: safeIncoming.general.username } : {}),
-      ...(safeIncoming.general?.avatar !== undefined ? { avatar: safeIncoming.general.avatar } : {}),
-      ...(safeIncoming.general?.theme ? { theme: safeIncoming.general.theme } : {}),
-      ...(safeIncoming.general?.signature !== undefined
-        ? { signature: safeIncoming.general.signature }
-        : {}),
-      ...(safeIncoming.general?.greetings !== undefined
-        ? { greetings: { ...baseSettings.general.greetings, ...safeIncoming.general.greetings } }
-        : {}),
-    },
-    companion: {
-      ...baseSettings.companion,
-      ...safeIncoming.companion,
-    },
-    schedule: {
-      ...baseSettings.schedule,
-      ...safeIncoming.schedule,
-    },
-    focus: {
-      ...baseSettings.focus,
-      ...(safeIncoming.focus?.defaultDuration !== undefined
-        ? { defaultDuration: safeIncoming.focus.defaultDuration }
-        : {}),
-      ...(safeIncoming.focus?.allowManualEntry !== undefined
-        ? { allowManualEntry: safeIncoming.focus.allowManualEntry }
-        : {}),
-      pomodoro: {
-        ...baseSettings.focus.pomodoro,
-        ...safeIncoming.focus?.pomodoro,
-      },
-      display: {
-        ...baseSettings.focus.display,
-        ...safeIncoming.focus?.display,
-      },
-    },
-    notifications: {
-      dailySummary: {
-        ...baseSettings.notifications.dailySummary,
-        ...safeIncoming.notifications?.dailySummary,
-      },
-      focusReminder: {
-        ...baseSettings.notifications.focusReminder,
-        ...safeIncoming.notifications?.focusReminder,
-      },
-    },
-    interface: {
-      ...baseSettings.interface,
-      ...(safeIncoming.interface?.themeAccent !== undefined
-        ? { themeAccent: safeIncoming.interface.themeAccent }
-        : {}),
-      ...(safeIncoming.interface?.colorModePref !== undefined
-        ? { colorModePref: safeIncoming.interface.colorModePref }
-        : {}),
-    },
-    diet: {
-      ...baseSettings.diet,
-      ...safeIncoming.diet,
-    },
-    dailySummary: {
-      sections: {
-        ...baseSettings.dailySummary.sections,
-        ...safeIncoming.dailySummary?.sections,
-      },
-      ...(safeIncoming.dailySummary?.journalTemplates !== undefined
-        ? {
-            journalTemplates: {
-              ...baseSettings.dailySummary.journalTemplates,
-              ...safeIncoming.dailySummary.journalTemplates,
-            } as AppSettings['dailySummary']['journalTemplates'],
-          }
-        : baseSettings.dailySummary.journalTemplates !== undefined
-          ? { journalTemplates: baseSettings.dailySummary.journalTemplates }
-          : {}),
-    },
-    ai: {
-      ...baseSettings.ai,
-      ...(safeIncoming.ai?.allowWellnessWrites !== undefined
-        ? { allowWellnessWrites: safeIncoming.ai.allowWellnessWrites }
-        : {}),
-      ...(safeIncoming.ai?.replyLength !== undefined
-        ? { replyLength: safeIncoming.ai.replyLength }
-        : {}),
-    },
-  }).settings;
+
+  const safePatch: AppSettingsPatch = {};
+
+  if (safeIncoming.general) {
+    const generalPatch: NonNullable<AppSettingsPatch['general']> = {};
+    if (typeof safeIncoming.general.username === 'string' && safeIncoming.general.username.length > 0) {
+      generalPatch.username = safeIncoming.general.username;
+    }
+    if (typeof safeIncoming.general.avatar === 'string' || safeIncoming.general.avatar === null) {
+      generalPatch.avatar = safeIncoming.general.avatar;
+    }
+    if (safeIncoming.general.theme !== undefined) {
+      generalPatch.theme = safeIncoming.general.theme;
+    }
+    if (typeof safeIncoming.general.signature === 'string') {
+      generalPatch.signature = safeIncoming.general.signature;
+    }
+    if (safeIncoming.general.greetings !== undefined) {
+      const mergedGreetings: Record<string, string> = { ...(baseSettings.general.greetings ?? {}) };
+      let hasValidGreeting = false;
+      for (const [k, v] of Object.entries(safeIncoming.general.greetings)) {
+        if (!DANGEROUS_OBJECT_KEYS.has(k) && typeof v === 'string') {
+          mergedGreetings[k] = v;
+          hasValidGreeting = true;
+        }
+      }
+      if (hasValidGreeting) {
+        generalPatch.greetings = mergedGreetings;
+      }
+    }
+    if (Object.keys(generalPatch).length > 0) {
+      safePatch.general = generalPatch;
+    }
+  }
+
+  if (safeIncoming.companion && Object.keys(safeIncoming.companion).length > 0) {
+    safePatch.companion = safeIncoming.companion;
+  }
+
+  if (safeIncoming.schedule && Object.keys(safeIncoming.schedule).length > 0) {
+    safePatch.schedule = safeIncoming.schedule;
+  }
+
+  if (safeIncoming.focus) {
+    const focusPatch: NonNullable<AppSettingsPatch['focus']> = {};
+    if (safeIncoming.focus.defaultDuration !== undefined) {
+      focusPatch.defaultDuration = safeIncoming.focus.defaultDuration;
+    }
+    if (safeIncoming.focus.allowManualEntry !== undefined) {
+      focusPatch.allowManualEntry = safeIncoming.focus.allowManualEntry;
+    }
+    if (safeIncoming.focus.pomodoro) {
+      const p = safeIncoming.focus.pomodoro;
+      const pomodoroPatch: Partial<AppSettings['focus']['pomodoro']> = {};
+      if (typeof p.enabled === 'boolean') {
+        pomodoroPatch.enabled = p.enabled;
+      }
+      if (typeof p.rounds === 'number' && Number.isFinite(p.rounds)) {
+        pomodoroPatch.rounds = p.rounds;
+      }
+      if (typeof p.shortBreakMinutes === 'number' && Number.isFinite(p.shortBreakMinutes)) {
+        pomodoroPatch.shortBreakMinutes = p.shortBreakMinutes;
+      }
+      if (typeof p.longBreakMinutes === 'number' && Number.isFinite(p.longBreakMinutes)) {
+        pomodoroPatch.longBreakMinutes = p.longBreakMinutes;
+      }
+      if (typeof p.sets === 'number' && Number.isFinite(p.sets)) {
+        pomodoroPatch.sets = p.sets;
+      }
+      if (typeof p.autoStartNext === 'boolean') {
+        pomodoroPatch.autoStartNext = p.autoStartNext;
+      }
+      if (Object.keys(pomodoroPatch).length > 0) {
+        focusPatch.pomodoro = pomodoroPatch;
+      }
+    }
+    if (safeIncoming.focus.display && Object.keys(safeIncoming.focus.display).length > 0) {
+      focusPatch.display = safeIncoming.focus.display;
+    }
+    if (Object.keys(focusPatch).length > 0) {
+      safePatch.focus = focusPatch;
+    }
+  }
+
+  if (safeIncoming.notifications) {
+    const notificationsPatch: NonNullable<AppSettingsPatch['notifications']> = {};
+    if (
+      safeIncoming.notifications.dailySummary
+      && Object.keys(safeIncoming.notifications.dailySummary).length > 0
+    ) {
+      notificationsPatch.dailySummary = safeIncoming.notifications.dailySummary;
+    }
+    if (
+      safeIncoming.notifications.focusReminder
+      && Object.keys(safeIncoming.notifications.focusReminder).length > 0
+    ) {
+      notificationsPatch.focusReminder = safeIncoming.notifications.focusReminder;
+    }
+    if (Object.keys(notificationsPatch).length > 0) {
+      safePatch.notifications = notificationsPatch;
+    }
+  }
+
+  if (safeIncoming.diet && Object.keys(safeIncoming.diet).length > 0) {
+    safePatch.diet = safeIncoming.diet;
+  }
+
+  if (safeIncoming.dailySummary) {
+    const dailySummaryPatch: NonNullable<AppSettingsPatch['dailySummary']> = {};
+    if (
+      safeIncoming.dailySummary.sections
+      && Object.keys(safeIncoming.dailySummary.sections).length > 0
+    ) {
+      dailySummaryPatch.sections = safeIncoming.dailySummary.sections;
+    }
+    const incomingJt = safeIncoming.dailySummary.journalTemplates;
+    if (incomingJt) {
+      const baseJt = baseSettings.dailySummary.journalTemplates;
+      const hasCustomTemplates = Array.isArray(incomingJt.customTemplates);
+      const hasValidDefaultId =
+        incomingJt.defaultTemplateId === null
+        || (typeof incomingJt.defaultTemplateId === 'string'
+          && incomingJt.defaultTemplateId.trim().length > 0);
+      const hasAutoApply = typeof incomingJt.autoApplyOnNewDay === 'boolean';
+      const hasMigrated = typeof incomingJt.migratedFromLegacy === 'boolean';
+      const hasUpdatedAt =
+        typeof incomingJt.updatedAt === 'string' && incomingJt.updatedAt.trim().length > 0;
+      if (hasCustomTemplates || hasValidDefaultId || hasAutoApply || hasMigrated || hasUpdatedAt) {
+        dailySummaryPatch.journalTemplates = {
+          version: 2,
+          customTemplates: hasCustomTemplates
+            ? incomingJt.customTemplates!
+            : (baseJt?.customTemplates ?? []),
+          defaultTemplateId: hasValidDefaultId
+            ? (typeof incomingJt.defaultTemplateId === 'string'
+                ? incomingJt.defaultTemplateId.trim()
+                : null)
+            : (baseJt?.defaultTemplateId ?? null),
+          autoApplyOnNewDay: hasAutoApply
+            ? incomingJt.autoApplyOnNewDay!
+            : (baseJt ? baseJt.autoApplyOnNewDay !== false : true),
+          ...(hasMigrated
+            ? { migratedFromLegacy: incomingJt.migratedFromLegacy }
+            : (baseJt?.migratedFromLegacy !== undefined
+                ? { migratedFromLegacy: baseJt.migratedFromLegacy }
+                : {})),
+          ...(hasUpdatedAt
+            ? { updatedAt: incomingJt.updatedAt!.trim() }
+            : (baseJt?.updatedAt ? { updatedAt: baseJt.updatedAt } : {})),
+        };
+      }
+    }
+    if (Object.keys(dailySummaryPatch).length > 0) {
+      safePatch.dailySummary = dailySummaryPatch;
+    }
+  }
+
+  if (safeIncoming.interface && Object.keys(safeIncoming.interface).length > 0) {
+    safePatch.interface = safeIncoming.interface;
+  }
+
+  if (safeIncoming.ai && Object.keys(safeIncoming.ai).length > 0) {
+    safePatch.ai = safeIncoming.ai;
+  }
+
+  return mergeSettingsPatch(baseSettings, safePatch);
 }
 
 function sendJson(
@@ -766,7 +1003,7 @@ function mergeArrayCollectionLww(
     const entity = item as SyncEntityLike;
     const key =
       collection === 'waterRecords'
-        ? (typeof entity.date === 'string' && entity.date.trim() ? entity.date.trim() : entity.id)
+        ? (typeof entity.date === 'string' ? entity.date.trim() : '')
         : entity.id;
     if (typeof key !== 'string' || !key.trim()) {
       anonymous.push(item);
@@ -801,7 +1038,7 @@ function mergeArrayCollectionLww(
     const incoming = cloneJson(item) as SyncEntityLike;
     const key =
       collection === 'waterRecords'
-        ? (typeof incoming.date === 'string' && incoming.date.trim() ? incoming.date.trim() : incoming.id)
+        ? (typeof incoming.date === 'string' ? incoming.date.trim() : '')
         : incoming.id;
     if (typeof key !== 'string' || !key.trim()) {
       continue;
@@ -897,28 +1134,29 @@ export function mergeAiV2Lww(
 ): { merged: LanSyncAiV2Payload; appliedCount: number } {
   let appliedCount = 0;
 
-  // 1. user_profile_fields — 正向白名单保护 user_locked 与 user_edited
+  // 1. user_profile_fields — 权威等级单调偏序（user_locked > user_edited > ai_inferred）+ 同级 LWW，满足交换律
   const profileMap = new Map(
     (localAi.userProfileFields ?? []).map((field) => [field.fieldKey, cloneJson(field)]),
   );
   for (const incoming of incomingAi.userProfileFields ?? []) {
+    if (!AI_V2_PROFILE_AUTHORITIES.has(incoming.authority)) {
+      continue;
+    }
     const existing = profileMap.get(incoming.fieldKey);
     if (!existing) {
       profileMap.set(incoming.fieldKey, cloneJson(incoming));
       appliedCount += 1;
       continue;
     }
-    if (existing.authority === 'user_locked' && incoming.authority !== 'user_locked') {
+    const incomingRank = AI_V2_PROFILE_AUTHORITY_RANK.get(incoming.authority)!;
+    const existingRank = AI_V2_PROFILE_AUTHORITY_RANK.get(existing.authority) ?? -1;
+    if (incomingRank < existingRank) {
       continue;
     }
     if (
-      existing.authority === 'user_edited'
-      && incoming.authority !== 'user_edited'
-      && incoming.authority !== 'user_locked'
+      incomingRank > existingRank
+      || compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0
     ) {
-      continue;
-    }
-    if (compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
       profileMap.set(incoming.fieldKey, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -1021,32 +1259,31 @@ export function mergeAiV2Lww(
     }
   }
 
-  // 6. agent_pending_runs — 正向白名单终态单调保护：仅允许终态覆写既有终态，跳过同时间戳同状态
+  // 6. agent_pending_runs — 终态单调优先于 awaiting_approval（无视时钟偏移），同阶段按时间戳 LWW，满足交换律
   const runMap = new Map<string, LanSyncPendingRunRecord>(
     (localAi.agentPendingRuns ?? []).map((run) => [run.runId, cloneJson(run)]),
   );
   for (const incoming of incomingAi.agentPendingRuns ?? []) {
+    if (!AI_V2_PENDING_RUN_STATUSES.has(incoming.status)) {
+      continue;
+    }
     const existing = runMap.get(incoming.runId);
     if (!existing) {
       runMap.set(incoming.runId, cloneJson(incoming));
       appliedCount += 1;
       continue;
     }
-    if (
-      existing.status !== 'awaiting_approval'
-      && !AI_V2_TERMINAL_PENDING_RUN_STATUSES.has(incoming.status)
-    ) {
+    const existingIsTerminal = AI_V2_TERMINAL_PENDING_RUN_STATUSES.has(existing.status);
+    const incomingIsTerminal = AI_V2_TERMINAL_PENDING_RUN_STATUSES.has(incoming.status);
+    if (existingIsTerminal && !incomingIsTerminal) {
       continue;
     }
-    const cmp = compareIsoTimestamps(incoming.updatedAt, existing.updatedAt);
-    if (cmp > 0) {
+    if (existing.status === 'awaiting_approval' && incomingIsTerminal) {
       runMap.set(incoming.runId, cloneJson(incoming));
       appliedCount += 1;
-    } else if (
-      cmp === 0
-      && existing.status === 'awaiting_approval'
-      && AI_V2_TERMINAL_PENDING_RUN_STATUSES.has(incoming.status)
-    ) {
+      continue;
+    }
+    if (compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
       runMap.set(incoming.runId, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -1295,6 +1532,7 @@ export function createMobileLanSyncService(
 
   let server: Server | null = null;
   let startPromise: Promise<{ host: string; port: number; hostUrl: string }> | null = null;
+  let stopPromise: Promise<void> | null = null;
   let activeHostUrl = `http://${host}:${configuredPort}`;
   let allowApiKeyTransfer = Boolean(options.allowApiKeyTransfer);
   let pairingSession: MobileLanSyncPairingSession | null = null;
@@ -1537,6 +1775,13 @@ export function createMobileLanSyncService(
       });
       return;
     }
+    if (!server || res.destroyed || res.writableEnded) {
+      if (encryptedApiKeyEnvelope) {
+        encryptedApiKeyEnvelope = undefined;
+        activeSession.apiKeyTransferred = false;
+      }
+      return;
+    }
 
     pruneExpiredBearerSessions(issuedMs);
     for (const [existingToken, existingSession] of bearerSessions.entries()) {
@@ -1620,6 +1865,14 @@ export function createMobileLanSyncService(
             ok: false,
             error: 'INVALID_WATER_RECORD',
             message: 'clientChanges.collections.waterRecords 条目必须是对象',
+          });
+          return;
+        }
+        if (!isNonEmptyString(rec.date)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_WATER_RECORD',
+            message: 'waterRecords[].date 必须是非空字符串',
           });
           return;
         }
@@ -1941,7 +2194,10 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        const normalizedPath = validateLanNotePathStrict(entry.path);
+        const normalizedPath = normalizeLanNotePosixPath(entry.path);
+        if (!isSyncableLanNotePath(normalizedPath)) {
+          continue;
+        }
         clientManifestMap.set(normalizedPath, {
           path: normalizedPath,
           sha256: typeof entry.sha256 === 'string' ? entry.sha256 : '',
@@ -2445,6 +2701,9 @@ export function createMobileLanSyncService(
 
   return {
     async start() {
+      while (stopPromise) {
+        await stopPromise.catch(() => undefined);
+      }
       if (startPromise) {
         return startPromise;
       }
@@ -2538,40 +2797,52 @@ export function createMobileLanSyncService(
       }
     },
 
-    async stop() {
-      const instance = server;
-      const pendingStart = startPromise;
-      server = null;
-      startPromise = null;
-      const hadPairing = pairingSession !== null;
-      pairingSession = null;
-      if (instance) {
-        if (typeof instance.closeAllConnections === 'function') {
-          instance.closeAllConnections();
-        } else {
-          instance.closeIdleConnections?.();
-        }
-        await new Promise<void>((resolve, reject) => {
-          instance.close((err) => {
-            if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
-              reject(err);
-            } else {
-              resolve();
-            }
+    stop() {
+      if (stopPromise) {
+        return stopPromise;
+      }
+      const runStop = async (): Promise<void> => {
+        const instance = server;
+        const pendingStart = startPromise;
+        server = null;
+        startPromise = null;
+        const hadPairing = pairingSession !== null;
+        pairingSession = null;
+        if (instance) {
+          if (typeof instance.closeAllConnections === 'function') {
+            instance.closeAllConnections();
+          } else {
+            instance.closeIdleConnections?.();
+          }
+          await new Promise<void>((resolve, reject) => {
+            instance.close((err) => {
+              if (err && (err as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
+                reject(err);
+              } else {
+                resolve();
+              }
+            });
           });
-        });
-      }
-      if (pendingStart) {
-        await pendingStart.catch(() => undefined);
-      }
-      let lastChain: Promise<void> | null = null;
-      while (lastChain !== syncLockChain) {
-        lastChain = syncLockChain;
-        await lastChain.catch(() => undefined);
-      }
-      if (instance || hadPairing) {
-        notifyStateChange();
-      }
+        }
+        if (pendingStart) {
+          await pendingStart.catch(() => undefined);
+        }
+        let lastChain: Promise<void> | null = null;
+        while (lastChain !== syncLockChain) {
+          lastChain = syncLockChain;
+          await lastChain.catch(() => undefined);
+        }
+        if (instance || hadPairing) {
+          notifyStateChange();
+        }
+      };
+      const pending = runStop().finally(() => {
+        if (stopPromise === pending) {
+          stopPromise = null;
+        }
+      });
+      stopPromise = pending;
+      return pending;
     },
 
     createPairingSession(createOptions) {
