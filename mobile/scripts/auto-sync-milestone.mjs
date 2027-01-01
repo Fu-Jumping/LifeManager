@@ -190,7 +190,7 @@ function parseCliArgs(argv) {
 }
 
 function resolveProgressFile(track) {
-  if (track === 'B') return path.resolve(REPO_ROOT, 'docs/plans/progress/track-b.json');
+  if (track === 'B' || track === 'M8') return path.resolve(REPO_ROOT, 'docs/plans/progress/track-b.json');
   return path.resolve(REPO_ROOT, 'docs/plans/progress/track-a.json');
 }
 
@@ -209,7 +209,7 @@ function updateTrackProgressFile({
     ? JSON.parse(readFileSync(progressPath, 'utf8'))
     : {
         track: track === 'B' ? 'B' : 'A',
-        machineLabel: track === 'B' ? '2 号电脑（B 轨：界面与日常业务）' : '1 号电脑（A 轨：数据、AI、同步与打包）',
+        machineLabel: track === 'B' ? '本电脑（B 轨：纸面视觉与八大日常业务页面）' : '另一台电脑（A 轨：底层数据、AI 助手与无线同步）',
         branch: TARGET_BRANCH,
         percent: 0,
         currentMilestone: 'M0',

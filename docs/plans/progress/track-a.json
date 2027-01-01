@@ -1,12 +1,12 @@
 {
   "track": "A",
-  "machineLabel": "1 号电脑（A 轨：底层数据、AI 助手、无线同步与打包）",
+  "machineLabel": "另一台电脑（A 轨：底层数据、AI 助手与无线同步）",
   "branch": "feat/mobile-main",
   "percent": 0,
   "currentMilestone": "M0",
   "status": "ready",
-  "updatedAt": "2027-01-01T05:19:38.075Z",
-  "lastSummary": "搭建移动端 Expo 新架构底座与双机零冲突协同基建",
+  "updatedAt": "2027-01-01T13:36:00.000+08:00",
+  "lastSummary": "M0 阶段底座已搭建并推送至 GitHub，等待另一台电脑拉取分支并启动 M1-A 至 M4-A 长跑",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -30,21 +30,15 @@
       "title": "总施工图、零冲突底座与自动同步看板",
       "status": "completed",
       "percent": 0,
-      "summary": "搭建移动端 Expo 新架构底座与双机零冲突协同基建",
-      "updatedAt": "2027-01-01T05:19:38.075Z",
-      "details": [
-        "初始化 Expo SDK 58 新架构工程并通过 Android Hermes 真包导出校验",
-        "打通 @desktop-core 桌面纯 TS 共享核心与 149 枚纸面矢量图标",
-        "冻结 MobilePlatformAdapter、MockPlatformAdapter 与 5 标签导航挂载壳",
-        "落地双轨目录白名单自动同步脚本与深色大白话双机进度看板"
-      ]
+      "summary": "独立工作树、冻结接口契约、免密钥演示数据与双机自动同步底座均已就绪",
+      "updatedAt": "2027-01-01T13:36:00.000+08:00"
     },
     {
       "id": "M1-A",
       "title": "手机本地数据库与安全密钥库",
       "status": "pending",
       "percent": 25,
-      "summary": "待 1 号电脑执行",
+      "summary": "待另一台电脑执行",
       "updatedAt": ""
     },
     {
@@ -52,7 +46,7 @@
       "title": "AI 助手全套能力与可微调确认卡",
       "status": "pending",
       "percent": 55,
-      "summary": "待 1 号电脑执行",
+      "summary": "待另一台电脑执行",
       "updatedAt": ""
     },
     {
@@ -60,7 +54,7 @@
       "title": "电脑与手机同 Wi-Fi 无线同步及备份设置页",
       "status": "pending",
       "percent": 85,
-      "summary": "待 1 号电脑执行",
+      "summary": "待另一台电脑执行",
       "updatedAt": ""
     },
     {
@@ -68,15 +62,7 @@
       "title": "双端账本一致性对账与安装包构建配置",
       "status": "pending",
       "percent": 100,
-      "summary": "待 1 号电脑执行",
-      "updatedAt": ""
-    },
-    {
-      "id": "M8",
-      "title": "双轨合流总装、产出安卓安装包与更新官网",
-      "status": "pending",
-      "percent": 100,
-      "summary": "待 A 轨与 B 轨均达到 100% 后自动合流",
+      "summary": "待另一台电脑执行",
       "updatedAt": ""
     }
   ]

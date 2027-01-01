@@ -306,8 +306,8 @@
     </section>
 
     <main class="grid">
-      <section class="card" id="track-a-card" aria-label="1 号电脑进度"></section>
-      <section class="card" id="track-b-card" aria-label="2 号电脑进度"></section>
+      <section class="card" id="track-b-card" aria-label="本电脑 B 轨进度"></section>
+      <section class="card" id="track-a-card" aria-label="另一台电脑 A 轨进度"></section>
     </main>
 
     <section class="card gate-banner" id="m8-banner" aria-label="最终合流状态"></section>
@@ -316,37 +316,37 @@
   <script>
     const FALLBACK_TRACK_A = {
       track: 'A',
-      machineLabel: '1 号电脑（底层数据、AI 助手、无线同步与打包）',
+      machineLabel: '另一台电脑（A 轨：底层数据、AI 助手与无线同步）',
       percent: 0,
       currentMilestone: 'M0',
       status: 'ready',
-      updatedAt: '2027-01-01T13:15:00.000+08:00',
-      lastSummary: '第 0 阶段底座已搭建完毕，等待 1 号电脑启动连续开发',
+      updatedAt: '2027-01-01T13:36:00.000+08:00',
+      lastSummary: '第 0 阶段底座已搭建完毕，等待另一台电脑拉取代码启动连续开发',
       checks: [{ label: '底座检查全通过', passed: true }],
       milestones: [
         { id: 'M0', title: '总施工图、双机隔离底座与自动同步脚本', status: 'completed', percent: 0, summary: '已就绪' },
-        { id: 'M1-A', title: '手机本地数据库与安全密钥库', status: 'pending', percent: 25, summary: '待开始' },
-        { id: 'M2-A', title: 'AI 助手全套能力与可微调确认卡', status: 'pending', percent: 55, summary: '待开始' },
-        { id: 'M3-A', title: '电脑与手机同 Wi-Fi 无线同步及备份设置页', status: 'pending', percent: 85, summary: '待开始' },
-        { id: 'M4-A', title: '双端账本一致性对账与安装包构建配置', status: 'pending', percent: 100, summary: '待开始' },
-        { id: 'M8', title: '双轨合流总装、产出安卓安装包与更新官网', status: 'pending', percent: 100, summary: '等待双轨满 100%' }
+        { id: 'M1-A', title: '手机本地数据库与安全密钥库', status: 'pending', percent: 25, summary: '待另一台电脑执行' },
+        { id: 'M2-A', title: 'AI 助手全套能力与可微调确认卡', status: 'pending', percent: 55, summary: '待另一台电脑执行' },
+        { id: 'M3-A', title: '电脑与手机同 Wi-Fi 无线同步及备份设置页', status: 'pending', percent: 85, summary: '待另一台电脑执行' },
+        { id: 'M4-A', title: '双端账本一致性对账与安装包构建配置', status: 'pending', percent: 100, summary: '待另一台电脑执行' }
       ]
     };
 
     const FALLBACK_TRACK_B = {
       track: 'B',
-      machineLabel: '2 号电脑（纸面视觉与八大日常业务页面）',
+      machineLabel: '本电脑（B 轨：纸面视觉、八大日常业务页面与最终合流）',
       percent: 0,
       currentMilestone: 'M0',
       status: 'ready',
-      updatedAt: '2027-01-01T13:15:00.000+08:00',
-      lastSummary: '免密钥演示数据底座已就绪，2 号电脑拉取代码后即可独立开跑',
+      updatedAt: '2027-01-01T13:36:00.000+08:00',
+      lastSummary: '免密钥演示数据底座已就绪，本电脑可直接开跑 M1-B 至 M4-B',
       checks: [{ label: '演示数据就绪', passed: true }],
       milestones: [
-        { id: 'M1-B', title: '纸面视觉组件、每日总结首页与高清总结长图', status: 'pending', percent: 25, summary: '待开始' },
-        { id: 'M2-B', title: '健康快记与项目陪跑（习惯/进度/倒计时）', status: 'pending', percent: 50, summary: '待开始' },
-        { id: 'M3-B', title: '任务管理全视图与周历大学课程表', status: 'pending', percent: 75, summary: '待开始' },
-        { id: 'M4-B', title: '笔记与日记库、数据统计图表与专注时钟', status: 'pending', percent: 100, summary: '待开始' }
+        { id: 'M1-B', title: '纸面视觉组件、每日总结首页与高清总结长图', status: 'pending', percent: 25, summary: '待本电脑执行' },
+        { id: 'M2-B', title: '健康快记与项目陪跑（习惯/进度/倒计时）', status: 'pending', percent: 50, summary: '待本电脑执行' },
+        { id: 'M3-B', title: '任务管理全视图与周历大学课程表', status: 'pending', percent: 75, summary: '待本电脑执行' },
+        { id: 'M4-B', title: '笔记与日记库、数据统计图表与专注时钟', status: 'pending', percent: 100, summary: '待本电脑执行' },
+        { id: 'M8', title: '双轨合流总装、产出安卓安装包与更新官网', status: 'pending', percent: 100, summary: '等待双轨均满 100%' }
       ]
     };
 
@@ -419,7 +419,9 @@
       document.getElementById('overall-bar').style.width = `${overall}%`;
 
       const overallBadge = document.getElementById('overall-badge');
-      const m8Done = (trackA.milestones || []).some((m) => m.id === 'M8' && m.status === 'completed');
+      const m8Done = [...(trackA.milestones || []), ...(trackB.milestones || [])].some(
+        (m) => m.id === 'M8' && m.status === 'completed'
+      );
       if (m8Done) {
         overallBadge.className = 'badge ok';
         overallBadge.textContent = '双轨已合流并完成安卓打包与官网更新';
@@ -449,11 +451,11 @@
           <span class="badge ok">✓ 全部通关</span>`;
       } else if (pctA >= 100 && pctB >= 100) {
         m8Banner.innerHTML = `
-          <div><strong>两台电脑均已跑满 100%</strong>：1 号电脑正在或即可自动进入最终总装（M8）打包安卓安装包并更新官网。</div>
+          <div><strong>两台电脑均已跑满 100%</strong>：本电脑正在或即可自动进入最终总装（M8），合流产出安卓安装包并更新官网。</div>
           <span class="badge ok">✓ 满足合流条件</span>`;
       } else {
         m8Banner.innerHTML = `
-          <div><strong>最终合流门禁（M8）</strong>：1 号电脑当前 ${pctA}%，2 号电脑当前 ${pctB}%；两边都达到 100% 后自动合流打包。</div>
+          <div><strong>最终合流门禁（M8）</strong>：本电脑（B 轨）当前 ${pctB}%，另一台电脑（A 轨）当前 ${pctA}%；两边都达到 100% 后由本电脑合流打包。</div>
           <span class="badge">等待双轨均满 100%</span>`;
       }
     }

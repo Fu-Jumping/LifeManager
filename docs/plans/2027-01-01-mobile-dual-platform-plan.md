@@ -5,7 +5,7 @@
 - **上游权威依据**：
   - `AGENTS.md`、`docs/ai/README.md`、`docs/ai/GUARDRAILS.md`（强制遵守 2.0 详细计划文档 Gate、2.2 命名一致 Gate、2.3.1 提交信息格式 Gate、2.4 架构演进 Gate、2.7 中文渲染 Gate、2.9 日期锚定 Gate）
   - v5 终极定稿总规划 `FINAL_REPORT.md` 及其三份核验附录
-- **执行模式**：双机免打扰自治长跑（M0 底座单机启动 → A 轨 1 号电脑与 B 轨 2 号电脑物理零重叠并行通关 M1–M4 → M8 双轨 100% 合流总装、产出正式签名 `.apk` 与更新 `website/` 下载页）
+- **执行模式**：双机免打扰自治长跑（M0 底座本电脑单机启动 → 本电脑执行 B 轨 M1-B–M4-B 与另一台电脑执行 A 轨 M1-A–M4-A 物理零重叠并行通关 → 双轨均 100% 后由本电脑执行 M8 合流总装、产出正式签名 `.apk` 与更新 `website/` 下载页）
 
 ---
 
@@ -116,9 +116,9 @@
 
 | 轨道 | 负责机器 | 专属可写路径白名单（严格由 `auto-sync-milestone.mjs` 门禁校验） |
 | :--- | :--- | :--- |
-| **A 轨（核心底座 + AI + 无线同步 + 打包配置）** | 1 号电脑 | `mobile/src/tracks/trackA/**`、`mobile/src/storage/**`、`mobile/src/ai/**`、`mobile/src/sync/**`、`mobile/eas.json`、`mobile/app.json`、`electron/external/**`、`docs/plans/progress/track-a.json` |
-| **B 轨（纸面组件 + 八大生活效率业务页 + 1080px 长图）** | 2 号电脑 | `mobile/src/tracks/trackB/**`、`mobile/src/components/paper/**`、`mobile/src/theme/**`、`docs/plans/progress/track-b.json` |
-| **M8 总装（双轨均 100% 后单机收口）** | 1 号电脑 | `mobile/**`、`electron/external/**`、`website/**`、`docs/ai/**`、`docs/plans/progress/**`、`scripts/**` |
+| **A 轨（核心底座 + AI + 无线同步 + 打包配置）** | 另一台电脑 | `mobile/src/tracks/trackA/**`、`mobile/src/storage/**`、`mobile/src/ai/**`、`mobile/src/sync/**`、`mobile/eas.json`、`mobile/app.json`、`electron/external/**`、`docs/plans/progress/track-a.json` |
+| **B 轨（纸面组件 + 八大生活效率业务页 + 1080px 长图）** | 本电脑 | `mobile/src/tracks/trackB/**`、`mobile/src/components/paper/**`、`mobile/src/theme/**`、`docs/plans/progress/track-b.json` |
+| **M8 总装（双轨均 100% 后单机收口）** | 本电脑 | `mobile/**`、`electron/external/**`、`website/**`、`docs/ai/**`、`docs/plans/progress/**`、`scripts/**` |
 
 > **防冲突保证**：A 轨与 B 轨白名单交集为空集（∅）；M0 已将全部第三方依赖预装进 `mobile/package.json` 与 `mobile/package-lock.json`，M1–M4 期间双轨均不修改 `package.json` 或 `mobile/app/**`，从而确保每关自动 `git pull --rebase origin feat/mobile-main && git push origin feat/mobile-main` 零冲突。
 
@@ -153,7 +153,7 @@
 
 ---
 
-### A 轨（1 号电脑无人值守长跑：M1-A → M4-A）
+### A 轨（另一台电脑无人值守长跑：M1-A → M4-A）
 
 #### M1-A（A 轨进度 25%）：`expo-sqlite` 27+6 表行级增量存储引擎 + `expo-secure-store` 密钥库
 
@@ -235,9 +235,9 @@
 
 ---
 
-### B 轨（2 号电脑无人值守长跑：M1-B → M4-B）
+### B 轨（本电脑无人值守长跑：M1-B → M4-B）
 
-> **零等待原理**：2 号电脑拉取 `feat/mobile-main` 后，M0 已预置完整的 `MockPlatformAdapter`，B 轨无需等待 1 号电脑写完任何后台即可独立开发、运行和验证全部页面；每关执行 `auto-sync-milestone.mjs --track=B` 时会自动拉取 1 号电脑最新推送的真数据与 AI 能力。
+> **零等待原理**：本电脑工作树 `e:\project\code\LifeManager-mobile` 内 M0 已预置完整的 `MockPlatformAdapter`，B 轨无需等待另一台电脑写完任何后台即可独立开发、运行和验证全部页面；每关执行 `auto-sync-milestone.mjs --track=B` 时会自动拉取另一台电脑最新推送的真数据与 AI 能力。
 
 #### M1-B（B 轨进度 25%）：完整纸面原生组件库 + 每日总结首页 + 1080px 纸面高清长图导出
 
@@ -305,9 +305,9 @@
 
 ---
 
-### 最终总装收口阶段（M8，双轨均 100% 后在 1 号电脑单机执行）
+### 最终总装收口阶段（M8，双轨均 100% 后在本电脑单机执行）
 
-- **目标**：确认 `track-a.json` 与 `track-b.json` 均为 `100%` 后，在 1 号电脑执行全仓合流集成验证、端到端实机联调修复、产出可直接装入安卓手机的正式签名 `.apk` 安装包（优先本地 Android SDK / Gradle 组装，若本机未安装 Android SDK 则使用 `eas build --platform android --profile preview-apk` 或记录明确产物路径）、同步更新 `website/index.html` 与配套脚本开放 Android `.apk` 下载入口与移动端功能介绍区、同步更新 `docs/ai/README.md` 与 `docs/ai/LOCATIONS.md`、执行桌面端 `npm run dev` 最终启动验证并推送上云。
+- **目标**：确认 `track-a.json` 与 `track-b.json` 均为 `100%` 后，在本电脑执行全仓合流集成验证、端到端实机联调修复、产出可直接装入安卓手机的正式签名 `.apk` 安装包（优先本地 Android SDK / Gradle 组装，若本机未安装 Android SDK 则使用 `eas build --platform android --profile preview-apk` 或记录明确产物路径）、同步更新 `website/index.html` 与配套脚本开放 Android `.apk` 下载入口与移动端功能介绍区、同步更新 `docs/ai/README.md` 与 `docs/ai/LOCATIONS.md`、执行桌面端 `npm run dev` 最终启动验证并推送上云。
 - **原子步骤**：
   - **M8.1 双轨合流与全量检查**：拉取最新 `origin/feat/mobile-main`，核验 `track-a.json.percent === 100` 与 `track-b.json.percent === 100`；运行全量移动端类型检查、lint、测试以及桌面端全量 `npm run lint`、`npm run test:electron` 与受影响渲染测试。
   - **M8.2 双轨联调衔接查漏**：核对真实 `SqlitePlatformAdapter` 驱动 B 轨全部 9 大业务页面零崩溃、首页长图真实数据渲染无异常、AI 审批写入后 B 轨页面实时订阅刷新、局域网扫码/6 位配对码同步桌面真库闭环通过。
