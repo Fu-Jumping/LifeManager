@@ -1,53 +1,68 @@
 /** @jsxImportSource react */
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { Landscape, StillLife } from './art'
-import { duration, eventsFor, formatDate, meals, weekday } from './model'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { stripMarkdownToPlainText } from '@desktop-core/utils/markdownPlainText'
+import { Landscape, Glass } from './art'
+import { duration, eventsFor, formatDate, meals, qualityText, weekday } from './model'
 import { Icon, Tool, usePreview } from './ui'
+import { Cups } from './Health'
 
-function bar(value: number): CSSProperties {
-  return { '--progress': Math.min(100, Math.max(0, value)) + '%' } as CSSProperties
+function Reading({ label, value, max, suffix }: { label: string; value: number; max: number; suffix?: string }) {
+  return <div><span>{label}</span><strong>{value}{suffix || '/' + max}</strong>
+    <i><b style={{ width: Math.min(100, 100*value/Math.max(1,max)) + '%' }}/></i></div>
 }
 function PosterBody() {
   const { d, route } = usePreview()
-  const note = <section className="p-note"><h3>日记</h3><p>{d.journal || '这一天还没写日记。'}</p></section>
+  const date = d.date.slice(0,4) + ' 年 ' + formatDate(d.date) + ' ' + weekday(d.date)
+  const note = <section className="p-note"><h3>日记<small>{d.stats.words} 字</small></h3>
+    <p>{stripMarkdownToPlainText(d.journal, {preserveLineBreaks:true}) || '这一天还没写日记。'}</p></section>
   const stats = <div className="p-stats">
-    <div>专注<em>{d.minutes} 分钟</em></div><div>任务<em>{d.stats.completion}</em></div>
-    <div>习惯<em>{d.doneHabits}/{d.habits.length}</em></div>
+    <div>专注时长<b>{d.minutes} <small>分钟</small></b></div><div>完成计划<b>{d.stats.completion}</b></div>
+    <div>习惯打卡<b>{d.doneHabits}/{d.habits.length}</b></div>
   </div>
-  const tasks = <section><h3>任务清单</h3>{d.tasks.map(t => <div className="p-row" key={t.id}>
-    <Icon name={t.status === 'completed' ? 'check-circle-filled' : 'clock'} size={46}/>{t.title}</div>)}
-    {!d.tasks.length && <p>暂无任务</p>}</section>
+  const tasks = <section><h3>任务清单<small>{d.stats.completion}</small></h3>{d.tasks.map(t => <div className="p-row" key={t.id}>
+    <Icon name={t.status === 'completed' ? 'check-circle-filled' : 'clock-circle'} size={43}/><span>{t.title}</span>
+    {t.startTime && <time>{t.startTime}</time>}</div>)}{!d.tasks.length && <p>暂无任务</p>}</section>
   const habits = <section><h3>习惯打卡</h3>{d.habits.map(h => <div className="p-row" key={h.id}>
-    <Icon name={d.checked(h) ? 'check-circle-filled' : 'leaf'} size={46}/>{h.title}<small>{d.checked(h) ? '已打卡' : '未打卡'}</small></div>)}</section>
-  const health = <section><h3>健康记录</h3>
-    <div className="p-row">昨夜睡眠<small>{d.sleep ? duration(d.sleep.duration) : '未记录'}</small></div>
-    <div className="p-row">饮水<small>{d.water} / {d.goal} mL</small></div>
-    {d.dietRecords.map(m => <div className="p-row" key={m.id}><time>{meals[m.type]}</time>{m.name}</div>)}
+    <Icon name={d.checked(h) ? 'check-circle-filled' : 'leaf'} size={43}/><span>{h.title}</span>
+    <small>{d.checked(h) ? (h.type === 'boolean' ? '已打卡' : d.record(h)?.value + ' ' + h.unit) : '未打卡'}</small></div>)}
+    {!d.habits.length && <p>当天没有到期的习惯</p>}</section>
+  const health = <section className="p-health"><h3>健康记录</h3>
+    <div className="p-row">昨夜睡眠<small>{d.sleep ? duration(d.sleepMinutes ?? 0) + ' · ' + qualityText(d.sleep.quality) : '未记录'}</small></div>
+    {d.sleep && <div className="p-row"><time>{d.sleep.bedTime} – {d.sleep.wakeTime}</time></div>}
+    <div className="p-row">饮水<small>{d.water} / {d.goal} mL</small></div><Cups/>
+    {d.dietRecords.map(m => <div className="p-row" key={m.id}><time>{m.time}</time><span>{meals[m.type]} · {m.name}</span></div>)}
   </section>
-  const focus = <section><h3>专注时钟</h3>{d.focusLogs.map(log => <div className="p-row" key={log.id}>
-    <time>{log.startTime}</time>{log.tag}<small>{log.duration} 分钟</small></div>)}{!d.focusLogs.length && <p>暂无专注记录</p>}</section>
+  const focus = <section><h3>专注记录<small>{d.minutes} 分钟</small></h3>
+    {!!d.minutes && <div className="distribution">{d.focusLogs.map(l => <i key={l.id} style={{flex:l.duration}}/>)}</div>}
+    {d.focusLogs.map(log => <div className="p-row" key={log.id}>
+      <time>{log.startTime} – {log.endTime}</time><span>{log.tag}</span><small>{log.duration} 分钟</small></div>)}
+    {!d.focusLogs.length && <p>暂无专注记录</p>}</section>
+  const plans = d.tomorrowTasks.length > 0 && <section><h3>明日计划<small>{d.stats.tomorrow} 项</small></h3>
+    {d.tomorrowTasks.map(task => <div key={task.id} className="p-row"><Icon name="arrow-right" size={40}/><span>{task.title}</span></div>)}</section>
   return <>
     <header className="p-cover">
-      {route === '竹笺' && <Landscape/>}{route === '拾光' && <StillLife/>}
-      <h2>每日总结</h2><p>{d.date.slice(0,4)}年{formatDate(d.date)} {weekday(d.date)}</p>
-      {route === '刻度' && <div className="p-dashboard"><div><b>{d.minutes}</b><span>今日专注 · 分钟</span></div><div className="p-ledger">
-        <div><span>任务</span><b>{d.stats.completion}</b><i style={bar(100 * Number(d.stats.completion.split('/')[0] || 0) / Math.max(1, Number(d.stats.completion.split('/')[1] || 0)))}/></div>
-        <div><span>习惯</span><b>{d.doneHabits}/{d.habits.length}</b><i style={bar(100*d.doneHabits/Math.max(1,d.habits.length))}/></div>
-        <div><span>饮水</span><b>{d.water} mL</b><i style={bar(100*d.water/d.goal)}/></div>
+      {route === '竹笺' && <Landscape/>}{route === '拾光' && <Glass ratio={d.water/d.goal}/>}
+      <h2>每日总结</h2><p>{date}</p>
+      {route === '刻度' && <div className="p-dashboard"><div><strong>{d.minutes}</strong><span>分钟专注</span></div><div className="p-ledger">
+        <Reading label="计划" value={d.done} max={d.tasks.length}/>
+        <Reading label="习惯" value={d.doneHabits} max={d.habits.length}/>
+        <Reading label="饮水" value={d.water} max={d.goal} suffix=" mL"/>
       </div></div>}
+      {route === '拾光' && <div className="p-water">饮水 {d.water} / {d.goal} mL</div>}
     </header>
     <div className="p-body">
-      {route === '竹笺' && <>{stats}{note}{tasks}{habits}{focus}{health}</>}
-      {route === '刻度' && <><div className="p-summary">专注 {d.minutes} 分钟 · 日记 {d.stats.words} 字</div>{tasks}{focus}{habits}{health}{note}</>}
-      {route === '拾光' && <>{stats}<section className="p-trail"><h3>当日记录</h3>
-        {eventsFor(d).reverse().map((e,i) => <div className="p-row" key={i}><time>{e.time}</time><span>{e.title} · {e.detail}</span></div>)}
-        <p>饮水合计 {d.water} mL</p></section>{note}{habits}{tasks}</>}
+      {route === '竹笺' && <>{stats}{note}{tasks}{habits}{focus}{health}{plans}</>}
+      {route === '刻度' && <>{tasks}{focus}{habits}{health}{note}{plans}</>}
+      {route === '拾光' && <>{stats}<section className="p-trail"><h3>时间线</h3>
+        {eventsFor(d).reverse().map(e => <div key={e.id} className={'p-row ' + e.kind}>
+          <time>{e.time}</time><i/><span>{e.title}<small>{e.detail}</small></span></div>)}
+        {!eventsFor(d).length && <p>当天还没有记录</p>}</section>{note}{habits}{tasks}{plans}</>}
       <footer><span className="brand-logo"/>青竹<span>{d.username} · {d.date}</span></footer>
     </div>
   </>
 }
 export function Poster() {
-  const { navigate } = usePreview()
+  const { back } = usePreview()
   const viewport = useRef<HTMLDivElement>(null)
   const article = useRef<HTMLElement>(null)
   const [zoom, setZoom] = useState(false)
@@ -55,7 +70,7 @@ export function Poster() {
   useLayoutEffect(() => {
     const host = viewport.current!
     const content = article.current!
-    const read = () => measure({ width: host.clientWidth - 28, height: content.offsetHeight })
+    const read = () => measure({ width: host.clientWidth - 24, height: content.offsetHeight })
     read()
     const observer = new ResizeObserver(read)
     observer.observe(host)
@@ -64,9 +79,9 @@ export function Poster() {
   }, [])
   const scale = zoom ? 1 : Math.max(0, size.width / 1080)
   return <div className="poster-view">
-    <header className="subhead"><Tool icon="arrow-left" label="返回首页" onClick={() => navigate('home')}/>
+    <header className="subhead"><Tool icon="arrow-left" label="返回首页" onClick={back}/>
       <h1>长图预览</h1><small>1080 px</small>
-      <Tool icon={zoom ? 'minimize' : 'expand'} label={zoom ? '适应屏幕' : '查看原尺寸'} onClick={() => setZoom(!zoom)}/></header>
+      <Tool icon={zoom ? 'minimize' : 'expand'} label={zoom ? '适应屏幕' : '查看原尺寸'} onClick={() => { setZoom(!zoom); viewport.current?.scrollTo(0,0) }}/></header>
     <div className="poster-scroll" ref={viewport}>
       <div className="poster-frame" style={{ width: 1080 * scale, height: Math.ceil(size.height * scale) }}>
         <article className="poster" ref={article} style={{ transform: 'scale(' + scale + ')' }}><PosterBody/></article>

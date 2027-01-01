@@ -39,7 +39,7 @@
 [data-route="刻度"] .p-body section > :nth-child(2) {grid-row:1}
 [data-route="刻度"] .p-row small {font-size:33px}
 [data-route="拾光"] .p-cover {background:var(--peach);color:var(--accent);padding:98px 74px 115px}
-[data-route="拾光"] .p-cover .still {position:absolute;right:24px;bottom:12px;width:495px}
+[data-route="拾光"] .p-cover .glass {display:block;width:370px;height:auto;margin:0 auto 12px}
 .p-trail .p-row time {color:var(--accent);width:156px;font-weight:600}
 .p-trail .p-row {margin:35px 0}
 .p-trail .p-row::after {display:none}

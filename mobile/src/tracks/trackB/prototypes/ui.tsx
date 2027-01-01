@@ -1,19 +1,23 @@
 /** @jsxImportSource react */
 import { createContext, useContext, useRef, type ReactNode, type TouchEvent } from 'react'
 import { FIGMA_ICON_REGISTRY, type DBData } from '@/shared/desktopCore'
-import { anchor, dates, formatDate, weekday, type Day, type Edit } from './model'
+import { anchor, formatDate, offset, weekday, week, weekOf, type Day, type Edit } from './model'
+import type { Conversation } from './useConversation'
+import type { Clock, Subject } from './useClock'
 
 export const routes = ['竹笺', '刻度', '拾光'] as const
 export type Route = typeof routes[number]
-export type Page = 'home' | 'ai' | 'hub' | 'focus' | 'mine' | 'tasks' | 'health' | 'habits' | 'poster'
+export type Page = 'home' | 'ai' | 'hub' | 'focus' | 'mine' | 'tasks' | 'health' | 'habits' | 'poster' | 'projects' | 'calendar' | 'notes' | 'statistics'
 export type Entry = 'meal' | 'water' | 'sleep'
-export type Panel = Entry | 'quick' | 'date' | 'journal' | 'reset'
+export type Panel = Entry | 'quick' | 'date' | 'journal' | 'reset' | 'task' | 'sessions' | 'modes' | 'subject' | 'finish' | 'info'
 export type IconName = keyof typeof FIGMA_ICON_REGISTRY | 'drop' | 'compare' | 'cup' | 'grid' | 'focus'
 export type View = {
   route: Route; page: Page; d: Day; db: DBData; dark: boolean; panel: Panel | null
-  navigate: (page: Page) => void; open: (panel: Panel | null) => void; setDate: (date: string) => void
-  edit: (action: Edit) => void; reset: () => void; theme: () => void
+  navigate: (page: Page, date?: string) => void; back: () => void
+  open: (panel: Panel | null, target?: string) => void; target?: string; setDate: (date: string) => void
+  edit: (action: Edit, date?: string) => void; reset: () => void; theme: () => void; tell: (message: string) => void
   matrix: boolean; switchMatrix: (enabled: boolean) => void
+  chat: Conversation; clock: Clock; focus: (subject?: Subject) => void
 }
 export const Preview = createContext<View | null>(null)
 export function usePreview() {
@@ -39,7 +43,7 @@ export function Icon({ name, size = 21 }: { name: IconName; size?: number }) {
 export function Tool({ icon, label, onClick, disabled, children, className = '' }: {
   icon: IconName; label: string; onClick: () => void; disabled?: boolean; children?: ReactNode; className?: string
 }) {
-  return <button className={'tool ' + className} aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+  return <button type="button" className={'tool ' + className} aria-label={label} title={label} disabled={disabled} onClick={onClick}>
     <Icon name={icon} />{children}
   </button>
 }
@@ -49,23 +53,28 @@ export function Heading({ children, action, hint }: { children: ReactNode; actio
 }
 export function DateRow({ short = false }: { short?: boolean }) {
   const { d, setDate, open } = usePreview()
-  const index = dates.indexOf(d.date)
   return <div className="date-row">
-    <Tool icon="chevron-left" label="前一天" disabled={index === 0} onClick={() => setDate(dates[index-1])}/>
+    <Tool icon="chevron-left" label="前一天" onClick={() => setDate(offset(d.date, -1))}/>
     <button onClick={() => open('date')} className="date-text" aria-label="选择日期">
       {formatDate(d.date)}{short ? '' : ' ' + weekday(d.date)} <Icon name="chevron-down" size={15}/>
     </button>
-    <Tool icon="chevron-right" label="后一天" disabled={index === dates.length - 1} onClick={() => setDate(dates[index+1])}/>
+    <Tool icon="chevron-right" label="后一天" onClick={() => setDate(offset(d.date, 1))}/>
   </div>
+}
+export function WeekStrip() {
+  const { d, setDate } = usePreview()
+  return <div className="week" aria-label="选择本周日期">{weekOf(d.date).map((date,i) =>
+    <button key={date} data-today={date === anchor} aria-label={date} aria-pressed={d.date === date}
+      onClick={() => setDate(date)}><span>{week[i]}</span><b>{Number(date.slice(-2))}</b></button>)}</div>
 }
 export function ExportButton() {
   const { navigate } = usePreview()
-  return <Tool className="export" icon="share" label="导出长图" onClick={() => navigate('poster')}>长图</Tool>
+  return <Tool className="export" icon="share" label="导出长图" onClick={() => navigate('poster')}>导出长图</Tool>
 }
-export function SubHeader({ title, back = 'hub' }: { title: string; back?: Page }) {
-  const { navigate, d, open } = usePreview()
-  return <header className="subhead"><Tool icon="arrow-left" label="返回" onClick={() => navigate(back)}/>
-    <h1>{title}</h1><button className="date-tag" onClick={() => open('date')}><Icon name="calendar" size={17}/>
+export function SubHeader({ title }: { title: string }) {
+  const { back, d, open } = usePreview()
+  return <header className="subhead"><Tool icon="arrow-left" label="返回" onClick={back}/>
+    <h1>{title}</h1><button className="date-tag" aria-label="选择日期" onClick={() => open('date')}><Icon name="calendar" size={17}/>
     {d.date === anchor ? '今天' : formatDate(d.date)}</button></header>
 }
 export function useSwipe(move: (delta: number) => void) {
@@ -73,7 +82,7 @@ export function useSwipe(move: (delta: number) => void) {
   return {
     onTouchStart(e: TouchEvent) {
       const t = e.touches[0]
-      origin.current = e.touches.length === 1 && !(e.target as HTMLElement).closest('input,textarea') ? { x: t.clientX, y: t.clientY } : null
+      origin.current = e.touches.length === 1 && !(e.target as HTMLElement).closest('input,textarea,select,[data-swipe-lock]') ? { x: t.clientX, y: t.clientY } : null
     },
     onTouchEnd(e: TouchEvent) {
       if (!origin.current) return

@@ -1,143 +1,137 @@
 /** @jsxImportSource react */
 import { useEffect, useState } from 'react'
-import { getQuadrantLabel, getSceneLabel, getStatusLabel, type Task } from '@/shared/desktopCore'
-import { duration, meals } from './model'
-import { DateRow, Heading, Icon, SubHeader, Tool, usePreview, type IconName, type Page } from './ui'
-import { EntrySwitcher } from './Sheets'
+import type { MobileNoteDocument, MobileNoteNode } from '@/contracts/MobilePlatformAdapter'
+import { createMockPlatformAdapter } from '@/contracts/MockPlatformAdapter'
+import { diffCalendarDaysUtc } from '@desktop-core/utils/logicalDate'
+import { stripMarkdownToPlainText } from '@desktop-core/utils/markdownPlainText'
+import { anchor, day, duration, formatDate, week, weekday, weekOf } from './model'
+import { DateRow, Heading, Icon, SubHeader, Tool, usePreview, WeekStrip, type IconName, type Page } from './ui'
+import { TasksPage, TaskRows, HabitRows } from './Tasks'
+import { HealthPage, Water } from './Health'
+import { FocusPage } from './Focus'
 
-export function TaskRows({ tasks, compact = false }: { tasks: Task[]; compact?: boolean }) {
-  const { edit, route } = usePreview()
-  if (!tasks.length) return <p className="empty">暂无任务</p>
-  return <div className={'task-list' + (compact ? ' compact' : '')}>{tasks.map(task => {
-    const done = task.status === 'completed'
-    const blocked = task.status === 'blocked'
-    const detail = task.startTime || (blocked ? getStatusLabel(task.status) : task.occurrenceMeta ? '每天' : getSceneLabel(task.scene))
-    return <button className="check-row" key={task.id} aria-pressed={done} onClick={() => edit({ type: 'task', task })}>
-      <span className="check">{done && <Icon name="check" size={16}/>}</span>
-      <span className="task-title">{task.title}{!compact && <small>{getSceneLabel(task.scene)} · {getQuadrantLabel(task.quadrant)}</small>}</span>
-      {(!compact || route === '刻度') && <time className={blocked ? 'blocked' : ''}>{detail}</time>}
-    </button>
-  })}</div>
-}
-export function HabitRows() {
-  const { d, edit } = usePreview()
-  return <div className="habit-list">{d.habits.map(h => <button key={h.id} aria-pressed={d.checked(h)}
-    className="check-row" onClick={() => edit({ type: 'habit', habit: h })}>
-    <Icon name={h.type === 'boolean' ? 'drop' : h.timeOfDay === 'evening' && h.goal === 30 ? 'bolt' : 'book'} size={20}/>
-    <span>{h.title}<small>{h.goal}{h.unit}</small></span>
-    <span className="check"><Icon name={d.checked(h) ? 'check' : 'plus'} size={17}/></span>
-  </button>)}</div>
-}
-function TasksPage() {
-  const { matrix, switchMatrix, d } = usePreview()
-  const quadrants = ['q1','q2','q3','q4'] as const
-  return <><SubHeader title="任务管理"/><div className="content tasks">
-    <div className="segment"><button aria-pressed={!matrix} onClick={() => switchMatrix(false)}><Icon name="checklist"/>清单</button>
-      <button aria-pressed={matrix} onClick={() => switchMatrix(true)}><Icon name="grid" size={18}/>四象限</button></div>
-    {!matrix ? <><Heading>任务清单 <small>{d.stats.completion}</small></Heading><TaskRows tasks={d.tasks}/></> :
-      <div className="matrix">{quadrants.map(q => <section key={q} className={q}>
-        <h3>{getQuadrantLabel(q)}</h3><TaskRows compact tasks={d.tasks.filter(task => task.quadrant === q)}/>
-      </section>)}</div>}
-    {!!d.projects.length && <section className="projects"><h2>进度项目</h2>{d.projects.map(item =>
-      <div key={item.id}><p>{item.title}</p><progress max={item.progressConfig.total} value={item.progressConfig.currentCount ?? 0}/>
-        <small>{item.progressConfig.currentCount} / {item.progressConfig.total} {item.progressConfig.unit}</small></div>)}</section>}
-  </div></>
-}
 function RecordHub() {
   const { d, route, open, navigate } = usePreview()
-  const links: [Page | 'journal', IconName, string, string][] = [
+  const links: [Page, IconName, string, string][] = [
     ['health', 'heart', '健康记录', d.dietRecords.length + ' 餐 · ' + d.water + ' mL'],
-    ['tasks', 'checklist', '任务管理', d.pending.length + ' 项待办'],
-    ['habits', 'leaf', '习惯打卡', d.doneHabits + ' / ' + d.habits.length],
-    ['journal', 'book', '日记库', d.stats.words + ' 字'],
-    ['focus', 'focus', '专注时钟', d.minutes + ' 分钟'],
+    ['projects', 'flag', '项目陪跑', d.doneHabits + ' / ' + d.habits.length + ' 项习惯'],
+    ['tasks', 'checklist', '任务管理', d.pending.length + ' 项未完成'],
+    ['calendar', 'calendar', '周历与课表', d.courses.length + ' 节课'],
+    ['notes', 'book', '笔记与日记库', '日记 ' + d.stats.words + ' 字'],
+    ['statistics', 'bar-chart', '数据统计', '专注 ' + d.minutes + ' 分钟'],
   ]
   return <div className="content hub">
-    <header className="simple-title"><h1>记录</h1><DateRow short/></header>
-    {route === '竹笺' && <div className="hub-art"><Tool icon="edit" label="快记" className="primary" onClick={() => open('quick')}>快记</Tool></div>}
-    {route === '刻度' && <EntrySwitcher initial="water"/>}
+    <div className="simple-title"><h1>记录中心</h1><DateRow short/></div>
+    {route === '竹笺' && <button className="hub-note" onClick={() => open('journal')}>
+      <span><Icon name="edit" size={18}/>{d.journal ? '继续写日记' : '写日记'}</span>
+      <p>{stripMarkdownToPlainText(d.journal) || formatDate(d.date) + ' ' + weekday(d.date)}</p></button>}
+    {route === '刻度' && <Water inline/>}
+    <div className="hub-quick">
+      <button onClick={() => open('meal')}><Icon name="utensils"/>饮食快记</button>
+      <button onClick={() => open('water')}><Icon name="drop"/>喝水</button>
+      <button onClick={() => open('sleep')}><Icon name="moon"/>睡眠</button>
+      <button onClick={() => open('journal')}><Icon name="edit"/>日记</button>
+    </div>
     <div className="hub-list">{links.map(([key, icon, label, note]) =>
-      <button key={key} onClick={() => key === 'journal' ? open(key) : navigate(key)}>
-        <span><Icon name={icon} size={23}/></span>{label}<small>{note}</small><Icon name="chevron-right" size={17}/>
+      <button key={key} aria-label={label} onClick={() => navigate(key)}>
+        <span><Icon name={icon} size={23}/></span><b>{label}</b><small>{note}</small><Icon name="chevron-right" size={17}/>
       </button>)}</div>
-    {route === '拾光' && <EntrySwitcher initial="meal"/>}
   </div>
 }
-function HealthPage() {
-  const { d, route, edit, open } = usePreview()
-  const sleep = d.sleep
-  const intakes = d.waterRecord?.intakes.filter(i => !i.deletedAt) ?? []
-  return <><SubHeader title="健康记录"/><div className="content health flow">
-    <section className="water-block"><Heading action={() => open('water')} hint={d.water + ' / ' + d.goal + ' mL'}>饮水</Heading>
-      <div className="cups" aria-label="饮水目标进度">{Array.from({length: 10}, (_, i) =>
-        <IconCup key={i} level={Math.min(1, Math.max(0, d.water / d.goal * 10 - i))}/>)}</div>
-      <button className="primary" onClick={() => edit({ type:'water', amount: 200 })}><Icon name="plus"/>喝水 200 mL</button>
-      {!!intakes.length && <div className="intakes">{intakes.map(i => <span key={i.intakeId}>{i.time} · {i.amount} mL</span>)}</div>}
-    </section>
-    <section><Heading action={() => open('meal')} hint="饮食快记">饮食</Heading>
-      {d.dietRecords.length ? d.dietRecords.map(m => <div className="log" key={m.id}><span>{m.time} {meals[m.type]}</span>{m.name}</div>) : <p className="empty">还没有饮食记录</p>}
-    </section>
-    <section><Heading action={() => open('sleep')} hint="睡眠记录">昨夜睡眠</Heading>
-      <button className="sleep-brief" onClick={() => open('sleep')}><Icon name="moon"/>
-        {sleep ? <>{sleep.bedTime} – {sleep.wakeTime}<b>{duration(sleep.duration)}</b></> : '记录睡眠'}</button>
-      {sleep && <p className="quality">睡眠质量 {sleep.quality} / 5</p>}
-    </section>
-    {route === '竹笺' && <Tool icon="edit" label="快记" className="outlined" onClick={() => open('quick')}>快记</Tool>}
+function Projects() {
+  const { d, db } = usePreview()
+  const [section, choose] = useState(1)
+  return <><SubHeader title="项目陪跑"/><div className="content projects">
+    <div className="segment view-switch">{['进度项目','习惯打卡','重要日子'].map((label,i) =>
+      <button key={i} onClick={() => choose(i)} aria-pressed={section === i}>{label}</button>)}</div>
+    {section === 0 && <><h2>进度项目</h2>{d.projects.map(item => <div key={item.id} className="project-bar">
+      <b>{item.title}</b><progress max={item.progressConfig.total} value={item.progressConfig.currentCount ?? 0}/>
+      <small>{item.progressConfig.currentCount} / {item.progressConfig.total} {item.progressConfig.unit} · 截至{formatDate(anchor)}</small>
+    </div>)}{!d.projects.length && <p className="empty">当天没有进度项目</p>}</>}
+    {section === 1 && <><WeekStrip/><Heading>习惯打卡 <small>{d.doneHabits} / {d.habits.length}</small></Heading><HabitRows/></>}
+    {section === 2 && <><h2>重要日子</h2>{db.countdowns.filter(c => !c.deletedAt).map(item => {
+      const delta = diffCalendarDaysUtc(d.date, item.targetDate) ?? 0
+      return <div className="log" key={item.id}><span><strong>{item.title}</strong><small>{item.targetDate}</small></span>
+        <b>{delta === 0 ? '当天' : (delta > 0 ? '还有 ' : '已过 ') + Math.abs(delta) + ' 天'}</b></div>
+    })}</>}
   </div></>
 }
-export function IconCup({ level }: { level: number }) {
-  return <svg className={level > 0 ? 'cup filled' : 'cup'} viewBox="0 0 22 28" aria-hidden="true"><path d="M2 3h18l-2 21q0 1-1 1H5q-1 0-1-1z" stroke="currentColor" strokeWidth="1.6" fill="none"/>
-    {level > 0 && <path d={'M5.8 23L' + (5.8-level*1.7) + ' ' + (23-level*18) + 'q4-2 7 0t' + (3.4+level*3.4) + ' 0L16.2 23Z'} fill="currentColor"/>}</svg>
-}
-function FocusPage() {
+function Calendar() {
   const { d } = usePreview()
-  const [remaining, setRemaining] = useState(1500)
-  const [running, run] = useState(false)
-  useEffect(() => {
-    if (!running) return
-    const timer = window.setInterval(() => setRemaining(n => Math.max(0, n - 1)), 1000)
-    return () => window.clearInterval(timer)
-  }, [running])
-  const digits = (n: number) => String(n).padStart(2, '0')
-  function reset() { run(false); setRemaining(1500) }
-  return <div className="content focus-page"><h1>专注时钟</h1>
-    <div className="timer">{digits(Math.floor(remaining / 60))}:{digits(remaining % 60)}</div>
-    <div className="timer-buttons"><button className="primary" onClick={() => remaining ? run(!running) : reset()}>
-      <Icon name={running && remaining ? 'pause' : 'play'}/>{!remaining ? '完成' : running ? '暂停' : remaining < 1500 ? '继续' : '开始专注'}</button>
-      <Tool icon="refresh" label="重置时钟" onClick={reset}/></div>
-    <Heading>专注记录 <small>{d.minutes} 分钟</small></Heading>
-    {d.focusLogs.map(log => <div className="log" key={log.id}><span>{log.startTime} – {log.endTime}</span>{log.tag}</div>)}
-  </div>
+  return <><SubHeader title="周历与课表"/><div className="content flow calendar"><WeekStrip/>
+    <section><h2>{formatDate(d.date)} · {weekday(d.date)}</h2>
+      {d.courses.map(c => <div key={c.schedule.id} className="log"><span><strong>{c.course.name}</strong>
+        <small>{c.startTime} – {c.endTime} · {c.location}</small></span></div>)}
+      {!d.courses.length && <p className="empty">当天没有课程</p>}</section>
+    <section><h2>任务清单</h2><TaskRows tasks={d.tasks} compact/></section>
+  </div></>
 }
-function Assistant() {
-  const { d } = usePreview()
-  const [topic, setTopic] = useState(0)
-  const answers = [
-    '这一天有 ' + d.focusLogs.length + ' 段专注，共 ' + d.minutes + ' 分钟。已完成 ' + d.doneHabits + ' 项习惯。',
-    d.pending.length ? d.pending.map(t => t.title).join('、') + '。' : '当天没有未完成的任务。',
-    '已喝水 ' + d.water + ' mL。' + (d.water >= d.goal ? '已达到饮水目标。' : '离目标还差 ' + (d.goal - d.water) + ' mL。'),
-  ]
-  return <div className="content assistant"><h1>AI 助手</h1><DateRow/><div className="reply"><Icon name="sparkle" size={32}/><small>演示回答</small>
-    <p aria-live="polite">{answers[topic]}</p></div>
-    {['总结这一天','还有哪些任务？','喝了多少水？'].map((label, i) => <button className="outlined" key={i} aria-pressed={i === topic} onClick={() => setTopic(i)}>
-      {label}<Icon name="arrow-up" size={17}/></button>)}</div>
+
+const files = (nodes: MobileNoteNode[]): string[] => nodes.flatMap(n => n.type === 'file' ? [n.path] : files(n.children ?? []))
+async function loadSampleNotes() {
+  const { notes } = createMockPlatformAdapter(anchor)
+  const docs = await Promise.all(files(await notes.listTree()).map(path => notes.readNote(path)))
+  return docs.filter((doc): doc is MobileNoteDocument => !!doc)
+}
+function Notes() {
+  const { db, d, open } = usePreview()
+  const [notes, setNotes] = useState<MobileNoteDocument[]>([])
+  const [tab, select] = useState(0)
+  useEffect(() => { void loadSampleNotes().then(setNotes) }, [])
+  return <><SubHeader title="笔记与日记库"/><div className="content notes">
+    <div className="segment view-switch"><button onClick={() => select(0)} aria-pressed={!tab}>日记库</button>
+      <button onClick={() => select(1)} aria-pressed={!!tab}>笔记库</button></div>
+    {tab === 0 ? <><Tool icon="edit" label="写日记" className="outlined" onClick={() => open('journal')}>{formatDate(d.date)} · 写日记</Tool>
+      {Object.entries(db.journals).filter(([,j]) => j.lifeLog || j.showInLibrary).sort(([a],[b]) => b.localeCompare(a)).map(([date,j]) =>
+        <button key={date} className="note" onClick={() => open('journal', date)}>
+          <b>{date} {weekday(date)}<Icon name="edit" size={17}/></b><p>{stripMarkdownToPlainText(j.lifeLog) || '空白日记'}</p>
+        </button>)}</> : <>{notes.map(n => <details key={n.path}><summary>{n.title}</summary>
+        <p>{stripMarkdownToPlainText(n.content.replace(/^#.*\n/,'') , {preserveLineBreaks:true})}</p></details>)}
+      <p className="field-note">演示笔记仅供阅读</p></>}
+  </div></>
+}
+function Statistics() {
+  const { db, d, setDate } = usePreview()
+  const [key, select] = useState<'minutes'|'water'|'done'|'doneHabits'>('minutes')
+  const days = weekOf(d.date).map(date => day(db, date))
+  const max = Math.max(1,...days.filter(x => x.date <= anchor).map(x => x[key]))
+  const label = { minutes:'专注', done:'完成计划', doneHabits:'习惯打卡', water:'饮水' }
+  const unit = { minutes:'分钟', done:'项', doneHabits:'项', water:'mL' }
+  return <><SubHeader title="数据统计"/><div className="content statistics">
+    <div className="segment view-switch">{(Object.keys(label) as (keyof typeof label)[]).map(k =>
+      <button key={k} aria-pressed={key === k} onClick={() => select(k)}>{label[k]}</button>)}</div>
+    <h2>{formatDate(days[0].date)} – {formatDate(days[6].date)}</h2>
+    <div className="stat-chart">{days.map((x,i) => <button key={x.date} onClick={() => setDate(x.date)}
+      aria-pressed={d.date === x.date} disabled={x.date > anchor}>
+      <small>{x.date > anchor ? '—' : x[key]}</small><i style={{height:x.date > anchor ? '2px' : Math.max(2,x[key]/max*132)}}/>{week[i]}</button>)}</div>
+    <p>{formatDate(d.date)} {d.date > anchor ? '尚未纳入统计' : label[key] + ' ' + d[key] + ' ' + unit[key]}</p>
+  </div></>
 }
 function Mine() {
-  const { d, db, dark, open, theme } = usePreview()
-  return <div className="content mine"><h1>我的</h1><div className="profile"><span>{d.username[0]}</span>
-    <h2>{d.username}</h2><p>{db.settings?.general.signature}</p></div>
-    <Tool icon={dark ? 'sun' : 'moon'} label="切换外观" className="outlined" onClick={theme}>{dark ? '浅色' : '深色'}模式</Tool>
-    <Tool icon="refresh" label="重置演示记录" className="outlined" onClick={() => open('reset')}>重置演示记录</Tool></div>
+  const { d, dark, open, theme, navigate } = usePreview()
+  return <div className="content mine"><h1>我的</h1>
+    <div className="profile"><span>{d.username[0]}</span><div><h2>{d.username}</h2><p>本地演示数据</p></div></div>
+    <div className="profile-summary">
+      <button onClick={() => navigate('notes')}><strong>{d.stats.words} 字</strong>当日日记<Icon name="chevron-right" size={14}/></button>
+      <button onClick={() => navigate('statistics')}><strong>{duration(d.minutes)}</strong>当日专注<Icon name="chevron-right" size={14}/></button>
+    </div>
+    <div className="menu-list"><button onClick={theme}><Icon name={dark ? 'moon' : 'sun'}/>外观<small>{dark ? '深色' : '浅色'}</small><Icon name="swap-right"/></button>
+      <button onClick={() => open('info')}><Icon name="info"/>演示范围<Icon name="chevron-right"/></button>
+      <button onClick={() => open('reset')}><Icon name="refresh"/>重置演示记录<Icon name="chevron-right"/></button>
+    </div>
+  </div>
 }
 export function Records() {
   const { page } = usePreview()
   switch (page) {
     case 'tasks': return <TasksPage/>
     case 'health': return <HealthPage/>
-    case 'habits': return <><SubHeader title="习惯打卡"/><div className="content"><DateRow/><HabitRows/></div></>
+    case 'habits': case 'projects': return <Projects/>
+    case 'calendar': return <Calendar/>
+    case 'notes': return <Notes/>
+    case 'statistics': return <Statistics/>
     case 'hub': return <RecordHub/>
     case 'focus': return <FocusPage/>
-    case 'ai': return <Assistant/>
     case 'mine': return <Mine/>
   }
   return null

@@ -49,3 +49,41 @@ describe('M1-B-Proto · 2027-01-01 周五', () => {
     expect(day(mutate(changed, anchor, { type: 'journal', text: '元旦' }), anchor).stats.words).toBe(2)
   })
 })
+
+
+describe('原型返修 · 每次操作仅影响对应记录', () => {
+  it('按杯置量、撤回最近一笔、重新加水与单日上限', () => {
+    const db = mutate(seed(), anchor, { type: 'setWater', amount: 1600 })
+    expect(day(db, anchor).water).toBe(1600)
+    const less = mutate(db, anchor, { type: 'undoWater' })
+    expect(day(less, anchor).water).toBe(1200)
+    const more = mutate(less, anchor, { type: 'water', amount: 350 })
+    expect(day(more, anchor).water).toBe(1550)
+    expect(mutate(more, anchor, { type: 'water', amount: 20000 })).toBe(more)
+    expect(day(mutate(more, anchor, { type: 'setWater', amount: 0 }), anchor).water).toBe(0)
+  })
+  it('改一次重复任务的象限，再勾完成，不影响明日也不丢改动', () => {
+    const db = seed()
+    const task = day(db, anchor).tasks.find(t => t.occurrenceMeta)!
+    const next = mutate(db, anchor, { type: 'saveTask', task: { ...task, quadrant: 'q4', title: '听一段英语' } })
+    const item = day(next, anchor).tasks.find(t => t.id === task.id)!
+    expect(item).toMatchObject({ quadrant: 'q4', title: '听一段英语' })
+    const finished = mutate(next, anchor, { type: 'task', task: item })
+    expect(day(finished, anchor).tasks.find(t => t.id === task.id)).toMatchObject({ quadrant: 'q4', status: 'completed' })
+    expect(day(finished, dates[5]).tasks.find(t => t.occurrenceMeta)).toMatchObject({ title: task.title, quadrant: 'q2' })
+  })
+  it('改午餐保留其余字段，不重复计算餐数', () => {
+    const db = seed()
+    const next = mutate(db, anchor, { type: 'meal', id: 'diet-2', name: '牛肉饭', meal: 'lunch', time: '12:30', feeling: 'full' })
+    expect(day(next, anchor).dietRecords).toHaveLength(2)
+    expect(day(next, anchor).dietRecords.at(-1)).toMatchObject({ name: '牛肉饭', cost: 19, feeling: 'full' })
+  })
+  it('日记按可见字数，睡眠保留备注，空日不借用今天的内容', () => {
+    const db = mutate(seed(), anchor, { type: 'journal', text: '**元旦**' })
+    expect(day(db, anchor).stats.words).toBe(2)
+    const slept = mutate(db, anchor, { type: 'sleep', bed: '00:10', wake: '06:30', quality: 3, tags: ['reading'] })
+    expect(day(slept, anchor).sleep).toMatchObject({ duration: 380, memo: db.sleepRecords.at(-1)?.memo, tags: ['reading'] })
+    expect(day(db, '2026-11-11').habits).toEqual([])
+    expect(day(db, '2026-11-11').journal).toBe('')
+  })
+})
