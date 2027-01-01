@@ -5491,4 +5491,241 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       expect(await badRes.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
     }
   });
+
+  it('R6-M5-A #1: 桌面删除后移动端复活笔记同时携带 resurrectMeta 与 noteMeta 增量变更时合并保留原元数据且不覆盖已有桌面元数据', async () => {
+    const notesStore = createMemoryNotesStore();
+    // (d) 桌面仍保留本地元数据条目（文件已缺失，但 localMeta 仍有记录）
+    notesStore.meta['keep-desktop-only.md'] = { tags: ['桌面原标签'], starred: false };
+    notesStore.meta['keep-desktop-diff.md'] = { tags: ['桌面原标签'], starred: false };
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r6-resurrect',
+      deviceName: 'R6 复活元数据主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '606001' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r6-resurrect',
+          mobileDeviceName: 'R6 复活测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const contentA = '# 复活并追加标签';
+    const contentB = '# 复活并取消星标';
+    const contentC = '# 复活同时增删标签';
+    const contentD1 = '# 桌面保留元数据无增量';
+    const contentD2 = '# 桌面保留元数据有增量';
+
+    const syncRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'resurrect-add-tag.md',
+            content: contentA,
+            sha256: sha256(contentA),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['重要', '期末'], starred: true },
+          },
+          {
+            path: 'resurrect-unstar.md',
+            content: contentB,
+            sha256: sha256(contentB),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['重要', '期末'], starred: true },
+          },
+          {
+            path: 'resurrect-add-remove.md',
+            content: contentC,
+            sha256: sha256(contentC),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['重要', '期末'], starred: true },
+          },
+          {
+            path: 'keep-desktop-only.md',
+            content: contentD1,
+            sha256: sha256(contentD1),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['手机旧标签'], starred: true },
+          },
+          {
+            path: 'keep-desktop-diff.md',
+            content: contentD2,
+            sha256: sha256(contentD2),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['手机旧标签'], starred: true },
+          },
+        ],
+        noteMeta: {
+          'resurrect-add-tag.md': { tags: ['补充'] },
+          'resurrect-unstar.md': { tags: [], starred: false },
+          'resurrect-add-remove.md': { tags: ['补充'] },
+          'keep-desktop-diff.md': { tags: ['增量新标签'] },
+        },
+        noteMetaRemovedTags: {
+          'resurrect-add-remove.md': ['期末'],
+        },
+      }),
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+    };
+    expect(syncJson.ok).toBe(true);
+
+    // (a) 追加标签 '补充' 时完整保留既有标签 ['重要', '期末'] 与 starred: true
+    expect(syncJson.mergedMeta['resurrect-add-tag.md']).toEqual({
+      tags: ['重要', '期末', '补充'],
+      starred: true,
+    });
+    expect(notesStore.meta['resurrect-add-tag.md']).toEqual({
+      tags: ['重要', '期末', '补充'],
+      starred: true,
+    });
+
+    // (b) 切换 starred: false（{ tags: [], starred: false }）时保留既有标签 ['重要', '期末'] 并落地 starred: false
+    expect(syncJson.mergedMeta['resurrect-unstar.md']).toEqual({
+      tags: ['重要', '期末'],
+      starred: false,
+    });
+    expect(notesStore.meta['resurrect-unstar.md']).toEqual({
+      tags: ['重要', '期末'],
+      starred: false,
+    });
+
+    // (c) 同时新增 '补充' 并经 noteMetaRemovedTags 移除 '期末' -> ['重要', '补充'] 且 starred: true
+    expect(syncJson.mergedMeta['resurrect-add-remove.md']).toEqual({
+      tags: ['重要', '补充'],
+      starred: true,
+    });
+    expect(notesStore.meta['resurrect-add-remove.md']).toEqual({
+      tags: ['重要', '补充'],
+      starred: true,
+    });
+
+    // (d) 桌面仍存在本地元数据条目时跳过 resurrectMeta，不覆盖既有桌面元数据
+    expect(syncJson.mergedMeta['keep-desktop-only.md']).toEqual({
+      tags: ['桌面原标签'],
+      starred: false,
+    });
+    expect(notesStore.meta['keep-desktop-only.md']).toEqual({
+      tags: ['桌面原标签'],
+      starred: false,
+    });
+    expect(syncJson.mergedMeta['keep-desktop-diff.md']).toEqual({
+      tags: ['桌面原标签', '增量新标签'],
+      starred: false,
+    });
+    expect(notesStore.meta['keep-desktop-diff.md']).toEqual({
+      tags: ['桌面原标签', '增量新标签'],
+      starred: false,
+    });
+  });
+
+  it('R6-M5-A #2: filterSinceCursor /delta 在 sinceCursor 晚于 createdAt 时下发桌面端已流转的 aiActionProposals 并过滤旧 pending', async () => {
+    const t08 = '2027-01-01T08:00:00.000+08:00';
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t10 = '2027-01-01T10:00:00.000+08:00';
+
+    let db = createEmptyDbSnapshot();
+    const baseProposal = {
+      sessionId: 'sess-r6-prop',
+      messageId: 'msg-r6-prop',
+      toolName: 'create_task',
+      title: '创建任务提议',
+      summary: '摘要',
+      arguments: {},
+      riskLevel: 'low' as const,
+      executionMode: 'confirm' as const,
+      confidence: 0.9,
+      targetRefs: [],
+    };
+    db.aiActionProposals = [
+      { ...baseProposal, id: 'prop-old-pending', createdAt: t08, status: 'pending' },
+      { ...baseProposal, id: 'prop-old-cleared-pending', createdAt: t08, clearedAt: t10, status: 'pending' },
+      { ...baseProposal, id: 'prop-new-pending', createdAt: t10, status: 'pending' },
+      { ...baseProposal, id: 'prop-old-executed', createdAt: t08, status: 'executed' },
+      { ...baseProposal, id: 'prop-old-rejected', createdAt: t08, status: 'rejected' },
+      { ...baseProposal, id: 'prop-old-undone', createdAt: t08, status: 'undone' },
+      { ...baseProposal, id: 'prop-old-failed', createdAt: t08, status: 'failed' },
+      { ...baseProposal, id: 'prop-old-blocked', createdAt: t08, status: 'blocked' },
+    ];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r6-prop-cursor',
+      deviceName: 'R6 提议游标主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = { ...next, settings: next.settings ?? db.settings };
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '606002' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r6-prop-cursor',
+          mobileDeviceName: 'R6 提议游标手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        sinceCursor: t09,
+        clientChanges: {},
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    const deltaJson = (await deltaRes.json()) as {
+      ok: boolean;
+      serverChanges: {
+        collections?: {
+          aiActionProposals?: Array<{ id: string; status: string }>;
+        };
+      };
+    };
+    expect(deltaJson.ok).toBe(true);
+    const pulled = deltaJson.serverChanges.collections?.aiActionProposals ?? [];
+    const pulledById = new Map(pulled.map((p) => [p.id, p.status]));
+
+    expect(pulledById.has('prop-old-pending')).toBe(false);
+    expect(pulledById.get('prop-old-cleared-pending')).toBe('pending');
+    expect(pulledById.get('prop-new-pending')).toBe('pending');
+    expect(pulledById.get('prop-old-executed')).toBe('executed');
+    expect(pulledById.get('prop-old-rejected')).toBe('rejected');
+    expect(pulledById.get('prop-old-undone')).toBe('undone');
+    expect(pulledById.get('prop-old-failed')).toBe('failed');
+    expect(pulledById.get('prop-old-blocked')).toBe('blocked');
+    expect(pulled).toHaveLength(7);
+  });
 });

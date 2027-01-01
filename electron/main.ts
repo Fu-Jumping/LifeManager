@@ -3987,13 +3987,21 @@ const stopMobileLanSyncWithTimeout = async (
   const stopPromise = Promise.resolve()
     .then(() => current.stop())
     .then(() => {
-      if (mobileLanSyncController === current) {
+      if (
+        mobileLanSyncController === current
+        && (isAppQuitting || isQuitPipelineClosingExternal)
+        && !current.isNotesSyncActive?.()
+      ) {
         mobileLanSyncController = null;
       }
     })
     .catch((error) => {
       console.error(`[${logContext}] Failed to stop mobile LAN sync:`, error);
-      if (mobileLanSyncController === current && !current.isNotesSyncActive?.()) {
+      if (
+        mobileLanSyncController === current
+        && (isAppQuitting || isQuitPipelineClosingExternal)
+        && !current.isNotesSyncActive?.()
+      ) {
         mobileLanSyncController = null;
       }
     });
@@ -5827,7 +5835,11 @@ if (acquiredSingleInstanceLock) {
               .then(() => ctrl.stop())
               .catch(() => undefined)
               .finally(() => {
-                if (mobileLanSyncController === ctrl && !ctrl.isNotesSyncActive?.()) {
+                if (
+                  mobileLanSyncController === ctrl
+                  && (isAppQuitting || isQuitPipelineClosingExternal)
+                  && !ctrl.isNotesSyncActive?.()
+                ) {
                   mobileLanSyncController = null;
                 }
               });
@@ -7097,7 +7109,8 @@ if (acquiredSingleInstanceLock) {
     const hasPendingExternalCleanup =
       !externalShutdownDrained
       && (
-        Boolean(leaseManager?.isWriteLeaseActive())
+        externalShutdownDrainInFlight
+        || Boolean(leaseManager?.isWriteLeaseActive())
         || (focusDeferralTray?.getPendingCount() ?? 0) > 0
         || Boolean(mobileLanSyncController)
       );
@@ -7434,6 +7447,7 @@ if (acquiredSingleInstanceLock) {
             .finally(() => {
               if (
                 mobileLanSyncController === mobileLanSyncToStop
+                && (isAppQuitting || isQuitPipelineClosingExternal)
                 && !mobileLanSyncToStop.isNotesSyncActive?.()
               ) {
                 mobileLanSyncController = null;
@@ -7488,6 +7502,7 @@ if (acquiredSingleInstanceLock) {
           .finally(() => {
             if (
               mobileLanSyncController === mobileLanSyncToStop
+              && (isAppQuitting || isQuitPipelineClosingExternal)
               && !mobileLanSyncToStop.isNotesSyncActive?.()
             ) {
               mobileLanSyncController = null;

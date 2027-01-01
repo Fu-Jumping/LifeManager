@@ -1596,6 +1596,13 @@ function filterSinceCursor(
     const filtered = cursor
       ? raw.filter((item) => {
           if (!isPlainRecord(item)) return false;
+          if (
+            col === 'aiActionProposals'
+            && typeof item.status === 'string'
+            && item.status !== 'pending'
+          ) {
+            return true;
+          }
           const ts = resolveEntityTimestamp(item as SyncEntityLike);
           // 缺失时间戳或与游标处于同一毫秒的本地记录也必须包含，防止静默漏同步
           return ts === null || compareIsoTimestamps(ts, cursor) >= 0;
@@ -2887,10 +2894,7 @@ export function createMobileLanSyncService(
           if (!local) {
             await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
             rawPathByNormalized.set(pushFile.path, pushFile.path);
-            if (
-              pushFile.resurrectMeta
-              && !Object.prototype.hasOwnProperty.call(validatedIncomingMeta, pushFile.path)
-            ) {
+            if (pushFile.resurrectMeta) {
               pendingResurrectMeta.set(pushFile.path, pushFile.resurrectMeta);
             }
             notesSynced += 1;
@@ -2987,9 +2991,6 @@ export function createMobileLanSyncService(
 
         const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
         for (const [path, resurrectMeta] of pendingResurrectMeta.entries()) {
-          if (Object.prototype.hasOwnProperty.call(validatedIncomingMeta, path)) {
-            continue;
-          }
           let hasLocalEntry = false;
           for (const [k, v] of Object.entries(localMeta)) {
             if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
@@ -3003,7 +3004,18 @@ export function createMobileLanSyncService(
             }
           }
           if (!hasLocalEntry) {
-            validatedIncomingMeta[path] = resurrectMeta;
+            if (Object.prototype.hasOwnProperty.call(validatedIncomingMeta, path)) {
+              const existingIncoming = validatedIncomingMeta[path];
+              const mergedTags = Array.from(new Set([...resurrectMeta.tags, ...existingIncoming.tags]));
+              const mergedStarred =
+                existingIncoming.starred !== undefined ? existingIncoming.starred : resurrectMeta.starred;
+              validatedIncomingMeta[path] = {
+                tags: mergedTags,
+                ...(mergedStarred !== undefined ? { starred: mergedStarred } : {}),
+              };
+            } else {
+              validatedIncomingMeta[path] = resurrectMeta;
+            }
           }
         }
         const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(

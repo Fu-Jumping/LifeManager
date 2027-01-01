@@ -427,4 +427,37 @@ describe('qrSvgEncoder', () => {
     expect(buildQrSvgPath(qr.modules, -3).viewBoxSize).toBe(qr.size);
     expect(buildQrSvgPath(qr.modules, 2.9).viewBoxSize).toBe(qr.size + 4);
   });
+
+  it('rejects invalid, empty, non-square, ragged, or sparse matrices in buildQrSvgPath', () => {
+    const sparse = new Array<boolean[]>(2);
+    const invalidInputs: unknown[] = [
+      [],
+      [[true, true]],
+      [[true, false], [true]],
+      null,
+      undefined,
+      [null],
+      [[true], null],
+      sparse,
+    ];
+
+    for (const input of invalidInputs) {
+      expect(() => buildQrSvgPath(input as boolean[][])).toThrow('QR 矩阵无效，必须为非空方阵');
+    }
+  });
+
+  it('encodes 4-byte UTF-8 emoji surrogate pairs and round-trips accurately', () => {
+    const emojiPayload = 'qingzhu-sync://pair?deviceName=青竹🌱💻✨&code=654321';
+    expect(new TextEncoder().encode('🌱').length).toBe(4);
+    expect('🌱'.length).toBe(2);
+
+    const resM = encodeQrMatrix(emojiPayload, 'M');
+    expect(verifyAndDecodeQr(resM.modules, resM.version, 'M')).toBe(emojiPayload);
+    const svgM = buildQrSvgPath(resM.modules, 4);
+    expect(svgM.viewBoxSize).toBe(resM.size + 8);
+    expect(svgM.pathData.startsWith('M')).toBe(true);
+
+    const resL = encodeQrMatrix(emojiPayload, 'L');
+    expect(verifyAndDecodeQr(resL.modules, resL.version, 'L')).toBe(emojiPayload);
+  });
 });

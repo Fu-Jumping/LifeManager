@@ -305,6 +305,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const importReaderRef = useRef<FileReader | null>(null);
 
   const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatusWithMeta | null>(null);
+  const [committedAiProviderPreset, setCommittedAiProviderPreset] = useState<string>('');
   const [aiSecretLoading, setAiSecretLoading] = useState(false);
   const [aiSecretBusyPreset, setAiSecretBusyPreset] = useState<AIProviderPreset | null>(null);
   const [aiSecretHydrated, setAiSecretHydrated] = useState(false);
@@ -466,6 +467,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     aiWebSearchKeySavingRef.current = false;
     setDataCounts(null);
     setAiSecretStatus(null);
+    setCommittedAiProviderPreset('');
     setAiSecretLoading(false);
     setAiSecretBusyPreset(null);
     setAiSecretHydrated(false);
@@ -506,6 +508,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       const baseRaw = dbData.settings ?? DEFAULT_SETTINGS;
       const hydrated = hydrateSettings(baseRaw);
       const hydratedPreset = hydrated.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
+      setCommittedAiProviderPreset(
+        hasPendingWork()
+          ? (baseRaw.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset)
+          : hydratedPreset,
+      );
       hydratedAiEndpointRef.current = {
         providerPreset: hydratedPreset,
         endpointKey: normalizeEndpointForComparison(hydrated.ai?.baseUrl),
@@ -519,7 +526,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       console.error('Failed to load settings', formatSafeLogError(error));
       message.error('设置加载失败');
     }
-  }, [hydrateSettings, message]);
+  }, [hasPendingWork, hydrateSettings, message]);
 
   const fetchAISecretStatus = useCallback(async () => {
     if (!window.electronAPI?.aiSecretReadStatus) {
@@ -641,6 +648,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           return;
         }
         applyExternalSnapshot(detail.value);
+        if (detail.value.ai?.providerPreset) {
+          setCommittedAiProviderPreset(detail.value.ai.providerPreset);
+        }
       };
       const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(() =>
         flushAllPendingSettingsRef.current(),
@@ -740,6 +750,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     resetVisualSessionState,
     visible,
   ]);
+
+  useEffect(() => {
+    if (!settings || saveStatus === 'saving' || hasPendingWork()) {
+      return;
+    }
+    setCommittedAiProviderPreset(
+      settings.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
+    );
+  }, [hasPendingWork, saveStatus, settings]);
 
   useEffect(() => {
     aiKeyDraftRef.current = aiKeyDraft;
@@ -3008,7 +3027,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
                 <UserOptionsDataTab
                   visible={visible}
-                  mobileSyncRefreshKey={`${aiSecretStatus?.hasKey ?? ''}:${aiSecretStatus?.secretVersion ?? ''}:${activeSettings.ai?.providerPreset ?? ''}`}
+                  mobileSyncRefreshKey={`${aiSecretStatus?.hasKey ?? ''}:${aiSecretStatus?.secretVersion ?? ''}:${committedAiProviderPreset}`}
                   settings={activeSettings}
                   dataCounts={dataCounts}
                   search={searchState}

@@ -637,8 +637,17 @@ export function encodeQrMatrix(text: string, ecc: QrEccLevel = 'M'): QrMatrixRes
 }
 
 export function buildQrSvgPath(matrix: boolean[][], quietZone = 4): QrSvgPathResult {
-  const safeQuiet = Number.isFinite(quietZone) ? Math.max(0, Math.floor(quietZone)) : 4;
+  if (!Array.isArray(matrix) || matrix.length === 0) {
+    throw new Error('QR 矩阵无效，必须为非空方阵');
+  }
   const size = matrix.length;
+  for (let r = 0; r < size; r += 1) {
+    const row = matrix[r];
+    if (!Array.isArray(row) || row.length !== size) {
+      throw new Error('QR 矩阵无效，必须为非空方阵');
+    }
+  }
+  const safeQuiet = Number.isFinite(quietZone) ? Math.max(0, Math.floor(quietZone)) : 4;
   const viewBoxSize = size + safeQuiet * 2;
   const segments: string[] = [];
 
