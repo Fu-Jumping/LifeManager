@@ -973,19 +973,20 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const recordId = typeof args.recordId === 'string' ? args.recordId.trim() : '';
       const before = await ctx.internals.collections.getEntityById('dietRecords', recordId);
       if (!before || !isNotDeletedRecord(before)) return blocked('not_found', `未找到饮食记录 ${recordId}`);
+      const source = isPlainRecord(args.changes) ? args.changes : args;
       const after: DietRecord = {
         ...before,
-        ...(typeof args.name === 'string' && args.name.trim() ? { name: args.name.trim() } : {}),
-        ...(typeof args.time === 'string' && args.time.trim() ? { time: args.time.trim() } : {}),
-        ...(args.calories === null
+        ...(typeof source.name === 'string' && source.name.trim() ? { name: source.name.trim() } : {}),
+        ...(typeof source.time === 'string' && source.time.trim() ? { time: source.time.trim() } : {}),
+        ...(source.calories === null
           ? { calories: undefined }
-          : typeof args.calories === 'number' && Number.isFinite(args.calories)
-            ? { calories: Math.round(args.calories) }
+          : typeof source.calories === 'number' && Number.isFinite(source.calories)
+            ? { calories: Math.round(source.calories) }
             : {}),
-        ...(args.cost === null
+        ...(source.cost === null
           ? { cost: undefined }
-          : typeof args.cost === 'number' && Number.isFinite(args.cost)
-            ? { cost: args.cost }
+          : typeof source.cost === 'number' && Number.isFinite(source.cost)
+            ? { cost: source.cost }
             : {}),
         updatedAt: ctx.nowIso,
       };
@@ -1528,6 +1529,10 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     execute: async (args, ctx) => {
       const id = typeof args.memoryId === 'string' ? args.memoryId.trim() : '';
       const before = await ctx.internals.aiMemory.getMemoryItem(id, { includeDeleted: false });
+      if (!before) return blocked('not_found', `未找到记忆 ${id}`);
+      if (before.privacyLevel !== 'standard') {
+        return blocked('privacy_restricted', '该记忆已设为仅本地或禁止 AI 访问，无法操作。');
+      }
       const ok = await ctx.internals.aiMemory.forgetMemoryItem(id, {
         soft: true,
         reason: typeof args.reason === 'string' ? args.reason : 'user_requested',
@@ -1922,11 +1927,12 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const habitId = typeof args.habitId === 'string' ? args.habitId : '';
       const before = await ctx.internals.collections.getEntityById('habits', habitId);
       if (!before || !isNotDeletedRecord(before)) return blocked('not_found', `未找到习惯 ${habitId}`);
+      const source = isPlainRecord(args.changes) ? args.changes : args;
       const after: Habit = {
         ...before,
-        ...(typeof args.title === 'string' && args.title.trim() ? { title: args.title.trim() } : {}),
-        ...(typeof args.goal === 'number' && args.goal > 0 ? { goal: args.goal } : {}),
-        ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
+        ...(typeof source.title === 'string' && source.title.trim() ? { title: source.title.trim() } : {}),
+        ...(typeof source.goal === 'number' && source.goal > 0 ? { goal: source.goal } : {}),
+        ...(typeof source.archived === 'boolean' ? { archived: source.archived } : {}),
         updatedAt: ctx.nowIso,
       };
       await ctx.internals.collections.upsertEntity('habits', after);
@@ -2469,12 +2475,17 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const allMeta = await ctx.internals.notesFs.readMeta();
       const beforeMeta = allMeta[doc.path] ?? null;
       const trashId = nextId('ntrash', ctx.nowIso);
-      ctx.notesTrash.set(trashId, { path: doc.path, content: doc.content, meta: beforeMeta, deletedAt: ctx.nowIso });
+      const trashEntry = { path: doc.path, content: doc.content, meta: beforeMeta, deletedAt: ctx.nowIso };
+      ctx.notesTrash.set(trashId, trashEntry);
       const deleted = await ctx.internals.notesFs.deleteNote(doc.path);
-      if (!deleted) return blocked('not_found', `未找到笔记「${path}」`);
+      if (!deleted) {
+        ctx.notesTrash.delete(trashId);
+        return blocked('not_found', `未找到笔记「${path}」`);
+      }
       ctx.internals.emitChange('notes', doc.path);
       const ops: UndoOperation[] = [
         { kind: 'note', path: doc.path, beforeContent: doc.content, afterContent: null, afterSha256: null },
+        { kind: 'noteTrash', trashId, before: null, after: trashEntry },
       ];
       if (beforeMeta) {
         ops.push({ kind: 'noteMeta', path: doc.path, before: beforeMeta, after: null });
@@ -2511,6 +2522,12 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
           beforeContent: existing?.content ?? null,
           afterContent: restored.content,
           afterSha256: restored.sha256,
+        },
+        {
+          kind: 'noteTrash',
+          trashId,
+          before: entry,
+          after: null,
         },
       ];
       if (entry.meta) {
@@ -3272,6 +3289,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const id = typeof args.memoryId === 'string' ? args.memoryId.trim() : '';
       const before = await ctx.internals.aiMemory.getMemoryItem(id, { includeDeleted: false });
       if (!before) return blocked('not_found', `未找到记忆 ${id}`);
+      if (before.privacyLevel !== 'standard') {
+        return blocked('privacy_restricted', '该记忆已设为仅本地或禁止 AI 访问，无法操作。');
+      }
       const nextTitle = typeof args.title === 'string' ? args.title.trim() : before.title;
       const nextContent = typeof args.content === 'string' ? args.content.trim() : before.content;
       if (!nextTitle || !nextContent) {

@@ -613,7 +613,7 @@ export interface SseParseState {
   lastToolCallIndex: number | null;
   nextFallbackToolCallIndex: number;
   suppressTextDelta: boolean;
-  inThinkTag: boolean;
+  activeHiddenCloseRegex: RegExp | null;
   pendingDeltaTail: string;
 }
 
@@ -626,7 +626,7 @@ const createInitialSseParseState = (): SseParseState => ({
   lastToolCallIndex: null,
   nextFallbackToolCallIndex: 0,
   suppressTextDelta: false,
-  inThinkTag: false,
+  activeHiddenCloseRegex: null,
   pendingDeltaTail: '',
 });
 
@@ -639,20 +639,38 @@ const INTERNAL_MARKUP_STREAM_PREFIXES: readonly string[] = [
   '<function_calls',
   '<antml:',
   '<invoke',
+  '</think',
+  '</ds_safety',
 ];
 
 const PERMANENT_MARKUP_STREAM_REGEX =
-  /<(?:tool_call\b|ds_safety\b|function_calls\b|antml:|invoke\b|[｜|]+(?:dsml|tool_call))/i;
+  /<(?:tool_call(?=\s|>)|function_calls(?=\s|>)|antml:|invoke(?=\s|>)|[｜|]+(?:dsml|tool_call))/i;
 
 const THINK_OPEN_STREAM_REGEX = /<think(?=\s|>)/i;
 const THINK_CLOSE_STREAM_REGEX = /<\/think\s*>/i;
+const DS_SAFETY_OPEN_STREAM_REGEX = /<ds_safety(?=\s|>)/i;
+const DS_SAFETY_CLOSE_STREAM_REGEX = /<\/ds_safety\s*>/i;
+const STRAY_HIDDEN_CLOSE_STREAM_REGEX = /<\/(?:think|ds_safety)\s*>/i;
 
 const normalizeStreamMarkupTail = (rawTailLower: string): string =>
   rawTailLower.replace(/｜/g, '|').replace(/^<\|+/, '<|');
 
+const couldBeHiddenClosePrefix = (rawTailLower: string, closeRegex: RegExp): boolean => {
+  const tagName = closeRegex === DS_SAFETY_CLOSE_STREAM_REGEX ? '</ds_safety' : '</think';
+  if (tagName.startsWith(rawTailLower)) {
+    return true;
+  }
+  return closeRegex === DS_SAFETY_CLOSE_STREAM_REGEX
+    ? /^<\/ds_safety\s*$/i.test(rawTailLower)
+    : /^<\/think\s*$/i.test(rawTailLower);
+};
+
 const couldBeOpeningMarkupPrefix = (rawTail: string): boolean => {
   const lower = rawTail.toLowerCase();
-  if (/^<think\b[^>]*$/i.test(lower)) {
+  if (/^<(?:think|ds_safety)(?:\s[^>]*|$)$/i.test(lower)) {
+    return true;
+  }
+  if (/^<\/(?:think|ds_safety)\s*$/i.test(lower)) {
     return true;
   }
   const normalized = normalizeStreamMarkupTail(lower);
@@ -675,10 +693,10 @@ const emitFilteredTextDelta = (
   }
 
   while (remaining.length > 0) {
-    if (state.inThinkTag) {
-      const closeMatch = THINK_CLOSE_STREAM_REGEX.exec(remaining);
+    if (state.activeHiddenCloseRegex !== null) {
+      const closeMatch = state.activeHiddenCloseRegex.exec(remaining);
       if (closeMatch) {
-        state.inThinkTag = false;
+        state.activeHiddenCloseRegex = null;
         remaining = remaining.slice(closeMatch.index + closeMatch[0].length);
         continue;
       }
@@ -686,7 +704,7 @@ const emitFilteredTextDelta = (
         const lastLt = remaining.lastIndexOf('<');
         if (lastLt >= 0) {
           const tailLower = remaining.slice(lastLt).toLowerCase();
-          if ('</think'.startsWith(tailLower) || /^<\/think\s*$/i.test(tailLower)) {
+          if (couldBeHiddenClosePrefix(tailLower, state.activeHiddenCloseRegex)) {
             state.pendingDeltaTail = remaining.slice(lastLt);
           }
         }
@@ -696,27 +714,42 @@ const emitFilteredTextDelta = (
 
     const permMatch = PERMANENT_MARKUP_STREAM_REGEX.exec(remaining);
     const thinkMatch = THINK_OPEN_STREAM_REGEX.exec(remaining);
+    const dsSafetyMatch = DS_SAFETY_OPEN_STREAM_REGEX.exec(remaining);
+    const strayCloseMatch = STRAY_HIDDEN_CLOSE_STREAM_REGEX.exec(remaining);
 
-    if (permMatch && (!thinkMatch || permMatch.index <= thinkMatch.index)) {
-      if (permMatch.index > 0) {
-        onTextDelta(remaining.slice(0, permMatch.index));
-      }
-      state.suppressTextDelta = true;
-      return;
-    }
+    type StreamTokenCandidate = {
+      kind: 'perm' | 'think' | 'ds_safety' | 'stray_close';
+      match: RegExpExecArray;
+    };
+    const candidates: StreamTokenCandidate[] = [];
+    if (permMatch) candidates.push({ kind: 'perm', match: permMatch });
+    if (thinkMatch) candidates.push({ kind: 'think', match: thinkMatch });
+    if (dsSafetyMatch) candidates.push({ kind: 'ds_safety', match: dsSafetyMatch });
+    if (strayCloseMatch) candidates.push({ kind: 'stray_close', match: strayCloseMatch });
+    candidates.sort((a, b) => a.match.index - b.match.index);
+    const earliest = candidates[0];
 
-    if (thinkMatch) {
-      if (thinkMatch.index > 0) {
-        onTextDelta(remaining.slice(0, thinkMatch.index));
+    if (earliest) {
+      if (earliest.match.index > 0) {
+        onTextDelta(remaining.slice(0, earliest.match.index));
       }
-      const gt = remaining.indexOf('>', thinkMatch.index + thinkMatch[0].length);
+      if (earliest.kind === 'perm') {
+        state.suppressTextDelta = true;
+        return;
+      }
+      if (earliest.kind === 'stray_close') {
+        remaining = remaining.slice(earliest.match.index + earliest.match[0].length);
+        continue;
+      }
+      const gt = remaining.indexOf('>', earliest.match.index + earliest.match[0].length);
       if (gt === -1) {
         if (!flushAll) {
-          state.pendingDeltaTail = remaining.slice(thinkMatch.index);
+          state.pendingDeltaTail = remaining.slice(earliest.match.index);
         }
         return;
       }
-      state.inThinkTag = true;
+      state.activeHiddenCloseRegex =
+        earliest.kind === 'ds_safety' ? DS_SAFETY_CLOSE_STREAM_REGEX : THINK_CLOSE_STREAM_REGEX;
       remaining = remaining.slice(gt + 1);
       continue;
     }
@@ -1139,12 +1172,18 @@ const parseNonStreamingCompletionJson = (
         : 0,
   };
   const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
-  if (choices.length === 0 && isPlainRecord(parsed.error)) {
-    const errMsg =
-      typeof parsed.error.message === 'string' && parsed.error.message.trim()
-        ? parsed.error.message.trim()
-        : '模型服务返回了错误对象';
-    throw new Error(errMsg);
+  if (choices.length === 0) {
+    if (isPlainRecord(parsed.error)) {
+      const errMsg =
+        typeof parsed.error.message === 'string' && parsed.error.message.trim()
+          ? parsed.error.message.trim()
+          : '模型服务返回了错误对象';
+      throw new Error(errMsg);
+    }
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      throw new Error(parsed.error.trim());
+    }
+    throw new Error('模型未返回任何候选回复（choices 为空）');
   }
   const firstChoice = isPlainRecord(choices[0]) ? choices[0] : {};
   const message = isPlainRecord(firstChoice.message) ? firstChoice.message : {};

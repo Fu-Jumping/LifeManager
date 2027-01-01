@@ -75,6 +75,73 @@ const pickPublicSettings = (snapshot: DBData): Record<string, unknown> => {
   };
 };
 
+const QUERYABLE_RECORD_COLLECTIONS = [
+  'tasks',
+  'taskOccurrences',
+  'habits',
+  'habitRecords',
+  'focusLogs',
+  'progressRecords',
+  'countdowns',
+  'dailyStats',
+  'courses',
+  'courseExceptions',
+  'semesters',
+  'weeklyReviews',
+  'sleepRecords',
+  'dietRecords',
+  'dietFavorites',
+  'waterRecords',
+  'reflectionLetters',
+] as const;
+
+const QUERYABLE_RECORD_COLLECTION_SET: ReadonlySet<string> = new Set(QUERYABLE_RECORD_COLLECTIONS);
+
+const objectMentionsRestrictedPrivacy = (value: unknown, seen = new WeakSet<object>(), depth = 0): boolean => {
+  if (depth > 10 || !value || typeof value !== 'object') {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.some((item) => objectMentionsRestrictedPrivacy(item, seen, depth + 1));
+  }
+  const rec = value as Record<string, unknown>;
+  for (const key of ['privacyLevel', 'privacy_level']) {
+    const val = rec[key];
+    if (typeof val === 'string' && val !== 'standard') {
+      return true;
+    }
+  }
+  return Object.values(rec).some((child) => objectMentionsRestrictedPrivacy(child, seen, depth + 1));
+};
+
+const jsonMentionsRestrictedPrivacy = (raw: string | null | undefined): boolean => {
+  if (!raw || typeof raw !== 'string') {
+    return false;
+  }
+  if (raw.includes('"local_only"') || raw.includes('"excluded_from_ai"')) {
+    return true;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return objectMentionsRestrictedPrivacy(parsed);
+  } catch {
+    return false;
+  }
+};
+
+const auditRowContainsSensitiveCredential = (row: {
+  beforeJson?: string | null;
+  afterJson?: string | null;
+  reason?: string | null;
+}): boolean =>
+  containsSensitiveCredential(row.beforeJson ?? '').matched
+  || containsSensitiveCredential(row.afterJson ?? '').matched
+  || containsSensitiveCredential(row.reason ?? '').matched;
+
 const filterByKeyword = (value: unknown, needle: string): boolean => {
   try {
     return JSON.stringify(value).toLowerCase().includes(needle);
@@ -141,7 +208,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         type: 'object',
         required: ['collection'],
         properties: {
-          collection: { type: 'string' },
+          collection: { type: 'string', enum: [...QUERYABLE_RECORD_COLLECTIONS] },
           startDate: { type: 'string' },
           endDate: { type: 'string' },
           limit: { type: 'number' },
@@ -151,8 +218,26 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'read',
     readOnly: true,
+    validateArgs: (args) => {
+      const collection = typeof args.collection === 'string' ? args.collection.trim() : '';
+      if (!QUERYABLE_RECORD_COLLECTION_SET.has(collection)) {
+        return {
+          ok: false,
+          error: `集合「${collection}」不允许查询，仅支持业务记录集合。`,
+        };
+      }
+      return { ok: true, normalized: { ...args, collection } };
+    },
     execute: async (args, ctx) => {
       const collection = typeof args.collection === 'string' ? args.collection.trim() : '';
+      if (!QUERYABLE_RECORD_COLLECTION_SET.has(collection)) {
+        return {
+          kind: 'blocked',
+          code: 'invalid_collection',
+          message: `集合「${collection}」不允许查询。`,
+          recoverable: true,
+        };
+      }
       const snap = await ctx.internals.collections.getSnapshot();
       const rawList = (snap as unknown as Record<string, unknown>)[collection];
       if (!Array.isArray(rawList)) {
@@ -543,6 +628,13 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'read',
     readOnly: true,
+    validateArgs: (args) => {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        return { ok: false, error: '搜索关键词 query 不能为空。' };
+      }
+      return { ok: true, normalized: { ...args, query } };
+    },
     execute: async (args, ctx) => {
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (ctx.settings.ai?.outboundPolicy === 'local-only') {
@@ -833,11 +925,56 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     riskTier: 'read',
     readOnly: true,
     execute: async (args, ctx) => {
-      const logs = await ctx.internals.aiMemory.listAuditLogs(
-        typeof args.targetTable === 'string' ? args.targetTable : undefined,
-        typeof args.targetId === 'string' ? args.targetId : undefined,
-        typeof args.limit === 'number' ? args.limit : 30,
-      );
+      const rawLimit = typeof args.limit === 'number' && Number.isFinite(args.limit)
+        ? Math.floor(args.limit)
+        : 30;
+      const limit = Math.max(1, Math.min(500, rawLimit));
+      const fetchLimit = Math.min(500, limit * 4);
+      const [rawLogs, profileFields, memoryItems] = await Promise.all([
+        ctx.internals.aiMemory.listAuditLogs(
+          typeof args.targetTable === 'string' ? args.targetTable : undefined,
+          typeof args.targetId === 'string' ? args.targetId : undefined,
+          fetchLimit,
+        ),
+        ctx.internals.aiMemory.listProfileFields(),
+        ctx.internals.aiMemory.listMemoryItems({
+          includeArchived: true,
+          includeInvalidated: true,
+          includeDeleted: true,
+          includeExcluded: true,
+          limit: 1000,
+        }),
+      ]);
+      const redactedTargetKeys = new Set<string>();
+      for (const field of profileFields) {
+        if (field.privacyLevel !== 'standard') {
+          redactedTargetKeys.add(`user_profile_fields:${field.fieldKey}`);
+        }
+      }
+      for (const item of memoryItems) {
+        if (item.privacyLevel !== 'standard') {
+          redactedTargetKeys.add(`memory_items:${item.id}`);
+        }
+      }
+      for (const row of rawLogs) {
+        const key = `${row.targetTable}:${row.targetId}`;
+        if (
+          row.action === 'hard_forget'
+          || row.action === 'hard_delete'
+          || jsonMentionsRestrictedPrivacy(row.beforeJson)
+          || jsonMentionsRestrictedPrivacy(row.afterJson)
+          || auditRowContainsSensitiveCredential(row)
+        ) {
+          redactedTargetKeys.add(key);
+        }
+      }
+      const logs = rawLogs
+        .filter(
+          (row) =>
+            !redactedTargetKeys.has(`${row.targetTable}:${row.targetId}`)
+            && !auditRowContainsSensitiveCredential(row),
+        )
+        .slice(0, limit);
       return {
         kind: 'ok',
         data: { count: logs.length, logs },
@@ -875,20 +1012,29 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           includeDeleted: false,
         }),
         ctx.internals.collections.listCollection('aiChatSessions', {
-          includeDeleted: false,
+          includeDeleted: true,
         }),
       ]);
+      const excludedSessionIds = new Set<string>();
       const clearedAtBySession = new Map<string, string>();
       for (const session of sessions) {
+        if (!isPlainRecord(session) || typeof session.id !== 'string') {
+          continue;
+        }
         if (
-          isPlainRecord(session)
-          && typeof session.id === 'string'
-          && typeof session.contextClearedAt === 'string'
-          && session.contextClearedAt.length > 0
+          Boolean(session.deletedAt)
+          || Boolean(session.archivedAt)
+          || (session as { incognito?: boolean }).incognito === true
         ) {
+          excludedSessionIds.add(session.id);
+          continue;
+        }
+        if (typeof session.contextClearedAt === 'string' && session.contextClearedAt.length > 0) {
           clearedAtBySession.set(session.id, session.contextClearedAt);
         }
       }
+      const isExcludedSession = (sessionId: string): boolean =>
+        excludedSessionIds.has(sessionId) || sessionId.startsWith('incognito:');
       const isClearedBySession = (sessionId: string, createdAt: string): boolean => {
         const clearedAt = clearedAtBySession.get(sessionId);
         if (!clearedAt) return false;
@@ -903,6 +1049,8 @@ export const createReadTools = (): MobileRegisteredTool[] => [
       const seenKeys = new Set<string>();
       for (const msg of persisted) {
         if (!isPlainRecord(msg) || msg.clearedAt || msg.contextExcluded === true) continue;
+        if (isExcludedSession(msg.sessionId)) continue;
+        if (msg.status !== undefined && msg.status !== null && msg.status !== 'complete') continue;
         if (isClearedBySession(msg.sessionId, msg.createdAt)) continue;
         const parts: string[] = [];
         const seenParts = new Set<string>();
@@ -931,7 +1079,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           }
         }
         const textContent = parts.join('\n');
-        if (!textContent) continue;
+        if (!textContent || containsSensitiveCredential(textContent).matched) continue;
         const key = `${msg.sessionId}::${msg.role}::${textContent}::${msg.createdAt}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
@@ -944,7 +1092,9 @@ export const createReadTools = (): MobileRegisteredTool[] => [
       }
       for (const msg of ctx.chatHistory) {
         if (!isPlainRecord(msg)) continue;
+        if (isExcludedSession(msg.sessionId)) continue;
         if (isClearedBySession(msg.sessionId, msg.createdAt)) continue;
+        if (containsSensitiveCredential(msg.content).matched) continue;
         const key = `${msg.sessionId}::${msg.role}::${msg.content}::${msg.createdAt}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);

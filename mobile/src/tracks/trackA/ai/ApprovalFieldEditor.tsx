@@ -85,7 +85,7 @@ function validateField(
     return null;
   }
   const trimmed = rawValue.trim();
-  if (REQUIRED_NON_EMPTY_FIELDS.has(spec.field) && !trimmed) {
+  if (REQUIRED_NON_EMPTY_FIELDS.has(spec.field) && !spec.allowNull && !trimmed) {
     return `${spec.label}不能为空`;
   }
   if (spec.valueType === 'number' && trimmed) {
@@ -243,6 +243,8 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
           } else if (spec.allowNull) {
             editedMap[spec.field] = null;
           }
+        } else if (spec.allowNull && !rawValue.trim()) {
+          editedMap[spec.field] = null;
         } else {
           editedMap[spec.field] = rawValue;
         }
@@ -296,6 +298,8 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
               testID={`approval-toggle-${action.toolCallId}`}
               accessibilityRole="checkbox"
               accessibilityLabel={action.label}
+              accessibilityState={{ checked: selected, disabled: submitting }}
+              disabled={submitting}
               onPress={() => toggleActionSelected(action.toolCallId)}
               style={({ pressed }) => [
                 styles.selectRow,
@@ -303,7 +307,7 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
                   borderColor: selected ? tokens.text : tokens.lineStrong,
                   backgroundColor: selected ? tokens.surfaceSubtle : tokens.surface,
                   borderRadius: tokens.radiusMd,
-                  opacity: pressed ? 0.84 : 1,
+                  opacity: submitting ? 0.56 : pressed ? 0.84 : 1,
                 },
               ]}
             >

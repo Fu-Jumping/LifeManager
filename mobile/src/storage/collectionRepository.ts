@@ -25,6 +25,7 @@ const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
 
 const RECENCY_FIELDS = [
   'updatedAt',
+  'deletedAt',
   'executedAt',
   'generatedAt',
   'lastUsedAt',
@@ -78,7 +79,7 @@ export interface CollectionRepository {
   getSettings: () => Promise<AppSettings>;
   updateSettings: (patch: AppSettingsPatch) => Promise<AppSettings>;
   getSnapshot: () => Promise<DBData>;
-  replaceAllFromSnapshot: (snapshot: DBData) => Promise<void>;
+  replaceAllFromSnapshot: (snapshot: DBData, tx?: MobileSqlDriver) => Promise<void>;
 }
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -118,17 +119,8 @@ const extractColumnValue = (record: unknown, fieldPath: string | undefined): str
 };
 
 const extractUpdatedAtColumn = (record: unknown): string | null => {
-  if (!isPlainObject(record)) return null;
-  for (const field of RECENCY_FIELDS) {
-    const val = record[field];
-    if (typeof val === 'string' && val.trim().length > 0) {
-      return normalizeUtcIso(val);
-    }
-    if (typeof val === 'number' && Number.isFinite(val)) {
-      return new Date(val).toISOString();
-    }
-  }
-  return null;
+  const maxMs = extractRecordTimestampMs(record);
+  return maxMs !== null ? new Date(maxMs).toISOString() : null;
 };
 
 const extractDeletedAtColumn = (record: unknown): string | null => {
@@ -154,16 +146,23 @@ const normalizeNumericEntityId = (collection: ArrayCollection, record: unknown):
 
 const extractRecordTimestampMs = (record: unknown): number | null => {
   if (!isPlainObject(record)) return null;
+  let maxMs: number | null = null;
   for (const field of RECENCY_FIELDS) {
     const raw = record[field];
+    let parsedMs: number | null = null;
     if (typeof raw === 'string' && raw.trim().length > 0) {
-      const parsed = Date.parse(raw);
-      if (Number.isFinite(parsed)) return parsed;
+      const parsed = Date.parse(raw.trim());
+      if (Number.isFinite(parsed)) {
+        parsedMs = parsed;
+      }
     } else if (typeof raw === 'number' && Number.isFinite(raw)) {
-      return raw;
+      parsedMs = raw;
+    }
+    if (parsedMs !== null && (maxMs === null || parsedMs > maxMs)) {
+      maxMs = parsedMs;
     }
   }
-  return null;
+  return maxMs;
 };
 
 const deduplicateRecords = (
@@ -472,7 +471,15 @@ export function createCollectionRepository(
         : await driver.getAllAsync<PayloadRow>(
             `SELECT payload FROM "${collection}" ORDER BY updated_at ASC, seq ASC`,
           );
-      return rows.map((row) => JSON.parse(row.payload) as ArrayCollectionItem<K>);
+      const items: Array<ArrayCollectionItem<K>> = [];
+      for (const row of rows) {
+        try {
+          items.push(JSON.parse(row.payload) as ArrayCollectionItem<K>);
+        } catch {
+          // 跳过单行损坏数据，避免增量同步读取中断。
+        }
+      }
+      return items;
     },
 
     async upsertJournal(date, patch) {
@@ -519,9 +526,19 @@ export function createCollectionRepository(
         : await driver.getAllAsync<JournalSqlRow>(
             'SELECT date, payload FROM "journals" ORDER BY date ASC',
           );
-      return rows
-        .filter((row) => !DANGEROUS_OBJECT_KEYS.has(row.date))
-        .map((row) => JSON.parse(row.payload) as DailyJournal);
+      const journals: DailyJournal[] = [];
+      for (const row of rows) {
+        if (DANGEROUS_OBJECT_KEYS.has(row.date)) continue;
+        try {
+          const parsed = JSON.parse(row.payload) as unknown;
+          if (isPlainObject(parsed)) {
+            journals.push(parsed as unknown as DailyJournal);
+          }
+        } catch {
+          // 跳过损坏的单行日记，避免增量同步读取中断。
+        }
+      }
+      return journals;
     },
 
     getSettings: () => getSettings(driver),
@@ -552,20 +569,20 @@ export function createCollectionRepository(
       });
     },
 
-    async replaceAllFromSnapshot(snapshot: DBData): Promise<void> {
-      await driver.withTransactionAsync(async (tx) => {
+    async replaceAllFromSnapshot(snapshot: DBData, tx?: MobileSqlDriver): Promise<void> {
+      const execute = async (db: MobileSqlDriver): Promise<void> => {
         const rawSnapshot = snapshot as unknown as Record<string, unknown>;
         for (const collection of ARRAY_COLLECTIONS) {
-          await tx.runAsync(`DELETE FROM "${collection}"`);
+          await db.runAsync(`DELETE FROM "${collection}"`);
           const records = Array.isArray(rawSnapshot[collection])
             ? deduplicateRecords(collection, rawSnapshot[collection] as unknown[])
             : [];
           for (const record of records) {
-            await upsertSingleRaw(collection, record, tx);
+            await upsertSingleRaw(collection, record, db);
           }
         }
 
-        await tx.runAsync('DELETE FROM "journals"');
+        await db.runAsync('DELETE FROM "journals"');
         const journals = snapshot.journals ?? {};
         const fallbackNow = normalizeUtcIso(getNowIso());
         for (const [date, journal] of Object.entries(journals)) {
@@ -574,7 +591,7 @@ export function createCollectionRepository(
             isPlainObject(journal) && typeof journal.updatedAt === 'string'
               ? (normalizeUtcIso(journal.updatedAt) ?? fallbackNow)
               : fallbackNow;
-          await tx.runAsync(
+          await db.runAsync(
             'INSERT OR REPLACE INTO "journals" (date, updated_at, payload) VALUES (?, ?, ?)',
             [date, updatedAt, JSON.stringify(journal)],
           );
@@ -582,11 +599,17 @@ export function createCollectionRepository(
 
         if (snapshot.settings) {
           const normalized = normalizeSettings(snapshot.settings).settings;
-          await writeSettingsRows(normalized, tx);
+          await writeSettingsRows(normalized, db);
         } else {
-          await tx.runAsync('DELETE FROM "settings_kv"');
+          await db.runAsync('DELETE FROM "settings_kv"');
         }
-      });
+      };
+
+      if (tx) {
+        await execute(tx);
+        return;
+      }
+      await driver.withTransactionAsync(execute);
     },
   };
 }

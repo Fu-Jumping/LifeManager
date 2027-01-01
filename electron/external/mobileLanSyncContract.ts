@@ -116,7 +116,7 @@ export interface LanSyncSettingsPayload {
   diet?: Partial<AppSettings['diet']>;
   dailySummary?: {
     sections?: Partial<AppSettings['dailySummary']['sections']>;
-    journalTemplates?: AppSettings['dailySummary']['journalTemplates'];
+    journalTemplates?: Partial<AppSettings['dailySummary']['journalTemplates']>;
   };
   interface?: Partial<Pick<AppSettings['interface'], 'themeAccent' | 'colorModePref'>>;
   ai?: Partial<Pick<AppSettings['ai'], 'allowWellnessWrites' | 'replyLength'>>;
@@ -183,10 +183,17 @@ export interface MobileLanSyncDeltaResponse {
   pulledCount: number;
 }
 
+export interface LanSyncDeletedNoteEntry {
+  path: string;
+  prevSha256?: string;
+}
+
 export interface MobileLanSyncNotesRequest {
   clientManifest: LanSyncNoteManifestEntry[];
   pushFiles: LanSyncNoteFilePayload[];
   noteMeta?: Record<string, LanSyncNoteMetaEntry>;
+  noteMetaRemovedTags?: Record<string, string[]>;
+  deletedFiles?: LanSyncDeletedNoteEntry[];
 }
 
 export interface MobileLanSyncNotesResponse {
@@ -194,6 +201,7 @@ export interface MobileLanSyncNotesResponse {
   pullFiles: LanSyncNoteFilePayload[];
   mergedMeta: Record<string, LanSyncNoteMetaEntry>;
   notesSynced: number;
+  serverPaths?: string[];
 }
 
 const PAIRING_CODE_PATTERN = /^\d{6}$/;

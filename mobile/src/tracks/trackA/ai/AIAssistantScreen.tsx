@@ -220,6 +220,9 @@ export const AIAssistantScreen: React.FC = () => {
   const requestSeqRef = useRef(0);
   const activeSessionIdRef = useRef('demo-session-1');
   const undoingTokensRef = useRef<Set<string>>(new Set());
+  const runningRef = useRef(false);
+  const submittingRunRef = useRef(false);
+  const creatingSessionRef = useRef(false);
 
   const [activeSessionId, setActiveSessionId] = useState('demo-session-1');
   const [selectedMode, setSelectedMode] = useState<QuickModeId>('record_breakdown');
@@ -227,6 +230,7 @@ export const AIAssistantScreen: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [runningSessionId, setRunningSessionId] = useState<string | null>(null);
   const [submittingRunId, setSubmittingRunId] = useState<string | null>(null);
+  const [creatingSession, setCreatingSession] = useState(false);
   const [streamText, setStreamText] = useState('');
   const [statusNotice, setStatusNotice] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
 
@@ -302,6 +306,9 @@ export const AIAssistantScreen: React.FC = () => {
         setExpandedTraceIds({});
         undoingTokensRef.current.clear();
         setUndoingTokens({});
+        setEnergyBudget(null);
+        setCorrelationReport(null);
+        setStatusNotice(null);
       }
       void loadAuxState(activeSessionIdRef.current);
     });
@@ -327,6 +334,11 @@ export const AIAssistantScreen: React.FC = () => {
     );
     return mergeUniqueMessages(persisted, extras);
   }, [activeSessionId, data?.aiChatMessages, localFallbackMessages]);
+
+  const visiblePendingRuns = useMemo(
+    () => pendingRuns.filter((run) => run.sessionId === activeSessionId),
+    [pendingRuns, activeSessionId],
+  );
 
   const showDemoBanner = !secretStatus?.hasKey || demoOverride;
 
@@ -381,14 +393,15 @@ export const AIAssistantScreen: React.FC = () => {
     [adapter],
   );
 
-  const executeTurn = async (prompt: string, forceDemo: boolean) => {
+  const executeTurn = async (prompt: string, forceDemo: boolean, fromComposer: boolean) => {
     const trimmed = prompt.trim();
-    if (!trimmed || running) {
+    if (!trimmed || runningRef.current) {
       return;
     }
 
     const incognito = false;
     const targetSessionId = activeSessionId;
+    runningRef.current = true;
     setRunning(true);
     setRunningSessionId(targetSessionId);
     setStreamText('');
@@ -455,8 +468,8 @@ export const AIAssistantScreen: React.FC = () => {
         },
       );
       await recordRunResult(result, { incognito });
-      if (isMountedRef.current && result.ok) {
-        setComposerText('');
+      if (isMountedRef.current && result.ok && fromComposer) {
+        setComposerText((prev) => (prev === prompt ? '' : prev));
       }
       await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
@@ -464,6 +477,7 @@ export const AIAssistantScreen: React.FC = () => {
         setStatusNotice({ tone: 'warn', text: '助手回复失败，请检查网络或密钥设置后重试' });
       }
     } finally {
+      runningRef.current = false;
       if (isMountedRef.current) {
         setRunning(false);
         setRunningSessionId(null);
@@ -505,9 +519,10 @@ export const AIAssistantScreen: React.FC = () => {
     approvedToolCallIds: string[];
     modifiedArgsByToolCallId: Record<string, Record<string, unknown>>;
   }) => {
-    if (submittingRunId !== null) {
+    if (submittingRunRef.current) {
       return;
     }
+    submittingRunRef.current = true;
     setSubmittingRunId(input.runId);
     setStatusNotice(null);
     try {
@@ -526,6 +541,7 @@ export const AIAssistantScreen: React.FC = () => {
         setStatusNotice({ tone: 'warn', text: '执行确认操作失败，请稍后重试' });
       }
     } finally {
+      submittingRunRef.current = false;
       if (isMountedRef.current) {
         setSubmittingRunId(null);
       }
@@ -533,9 +549,10 @@ export const AIAssistantScreen: React.FC = () => {
   };
 
   const handleRejectPending = async (runId: string, reason?: string) => {
-    if (submittingRunId !== null) {
+    if (submittingRunRef.current) {
       return;
     }
+    submittingRunRef.current = true;
     setSubmittingRunId(runId);
     try {
       const res = await adapter.ai.rejectPending(runId, reason);
@@ -548,6 +565,7 @@ export const AIAssistantScreen: React.FC = () => {
         setStatusNotice({ tone: 'warn', text: '取消待确认操作失败，请稍后重试' });
       }
     } finally {
+      submittingRunRef.current = false;
       if (isMountedRef.current) {
         setSubmittingRunId(null);
       }
@@ -613,12 +631,18 @@ export const AIAssistantScreen: React.FC = () => {
   const switchSession = (nextSessionId: string) => {
     activeSessionIdRef.current = nextSessionId;
     setActiveSessionId(nextSessionId);
+    setPendingRuns([]);
     setCrisisReply(null);
     setStatusNotice(null);
     setSessionModalVisible(false);
   };
 
   const handleCreateSession = async () => {
+    if (creatingSessionRef.current) {
+      return;
+    }
+    creatingSessionRef.current = true;
+    setCreatingSession(true);
     try {
       const newSession = buildNewSession(sessions.length + 1, adapter.anchorDate);
       await adapter.db.upsertEntity('aiChatSessions', newSession);
@@ -630,6 +654,11 @@ export const AIAssistantScreen: React.FC = () => {
     } catch {
       if (isMountedRef.current) {
         setStatusNotice({ tone: 'warn', text: '新建会话失败，请稍后重试' });
+      }
+    } finally {
+      creatingSessionRef.current = false;
+      if (isMountedRef.current) {
+        setCreatingSession(false);
       }
     }
   };
@@ -644,7 +673,7 @@ export const AIAssistantScreen: React.FC = () => {
   const activeSessionTitle =
     sessions.find((session) => session.id === activeSessionId)?.title ?? '今日对话';
 
-  const composerIsPrimary = pendingRuns.length === 0 && composerText.trim().length > 0;
+  const composerIsPrimary = visiblePendingRuns.length === 0 && composerText.trim().length > 0;
 
   return (
     <PaperSurface testID="track-a-ai-screen">
@@ -693,7 +722,7 @@ export const AIAssistantScreen: React.FC = () => {
                   icon="sparkle"
                   variant="secondary"
                   disabled={running}
-                  onPress={() => void executeTurn('今晚八点复习分布式系统一小时', true)}
+                  onPress={() => void executeTurn('今晚八点复习分布式系统一小时', true, false)}
                   testID="ai-demo-turn-btn"
                 />
               </View>
@@ -907,7 +936,9 @@ export const AIAssistantScreen: React.FC = () => {
                           color={tokens.textSecondary}
                         />
                         <Text style={[styles.metaLine, { color: tokens.textSecondary }]}>
-                          过程记录（{meta?.toolTrace.length ?? 0} 步）
+                          {(meta?.toolTrace.length ?? 0) > 0
+                            ? `过程记录（${meta?.toolTrace.length} 步）`
+                            : '思考过程'}
                         </Text>
                       </Pressable>
 
@@ -985,7 +1016,7 @@ export const AIAssistantScreen: React.FC = () => {
             })}
           </View>
 
-          {pendingRuns.map((pendingRun, index) => (
+          {visiblePendingRuns.map((pendingRun, index) => (
             <ApprovalFieldEditor
               key={pendingRun.runId}
               pendingRun={pendingRun}
@@ -1041,7 +1072,7 @@ export const AIAssistantScreen: React.FC = () => {
             icon="send"
             variant={composerIsPrimary ? 'primary' : 'secondary'}
             disabled={running || !composerText.trim()}
-            onPress={() => void executeTurn(composerText, false)}
+            onPress={() => void executeTurn(composerText, false, true)}
             testID="ai-send-btn"
           />
         </View>
@@ -1106,6 +1137,7 @@ export const AIAssistantScreen: React.FC = () => {
               label="新建会话"
               icon="plus"
               variant="secondary"
+              disabled={creatingSession}
               onPress={() => void handleCreateSession()}
               testID="ai-new-session-btn"
             />

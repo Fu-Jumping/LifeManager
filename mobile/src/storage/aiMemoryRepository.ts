@@ -302,7 +302,7 @@ export interface AiMemoryRepository {
   exportAiV2Snapshot: () => Promise<AiV2SyncSnapshot>;
   importOrMergeAiV2Snapshot: (
     snapshot: AiV2SyncSnapshot,
-    options?: { nowIso?: string },
+    options?: { nowIso?: string; tx?: MobileSqlDriver },
   ) => Promise<AiV2MergeResult>;
   clearAllAiV2Data: () => Promise<void>;
 }
@@ -1426,7 +1426,7 @@ export function createAiMemoryRepository(
 
     async importOrMergeAiV2Snapshot(snapshot, mergeOptions) {
       const nowIso = normalizeUtcIso(mergeOptions?.nowIso, getNowIso());
-      return driver.withTransactionAsync(async (tx): Promise<AiV2MergeResult> => {
+      const execute = async (tx: MobileSqlDriver): Promise<AiV2MergeResult> => {
         let profileFieldsMerged = 0;
         const skippedLockedProfileFields: string[] = [];
         let proposalsMerged = 0;
@@ -1559,7 +1559,11 @@ export function createAiMemoryRepository(
             !existingRow ||
             incomingRecency > existingRecency ||
             (incomingRecency === existingRecency &&
-              (deletedAt !== null || existingRow.deleted_at === null));
+              ((deletedAt !== null && existingRow.deleted_at === null) ||
+                (deletedAt === null &&
+                  existingRow.deleted_at === null &&
+                  invalidAt !== null &&
+                  existingRow.invalid_at === null)));
 
           if (shouldWrite) {
             await tx.runAsync(
@@ -1664,8 +1668,15 @@ export function createAiMemoryRepository(
           const updatedAt = normalizeUtcIso(run.updatedAt, createdAt);
           const expiresAt = normalizeUtcIso(run.expiresAt, nowIso);
           const existing = await getPendingRun(run.runId, tx);
-          if (existing && parseTimestampMs(updatedAt) < parseTimestampMs(existing.updatedAt)) {
-            continue;
+          if (existing) {
+            if (existing.status !== 'awaiting_approval' && run.status === 'awaiting_approval') {
+              continue;
+            }
+            const existingMs = parseTimestampMs(existing.updatedAt);
+            const incomingMs = parseTimestampMs(updatedAt);
+            if (incomingMs < existingMs || (incomingMs === existingMs && existing.status === run.status)) {
+              continue;
+            }
           }
           await tx.runAsync(
             `INSERT OR REPLACE INTO "agent_pending_runs" (
@@ -1725,7 +1736,11 @@ export function createAiMemoryRepository(
           pendingRunsMerged,
           auditLogsAdded,
         };
-      });
+      };
+      if (mergeOptions?.tx) {
+        return execute(mergeOptions.tx);
+      }
+      return driver.withTransactionAsync(execute);
     },
 
     async clearAllAiV2Data() {

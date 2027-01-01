@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
@@ -85,6 +86,9 @@ function createMemoryNotesStore(
     },
     writeFile(relativePosixPath, content, updatedAt) {
       files.set(relativePosixPath, { content, updatedAt });
+    },
+    deleteFile(relativePosixPath) {
+      files.delete(relativePosixPath);
     },
     readMeta() {
       return meta;
@@ -1054,5 +1058,423 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       ok: false,
       error: 'REQUEST_TIMEOUT',
     });
+  });
+
+  it('R3-Y02/R3-Y03/R3-Y04/R3-S04/R3-S05: 覆盖模板浅合并、笔记删除编辑优先/标签删除/serverPaths、AI v2 单调性', async () => {
+    let db = createEmptyDbSnapshot();
+    db.settings.dailySummary.journalTemplates = {
+      version: 2,
+      customTemplates: [
+        {
+          id: 'tpl-desk-1',
+          name: '桌面模板',
+          content: '## 复盘\n',
+          isPreset: false,
+          updatedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+      ],
+      defaultTemplateId: 'tpl-desk-1',
+      autoApplyOnNewDay: true,
+    };
+
+    const sameTs = '2027-01-01T10:00:00.000+08:00';
+    let aiV2: LanSyncAiV2Payload = {
+      userProfileFields: [],
+      profileRevisionProposals: [],
+      memoryItems: [
+        {
+          id: 'mem-inv',
+          memoryType: 'semantic',
+          domain: 'study',
+          title: 'inv',
+          content: 'inv',
+          segmentedText: 'inv',
+          tags: [],
+          validFrom: ANCHOR_DATE,
+          validTo: null,
+          createdAt: sameTs,
+          invalidAt: null,
+          supersededBy: null,
+          status: 'active',
+          importance: 5,
+          confidence: 0.8,
+          evidenceCount: 1,
+          lastAccessedAt: null,
+          lastConfirmedAt: sameTs,
+          pinned: false,
+          authority: 'ai_inferred',
+          privacyLevel: 'standard',
+          deletedAt: null,
+          provenance: [],
+        },
+      ],
+      memoryProvenance: [],
+      memoryAuditLog: [],
+      agentPendingRuns: [
+        {
+          runId: 'run-done',
+          sessionId: 's1',
+          assistantMessageId: 'm1',
+          stateJson: '{}',
+          expectedVersions: [],
+          idempotencyKey: null,
+          status: 'rejected',
+          expiresAt: sameTs,
+          createdAt: sameTs,
+          updatedAt: sameTs,
+        },
+      ],
+    };
+
+    const notesStore = createMemoryNotesStore(
+      {
+        'b-keep.md': { content: '# 桌面已改', updatedAt: '2027-01-01T10:00:00.000+08:00' },
+        'a-delete.md': { content: '# 待删', updatedAt: '2027-01-01T08:00:00.000+08:00' },
+      },
+      {
+        'b-keep.md': { tags: ['保留', '待移除'], starred: true },
+        'a-delete.md': { tags: ['旧'], starred: true },
+      },
+    );
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r3-parity',
+      deviceName: 'R3 测试主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = next;
+      },
+      getAiV2Snapshot: () => aiV2,
+      applyAiV2Snapshot: (next) => {
+        aiV2 = next;
+      },
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '223344' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r3',
+          mobileDeviceName: '青竹手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    // 畸形 aiV2 返回 400 INVALID_AI_V2_PAYLOAD 而非 500
+    const badAiRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ clientChanges: { aiV2: { memoryItems: 'not-an-array' } } }),
+    });
+    expect(badAiRes.status).toBe(400);
+    expect(await badAiRes.json()).toMatchObject({ error: 'INVALID_AI_V2_PAYLOAD' });
+
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        clientChanges: {
+          settings: {
+            dailySummary: { journalTemplates: { autoApplyOnNewDay: false } },
+          },
+          aiV2: {
+            memoryItems: [
+              {
+                ...aiV2.memoryItems![0],
+                status: 'invalidated',
+                invalidAt: sameTs,
+              },
+            ],
+            agentPendingRuns: [
+              {
+                ...aiV2.agentPendingRuns![0],
+                status: 'awaiting_approval',
+                updatedAt: '2027-01-01T11:00:00.000+08:00',
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    expect(db.settings.dailySummary.journalTemplates?.autoApplyOnNewDay).toBe(false);
+    expect(db.settings.dailySummary.journalTemplates?.customTemplates.map((t) => t.id)).toEqual(['tpl-desk-1']);
+    expect(aiV2.memoryItems?.[0]?.status).toBe('invalidated');
+    expect(aiV2.agentPendingRuns?.[0]?.status).toBe('rejected');
+
+    // deletedFiles / noteMetaRemovedTags 校验拦截
+    for (const badBody of [
+      JSON.stringify({ clientManifest: [], pushFiles: [], deletedFiles: 'bad' }),
+      JSON.stringify({ clientManifest: [], pushFiles: [], deletedFiles: [{ path: '../evil.md' }] }),
+      JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+        deletedFiles: [{ path: 'A.md' }, { path: 'a.md' }],
+      }),
+      '{"clientManifest":[],"pushFiles":[],"noteMetaRemovedTags":{"__proto__":["x"]}}',
+      JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+        noteMetaRemovedTags: { 'a.md': ['ok', 123] },
+      }),
+    ]) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+        body: badBody,
+      });
+      expect(badRes.status).toBe(400);
+    }
+
+    // 正常编辑优先于删除 + 标签移除 + serverPaths 返回
+    const notesRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+        deletedFiles: [
+          { path: 'a-delete.md', prevSha256: sha256('# 待删') },
+          { path: 'b-keep.md', prevSha256: sha256('# 桌面旧版') },
+        ],
+        noteMeta: { 'b-keep.md': { tags: ['新增'], starred: false } },
+        noteMetaRemovedTags: { 'b-keep.md': ['待移除'] },
+      }),
+    });
+    expect(notesRes.status).toBe(200);
+    const notesJson = (await notesRes.json()) as {
+      serverPaths: string[];
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+    };
+    expect(notesStore.files.has('a-delete.md')).toBe(false);
+    expect(notesStore.files.has('b-keep.md')).toBe(true);
+    expect(notesJson.serverPaths).toEqual(['b-keep.md']);
+    expect(notesJson.mergedMeta['a-delete.md']).toBeUndefined();
+    expect(notesJson.mergedMeta['b-keep.md']).toEqual({
+      tags: ['保留', '新增'],
+      starred: false,
+    });
+  });
+
+  it('R3-Y08/R3-Y09/R3-Y10: 会话 TTL 滑动续期/上限 32/同设备替换/异步签发前二次校验、413 close 断连、扩展虚拟网卡过滤', async () => {
+    let clockMs = ANCHOR_MS;
+    let svcRef: MobileLanSyncService | null = null;
+    let releaseGetApiKey: (() => void) | null = null;
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r3-sec',
+      deviceName: 'R3 安全主机',
+      allowApiKeyTransfer: true,
+      sessionTtlMs: 1_000,
+      getApiKey: async () => {
+        await new Promise<void>((resolve) => {
+          releaseGetApiKey = resolve;
+        });
+        return 'sk-in-flight';
+      },
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      now: () => clockMs,
+      nowIso: () => new Date(clockMs).toISOString(),
+    });
+    svcRef = svc;
+    activeServices.push(svc);
+    const { host, port, hostUrl } = await svc.start();
+
+    // 1. 同设备重新配对替换旧 token
+    svc.createPairingSession({ pairingCode: '445566', allowApiKeyTransfer: false });
+    const pairTok = async (deviceId: string) =>
+      ((await (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pairingCode: '445566',
+            mobileDeviceId: deviceId,
+            mobileDeviceName: deviceId,
+          }),
+        })
+      ).json()) as { sessionToken: string }).sessionToken;
+
+    const tok1 = await pairTok('same-dev');
+    const tok2 = await pairTok('same-dev');
+    const rOld = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok1}` },
+      body: JSON.stringify({ clientChanges: {} }),
+    });
+    expect(rOld.status).toBe(401);
+
+    // 2. 滑动续期与 TTL 过期
+    clockMs += 800;
+    expect(
+      (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok2}` },
+          body: JSON.stringify({ clientChanges: {} }),
+        })
+      ).status,
+    ).toBe(200);
+    clockMs += 800;
+    expect(
+      (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok2}` },
+          body: JSON.stringify({ clientChanges: {} }),
+        })
+      ).status,
+    ).toBe(200);
+    clockMs += 1_500;
+    expect(
+      (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok2}` },
+          body: JSON.stringify({ clientChanges: {} }),
+        })
+      ).status,
+    ).toBe(401);
+
+    // 3. 最大上限 32 个活跃会话（淘汰最久未用）
+    const tokens: string[] = [];
+    for (let i = 0; i < 33; i += 1) {
+      clockMs += 1;
+      tokens.push(await pairTok(`dev-${i}`));
+    }
+    expect(
+      (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[0]}` },
+          body: JSON.stringify({ clientChanges: {} }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens[32]}` },
+          body: JSON.stringify({ clientChanges: {} }),
+        })
+      ).status,
+    ).toBe(200);
+
+    // 4. getApiKey 等待期间配对会话被轮换，不得签发 bearer token
+    svc.createPairingSession({ pairingCode: '776655', allowApiKeyTransfer: true });
+    const inFlightPairPromise = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '776655',
+        mobileDeviceId: 'dev-race',
+        mobileDeviceName: 'dev-race',
+        requestApiKey: true,
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    svcRef?.createPairingSession({ pairingCode: '998877', allowApiKeyTransfer: false });
+    releaseGetApiKey?.();
+    const inFlightRes = await inFlightPairPromise;
+    expect(inFlightRes.status).toBe(410);
+
+    // 5. 413 PAYLOAD_TOO_LARGE 带 Connection: close 并安全释放连接
+    const bigRaw = await new Promise<string>((resolve, reject) => {
+      const sock = net.connect(port, host, () => {
+        const total = 8 * 1024 * 1024 + 32;
+        sock.write(
+          `POST ${MOBILE_LAN_SYNC_ENDPOINTS.pair} HTTP/1.1\r\n`
+          + `Host: ${host}:${port}\r\n`
+          + 'Content-Type: application/json\r\n'
+          + `Content-Length: ${total}\r\n\r\n`,
+        );
+        const chunk = Buffer.alloc(1024 * 1024, 0x61);
+        for (let i = 0; i < 8; i += 1) {
+          sock.write(chunk);
+        }
+        sock.write(Buffer.alloc(32, 0x61));
+      });
+      const chunks: Buffer[] = [];
+      const timer = setTimeout(() => {
+        sock.destroy();
+        reject(new Error('413 check timed out'));
+      }, 5_000);
+      sock.on('data', (d) => chunks.push(d));
+      sock.on('error', () => {
+        // 服务端发送 413 后主动销毁连接时客户端可能收到 ECONNRESET
+      });
+      sock.once('close', () => {
+        clearTimeout(timer);
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+    });
+    expect(bigRaw).toMatch(/^HTTP\/1\.1 413 /);
+    expect(bigRaw.toLowerCase()).toContain('connection: close');
+    expect(bigRaw).toContain('PAYLOAD_TOO_LARGE');
+
+    // 5b. R3-Y09: 客户端传输半包后突然断开（REQUEST_ABORTED）不得让服务异常崩溃
+    await new Promise<void>((resolve) => {
+      const sock = net.connect(port, host, () => {
+        sock.write(
+          `POST ${MOBILE_LAN_SYNC_ENDPOINTS.pair} HTTP/1.1\r\n`
+          + `Host: ${host}:${port}\r\n`
+          + 'Content-Type: application/json\r\n'
+          + 'Content-Length: 200\r\n\r\n'
+          + '{"pairingCode":"',
+        );
+        setTimeout(() => {
+          sock.destroy();
+          resolve();
+        }, 20);
+      });
+      sock.on('error', () => resolve());
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect((await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.health}`)).status).toBe(200);
+
+    // 6. R3-Y10: 扩展虚拟网卡过滤
+    const fakeEntry = (address: string) => ({
+      address,
+      netmask: '255.255.255.0',
+      family: 'IPv4' as const,
+      mac: '00:00:00:00:00:00',
+      internal: false,
+      cidr: `${address}/24`,
+    });
+    const spy = vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+      podman0: [fakeEntry('192.168.10.2')],
+      virbr0: [fakeEntry('192.168.122.1')],
+      veth12ab: [fakeEntry('192.168.11.2')],
+      'br-deadbeef': [fakeEntry('192.168.12.2')],
+      bridge0: [fakeEntry('192.168.13.2')],
+      vmenet0: [fakeEntry('192.168.14.2')],
+      feth0: [fakeEntry('192.168.15.2')],
+      cni0: [fakeEntry('192.168.16.2')],
+      'flannel.1': [fakeEntry('192.168.17.2')],
+      lxcbr0: [fakeEntry('192.168.18.2')],
+      lxdbr0: [fakeEntry('192.168.19.2')],
+      wg0: [fakeEntry('192.168.20.2')],
+      wintun: [fakeEntry('192.168.21.2')],
+      'sing-box': [fakeEntry('192.168.22.2')],
+      v2ray: [fakeEntry('192.168.23.2')],
+      CloudflareWARP: [fakeEntry('192.168.24.2')],
+      'Parallels Shared #0': [fakeEntry('192.168.25.2')],
+      orbstack0: [fakeEntry('192.168.26.2')],
+      en0: [fakeEntry('10.0.0.8')],
+    });
+    try {
+      expect(detectPrimaryLanIpv4()).toBe('10.0.0.8');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

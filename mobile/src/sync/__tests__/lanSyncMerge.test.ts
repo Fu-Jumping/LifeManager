@@ -741,8 +741,8 @@ describe('LAN sync protocol, mergeEngine & client', () => {
     expect(postSettings?.general.username).toBe('手机改名');
     expect(postSettings?.general.signature).toBe('桌面二次签名');
 
-    // noteMeta 请求不得再带未变更的 starred: true，避免撤销桌面取消星标
-    expect(seenNoteMetas[1]['星标测试.md']).toEqual({ tags: ['初始', '手机标签'] });
+    // noteMeta 请求不得再带未变更的 starred: true 或旧标签，避免撤销桌面取消星标或复活桌面删除的标签
+    expect(seenNoteMetas[1]['星标测试.md']).toEqual({ tags: ['手机标签'] });
     expect((await notesFs.readMeta())['星标测试.md']?.starred).toBe(false);
 
     // unpair 后应清空全部三个 per-peer meta 基线键
@@ -752,5 +752,336 @@ describe('LAN sync protocol, mergeEngine & client', () => {
       .driver.getAllAsync<{ key: string }>('SELECT key FROM "meta"');
     const syncMetaKeys = metaRows.map((row) => row.key).filter((k) => k.startsWith('mobile_sync_'));
     expect(syncMetaKeys).toEqual([]);
+  });
+
+  it('R3-Y01/R3-Y02/R3-Y03/R3-Y04/R3-S04/R3-S05: 覆盖动态时间戳、模板浅合并、笔记删改/标签移除/取消星标三路合并与 AI v2 单调性', async () => {
+    // 1. R3-Y01: 未传 now 时不再固定返回 anchorDateT12:00:00.000+08:00
+    const { adapter: clockAdapter } = createHarness(false);
+    await clockAdapter.db.getSnapshot();
+    const clockClient = createMobileLanSyncClient({
+      internals: clockAdapter.getInternals(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+      fetchImpl: async () => new Response(JSON.stringify({ ok: false, error: 'pair_fail' }), { status: 400 }),
+    });
+    const clockRes = await clockClient.pairWithCode('http://192.168.1.20:39200', '123456');
+    expect(clockRes.at).not.toBe(`${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`);
+    expect(Number.isFinite(Date.parse(clockRes.at))).toBe(true);
+
+    // 2. R3-Y02: mergeSettingsSafe & mergeSettingsThreeWay 浅合并 dailySummary.journalTemplates
+    const baseWithTemplates = normalizeSettings({
+      ...DEFAULT_SETTINGS,
+      dailySummary: {
+        ...DEFAULT_SETTINGS.dailySummary,
+        journalTemplates: {
+          version: 2,
+          customTemplates: [
+            {
+              id: 'tpl-1',
+              name: '每日复盘',
+              content: '## 今日收获\n',
+              isPreset: false,
+              updatedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+            },
+          ],
+          defaultTemplateId: 'tpl-1',
+          autoApplyOnNewDay: true,
+        },
+      },
+    }).settings;
+    const safeMergedTpl = mergeSettingsSafe(baseWithTemplates, {
+      dailySummary: {
+        journalTemplates: {
+          autoApplyOnNewDay: false,
+        },
+      },
+    })!;
+    expect(safeMergedTpl.dailySummary.journalTemplates?.autoApplyOnNewDay).toBe(false);
+    expect(safeMergedTpl.dailySummary.journalTemplates?.defaultTemplateId).toBe('tpl-1');
+    expect(safeMergedTpl.dailySummary.journalTemplates?.customTemplates.map((t) => t.id)).toEqual(['tpl-1']);
+
+    const threeWayMergedTpl = mergeSettingsThreeWay(
+      baseWithTemplates,
+      baseWithTemplates,
+      {
+        dailySummary: {
+          journalTemplates: {
+            autoApplyOnNewDay: false,
+          },
+        },
+      },
+    )!;
+    expect(threeWayMergedTpl.dailySummary.journalTemplates?.autoApplyOnNewDay).toBe(false);
+    expect(threeWayMergedTpl.dailySummary.journalTemplates?.defaultTemplateId).toBe('tpl-1');
+    expect(threeWayMergedTpl.dailySummary.journalTemplates?.customTemplates.map((t) => t.id)).toEqual(['tpl-1']);
+
+    // 3. R3-Y03 & R3-Y04: 客户端推送 deletedFiles + noteMetaRemovedTags，按 serverPaths 删除远端已删且本地未改笔记，并清理空元数据
+    const { adapter, notesFs } = createHarness(false);
+    await adapter.db.getSnapshot();
+    const peerId = 'desktop-r3-notes';
+    await adapter.getInternals().aiMemory.upsertSyncPeer({
+      deviceId: peerId,
+      deviceName: '桌面端',
+      hostUrl: 'http://192.168.1.90:39200',
+      pairedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+      lastSyncedAt: null,
+      syncCursor: null,
+      deviceFingerprint: null,
+    });
+    await adapter.getInternals().secretStore.saveSyncToken(peerId, 'tok-r3');
+
+    await notesFs.writeNote('待本地删除.md', '# local del');
+    await notesFs.writeNote('待远端删除.md', '# remote del');
+    await notesFs.writeMeta('待远端删除.md', { tags: ['旧'], starred: true });
+    await notesFs.writeNote('远端删但本地改.md', '# initial');
+    await notesFs.writeNote('标签与星标.md', '# meta');
+    await notesFs.writeMeta('标签与星标.md', { tags: ['保留', '待删'], starred: true });
+
+    let round = 0;
+    const capturedNoteReqs: Array<{
+      deletedFiles?: Array<{ path: string; prevSha256?: string }>;
+      noteMeta?: Record<string, { tags: string[]; starred?: boolean }>;
+      noteMetaRemovedTags?: Record<string, string[]>;
+    }> = [];
+
+    const client = createMobileLanSyncClient({
+      internals: adapter.getInternals(),
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/mobile-sync/delta')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              serverCursor: `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+              serverChanges: { collections: {} },
+              pulledCount: 0,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/mobile-sync/notes/sync')) {
+          round += 1;
+          const body = JSON.parse(String(init?.body ?? '{}')) as {
+            deletedFiles?: Array<{ path: string; prevSha256?: string }>;
+            noteMeta?: Record<string, { tags: string[]; starred?: boolean }>;
+            noteMetaRemovedTags?: Record<string, string[]>;
+          };
+          capturedNoteReqs.push(body);
+          if (round === 1) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                pullFiles: [],
+                mergedMeta: {
+                  '待远端删除.md': { tags: ['旧'], starred: true },
+                  '标签与星标.md': { tags: ['保留', '待删'], starred: true },
+                },
+                serverPaths: ['待本地删除.md', '待远端删除.md', '远端删但本地改.md', '标签与星标.md'],
+                notesSynced: 0,
+              }),
+              { status: 200 },
+            );
+          }
+          // Round 2: 桌面删除了 '待远端删除.md' 和 '远端删但本地改.md'，并通过省略键清空 '标签与星标.md' 的星标与标签
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              pullFiles: [],
+              mergedMeta: {},
+              serverPaths: ['标签与星标.md'],
+              notesSynced: 1,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+
+    expect((await client.syncNow()).ok).toBe(true);
+    await notesFs.deleteNote('待本地删除.md');
+    await notesFs.writeNote('远端删但本地改.md', '# modified locally');
+    await notesFs.writeMeta('标签与星标.md', null);
+
+    expect((await client.syncNow()).ok).toBe(true);
+    expect(capturedNoteReqs[1].deletedFiles).toEqual([
+      { path: '待本地删除.md', prevSha256: sha256Hex('# local del') },
+    ]);
+    expect(capturedNoteReqs[1].noteMeta?.['标签与星标.md']).toEqual({ tags: [], starred: false });
+    expect(capturedNoteReqs[1].noteMetaRemovedTags?.['标签与星标.md']?.sort()).toEqual(['保留', '待删']);
+    expect(await notesFs.readNote('待远端删除.md')).toBeNull();
+    expect((await notesFs.readMeta())['待远端删除.md']).toBeUndefined();
+    expect((await notesFs.readNote('远端删但本地改.md'))?.content).toBe('# modified locally');
+    expect((await notesFs.readMeta())['标签与星标.md']).toBeUndefined();
+
+    // 4. R3-S04 & R3-S05: mergeAiV2Payloads 终态单调性与 memoryItems 同时间戳优先级
+    const { mergeAiV2Payloads } = await import('../mergeEngine');
+    const sameTs = `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`;
+    const aiMerged = mergeAiV2Payloads(
+      {
+        agentPendingRuns: [
+          {
+            runId: 'run-term',
+            sessionId: 's1',
+            assistantMessageId: 'm1',
+            stateJson: '{}',
+            expectedVersions: [],
+            idempotencyKey: null,
+            status: 'resumed',
+            expiresAt: sameTs,
+            createdAt: sameTs,
+            updatedAt: sameTs,
+          },
+          {
+            runId: 'run-promote',
+            sessionId: 's1',
+            assistantMessageId: 'm2',
+            stateJson: '{}',
+            expectedVersions: [],
+            idempotencyKey: null,
+            status: 'awaiting_approval',
+            expiresAt: sameTs,
+            createdAt: sameTs,
+            updatedAt: sameTs,
+          },
+        ],
+        memoryItems: [
+          {
+            id: 'mem-inv-wins',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: 'm',
+            content: 'c',
+            segmentedText: 'm',
+            tags: [],
+            validFrom: MOBILE_ANCHOR_DATE,
+            validTo: null,
+            createdAt: sameTs,
+            invalidAt: null,
+            supersededBy: null,
+            status: 'active',
+            importance: 5,
+            confidence: 0.8,
+            evidenceCount: 1,
+            lastAccessedAt: null,
+            lastConfirmedAt: sameTs,
+            pinned: false,
+            authority: 'ai_inferred',
+            privacyLevel: 'standard',
+            provenance: [],
+            deletedAt: null,
+          },
+          {
+            id: 'mem-del-wins',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: 'm2',
+            content: 'c2',
+            segmentedText: 'm2',
+            tags: [],
+            validFrom: MOBILE_ANCHOR_DATE,
+            validTo: null,
+            createdAt: sameTs,
+            invalidAt: sameTs,
+            supersededBy: null,
+            status: 'invalidated',
+            importance: 5,
+            confidence: 0.8,
+            evidenceCount: 1,
+            lastAccessedAt: null,
+            lastConfirmedAt: sameTs,
+            pinned: false,
+            authority: 'ai_inferred',
+            privacyLevel: 'standard',
+            provenance: [],
+            deletedAt: null,
+          },
+        ],
+      },
+      {
+        agentPendingRuns: [
+          {
+            runId: 'run-term',
+            sessionId: 's1',
+            assistantMessageId: 'm1',
+            stateJson: '{}',
+            expectedVersions: [],
+            idempotencyKey: null,
+            status: 'awaiting_approval',
+            expiresAt: sameTs,
+            createdAt: sameTs,
+            updatedAt: `${MOBILE_ANCHOR_DATE}T11:00:00.000Z`,
+          },
+          {
+            runId: 'run-promote',
+            sessionId: 's1',
+            assistantMessageId: 'm2',
+            stateJson: '{}',
+            expectedVersions: [],
+            idempotencyKey: null,
+            status: 'expired',
+            expiresAt: sameTs,
+            createdAt: sameTs,
+            updatedAt: sameTs,
+          },
+        ],
+        memoryItems: [
+          {
+            id: 'mem-inv-wins',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: 'm',
+            content: 'c',
+            segmentedText: 'm',
+            tags: [],
+            validFrom: MOBILE_ANCHOR_DATE,
+            validTo: null,
+            createdAt: sameTs,
+            invalidAt: sameTs,
+            supersededBy: null,
+            status: 'invalidated',
+            importance: 5,
+            confidence: 0.8,
+            evidenceCount: 1,
+            lastAccessedAt: null,
+            lastConfirmedAt: sameTs,
+            pinned: false,
+            authority: 'ai_inferred',
+            privacyLevel: 'standard',
+            provenance: [],
+            deletedAt: null,
+          },
+          {
+            id: 'mem-del-wins',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: 'm2',
+            content: 'c2',
+            segmentedText: 'm2',
+            tags: [],
+            validFrom: MOBILE_ANCHOR_DATE,
+            validTo: null,
+            createdAt: sameTs,
+            invalidAt: sameTs,
+            supersededBy: null,
+            status: 'invalidated',
+            importance: 5,
+            confidence: 0.8,
+            evidenceCount: 1,
+            lastAccessedAt: null,
+            lastConfirmedAt: sameTs,
+            pinned: false,
+            authority: 'ai_inferred',
+            privacyLevel: 'standard',
+            provenance: [],
+            deletedAt: sameTs,
+          },
+        ],
+      },
+    );
+    expect(aiMerged.merged.agentPendingRuns.find((r) => r.runId === 'run-term')?.status).toBe('resumed');
+    expect(aiMerged.merged.agentPendingRuns.find((r) => r.runId === 'run-promote')?.status).toBe('expired');
+    expect(aiMerged.merged.memoryItems.find((m) => m.id === 'mem-inv-wins')?.status).toBe('invalidated');
+    expect(aiMerged.merged.memoryItems.find((m) => m.id === 'mem-del-wins')?.deletedAt).toBe(sameTs);
   });
 });

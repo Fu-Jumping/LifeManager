@@ -18,6 +18,7 @@ import {
   type LanSyncAiV2Payload,
   type LanSyncArrayCollectionKey,
   type LanSyncDatasetPayload,
+  type LanSyncDeletedNoteEntry,
   type LanSyncMemoryAuditLogRecord,
   type LanSyncMemoryItemRecord,
   type LanSyncMemoryProvenanceRecord,
@@ -38,10 +39,20 @@ import {
 
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
 const DEFAULT_PAIRING_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_BEARER_SESSIONS = 32;
 const DEFAULT_MAX_PAIRING_ATTEMPTS = 5;
 const SERVER_HEADERS_TIMEOUT_MS = 10_000;
 const SERVER_REQUEST_TIMEOUT_MS = 30_000;
 const BODY_READ_TIMEOUT_MS = 15_000;
+const AI_V2_ARRAY_FIELDS = [
+  'userProfileFields',
+  'profileRevisionProposals',
+  'memoryItems',
+  'memoryProvenance',
+  'memoryAuditLog',
+  'agentPendingRuns',
+] as const;
 
 export interface MobileLanSyncNoteRecord {
   path: string;
@@ -58,6 +69,7 @@ export interface MobileLanSyncNotesStore {
     content: string,
     updatedAt: string,
   ) => Promise<void> | void;
+  deleteFile?: (relativePosixPath: string) => Promise<void> | void;
   readMeta?: () => Promise<Record<string, LanSyncNoteMetaEntry>> | Record<string, LanSyncNoteMetaEntry>;
   writeMeta?: (merged: Record<string, LanSyncNoteMetaEntry>) => Promise<void> | void;
 }
@@ -80,6 +92,7 @@ export interface MobileLanSyncServiceOptions {
   notesStore?: MobileLanSyncNotesStore;
   onJournalsChanged?: (changedDates: string[]) => Promise<void> | void;
   pairingTtlMs?: number;
+  sessionTtlMs?: number;
   maxPairingAttempts?: number;
   bodyReadTimeoutMs?: number;
   now?: () => number;
@@ -114,6 +127,8 @@ interface ActiveBearerSession {
   mobileDeviceId: string;
   mobileDeviceName: string;
   createdAt: string;
+  lastUsedAtMs: number;
+  expiresAtMs: number;
 }
 
 function sha256HexUtf8(text: string): string {
@@ -159,7 +174,7 @@ function constantTimeStringEqual(left: string, right: string): boolean {
 }
 
 const VIRTUAL_ADAPTER_PATTERN =
-  /vethernet|wsl|hyper-v|vmware|vmnet|virtualbox|vbox|docker|tailscale|zerotier|\bmeta\b|clash|mihomo|utun|\btun\d*\b|\btap\d*\b/i;
+  /vethernet|wsl|hyper-v|vmware|vmnet|virtualbox|vbox|docker|podman|virbr\d*|veth\w*|br-[0-9a-f]+|bridge\d+|vmenet\d*|feth\d*|cni\d*|flannel|lxcbr\d*|lxdbr\d*|tailscale|zerotier|wireguard|\bwg\d*\b|wintun|sing-?box|v2ray|warp|parallels|orbstack|\bmeta\b|clash|mihomo|utun|\btun\d*\b|\btap\d*\b/i;
 
 export function detectPrimaryLanIpv4(): string {
   const interfaces = os.networkInterfaces();
@@ -359,8 +374,16 @@ function mergeSafeUserSettings(
         ...baseSettings.dailySummary.sections,
         ...safeIncoming.dailySummary?.sections,
       },
-      journalTemplates:
-        safeIncoming.dailySummary?.journalTemplates ?? baseSettings.dailySummary.journalTemplates,
+      ...(safeIncoming.dailySummary?.journalTemplates !== undefined
+        ? {
+            journalTemplates: {
+              ...baseSettings.dailySummary.journalTemplates,
+              ...safeIncoming.dailySummary.journalTemplates,
+            } as AppSettings['dailySummary']['journalTemplates'],
+          }
+        : baseSettings.dailySummary.journalTemplates !== undefined
+          ? { journalTemplates: baseSettings.dailySummary.journalTemplates }
+          : {}),
     },
     ai: {
       ...baseSettings.ai,
@@ -393,6 +416,20 @@ function sendJson(
   res.end(payload);
 }
 
+function destroyReqAfterResponse(req: IncomingMessage, res: ServerResponse): void {
+  if (res.writableEnded || res.destroyed || res.writableFinished) {
+    req.destroy();
+    return;
+  }
+  const cleanup = (): void => {
+    res.removeListener('finish', cleanup);
+    res.removeListener('close', cleanup);
+    req.destroy();
+  };
+  res.once('finish', cleanup);
+  res.once('close', cleanup);
+}
+
 async function readJsonBody(
   req: IncomingMessage,
   bodyReadTimeoutMs = BODY_READ_TIMEOUT_MS,
@@ -402,13 +439,17 @@ async function readJsonBody(
 
   return new Promise<unknown>((resolve, reject) => {
     let settled = false;
+    const cleanupListeners = (): void => {
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      req.removeListener('close', onClose);
+    };
     const finishReject = (err: Error): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      req.removeListener('data', onData);
-      req.removeListener('end', onEnd);
-      req.removeListener('error', onError);
+      cleanupListeners();
       reject(err);
     };
 
@@ -432,8 +473,7 @@ async function readJsonBody(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      req.removeListener('data', onData);
-      req.removeListener('error', onError);
+      cleanupListeners();
       if (totalBytes === 0) {
         resolve({});
         return;
@@ -450,9 +490,16 @@ async function readJsonBody(
       finishReject(err);
     };
 
+    const onClose = (): void => {
+      if (!req.complete && !settled) {
+        finishReject(new Error('REQUEST_ABORTED'));
+      }
+    };
+
     req.on('data', onData);
     req.once('end', onEnd);
     req.once('error', onError);
+    req.once('close', onClose);
   });
 }
 
@@ -638,7 +685,16 @@ function mergeAiV2Lww(
     }
   }
 
-  // 3. memory_items — 包含 invalidAt，同时间戳优先软删除墓碑
+  // 3. memory_items — 包含 invalidAt，同时间戳单调优先 deleted > invalidated > active
+  const memoryLifecycleRank = (mem: {
+    deletedAt?: string | null;
+    invalidAt?: string | null;
+    status?: string | null;
+  }): number => {
+    if (isSoftDeleted(mem.deletedAt)) return 2;
+    if (mem.status === 'invalidated' || isSoftDeleted(mem.invalidAt)) return 1;
+    return 0;
+  };
   const memoryMap = new Map<string, LanSyncMemoryItemRecord>(
     (localAi.memoryItems ?? []).map((mem) => [mem.id, cloneJson(mem)]),
   );
@@ -662,10 +718,7 @@ function mergeAiV2Lww(
       existing.createdAt,
     );
     const cmp = compareIsoTimestamps(incomingTs, existingTs);
-    if (
-      cmp > 0
-      || (cmp === 0 && isSoftDeleted(incoming.deletedAt) && !isSoftDeleted(existing.deletedAt))
-    ) {
+    if (cmp > 0 || (cmp === 0 && memoryLifecycleRank(incoming) > memoryLifecycleRank(existing))) {
       memoryMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -701,13 +754,29 @@ function mergeAiV2Lww(
     }
   }
 
-  // 6. agent_pending_runs
+  // 6. agent_pending_runs — 终态单调保护：禁止非 awaiting_approval 回退为 awaiting_approval，跳过同时间戳同状态
   const runMap = new Map<string, LanSyncPendingRunRecord>(
     (localAi.agentPendingRuns ?? []).map((run) => [run.runId, cloneJson(run)]),
   );
   for (const incoming of incomingAi.agentPendingRuns ?? []) {
     const existing = runMap.get(incoming.runId);
-    if (!existing || compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
+    if (!existing) {
+      runMap.set(incoming.runId, cloneJson(incoming));
+      appliedCount += 1;
+      continue;
+    }
+    if (existing.status !== 'awaiting_approval' && incoming.status === 'awaiting_approval') {
+      continue;
+    }
+    const cmp = compareIsoTimestamps(incoming.updatedAt, existing.updatedAt);
+    if (cmp > 0) {
+      runMap.set(incoming.runId, cloneJson(incoming));
+      appliedCount += 1;
+    } else if (
+      cmp === 0
+      && existing.status === 'awaiting_approval'
+      && incoming.status !== 'awaiting_approval'
+    ) {
       runMap.set(incoming.runId, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -844,17 +913,25 @@ function filterSinceCursor(
 function mergeNoteMetaMaps(
   localMeta: Record<string, LanSyncNoteMetaEntry>,
   incomingMeta: Record<string, LanSyncNoteMetaEntry>,
+  incomingRemovedTags: Record<string, string[]> = {},
+  deletedPaths: ReadonlySet<string> = new Set(),
 ): { merged: Record<string, LanSyncNoteMetaEntry>; changed: boolean } {
   const merged: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
     string,
     LanSyncNoteMetaEntry
   >;
+  let changed = false;
+
   for (const [k, v] of Object.entries(localMeta)) {
     if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
     let normalizedKey: string;
     try {
       normalizedKey = normalizeLanNotePosixPath(k);
     } catch {
+      continue;
+    }
+    if (deletedPaths.has(normalizedKey)) {
+      changed = true;
       continue;
     }
     const tags = Array.isArray(v.tags)
@@ -865,30 +942,60 @@ function mergeNoteMetaMaps(
       ...(typeof v.starred === 'boolean' ? { starred: v.starred } : {}),
     };
   }
-  let changed = false;
 
-  for (const [rawKey, entry] of Object.entries(incomingMeta)) {
-    if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !isPlainRecord(entry)) continue;
+  const touchedPaths = new Set([
+    ...Object.keys(incomingMeta),
+    ...Object.keys(incomingRemovedTags),
+  ]);
+
+  for (const rawKey of touchedPaths) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey)) continue;
     const normalizedPath = normalizeLanNotePosixPath(rawKey);
-    const cleanTags = Array.isArray(entry.tags)
+    if (deletedPaths.has(normalizedPath)) {
+      continue;
+    }
+
+    const entry = Object.prototype.hasOwnProperty.call(incomingMeta, rawKey)
+      ? incomingMeta[rawKey]
+      : undefined;
+    const removedList = Object.prototype.hasOwnProperty.call(incomingRemovedTags, rawKey)
+      ? incomingRemovedTags[rawKey]
+      : undefined;
+    const cleanIncomingTags = entry && Array.isArray(entry.tags)
       ? Array.from(new Set(entry.tags.filter((tag): tag is string => typeof tag === 'string')))
       : [];
+    const removedSet = new Set(
+      Array.isArray(removedList)
+        ? removedList.filter((tag): tag is string => typeof tag === 'string')
+        : [],
+    );
+
     const hasExisting = Object.prototype.hasOwnProperty.call(merged, normalizedPath);
     if (!hasExisting) {
+      if (!entry) {
+        continue;
+      }
+      const nextTags = cleanIncomingTags.filter((tag) => !removedSet.has(tag));
       merged[normalizedPath] = {
-        tags: cleanTags,
+        tags: nextTags,
         ...(entry.starred !== undefined ? { starred: Boolean(entry.starred) } : {}),
       };
       changed = true;
       continue;
     }
+
     const existing = merged[normalizedPath];
-    const nextTags = Array.from(new Set([...existing.tags, ...cleanTags]));
-    const nextStarred = entry.starred !== undefined ? Boolean(entry.starred) : existing.starred;
-    if (
+    const tagSet = new Set([...existing.tags, ...cleanIncomingTags]);
+    for (const removed of removedSet) {
+      tagSet.delete(removed);
+    }
+    const nextTags = Array.from(tagSet);
+    const nextStarred =
+      entry && entry.starred !== undefined ? Boolean(entry.starred) : existing.starred;
+    const tagsChanged =
       nextTags.length !== existing.tags.length
-      || nextStarred !== existing.starred
-    ) {
+      || nextTags.some((tag, idx) => tag !== existing.tags[idx]);
+    if (tagsChanged || nextStarred !== existing.starred) {
       merged[normalizedPath] = {
         tags: nextTags,
         ...(nextStarred !== undefined ? { starred: nextStarred } : {}),
@@ -910,6 +1017,7 @@ export function createMobileLanSyncService(
   const host = options.host ?? '127.0.0.1';
   const configuredPort = options.port ?? 0;
   const pairingTtlMs = options.pairingTtlMs ?? DEFAULT_PAIRING_TTL_MS;
+  const sessionTtlMs = options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
   const maxPairingAttempts = options.maxPairingAttempts ?? DEFAULT_MAX_PAIRING_ATTEMPTS;
   const bodyReadTimeoutMs = options.bodyReadTimeoutMs ?? BODY_READ_TIMEOUT_MS;
   const nowMs = options.now ?? (() => Date.now());
@@ -935,7 +1043,17 @@ export function createMobileLanSyncService(
     }
   };
 
+  const pruneExpiredBearerSessions = (currentMs: number): void => {
+    for (const [storedToken, session] of bearerSessions.entries()) {
+      if (currentMs > session.expiresAtMs) {
+        bearerSessions.delete(storedToken);
+      }
+    }
+  };
+
   const requireAuthorizedSession = (req: IncomingMessage, res: ServerResponse): ActiveBearerSession | null => {
+    const currentMs = nowMs();
+    pruneExpiredBearerSessions(currentMs);
     const token = extractBearerToken(req);
     if (!token) {
       sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '缺少配对会话令牌' });
@@ -952,6 +1070,8 @@ export function createMobileLanSyncService(
       sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
       return null;
     }
+    matched.lastUsedAtMs = currentMs;
+    matched.expiresAtMs = currentMs + sessionTtlMs;
     return matched;
   };
 
@@ -1018,14 +1138,6 @@ export function createMobileLanSyncService(
       return;
     }
 
-    const sessionToken = randomBytes(32).toString('hex');
-    bearerSessions.set(sessionToken, {
-      token: sessionToken,
-      mobileDeviceId,
-      mobileDeviceName,
-      createdAt: nowIso(),
-    });
-
     let encryptedApiKeyEnvelope: MobileLanSyncPairResponse['encryptedApiKeyEnvelope'];
     if (
       activeSession.allowApiKeyTransfer
@@ -1047,6 +1159,54 @@ export function createMobileLanSyncService(
         throw err;
       }
     }
+
+    // 在任何异步步骤完成后再次确认配对会话未被轮换、锁定或过期，才签发 bearer token
+    const issuedMs = nowMs();
+    if (pairingSession !== activeSession || issuedMs > Date.parse(activeSession.expiresAt)) {
+      sendJson(res, 410, {
+        ok: false,
+        error: 'PAIRING_EXPIRED',
+        message: '配对会话已失效，请重新生成',
+      });
+      return;
+    }
+    if (activeSession.locked) {
+      sendJson(res, 429, {
+        ok: false,
+        error: 'PAIRING_LOCKED',
+        message: '错误次数过多，本次配对已锁定',
+      });
+      return;
+    }
+
+    pruneExpiredBearerSessions(issuedMs);
+    for (const [existingToken, existingSession] of bearerSessions.entries()) {
+      if (existingSession.mobileDeviceId === mobileDeviceId) {
+        bearerSessions.delete(existingToken);
+      }
+    }
+    while (bearerSessions.size >= MAX_BEARER_SESSIONS) {
+      let oldestToken: string | null = null;
+      let oldestUsedMs = Number.POSITIVE_INFINITY;
+      for (const [existingToken, existingSession] of bearerSessions.entries()) {
+        if (existingSession.lastUsedAtMs < oldestUsedMs) {
+          oldestUsedMs = existingSession.lastUsedAtMs;
+          oldestToken = existingToken;
+        }
+      }
+      if (!oldestToken) break;
+      bearerSessions.delete(oldestToken);
+    }
+
+    const sessionToken = randomBytes(32).toString('hex');
+    bearerSessions.set(sessionToken, {
+      token: sessionToken,
+      mobileDeviceId,
+      mobileDeviceName,
+      createdAt: nowIso(),
+      lastUsedAtMs: issuedMs,
+      expiresAtMs: issuedMs + sessionTtlMs,
+    });
 
     const response: MobileLanSyncPairResponse = {
       ok: true,
@@ -1072,6 +1232,28 @@ export function createMobileLanSyncService(
     const clientChanges: LanSyncDatasetPayload = isPlainRecord(body.clientChanges)
       ? body.clientChanges
       : {};
+
+    if (clientChanges.aiV2 !== undefined) {
+      if (!isPlainRecord(clientChanges.aiV2)) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'INVALID_AI_V2_PAYLOAD',
+          message: 'clientChanges.aiV2 必须是对象',
+        });
+        return;
+      }
+      for (const field of AI_V2_ARRAY_FIELDS) {
+        const fieldValue = clientChanges.aiV2[field];
+        if (fieldValue !== undefined && !Array.isArray(fieldValue)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_AI_V2_PAYLOAD',
+            message: `clientChanges.aiV2.${field} 必须是数组`,
+          });
+          return;
+        }
+      }
+    }
 
     await withSyncLock(async () => {
       const currentIso = nowIso();
@@ -1212,17 +1394,44 @@ export function createMobileLanSyncService(
       });
       return;
     }
+    if (body.noteMetaRemovedTags !== undefined && !isPlainRecord(body.noteMetaRemovedTags)) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'INVALID_NOTE_META',
+        message: 'noteMetaRemovedTags 必须是对象映射',
+      });
+      return;
+    }
+    if (body.deletedFiles !== undefined && !Array.isArray(body.deletedFiles)) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'INVALID_DELETED_FILES',
+        message: 'deletedFiles 必须是数组',
+      });
+      return;
+    }
     const incomingMetaRaw = isPlainRecord(body.noteMeta) ? body.noteMeta : {};
+    const incomingRemovedTagsRaw = isPlainRecord(body.noteMetaRemovedTags)
+      ? body.noteMetaRemovedTags
+      : {};
+    const deletedFilesRaw = Array.isArray(body.deletedFiles) ? body.deletedFiles : [];
 
     // 校验所有路径、重复路径（忽略大小写）与元数据格式，拒绝恶意或畸形负载
     const clientManifestMap = new Map<string, LanSyncNoteManifestEntry>();
     const validatedPushFiles: LanSyncNoteFilePayload[] = [];
+    const validatedDeletedFiles: LanSyncDeletedNoteEntry[] = [];
     const validatedIncomingMeta: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
       string,
       LanSyncNoteMetaEntry
     >;
+    const validatedRemovedTags: Record<string, string[]> = Object.create(null) as Record<
+      string,
+      string[]
+    >;
     const seenPushLower = new Set<string>();
+    const seenDeletedLower = new Set<string>();
     const seenMetaLower = new Set<string>();
+    const seenRemovedTagsLower = new Set<string>();
 
     try {
       for (const entry of clientManifestRaw) {
@@ -1284,6 +1493,40 @@ export function createMobileLanSyncService(
         });
       }
 
+      for (const entry of deletedFilesRaw) {
+        if (
+          !isPlainRecord(entry)
+          || typeof entry.path !== 'string'
+          || (entry.prevSha256 !== undefined && typeof entry.prevSha256 !== 'string')
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_DELETED_FILES',
+            message: 'deletedFiles 条目格式无效',
+          });
+          return;
+        }
+        const normalizedPath = normalizeLanNotePosixPath(entry.path);
+        const lowerKey = normalizedPath.toLowerCase();
+        if (seenDeletedLower.has(lowerKey)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'DUPLICATE_NOTE_PATH',
+            message: `deletedFiles 包含重复笔记路径（忽略大小写）：${normalizedPath}`,
+          });
+          return;
+        }
+        seenDeletedLower.add(lowerKey);
+        const normalizedSha =
+          typeof entry.prevSha256 === 'string' && entry.prevSha256.trim()
+            ? entry.prevSha256.trim().toLowerCase()
+            : undefined;
+        validatedDeletedFiles.push({
+          path: normalizedPath,
+          ...(normalizedSha ? { prevSha256: normalizedSha } : {}),
+        });
+      }
+
       for (const [rawKey, rawEntry] of Object.entries(incomingMetaRaw)) {
         if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
           sendJson(res, 400, {
@@ -1324,6 +1567,38 @@ export function createMobileLanSyncService(
           ...(rawEntry.starred !== undefined ? { starred: rawEntry.starred } : {}),
         };
       }
+
+      for (const [rawKey, rawTags] of Object.entries(incomingRemovedTagsRaw)) {
+        if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_NOTE_PATH',
+            message: 'noteMetaRemovedTags 包含非法保留键名',
+          });
+          return;
+        }
+        const normalizedPath = normalizeLanNotePosixPath(rawKey);
+        const lowerKey = normalizedPath.toLowerCase();
+        if (seenRemovedTagsLower.has(lowerKey)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'DUPLICATE_NOTE_PATH',
+            message: `noteMetaRemovedTags 包含重复笔记路径（忽略大小写）：${normalizedPath}`,
+          });
+          return;
+        }
+        seenRemovedTagsLower.add(lowerKey);
+
+        if (!Array.isArray(rawTags) || !rawTags.every((tag) => typeof tag === 'string')) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_NOTE_META',
+            message: `noteMetaRemovedTags 条目格式无效：${normalizedPath}`,
+          });
+          return;
+        }
+        validatedRemovedTags[normalizedPath] = Array.from(new Set(rawTags));
+      }
     } catch (err) {
       sendJson(res, 400, {
         ok: false,
@@ -1335,6 +1610,28 @@ export function createMobileLanSyncService(
 
     await withSyncLock(async () => {
       let notesSynced = 0;
+      const actuallyDeletedPaths = new Set<string>();
+      const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
+
+      if (notesStore.deleteFile) {
+        for (const deleted of validatedDeletedFiles) {
+          if (pushedPaths.has(deleted.path)) {
+            continue;
+          }
+          const local = await notesStore.readFile(deleted.path);
+          if (!local) {
+            continue;
+          }
+          const localSha = sha256HexUtf8(local.content).toLowerCase();
+          // 编辑优先于删除：仅当未提供 prevSha256 或服务端内容摘要仍与删除基线一致时才执行删除
+          if (!deleted.prevSha256 || localSha === deleted.prevSha256.toLowerCase()) {
+            await notesStore.deleteFile(deleted.path);
+            actuallyDeletedPaths.add(deleted.path);
+            notesSynced += 1;
+          }
+        }
+      }
+
       for (const pushFile of validatedPushFiles) {
         const local = await notesStore.readFile(pushFile.path);
         if (!local) {
@@ -1349,8 +1646,8 @@ export function createMobileLanSyncService(
         }
       }
 
-      const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
       const pullFiles: LanSyncNoteFilePayload[] = [];
+      const serverPathsSet = new Set<string>();
       const serverFiles = await notesStore.listFiles();
       for (const serverMeta of serverFiles) {
         let normalizedPath: string;
@@ -1359,6 +1656,7 @@ export function createMobileLanSyncService(
         } catch {
           continue;
         }
+        serverPathsSet.add(normalizedPath);
         const serverEntry = await notesStore.readFile(normalizedPath);
         if (!serverEntry) {
           continue;
@@ -1379,11 +1677,14 @@ export function createMobileLanSyncService(
           });
         }
       }
+      const serverPaths = Array.from(serverPathsSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
       const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
       const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(
         localMeta,
         validatedIncomingMeta,
+        validatedRemovedTags,
+        actuallyDeletedPaths,
       );
       if (metaChanged && notesStore.writeMeta) {
         await notesStore.writeMeta(mergedMeta);
@@ -1394,6 +1695,7 @@ export function createMobileLanSyncService(
         pullFiles,
         mergedMeta,
         notesSynced: notesSynced + pullFiles.length,
+        serverPaths,
       };
       sendJson(res, 200, response);
     });
@@ -1442,6 +1744,13 @@ export function createMobileLanSyncService(
 
       sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
     } catch (error) {
+      if (error instanceof Error && error.message === 'REQUEST_ABORTED') {
+        if (res.writableEnded || res.destroyed || res.closed) {
+          return;
+        }
+        sendJson(res, 400, { ok: false, error: 'REQUEST_ABORTED', message: '请求已中断' });
+        return;
+      }
       if (error instanceof Error && error.message === 'PAYLOAD_TOO_LARGE') {
         sendJson(
           res,
@@ -1449,6 +1758,7 @@ export function createMobileLanSyncService(
           { ok: false, error: 'PAYLOAD_TOO_LARGE', message: '请求体积超出限制' },
           { Connection: 'close' },
         );
+        destroyReqAfterResponse(req, res);
         return;
       }
       if (error instanceof Error && error.message === 'REQUEST_TIMEOUT') {
@@ -1458,13 +1768,7 @@ export function createMobileLanSyncService(
           { ok: false, error: 'REQUEST_TIMEOUT', message: '读取请求体超时' },
           { Connection: 'close' },
         );
-        const cleanup = (): void => {
-          res.removeListener('finish', cleanup);
-          res.removeListener('close', cleanup);
-          req.destroy();
-        };
-        res.once('finish', cleanup);
-        res.once('close', cleanup);
+        destroyReqAfterResponse(req, res);
         return;
       }
       if (error instanceof SyntaxError) {

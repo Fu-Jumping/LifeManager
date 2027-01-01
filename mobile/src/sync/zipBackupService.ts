@@ -741,6 +741,12 @@ const normalizeNoteMetaMapForExport = (
   return docs;
 };
 
+const hasInternalMetaSegment = (posixPath: string): boolean =>
+  posixPath.split('/').some((seg) => seg.toLowerCase() === '.lifemanager');
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
 const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> => {
   if (!isPlainObject(raw)) {
     return {};
@@ -761,6 +767,9 @@ const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> =
     } catch {
       continue;
     }
+    if (hasInternalMetaSegment(normalizedKey)) {
+      throw new Error(`备份笔记元数据包含非法内部路径：${rawKey}`);
+    }
     const segments = normalizedKey.split('/');
     if (segments.some((seg) => DANGEROUS_OBJECT_KEYS.has(seg))) {
       continue;
@@ -777,18 +786,46 @@ const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> =
   return parsedMeta;
 };
 
-const parseAiV2Snapshot = (raw: unknown): AiV2SyncSnapshot | null => {
-  if (!isPlainObject(raw)) {
-    return null;
-  }
+const parseAiV2Snapshot = (raw: unknown): AiV2SyncSnapshot => {
   if (
-    !Array.isArray(raw.profileFields)
+    !isPlainObject(raw)
+    || !Array.isArray(raw.profileFields)
     || !Array.isArray(raw.profileProposals)
     || !Array.isArray(raw.memories)
     || !Array.isArray(raw.pendingRuns)
     || !Array.isArray(raw.auditLogs)
   ) {
     throw new Error('ai-v2-snapshot.json 格式无效');
+  }
+  for (const item of raw.profileFields) {
+    if (!isPlainObject(item) || !isNonEmptyString(item.fieldKey)) {
+      throw new Error('ai-v2-snapshot.json 格式无效');
+    }
+  }
+  for (const item of raw.profileProposals) {
+    if (!isPlainObject(item) || !isNonEmptyString(item.id)) {
+      throw new Error('ai-v2-snapshot.json 格式无效');
+    }
+  }
+  for (const item of raw.memories) {
+    if (!isPlainObject(item) || !isNonEmptyString(item.id)) {
+      throw new Error('ai-v2-snapshot.json 格式无效');
+    }
+  }
+  for (const item of raw.pendingRuns) {
+    if (!isPlainObject(item) || !isNonEmptyString(item.runId)) {
+      throw new Error('ai-v2-snapshot.json 格式无效');
+    }
+  }
+  for (const item of raw.auditLogs) {
+    if (
+      !isPlainObject(item)
+      || !isNonEmptyString(item.targetTable)
+      || !isNonEmptyString(item.targetId)
+      || !isNonEmptyString(item.action)
+    ) {
+      throw new Error('ai-v2-snapshot.json 格式无效');
+    }
   }
   return raw as unknown as AiV2SyncSnapshot;
 };
@@ -961,32 +998,49 @@ export async function importBackupZipBytes(
       continue;
     }
     if (entryName.startsWith('notes/')) {
+      const rel = normalizeNotePosixPath(entryName.slice('notes/'.length));
+      if (hasInternalMetaSegment(rel)) {
+        throw new Error(`备份包包含非法内部路径：${entryName}`);
+      }
       if (!entryName.toLowerCase().endsWith('.md')) {
         continue;
       }
-      const rel = normalizeNotePosixPath(entryName.slice('notes/'.length));
       notesToWrite[rel] = utf8FatalDecoder.decode(content);
     }
   }
 
-  await internals.collections.replaceAllFromSnapshot(snapshot);
-  // 仅清空 6 张 AI v2 表（无论备份是否包含 ai-v2-snapshot.json），严禁触碰 sync_peers 与 agent_committed_idempotency。
+  // 所有 SQLite 恢复步骤必须在单个原子事务内执行（保留 sync_peers 与 agent_committed_idempotency）。
   await internals.driver.withTransactionAsync(async (tx) => {
+    await internals.collections.replaceAllFromSnapshot(snapshot, tx);
     await tx.runAsync('DELETE FROM "memory_provenance"');
     await tx.runAsync('DELETE FROM "memory_items"');
     await tx.runAsync('DELETE FROM "profile_revision_proposals"');
     await tx.runAsync('DELETE FROM "user_profile_fields"');
     await tx.runAsync('DELETE FROM "memory_audit_log"');
     await tx.runAsync('DELETE FROM "agent_pending_runs"');
+    await tx.runAsync('UPDATE "sync_peers" SET sync_cursor = NULL');
+    const metaRows = await tx.getAllAsync<{ key: string }>('SELECT key FROM "meta"');
+    for (const row of metaRows) {
+      if (
+        row.key.startsWith('mobile_sync_notes_manifest_')
+        || row.key.startsWith('mobile_sync_settings_baseline_')
+        || row.key.startsWith('mobile_sync_notes_meta_baseline_')
+        || row.key === 'demo_seed_initial_settings_baseline'
+      ) {
+        await tx.runAsync('DELETE FROM "meta" WHERE key = ?', [row.key]);
+      }
+    }
+    if (normalizedAiV2Snapshot) {
+      await internals.aiMemory.importOrMergeAiV2Snapshot(normalizedAiV2Snapshot, {
+        nowIso: manifest.exportedAt,
+        tx,
+      });
+    }
   });
-  if (normalizedAiV2Snapshot) {
-    await internals.aiMemory.importOrMergeAiV2Snapshot(normalizedAiV2Snapshot, {
-      nowIso: manifest.exportedAt,
-    });
-  }
   const shouldRestoreNotes =
-    manifest.notesIncluded !== false
-    && (Object.keys(notesToWrite).length > 0 || files.has(NOTES_META_ENTRY));
+    manifest.notesIncluded === true
+    || (manifest.notesIncluded !== false
+      && (Object.keys(notesToWrite).length > 0 || files.has(NOTES_META_ENTRY)));
   if (shouldRestoreNotes) {
     await internals.notesFs.clearAllNotes();
     await internals.notesFs.seedNotes(notesToWrite, parsedMeta);
@@ -1039,7 +1093,7 @@ interface ExpoFsFileLike {
   uri: string;
   create: (options?: { intermediates?: boolean; overwrite?: boolean }) => void;
   write: (data: Uint8Array) => Promise<void> | void;
-  bytes: () => Promise<ArrayBufferLike | Uint8Array>;
+  bytes: () => Promise<ArrayBuffer | Uint8Array>;
 }
 
 interface ExpoFsModuleLike {
@@ -1101,17 +1155,21 @@ export function createMobileZipBackupService(
   const loadZipFromUri = async (fileUri: string): Promise<Uint8Array> => {
     const cached = memoryBackupStore.get(fileUri);
     if (cached) return cached;
+    let fileCtor: ExpoFsModuleLike['File'] | null = null;
     try {
-      const fsMod = await import('expo-file-system');
+      const fsMod = (await import('expo-file-system')) as unknown as ExpoFsModuleLike;
       if (typeof fsMod.File === 'function') {
-        const file = new fsMod.File(fileUri);
-        const content = await file.bytes();
-        return new Uint8Array(content);
+        fileCtor = fsMod.File;
       }
     } catch {
-      // 交由下方明确错误提示
+      fileCtor = null;
     }
-    throw new Error('当前环境无法读取指定备份文件');
+    if (!fileCtor) {
+      throw new Error('当前环境无法读取指定备份文件');
+    }
+    const file = new fileCtor(fileUri);
+    const content = await file.bytes();
+    return content instanceof Uint8Array ? content : new Uint8Array(content);
   };
 
   const exportBackupZip = async (): Promise<MobileZipBackupExportResult> => {

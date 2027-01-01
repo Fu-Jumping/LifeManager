@@ -56,6 +56,7 @@ export function createTrackAPlatformAdapter(): MobilePlatformAdapter | null {
         lanSync = createMobileLanSyncClient({
           internals,
           anchorDate: MOBILE_ANCHOR_DATE,
+          now: () => new Date().toISOString(),
         });
       }
       return lanSync;

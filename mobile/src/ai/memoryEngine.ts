@@ -251,10 +251,11 @@ export interface ProposeOrUpdateProfileInput {
 export type ProposeOrUpdateProfileOutcome =
   | { kind: 'updated'; result: UpsertProfileFieldResult }
   | { kind: 'proposal_created'; result: ProposeProfileRevisionResult }
-  | { kind: 'blocked'; code: 'barnum_rejected' | 'credential_blocked'; message: string };
+  | { kind: 'blocked'; code: 'barnum_rejected' | 'credential_blocked' | 'privacy_restricted'; message: string };
 
 /**
  * AI 写入用户画像时强制遵守 `user_locked` 保护：
+ * - 若字段已设为 `local_only` / `excluded_from_ai` 且 `actor === 'ai'`，立即拦截且不创建建议；
  * - 若字段已锁定且 `actor === 'ai'`，绝不覆写，改为在 `profile_revision_proposals` 创建修订建议；
  * - 同步执行反巴纳姆与敏感凭证守卫。
  */
@@ -262,6 +263,15 @@ export const applyGuardedProfileMutation = async (
   aiMemory: AiMemoryRepository,
   input: ProposeOrUpdateProfileInput,
 ): Promise<ProposeOrUpdateProfileOutcome> => {
+  const existing = await aiMemory.getProfileField(input.fieldKey);
+  if (input.actor === 'ai' && existing && existing.privacyLevel !== 'standard') {
+    return {
+      kind: 'blocked',
+      code: 'privacy_restricted',
+      message: '该画像字段已设为仅本地或禁止 AI 读取，无法由助手读取或修改。',
+    };
+  }
+
   const credCheck = containsSensitiveCredential(
     `${input.label}\n${input.proposedValue}\n${input.rationale}`,
   );
@@ -280,7 +290,6 @@ export const applyGuardedProfileMutation = async (
     };
   }
 
-  const existing = await aiMemory.getProfileField(input.fieldKey);
   if (input.actor === 'ai' && existing && existing.authority === 'user_locked') {
     const proposalResult = await aiMemory.proposeProfileRevision({
       fieldKey: input.fieldKey,
@@ -388,7 +397,7 @@ export const consolidateMemories = async (
   let skippedBarnumCount = 0;
 
   for (const item of items) {
-    if (item.memoryType !== 'episodic' || item.status !== 'active') {
+    if (item.privacyLevel !== 'standard' || item.memoryType !== 'episodic' || item.status !== 'active') {
       continue;
     }
     if (containsSensitiveCredential(`${item.title}\n${item.content}`).matched) {
@@ -409,6 +418,9 @@ export const consolidateMemories = async (
   const invalidatedIds: string[] = [];
   const existingSemanticByKey = new Map<string, MemoryItemView[]>();
   for (const item of items) {
+    if (item.privacyLevel !== 'standard') {
+      continue;
+    }
     if (item.memoryType === 'semantic' && item.status === 'active') {
       const key = normalizePromotionKey(item);
       const list = existingSemanticByKey.get(key) ?? [];

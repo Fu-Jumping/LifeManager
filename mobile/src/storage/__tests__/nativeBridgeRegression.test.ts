@@ -466,4 +466,125 @@ describe('Expo 原生桥接回归测试（SQLite / Notes FS / Media / Sharing）
       },
     ]);
   });
+
+  it('R3-S02: PRAGMA 失败时关闭已打开句柄，且 closeAsync 与并发 reopen 严格串行并吞掉进行中打开异常', async () => {
+    const events: string[] = [];
+    let openCount = 0;
+    let notifyOpen3Started: () => void = () => {};
+    let open3Started = new Promise<void>((resolve) => {
+      notifyOpen3Started = resolve;
+    });
+    let releaseFirstOpen: () => void = () => {};
+    let rejectFirstOpen: (err: Error) => void = () => {};
+    let releaseFirstClose: () => void = () => {};
+
+    const createHandle = (id: number, failPragma: boolean, holdClose = false) => ({
+      async execAsync(sql: string) {
+        events.push(`exec#${id}:${sql}`);
+        if (failPragma && sql.includes('PRAGMA foreign_keys')) {
+          throw new Error('pragma failed');
+        }
+      },
+      async runAsync() {
+        return { changes: 0, lastInsertRowId: 0 };
+      },
+      async getFirstAsync<T>() {
+        return null as T | null;
+      },
+      async getAllAsync<T>() {
+        return [] as T[];
+      },
+      async withTransactionAsync(task: () => Promise<void>) {
+        await task();
+      },
+      async closeAsync() {
+        events.push(`close-start#${id}`);
+        if (holdClose) {
+          await new Promise<void>((resolve) => {
+            releaseFirstClose = resolve;
+          });
+        }
+        events.push(`close-end#${id}`);
+      },
+    });
+
+    vi.doMock('expo-sqlite', () => ({
+      openDatabaseAsync: async () => {
+        openCount += 1;
+        const id = openCount;
+        events.push(`open-start#${id}`);
+        if (id === 1) {
+          // 首次打开成功后在 PRAGMA 阶段失败，必须关闭句柄
+          return createHandle(id, true);
+        }
+        if (id === 2) {
+          return createHandle(id, false, true);
+        }
+        if (id === 3) {
+          // 第三次打开挂起，测试并发 closeAsync 与 reopen
+          const gate = new Promise<void>((resolve, reject) => {
+            releaseFirstOpen = resolve;
+            rejectFirstOpen = reject;
+          });
+          notifyOpen3Started();
+          await gate;
+          return createHandle(id, false);
+        }
+        return createHandle(id, false);
+      },
+    }));
+
+    const { createExpoSqliteDriver } = await import('../sqliteDriver');
+    const driver = createExpoSqliteDriver('r3_s02.db');
+
+    // 1. PRAGMA 失败必须关闭已打开句柄并保持 memory 状态
+    await expect(driver.execAsync('SELECT 1')).rejects.toThrow('pragma failed');
+    expect(driver.backendKind).toBe('memory');
+    expect(events).toContain('close-end#1');
+
+    // 2. 第二次打开成功，closeAsync 挂起期间发起第三次打开，第三次打开必须等 close#2 完成后才开始
+    events.length = 0;
+    await driver.execAsync('SELECT 2');
+    expect(driver.backendKind).toBe('expo-sqlite');
+
+    const close2a = driver.closeAsync();
+    const close2b = driver.closeAsync();
+    expect(close2b).toBe(close2a);
+    await Promise.resolve();
+    const reopen3 = driver.execAsync('SELECT 3');
+    await Promise.resolve();
+    expect(events.filter((e) => e === 'open-start#3')).toHaveLength(0);
+
+    releaseFirstClose();
+    await close2a;
+    await open3Started;
+    releaseFirstOpen();
+    await reopen3;
+    expect(events.indexOf('close-end#2')).toBeGreaterThan(-1);
+    expect(events.indexOf('open-start#3')).toBeGreaterThan(events.indexOf('close-end#2'));
+    expect(driver.backendKind).toBe('expo-sqlite');
+
+    // 3. 在 open 挂起且随后失败时调用 closeAsync，closeAsync 吞掉打开异常并平稳结束；新打开不受旧失败影响
+    await driver.closeAsync();
+    expect(driver.backendKind).toBe('memory');
+
+    events.length = 0;
+    open3Started = new Promise<void>((resolve) => {
+      notifyOpen3Started = resolve;
+    });
+    openCount = 2; // 下一次变成 id=3（可控挂起）
+    const pendingExec = driver.execAsync('SELECT HANG').catch((err: unknown) =>
+      err instanceof Error ? err.message : String(err),
+    );
+    await open3Started;
+    const closeWhileOpening = driver.closeAsync();
+    const reopen4 = driver.execAsync('SELECT 4');
+    rejectFirstOpen(new Error('open aborted'));
+
+    expect(await pendingExec).toBe('open aborted');
+    await expect(closeWhileOpening).resolves.toBeUndefined();
+    await reopen4;
+    expect(driver.backendKind).toBe('expo-sqlite');
+    expect(events.indexOf('open-start#4')).toBeGreaterThan(-1);
+  });
 });

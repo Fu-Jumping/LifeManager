@@ -4,12 +4,15 @@ import type {
   MobileSyncPeerInfo,
   MobileSyncStatus,
 } from '@/contracts/MobilePlatformAdapter';
-import { DEFAULT_SETTINGS } from '@/shared/desktopCore';
+import { DEFAULT_SETTINGS, type AppSettings } from '@/shared/desktopCore';
 import type { AiV2SyncSnapshot } from '@/storage/aiMemoryRepository';
 import type { ArrayCollectionItem } from '@/storage/collectionRepository';
 import { sha256Hex } from '@/storage/cryptoHash';
 import { readMetaValue, writeMetaValue } from '@/storage/schema';
-import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
+import {
+  DEMO_SEED_SETTINGS_BASELINE_META_KEY,
+  type SqlitePlatformAdapterInternals,
+} from '@/storage/sqlitePlatformAdapter';
 import {
   decryptApiKeyEnvelope,
   generateRandomBytes,
@@ -21,6 +24,7 @@ import {
   SYNCED_ARRAY_COLLECTION_KEYS,
   type LanSyncAiV2Payload,
   type LanSyncDatasetPayload,
+  type LanSyncDeletedNoteEntry,
   type LanSyncNoteFile,
   type LanSyncNoteMeta,
   type LanSyncSettingsPayload,
@@ -36,7 +40,7 @@ import {
   diffSafeUserSettings,
   extractSafeUserSettings,
   mergeDatasetPayloads,
-  mergeNoteMetaRecords,
+  mergeNoteMetaThreeWay,
   mergeSettingsThreeWay,
 } from './mergeEngine';
 
@@ -163,41 +167,60 @@ const normalizeNoteMetaMap = (raw: unknown): Record<string, LanSyncNoteMeta> => 
   return out;
 };
 
+const DANGEROUS_META_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 const diffNoteMetaForPush = (
   localMeta: Record<string, LanSyncNoteMeta>,
   baselineMeta: Record<string, LanSyncNoteMeta>,
-): Record<string, LanSyncNoteMeta> => {
-  const out: Record<string, LanSyncNoteMeta> = {};
-  for (const [path, localEntry] of Object.entries(localMeta)) {
-    const localTags = Array.isArray(localEntry.tags)
-      ? Array.from(new Set(localEntry.tags.filter((tag): tag is string => typeof tag === 'string')))
-      : [];
+  existingLocalPaths: ReadonlySet<string>,
+): {
+  noteMeta: Record<string, LanSyncNoteMeta>;
+  noteMetaRemovedTags: Record<string, string[]>;
+} => {
+  const noteMeta: Record<string, LanSyncNoteMeta> = {};
+  const noteMetaRemovedTags: Record<string, string[]> = {};
+  const allPaths = new Set([...Object.keys(localMeta), ...Object.keys(baselineMeta)]);
+
+  for (const path of allPaths) {
+    if (DANGEROUS_META_KEYS.has(path) || !existingLocalPaths.has(path)) {
+      continue;
+    }
+    const localEntry = Object.prototype.hasOwnProperty.call(localMeta, path)
+      ? localMeta[path]
+      : undefined;
     const baseEntry = Object.prototype.hasOwnProperty.call(baselineMeta, path)
       ? baselineMeta[path]
       : undefined;
-    if (!baseEntry) {
-      out[path] = {
-        tags: localTags,
-        ...(localEntry.starred !== undefined ? { starred: Boolean(localEntry.starred) } : {}),
-      };
-      continue;
-    }
-    const baseTags = Array.isArray(baseEntry.tags)
+
+    const localTags = Array.isArray(localEntry?.tags)
+      ? Array.from(new Set(localEntry.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    const baseTags = Array.isArray(baseEntry?.tags)
       ? Array.from(new Set(baseEntry.tags.filter((tag): tag is string => typeof tag === 'string')))
       : [];
+
+    const localTagSet = new Set(localTags);
     const baseTagSet = new Set(baseTags);
-    const hasNewTags = localTags.some((tag) => !baseTagSet.has(tag));
-    const starredChanged =
-      localEntry.starred !== undefined && Boolean(localEntry.starred) !== baseEntry.starred;
-    if (!hasNewTags && !starredChanged) {
-      continue;
+    const addedTags = localTags.filter((tag) => !baseTagSet.has(tag));
+    const removedTags = baseTags.filter((tag) => !localTagSet.has(tag));
+    const starredChanged = Boolean(localEntry?.starred) !== Boolean(baseEntry?.starred);
+
+    if (addedTags.length > 0 || starredChanged) {
+      noteMeta[path] = {
+        tags: addedTags,
+        ...(starredChanged ? { starred: Boolean(localEntry?.starred) } : {}),
+      };
     }
-    out[path] = {
-      tags: hasNewTags ? localTags : [],
-      ...(starredChanged ? { starred: Boolean(localEntry.starred) } : {}),
-    };
+    if (removedTags.length > 0) {
+      noteMetaRemovedTags[path] = removedTags;
+    }
   }
-  return out;
+
+  return { noteMeta, noteMetaRemovedTags };
 };
 
 const fetchWithTimeout = async (
@@ -241,11 +264,7 @@ export function createMobileLanSyncClient(
   let syncing = false;
   let lastResult: MobileSyncStatus['lastResult'] | undefined;
 
-  const getNowIso =
-    deps.now
-    ?? (deps.anchorDate
-      ? () => `${deps.anchorDate}T12:00:00.000+08:00`
-      : () => new Date().toISOString());
+  const getNowIso = deps.now ?? (() => new Date().toISOString());
 
   const resolveDeviceId = async (): Promise<string> => {
     if (cachedDeviceId) {
@@ -322,6 +341,18 @@ export function createMobileLanSyncClient(
   ): Promise<LanSyncSettingsPayload | null> => {
     try {
       const raw = await readMetaValue(internals.driver, settingsBaselineMetaKey(peerDeviceId));
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw);
+      if (!isPlainRecord(parsed)) return null;
+      return extractSafeUserSettings(parsed as LanSyncSettingsPayload) ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const readDemoSeedSettingsBaseline = async (): Promise<LanSyncSettingsPayload | null> => {
+    try {
+      const raw = await readMetaValue(internals.driver, DEMO_SEED_SETTINGS_BASELINE_META_KEY);
       if (!raw) return null;
       const parsed: unknown = JSON.parse(raw);
       if (!isPlainRecord(parsed)) return null;
@@ -464,7 +495,7 @@ export function createMobileLanSyncClient(
       merged.settings
       && JSON.stringify(merged.settings) !== JSON.stringify(localFull.settings)
     ) {
-      await internals.collections.updateSettings(merged.settings);
+      await internals.collections.updateSettings(merged.settings as AppSettings);
       internals.emitChange('settings');
     }
 
@@ -495,8 +526,13 @@ export function createMobileLanSyncClient(
     // 始终加载本地全量快照：避免用远端游标过滤本地变更导致时钟偏移漏传或覆盖未改动本地记录
     const fullLocal = await collectFullLocalDataset();
     const storedSettingsBaseline = await readSettingsBaseline(peerDeviceId);
+    const demoSeedSettingsBaseline = storedSettingsBaseline
+      ? null
+      : await readDemoSeedSettingsBaseline();
     const effectiveSettingsBaseline =
-      storedSettingsBaseline ?? extractSafeUserSettings(DEFAULT_SETTINGS);
+      storedSettingsBaseline
+      ?? demoSeedSettingsBaseline
+      ?? extractSafeUserSettings(DEFAULT_SETTINGS);
     const settingsDiff = diffSafeUserSettings(
       effectiveSettingsBaseline,
       extractSafeUserSettings(fullLocal.settings),
@@ -569,21 +605,37 @@ export function createMobileLanSyncClient(
       nowIso,
     );
     await writeSettingsBaseline(peerDeviceId, extractSafeUserSettings(mergedSettings));
+    if (!storedSettingsBaseline) {
+      await deleteMetaValue(DEMO_SEED_SETTINGS_BASELINE_META_KEY);
+    }
 
     const pulledCount =
       typeof deltaJson.pulledCount === 'number'
         ? deltaJson.pulledCount
         : countDatasetEntities(serverChanges);
 
-    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的笔记与发生变化的元数据
+    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的笔记、本地删除清单与变更的元数据
     const localNotes: LanSyncNoteFile[] = await internals.notesFs.readAllRawFiles();
+    const localNotePaths = new Set(localNotes.map((note) => note.path));
     const localMeta = await internals.notesFs.readMeta();
     const noteMetaBaseline = await readNoteMetaBaseline(peerDeviceId);
-    const outboundNoteMeta = diffNoteMetaForPush(localMeta, noteMetaBaseline);
+    const {
+      noteMeta: outboundNoteMeta,
+      noteMetaRemovedTags: outboundRemovedTags,
+    } = diffNoteMetaForPush(localMeta, noteMetaBaseline, localNotePaths);
     const prevSyncedManifest = await readSyncedNoteManifest(peerDeviceId);
     const pushFiles = localNotes.filter(
       (note) => prevSyncedManifest[note.path] !== note.sha256.toLowerCase(),
     );
+    const deletedFiles: LanSyncDeletedNoteEntry[] = [];
+    for (const [prevPath, prevSha] of Object.entries(prevSyncedManifest)) {
+      if (!localNotePaths.has(prevPath)) {
+        deletedFiles.push({
+          path: prevPath,
+          ...(prevSha ? { prevSha256: prevSha } : {}),
+        });
+      }
+    }
     const notesReq: MobileLanSyncNotesRequest = {
       clientManifest: localNotes.map((f) => ({
         path: f.path,
@@ -592,6 +644,10 @@ export function createMobileLanSyncClient(
       })),
       pushFiles,
       noteMeta: outboundNoteMeta,
+      ...(Object.keys(outboundRemovedTags).length > 0
+        ? { noteMetaRemovedTags: outboundRemovedTags }
+        : {}),
+      ...(deletedFiles.length > 0 ? { deletedFiles } : {}),
     };
     const notesRes = await fetchWithTimeout(
       fetchFn,
@@ -636,20 +692,63 @@ export function createMobileLanSyncClient(
     }
 
     let pulledNotes = 0;
+    const pulledPathSet = new Set<string>();
     for (const file of verifiedPullFiles) {
       await internals.notesFs.writeNote(file.path, file.content);
       nextSyncedManifest[file.path] = file.sha256;
+      pulledPathSet.add(file.path);
       pulledNotes += 1;
     }
 
-    const mergedMeta = mergeNoteMetaRecords(localMeta, notesJson.mergedMeta);
-    for (const [path, meta] of Object.entries(mergedMeta)) {
-      const prevMeta = localMeta[path];
-      if (!prevMeta || JSON.stringify(prevMeta) !== JSON.stringify(meta)) {
-        await internals.notesFs.writeMeta(path, meta);
+    // 若服务端返回 surviving serverPaths，则仅删除上次已同步且本地未修改、现已被服务端删除的笔记
+    let deletedNotes = 0;
+    if (Array.isArray(notesJson.serverPaths)) {
+      const serverPathSet = new Set(
+        notesJson.serverPaths.filter((p): p is string => typeof p === 'string'),
+      );
+      for (const localNote of localNotes) {
+        const prevSha = Object.prototype.hasOwnProperty.call(prevSyncedManifest, localNote.path)
+          ? prevSyncedManifest[localNote.path]
+          : undefined;
+        if (
+          prevSha !== undefined
+          && localNote.sha256.toLowerCase() === prevSha
+          && !serverPathSet.has(localNote.path)
+          && !pulledPathSet.has(localNote.path)
+        ) {
+          await internals.notesFs.deleteNote(localNote.path);
+          await internals.notesFs.writeMeta(localNote.path, null);
+          delete nextSyncedManifest[localNote.path];
+          deletedNotes += 1;
+        }
       }
     }
-    if (pulledNotes > 0) {
+
+    const survivingPaths = new Set(Object.keys(nextSyncedManifest));
+    const hasRemoteMergedMeta = isPlainRecord(notesJson.mergedMeta);
+    const mergedMeta = hasRemoteMergedMeta
+      ? mergeNoteMetaThreeWay(noteMetaBaseline, localMeta, notesJson.mergedMeta, survivingPaths)
+      : mergeNoteMetaThreeWay(localMeta, localMeta, localMeta, survivingPaths);
+
+    let metaChanged = false;
+    for (const path of survivingPaths) {
+      const prevMeta = Object.prototype.hasOwnProperty.call(localMeta, path)
+        ? localMeta[path]
+        : undefined;
+      const nextMeta = Object.prototype.hasOwnProperty.call(mergedMeta, path)
+        ? mergedMeta[path]
+        : undefined;
+      if (!nextMeta || (nextMeta.tags.length === 0 && !nextMeta.starred)) {
+        if (prevMeta !== undefined) {
+          await internals.notesFs.writeMeta(path, null);
+          metaChanged = true;
+        }
+      } else if (!prevMeta || JSON.stringify(prevMeta) !== JSON.stringify(nextMeta)) {
+        await internals.notesFs.writeMeta(path, nextMeta);
+        metaChanged = true;
+      }
+    }
+    if (pulledNotes > 0 || deletedNotes > 0 || metaChanged) {
       internals.emitChange('notes');
     }
     await writeNoteMetaBaseline(peerDeviceId, mergedMeta);

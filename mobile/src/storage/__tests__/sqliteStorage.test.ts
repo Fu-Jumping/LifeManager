@@ -20,7 +20,10 @@ import {
   readSchemaVersion,
 } from '../schema';
 import { createInMemorySqlDriver, type MobileSqlDriver } from '../sqliteDriver';
-import { createSqlitePlatformAdapter } from '../sqlitePlatformAdapter';
+import {
+  DEMO_SEED_SETTINGS_BASELINE_META_KEY,
+  createSqlitePlatformAdapter,
+} from '../sqlitePlatformAdapter';
 
 const ANCHOR_ISO = `${MOBILE_ANCHOR_DATE}T09:00:00.000+08:00`;
 
@@ -1095,7 +1098,7 @@ describe('移动端 SQLite 行级存储引擎（M1-A）', () => {
       deleted_at: string | null;
     }>('SELECT updated_at, deleted_at FROM "tasks" WHERE ext_id = ?', ['desk-task-1']);
     expect(migratedTask).toEqual({
-      updated_at: '2027-01-01T02:30:00.000Z',
+      updated_at: '2027-01-01T03:00:00.000Z',
       deleted_at: '2027-01-01T03:00:00.000Z',
     });
 
@@ -1347,5 +1350,452 @@ describe('移动端 SQLite 行级存储引擎（M1-A）', () => {
     await colRepo.getSnapshot();
     await aiRepo.exportAiV2Snapshot();
     expect(txCalls).toBe(2);
+  });
+
+  it('R3-S03 & R3-Y01: 演示播种写入初始设置基线并清理旧对端 sync baseline 元数据', async () => {
+    const driver = createInMemorySqlDriver();
+    const adapter = createSqlitePlatformAdapter({
+      driver,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => ANCHOR_ISO,
+    });
+
+    await adapter.ensureReady();
+    const expectedBaseline = JSON.stringify(createDemoSeedDBData(MOBILE_ANCHOR_DATE).settings);
+    expect(await readMetaValue(driver, DEMO_SEED_SETTINGS_BASELINE_META_KEY)).toBe(
+      expectedBaseline,
+    );
+
+    // 写入过期对端基线与无关保留键
+    await driver.runAsync('INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)', [
+      'mobile_sync_notes_manifest_peer_old',
+      '{}',
+    ]);
+    await driver.runAsync('INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)', [
+      'mobile_sync_settings_baseline_peer_old',
+      '{}',
+    ]);
+    await driver.runAsync('INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)', [
+      'mobile_sync_notes_meta_baseline_peer_old',
+      '{}',
+    ]);
+    await driver.runAsync('INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)', [
+      'mobile_sync_device_id',
+      '"keep-me"',
+    ]);
+
+    await adapter.db.resetDemoSandbox();
+
+    expect(await readMetaValue(driver, 'mobile_sync_notes_manifest_peer_old')).toBeNull();
+    expect(await readMetaValue(driver, 'mobile_sync_settings_baseline_peer_old')).toBeNull();
+    expect(await readMetaValue(driver, 'mobile_sync_notes_meta_baseline_peer_old')).toBeNull();
+    expect(await readMetaValue(driver, 'mobile_sync_device_id')).toBe('"keep-me"');
+    expect(await readMetaValue(driver, DEMO_SEED_SETTINGS_BASELINE_META_KEY)).toBe(
+      expectedBaseline,
+    );
+  });
+
+  it('R3-S04 & R3-S05: AI v2 合并严格遵循 deleted > invalidated > active 平局规则与 pending_run 终态保护', async () => {
+    const driver = createInMemorySqlDriver();
+    await ensureSchema(driver);
+    const aiRepo = createAiMemoryRepository(driver, { now: () => ANCHOR_ISO });
+    const ts = '2027-01-05T08:00:00.000Z';
+
+    const baseMem = {
+      id: 'tie-mem',
+      memoryType: 'semantic' as const,
+      domain: 'study',
+      title: '活跃记忆',
+      content: '内容',
+      segmentedText: '活跃',
+      tags: [],
+      validFrom: MOBILE_ANCHOR_DATE,
+      validTo: null,
+      createdAt: ts,
+      invalidAt: null as string | null,
+      supersededBy: null,
+      status: 'active' as 'active' | 'archived' | 'invalidated',
+      importance: 5,
+      confidence: 0.8,
+      evidenceCount: 1,
+      lastAccessedAt: null,
+      lastConfirmedAt: ts,
+      pinned: false,
+      authority: 'user_explicit' as const,
+      privacyLevel: 'standard' as const,
+      deletedAt: null as string | null,
+      provenance: [],
+    };
+
+    const mergeOneMem = (mem: typeof baseMem) =>
+      aiRepo.importOrMergeAiV2Snapshot({
+        exportedAt: ts,
+        profileFields: [],
+        profileProposals: [],
+        memories: [mem],
+        pendingRuns: [],
+        auditLogs: [],
+      });
+
+    expect((await mergeOneMem(baseMem)).memoriesMerged).toBe(1);
+    // 同戳同态 active -> active 跳过写入
+    expect((await mergeOneMem({ ...baseMem, title: '同态不应改写' })).memoriesMerged).toBe(0);
+    expect((await aiRepo.getMemoryItem('tie-mem'))?.title).toBe('活跃记忆');
+
+    // 同戳 active -> invalidated 胜出
+    const invalidatedMem = { ...baseMem, status: 'invalidated' as const, invalidAt: ts, title: '已失效' };
+    expect((await mergeOneMem(invalidatedMem)).memoriesMerged).toBe(1);
+    expect((await aiRepo.getMemoryItem('tie-mem', { includeDeleted: true }))?.invalidAt).toBe(ts);
+
+    // 同戳 invalidated -> active 被拒
+    expect((await mergeOneMem({ ...baseMem, title: '不得复活' })).memoriesMerged).toBe(0);
+    // 同戳 invalidated -> invalidated 跳过
+    expect((await mergeOneMem({ ...invalidatedMem, title: '同态失效不应改写' })).memoriesMerged).toBe(0);
+    expect((await aiRepo.getMemoryItem('tie-mem', { includeDeleted: true }))?.title).toBe('已失效');
+
+    // 同戳 invalidated -> deleted 胜出
+    const deletedMem = { ...invalidatedMem, deletedAt: ts, title: '已软删' };
+    expect((await mergeOneMem(deletedMem)).memoriesMerged).toBe(1);
+    expect(await aiRepo.getMemoryItem('tie-mem')).toBeNull();
+
+    // 同戳 deleted -> invalidated 与 deleted -> deleted 均跳过
+    expect((await mergeOneMem({ ...invalidatedMem, title: '不得从软删降级' })).memoriesMerged).toBe(0);
+    expect((await mergeOneMem({ ...deletedMem, title: '同态软删不应改写' })).memoriesMerged).toBe(0);
+    expect((await aiRepo.getMemoryItem('tie-mem', { includeDeleted: true }))?.title).toBe('已软删');
+
+    // R3-S05: pending_runs 终态保护与同戳同态跳过
+    await aiRepo.savePendingRun({
+      runId: 'run-term',
+      sessionId: 'sess-term',
+      assistantMessageId: 'msg-term',
+      stateJson: '{}',
+      status: 'awaiting_approval',
+      expiresAt: '2027-01-10T00:00:00.000Z',
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    const baseRun = (await aiRepo.getPendingRun('run-term'))!;
+
+    // 同戳同态 awaiting_approval 跳过
+    expect(
+      (
+        await aiRepo.importOrMergeAiV2Snapshot({
+          exportedAt: ts,
+          profileFields: [],
+          profileProposals: [],
+          memories: [],
+          pendingRuns: [{ ...baseRun, stateJson: '{"noop":true}' }],
+          auditLogs: [],
+        })
+      ).pendingRunsMerged,
+    ).toBe(0);
+    expect((await aiRepo.getPendingRun('run-term'))?.stateJson).toBe('{}');
+
+    // 同戳 awaiting_approval -> rejected 生效
+    expect(
+      (
+        await aiRepo.importOrMergeAiV2Snapshot({
+          exportedAt: ts,
+          profileFields: [],
+          profileProposals: [],
+          memories: [],
+          pendingRuns: [{ ...baseRun, status: 'rejected' }],
+          auditLogs: [],
+        })
+      ).pendingRunsMerged,
+    ).toBe(1);
+    expect((await aiRepo.getPendingRun('run-term'))?.status).toBe('rejected');
+
+    // 即使 incoming 更新时间更晚，也不允许从终态回退到 awaiting_approval
+    expect(
+      (
+        await aiRepo.importOrMergeAiV2Snapshot({
+          exportedAt: '2027-01-09T00:00:00.000Z',
+          profileFields: [],
+          profileProposals: [],
+          memories: [],
+          pendingRuns: [
+            {
+              ...baseRun,
+              status: 'awaiting_approval',
+              updatedAt: '2027-01-09T00:00:00.000Z',
+            },
+          ],
+          auditLogs: [],
+        })
+      ).pendingRunsMerged,
+    ).toBe(0);
+    expect((await aiRepo.getPendingRun('run-term'))?.status).toBe('rejected');
+  });
+
+  it('R3-Y05: replaceAllFromSnapshot 与 importOrMergeAiV2Snapshot 支持复用外部事务句柄并随外层原子回滚', async () => {
+    const rawDriver = createInMemorySqlDriver();
+    await ensureSchema(rawDriver);
+    let rootTxCalls = 0;
+    const trackedDriver: MobileSqlDriver = {
+      ...rawDriver,
+      withTransactionAsync: <T,>(fn: (tx: MobileSqlDriver) => Promise<T>): Promise<T> => {
+        rootTxCalls += 1;
+        return rawDriver.withTransactionAsync(fn);
+      },
+    };
+    const colRepo = createCollectionRepository(trackedDriver, { now: () => ANCHOR_ISO });
+    const aiRepo = createAiMemoryRepository(trackedDriver, { now: () => ANCHOR_ISO });
+
+    await colRepo.upsertEntity('tasks', {
+      id: 'tx-keep-task',
+      title: '事务外原任务',
+      status: 'todo',
+      dateMode: 'single',
+      planDate: MOBILE_ANCHOR_DATE,
+      isDailyPlan: true,
+      timeSpent: 0,
+      createdAt: ANCHOR_ISO,
+      updatedAt: ANCHOR_ISO,
+      deletedAt: null,
+    });
+
+    rootTxCalls = 0;
+    await expect(
+      trackedDriver.withTransactionAsync(async (tx) => {
+        await colRepo.replaceAllFromSnapshot(createDemoSeedDBData(MOBILE_ANCHOR_DATE), tx);
+        await aiRepo.importOrMergeAiV2Snapshot(
+          {
+            exportedAt: ANCHOR_ISO,
+            profileFields: [
+              {
+                fieldKey: 'tx_profile',
+                category: '测试',
+                label: '事务画像',
+                valueText: '应回滚',
+                authority: 'user_edited',
+                confidence: 1,
+                evidenceCount: 1,
+                evidenceRefs: [],
+                privacyLevel: 'standard',
+                updatedBy: 'user',
+                createdAt: ANCHOR_ISO,
+                updatedAt: ANCHOR_ISO,
+              },
+            ],
+            profileProposals: [],
+            memories: [],
+            pendingRuns: [],
+            auditLogs: [],
+          },
+          { nowIso: ANCHOR_ISO, tx },
+        );
+        throw new Error('outer rollback');
+      }),
+    ).rejects.toThrow('outer rollback');
+
+    // 只开启了外层 1 次事务，且业务集合与 AI v2 变更全部回滚
+    expect(rootTxCalls).toBe(1);
+    expect((await colRepo.listCollection('tasks')).map((t) => t.id)).toEqual(['tx-keep-task']);
+    expect(await aiRepo.getProfileField('tx_profile')).toBeNull();
+  });
+
+  it('R3-S06 & R3-S07: 增量查询跳过损坏 JSON，RECENCY_FIELDS 包含 deletedAt 并取最大有效时间戳', async () => {
+    // R3-S06: 跳过损坏行
+    const driver = createInMemorySqlDriver();
+    await ensureSchema(driver);
+    const repo = createCollectionRepository(driver, { now: () => ANCHOR_ISO });
+
+    await repo.upsertEntity('tasks', {
+      id: 'valid-delta-task',
+      title: '正常增量任务',
+      status: 'todo',
+      dateMode: 'single',
+      planDate: MOBILE_ANCHOR_DATE,
+      isDailyPlan: true,
+      timeSpent: 0,
+      createdAt: '2027-01-01T08:00:00.000Z',
+      updatedAt: '2027-01-01T10:00:00.000Z',
+      deletedAt: null,
+    });
+    await driver.runAsync(
+      'INSERT INTO "tasks" (ext_id, date, status, type, updated_at, deleted_at, payload) VALUES (?, ?, ?, ?, ?, NULL, ?)',
+      ['corrupt-task', MOBILE_ANCHOR_DATE, 'todo', 'single', '2027-01-01T11:00:00.000Z', '{broken'],
+    );
+    await repo.upsertJournal(MOBILE_ANCHOR_DATE, {
+      lifeLog: '正常日记',
+      updatedAt: '2027-01-01T10:00:00.000Z',
+    });
+    await driver.runAsync(
+      'INSERT INTO "journals" (date, updated_at, payload) VALUES (?, ?, ?)',
+      ['2027-01-02', '2027-01-01T11:00:00.000Z', '{bad-json'],
+    );
+    await driver.runAsync(
+      'INSERT INTO "journals" (date, updated_at, payload) VALUES (?, ?, ?)',
+      ['2027-01-03', '2027-01-01T11:00:00.000Z', 'null'],
+    );
+
+    const taskChanges = await repo.listChangesSince('tasks', '2027-01-01T09:00:00.000Z');
+    expect(taskChanges.map((t) => t.id)).toEqual(['valid-delta-task']);
+    const journalChanges = await repo.listJournalChangesSince('2027-01-01T09:00:00.000Z');
+    expect(journalChanges.map((j) => j.date)).toEqual([MOBILE_ANCHOR_DATE]);
+
+    // R3-S07: replaceAllFromSnapshot 去重与 updated_at 列选取所有 RECENCY_FIELDS（含 deletedAt）最大值
+    const baseSnapshot = createDemoSeedDBData(MOBILE_ANCHOR_DATE);
+    await repo.replaceAllFromSnapshot({
+      ...baseSnapshot,
+      tasks: [
+        {
+          id: 'dup-recency',
+          title: '旧活跃记录',
+          status: 'todo',
+          dateMode: 'single',
+          planDate: MOBILE_ANCHOR_DATE,
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: '2027-01-01T01:00:00.000Z',
+          updatedAt: '2027-01-01T05:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'dup-recency',
+          title: 'updatedAt 较旧但 deletedAt 更新的软删记录',
+          status: 'todo',
+          dateMode: 'single',
+          planDate: MOBILE_ANCHOR_DATE,
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: '2027-01-01T01:00:00.000Z',
+          updatedAt: '2027-01-01T02:00:00.000Z',
+          deletedAt: '2027-01-01T09:00:00.000Z',
+        },
+      ],
+    });
+    const dedupedRow = await driver.getFirstAsync<{ updated_at: string; deleted_at: string }>(
+      'SELECT updated_at, deleted_at FROM "tasks" WHERE ext_id = ?',
+      ['dup-recency'],
+    );
+    expect(dedupedRow).toEqual({
+      updated_at: '2027-01-01T09:00:00.000Z',
+      deleted_at: '2027-01-01T09:00:00.000Z',
+    });
+
+    // R3-S07: schema.ts 迁移回填也选取包括 deletedAt 在内的最大有效时间戳
+    const migrateDriver = createInMemorySqlDriver();
+    await migrateDriver.execAsync(
+      'CREATE TABLE IF NOT EXISTS "meta" (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    );
+    await migrateDriver.runAsync('INSERT INTO "meta" (key, value) VALUES (?, ?)', [
+      SCHEMA_VERSION_META_KEY,
+      JSON.stringify(2),
+    ]);
+    await migrateDriver.execAsync(
+      'CREATE TABLE IF NOT EXISTS "journals" (date TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+    );
+    for (const table of ARRAY_COLLECTIONS) {
+      await migrateDriver.execAsync(
+        `CREATE TABLE IF NOT EXISTS "${table}" (seq INTEGER PRIMARY KEY AUTOINCREMENT, ext_id TEXT, date TEXT, status TEXT, type TEXT, payload TEXT NOT NULL)`,
+      );
+    }
+    await migrateDriver.runAsync(
+      'INSERT INTO "tasks" (ext_id, date, status, type, payload) VALUES (?, ?, ?, ?, ?)',
+      [
+        'mig-max-ts',
+        MOBILE_ANCHOR_DATE,
+        'todo',
+        'single',
+        JSON.stringify({
+          id: 'mig-max-ts',
+          updatedAt: 'not-a-date',
+          createdAt: '2027-01-01T01:00:00.000Z',
+          deletedAt: '2027-01-01T07:30:00.000Z',
+        }),
+      ],
+    );
+    await ensureSchema(migrateDriver, { now: () => ANCHOR_ISO });
+    const migRow = await migrateDriver.getFirstAsync<{ updated_at: string; deleted_at: string }>(
+      'SELECT updated_at, deleted_at FROM "tasks" WHERE ext_id = ?',
+      ['mig-max-ts'],
+    );
+    expect(migRow).toEqual({
+      updated_at: '2027-01-01T07:30:00.000Z',
+      deleted_at: '2027-01-01T07:30:00.000Z',
+    });
+  });
+
+  it('R3-S08: resetDemoSandbox 播种失败时清空 initPromise 以便下次自动恢复，ensureInitialized 传递 now 给 ensureSchema', async () => {
+    // 1. resetDemoSandbox 失败后重置 initPromise 并通过 ensureReady 自动恢复
+    let failClearOnce = false;
+    const baseDriver = createInMemorySqlDriver();
+    const flakyNotesFs = {
+      listTree: async () => [],
+      readNote: async () => null,
+      writeNote: async (relativePath: string, content: string) => ({
+        path: relativePath,
+        title: relativePath,
+        content,
+        sha256: '0'.repeat(64),
+        updatedAt: ANCHOR_ISO,
+      }),
+      deleteNote: async () => true,
+      searchNotes: async () => [],
+      readMeta: async () => ({}),
+      writeMeta: async () => {},
+      listFileDigests: async () => [],
+      readAllRawFiles: async () => [],
+      clearAllNotes: async () => {
+        if (failClearOnce) {
+          failClearOnce = false;
+          throw new Error('notes disk busy');
+        }
+      },
+      seedNotes: async () => {},
+    };
+    const flakyAdapter = createSqlitePlatformAdapter({
+      driver: baseDriver,
+      notesFs: flakyNotesFs,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => ANCHOR_ISO,
+    });
+    await flakyAdapter.ensureReady();
+    failClearOnce = true;
+    await expect(flakyAdapter.db.resetDemoSandbox()).rejects.toThrow('notes disk busy');
+    expect(JSON.parse((await readMetaValue(baseDriver, 'demo_seed_v1_applied')) ?? '{}').state).toBe(
+      'in_progress',
+    );
+    // initPromise 已清空，下次 ensureReady 会重新执行初始化并从 in_progress 恢复至 completed
+    await flakyAdapter.ensureReady();
+    expect(JSON.parse((await readMetaValue(baseDriver, 'demo_seed_v1_applied')) ?? '{}').state).toBe(
+      'completed',
+    );
+
+    // 2. ensureInitialized 透传 { now } 给 ensureSchema
+    const legacyDriver = createInMemorySqlDriver();
+    await legacyDriver.execAsync(
+      'CREATE TABLE IF NOT EXISTS "meta" (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    );
+    await legacyDriver.runAsync('INSERT INTO "meta" (key, value) VALUES (?, ?)', [
+      SCHEMA_VERSION_META_KEY,
+      JSON.stringify(2),
+    ]);
+    await legacyDriver.execAsync(
+      'CREATE TABLE IF NOT EXISTS "journals" (date TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+    );
+    for (const table of ARRAY_COLLECTIONS) {
+      await legacyDriver.execAsync(
+        `CREATE TABLE IF NOT EXISTS "${table}" (seq INTEGER PRIMARY KEY AUTOINCREMENT, ext_id TEXT, date TEXT, status TEXT, type TEXT, payload TEXT NOT NULL)`,
+      );
+    }
+    await legacyDriver.runAsync(
+      'INSERT INTO "tasks" (ext_id, date, status, type, payload) VALUES (?, ?, ?, ?, ?)',
+      ['legacy-now-task', MOBILE_ANCHOR_DATE, 'todo', 'single', '{corrupt'],
+    );
+    const fixedNow = '2027-02-03T04:05:06.000Z';
+    const migratedAdapter = createSqlitePlatformAdapter({
+      driver: legacyDriver,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => fixedNow,
+    });
+    await migratedAdapter.ensureReady();
+    const row = await legacyDriver.getFirstAsync<{ updated_at: string }>(
+      'SELECT updated_at FROM "tasks" WHERE ext_id = ?',
+      ['legacy-now-task'],
+    );
+    expect(row?.updated_at).toBe(fixedNow);
   });
 });

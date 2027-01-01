@@ -57,6 +57,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   const hostHydratedRef = useRef(false);
   const scanLockRef = useRef(false);
   const busyRef = useRef(false);
+  const cameraOpeningRef = useRef(false);
 
   const [status, setStatus] = useState<MobileSyncStatus | null>(null);
   const [hostUrl, setHostUrl] = useState('');
@@ -171,6 +172,10 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       setCameraMessage(null);
       return;
     }
+    if (cameraOpeningRef.current || busyRef.current) {
+      return;
+    }
+    cameraOpeningRef.current = true;
     try {
       const mod = (await import('expo-camera')) as unknown as CameraModuleLike;
       const reqPerm = mod.Camera?.requestCameraPermissionsAsync;
@@ -181,7 +186,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         return;
       }
       const perm = await reqPerm();
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || busyRef.current) {
         return;
       }
       if (perm?.granted || perm?.status === 'granted') {
@@ -200,6 +205,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       if (isMountedRef.current) {
         setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对链接或输入 6 位数字');
       }
+    } finally {
+      cameraOpeningRef.current = false;
     }
   }, [cameraActive]);
 

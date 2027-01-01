@@ -386,6 +386,7 @@ interface TableInfoRow {
 
 const RECENCY_FIELDS = [
   'updatedAt',
+  'deletedAt',
   'executedAt',
   'generatedAt',
   'lastUsedAt',
@@ -418,18 +419,23 @@ const normalizeNullableUtcIso = (raw: unknown): string | null => {
 };
 
 const extractPayloadRecencyIso = (record: Record<string, unknown>, fallback: string): string => {
+  let maxMs: number | null = null;
   for (const field of RECENCY_FIELDS) {
     const val = record[field];
+    let parsedMs: number | null = null;
     if (typeof val === 'string' && val.trim().length > 0) {
       const ms = Date.parse(val.trim());
       if (Number.isFinite(ms)) {
-        return new Date(ms).toISOString();
+        parsedMs = ms;
       }
     } else if (typeof val === 'number' && Number.isFinite(val)) {
-      return new Date(val).toISOString();
+      parsedMs = val;
+    }
+    if (parsedMs !== null && (maxMs === null || parsedMs > maxMs)) {
+      maxMs = parsedMs;
     }
   }
-  return fallback;
+  return maxMs !== null ? new Date(maxMs).toISOString() : fallback;
 };
 
 const ensureColumnIfMissing = async (

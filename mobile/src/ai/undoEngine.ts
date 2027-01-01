@@ -14,6 +14,13 @@ import type {
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import type { ArrayCollectionItem } from '@/storage/collectionRepository';
 
+export interface NotesTrashEntry {
+  path: string;
+  content: string;
+  meta?: MobileNoteMeta | null;
+  deletedAt: string;
+}
+
 export type UndoOperation =
   | {
       kind: 'entity';
@@ -45,6 +52,12 @@ export type UndoOperation =
       path: string;
       before: MobileNoteMeta | null;
       after: MobileNoteMeta | null;
+    }
+  | {
+      kind: 'noteTrash';
+      trashId: string;
+      before: NotesTrashEntry | null;
+      after: NotesTrashEntry | null;
     }
   | {
       kind: 'memory';
@@ -144,6 +157,7 @@ const memorySnapshotSignature = (mem: MemoryItemView | null): string | null => {
 export const createUndoEngine = (
   internals: SqlitePlatformAdapterInternals,
   now?: () => string,
+  notesTrash?: Map<string, NotesTrashEntry>,
 ): UndoEngine => {
   const entries = new Map<string, UndoEntry>();
   const getNowIso = now ?? (() => new Date().toISOString());
@@ -187,6 +201,16 @@ export const createUndoEngine = (
         const cur = allMeta[op.path] ?? null;
         if (JSON.stringify(cur) !== JSON.stringify(op.after)) {
           return `笔记元信息「${op.path}」在操作后已被修改`;
+        }
+        return null;
+      }
+      case 'noteTrash': {
+        if (!notesTrash) {
+          return null;
+        }
+        const cur = notesTrash.get(op.trashId) ?? null;
+        if (JSON.stringify(cur) !== JSON.stringify(op.after)) {
+          return `笔记回收站条目 ${op.trashId} 在操作后已发生变动`;
         }
         return null;
       }
@@ -280,6 +304,16 @@ export const createUndoEngine = (
         await internals.notesFs.writeMeta(op.path, op.before ? cloneJson(op.before) : null);
         internals.emitChange('notes', op.path);
         return `notes-meta:${op.path}`;
+      }
+      case 'noteTrash': {
+        if (notesTrash) {
+          if (op.before === null) {
+            notesTrash.delete(op.trashId);
+          } else {
+            notesTrash.set(op.trashId, cloneJson(op.before));
+          }
+        }
+        return `notes-trash:${op.trashId}`;
       }
       case 'memory': {
         if (op.mode === 'create') {

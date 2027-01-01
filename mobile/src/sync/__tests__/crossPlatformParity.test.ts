@@ -16,7 +16,10 @@ import { MOBILE_ANCHOR_DATE } from '@/contracts/MobilePlatformAdapter';
 import { createDemoSeedDBData } from '@/contracts/MockPlatformAdapter';
 import { sha256Hex } from '@/storage/cryptoHash';
 import { createInMemorySqlDriver } from '@/storage/sqliteDriver';
-import { createSqlitePlatformAdapter } from '@/storage/sqlitePlatformAdapter';
+import {
+  createSqlitePlatformAdapter,
+  DEMO_SEED_SETTINGS_BASELINE_META_KEY,
+} from '@/storage/sqlitePlatformAdapter';
 import { createMobileLanSyncClient } from '../lanSyncClient';
 import {
   decryptApiKeyEnvelope as mobileDecryptApiKeyEnvelope,
@@ -651,6 +654,67 @@ describe('跨端全链路对账验证（M4-A）', () => {
       expect(res.ok).toBe(true);
       expect(desktopDb.settings?.general.signature).toBe('双端对账一致');
       expect((await freshMobile.db.getSnapshot()).settings?.general.signature).toBe('双端对账一致');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('R3-Y01: seedDemoData: true 移动端首次配对不覆写桌面端既有 UserSettings 并清理演示基线标记', async () => {
+    let desktopDb = buildFull26CollectionSnapshot();
+    const initialSettings = normalizeSettings(DEFAULT_SETTINGS).settings;
+    initialSettings.general.username = '桌面真实昵称';
+    initialSettings.general.signature = '桌面真实签名';
+    initialSettings.interface.themeAccent = 'sky';
+    desktopDb.settings = initialSettings;
+
+    const server = createMobileLanSyncService({
+      host: '127.0.0.1',
+      port: 0,
+      deviceId: 'desktop-demo-seed-parity',
+      deviceName: '青竹桌面测试主机',
+      getSnapshot: () => desktopDb,
+      applyMergedSnapshot: (merged) => {
+        desktopDb = merged;
+      },
+      now: () => Date.parse(BASE_ISO),
+      nowIso: () => NEWEST_ISO,
+    });
+    await server.start();
+    try {
+      const seededMobile = createSqlitePlatformAdapter({
+        driver: createInMemorySqlDriver(),
+        anchorDate: MOBILE_ANCHOR_DATE,
+        seedDemoData: true,
+      });
+      await seededMobile.db.getSnapshot();
+
+      const client = createMobileLanSyncClient({
+        internals: seededMobile.getInternals(),
+        now: () => NEWEST_ISO,
+        fetchImpl: globalThis.fetch,
+      });
+      const session = server.createPairingSession({ pairingCode: '135792' });
+      const res = await client.pairWithQrPayload(session.qrPayload);
+      expect(res.ok).toBe(true);
+
+      // 演示初始设置不应把桌面端真实设置冲掉
+      expect(desktopDb.settings?.general.username).toBe('桌面真实昵称');
+      expect(desktopDb.settings?.general.signature).toBe('桌面真实签名');
+      expect(desktopDb.settings?.interface.themeAccent).toBe('sky');
+
+      const mobileAfter = await seededMobile.db.getSnapshot();
+      expect(mobileAfter.settings?.general.username).toBe('桌面真实昵称');
+      expect(mobileAfter.settings?.general.signature).toBe('桌面真实签名');
+      expect(mobileAfter.settings?.interface.themeAccent).toBe('sky');
+
+      // 首次同步后必须删除 demo_seed_initial_settings_baseline，避免后续配对误把已合并设置当作演示值
+      const baselineRows = await seededMobile
+        .getInternals()
+        .driver.getAllAsync<{ key: string }>(
+          'SELECT key FROM "meta" WHERE key = ?',
+          [DEMO_SEED_SETTINGS_BASELINE_META_KEY],
+        );
+      expect(baselineRows).toEqual([]);
     } finally {
       await server.stop();
     }

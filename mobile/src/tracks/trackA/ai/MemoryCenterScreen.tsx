@@ -66,7 +66,7 @@ function resolveProfileFieldLabel(
   if (existing?.label && existing.label !== existing.fieldKey) {
     return existing.label;
   }
-  return KNOWN_PROFILE_LABELS[fieldKey] ?? existing?.label ?? '个人偏好';
+  return KNOWN_PROFILE_LABELS[fieldKey] ?? '个人偏好';
 }
 
 /**
@@ -79,6 +79,8 @@ export const MemoryCenterScreen: React.FC = () => {
   const router = useRouter();
 
   const isMountedRef = useRef(true);
+  const busyActionRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   const [snapshot, setSnapshot] = useState<AgentMemoryCenterSnapshot | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -105,27 +107,35 @@ export const MemoryCenterScreen: React.FC = () => {
 
   const loadSnapshot = useCallback(
     async (query: string) => {
+      const seq = loadSeqRef.current + 1;
+      loadSeqRef.current = seq;
       try {
         const next = await adapter.ai.getMemoryCenterSnapshot(query.trim() || undefined);
-        if (!isMountedRef.current) {
+        if (!isMountedRef.current || seq !== loadSeqRef.current) {
           return;
         }
         setSnapshot(next);
         setProposalDrafts((prev) => {
-          const merged: Record<string, string> = { ...prev };
-          for (const proposal of next.pendingProposals) {
-            if (merged[proposal.id] === undefined) {
-              merged[proposal.id] = proposal.proposedValue;
+          const activeIds = new Set(next.pendingProposals.map((proposal) => proposal.id));
+          const pruned: Record<string, string> = {};
+          for (const [id, value] of Object.entries(prev)) {
+            if (activeIds.has(id)) {
+              pruned[id] = value;
             }
           }
-          return merged;
+          for (const proposal of next.pendingProposals) {
+            if (pruned[proposal.id] === undefined) {
+              pruned[proposal.id] = proposal.proposedValue;
+            }
+          }
+          return pruned;
         });
       } catch {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && seq === loadSeqRef.current) {
           setFeedback({ tone: 'warn', text: '读取记忆中心失败，请稍后重试' });
         }
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && seq === loadSeqRef.current) {
           setLoading(false);
         }
       }
@@ -136,7 +146,14 @@ export const MemoryCenterScreen: React.FC = () => {
   useEffect(() => {
     void loadSnapshot(appliedQuery);
     const unsubscribe = adapter.db.subscribe((event) => {
-      if (event.collection === 'memory' || event.collection === 'all') {
+      if (event.collection === 'all') {
+        setProposalDrafts({});
+        setEditingFieldKey(null);
+        setEditingFieldValue('');
+        setShowAddForm(false);
+        setFeedback(null);
+        void loadSnapshot(appliedQuery);
+      } else if (event.collection === 'memory') {
         void loadSnapshot(appliedQuery);
       }
     });
@@ -148,7 +165,7 @@ export const MemoryCenterScreen: React.FC = () => {
     decision: 'accepted' | 'rejected',
     useEditedValue: boolean,
   ) => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
     const draft = proposalDrafts[proposal.id];
@@ -162,6 +179,7 @@ export const MemoryCenterScreen: React.FC = () => {
       setFeedback({ tone: 'warn', text: '请先填写修改后的画像内容再采纳' });
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.resolveProfileProposal(proposal.id, decision, editedValue);
@@ -182,6 +200,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '处理画像建议失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }
@@ -189,10 +208,11 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleToggleFieldLock = async (field: UserProfileFieldView) => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
     const nextLocked = field.authority !== 'user_locked';
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.setProfileFieldLock(field.fieldKey, nextLocked);
@@ -214,6 +234,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '更新锁定状态失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }
@@ -227,7 +248,7 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleSaveFieldEdit = async (field: UserProfileFieldView) => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
     const trimmed = editingFieldValue.trim();
@@ -235,6 +256,7 @@ export const MemoryCenterScreen: React.FC = () => {
       setFeedback({ tone: 'warn', text: '画像内容不能为空' });
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.upsertProfileField({
@@ -261,6 +283,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '保存画像内容失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }
@@ -268,7 +291,7 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleAddProfileField = async () => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
     const label = newLabel.trim();
@@ -278,6 +301,7 @@ export const MemoryCenterScreen: React.FC = () => {
       return;
     }
     const fieldKey = `custom_${label.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '_')}_${Date.now().toString(36)}`;
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.upsertProfileField({
@@ -304,6 +328,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '新增画像失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }
@@ -320,9 +345,10 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleTogglePin = async (item: MemoryItemView) => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.updateMemoryItem(item.id, { pinned: !item.pinned });
@@ -339,6 +365,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '更新置顶状态失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }
@@ -346,10 +373,11 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleToggleArchive = async (item: MemoryItemView) => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
     const nextStatus = item.status === 'archived' ? 'active' : 'archived';
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.updateMemoryItem(item.id, { status: nextStatus });
@@ -370,6 +398,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '更新归档状态失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }
@@ -377,9 +406,10 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleForgetMemory = async (item: MemoryItemView) => {
-    if (busyAction) {
+    if (busyActionRef.current) {
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.forgetMemoryItem(item.id);
@@ -397,6 +427,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback({ tone: 'warn', text: '遗忘该条记忆失败，请稍后重试' });
       }
     } finally {
+      busyActionRef.current = false;
       if (isMountedRef.current) {
         setBusyAction(false);
       }

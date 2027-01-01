@@ -1,8 +1,7 @@
-import type { MobileNoteMeta } from '@/contracts/MobilePlatformAdapter';
 import type { AgentToolRiskTier, AppSettings } from '@/shared/desktopCore';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import type { AgentToolDefinition } from './sseClient';
-import type { UndoEngine } from './undoEngine';
+import type { NotesTrashEntry, UndoEngine } from './undoEngine';
 
 export interface MobileLiveFocusSnapshot {
   status: 'idle' | 'running' | 'paused';
@@ -34,7 +33,7 @@ export interface MobileToolExecutionContext {
   internals: SqlitePlatformAdapterInternals;
   undoEngine: UndoEngine;
   liveFocus: MobileLiveFocusSnapshot;
-  notesTrash: Map<string, { path: string; content: string; meta?: MobileNoteMeta | null; deletedAt: string }>;
+  notesTrash: Map<string, NotesTrashEntry>;
   chatHistory: readonly MobileChatHistoryRecord[];
   nowIso: string;
   logicalToday: string;

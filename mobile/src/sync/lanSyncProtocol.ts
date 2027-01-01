@@ -60,7 +60,7 @@ export interface LanSyncSettingsPayload {
   diet?: Partial<AppSettings['diet']>;
   dailySummary?: {
     sections?: Partial<AppSettings['dailySummary']['sections']>;
-    journalTemplates?: AppSettings['dailySummary']['journalTemplates'];
+    journalTemplates?: Partial<AppSettings['dailySummary']['journalTemplates']>;
   };
   interface?: Partial<Pick<AppSettings['interface'], 'themeAccent' | 'colorModePref'>>;
   ai?: Partial<Pick<AppSettings['ai'], 'allowWellnessWrites' | 'replyLength'>>;
@@ -129,10 +129,17 @@ export interface LanSyncNoteMeta {
   starred?: boolean;
 }
 
+export interface LanSyncDeletedNoteEntry {
+  path: string;
+  prevSha256?: string;
+}
+
 export interface MobileLanSyncNotesRequest {
   clientManifest: LanSyncNoteManifestEntry[];
   pushFiles: LanSyncNoteFile[];
   noteMeta?: Record<string, LanSyncNoteMeta>;
+  noteMetaRemovedTags?: Record<string, string[]>;
+  deletedFiles?: LanSyncDeletedNoteEntry[];
 }
 
 export interface MobileLanSyncNotesResponse {
@@ -140,6 +147,7 @@ export interface MobileLanSyncNotesResponse {
   pullFiles?: LanSyncNoteFile[];
   mergedMeta?: Record<string, LanSyncNoteMeta>;
   notesSynced?: number;
+  serverPaths?: string[];
   error?: string;
 }
 

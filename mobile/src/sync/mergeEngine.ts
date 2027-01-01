@@ -319,7 +319,9 @@ export const mergeSettingsSafe = (
   remoteSettings: AppSettings | LanSyncSettingsPayload | undefined,
 ): AppSettings | undefined => {
   if (!localSettings && !remoteSettings) return undefined;
-  const base = normalizeSettings(localSettings ?? DEFAULT_SETTINGS).settings;
+  const base = normalizeSettings(
+    (localSettings ?? DEFAULT_SETTINGS) as Parameters<typeof normalizeSettings>[0],
+  ).settings;
   if (!remoteSettings) return base;
 
   const safeRemote = extractSafeUserSettings(remoteSettings);
@@ -392,8 +394,16 @@ export const mergeSettingsSafe = (
         ...base.dailySummary.sections,
         ...safeRemote.dailySummary?.sections,
       },
-      journalTemplates:
-        safeRemote.dailySummary?.journalTemplates ?? base.dailySummary.journalTemplates,
+      ...(safeRemote.dailySummary?.journalTemplates !== undefined
+        ? {
+            journalTemplates: {
+              ...base.dailySummary.journalTemplates,
+              ...safeRemote.dailySummary.journalTemplates,
+            } as AppSettings['dailySummary']['journalTemplates'],
+          }
+        : base.dailySummary.journalTemplates !== undefined
+          ? { journalTemplates: base.dailySummary.journalTemplates }
+          : {}),
     },
     ai: {
       ...base.ai,
@@ -530,7 +540,9 @@ export const mergeSettingsThreeWay = (
   remote: AppSettings | LanSyncSettingsPayload | undefined,
 ): AppSettings | undefined => {
   if (!local && !remote) return undefined;
-  const baseLocal = normalizeSettings(local ?? DEFAULT_SETTINGS).settings;
+  const baseLocal = normalizeSettings(
+    (local ?? DEFAULT_SETTINGS) as Parameters<typeof normalizeSettings>[0],
+  ).settings;
   if (!remote) return baseLocal;
   const safeRemote = extractSafeUserSettings(remote);
   if (!safeRemote) return baseLocal;
@@ -609,8 +621,16 @@ export const mergeSettingsThreeWay = (
         ...baseLocal.dailySummary.sections,
         ...mergedSafe.dailySummary?.sections,
       },
-      journalTemplates:
-        mergedSafe.dailySummary?.journalTemplates ?? baseLocal.dailySummary.journalTemplates,
+      ...(mergedSafe.dailySummary?.journalTemplates !== undefined
+        ? {
+            journalTemplates: {
+              ...baseLocal.dailySummary.journalTemplates,
+              ...mergedSafe.dailySummary.journalTemplates,
+            } as AppSettings['dailySummary']['journalTemplates'],
+          }
+        : baseLocal.dailySummary.journalTemplates !== undefined
+          ? { journalTemplates: baseLocal.dailySummary.journalTemplates }
+          : {}),
     },
     ai: {
       ...baseLocal.ai,
@@ -687,7 +707,16 @@ export const mergeAiV2Payloads = (
     }
   }
 
-  // 3. memoryItems
+  // 3. memoryItems（同时间戳单调优先：deleted > invalidated > active）
+  const memoryLifecycleRank = (mem: {
+    deletedAt?: string | null;
+    invalidAt?: string | null;
+    status?: string | null;
+  }): number => {
+    if (isSoftDeleted(mem.deletedAt)) return 2;
+    if (mem.status === 'invalidated' || isSoftDeleted(mem.invalidAt)) return 1;
+    return 0;
+  };
   const memoryMap = new Map<string, AiV2SyncMemoryRecord>();
   for (const m of local?.memoryItems ?? []) {
     memoryMap.set(m.id, cloneRecord(m));
@@ -707,10 +736,7 @@ export const mergeAiV2Payloads = (
       existing.createdAt,
     );
     const cmp = compareIsoTimestamps(rTs, lTs);
-    if (
-      cmp > 0
-      || (cmp === 0 && isSoftDeleted(rm.deletedAt) && !isSoftDeleted(existing.deletedAt))
-    ) {
+    if (cmp > 0 || (cmp === 0 && memoryLifecycleRank(rm) > memoryLifecycleRank(existing))) {
       memoryMap.set(rm.id, cloneRecord(rm));
       appliedFromRemote += 1;
     }
@@ -742,12 +768,28 @@ export const mergeAiV2Payloads = (
     }
   }
 
-  // 6. agentPendingRuns
+  // 6. agentPendingRuns（终态单调保护：禁止将非 awaiting_approval 回退为 awaiting_approval，并跳过同时间戳同状态）
   const runMap = new Map<string, AgentPendingRunRecord>();
   for (const r of local?.agentPendingRuns ?? []) runMap.set(r.runId, cloneRecord(r));
   for (const rr of remote?.agentPendingRuns ?? []) {
     const existing = runMap.get(rr.runId);
-    if (!existing || compareIsoTimestamps(rr.updatedAt, existing.updatedAt) > 0) {
+    if (!existing) {
+      runMap.set(rr.runId, cloneRecord(rr));
+      appliedFromRemote += 1;
+      continue;
+    }
+    if (existing.status !== 'awaiting_approval' && rr.status === 'awaiting_approval') {
+      continue;
+    }
+    const cmp = compareIsoTimestamps(rr.updatedAt, existing.updatedAt);
+    if (cmp > 0) {
+      runMap.set(rr.runId, cloneRecord(rr));
+      appliedFromRemote += 1;
+    } else if (
+      cmp === 0
+      && existing.status === 'awaiting_approval'
+      && rr.status !== 'awaiting_approval'
+    ) {
       runMap.set(rr.runId, cloneRecord(rr));
       appliedFromRemote += 1;
     }
@@ -900,4 +942,96 @@ export const mergeNoteMetaRecords = (
     }
   }
   return merged;
+};
+
+const dedupStringTags = (raw: unknown): string[] =>
+  Array.isArray(raw)
+    ? Array.from(new Set(raw.filter((tag): tag is string => typeof tag === 'string')))
+    : [];
+
+/**
+ * 三路合并笔记元数据（支持双端删除标签以及桌面端通过省略/删除键表达取消星标）。
+ * 若传入 `survivingPaths`，结果严格收敛到存活笔记路径集合。
+ * 标签为空且未星标的条目会从结果中省略，由调用方执行 `writeMeta(path, null)` 清理。
+ */
+export const mergeNoteMetaThreeWay = (
+  baselineMeta: Record<string, LanSyncNoteMeta> | undefined,
+  localMeta: Record<string, LanSyncNoteMeta> | undefined,
+  remoteMergedMeta: Record<string, LanSyncNoteMeta> | undefined,
+  survivingPaths?: ReadonlySet<string>,
+): Record<string, LanSyncNoteMeta> => {
+  const out: Record<string, LanSyncNoteMeta> = Object.create(null) as Record<
+    string,
+    LanSyncNoteMeta
+  >;
+  const candidates = survivingPaths
+    ? survivingPaths
+    : new Set([
+        ...Object.keys(baselineMeta ?? {}),
+        ...Object.keys(localMeta ?? {}),
+        ...Object.keys(remoteMergedMeta ?? {}),
+      ]);
+
+  for (const path of candidates) {
+    if (DANGEROUS_OBJECT_KEYS.has(path)) continue;
+    const baseEntry =
+      baselineMeta && Object.prototype.hasOwnProperty.call(baselineMeta, path) && isPlainObject(baselineMeta[path])
+        ? baselineMeta[path]
+        : undefined;
+    const localEntry =
+      localMeta && Object.prototype.hasOwnProperty.call(localMeta, path) && isPlainObject(localMeta[path])
+        ? localMeta[path]
+        : undefined;
+    const remoteEntry =
+      remoteMergedMeta && Object.prototype.hasOwnProperty.call(remoteMergedMeta, path) && isPlainObject(remoteMergedMeta[path])
+        ? remoteMergedMeta[path]
+        : undefined;
+
+    if (!localEntry && !remoteEntry) {
+      continue;
+    }
+
+    const baseTags = new Set(dedupStringTags(baseEntry?.tags));
+    const localTags = new Set(dedupStringTags(localEntry?.tags));
+    const remoteTags = new Set(dedupStringTags(remoteEntry?.tags));
+    const allTags = new Set([...baseTags, ...localTags, ...remoteTags]);
+    const nextTags: string[] = [];
+    for (const tag of allTags) {
+      const inBase = baseTags.has(tag);
+      const inLocal = localTags.has(tag);
+      const inRemote = remoteTags.has(tag);
+      if (inBase ? inLocal && inRemote : inLocal || inRemote) {
+        nextTags.push(tag);
+      }
+    }
+
+    const baseStarred = Boolean(baseEntry?.starred);
+    const localStarred = Boolean(localEntry?.starred);
+    const remoteStarred = Boolean(remoteEntry?.starred);
+    const localStarChanged = localStarred !== baseStarred;
+    const remoteStarChanged = remoteStarred !== baseStarred;
+
+    let nextStarred: boolean;
+    if (remoteStarChanged && !localStarChanged) {
+      nextStarred = remoteStarred;
+    } else if (localStarChanged && !remoteStarChanged) {
+      nextStarred = localStarred;
+    } else {
+      nextStarred = remoteStarred;
+    }
+
+    if (nextTags.length === 0 && !nextStarred) {
+      continue;
+    }
+
+    const includeExplicitFalse =
+      !nextStarred
+      && (localEntry?.starred === false || remoteEntry?.starred === false || baseStarred);
+    out[path] = {
+      tags: nextTags,
+      ...(nextStarred ? { starred: true } : includeExplicitFalse ? { starred: false } : {}),
+    };
+  }
+
+  return out;
 };

@@ -1357,6 +1357,7 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
  */
 export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlDriver {
   let resolvedPromise: Promise<MobileSqlDriver> | null = null;
+  let closingPromise: Promise<void> | null = null;
   let activeKind: 'expo-sqlite' | 'memory' = 'memory';
   let txQueue: Promise<unknown> = Promise.resolve();
 
@@ -1444,7 +1445,13 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
 
   const resolveDriver = (): Promise<MobileSqlDriver> => {
     if (resolvedPromise) return resolvedPromise;
-    resolvedPromise = (async () => {
+    const openingRef: { current: Promise<MobileSqlDriver> | null } = { current: null };
+    const isCurrentOpening = (): boolean =>
+      openingRef.current !== null && resolvedPromise === openingRef.current;
+    const opening: Promise<MobileSqlDriver> = (async () => {
+      if (closingPromise) {
+        await closingPromise.catch(() => {});
+      }
       let loaded: {
         openDatabaseAsync?: (name: string) => Promise<NativeSqliteDbLike>;
       } | null = null;
@@ -1454,15 +1461,20 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
         };
       } catch {
         // 无原生 expo-sqlite 环境（如 Vitest / jsdom / Web / Node），回退纯 TS 内存引擎。
-        activeKind = 'memory';
+        if (isCurrentOpening()) {
+          activeKind = 'memory';
+        }
         return createInMemorySqlDriver();
       }
       if (typeof loaded?.openDatabaseAsync !== 'function') {
-        activeKind = 'memory';
+        if (isCurrentOpening()) {
+          activeKind = 'memory';
+        }
         return createInMemorySqlDriver();
       }
+      let nativeDb: NativeSqliteDbLike | null = null;
       try {
-        const nativeDb = await loaded.openDatabaseAsync(dbName);
+        nativeDb = await loaded.openDatabaseAsync(dbName);
         if (!nativeDb || typeof nativeDb.execAsync !== 'function') {
           throw new Error('expo-sqlite openDatabaseAsync returned an invalid database handle');
         }
@@ -1472,15 +1484,24 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
         } catch {
           // 部分环境不支持 WAL 日志模式时忽略该项，不阻断数据库打开。
         }
-        activeKind = 'expo-sqlite';
+        if (isCurrentOpening()) {
+          activeKind = 'expo-sqlite';
+        }
         return wrapNativeDb(nativeDb);
       } catch (error) {
-        resolvedPromise = null;
-        activeKind = 'memory';
+        if (nativeDb && typeof nativeDb.closeAsync === 'function') {
+          await nativeDb.closeAsync().catch(() => {});
+        }
+        if (isCurrentOpening()) {
+          resolvedPromise = null;
+          activeKind = 'memory';
+        }
         throw error;
       }
     })();
-    return resolvedPromise;
+    openingRef.current = opening;
+    resolvedPromise = opening;
+    return opening;
   };
 
   return {
@@ -1502,17 +1523,38 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
     async withTransactionAsync<T>(fn: (tx: MobileSqlDriver) => Promise<T>) {
       return (await resolveDriver()).withTransactionAsync(fn);
     },
-    async closeAsync() {
+    closeAsync() {
+      if (!resolvedPromise && closingPromise) {
+        return closingPromise;
+      }
       const pending = resolvedPromise;
       resolvedPromise = null;
-      try {
-        if (pending) {
-          const driver = await pending;
-          await driver.closeAsync();
+      const previousClose = closingPromise;
+      const currentClose: Promise<void> = (async () => {
+        if (previousClose) {
+          await previousClose.catch(() => {});
         }
-      } finally {
-        activeKind = 'memory';
-      }
+        if (pending) {
+          let driver: MobileSqlDriver | null = null;
+          try {
+            driver = await pending;
+          } catch {
+            driver = null;
+          }
+          if (driver) {
+            await driver.closeAsync();
+          }
+        }
+      })().finally(() => {
+        if (resolvedPromise === null) {
+          activeKind = 'memory';
+        }
+        if (closingPromise === currentClose) {
+          closingPromise = null;
+        }
+      });
+      closingPromise = currentClose;
+      return currentClose;
     },
   };
 }

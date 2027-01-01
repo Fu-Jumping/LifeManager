@@ -514,10 +514,9 @@ export const applyModifiedArgs = (
       if (validSubEntries.length === 0) {
         continue;
       }
-      const nestedTarget = isPlainRecord(next.changes) ? next.changes : {};
-      next.changes = nestedTarget;
+      const target = isPlainRecord(next.changes) ? next.changes : next;
       for (const [subKey, subVal] of validSubEntries) {
-        applyEntry(nestedTarget, subKey, subVal);
+        applyEntry(target, subKey, subVal);
       }
       continue;
     }
@@ -526,8 +525,7 @@ export const applyModifiedArgs = (
     }
     const nestedChanges = isPlainRecord(next.changes) ? next.changes : null;
     const hasTop = Object.prototype.hasOwnProperty.call(next, rawKey);
-    const hasNested = Boolean(nestedChanges && Object.prototype.hasOwnProperty.call(nestedChanges, rawKey));
-    const target = !hasTop && hasNested && nestedChanges ? nestedChanges : next;
+    const target = !hasTop && nestedChanges ? nestedChanges : next;
     applyEntry(target, rawKey, rawVal);
   }
 

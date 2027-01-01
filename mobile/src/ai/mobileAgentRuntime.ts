@@ -62,7 +62,7 @@ import {
   type MobileLiveFocusSnapshot,
   type MobileToolExecutionContext,
 } from './toolTypes';
-import { createUndoEngine } from './undoEngine';
+import { createUndoEngine, type NotesTrashEntry } from './undoEngine';
 
 const DEFAULT_MODEL_BY_PRESET: Partial<Record<AIProviderPreset, string>> = {
   openai: 'gpt-4.1-mini',
@@ -85,8 +85,11 @@ const INCOGNITO_BLOCKED_MEMORY_TOOLS: ReadonlySet<string> = new Set([
   'memory.save_fact',
   'memory.save_commitment',
   'memory.update',
+  'memory.forget',
   'memory.consolidate',
+  'memory.audit_list',
   'profile.propose_update',
+  'chat.search_history',
 ]);
 
 const resolveTargetCount = (args: Record<string, unknown>): number | undefined => {
@@ -308,6 +311,9 @@ const buildToolLabel = (toolName: string): string => {
 };
 
 const buildPendingSummary = (toolName: string, args: Record<string, unknown>): string => {
+  if (toolName === 'web.search' && typeof args.query === 'string' && args.query.trim()) {
+    return `${buildToolLabel(toolName)}：「${args.query.trim()}」`;
+  }
   if (typeof args.title === 'string' && args.title.trim()) {
     return `${buildToolLabel(toolName)}：「${args.title.trim()}」`;
   }
@@ -318,6 +324,36 @@ const buildPendingSummary = (toolName: string, args: Record<string, unknown>): s
     return `${buildToolLabel(toolName)}（${args.date.trim()}）`;
   }
   return buildToolLabel(toolName);
+};
+
+const formatWebSearchSummary = (baseSummary: string, data: Record<string, unknown>): string => {
+  const answer = typeof data.answer === 'string' ? data.answer.trim() : '';
+  const rawCitations = Array.isArray(data.citations) ? data.citations : [];
+  const citationLines = rawCitations
+    .filter(isPlainRecord)
+    .slice(0, 5)
+    .map((item, idx) => {
+      const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : '';
+      const url = typeof item.url === 'string' && item.url.trim() ? item.url.trim() : '';
+      const snippet = typeof item.snippet === 'string' && item.snippet.trim() ? item.snippet.trim() : '';
+      const heading = title ? `${idx + 1}. ${title}` : `${idx + 1}. ${url || '参考来源'}`;
+      const parts = [heading];
+      if (url && url !== title) {
+        parts.push(`（${url}）`);
+      }
+      if (snippet) {
+        parts.push(`：${snippet}`);
+      }
+      return parts.join('');
+    });
+  const sections = [baseSummary];
+  if (answer) {
+    sections.push(answer);
+  }
+  if (citationLines.length > 0) {
+    sections.push(`参考来源：\n${citationLines.join('\n')}`);
+  }
+  return sections.join('\n');
 };
 
 export interface CreateMobileAgentRuntimeDeps {
@@ -341,8 +377,8 @@ export function createMobileAgentRuntime(
   const anchorDate = deps.anchorDate ?? internals.anchorDate;
   const makeNowIso = createMonotonicClock(deps.now);
   const registry = createMobileToolRegistry();
-  const undoEngine = createUndoEngine(internals, makeNowIso);
-  const notesTrash = new Map<string, { path: string; content: string; meta?: MobileNoteMeta | null; deletedAt: string }>();
+  const notesTrash = new Map<string, NotesTrashEntry>();
+  const undoEngine = createUndoEngine(internals, makeNowIso, notesTrash);
   const chatHistory: MobileChatHistoryRecord[] = [];
   const resumingRunIds = new Set<string>();
   const liveFocus: MobileLiveFocusSnapshot = {
@@ -1140,9 +1176,17 @@ export function createMobileAgentRuntime(
           }
 
           if (input.incognito === true && INCOGNITO_BLOCKED_MEMORY_TOOLS.has(call.name)) {
-            const msg = '当前处于无痕对话模式，已禁止写入长期记忆或更新用户画像。';
+            const msg = registered.readOnly
+              ? '当前处于无痕对话模式，已禁止读取记忆审计日志或历史对话。'
+              : '当前处于无痕对话模式，已禁止写入或修改长期记忆及用户画像。';
             toolTrace.push({ toolCallId: call.id, toolName: call.name, step, riskTier, status: 'blocked', argumentSummary: summarizeArgs(rawArgs), errorCode: 'incognito_blocked', errorMessage: msg, durationMs: 1 });
             messages.push({ role: 'tool', toolCallId: call.id, toolName: call.name, content: JSON.stringify({ blocked: true, code: 'incognito_blocked', message: msg }) });
+            continue;
+          }
+          if (call.name === 'web.search' && settings.ai?.enableWebSearch === false) {
+            const msg = '当前未开启联网搜索开关，已拦截联网搜索请求。';
+            toolTrace.push({ toolCallId: call.id, toolName: call.name, step, riskTier, status: 'blocked', argumentSummary: summarizeArgs(rawArgs), errorCode: 'web_search_disabled', errorMessage: msg, durationMs: 1 });
+            messages.push({ role: 'tool', toolCallId: call.id, toolName: call.name, content: JSON.stringify({ blocked: true, code: 'web_search_disabled', message: msg }) });
             continue;
           }
           if (isLocalRecordsReadBlocked(call.name, settings)) {
@@ -1461,23 +1505,34 @@ export function createMobileAgentRuntime(
         }
         const toolTrace: AgentToolTraceItem[] = [];
         const summaries: string[] = [];
+        let succeededCount = 0;
         let committedMutations = false;
         let recoverableFailures = 0;
+
+        // Phase 1: Atomic Pre-Flight validation against a single snapshot before executing any tool.
+        const preflightSnapshot = await internals.collections.getSnapshot();
+        const readNoteContentHash = async (notePath: string): Promise<string | null> => {
+          try {
+            return (await internals.notesFs.readNote(notePath))?.sha256 ?? null;
+          } catch {
+            return null;
+          }
+        };
+        const preparedActions: Array<{
+          action: AgentPendingActionDraft;
+          alreadyCommitted: boolean;
+          finalArgs: Record<string, unknown>;
+          tool: ReturnType<typeof registry.getTool>;
+        }> = [];
 
         for (const action of selectedActions) {
           const alreadyCommitted = await internals.aiMemory.hasIdempotencyKey(action.idempotencyKey, nowIso);
           if (alreadyCommitted) {
-            summaries.push(`「${action.summary}」此前已执行过，已跳过重复写入。`);
-            toolTrace.push({
-              toolCallId: action.toolCallId,
-              toolName: action.toolName,
-              step: 0,
-              riskTier: 'tier_b',
-              status: 'succeeded',
-              fromCache: true,
-              argumentSummary: summarizeArgs(action.args),
-              resultSummary: '幂等拦截：跳过重复写入',
-              durationMs: 1,
+            preparedActions.push({
+              action,
+              alreadyCommitted: true,
+              finalArgs: action.args,
+              tool: registry.getTool(action.toolName),
             });
             continue;
           }
@@ -1507,23 +1562,16 @@ export function createMobileAgentRuntime(
               circadianWindow: 'midday',
               replyText: msg,
               toolTrace,
-              committedMutations,
+              committedMutations: false,
               usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 2 },
               error: { code: 'identity_arg_modified', message: msg, retryable: false },
             };
           }
 
-          const snapshot = await internals.collections.getSnapshot();
           const occCheck = await verifyExpectedVersions({
-            snapshot,
+            snapshot: preflightSnapshot,
             expectedVersions: action.expectedVersions,
-            readNoteContentHash: async (notePath) => {
-              try {
-                return (await internals.notesFs.readNote(notePath))?.sha256 ?? null;
-              } catch {
-                return null;
-              }
-            },
+            readNoteContentHash,
             readMemoryVersion,
           });
           if (!occCheck.ok) {
@@ -1550,7 +1598,7 @@ export function createMobileAgentRuntime(
               circadianWindow: 'midday',
               replyText: msg,
               toolTrace,
-              committedMutations,
+              committedMutations: false,
               usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 3 },
               error: { code: 'occ_conflict', message: msg, retryable: false },
             };
@@ -1573,15 +1621,94 @@ export function createMobileAgentRuntime(
               riskTier: 'tier_c',
               status: 'blocked',
               argumentSummary: summarizeArgs(finalArgs),
-              errorCode: 'tier_c',
+              errorCode: 'tier_c_blocked',
               errorMessage: msg,
               durationMs: 1,
             });
-            summaries.push(msg);
+            return {
+              ok: false,
+              status: 'error',
+              runId: input.runId,
+              sessionId: pendingRun.sessionId,
+              assistantMessageId: pendingRun.assistantMessageId,
+              route: 'agent_loop',
+              emotionLevel: 'neutral',
+              circadianWindow: 'midday',
+              replyText: msg,
+              toolTrace,
+              committedMutations: false,
+              usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+              error: { code: 'tier_c_blocked', message: msg, retryable: false },
+            };
+          }
+
+          const tool = registry.getTool(action.toolName);
+          if (tool?.validateArgs) {
+            const validation = tool.validateArgs(finalArgs);
+            if (!validation.ok) {
+              const msg = validation.error ?? '审批参数校验未通过';
+              toolTrace.push({
+                toolCallId: action.toolCallId,
+                toolName: action.toolName,
+                step: 0,
+                riskTier: 'tier_b',
+                status: 'blocked',
+                argumentSummary: summarizeArgs(finalArgs),
+                errorCode: 'invalid_args',
+                errorMessage: msg,
+                durationMs: 1,
+              });
+              return {
+                ok: false,
+                status: 'error',
+                runId: input.runId,
+                sessionId: pendingRun.sessionId,
+                assistantMessageId: pendingRun.assistantMessageId,
+                route: 'agent_loop',
+                emotionLevel: 'neutral',
+                circadianWindow: 'midday',
+                replyText: msg,
+                toolTrace,
+                committedMutations: false,
+                usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+                error: { code: 'invalid_args', message: msg, retryable: true },
+              };
+            }
+            finalArgs = validation.normalized ?? finalArgs;
+          }
+
+          preparedActions.push({
+            action,
+            alreadyCommitted: false,
+            finalArgs,
+            tool,
+          });
+        }
+
+        // Phase 2: Execute pre-validated actions with latest policy checks.
+        const latestSettings = await internals.collections.getSettings();
+        for (const prepared of preparedActions) {
+          const { action, alreadyCommitted, finalArgs, tool } = prepared;
+          if (alreadyCommitted) {
+            summaries.push(`「${action.summary}」此前已执行过，已跳过重复写入。`);
+            toolTrace.push({
+              toolCallId: action.toolCallId,
+              toolName: action.toolName,
+              step: 0,
+              riskTier: 'tier_b',
+              status: 'succeeded',
+              fromCache: true,
+              argumentSummary: summarizeArgs(action.args),
+              resultSummary: '幂等拦截：跳过重复写入',
+              durationMs: 1,
+            });
             continue;
           }
+
           if (isIncognitoRun && INCOGNITO_BLOCKED_MEMORY_TOOLS.has(action.toolName)) {
-            const msg = '该审批源自无痕对话，已禁止写入长期记忆或更新画像。';
+            const msg = tool?.readOnly
+              ? '该审批源自无痕对话，已禁止读取记忆审计日志或历史对话。'
+              : '该审批源自无痕对话，已禁止写入或修改长期记忆及用户画像。';
             toolTrace.push({
               toolCallId: action.toolCallId,
               toolName: action.toolName,
@@ -1596,7 +1723,23 @@ export function createMobileAgentRuntime(
             summaries.push(msg);
             continue;
           }
-          if (isNotesWriteTool(action.toolName) && settings.ai?.notesReadOnly === true) {
+          if (isLocalRecordsReadBlocked(action.toolName, latestSettings)) {
+            const msg = '当前已关闭「读取本地记录」权限开关，已拦截本次读取操作。';
+            toolTrace.push({
+              toolCallId: action.toolCallId,
+              toolName: action.toolName,
+              step: 0,
+              riskTier: 'tier_b',
+              status: 'blocked',
+              argumentSummary: summarizeArgs(finalArgs),
+              errorCode: 'local_records_read_blocked',
+              errorMessage: msg,
+              durationMs: 1,
+            });
+            summaries.push(msg);
+            continue;
+          }
+          if (isNotesWriteTool(action.toolName) && latestSettings.ai?.notesReadOnly === true) {
             const msg = '当前已开启「笔记只读」模式，已拦截笔记写入。';
             toolTrace.push({
               toolCallId: action.toolCallId,
@@ -1612,7 +1755,7 @@ export function createMobileAgentRuntime(
             summaries.push(msg);
             continue;
           }
-          if (isWellnessWriteTool(action.toolName) && settings.ai?.allowWellnessWrites === false) {
+          if (isWellnessWriteTool(action.toolName) && latestSettings.ai?.allowWellnessWrites === false) {
             const msg = '当前已关闭「允许 AI 写入健康记录」开关，已拦截健康数据写入。';
             toolTrace.push({
               toolCallId: action.toolCallId,
@@ -1629,31 +1772,9 @@ export function createMobileAgentRuntime(
             continue;
           }
 
-          const tool = registry.getTool(action.toolName);
           if (!tool) {
             summaries.push(`未找到工具 ${action.toolName}，已跳过。`);
             continue;
-          }
-          if (tool.validateArgs) {
-            const validation = tool.validateArgs(finalArgs);
-            if (!validation.ok) {
-              const msg = validation.error ?? '审批参数校验未通过';
-              recoverableFailures += 1;
-              toolTrace.push({
-                toolCallId: action.toolCallId,
-                toolName: action.toolName,
-                step: 0,
-                riskTier: 'tier_b',
-                status: 'blocked',
-                argumentSummary: summarizeArgs(finalArgs),
-                errorCode: 'invalid_args',
-                errorMessage: msg,
-                durationMs: 1,
-              });
-              summaries.push(msg);
-              continue;
-            }
-            finalArgs = validation.normalized ?? finalArgs;
           }
 
           const ctx = await createToolContext(
@@ -1662,18 +1783,25 @@ export function createMobileAgentRuntime(
             action.toolCallId,
             resumeActiveDate,
             new Set<string>(),
-            settings,
+            latestSettings,
           );
           const outcome = await executeToolSafely(tool, finalArgs, ctx);
           if (outcome.kind === 'ok') {
-            committedMutations = true;
+            succeededCount += 1;
+            if (!tool.readOnly) {
+              committedMutations = true;
+            }
             await internals.aiMemory.recordIdempotencyKey({
               key: action.idempotencyKey,
               runId: input.runId,
               toolCallId: action.toolCallId,
               nowIso,
             });
-            summaries.push(outcome.summary);
+            const formattedSummary =
+              action.toolName === 'web.search'
+                ? formatWebSearchSummary(outcome.summary, outcome.data)
+                : outcome.summary;
+            summaries.push(formattedSummary);
             toolTrace.push({
               toolCallId: action.toolCallId,
               toolName: action.toolName,
@@ -1705,7 +1833,7 @@ export function createMobileAgentRuntime(
           }
         }
 
-        if (!committedMutations && recoverableFailures === selectedActions.length) {
+        if (succeededCount === 0 && recoverableFailures > 0) {
           const errSummary = summaries.join('\n') || '参数校验未通过或操作被拦截，请调整后重试。';
           return {
             ok: false,

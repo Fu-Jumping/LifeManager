@@ -28,6 +28,7 @@ import {
 import { createMobileSecretStore, type MobileSecretStore } from './secretStore';
 import { createExpoSqliteDriver, type MobileSqlDriver } from './sqliteDriver';
 
+export const DEMO_SEED_SETTINGS_BASELINE_META_KEY = 'demo_seed_initial_settings_baseline';
 const SEED_SENTINEL_META_KEY = 'demo_seed_v1_applied';
 
 export interface SqlitePlatformAdapterInternals {
@@ -455,7 +456,16 @@ export function createSqlitePlatformAdapter(
       JSON.stringify({ state: 'in_progress', startedAt: now() }),
     );
     await clearPeerSyncTokens();
-    await collections.replaceAllFromSnapshot(createDemoSeedDBData(anchorDate));
+    await driver.runAsync(
+      'DELETE FROM "meta" WHERE key LIKE \'mobile_sync_notes_manifest_%\' OR key LIKE \'mobile_sync_settings_baseline_%\' OR key LIKE \'mobile_sync_notes_meta_baseline_%\'',
+    );
+    const demoSeed = createDemoSeedDBData(anchorDate);
+    await collections.replaceAllFromSnapshot(demoSeed);
+    await writeMetaValue(
+      driver,
+      DEMO_SEED_SETTINGS_BASELINE_META_KEY,
+      JSON.stringify(demoSeed.settings),
+    );
     const notesSeed = createDemoNotesSeed();
     await notesFs.clearAllNotes();
     await notesFs.seedNotes(notesSeed.files, notesSeed.meta);
@@ -471,7 +481,7 @@ export function createSqlitePlatformAdapter(
   const ensureInitialized = (): Promise<void> => {
     if (initPromise) return initPromise;
     initPromise = (async () => {
-      await ensureSchema(driver);
+      await ensureSchema(driver, { now });
       if (!seedDemoData) {
         return;
       }
@@ -573,7 +583,12 @@ export function createSqlitePlatformAdapter(
       async resetDemoSandbox(): Promise<DBData> {
         return runSerializedReset(async () => {
           await ensureInitialized();
-          await seedDemoIntoStorage();
+          try {
+            await seedDemoIntoStorage();
+          } catch (err) {
+            initPromise = null;
+            throw err;
+          }
           if (fallbackMock) {
             await fallbackMock.db.resetDemoSandbox();
           }
