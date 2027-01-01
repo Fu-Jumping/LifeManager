@@ -1,2 +1,5 @@
 .checks/
 .cache/
+# Keep the local material studies. Runtime uses the original desktop assets.
+/assets/leaf-shadow.webp
+/assets/paper-grain.png

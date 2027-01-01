@@ -10,10 +10,10 @@ const quadrants: TaskQuadrant[] = ['q1', 'q2', 'q3', 'q4', 'someday']
 export function TaskRows({ tasks, compact = false, empty = '暂无任务' }: { tasks: Task[]; compact?: boolean; empty?: string }) {
   const { edit, open, route } = usePreview()
   if (!tasks.length) return <p className="empty">{empty}</p>
-  return <div className={'task-list' + (compact ? ' compact' : '')}>{tasks.map(task => {
+  return <div className={'task-list' + (compact ? ' compact' : '')}>{tasks.map((task, index) => {
     const done = task.status === 'completed'
     const marked = task.status === 'blocked' || task.status === 'in_review'
-    return <div className="task-row" key={task.id} data-done={done} data-q={task.quadrant}>
+    return <div className="task-row" key={task.id} data-index={index + 1} data-done={done} data-q={task.quadrant}>
       <button className="toggle-check" aria-pressed={done} aria-label={(done ? '取消完成 ' : '完成 ') + task.title}
         onClick={() => edit({ type: 'task', task })}><span className="check">{done && <Icon name="check" size={16}/>}</span></button>
       <button className="task-detail" aria-label={'编辑任务 ' + task.title} onClick={() => open('task', task.id)}>
@@ -39,23 +39,44 @@ export function HabitRows() {
   </div>)}</div>
 }
 export function TasksPage() {
-  const { matrix, switchMatrix, d, open } = usePreview()
+  const { d, open, route, matrix, switchMatrix } = usePreview()
   const [pending, setPending] = useState(false)
+  const [activeQuadrant, selectQuadrant] = useState<TaskQuadrant>('q1')
   const tasks = pending ? d.pending : [...d.pending, ...d.tasks.filter(t => t.status === 'completed')]
-  return <><SubHeader title="任务管理"/><div className="content tasks">
+  const ordered = route === '拾光'
+    ? [...tasks].sort((a, b) => (a.startTime ?? '23:59').localeCompare(b.startTime ?? '23:59'))
+    : tasks
+  const quadrantTasks = tasks.filter(task => (task.quadrant ?? 'someday') === activeQuadrant)
+  const unassigned = tasks.filter(task => (task.quadrant ?? 'someday') === 'someday')
+  return <><SubHeader title="任务管理"/><div className={'content tasks tasks-' + route}>
     <div className="segment view-switch"><button aria-pressed={!matrix} onClick={() => switchMatrix(false)}><Icon name="checklist"/>清单</button>
       <button aria-pressed={matrix} onClick={() => switchMatrix(true)}><Icon name="grid" size={18}/>四象限</button></div>
     <div className="line-title"><h2>{d.date === anchor ? '今日任务' : '当日任务'} <small>{d.stats.completion}</small></h2>
       <button className="filter" aria-pressed={pending} onClick={() => setPending(!pending)}><Icon name="filter" size={15}/>{pending ? '未完成' : '全部'}</button>
       <Tool className="solid-small" icon="plus" label="新建任务" onClick={() => open('task')}>新建</Tool>
     </div>
-    {!matrix ? <TaskRows tasks={tasks}/> : <div className="matrix">{quadrants.map(q => {
-      const rows = tasks.filter(task => (task.quadrant ?? 'someday') === q)
-      return <section key={q} data-q={q}><h3><i/>{getQuadrantLabel(q)}<small>{rows.length}</small></h3>
-        {rows.length > 0 && <TaskRows compact tasks={rows}/>}
-        <button className="matrix-add" onClick={() => open('task', q)} aria-label={'添加到' + getQuadrantLabel(q)}><Icon name="plus" size={16}/></button>
+    {!matrix ? <div className={'tasks-list-view tasks-list-' + route}><TaskRows tasks={ordered}/></div> : <div className={'matrix-view matrix-view-' + route}>
+      <div className="matrix-overview" role="group" aria-label="选择任务优先级">
+        {quadrants.slice(0, 4).map(q => {
+          const rows = tasks.filter(task => task.quadrant === q)
+          return <button key={q} className="matrix-sector" data-q={q} aria-pressed={activeQuadrant === q}
+            onClick={() => selectQuadrant(q)}>
+            <span>{getQuadrantLabel(q)}</span><strong>{rows.length}</strong>
+            <small>{rows[0]?.title ?? '暂无任务'}</small>
+          </button>
+        })}
+      </div>
+      <section className="matrix-detail" data-q={activeQuadrant}>
+        <header><div><small>当前象限</small><h3>{getQuadrantLabel(activeQuadrant)}</h3></div>
+          <Tool className="solid-small" icon="plus" label={'添加到' + getQuadrantLabel(activeQuadrant)} onClick={() => open('task', activeQuadrant)}>添加</Tool>
+        </header>
+        <TaskRows compact tasks={quadrantTasks} empty="这个象限还没有任务"/>
       </section>
-    })}</div>}
+      <section className="matrix-unassigned"><header><h3>{getQuadrantLabel('someday')}</h3>
+        <Tool icon="plus" label={'添加到' + getQuadrantLabel('someday')} onClick={() => open('task', 'someday')}/></header>
+        <TaskRows compact tasks={unassigned} empty="没有搁置的任务"/>
+      </section>
+    </div>}
   </div></>
 }
 export function TaskForm() {

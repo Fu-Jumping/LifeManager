@@ -1,56 +1,122 @@
 /** @jsxImportSource react */
-import { anchor, day, demoTime, duration, formatDate } from './model'
-import { DateRow, Heading, Icon, Tool, usePreview } from './ui'
-import type { Subject } from './useClock'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { anchor, day, duration, formatDate } from './model'
+import { Icon, Tool, usePreview } from './ui'
+import { modeNames, type FocusMode, type Subject } from './useClock'
 
 export function FocusHistory() {
-  const { d } = usePreview()
-  return <div className="logs">{d.focusLogs.map(log => <div className="log" key={log.id}>
-    <span><strong>{log.tag}</strong><small>{log.startTime} – {log.endTime}</small></span><b>{log.duration} 分钟</b></div>)}
-    {!d.focusLogs.length && <p className="empty">还没有专注记录</p>}</div>
+  const { d, open } = usePreview()
+  return <div className="focus-history-list">{d.focusLogs.slice().sort((a,b) => b.startTime.localeCompare(a.startTime)).map(log =>
+    <button className="focus-record" key={log.id} onClick={() => open('log',log.id)}>
+      <span><b>{log.tag || '专注'}</b><small>{log.startTime} – {log.endTime}</small></span>
+      <strong>{log.duration} <small>分钟</small></strong><Icon name="chevron-right" size={16}/>
+    </button>)}{!d.focusLogs.length && <p className="empty">这天还没有专注记录</p>}
+  </div>
+}
+function Modes() {
+  const { clock } = usePreview()
+  const { mode, setMode, active, customMinutes, setCustomMinutes, valid } = clock
+  if (active) return null
+  return <div className="modes">
+    <div role="group" aria-label="计时方式" className="segment">{(Object.keys(modeNames) as FocusMode[]).map(id =>
+      <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)}>{modeNames[id]}</button>)}</div>
+    {mode === 'custom' && <><div className="minute-picker">
+      <Tool icon="minus" label="减少五分钟" onClick={() => setCustomMinutes(String(valid ? Math.max(5,+customMinutes-5) : 25))}/>
+      <label><input type="number" min="5" max="180" inputMode="numeric" aria-label="自定义专注时长，分钟" value={customMinutes}
+        onChange={e => setCustomMinutes(e.target.value)}/>分钟</label>
+      <Tool icon="plus" label="增加五分钟" onClick={() => setCustomMinutes(String(valid ? Math.min(180,+customMinutes+5) : 25))}/>
+    </div>{!valid && <p role="alert">请填 5 到 180 之间的整数</p>}</>}
+  </div>
+}
+function Timer() {
+  const { route, clock, open } = usePreview()
+  const { active, running, mode, length, elapsed, display, complete, subject, valid } = clock
+  const face = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (active) face.current?.scrollIntoView({ block:'nearest' })
+  }, [active])
+  const fraction = length ? Math.max(0,1 - elapsed / (60 * length)) : (elapsed % 3600) / 3600
+  const state = complete ? '本轮结束' : running ? '正在专注' : active ? '已暂停' : '等待开始'
+  const meter = route === '刻度'
+  const caption = <div className="timer-state"><i/>{state}{!meter && ' · ' + (active ? clock.startTime + ' 开始' : modeNames[mode])}</div>
+  return <section ref={face} className={'focus-clock focus-clock-' + route} aria-label="专注计时器" data-running={running} data-active={active}>
+    <div className="time-face" data-long={display.length > 5}>
+      {meter && <svg viewBox="0 0 240 240" aria-hidden="true">
+        <circle className="dial-track" cx="120" cy="120" r="103"/>
+        <circle className="dial-progress" cx="120" cy="120" r="103" pathLength="100" strokeDasharray={fraction * 100 + ' 100'}/>
+        <circle className="dial-ticks" cx="120" cy="120" r="92" pathLength="120" strokeDasharray="0.4 1.6"/>
+      </svg>}
+      {caption}
+      <strong role="timer">{display}</strong>
+      {!meter && <div className="remaining"><i style={{width:fraction*100+'%'}}/></div>}
+      {active && <b>{subject.title}</b>}
+    </div>
+    <div className="timer-actions">
+      {!complete && <button className="primary" disabled={!valid} onClick={clock.toggle}>
+        <Icon name={running ? 'pause' : 'play'} size={19}/>{running ? '暂停' : active ? '继续专注' : '开始专注'}</button>}
+      {active && <button className={complete ? 'primary' : 'finish'} onClick={() => { clock.pause(); open('finish') }}>
+        <Icon name="stop" size={18}/>{complete ? '结束并核对' : '结束本次'}</button>}
+    </div>
+  </section>
+}
+function SubjectPicker() {
+  const { clock, open } = usePreview()
+  if (clock.active) return null
+  const { subject } = clock
+  return <button className="choose-subject" aria-label="选择专注内容" onClick={() => open('subject')}>
+    <Icon name={subject.taskId ? 'checklist' : subject.habitId ? 'leaf' : 'focus-indicator'}/>
+    <span><small>专注内容</small><b>{subject.title}</b></span><Icon name="chevron-down" size={17}/>
+  </button>
 }
 export function FocusPage() {
-  const { d, clock, open } = usePreview()
-  const { length, elapsed, running, complete, display, subject, toggle, active } = clock
-  const fraction = length ? 1 - Math.min(1, elapsed / (60 * length)) : (elapsed % 60) / 60
-  return <div className="content focus-page">
-    <div className="simple-title"><h1>专注时钟</h1><Tool icon="history" label="选择记录日期" onClick={() => open('date')}/></div>
-    <div className="segment">{[25,45,0].map(n => <button key={n} disabled={active && length !== n}
-      aria-pressed={length === n} onClick={() => clock.setLength(n)}>{n ? n + ' 分钟' : '正计时'}</button>)}</div>
-    <div className="timer">
-      <svg viewBox="0 0 240 240" aria-hidden="true">
-        <circle cx="120" cy="120" r="111" stroke="var(--wash)"/>
-        <circle cx="120" cy="120" r="111" stroke="var(--accent)" pathLength="100" strokeDasharray={fraction*100+' 100'}/>
-        <circle cx="120" cy="120" r="99" stroke="var(--muted)" strokeWidth="3" opacity=".65" strokeDasharray=".9 9.467"/>
-      </svg>
-      <span>{complete ? '已结束' : running ? '专注中' : active ? '已暂停' : length ? '倒计时' : '正计时'}</span>
-      <strong>{display}</strong><small>{formatDate(anchor)} · {demoTime}</small>
-    </div>
-    <button className="subject" disabled={active} onClick={() => open('subject')}><Icon name="focus-indicator"/>{subject.title}{!active && <Icon name="chevron-down" size={16}/>}</button>
-    <div className="timer-buttons">
-      {!complete && <button className="primary" onClick={toggle}><Icon name={running ? 'pause' : 'play'}/>{running ? '暂停' : active ? '继续' : '开始专注'}</button>}
-      {active && <Tool icon="stop" className="outlined finish-focus" label="结束专注" onClick={() => open('finish')}><span>结束</span></Tool>}
-    </div>
-    <div className="history-heading"><Heading>专注记录 <small>{duration(d.minutes)}</small></Heading><DateRow short/></div>
-    <FocusHistory/>
+  const { clock, route, navigate, setDate, open, d, back } = usePreview()
+  const isToday = d.date === anchor
+  const history = <div className="focus-day">
+    <header><h2>{isToday ? (route === '拾光' ? '已完成的时段' : '今日专注') : formatDate(d.date)}</h2>
+      <button onClick={() => navigate('logs')}>{route === '拾光' && isToday ? '历史记录' : duration(d.minutes) + ' · ' + d.focusLogs.length + ' 段'}<Icon name="chevron-right" size={15}/></button></header>
+    <div className="day-breakdown">{d.focusLogs.map(log => <i key={log.id} style={{flex:log.duration}}/>)}</div>
+    <FocusHistory/></div>
+  return <div className={'focus-page focus-' + route}>
+    <header className="subhead"><Tool icon="arrow-left" label="返回" onClick={back}/><h1>专注时钟</h1>
+      <button className="date-tag" aria-label="选择日期" onClick={() => open('date')}><Icon name="calendar" size={17}/>{formatDate(d.date)}</button></header>
+    {!isToday ? <><button className="go-today" onClick={() => setDate(anchor)}><Icon name="focus"/>{clock.active ? '返回正在计时的专注' : '回到今天开始专注'}<Icon name="arrow-right" size={16}/></button>{history}</> : <>
+      {route === '竹笺' && <><Modes/><Timer/><SubjectPicker/></>}
+      {route === '刻度' && <><SubjectPicker/><Timer/><Modes/></>}
+      {route === '拾光' && <><div className="completed-spans"><span>今日已专注</span><strong>{duration(d.minutes)}</strong>
+        <button onClick={() => navigate('logs')}>{d.focusLogs.length} 段记录<Icon name="chevron-right" size={15}/></button></div><SubjectPicker/><Modes/><Timer/></>}
+      {clock.active && <div className="focus-note">{route === '刻度' && clock.startTime + ' 开始 · '}{modeNames[clock.mode]} · 已专注 {clock.minutes} 分 {clock.elapsed%60} 秒</div>}
+      {history}
+    </>}
   </div>
 }
 export function SubjectList() {
   const { db, clock, open } = usePreview()
-  const d = day(db, anchor)
-  const items: Subject[] = [{title: '自由专注'}, ...d.pending.map(t => ({title: t.title, taskId: t.id})),
-    ...d.habits.map(h => ({title: h.title, habitId: h.id}))]
-  return <div className="menu-list">{items.map(item => <button key={item.habitId ?? item.taskId ?? 'free'}
-    aria-pressed={item.taskId === clock.subject.taskId && item.habitId === clock.subject.habitId}
-    onClick={() => { clock.setSubject(item); open(null) }}><Icon name={item.taskId ? 'checklist' : item.habitId ? 'leaf' : 'focus'}/>{item.title}<Icon name="check"/></button>)}</div>
+  const d = day(db,anchor)
+  const [title, setTitle] = useState(clock.subject.taskId || clock.subject.habitId || clock.subject.title === '自由专注' ? '' : clock.subject.title)
+  function choose(item:Subject) { clock.setSubject(item); open(null) }
+  const items:Subject[] = [{title:'自由专注'}, ...d.pending.map(task => ({title:task.title,taskId:task.id})),
+    ...d.habits.map(habit => ({title:habit.title,habitId:habit.id}))]
+  return <div className="entry subjects"><form onSubmit={e => { e.preventDefault(); if (title.trim()) choose({title:title.trim()}) }}>
+    <input placeholder="自定义专注内容" aria-label="自定义专注内容" value={title} maxLength={100} onChange={e => setTitle(e.target.value)}/>
+    <button className="solid-small" disabled={!title.trim()}><Icon name="check"/>选用</button></form>
+    <div className="menu-list">{items.map(item => <button key={item.habitId ?? item.taskId ?? 'free'}
+      aria-pressed={item.title === clock.subject.title && item.taskId === clock.subject.taskId && item.habitId === clock.subject.habitId} onClick={() => choose(item)}>
+      <Icon name={item.taskId ? 'checklist' : item.habitId ? 'leaf' : 'focus-indicator'}/>{item.title}
+      <small>{item.taskId ? '任务' : item.habitId ? '习惯' : '自定义'}</small><Icon name="chevron-right"/>
+    </button>)}</div></div>
 }
 export function FinishFocus() {
-  const { clock, edit, open, setDate } = usePreview()
-  const minutes = Math.floor(clock.elapsed / 60)
-  return <div className="entry"><p>{minutes ? '将 ' + minutes + ' 分钟记入' + formatDate(anchor) + '的演示记录。' : '还未满 1 分钟，结束后不新增记录。'}</p>
-    <div className="form-actions"><Tool icon="arrow-left" className="outlined" label="返回时钟" onClick={() => open(null)}>返回</Tool>
+  const { clock, edit, open } = usePreview()
+  return <div className="entry finish-focus-sheet">
+    <h3>{clock.subject.title}</h3>
+    <p>{clock.minutes ? formatDate(anchor) + ' · ' + clock.startTime + ' – ' + clock.endTime + ' · ' + clock.minutes + ' 分钟' : '还未满 1 分钟，结束后不会新增专注记录。'}</p>
+    <div className="form-actions">
+      <Tool icon="arrow-left" className="outlined" label="返回时钟" onClick={() => open(null)}>返回时钟</Tool>
       <button className="primary" onClick={() => {
         const log = clock.finish()
-        if (log) { setDate(anchor); edit({ type: 'focus', log }, anchor) } else open(null)
-      }}><Icon name="check"/>{minutes ? '结束并记录' : '确认结束'}</button></div></div>
+        if (log) edit({type:'focus',log},log.date)
+        else open(null)
+      }}><Icon name="check"/>{clock.minutes ? '结束并记录' : '确认结束'}</button>
+    </div>
+  </div>
 }

@@ -9,6 +9,7 @@ import { Icon, Preview, routes, Tool, usePreview, type IconName, type Page, type
 import { Home, QuickDock } from './Home'
 import { Records } from './Records'
 import { Sheet } from './Sheets'
+import { initialArchive } from './archive'
 import { Poster } from './Poster'
 
 const tabs: [Page, string, IconName][] = [
@@ -16,7 +17,7 @@ const tabs: [Page, string, IconName][] = [
 ]
 const notices: Record<Edit['type'], string> = {
   meal: '饮食已保存', task: '任务已更新', saveTask: '任务已保存', habit: '习惯已更新', journal: '日记已保存',
-  sleep: '睡眠已保存', water: '饮水已更新', setWater: '饮水已更新', undoWater: '已撤回饮水', goal: '饮水目标已更新', focus: '已记入今日专注',
+  sleep: '睡眠已保存', water: '饮水已更新', setWater: '饮水已更新', undoWater: '已撤回饮水', goal: '饮水目标已更新', focus: '专注记录已保存',
 }
 const wide = window.matchMedia('(min-width: 1100px)')
 function watch(update: () => void) {
@@ -33,18 +34,18 @@ function StatusBar() {
     </svg></div>
 }
 function TabBar() {
-  const { route, page, navigate, clock } = usePreview()
-  const active = tabs.some(([id]) => page === id) ? page : 'hub'
+  const { route, activeTab: active, navigate, clock } = usePreview()
   return <nav className="tabbar" aria-label="主导航">{tabs.map(([id, label, icon]) =>
     <button key={id} aria-label={label} onClick={() => navigate(id)} aria-current={active === id ? 'page' : undefined}>
-      <span><Icon name={id === 'hub' && route === '拾光' ? 'plus' : icon} size={24}/></span>
-      {id === 'focus' && clock.active ? clock.display : label}
+      <span><Icon name={id === 'hub' ? route === '竹笺' ? 'book' : route === '刻度' ? 'appstore' : 'history' : icon} size={23}/></span>
+      <div>{label}{id === 'focus' && clock.active && <b className="timer-indicator" aria-hidden="true">{clock.display}</b>}</div>
     </button>)}</nav>
 }
 
 type Notice = { message: string; previous?: DBData; owner: Route }
-function Phone({ notice, undo }: { notice?: Notice; undo: () => void }) {
-  const { page, route, d, panel } = usePreview()
+function Phone({ notice, undo, sheetDate }: { notice?: Notice; undo: () => void; sheetDate?: string }) {
+  const view = usePreview()
+  const { page, route, d, panel } = view
   const scroll = useRef<HTMLDivElement>(null)
   const positions = useRef(new Map<string, number>())
   useLayoutEffect(() => {
@@ -66,7 +67,9 @@ function Phone({ notice, undo }: { notice?: Notice; undo: () => void }) {
         <TabBar/>
       </>}
     </div>
-    {panel && <Sheet panel={panel}/>}
+    {panel && <Preview.Provider value={sheetDate ? { ...view, d: day(view.db, sheetDate), edit: (action, date) => view.edit(action, date ?? sheetDate) } : view}>
+      <Sheet panel={panel}/>
+    </Preview.Provider>}
     <div role="status" className="feedback">{notice && <div className="toast"><Icon name="info" size={16}/>{notice.message}
       {notice.previous && <button onClick={undo}><Icon name="undo" size={17}/>撤销</button>}</div>}</div>
   </section>
@@ -98,11 +101,14 @@ export function App() {
   const [date, changeDate] = useState<string>(anchor)
   const [page, go] = useState<Page>('home')
   const [revision, setRevision] = useState(0)
-  const history = useRef<{page: Page; date?: string}[]>([])
-  const [matrix, switchMatrix] = useState(false)
-  const [popup, setPopup] = useState<{ owner: Route; panel: Panel; target?: string } | null>(null)
+  const [history, setHistory] = useState<{page: Page; date?: string}[]>([])
+  const [storySection, selectStorySection] = useState(0)
+  const [matrix, switchMatrix] = useState<boolean>()
+  const [archive, changeArchive] = useState(initialArchive)
+  const [popup, setPopup] = useState<{ owner: Route; panel: Panel; target?: string; date?: string } | null>(null)
   const [notice, notify] = useState<Notice>()
   const together = canCompare && compare
+  const activeTab = [page, ...history.map(entry => entry.page).reverse()].find(p => tabs.some(([id]) => p === id)) ?? 'home'
   const d = useMemo(() => day(db, date), [db, date])
   const clock = useClock()
   const chat = useConversation(db, date, next => { notify(undefined); setDb(next) })
@@ -118,13 +124,21 @@ export function App() {
   function navigate(next: Page, destination?: string) {
     setPopup(null)
     notify(undefined)
-    if (tabs.some(([id]) => id === next)) history.current = []
-    else if (next !== page) history.current.push({ page, date: destination ? date : undefined })
+    // The live session belongs to today even while the reader browses an older day.
+    if (next === 'focus' && clock.active && date !== anchor) {
+      if (page === 'focus') { changeDate(anchor); return }
+      destination = anchor
+    }
+    if (next === 'tasks' && page !== 'tasks') switchMatrix(page === 'ai' ? false : undefined)
+    if (tabs.some(([id]) => id === next) && next !== 'focus') setHistory([])
+    else if (page === 'focus' && next === 'focus') return
+    else if (next !== page) setHistory([...history, { page, date: destination ? date : undefined }])
     if (destination) changeDate(destination)
     go(next)
   }
   function back() {
-    const previous = history.current.pop()
+    const previous = history.at(-1)
+    setHistory(history.slice(0,-1))
     setPopup(null)
     notify(undefined)
     go(previous?.page ?? 'home')
@@ -138,7 +152,9 @@ export function App() {
   function reset() {
     setDb(createPreviewData())
     setDate(anchor)
-    switchMatrix(false)
+    switchMatrix(undefined)
+    changeArchive(initialArchive)
+    selectStorySection(0)
     chat.reset()
     clock.reset(true)
     navigate('home')
@@ -186,22 +202,23 @@ export function App() {
     <main className={'stage' + (together ? ' together' : '')} key={revision}>
       {(together ? routes : [choice]).map((route, i) => {
         const panel = popup && (!together || popup.owner === route) ? popup.panel : null
-        function open(next: Panel | null, target?: string) {
+        function open(next: Panel | null, target?: string, date?: string) {
           choose(route)
           notify(undefined)
-          setPopup(next ? { owner: route, panel: next, target } : null)
+          setPopup(next ? { owner: route, panel: next, target, date } : null)
         }
         return <div className="device" key={together ? route : 'single'}>
-          <Preview.Provider value={{ route, page, d, db, dark, panel, navigate, back, setDate, theme, reset, clock, chat,
-            target: popup?.target, open, edit: (action, date) => edit(route, action, date), matrix, switchMatrix,
+          <Preview.Provider value={{ route, page, activeTab, d, db, dark, panel, navigate, back, setDate, theme, reset, clock, chat, storySection, selectStorySection,
+            archive, updateArchive: patch => changeArchive(prev => ({ ...prev, ...patch })),
+            target: popup?.target, open, edit: (action, date) => edit(route, action, date), matrix: matrix ?? route === '刻度', switchMatrix,
             tell: message => notify({ owner: route, message }),
             focus: subject => {
-              if (subject && !clock.active) clock.setSubject(subject)
+              if (subject && !clock.active) { clock.setSubject(subject); setDate(anchor) }
               navigate('focus')
               if (subject && clock.active && subject.title !== clock.subject.title) notify({ owner: route, message: '请先结束当前专注' })
             },
           }}>
-            <Phone notice={together && route !== notice?.owner ? undefined : notice} undo={undo}/>
+            <Phone sheetDate={popup?.date} notice={together && route !== notice?.owner ? undefined : notice} undo={undo}/>
           </Preview.Provider>
           {together && <button className="caption" onClick={() => switchTo(route)}>
             <span>{i + 1}</span>{route}<Icon name="expand" size={16}/></button>}

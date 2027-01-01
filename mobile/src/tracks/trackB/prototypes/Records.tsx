@@ -5,39 +5,12 @@ import { createMockPlatformAdapter } from '@/contracts/MockPlatformAdapter'
 import { diffCalendarDaysUtc } from '@desktop-core/utils/logicalDate'
 import { stripMarkdownToPlainText } from '@desktop-core/utils/markdownPlainText'
 import { anchor, day, duration, formatDate, week, weekday, weekOf } from './model'
-import { DateRow, Heading, Icon, SubHeader, Tool, usePreview, WeekStrip, type IconName, type Page } from './ui'
+import { Heading, Icon, SubHeader, Tool, usePreview, WeekStrip } from './ui'
 import { TasksPage, TaskRows, HabitRows } from './Tasks'
-import { HealthPage, Water } from './Health'
-import { FocusPage } from './Focus'
+import { HealthPage } from './Health'
+import { FocusPage, FocusHistory } from './Focus'
+import { RecordHub } from './RecordHub'
 
-function RecordHub() {
-  const { d, route, open, navigate } = usePreview()
-  const links: [Page, IconName, string, string][] = [
-    ['health', 'heart', '健康记录', d.dietRecords.length + ' 餐 · ' + d.water + ' mL'],
-    ['projects', 'flag', '项目陪跑', d.doneHabits + ' / ' + d.habits.length + ' 项习惯'],
-    ['tasks', 'checklist', '任务管理', d.pending.length + ' 项未完成'],
-    ['calendar', 'calendar', '周历与课表', d.courses.length + ' 节课'],
-    ['notes', 'book', '笔记与日记库', '日记 ' + d.stats.words + ' 字'],
-    ['statistics', 'bar-chart', '数据统计', '专注 ' + d.minutes + ' 分钟'],
-  ]
-  return <div className="content hub">
-    <div className="simple-title"><h1>记录中心</h1><DateRow short/></div>
-    {route === '竹笺' && <button className="hub-note" onClick={() => open('journal')}>
-      <span><Icon name="edit" size={18}/>{d.journal ? '继续写日记' : '写日记'}</span>
-      <p>{stripMarkdownToPlainText(d.journal) || formatDate(d.date) + ' ' + weekday(d.date)}</p></button>}
-    {route === '刻度' && <Water inline/>}
-    <div className="hub-quick">
-      <button onClick={() => open('meal')}><Icon name="utensils"/>饮食快记</button>
-      <button onClick={() => open('water')}><Icon name="drop"/>喝水</button>
-      <button onClick={() => open('sleep')}><Icon name="moon"/>睡眠</button>
-      <button onClick={() => open('journal')}><Icon name="edit"/>日记</button>
-    </div>
-    <div className="hub-list">{links.map(([key, icon, label, note]) =>
-      <button key={key} aria-label={label} onClick={() => navigate(key)}>
-        <span><Icon name={icon} size={23}/></span><b>{label}</b><small>{note}</small><Icon name="chevron-right" size={17}/>
-      </button>)}</div>
-  </div>
-}
 function Projects() {
   const { d, db } = usePreview()
   const [section, choose] = useState(1)
@@ -130,6 +103,7 @@ export function Records() {
     case 'calendar': return <Calendar/>
     case 'notes': return <Notes/>
     case 'statistics': return <Statistics/>
+    case 'logs': return <><SubHeader title="专注记录"/><div className="content"><WeekStrip/><FocusHistory/></div></>
     case 'hub': return <RecordHub/>
     case 'focus': return <FocusPage/>
     case 'mine': return <Mine/>

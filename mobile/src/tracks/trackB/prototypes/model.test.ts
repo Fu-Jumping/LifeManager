@@ -87,3 +87,34 @@ describe('原型返修 · 每次操作仅影响对应记录', () => {
     expect(day(db, '2026-11-11').journal).toBe('')
   })
 })
+
+describe('随记录回看补记内容', () => {
+  it('同一天反复保存睡眠仍只有一笔，区分在床与净睡眠，不合并午睡', () => {
+    const entry = { type: 'sleep', bed: '23:30', wake: '07:00', quality: 4, sleepLatencyMinutes: 15,
+      wakeEnergy: 5, nightAwakenings: 2, naps: [{ id:'nap', startTime:'13:00', endTime:'13:20', duration:20 }] } as const
+    const db = mutate(seed(), anchor, { ...entry, naps: [...entry.naps] })
+    const next = mutate(db, anchor, { ...entry, quality: 5, naps: [...entry.naps] })
+    expect(day(next, anchor).sleepMinutes).toBe(435)
+    expect(day(next, anchor).sleep).toMatchObject({ quality: 5, wakeEnergy: 5, nightAwakenings: 2, naps: [{ duration: 20 }] })
+    expect(next.sleepRecords.filter(row => row.date === anchor)).toHaveLength(1)
+    expect(mutate(next, anchor, { ...entry, naps: [], sleepLatencyMinutes: 500 })).toBe(next)
+    expect(mutate(next, anchor, { ...entry, naps: [...entry.naps, {...entry.naps[0], id:'two'}] })).toBe(next)
+  })
+  it('只记午睡不伪造夜间数据，时间线单列', () => {
+    const db = mutate(seed(),anchor,{type:'sleep',bed:'',wake:'',quality:4,naps:[{id:'midday',startTime:'12:20',endTime:'12:35',duration:15}]})
+    const data = day(db,anchor)
+    expect(data.sleepMinutes).toBeUndefined()
+    expect(data.napMinutes).toBe(15)
+    expect(eventsFor(data).filter(row => row.kind === 'sleep')).toEqual([expect.objectContaining({time:'12:20',title:'午睡'})])
+  })
+  it('饮食可以更正标签、取消感受，饮水目标仅影响该日', () => {
+    const db = mutate(seed(), anchor, {type:'meal', id:'diet-2', name:'拌饭', time:'12:15', meal:'lunch', tags:['light'], feeling:null})
+    const lunch = day(db, anchor).dietRecords.find(m => m.id === 'diet-2')
+    expect(lunch?.tags).toEqual(['light'])
+    expect(lunch?.feeling).toBeUndefined()
+    expect(mutate(db, anchor, { type:'goal', amount:499 })).toBe(db)
+    const next = mutate(db, anchor, { type:'goal', amount:2250 })
+    expect(day(next, anchor).goal).toBe(2250)
+    expect(day(next, dates[3]).goal).toBe(day(db, dates[3]).goal)
+  })
+})

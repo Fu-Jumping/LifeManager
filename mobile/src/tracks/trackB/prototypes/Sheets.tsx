@@ -2,17 +2,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { countMarkdownVisibleChars } from '@desktop-core/utils/markdownPlainText'
 import { anchor, formatDate, offset, pad, week, weekday, weekOf } from './model'
-import { Icon, Tool, usePreview, type IconName, type Panel } from './ui'
+import { Icon, Tool, usePreview, type Panel } from './ui'
+import { Still } from './Stills'
 import { Meal, Sleep, Water } from './Health'
 import { TaskForm } from './Tasks'
 import { FinishFocus, SubjectList } from './Focus'
+import { Catalog } from './RecordHub'
 import { ModeList, Sessions } from './AssistantView'
 
 const names: Record<Panel,string> = { meal: '饮食快记', water: '喝水', sleep: '睡眠记录', quick: '快记',
   date: '选择日期', journal: '日记', reset: '重置演示记录', task: '新建任务', sessions: '对话列表', modes: '快捷模式',
-  subject: '选择专注内容', finish: '结束专注', info: '本地演示' }
-const shortcuts: [Panel, IconName, string][] = [['meal','utensils','饮食'],['water','drop','喝水'],['sleep','moon','睡眠'],
-  ['journal','book','日记'],['task','checklist','任务']]
+  subject: '选择专注内容', finish: '结束专注', info: '本地演示', catalog:'全部功能', log:'专注详情' }
+const shortcuts = [['meal','饮食'],['water','喝水'],['sleep','睡眠'],['journal','日记'],['task','任务']] as const
 
 function JournalEditor() {
   const { d, db, target, edit } = usePreview()
@@ -49,11 +50,16 @@ function DatePicker() {
   </div>
 }
 function PanelContent({ panel }: { panel: Panel }) {
-  const { open, reset } = usePreview()
+  const { open, reset, d, target } = usePreview()
+  const log = d.focusLogs.find(item => item.id === target)
   switch (panel) {
+    case 'catalog': return <Catalog/>
+    case 'log': return log && <div className="entry"><h2>{log.tag || '专注'}</h2>
+      <p>{formatDate(d.date)} · {log.startTime} – {log.endTime} · {log.duration} 分钟</p>{log.content && <p>{log.content}</p>}
+      <Tool className="primary" icon="check" label="完成" onClick={() => open(null)}>完成</Tool></div>
     case 'date': return <DatePicker/>
-    case 'quick': return <div className="quick-menu">{shortcuts.map(([key, icon, label]) =>
-      <button key={key} onClick={() => open(key)}><span><Icon name={icon} size={25}/></span>{label}</button>)}</div>
+    case 'quick': return <div className="quick-menu">{shortcuts.map(([key, label]) =>
+      <button key={key} onClick={() => open(key)}><Still kind={key}/>{label}</button>)}</div>
     case 'reset': return <div className="entry"><p>清除三套方案里的临时记录、对话和计时，恢复最初的演示数据？</p>
       <div className="form-actions"><button className="outlined" onClick={() => open(null)}>取消</button>
         <button className="primary" onClick={reset}><Icon name="refresh"/>恢复演示数据</button></div></div>
@@ -81,7 +87,7 @@ export function Sheet({ panel }: { panel: Panel }) {
     const origin = document.activeElement
     dialog.current?.focus({ preventScroll: true })
     return () => { if (origin instanceof HTMLElement) origin.focus({ preventScroll: true }) }
-  }, [])
+  }, [panel])
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') open(null) }
     window.addEventListener('keydown', esc)
@@ -89,7 +95,7 @@ export function Sheet({ panel }: { panel: Panel }) {
   }, [open])
   // Keep the studio theme switch reachable even with a sheet open inside one phone.
   return <div className="curtain" onClick={e => { if (e.target === e.currentTarget) open(null) }}>
-    <dialog ref={dialog} open aria-label={name} className="sheet" tabIndex={-1}>
+    <dialog key={panel} ref={dialog} open aria-label={name} className="sheet" tabIndex={-1}>
       <div className="sheet-title"><h2>{name}</h2>
         {showDate && <small>{formatDate(date)}</small>}
         <Tool icon="close" label="关闭" onClick={() => open(null)}/></div>

@@ -1,14 +1,69 @@
-.phone[data-route="刻度"] .progress {align-items:stretch;gap:13px;min-height:98px;margin:9px 0 0}
-.phone[data-route="刻度"] .lead-measure {display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;min-width:90px;padding-right:11px;border-right:1px solid var(--line)}
-.phone[data-route="刻度"] .lead-measure > small {font-size:11px;color:var(--muted)}
-.phone[data-route="刻度"] .lead-measure > b {font:600 29px/.98 var(--title);letter-spacing:-.045em}
-.phone[data-route="刻度"] .lead-measure > b > span {font:400 11px var(--numbers);letter-spacing:0;color:var(--muted)}
-.phone[data-route="刻度"] .lead-measure > button {justify-content:flex-start;min-height:27px;gap:3px;color:var(--muted);font-size:11px}
-.phone[data-route="刻度"] .lead-measure > button svg:last-child {margin-left:2px;color:var(--accent)}
-.phone[data-route="刻度"] .readings {display:flex;flex:1;flex-direction:column;justify-content:center;gap:2px;min-width:0}
-.phone[data-route="刻度"] .measure-line {display:grid;grid-template-columns:29px minmax(20px,1fr) auto;gap:7px;min-height:27px;width:100%;text-align:left;border-radius:6px;font-size:12px}
-.measure-line b {font:550 11px var(--numbers);white-space:nowrap}
-.measure-line progress {height:5px;min-width:0;width:100%;border:0;border-radius:4px;background:var(--line);overflow:hidden}
-.measure-line progress::-webkit-progress-bar {background:var(--line);border-radius:4px}
-.measure-line progress::-webkit-progress-value {background:var(--accent);border-radius:4px}
-.measure-line progress::-moz-progress-bar {background:var(--accent);border-radius:4px}
+/* The next task and its timer share the same console. */
+.meter-head,.focus-clock-刻度,.p-cover-刻度 {
+  background:radial-gradient(ellipse at 5% -30%,#385f4a,transparent 72%),linear-gradient(155deg,#1e4c3d,#0c3029 95%);
+  color:#f4fbf5; isolation:isolate; position:relative;
+}
+.meter-head::before,.focus-clock-刻度::before,.p-cover-刻度::before {
+  position:absolute; content:""; inset:0; border-radius:inherit; background:url('../../../../../src/assets/paper-noise-tile.png'); mix-blend-mode:overlay; opacity:.16; pointer-events:none; z-index:-1;
+}
+.meter-head { padding:8px var(--edge) 17px; border-radius:0 0 24px 24px; box-shadow:0 16px 20px -16px #02281950 }
+.meter-head .home-heading button { color:inherit; border-radius:22px; padding:0 9px; gap:4px; font-size:13px }
+.meter-head .home-heading h1 { font-size:21px; letter-spacing:0 }
+.meter-head .export { margin-left:auto; background:#ffffff19 }
+.meter-head .week {margin:5px -5px 0}
+.meter-head .week button { min-height:50px; color:#ccdfd7; border-radius:24px }
+.meter-head .week button b {color:#f7fcf4}
+.meter-head .week button[aria-pressed=true] { background:var(--lime); box-shadow:0 4px 14px #10241955; color:#143227 }
+.meter-head .week button[aria-pressed=true] b {color:#143227}
+.meter-head .next-work { margin-top:15px; gap:15px }
+.meter-head .next-title { font-size:19px; font-weight:620; letter-spacing:.01em; line-height:1.4; margin:2px 0 7px; padding-block:3px; text-wrap:balance }
+.meter-head .next-title .icon {opacity:.8}
+.meter-head .next-time {color:#c6ddd1;font-size:13px}
+.meter-head .next-start { background:var(--lime); color:#193925; font-weight:680; min-width:130px; font-size:15px; box-shadow:0 3px 9px #071f1655,inset 0 1px #ffffff85 }
+.meter-head .all-clear {width:100%;margin-top:20px}
+.mini-dial { width:clamp(103px,34cqw,136px); aspect-ratio:1; flex:none; position:relative; display:flex; flex-direction:column; gap:5px;
+  background:linear-gradient(135deg,#759381,#264e40 43%,#132e27 70%,#446c59); box-shadow:0 11px 18px #08171066,inset 1px 1px 1px #c5efc229; isolation:isolate; border-radius:50% }
+.mini-dial::before,.mini-dial::after { content:"";position:absolute;border-radius:50%;z-index:-1 }
+.mini-dial::before { inset:4px; background:radial-gradient(circle at 50% 80%,#2d5445,#19372e 70%); box-shadow:inset 0 2px 4px #071c15ae, 0 1px #90ba9245 }
+.mini-dial::after { inset:8px; background:repeating-conic-gradient(from -1deg,var(--lime) 0deg 1.65deg, transparent 1.9deg 6deg);
+  mask-image:radial-gradient(circle, transparent 60%,#000 61%); }
+.mini-dial strong { font:600 clamp(25px,7.3cqw,30px)/1 var(--digits); letter-spacing:-.04em; color:var(--lime) }
+.mini-dial[data-long=true] strong { font-size:clamp(18px,5.7cqw,23px) }
+.mini-dial span {font-size:12px;color:#e1ecdb}
+.meter-home .daily-body { padding-top:12px; gap:16px }
+.meter-home .section-head { margin-bottom:2px }
+.meter-home .compact .task-row { min-height:47px }
+.meter-week { display:grid; grid-template-columns:31% minmax(0,1fr); gap:11px; align-items:center; padding:11px var(--edge); margin-inline:calc(-1 * var(--edge)); background:var(--wash) }
+.meter-week h2 {font-size:16px}
+.meter-week button {color:var(--accent); font-size:12px; min-height:35px; gap:2px; border-radius:6px}
+.meter-week button b {font-size:25px;letter-spacing:-.04em}
+.meter-week > div:first-child {display:grid;justify-items:start}
+.meter-chart {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;align-items:end}
+.meter-chart button {flex-direction:column;justify-content:flex-end; gap:5px; min-height:88px; color:var(--muted);font-size:12px}
+.meter-chart button i {background:color-mix(in srgb,var(--accent) 55%,transparent);width:52%;max-width:17px;border-radius:4px}
+.meter-chart button[aria-pressed=true] {color:var(--accent); font-weight:700}
+.meter-chart button[aria-pressed=true] i {background:currentColor}
+.meter-tools {flex:none; display:grid; grid-template-columns:1fr 1fr 1fr 1.3fr; align-items:center; padding:8px 12px; gap:3px; background:var(--surface); box-shadow:0 -8px 20px -10px #081f181c;z-index:2}
+.meter-tools button {color:var(--accent); font-size:14px; gap:4px; font-weight:600; border-radius:12px}
+.meter-tools button:last-child {background:var(--accent); color:var(--on)}
+@container (max-width:355px) {
+  .meter-tools {padding-inline:6px}
+  .meter-tools button {font-size:12px;gap:2px}
+  .meter-head .next-title { font-size:17px }
+  .meter-head .next-time {font-size:12px}
+  .meter-head .next-work {gap:8px}
+  .meter-head .home-heading {gap:4px}
+  .meter-head .home-heading h1 {font-size:19px}
+}
+@container (max-height:670px) {
+  .meter-head {padding-top:5px; padding-bottom:17px}
+  .meter-head .next-work {margin-top:10px}
+  .meter-head .week button {min-height:47px}
+  .meter-head .week {margin-top:2px}
+}
+@container (max-width:315px) and (max-height:610px) {
+  .meter-head { padding-bottom:12px }
+  .meter-home .daily-body { padding-top:6px }
+  .meter-home .compact .task-row { min-height:44px }
+  .meter-head .next-title { font-size:16px; margin-bottom:4px }
+}

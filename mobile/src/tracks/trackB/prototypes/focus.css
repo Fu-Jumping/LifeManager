@@ -1,0 +1,98 @@
+/* Three timer faces, one session. */
+.focus-page { padding-bottom:30px }
+.focus-page .modes,.focus-day { padding:9px var(--edge) }
+.modes .segment button:last-child { flex:1.5 }
+.minute-picker,.minute-picker label,.timer-actions,.timer-state,.focus-day header,.focus-record,.subjects form,.completed-spans { display:flex; gap:9px; align-items:center }
+.minute-picker { margin-top:13px; justify-content:center }
+.minute-picker label { font-size:14px }
+.minute-picker input { width:66px; text-align:center; font-weight:650; border-radius:10px; height:44px; background:var(--surface); appearance:textfield }
+.minute-picker input::-webkit-inner-spin-button { appearance:none }
+.minute-picker button { background:var(--pressed); color:var(--accent) }
+.modes p { text-align:center; margin:8px 0 0 }
+.choose-subject { margin:7px var(--edge) 15px; padding:11px 14px; width:calc(100% - 2 * var(--edge)); display:flex; text-align:left; gap:13px; border-radius:15px; color:var(--accent); background:var(--surface); box-shadow:var(--depth) }
+.choose-subject span { flex:1; display:grid; gap:4px; line-height:1.45 }
+.choose-subject b { font-weight:600; color:var(--ink); font-size:16px }
+.focus-clock { position:relative; padding:18px var(--edge) 22px; isolation:isolate; display:grid; justify-items:center; gap:23px }
+.time-face { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; width:100%; text-align:center }
+.time-face strong { font:500 clamp(66px,20cqw,86px)/1.1 var(--digits); letter-spacing:-.055em }
+.time-face > b { line-height:1.6; font-weight:550; max-width:90%; margin-top:8px }
+.timer-state { font-size:14px; color:var(--muted); gap:6px }
+.timer-state i { border-radius:50%; width:7px; height:7px; background:currentColor }
+[data-running=true] .timer-state i { animation:beat 2.4s ease-in-out infinite }
+@keyframes beat { 50% { box-shadow:0 0 0 5px #94bc7b4d } }
+.remaining { width:56%; position:relative; height:5px; background:var(--line); border-radius:4px }
+.remaining i { display:block; background:var(--accent); border-radius:inherit; height:100%; transition:width .35s linear }
+.timer-actions { width:100%; justify-content:center; gap:14px }
+.timer-actions button { width:47%; min-height:52px; border-radius:28px; font-size:16px; font-weight:600 }
+.timer-actions .finish { background:var(--surface); color:var(--ink) }
+.focus-note { text-align:center; font-size:14px; color:var(--muted); padding:14px 0 }
+.focus-day { margin-top:13px }
+.focus-day header { justify-content:space-between }
+.focus-day header button,.completed-spans button { border-radius:12px; color:var(--accent); font-size:14px; gap:4px }
+.day-breakdown { display:flex; gap:4px; margin:6px 0 12px }
+.day-breakdown i { background:var(--accent); height:8px; border-radius:5px }
+.day-breakdown i:nth-child(even) { opacity:.48 }
+.focus-record { width:100%; text-align:left; gap:10px; border-radius:12px; min-height:66px; padding:8px 0 }
+.focus-record > span { flex:1; display:grid; gap:4px; line-height:1.4 }
+.focus-record b { font-size:16px; font-weight:550 }
+.focus-record strong { color:var(--accent); font-size:18px }
+.focus-record .icon { color:var(--muted) }
+.subjects form button,.subjects small { flex:none }
+.subjects .menu-list button { gap:7px; font-size:15px }
+.go-today { margin:16px var(--edge); width:calc(100% - 2*var(--edge)); border-radius:12px; background:var(--pressed); color:var(--accent) }
+
+.focus-clock-竹笺 { margin-block:12px 19px; padding-block:clamp(28px,6cqh,62px); gap:38px; background:linear-gradient(170deg,var(--paper) 5%,var(--book) 90%) }
+.focus-clock-竹笺::before { content:''; position:absolute; inset:0; z-index:-1; background:url('./assets/landscape.jpg') center 77% / cover no-repeat; mask-image:linear-gradient(175deg,transparent 20%,#0002 42%,#000 100%); mix-blend-mode:multiply }
+[data-dark=true] .focus-clock-竹笺::before { mix-blend-mode:luminosity; opacity:.4 }
+.focus-clock-竹笺 .time-face { gap:18px }
+.focus-clock-竹笺 .time-face strong { font:400 clamp(66px,21cqw,92px)/1.1 Georgia,var(--serif); letter-spacing:-.05em }
+.focus-clock-竹笺 .timer-actions button { box-shadow:0 5px 14px #22160c33 }
+.focus-clock-竹笺[data-active=true] { min-height:50cqh; align-content:center }
+
+.focus-刻度 .choose-subject { background:var(--wash); box-shadow:none }
+.focus-clock-刻度 { border-radius:26px; margin:4px 12px 10px; padding-block:20px 23px; gap:19px; box-shadow:0 12px 18px -16px #0828199c }
+.focus-clock-刻度 .time-face { width:clamp(185px,min(62cqw,33cqh),253px); border-radius:50%; aspect-ratio:1; position:relative; background:linear-gradient(145deg,#9cb79c,#2f5946 40%,#163125 80%,#577661); box-shadow:0 10px 23px #041911ad,0 1px #85a38b91,inset 1px 1px #d2ffbb45; isolation:isolate; gap:8px }
+.focus-clock-刻度 .time-face::before { content:''; position:absolute; inset:7px; border-radius:50%; z-index:-1; background:radial-gradient(ellipse at 50% 86%,#2b523d,#122a22 80%); box-shadow:inset 0 3px 7px #05160cba,0 2px 1px #99b28775 }
+.time-face svg { position:absolute; inset:0; width:100%; height:100%; transform:rotate(-90deg); fill:none; pointer-events:none }
+.dial-track,.dial-progress { stroke:#567864; stroke-width:5 }
+.dial-progress { stroke:var(--lime); stroke-linecap:round; transition:stroke-dasharray .35s linear }
+.dial-ticks { stroke:#c7dfa9; stroke-width:5 }
+.focus-clock-刻度 .time-face strong { font-size:clamp(44px,min(13cqw,7cqh),58px); font-weight:550; color:var(--lime) }
+.focus-clock-刻度 .time-face[data-long=true] strong { font-size:clamp(34px,min(11cqw,6cqh),45px) }
+.focus-clock-刻度 .time-face > b { max-width:60%; font-size:14px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; margin:0 }
+.focus-clock-刻度 .timer-state { color:#deefda; font-size:12px }
+.focus-clock-刻度 .timer-actions button { color:#173725; background:var(--lime); box-shadow:0 4px 9px #0a1b1080,inset 0 1px #fff9 }
+.focus-clock-刻度 .timer-actions .finish { background:#ffffff20; box-shadow:none; color:white }
+.focus-clock-刻度[data-active=true] { padding-block:40px; gap:32px }
+
+.completed-spans { background:linear-gradient(90deg,#271c16b8,#251b1447),url('./assets/sea.jpg') center 73% / cover; color:white; padding:24px var(--edge); margin:0 0 17px; display:grid; grid-template-columns:1fr auto; gap:1px; font-size:14px }
+.completed-spans strong { font-size:28px; font-weight:600; grid-column:1 }
+.completed-spans button { grid-column:2; grid-row:1/3; color:white; background:#24160c70; padding:0 12px; border-radius:24px }
+.focus-clock-拾光 { padding-block:23px 28px; background:linear-gradient(0deg,var(--wash),transparent) }
+.focus-clock-拾光 .time-face { gap:14px }
+.focus-clock-拾光 .remaining { width:86%; height:13px; mask-image:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 7px); border-radius:0; background:var(--edge-ink) }
+.focus-clock-拾光 .timer-actions button { flex:1; border-radius:14px }
+.focus-拾光 .day-breakdown {display:none}
+.focus-拾光 .focus-history-list {padding-left:12px}
+.focus-拾光 .focus-record::before {content:'';width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 5px var(--pressed);margin-right:6px}
+@container (max-height:665px) {
+  .focus-clock { padding-block:15px; gap:14px }
+  .focus-clock-竹笺 { padding-block:24px }
+  .choose-subject { padding-block:6px }
+  .completed-spans { padding-block:9px; margin-bottom:9px; font-size:13px }
+  .completed-spans strong { font-size:21px }
+  .focus-拾光 .choose-subject { margin-bottom:6px }
+  .focus-拾光 .minute-picker { margin-top:7px }
+  .focus-clock-拾光 .time-face { gap:8px }
+}
+@container (max-height:610px) {
+  .scroller:has(.focus-page) { scroll-padding-bottom:6px }
+  .focus-刻度:has(.minute-picker) .choose-subject { margin-block:2px 8px }
+  .focus-刻度:has(.minute-picker) .choose-subject span { display:flex; gap:8px; align-items:center }
+  .focus-刻度:has(.minute-picker) .choose-subject small { flex:none }
+  .focus-刻度:has(.minute-picker) .focus-clock { margin-bottom:2px; gap:10px; padding-block:8px 11px }
+  .focus-刻度 .minute-picker { margin-top:7px }
+  .focus-拾光 .modes { padding-block:5px }
+  .focus-clock-拾光 { padding-top:8px; gap:11px }
+  .focus-clock-拾光 .time-face strong { font-size:60px }
+}

@@ -66,7 +66,7 @@ export function useConversation(db: DBData, date: string, replace: (db: DBData) 
     sending.current = false
     setStream(undefined)
     patchMessage(stream.id, { status: 'complete', stopped: true, action: undefined, proposal: undefined,
-      evidence: undefined, topic: undefined })
+      evidence: undefined, topic: undefined, sessions: undefined, focusDays: undefined })
   }
   function create() {
     if (sending.current || !current.messages.length && !current.draft && !current.mode) return
@@ -85,7 +85,7 @@ export function useConversation(db: DBData, date: string, replace: (db: DBData) 
     const result = applyProposal(db, proposal)
     if (!result) return false
     replace(result.db)
-    patchMessage(message.id, { proposal, receipt: result.receipt, action: 'saved' })
+    patchMessage(message.id, { proposal, receipt: result.receipt, action: 'saved', draft: undefined })
     return true
   }
   function undo(message: Message) {
@@ -98,7 +98,8 @@ export function useConversation(db: DBData, date: string, replace: (db: DBData) 
   }
   return {
     current, mode, threads, canSend, busy: !!stream, create, reset, send, stop, confirm, undo,
-    cancel: (id: string) => patchMessage(id, { action: 'cancelled' }),
+    revise: (id: string, date: string, value: string) => patchMessage(id, {draft:{ date, value }}),
+    cancel: (id: string) => patchMessage(id, { action: 'cancelled', draft: undefined }),
     choose: (id: string) => { if (!sending.current) select(id) },
     pin: (id: string) => setThreads(all => all.map(t => t.id === id ? { ...t, pinned: !t.pinned } : t)),
     setDraft: (draft: string) => update({ draft }),

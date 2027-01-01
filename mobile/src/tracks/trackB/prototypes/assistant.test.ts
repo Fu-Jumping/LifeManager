@@ -47,3 +47,34 @@ describe('仅本地的多轮对话 · 2027-01-01 周五', () => {
     expect(undoProposal(changed, saved.receipt)).toBeNull()
   })
 })
+
+describe('助手范围与本地演示', () => {
+  it('分段回复保留原记录，复盘按日期列出有记录的专注分钟', () => {
+    const first = answer(db, today, '今天专注了多久？')
+    expect(first.sessions?.map(row => [row.id, row.duration])).toEqual([['fl-5',55],['fl-6',40]])
+    expect(first.text).toContain('09:30–10:25  产品设计，55 分钟')
+    expect(answer(db, today, '那昨天呢？', first.topic).sessions?.[0].startTime).toBe('09:15')
+    expect(answer(db, today, '明天专注多久？').sessions).toBeUndefined()
+    const weekly = answer(db, today, '近 7 天的专注')
+    expect(weekly.focusDays?.map(item => item.minutes)).toEqual([0,0,50,60,75,70,95])
+    expect(weekly.focusDays?.[0].date).toBe('2026-12-26')
+  })
+  it('本周复盘与桌面一致，含演示日在内往前数七天', () => {
+    expect(answer(db, today, '帮我做本周复盘', undefined, 'weekly-reflection').text).toContain('12月26日至1月1日')
+    expect(answer(db, today, '本周复盘').proposal).toBeUndefined()
+    for (const label of ['近7天','近 7 天','最近七天','最近 7 天']) {
+      expect(answer(db, today, label+'的任务完成情况', undefined, 'local-recall').text).toContain('12月26日至1月1日')
+    }
+  })
+  it('缺少数量时允许补充。开放问题、否定和范围外的要求不充当任务建议', () => {
+    const ask = answer(db, today, '帮我记一下喝水')
+    expect(answer(db, ask.date, '300 mL', ask.topic).proposal).toMatchObject({ amount:300 })
+    expect(answer(db, today, '不要创建任务 交作业').proposal).toBeUndefined()
+    expect(answer(db, today, '帮我记后天的任务 回图书馆').proposal).toBeUndefined()
+    expect(answer(db, today, '后天新建任务 回图书馆').proposal?.date).toBe('2027-01-03')
+    expect(answer(db, today, '喝了-50毫升水').proposal).toBeUndefined()
+    expect(answer(db,today,'我喝了 350 mL 水').proposal).toMatchObject({type:'water',amount:350})
+    expect(answer(db,today,'我没喝 350 mL 水').proposal).toBeUndefined()
+    expect(answer(db,today,'请帮我回看最近 7 天的任务完成情况与记录状态',undefined,'local-recall').text).toContain('12月26日至1月1日')
+  })
+})

@@ -1,7 +1,8 @@
-import type { AIChatMessage, AIChatSession, DBData, Task } from '@/shared/desktopCore'
+import type { AIChatMessage, AIChatSession, DBData, FocusLog, Task } from '@/shared/desktopCore'
 import { MAX_WATER_AMOUNT_ML } from '@desktop-core/commands/waterModel'
 import { AI_QUICK_TASK_MODES, type AIQuickTaskModeId } from '@desktop-core/shared/ai/quickTaskModes'
 import { isValidCalendarDate } from '@desktop-core/utils/logicalDate'
+import { resolveReflectionWindow } from '@desktop-core/services/reflectionWindow'
 import { anchor, day, duration, formatDate, meals, mutate, newTask, offset, qualityText, weekOf } from './model'
 
 export const modes = AI_QUICK_TASK_MODES.filter(m =>
@@ -15,11 +16,14 @@ export interface Reply {
   topic?: Topic
   evidence?: string
   proposal?: Proposal
+  sessions?: Pick<FocusLog, 'id' | 'tag' | 'startTime' | 'endTime' | 'duration'>[]
+  focusDays?: { date: string; minutes: number }[]
 }
 export type Message = Pick<AIChatMessage, 'id' | 'sessionId' | 'quickMode' | 'status' | 'role'> & Reply & {
   receipt?: Receipt
   action?: 'pending' | 'cancelled' | 'saved' | 'undone'
   stopped?: boolean
+  draft?: { date: string; value: string }
 }
 export interface Thread extends Pick<AIChatSession, 'id' | 'title' | 'pinned'> {
   messages: Message[]
@@ -36,14 +40,16 @@ function requestedDate(text: string, selected: string) {
   }
   if (/前天/.test(text)) return offset(anchor, -2)
   if (/昨天|昨日|昨晚的任务/.test(text)) return offset(anchor, -1)
+  if (/后天/.test(text)) return offset(anchor, 2)
   if (/明天|明日|明早/.test(text)) return offset(anchor, 1)
   if (/今天|今日|今晚|今早|昨晚|昨夜/.test(text)) return anchor
   return selected
 }
 
 function review(db: DBData, date: string, weekly: boolean): Reply {
+  const { weekStart } = resolveReflectionWindow(date)
   const dates = weekly ? weekOf(date).filter(key => key <= anchor) :
-    Array.from({ length: 7 }, (_, i) => offset(date, i - 6)).filter(key => key <= anchor)
+    Array.from({ length: 7 }, (_, i) => offset(weekStart, i)).filter(key => key <= anchor)
   if (!dates.length) return { date, text: '这个时间段还没开始，暂时没有可回看的记录。' }
   const days = dates.map(key => day(db, key))
   const sum = (read: (item: typeof days[number]) => number) => days.reduce((n, item) => n + read(item), 0)
@@ -53,7 +59,8 @@ function review(db: DBData, date: string, weekly: boolean): Reply {
     duration(Math.round(sum(d => d.sleepMinutes ?? 0) / sleep.length)) + '。' : '没有睡眠记录。'
   return { date, text: span + '，共记录了 ' + sum(d => d.minutes) + ' 分钟专注，完成 ' + sum(d => d.done) +
     ' 项计划，写了 ' + days.filter(d => d.stats.words).length + ' 篇日记。\n' + sleepLine,
-    evidence: span + ' · 每日总结，统计到演示日为止' }
+    focusDays: days.map(({ date, minutes }) => ({ date, minutes })),
+    evidence: span + ' · 每日总结' }
 }
 
 // These are finite local interactions. Never call a provider or infer that a query authorizes a write.
@@ -63,13 +70,13 @@ export function answer(db: DBData, selected: string, input: string, last?: Topic
   if (!date) return { date: selected, text: '没有这个日期，请检查月份和日子。' }
   const label = formatDate(date)
   const d = day(db, date)
-  const question = /[?？]|多少|还有|哪些|没做|几[杯项个点次小时]|多久|怎么样|如何|是否|了吗|建议|分析|查看|查一下|能不能/.test(text)
+  const question = /[?？]|多少|还有|哪些|没做|几[杯项个点次小时]|多久|怎么样|如何|是否|了吗|建议|分析|查看|查一下|能不能|是不是|[吗么]$/.test(text)
   const readOnly = mode === 'local-recall' || mode === 'weekly-reflection' || mode === 'daily-checkin'
-  const water = /[喝饮补].{0,8}水|水量|饮水|水喝/.test(text)
-  const amount = text.match(/(\d{1,6})\s*(?:毫升|ml)/i)
+  const water = /[喝饮补].{0,12}水|水量|饮水|水喝/.test(text.replace(/\s+/g,''))
+  const amount = text.normalize('NFKC').match(/(?<![-−.\d])(\d{1,6})\s*(?:毫升|ml)/i)
   const follow = /^(那|再看|换成|然后|还有|前天|昨天|昨日|明天|今日|今天|明日|这天|上[一周]|比|\d+月)/.test(text)
   const reply = (topic: Topic, value: string, source: string): Reply => ({ date, topic, text: value, evidence: label + ' · ' + source })
-  if (/删除|清空|移除|重置|(?:帮我)?撤[销回]|改成|修改|批量|取消任务|改期|不[要用需]记/.test(text)) {
+  if (/没喝|并未|不想|不打算|不添加|不记录|删除|清空|移除|重置|(?:帮我)?撤[销回]|改成|修改|批量|取消任务|改期|不要|不用|不需要|别记|别加|别创/.test(text)) {
     return { date, text: '这次演示不会按文字改动已有记录。可以打开对应记录编辑，或在已完成的操作下点“撤销”。' }
   }
   if (!readOnly && !question) {
@@ -89,8 +96,8 @@ export function answer(db: DBData, selected: string, input: string, last?: Topic
         evidence: label + ' · 饮食与饮水', proposal: { type: 'water', date, amount: n } }
     }
   }
-  if (mode === 'weekly-reflection' || /本周复盘|这周|本周|近[7七]天|最近[7七]天/.test(text)) {
-    return review(db, date, !/近[7七]天/.test(text))
+  if (mode === 'weekly-reflection' || /本周复盘|这周|本周|近\s*[7七]\s*天/.test(text)) {
+    return review(db, date, mode !== 'weekly-reflection' && !/本周复盘|近\s*[7七]\s*天/.test(text))
   }
   if (/对比|比较|比昨天|昨天比/.test(text) && (/专注/.test(text) || last === 'focus')) {
     const today = day(db, anchor).minutes
@@ -99,10 +106,10 @@ export function answer(db: DBData, selected: string, input: string, last?: Topic
       (today === yesterday ? '两天一样长。' : '今天比昨天' + (today > yesterday ? '多 ' : '少 ') + Math.abs(today - yesterday) + ' 分钟。'),
       evidence: '昨日、今日 · 专注记录' }
   }
-  const topic = /日记|日誌/.test(text) ? 'diary' : /任务|待办|清单|还有什么|没做完|做什么|安排/.test(text) ? 'task'
+  const topic = mode === 'daily-checkin' ? 'summary' : /日记|日誌/.test(text) ? 'diary' : /任务|待办|清单|还有什么|没做完|做什么|安排/.test(text) ? 'task'
     : water || /水|几杯/.test(text) ? 'water' : /专注|番茄/.test(text) ? 'focus' : /睡|起床/.test(text) ? 'sleep'
     : /吃|饮食|午餐|早饭|晚饭/.test(text) ? 'meal' : /习惯|打卡/.test(text) ? 'habit' : /课表|上课|节课|课程/.test(text) ? 'course'
-    : /总结|复盘|回顾|回看|今天怎么样|做了什么|有什么记录|过得|日结/.test(text) || mode === 'daily-checkin' ? 'summary'
+    : /总结|复盘|回顾|回看|今天怎么样|做了什么|有什么记录|过得|日结/.test(text) ? 'summary'
     : follow ? last : undefined
   switch (topic) {
     case 'task': {
@@ -115,11 +122,17 @@ export function answer(db: DBData, selected: string, input: string, last?: Topic
     }
     case 'water': return reply(topic, label + (d.water ? '喝了 ' + d.water + ' mL 水，共 ' + d.intakes.length + ' 笔。' : '还没有饮水记录。') +
       '目标是 ' + d.goal + ' mL，' + (d.water >= d.goal ? '已经达标。' : '还差 ' + (d.goal - d.water) + ' mL。'), '健康记录 · 饮食与饮水')
-    case 'focus': return reply(topic, d.minutes ? label + '一共专注了 ' + d.minutes + ' 分钟。\n' + d.focusLogs.map(l =>
-      l.startTime + '–' + l.endTime + '  ' + l.tag + '，' + l.duration + ' 分钟').join('\n') : label + '没有专注记录。', '专注记录')
+    case 'focus': {
+      if (!d.minutes) return reply(topic, label + '没有专注记录。', '专注记录')
+      // Snapshot the answer at send time. A later session must not rewrite the transcript.
+      const sessions = d.focusLogs.map(({ id, tag, startTime, endTime, duration }) =>
+        ({ id, tag:tag || '专注', startTime, endTime, duration })).sort((a,b) => a.startTime.localeCompare(b.startTime))
+      const lines = sessions.map(l => l.startTime + '–' + l.endTime + '  ' + l.tag + '，' + l.duration + ' 分钟')
+      return { ...reply(topic, label + '一共专注了 ' + d.minutes + ' 分钟。\n' + lines.join('\n'), '专注记录'), sessions }
+    }
     case 'diary': return reply(topic, d.journal ? label + '的日记写了 ' + d.stats.words + ' 字。\n' + d.journal : label + '还没写日记。', '日记库')
-    case 'sleep': return reply(topic, d.sleep ? label + '醒来这晚睡了' + duration(d.sleepMinutes ?? 0) + '，睡眠质量为“' +
-      qualityText(d.sleep.quality) + '”。\n' + d.sleep.bedTime + ' 上床，' + d.sleep.wakeTime + ' 起床。' : label + '没有睡眠记录。', '睡眠记录 · 按醒来日期')
+    case 'sleep': return reply(topic, (d.sleep && d.sleepMinutes !== undefined ? label + '醒来这晚睡了' + duration(d.sleepMinutes ?? 0) + '，睡眠质量为“' +
+      qualityText(d.sleep.quality) + '”。\n' + d.sleep.bedTime + ' 上床，' + d.sleep.wakeTime + ' 起床。' : label + '没有夜间睡眠记录。') + (d.napMinutes ? '午睡' + duration(d.napMinutes) + '。' : ''), '睡眠记录 · 按醒来日期')
     case 'meal': return reply(topic, d.dietRecords.length ? label + '记了 ' + d.dietRecords.length + ' 餐。\n' +
       d.dietRecords.map(m => m.time + '  ' + meals[m.type] + ' · ' + m.name).join('\n') : label + '没有饮食记录。', '饮食与饮水')
     case 'habit': return reply(topic, label + '有 ' + d.habits.length + ' 项习惯，完成 ' + d.doneHabits + ' 项。' +

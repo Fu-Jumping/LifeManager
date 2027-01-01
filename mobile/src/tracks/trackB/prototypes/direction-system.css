@@ -1,0 +1,64 @@
+/* One palette per phone, shared by all surfaces including the poster. */
+.phone[data-route="竹笺"] {
+  --paper:#f5f2e9; --surface:#fffdf6; --wash:#ebe7db; --line:#d6d1c4; --ink:#2e332d; --muted:#63645a;
+  --accent:#3f6149; --on:#fffdf7; --pressed:#dce7d9; --edge-ink:#858b7e; --chip:#e5e1d7;
+  --title:var(--serif); --book:#e8dcc7;
+}
+.phone[data-route="刻度"] {
+  --paper:#f6f7f3; --surface:white; --wash:#e9ede6; --line:#d5dbd1; --ink:#192c24; --muted:#52645a;
+  --accent:#156044; --on:#fff; --pressed:#dceee2; --edge-ink:#769283; --chip:#e3e8df;
+}
+.phone[data-route="拾光"] {
+  --paper:#fbf8f3; --surface:#fffcf8; --wash:#f2ebe1; --line:#e3d8c9; --ink:#362b26; --muted:#6d6055;
+  --accent:#954324; --on:#fffaf4; --pressed:#fae3d0; --edge-ink:#917968; --chip:#e9e3dc;
+}
+[data-dark=true] .phone[data-route="竹笺"] {
+  --paper:#222621; --surface:#2e332d; --wash:#373c35; --line:#4d534b; --ink:#f4f3e7; --muted:#c0c6b7;
+  --accent:#b5d5ad; --on:#1e311e; --pressed:#394b38; --edge-ink:#9aa794; --chip:#373c32; --book:#272e29;
+}
+[data-dark=true] .phone[data-route="刻度"] {
+  --paper:#18231e; --surface:#222f27; --wash:#283a30; --line:#3d5145; --ink:#f2f7ee; --muted:#b3c9b9;
+  --accent:#b8e4a5; --on:#122d20; --pressed:#314d3d; --edge-ink:#94a597; --chip:#30372f;
+}
+[data-dark=true] .phone[data-route="拾光"] {
+  --paper:#261f1b; --surface:#342923; --wash:#3c3128; --line:#564438; --ink:#fff5e8; --muted:#d6c3b4;
+  --accent:#ffb786; --on:#321e14; --pressed:#523225; --edge-ink:#ac9480; --chip:#382e26;
+}
+.phone { --pine:#133e32; --lime:#def29d; --edge:clamp(16px,5.25cqw,23px); --depth:0 12px 24px -16px #392a1338,0 2px 6px #392a130a }
+.screen,.curtain { --edge:clamp(16px,5.25cqw,23px) }
+[data-route="竹笺"] :is(h1,h2) { font-weight:550; letter-spacing:.045em }
+[data-route="竹笺"] h2 { font-size:21px }
+[data-route="刻度"][data-page="home"] .status { background:var(--pine); color:#f8ffed }
+[data-route="拾光"][data-page="home"] .status { background:#38342e; color:white }
+.phone .tabbar { background:var(--surface); border:0; box-shadow:0 -4px 20px -8px #2b1d1514 }
+.phone .tabbar button { font-size:12px;line-height:1.4 }
+[data-route="竹笺"] .tabbar [aria-current] span { background:transparent }
+[data-route="竹笺"] .tabbar [aria-current] { color:var(--accent); position:relative }
+[data-route="竹笺"] .tabbar [aria-current]::before { content:""; position:absolute; top:-4px; background:currentColor; width:24px; height:3px; border-radius:3px }
+[data-route="拾光"] .tabbar [aria-current] span { color:var(--on); background:var(--accent) }
+.tabbar .timer-indicator { display:inline; font-size:10px; font-weight:600; color:var(--accent); margin-left:3px }
+.tabbar button > div { white-space:nowrap }
+.phone .tool { min-height:44px; min-width:44px }
+.phone :is(input,textarea,select) { font-size:16px }
+.phone [role=alert] { color:var(--warn); font-size:14px; line-height:1.5 }
+.phone .date-tag { min-height:41px }
+.phone .subhead { padding-block:8px; z-index:4 }
+.phone .subhead > h1 { font-size:22px }
+.phone .section-link { font-size:18px }
+.phone .segment button,.phone .manual-date { min-height:42px }
+.phone .segment { padding:3px }
+.phone .solid-small { min-height:42px }
+.phone .primary { min-height:48px }
+.phone .primary:disabled { opacity:.62 }
+.phone .week { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px }
+.week button { display:flex; flex-direction:column; gap:4px; border-radius:12px; min-height:58px; color:var(--muted); font-size:12px }
+.week button b { font:600 16px/1.3 var(--digits); color:var(--ink) }
+.week button[aria-pressed=true] { color:var(--on); background:var(--accent) }
+.week button[aria-pressed=true] b {color:inherit}
+.phone .still { object-fit:contain; flex:none }
+@container (max-width:350px) {
+  .phone .tabbar button { font-size:11px }
+  .phone .segment button { font-size:13px }
+}
+@media (max-width:620px) { .studio .switcher button {min-height:40px} }
+@media (max-width:345px) { .studio .switcher button {gap:3px;font-size:12px} }

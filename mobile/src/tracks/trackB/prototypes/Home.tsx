@@ -1,163 +1,170 @@
 /** @jsxImportSource react */
-import { useState } from 'react'
 import { stripMarkdownToPlainText } from '@desktop-core/utils/markdownPlainText'
-import { Glass, Landscape } from './art'
-import { anchor, day, duration, eventsFor, formatDate, offset, qualityText, weekday, weekOf } from './model'
-import { DateRow, ExportButton, Heading, Icon, Tool, usePreview, useSwipe, WeekStrip, type IconName } from './ui'
+import { anchor, day, demoTime, duration, eventsFor, formatDate, offset, qualityText, week, weekday, weekOf } from './model'
+import { DateRow, ExportButton, Icon, Tool, usePreview, useSwipe, WeekStrip, type Page, type Panel } from './ui'
 import { HabitRows, TaskRows } from './Tasks'
 import { FocusHistory } from './Focus'
+import { Still } from './Stills'
 
 function Journal() {
-  const { d, open } = usePreview()
-  return <section className="journal">
-    <div className="journal-title"><h2>{d.date === anchor ? '今日记录' : '当日记录'}</h2>
-      {d.mood && <span><Icon name="smile" size={17}/>{d.mood}</span>}
-      <Tool icon="edit" label="编辑日记" onClick={() => open('journal')}>{d.journal ? '编辑' : '写日记'}</Tool>
-    </div>
-    <button className="prose" aria-label="打开日记" onClick={() => open('journal')}>
-      {stripMarkdownToPlainText(d.journal, { preserveLineBreaks: true }) || '写下这一天…'}
+  const { d, open, route } = usePreview()
+  const text = stripMarkdownToPlainText(d.journal, { preserveLineBreaks: true })
+  return <section className="daily-note">
+    <header><h2>日记</h2>
+      <Tool icon="edit" label={text ? '编辑日记' : '写日记'} onClick={() => open('journal')}>{text ? '编辑' : '写日记'}</Tool></header>
+    <button className="daily-note-body" aria-label="打开日记" onClick={() => open('journal')}>
+      <span>{text || '写下这一天的第一句话…'}</span>
     </button>
+    <footer>{d.mood && <span><Icon name="smile" size={17}/>{d.mood}</span>}<span>{d.stats.words} 字</span>{route === '竹笺' && <button className="book-quick" onClick={() => open('quick')}><Icon name="plus" size={17}/>快记</button>}</footer>
   </section>
+}
+function SectionTitle({ title, jump, hint }: { title: string; jump: Page; hint: string }) {
+  const { navigate } = usePreview()
+  return <header className="section-head"><h2>{title}</h2><button onClick={() => navigate(jump)}>{hint}<Icon name="chevron-right" size={16}/></button></header>
 }
 function TodayTasks() {
   const { d, navigate, open } = usePreview()
-  return <section className="today-tasks"><Heading action={() => navigate('tasks')} hint="任务管理">
-    {d.date === anchor ? '今日任务' : '当日任务'}</Heading>
-    <TaskRows tasks={d.pending} compact empty={d.done ? '当天的任务都完成了' : '这一天没有任务'}/>
-    <div className="task-tools">
-      <Tool icon="plus" label="添加计划" onClick={() => open('task')}>添加计划</Tool>
-      <button onClick={() => navigate('tasks', offset(d.date, 1))}><Icon name="calendar" size={16}/>明日计划 {d.stats.tomorrow}</button>
-    </div>
+  return <section className="today-tasks">
+    <SectionTitle title={d.date === anchor ? '今日任务' : '当日任务'} jump="tasks" hint={'任务管理 · ' + d.stats.completion}/>
+    <TaskRows tasks={d.pending} compact empty={d.done ? '计划已全部完成' : '这一天还没有任务'}/>
+    <div className="task-actions"><Tool icon="plus" label="添加今日计划" onClick={() => open('task')}>添加计划</Tool>
+      <button onClick={() => navigate('tasks', offset(d.date, 1))}><Icon name="calendar" size={17}/>明日计划 {d.stats.tomorrow}</button></div>
   </section>
 }
 function Habits() {
-  const { d, navigate } = usePreview()
-  return <section><Heading action={() => navigate('habits')} hint={d.doneHabits + ' / ' + d.habits.length}>习惯打卡</Heading>
-    <HabitRows/></section>
+  const { d } = usePreview()
+  return <section><SectionTitle title="习惯打卡" jump="habits" hint={d.doneHabits + ' / ' + d.habits.length}/><HabitRows/></section>
 }
-function Health() {
-  const { d, navigate, open } = usePreview()
-  return <section><Heading action={() => navigate('health')} hint="查看全部">健康记录</Heading>
-    <div className="health-short">
-      <button onClick={() => open('meal')}><Icon name="utensils"/>饮食快记<b>{d.dietRecords.length} 餐</b><Icon name="plus" size={17}/></button>
-      <button onClick={() => open('water')}><Icon name="drop"/>喝水<b>{d.water} / {d.goal} mL</b><Icon name="plus" size={17}/></button>
-      <button onClick={() => open('sleep')}><Icon name="moon"/>昨夜睡眠<b>{d.sleep ? duration(d.sleepMinutes ?? 0) + ' · ' + qualityText(d.sleep.quality) : '未记录'}</b><Icon name="edit" size={17}/></button>
-    </div></section>
-}
-function Focus() {
-  const { d, navigate } = usePreview()
-  return <section><Heading action={() => navigate('focus')} hint={duration(d.minutes)}>{d.date === anchor ? '今日专注' : '当日专注'}</Heading>
-    <FocusHistory/></section>
-}
-function PaperHome() {
-  const { d, navigate, open } = usePreview()
-  return <>
-    <header className="paper-cover">
-      <Landscape/>
-      <div className="hero-title"><h1>每日总结</h1><ExportButton/></div>
-      <button className="almanac" aria-label="选择日期" onClick={() => open('date')}>
-        <span className="day-number">{d.date.slice(-2)}</span>
-        <span className="month">{d.date.slice(0, 4)} 年 {Number(d.date.slice(5, 7))} 月<br/><b>{weekday(d.date)}</b><Icon name="chevron-down" size={14}/></span>
-        {d.date.endsWith('01-01') && <span className="seal">元旦</span>}
-      </button>
-    </header>
-    <div className="paper-metrics">
-      <button onClick={() => navigate('focus')}><span><Icon name="focus" size={16}/>专注时长</span><strong>{d.minutes}<small> 分钟</small></strong></button>
-      <button onClick={() => navigate('tasks')}><span><Icon name="check-circle" size={16}/>完成计划</span><strong>{d.done}<em> / {d.tasks.length}</em></strong></button>
-      <button onClick={() => navigate('habits')}><span><Icon name="leaf" size={17}/>习惯打卡</span><strong>{d.doneHabits}<em> / {d.habits.length}</em></strong></button>
+function HealthSummary() {
+  const { d, open } = usePreview()
+  return <section><SectionTitle title="健康记录" jump="health" hint="查看详情"/>
+    <div className="health-ledger">
+      <button onClick={() => open('meal')}><Still kind="meal"/>饮食<b>{d.dietRecords.length} 餐</b><Icon name="plus" size={17}/></button>
+      <button onClick={() => open('water')}><Still kind="water"/>饮水<b>{d.water} / {d.goal} mL</b><Icon name="plus" size={17}/></button>
+      <button onClick={() => open('sleep')}><Still kind="sleep"/>睡眠<b>{d.sleep && d.sleepMinutes !== undefined ? duration(d.sleepMinutes) + ' · ' + qualityText(d.sleep.quality) : d.napMinutes ? '午睡 ' + duration(d.napMinutes) : '未记录'}</b><Icon name="edit" size={17}/></button>
     </div>
-    <div className="flow paper-flow"><Journal/><TodayTasks/><Habits/><Health/><Focus/></div>
-  </>
+  </section>
 }
-function MeterHome() {
-  const { db, d, open, navigate, focus, clock } = usePreview()
-  const next = d.pending.find(t => t.startTime && t.status === 'todo') ?? d.pending.find(t => t.status === 'todo')
-  const dates = weekOf(d.date)
-  const minutes = dates.map(date => day(db, date).minutes)
-  const peak = Math.max(1, ...minutes)
-  return <>
-    <header className="meter-cover">
-      <div className="hero-title"><h1>每日总结</h1>
-        <button className="month-jump" aria-label="选择日期" onClick={() => open('date')}>{Number(d.date.slice(5,7))}月<Icon name="chevron-down" size={15}/></button>
-        <ExportButton/></div>
-      <WeekStrip/>
-      <div className="instrument">
-        <button className="total-focus" onClick={() => navigate('focus')}>
-          <span>{d.date === anchor ? '今日专注' : '当日专注'}<Icon name="chevron-right" size={14}/></span>
-          <strong>{d.minutes}<small> 分钟</small></strong>
-        </button>
-        <button className="trend" aria-label="本周专注详情" onClick={() => navigate('statistics')}>
-          {minutes.map((n, i) => <i key={i} data-active={dates[i] === d.date}
-            title={formatDate(dates[i]) + ' · ' + n + ' 分钟'} style={{ height: n ? (n / peak * 100) + '%' : '3px' }}/>)}</button>
-      </div>
-      <div className="meter-summary">
-        <button onClick={() => navigate('tasks')}>计划 <b>{d.stats.completion}</b><Icon name="chevron-right" size={14}/></button>
-        <button onClick={() => navigate('habits')}>习惯 <b>{d.doneHabits}/{d.habits.length}</b><Icon name="chevron-right" size={14}/></button>
-        <button onClick={() => open('water')}>饮水 <b>{d.water} <small>mL</small></b><Icon name="chevron-right" size={14}/></button>
-      </div>
-    </header>
-    <div className="flow meter-flow">
-      {(clock.active || (next && d.date === anchor)) && <button className="next-up" onClick={() => focus(next ? { title: next.title, taskId: next.id } : undefined)}>
-        <span><small>{clock.active ? (clock.running ? '专注中 ' : '返回计时 ') + clock.display : '下一项' + (next?.startTime ? '　' + next.startTime + (next.endTime ? ' – ' + next.endTime : '') : '')}</small>
-          <strong>{clock.active ? clock.subject.title : next?.title}</strong></span>
-        <i><Icon name={clock.active ? 'timer' : 'play'} size={20}/></i></button>}
-      <TodayTasks/><Habits/><Journal/><Health/><Focus/>
-    </div>
-  </>
-}
-const symbols: Record<string,IconName> = { water: 'drop', meal: 'utensils', sleep: 'moon', focus: 'focus' }
-export function Timeline() {
-  const { d, navigate, open } = usePreview()
-  const events = eventsFor(d)
-  return <div className="timeline">
-    {events.map(item => <button className={'event ' + item.kind} key={item.id}
-      onClick={() => item.kind === 'focus' ? navigate('focus') : open(item.kind, item.id)}>
-      <time>{item.time}</time><span><Icon name={symbols[item.kind]} size={19}/></span>
-      <div><b>{item.title}</b><p>{item.detail}</p></div><Icon name="chevron-right" size={16}/>
-    </button>)}
-    {!events.length && <button className="outlined" onClick={() => open('quick')}><Icon name="plus"/>添加记录</button>}
+function Metrics() {
+  const { d, navigate } = usePreview()
+  return <div className="day-readings" aria-label="当日进度">
+    <button onClick={() => navigate('tasks')}><span>完成计划</span><strong>{d.done}<small> / {d.tasks.length}</small></strong></button>
+    <button onClick={() => navigate('habits')}><span>习惯打卡</span><strong>{d.doneHabits}<small> / {d.habits.length}</small></strong></button>
+    <button onClick={() => navigate(d.date === anchor ? 'focus' : 'logs')}><span>专注时长</span><strong>{d.minutes}<small> 分钟</small></strong></button>
   </div>
 }
-function StoryHome() {
-  const { d, open, edit, navigate } = usePreview()
-  const [section, select] = useState(0)
-  const sections = ['时间线', '任务', '习惯', '日记']
-  return <>
-    <header className="story-cover"><div className="hero-title"><h1>每日总结</h1><ExportButton/></div>
-      <DateRow/>
-      <button aria-label="查看饮水记录" className="glass-scene" onClick={() => open('water')}><Glass ratio={d.water/d.goal}/></button>
-      <button className="story-water" onClick={() => open('water')}>
-        <span>饮水<Icon name="chevron-right" size={14}/></span><strong>{d.water}<small> / {d.goal} mL</small></strong>
+function NextAction() {
+  const { d, clock, navigate, focus, route, open } = usePreview()
+  const meter = route === '刻度'
+  const available = d.pending.filter(t => t.status === 'todo')
+  const scheduled = available.filter(t => t.startTime && t.startTime >= demoTime).sort((a,b) => a.startTime!.localeCompare(b.startTime!))
+  const next = scheduled[0] ?? available[0]
+  if (d.date !== anchor && !clock.active) return null
+  if (!next && !clock.active) return <button className="all-clear" onClick={() => navigate('tasks')}>
+    <Icon name="check-circle"/>{d.pending.length ? '查看待处理任务' : d.tasks.length ? '计划已完成 · 查看任务' : '安排今天的任务'}<Icon name="chevron-right"/>
+  </button>
+  const time = clock.active ? clock.complete ? '本轮结束' : clock.running ? '正在专注' : '已暂停' :
+    next.startTime ? next.startTime + (next.endTime ? ' – ' + next.endTime : '') : '待安排时间'
+  const title = clock.active ? clock.subject.title : next.title
+  const label = clock.active ? clock.complete ? '核对时间' : clock.running ? '查看计时' : '继续专注' : meter ? '开始专注' : '进入专注'
+  function enter() {
+    if (!clock.active && !meter) { focus({ title, taskId:next.id }); return }
+    if (!clock.active) clock.setSubject({ title, taskId:next.id })
+    if (!clock.running && !clock.complete) clock.toggle()
+    navigate('focus')
+  }
+  return <section className="next-work">
+    <div><span className="next-time"><Icon name="clock" size={16}/>{clock.active ? d.date !== anchor && '今天 · ' : '下一项 · '}{time}</span>
+      <button className="next-title" onClick={() => clock.active ? navigate('focus') : open('task', next.id)}>{title}<Icon name="chevron-right" size={16}/></button>
+      <button className="next-start" onClick={enter} disabled={meter && !clock.valid}><Icon name={clock.running ? 'timer' : 'play'} size={17}/>{label}</button></div>
+    {meter && <button className="mini-dial" data-long={clock.display.length > 5} aria-label="设置专注时钟" onClick={() => focus(clock.active ? undefined : { title, taskId:next.id })}>
+      <strong>{clock.valid ? clock.display : '设置'}</strong><span>{clock.mode === 'pomodoro' ? '番茄钟' : clock.mode === 'custom' ? '倒计时' : '正计时'}</span></button>}
+    {!meter && clock.active && <strong>{clock.display}</strong>}
+  </section>
+}
+function BookHome() {
+  const { d, open } = usePreview()
+  return <div className="book-home">
+    <header className="book-head">
+      <div className="home-heading"><h1>每日总结</h1><ExportButton/></div>
+      <button className="book-date" onClick={() => open('date')} aria-label="选择日期">
+        <strong>{d.date.slice(-2)}</strong><span>{d.date.slice(0,4)} 年 {Number(d.date.slice(5,7))} 月<b>{weekday(d.date)} <Icon name="chevron-down" size={15}/></b></span>
       </button>
-      <button className="add-drink" onClick={() => edit({ type:'water', amount:200 })}><Icon name="plus" size={17}/>200 mL</button>
     </header>
-    <div className="story-quick">
-      <button onClick={() => open('meal')}><Icon name="utensils"/>饮食快记</button>
-      <button onClick={() => open('sleep')}><Icon name="moon"/>睡眠</button>
-      <button onClick={() => navigate('focus')}><Icon name="focus"/>专注 {d.minutes}′</button>
+    <div className="daily-body"><Journal/><Metrics/><NextAction/><TodayTasks/><Habits/><HealthSummary/>
+      <section><SectionTitle title="专注记录" jump={d.date === anchor ? 'focus' : 'logs'} hint={duration(d.minutes)}/><FocusHistory/></section>
     </div>
-    <section className="story-body">
-      <div className="story-tabs">{sections.map((tab, i) => <button key={i} aria-pressed={section === i}
-        onClick={() => select(i)}>{tab}{(i === 1 || i === 2) && <small>{i === 1 ? d.pending.length : d.doneHabits+'/'+d.habits.length}</small>}</button>)}</div>
-      {section === 0 && <Timeline/>}
+  </div>
+}
+function MeterHome() {
+  const { db, d, navigate, open, setDate } = usePreview()
+  const dates = weekOf(d.date)
+  const minutes = dates.map(date => date <= anchor ? day(db, date).minutes : 0)
+  const peak = Math.max(1,...minutes)
+  return <div className="meter-home">
+    <header className="meter-head">
+      <div className="home-heading"><h1>每日总结</h1><button onClick={() => open('date')} aria-label="选择日期">{formatDate(d.date)}<Icon name="chevron-down" size={14}/></button><ExportButton/></div>
+      <WeekStrip/><NextAction/>
+    </header>
+    <div className="daily-body">
+      <TodayTasks/>
+      <section className="meter-week" aria-label="本周专注时长">
+        <div><h2>专注时长</h2><button onClick={() => navigate(d.date === anchor ? 'focus' : 'logs')}><b>{d.minutes}</b> 分钟<Icon name="chevron-right" size={16}/></button>
+          <button onClick={() => navigate('statistics')}>本周统计<Icon name="bar-chart" size={15}/></button></div>
+        <div className="meter-chart">{minutes.map((value,index) => <button key={dates[index]} onClick={() => setDate(dates[index])} disabled={dates[index] > anchor}
+          aria-label={dates[index] + '专注 ' + value + ' 分钟'} aria-pressed={dates[index] === d.date}>
+          <span>{value || '–'}</span><i style={{ height: value ? Math.max(5,value / peak * 42) : 3 }}/>{week[index]}</button>)}</div>
+      </section>
+      <Habits/><HealthSummary/><Journal/>
+    </div>
+  </div>
+}
+function Timeline() {
+  const { d, open } = usePreview()
+  const events = eventsFor(d)
+  return <div className="day-stream" aria-label="当天时间线">
+    {events.map(item => <button key={item.id} onClick={() => open(item.kind === 'focus' ? 'log' : item.kind, item.id)}>
+      <time>{item.time}</time><span className="stream-mark" data-kind={item.kind}>{item.kind === 'water' ? <i/> : <Still kind={item.kind} meal={d.dietRecords.find(m => m.id === item.id)?.type}/>}</span>
+      <span className="stream-copy"><b>{item.title}</b><span>{item.detail}</span></span><Icon name="chevron-right" size={16}/>
+    </button>)}
+    {!events.length && <button className="empty" onClick={() => open('quick')}><Icon name="plus"/>添加这一天的第一条记录</button>}
+  </div>
+}
+function ChronicleHome() {
+  const { d, open, navigate, storySection: section, selectStorySection: select } = usePreview()
+  const items: [Panel, string][] = [['meal','饮食'],['water','喝水'],['sleep','睡眠'],['quick','更多']]
+  const sections = ['时间线', '任务', '习惯', '日记']
+  return <div className="story-home">
+    <header className="story-head">
+      <div className="home-heading"><h1>每日总结</h1><ExportButton/></div><DateRow/>
+      <div className="story-highlights"><button onClick={() => navigate(d.date === anchor ? 'focus' : 'logs')}><strong>{d.minutes}</strong>分钟专注<Icon name="chevron-right" size={15}/></button>
+        <button onClick={() => open('water')}><strong>{d.water}</strong>mL 饮水<Icon name="chevron-right" size={15}/></button></div>
+    </header>
+    <div className="story-body">
+      <div className="story-actions" aria-label="快记">{items.map(([panel,label]) => <button key={panel} onClick={() => open(panel)}>
+        {panel === 'quick' ? <span><Icon name="plus"/></span> : <Still kind={panel as 'meal'|'sleep'|'water'}/>}{label}</button>)}</div>
+      <div className="story-tabs" role="group" aria-label="每日总结内容">{sections.map((label,index) => <button key={label} aria-pressed={section === index} onClick={() => select(index)}>
+        {label}{index === 1 && <small>{d.pending.length}</small>}{index === 2 && <small>{d.doneHabits}/{d.habits.length}</small>}
+      </button>)}</div>
+      {section === 0 && <><Timeline/><button className="story-health" onClick={() => navigate('health')}><Icon name="heart"/>健康记录<Icon name="chevron-right" size={16}/></button></>}
       {section === 1 && <TodayTasks/>}{section === 2 && <Habits/>}{section === 3 && <Journal/>}
-    </section>
-  </>
+    </div>
+  </div>
 }
 export function Home() {
   const { d, route, setDate } = usePreview()
   const swipe = useSwipe(delta => setDate(offset(d.date, delta)))
-  return <div className="home" {...swipe}>
-    {route === '竹笺' ? <PaperHome/> : route === '刻度' ? <MeterHome/> : <StoryHome/>}
+  return <div className="home-surface" {...swipe}>
+    {route === '竹笺' ? <BookHome/> : route === '刻度' ? <MeterHome/> : <ChronicleHome/>}
   </div>
 }
 export function QuickDock() {
-  const { route, open, edit } = usePreview()
-  if (route === '竹笺') return <Tool icon="edit" label="快记" className="floating" onClick={() => open('quick')}>快记</Tool>
-  if (route === '刻度') return <div className="dock">
-    <button onClick={() => open('meal')}><Icon name="utensils"/>饮食</button>
-    <button onClick={() => edit({ type:'water', amount:200 })}><Icon name="drop"/>+200 mL</button>
-    <button onClick={() => open('sleep')}><Icon name="moon"/>睡眠</button>
+  const { route, open, edit, d } = usePreview()
+  if (route === '刻度') return <div className="meter-tools" aria-label="首页快捷操作">
+    <button onClick={() => open('meal')}><Icon name="utensils" size={18}/>饮食</button>
+    <button onClick={() => open('sleep')}><Icon name="moon" size={17}/>睡眠</button>
+    <button onClick={() => open('water')}><Icon name="drop" size={17}/>喝水</button>
+    <button onClick={() => edit({type:'water',amount:200})} aria-label="快速喝水 200 mL" title={'已喝 ' + d.water + ' mL'}><Icon name="plus" size={17}/>200 mL</button>
   </div>
   return null
 }
