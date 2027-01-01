@@ -334,18 +334,19 @@
 
     const FALLBACK_TRACK_B = {
       track: 'B',
-      machineLabel: '本电脑（B 轨：纸面视觉、八大日常业务页面与最终合流）',
+      machineLabel: '本电脑 · Codex（B 轨：先多版原型比稿 → 八大日常页面 → 最终合流）',
       percent: 0,
       currentMilestone: 'M0',
       status: 'ready',
-      updatedAt: '2027-01-01T13:36:00.000+08:00',
-      lastSummary: '免密钥演示数据底座已就绪，本电脑可直接开跑 M1-B 至 M4-B',
+      updatedAt: '2027-01-01T13:42:00.000+08:00',
+      lastSummary: '待本电脑 Codex 先产出 3 套不同方向的移动端可交互原型供对比选型，拍板后再推进后续页面',
       checks: [{ label: '演示数据就绪', passed: true }],
       milestones: [
-        { id: 'M1-B', title: '纸面视觉组件、每日总结首页与高清总结长图', status: 'pending', percent: 25, summary: '待本电脑执行' },
-        { id: 'M2-B', title: '健康快记与项目陪跑（习惯/进度/倒计时）', status: 'pending', percent: 50, summary: '待本电脑执行' },
-        { id: 'M3-B', title: '任务管理全视图与周历大学课程表', status: 'pending', percent: 75, summary: '待本电脑执行' },
-        { id: 'M4-B', title: '笔记与日记库、数据统计图表与专注时钟', status: 'pending', percent: 100, summary: '待本电脑执行' },
+        { id: 'M1-B-Proto', title: '多版本移动端界面原型比稿（完成后暂停等选型）', status: 'pending', percent: 10, summary: '待 Codex 先做多版原型供体验对比' },
+        { id: 'M1-B', title: '按选定路线落地视觉组件、每日总结首页与高清总结长图', status: 'pending', percent: 25, summary: '保留步骤：待原型定案后启动' },
+        { id: 'M2-B', title: '健康快记与项目陪跑（习惯/进度/倒计时）', status: 'pending', percent: 50, summary: '保留步骤：待原型定案后启动' },
+        { id: 'M3-B', title: '任务管理全视图与周历大学课程表', status: 'pending', percent: 75, summary: '保留步骤：待原型定案后启动' },
+        { id: 'M4-B', title: '笔记与日记库、数据统计图表与专注时钟', status: 'pending', percent: 100, summary: '保留步骤：待原型定案后启动' },
         { id: 'M8', title: '双轨合流总装、产出安卓安装包与更新官网', status: 'pending', percent: 100, summary: '等待双轨均满 100%' }
       ]
     };

@@ -5,7 +5,9 @@
 - **上游权威依据**：
   - `AGENTS.md`、`docs/ai/README.md`、`docs/ai/GUARDRAILS.md`（强制遵守 2.0 详细计划文档 Gate、2.2 命名一致 Gate、2.3.1 提交信息格式 Gate、2.4 架构演进 Gate、2.7 中文渲染 Gate、2.9 日期锚定 Gate）
   - v5 终极定稿总规划 `FINAL_REPORT.md` 及其三份核验附录
-- **执行模式**：双机免打扰自治长跑（M0 底座本电脑单机启动 → 本电脑执行 B 轨 M1-B–M4-B 与另一台电脑执行 A 轨 M1-A–M4-A 物理零重叠并行通关 → 双轨均 100% 后由本电脑执行 M8 合流总装、产出正式签名 `.apk` 与更新 `website/` 下载页）
+- **执行模式**：双轨并行 + 界面先比稿后量产
+  - **另一台电脑（A 轨 · Antigravity）**：全程免打扰自治连跑 `M1-A → M4-A`（本地 SQLite、AI 智能体、同 Wi-Fi 无线同步、跨端对账与打包配置）；
+  - **本电脑（B 轨 · Codex）**：拆分为“先多版原型体验选型（`M1-B-Proto`，完成后暂停交用户比稿）→ 用户选定最终视觉/交互路线 → 按保留的完整步骤推进 `M1-B → M4-B` → 双轨满 100% 后由本电脑合流收口 `M8`”。
 
 ---
 
@@ -67,27 +69,27 @@
 3. **日记库唯一真源**：`journals` 表；移动端不维护桌面 `Documents/青竹/Journals/` 镜像文件夹，同步回桌面后由桌面 `reconcileJournalLibraryMirror` 自动刷新磁盘文件。
 4. **笔记库唯一真源**：移动端沙盒目录 `<documentDirectory>/qingzhu-notes/` 下的 `.md` 文件 + `.lifemanager/note-meta.json` 侧车 + `<documentDirectory>/qingzhu-media/` 托管媒体文件，路径一律归一化为 POSIX `/` 相对路径，通过 SHA-256 哈希做文件级增量差分同步。
 5. **敏感凭据唯一真源**：API Key、WebSearch Key 与配对会话令牌仅存 `expo-secure-store`（iOS Keychain / Android Keystore），绝不写入 SQLite 业务表、`AsyncStorage` 或 `.zip` 备份包（严格遵守 `secretsExcluded: true`）。
-6. **视觉与图标唯一真源**：颜色、字号、圆角、阴影严格提取自 `src/styles/paper.css` 与 `src/styles/figma-tokens.css`（浅色暖白底 `#FBF9F6` + 白卡 `#FFFFFF` + 近黑墨字 `#1B1C1A` + 暖灰细线 + 12px 圆角；深色暖炭底 `#161513` + 炭卡 `#1E1C1A` + 暖白字 `#ECEAE6`；全部 6 套主题强调色 `emerald` / `sunrise` / `sunset` / `mist` / `sky` / `soil`）；图标全部通过 `mobile/src/components/paper/PaperIcon.tsx` 消费 `@desktop-core/assets/figma-icons/iconRegistry.ts` 的 149 枚矢量图标，严禁引入外部混乱图标库或温室旧素材。
+6. **视觉基线与 B 轨创意空间边界**：
+   - **保留的品牌灵魂底线**：延续青竹温润克制、适合每天阅读记录的「纸面」气质（浅/深双态舒适可读，禁止廉价紫蓝渐变、玻璃模糊或恢复已拆除的温室装饰）；中文业务名称与桌面端一致；矢量图标优先复用 `@desktop-core/assets/figma-icons/iconRegistry.ts` 的 149 枚自研图标；交互按钮必须具备清晰可辨识的视觉线索。
+   - **不对移动端具体形态过度框死**：`src/styles/paper.css` 与 `src/styles/figma-tokens.css` 仅作为色彩与品牌气质参考基准，**不强制移动端照搬桌面端的固定卡片套路、固定圆角/留白死值、固定信息密度或排布方式**。具体视觉气质、排版节奏、动效与手机单手交互路线，由 B 轨（Codex）在 `M1-B-Proto` 阶段产出多个有明显差异的原型供用户亲自对比体验后再拍板定型。
 
 ---
 
-## 3. 《免打扰默认拍板细则》（双机无人值守最高自治公约）
+## 3. 《双轨自治与设计决策细则》（A 轨免打扰长跑 + B 轨先比稿后量产）
 
-除触碰以下 **三条不可逾越红线** 外，A 轨与 B 轨在整个 M1–M8 长跑期间**严禁中途停下向用户提问或等待确认**：
-
-- **三大红线（仅触碰以下三项时允许暂停并汇报）**：
+- **三条不可逾越红线（任何阶段触碰均须暂停汇报）**：
   1. 需要产生真实金钱支出或付费订阅（如付费购买 Apple 账号、付费云构建升级、付费租云 Mac）；
   2. 可能损坏或覆盖用户本机真实生产数据（`%APPDATA%\lifemanager`、主工作树 `e:\project\code\LifeManager` 未提交改动）；
   3. 破坏性 Git 操作（`git push --force`、重写远端公共历史、删除远端分支）。
 
-- **全维度默认拍板规矩（已获用户终审授权）**：
-  1. **视觉与排版拍板**：一律以暖白纸面 `#FBF9F6`（浅色）与暖炭纸面 `#161513`（深色）为基底，卡片半径 `12px`，常规内边距 `16px`，页面水平留白 `16px`，元素间距 `8px / 12px / 16px`，触控热区不小于 `44×44pt`。按钮一律具备可见轮廓/底色与图标线索，禁用纯文字无边框按钮；禁止添加冗余副标题、小字备注或装饰性英文标签。
-  2. **中文命名与文案拍板**：全部模块名、状态名与标签名 100% 沿用桌面端现有中文名称（每日总结、AI 助手、健康记录、项目陪跑、任务管理、周历与课表、笔记库、日记库、数据统计、专注时钟、记忆中心、设置）。底部 5 个主导航标签锁定为：`首页`、`AI 助手`、`记录`、`专注`、`我的`。
-  3. **跨端兼容与安全区拍板**：所有页面根容器统一接入 `react-native-safe-area-context` 的 `SafeAreaView`（或 `useSafeAreaInsets`）；所有含输入框页面统一接入 `KeyboardAvoidingView`（iOS `padding`、Android `height`），防止底部输入栏被软键盘遮挡。
-  4. **测试与检查日期锚定拍板（GUARDRAILS 2.9）**：所有演示沙盒与自动化测试一律显式锚定基准日期 `ANCHOR_DATE = '2027-01-01'`（星期五），严禁在断言中隐式调用实时 `new Date()`，保证跨日重跑 100% 确定性通过。
-  5. **报错自愈拍板**：遇到 TypeScript 类型报错、ESLint 警告、Vitest 失败、Metro 解析报错或构建失败，当前轨必须自行诊断、修复、重跑直至 **0 错误 0 警告全绿**，绝不把报错推给用户。
-  6. **接口演进与兼容拍板**：M0 冻结的 `MobilePlatformAdapter`、`MockPlatformAdapter` 与 `mobile/app/**` 外壳在 M1–M4 期间保持只读。若轨道内部需要扩展子页面或内部状态，一律写在各自专属目录（`mobile/src/tracks/trackA/**` 或 `mobile/src/tracks/trackB/**`）内，通过既定挂载槽位与 `MobilePlatformAdapter` 方法交互。
-  7. **过关自动同步拍板**：每完成一个子关卡（如 `M1-A`、`M1-B`）且本地检查全部通过后，立即执行 `node mobile/scripts/auto-sync-milestone.mjs` 完成白名单校验、打卡文件更新、规范提交、变基拉取与推送 GitHub，并直接进入下一关卡，无需停下汇报或请求提交批准。
+- **A 轨（另一台电脑）免打扰默认拍板规矩**：除上述红线外，A 轨 `M1-A → M4-A` 严禁中途停下提问；涉及 AI、设置与同步的界面直接遵循桌面中文命名、清晰按钮线索与安全区规范自主完成。
+- **B 轨（本电脑 · Codex）设计自由度与阶段门禁规矩**：
+  1. **先原型比稿、后定线量产**：B 轨首步固定执行 `M1-B-Proto`（制作多套风格与交互取向明显不同的可交互手机端原型供用户上手体验）；**`M1-B-Proto` 完成后必须停下等用户选定最终路线，严禁跳过比稿直接把 `M1-B → M4-B` 一次性全做完**。
+  2. **界面设计不框死**：除保留青竹温润阅读气质、浅/深双态高可读性、无温室旧素材、按钮可辨识、安全区与软键盘避让、核心业务中文名词一致外，Codex 在版式结构、卡片与去卡片化取舍、留白节奏、底部导航与手势细节、色彩微调与总结长图排版上均享有充分自主设计发挥权。
+  3. **跨端兼容与日期锚定（GUARDRAILS 2.9）**：正式页面根容器统一做好 `SafeAreaView` 安全区与 `KeyboardAvoidingView` 软键盘避让；所有自动化测试显式锚定基准日期 `ANCHOR_DATE = '2027-01-01'`（星期五）。
+  4. **报错自愈**：遇到 TypeScript 类型报错、ESLint 警告或测试失败，当前轨须在本地自行修复至 0 错误 0 警告全绿。
+  5. **接口演进与零冲突**：M0 冻结的 `MobilePlatformAdapter`、`MockPlatformAdapter` 与 `mobile/app/**` 外壳在双轨并行期间保持只读；B 轨原型与正式代码全部落在 `mobile/src/tracks/trackB/**`、`mobile/src/components/paper/**`、`mobile/src/theme/**` 内，绝不触碰 A 轨文件。
+  6. **过关自动同步**：A 轨每关以及 B 轨定案后的每关通过检查后，运行 `node mobile/scripts/auto-sync-milestone.mjs` 完成白名单校验、打卡、规范提交、变基拉取与推送 GitHub。
 
 ---
 
@@ -117,7 +119,7 @@
 | 轨道 | 负责机器 | 专属可写路径白名单（严格由 `auto-sync-milestone.mjs` 门禁校验） |
 | :--- | :--- | :--- |
 | **A 轨（核心底座 + AI + 无线同步 + 打包配置）** | 另一台电脑 | `mobile/src/tracks/trackA/**`、`mobile/src/storage/**`、`mobile/src/ai/**`、`mobile/src/sync/**`、`mobile/eas.json`、`mobile/app.json`、`electron/external/**`、`docs/plans/progress/track-a.json` |
-| **B 轨（纸面组件 + 八大生活效率业务页 + 1080px 长图）** | 本电脑 | `mobile/src/tracks/trackB/**`、`mobile/src/components/paper/**`、`mobile/src/theme/**`、`docs/plans/progress/track-b.json` |
+| **B 轨（原型比稿 + 视觉组件 + 八大日常业务页 + 1080px 长图）** | 本电脑（Codex） | `mobile/src/tracks/trackB/**`、`mobile/src/components/paper/**`、`mobile/src/theme/**`、`docs/plans/progress/track-b.json` |
 | **M8 总装（双轨均 100% 后单机收口）** | 本电脑 | `mobile/**`、`electron/external/**`、`website/**`、`docs/ai/**`、`docs/plans/progress/**`、`scripts/**` |
 
 > **防冲突保证**：A 轨与 B 轨白名单交集为空集（∅）；M0 已将全部第三方依赖预装进 `mobile/package.json` 与 `mobile/package-lock.json`，M1–M4 期间双轨均不修改 `package.json` 或 `mobile/app/**`，从而确保每关自动 `git pull --rebase origin feat/mobile-main && git push origin feat/mobile-main` 零冲突。
@@ -235,13 +237,34 @@
 
 ---
 
-### B 轨（本电脑无人值守长跑：M1-B → M4-B）
+### B 轨（本电脑 · Codex：先多版原型比稿定案，再分阶段开发 M1-B → M4-B）
 
-> **零等待原理**：本电脑工作树 `e:\project\code\LifeManager-mobile` 内 M0 已预置完整的 `MockPlatformAdapter`，B 轨无需等待另一台电脑写完任何后台即可独立开发、运行和验证全部页面；每关执行 `auto-sync-milestone.mjs --track=B` 时会自动拉取另一台电脑最新推送的真数据与 AI 能力。
+> **零等待原理**：本电脑工作树 `e:\project\code\LifeManager-mobile` 内 M0 已预置完整的 `MockPlatformAdapter`，B 轨无需等待另一台电脑写完任何后台即可独立完成多版本界面原型体验与后续全部业务页面开发；每关同步时会自动拉取另一台电脑最新推送的真数据与 AI 能力。
 
-#### M1-B（B 轨进度 25%）：完整纸面原生组件库 + 每日总结首页 + 1080px 纸面高清长图导出
+#### M1-B-Proto（B 轨前置比稿阶段，进度 10% — 完成后必须暂停等用户选定路线）：多版本移动端交互原型对比体验
 
-- **目标**：完善移动端纸面视觉体系（6 套强调色 × 浅色暖白 `#FBF9F6` / 深色暖炭 `#161513`、全部 149 枚 `PaperIcon` 渲染与无裁切校验、纸面卡片/按钮/胶囊/分段开关/底部抽屉表单原语），交付「每日总结」竖屏单列聚合首页，以及基于 `buildDailySummaryPayload` + `react-native-view-shot` + `expo-media-library` 的 **1080px 宽内容自适应纸面高清长图导出存相册**。
+- **目标**：先不做全量编码实现，而是让 Codex 充分发挥移动端产品与界面设计能力，在保留青竹温和克制阅读气质与核心中文业务概念的前提下，产出 **3 套视觉美学、信息层次与单手交互路径有明显区分的可交互手机端原型**，让用户直接在浏览器手机视口里点击、切页、切浅/深色并逐项体验对比，拍板最终路线后再启动 `M1-B → M4-B` 正式开发。
+- **核心覆盖场景（每套方案均须真实可交互体验，而非静态草图）**：
+  1. **首页每日总结**（含日期浏览、核心指标/待办/习惯/日记组织方式，以及 **1080px 总结长图**预览样式差异）；
+  2. **高频快记体验**（如健康快记：饮食、喝水、睡眠单手操作摩擦度）；
+  3. **任务管理与全局导航切换**（待办清单/四象限/记录中心切换与底部 5 标签手感）；
+  4. **浅色与深色两态实时切换**（体验不同方向在白天与夜间的阅读舒适度）。
+- **设计自由度说明**：不预设具体布局套路、卡片边框形态、圆角像素或固定视觉流派；鼓励 3 套原型在**视觉密度、情绪氛围（如“极简留白手账纸感 / 利落高效工作台 / 温润杂志卡片流”等由 Codex 自主构思更具辨识度的差异化路线）与单手操作路径**上真正拉开差距，避免只是换个配色。
+- **涉及文件（严格限于 B 轨白名单）**：
+  - `mobile/src/tracks/trackB/prototypes/`（独立可交互多版本手机原型页面、样式与脚本，带顶部方案切换器与浅/深色切换，支持本地浏览器手机框直接体验对比）
+  - `mobile/src/tracks/trackB/prototypes/DESIGN_COMPARISON.md`（面向用户的大白话方案差异对比：每套路线的视觉气质、交互手感、优缺点与适用场景）
+- **阶段门禁与暂停要求**：
+  - 启动本地预览服务并在回复中给出可直接点击体验的链接；
+  - 跑通 `npm --prefix mobile run typecheck && npm --prefix mobile run lint && npm --prefix mobile run test` 确认零破坏既有工程；
+  - 可用 `node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --percent=10 --type=feat --summary="完成移动端多版本可交互界面原型比稿"` 留档并更新进度看板，随后**立即停止，等待用户亲自体验并拍板选定最终路线**，绝不自行提前进入 `M1-B` 正式页面编码。
+
+---
+
+> **以下 `M1-B → M4-B` 均为保留的后续正式开发步骤，须等用户在 `M1-B-Proto` 中选定最终设计路线后，严格按选定路线的视觉与交互基线再启动执行。**
+
+#### M1-B（B 轨进度 25%，待原型定案后启动）：按选定路线落地原生视觉组件库 + 每日总结首页 + 1080px 纸面高清长图导出
+
+- **目标**：依据用户在 `M1-B-Proto` 选定的视觉与交互方向，沉淀移动端统一主题令牌与原生组件库（支持浅/深双态、6 套主题色与 149 枚 `PaperIcon`），交付「每日总结」首页及基于 `buildDailySummaryPayload` + `react-native-view-shot` + `expo-media-library` 的 **1080px 宽内容自适应高清长图导出存相册**。
 - **涉及文件（严格限于 B 轨白名单）**：
   - `mobile/src/theme/tokens.ts`、`mobile/src/theme/index.ts`（完整 6 套主题 × 浅深两态 + 动态字阶与间距规范）
   - `mobile/src/components/paper/{PaperIcon,PaperSurface,PaperCard,PaperButton,PaperBadge,PaperSegmented,PaperBottomSheet,PaperEmptyState,PaperInput,index}.tsx`
@@ -334,15 +357,16 @@
 
 1. `docs: 新增移动端 M0-M8 全自动双机开发总实施计划`（M0 计划先行）
 2. `feat: 搭建移动端 Expo 新架构底座与双机零冲突协同基建`（M0 底座完成并推送）
-3. `feat: 完成移动端 SQLite 行级存储引擎与安全密钥库`（M1-A）
-4. `feat: 完成移动端纸面组件库、每日总结首页与 1080px 长图导出`（M1-B）
-5. `feat: 完成移动端 AI 智能体运行时、27 字段审批卡与记忆中心`（M2-A）
-6. `feat: 完成移动端健康记录与项目陪跑（习惯/进度/倒计时）页面`（M2-B）
-7. `feat: 完成双端局域网扫码与配对码双向同步、ZIP 备份及设置页`（M3-A）
-8. `feat: 完成移动端任务管理全视图与周历课程表页面`（M3-B）
-9. `test: 完成跨端数据一致性对账验证与双端构建配置核验`（M4-A）
-10. `feat: 完成移动端笔记日记、自绘统计图表与专注时钟页面`（M4-B）
-11. `feat: 完成青竹移动端双轨总装、APK 打包配置与官网下载页升级`（M8）
+3. `feat: 完成移动端多版本可交互界面原型比稿`（M1-B-Proto，完成后暂停等用户选定路线）
+4. `feat: 完成移动端 SQLite 行级存储引擎与安全密钥库`（M1-A）
+5. `feat: 按选定原型路线完成移动端组件库、每日总结首页与 1080px 长图导出`（M1-B）
+6. `feat: 完成移动端 AI 智能体运行时、27 字段审批卡与记忆中心`（M2-A）
+7. `feat: 完成移动端健康记录与项目陪跑（习惯/进度/倒计时）页面`（M2-B）
+8. `feat: 完成双端局域网扫码与配对码双向同步、ZIP 备份及设置页`（M3-A）
+9. `feat: 完成移动端任务管理全视图与周历课程表页面`（M3-B）
+10. `test: 完成跨端数据一致性对账验证与双端构建配置核验`（M4-A）
+11. `feat: 完成移动端笔记日记、自绘统计图表与专注时钟页面`（M4-B）
+12. `feat: 完成青竹移动端双轨总装、APK 打包配置与官网下载页升级`（M8）
 
 ---
 

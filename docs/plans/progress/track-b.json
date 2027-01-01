@@ -1,12 +1,12 @@
 {
   "track": "B",
-  "machineLabel": "本电脑（B 轨：纸面视觉、八大日常业务页面与最终合流）",
+  "machineLabel": "本电脑 · Codex（B 轨：先多版原型比稿 → 八大日常页面 → 最终合流）",
   "branch": "feat/mobile-main",
   "percent": 0,
   "currentMilestone": "M0",
   "status": "ready",
-  "updatedAt": "2027-01-01T13:36:00.000+08:00",
-  "lastSummary": "M0 阶段免密钥演示数据插头已就绪，本电脑可直接开跑 M1-B 至 M4-B，双轨满 100% 后由本电脑合流 M8",
+  "updatedAt": "2027-01-01T13:42:00.000+08:00",
+  "lastSummary": "待本电脑 Codex 先产出 3 套不同方向的移动端可交互原型供对比选型，拍板后再推进 M1-B 至 M4-B",
   "checks": [
     {
       "label": "免密钥演示插头就绪",
@@ -16,11 +16,19 @@
   ],
   "milestones": [
     {
+      "id": "M1-B-Proto",
+      "title": "多版本移动端界面原型比稿（完成后暂停等选型）",
+      "status": "pending",
+      "percent": 10,
+      "summary": "待本电脑 Codex 先行产出 3 套差异化可交互原型并起预览",
+      "updatedAt": ""
+    },
+    {
       "id": "M1-B",
-      "title": "纸面视觉组件、每日总结首页与高清总结长图",
+      "title": "按选定路线落地视觉组件、每日总结首页与高清总结长图",
       "status": "pending",
       "percent": 25,
-      "summary": "待本电脑执行",
+      "summary": "保留步骤：待原型路线拍板后启动",
       "updatedAt": ""
     },
     {
@@ -28,7 +36,7 @@
       "title": "健康快记（饮食/喝水/睡眠）与项目陪跑（习惯/进度/倒计时）",
       "status": "pending",
       "percent": 50,
-      "summary": "待本电脑执行",
+      "summary": "保留步骤：待原型路线拍板后启动",
       "updatedAt": ""
     },
     {
@@ -36,7 +44,7 @@
       "title": "任务管理全视图与周历大学课程表",
       "status": "pending",
       "percent": 75,
-      "summary": "待本电脑执行",
+      "summary": "保留步骤：待原型路线拍板后启动",
       "updatedAt": ""
     },
     {
@@ -44,7 +52,7 @@
       "title": "笔记与日记库、数据统计图表与专注时钟",
       "status": "pending",
       "percent": 100,
-      "summary": "待本电脑执行",
+      "summary": "保留步骤：待原型路线拍板后启动",
       "updatedAt": ""
     },
     {

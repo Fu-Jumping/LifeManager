@@ -209,7 +209,7 @@ function updateTrackProgressFile({
     ? JSON.parse(readFileSync(progressPath, 'utf8'))
     : {
         track: track === 'B' ? 'B' : 'A',
-        machineLabel: track === 'B' ? '本电脑（B 轨：纸面视觉与八大日常业务页面）' : '另一台电脑（A 轨：底层数据、AI 助手与无线同步）',
+        machineLabel: track === 'B' ? '本电脑 · Codex（B 轨：先多版原型比稿 → 八大日常页面 → 最终合流）' : '另一台电脑（A 轨：底层数据、AI 助手与无线同步）',
         branch: TARGET_BRANCH,
         percent: 0,
         currentMilestone: 'M0',
