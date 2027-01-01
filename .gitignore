@@ -61,7 +61,21 @@ Thumbs.db
 
 .vercel/
 
-# Ignore docs by default, but keep AI governance docs versioned.
+# Mobile build outputs & secrets
+mobile/.expo/
+mobile/.expo-shared/
+mobile/dist/
+mobile/web-build/
+mobile/android/
+mobile/ios/
+mobile/*.jks
+mobile/*.keystore
+mobile/*.p8
+mobile/*.p12
+mobile/*.mobileprovision
+mobile/artifacts/
+
+# Ignore docs by default, but keep AI governance docs and mobile dual-track plan/progress versioned.
 docs/*
 !docs/ai/
 !docs/ai/**
@@ -69,6 +83,11 @@ docs/*
 !docs/product/**
 !docs/design/
 docs/design/*
+!docs/plans/
+docs/plans/*
+!docs/plans/2027-01-01-mobile-dual-platform-plan.md
+!docs/plans/progress/
+!docs/plans/progress/**
 
 # Markdown files
 *.md
@@ -77,4 +96,6 @@ docs/design/*
 !docs/ai/**/*.md
 !docs/product/**/*.md
 !docs/design/figma-refresh-v1.md
+!docs/plans/2027-01-01-mobile-dual-platform-plan.md
 !electron/ai/skills/**/*.md
+!mobile/**/*.md
