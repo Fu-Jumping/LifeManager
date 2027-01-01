@@ -1,0 +1,652 @@
+import {
+  MOBILE_ANCHOR_DATE,
+  type MobileNoteDocument,
+  type MobileNoteMeta,
+  type MobileNoteNode,
+  type MobileNoteSearchHit,
+  type MobilePlatformAdapter,
+} from '@/contracts/MobilePlatformAdapter';
+import { sha256Hex } from './cryptoHash';
+
+export const NOTES_SANDBOX_DIR_NAME = 'qingzhu-notes';
+export const NOTE_META_RELATIVE_PATH = '.lifemanager/note-meta.json';
+
+export interface NotesBackendEntry {
+  content: string;
+  updatedAt?: string;
+}
+
+export interface NotesBackendFileRecord {
+  path: string;
+  updatedAt?: string;
+}
+
+export interface NotesFileBackend {
+  readText: (relativePosixPath: string) => Promise<NotesBackendEntry | null>;
+  writeText: (relativePosixPath: string, content: string, updatedAt: string) => Promise<void>;
+  deleteFile: (relativePosixPath: string) => Promise<boolean>;
+  listFiles: () => Promise<NotesBackendFileRecord[]>;
+  clear: () => Promise<void>;
+}
+
+export interface MobileNoteFileDigest {
+  path: string;
+  sha256: string;
+  bytes: number;
+  updatedAt: string;
+}
+
+export interface MobileNoteRawFile {
+  path: string;
+  content: string;
+  sha256: string;
+  updatedAt: string;
+}
+
+type MobileNotesAdapter = MobilePlatformAdapter['notes'];
+
+export interface MobileNotesFilesystem extends MobileNotesAdapter {
+  listFileDigests: () => Promise<MobileNoteFileDigest[]>;
+  readAllRawFiles: () => Promise<MobileNoteRawFile[]>;
+  seedNotes: (
+    files: Record<string, string>,
+    meta?: Record<string, MobileNoteMeta>,
+  ) => Promise<void>;
+  clearAllNotes: () => Promise<void>;
+}
+
+export interface CreateNotesFilesystemOptions {
+  backend?: NotesFileBackend;
+  anchorDate?: string;
+}
+
+const CONTROL_CHAR_PATTERN = /\p{Cc}/u;
+const DRIVE_PREFIX_PATTERN = /^[a-zA-Z]:/;
+const SCHEME_PREFIX_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+
+function utf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length;
+  }
+  let length = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        length += 4;
+        i += 1;
+        continue;
+      }
+    }
+    if (code < 0x80) length += 1;
+    else if (code < 0x800) length += 2;
+    else length += 3;
+  }
+  return length;
+}
+
+function isInternalMetaPath(posixPath: string): boolean {
+  return posixPath === '.lifemanager' || posixPath.startsWith('.lifemanager/');
+}
+
+function extractNoteTitle(posixPath: string): string {
+  const fileName = posixPath.split('/').pop() ?? posixPath;
+  return fileName.replace(/\.md$/i, '');
+}
+
+function cloneMeta(meta: MobileNoteMeta): MobileNoteMeta {
+  return {
+    tags: [...meta.tags],
+    ...(meta.starred !== undefined ? { starred: meta.starred } : {}),
+  };
+}
+
+/**
+ * 规范化笔记相对 POSIX 路径，并拒绝路径穿越、绝对路径、盘符前缀与控制字符。
+ */
+export function normalizeNotePosixPath(rawPath: string): string {
+  if (typeof rawPath !== 'string') {
+    throw new Error('笔记路径必须是字符串');
+  }
+  if (CONTROL_CHAR_PATTERN.test(rawPath)) {
+    throw new Error('笔记路径包含非法控制字符');
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    throw new Error('笔记路径不能为空');
+  }
+
+  const slashNormalized = trimmed.replace(/\\/g, '/');
+  if (slashNormalized.startsWith('/')) {
+    throw new Error('笔记路径不能是绝对路径');
+  }
+  if (DRIVE_PREFIX_PATTERN.test(slashNormalized)) {
+    throw new Error('笔记路径不能包含盘符前缀');
+  }
+  if (SCHEME_PREFIX_PATTERN.test(slashNormalized)) {
+    throw new Error('笔记路径不能包含协议前缀');
+  }
+  if (slashNormalized.endsWith('/')) {
+    throw new Error('笔记文件路径不能以斜杠结尾');
+  }
+
+  let withoutLeadingDot = slashNormalized;
+  while (withoutLeadingDot.startsWith('./')) {
+    withoutLeadingDot = withoutLeadingDot.slice(2);
+  }
+
+  const rawSegments = withoutLeadingDot.split('/');
+  const segments: string[] = [];
+  for (const segment of rawSegments) {
+    if (!segment || segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      throw new Error('笔记路径禁止包含上级目录跳转（..）');
+    }
+    segments.push(segment);
+  }
+
+  if (segments.length === 0) {
+    throw new Error('笔记路径不能为空');
+  }
+
+  return segments.join('/');
+}
+
+/** 纯内存笔记文件后端（供 Web、jsdom 测试及原生文件系统不可用时兜底）。 */
+export function createInMemoryNotesBackend(): NotesFileBackend {
+  const store = new Map<string, { content: string; updatedAt: string }>();
+
+  return {
+    async readText(relativePosixPath) {
+      const normalized = normalizeNotePosixPath(relativePosixPath);
+      const entry = store.get(normalized);
+      return entry ? { content: entry.content, updatedAt: entry.updatedAt } : null;
+    },
+
+    async writeText(relativePosixPath, content, updatedAt) {
+      const normalized = normalizeNotePosixPath(relativePosixPath);
+      store.set(normalized, { content, updatedAt });
+    },
+
+    async deleteFile(relativePosixPath) {
+      const normalized = normalizeNotePosixPath(relativePosixPath);
+      return store.delete(normalized);
+    },
+
+    async listFiles() {
+      return Array.from(store.entries())
+        .map(([path, entry]) => ({ path, updatedAt: entry.updatedAt }))
+        .sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
+    },
+
+    async clear() {
+      store.clear();
+    },
+  };
+}
+
+function stripTrailingSlash(uri: string): string {
+  return uri.endsWith('/') ? uri.slice(0, -1) : uri;
+}
+
+function safeDecodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+async function createExpoNotesBackend(): Promise<NotesFileBackend | null> {
+  try {
+    const fs = await import('expo-file-system');
+    if (
+      !fs.Paths?.document ||
+      typeof fs.Directory !== 'function' ||
+      typeof fs.File !== 'function'
+    ) {
+      return null;
+    }
+
+    const rootDir = new fs.Directory(fs.Paths.document, NOTES_SANDBOX_DIR_NAME);
+    rootDir.create({ intermediates: true, idempotent: true });
+    if (!rootDir.exists) {
+      return null;
+    }
+
+    const rootPrefix = `${stripTrailingSlash(rootDir.uri)}/`;
+
+    const toRelativePosix = (fileUri: string): string | null => {
+      if (!fileUri.startsWith(rootPrefix)) {
+        return null;
+      }
+      const relativeRaw = fileUri.slice(rootPrefix.length);
+      const decoded = relativeRaw
+        .split('/')
+        .map((segment) => safeDecodeSegment(segment))
+        .join('/');
+      try {
+        return normalizeNotePosixPath(decoded);
+      } catch {
+        return null;
+      }
+    };
+
+    const ensureParentDirectory = (segments: string[]): void => {
+      if (segments.length <= 1) {
+        rootDir.create({ intermediates: true, idempotent: true });
+        return;
+      }
+      const parentDir = new fs.Directory(rootDir, ...segments.slice(0, -1));
+      parentDir.create({ intermediates: true, idempotent: true });
+    };
+
+    const resolveFile = (relativePosixPath: string): InstanceType<typeof fs.File> => {
+      const normalized = normalizeNotePosixPath(relativePosixPath);
+      const segments = normalized.split('/');
+      return new fs.File(rootDir, ...segments);
+    };
+
+    const collectFiles = (dir: InstanceType<typeof fs.Directory>): NotesBackendFileRecord[] => {
+      if (!dir.exists) {
+        return [];
+      }
+      const results: NotesBackendFileRecord[] = [];
+      for (const entry of dir.list()) {
+        if (entry instanceof fs.Directory) {
+          results.push(...collectFiles(entry));
+        } else if (entry instanceof fs.File) {
+          const relative = toRelativePosix(entry.uri);
+          if (!relative) {
+            continue;
+          }
+          const mtime = entry.lastModified ?? entry.modificationTime;
+          results.push({
+            path: relative,
+            updatedAt: typeof mtime === 'number' ? new Date(mtime).toISOString() : undefined,
+          });
+        }
+      }
+      return results;
+    };
+
+    return {
+      async readText(relativePosixPath) {
+        const file = resolveFile(relativePosixPath);
+        if (!file.exists) {
+          return null;
+        }
+        const content = await file.text();
+        const mtime = file.lastModified ?? file.modificationTime;
+        return {
+          content,
+          updatedAt: typeof mtime === 'number' ? new Date(mtime).toISOString() : undefined,
+        };
+      },
+
+      async writeText(relativePosixPath, content, _updatedAt) {
+        const normalized = normalizeNotePosixPath(relativePosixPath);
+        const segments = normalized.split('/');
+        ensureParentDirectory(segments);
+        const file = new fs.File(rootDir, ...segments);
+        if (!file.exists) {
+          file.create({ intermediates: true, overwrite: true });
+        }
+        await file.write(content);
+      },
+
+      async deleteFile(relativePosixPath) {
+        const file = resolveFile(relativePosixPath);
+        if (!file.exists) {
+          return false;
+        }
+        file.delete();
+        return true;
+      },
+
+      async listFiles() {
+        return collectFiles(rootDir).sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
+      },
+
+      async clear() {
+        if (rootDir.exists) {
+          for (const entry of rootDir.list()) {
+            entry.delete();
+          }
+        }
+        rootDir.create({ intermediates: true, idempotent: true });
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildNestedNoteTree(
+  files: Array<{ path: string; updatedAt: string }>,
+): MobileNoteNode[] {
+  const roots: MobileNoteNode[] = [];
+  const dirMap = new Map<string, MobileNoteNode>();
+
+  for (const file of files) {
+    const parts = file.path.split('/');
+    let currentChildren = roots;
+    let currentPath = '';
+
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      const isFile = i === parts.length - 1;
+      currentPath = currentPath ? `${currentPath}/${part}` : part;
+
+      if (isFile) {
+        currentChildren.push({
+          path: file.path,
+          name: extractNoteTitle(file.path),
+          type: 'file',
+          updatedAt: file.updatedAt,
+        });
+      } else {
+        let dirNode = dirMap.get(currentPath);
+        if (!dirNode) {
+          dirNode = {
+            path: currentPath,
+            name: part,
+            type: 'directory',
+            children: [],
+          };
+          dirMap.set(currentPath, dirNode);
+          currentChildren.push(dirNode);
+        }
+        currentChildren = dirNode.children ?? [];
+        dirNode.children = currentChildren;
+      }
+    }
+  }
+
+  const sortNodes = (nodes: MobileNoteNode[]): MobileNoteNode[] => {
+    nodes.sort((a, b) => a.path.localeCompare(b.path, 'zh-CN'));
+    for (const node of nodes) {
+      if (node.children) {
+        sortNodes(node.children);
+      }
+    }
+    return nodes;
+  };
+
+  return sortNodes(roots);
+}
+
+function assertWritableNotePath(rawPath: string): string {
+  const normalized = normalizeNotePosixPath(rawPath);
+  if (isInternalMetaPath(normalized)) {
+    throw new Error('不能直接把内部元数据目录作为普通笔记写入');
+  }
+  return normalized;
+}
+
+/**
+ * 创建移动端笔记文件系统适配层。
+ * 优先懒加载 `expo-file-system` 读写 `<documentDirectory>/qingzhu-notes/`；
+ * 当原生模块不可用（如 Web 或 Vitest/jsdom）时自动回退到纯内存后端。
+ */
+export function createNotesFilesystem(
+  options: CreateNotesFilesystemOptions = {},
+): MobileNotesFilesystem {
+  const anchorDate = options.anchorDate ?? MOBILE_ANCHOR_DATE;
+  const defaultTimestamp = `${anchorDate}T12:00:00.000+08:00`;
+
+  let backendPromise: Promise<NotesFileBackend> | null = options.backend
+    ? Promise.resolve(options.backend)
+    : null;
+
+  const getBackend = async (): Promise<NotesFileBackend> => {
+    if (!backendPromise) {
+      backendPromise = createExpoNotesBackend().then(
+        (nativeBackend) => nativeBackend ?? createInMemoryNotesBackend(),
+      );
+    }
+    return backendPromise;
+  };
+
+  const readMetaInternal = async (
+    backend: NotesFileBackend,
+  ): Promise<Record<string, MobileNoteMeta>> => {
+    const entry = await backend.readText(NOTE_META_RELATIVE_PATH);
+    if (!entry) {
+      return {};
+    }
+    try {
+      const parsed: unknown = JSON.parse(entry.content);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {};
+      }
+      const out: Record<string, MobileNoteMeta> = {};
+      for (const [key, value] of Object.entries(parsed)) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          continue;
+        }
+        const record = value as { tags?: unknown; starred?: unknown };
+        const tags = Array.isArray(record.tags)
+          ? record.tags.filter((tag): tag is string => typeof tag === 'string')
+          : [];
+        const starred = typeof record.starred === 'boolean' ? record.starred : undefined;
+        try {
+          const normalizedKey = normalizeNotePosixPath(key);
+          out[normalizedKey] = starred !== undefined ? { tags, starred } : { tags };
+        } catch {
+          // 跳过非法历史键名
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  };
+
+  const writeMetaInternal = async (
+    backend: NotesFileBackend,
+    metaMap: Record<string, MobileNoteMeta>,
+  ): Promise<void> => {
+    const sorted: Record<string, MobileNoteMeta> = {};
+    for (const key of Object.keys(metaMap).sort((a, b) => a.localeCompare(b, 'zh-CN'))) {
+      sorted[key] = cloneMeta(metaMap[key]);
+    }
+    await backend.writeText(
+      NOTE_META_RELATIVE_PATH,
+      JSON.stringify(sorted, null, 2),
+      defaultTimestamp,
+    );
+  };
+
+  const listNoteRecords = async (
+    backend: NotesFileBackend,
+  ): Promise<Array<{ path: string; updatedAt: string }>> => {
+    const files = await backend.listFiles();
+    return files
+      .filter((entry) => !isInternalMetaPath(entry.path))
+      .map((entry) => ({
+        path: entry.path,
+        updatedAt: entry.updatedAt ?? defaultTimestamp,
+      }));
+  };
+
+  return {
+    async listTree() {
+      const backend = await getBackend();
+      const files = await listNoteRecords(backend);
+      return buildNestedNoteTree(files);
+    },
+
+    async readNote(relativePath) {
+      const normalized = normalizeNotePosixPath(relativePath);
+      if (isInternalMetaPath(normalized)) {
+        return null;
+      }
+      const backend = await getBackend();
+      const entry = await backend.readText(normalized);
+      if (!entry) {
+        return null;
+      }
+      const doc: MobileNoteDocument = {
+        path: normalized,
+        title: extractNoteTitle(normalized),
+        content: entry.content,
+        sha256: sha256Hex(entry.content),
+        updatedAt: entry.updatedAt ?? defaultTimestamp,
+      };
+      return doc;
+    },
+
+    async writeNote(relativePath, content) {
+      const normalized = assertWritableNotePath(relativePath);
+      const backend = await getBackend();
+      await backend.writeText(normalized, content, defaultTimestamp);
+      return {
+        path: normalized,
+        title: extractNoteTitle(normalized),
+        content,
+        sha256: sha256Hex(content),
+        updatedAt: defaultTimestamp,
+      };
+    },
+
+    async deleteNote(relativePath) {
+      const normalized = assertWritableNotePath(relativePath);
+      const backend = await getBackend();
+      const deleted = await backend.deleteFile(normalized);
+      if (!deleted) {
+        return false;
+      }
+      const metaMap = await readMetaInternal(backend);
+      if (Object.prototype.hasOwnProperty.call(metaMap, normalized)) {
+        delete metaMap[normalized];
+        await writeMetaInternal(backend, metaMap);
+      }
+      return true;
+    },
+
+    async searchNotes(query) {
+      const trimmed = query.trim().toLowerCase();
+      if (!trimmed) {
+        return [];
+      }
+      const backend = await getBackend();
+      const files = await listNoteRecords(backend);
+      const hits: MobileNoteSearchHit[] = [];
+
+      for (const file of files) {
+        const entry = await backend.readText(file.path);
+        if (!entry) {
+          continue;
+        }
+        const title = extractNoteTitle(file.path);
+        if (title.toLowerCase().includes(trimmed)) {
+          hits.push({
+            path: file.path,
+            title,
+            excerpt: entry.content.slice(0, 80),
+            matchType: 'title',
+          });
+          continue;
+        }
+        const lowerContent = entry.content.toLowerCase();
+        const matchIndex = lowerContent.indexOf(trimmed);
+        if (matchIndex >= 0) {
+          const start = Math.max(0, matchIndex - 20);
+          hits.push({
+            path: file.path,
+            title,
+            excerpt: entry.content.slice(start, start + 80),
+            matchType: 'content',
+          });
+        }
+      }
+
+      return hits;
+    },
+
+    async readMeta() {
+      const backend = await getBackend();
+      const metaMap = await readMetaInternal(backend);
+      const out: Record<string, MobileNoteMeta> = {};
+      for (const [key, value] of Object.entries(metaMap)) {
+        out[key] = cloneMeta(value);
+      }
+      return out;
+    },
+
+    async writeMeta(relativePath, meta) {
+      const normalized = assertWritableNotePath(relativePath);
+      const backend = await getBackend();
+      const metaMap = await readMetaInternal(backend);
+      if (meta === null) {
+        delete metaMap[normalized];
+      } else {
+        metaMap[normalized] = cloneMeta(meta);
+      }
+      await writeMetaInternal(backend, metaMap);
+    },
+
+    async listFileDigests() {
+      const backend = await getBackend();
+      const files = await listNoteRecords(backend);
+      const digests: MobileNoteFileDigest[] = [];
+      for (const file of files) {
+        const entry = await backend.readText(file.path);
+        if (!entry) {
+          continue;
+        }
+        digests.push({
+          path: file.path,
+          sha256: sha256Hex(entry.content),
+          bytes: utf8ByteLength(entry.content),
+          updatedAt: entry.updatedAt ?? defaultTimestamp,
+        });
+      }
+      return digests;
+    },
+
+    async readAllRawFiles() {
+      const backend = await getBackend();
+      const files = await listNoteRecords(backend);
+      const rawFiles: MobileNoteRawFile[] = [];
+      for (const file of files) {
+        const entry = await backend.readText(file.path);
+        if (!entry) {
+          continue;
+        }
+        rawFiles.push({
+          path: file.path,
+          content: entry.content,
+          sha256: sha256Hex(entry.content),
+          updatedAt: entry.updatedAt ?? defaultTimestamp,
+        });
+      }
+      return rawFiles;
+    },
+
+    async seedNotes(files, meta) {
+      const backend = await getBackend();
+      for (const [rawPath, content] of Object.entries(files)) {
+        const normalized = assertWritableNotePath(rawPath);
+        await backend.writeText(normalized, content, defaultTimestamp);
+      }
+      if (meta) {
+        const metaMap = await readMetaInternal(backend);
+        for (const [rawPath, entry] of Object.entries(meta)) {
+          const normalized = assertWritableNotePath(rawPath);
+          metaMap[normalized] = cloneMeta(entry);
+        }
+        await writeMetaInternal(backend, metaMap);
+      }
+    },
+
+    async clearAllNotes() {
+      const backend = await getBackend();
+      await backend.clear();
+    },
+  };
+}

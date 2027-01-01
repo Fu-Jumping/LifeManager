@@ -2,11 +2,11 @@
   "track": "A",
   "machineLabel": "另一台电脑（A 轨：底层数据、AI 助手与无线同步）",
   "branch": "feat/mobile-main",
-  "percent": 0,
-  "currentMilestone": "M0",
-  "status": "ready",
-  "updatedAt": "2027-01-01T13:36:00.000+08:00",
-  "lastSummary": "M0 阶段底座已搭建并推送至 GitHub，等待另一台电脑拉取分支并启动 M1-A 至 M4-A 长跑",
+  "percent": 25,
+  "currentMilestone": "M1-A",
+  "status": "in_progress",
+  "updatedAt": "2027-01-01T05:51:21.016Z",
+  "lastSummary": "完成移动端 SQLite 行级存储引擎与安全密钥库",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -36,10 +36,11 @@
     {
       "id": "M1-A",
       "title": "手机本地数据库与安全密钥库",
-      "status": "pending",
+      "status": "completed",
       "percent": 25,
-      "summary": "待另一台电脑执行",
-      "updatedAt": ""
+      "summary": "完成移动端 SQLite 行级存储引擎与安全密钥库",
+      "updatedAt": "2027-01-01T05:51:21.016Z",
+      "details": []
     },
     {
       "id": "M2-A",
