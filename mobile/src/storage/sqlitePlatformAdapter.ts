@@ -30,6 +30,14 @@ import { createExpoSqliteDriver, type MobileSqlDriver } from './sqliteDriver';
 
 export const DEMO_SEED_SETTINGS_BASELINE_META_KEY = 'demo_seed_initial_settings_baseline';
 const SEED_SENTINEL_META_KEY = 'demo_seed_v1_applied';
+const SYNC_META_KEY_PREFIXES = [
+  'mobile_sync_notes_manifest_',
+  'mobile_sync_settings_baseline_',
+  'mobile_sync_notes_meta_baseline_',
+] as const;
+const SYNC_META_EXACT_KEYS: ReadonlySet<string> = new Set([
+  'mobile_sync_last_settings_baseline',
+]);
 
 export interface SqlitePlatformAdapterInternals {
   driver: MobileSqlDriver;
@@ -456,9 +464,15 @@ export function createSqlitePlatformAdapter(
       JSON.stringify({ state: 'in_progress', startedAt: now() }),
     );
     await clearPeerSyncTokens();
-    await driver.runAsync(
-      'DELETE FROM "meta" WHERE key LIKE \'mobile_sync_notes_manifest_%\' OR key LIKE \'mobile_sync_settings_baseline_%\' OR key LIKE \'mobile_sync_notes_meta_baseline_%\'',
-    );
+    const metaRows = await driver.getAllAsync<{ key: string }>('SELECT key FROM "meta"');
+    for (const row of metaRows) {
+      if (
+        SYNC_META_EXACT_KEYS.has(row.key) ||
+        SYNC_META_KEY_PREFIXES.some((prefix) => row.key.startsWith(prefix))
+      ) {
+        await driver.runAsync('DELETE FROM "meta" WHERE key = ?', [row.key]);
+      }
+    }
     const demoSeed = createDemoSeedDBData(anchorDate);
     await collections.replaceAllFromSnapshot(demoSeed);
     await writeMetaValue(

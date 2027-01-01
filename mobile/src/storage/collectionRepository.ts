@@ -12,6 +12,7 @@ import type {
 import {
   ARRAY_COLLECTIONS,
   COLLECTION_EXTRACTORS,
+  MAX_VALID_DATE_MS,
   SYNC_EXCLUDED_COLLECTIONS,
   type ArrayCollection,
 } from './schema';
@@ -26,6 +27,8 @@ const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
 const RECENCY_FIELDS = [
   'updatedAt',
   'deletedAt',
+  'undoneAt',
+  'clearedAt',
   'executedAt',
   'generatedAt',
   'lastUsedAt',
@@ -87,12 +90,15 @@ const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isValidDateMs = (value: number): boolean =>
+  Number.isFinite(value) && Math.abs(value) <= MAX_VALID_DATE_MS;
+
 const normalizeUtcIso = (raw: string | null | undefined): string | null => {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const ms = Date.parse(trimmed);
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : trimmed;
+  return isValidDateMs(ms) ? new Date(ms).toISOString() : null;
 };
 
 const readFieldPath = (record: unknown, fieldPath: string): unknown => {
@@ -152,10 +158,10 @@ const extractRecordTimestampMs = (record: unknown): number | null => {
     let parsedMs: number | null = null;
     if (typeof raw === 'string' && raw.trim().length > 0) {
       const parsed = Date.parse(raw.trim());
-      if (Number.isFinite(parsed)) {
+      if (isValidDateMs(parsed)) {
         parsedMs = parsed;
       }
-    } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+    } else if (typeof raw === 'number' && isValidDateMs(raw)) {
       parsedMs = raw;
     }
     if (parsedMs !== null && (maxMs === null || parsedMs > maxMs)) {
@@ -381,7 +387,10 @@ export function createCollectionRepository(
     },
 
     async softDeleteEntity(collection, id, deletedAt) {
-      const ts = deletedAt ?? getNowIso();
+      const ts =
+        normalizeUtcIso(deletedAt) ??
+        normalizeUtcIso(getNowIso()) ??
+        new Date().toISOString();
       return driver.withTransactionAsync(async (tx) => {
         const row = await tx.getFirstAsync<{ seq: number; payload: string }>(
           `SELECT seq, payload FROM "${collection}" WHERE ext_id = ? LIMIT 1`,
@@ -401,8 +410,8 @@ export function createCollectionRepository(
             extractColumnValue(next, extractor.date),
             extractColumnValue(next, extractor.status),
             extractColumnValue(next, extractor.type),
-            normalizeUtcIso(ts),
-            normalizeUtcIso(ts),
+            ts,
+            ts,
             JSON.stringify(next),
             row.seq,
           ],
@@ -412,7 +421,10 @@ export function createCollectionRepository(
     },
 
     async restoreEntity(collection, id, restoredAt) {
-      const ts = restoredAt ?? getNowIso();
+      const ts =
+        normalizeUtcIso(restoredAt) ??
+        normalizeUtcIso(getNowIso()) ??
+        new Date().toISOString();
       return driver.withTransactionAsync(async (tx) => {
         const row = await tx.getFirstAsync<{ seq: number; payload: string }>(
           `SELECT seq, payload FROM "${collection}" WHERE ext_id = ? LIMIT 1`,
@@ -432,7 +444,7 @@ export function createCollectionRepository(
             extractColumnValue(next, extractor.date),
             extractColumnValue(next, extractor.status),
             extractColumnValue(next, extractor.type),
-            normalizeUtcIso(ts),
+            ts,
             JSON.stringify(next),
             row.seq,
           ],
@@ -575,20 +587,26 @@ export function createCollectionRepository(
         for (const collection of ARRAY_COLLECTIONS) {
           await db.runAsync(`DELETE FROM "${collection}"`);
           const records = Array.isArray(rawSnapshot[collection])
-            ? deduplicateRecords(collection, rawSnapshot[collection] as unknown[])
+            ? deduplicateRecords(
+                collection,
+                (rawSnapshot[collection] as unknown[]).filter(
+                  (record) => record !== undefined,
+                ),
+              )
             : [];
           for (const record of records) {
+            if (record === undefined) continue;
             await upsertSingleRaw(collection, record, db);
           }
         }
 
         await db.runAsync('DELETE FROM "journals"');
         const journals = snapshot.journals ?? {};
-        const fallbackNow = normalizeUtcIso(getNowIso());
+        const fallbackNow = normalizeUtcIso(getNowIso()) ?? new Date().toISOString();
         for (const [date, journal] of Object.entries(journals)) {
-          if (DANGEROUS_OBJECT_KEYS.has(date)) continue;
+          if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainObject(journal)) continue;
           const updatedAt =
-            isPlainObject(journal) && typeof journal.updatedAt === 'string'
+            typeof journal.updatedAt === 'string'
               ? (normalizeUtcIso(journal.updatedAt) ?? fallbackNow)
               : fallbackNow;
           await db.runAsync(

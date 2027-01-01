@@ -140,6 +140,7 @@ export interface LanSyncNoteFilePayload {
   content: string;
   sha256: string;
   updatedAt: string;
+  prevSha256?: string;
 }
 
 export interface LanSyncNoteMetaEntry {
@@ -229,10 +230,11 @@ export function normalizeLanNotePosixPath(rawPath: string): string {
   if (typeof rawPath !== 'string') {
     throw new Error('笔记路径必须是字符串');
   }
-  if (CONTROL_CHAR_PATTERN.test(rawPath)) {
+  const nfcPath = rawPath.normalize('NFC');
+  if (CONTROL_CHAR_PATTERN.test(nfcPath)) {
     throw new Error('笔记路径包含非法控制字符');
   }
-  const trimmed = rawPath.trim();
+  const trimmed = nfcPath.trim();
   if (!trimmed) {
     throw new Error('笔记路径不能为空');
   }

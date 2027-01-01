@@ -21,6 +21,7 @@ import { formatReadableTimestamp } from './formatTimestamp';
 const APP_DISPLAY_NAME = '青竹';
 const APP_VERSION = '1.0.0';
 const APP_PACKAGE_ID = 'cn.qingzhuapp.mobile';
+const LOAD_ERROR_NOTICE = '读取运行状态失败，请稍后重试';
 
 export interface AboutAndDiagnosticsScreenProps {
   onBack?: () => void;
@@ -69,6 +70,7 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
   const { data } = usePlatformSnapshot();
 
   const isMountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
 
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [syncStatus, setSyncStatus] = useState<MobileSyncStatus | null>(null);
@@ -83,19 +85,22 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
   }, []);
 
   const loadRuntimeMeta = useCallback(async () => {
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
     try {
       const [sec, sync] = await Promise.all([
         adapter.secrets.getApiKeyStatus(),
         adapter.sync.getStatus(),
       ]);
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || seq !== loadSeqRef.current) {
         return;
       }
       setSecretStatus(sec);
       setSyncStatus(sync);
+      setCopyFeedback((prev) => (prev === LOAD_ERROR_NOTICE ? null : prev));
     } catch {
-      if (isMountedRef.current) {
-        setCopyFeedback('读取运行状态失败，请稍后重试');
+      if (isMountedRef.current && seq === loadSeqRef.current) {
+        setCopyFeedback(LOAD_ERROR_NOTICE);
       }
     }
   }, [adapter]);

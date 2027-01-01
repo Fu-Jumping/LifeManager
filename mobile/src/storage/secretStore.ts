@@ -156,7 +156,8 @@ export function createMobileSecretStore(
     try {
       const raw = await backend.getItem(SECRET_VERSION_STORAGE_KEY);
       const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
-      cachedVersion = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+      const resolved = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+      cachedVersion = cachedVersion === null ? resolved : Math.max(cachedVersion, resolved);
       return { version: cachedVersion, readFailed: false };
     } catch {
       return { version: 1, readFailed: true };

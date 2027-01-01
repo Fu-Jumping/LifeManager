@@ -54,6 +54,18 @@ const AI_V2_ARRAY_FIELDS = [
   'agentPendingRuns',
 ] as const;
 
+const AI_V2_REQUIRED_STRING_KEYS: Record<(typeof AI_V2_ARRAY_FIELDS)[number], readonly string[]> = {
+  userProfileFields: ['fieldKey'],
+  profileRevisionProposals: ['id'],
+  memoryItems: ['id'],
+  memoryProvenance: ['memoryId', 'sourceType', 'sourceId', 'sourceDate'],
+  memoryAuditLog: ['targetTable', 'targetId', 'action', 'actor'],
+  agentPendingRuns: ['runId'],
+};
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
 export interface MobileLanSyncNoteRecord {
   path: string;
   updatedAt: string;
@@ -117,6 +129,8 @@ interface SyncEntityLike {
   createdAt?: string;
   updatedAt?: string;
   deletedAt?: string | null;
+  undoneAt?: string | null;
+  clearedAt?: string | null;
   executedAt?: string;
   generatedAt?: string;
   lastUsedAt?: string;
@@ -160,6 +174,8 @@ function resolveEntityTimestamp(item: SyncEntityLike): string | null {
   return pickLatestIso(
     item.updatedAt,
     item.deletedAt,
+    item.undoneAt,
+    item.clearedAt,
     item.executedAt,
     item.generatedAt,
     item.lastUsedAt,
@@ -213,86 +229,111 @@ export function detectPrimaryLanIpv4(): string {
   return bestAddress ?? '127.0.0.1';
 }
 
+function sanitizeWaterRecordForMerge(raw: Record<string, unknown>): Partial<DailyWater> {
+  const cloned = cloneJson(raw);
+  if (cloned.intakes !== undefined) {
+    if (Array.isArray(cloned.intakes)) {
+      cloned.intakes = cloned.intakes.filter((item) => isPlainRecord(item));
+    } else {
+      delete cloned.intakes;
+    }
+  }
+  return cloned as Partial<DailyWater>;
+}
+
 function extractSafeUserSettings(
   settings: AppSettings | LanSyncSettingsPayload | null | undefined,
 ): LanSyncSettingsPayload | undefined {
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+  if (!isPlainRecord(settings)) {
     return undefined;
   }
+  const rawRecord = settings as unknown as Record<string, unknown>;
+  const general = isPlainRecord(rawRecord.general) ? rawRecord.general : undefined;
+  const companion = isPlainRecord(rawRecord.companion) ? rawRecord.companion : undefined;
+  const schedule = isPlainRecord(rawRecord.schedule) ? rawRecord.schedule : undefined;
+  const focus = isPlainRecord(rawRecord.focus) ? rawRecord.focus : undefined;
+  const notifications = isPlainRecord(rawRecord.notifications) ? rawRecord.notifications : undefined;
+  const diet = isPlainRecord(rawRecord.diet) ? rawRecord.diet : undefined;
+  const dailySummary = isPlainRecord(rawRecord.dailySummary) ? rawRecord.dailySummary : undefined;
+  const iface = isPlainRecord(rawRecord.interface) ? rawRecord.interface : undefined;
+  const ai = isPlainRecord(rawRecord.ai) ? rawRecord.ai : undefined;
+
   const out: LanSyncSettingsPayload = {};
 
-  if (settings.general) {
+  if (general) {
     out.general = {
-      ...(settings.general.username !== undefined ? { username: settings.general.username } : {}),
-      ...(settings.general.avatar !== undefined ? { avatar: settings.general.avatar } : {}),
-      ...(settings.general.theme !== undefined ? { theme: settings.general.theme } : {}),
-      ...(settings.general.signature !== undefined ? { signature: settings.general.signature } : {}),
-      ...(settings.general.greetings !== undefined ? { greetings: cloneJson(settings.general.greetings) } : {}),
+      ...(general.username !== undefined ? { username: general.username as AppSettings['general']['username'] } : {}),
+      ...(general.avatar !== undefined ? { avatar: general.avatar as AppSettings['general']['avatar'] } : {}),
+      ...(general.theme !== undefined ? { theme: general.theme as AppSettings['general']['theme'] } : {}),
+      ...(general.signature !== undefined ? { signature: general.signature as AppSettings['general']['signature'] } : {}),
+      ...(isPlainRecord(general.greetings)
+        ? { greetings: cloneJson(general.greetings) as AppSettings['general']['greetings'] }
+        : {}),
     };
   }
-  if (settings.companion) {
-    out.companion = cloneJson(settings.companion);
+  if (companion) {
+    out.companion = cloneJson(companion) as Partial<AppSettings['companion']>;
   }
-  if (settings.schedule) {
-    out.schedule = cloneJson(settings.schedule);
+  if (schedule) {
+    out.schedule = cloneJson(schedule) as Partial<AppSettings['schedule']>;
   }
-  if (settings.focus) {
+  if (focus) {
     out.focus = {
-      ...(settings.focus.defaultDuration !== undefined
-        ? { defaultDuration: settings.focus.defaultDuration }
+      ...(focus.defaultDuration !== undefined
+        ? { defaultDuration: focus.defaultDuration as AppSettings['focus']['defaultDuration'] }
         : {}),
-      ...(settings.focus.allowManualEntry !== undefined
-        ? { allowManualEntry: settings.focus.allowManualEntry }
+      ...(focus.allowManualEntry !== undefined
+        ? { allowManualEntry: focus.allowManualEntry as AppSettings['focus']['allowManualEntry'] }
         : {}),
-      ...(settings.focus.pomodoro !== undefined ? { pomodoro: cloneJson(settings.focus.pomodoro) } : {}),
-      ...(settings.focus.display !== undefined ? { display: cloneJson(settings.focus.display) } : {}),
+      ...(isPlainRecord(focus.pomodoro)
+        ? { pomodoro: cloneJson(focus.pomodoro) as Partial<AppSettings['focus']['pomodoro']> }
+        : {}),
+      ...(isPlainRecord(focus.display)
+        ? { display: cloneJson(focus.display) as Partial<AppSettings['focus']['display']> }
+        : {}),
     };
   }
-  if (settings.notifications) {
+  if (notifications) {
     out.notifications = {
-      ...(settings.notifications.dailySummary !== undefined
-        ? { dailySummary: cloneJson(settings.notifications.dailySummary) }
+      ...(isPlainRecord(notifications.dailySummary)
+        ? { dailySummary: cloneJson(notifications.dailySummary) as Partial<AppSettings['notifications']['dailySummary']> }
         : {}),
-      ...(settings.notifications.focusReminder !== undefined
-        ? { focusReminder: cloneJson(settings.notifications.focusReminder) }
+      ...(isPlainRecord(notifications.focusReminder)
+        ? { focusReminder: cloneJson(notifications.focusReminder) as Partial<AppSettings['notifications']['focusReminder']> }
         : {}),
     };
   }
-  if (settings.diet) {
-    out.diet = cloneJson(settings.diet);
+  if (diet) {
+    out.diet = cloneJson(diet) as Partial<AppSettings['diet']>;
   }
-  if (settings.dailySummary) {
+  if (dailySummary) {
     out.dailySummary = {
-      ...(settings.dailySummary.sections !== undefined
-        ? { sections: cloneJson(settings.dailySummary.sections) }
+      ...(isPlainRecord(dailySummary.sections)
+        ? { sections: cloneJson(dailySummary.sections) as Partial<AppSettings['dailySummary']['sections']> }
         : {}),
-      ...(settings.dailySummary.journalTemplates !== undefined
-        ? { journalTemplates: cloneJson(settings.dailySummary.journalTemplates) }
+      ...(isPlainRecord(dailySummary.journalTemplates)
+        ? { journalTemplates: cloneJson(dailySummary.journalTemplates) as Partial<AppSettings['dailySummary']['journalTemplates']> }
         : {}),
     };
   }
-  if (
-    settings.interface
-    && (settings.interface.themeAccent !== undefined || settings.interface.colorModePref !== undefined)
-  ) {
+  if (iface && (iface.themeAccent !== undefined || iface.colorModePref !== undefined)) {
     out.interface = {
-      ...(settings.interface.themeAccent !== undefined
-        ? { themeAccent: settings.interface.themeAccent }
+      ...(iface.themeAccent !== undefined
+        ? { themeAccent: iface.themeAccent as AppSettings['interface']['themeAccent'] }
         : {}),
-      ...(settings.interface.colorModePref !== undefined
-        ? { colorModePref: settings.interface.colorModePref }
+      ...(iface.colorModePref !== undefined
+        ? { colorModePref: iface.colorModePref as AppSettings['interface']['colorModePref'] }
         : {}),
     };
   }
-  if (
-    settings.ai
-    && (settings.ai.allowWellnessWrites !== undefined || settings.ai.replyLength !== undefined)
-  ) {
+  if (ai && (ai.allowWellnessWrites !== undefined || ai.replyLength !== undefined)) {
     out.ai = {
-      ...(settings.ai.allowWellnessWrites !== undefined
-        ? { allowWellnessWrites: settings.ai.allowWellnessWrites }
+      ...(ai.allowWellnessWrites !== undefined
+        ? { allowWellnessWrites: ai.allowWellnessWrites as AppSettings['ai']['allowWellnessWrites'] }
         : {}),
-      ...(settings.ai.replyLength !== undefined ? { replyLength: settings.ai.replyLength } : {}),
+      ...(ai.replyLength !== undefined
+        ? { replyLength: ai.replyLength as AppSettings['ai']['replyLength'] }
+        : {}),
     };
   }
 
@@ -539,13 +580,18 @@ function mergeArrayCollectionLww(
     }
     const normalizedKey = key.trim();
     const existingLocal = byId.get(normalizedKey);
-    if (collection === 'waterRecords' && existingLocal) {
-      const mergedLocal = mergeWaterRecords(
-        existingLocal as Partial<DailyWater>,
-        cloneJson(entity) as Partial<DailyWater>,
-        defaultWaterGoal,
-      );
-      byId.set(normalizedKey, mergedLocal as unknown as SyncEntityLike);
+    if (collection === 'waterRecords') {
+      const sanitizedEntity = sanitizeWaterRecordForMerge(entity as Record<string, unknown>);
+      if (existingLocal) {
+        const mergedLocal = mergeWaterRecords(
+          sanitizeWaterRecordForMerge(existingLocal as Record<string, unknown>),
+          sanitizedEntity,
+          defaultWaterGoal,
+        );
+        byId.set(normalizedKey, mergedLocal as unknown as SyncEntityLike);
+      } else {
+        byId.set(normalizedKey, sanitizedEntity as unknown as SyncEntityLike);
+      }
     } else {
       byId.set(normalizedKey, cloneJson(entity));
     }
@@ -567,15 +613,20 @@ function mergeArrayCollectionLww(
 
     const existing = byId.get(normalizedKey);
     if (!existing) {
-      byId.set(normalizedKey, incoming);
+      byId.set(
+        normalizedKey,
+        collection === 'waterRecords'
+          ? (sanitizeWaterRecordForMerge(incoming as Record<string, unknown>) as unknown as SyncEntityLike)
+          : incoming,
+      );
       appliedCount += 1;
       continue;
     }
 
     if (collection === 'waterRecords') {
       const mergedWater = mergeWaterRecords(
-        existing as Partial<DailyWater>,
-        incoming as Partial<DailyWater>,
+        sanitizeWaterRecordForMerge(existing as Record<string, unknown>),
+        sanitizeWaterRecordForMerge(incoming as Record<string, unknown>),
         defaultWaterGoal,
       );
       if (JSON.stringify(mergedWater) !== JSON.stringify(existing)) {
@@ -674,12 +725,18 @@ function mergeAiV2Lww(
   );
   for (const incoming of incomingAi.profileRevisionProposals ?? []) {
     const existing = proposalMap.get(incoming.id);
-    if (existing && existing.status !== 'pending' && incoming.status === 'pending') {
+    if (!existing) {
+      proposalMap.set(incoming.id, cloneJson(incoming));
+      appliedCount += 1;
+      continue;
+    }
+    if (existing.status !== 'pending' && incoming.status === 'pending') {
       continue;
     }
     const incomingTs = pickLatestIso(incoming.resolvedAt, incoming.createdAt);
-    const existingTs = existing ? pickLatestIso(existing.resolvedAt, existing.createdAt) : null;
-    if (!existing || compareIsoTimestamps(incomingTs, existingTs) > 0) {
+    const existingTs = pickLatestIso(existing.resolvedAt, existing.createdAt);
+    const cmp = compareIsoTimestamps(incomingTs, existingTs);
+    if (cmp > 0 || (cmp === 0 && existing.status === 'pending' && incoming.status !== 'pending')) {
       proposalMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
     }
@@ -815,8 +872,8 @@ function filterSinceCursor(
       ? raw.filter((item) => {
           if (!isPlainRecord(item)) return false;
           const ts = resolveEntityTimestamp(item as SyncEntityLike);
-          // 缺失时间戳的本地记录也必须包含，防止静默漏同步
-          return ts === null || compareIsoTimestamps(ts, cursor) > 0;
+          // 缺失时间戳或与游标处于同一毫秒的本地记录也必须包含，防止静默漏同步
+          return ts === null || compareIsoTimestamps(ts, cursor) >= 0;
         })
       : raw;
     if (filtered.length > 0) {
@@ -829,7 +886,7 @@ function filterSinceCursor(
   for (const [date, journal] of Object.entries(snapshot.journals ?? {})) {
     if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainRecord(journal)) continue;
     const ts = journal.updatedAt ?? null;
-    if (!cursor || !ts || compareIsoTimestamps(ts, cursor) > 0) {
+    if (!cursor || !ts || compareIsoTimestamps(ts, cursor) >= 0) {
       journals[date] = cloneJson(journal);
       pulledCount += 1;
     }
@@ -847,7 +904,7 @@ function filterSinceCursor(
   const filteredAiV2: LanSyncAiV2Payload = {};
   if (aiV2) {
     const fields = (aiV2.userProfileFields ?? []).filter(
-      (f) => !cursor || !f.updatedAt || compareIsoTimestamps(f.updatedAt, cursor) > 0,
+      (f) => !cursor || !f.updatedAt || compareIsoTimestamps(f.updatedAt, cursor) >= 0,
     );
     if (fields.length > 0) {
       filteredAiV2.userProfileFields = cloneJson(fields);
@@ -857,7 +914,7 @@ function filterSinceCursor(
     const proposals = (aiV2.profileRevisionProposals ?? []).filter((p) => {
       if (!cursor) return true;
       const ts = pickLatestIso(p.resolvedAt, p.createdAt);
-      return ts === null || compareIsoTimestamps(ts, cursor) > 0;
+      return ts === null || compareIsoTimestamps(ts, cursor) >= 0;
     });
     if (proposals.length > 0) {
       filteredAiV2.profileRevisionProposals = cloneJson(proposals);
@@ -867,7 +924,7 @@ function filterSinceCursor(
     const memories = (aiV2.memoryItems ?? []).filter((m) => {
       if (!cursor) return true;
       const ts = pickLatestIso(m.deletedAt, m.invalidAt, m.lastConfirmedAt, m.createdAt);
-      return ts === null || compareIsoTimestamps(ts, cursor) > 0;
+      return ts === null || compareIsoTimestamps(ts, cursor) >= 0;
     });
     if (memories.length > 0) {
       filteredAiV2.memoryItems = cloneJson(memories);
@@ -875,7 +932,7 @@ function filterSinceCursor(
     }
 
     const provenance = (aiV2.memoryProvenance ?? []).filter(
-      (p) => !cursor || !p.createdAt || compareIsoTimestamps(p.createdAt, cursor) > 0,
+      (p) => !cursor || !p.createdAt || compareIsoTimestamps(p.createdAt, cursor) >= 0,
     );
     if (provenance.length > 0) {
       filteredAiV2.memoryProvenance = cloneJson(provenance);
@@ -883,7 +940,7 @@ function filterSinceCursor(
     }
 
     const auditLog = (aiV2.memoryAuditLog ?? []).filter(
-      (a) => !cursor || !a.createdAt || compareIsoTimestamps(a.createdAt, cursor) > 0,
+      (a) => !cursor || !a.createdAt || compareIsoTimestamps(a.createdAt, cursor) >= 0,
     );
     if (auditLog.length > 0) {
       filteredAiV2.memoryAuditLog = cloneJson(auditLog);
@@ -891,7 +948,7 @@ function filterSinceCursor(
     }
 
     const pendingRuns = (aiV2.agentPendingRuns ?? []).filter(
-      (r) => !cursor || !r.updatedAt || compareIsoTimestamps(r.updatedAt, cursor) > 0,
+      (r) => !cursor || !r.updatedAt || compareIsoTimestamps(r.updatedAt, cursor) >= 0,
     );
     if (pendingRuns.length > 0) {
       filteredAiV2.agentPendingRuns = cloneJson(pendingRuns);
@@ -1220,7 +1277,8 @@ export function createMobileLanSyncService(
   };
 
   const handleDelta = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!requireAuthorizedSession(req, res)) {
+    const session = requireAuthorizedSession(req, res);
+    if (!session) {
       return;
     }
     const rawBody = await readJsonBody(req, bodyReadTimeoutMs);
@@ -1233,6 +1291,41 @@ export function createMobileLanSyncService(
       ? body.clientChanges
       : {};
 
+    if (
+      isPlainRecord(clientChanges.collections)
+      && clientChanges.collections.waterRecords !== undefined
+    ) {
+      if (!Array.isArray(clientChanges.collections.waterRecords)) {
+        sendJson(res, 400, {
+          ok: false,
+          error: 'INVALID_WATER_RECORD',
+          message: 'clientChanges.collections.waterRecords 必须是数组',
+        });
+        return;
+      }
+      for (const rec of clientChanges.collections.waterRecords) {
+        if (!isPlainRecord(rec)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_WATER_RECORD',
+            message: 'clientChanges.collections.waterRecords 条目必须是对象',
+          });
+          return;
+        }
+        if (
+          rec.intakes !== undefined
+          && (!Array.isArray(rec.intakes) || !rec.intakes.every((intake) => isPlainRecord(intake)))
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_WATER_RECORD',
+            message: 'waterRecords[].intakes 必须是对象数组',
+          });
+          return;
+        }
+      }
+    }
+
     if (clientChanges.aiV2 !== undefined) {
       if (!isPlainRecord(clientChanges.aiV2)) {
         sendJson(res, 400, {
@@ -1244,7 +1337,10 @@ export function createMobileLanSyncService(
       }
       for (const field of AI_V2_ARRAY_FIELDS) {
         const fieldValue = clientChanges.aiV2[field];
-        if (fieldValue !== undefined && !Array.isArray(fieldValue)) {
+        if (fieldValue === undefined) {
+          continue;
+        }
+        if (!Array.isArray(fieldValue)) {
           sendJson(res, 400, {
             ok: false,
             error: 'INVALID_AI_V2_PAYLOAD',
@@ -1252,10 +1348,25 @@ export function createMobileLanSyncService(
           });
           return;
         }
+        const requiredKeys = AI_V2_REQUIRED_STRING_KEYS[field];
+        for (const item of fieldValue) {
+          if (!isPlainRecord(item) || !requiredKeys.every((key) => isNonEmptyString(item[key]))) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_AI_V2_PAYLOAD',
+              message: `clientChanges.aiV2.${field} 包含格式无效的条目`,
+            });
+            return;
+          }
+        }
       }
     }
 
     await withSyncLock(async () => {
+      if (bearerSessions.get(session.token) !== session || nowMs() > session.expiresAtMs) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
+        return;
+      }
       const currentIso = nowIso();
       const currentSnapshot = cloneJson(await options.getSnapshot());
       const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
@@ -1363,7 +1474,8 @@ export function createMobileLanSyncService(
   };
 
   const handleNotesSync = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!requireAuthorizedSession(req, res)) {
+    const session = requireAuthorizedSession(req, res);
+    if (!session) {
       return;
     }
     if (!options.notesStore) {
@@ -1456,6 +1568,7 @@ export function createMobileLanSyncService(
           !isPlainRecord(file)
           || typeof file.path !== 'string'
           || typeof file.content !== 'string'
+          || (file.prevSha256 !== undefined && typeof file.prevSha256 !== 'string')
         ) {
           sendJson(res, 400, {
             ok: false,
@@ -1485,11 +1598,16 @@ export function createMobileLanSyncService(
           });
           return;
         }
+        const normalizedPrevSha =
+          typeof file.prevSha256 === 'string' && file.prevSha256.trim()
+            ? file.prevSha256.trim().toLowerCase()
+            : undefined;
         validatedPushFiles.push({
           path: normalizedPath,
           content: file.content,
           sha256: actualSha,
           updatedAt: typeof file.updatedAt === 'string' && file.updatedAt ? file.updatedAt : nowIso(),
+          ...(normalizedPrevSha ? { prevSha256: normalizedPrevSha } : {}),
         });
       }
 
@@ -1609,6 +1727,10 @@ export function createMobileLanSyncService(
     }
 
     await withSyncLock(async () => {
+      if (bearerSessions.get(session.token) !== session || nowMs() > session.expiresAtMs) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
+        return;
+      }
       let notesSynced = 0;
       const actuallyDeletedPaths = new Set<string>();
       const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
@@ -1639,8 +1761,14 @@ export function createMobileLanSyncService(
           notesSynced += 1;
           continue;
         }
-        const localSha = sha256HexUtf8(local.content);
-        if (localSha !== pushFile.sha256 && compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0) {
+        const localSha = sha256HexUtf8(local.content).toLowerCase();
+        const basedOnServer =
+          Boolean(pushFile.prevSha256)
+          && localSha === pushFile.prevSha256!.toLowerCase();
+        if (
+          localSha !== pushFile.sha256.toLowerCase()
+          && (basedOnServer || compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0)
+        ) {
           await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
           notesSynced += 1;
         }

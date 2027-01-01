@@ -707,4 +707,243 @@ describe('离线 PKZIP 备份与 RFC 1951 解压兼容（M3-A）', () => {
       vi.resetModules();
     }
   });
+
+  it('R4-Y01/R4-Y04/R4-Y06/R4-Y07/R4-Y13: 清理全局设置基线、拒绝隐藏路径与文件/目录冲突、严格校验 AI v2 字段范围、笔记失败原子回滚及 Web data: 读取', async () => {
+    const srcAdapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+    await srcAdapter.db.getSnapshot();
+    const baseExport = await exportBackupZipBytes(srcAdapter.getInternals(), {
+      exportedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+    });
+    const baseMap = readZipBytes(baseExport.bytes);
+    const rebuildWith = (
+      mutate: (
+        entries: Map<string, Uint8Array>,
+        manifest: { notesIncluded?: boolean; entries: Record<string, { bytes: number; sha256: string }> },
+      ) => void,
+    ): Uint8Array => {
+      const cloned = new Map(baseMap);
+      const manifest = JSON.parse(decoder.decode(cloned.get('manifest.json')!)) as {
+        notesIncluded?: boolean;
+        entries: Record<string, { bytes: number; sha256: string }>;
+      };
+      mutate(cloned, manifest);
+      const list = Array.from(cloned.entries())
+        .filter(([name]) => name !== 'manifest.json')
+        .map(([name, data]) => ({ name, data }));
+      list.push({ name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest)) });
+      return writeZipBytes(list);
+    };
+
+    // R4-Y06: 忽略大小写的文件/目录前缀冲突拒收
+    expect(() =>
+      readZipBytes(
+        writeZipBytes([
+          { name: 'notes/foo.md', data: encoder.encode('a') },
+          { name: 'notes/FOO.MD/bar.md', data: encoder.encode('b') },
+        ]),
+      ),
+    ).toThrow(/文件与目录路径冲突/);
+    expect(() =>
+      readZipBytes(
+        writeZipBytes([
+          { name: 'notes/foo.md/bar.md', data: encoder.encode('b') },
+          { name: 'notes/FOO.MD', data: encoder.encode('a') },
+        ]),
+      ),
+    ).toThrow(/文件与目录路径冲突/);
+    expect(() =>
+      readZipBytes(
+        buildDeflateZipBytes([
+          { name: 'notes/foo.md/', data: new Uint8Array(0) },
+          { name: 'notes/foo.md', data: encoder.encode('a') },
+        ]),
+      ),
+    ).toThrow(/文件与目录路径冲突/);
+
+    const dstAdapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+      seedDemoData: false,
+    });
+    await dstAdapter.db.getSnapshot();
+    const internals = dstAdapter.getInternals();
+    await dstAdapter.db.upsertEntity('tasks', {
+      id: 'r4-keep-task',
+      title: '失败时必须保留',
+      status: 'todo',
+      dateMode: 'single',
+      planDate: MOBILE_ANCHOR_DATE,
+      isDailyPlan: true,
+      timeSpent: 0,
+      createdAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+      updatedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+      deletedAt: null,
+    });
+    await dstAdapter.notes.writeNote('原有笔记.md', '# original');
+    await dstAdapter.notes.writeMeta('原有笔记.md', { tags: ['保留'], starred: true });
+    await internals.driver.runAsync(
+      'INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)',
+      ['mobile_sync_last_settings_baseline', '{"general":{"username":"old"}}'],
+    );
+
+    // R4-Y04: 拒绝任意点开头的隐藏路径
+    const hiddenNoteBytes = encoder.encode('# hidden');
+    const hiddenNoteZip = rebuildWith((entries, manifest) => {
+      entries.set('notes/.env.md', hiddenNoteBytes);
+      manifest.entries['notes/.env.md'] = {
+        bytes: hiddenNoteBytes.length,
+        sha256: sha256Hex(hiddenNoteBytes),
+      };
+    });
+    await expect(importBackupZipBytes(internals, hiddenNoteZip)).rejects.toThrow(/非法内部路径/);
+
+    const hiddenMetaBytes = encoder.encode(
+      JSON.stringify({ version: 1, docs: { 'folder/.hidden.md': { tags: ['x'] } } }),
+    );
+    const hiddenMetaZip = rebuildWith((entries, manifest) => {
+      entries.set('notes/.lifemanager/note-meta.json', hiddenMetaBytes);
+      manifest.entries['notes/.lifemanager/note-meta.json'] = {
+        bytes: hiddenMetaBytes.length,
+        sha256: sha256Hex(hiddenMetaBytes),
+      };
+    });
+    await expect(importBackupZipBytes(internals, hiddenMetaZip)).rejects.toThrow(/非法内部路径/);
+
+    // R4-Y07: parseAiV2Snapshot 深度字段/枚举/范围校验
+    const validAi = JSON.parse(decoder.decode(baseMap.get('ai-v2-snapshot.json')!)) as {
+      profileFields: Array<Record<string, unknown>>;
+      memories: Array<Record<string, unknown>>;
+      pendingRuns: Array<Record<string, unknown>>;
+      auditLogs: Array<Record<string, unknown>>;
+    };
+    const invalidAiPayloads = [
+      {
+        ...validAi,
+        profileFields: [{ ...validAi.profileFields[0], authority: 'root_admin' }],
+      },
+      {
+        ...validAi,
+        profileFields: [{ ...validAi.profileFields[0], confidence: 1.5 }],
+      },
+      {
+        ...validAi,
+        profileFields: [{ ...validAi.profileFields[0], evidenceCount: 0 }],
+      },
+      {
+        ...validAi,
+        memories: [{ ...validAi.memories[0], importance: 11 }],
+      },
+      {
+        ...validAi,
+        memories: [{ ...validAi.memories[0], pinned: 'yes' }],
+      },
+      {
+        ...validAi,
+        memories: [{ ...validAi.memories[0], tags: [123] }],
+      },
+      {
+        ...validAi,
+        memories: [{ ...validAi.memories[0], provenance: [{ sourceType: 'j' }] }],
+      },
+      {
+        ...validAi,
+        pendingRuns: [
+          {
+            runId: 'r1',
+            sessionId: 's1',
+            assistantMessageId: 'm1',
+            stateJson: '{}',
+            expectedVersions: 'not-array',
+            idempotencyKey: null,
+            status: 'expired',
+            expiresAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+            createdAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+            updatedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+          },
+        ],
+      },
+      {
+        ...validAi,
+        auditLogs: [
+          {
+            targetTable: 't',
+            targetId: '1',
+            action: 'insert',
+            actor: '',
+            beforeJson: null,
+            afterJson: null,
+            reason: null,
+            createdAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+          },
+        ],
+      },
+    ];
+    for (const badAi of invalidAiPayloads) {
+      const badBytes = encoder.encode(JSON.stringify(badAi));
+      const badZip = rebuildWith((entries, manifest) => {
+        entries.set('ai-v2-snapshot.json', badBytes);
+        manifest.entries['ai-v2-snapshot.json'] = {
+          bytes: badBytes.length,
+          sha256: sha256Hex(badBytes),
+        };
+      });
+      await expect(importBackupZipBytes(internals, badZip)).rejects.toThrow(/ai-v2-snapshot\.json 格式无效/);
+    }
+
+    // R4-Y13: 笔记 seedNotes 抛错时必须回滚旧笔记、旧元数据及 SQLite 事务，且不触发 emitChange('all')
+    const emitSpy = vi.spyOn(internals, 'emitChange');
+    const seedSpy = vi
+      .spyOn(internals.notesFs, 'seedNotes')
+      .mockRejectedValueOnce(new Error('disk full during notes write'));
+    await expect(importBackupZipBytes(internals, baseExport.bytes)).rejects.toThrow(
+      /disk full during notes write/,
+    );
+    seedSpy.mockRestore();
+    expect(emitSpy).not.toHaveBeenCalledWith('all');
+    emitSpy.mockRestore();
+    expect((await dstAdapter.db.getSnapshot()).tasks.some((t) => t.id === 'r4-keep-task')).toBe(true);
+    expect((await dstAdapter.notes.readNote('原有笔记.md'))?.content).toBe('# original');
+    expect((await dstAdapter.notes.readMeta())['原有笔记.md']).toEqual({
+      tags: ['保留'],
+      starred: true,
+    });
+    const keptGlobalBaseline = await internals.driver.getFirstAsync<{ value: string }>(
+      'SELECT value FROM "meta" WHERE key = ?',
+      ['mobile_sync_last_settings_baseline'],
+    );
+    expect(keptGlobalBaseline).not.toBeNull();
+
+    // R4-Y01: 恢复成功后删除 mobile_sync_last_settings_baseline
+    await importBackupZipBytes(internals, baseExport.bytes);
+    const clearedGlobalBaseline = await internals.driver.getFirstAsync<{ value: string }>(
+      'SELECT value FROM "meta" WHERE key = ?',
+      ['mobile_sync_last_settings_baseline'],
+    );
+    expect(clearedGlobalBaseline).toBeNull();
+
+    // R4-Y13: Web 上无 file.bytes() 时，data: URI 走 fetch 兜底恢复，file:// 则明确报错
+    vi.resetModules();
+    vi.doMock('expo-file-system', () => ({
+      File: class {
+        constructor(_uri: string) {}
+      },
+    }));
+    try {
+      const mod = await import('../zipBackupService');
+      const svc = mod.createMobileZipBackupService({ internals });
+      const dataUrl = `data:application/zip;base64,${Buffer.from(baseExport.bytes).toString('base64')}`;
+      const okFromData = await svc.importBackupZip(dataUrl);
+      expect(okFromData.ok).toBe(true);
+
+      const badFileUri = await svc.importBackupZip('file:///not-readable-on-web.zip');
+      expect(badFileUri.ok).toBe(false);
+      expect(badFileUri.message).toBe('当前环境无法读取指定备份文件');
+    } finally {
+      vi.doUnmock('expo-file-system');
+      vi.resetModules();
+    }
+  });
 });

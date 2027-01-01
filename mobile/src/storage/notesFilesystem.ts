@@ -64,6 +64,10 @@ export interface CreateNotesFilesystemOptions {
 const CONTROL_CHAR_PATTERN = /\p{Cc}/u;
 const DRIVE_PREFIX_PATTERN = /^[a-zA-Z]:/;
 const SCHEME_PREFIX_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const WINDOWS_ILLEGAL_CHAR_PATTERN = /[<>"|?*]/;
+const TRAILING_DOT_OR_SPACE_PATTERN = /[. ]$/;
+const WINDOWS_RESERVED_NAME_PATTERN = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+const MAX_NOTE_PATH_LENGTH = 255;
 const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
   'constructor',
@@ -100,6 +104,10 @@ function isInternalMetaPath(posixPath: string): boolean {
   return posixPath.split('/').some((seg) => seg.toLowerCase() === '.lifemanager');
 }
 
+function hasDotPrefixedSegment(posixPath: string): boolean {
+  return posixPath.split('/').some((seg) => seg.startsWith('.'));
+}
+
 function extractNoteTitle(posixPath: string): string {
   const fileName = posixPath.split('/').pop() ?? posixPath;
   return fileName.replace(/\.md$/i, '');
@@ -119,10 +127,11 @@ export function normalizeNotePosixPath(rawPath: string): string {
   if (typeof rawPath !== 'string') {
     throw new Error('笔记路径必须是字符串');
   }
-  if (CONTROL_CHAR_PATTERN.test(rawPath)) {
+  const nfcPath = rawPath.normalize('NFC');
+  if (CONTROL_CHAR_PATTERN.test(nfcPath)) {
     throw new Error('笔记路径包含非法控制字符');
   }
-  const trimmed = rawPath.trim();
+  const trimmed = nfcPath.trim();
   if (!trimmed) {
     throw new Error('笔记路径不能为空');
   }
@@ -158,6 +167,15 @@ export function normalizeNotePosixPath(rawPath: string): string {
     if (DANGEROUS_OBJECT_KEYS.has(segment)) {
       throw new Error('笔记路径包含非法保留键名');
     }
+    if (WINDOWS_ILLEGAL_CHAR_PATTERN.test(segment) || segment.includes(':')) {
+      throw new Error('笔记路径包含 Windows 非法字符');
+    }
+    if (TRAILING_DOT_OR_SPACE_PATTERN.test(segment)) {
+      throw new Error('笔记路径段不能以点号或空格结尾');
+    }
+    if (WINDOWS_RESERVED_NAME_PATTERN.test(segment)) {
+      throw new Error('笔记路径不能使用系统保留名称');
+    }
     segments.push(segment);
   }
 
@@ -165,7 +183,12 @@ export function normalizeNotePosixPath(rawPath: string): string {
     throw new Error('笔记路径不能为空');
   }
 
-  return segments.join('/');
+  const normalized = segments.join('/');
+  if (normalized.length > MAX_NOTE_PATH_LENGTH) {
+    throw new Error('笔记路径总长度不能超过 255 个字符');
+  }
+
+  return normalized;
 }
 
 /** 纯内存笔记文件后端（供 Web、jsdom 测试及原生文件系统不可用时兜底）。 */
@@ -403,6 +426,9 @@ function assertWritableNotePath(rawPath: string): string {
   if (isInternalMetaPath(normalized)) {
     throw new Error('不能直接把内部元数据目录作为普通笔记写入');
   }
+  if (hasDotPrefixedSegment(normalized)) {
+    throw new Error('不能直接写入以点号开头的隐藏文件或目录');
+  }
   return normalized;
 }
 
@@ -525,7 +551,7 @@ export function createNotesFilesystem(
     const files = await backend.listFiles();
     const fallbackNow = getNowIso();
     return files
-      .filter((entry) => !isInternalMetaPath(entry.path))
+      .filter((entry) => !isInternalMetaPath(entry.path) && !hasDotPrefixedSegment(entry.path))
       .map((entry) => ({
         path: entry.path,
         updatedAt: entry.updatedAt ?? fallbackNow,
@@ -715,7 +741,9 @@ export function createNotesFilesystem(
 
     async clearAllNotes() {
       const backend = await getBackend();
-      await backend.clear();
+      await withMetaWriteLock(async () => {
+        await backend.clear();
+      });
     },
   };
 }

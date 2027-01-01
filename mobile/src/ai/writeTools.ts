@@ -45,6 +45,8 @@ import {
   isNotDeletedRecord,
   isPlainRecord,
   isValidIsoDate,
+  isValidTimeHHMM,
+  validateSafeNoteRelativePath,
   type MobileRegisteredTool,
   type MobileToolExecutionContext,
   type MobileToolOutcome,
@@ -99,6 +101,9 @@ export const validateTaskDateModeArgs = (
   for (const key of ['title', 'description', 'color']) {
     const check = copyString(key);
     if (!check.ok) return check;
+  }
+  if (typeof normalized.title === 'string' && normalized.title.length === 0) {
+    return { ok: false, error: 'title 不能为空' };
   }
 
   for (const dateKey of ['planDate', 'startDate']) {
@@ -738,6 +743,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       if (task.dateMode !== 'progress' || !task.progressConfig) {
         return blocked('invalid_args', `任务「${task.title}」不是进度型任务，无法记录进度增量。`);
       }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return blocked('invalid_args', 'date 必须是合法的 YYYY-MM-DD 日期');
+      }
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
       const unitType = task.progressConfig.type === 'time'
         ? task.progressConfig.unit === '天' ? 'day' : 'minute'
@@ -858,7 +866,16 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     riskTier: 'tier_a',
     readOnly: false,
     execute: async (args, ctx) => {
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return blocked('invalid_args', 'date 必须是合法的 YYYY-MM-DD 日期');
+      }
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
+      if (args.bedTime !== undefined && !isValidTimeHHMM(args.bedTime)) {
+        return blocked('invalid_args', 'bedTime 必须是合法的 HH:MM（00:00–23:59）格式');
+      }
+      if (args.wakeTime !== undefined && !isValidTimeHHMM(args.wakeTime)) {
+        return blocked('invalid_args', 'wakeTime 必须是合法的 HH:MM（00:00–23:59）格式');
+      }
       const bedTime = typeof args.bedTime === 'string' ? args.bedTime.trim() : '23:30';
       const wakeTime = typeof args.wakeTime === 'string' ? args.wakeTime.trim() : '07:30';
       const existingList = await ctx.internals.collections.listCollection('sleepRecords', { includeDeleted: false });
@@ -920,6 +937,21 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     execute: async (args, ctx) => {
       const name = typeof args.name === 'string' ? args.name.trim() : '';
       if (!name) return blocked('invalid_args', '饮食名称不能为空');
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return blocked('invalid_args', 'date 必须是合法的 YYYY-MM-DD 日期');
+      }
+      if (
+        args.calories !== undefined
+        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0)
+      ) {
+        return blocked('invalid_args', 'calories 必须是大于等于 0 的有限数字');
+      }
+      if (
+        args.cost !== undefined
+        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0)
+      ) {
+        return blocked('invalid_args', 'cost 必须是大于等于 0 的有限数字');
+      }
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
       const type: MealType = (VALID_MEAL_TYPES as readonly string[]).includes(String(args.type))
         ? (args.type as MealType)
@@ -934,8 +966,8 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
         feeling: (VALID_FEELINGS as readonly string[]).includes(String(args.feeling))
           ? (args.feeling as DietFeeling)
           : undefined,
-        calories: typeof args.calories === 'number' && Number.isFinite(args.calories) ? Math.round(args.calories) : undefined,
-        cost: typeof args.cost === 'number' && Number.isFinite(args.cost) ? args.cost : undefined,
+        calories: typeof args.calories === 'number' ? Math.round(args.calories) : undefined,
+        cost: typeof args.cost === 'number' ? args.cost : undefined,
         createdAt: ctx.nowIso,
         updatedAt: ctx.nowIso,
         deletedAt: null,
@@ -974,18 +1006,32 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const before = await ctx.internals.collections.getEntityById('dietRecords', recordId);
       if (!before || !isNotDeletedRecord(before)) return blocked('not_found', `未找到饮食记录 ${recordId}`);
       const source = isPlainRecord(args.changes) ? args.changes : args;
+      if (
+        source.calories !== undefined
+        && source.calories !== null
+        && (typeof source.calories !== 'number' || !Number.isFinite(source.calories) || source.calories < 0)
+      ) {
+        return blocked('invalid_args', 'calories 必须是大于等于 0 的有限数字或 null');
+      }
+      if (
+        source.cost !== undefined
+        && source.cost !== null
+        && (typeof source.cost !== 'number' || !Number.isFinite(source.cost) || source.cost < 0)
+      ) {
+        return blocked('invalid_args', 'cost 必须是大于等于 0 的有限数字或 null');
+      }
       const after: DietRecord = {
         ...before,
         ...(typeof source.name === 'string' && source.name.trim() ? { name: source.name.trim() } : {}),
         ...(typeof source.time === 'string' && source.time.trim() ? { time: source.time.trim() } : {}),
         ...(source.calories === null
           ? { calories: undefined }
-          : typeof source.calories === 'number' && Number.isFinite(source.calories)
+          : typeof source.calories === 'number'
             ? { calories: Math.round(source.calories) }
             : {}),
         ...(source.cost === null
           ? { cost: undefined }
-          : typeof source.cost === 'number' && Number.isFinite(source.cost)
+          : typeof source.cost === 'number'
             ? { cost: source.cost }
             : {}),
         updatedAt: ctx.nowIso,
@@ -1018,6 +1064,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     riskTier: 'tier_a',
     readOnly: false,
     execute: async (args, ctx) => {
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return blocked('invalid_args', 'date 必须是合法的 YYYY-MM-DD 日期');
+      }
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
       const amountVal = Number(args.amount);
       if (!Number.isFinite(amountVal) || amountVal < 0) {
@@ -1081,6 +1130,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     readOnly: false,
     execute: async (args, ctx) => {
       const habitId = typeof args.habitId === 'string' ? args.habitId.trim() : '';
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return blocked('invalid_args', 'date 必须是合法的 YYYY-MM-DD 日期');
+      }
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
       const habit = await ctx.internals.collections.getEntityById('habits', habitId);
       if (!habit || !isNotDeletedRecord(habit)) return blocked('not_found', `未找到习惯 ${habitId}`);
@@ -1132,6 +1184,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const duration = Math.round(Number(args.duration));
       if (!Number.isFinite(duration) || duration <= 0) {
         return blocked('invalid_args', '专注时长必须是大于 0 的分钟数');
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return blocked('invalid_args', 'date 必须是合法的 YYYY-MM-DD 日期');
       }
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
       const log: FocusLog = {
@@ -1274,6 +1329,10 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       if (args.newDate !== undefined && !isValidIsoDate(args.newDate)) {
         return blocked('invalid_args', 'newDate 必须是合法的 YYYY-MM-DD 日期');
       }
+      const course = await ctx.internals.collections.getEntityById('courses', courseId);
+      if (!course || !isNotDeletedRecord(course)) {
+        return blocked('not_found', `未找到课程 ${courseId}`);
+      }
       const rec: CourseException = {
         id: nextId('ce', ctx.nowIso),
         courseId,
@@ -1360,8 +1419,15 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'tier_b',
     readOnly: false,
+    validateArgs: (args) => {
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return { ok: false, error: check.error };
+      return { ok: true, normalized: { ...args, relativePath: check.normalizedPath } };
+    },
     execute: async (args, ctx) => {
-      const path = typeof args.relativePath === 'string' ? args.relativePath.trim() : '';
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return blocked('invalid_args', check.error);
+      const path = check.normalizedPath;
       const content = typeof args.content === 'string' ? args.content : '';
       const existing = await ctx.internals.notesFs.readNote(path);
       if (existing) return blocked('already_exists', `笔记「${path}」已存在`);
@@ -1388,8 +1454,15 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'tier_b',
     readOnly: false,
+    validateArgs: (args) => {
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return { ok: false, error: check.error };
+      return { ok: true, normalized: { ...args, relativePath: check.normalizedPath } };
+    },
     execute: async (args, ctx) => {
-      const path = typeof args.relativePath === 'string' ? args.relativePath.trim() : '';
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return blocked('invalid_args', check.error);
+      const path = check.normalizedPath;
       const appendText = typeof args.content === 'string' ? args.content : '';
       const before = await ctx.internals.notesFs.readNote(path);
       if (!before) return blocked('not_found', `未找到笔记「${path}」`);
@@ -1417,8 +1490,15 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'tier_b',
     readOnly: false,
+    validateArgs: (args) => {
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return { ok: false, error: check.error };
+      return { ok: true, normalized: { ...args, relativePath: check.normalizedPath } };
+    },
     execute: async (args, ctx) => {
-      const path = typeof args.relativePath === 'string' ? args.relativePath.trim() : '';
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return blocked('invalid_args', check.error);
+      const path = check.normalizedPath;
       const content = typeof args.content === 'string' ? args.content : '';
       const before = await ctx.internals.notesFs.readNote(path);
       const doc = await ctx.internals.notesFs.writeNote(path, content);
@@ -1796,11 +1876,18 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const logId = typeof args.logId === 'string' ? args.logId : '';
       const before = await ctx.internals.collections.getEntityById('focusLogs', logId);
       if (!before || !isNotDeletedRecord(before)) return blocked('not_found', `未找到专注日志 ${logId}`);
+      const source = isPlainRecord(args.changes) ? args.changes : args;
+      if (
+        source.duration !== undefined
+        && (typeof source.duration !== 'number' || !Number.isFinite(source.duration) || source.duration <= 0)
+      ) {
+        return blocked('invalid_args', '专注时长必须是大于 0 的有限数字');
+      }
       const after: FocusLog = {
         ...before,
-        ...(typeof args.duration === 'number' && args.duration > 0 ? { duration: Math.round(args.duration) } : {}),
-        ...(typeof args.tag === 'string' ? { tag: args.tag } : {}),
-        ...(args.content === null ? { content: undefined } : typeof args.content === 'string' ? { content: args.content } : {}),
+        ...(typeof source.duration === 'number' ? { duration: Math.round(source.duration) } : {}),
+        ...(typeof source.tag === 'string' ? { tag: source.tag } : {}),
+        ...(source.content === null ? { content: undefined } : typeof source.content === 'string' ? { content: source.content } : {}),
         updatedAt: ctx.nowIso,
       };
       await ctx.internals.collections.upsertEntity('focusLogs', after);
@@ -1928,10 +2015,16 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const before = await ctx.internals.collections.getEntityById('habits', habitId);
       if (!before || !isNotDeletedRecord(before)) return blocked('not_found', `未找到习惯 ${habitId}`);
       const source = isPlainRecord(args.changes) ? args.changes : args;
+      if (
+        source.goal !== undefined
+        && (typeof source.goal !== 'number' || !Number.isFinite(source.goal) || source.goal <= 0)
+      ) {
+        return blocked('invalid_args', '习惯目标必须是大于 0 的有限数字');
+      }
       const after: Habit = {
         ...before,
         ...(typeof source.title === 'string' && source.title.trim() ? { title: source.title.trim() } : {}),
-        ...(typeof source.goal === 'number' && source.goal > 0 ? { goal: source.goal } : {}),
+        ...(typeof source.goal === 'number' ? { goal: source.goal } : {}),
         ...(typeof source.archived === 'boolean' ? { archived: source.archived } : {}),
         updatedAt: ctx.nowIso,
       };
@@ -2001,12 +2094,54 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     definition: {
       name: 'sleep.batch_upsert',
       description: '批量补录睡眠记录。',
-      parameters: { type: 'object', required: ['records'], properties: { records: { type: 'array' } } },
+      parameters: {
+        type: 'object',
+        required: ['records'],
+        properties: {
+          records: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['date'],
+              properties: {
+                date: { type: 'string' },
+                bedTime: { type: 'string' },
+                wakeTime: { type: 'string' },
+                quality: { type: 'number' },
+                tags: { type: 'array', items: { type: 'string' } },
+                memo: { type: 'string' },
+                naps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string' },
+                      startTime: { type: 'string' },
+                      endTime: { type: 'string' },
+                      duration: { type: 'number' },
+                      note: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     },
     riskTier: 'tier_a',
     readOnly: false,
     execute: async (args, ctx) => {
       const records = Array.isArray(args.records) ? args.records : [];
+      for (const raw of records) {
+        if (!isPlainRecord(raw) || !isValidIsoDate(raw.date)) continue;
+        if (raw.bedTime !== undefined && !isValidTimeHHMM(raw.bedTime)) {
+          return blocked('invalid_args', `${raw.date} 的 bedTime 必须是合法的 HH:MM（00:00–23:59）格式`);
+        }
+        if (raw.wakeTime !== undefined && !isValidTimeHHMM(raw.wakeTime)) {
+          return blocked('invalid_args', `${raw.date} 的 wakeTime 必须是合法的 HH:MM（00:00–23:59）格式`);
+        }
+      }
       const existingList = await ctx.internals.collections.listCollection('sleepRecords', {
         includeDeleted: false,
       });
@@ -2636,7 +2771,23 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
           semesterId: { type: 'string' },
           color: { type: 'string' },
           teacher: { type: 'string' },
-          schedule: { type: 'array' },
+          schedule: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['dayOfWeek', 'startTime', 'endTime'],
+              properties: {
+                id: { type: 'string' },
+                dayOfWeek: { type: 'number' },
+                startTime: { type: 'string' },
+                endTime: { type: 'string' },
+                location: { type: 'string' },
+                weekType: { type: 'string', enum: ['all', 'odd', 'even'] },
+                startWeek: { type: 'number' },
+                endWeek: { type: 'number' },
+              },
+            },
+          },
         },
       },
     },
@@ -3048,7 +3199,13 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       }
       const startDate = isValidIsoDate(args.startDate) ? args.startDate : ctx.logicalToday;
       const endDate = isValidIsoDate(args.endDate) ? args.endDate : ctx.logicalToday;
+      if (endDate < startDate) {
+        return blocked('invalid_args', 'endDate 不能早于 startDate');
+      }
       const content = typeof args.content === 'string' ? args.content.trim() : '';
+      if (!content) {
+        return blocked('invalid_args', '复盘内容 content 不能为空');
+      }
       const list = await ctx.internals.collections.listCollection('weeklyReviews', { includeDeleted: false });
       const existing = list.find((r) => r.startDate === startDate) ?? null;
       const after: WeeklyReview = {
@@ -3088,13 +3245,20 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       }
       const startDate = isValidIsoDate(args.startDate) ? args.startDate : ctx.logicalToday;
       const endDate = isValidIsoDate(args.endDate) ? args.endDate : ctx.logicalToday;
+      if (endDate < startDate) {
+        return blocked('invalid_args', 'endDate 不能早于 startDate');
+      }
+      const content = typeof args.content === 'string' ? args.content.trim() : '';
+      if (!content) {
+        return blocked('invalid_args', '复盘内容 content 不能为空');
+      }
       const list = await ctx.internals.collections.listCollection('weeklyReviews', { includeDeleted: false });
       const existing = list.find((r) => r.startDate === startDate) ?? null;
       const after: WeeklyReview = {
         id: existing?.id ?? nextId('wr', ctx.nowIso),
         startDate,
         endDate,
-        content: typeof args.content === 'string' ? args.content : '',
+        content,
         createdAt: existing?.createdAt ?? ctx.nowIso,
         updatedAt: ctx.nowIso,
         deletedAt: null,
@@ -3148,7 +3312,22 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
           encouragement: { type: 'string' },
           actionTitle: { type: 'string' },
           actionNote: { type: 'string' },
-          observations: { type: 'array' },
+          observations: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['dimension', 'text', 'dataStatus'],
+              properties: {
+                dimension: {
+                  type: 'string',
+                  enum: ['task', 'focus', 'sleep', 'diet', 'water', 'habit', 'journal', 'overall'],
+                },
+                text: { type: 'string' },
+                dataStatus: { type: 'string', enum: ['sufficient', 'limited'] },
+                evidence: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
           derivedFrom: { type: 'array', items: { type: 'string' } },
           providerModel: { type: 'string' },
         },
@@ -3165,6 +3344,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       }
       const weekStart = isValidIsoDate(args.weekStart) ? args.weekStart : ctx.logicalToday;
       const weekEnd = isValidIsoDate(args.weekEnd) ? args.weekEnd : ctx.logicalToday;
+      if (weekEnd < weekStart) {
+        return blocked('invalid_args', 'weekEnd 不能早于 weekStart');
+      }
       const existingList = await ctx.internals.collections.listCollection('reflectionLetters', {
         includeDeleted: false,
       });

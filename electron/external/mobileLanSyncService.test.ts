@@ -13,6 +13,7 @@ import {
   decryptApiKeyEnvelope,
   encodePairingQrPayload,
   encryptApiKeyEnvelope,
+  normalizeLanNotePosixPath,
   type LanSyncAiV2Payload,
   type LanSyncNoteMetaEntry,
 } from './mobileLanSyncContract';
@@ -1476,5 +1477,309 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('R4-Y02/R4-Y04/R4-Y05/R4-Y09/R4-Y10/R4-Y11: prevSha256 放行时钟偏慢推送、NFC 路径规范化、深度载荷校验、undoneAt/clearedAt、游标边界 >=0、提议决胜与锁内会话二次核验', async () => {
+    // R4-Y04: NFC 规范化
+    const nfd = 'Cafe\u0301/笔记.md';
+    expect(normalizeLanNotePosixPath(nfd)).toBe(nfd.normalize('NFC'));
+
+    let db = createEmptyDbSnapshot();
+    const tieTs = '2027-01-01T12:00:00.000+08:00';
+    db.tasks = [
+      {
+        id: 'cursor-edge-task',
+        title: '同毫秒游标边界任务',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q1',
+        planDate: ANCHOR_DATE,
+        dateMode: 'single',
+        isDailyPlan: true,
+        estimatedTime: 15,
+        timeSpent: 0,
+        createdAt: tieTs,
+        updatedAt: tieTs,
+        deletedAt: null,
+      },
+    ];
+    db.aiActionExecutions = [
+      {
+        id: 'exec-r4-1',
+        proposalId: 'ap-1',
+        commandName: 'task.create',
+        executor: 'user-confirmed',
+        resultSummary: '已创建',
+        undoAvailable: true,
+        executedAt: '2027-01-01T09:00:00.000+08:00',
+      },
+    ];
+
+    let aiV2: LanSyncAiV2Payload = {
+      userProfileFields: [],
+      profileRevisionProposals: [
+        {
+          id: 'prop-r4-tie',
+          fieldKey: 'sleep_target',
+          currentValue: null,
+          proposedValue: '23:00',
+          rationale: 'r',
+          evidenceRefs: [],
+          confidence: 0.8,
+          status: 'pending',
+          cooldownUntil: null,
+          createdAt: tieTs,
+          resolvedAt: null,
+        },
+      ],
+      memoryItems: [],
+      memoryProvenance: [],
+      memoryAuditLog: [],
+      agentPendingRuns: [],
+    };
+
+    const notesStore = createMemoryNotesStore({
+      'clock-skew.md': {
+        content: '# 桌面基线内容',
+        updatedAt: '2027-01-01T18:00:00.000+08:00',
+      },
+    });
+
+    let blockInLock: (() => void) | null = null;
+    let firstDeltaEntered = false;
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r4',
+      deviceName: 'R4 主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: async (next) => {
+        if (!firstDeltaEntered && blockInLock) {
+          firstDeltaEntered = true;
+          await new Promise<void>((resolve) => {
+            blockInLock = resolve;
+          });
+        }
+        db = next;
+      },
+      getAiV2Snapshot: () => aiV2,
+      applyAiV2Snapshot: (next) => {
+        aiV2 = next;
+      },
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => tieTs,
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '667788' });
+    const pairJson = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r4',
+          mobileDeviceName: '青竹手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${pairJson.sessionToken}`,
+    };
+
+    // R4-Y05: 6 张 AI v2 数组元素缺关键字段必须返回 400 INVALID_AI_V2_PAYLOAD
+    const badAiPayloads = [
+      { userProfileFields: [{}] },
+      { profileRevisionProposals: [{ id: '' }] },
+      { memoryItems: [null] },
+      { memoryProvenance: [{ memoryId: 'm1', sourceType: 'j', sourceId: 's1' }] },
+      { memoryAuditLog: [{ targetTable: 't', targetId: '1', action: 'a' }] },
+      { agentPendingRuns: [{ runId: '   ' }] },
+    ];
+    for (const badAi of badAiPayloads) {
+      const res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ clientChanges: { aiV2: badAi } }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: 'INVALID_AI_V2_PAYLOAD' });
+    }
+
+    // R4-Y05: 非对象 waterRecords[].intakes 返回 400
+    const badWaterRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            waterRecords: [
+              { date: ANCHOR_DATE, intakes: [null] },
+            ],
+          },
+        },
+      }),
+    });
+    expect(badWaterRes.status).toBe(400);
+
+    // R4-Y05 + R4-Y09 + R4-Y10: 脏嵌套 settings 安全忽略、undoneAt 生效、同毫秒游标 >=0 返回记录、同时间戳已决议提议胜出
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sinceCursor: tieTs,
+        clientChanges: {
+          collections: {
+            aiActionExecutions: [
+              {
+                ...db.aiActionExecutions[0],
+                executedAt: '2027-01-01T09:00:00.000+08:00',
+                undoneAt: '2027-01-01T11:00:00.000+08:00',
+              },
+            ],
+          },
+          settings: {
+            general: { username: 'R4用户', greetings: null },
+            focus: { pomodoro: 'bad', display: [] },
+            notifications: { dailySummary: 1, focusReminder: null },
+            dailySummary: { sections: null, journalTemplates: 'bad' },
+          },
+          aiV2: {
+            profileRevisionProposals: [
+              {
+                ...aiV2.profileRevisionProposals![0],
+                status: 'rejected',
+                resolvedAt: tieTs,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    const deltaJson = (await deltaRes.json()) as {
+      serverChanges: { collections?: { tasks?: Array<{ id: string }> } };
+    };
+    expect(deltaJson.serverChanges.collections?.tasks?.some((t) => t.id === 'cursor-edge-task')).toBe(true);
+    expect(db.aiActionExecutions[0]?.undoneAt).toBe('2027-01-01T11:00:00.000+08:00');
+    expect(db.settings.general.username).toBe('R4用户');
+    expect(aiV2.profileRevisionProposals?.[0]?.status).toBe('rejected');
+
+    // R4-Y02: 非法 prevSha256 返回 400；匹配桌面基线摘要时即使客户端时间更旧也能写入
+    const badPrevShaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'clock-skew.md',
+            content: '# x',
+            sha256: sha256('# x'),
+            updatedAt: '2027-01-01T08:00:00.000+08:00',
+            prevSha256: 12345,
+          },
+        ],
+      }),
+    });
+    expect(badPrevShaRes.status).toBe(400);
+
+    const okPrevShaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'clock-skew.md',
+            content: '# 手机基于旧基线的修改',
+            sha256: sha256('# 手机基于旧基线的修改'),
+            updatedAt: '2027-01-01T08:00:00.000+08:00',
+            prevSha256: sha256('# 桌面基线内容'),
+          },
+        ],
+      }),
+    });
+    expect(okPrevShaRes.status).toBe(200);
+    expect(notesStore.files.get('clock-skew.md')?.content).toBe('# 手机基于旧基线的修改');
+
+    // R4-Y11: 在等待 withSyncLock 期间撤销会话，排队的 /delta 与 /notes/sync 均返回 401 且不写入数据
+    blockInLock = () => {};
+    const firstReq = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                id: 'lock-holder-task',
+                title: '占锁任务',
+                status: 'todo',
+                dateMode: 'single',
+                planDate: ANCHOR_DATE,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: tieTs,
+                updatedAt: tieTs,
+                deletedAt: null,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const queuedDeltaReq = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                id: 'must-not-write-revoked',
+                title: '撤销后禁止写入',
+                status: 'todo',
+                dateMode: 'single',
+                planDate: ANCHOR_DATE,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: tieTs,
+                updatedAt: tieTs,
+                deletedAt: null,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const queuedNotesReq = fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'revoked.md',
+            content: '# forbidden',
+            sha256: sha256('# forbidden'),
+            updatedAt: tieTs,
+          },
+        ],
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    svc.revokeSessions();
+    blockInLock?.();
+    const [, revokedDeltaRes, revokedNotesRes] = await Promise.all([
+      firstReq,
+      queuedDeltaReq,
+      queuedNotesReq,
+    ]);
+    expect(revokedDeltaRes.status).toBe(401);
+    expect(revokedNotesRes.status).toBe(401);
+    expect(db.tasks.some((t) => t.id === 'must-not-write-revoked')).toBe(false);
+    expect(notesStore.files.has('revoked.md')).toBe(false);
   });
 });

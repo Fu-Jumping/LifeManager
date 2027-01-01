@@ -245,6 +245,7 @@ export interface ProposeOrUpdateProfileInput {
   confidence?: number;
   actor: 'user' | 'ai';
   lock?: boolean;
+  privacyLevel?: PrivacyLevel;
   nowIso: string;
 }
 
@@ -322,7 +323,10 @@ export const applyGuardedProfileMutation = async (
     confidence: input.confidence ?? (input.actor === 'user' ? 1 : 0.78),
     evidenceCount: Math.max(1, input.evidenceRefs.length),
     evidenceRefs: input.evidenceRefs,
-    privacyLevel: existing?.privacyLevel ?? 'standard',
+    privacyLevel:
+      input.actor === 'user'
+        ? (input.privacyLevel ?? existing?.privacyLevel ?? 'standard')
+        : (existing?.privacyLevel ?? 'standard'),
     reason: input.rationale,
     nowIso: input.nowIso,
   });
@@ -686,6 +690,7 @@ export const buildMemoryTailContext = async (
       includeInvalidated: false,
       includeDeleted: false,
       includeExcluded: false,
+      onlyStandardPrivacy: true,
       limit: 200,
     }),
   ]);

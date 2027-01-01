@@ -58,6 +58,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   const scanLockRef = useRef(false);
   const busyRef = useRef(false);
   const cameraOpeningRef = useRef(false);
+  const statusSeqRef = useRef(0);
+  const cameraRequestSeqRef = useRef(0);
 
   const [status, setStatus] = useState<MobileSyncStatus | null>(null);
   const [hostUrl, setHostUrl] = useState('');
@@ -83,9 +85,11 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   }, []);
 
   const loadStatus = useCallback(async () => {
+    const seq = statusSeqRef.current + 1;
+    statusSeqRef.current = seq;
     try {
       const next = await adapter.sync.getStatus();
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || seq !== statusSeqRef.current) {
         return;
       }
       setStatus(next);
@@ -94,7 +98,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         setHostUrl(next.peer.hostUrl);
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === statusSeqRef.current) {
         setFeedback({ ok: false, text: '读取同步状态失败，请稍后重试' });
       }
     }
@@ -116,6 +120,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       }
       busyRef.current = true;
       setBusy(true);
+      setReceipt(null);
       setFeedback(null);
       try {
         const result = await adapter.sync.pairWithQrPayload(payload, { syncApiKey });
@@ -167,6 +172,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
 
   const handleToggleCamera = useCallback(async () => {
     if (cameraActive) {
+      cameraRequestSeqRef.current += 1;
+      cameraOpeningRef.current = false;
       scanLockRef.current = false;
       setCameraActive(false);
       setCameraMessage(null);
@@ -175,18 +182,21 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
     if (cameraOpeningRef.current || busyRef.current) {
       return;
     }
+    const reqSeq = cameraRequestSeqRef.current + 1;
+    cameraRequestSeqRef.current = reqSeq;
     cameraOpeningRef.current = true;
     try {
       const mod = (await import('expo-camera')) as unknown as CameraModuleLike;
+      if (!isMountedRef.current || busyRef.current || reqSeq !== cameraRequestSeqRef.current) {
+        return;
+      }
       const reqPerm = mod.Camera?.requestCameraPermissionsAsync;
       if (typeof reqPerm !== 'function') {
-        if (isMountedRef.current) {
-          setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对链接或输入 6 位数字');
-        }
+        setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对链接或输入 6 位数字');
         return;
       }
       const perm = await reqPerm();
-      if (!isMountedRef.current || busyRef.current) {
+      if (!isMountedRef.current || busyRef.current || reqSeq !== cameraRequestSeqRef.current) {
         return;
       }
       if (perm?.granted || perm?.status === 'granted') {
@@ -202,15 +212,19 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         setCameraMessage('未获得相机权限，请在系统设置开启后重试，或直接粘贴配对链接');
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && reqSeq === cameraRequestSeqRef.current) {
         setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对链接或输入 6 位数字');
       }
     } finally {
-      cameraOpeningRef.current = false;
+      if (reqSeq === cameraRequestSeqRef.current) {
+        cameraOpeningRef.current = false;
+      }
     }
   }, [cameraActive]);
 
   const handlePairByQr = useCallback(async () => {
+    cameraRequestSeqRef.current += 1;
+    cameraOpeningRef.current = false;
     setCameraActive(false);
     setCameraMessage(null);
     await pairWithQrValue(qrInput);
@@ -224,10 +238,13 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       setFeedback({ ok: false, text: '请填写桌面端地址和 6 位数字配对码' });
       return;
     }
+    cameraRequestSeqRef.current += 1;
+    cameraOpeningRef.current = false;
     setCameraActive(false);
     setCameraMessage(null);
     busyRef.current = true;
     setBusy(true);
+    setReceipt(null);
     setFeedback(null);
     try {
       const result = await adapter.sync.pairWithCode(hostUrl.trim(), pairingCode.trim(), {
@@ -261,10 +278,13 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
     if (busyRef.current) {
       return;
     }
+    cameraRequestSeqRef.current += 1;
+    cameraOpeningRef.current = false;
     setCameraActive(false);
     setCameraMessage(null);
     busyRef.current = true;
     setBusy(true);
+    setReceipt(null);
     setFeedback(null);
     try {
       const result = await adapter.sync.syncNow();
@@ -422,7 +442,10 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
             <PaperFieldInput
               label="桌面端地址"
               value={hostUrl}
-              onChangeText={setHostUrl}
+              onChangeText={(next) => {
+                hostHydratedRef.current = true;
+                setHostUrl(next);
+              }}
               placeholder="http://192.168.1.10:37821"
               autoCapitalize="none"
               autoCorrect={false}

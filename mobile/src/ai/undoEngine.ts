@@ -104,6 +104,11 @@ export interface UndoEngine {
 
 const cloneJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+const normalizeIsoInstant = (value: string): string => {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : value;
+};
+
 const readRecencyToken = (record: unknown): string | null => {
   if (!record || typeof record !== 'object') {
     return null;
@@ -112,10 +117,21 @@ const readRecencyToken = (record: unknown): string | null => {
   for (const key of ['updatedAt', 'deletedAt', 'createdAt']) {
     const val = obj[key];
     if (typeof val === 'string' && val.trim().length > 0) {
-      return val;
+      return normalizeIsoInstant(val);
     }
   }
   return null;
+};
+
+const normalizeEntityTimestamps = (record: Record<string, unknown>): Record<string, unknown> => {
+  const next: Record<string, unknown> = { ...record };
+  for (const key of ['updatedAt', 'deletedAt', 'createdAt']) {
+    const val = next[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      next[key] = normalizeIsoInstant(val);
+    }
+  }
+  return next;
 };
 
 const hasEntityConflict = (
@@ -133,7 +149,10 @@ const hasEntityConflict = (
   if (curVersion && expVersion && curVersion !== expVersion) {
     return true;
   }
-  return JSON.stringify(current) !== JSON.stringify(expectedAfter);
+  return (
+    JSON.stringify(normalizeEntityTimestamps(current))
+    !== JSON.stringify(normalizeEntityTimestamps(expectedAfter))
+  );
 };
 
 const memorySnapshotSignature = (mem: MemoryItemView | null): string | null => {

@@ -53,9 +53,11 @@ const KNOWN_PROFILE_LABELS: Readonly<Record<string, string>> = {
 };
 
 function formatProfileLabel(field: UserProfileFieldView): string {
-  return field.label === field.fieldKey
-    ? (KNOWN_PROFILE_LABELS[field.fieldKey] ?? field.label)
-    : field.label;
+  const trimmedLabel = field.label.trim();
+  if (!trimmedLabel || trimmedLabel === field.fieldKey) {
+    return KNOWN_PROFILE_LABELS[field.fieldKey] ?? '个人偏好';
+  }
+  return trimmedLabel;
 }
 
 function resolveProfileFieldLabel(
@@ -63,8 +65,9 @@ function resolveProfileFieldLabel(
   profileFields: readonly UserProfileFieldView[],
 ): string {
   const existing = profileFields.find((item) => item.fieldKey === fieldKey);
-  if (existing?.label && existing.label !== existing.fieldKey) {
-    return existing.label;
+  const trimmedLabel = existing?.label?.trim();
+  if (trimmedLabel && trimmedLabel !== existing?.fieldKey) {
+    return trimmedLabel;
   }
   return KNOWN_PROFILE_LABELS[fieldKey] ?? '个人偏好';
 }
@@ -151,8 +154,13 @@ export const MemoryCenterScreen: React.FC = () => {
         setEditingFieldKey(null);
         setEditingFieldValue('');
         setShowAddForm(false);
+        setNewCategory('作息与精力');
+        setNewLabel('');
+        setNewValue('');
+        setSearchQuery('');
+        setAppliedQuery('');
         setFeedback(null);
-        void loadSnapshot(appliedQuery);
+        void loadSnapshot('');
       } else if (event.collection === 'memory') {
         void loadSnapshot(appliedQuery);
       }

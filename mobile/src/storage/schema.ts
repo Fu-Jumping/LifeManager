@@ -384,14 +384,21 @@ interface TableInfoRow {
   name: string;
 }
 
+export const MAX_VALID_DATE_MS = 8_640_000_000_000_000;
+
 const RECENCY_FIELDS = [
   'updatedAt',
   'deletedAt',
+  'undoneAt',
+  'clearedAt',
   'executedAt',
   'generatedAt',
   'lastUsedAt',
   'createdAt',
 ] as const;
+
+const isValidDateMs = (value: number): boolean =>
+  Number.isFinite(value) && Math.abs(value) <= MAX_VALID_DATE_MS;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -399,21 +406,21 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
 const normalizeUtcIsoOrFallback = (raw: unknown, fallback: string): string => {
   if (typeof raw === 'string' && raw.trim().length > 0) {
     const ms = Date.parse(raw.trim());
-    if (Number.isFinite(ms)) {
+    if (isValidDateMs(ms)) {
       return new Date(ms).toISOString();
     }
   }
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
+  if (typeof raw === 'number' && isValidDateMs(raw)) {
     return new Date(raw).toISOString();
   }
   const fbMs = Date.parse(fallback);
-  return Number.isFinite(fbMs) ? new Date(fbMs).toISOString() : fallback;
+  return isValidDateMs(fbMs) ? new Date(fbMs).toISOString() : fallback;
 };
 
 const normalizeNullableUtcIso = (raw: unknown): string | null => {
   if (typeof raw === 'string' && raw.trim().length > 0) {
     const ms = Date.parse(raw.trim());
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : raw.trim();
+    return isValidDateMs(ms) ? new Date(ms).toISOString() : raw.trim();
   }
   return null;
 };
@@ -425,10 +432,10 @@ const extractPayloadRecencyIso = (record: Record<string, unknown>, fallback: str
     let parsedMs: number | null = null;
     if (typeof val === 'string' && val.trim().length > 0) {
       const ms = Date.parse(val.trim());
-      if (Number.isFinite(ms)) {
+      if (isValidDateMs(ms)) {
         parsedMs = ms;
       }
-    } else if (typeof val === 'number' && Number.isFinite(val)) {
+    } else if (typeof val === 'number' && isValidDateMs(val)) {
       parsedMs = val;
     }
     if (parsedMs !== null && (maxMs === null || parsedMs > maxMs)) {

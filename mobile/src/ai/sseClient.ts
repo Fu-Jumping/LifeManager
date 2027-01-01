@@ -615,6 +615,13 @@ export interface SseParseState {
   suppressTextDelta: boolean;
   activeHiddenCloseRegex: RegExp | null;
   pendingDeltaTail: string;
+  streamError: { message: string; statusCode?: number } | null;
+  sawChoiceChunk: boolean;
+}
+
+export interface SseDecodedStepResult extends Omit<ProviderStepResult, 'ok' | 'error'> {
+  streamError: { message: string; statusCode?: number } | null;
+  sawChoiceChunk: boolean;
 }
 
 const createInitialSseParseState = (): SseParseState => ({
@@ -628,6 +635,8 @@ const createInitialSseParseState = (): SseParseState => ({
   suppressTextDelta: false,
   activeHiddenCloseRegex: null,
   pendingDeltaTail: '',
+  streamError: null,
+  sawChoiceChunk: false,
 });
 
 const INTERNAL_MARKUP_STREAM_PREFIXES: readonly string[] = [
@@ -754,17 +763,17 @@ const emitFilteredTextDelta = (
       continue;
     }
 
-    if (!flushAll) {
-      const lastLt = remaining.lastIndexOf('<');
-      if (lastLt >= 0) {
-        const tail = remaining.slice(lastLt);
-        if (couldBeOpeningMarkupPrefix(tail)) {
-          if (lastLt > 0) {
-            onTextDelta(remaining.slice(0, lastLt));
-          }
-          state.pendingDeltaTail = tail;
-          return;
+    const lastLt = remaining.lastIndexOf('<');
+    if (lastLt >= 0) {
+      const tail = remaining.slice(lastLt);
+      if (couldBeOpeningMarkupPrefix(tail)) {
+        if (lastLt > 0) {
+          onTextDelta(remaining.slice(0, lastLt));
         }
+        if (!flushAll) {
+          state.pendingDeltaTail = tail;
+        }
+        return;
       }
     }
 
@@ -882,6 +891,42 @@ const finalizeAccumulatedToolCalls = (
   });
 };
 
+const extractStreamError = (
+  rawError: unknown,
+): { message: string; statusCode?: number } | null => {
+  if (typeof rawError === 'string' && rawError.trim()) {
+    return { message: rawError.trim() };
+  }
+  if (isPlainRecord(rawError)) {
+    const msg =
+      typeof rawError.message === 'string' && rawError.message.trim()
+        ? rawError.message.trim()
+        : typeof rawError.error === 'string' && rawError.error.trim()
+          ? rawError.error.trim()
+          : typeof rawError.code === 'string' && rawError.code.trim()
+            ? rawError.code.trim()
+            : '模型流式响应返回了错误';
+    const rawStatus =
+      typeof rawError.status === 'number' && Number.isFinite(rawError.status)
+        ? rawError.status
+        : typeof rawError.status_code === 'number' && Number.isFinite(rawError.status_code)
+          ? rawError.status_code
+          : typeof rawError.code === 'number' && Number.isFinite(rawError.code)
+            ? rawError.code
+            : typeof rawError.code === 'string' && /^\d{3}$/.test(rawError.code.trim())
+              ? Number(rawError.code.trim())
+              : typeof rawError.status === 'string' && /^\d{3}$/.test(rawError.status.trim())
+                ? Number(rawError.status.trim())
+                : undefined;
+    const statusCode =
+      rawStatus !== undefined && rawStatus >= 100 && rawStatus <= 599
+        ? Math.floor(rawStatus)
+        : undefined;
+    return statusCode !== undefined ? { message: msg, statusCode } : { message: msg };
+  }
+  return null;
+};
+
 const parseSsePayloadChunk = (
   dataLine: string,
   state: SseParseState,
@@ -896,6 +941,14 @@ const parseSsePayloadChunk = (
   }
   if (!isPlainRecord(json)) {
     return;
+  }
+
+  if (json.error !== undefined && json.error !== null) {
+    const parsedErr = extractStreamError(json.error);
+    if (parsedErr) {
+      state.streamError = parsedErr;
+      return;
+    }
   }
 
   if (isPlainRecord(json.usage)) {
@@ -914,6 +967,7 @@ const parseSsePayloadChunk = (
   if (!isPlainRecord(firstChoice)) {
     return;
   }
+  state.sawChoiceChunk = true;
 
   if (typeof firstChoice.finish_reason === 'string' && firstChoice.finish_reason.length > 0) {
     state.finishReason = firstChoice.finish_reason;
@@ -991,12 +1045,27 @@ const createSseLineProcessor = (
   let trailingCr = false;
   let buffer = '';
   let dataLines: string[] = [];
+  let currentEventName = '';
 
   const flushEvent = (): void => {
+    const eventName = currentEventName;
+    currentEventName = '';
     if (dataLines.length === 0) return;
     const payload = dataLines.join('\n').trim();
     dataLines = [];
     if (!payload || payload === '[DONE]') return;
+    if (eventName === 'error') {
+      try {
+        const parsed: unknown = JSON.parse(payload);
+        const extracted = isPlainRecord(parsed) && parsed.error !== undefined
+          ? extractStreamError(parsed.error)
+          : extractStreamError(parsed);
+        state.streamError = extracted ?? { message: payload.slice(0, 300) };
+      } catch {
+        state.streamError = { message: payload.slice(0, 300) };
+      }
+      return;
+    }
     parseSsePayloadChunk(payload, state, callbacks?.onTextDelta, callbacks?.onReasoningDelta);
   };
 
@@ -1009,7 +1078,11 @@ const createSseLineProcessor = (
     if (trimmed.startsWith(':')) {
       return;
     }
-    if (/^(?:event|id|retry):/i.test(trimmed)) {
+    if (/^event:/i.test(trimmed)) {
+      currentEventName = trimmed.slice(6).trim().toLowerCase();
+      return;
+    }
+    if (/^(?:id|retry):/i.test(trimmed)) {
       return;
     }
     if (!trimmed.startsWith('data:')) {
@@ -1087,7 +1160,7 @@ export const parseSseTextBuffer = (
     onTextDelta?: (chunk: string) => void;
     onReasoningDelta?: (chunk: string) => void;
   },
-): Omit<ProviderStepResult, 'ok' | 'error'> => {
+): SseDecodedStepResult => {
   const state = createInitialSseParseState();
   const processor = createSseLineProcessor(state, callbacks);
   processor.push(rawText);
@@ -1098,6 +1171,8 @@ export const parseSseTextBuffer = (
     toolCalls: finalizeAccumulatedToolCalls(state.toolCalls, codec),
     finishReason: state.finishReason,
     usage: state.usage,
+    streamError: state.streamError,
+    sawChoiceChunk: state.sawChoiceChunk,
   };
 };
 
@@ -1111,7 +1186,7 @@ export const decodeSseEventStream = async (
     onTextDelta?: (chunk: string) => void;
     onReasoningDelta?: (chunk: string) => void;
   },
-): Promise<Omit<ProviderStepResult, 'ok' | 'error'>> => {
+): Promise<SseDecodedStepResult> => {
   const state = createInitialSseParseState();
   const processor = createSseLineProcessor(state, callbacks);
   const reader = body.getReader();
@@ -1150,6 +1225,8 @@ export const decodeSseEventStream = async (
     toolCalls: finalizeAccumulatedToolCalls(state.toolCalls, codec),
     finishReason: state.finishReason,
     usage: state.usage,
+    streamError: state.streamError,
+    sawChoiceChunk: state.sawChoiceChunk,
   };
 };
 
@@ -1366,19 +1443,22 @@ export const callOpenAiCompatibleStep = async (
     const isEventStream = contentType.toLowerCase().includes('text/event-stream');
     const canStreamRead = typeof response.body?.getReader === 'function';
     let result: Omit<ProviderStepResult, 'ok' | 'error'>;
+    let sseDecoded: SseDecodedStepResult | null = null;
     if (useStream && isEventStream && canStreamRead && response.body) {
-      result = await decodeSseEventStream(response.body, codec, {
+      sseDecoded = await decodeSseEventStream(response.body, codec, {
         onTextDelta: request.onTextDelta,
         onReasoningDelta: request.onReasoningDelta,
       });
+      result = sseDecoded;
     } else {
       const rawText = await response.text();
       const bomStripped = rawText.replace(/^\uFEFF/, '');
       if (isEventStream || (useStream && /(?:^|\n)\s*data:/m.test(bomStripped))) {
-        result = parseSseTextBuffer(rawText, codec, {
+        sseDecoded = parseSseTextBuffer(rawText, codec, {
           onTextDelta: request.onTextDelta,
           onReasoningDelta: request.onReasoningDelta,
         });
+        result = sseDecoded;
       } else {
         try {
           result = parseNonStreamingCompletionJson(bomStripped, codec);
@@ -1400,6 +1480,49 @@ export const callOpenAiCompatibleStep = async (
         if (result.reasoning) request.onReasoningDelta?.(result.reasoning);
         const safeDelta = stripInternalToolMarkup(result.text);
         if (safeDelta) request.onTextDelta?.(safeDelta);
+      }
+    }
+
+    if (sseDecoded) {
+      if (sseDecoded.streamError) {
+        const streamErr = sseDecoded.streamError;
+        const classified =
+          typeof streamErr.statusCode === 'number' && streamErr.statusCode >= 400
+            ? classifyProviderHttpError(streamErr.statusCode, streamErr.message)
+            : {
+                code: 'server-error' as const,
+                retryable: true,
+                message: streamErr.message,
+              };
+        return {
+          ok: false,
+          text: '',
+          reasoning: '',
+          toolCalls: [],
+          finishReason: 'error',
+          usage: sseDecoded.usage,
+          error: classified,
+        };
+      }
+      if (
+        !sseDecoded.sawChoiceChunk
+        && !sseDecoded.text
+        && !sseDecoded.reasoning
+        && sseDecoded.toolCalls.length === 0
+      ) {
+        return {
+          ok: false,
+          text: '',
+          reasoning: '',
+          toolCalls: [],
+          finishReason: 'error',
+          usage: sseDecoded.usage,
+          error: {
+            code: 'bad-response',
+            retryable: false,
+            message: '模型流式响应未返回任何有效候选回复（choices 为空）。',
+          },
+        };
       }
     }
 

@@ -173,6 +173,7 @@ export interface ListMemoryItemsOptions {
   includeInvalidated?: boolean;
   includeDeleted?: boolean;
   includeExcluded?: boolean;
+  onlyStandardPrivacy?: boolean;
   limit?: number;
 }
 
@@ -547,6 +548,21 @@ const parseTimestampMs = (iso: string | null | undefined): number => {
   return Number.isFinite(ms) ? ms : 0;
 };
 
+const memoryLifecycleRank = (
+  deletedAt: string | null | undefined,
+  invalidAt: string | null | undefined,
+  status: string | null | undefined,
+): number => {
+  if (typeof deletedAt === 'string' && deletedAt.trim().length > 0) return 2;
+  if (
+    status === 'invalidated' ||
+    (typeof invalidAt === 'string' && invalidAt.trim().length > 0)
+  ) {
+    return 1;
+  }
+  return 0;
+};
+
 const defaultIdGenerator = (() => {
   let counter = 0;
   return (prefix: string): string => {
@@ -565,6 +581,7 @@ export function createAiMemoryRepository(
     entry: Omit<MemoryAuditLogRecord, 'id'>,
     db: MobileSqlDriver = driver,
   ): Promise<MemoryAuditLogRecord> => {
+    const createdAt = normalizeUtcIso(entry.createdAt, getNowIso());
     const res = await db.runAsync(
       `INSERT INTO "memory_audit_log" (target_table, target_id, action, actor, before_json, after_json, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -575,12 +592,13 @@ export function createAiMemoryRepository(
         entry.beforeJson,
         entry.afterJson,
         entry.reason,
-        entry.createdAt,
+        createdAt,
       ],
     );
     return {
       id: res.lastInsertRowId,
       ...entry,
+      createdAt,
     };
   };
 
@@ -649,7 +667,9 @@ export function createAiMemoryRepository(
     const authority: ProfileAuthority =
       input.authority ?? (input.actor === 'user' ? 'user_edited' : 'ai_inferred');
     const confidence = clamp(input.confidence ?? (input.actor === 'user' ? 1 : 0.7), 0, 1);
-    const evidenceCount = Math.max(1, Math.floor(input.evidenceCount ?? (input.evidenceRefs?.length || 1)));
+    const evidenceCount = normalizeEvidenceCount(
+      input.evidenceCount ?? (input.evidenceRefs?.length || 1),
+    );
     const evidenceRefsJson = JSON.stringify(input.evidenceRefs ?? existing?.evidenceRefs ?? []);
     const privacyLevel: PrivacyLevel = input.privacyLevel ?? existing?.privacyLevel ?? 'standard';
     const createdAt = existing?.createdAt ?? nowIso;
@@ -857,9 +877,11 @@ export function createAiMemoryRepository(
               label: resolveOpts?.label ?? currentField?.label ?? existing.fieldKey,
               valueText: nextValue,
               actor: 'user',
-              authority: resolveOpts?.preserveLock ? 'user_locked' : 'user_edited',
+              authority: (resolveOpts?.preserveLock ?? currentField?.authority === 'user_locked')
+                ? 'user_locked'
+                : 'user_edited',
               confidence: 1,
-              evidenceCount: Math.max(1, existing.evidenceRefs.length),
+              evidenceCount: normalizeEvidenceCount(existing.evidenceRefs.length),
               evidenceRefs: existing.evidenceRefs,
               reason: `Accepted proposal ${proposalId}`,
               nowIso,
@@ -883,7 +905,9 @@ export function createAiMemoryRepository(
         const status = input.status ?? 'active';
         const importance = clamp(Math.round(input.importance ?? 5), 1, 10);
         const confidence = clamp(input.confidence ?? 0.7, 0, 1);
-        const evidenceCount = Math.max(1, Math.floor(input.evidenceCount ?? (input.provenance?.length || 1)));
+        const evidenceCount = normalizeEvidenceCount(
+          input.evidenceCount ?? (input.provenance?.length || 1),
+        );
         const lastConfirmedAt = normalizeUtcIso(input.lastConfirmedAt, createdAt);
         const pinned = input.pinned ? 1 : 0;
         const authority: MemoryAuthority = input.authority ?? 'ai_inferred';
@@ -966,6 +990,7 @@ export function createAiMemoryRepository(
         if (!listOptions?.includeArchived && row.status === 'archived') return false;
         if (!listOptions?.includeInvalidated && row.status === 'invalidated') return false;
         if (!listOptions?.includeExcluded && row.privacy_level === 'excluded_from_ai') return false;
+        if (listOptions?.onlyStandardPrivacy === true && row.privacy_level !== 'standard') return false;
         if (domains && !domains.has(row.domain)) return false;
         if (types && !types.has(row.memory_type)) return false;
         if (q) {
@@ -1003,11 +1028,23 @@ export function createAiMemoryRepository(
         const content = patch.content ?? existingRow.content;
         const segmentedText = patch.segmentedText ?? (patch.title || patch.content ? `${title} ${content}` : existingRow.segmented_text);
         const tagsJson = patch.tags ? JSON.stringify(patch.tags) : existingRow.tags_json;
+        const nextStatus = patch.status ?? existingRow.status;
+        const nextInvalidAt =
+          nextStatus === 'invalidated'
+            ? (existingRow.invalid_at ?? nowIso)
+            : nextStatus === 'active'
+              ? null
+              : existingRow.invalid_at;
+        const nextSupersededBy = nextStatus === 'active' ? null : existingRow.superseded_by;
+        const nextLastAccessedAt =
+          patch.lastAccessedAt !== undefined
+            ? normalizeNullableUtcIso(patch.lastAccessedAt)
+            : existingRow.last_accessed_at;
 
         await tx.runAsync(
           `UPDATE "memory_items" SET
             memory_type = ?, domain = ?, title = ?, content = ?, segmented_text = ?, tags_json = ?,
-            valid_from = ?, valid_to = ?, status = ?, importance = ?, confidence = ?,
+            valid_from = ?, valid_to = ?, invalid_at = ?, superseded_by = ?, status = ?, importance = ?, confidence = ?,
             evidence_count = ?, last_accessed_at = ?, last_confirmed_at = ?, pinned = ?,
             authority = ?, privacy_level = ?
           WHERE id = ?`,
@@ -1020,11 +1057,13 @@ export function createAiMemoryRepository(
             tagsJson,
             patch.validFrom ?? existingRow.valid_from,
             patch.validTo !== undefined ? patch.validTo : existingRow.valid_to,
-            patch.status ?? existingRow.status,
+            nextInvalidAt,
+            nextSupersededBy,
+            nextStatus,
             clamp(Math.round(patch.importance ?? existingRow.importance), 1, 10),
             clamp(patch.confidence ?? existingRow.confidence, 0, 1),
-            Math.max(1, Math.floor(patch.evidenceCount ?? existingRow.evidence_count)),
-            patch.lastAccessedAt !== undefined ? patch.lastAccessedAt : existingRow.last_accessed_at,
+            normalizeEvidenceCount(patch.evidenceCount ?? existingRow.evidence_count),
+            nextLastAccessedAt,
             normalizeUtcIso(patch.lastConfirmedAt, nowIso),
             patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : existingRow.pinned,
             patch.authority ?? existingRow.authority,
@@ -1179,6 +1218,11 @@ export function createAiMemoryRepository(
         rows = await driver.getAllAsync<RawAuditRow>(
           'SELECT * FROM "memory_audit_log" WHERE target_table = ? ORDER BY created_at DESC, id DESC LIMIT ?',
           [targetTable, limit],
+        );
+      } else if (targetId) {
+        rows = await driver.getAllAsync<RawAuditRow>(
+          'SELECT * FROM "memory_audit_log" WHERE target_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+          [targetId, limit],
         );
       } else {
         rows = await driver.getAllAsync<RawAuditRow>(
@@ -1440,11 +1484,9 @@ export function createAiMemoryRepository(
           const updatedAt = normalizeUtcIso(incoming.updatedAt, nowIso);
           const incomingMs = parseTimestampMs(updatedAt);
           const existingMs = existing ? parseTimestampMs(existing.updatedAt) : -1;
-          if (existing?.authority === 'user_locked') {
-            if (incoming.authority !== 'user_locked' || incomingMs <= existingMs) {
-              skippedLockedProfileFields.push(incoming.fieldKey);
-              continue;
-            }
+          if (existing?.authority === 'user_locked' && incoming.authority !== 'user_locked') {
+            skippedLockedProfileFields.push(incoming.fieldKey);
+            continue;
           }
           if (
             existing &&
@@ -1454,7 +1496,7 @@ export function createAiMemoryRepository(
             skippedLockedProfileFields.push(incoming.fieldKey);
             continue;
           }
-          if (existing && incomingMs < existingMs) {
+          if (existing && incomingMs <= existingMs) {
             continue;
           }
           await tx.runAsync(
@@ -1497,12 +1539,25 @@ export function createAiMemoryRepository(
           const resolvedAt = normalizeNullableUtcIso(incoming.resolvedAt);
           const existing = await getProfileProposal(incoming.id, tx);
           if (existing) {
-            const existingTs = parseTimestampMs(existing.resolvedAt ?? existing.createdAt);
-            const incomingTs = parseTimestampMs(resolvedAt ?? createdAt);
             if (existing.status !== 'pending' && incoming.status === 'pending') {
               continue;
             }
-            if (incomingTs < existingTs) {
+            const existingTs = Math.max(
+              parseTimestampMs(existing.resolvedAt),
+              parseTimestampMs(existing.createdAt),
+            );
+            const incomingTs = Math.max(
+              parseTimestampMs(resolvedAt),
+              parseTimestampMs(createdAt),
+            );
+            if (
+              !(
+                incomingTs > existingTs ||
+                (incomingTs === existingTs &&
+                  existing.status === 'pending' &&
+                  incoming.status !== 'pending')
+              )
+            ) {
               continue;
             }
           }
@@ -1555,15 +1610,14 @@ export function createAiMemoryRepository(
                 parseTimestampMs(existingRow.created_at),
               )
             : -1;
+          const incomingRank = memoryLifecycleRank(deletedAt, invalidAt, incoming.status);
+          const existingRank = existingRow
+            ? memoryLifecycleRank(existingRow.deleted_at, existingRow.invalid_at, existingRow.status)
+            : -1;
           const shouldWrite =
             !existingRow ||
             incomingRecency > existingRecency ||
-            (incomingRecency === existingRecency &&
-              ((deletedAt !== null && existingRow.deleted_at === null) ||
-                (deletedAt === null &&
-                  existingRow.deleted_at === null &&
-                  invalidAt !== null &&
-                  existingRow.invalid_at === null)));
+            (incomingRecency === existingRecency && incomingRank > existingRank);
 
           if (shouldWrite) {
             await tx.runAsync(
@@ -1674,7 +1728,14 @@ export function createAiMemoryRepository(
             }
             const existingMs = parseTimestampMs(existing.updatedAt);
             const incomingMs = parseTimestampMs(updatedAt);
-            if (incomingMs < existingMs || (incomingMs === existingMs && existing.status === run.status)) {
+            if (
+              !(
+                incomingMs > existingMs ||
+                (incomingMs === existingMs &&
+                  existing.status === 'awaiting_approval' &&
+                  run.status !== 'awaiting_approval')
+              )
+            ) {
               continue;
             }
           }
@@ -1704,7 +1765,8 @@ export function createAiMemoryRepository(
         );
         const auditKeys = new Set(
           existingAudits.map(
-            (a) => `${a.target_table}|${a.target_id}|${a.action}|${a.actor}|${a.created_at}`,
+            (a) =>
+              `${a.target_table}|${a.target_id}|${a.action}|${a.actor}|${normalizeUtcIso(a.created_at, nowIso)}`,
           ),
         );
         for (const log of snapshot.auditLogs) {

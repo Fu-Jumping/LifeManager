@@ -1,4 +1,5 @@
 import type { AgentToolRiskTier, AppSettings } from '@/shared/desktopCore';
+import { normalizeNotePosixPath } from '@/storage/notesFilesystem';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import type { AgentToolDefinition } from './sseClient';
 import type { NotesTrashEntry, UndoEngine } from './undoEngine';
@@ -82,6 +83,34 @@ export const isValidIsoDate = (value: unknown): value is string => {
   const [y, m, d] = value.split('-').map(Number);
   const utc = new Date(Date.UTC(y, m - 1, d));
   return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d;
+};
+
+export const isValidTimeHHMM = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.trim());
+
+export const validateSafeNoteRelativePath = (
+  rawPath: unknown,
+): { ok: true; normalizedPath: string } | { ok: false; error: string } => {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    return { ok: false, error: '笔记路径不能为空。' };
+  }
+  const rawSegments = rawPath.trim().replace(/\\/g, '/').split('/');
+  if (rawSegments.some((seg) => seg === '.' || seg === '..' || seg.toLowerCase() === '.lifemanager')) {
+    return { ok: false, error: '笔记路径禁止包含点目录段（. / ..）或内部目录 .lifemanager。' };
+  }
+  try {
+    const normalizedPath = normalizeNotePosixPath(rawPath);
+    if (
+      normalizedPath
+        .split('/')
+        .some((seg) => seg === '.' || seg === '..' || seg.toLowerCase() === '.lifemanager')
+    ) {
+      return { ok: false, error: '笔记路径禁止包含点目录段（. / ..）或内部目录 .lifemanager。' };
+    }
+    return { ok: true, normalizedPath };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : '笔记路径无效。' };
+  }
 };
 
 export const addCalendarDays = (isoDate: string, deltaDays: number): string => {

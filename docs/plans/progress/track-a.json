@@ -5,8 +5,8 @@
   "percent": 100,
   "currentMilestone": "M4-A",
   "status": "completed",
-  "updatedAt": "2027-01-01T08:18:38.373Z",
-  "lastSummary": "修复 A 轨三轮独立审查发现的同步、存储、AI 隐私与交互缺陷",
+  "updatedAt": "2027-01-01T08:48:46.829Z",
+  "lastSummary": "修复",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -70,10 +70,10 @@
       "title": "双端账本一致性对账与安装包构建配置",
       "status": "completed",
       "percent": 100,
-      "summary": "修复 A 轨三轮独立审查发现的同步、存储、AI 隐私与交互缺陷",
-      "updatedAt": "2027-01-01T08:18:38.373Z",
+      "summary": "修复",
+      "updatedAt": "2027-01-01T08:48:46.829Z",
       "details": [
-        "完成三轮 4 个独立只读审查与复核，修复 37 项缺陷并通过全量类型、规范、双端测试与安卓打包验证"
+        "完成四轮"
       ]
     }
   ]

@@ -974,7 +974,7 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
 
     const where = compileWhereClause(match[3], params, paramState);
     const allIndexes = Array.from(indexes.values());
-    let changes = 0;
+    const staged: Array<{ index: number; updated: TableRow }> = [];
 
     for (let i = 0; i < table.rows.length; i += 1) {
       if (!where.evaluate(table.rows[i])) continue;
@@ -983,15 +983,28 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
         updated[col] = cloneValue(val);
       }
       validateRowConstraints(table, updated);
-      const conflict = findConflictingRowIndex(table, updated, allIndexes, i);
-      if (conflict >= 0) {
+      const untouchedConflict = findConflictingRowIndex(table, updated, allIndexes, i);
+      if (untouchedConflict >= 0) {
         throw new Error(`UNIQUE constraint failed on ${table.name}`);
       }
-      table.rows[i] = updated;
-      changes += 1;
+      if (staged.length > 0) {
+        const stagedTable: TableSchema = {
+          ...table,
+          rows: staged.map((entry) => entry.updated),
+        };
+        const stagedConflict = findConflictingRowIndex(stagedTable, updated, allIndexes, -1);
+        if (stagedConflict >= 0) {
+          throw new Error(`UNIQUE constraint failed on ${table.name}`);
+        }
+      }
+      staged.push({ index: i, updated });
     }
 
-    return { changes, lastInsertRowId: 0 };
+    for (const { index, updated } of staged) {
+      table.rows[index] = updated;
+    }
+
+    return { changes: staged.length, lastInsertRowId: 0 };
   };
 
   const execDelete = (sql: string, params: readonly SqlParam[]): SqlRunResult => {

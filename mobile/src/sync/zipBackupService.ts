@@ -510,7 +510,21 @@ export function readZipBytes(
   }
 
   const files = new Map<string, Uint8Array>();
-  const lowerKeys = new Set<string>();
+  const fileLowerSet = new Set<string>();
+  const dirPrefixLowerSet = new Set<string>();
+  const registerDirPrefixes = (path: string, includeSelf: boolean): void => {
+    const parts = path.split('/');
+    const limit = includeSelf ? parts.length : parts.length - 1;
+    let prefix = '';
+    for (let idx = 0; idx < limit; idx += 1) {
+      prefix = prefix ? `${prefix}/${parts[idx]}` : parts[idx];
+      const lowerPrefix = prefix.toLowerCase();
+      if (fileLowerSet.has(lowerPrefix)) {
+        throw new Error(`压缩包存在文件与目录路径冲突：${path}`);
+      }
+      dirPrefixLowerSet.add(lowerPrefix);
+    }
+  };
   let actualTotalUncompressed = 0;
   let cursor = cdOffset;
 
@@ -557,16 +571,21 @@ export function readZipBytes(
     if (decodedName.endsWith('/')) {
       const dirPath = decodedName.slice(0, -1);
       if (dirPath.length > 0) {
-        normalizeZipEntryName(dirPath);
+        const safeDir = normalizeZipEntryName(dirPath);
+        registerDirPrefixes(safeDir, true);
       }
       continue;
     }
     const safeName = normalizeZipEntryName(decodedName);
     const lowerKey = safeName.toLowerCase();
-    if (lowerKeys.has(lowerKey)) {
+    if (fileLowerSet.has(lowerKey)) {
       throw new Error(`压缩包存在重复条目：${safeName}`);
     }
-    lowerKeys.add(lowerKey);
+    if (dirPrefixLowerSet.has(lowerKey)) {
+      throw new Error(`压缩包存在文件与目录路径冲突：${safeName}`);
+    }
+    registerDirPrefixes(safeName, false);
+    fileLowerSet.add(lowerKey);
 
     const remainingBudget = maxTotalBytes - actualTotalUncompressed;
     if (remainingBudget < 0 || uncompressedSize > remainingBudget) {
@@ -741,11 +760,63 @@ const normalizeNoteMetaMapForExport = (
   return docs;
 };
 
-const hasInternalMetaSegment = (posixPath: string): boolean =>
-  posixPath.split('/').some((seg) => seg.toLowerCase() === '.lifemanager');
+const hasDotPrefixedSegment = (posixPath: string): boolean =>
+  posixPath.split('/').some((seg) => seg.startsWith('.'));
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
+
+const isOptionalString = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === 'string';
+
+const isFiniteInRange = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+
+const isObjectArray = (value: unknown): value is Array<Record<string, unknown>> =>
+  Array.isArray(value) && value.every((entry) => isPlainObject(entry));
+
+const PROFILE_AUTHORITIES: ReadonlySet<string> = new Set([
+  'user_locked',
+  'user_edited',
+  'ai_inferred',
+]);
+const MEMORY_AUTHORITIES: ReadonlySet<string> = new Set([
+  'user_explicit',
+  'user_edited',
+  'ai_inferred',
+  'log_derived',
+]);
+const PRIVACY_LEVELS: ReadonlySet<string> = new Set([
+  'standard',
+  'local_only',
+  'excluded_from_ai',
+]);
+const PROFILE_ACTORS: ReadonlySet<string> = new Set(['user', 'ai']);
+const PROPOSAL_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'accepted',
+  'rejected',
+  'expired',
+]);
+const MEMORY_TYPES: ReadonlySet<string> = new Set([
+  'episodic',
+  'semantic',
+  'procedural',
+]);
+const MEMORY_STATUSES: ReadonlySet<string> = new Set([
+  'active',
+  'archived',
+  'invalidated',
+]);
+const PENDING_RUN_STATUSES: ReadonlySet<string> = new Set([
+  'awaiting_approval',
+  'resumed',
+  'rejected',
+  'expired',
+]);
 
 const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> => {
   if (!isPlainObject(raw)) {
@@ -767,7 +838,7 @@ const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> =
     } catch {
       continue;
     }
-    if (hasInternalMetaSegment(normalizedKey)) {
+    if (hasDotPrefixedSegment(normalizedKey)) {
       throw new Error(`备份笔记元数据包含非法内部路径：${rawKey}`);
     }
     const segments = normalizedKey.split('/');
@@ -798,22 +869,111 @@ const parseAiV2Snapshot = (raw: unknown): AiV2SyncSnapshot => {
     throw new Error('ai-v2-snapshot.json 格式无效');
   }
   for (const item of raw.profileFields) {
-    if (!isPlainObject(item) || !isNonEmptyString(item.fieldKey)) {
+    if (
+      !isPlainObject(item)
+      || !isNonEmptyString(item.fieldKey)
+      || !isNonEmptyString(item.category)
+      || !isNonEmptyString(item.label)
+      || typeof item.valueText !== 'string'
+      || !isNonEmptyString(item.authority)
+      || !PROFILE_AUTHORITIES.has(item.authority)
+      || !isFiniteInRange(item.confidence, 0, 1)
+      || typeof item.evidenceCount !== 'number'
+      || !Number.isFinite(item.evidenceCount)
+      || item.evidenceCount < 1
+      || !isObjectArray(item.evidenceRefs)
+      || !isNonEmptyString(item.privacyLevel)
+      || !PRIVACY_LEVELS.has(item.privacyLevel)
+      || !isNonEmptyString(item.updatedBy)
+      || !PROFILE_ACTORS.has(item.updatedBy)
+      || !isNonEmptyString(item.createdAt)
+      || !isNonEmptyString(item.updatedAt)
+    ) {
       throw new Error('ai-v2-snapshot.json 格式无效');
     }
   }
   for (const item of raw.profileProposals) {
-    if (!isPlainObject(item) || !isNonEmptyString(item.id)) {
+    if (
+      !isPlainObject(item)
+      || !isNonEmptyString(item.id)
+      || !isNonEmptyString(item.fieldKey)
+      || !isOptionalString(item.currentValue)
+      || !isNonEmptyString(item.proposedValue)
+      || !isNonEmptyString(item.rationale)
+      || !isObjectArray(item.evidenceRefs)
+      || !isFiniteInRange(item.confidence, 0, 1)
+      || !isNonEmptyString(item.status)
+      || !PROPOSAL_STATUSES.has(item.status)
+      || !isOptionalString(item.cooldownUntil)
+      || !isNonEmptyString(item.createdAt)
+      || !isOptionalString(item.resolvedAt)
+    ) {
       throw new Error('ai-v2-snapshot.json 格式无效');
     }
   }
   for (const item of raw.memories) {
-    if (!isPlainObject(item) || !isNonEmptyString(item.id)) {
+    if (
+      !isPlainObject(item)
+      || !isNonEmptyString(item.id)
+      || !isNonEmptyString(item.memoryType)
+      || !MEMORY_TYPES.has(item.memoryType)
+      || !isNonEmptyString(item.domain)
+      || !isNonEmptyString(item.title)
+      || !isNonEmptyString(item.content)
+      || typeof item.segmentedText !== 'string'
+      || !isStringArray(item.tags)
+      || !isNonEmptyString(item.validFrom)
+      || !isOptionalString(item.validTo)
+      || !isNonEmptyString(item.createdAt)
+      || !isOptionalString(item.invalidAt)
+      || !isOptionalString(item.supersededBy)
+      || !isNonEmptyString(item.status)
+      || !MEMORY_STATUSES.has(item.status)
+      || typeof item.importance !== 'number'
+      || !Number.isInteger(item.importance)
+      || item.importance < 1
+      || item.importance > 10
+      || !isFiniteInRange(item.confidence, 0, 1)
+      || typeof item.evidenceCount !== 'number'
+      || !Number.isFinite(item.evidenceCount)
+      || item.evidenceCount < 1
+      || !isOptionalString(item.lastAccessedAt)
+      || !isNonEmptyString(item.lastConfirmedAt)
+      || typeof item.pinned !== 'boolean'
+      || !isNonEmptyString(item.authority)
+      || !MEMORY_AUTHORITIES.has(item.authority)
+      || !isNonEmptyString(item.privacyLevel)
+      || !PRIVACY_LEVELS.has(item.privacyLevel)
+      || !isOptionalString(item.deletedAt)
+      || !Array.isArray(item.provenance)
+      || !item.provenance.every(
+        (prov) =>
+          isPlainObject(prov)
+          && isNonEmptyString(prov.sourceType)
+          && isNonEmptyString(prov.sourceId)
+          && isNonEmptyString(prov.sourceDate)
+          && isOptionalString(prov.sourceExcerpt)
+          && (prov.createdAt === undefined || typeof prov.createdAt === 'string'),
+      )
+    ) {
       throw new Error('ai-v2-snapshot.json 格式无效');
     }
   }
   for (const item of raw.pendingRuns) {
-    if (!isPlainObject(item) || !isNonEmptyString(item.runId)) {
+    if (
+      !isPlainObject(item)
+      || !isNonEmptyString(item.runId)
+      || !isNonEmptyString(item.sessionId)
+      || !isNonEmptyString(item.assistantMessageId)
+      || !isNonEmptyString(item.stateJson)
+      || !Array.isArray(item.expectedVersions)
+      || !isOptionalString(item.idempotencyKey)
+      || !isNonEmptyString(item.status)
+      || !PENDING_RUN_STATUSES.has(item.status)
+      || !isNonEmptyString(item.expiresAt)
+      || !isNonEmptyString(item.createdAt)
+      || !isNonEmptyString(item.updatedAt)
+    ) {
       throw new Error('ai-v2-snapshot.json 格式无效');
     }
   }
@@ -823,6 +983,11 @@ const parseAiV2Snapshot = (raw: unknown): AiV2SyncSnapshot => {
       || !isNonEmptyString(item.targetTable)
       || !isNonEmptyString(item.targetId)
       || !isNonEmptyString(item.action)
+      || !isNonEmptyString(item.actor)
+      || !isOptionalString(item.beforeJson)
+      || !isOptionalString(item.afterJson)
+      || !isOptionalString(item.reason)
+      || !isNonEmptyString(item.createdAt)
     ) {
       throw new Error('ai-v2-snapshot.json 格式无效');
     }
@@ -999,7 +1164,7 @@ export async function importBackupZipBytes(
     }
     if (entryName.startsWith('notes/')) {
       const rel = normalizeNotePosixPath(entryName.slice('notes/'.length));
-      if (hasInternalMetaSegment(rel)) {
+      if (hasDotPrefixedSegment(rel)) {
         throw new Error(`备份包包含非法内部路径：${entryName}`);
       }
       if (!entryName.toLowerCase().endsWith('.md')) {
@@ -1009,7 +1174,23 @@ export async function importBackupZipBytes(
     }
   }
 
-  // 所有 SQLite 恢复步骤必须在单个原子事务内执行（保留 sync_peers 与 agent_committed_idempotency）。
+  const shouldRestoreNotes =
+    manifest.notesIncluded === true
+    || (manifest.notesIncluded !== false
+      && (Object.keys(notesToWrite).length > 0 || files.has(NOTES_META_ENTRY)));
+
+  let previousNotesMap: Record<string, string> | null = null;
+  let previousNoteMeta: Record<string, MobileNoteMeta> | null = null;
+  if (shouldRestoreNotes) {
+    const previousRawNotes = await internals.notesFs.readAllRawFiles();
+    previousNotesMap = {};
+    for (const note of previousRawNotes) {
+      previousNotesMap[note.path] = note.content;
+    }
+    previousNoteMeta = await internals.notesFs.readMeta();
+  }
+
+  // 所有 SQLite 恢复步骤（及需要时的笔记替换）必须在单个原子事务内执行（保留 sync_peers 与 agent_committed_idempotency）。
   await internals.driver.withTransactionAsync(async (tx) => {
     await internals.collections.replaceAllFromSnapshot(snapshot, tx);
     await tx.runAsync('DELETE FROM "memory_provenance"');
@@ -1025,6 +1206,7 @@ export async function importBackupZipBytes(
         row.key.startsWith('mobile_sync_notes_manifest_')
         || row.key.startsWith('mobile_sync_settings_baseline_')
         || row.key.startsWith('mobile_sync_notes_meta_baseline_')
+        || row.key === 'mobile_sync_last_settings_baseline'
         || row.key === 'demo_seed_initial_settings_baseline'
       ) {
         await tx.runAsync('DELETE FROM "meta" WHERE key = ?', [row.key]);
@@ -1036,15 +1218,27 @@ export async function importBackupZipBytes(
         tx,
       });
     }
+    if (shouldRestoreNotes) {
+      try {
+        await internals.notesFs.clearAllNotes();
+        await internals.notesFs.seedNotes(notesToWrite, parsedMeta);
+      } catch (notesErr) {
+        try {
+          await internals.notesFs.clearAllNotes();
+          if (
+            previousNotesMap
+            && (Object.keys(previousNotesMap).length > 0
+              || (previousNoteMeta && Object.keys(previousNoteMeta).length > 0))
+          ) {
+            await internals.notesFs.seedNotes(previousNotesMap, previousNoteMeta ?? undefined);
+          }
+        } catch {
+          // 保留原始笔记写入失败异常，交由外层回滚 SQLite 事务
+        }
+        throw notesErr;
+      }
+    }
   });
-  const shouldRestoreNotes =
-    manifest.notesIncluded === true
-    || (manifest.notesIncluded !== false
-      && (Object.keys(notesToWrite).length > 0 || files.has(NOTES_META_ENTRY)));
-  if (shouldRestoreNotes) {
-    await internals.notesFs.clearAllNotes();
-    await internals.notesFs.seedNotes(notesToWrite, parsedMeta);
-  }
   internals.emitChange('all');
 
   const restoredCounts: Record<string, number> = {
@@ -1164,12 +1358,24 @@ export function createMobileZipBackupService(
     } catch {
       fileCtor = null;
     }
-    if (!fileCtor) {
-      throw new Error('当前环境无法读取指定备份文件');
+    if (fileCtor) {
+      const file = new fileCtor(fileUri);
+      if (typeof file.bytes === 'function') {
+        const content = await file.bytes();
+        return content instanceof Uint8Array ? content : new Uint8Array(content);
+      }
     }
-    const file = new fileCtor(fileUri);
-    const content = await file.bytes();
-    return content instanceof Uint8Array ? content : new Uint8Array(content);
+    if (
+      (fileUri.startsWith('blob:') || fileUri.startsWith('data:'))
+      && typeof globalThis.fetch === 'function'
+    ) {
+      const res = await globalThis.fetch(fileUri);
+      if (!res.ok) {
+        throw new Error(`读取备份文件失败（HTTP ${res.status}）`);
+      }
+      return new Uint8Array(await res.arrayBuffer());
+    }
+    throw new Error('当前环境无法读取指定备份文件');
   };
 
   const exportBackupZip = async (): Promise<MobileZipBackupExportResult> => {

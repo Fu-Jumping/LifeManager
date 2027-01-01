@@ -74,6 +74,8 @@ const readEntityLwwTimestamp = (item: Record<string, unknown>): string | null =>
   pickLatestIso(
     item.updatedAt,
     item.deletedAt,
+    item.undoneAt,
+    item.clearedAt,
     item.executedAt,
     item.generatedAt,
     item.lastUsedAt,
@@ -82,80 +84,112 @@ const readEntityLwwTimestamp = (item: Record<string, unknown>): string | null =>
 
 const cloneRecord = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+const sanitizeWaterRecord = (raw: Record<string, unknown>): DailyWater => {
+  const cloned = cloneRecord(raw);
+  if (cloned.intakes !== undefined) {
+    if (Array.isArray(cloned.intakes)) {
+      cloned.intakes = cloned.intakes.filter((item) => isPlainObject(item));
+    } else {
+      delete cloned.intakes;
+    }
+  }
+  return cloned as unknown as DailyWater;
+};
+
 /**
  * 仅提取可跨设备同步的 `UserSettings` 安全字段，绝不包含任何 `DeviceSettings`。
  */
 export const extractSafeUserSettings = (
   settings: AppSettings | LanSyncSettingsPayload | undefined | null,
 ): LanSyncSettingsPayload | undefined => {
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return undefined;
-  const general = settings.general;
-  const focus = settings.focus;
-  const notifications = settings.notifications;
-  const dailySummary = settings.dailySummary;
-  const iface = settings.interface;
-  const ai = settings.ai;
+  if (!isPlainObject(settings)) return undefined;
+  const rawRecord = settings as unknown as Record<string, unknown>;
+  const general = isPlainObject(rawRecord.general) ? rawRecord.general : undefined;
+  const companion = isPlainObject(rawRecord.companion) ? rawRecord.companion : undefined;
+  const schedule = isPlainObject(rawRecord.schedule) ? rawRecord.schedule : undefined;
+  const focus = isPlainObject(rawRecord.focus) ? rawRecord.focus : undefined;
+  const notifications = isPlainObject(rawRecord.notifications) ? rawRecord.notifications : undefined;
+  const diet = isPlainObject(rawRecord.diet) ? rawRecord.diet : undefined;
+  const dailySummary = isPlainObject(rawRecord.dailySummary) ? rawRecord.dailySummary : undefined;
+  const iface = isPlainObject(rawRecord.interface) ? rawRecord.interface : undefined;
+  const ai = isPlainObject(rawRecord.ai) ? rawRecord.ai : undefined;
 
   const out: LanSyncSettingsPayload = {};
 
   if (general) {
     out.general = {
-      ...(general.username !== undefined ? { username: general.username } : {}),
-      ...(general.avatar !== undefined ? { avatar: general.avatar } : {}),
-      ...(general.theme !== undefined ? { theme: general.theme } : {}),
-      ...(general.signature !== undefined ? { signature: general.signature } : {}),
-      ...(general.greetings !== undefined ? { greetings: cloneRecord(general.greetings) } : {}),
+      ...(general.username !== undefined ? { username: general.username as AppSettings['general']['username'] } : {}),
+      ...(general.avatar !== undefined ? { avatar: general.avatar as AppSettings['general']['avatar'] } : {}),
+      ...(general.theme !== undefined ? { theme: general.theme as AppSettings['general']['theme'] } : {}),
+      ...(general.signature !== undefined ? { signature: general.signature as AppSettings['general']['signature'] } : {}),
+      ...(isPlainObject(general.greetings)
+        ? { greetings: cloneRecord(general.greetings) as AppSettings['general']['greetings'] }
+        : {}),
     };
   }
-  if (settings.companion) {
-    out.companion = cloneRecord(settings.companion);
+  if (companion) {
+    out.companion = cloneRecord(companion) as Partial<AppSettings['companion']>;
   }
-  if (settings.schedule) {
-    out.schedule = cloneRecord(settings.schedule);
+  if (schedule) {
+    out.schedule = cloneRecord(schedule) as Partial<AppSettings['schedule']>;
   }
   if (focus) {
     out.focus = {
-      ...(focus.defaultDuration !== undefined ? { defaultDuration: focus.defaultDuration } : {}),
-      ...(focus.allowManualEntry !== undefined ? { allowManualEntry: focus.allowManualEntry } : {}),
-      ...(focus.pomodoro !== undefined ? { pomodoro: cloneRecord(focus.pomodoro) } : {}),
-      ...(focus.display !== undefined ? { display: cloneRecord(focus.display) } : {}),
+      ...(focus.defaultDuration !== undefined
+        ? { defaultDuration: focus.defaultDuration as AppSettings['focus']['defaultDuration'] }
+        : {}),
+      ...(focus.allowManualEntry !== undefined
+        ? { allowManualEntry: focus.allowManualEntry as AppSettings['focus']['allowManualEntry'] }
+        : {}),
+      ...(isPlainObject(focus.pomodoro)
+        ? { pomodoro: cloneRecord(focus.pomodoro) as Partial<AppSettings['focus']['pomodoro']> }
+        : {}),
+      ...(isPlainObject(focus.display)
+        ? { display: cloneRecord(focus.display) as Partial<AppSettings['focus']['display']> }
+        : {}),
     };
   }
   if (notifications) {
     out.notifications = {
-      ...(notifications.dailySummary !== undefined
-        ? { dailySummary: cloneRecord(notifications.dailySummary) }
+      ...(isPlainObject(notifications.dailySummary)
+        ? { dailySummary: cloneRecord(notifications.dailySummary) as Partial<AppSettings['notifications']['dailySummary']> }
         : {}),
-      ...(notifications.focusReminder !== undefined
-        ? { focusReminder: cloneRecord(notifications.focusReminder) }
+      ...(isPlainObject(notifications.focusReminder)
+        ? { focusReminder: cloneRecord(notifications.focusReminder) as Partial<AppSettings['notifications']['focusReminder']> }
         : {}),
     };
   }
-  if (settings.diet) {
-    out.diet = cloneRecord(settings.diet);
+  if (diet) {
+    out.diet = cloneRecord(diet) as Partial<AppSettings['diet']>;
   }
   if (dailySummary) {
     out.dailySummary = {
-      ...(dailySummary.sections !== undefined
-        ? { sections: cloneRecord(dailySummary.sections) }
+      ...(isPlainObject(dailySummary.sections)
+        ? { sections: cloneRecord(dailySummary.sections) as Partial<AppSettings['dailySummary']['sections']> }
         : {}),
-      ...(dailySummary.journalTemplates !== undefined
-        ? { journalTemplates: cloneRecord(dailySummary.journalTemplates) }
+      ...(isPlainObject(dailySummary.journalTemplates)
+        ? { journalTemplates: cloneRecord(dailySummary.journalTemplates) as Partial<AppSettings['dailySummary']['journalTemplates']> }
         : {}),
     };
   }
   if (iface && (iface.themeAccent !== undefined || iface.colorModePref !== undefined)) {
     out.interface = {
-      ...(iface.themeAccent !== undefined ? { themeAccent: iface.themeAccent } : {}),
-      ...(iface.colorModePref !== undefined ? { colorModePref: iface.colorModePref } : {}),
+      ...(iface.themeAccent !== undefined
+        ? { themeAccent: iface.themeAccent as AppSettings['interface']['themeAccent'] }
+        : {}),
+      ...(iface.colorModePref !== undefined
+        ? { colorModePref: iface.colorModePref as AppSettings['interface']['colorModePref'] }
+        : {}),
     };
   }
   if (ai && (ai.allowWellnessWrites !== undefined || ai.replyLength !== undefined)) {
     out.ai = {
       ...(ai.allowWellnessWrites !== undefined
-        ? { allowWellnessWrites: ai.allowWellnessWrites }
+        ? { allowWellnessWrites: ai.allowWellnessWrites as AppSettings['ai']['allowWellnessWrites'] }
         : {}),
-      ...(ai.replyLength !== undefined ? { replyLength: ai.replyLength } : {}),
+      ...(ai.replyLength !== undefined
+        ? { replyLength: ai.replyLength as AppSettings['ai']['replyLength'] }
+        : {}),
     };
   }
 
@@ -177,26 +211,26 @@ export const mergeArrayCollectionLww = (
 
     for (const raw of localItems) {
       if (!isPlainObject(raw)) continue;
-      const rec = raw as unknown as DailyWater;
+      const rec = sanitizeWaterRecord(raw);
       if (!rec.date || typeof rec.date !== 'string') continue;
       const key = rec.date.trim();
       if (!key) continue;
       const existing = byDate.get(key);
       byDate.set(
         key,
-        existing ? mergeWaterRecords(existing, rec, defaultWaterGoal) : cloneRecord(rec),
+        existing ? mergeWaterRecords(existing, rec, defaultWaterGoal) : rec,
       );
     }
 
     for (const raw of remoteItems) {
       if (!isPlainObject(raw)) continue;
-      const rec = raw as unknown as DailyWater;
+      const rec = sanitizeWaterRecord(raw);
       if (!rec.date || typeof rec.date !== 'string') continue;
       const key = rec.date.trim();
       if (!key) continue;
       const existing = byDate.get(key);
       if (!existing) {
-        byDate.set(key, cloneRecord(rec));
+        byDate.set(key, rec);
         appliedFromRemote += 1;
       } else {
         const merged = mergeWaterRecords(existing, rec, defaultWaterGoal);
@@ -701,7 +735,8 @@ export const mergeAiV2Payloads = (
     }
     const rTs = pickLatestIso(rp.resolvedAt, rp.createdAt);
     const lTs = pickLatestIso(existing.resolvedAt, existing.createdAt);
-    if (compareIsoTimestamps(rTs, lTs) > 0) {
+    const cmp = compareIsoTimestamps(rTs, lTs);
+    if (cmp > 0 || (cmp === 0 && existing.status === 'pending' && rp.status !== 'pending')) {
       proposalMap.set(rp.id, cloneRecord(rp));
       appliedFromRemote += 1;
     }

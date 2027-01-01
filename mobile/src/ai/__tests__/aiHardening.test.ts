@@ -1435,18 +1435,32 @@ describe('AI hardening regressions', () => {
       now: () => lateNightIso,
     });
 
-    // Demo turn sanitizes invalid activeDate and persists activeDate & incognito in stateJson
+    // Demo turn sanitizes invalid activeDate and persists activeDate & incognito flag in stateJson
     const demoTurn = await runtime.runTurn({
       sessionId: 'r2-a09-s',
       input: '创建任务待确认',
       activeDate: 'invalid-date',
-      incognito: true,
+      incognito: false,
       demoMode: true,
     });
     const pendingRow = await internals.aiMemory.getPendingRun(demoTurn.runId);
     const parsedState = JSON.parse(pendingRow!.stateJson) as { activeDate: string; incognito: boolean };
     expect(parsedState.activeDate).toBe('2026-12-31');
-    expect(parsedState.incognito).toBe(true);
+    expect(parsedState.incognito).toBe(false);
+
+    // R4-A01: incognito demo pending runs stay strictly in memory (never written to SQLite)
+    const incogDemoTurn = await runtime.runTurn({
+      sessionId: 'r2-a09-incog',
+      input: '无痕待确认任务',
+      activeDate: 'invalid-date',
+      incognito: true,
+      demoMode: true,
+    });
+    expect(await internals.aiMemory.getPendingRun(incogDemoTurn.runId)).toBeNull();
+    expect(await runtime.listPendingRuns()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ runId: demoTurn.runId })]),
+    );
+    expect((await runtime.listPendingRuns()).some((r) => r.runId === incogDemoTurn.runId)).toBe(false);
 
     // R2-A08 empty selectedActions returns no_actions_selected without transitioning
     const emptySel = await runtime.resumePending({

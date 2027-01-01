@@ -11,6 +11,7 @@ import {
   isNotDeletedRecord,
   isPlainRecord,
   isValidIsoDate,
+  validateSafeNoteRelativePath,
   type MobileRegisteredTool,
 } from './toolTypes';
 
@@ -437,14 +438,27 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'read',
     readOnly: true,
+    validateArgs: (args) => {
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return { ok: false, error: check.error };
+      return { ok: true, normalized: { ...args, relativePath: check.normalizedPath } };
+    },
     execute: async (args, ctx) => {
-      const path = typeof args.relativePath === 'string' ? args.relativePath : '';
-      const doc = await ctx.internals.notesFs.readNote(path);
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) {
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: check.error,
+          recoverable: true,
+        };
+      }
+      const doc = await ctx.internals.notesFs.readNote(check.normalizedPath);
       if (!doc) {
         return {
           kind: 'blocked',
           code: 'not_found',
-          message: `未找到笔记「${path}」。`,
+          message: `未找到笔记「${check.normalizedPath}」。`,
           recoverable: true,
         };
       }
@@ -471,11 +485,16 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     riskTier: 'read',
     readOnly: true,
     execute: async (args, ctx) => {
+      const limit =
+        typeof args.limit === 'number' && Number.isFinite(args.limit)
+          ? Math.max(1, Math.min(100, Math.floor(args.limit)))
+          : 20;
       const rawItems = await ctx.internals.aiMemory.listMemoryItems({
         query: typeof args.query === 'string' ? args.query : undefined,
         includeArchived: args.includeArchived === true,
         includeExcluded: false,
-        limit: typeof args.limit === 'number' ? args.limit : 20,
+        onlyStandardPrivacy: true,
+        limit,
       });
       const items = rawItems.filter(
         (m) =>
@@ -601,6 +620,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         includeArchived: false,
         includeInvalidated: false,
         includeExcluded: false,
+        onlyStandardPrivacy: true,
         limit: 100,
       });
       const memories = rawMemories.filter(
@@ -842,14 +862,30 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'read',
     readOnly: true,
+    validateArgs: (args) => {
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) return { ok: false, error: check.error };
+      return { ok: true, normalized: { ...args, relativePath: check.normalizedPath } };
+    },
     execute: async (args, ctx) => {
-      const path = typeof args.relativePath === 'string' ? args.relativePath : '';
+      const check = validateSafeNoteRelativePath(args.relativePath);
+      if (!check.ok) {
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: check.error,
+          recoverable: true,
+        };
+      }
       const allMeta = await ctx.internals.notesFs.readMeta();
-      const meta = allMeta[path] ?? { tags: [], starred: false };
+      const rawMeta = Object.prototype.hasOwnProperty.call(allMeta, check.normalizedPath)
+        ? allMeta[check.normalizedPath]
+        : undefined;
+      const meta = rawMeta ?? { tags: [], starred: false };
       return {
         kind: 'ok',
-        data: { relativePath: path, meta },
-        summary: `已读取笔记「${path}」的元信息。`,
+        data: { relativePath: check.normalizedPath, meta },
+        summary: `已读取笔记「${check.normalizedPath}」的元信息。`,
       };
     },
   },
@@ -929,12 +965,18 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         ? Math.floor(args.limit)
         : 30;
       const limit = Math.max(1, Math.min(500, rawLimit));
-      const fetchLimit = Math.min(500, limit * 4);
-      const [rawLogs, profileFields, memoryItems] = await Promise.all([
+      const targetTableFilter = typeof args.targetTable === 'string' && args.targetTable.trim()
+        ? args.targetTable.trim()
+        : undefined;
+      const targetIdFilter = typeof args.targetId === 'string' && args.targetId.trim()
+        ? args.targetId.trim()
+        : undefined;
+      const AUDIT_SCAN_LIMIT = 5000;
+      const [candidateLogs, profileFields, allMemories, liveMemories] = await Promise.all([
         ctx.internals.aiMemory.listAuditLogs(
-          typeof args.targetTable === 'string' ? args.targetTable : undefined,
-          typeof args.targetId === 'string' ? args.targetId : undefined,
-          fetchLimit,
+          targetTableFilter,
+          targetIdFilter,
+          AUDIT_SCAN_LIMIT,
         ),
         ctx.internals.aiMemory.listProfileFields(),
         ctx.internals.aiMemory.listMemoryItems({
@@ -942,7 +984,12 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           includeInvalidated: true,
           includeDeleted: true,
           includeExcluded: true,
-          limit: 1000,
+        }),
+        ctx.internals.aiMemory.listMemoryItems({
+          includeArchived: true,
+          includeInvalidated: true,
+          includeDeleted: false,
+          includeExcluded: true,
         }),
       ]);
       const redactedTargetKeys = new Set<string>();
@@ -951,24 +998,46 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           redactedTargetKeys.add(`user_profile_fields:${field.fieldKey}`);
         }
       }
-      for (const item of memoryItems) {
-        if (item.privacyLevel !== 'standard') {
+      const liveMemoryIds = new Set(liveMemories.map((item) => item.id));
+      for (const item of allMemories) {
+        if (item.privacyLevel !== 'standard' || !liveMemoryIds.has(item.id)) {
           redactedTargetKeys.add(`memory_items:${item.id}`);
         }
       }
-      for (const row of rawLogs) {
+      const isTaintedAuditRow = (row: (typeof candidateLogs)[number]): boolean =>
+        row.action === 'soft_forget'
+        || row.action === 'hard_forget'
+        || row.action === 'hard_delete'
+        || jsonMentionsRestrictedPrivacy(row.beforeJson)
+        || jsonMentionsRestrictedPrivacy(row.afterJson)
+        || auditRowContainsSensitiveCredential(row);
+
+      const distinctTargets = new Map<string, { targetTable: string; targetId: string }>();
+      for (const row of candidateLogs) {
         const key = `${row.targetTable}:${row.targetId}`;
-        if (
-          row.action === 'hard_forget'
-          || row.action === 'hard_delete'
-          || jsonMentionsRestrictedPrivacy(row.beforeJson)
-          || jsonMentionsRestrictedPrivacy(row.afterJson)
-          || auditRowContainsSensitiveCredential(row)
-        ) {
+        if (isTaintedAuditRow(row)) {
+          redactedTargetKeys.add(key);
+          distinctTargets.delete(key);
+          continue;
+        }
+        if (!redactedTargetKeys.has(key) && !distinctTargets.has(key)) {
+          distinctTargets.set(key, { targetTable: row.targetTable, targetId: row.targetId });
+        }
+      }
+
+      for (const [key, target] of distinctTargets) {
+        if (redactedTargetKeys.has(key)) continue;
+        const targetHistory = await ctx.internals.aiMemory.listAuditLogs(
+          target.targetTable,
+          target.targetId,
+          AUDIT_SCAN_LIMIT,
+        );
+        if (targetHistory.some(isTaintedAuditRow)) {
           redactedTargetKeys.add(key);
         }
       }
-      const logs = rawLogs
+
+      const logs = candidateLogs
         .filter(
           (row) =>
             !redactedTargetKeys.has(`${row.targetTable}:${row.targetId}`)

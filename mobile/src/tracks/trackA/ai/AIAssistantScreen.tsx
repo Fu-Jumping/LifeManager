@@ -218,6 +218,7 @@ export const AIAssistantScreen: React.FC = () => {
 
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const dbEpochRef = useRef(0);
   const activeSessionIdRef = useRef('demo-session-1');
   const undoingTokensRef = useRef<Set<string>>(new Set());
   const runningRef = useRef(false);
@@ -298,6 +299,13 @@ export const AIAssistantScreen: React.FC = () => {
     void loadAuxState(activeSessionId);
     const unsubDb = adapter.db.subscribe((event) => {
       if (event.collection === 'all') {
+        dbEpochRef.current += 1;
+        runningRef.current = false;
+        setRunning(false);
+        setRunningSessionId(null);
+        setStreamText('');
+        submittingRunRef.current = false;
+        setSubmittingRunId(null);
         setLocalFallbackMessages([]);
         setCrisisReply(null);
         setUndoStates({});
@@ -345,8 +353,15 @@ export const AIAssistantScreen: React.FC = () => {
   const recordRunResult = useCallback(
     async (
       result: AgentRunResult,
-      options?: { isResumed?: boolean; incognito?: boolean },
+      options?: { isResumed?: boolean; incognito?: boolean; expectedEpoch?: number },
     ) => {
+      const isStale = () =>
+        options?.expectedEpoch !== undefined && options.expectedEpoch !== dbEpochRef.current;
+
+      if (isStale()) {
+        return;
+      }
+
       if (isMountedRef.current) {
         if (result.emotionLevel === 'crisis') {
           setCrisisReply({ sessionId: result.sessionId, text: result.replyText });
@@ -374,7 +389,7 @@ export const AIAssistantScreen: React.FC = () => {
         await adapter.db.upsertEntity('aiChatMessages', assistantMsg);
       }
 
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || isStale()) {
         return;
       }
 
@@ -400,7 +415,8 @@ export const AIAssistantScreen: React.FC = () => {
     }
 
     const incognito = false;
-    const targetSessionId = activeSessionId;
+    const epoch = dbEpochRef.current;
+    let targetSessionId = activeSessionId;
     runningRef.current = true;
     setRunning(true);
     setRunningSessionId(targetSessionId);
@@ -409,23 +425,47 @@ export const AIAssistantScreen: React.FC = () => {
 
     try {
       const latestSecret = await adapter.secrets.getApiKeyStatus();
+      if (epoch !== dbEpochRef.current) {
+        return;
+      }
       if (isMountedRef.current) {
         setSecretStatus(latestSecret);
       }
       const useDemoMode = forceDemo || !latestSecret.hasKey || getDemoModeOverride();
 
       if (adapter.mode !== 'mock') {
-        if (!incognito && !sessions.some((s) => s.id === targetSessionId)) {
-          const nowIso = new Date().toISOString();
-          await adapter.db.upsertEntity('aiChatSessions', {
-            id: targetSessionId,
-            title: '今日对话',
-            source: 'ai-assistant',
-            activeDate: adapter.anchorDate,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            archivedAt: null,
-          });
+        if (!incognito) {
+          const snap = await adapter.db.getSnapshot();
+          if (epoch !== dbEpochRef.current) {
+            return;
+          }
+          const persistedActiveSessions = (snap.aiChatSessions ?? []).filter(
+            (s) => !s.archivedAt,
+          );
+          if (!persistedActiveSessions.some((s) => s.id === targetSessionId)) {
+            if (persistedActiveSessions.length > 0) {
+              targetSessionId = persistedActiveSessions[0].id;
+              activeSessionIdRef.current = targetSessionId;
+              if (isMountedRef.current) {
+                setActiveSessionId(targetSessionId);
+                setRunningSessionId(targetSessionId);
+              }
+            } else {
+              const nowIso = new Date().toISOString();
+              await adapter.db.upsertEntity('aiChatSessions', {
+                id: targetSessionId,
+                title: '今日对话',
+                source: 'ai-assistant',
+                activeDate: adapter.anchorDate,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                archivedAt: null,
+              });
+              if (epoch !== dbEpochRef.current) {
+                return;
+              }
+            }
+          }
         }
         const userMsg: AIChatMessage = {
           id: `msg-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -439,8 +479,11 @@ export const AIAssistantScreen: React.FC = () => {
         };
         if (!incognito) {
           await adapter.db.upsertEntity('aiChatMessages', userMsg);
+          if (epoch !== dbEpochRef.current) {
+            return;
+          }
         }
-        if (isMountedRef.current) {
+        if (isMountedRef.current && epoch === dbEpochRef.current) {
           setLocalFallbackMessages((prev) => mergeUniqueMessages(prev, [userMsg]));
         }
       }
@@ -455,7 +498,11 @@ export const AIAssistantScreen: React.FC = () => {
           incognito,
         },
         (event) => {
-          if (!isMountedRef.current || activeSessionIdRef.current !== targetSessionId) {
+          if (
+            !isMountedRef.current ||
+            epoch !== dbEpochRef.current ||
+            activeSessionIdRef.current !== targetSessionId
+          ) {
             return;
           }
           if (event.kind === 'text-delta') {
@@ -467,21 +514,29 @@ export const AIAssistantScreen: React.FC = () => {
           }
         },
       );
-      await recordRunResult(result, { incognito });
+      if (epoch !== dbEpochRef.current) {
+        return;
+      }
+      await recordRunResult(result, { incognito, expectedEpoch: epoch });
+      if (epoch !== dbEpochRef.current) {
+        return;
+      }
       if (isMountedRef.current && result.ok && fromComposer) {
         setComposerText((prev) => (prev === prompt ? '' : prev));
       }
       await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setStatusNotice({ tone: 'warn', text: '助手回复失败，请检查网络或密钥设置后重试' });
       }
     } finally {
-      runningRef.current = false;
-      if (isMountedRef.current) {
-        setRunning(false);
-        setRunningSessionId(null);
-        setStreamText('');
+      if (epoch === dbEpochRef.current) {
+        runningRef.current = false;
+        if (isMountedRef.current) {
+          setRunning(false);
+          setRunningSessionId(null);
+          setStreamText('');
+        }
       }
     }
   };
@@ -522,13 +577,20 @@ export const AIAssistantScreen: React.FC = () => {
     if (submittingRunRef.current) {
       return;
     }
+    const epoch = dbEpochRef.current;
     submittingRunRef.current = true;
     setSubmittingRunId(input.runId);
     setStatusNotice(null);
     try {
       const result = await adapter.ai.resumePending(input);
+      if (epoch !== dbEpochRef.current) {
+        return;
+      }
       if (result.ok && Boolean(result.sessionId)) {
-        await recordRunResult(result, { isResumed: true });
+        await recordRunResult(result, { isResumed: true, expectedEpoch: epoch });
+      }
+      if (epoch !== dbEpochRef.current) {
+        return;
       }
       if (isMountedRef.current && !result.ok) {
         setStatusNotice({ tone: 'warn', text: result.replyText });
@@ -537,13 +599,15 @@ export const AIAssistantScreen: React.FC = () => {
       }
       await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setStatusNotice({ tone: 'warn', text: '执行确认操作失败，请稍后重试' });
       }
     } finally {
-      submittingRunRef.current = false;
-      if (isMountedRef.current) {
-        setSubmittingRunId(null);
+      if (epoch === dbEpochRef.current) {
+        submittingRunRef.current = false;
+        if (isMountedRef.current) {
+          setSubmittingRunId(null);
+        }
       }
     }
   };
@@ -552,22 +616,28 @@ export const AIAssistantScreen: React.FC = () => {
     if (submittingRunRef.current) {
       return;
     }
+    const epoch = dbEpochRef.current;
     submittingRunRef.current = true;
     setSubmittingRunId(runId);
     try {
       const res = await adapter.ai.rejectPending(runId, reason);
+      if (epoch !== dbEpochRef.current) {
+        return;
+      }
       if (isMountedRef.current) {
         setStatusNotice({ tone: res.ok ? 'info' : 'warn', text: res.message });
       }
       await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setStatusNotice({ tone: 'warn', text: '取消待确认操作失败，请稍后重试' });
       }
     } finally {
-      submittingRunRef.current = false;
-      if (isMountedRef.current) {
-        setSubmittingRunId(null);
+      if (epoch === dbEpochRef.current) {
+        submittingRunRef.current = false;
+        if (isMountedRef.current) {
+          setSubmittingRunId(null);
+        }
       }
     }
   };
@@ -576,11 +646,12 @@ export const AIAssistantScreen: React.FC = () => {
     if (!undoToken || undoingTokensRef.current.has(undoToken) || undoStates[undoToken]?.done) {
       return;
     }
+    const epoch = dbEpochRef.current;
     undoingTokensRef.current.add(undoToken);
     setUndoingTokens((prev) => ({ ...prev, [undoToken]: true }));
     try {
       const res = await adapter.ai.undoAction(undoToken, force);
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.conflict) {
@@ -610,20 +681,22 @@ export const AIAssistantScreen: React.FC = () => {
       });
       await refresh();
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setStatusNotice({ tone: 'warn', text: '撤回操作失败，请稍后重试' });
       }
     } finally {
-      undoingTokensRef.current.delete(undoToken);
-      if (isMountedRef.current) {
-        setUndoingTokens((prev) => {
-          if (!prev[undoToken]) {
-            return prev;
-          }
-          const next = { ...prev };
-          delete next[undoToken];
-          return next;
-        });
+      if (epoch === dbEpochRef.current) {
+        undoingTokensRef.current.delete(undoToken);
+        if (isMountedRef.current) {
+          setUndoingTokens((prev) => {
+            if (!prev[undoToken]) {
+              return prev;
+            }
+            const next = { ...prev };
+            delete next[undoToken];
+            return next;
+          });
+        }
       }
     }
   };

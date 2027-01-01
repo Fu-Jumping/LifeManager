@@ -160,6 +160,7 @@ describe('mobile build configuration (app.json & eas.json)', () => {
     expect(pluginConfigs.get('expo-audio')).toEqual({
       microphonePermission: false,
       recordAudioAndroid: false,
+      enableBackgroundPlayback: false,
     });
     expect(pluginConfigs.get('expo-image-picker')?.microphonePermission).toBe(false);
     expect(pluginConfigs.get('expo-splash-screen')).toEqual({

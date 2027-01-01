@@ -20,6 +20,7 @@ import type {
   ProfileFieldUpsertRequest,
   UserProfileFieldView,
 } from '@/shared/desktopCore';
+import type { AgentPendingRunRecord } from '@/storage/aiMemoryRepository';
 import { normalizeNotePosixPath } from '@/storage/notesFilesystem';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import {
@@ -88,9 +89,27 @@ const INCOGNITO_BLOCKED_MEMORY_TOOLS: ReadonlySet<string> = new Set([
   'memory.forget',
   'memory.consolidate',
   'memory.audit_list',
+  'memory.search',
+  'profile.get',
+  'memory.list_commitments',
   'profile.propose_update',
   'chat.search_history',
 ]);
+
+const isIncognitoSessionId = (sessionId: string): boolean =>
+  sessionId.trim().toLowerCase().startsWith('incognito:');
+
+const isIncognitoPendingRecord = (record: Pick<AgentPendingRunRecord, 'sessionId' | 'stateJson'>): boolean => {
+  if (isIncognitoSessionId(record.sessionId)) {
+    return true;
+  }
+  try {
+    const parsed: unknown = JSON.parse(record.stateJson);
+    return isPlainRecord(parsed) && parsed.incognito === true;
+  } catch {
+    return false;
+  }
+};
 
 const resolveTargetCount = (args: Record<string, unknown>): number | undefined => {
   if (Array.isArray(args.records)) return args.records.length;
@@ -179,7 +198,10 @@ const buildExpectedVersionRefsForTool = (
   if (toolName === 'dietFavorite.soft_delete' && typeof args.favoriteId === 'string' && args.favoriteId.trim()) {
     return [{ collection: 'dietFavorites', entityId: args.favoriteId.trim() }];
   }
-  if (toolName === 'water.softDeleteIntake') {
+  if (toolName === 'dietFavorite.upsert' && typeof args.id === 'string' && args.id.trim()) {
+    return [{ collection: 'dietFavorites', entityId: args.id.trim() }];
+  }
+  if (toolName === 'water.softDeleteIntake' || toolName === 'water.restore_intake') {
     const date = typeof args.date === 'string' && args.date.trim() ? args.date.trim() : logicalToday;
     const entityId = typeof args.intakeId === 'string' && args.intakeId.trim() ? args.intakeId.trim() : date;
     return [{ collection: 'waterRecords', entityId, date }];
@@ -219,6 +241,9 @@ const buildExpectedVersionRefsForTool = (
     return [{ collection: 'semesters', entityId: args.id.trim() }];
   }
   if (toolName === 'course.softDelete' && typeof args.courseId === 'string' && args.courseId.trim()) {
+    return [{ collection: 'courses', entityId: args.courseId.trim() }];
+  }
+  if (toolName === 'course.setException' && typeof args.courseId === 'string' && args.courseId.trim()) {
     return [{ collection: 'courses', entityId: args.courseId.trim() }];
   }
   if (toolName === 'course.upsert' && typeof args.id === 'string' && args.id.trim()) {
@@ -380,7 +405,46 @@ export function createMobileAgentRuntime(
   const notesTrash = new Map<string, NotesTrashEntry>();
   const undoEngine = createUndoEngine(internals, makeNowIso, notesTrash);
   const chatHistory: MobileChatHistoryRecord[] = [];
+  const incognitoPendingRuns = new Map<string, AgentPendingRunRecord>();
+  const incognitoCommittedIdempotency = new Map<
+    string,
+    { runId: string; toolCallId: string; committedAt: string }
+  >();
   const resumingRunIds = new Set<string>();
+
+  const savePendingRunRecord = async (
+    isIncognito: boolean,
+    params: {
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+      stateJson: Record<string, unknown>;
+      expectedVersions: AgentExpectedVersion[];
+      idempotencyKey: string;
+      status: 'awaiting_approval';
+      expiresAt: string;
+      createdAt: string;
+      updatedAt: string;
+    },
+  ): Promise<void> => {
+    if (isIncognito) {
+      incognitoPendingRuns.set(params.runId, {
+        runId: params.runId,
+        sessionId: params.sessionId,
+        assistantMessageId: params.assistantMessageId,
+        stateJson: JSON.stringify(params.stateJson),
+        expectedVersions: [...params.expectedVersions],
+        idempotencyKey: params.idempotencyKey,
+        status: params.status,
+        expiresAt: params.expiresAt,
+        createdAt: params.createdAt,
+        updatedAt: params.updatedAt,
+      });
+      return;
+    }
+    await internals.aiMemory.savePendingRun(params);
+    internals.emitChange('memory', params.runId);
+  };
   const liveFocus: MobileLiveFocusSnapshot = {
     status: 'idle',
     mode: 'pomodoro',
@@ -511,6 +575,7 @@ export function createMobileAgentRuntime(
     assistantMessageId: string,
     perception: ReturnType<typeof analyzeTier0Perception>,
     settings: AppSettings,
+    isIncognito: boolean,
     onStream?: (event: AIChatStreamEvent) => void,
   ): Promise<AgentRunResult> => {
     const nowIso = makeNowIso();
@@ -554,7 +619,7 @@ export function createMobileAgentRuntime(
         });
         emitEvent(onStream, runId, 'text-delta', blockedMsg, 0);
         emitEvent(onStream, runId, 'done', '', 0);
-        if (!input.incognito) {
+        if (!isIncognito) {
           chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
           chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: blockedMsg, createdAt: nowIso });
         }
@@ -590,7 +655,7 @@ export function createMobileAgentRuntime(
       const replyText = `【免密钥演示沙盒】${summary} 你也可以点击下方按钮查看完整精力预算与深度专注建议。`;
       emitEvent(onStream, runId, 'text-delta', replyText, 0);
       emitEvent(onStream, runId, 'done', '', 0);
-      if (!input.incognito) {
+      if (!isIncognito) {
         chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
         chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: replyText, createdAt: nowIso });
       }
@@ -628,7 +693,7 @@ export function createMobileAgentRuntime(
         });
         emitEvent(onStream, runId, 'text-delta', blockedMsg, 0);
         emitEvent(onStream, runId, 'done', '', 0);
-        if (!input.incognito) {
+        if (!isIncognito) {
           chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
           chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: blockedMsg, createdAt: nowIso });
         }
@@ -668,7 +733,7 @@ export function createMobileAgentRuntime(
       const replyText = `【免密钥演示沙盒】${summary}`;
       emitEvent(onStream, runId, 'text-delta', replyText, 0);
       emitEvent(onStream, runId, 'done', '', 0);
-      if (!input.incognito) {
+      if (!isIncognito) {
         chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
         chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: replyText, createdAt: nowIso });
       }
@@ -708,7 +773,7 @@ export function createMobileAgentRuntime(
         });
         emitEvent(onStream, runId, 'text-delta', blockedMsg, 0);
         emitEvent(onStream, runId, 'done', '', 0);
-        if (!input.incognito) {
+        if (!isIncognito) {
           chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
           chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: blockedMsg, createdAt: nowIso });
         }
@@ -745,7 +810,7 @@ export function createMobileAgentRuntime(
       const replyText = `【免密钥演示沙盒】${summary} 这属于低风险自动记录，你可以随时点击卡片上的「撤销」一键恢复。`;
       emitEvent(onStream, runId, 'text-delta', replyText, 0);
       emitEvent(onStream, runId, 'done', '', 0);
-      if (!input.incognito) {
+      if (!isIncognito) {
         chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
         chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: replyText, createdAt: nowIso });
       }
@@ -826,11 +891,11 @@ export function createMobileAgentRuntime(
     };
     const expiresAt = addMsToIso(nowIso, PENDING_RUN_TTL_MS);
 
-    await internals.aiMemory.savePendingRun({
+    await savePendingRunRecord(isIncognito, {
       runId,
       sessionId: input.sessionId,
       assistantMessageId,
-      stateJson: { pendingActions: [pendingAction], incognito: input.incognito === true, activeDate },
+      stateJson: { pendingActions: [pendingAction], incognito: isIncognito, activeDate },
       expectedVersions,
       idempotencyKey,
       status: 'awaiting_approval',
@@ -838,7 +903,6 @@ export function createMobileAgentRuntime(
       createdAt: nowIso,
       updatedAt: nowIso,
     });
-    internals.emitChange('memory', runId);
 
     toolTrace.push({
       toolCallId,
@@ -847,7 +911,7 @@ export function createMobileAgentRuntime(
       riskTier: 'tier_b',
       status: 'awaiting_approval',
       argumentSummary: summarizeArgs(draftArgs),
-      resultSummary: '已生成待确认审批卡并持久化至本地数据库',
+      resultSummary: isIncognito ? '已生成仅本次会话可见的待确认审批卡' : '已生成待确认审批卡并持久化至本地数据库',
       durationMs: 3,
     });
 
@@ -861,7 +925,7 @@ export function createMobileAgentRuntime(
     emitEvent(onStream, runId, 'text-delta', replyText, 0);
     emitEvent(onStream, runId, 'done', '', 0);
 
-    if (!input.incognito) {
+    if (!isIncognito) {
       chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
       chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: replyText, createdAt: nowIso });
     }
@@ -896,12 +960,13 @@ export function createMobileAgentRuntime(
       const settings = await internals.collections.getSettings();
       const dayStartHour = settings.schedule?.dayStartHour ?? 0;
       const startOfWeek: 0 | 1 = settings.schedule?.startOfWeek === 0 ? 0 : 1;
+      const isIncognito = input.incognito === true || isIncognitoSessionId(input.sessionId);
       const perception = analyzeTier0Perception(input.input, {
         nowIso,
         dayStartHour,
         startOfWeek,
         replyLength: input.replyLength ?? settings.ai?.replyLength,
-        hasHistory: chatHistory.some((m) => m.sessionId === input.sessionId),
+        hasHistory: isIncognito ? false : chatHistory.some((m) => m.sessionId === input.sessionId),
       });
 
       // Tier 0 危机硬拦截：无条件优先于演示模式与外部大模型，严禁触发任何工具。
@@ -909,7 +974,7 @@ export function createMobileAgentRuntime(
         emitEvent(onStream, runId, 'status', '检测到高风险痛苦情绪，已启用安全陪伴通道', 0);
         emitEvent(onStream, runId, 'text-delta', CRISIS_HARD_STOP_REPLY, 0);
         emitEvent(onStream, runId, 'done', '', 0);
-        if (!input.incognito) {
+        if (!isIncognito) {
           chatHistory.push({ sessionId: input.sessionId, role: 'user', content: input.input, createdAt: nowIso });
           chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: CRISIS_HARD_STOP_REPLY, createdAt: nowIso });
         }
@@ -952,7 +1017,7 @@ export function createMobileAgentRuntime(
       const apiKey = await internals.secretStore.getRawApiKey();
       const useDemoSandbox = input.demoMode === true || !apiKey || !apiKey.trim();
       if (useDemoSandbox) {
-        return runDemoSandboxTurn(input, runId, assistantMessageId, perception, settings, onStream);
+        return runDemoSandboxTurn(input, runId, assistantMessageId, perception, settings, isIncognito, onStream);
       }
 
       const providerPreset = input.providerPreset ?? settings.ai?.providerPreset ?? 'deepseek';
@@ -963,7 +1028,7 @@ export function createMobileAgentRuntime(
         || resolveDefaultModelForPreset(providerPreset);
       const activeDate = isValidIsoDate(input.activeDate) ? input.activeDate : perception.logicalToday;
       const loadedExtraDomains = new Set<string>();
-      const memoryTail = input.incognito
+      const memoryTail = isIncognito
         ? ''
         : await buildMemoryTailContext(internals.aiMemory, input.input, activeDate);
       const explicitSkillHint =
@@ -990,10 +1055,12 @@ export function createMobileAgentRuntime(
 
       const messages: AgentChatMessage[] = [
         { role: 'system', content: SYSTEM_PROMPT },
-        ...chatHistory
-          .filter((m) => m.sessionId === input.sessionId)
-          .slice(-8)
-          .map((m) => ({ role: m.role, content: m.content })),
+        ...(isIncognito
+          ? []
+          : chatHistory
+              .filter((m) => m.sessionId === input.sessionId)
+              .slice(-8)
+              .map((m) => ({ role: m.role, content: m.content }))),
         { role: 'user', content: userTail },
       ];
 
@@ -1175,9 +1242,9 @@ export function createMobileAgentRuntime(
             continue;
           }
 
-          if (input.incognito === true && INCOGNITO_BLOCKED_MEMORY_TOOLS.has(call.name)) {
+          if (isIncognito && INCOGNITO_BLOCKED_MEMORY_TOOLS.has(call.name)) {
             const msg = registered.readOnly
-              ? '当前处于无痕对话模式，已禁止读取记忆审计日志或历史对话。'
+              ? '当前处于无痕对话模式，已禁止读取长期记忆、用户画像、审计日志或历史对话。'
               : '当前处于无痕对话模式，已禁止写入或修改长期记忆及用户画像。';
             toolTrace.push({ toolCallId: call.id, toolName: call.name, step, riskTier, status: 'blocked', argumentSummary: summarizeArgs(rawArgs), errorCode: 'incognito_blocked', errorMessage: msg, durationMs: 1 });
             messages.push({ role: 'tool', toolCallId: call.id, toolName: call.name, content: JSON.stringify({ blocked: true, code: 'incognito_blocked', message: msg }) });
@@ -1300,11 +1367,11 @@ export function createMobileAgentRuntime(
 
         if (pendingActions.length > 0) {
           const expiresAt = addMsToIso(nowIso, PENDING_RUN_TTL_MS);
-          await internals.aiMemory.savePendingRun({
+          await savePendingRunRecord(isIncognito, {
             runId,
             sessionId: input.sessionId,
             assistantMessageId,
-            stateJson: { pendingActions, incognito: input.incognito === true, activeDate },
+            stateJson: { pendingActions, incognito: isIncognito, activeDate },
             expectedVersions: pendingActions.flatMap((a) => a.expectedVersions),
             idempotencyKey: pendingActions[0].idempotencyKey,
             status: 'awaiting_approval',
@@ -1312,7 +1379,6 @@ export function createMobileAgentRuntime(
             createdAt: nowIso,
             updatedAt: nowIso,
           });
-          internals.emitChange('memory', runId);
           finalReply =
             stripInternalToolMarkup(stepResult.text)
             || `已准备好 ${pendingActions.length} 项待确认操作，请在确认卡核对或修改字段后提交。`;
@@ -1353,7 +1419,7 @@ export function createMobileAgentRuntime(
         finalReply = '已完成多步处理。如需继续调整，请告诉我下一步安排。';
         emitEvent(onStream, runId, 'replace-final-reply', finalReply, executedSteps);
       }
-      if (!input.incognito) {
+      if (!isIncognito) {
         chatHistory.push({ sessionId: input.sessionId, role: 'user', content: input.input, createdAt: nowIso });
         chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: finalReply, createdAt: nowIso });
       }
@@ -1406,7 +1472,8 @@ export function createMobileAgentRuntime(
       resumingRunIds.add(input.runId);
       try {
         const nowIso = makeNowIso();
-        const pendingRun = await internals.aiMemory.getPendingRun(input.runId);
+        const inMemoryPending = incognitoPendingRuns.get(input.runId) ?? null;
+        const pendingRun = inMemoryPending ?? await internals.aiMemory.getPendingRun(input.runId);
         if (!pendingRun) {
           return {
             ok: false,
@@ -1445,13 +1512,18 @@ export function createMobileAgentRuntime(
           && Number.isFinite(Date.parse(nowIso))
           && Date.parse(pendingRun.expiresAt) <= Date.parse(nowIso)
         ) {
-          await internals.aiMemory.transitionPendingRunStatus(
-            input.runId,
-            'awaiting_approval',
-            'expired',
-            nowIso,
-          );
-          internals.emitChange('memory', input.runId);
+          if (inMemoryPending) {
+            inMemoryPending.status = 'expired';
+            inMemoryPending.updatedAt = nowIso;
+          } else {
+            await internals.aiMemory.transitionPendingRunStatus(
+              input.runId,
+              'awaiting_approval',
+              'expired',
+              nowIso,
+            );
+            internals.emitChange('memory', input.runId);
+          }
           return {
             ok: false,
             status: 'error',
@@ -1476,12 +1548,10 @@ export function createMobileAgentRuntime(
             return {};
           }
         })();
-        const settings = await internals.collections.getSettings();
-        const isIncognitoRun = parsedState.incognito === true;
-        const resumeActiveDate =
-          typeof parsedState.activeDate === 'string' && isValidIsoDate(parsedState.activeDate)
-            ? parsedState.activeDate
-            : resolveLogicalToday(nowIso, settings.schedule?.dayStartHour);
+        const isIncognitoRun =
+          Boolean(inMemoryPending)
+          || parsedState.incognito === true
+          || isIncognitoSessionId(pendingRun.sessionId);
 
         const actions = parsePendingActionsFromStateJson(pendingRun.stateJson);
         const approvedSet = new Set(input.approvedToolCallIds);
@@ -1509,7 +1579,12 @@ export function createMobileAgentRuntime(
         let committedMutations = false;
         let recoverableFailures = 0;
 
-        // Phase 1: Atomic Pre-Flight validation against a single snapshot before executing any tool.
+        // Phase 1: Atomic Pre-Flight validation (settings, policies, OCC, Tier C, args) before any tool runs.
+        const latestSettings = await internals.collections.getSettings();
+        const resumeActiveDate =
+          typeof parsedState.activeDate === 'string' && isValidIsoDate(parsedState.activeDate)
+            ? parsedState.activeDate
+            : resolveLogicalToday(nowIso, latestSettings.schedule?.dayStartHour);
         const preflightSnapshot = await internals.collections.getSnapshot();
         const readNoteContentHash = async (notePath: string): Promise<string | null> => {
           try {
@@ -1517,6 +1592,43 @@ export function createMobileAgentRuntime(
           } catch {
             return null;
           }
+        };
+        const failPreflightPolicy = (
+          action: AgentPendingActionDraft,
+          code: string,
+          message: string,
+          argsForSummary: Record<string, unknown>,
+        ): AgentRunResult => {
+          toolTrace.push({
+            toolCallId: action.toolCallId,
+            toolName: action.toolName,
+            step: 0,
+            riskTier: 'tier_b',
+            status: 'blocked',
+            argumentSummary: summarizeArgs(argsForSummary),
+            errorCode: code,
+            errorMessage: message,
+            durationMs: 1,
+          });
+          return {
+            ok: false,
+            status: 'error',
+            runId: input.runId,
+            sessionId: pendingRun.sessionId,
+            assistantMessageId: pendingRun.assistantMessageId,
+            route: 'agent_loop',
+            emotionLevel: 'neutral',
+            circadianWindow: 'midday',
+            replyText: message,
+            toolTrace,
+            committedMutations: false,
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+            error: {
+              code,
+              message,
+              retryable: code !== 'incognito_blocked' && code !== 'tool_not_found',
+            },
+          };
         };
         const preparedActions: Array<{
           action: AgentPendingActionDraft;
@@ -1526,7 +1638,9 @@ export function createMobileAgentRuntime(
         }> = [];
 
         for (const action of selectedActions) {
-          const alreadyCommitted = await internals.aiMemory.hasIdempotencyKey(action.idempotencyKey, nowIso);
+          const alreadyCommitted = isIncognitoRun
+            ? incognitoCommittedIdempotency.has(action.idempotencyKey)
+            : await internals.aiMemory.hasIdempotencyKey(action.idempotencyKey, nowIso);
           if (alreadyCommitted) {
             preparedActions.push({
               action,
@@ -1609,8 +1723,8 @@ export function createMobileAgentRuntime(
             toolName: action.toolName,
             args: finalArgs,
             targetCount: resolveTargetCount(finalArgs),
-            allowWellnessWrites: settings.ai?.allowWellnessWrites,
-            autoLowRiskWrites: settings.ai?.autoLowRiskWrites,
+            allowWellnessWrites: latestSettings.ai?.allowWellnessWrites,
+            autoLowRiskWrites: latestSettings.ai?.autoLowRiskWrites,
           });
           if (reRisk === 'tier_c') {
             const msg = '修改后的参数触及永久禁止的高危操作（Tier C），已拦截执行。';
@@ -1643,7 +1757,58 @@ export function createMobileAgentRuntime(
           }
 
           const tool = registry.getTool(action.toolName);
-          if (tool?.validateArgs) {
+          if (isIncognitoRun && INCOGNITO_BLOCKED_MEMORY_TOOLS.has(action.toolName)) {
+            const msg = tool?.readOnly
+              ? '该审批源自无痕对话，已禁止读取长期记忆、用户画像、审计日志或历史对话。'
+              : '该审批源自无痕对话，已禁止写入或修改长期记忆及用户画像。';
+            return failPreflightPolicy(action, 'incognito_blocked', msg, finalArgs);
+          }
+          if (!tool) {
+            return failPreflightPolicy(action, 'tool_not_found', `未找到工具 ${action.toolName}。`, finalArgs);
+          }
+          if (isLocalRecordsReadBlocked(action.toolName, latestSettings)) {
+            return failPreflightPolicy(
+              action,
+              'local_records_read_blocked',
+              '当前已关闭「读取本地记录」权限开关，已拦截本次读取操作。',
+              finalArgs,
+            );
+          }
+          if (isNotesWriteTool(action.toolName) && latestSettings.ai?.notesReadOnly === true) {
+            return failPreflightPolicy(
+              action,
+              'notes_read_only',
+              '当前已开启「笔记只读」模式，已拦截笔记写入。',
+              finalArgs,
+            );
+          }
+          if (isWellnessWriteTool(action.toolName) && latestSettings.ai?.allowWellnessWrites === false) {
+            return failPreflightPolicy(
+              action,
+              'wellness_write_blocked',
+              '当前已关闭「允许 AI 写入健康记录」开关，已拦截健康数据写入。',
+              finalArgs,
+            );
+          }
+          if (action.toolName === 'web.search') {
+            if (latestSettings.ai?.outboundPolicy === 'local-only') {
+              return failPreflightPolicy(
+                action,
+                'outbound_local_only',
+                '当前外发策略为「仅本地」，已拦截联网搜索请求。',
+                finalArgs,
+              );
+            }
+            if (latestSettings.ai?.enableWebSearch === false) {
+              return failPreflightPolicy(
+                action,
+                'web_search_disabled',
+                '当前未开启联网搜索开关，已拦截联网搜索请求。',
+                finalArgs,
+              );
+            }
+          }
+          if (tool.validateArgs) {
             const validation = tool.validateArgs(finalArgs);
             if (!validation.ok) {
               const msg = validation.error ?? '审批参数校验未通过';
@@ -1685,8 +1850,7 @@ export function createMobileAgentRuntime(
           });
         }
 
-        // Phase 2: Execute pre-validated actions with latest policy checks.
-        const latestSettings = await internals.collections.getSettings();
+        // Phase 2: Execute pre-validated actions.
         for (const prepared of preparedActions) {
           const { action, alreadyCommitted, finalArgs, tool } = prepared;
           if (alreadyCommitted) {
@@ -1704,76 +1868,7 @@ export function createMobileAgentRuntime(
             });
             continue;
           }
-
-          if (isIncognitoRun && INCOGNITO_BLOCKED_MEMORY_TOOLS.has(action.toolName)) {
-            const msg = tool?.readOnly
-              ? '该审批源自无痕对话，已禁止读取记忆审计日志或历史对话。'
-              : '该审批源自无痕对话，已禁止写入或修改长期记忆及用户画像。';
-            toolTrace.push({
-              toolCallId: action.toolCallId,
-              toolName: action.toolName,
-              step: 0,
-              riskTier: 'tier_b',
-              status: 'blocked',
-              argumentSummary: summarizeArgs(finalArgs),
-              errorCode: 'incognito_blocked',
-              errorMessage: msg,
-              durationMs: 1,
-            });
-            summaries.push(msg);
-            continue;
-          }
-          if (isLocalRecordsReadBlocked(action.toolName, latestSettings)) {
-            const msg = '当前已关闭「读取本地记录」权限开关，已拦截本次读取操作。';
-            toolTrace.push({
-              toolCallId: action.toolCallId,
-              toolName: action.toolName,
-              step: 0,
-              riskTier: 'tier_b',
-              status: 'blocked',
-              argumentSummary: summarizeArgs(finalArgs),
-              errorCode: 'local_records_read_blocked',
-              errorMessage: msg,
-              durationMs: 1,
-            });
-            summaries.push(msg);
-            continue;
-          }
-          if (isNotesWriteTool(action.toolName) && latestSettings.ai?.notesReadOnly === true) {
-            const msg = '当前已开启「笔记只读」模式，已拦截笔记写入。';
-            toolTrace.push({
-              toolCallId: action.toolCallId,
-              toolName: action.toolName,
-              step: 0,
-              riskTier: 'tier_b',
-              status: 'blocked',
-              argumentSummary: summarizeArgs(finalArgs),
-              errorCode: 'notes_read_only',
-              errorMessage: msg,
-              durationMs: 1,
-            });
-            summaries.push(msg);
-            continue;
-          }
-          if (isWellnessWriteTool(action.toolName) && latestSettings.ai?.allowWellnessWrites === false) {
-            const msg = '当前已关闭「允许 AI 写入健康记录」开关，已拦截健康数据写入。';
-            toolTrace.push({
-              toolCallId: action.toolCallId,
-              toolName: action.toolName,
-              step: 0,
-              riskTier: 'tier_b',
-              status: 'blocked',
-              argumentSummary: summarizeArgs(finalArgs),
-              errorCode: 'wellness_write_blocked',
-              errorMessage: msg,
-              durationMs: 1,
-            });
-            summaries.push(msg);
-            continue;
-          }
-
           if (!tool) {
-            summaries.push(`未找到工具 ${action.toolName}，已跳过。`);
             continue;
           }
 
@@ -1791,12 +1886,20 @@ export function createMobileAgentRuntime(
             if (!tool.readOnly) {
               committedMutations = true;
             }
-            await internals.aiMemory.recordIdempotencyKey({
-              key: action.idempotencyKey,
-              runId: input.runId,
-              toolCallId: action.toolCallId,
-              nowIso,
-            });
+            if (isIncognitoRun) {
+              incognitoCommittedIdempotency.set(action.idempotencyKey, {
+                runId: input.runId,
+                toolCallId: action.toolCallId,
+                committedAt: nowIso,
+              });
+            } else {
+              await internals.aiMemory.recordIdempotencyKey({
+                key: action.idempotencyKey,
+                runId: input.runId,
+                toolCallId: action.toolCallId,
+                nowIso,
+              });
+            }
             const formattedSummary =
               action.toolName === 'web.search'
                 ? formatWebSearchSummary(outcome.summary, outcome.data)
@@ -1856,13 +1959,18 @@ export function createMobileAgentRuntime(
           };
         }
 
-        await internals.aiMemory.transitionPendingRunStatus(
-          input.runId,
-          'awaiting_approval',
-          'resumed',
-          nowIso,
-        );
-        internals.emitChange('memory', input.runId);
+        if (inMemoryPending) {
+          inMemoryPending.status = 'resumed';
+          inMemoryPending.updatedAt = nowIso;
+        } else {
+          await internals.aiMemory.transitionPendingRunStatus(
+            input.runId,
+            'awaiting_approval',
+            'resumed',
+            nowIso,
+          );
+          internals.emitChange('memory', input.runId);
+        }
         const replyText = summaries.length > 0 ? summaries.join('\n') : '未勾选任何待执行项，本次未写入数据。';
         emitEvent(onStream, input.runId, 'text-delta', replyText, 0);
         emitEvent(onStream, input.runId, 'done', '', 0);
@@ -1890,6 +1998,15 @@ export function createMobileAgentRuntime(
         return { ok: false, message: '该审批单正在执行中，无法同时取消。' };
       }
       const nowIso = makeNowIso();
+      const inMemoryPending = incognitoPendingRuns.get(runId);
+      if (inMemoryPending) {
+        if (inMemoryPending.status !== 'awaiting_approval') {
+          return { ok: false, message: '未找到该待审批记录或状态已变更。' };
+        }
+        inMemoryPending.status = 'rejected';
+        inMemoryPending.updatedAt = nowIso;
+        return { ok: true, message: '已取消本次待确认写入，未改动你的本地记录。' };
+      }
       const transition = await internals.aiMemory.transitionPendingRunStatus(
         runId,
         'awaiting_approval',
@@ -1908,19 +2025,48 @@ export function createMobileAgentRuntime(
     },
 
     async listPendingRuns(sessionId) {
-      const records = await internals.aiMemory.listPendingRuns(sessionId, makeNowIso());
-      return records
-        .filter((r) => r.status === 'awaiting_approval')
-        .map<AgentPendingRunSummary>((r) => ({
-          runId: r.runId,
-          sessionId: r.sessionId,
-          assistantMessageId: r.assistantMessageId,
-          status: r.status,
-          pendingActions: parsePendingActionsFromStateJson(r.stateJson),
-          expiresAt: r.expiresAt,
-          createdAt: r.createdAt,
-          updatedAt: r.updatedAt,
-        }));
+      const nowIso = makeNowIso();
+      const nowMs = Date.parse(nowIso);
+      const explicitIncognitoSession =
+        typeof sessionId === 'string' && isIncognitoSessionId(sessionId);
+
+      for (const rec of incognitoPendingRuns.values()) {
+        if (rec.status === 'awaiting_approval') {
+          const expMs = Date.parse(rec.expiresAt);
+          if (Number.isFinite(expMs) && Number.isFinite(nowMs) && expMs <= nowMs) {
+            rec.status = 'expired';
+            rec.updatedAt = nowIso;
+          }
+        }
+      }
+
+      const records = await internals.aiMemory.listPendingRuns(sessionId, nowIso);
+      const byRunId = new Map<string, AgentPendingRunRecord>();
+
+      for (const rec of records) {
+        if (rec.status !== 'awaiting_approval') continue;
+        if (!explicitIncognitoSession && isIncognitoPendingRecord(rec)) continue;
+        byRunId.set(rec.runId, rec);
+      }
+
+      if (explicitIncognitoSession) {
+        for (const rec of incognitoPendingRuns.values()) {
+          if (rec.status === 'awaiting_approval' && rec.sessionId === sessionId) {
+            byRunId.set(rec.runId, rec);
+          }
+        }
+      }
+
+      return [...byRunId.values()].map<AgentPendingRunSummary>((r) => ({
+        runId: r.runId,
+        sessionId: r.sessionId,
+        assistantMessageId: r.assistantMessageId,
+        status: r.status,
+        pendingActions: parsePendingActionsFromStateJson(r.stateJson),
+        expiresAt: r.expiresAt,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      }));
     },
 
     async getMemoryCenterSnapshot(query): Promise<AgentMemoryCenterSnapshot> {
@@ -1939,26 +2085,13 @@ export function createMobileAgentRuntime(
         evidenceRefs: [],
         actor: 'user',
         lock: req.lock,
+        privacyLevel: req.privacyLevel,
         nowIso: makeNowIso(),
       });
       if (outcome.kind === 'blocked') {
         return { ok: false };
       }
       if (outcome.kind === 'updated') {
-        if (req.privacyLevel) {
-          const updated = await internals.aiMemory.upsertProfileField({
-            fieldKey: req.fieldKey,
-            category: req.category,
-            label: req.label,
-            valueText: req.valueText,
-            actor: 'user',
-            authority: req.lock ? 'user_locked' : outcome.result.field.authority,
-            privacyLevel: req.privacyLevel,
-            nowIso: makeNowIso(),
-          });
-          internals.emitChange('memory', req.fieldKey);
-          return { ok: updated.ok, field: updated.field };
-        }
         internals.emitChange('memory', req.fieldKey);
         return { ok: outcome.result.ok, field: outcome.result.field };
       }

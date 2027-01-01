@@ -88,6 +88,9 @@ function validateField(
   if (REQUIRED_NON_EMPTY_FIELDS.has(spec.field) && !spec.allowNull && !trimmed) {
     return `${spec.label}不能为空`;
   }
+  if (spec.valueType === 'number' && !trimmed && !spec.allowNull) {
+    return `${spec.label}不能为空`;
+  }
   if (spec.valueType === 'number' && trimmed) {
     const num = Number(trimmed);
     if (!Number.isFinite(num)) {

@@ -146,8 +146,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
   const isMountedRef = useRef(true);
   const hydrateSeqRef = useRef(0);
+  const secretSeqRef = useRef(0);
+  const aiEditSeqRef = useRef(0);
+  const aiWriteSeqRef = useRef(0);
   const colorModeWriteSeqRef = useRef(0);
   const themeAccentWriteSeqRef = useRef(0);
+  const lastPersistedColorModeRef = useRef<ColorModePreference>(colorModePref);
+  const lastPersistedThemeAccentRef = useRef<ResolvedThemeMode>(themeMode);
   const dirtyRef = useRef({ colorMode: false, themeAccent: false, ai: false });
   const busyBackupRef = useRef(false);
 
@@ -158,6 +163,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [maskedKey, setMaskedKey] = useState<string | null>(null);
   const [demoOverride, setDemoOverride] = useState<boolean>(() => getDemoModeOverride());
+  const [appearanceMessage, setAppearanceMessage] = useState<string | null>(null);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
 
   const [lastBackupUri, setLastBackupUri] = useState('');
@@ -172,18 +178,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   }, []);
 
   const refreshSecretState = useCallback(async () => {
+    const seq = secretSeqRef.current + 1;
+    secretSeqRef.current = seq;
     try {
       const [status, preview] = await Promise.all([
         adapter.secrets.getApiKeyStatus(),
         adapter.secrets.getMaskedApiKeyPreview(),
       ]);
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || seq !== secretSeqRef.current) {
         return;
       }
       setSecretStatus(status);
       setMaskedKey(preview);
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === secretSeqRef.current) {
         setAiMessage('读取密钥状态失败，请稍后重试');
       }
     }
@@ -194,11 +202,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       const seq = hydrateSeqRef.current + 1;
       hydrateSeqRef.current = seq;
       try {
-        const [snap, status, preview] = await Promise.all([
-          adapter.db.getSnapshot(),
-          adapter.secrets.getApiKeyStatus(),
-          adapter.secrets.getMaskedApiKeyPreview(),
-        ]);
+        const snap = await adapter.db.getSnapshot();
         if (!isMountedRef.current || seq !== hydrateSeqRef.current) {
           return;
         }
@@ -209,14 +213,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           setModel(aiCfg.model ?? '');
         }
         const iface = snap.settings?.interface;
-        if (iface?.colorModePref && (force || !dirtyRef.current.colorMode)) {
-          setColorModePref(iface.colorModePref);
+        if (iface?.colorModePref) {
+          lastPersistedColorModeRef.current = iface.colorModePref;
+          if (force || !dirtyRef.current.colorMode) {
+            setColorModePref(iface.colorModePref);
+          }
         }
-        if (iface?.themeAccent && (force || !dirtyRef.current.themeAccent)) {
-          setThemeMode(iface.themeAccent);
+        if (iface?.themeAccent) {
+          lastPersistedThemeAccentRef.current = iface.themeAccent;
+          if (force || !dirtyRef.current.themeAccent) {
+            setThemeMode(iface.themeAccent);
+          }
         }
-        setSecretStatus(status);
-        setMaskedKey(preview);
       } catch {
         if (isMountedRef.current && seq === hydrateSeqRef.current) {
           setAiMessage('读取本地设置失败，请稍后重试');
@@ -228,9 +236,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
   useEffect(() => {
     void hydrateState(false);
+    void refreshSecretState();
     const unsubDb = adapter.db.subscribe((event) => {
       if (event.collection === 'all') {
         dirtyRef.current = { colorMode: false, themeAccent: false, ai: false };
+        aiEditSeqRef.current += 1;
+        aiWriteSeqRef.current += 1;
+        colorModeWriteSeqRef.current += 1;
+        themeAccentWriteSeqRef.current += 1;
+        setAppearanceMessage(null);
         void hydrateState(true);
       } else if (event.collection === 'settings') {
         void hydrateState(false);
@@ -254,18 +268,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     const writeSeq = colorModeWriteSeqRef.current + 1;
     colorModeWriteSeqRef.current = writeSeq;
     dirtyRef.current.colorMode = true;
+    setAppearanceMessage(null);
     setColorModePref(pref);
+    let failed = false;
     try {
       await adapter.db.updateSettings({
         interface: { colorModePref: pref },
       });
+      if (writeSeq === colorModeWriteSeqRef.current) {
+        lastPersistedColorModeRef.current = pref;
+      }
     } catch {
-      if (isMountedRef.current) {
-        setAiMessage('保存外观模式失败，请稍后重试');
+      failed = true;
+      if (isMountedRef.current && writeSeq === colorModeWriteSeqRef.current) {
+        setAppearanceMessage('保存外观模式失败，请稍后重试');
+        setColorModePref(lastPersistedColorModeRef.current);
       }
     } finally {
       if (writeSeq === colorModeWriteSeqRef.current) {
         dirtyRef.current.colorMode = false;
+        if (failed && isMountedRef.current) {
+          void hydrateState(false);
+        }
       }
     }
   };
@@ -275,24 +299,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     const writeSeq = themeAccentWriteSeqRef.current + 1;
     themeAccentWriteSeqRef.current = writeSeq;
     dirtyRef.current.themeAccent = true;
+    setAppearanceMessage(null);
     setThemeMode(accent);
+    let failed = false;
     try {
       await adapter.db.updateSettings({
         interface: { themeAccent: accent },
       });
+      if (writeSeq === themeAccentWriteSeqRef.current) {
+        lastPersistedThemeAccentRef.current = accent;
+      }
     } catch {
-      if (isMountedRef.current) {
-        setAiMessage('保存主题色失败，请稍后重试');
+      failed = true;
+      if (isMountedRef.current && writeSeq === themeAccentWriteSeqRef.current) {
+        setAppearanceMessage('保存主题色失败，请稍后重试');
+        setThemeMode(lastPersistedThemeAccentRef.current);
       }
     } finally {
       if (writeSeq === themeAccentWriteSeqRef.current) {
         dirtyRef.current.themeAccent = false;
+        if (failed && isMountedRef.current) {
+          void hydrateState(false);
+        }
       }
     }
   };
 
   const handleSelectPreset = (option: PresetOption) => {
-    hydrateSeqRef.current += 1;
+    aiEditSeqRef.current += 1;
     dirtyRef.current.ai = true;
     setProviderPreset(option.id);
     if (option.defaultBaseUrl) {
@@ -305,6 +339,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   };
 
   const handleSaveAiConfig = async () => {
+    const editSeq = aiEditSeqRef.current;
+    const writeSeq = aiWriteSeqRef.current + 1;
+    aiWriteSeqRef.current = writeSeq;
     try {
       await adapter.db.updateSettings({
         ai: {
@@ -313,12 +350,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           model: model.trim(),
         },
       });
-      dirtyRef.current.ai = false;
-      if (isMountedRef.current) {
-        setAiMessage('已保存接口地址与模型配置');
+      if (aiEditSeqRef.current === editSeq && aiWriteSeqRef.current === writeSeq) {
+        dirtyRef.current.ai = false;
+        if (isMountedRef.current) {
+          setAiMessage('已保存接口地址与模型配置');
+        }
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && aiWriteSeqRef.current === writeSeq) {
         setAiMessage('保存接口配置失败，请稍后重试');
       }
     }
@@ -334,10 +373,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       );
       return;
     }
+    const seq = secretSeqRef.current + 1;
+    secretSeqRef.current = seq;
     try {
       const status = await adapter.secrets.saveApiKey(trimmed);
       const preview = await adapter.secrets.getMaskedApiKeyPreview();
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || seq !== secretSeqRef.current) {
         return;
       }
       setSecretStatus(status);
@@ -351,16 +392,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       }
       emitSecretChange();
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === secretSeqRef.current) {
         setAiMessage('保存密钥失败，请检查系统密钥库状态');
       }
     }
   };
 
   const handleClearApiKey = async () => {
+    const seq = secretSeqRef.current + 1;
+    secretSeqRef.current = seq;
     try {
       const status = await adapter.secrets.clearApiKey();
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || seq !== secretSeqRef.current) {
         return;
       }
       setSecretStatus(status);
@@ -370,7 +413,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       setAiMessage('已清除本地保存的密钥');
       emitSecretChange();
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && seq === secretSeqRef.current) {
         setAiMessage('清除密钥失败，请稍后重试');
       }
     }
@@ -486,6 +529,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       setBackupMessage(res.message);
       if (res.ok) {
         dirtyRef.current = { colorMode: false, themeAccent: false, ai: false };
+        aiEditSeqRef.current += 1;
+        aiWriteSeqRef.current += 1;
+        colorModeWriteSeqRef.current += 1;
+        themeAccentWriteSeqRef.current += 1;
+        setAppearanceMessage(null);
         await hydrateState(true);
       }
     } catch {
@@ -594,6 +642,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 );
               })}
             </View>
+
+            {appearanceMessage ? (
+              <Text
+                testID="settings-appearance-message"
+                style={[styles.feedbackText, { color: tokens.dangerStrong }]}
+              >
+                {appearanceMessage}
+              </Text>
+            ) : null}
           </PaperCard>
 
           <PaperCard style={styles.sectionCard}>
@@ -632,7 +689,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               label="接口地址"
               value={baseUrl}
               onChangeText={(next) => {
-                hydrateSeqRef.current += 1;
+                aiEditSeqRef.current += 1;
                 dirtyRef.current.ai = true;
                 setBaseUrl(next);
               }}
@@ -645,7 +702,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               label="模型名称"
               value={model}
               onChangeText={(next) => {
-                hydrateSeqRef.current += 1;
+                aiEditSeqRef.current += 1;
                 dirtyRef.current.ai = true;
                 setModel(next);
               }}

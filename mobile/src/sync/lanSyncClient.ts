@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, type AppSettings } from '@/shared/desktopCore';
 import type { AiV2SyncSnapshot } from '@/storage/aiMemoryRepository';
 import type { ArrayCollectionItem } from '@/storage/collectionRepository';
 import { sha256Hex } from '@/storage/cryptoHash';
+import { normalizeNotePosixPath } from '@/storage/notesFilesystem';
 import { readMetaValue, writeMetaValue } from '@/storage/schema';
 import {
   DEMO_SEED_SETTINGS_BASELINE_META_KEY,
@@ -50,6 +51,7 @@ const MOBILE_DEVICE_ID_META_KEY = 'mobile_sync_device_id';
 const NOTES_MANIFEST_META_PREFIX = 'mobile_sync_notes_manifest_';
 const SETTINGS_BASELINE_META_PREFIX = 'mobile_sync_settings_baseline_';
 const NOTE_META_BASELINE_META_PREFIX = 'mobile_sync_notes_meta_baseline_';
+export const LAST_SETTINGS_BASELINE_META_KEY = 'mobile_sync_last_settings_baseline';
 
 export interface CreateMobileLanSyncClientDeps {
   internals: SqlitePlatformAdapterInternals;
@@ -172,6 +174,20 @@ const DANGEROUS_META_KEYS: ReadonlySet<string> = new Set([
   'constructor',
   'prototype',
 ]);
+
+const tryNormalizeSyncNotePath = (rawPath: unknown): string | null => {
+  if (typeof rawPath !== 'string') return null;
+  let normalized: string;
+  try {
+    normalized = normalizeNotePosixPath(rawPath);
+  } catch {
+    return null;
+  }
+  if (normalized.split('/').some((seg) => seg.startsWith('.'))) {
+    return null;
+  }
+  return normalized;
+};
 
 const diffNoteMetaForPush = (
   localMeta: Record<string, LanSyncNoteMeta>,
@@ -347,6 +363,33 @@ export function createMobileLanSyncClient(
       return extractSafeUserSettings(parsed as LanSyncSettingsPayload) ?? null;
     } catch {
       return null;
+    }
+  };
+
+  const readLastGlobalSettingsBaseline = async (): Promise<LanSyncSettingsPayload | null> => {
+    try {
+      const raw = await readMetaValue(internals.driver, LAST_SETTINGS_BASELINE_META_KEY);
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw);
+      if (!isPlainRecord(parsed)) return null;
+      return extractSafeUserSettings(parsed as LanSyncSettingsPayload) ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeLastGlobalSettingsBaseline = async (
+    baseline: LanSyncSettingsPayload | undefined,
+  ): Promise<void> => {
+    if (!baseline) return;
+    try {
+      await writeMetaValue(
+        internals.driver,
+        LAST_SETTINGS_BASELINE_META_KEY,
+        JSON.stringify(baseline),
+      );
+    } catch {
+      // 非关键缓存写入失败不中断同步
     }
   };
 
@@ -526,11 +569,16 @@ export function createMobileLanSyncClient(
     // 始终加载本地全量快照：避免用远端游标过滤本地变更导致时钟偏移漏传或覆盖未改动本地记录
     const fullLocal = await collectFullLocalDataset();
     const storedSettingsBaseline = await readSettingsBaseline(peerDeviceId);
-    const demoSeedSettingsBaseline = storedSettingsBaseline
+    const lastGlobalSettingsBaseline = storedSettingsBaseline
       ? null
-      : await readDemoSeedSettingsBaseline();
+      : await readLastGlobalSettingsBaseline();
+    const demoSeedSettingsBaseline =
+      storedSettingsBaseline || lastGlobalSettingsBaseline
+        ? null
+        : await readDemoSeedSettingsBaseline();
     const effectiveSettingsBaseline =
       storedSettingsBaseline
+      ?? lastGlobalSettingsBaseline
       ?? demoSeedSettingsBaseline
       ?? extractSafeUserSettings(DEFAULT_SETTINGS);
     const settingsDiff = diffSafeUserSettings(
@@ -604,7 +652,9 @@ export function createMobileLanSyncClient(
       hasRemoteAiV2,
       nowIso,
     );
-    await writeSettingsBaseline(peerDeviceId, extractSafeUserSettings(mergedSettings));
+    const nextSettingsBaseline = extractSafeUserSettings(mergedSettings);
+    await writeSettingsBaseline(peerDeviceId, nextSettingsBaseline);
+    await writeLastGlobalSettingsBaseline(nextSettingsBaseline);
     if (!storedSettingsBaseline) {
       await deleteMetaValue(DEMO_SEED_SETTINGS_BASELINE_META_KEY);
     }
@@ -614,8 +664,11 @@ export function createMobileLanSyncClient(
         ? deltaJson.pulledCount
         : countDatasetEntities(serverChanges);
 
-    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的笔记、本地删除清单与变更的元数据
-    const localNotes: LanSyncNoteFile[] = await internals.notesFs.readAllRawFiles();
+    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的合法笔记、本地删除清单与变更的元数据
+    const allLocalNotes: LanSyncNoteFile[] = await internals.notesFs.readAllRawFiles();
+    const localNotes = allLocalNotes.filter(
+      (note) => tryNormalizeSyncNotePath(note.path) !== null,
+    );
     const localNotePaths = new Set(localNotes.map((note) => note.path));
     const localMeta = await internals.notesFs.readMeta();
     const noteMetaBaseline = await readNoteMetaBaseline(peerDeviceId);
@@ -624,11 +677,17 @@ export function createMobileLanSyncClient(
       noteMetaRemovedTags: outboundRemovedTags,
     } = diffNoteMetaForPush(localMeta, noteMetaBaseline, localNotePaths);
     const prevSyncedManifest = await readSyncedNoteManifest(peerDeviceId);
-    const pushFiles = localNotes.filter(
-      (note) => prevSyncedManifest[note.path] !== note.sha256.toLowerCase(),
-    );
+    const pushFiles: LanSyncNoteFile[] = localNotes
+      .filter((note) => prevSyncedManifest[note.path] !== note.sha256.toLowerCase())
+      .map((note) => {
+        const prevSha = Object.prototype.hasOwnProperty.call(prevSyncedManifest, note.path)
+          ? prevSyncedManifest[note.path]
+          : undefined;
+        return prevSha ? { ...note, prevSha256: prevSha } : note;
+      });
     const deletedFiles: LanSyncDeletedNoteEntry[] = [];
     for (const [prevPath, prevSha] of Object.entries(prevSyncedManifest)) {
+      if (tryNormalizeSyncNotePath(prevPath) === null) continue;
       if (!localNotePaths.has(prevPath)) {
         deletedFiles.push({
           path: prevPath,
@@ -676,16 +735,33 @@ export function createMobileLanSyncClient(
       nextSyncedManifest[note.path] = note.sha256.toLowerCase();
     }
 
-    // 先校验所有拉取笔记的 SHA-256 摘要，任一不一致立即中止写入
+    // 先完整校验所有拉取笔记的路径与 SHA-256 摘要，任一非法或不一致立即中止写入（绝不部分落盘）
+    if (notesJson.pullFiles !== undefined && !Array.isArray(notesJson.pullFiles)) {
+      throw new Error('拉取笔记列表格式无效');
+    }
     const verifiedPullFiles: Array<{ path: string; content: string; sha256: string }> = [];
     for (const file of notesJson.pullFiles ?? []) {
+      if (
+        !isPlainRecord(file)
+        || typeof file.path !== 'string'
+        || typeof file.content !== 'string'
+      ) {
+        throw new Error('拉取笔记条目格式无效');
+      }
+      const safePath = tryNormalizeSyncNotePath(file.path);
+      if (!safePath) {
+        throw new Error(`拉取笔记路径非法：${file.path}`);
+      }
       const expectedSha = typeof file.sha256 === 'string' ? file.sha256.trim().toLowerCase() : '';
+      if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
+        throw new Error(`拉取笔记校验失败（摘要格式无效）：${safePath}`);
+      }
       const actualSha = sha256Hex(file.content).toLowerCase();
-      if (!expectedSha || actualSha !== expectedSha) {
-        throw new Error(`拉取笔记校验失败（摘要不匹配）：${file.path}`);
+      if (actualSha !== expectedSha) {
+        throw new Error(`拉取笔记校验失败（摘要不匹配）：${safePath}`);
       }
       verifiedPullFiles.push({
-        path: file.path,
+        path: safePath,
         content: file.content,
         sha256: actualSha,
       });
@@ -724,10 +800,22 @@ export function createMobileLanSyncClient(
       }
     }
 
+    // 对于新拉取或“编辑优先于删除”复活的笔记，剔除旧基线条目，确保桌面端 mergedMeta 标签与星标完整生效
+    const effectiveBaselineMeta: Record<string, LanSyncNoteMeta> = Object.create(null) as Record<
+      string,
+      LanSyncNoteMeta
+    >;
+    for (const [metaPath, metaVal] of Object.entries(noteMetaBaseline)) {
+      if (pulledPathSet.has(metaPath) && !localNotePaths.has(metaPath)) {
+        continue;
+      }
+      effectiveBaselineMeta[metaPath] = metaVal;
+    }
+
     const survivingPaths = new Set(Object.keys(nextSyncedManifest));
     const hasRemoteMergedMeta = isPlainRecord(notesJson.mergedMeta);
     const mergedMeta = hasRemoteMergedMeta
-      ? mergeNoteMetaThreeWay(noteMetaBaseline, localMeta, notesJson.mergedMeta, survivingPaths)
+      ? mergeNoteMetaThreeWay(effectiveBaselineMeta, localMeta, notesJson.mergedMeta, survivingPaths)
       : mergeNoteMetaThreeWay(localMeta, localMeta, localMeta, survivingPaths);
 
     let metaChanged = false;
@@ -895,6 +983,16 @@ export function createMobileLanSyncClient(
         }
       }
 
+      const existingPeers = await internals.aiMemory.listSyncPeers();
+      for (const existingPeer of existingPeers) {
+        if (existingPeer.deviceId === pairJson.deviceId) continue;
+        await internals.secretStore.clearSyncToken(existingPeer.deviceId);
+        await internals.aiMemory.removeSyncPeer(existingPeer.deviceId);
+        await deleteMetaValue(notesManifestMetaKey(existingPeer.deviceId));
+        await deleteMetaValue(settingsBaselineMetaKey(existingPeer.deviceId));
+        await deleteMetaValue(noteMetaBaselineMetaKey(existingPeer.deviceId));
+      }
+
       await internals.aiMemory.upsertSyncPeer({
         deviceId: pairJson.deviceId,
         deviceName: pairJson.deviceName ?? '青竹桌面端',
@@ -1035,17 +1133,25 @@ export function createMobileLanSyncClient(
     },
 
     async unpair() {
-      const peer = await readPrimaryPeer();
-      if (!peer) {
+      const peers = await internals.aiMemory.listSyncPeers();
+      if (peers.length === 0) {
         return { ok: true, message: '当前没有已配对的桌面设备。' };
       }
-      await internals.secretStore.clearSyncToken(peer.deviceId);
-      await internals.aiMemory.removeSyncPeer(peer.deviceId);
-      await deleteMetaValue(notesManifestMetaKey(peer.deviceId));
-      await deleteMetaValue(settingsBaselineMetaKey(peer.deviceId));
-      await deleteMetaValue(noteMetaBaselineMetaKey(peer.deviceId));
+      for (const peer of peers) {
+        await internals.secretStore.clearSyncToken(peer.deviceId);
+        await internals.aiMemory.removeSyncPeer(peer.deviceId);
+        await deleteMetaValue(notesManifestMetaKey(peer.deviceId));
+        await deleteMetaValue(settingsBaselineMetaKey(peer.deviceId));
+        await deleteMetaValue(noteMetaBaselineMetaKey(peer.deviceId));
+      }
       lastResult = undefined;
-      return { ok: true, message: `已解除与「${peer.deviceName}」的配对。` };
+      return {
+        ok: true,
+        message:
+          peers.length === 1
+            ? `已解除与「${peers[0].deviceName}」的配对。`
+            : `已解除全部 ${peers.length} 台桌面设备的配对。`,
+      };
     },
   };
 }
