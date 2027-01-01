@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DailySummaryExport from './DailySummaryExport';
@@ -583,5 +583,32 @@ describe('DailySummaryExport', () => {
       offsetHeightSpy.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  it('hides broken meal photo thumbnail smoothly when image loading fails', () => {
+    render(
+      <DailySummaryExport
+        {...baseProps}
+        dietRecords={[
+          {
+            id: 'meal-1',
+            date: '2026-03-18',
+            type: 'lunch',
+            name: '番茄牛肉面',
+            time: '12:15',
+            tags: [],
+            image: 'data:image/png;base64,broken',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ]}
+      />,
+    );
+
+    const thumb = document.querySelector('.lm-export-meal-card__thumb img') as HTMLImageElement;
+    expect(thumb).not.toBeNull();
+    fireEvent.error(thumb);
+    expect(document.querySelector('.lm-export-meal-card__thumb')).toBeNull();
+    expect(document.body.textContent).toContain('番茄牛肉面');
   });
 });

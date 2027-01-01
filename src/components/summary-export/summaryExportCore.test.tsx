@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it } from 'vitest';
 import {
@@ -433,5 +433,31 @@ describe('summary-export core', () => {
     expect(screen.getByText('午后 12–18')).toBeInTheDocument();
     expect(screen.getByText('跨零点 00–12')).toBeInTheDocument();
     expect(screen.queryByText('上午 00–12')).not.toBeInTheDocument();
+  });
+
+  it('renders clean fallbacks when block or inline markdown images fail to load', () => {
+    const palette = getExportPalette('emerald', 'light');
+    const { container } = render(
+      <ExportMarkdownContent
+        palette={palette}
+        allowExternalImages
+        markdown={[
+          '![损坏大图](https://example.com/broken-block.png)',
+          '段落里的 ![损坏小图](https://example.com/broken-inline.png) 文本',
+        ].join('\n\n')}
+      />,
+    );
+
+    const blockImg = container.querySelector('.lm-export-md__image img') as HTMLImageElement;
+    const inlineImg = container.querySelector('.lm-export-md__inline-img') as HTMLImageElement;
+    expect(blockImg).not.toBeNull();
+    expect(inlineImg).not.toBeNull();
+
+    fireEvent.error(blockImg);
+    fireEvent.error(inlineImg);
+
+    expect(container.querySelector('[data-image-fallback="true"]')).toHaveTextContent('图片无法加载：损坏大图');
+    expect(container.textContent).toContain('[图片无法加载：损坏小图]');
+    expect(container.querySelectorAll('img')).toHaveLength(0);
   });
 });

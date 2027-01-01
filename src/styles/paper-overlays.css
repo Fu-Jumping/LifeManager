@@ -182,12 +182,12 @@ body[data-color-mode='dark'] {
   box-shadow: none !important;
 }
 
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:hover,
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:focus-visible,
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:hover,
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:focus-visible,
-.paper-modal-compat.ant-modal .ant-modal-close:hover,
-.paper-modal-compat.ant-modal .ant-modal-close:focus-visible {
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:not(:disabled):not(.ant-btn-disabled):focus-visible,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:not(:disabled):hover,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:not(:disabled):focus-visible,
+.paper-modal-compat.ant-modal .ant-modal-close:not(:disabled):hover,
+.paper-modal-compat.ant-modal .ant-modal-close:not(:disabled):focus-visible {
   color: var(--lm-paper-text) !important;
   border-color: transparent !important;
   background: var(--lm-paper-surface-hover) !important;
@@ -206,13 +206,13 @@ body[data-color-mode='dark'] {
   box-shadow: none !important;
 }
 
-.paper-modal-root .paper-modal__footer .ant-btn-default:hover,
-.paper-modal-root .paper-modal__footer .ant-btn-default:focus-visible,
-.paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-default:hover,
-.paper-modal-drawer .ant-btn-default:hover,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):hover,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):focus-visible,
-.paper-modal-root .paper-modal__shell .ant-radio-button-wrapper:hover {
+.paper-modal-root .paper-modal__footer .ant-btn-default:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal-root .paper-modal__footer .ant-btn-default:not(:disabled):not(.ant-btn-disabled):focus-visible,
+.paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-default:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal-drawer .ant-btn-default:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):not(:disabled):not(.ant-btn-disabled):focus-visible,
+.paper-modal-root .paper-modal__shell .ant-radio-button-wrapper:not(.ant-radio-button-wrapper-disabled):hover {
   color: var(--lm-paper-accent-strong) !important;
   border-color: var(--lm-paper-accent) !important;
   background: var(--lm-paper-accent-soft) !important;
@@ -247,10 +247,26 @@ body[data-color-mode='dark'] {
   box-shadow: none !important;
 }
 
-.paper-modal-root .paper-modal__header-action--danger.ant-btn:hover,
-.paper-modal-root .paper-modal__header-action--danger.ant-btn:focus-visible,
+.paper-modal-root .paper-modal__footer .ant-btn:disabled:not(.ant-btn-loading),
+.paper-modal-root .paper-modal__footer .ant-btn.ant-btn-disabled:not(.ant-btn-loading),
+.paper-modal-compat.ant-modal .ant-modal-footer .ant-btn:disabled:not(.ant-btn-loading),
+.paper-modal-compat.ant-modal .ant-modal-footer .ant-btn.ant-btn-disabled:not(.ant-btn-loading),
+.paper-modal-drawer .ant-btn:disabled:not(.ant-btn-loading),
+.paper-modal-drawer .ant-btn.ant-btn-disabled:not(.ant-btn-loading) {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.paper-modal-root .paper-modal__footer .ant-btn.ant-btn-loading,
+.paper-modal-compat.ant-modal .ant-modal-footer .ant-btn.ant-btn-loading,
+.paper-modal-drawer .ant-btn.ant-btn-loading {
+  opacity: 0.72;
+}
+
+.paper-modal-root .paper-modal__header-action--danger.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal-root .paper-modal__header-action--danger.ant-btn:not(:disabled):not(.ant-btn-disabled):focus-visible,
 .paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):hover,
-.paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:focus-visible {
+.paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):focus-visible {
   color: var(--lm-paper-danger-strong) !important;
   border-color: transparent !important;
   background: color-mix(in srgb, var(--lm-paper-danger) 12%, transparent) !important;
@@ -292,7 +308,7 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__shell .ant-input-number-focused,
 .paper-modal-root .paper-modal__shell .ant-select-focused:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal-root .paper-modal__shell .markdown-editor-container:focus-within {
-  border-color: var(--lm-paper-accent) !important;
+  border-color: var(--lm-paper-accent-strong) !important;
   background: var(--lm-paper-surface) !important;
   box-shadow: 0 0 0 2px var(--lm-paper-accent-soft) !important;
 }
@@ -962,7 +978,7 @@ html[data-color-mode='dark'] body:has(.task-manager-page-root) .ant-message-erro
 
 /* ==================== 全局 AI 悬浮入口纸面样式 ==================== */
 .lm-global-ai-float.ant-float-btn {
-  z-index: 940;
+  z-index: 955;
   border: 1px solid var(--lm-paper-line-strong);
   background: var(--lm-paper-surface);
   color: var(--lm-paper-accent-strong);

@@ -536,9 +536,25 @@ const ExportImageElement: React.FC<{
 }> = ({ rawSrc, baseDir, alt, title, inline = false }) => {
   const allowExternalImages = React.useContext(ExportAllowExternalImagesContext);
   const resolvedSrc = resolveExportImageSrc(rawSrc, baseDir, allowExternalImages);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setLoadFailed(false);
+  }, [resolvedSrc]);
+
   if (!resolvedSrc) {
     if (inline) return <>{alt ? `[图片：${alt}]` : '[图片]'}</>;
     return null;
+  }
+  if (loadFailed) {
+    if (inline) {
+      return <>{alt ? `[图片无法加载：${alt}]` : '[图片无法加载]'}</>;
+    }
+    return (
+      <figure className="lm-export-md__image lm-export-md__image--broken" data-image-fallback="true">
+        <figcaption>{alt ? `图片无法加载：${alt}` : '图片无法加载'}</figcaption>
+      </figure>
+    );
   }
   if (inline) {
     return (
@@ -548,12 +564,19 @@ const ExportImageElement: React.FC<{
         alt={alt}
         title={title}
         crossOrigin="anonymous"
+        onError={() => setLoadFailed(true)}
       />
     );
   }
   return (
     <figure className="lm-export-md__image">
-      <img src={resolvedSrc} alt={alt} title={title} crossOrigin="anonymous" />
+      <img
+        src={resolvedSrc}
+        alt={alt}
+        title={title}
+        crossOrigin="anonymous"
+        onError={() => setLoadFailed(true)}
+      />
       {alt ? <figcaption>{alt}</figcaption> : null}
     </figure>
   );

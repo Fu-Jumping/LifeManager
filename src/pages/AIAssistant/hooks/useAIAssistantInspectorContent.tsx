@@ -1,20 +1,23 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  DSAlertCompat as Alert,
-  DSButtonCompat as Button,
-  DSCard as Card,
-  DSInputCompat as Input,
-  DSParagraph as Paragraph,
-  DSSpace as Space,
-  DSTagCompat as Tag,
-  DSText as Text,
-} from '../../../components/AIAssistant/dsPrimitives';
+  AICardBody,
+  AICardFrame,
+  AICardHeader,
+  AICardNotice,
+} from '../../../components/AIAssistant/cards/AICardFrame';
+import {
+  DSButton,
+  DSGhostButton,
+  DSInput,
+  DSTag,
+} from '../../../components/design-system';
 import type {
   AIInspectorSelection,
   AIInspectorTab,
 } from '../../../components/AIAssistant/types';
 import { getDB } from '../../../services/db';
 import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import type {
   AIActionExecution,
   AIChatMessage,
@@ -120,33 +123,57 @@ export function useAIAssistantInspectorContent({
   );
 
   const historyInspectorContent = useMemo(() => (mergedExecutionHistoryItems.length > 0 ? (
-    <Card title="执行记录" size="small">
-      <Space orientation="vertical" size={10} style={{ width: '100%', minWidth: 0 }}>
-        {mergedExecutionHistoryItems.map((item) => (
-          <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%', minWidth: 0 }}>
-            <Text style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{item.label}</Text>
-            <Space size={6} style={{ flexShrink: 0 }}>
-              {item.undoneAt ? (
-                <Tag data-testid={`ai-inspector-history-undone-${item.id}`}>已撤销</Tag>
-              ) : item.undoAvailable ? (
-                <button
-                  type="button"
-                  className="aiwb-btn aiwb-btn--undo"
-                  data-testid={`ai-inspector-history-undo-${item.id}`}
-                  disabled={chatBusy || busyExecutionIds.has(item.id)}
-                  onClick={() => {
-                    void onUndoExecution(item.id);
-                  }}
-                >
-                  撤销
-                </button>
-              ) : null}
-              <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
-            </Space>
-          </Space>
-        ))}
-      </Space>
-    </Card>
+    <AICardFrame state="succeeded" variant="embedded" testId="ai-inspector-history-card">
+      <AICardHeader title="执行记录" hideBadge />
+      <AICardBody dense>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', minWidth: 0 }}>
+          {mergedExecutionHistoryItems.map((item) => (
+            <div
+              key={item.id}
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                width: '100%',
+                minWidth: 0,
+              }}
+            >
+              <span
+                className="aiwb-ds-text"
+                style={{ minWidth: 0, overflowWrap: 'anywhere' }}
+              >
+                {item.label}
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                {item.undoneAt ? (
+                  <DSTag color="grey" size="sm" data-testid={`ai-inspector-history-undone-${item.id}`}>
+                    已撤销
+                  </DSTag>
+                ) : item.undoAvailable ? (
+                  <DSButton
+                    intent="solid"
+                    mode="secondary"
+                    size="sm"
+                    data-testid={`ai-inspector-history-undo-${item.id}`}
+                    disabled={chatBusy || busyExecutionIds.has(item.id)}
+                    onClick={() => {
+                      void onUndoExecution(item.id);
+                    }}
+                  >
+                    撤销
+                  </DSButton>
+                ) : null}
+                <span className="aiwb-ds-text--secondary" style={{ fontSize: 12 }}>
+                  {formatDateTimeLabel(item.executedAt)}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </AICardBody>
+    </AICardFrame>
   ) : (
     <p className="ai-inspector-empty">暂无执行记录</p>
   )), [busyExecutionIds, chatBusy, mergedExecutionHistoryItems, onUndoExecution]);
@@ -175,35 +202,31 @@ export function useAIAssistantInspectorContent({
       );
     }
     return (
-      <Space orientation="vertical" size={10} style={{ width: '100%', minWidth: 0 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', minWidth: 0 }}>
         {evidenceSearch.result.items.map((item) => (
           <div
             key={item.id}
             data-testid={`ai-inspector-evidence-item-${item.id}`}
             style={{ minWidth: 0 }}
           >
-            <Card size="small">
-              <Space orientation="vertical" size={6} style={{ width: '100%', minWidth: 0 }}>
-                <Space wrap style={{ width: '100%', minWidth: 0 }}>
-                  <Text strong style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                    {item.title}
-                  </Text>
-                  <Tag>{INSPECTOR_EVIDENCE_SOURCE_LABELS[item.sourceType]}</Tag>
-                  {item.date ? <Tag>{item.date}</Tag> : null}
-                </Space>
-                <Paragraph
-                  style={{
-                    whiteSpace: 'pre-wrap',
-                    marginBottom: 0,
-                    minWidth: 0,
-                    overflowWrap: 'anywhere',
-                  }}
-                >
-                  {item.summary}
-                </Paragraph>
-                {item.excerpt ? (
-                  <Paragraph
-                    type="secondary"
+            <AICardFrame state="pending" variant="embedded">
+              <AICardBody dense>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', minWidth: 0 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, width: '100%', minWidth: 0 }}>
+                    <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
+                      {item.title}
+                    </span>
+                    <DSTag color="grey" size="sm">
+                      {INSPECTOR_EVIDENCE_SOURCE_LABELS[item.sourceType]}
+                    </DSTag>
+                    {item.date ? (
+                      <DSTag color="grey" size="sm">
+                        {item.date}
+                      </DSTag>
+                    ) : null}
+                  </div>
+                  <p
+                    className="aiwb-ds-paragraph"
                     style={{
                       whiteSpace: 'pre-wrap',
                       marginBottom: 0,
@@ -211,89 +234,101 @@ export function useAIAssistantInspectorContent({
                       overflowWrap: 'anywhere',
                     }}
                   >
-                    {item.excerpt}
-                  </Paragraph>
-                ) : null}
-              </Space>
-            </Card>
+                    {item.summary}
+                  </p>
+                  {item.excerpt ? (
+                    <p
+                      className="aiwb-ds-paragraph aiwb-ds-text--secondary"
+                      style={{
+                        whiteSpace: 'pre-wrap',
+                        marginBottom: 0,
+                        minWidth: 0,
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {item.excerpt}
+                    </p>
+                  ) : null}
+                </div>
+              </AICardBody>
+            </AICardFrame>
           </div>
         ))}
-      </Space>
+      </div>
     );
   }, [evidenceSearch.result]);
 
   const evidenceInspectorContent = useMemo(() => (
-    <Card title="本地检索">
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-        <div className="aiwb-inspector-recall-row">
-          <Input
-            aria-label="本地回看输入"
-            value={evidenceSearch.query}
-            onChange={(event) => {
-              const nextQuery = event.target.value;
-              if (!nextQuery.trim()) {
-                searchSeqRef.current += 1;
-                setEvidenceSearch({ query: nextQuery, result: null, searching: false, error: null });
-                return;
-              }
-              setEvidenceSearch((current) => ({ ...current, query: nextQuery }));
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.nativeEvent.isComposing
-                || event.keyCode === 229
-                || event.key === 'Process'
-              ) {
-                return;
-              }
-              if (event.key !== 'Enter') {
-                return;
-              }
-              if (!evidenceSearch.query.trim() || evidenceSearch.searching) {
-                return;
-              }
-              event.preventDefault();
-              void handleEvidenceSearch();
-            }}
-            placeholder={RECALL_INPUT_PLACEHOLDER}
-            disabled={evidenceSearch.searching}
-          />
-          {evidenceSearch.query ? (
-            <button
-              type="button"
-              className="aiwb-btn aiwb-btn--undo"
-              data-testid="ai-inspector-evidence-clear"
-              aria-label="清空检索"
+    <AICardFrame state="pending" variant="embedded" testId="ai-inspector-evidence-search-card">
+      <AICardHeader title="本地检索" hideBadge />
+      <AICardBody>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%', minWidth: 0 }}>
+          <div className="aiwb-inspector-recall-row">
+            <DSInput
+              size="sm"
+              aria-label="本地回看输入"
+              value={evidenceSearch.query}
+              onChange={(event) => {
+                const nextQuery = event.target.value;
+                if (!nextQuery.trim()) {
+                  searchSeqRef.current += 1;
+                  setEvidenceSearch({ query: nextQuery, result: null, searching: false, error: null });
+                  return;
+                }
+                setEvidenceSearch((current) => ({ ...current, query: nextQuery }));
+              }}
+              onKeyDown={(event) => {
+                if (isImeComposingEvent(event)) {
+                  return;
+                }
+                if (event.key !== 'Enter') {
+                  return;
+                }
+                if (!evidenceSearch.query.trim() || evidenceSearch.searching) {
+                  return;
+                }
+                event.preventDefault();
+                void handleEvidenceSearch();
+              }}
+              placeholder={RECALL_INPUT_PLACEHOLDER}
               disabled={evidenceSearch.searching}
-              onClick={resetEvidenceSearch}
+            />
+            {evidenceSearch.query ? (
+              <DSGhostButton
+                size="sm"
+                data-testid="ai-inspector-evidence-clear"
+                aria-label="清空检索"
+                disabled={evidenceSearch.searching}
+                onClick={resetEvidenceSearch}
+              >
+                清空
+              </DSGhostButton>
+            ) : null}
+            <DSButton
+              intent="themed"
+              mode="primary"
+              size="sm"
+              onClick={() => {
+                void handleEvidenceSearch();
+              }}
+              disabled={!evidenceSearch.query.trim() || evidenceSearch.searching}
+              loading={evidenceSearch.searching}
             >
-              清空
-            </button>
+              检索
+            </DSButton>
+          </div>
+
+          {evidenceSearch.error ? (
+            <AICardNotice tone="danger" role="alert">
+              <div style={{ fontWeight: 600 }}>本地检索失败</div>
+              <div>{evidenceSearch.error}</div>
+            </AICardNotice>
           ) : null}
-          <Button
-            type="primary"
-            onClick={() => {
-              void handleEvidenceSearch();
-            }}
-            disabled={!evidenceSearch.query.trim() || evidenceSearch.searching}
-            loading={evidenceSearch.searching}
-          >
-            检索
-          </Button>
+
+          {evidenceResultContent}
         </div>
-
-        {evidenceSearch.error ? (
-          <Alert
-            type="error"
-            showIcon
-            title="本地检索失败"
-            description={evidenceSearch.error}
-          />
-        ) : null}
-
-        {evidenceResultContent}
-      </Space>
-    </Card>
+      </AICardBody>
+    </AICardFrame>
   ), [
     evidenceResultContent,
     evidenceSearch.error,

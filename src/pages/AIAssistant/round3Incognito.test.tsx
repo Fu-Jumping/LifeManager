@@ -227,7 +227,7 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
       sessionId: persistedSession2.id,
       assistantMessageId: 'msg-real-2',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-25T08:00:00.000Z',
+      expiresAt: '2027-12-25T08:00:00.000Z',
       createdAt: '2026-12-24T08:00:00.000Z',
       updatedAt: '2026-12-24T08:00:00.000Z',
       pendingActions: [
@@ -272,11 +272,23 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
       message: 'ok',
     }));
     let runCounter = 0;
-    const capturedRuns: Array<{ runId: string; sessionId: string; incognito?: boolean }> = [];
+    const capturedRuns: Array<{
+      runId: string;
+      sessionId: string;
+      incognito?: boolean;
+      supersedePendingApprovals?: boolean;
+    }> = [];
     const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
       runCounter += 1;
       const runId = input.runId ?? `run-aife3-${runCounter}`;
-      capturedRuns.push({ runId, sessionId: input.sessionId, incognito: input.incognito });
+      capturedRuns.push({
+        runId,
+        sessionId: input.sessionId,
+        incognito: input.incognito,
+        ...(input.supersedePendingApprovals !== undefined
+          ? { supersedePendingApprovals: input.supersedePendingApprovals }
+          : {}),
+      });
       if (input.incognito) {
         return {
           ok: true,
@@ -417,7 +429,8 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
     expect(await screen.findByText('会话二真实待审批')).toBeInTheDocument();
     expect(screen.queryByText('不应泄漏的无痕审批')).not.toBeInTheDocument();
 
-    // 5. 切回会话二后发消息属于常规持久化模式（不再携带 incognito: true）
+    // 5. 切回会话二后发消息属于常规持久化模式（不再携带 incognito: true）；
+    //    因会话二仍有挂起待审批卡，先经 STR-21 二选一确认放弃旧待确认并发送新问题。
     await act(async () => {
       fireEvent.change(screen.getByRole('textbox', { name: 'AI 输入' }), {
         target: { value: '常规模式下继续会话二' },
@@ -426,10 +439,15 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
+    const supersedeBtn = await screen.findByTestId('ai-pending-approval-supersede-btn');
+    await act(async () => {
+      fireEvent.click(supersedeBtn);
+    });
     expect(await screen.findByText('常规模式回复')).toBeInTheDocument();
     expect(capturedRuns[2]).toMatchObject({
       sessionId: persistedSession2.id,
       incognito: undefined,
+      supersedePendingApprovals: true,
     });
     expect(dbSnapshot.aiChatMessages.some((m) => m.sessionId.startsWith('incognito:'))).toBe(false);
   });

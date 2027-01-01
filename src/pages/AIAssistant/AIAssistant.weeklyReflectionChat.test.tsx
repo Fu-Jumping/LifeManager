@@ -320,7 +320,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
 
     renderPage();
 
-    const inspectBtn = await screen.findByRole('button', { name: '在详情栏查看全文' });
+    const inspectBtn = await screen.findByRole('button', { name: '在工作台查看全文' });
     await act(async () => {
       fireEvent.click(inspectBtn);
     });

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, us
 import { truncateUtf16Safe } from '../../shared/textTruncate';
 import { useResponsiveRailState } from '../../hooks/useResponsiveRailState';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
+import type { AgentPendingApprovalFocusTarget } from '../../components/AIAssistant/AgentPendingApprovalCard';
 import { clearChatMarkdownCaches } from '../../components/AIAssistant/chatMarkdown';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ClarificationDock } from '../../components/AIAssistant/ClarificationDock';
@@ -24,7 +25,7 @@ import {
   QuickModeIcon,
   WorkbenchIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
-import { DSButton, FigmaIcon } from '../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from '../../components/design-system';
 import { SectionErrorBoundary } from '../../components/ErrorBoundary';
 import { PaperModal } from '../../components/paper/PaperModal';
 import {
@@ -156,6 +157,10 @@ export interface AIAssistantPageProps {
   onOpenExternalAgentHub?: () => void;
   onNavigateToPage?: (pageKey: string) => void;
   onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
+  onCloseDrawer?: () => void;
+  drawerSourceLabel?: string;
+  isCompactDrawer?: boolean;
+  onOpenFullWorkbench?: () => void;
   entryContext?: AIAssistantEntryContext | null;
 }
 
@@ -277,6 +282,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onOpenExternalAgentHub,
   onNavigateToPage,
   onReturnToSource,
+  onCloseDrawer,
+  drawerSourceLabel,
+  isCompactDrawer = false,
+  onOpenFullWorkbench,
   entryContext = null,
 }) => {
   const [chrome, dispatchChrome] = useReducer(pageChromeReducer, {
@@ -307,6 +316,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [webSearchConfigEnabled, setWebSearchConfigEnabled] = useState<boolean>(false);
   const [deletedSessionUndo, setDeletedSessionUndo] = useState<AIChatSession | null>(null);
   const [restoringDeletedSession, setRestoringDeletedSession] = useState(false);
+  const [pendingSaveToNote, setPendingSaveToNote] = useState<{
+    messageId: string;
+    content: string;
+  } | null>(null);
+  const [pendingNewMessageConfirm, setPendingNewMessageConfirm] = useState<{
+    rawText: string;
+    attachedRefs?: AIAttachedLocalRef[];
+  } | null>(null);
+  const [focusedApprovalField, setFocusedApprovalField] =
+    useState<AgentPendingApprovalFocusTarget | null>(null);
+  const [refreshRetainedRunIds, setRefreshRetainedRunIds] =
+    useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => () => {
     if (deleteUndoTimerRef.current !== null) {
@@ -789,11 +810,21 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     [handleUndoExecutionFromApproval],
   );
 
+  const externalWriteLeaseActive = Boolean(approvalStore.externalWriteLeaseActive);
+  const readOnlyLeaseMessage =
+    approvalStore.readOnlyLeaseMessage || '外部工具正在修改你的记录，当前可聊天不可写入';
+  const awaitingApprovalRuns = useMemo(
+    () => approvalStore.pendingRuns.filter((run) => run.status === 'awaiting_approval'),
+    [approvalStore.pendingRuns],
+  );
+  const workbenchPendingCount = awaitingApprovalRuns.length;
+
   const turnBusyOrExternal =
     turnRunner.chatBusy || turnRunner.clarificationBusy || turnRunner.externalSessionBusy;
   const localSurfaceBusy =
     turnRunner.chatBusy || turnRunner.clarificationBusy || approvalStore.busyExecutionIds.size > 0;
   const surfaceBusy = turnBusyOrExternal || approvalStore.busyExecutionIds.size > 0;
+  const writeActionsDisabled = surfaceBusy || externalWriteLeaseActive;
 
   const {
     historyInspectorContent,
@@ -803,12 +834,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleToggleWorkbench,
   } = useAIAssistantInspectorContent({
     busyExecutionIds: approvalStore.busyExecutionIds,
-    chatBusy: turnBusyOrExternal,
+    chatBusy: turnBusyOrExternal || externalWriteLeaseActive,
     incognito: sessionStore.incognito,
     persistedChatExecutions: sessionStore.persistedExecutions,
     chatMessages: sessionStore.messages,
     chatExecutions: sessionStore.executions,
-    pendingAgentRunCount: approvalStore.pendingRuns.length,
+    pendingAgentRunCount: workbenchPendingCount,
     chatInspectorOpen: sessionStore.inspectorOpen,
     chatInspectorSelection: sessionStore.inspectorSelection,
     chatCloseInspector: handleCloseInspector,
@@ -867,30 +898,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const turnRunnerSendMessage = turnRunner.sendMessage;
   const externalSessionBusy = turnRunner.externalSessionBusy;
 
-  const handleSaveToNote = useCallback((payload: { messageId: string; content: string }) => {
+  const canWriteLocalNoteDirectly =
+    typeof window !== 'undefined' && typeof window.notesAPI?.writeFile === 'function';
+
+  const writeNoteDirectlyLocal = useCallback((payload: { messageId: string; content: string }) => {
     const trimmed = payload.content.trim();
     if (!trimmed) {
-      return;
-    }
-    if (isAgentRuntimeAvailable()) {
-      if (turnRunnerIsBusy() || externalSessionBusy) {
-        return;
-      }
-      const wasTruncated = trimmed.length > SAVE_TO_NOTE_MAX_CHARS;
-      const snippet = wasTruncated
-        ? truncateUtf16Safe(trimmed, SAVE_TO_NOTE_MAX_CHARS, '\n...')
-        : trimmed;
-      if (wasTruncated) {
-        showGlobalToast({
-          type: 'warning',
-          content: '内容超过 20,000 字，仅截取前 20,000 字用于整理存入笔记',
-          duration: 3.5,
-        });
-      }
-      void turnRunnerSendMessage(
-        `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
-        { fromComposer: false, preserveComposerDraft: true, ignoreActiveQuickMode: true },
-      );
       return;
     }
     if (typeof window !== 'undefined' && typeof window.notesAPI?.writeFile === 'function') {
@@ -932,7 +945,41 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     handleWriteFeedback({ type: 'error', text: '当前运行环境暂不支持直接写入本地笔记' });
-  }, [externalSessionBusy, handleWriteFeedback, turnRunnerIsBusy, turnRunnerSendMessage]);
+  }, [handleWriteFeedback]);
+
+  const sendSaveToNoteViaAI = useCallback((payload: { messageId: string; content: string }) => {
+    const trimmed = payload.content.trim();
+    if (!trimmed || turnRunnerIsBusy() || externalSessionBusy) {
+      return;
+    }
+    const wasTruncated = trimmed.length > SAVE_TO_NOTE_MAX_CHARS;
+    const snippet = wasTruncated
+      ? truncateUtf16Safe(trimmed, SAVE_TO_NOTE_MAX_CHARS, '\n...')
+      : trimmed;
+    if (wasTruncated) {
+      showGlobalToast({
+        type: 'warning',
+        content: '内容超过 20,000 字，仅截取前 20,000 字用于整理存入笔记',
+        duration: 3.5,
+      });
+    }
+    void turnRunnerSendMessage(
+      `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
+      { fromComposer: false, preserveComposerDraft: true, ignoreActiveQuickMode: true },
+    );
+  }, [externalSessionBusy, turnRunnerIsBusy, turnRunnerSendMessage]);
+
+  const handleSaveToNote = useCallback((payload: { messageId: string; content: string }) => {
+    const trimmed = payload.content.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (isAgentRuntimeAvailable()) {
+      setPendingSaveToNote({ messageId: payload.messageId, content: trimmed });
+      return;
+    }
+    writeNoteDirectlyLocal(payload);
+  }, [writeNoteDirectlyLocal]);
 
   const handleRequestExpandDock = useCallback(() => {
     dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
@@ -1131,7 +1178,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const memoryCount = memoryCenter.memorySnapshot?.memories.length ?? 0;
   const memoryPendingCount = memoryCenter.pendingProposalCount;
   const memoryBadgeCount = memoryPendingCount > 0 ? memoryPendingCount : memoryCount;
-  const workbenchPendingCount = approvalStore.pendingRuns.length;
 
   const contextReads = useMemo(
     () => extractSessionContextReads(sessionStore.messages),
@@ -1141,7 +1187,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const activeSessionKey = sessionStore.chatSession.id;
   useEffect(() => {
     setAttachedRefs([]);
+    setPendingNewMessageConfirm(null);
+    setFocusedApprovalField(null);
   }, [activeSessionKey]);
+
+  useEffect(() => {
+    if (workbenchPendingCount === 0) {
+      setPendingNewMessageConfirm(null);
+    }
+  }, [workbenchPendingCount]);
 
   const handleUpdatePermissions = useCallback((patch: AIPermissionPatch) => {
     const previousSettings = chrome.settings;
@@ -1214,8 +1268,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   }, [sessionStore]);
 
-  const handleSendFromComposer = useCallback((rawText: string): boolean => {
-    const refsToSend = attachedRefs.length > 0 ? [...attachedRefs] : undefined;
+  const dispatchComposerSend = useCallback((
+    rawText: string,
+    refsToSend: AIAttachedLocalRef[] | undefined,
+    supersedePendingApprovals?: boolean,
+  ): boolean => {
     const refsBlocked = Boolean(refsToSend) && isAttachedRefsBlockedByPermissions(chrome.settings?.ai);
     if (refsToSend && refsBlocked) {
       // LM-028 (Q2=2): 权限关闭或设为仅本地时，照常发送文字并自动剥离已挂载引用 + 弹条提示。
@@ -1227,7 +1284,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
         return false;
       }
-      const accepted = turnRunner.handleSendComposerMessage(rawText);
+      const accepted = turnRunner.handleSendComposerMessage(
+        rawText,
+        supersedePendingApprovals ? { supersedePendingApprovals: true } : undefined,
+      );
       if (accepted) {
         setAttachedRefs([]);
         showGlobalToast({
@@ -1240,12 +1300,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     const accepted = turnRunner.handleSendComposerMessage(
       rawText,
-      refsToSend
+      refsToSend || supersedePendingApprovals
         ? {
-            attachedRefs: refsToSend,
-            onRestoreAttachments: () => {
-              setAttachedRefs((current) => (current.length === 0 ? refsToSend : current));
-            },
+            ...(refsToSend
+              ? {
+                  attachedRefs: refsToSend,
+                  onRestoreAttachments: () => {
+                    setAttachedRefs((current) => (current.length === 0 ? refsToSend : current));
+                  },
+                }
+              : {}),
+            ...(supersedePendingApprovals ? { supersedePendingApprovals: true } : {}),
           }
         : undefined,
     );
@@ -1253,7 +1318,152 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       setAttachedRefs([]);
     }
     return accepted;
-  }, [attachedRefs, chrome.settings?.ai, turnRunner]);
+  }, [chrome.settings?.ai, turnRunner]);
+
+  const handleSendFromComposer = useCallback((rawText: string): boolean => {
+    const refsToSend = attachedRefs.length > 0 ? [...attachedRefs] : undefined;
+    if (workbenchPendingCount > 0 && rawText.trim().length > 0) {
+      sessionStore.setComposerText(rawText);
+      setPendingNewMessageConfirm({ rawText, attachedRefs: refsToSend });
+      return false;
+    }
+    setPendingNewMessageConfirm(null);
+    return dispatchComposerSend(rawText, refsToSend);
+  }, [attachedRefs, dispatchComposerSend, sessionStore, workbenchPendingCount]);
+
+  const handleFocusPendingApprovals = useCallback(() => {
+    setPendingNewMessageConfirm(null);
+    handleTransientCloseSidebar();
+    sessionStore.selectInspectorTab('actions');
+  }, [handleTransientCloseSidebar, sessionStore]);
+
+  const handleOpenApprovalInInspector = useCallback((focus?: AgentPendingApprovalFocusTarget) => {
+    setFocusedApprovalField(focus ?? null);
+    handleTransientCloseSidebar();
+    sessionStore.selectInspectorTab('actions');
+  }, [handleTransientCloseSidebar, sessionStore]);
+
+  const handleSupersedeAndSendPendingMessage = useCallback(() => {
+    const pending = pendingNewMessageConfirm;
+    if (!pending) {
+      return;
+    }
+    setPendingNewMessageConfirm(null);
+    const accepted = dispatchComposerSend(pending.rawText, pending.attachedRefs, true);
+    if (accepted) {
+      sessionStore.setComposerText('');
+    }
+  }, [dispatchComposerSend, pendingNewMessageConfirm, sessionStore]);
+
+  const pendingApprovalWarningNode = pendingNewMessageConfirm && workbenchPendingCount > 0 ? (
+    <div
+      className="aiwb-pending-approval-bar"
+      role="status"
+      data-testid="ai-pending-approval-confirm-bar"
+    >
+      <span className="aiwb-pending-approval-bar__text">
+        {`上方还有 ${workbenchPendingCount} 条待确认修改，发送新问题前请先决定：`}
+      </span>
+      <div className="aiwb-pending-approval-bar__actions">
+        <DSButton
+          intent="solid"
+          mode="secondary"
+          size="sm"
+          data-testid="ai-pending-approval-focus-btn"
+          onClick={handleFocusPendingApprovals}
+        >
+          先处理上方待确认
+        </DSButton>
+        <DSButton
+          intent="themed"
+          mode="primary"
+          size="sm"
+          disabled={surfaceBusy}
+          data-testid="ai-pending-approval-supersede-btn"
+          onClick={handleSupersedeAndSendPendingMessage}
+        >
+          放弃旧待确认并发送新问题
+        </DSButton>
+      </div>
+    </div>
+  ) : null;
+
+  const effectiveBusyAgentRunIds = useMemo(() => {
+    if (!externalWriteLeaseActive || awaitingApprovalRuns.length === 0) {
+      return approvalStore.busyRunIds;
+    }
+    const next = new Set(approvalStore.busyRunIds);
+    for (const run of awaitingApprovalRuns) {
+      next.add(run.runId);
+    }
+    return next;
+  }, [approvalStore.busyRunIds, awaitingApprovalRuns, externalWriteLeaseActive]);
+
+  // AI-UX-006 / AIFE-4: 仅真实版本冲突（或已进入刷新重试态的冲突卡）传给卡片禁用「确认执行」并突出「刷新最新数据」；
+  // 配置缺失等可修复预检错误保留顶部 alert 提示，允许用户修复设置后直接重试确认。
+  useEffect(() => {
+    setRefreshRetainedRunIds((current) => {
+      if (current.size === 0) {
+        return current;
+      }
+      let changed = false;
+      const next = new Set<string>();
+      for (const runId of current) {
+        if (runId in approvalStore.conflictByRunId) {
+          next.add(runId);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [approvalStore.conflictByRunId]);
+
+  const handleGuardedRefreshAgentConflict = useCallback((runId: string) => {
+    setRefreshRetainedRunIds((current) => {
+      if (current.has(runId)) {
+        return current;
+      }
+      const next = new Set(current);
+      next.add(runId);
+      return next;
+    });
+    approvalStore.handleRefreshAgentConflict(runId);
+  }, [approvalStore]);
+
+  const versionConflictByRunId = useMemo(() => {
+    const result: Record<string, string> = {};
+    for (const [runId, message] of Object.entries(approvalStore.conflictByRunId)) {
+      if (approvalStore.versionConflictRunIds.has(runId) || refreshRetainedRunIds.has(runId)) {
+        result[runId] = message;
+      }
+    }
+    return result;
+  }, [approvalStore.conflictByRunId, approvalStore.versionConflictRunIds, refreshRetainedRunIds]);
+
+  const handleGuardedApproveAgentRun = useCallback((input: Parameters<typeof turnRunner.handleApproveAgentRun>[0]) => {
+    if (externalWriteLeaseActive) {
+      showGlobalToast({ type: 'warning', content: readOnlyLeaseMessage, duration: 2.5 });
+      return;
+    }
+    turnRunner.handleApproveAgentRun(input);
+  }, [externalWriteLeaseActive, readOnlyLeaseMessage, turnRunner]);
+
+  const handleGuardedUndoExecution = useCallback(async (executionId: string) => {
+    if (externalWriteLeaseActive) {
+      showGlobalToast({ type: 'warning', content: readOnlyLeaseMessage, duration: 2.5 });
+      return { ok: false, error: readOnlyLeaseMessage };
+    }
+    return approvalStore.handleUndoExecution(executionId);
+  }, [approvalStore, externalWriteLeaseActive, readOnlyLeaseMessage]);
+
+  const handleGuardedUndoMultipleExecutions = useCallback(async (executionIds: string[]) => {
+    if (externalWriteLeaseActive) {
+      showGlobalToast({ type: 'warning', content: readOnlyLeaseMessage, duration: 2.5 });
+      return;
+    }
+    await approvalStore.handleUndoMultipleExecutions(executionIds);
+  }, [approvalStore, externalWriteLeaseActive, readOnlyLeaseMessage]);
 
   const scheduleDeleteUndoDismiss = useCallback(() => {
     if (deleteUndoTimerRef.current !== null) {
@@ -1315,11 +1525,24 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     surfaceBusy,
   ]);
 
-  const noticesContent = (chrome.statusError
+  const noticesContent = (externalWriteLeaseActive
+    || chrome.statusError
     || sessionStore.hydrationError
     || chrome.errorFeedback
     || turnRunner.chatPersistWarning) ? (
       <>
+        {externalWriteLeaseActive ? (
+          <div
+            className="aiwb-notice aiwb-notice--warning"
+            role="status"
+            data-testid="ai-external-write-lease-notice"
+          >
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">{readOnlyLeaseMessage}</span>
+            </span>
+          </div>
+        ) : null}
+
         {chrome.statusError ? (
           <div className="aiwb-notice aiwb-notice--error" role="alert">
             <span className="aiwb-notice__text">
@@ -1397,6 +1620,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     <div
       className="aiwb-root"
       data-sidebar-open={isDrawerSurface ? undefined : effectiveSidebarOpen}
+      data-has-inline-close={isDrawerSurface && onCloseDrawer ? 'true' : undefined}
     >
       <ChatShell
         surfaceMode={surfaceMode}
@@ -1508,6 +1732,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   <span>返回原页面</span>
                 </button>
               ) : null}
+              {isDrawerSurface && drawerSourceLabel ? (
+                <span className="aiwb-header__source" title={drawerSourceLabel}>
+                  {drawerSourceLabel}
+                </span>
+              ) : null}
               <ChatInfoBar
                 incognito={sessionStore.incognito}
                 compact={isDrawerSurface}
@@ -1520,6 +1749,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               </h1>
             ) : null}
             <div className="aiwb-header__right">
+              {isDrawerSurface && isCompactDrawer && onOpenFullWorkbench ? (
+                <button
+                  type="button"
+                  className="aiwb-top-link aiwb-drawer-compact-btn"
+                  data-testid="ai-drawer-compact-hint"
+                  title="当前窗口较窄，可切换全幅工作台获得更大对话空间"
+                  aria-label="前往 AI 工作台"
+                  onClick={onOpenFullWorkbench}
+                >
+                  <FigmaIcon name="external-link" size={14} />
+                  <span>工作台</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="aiwb-top-action"
@@ -1558,6 +1800,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   </span>
                 ) : null}
               </button>
+              {isDrawerSurface && onCloseDrawer ? (
+                <DSGhostButton
+                  size="sm"
+                  iconOnly
+                  data-testid="ai-drawer-close-button"
+                  aria-label="关闭 AI 助手"
+                  title="关闭 AI 助手"
+                  icon="close"
+                  onClick={onCloseDrawer}
+                />
+              ) : null}
             </div>
           </>
         )}
@@ -1645,8 +1898,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               reflectionLetters={sessionStore.reflectionLetters}
               runtimeMode={sessionStore.chatRuntimeSettings.mode}
               onInspect={sessionStore.openInspector}
-              onUndoExecution={approvalStore.handleUndoExecution}
-              onUndoMultipleExecutions={approvalStore.handleUndoMultipleExecutions}
+              onUndoExecution={handleGuardedUndoExecution}
+              onUndoMultipleExecutions={handleGuardedUndoMultipleExecutions}
               onNavigateToExecutionTarget={handleNavigateToExecutionTarget}
               canNavigateToExecutionTarget={canNavigateToExecutionTarget}
               onAnswerClarification={turnRunner.handleAnswerClarification}
@@ -1660,12 +1913,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
               onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
               onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
-              busyAgentRunIds={approvalStore.busyRunIds}
+              busyAgentRunIds={effectiveBusyAgentRunIds}
               busyExecutionIds={approvalStore.busyExecutionIds}
-              onApproveAgentRun={turnRunner.handleApproveAgentRun}
+              onApproveAgentRun={handleGuardedApproveAgentRun}
               onRejectAgentRun={approvalStore.handleRejectAgentRun}
-              agentConflictByRunId={approvalStore.conflictByRunId}
-              onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
+              agentConflictByRunId={versionConflictByRunId}
+              onRefreshAgentConflict={handleGuardedRefreshAgentConflict}
+              crossMidnightRunIds={approvalStore.crossMidnightRunIds}
+              logicalToday={logicalToday}
+              dayStartHour={dayStartHour}
+              onOpenApprovalInInspector={handleOpenApprovalInInspector}
+              undoDisabledReason={externalWriteLeaseActive ? readOnlyLeaseMessage : undefined}
               busy={surfaceBusy}
               savingNoteMessageIds={chrome.savingNoteMessageIds}
             />
@@ -1690,16 +1948,23 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               onTabSelect={sessionStore.selectInspectorTab}
               onToggleInspector={handleToggleWorkbench}
               onCloseInspector={sessionStore.closeInspector}
+              onBackToChat={isDrawerSurface || isInspectorNarrow ? handleCloseInspector : undefined}
+              isOverlayMode={isDrawerSurface || isInspectorNarrow}
+              onBackToEvidenceList={() => sessionStore.selectInspectorTab('evidence')}
               pendingAgentRuns={approvalStore.pendingRuns}
               pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
               onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
               onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
-              busyAgentRunIds={approvalStore.busyRunIds}
-              chatBusy={surfaceBusy}
-              onApproveAgentRun={turnRunner.handleApproveAgentRun}
+              busyAgentRunIds={effectiveBusyAgentRunIds}
+              chatBusy={writeActionsDisabled}
+              onApproveAgentRun={handleGuardedApproveAgentRun}
               onRejectAgentRun={approvalStore.handleRejectAgentRun}
-              agentConflictByRunId={approvalStore.conflictByRunId}
-              onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
+              agentConflictByRunId={versionConflictByRunId}
+              onRefreshAgentConflict={handleGuardedRefreshAgentConflict}
+              crossMidnightRunIds={approvalStore.crossMidnightRunIds}
+              logicalToday={logicalToday}
+              dayStartHour={dayStartHour}
+              focusedApprovalField={focusedApprovalField}
             />
           </SectionErrorBoundary>
         )}
@@ -1728,6 +1993,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             activeQuickMode={sessionStore.activeQuickMode}
             busy={surfaceBusy}
             isCancelling={turnRunner.isCancelling}
+            pendingApprovalWarning={pendingApprovalWarningNode}
             focusSignal={sessionStore.composerFocusSignal}
             collapsePopoversSignal={chrome.collapsePopoversSignal}
             openPermissionsSignal={openPermissionsSignal}
@@ -1840,7 +2106,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               style={{
                 fontSize: 13,
                 lineHeight: 1.5,
-                color: 'var(--awb-danger, #dc2626)',
+                color: 'var(--awb-danger, var(--lm-paper-danger))',
                 paddingLeft: 32,
               }}
             >
@@ -1942,11 +2208,81 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               style={{
                 fontSize: 13,
                 lineHeight: 1.5,
-                color: 'var(--awb-danger, #dc2626)',
+                color: 'var(--awb-danger, var(--lm-paper-danger))',
               }}
             >
               {chrome.deleteSessionError}
             </div>
+          ) : null}
+        </div>
+      </PaperModal>
+      <PaperModal
+        open={Boolean(pendingSaveToNote)}
+        onClose={() => setPendingSaveToNote(null)}
+        stackLevel={isDrawerSurface ? 2 : 1}
+        title="存入本地笔记"
+        kind="form"
+        size="compact"
+        width={460}
+        fixedFooter
+        destroyOnHidden
+        dataTestId="ai-save-to-note-modal"
+        footer={(
+          <>
+            <DSButton
+              intent="solid"
+              mode="secondary"
+              data-testid="ai-save-to-note-cancel"
+              onClick={() => setPendingSaveToNote(null)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="solid"
+              mode="secondary"
+              data-testid="ai-save-to-note-ai"
+              disabled={surfaceBusy}
+              onClick={() => {
+                const payload = pendingSaveToNote;
+                setPendingSaveToNote(null);
+                if (payload) {
+                  sendSaveToNoteViaAI(payload);
+                }
+              }}
+            >
+              请 AI 整理后存入（会发起新对话消耗额度）
+            </DSButton>
+            <DSButton
+              intent="themed"
+              mode="primary"
+              data-testid="ai-save-to-note-local"
+              disabled={!canWriteLocalNoteDirectly || externalWriteLeaseActive}
+              onClick={() => {
+                const payload = pendingSaveToNote;
+                setPendingSaveToNote(null);
+                if (payload) {
+                  writeNoteDirectlyLocal(payload);
+                }
+              }}
+            >
+              直接存为本地笔记（不耗额度，推荐）
+            </DSButton>
+          </>
+        )}
+      >
+        <div className="aiwb-save-note-modal__body">
+          <p className="aiwb-save-note-modal__desc">
+            请选择保存方式。直接写入本地笔记不会发起新对话，也不会消耗模型额度；请 AI 整理后会把这段内容发给模型生成确认卡片。
+          </p>
+          {!canWriteLocalNoteDirectly ? (
+            <p className="aiwb-save-note-modal__hint">
+              当前环境暂不支持直接写入本地笔记文件，可选择由 AI 整理后存入。
+            </p>
+          ) : null}
+          {pendingSaveToNote && pendingSaveToNote.content.length > SAVE_TO_NOTE_MAX_CHARS ? (
+            <p className="aiwb-save-note-modal__hint">
+              内容超过 20,000 字：若请 AI 整理，将仅截取前 20,000 字；直接存为本地笔记会完整保留原文。
+            </p>
           ) : null}
         </div>
       </PaperModal>

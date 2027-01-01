@@ -7,7 +7,6 @@ import {
   readFromChatCollections,
 } from '../../shared/ai/chatCollections';
 import { AgentPendingApprovalCard } from '../../components/AIAssistant/AgentPendingApprovalCard';
-import { ExecutionCard } from '../../components/AIAssistant/chatCards';
 import { parseAgentMiniChartSpec } from '../../components/AIAssistant/ChatMiniChartBlock';
 import { CompletedActionsCard } from '../../components/AIAssistant/CompletedActionsCard';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
@@ -795,16 +794,27 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       expect(result.current.activeSession?.id).toBe('sess-1');
     });
 
-    // 进入无痕（原会话有消息，因此 incognitoPinStreamLayout 置 true）
+    // STR-29: 从非空普通会话进入无痕时复位 incognitoPinStreamLayout 为 false，回到干净欢迎页。
     act(() => {
       result.current.handleToggleIncognito();
     });
     expect(result.current.incognito).toBe(true);
-    expect(result.current.incognitoPinStreamLayout).toBe(true);
+    expect(result.current.incognitoPinStreamLayout).toBe(false);
     const firstIncognitoId = result.current.activeSession?.id ?? '';
     expect(firstIncognitoId.startsWith('incognito:')).toBe(true);
 
-    // 无痕态点击「新对话」：清理无痕待审批单、复位 incognitoPinStreamLayout 并生成新 incognito: ID
+    // 写入一条无痕消息后再点击「新对话」：清理无痕待审批单、保持欢迎页并生成新 incognito: ID
+    act(() => {
+      result.current.updateMessages(() => [{
+        id: 'incog-msg-1',
+        sessionId: firstIncognitoId,
+        role: 'user',
+        createdAt: '2026-12-24T10:00:00.000Z',
+        text: '临时问题',
+        blocks: [{ kind: 'text', text: '临时问题' }],
+        status: 'complete',
+      }]);
+    });
     act(() => {
       result.current.handleNewConversation();
     });
@@ -1231,7 +1241,11 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     }));
     expect(syncEvents.length).toBeGreaterThan(0);
 
-    // 无痕回合卸载时必须调用 aiCancelRun
+    // STR-18: 无痕回合卸载时不静默取消，而是保留在会话级运行注册表内支持返回继续查看或停止。
+    const { getActiveRun, cancelActiveRun: cancelRegistryRun, resetActiveRunRegistryForTests } = await import(
+      './stores/aiActiveRunRegistry'
+    );
+    resetActiveRunRegistryForTests();
     const { result: incogResult, unmount: unmountIncog } = renderHook(() => {
       const sessionStore = useAIChatSessionStore({
         settingsLoaded: true,
@@ -1275,11 +1289,18 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     act(() => {
       incogResult.current.sessionStore.handleToggleIncognito();
     });
+    const incogSessionId = incogResult.current.sessionStore.chatSession.id;
     act(() => {
-      void incogResult.current.turnRunner.sendMessage('无痕卸载取消');
+      void incogResult.current.turnRunner.sendMessage('无痕卸载保活');
     });
     unmountIncog();
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(getActiveRun(incogSessionId)?.isIncognito).toBe(true);
+    await act(async () => {
+      await cancelRegistryRun(incogSessionId);
+    });
     expect(cancelSpy).toHaveBeenCalledTimes(1);
+    resetActiveRunRegistryForTests();
 
     window.removeEventListener(AI_SURFACE_SYNC_EVENT, onSync);
   });
@@ -1902,21 +1923,24 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
   });
 
   it('Wave B regressions: A-FE-01/02/03/04/07/09/12/14/15/18/19', async () => {
-    // 1. A-FE-14: ExecutionCard sanitizes failureMessage
+    // 1. A-FE-14: CompletedActionsCard sanitizes failureMessage (migrated from retired ExecutionCard)
     render(
-      <ExecutionCard
-        execution={{
-          id: 'exec-card-sec',
-          proposalId: 'p1',
-          sessionId: 'sess-card',
-          executedAt: '2026-12-29T10:00:00.000Z',
-          executor: 'auto',
-          commandName: 'task.create',
-          resultSummary: '创建任务',
-          undoAvailable: false,
-          failureMessage: "Error invoking remote method 'ai:run': SQLITE_READONLY",
-        }}
-        onUndo={vi.fn()}
+      <CompletedActionsCard
+        messageId="msg-card-sec"
+        executions={[
+          {
+            id: 'exec-card-sec',
+            proposalId: 'p1',
+            sessionId: 'sess-card',
+            executedAt: '2026-12-29T10:00:00.000Z',
+            executor: 'auto',
+            commandName: 'task.create',
+            resultSummary: '创建任务',
+            undoAvailable: false,
+            failureMessage: "Error invoking remote method 'ai:run': SQLITE_READONLY",
+          },
+        ]}
+        onUndoExecution={vi.fn()}
       />,
     );
     expect(screen.getByRole('alert').textContent).toContain('只读状态');
@@ -1983,9 +2007,10 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
         onRefreshOnConflict={onRefresh}
       />,
     );
-    const refreshBtn = screen.getByRole('button', { name: '刷新最新数据' });
-    expect(refreshBtn).toBeDisabled();
-    fireEvent.click(refreshBtn);
+    // 3. A-FE-18 + AICardReceipt: AgentPendingApprovalCard renders expired runs as a quiet receipt without refresh/confirm buttons
+    expect(screen.getByTestId('ai-agent-expired-run-exp-refresh')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '刷新最新数据' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认执行' })).not.toBeInTheDocument();
     expect(onRefresh).not.toHaveBeenCalled();
 
     // 4. A-FE-04: ComposerBar shows disabled 正在停止… when isCancelling is true

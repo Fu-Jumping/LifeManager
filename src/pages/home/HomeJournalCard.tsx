@@ -328,12 +328,12 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
           </button>
           <Dropdown
             trigger={['click']}
-            disabled={readOnly}
             classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             menu={{
               items: menuItems,
               onClick: ({ key }) => {
                 if (key === 'export') onExport();
+                if (readOnly) return;
                 if (key === 'save-as-template') onSaveCurrentJournalAsTemplate?.(targetDate);
                 if (key === 'clear') onClear();
                 if (key === 'template') onTemplate(targetDate);
@@ -343,7 +343,6 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
             <button
               type="button"
               className="lm-home-icon-button"
-              disabled={readOnly}
               aria-label="更多今日记录操作"
               title="更多"
               data-testid="home-journal-more"

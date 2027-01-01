@@ -1,0 +1,155 @@
+/* 青竹全局 Q 弹动效体系：双轨真实物理弹簧切页与微交互 */
+
+.lm-page-transition-layer {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-height: 0;
+  transform-origin: center center;
+  animation:
+    lm-page-fade-fast 130ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    lm-page-spring-neutral 320ms var(--lm-spring-page, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+}
+
+.lm-page-transition-layer[data-transition-direction='forward'] {
+  transform-origin: center 54%;
+  animation:
+    lm-page-fade-fast 130ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    lm-page-spring-forward var(--lm-motion-page-enter, 360ms) var(--lm-spring-page, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+}
+
+.lm-page-transition-layer[data-transition-direction='backward'] {
+  transform-origin: center 46%;
+  animation:
+    lm-page-fade-fast 130ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    lm-page-spring-backward var(--lm-motion-page-enter, 360ms) var(--lm-spring-page, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
+}
+
+@keyframes lm-page-fade-fast {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lm-page-spring-forward {
+  from {
+    transform: translate3d(0, 16px, 0) scale(0.986);
+  }
+
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes lm-page-spring-backward {
+  from {
+    transform: translate3d(0, -16px, 0) scale(0.986);
+  }
+
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes lm-page-spring-neutral {
+  from {
+    transform: scale(0.988);
+  }
+
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes lm-sidebar-icon-pop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.5);
+  }
+
+  22% {
+    transform: translate3d(0, 1.2px, 0) scale(1.14, 0.86);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  54% {
+    transform: translate3d(0, -2px, 0) scale(0.92, 1.12);
+    animation-timing-function: cubic-bezier(0.42, 0, 0.58, 1);
+  }
+
+  78% {
+    transform: translate3d(0, 0.4px, 0) scale(1.03, 0.97);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+@keyframes lm-sidebar-indicator-pop {
+  from {
+    opacity: 0.35;
+    transform: scaleY(0.32);
+  }
+
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+.lm-color-mode-icon-swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  animation:
+    lm-page-fade-fast 120ms ease-out backwards,
+    lm-color-mode-icon-spin-in 340ms var(--lm-spring-bouncy, cubic-bezier(0.34, 1.56, 0.64, 1)) backwards;
+}
+
+@keyframes lm-color-mode-icon-spin-in {
+  from {
+    transform: rotate(-38deg) scale(0.74);
+  }
+
+  to {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes lm-page-loading-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes lm-motion-fade-gentle {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-page-transition-layer,
+  .lm-page-transition-layer[data-transition-direction='forward'],
+  .lm-page-transition-layer[data-transition-direction='backward'],
+  .lm-color-mode-icon-swap {
+    animation: lm-motion-fade-gentle 140ms ease-out backwards;
+  }
+}

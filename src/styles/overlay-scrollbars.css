@@ -54,7 +54,7 @@ html[data-color-mode='dark'] {
   }
 }
 
-/* 悬浮滑条分级叠放：页面级 z-index: 950（低于标题栏 960 与弹窗遮罩 1000）；弹窗/抽屉级 z-index: 1005（高于弹窗 1000，严格低于 Popover/Dropdown/Tooltip/Select 1050+） */
+/* 悬浮滑条分级叠放：页面级 z-index: 950（低于标题栏 960 与弹窗遮罩 1000）；弹窗/抽屉级 z-index: 1005（上限钳制 1040，严格低于 Popover/Dropdown/Tooltip/Select 1050+） */
 .lm-overlay-scrollbar-layer {
   position: fixed;
   inset: 0;
@@ -82,11 +82,11 @@ html[data-color-mode='dark'] {
 }
 
 .lm-overlay-scrollbar-track--y {
-  width: 12px;
+  width: 8px;
 }
 
 .lm-overlay-scrollbar-track--x {
-  height: 12px;
+  height: 8px;
 }
 
 .lm-overlay-scrollbar-thumb {
@@ -95,39 +95,50 @@ html[data-color-mode='dark'] {
   background: var(--lm-overlay-scrollbar-thumb);
   pointer-events: none;
   cursor: pointer;
-  transition: width 140ms ease, height 140ms ease, background-color 140ms ease;
+  transition: width 140ms ease, height 140ms ease, right 140ms ease, bottom 140ms ease, background-color 140ms ease;
 }
 
-.lm-overlay-scrollbar-track.is-visible .lm-overlay-scrollbar-thumb {
+.lm-overlay-scrollbar-track.is-visible.is-interactive .lm-overlay-scrollbar-thumb,
+.lm-overlay-scrollbar-track.is-dragging .lm-overlay-scrollbar-thumb {
   pointer-events: auto;
 }
 
 .lm-overlay-scrollbar-thumb::after {
   content: '';
   position: absolute;
-  inset: -3px;
+  inset: 0;
+}
+
+.lm-overlay-scrollbar-thumb--y::after {
+  inset: -2px -2px -2px 0;
+}
+
+.lm-overlay-scrollbar-thumb--x::after {
+  inset: 0 -2px -2px -2px;
 }
 
 .lm-overlay-scrollbar-thumb--y {
   top: 0;
-  right: 3px;
-  width: 5px;
+  right: 2px;
+  width: 4px;
 }
 
 .lm-overlay-scrollbar-thumb--x {
   left: 0;
-  bottom: 3px;
-  height: 5px;
+  bottom: 2px;
+  height: 4px;
 }
 
 .lm-overlay-scrollbar-track--y:hover .lm-overlay-scrollbar-thumb--y,
 .lm-overlay-scrollbar-track--y.is-dragging .lm-overlay-scrollbar-thumb--y {
+  right: 1px;
   width: 6px;
   background: var(--lm-overlay-scrollbar-thumb-hover);
 }
 
 .lm-overlay-scrollbar-track--x:hover .lm-overlay-scrollbar-thumb--x,
 .lm-overlay-scrollbar-track--x.is-dragging .lm-overlay-scrollbar-thumb--x {
+  bottom: 1px;
   height: 6px;
   background: var(--lm-overlay-scrollbar-thumb-hover);
 }

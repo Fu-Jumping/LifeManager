@@ -1159,6 +1159,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         if (isEndOfWeek) return '导出本周';
         return '导出上周总结';
     }, [isCurrentWeek, isEndOfWeek]);
+    const exportButtonTooltip = useMemo(() => {
+        if (isFutureWeek) return futureWeekExportWarning;
+        if (isCurrentWeek && !isEndOfWeek) return '本周尚未结束，默认导出已完成的上周总结';
+        return exportButtonText;
+    }, [exportButtonText, futureWeekExportWarning, isCurrentWeek, isEndOfWeek, isFutureWeek]);
     const weekTitle = isCurrentWeek ? '本周总结' : '该周总结';
 
     const handleContinueInAIAssistant = async () => {
@@ -1270,7 +1275,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                             </DSButton>
                         )}
                         <Tooltip
-                            title={isFutureWeek ? futureWeekExportWarning : exportButtonText}
+                            title={exportButtonTooltip}
                             classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
                         >
                             <span>
@@ -1278,6 +1283,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                     intent="solid"
                                     mode="outlined"
                                     data-testid="weekly-review-export-button"
+                                    title={exportButtonTooltip}
                                     icon="download"
                                     loading={exporting}
                                     disabled={exporting || saving || loading || !data || isFutureWeek}

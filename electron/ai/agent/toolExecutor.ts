@@ -1,4 +1,5 @@
 import type {
+  AgentClarificationQuestion,
   AgentPendingActionDraft,
   AgentToolRiskTier,
   AgentToolTraceItem,
@@ -59,6 +60,7 @@ const SERIAL_META_TOOL_NAMES = new Set<string>([
   'skills.load',
   'skills.read_reference',
   'tools.load_extra',
+  'ui.ask_clarification',
 ]);
 
 export const runWithConcurrencyLimit = async <T>(
@@ -80,9 +82,10 @@ export const runWithConcurrencyLimit = async <T>(
 };
 
 interface SingleToolExecutionResult {
-  kind: 'ok' | 'needs_approval' | 'blocked' | 'failed' | 'cancelled';
+  kind: 'ok' | 'needs_approval' | 'clarify' | 'blocked' | 'failed' | 'cancelled';
   message?: Extract<AgentMessage, { role: 'tool' }>;
   draft?: AgentPendingActionDraft;
+  clarification?: { prompt: string; question: AgentClarificationQuestion };
   outcome?: AgentToolExecutionOutcome;
   userFacingError?: string;
   /** 写操作在中止信号到达前已完成提交：结果已保留以便记录 undoToken 与 committedMutations，调用方随后应停止后续步骤。 */
@@ -292,6 +295,32 @@ const executeSingleToolCall = async (params: {
     return { kind: 'needs_approval', draft: outcome.draft, outcome };
   }
 
+  if (outcome.kind === 'clarify') {
+    upsertToolTraceItem(toolTrace, {
+      toolCallId,
+      toolName,
+      step,
+      riskTier: 'read',
+      status: 'succeeded',
+      argumentSummary,
+      resultSummary: summarizeShortText(outcome.prompt),
+      durationMs,
+      startedAt: startedAtIso,
+      finishedAt: finishedAtIso,
+    });
+    emitDelta('tool-call-result', JSON.stringify({
+      toolCallId,
+      toolName,
+      status: 'succeeded',
+      summary: outcome.prompt,
+    }), step);
+    return {
+      kind: 'clarify',
+      clarification: { prompt: outcome.prompt, question: outcome.question },
+      outcome,
+    };
+  }
+
   const isRecoverable = outcome.recoverable === true
     || (outcome.recoverable === undefined && outcome.code === 'invalid_args');
   const sanitizedOutcomeMessage = sanitizeToolErrorForModel(outcome.message, '操作未能完成');
@@ -378,6 +407,7 @@ const classifyBatchCall = (
 export interface ExecuteToolBatchResult {
   toolMessageByIndex: Map<number, Extract<AgentMessage, { role: 'tool' }>>;
   pendingActions: AgentPendingActionDraft[];
+  clarification?: { prompt: string; question: AgentClarificationQuestion };
   aborted: boolean;
 }
 
@@ -401,6 +431,7 @@ export const executeToolCallBatch = async (params: {
   const { normalizedToolCalls, step, state, deps, allowedToolsSet, effectiveSignal, emitDelta } = params;
   const toolMessageByIndex = new Map<number, Extract<AgentMessage, { role: 'tool' }>>();
   const pendingActions: AgentPendingActionDraft[] = [];
+  let clarification: { prompt: string; question: AgentClarificationQuestion } | undefined;
   let aborted = false;
 
   const baseToolCtx: AgentToolContext = {
@@ -645,6 +676,14 @@ export const executeToolCallBatch = async (params: {
       pendingActions.push(res.draft);
       return;
     }
+    if (res.kind === 'clarify' && res.clarification) {
+      state.consecutiveFailureCount = 0;
+      state.repairAttemptsByTool.delete(call.name);
+      if (!clarification) {
+        clarification = res.clarification;
+      }
+      return;
+    }
     state.consecutiveFailureCount += 1;
     if (state.consecutiveFailureCount >= MAX_CONSECUTIVE_TOOL_FAILURES) {
       state.forceFinalAnswer = true;
@@ -662,10 +701,10 @@ export const executeToolCallBatch = async (params: {
   if (!aborted) {
     for (const item of classified.filter((c) => c.bucket === 'meta_serial')) {
       await executePreparedCall(item);
-      if (aborted) break;
+      if (aborted || clarification) break;
     }
   }
-  if (!aborted) {
+  if (!aborted && !clarification) {
     const readParallel = classified.filter((c) => c.bucket === 'read_parallel');
     const seenBatchReadSigs = new Set<string>();
     const uniqueReads: PreparedBatchCall[] = [];
@@ -729,20 +768,25 @@ export const executeToolCallBatch = async (params: {
       }
     }
   }
-  if (!aborted) {
+  if (!aborted && !clarification) {
     for (const item of classified.filter((c) => c.bucket === 'tier_a_serial')) {
       await executePreparedCall(item);
       if (aborted) break;
     }
   }
-  if (!aborted) {
+  if (!aborted && !clarification) {
     for (const item of classified.filter((c) => c.bucket === 'tier_b_serial')) {
       await executePreparedCall(item);
       if (aborted) break;
     }
   }
 
-  return { toolMessageByIndex, pendingActions, aborted };
+  return {
+    toolMessageByIndex,
+    pendingActions,
+    ...(clarification ? { clarification } : {}),
+    aborted,
+  };
 };
 
 export interface ApprovedDraftOutcomeEntry {

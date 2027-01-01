@@ -1761,6 +1761,8 @@ export interface XmlToolTagStreamFilter {
 export interface XmlToolTagStreamFilterOptions {
   /** 在代码块外遇到无开标签的孤立 `</think>` 时回调，便于上层同步清理已上屏的前置独白。 */
   onOrphanThinkClose?: () => void;
+  /** 在代码块外解析到 `<think>...</think>` 或孤立 `</think>` 前的未上屏独白时转发至思考通道。 */
+  onThinkDelta?: (chunk: string) => void;
 }
 
 // 复用模块顶部共享的 TOOL_FENCE_WRAPPER_LANGS 常量，确保批量解析与流式围栏策略同源。
@@ -1800,7 +1802,7 @@ export const createXmlToolTagStreamFilter = (
   let thinkDepth = 0;
   let inlineCodeTickLen = 0;
   let inlineCodeSpanChars = 0;
-  const MAX_INLINE_CODE_SPAN_CHARS = 512;
+  const MAX_INLINE_CODE_SPAN_CHARS = 120;
   let jsonBodyState = {
     awaitingStart: false,
     depth: 0,
@@ -2396,11 +2398,19 @@ export const createXmlToolTagStreamFilter = (
           const openMatch = THINK_OPEN_TAG_REGEX.exec(buffer);
           const closeMatch = THINK_CLOSE_TAG_REGEX.exec(buffer);
           if (openMatch && (!closeMatch || openMatch.index < closeMatch.index)) {
+            const beforeOpen = buffer.slice(0, openMatch.index);
+            if (beforeOpen) {
+              options?.onThinkDelta?.(beforeOpen);
+            }
             thinkDepth += 1;
             buffer = buffer.slice(openMatch.index + openMatch[0].length);
             continue;
           }
           if (closeMatch) {
+            const beforeClose = buffer.slice(0, closeMatch.index);
+            if (beforeClose) {
+              options?.onThinkDelta?.(beforeClose);
+            }
             thinkDepth = Math.max(0, thinkDepth - 1);
             buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
             if (thinkDepth === 0) {
@@ -2593,6 +2603,9 @@ export const createXmlToolTagStreamFilter = (
         }
 
         if (isFlush) {
+          if (activeMarkupKind === 'think' && buffer) {
+            options?.onThinkDelta?.(buffer);
+          }
           // 未闭合的内部调用/思考标签在流结束时丢弃残留缓冲区，避免把内部指令残片吐给用户界面。
           buffer = '';
           pendingClosingFenceForTool = null;
@@ -2600,6 +2613,26 @@ export const createXmlToolTagStreamFilter = (
         }
 
         const partialCloseStart = findPartialCloseTailStart(buffer, activeMarkupKind);
+        if (activeMarkupKind === 'think') {
+          const lower = buffer.toLowerCase();
+          const lastLt = lower.lastIndexOf('<');
+          const partialOpenStart =
+            lastLt >= 0 && ('<think>'.startsWith(lower.slice(lastLt)) || /^<think\b/.test(lower.slice(lastLt)))
+              ? lastLt
+              : -1;
+          const keepStart =
+            partialCloseStart >= 0 && partialOpenStart >= 0
+              ? Math.min(partialCloseStart, partialOpenStart)
+              : partialCloseStart >= 0
+                ? partialCloseStart
+                : partialOpenStart;
+          const safeChunk = keepStart >= 0 ? buffer.slice(0, keepStart) : buffer;
+          if (safeChunk) {
+            options?.onThinkDelta?.(safeChunk);
+          }
+          buffer = keepStart >= 0 ? buffer.slice(keepStart) : '';
+          return;
+        }
         buffer = partialCloseStart >= 0 ? buffer.slice(partialCloseStart) : '';
         return;
       }
@@ -2780,10 +2813,23 @@ export const createXmlToolTagStreamFilter = (
             return;
           }
         }
+        const remaining = MAX_INLINE_CODE_SPAN_CHARS - inlineCodeSpanChars;
+        if (remaining <= 0) {
+          inlineCodeTickLen = 0;
+          inlineCodeSpanChars = 0;
+          continue;
+        }
+        if (buffer.length > remaining) {
+          emitVisible(buffer.slice(0, remaining));
+          buffer = buffer.slice(remaining);
+          inlineCodeTickLen = 0;
+          inlineCodeSpanChars = 0;
+          continue;
+        }
         inlineCodeSpanChars += buffer.length;
         emitVisible(buffer);
         buffer = '';
-        if (inlineCodeSpanChars > MAX_INLINE_CODE_SPAN_CHARS) {
+        if (inlineCodeSpanChars >= MAX_INLINE_CODE_SPAN_CHARS) {
           inlineCodeTickLen = 0;
           inlineCodeSpanChars = 0;
         }
@@ -2964,13 +3010,18 @@ export const createXmlToolTagStreamFilter = (
             buffer = buffer.slice(closeEnd);
             continue;
           }
-          // 孤立闭合 `</think>`：丢弃当前缓冲区内前置独白与闭合标签及紧随前导空白，并通知上层回溯清理
+          // 孤立闭合 `</think>`：丢弃当前缓冲区内前置独白与闭合标签及紧随前导空白，
+          // 先通知上层把已上屏前置独白转送思考区并清理正文，再补转未上屏的前置独白片段。
+          const droppedPrefix = buffer.slice(0, earliest.index);
           buffer = buffer.slice(closeEnd);
           hasEmittedVisibleText = false;
           atLineStart = true;
           lastEmittedChar = '';
           trimLeadingWhitespaceMode = 'all';
           options?.onOrphanThinkClose?.();
+          if (droppedPrefix) {
+            options?.onThinkDelta?.(droppedPrefix);
+          }
           continue;
         }
 

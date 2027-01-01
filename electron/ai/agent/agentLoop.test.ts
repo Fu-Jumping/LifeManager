@@ -3976,6 +3976,98 @@ describe('agentLoop', () => {
       db.close();
     });
 
+    it('reports version_conflict before missing-api-key without consuming lock when pending run is stale (AI-UX-006)', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const toolBus = createMockToolBus([CREATE_TASK_TOOL], async (call, ctx) =>
+        CREATE_TASK_TOOL.execute(call.args, ctx),
+      );
+      const registry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'pause',
+        text: '',
+        toolCalls: [{
+          id: 'tc_stale_no_key',
+          name: 'create_task',
+          argumentsRaw: '{"title":"过期无密钥测试"}',
+          argumentsParsed: { title: '过期无密钥测试' },
+        }],
+        finishReason: 'tool_calls',
+      }));
+
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-stale-no-key', input: '创建任务', nowIso: '2026-12-11T08:00:00.000Z' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      // 无密钥 + 版本已过期：优先返回 version_conflict 且状态仍为 awaiting_approval
+      const staleRes = await resumeAgentLoop(
+        {
+          runId: 'run-stale-no-key',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T08:05:00.000Z',
+        },
+        {
+          apiKey: '',
+          toolBus,
+          pendingRunRepo,
+          registry,
+          verifyExpectedVersions: async () => ({
+            ok: false,
+            conflicts: [{ collection: 'tasks', entityId: 'collection:tasks', reason: '记录已在其他窗口更新' }],
+          }),
+        },
+      );
+      expect(staleRes.ok).toBe(false);
+      expect(staleRes.error?.code).toBe('version_conflict');
+      expect(pendingRunRepo.getPendingRun('run-stale-no-key')?.status).toBe('awaiting_approval');
+
+      // 无密钥 + 版本未过期：继续返回 missing-api-key
+      const freshRes = await resumeAgentLoop(
+        {
+          runId: 'run-stale-no-key',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T08:06:00.000Z',
+        },
+        {
+          apiKey: '',
+          toolBus,
+          pendingRunRepo,
+          registry,
+          verifyExpectedVersions: async () => ({ ok: true }),
+        },
+      );
+      expect(freshRes.ok).toBe(false);
+      expect(freshRes.error?.code).toBe('missing-api-key');
+
+      // 无密钥 + 只读版本检查抛错：不吞掉原始配置错误
+      const throwRes = await resumeAgentLoop(
+        {
+          runId: 'run-stale-no-key',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T08:07:00.000Z',
+        },
+        {
+          apiKey: '',
+          toolBus,
+          pendingRunRepo,
+          registry,
+          verifyExpectedVersions: async () => {
+            throw new Error('readonly check failed');
+          },
+        },
+      );
+      expect(throwRes.ok).toBe(false);
+      expect(throwRes.error?.code).toBe('missing-api-key');
+
+      db.close();
+    });
+
     it('executes independent read-only tool calls with bounded concurrency (max 4) while preserving deterministic tool message order', async () => {
       let inFlight = 0;
       let maxObservedInFlight = 0;
@@ -6086,6 +6178,59 @@ describe('agentLoop', () => {
       expect(res.ok).toBe(true);
       expect(seenMaxTokens.length).toBeGreaterThanOrEqual(2);
       expect(seenMaxTokens[1]).toBeGreaterThanOrEqual(THINKING_AGENT_STEP_MAX_TOKENS);
+    });
+
+    it('STR-03 & STR-04: forwards orphan </think> monologue to reasoning-delta and emits fallback reasoning even after body text streamed', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const orphanEvents: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+      const orphanRes = await runAgentLoop(
+        createBaseInput({ input: '帮我查一下今天任务' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          onStreamDelta: (_runId, event) => orphanEvents.push({ kind: event.kind, payload: event.payload }),
+          registry: createTestRegistry(async (req) => {
+            req.onDelta?.onTextDelta?.('先核对一下记录');
+            req.onDelta?.onOrphanThinkClose?.();
+            req.onDelta?.onTextDelta?.('最终答复。');
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '最终答复。',
+              finishReason: 'stop',
+              toolCalls: [],
+            };
+          }),
+        },
+      );
+      expect(orphanRes.ok).toBe(true);
+      expect(orphanRes.replyText).toBe('最终答复。');
+      expect(orphanRes.reasoning).toBe('先核对一下记录');
+      expect(orphanEvents.some((e) => e.kind === 'reasoning-delta' && e.payload === '先核对一下记录')).toBe(true);
+      expect(orphanEvents.some((e) => e.kind === 'replace-final-reply' && e.payload === '')).toBe(true);
+
+      const fallbackEvents: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+      const fallbackRes = await runAgentLoop(
+        createBaseInput({ input: '你好' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          onStreamDelta: (_runId, event) => fallbackEvents.push({ kind: event.kind, payload: event.payload }),
+          registry: createTestRegistry(async (req) => {
+            req.onDelta?.onTextDelta?.('你好呀');
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '你好呀',
+              reasoning: '尾包补回的非流式思考内容',
+              finishReason: 'stop',
+              toolCalls: [],
+            };
+          }),
+        },
+      );
+      expect(fallbackRes.ok).toBe(true);
+      expect(fallbackEvents.some((e) => e.kind === 'reasoning-delta' && e.payload === '尾包补回的非流式思考内容')).toBe(true);
     });
   });
 });

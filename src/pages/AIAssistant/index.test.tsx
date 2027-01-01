@@ -32,6 +32,7 @@ import type {
   AIActionExecution,
 } from '../../types/ai';
 import type { AIChatStreamEvent } from '../../types/aiStream';
+import type { NotesAPI } from '../../types/electronApi';
 
 const {
   readSettingsSnapshotMock,
@@ -693,9 +694,6 @@ describe('AIAssistantPage (Agent Runtime)', () => {
 
     await act(async () => {
       fireEvent.click(within(dock).getByRole('button', { name: '高等数学' }));
-    });
-    await act(async () => {
-      fireEvent.click(within(dock).getByTestId('ai-chat-dock-submit'));
     });
 
     expect(await screen.findByText('已为你安排高等数学复习计划。')).toBeInTheDocument();
@@ -1905,6 +1903,11 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-msg-save-to-note'));
     });
+    expect(await screen.findByTestId('ai-save-to-note-modal')).toBeInTheDocument();
+    expect(api.aiAgentRun).toHaveBeenCalledTimes(0);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-save-to-note-ai'));
+    });
 
     expect(await screen.findByText('已为你准备笔记保存确认卡。')).toBeInTheDocument();
     expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
@@ -2022,5 +2025,199 @@ describe('AIAssistantPage (Agent Runtime)', () => {
 
     fireEvent.click(within(actions).getByRole('button', { name: /一键连接外部 AI/ }));
     expect(onOpenExternalAgentHub).toHaveBeenCalledTimes(1);
+  });
+
+  it('AI-UX-004: saves directly to local note without calling aiAgentRun when choosing local save in modal', async () => {
+    const session = createSession({
+      id: 'sess-save-local',
+      title: '本地直存会话',
+      updatedAt: '2026-12-24T09:30:00.000Z',
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-local-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:30:02.000Z',
+        text: '这是一段直接写入本地的回复正文。',
+        blocks: [{ kind: 'text', text: '这是一段直接写入本地的回复正文。' }],
+        status: 'complete',
+      },
+    ];
+    const api = setupElectronApi(dbSnapshot);
+    const createMock = vi.fn(async () => ({ success: true }));
+    const writeFileMock = vi.fn(async () => ({ success: true }));
+    const prevNotesApiDescriptor = Object.getOwnPropertyDescriptor(window, 'notesAPI');
+    Object.defineProperty(window, 'notesAPI', {
+      configurable: true,
+      writable: true,
+      value: {
+        create: createMock,
+        writeFile: writeFileMock,
+        delete: vi.fn(async () => ({ success: true })),
+      } as unknown as NotesAPI,
+    });
+
+    try {
+      renderPage();
+      expect(await screen.findByText('这是一段直接写入本地的回复正文。')).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('ai-msg-save-to-note'));
+      });
+      expect(await screen.findByTestId('ai-save-to-note-modal')).toBeInTheDocument();
+      expect(api.aiAgentRun).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('ai-save-to-note-local'));
+      });
+      await waitFor(() => {
+        expect(writeFileMock).toHaveBeenCalledTimes(1);
+      });
+      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(api.aiAgentRun).not.toHaveBeenCalled();
+    } finally {
+      if (prevNotesApiDescriptor) {
+        Object.defineProperty(window, 'notesAPI', prevNotesApiDescriptor);
+      } else {
+        Reflect.deleteProperty(window, 'notesAPI');
+      }
+    }
+  });
+
+  it('STR-21: counts only awaiting_approval in topbar badge and prompts before sending a new message', async () => {
+    const session = createSession({
+      id: 'sess-pending-confirm',
+      title: '挂起审批会话',
+      updatedAt: '2026-12-24T09:30:00.000Z',
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-p-u',
+        sessionId: session.id,
+        role: 'user',
+        createdAt: '2026-12-24T09:30:00.000Z',
+        text: '帮我删除旧任务',
+        blocks: [{ kind: 'text', text: '帮我删除旧任务' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-p-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:30:02.000Z',
+        text: '请确认以下操作。',
+        blocks: [{ kind: 'text', text: '请确认以下操作。' }],
+        status: 'complete',
+      },
+    ];
+    const pendingRuns: AgentPendingRunSummary[] = [
+      {
+        runId: 'run-awaiting-1',
+        sessionId: session.id,
+        assistantMessageId: 'msg-p-a',
+        status: 'awaiting_approval',
+        createdAt: '2026-12-24T09:30:02.000Z',
+        updatedAt: '2026-12-24T09:30:02.000Z',
+        expiresAt: '2099-01-01T09:30:02.000Z',
+        pendingActions: [
+          {
+            toolCallId: 'tc-del-1',
+            toolName: 'task.delete',
+            riskTier: 'tier_b',
+            label: '删除旧任务',
+            summary: '删除旧任务',
+            args: { id: 'task-1' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-del-1',
+          },
+        ],
+      },
+      {
+        runId: 'run-superseded-old',
+        sessionId: session.id,
+        assistantMessageId: 'msg-p-a',
+        status: 'superseded',
+        createdAt: '2026-12-24T09:20:02.000Z',
+        updatedAt: '2026-12-24T09:25:00.000Z',
+        expiresAt: '2099-01-01T09:20:02.000Z',
+        pendingActions: [],
+      },
+    ];
+    const api = setupElectronApi(dbSnapshot, {
+      pendingRuns,
+      aiAgentRun: vi.fn(async (input) => createCompletedResult(input, { replyText: '新问题已处理。' })),
+    });
+
+    renderPage();
+    expect(await screen.findByText('请确认以下操作。')).toBeInTheDocument();
+
+    const inspectorToggle = screen.getByTestId('ai-topbar-inspector-toggle');
+    await waitFor(() => {
+      expect(inspectorToggle).toHaveTextContent('1');
+    });
+
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '换一个新问题' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    expect(await screen.findByTestId('ai-pending-approval-confirm-bar')).toBeInTheDocument();
+    expect(api.aiAgentRun).not.toHaveBeenCalled();
+
+    // 选择先处理上方待确认：关闭提示条并打开待确认工作台
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-pending-approval-focus-btn'));
+    });
+    expect(screen.queryByTestId('ai-pending-approval-confirm-bar')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-inspector-tab-actions')).toBeInTheDocument();
+
+    // 再次发送并选择放弃旧待确认
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(await screen.findByTestId('ai-pending-approval-confirm-bar')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-pending-approval-supersede-btn'));
+    });
+
+    expect(await screen.findByText('新问题已处理。')).toBeInTheDocument();
+    expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
+    const runArg = (api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as AgentRunInput;
+    expect(runArg.supersedePendingApprovals).toBe(true);
+  });
+
+  it('AI-UX-008: renders single drawer header with source label, compact hint, and inline close button', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    setupElectronApi(dbSnapshot);
+    const onCloseDrawer = vi.fn();
+    const onOpenFullWorkbench = vi.fn();
+
+    render(
+      <AntdApp>
+        <AIAssistantPage
+          surfaceMode="drawer"
+          drawerSourceLabel="每日总结"
+          isCompactDrawer
+          onCloseDrawer={onCloseDrawer}
+          onOpenFullWorkbench={onOpenFullWorkbench}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('每日总结')).toBeInTheDocument();
+    const compactHint = screen.getByTestId('ai-drawer-compact-hint');
+    fireEvent.click(compactHint);
+    expect(onOpenFullWorkbench).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
+    expect(onCloseDrawer).toHaveBeenCalledTimes(1);
   });
 });

@@ -281,7 +281,7 @@ const getRingSize = (
       return 56;
     }
 
-    return Math.round(clamp(height - (hasSecondaryText ? 34 : 28), 58, 86));
+    return Math.round(clamp(height - (hasSecondaryText ? 26 : 24), 60, 86));
   }
 
   if (layout === 'stack') {
@@ -341,9 +341,12 @@ export const buildFocusFloatingResponsiveMetrics = (
   );
   const estimatedCharacterCount = Math.max(1, options.primaryText.trim().length);
   const compactBarDualClock = responsiveLayout === 'bar' && height <= 80 && options.hasSecondaryText;
+  const roomyBarDualClock = responsiveLayout === 'bar' && height > 80 && options.hasSecondaryText;
   const cappedBasePrimaryFontSize = compactBarDualClock
-    ? Math.min(basePrimaryFontSize, 16)
-    : basePrimaryFontSize;
+    ? Math.min(basePrimaryFontSize, 12)
+    : roomyBarDualClock
+      ? Math.min(basePrimaryFontSize, 13)
+      : basePrimaryFontSize;
   const ringInnerDiameter = Math.max(36, Math.round(ringSize * (74 / 86) - 4));
   const maxReadableTimeWidth = responsiveLayout === 'bar'
     ? Math.min(roundedLerp(78, 90, box.scale), ringInnerDiameter)
@@ -354,7 +357,7 @@ export const buildFocusFloatingResponsiveMetrics = (
     36,
     Math.round(Math.min(width - box.paddingInline * 2, ringInnerDiameter, maxReadableTimeWidth)),
   );
-  const longClockTightRing = ringSize <= 68 && estimatedCharacterCount >= 8;
+  const longClockTightRing = ringSize <= 72 && estimatedCharacterCount >= 8;
   const primaryMaxWidth = Math.min(rawPrimaryMaxWidth, ringInnerDiameter);
   const minPrimaryFontSize = longClockTightRing ? 10 : 12;
   const fittedFontSize = primaryMaxWidth / (estimatedCharacterCount * 0.58);
@@ -369,14 +372,14 @@ export const buildFocusFloatingResponsiveMetrics = (
     density,
     ringSize,
     primaryFontSize,
-    secondaryFontSize: compactBarDualClock
+    secondaryFontSize: compactBarDualClock || roomyBarDualClock
       ? 9
       : responsiveLayout === 'bar'
         ? roundedLerp(10, 11, box.scale)
         : density === 'comfortable'
           ? 12
           : 10,
-    statusFontSize: compactBarDualClock
+    statusFontSize: compactBarDualClock || roomyBarDualClock
       ? 9
       : responsiveLayout === 'bar'
         ? roundedLerp(10, 11, box.scale)

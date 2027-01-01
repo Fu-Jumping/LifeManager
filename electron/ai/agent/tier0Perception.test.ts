@@ -157,6 +157,14 @@ describe('tier0Perception', () => {
         expect(result.clarificationPrompt!.question.length).toBeGreaterThan(5);
         expect(result.clarificationPrompt!.options.length).toBeGreaterThanOrEqual(2);
         expect(result.clarificationPrompt!.options.length).toBeLessThanOrEqual(3);
+        expect(result.clarificationQuestion).toBeDefined();
+        expect(result.clarificationQuestion!.selectionMode).toBe('single');
+        expect(result.clarificationQuestion!.allowFreeform).toBe(true);
+        expect(result.clarificationQuestion!.options.map((opt) => opt.actionKind)).toEqual([
+          'focus-input',
+          'send',
+          'cancel-local',
+        ]);
       }
 
       // 多轮上下文（hasHistory: true）跳过 targetless clarify_first，交给模型结合上下文理解指代

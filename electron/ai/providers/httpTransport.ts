@@ -1228,13 +1228,16 @@ export const readAgentStepStreamingBody = async (
 ): Promise<AgentStepParsedResult> => {
   try {
     // 无论原生工具调用还是 XML 备选通道，流式正文均经过统一标签过滤器，防止 DSML / <tool_call> / <think> / <ds_safety> 漏出。
-    const xmlFilter = (onDelta?.onTextDelta || onDelta?.onOrphanThinkClose)
+    const xmlFilter = (onDelta?.onTextDelta || onDelta?.onOrphanThinkClose || onDelta?.onReasoningDelta)
       ? createXmlToolTagStreamFilter(
         (visibleChunk) => {
           onDelta.onTextDelta?.(visibleChunk);
         },
-        onDelta.onOrphanThinkClose
-          ? { onOrphanThinkClose: onDelta.onOrphanThinkClose }
+        (onDelta.onOrphanThinkClose || onDelta.onReasoningDelta)
+          ? {
+            ...(onDelta.onOrphanThinkClose ? { onOrphanThinkClose: onDelta.onOrphanThinkClose } : {}),
+            ...(onDelta.onReasoningDelta ? { onThinkDelta: onDelta.onReasoningDelta } : {}),
+          }
           : undefined,
       )
       : null;

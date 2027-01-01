@@ -371,6 +371,53 @@ describe('aiAgentBridge', () => {
       });
     });
 
+    it('prefers structured clarificationQuestion with selectionMode, allowFreeform, and options[].actionKind (CLR-01/03)', () => {
+      const result = createBaseRunResult({
+        status: 'clarify_required',
+        route: 'agent_loop',
+        replyText: '',
+        clarificationPrompt: {
+          question: '兜底旧文案',
+          options: ['旧选项'],
+        },
+        clarificationQuestion: {
+          id: 'clarify-tool:run-1',
+          question: '你喝了多少毫升，以及是否顺便记为下午时段？',
+          selectionMode: 'multi',
+          allowFreeform: false,
+          options: [
+            { id: 'opt-250', label: '250 毫升', contextAppend: '喝了 250 毫升', actionKind: 'send' },
+            { id: 'opt-type', label: '我直接输入具体数量', actionKind: 'focus-input' },
+            { id: 'opt-cancel', label: '暂不记录', actionKind: 'cancel-local' },
+          ],
+        },
+      });
+
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'msg-user-3b',
+        assistantMessageId: 'msg-assistant-3b',
+        userText: '帮我记一下喝水',
+        createdAt: NOW,
+        result,
+      });
+
+      expect(mapped.assistantMessage.text).toBe('你喝了多少毫升，以及是否顺便记为下午时段？');
+      expect(mapped.clarification).toMatchObject({
+        allowFreeform: false,
+        question: {
+          id: 'clarify-tool:run-1',
+          question: '你喝了多少毫升，以及是否顺便记为下午时段？',
+          selectionMode: 'multiple',
+          options: [
+            { id: 'opt-250', label: '250 毫升', contextAppend: '喝了 250 毫升', actionKind: 'send' },
+            { id: 'opt-type', label: '我直接输入具体数量', contextAppend: '', actionKind: 'focus-input' },
+            { id: 'opt-cancel', label: '暂不记录', contextAppend: '', actionKind: 'cancel-local' },
+          ],
+        },
+      });
+    });
+
     it('maps error and cancelled statuses with failed/complete status, errorMessage, and warning block', () => {
       const errorResult = createBaseRunResult({
         ok: false,

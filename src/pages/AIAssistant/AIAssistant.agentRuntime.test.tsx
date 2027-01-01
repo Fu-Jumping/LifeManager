@@ -463,11 +463,16 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       expect(aiAgentResumeMock).toHaveBeenCalledTimes(2);
     });
 
-    // 恢复完成后展示最终结果，一键「存入笔记」触发保存笔记对话
+    // 恢复完成后展示最终结果，点击「存入笔记」先弹出二选一确认，选择「请 AI 整理后存入」再发起对话
     expect(await screen.findByText('已根据确认完成记忆删除操作。')).toBeInTheDocument();
     const saveToNoteButtons = await screen.findAllByTestId('ai-msg-save-to-note');
     await act(async () => {
       fireEvent.click(saveToNoteButtons[0]!);
+    });
+    expect(await screen.findByTestId('ai-save-to-note-modal')).toBeInTheDocument();
+    expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-save-to-note-ai'));
     });
     await waitFor(() => {
       expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
@@ -497,15 +502,16 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       expect(screen.queryByTestId('ai-memory-center-modal')).toBeNull();
     });
 
-    // 开启无痕模式，发送消息必带 incognito: true 且历史清空
+    // 开启无痕模式，发送消息必带 incognito: true 且历史清空（STR-29 切入无痕重置到欢迎页，工具菜单随新 Composer 挂载重查）
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     const incognitoToggle = screen.getByTestId('ai-composer-incognito-toggle');
     expect(incognitoToggle).toHaveAttribute('aria-pressed', 'false');
     await act(async () => {
       fireEvent.click(incognitoToggle);
     });
-    expect(incognitoToggle).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('ai-composer-flag-incognito')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByTestId('ai-composer-incognito-toggle')).toHaveAttribute('aria-pressed', 'true');
 
     const liveTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
     await act(async () => {

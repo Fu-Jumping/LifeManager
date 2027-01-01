@@ -101,6 +101,21 @@ const MEAL_META: Record<string, { label: string; kind: MealIconKind }> = {
   snack: { label: '加餐', kind: 'snack' },
 };
 
+const ExportMealThumbnail: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+  React.useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (failed) {
+    return null;
+  }
+  return (
+    <div className="lm-export-meal-card__thumb">
+      <img src={src} alt={alt} crossOrigin="anonymous" onError={() => setFailed(true)} />
+    </div>
+  );
+};
+
 const estimateTaskDateLabel = (task: Task, targetDate: string): string => {
   const ref = task.planDate || task.startDate;
   if (!ref) return '';
@@ -612,9 +627,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                     <div className="lm-export-meal-card__name">{meal.name}</div>
                   </div>
                   {showThumb ? (
-                    <div className="lm-export-meal-card__thumb">
-                      <img src={resolvedImage} alt={meal.name} crossOrigin="anonymous" />
-                    </div>
+                    <ExportMealThumbnail src={resolvedImage} alt={meal.name} />
                   ) : null}
                 </div>
               );

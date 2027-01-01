@@ -1,12 +1,13 @@
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import {
   AgentPendingApprovalCard,
   type AgentPendingApprovalApproveInput,
   type AgentPendingApprovalDraftState,
   type AgentPendingApprovalEditedValues,
+  type AgentPendingApprovalFocusTarget,
 } from './AgentPendingApprovalCard';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
-import { DSTag, type DSTagColor } from '../design-system';
+import { DSButton, DSTag, type DSTagColor } from '../design-system';
 import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from './chatCardUtils';
@@ -39,6 +40,17 @@ export interface InspectorPanelProps {
   onTabSelect?: (tab: AIInspectorSelection['tab']) => void;
   onToggleInspector?: () => void;
   onCloseInspector?: () => void;
+  /** 覆盖态或抽屉态展开工作台时，在顶栏左侧渲染「← 返回对话」按钮（AI-UX-008）。 */
+  onBackToChat?: () => void;
+  /** 标记当前是否处于全宽/窄窗覆盖模式，控制返回按钮显隐。 */
+  isOverlayMode?: boolean;
+  /** 依据子视图返回本地检索列表回调（未传时回退调 onTabSelect('evidence')）。 */
+  onBackToEvidenceList?: () => void;
+  /** 跨午夜/换日线旧审批卡 ID 集合（STR-28）。 */
+  crossMidnightRunIds?: ReadonlySet<string>;
+  logicalToday?: string;
+  dayStartHour?: number;
+  focusedApprovalField?: AgentPendingApprovalFocusTarget | null;
   pendingAgentRuns?: AgentPendingRunSummary[];
   pendingApprovalDraftByRunId?: Readonly<Record<string, AgentPendingApprovalDraftState>>;
   onPendingApprovalSelectionChange?: (runId: string, nextIds: string[]) => void;
@@ -100,11 +112,19 @@ const normalizeVisibleInspectorTab = (tab?: string | null): VisibleInspectorTab 
 export const InspectorPanel = memo(function InspectorPanel({
   open,
   selection,
+  surfaceMode = 'workbench',
   reflectionLetters,
   citations,
   evidenceContent,
   historyContent,
   onTabSelect,
+  onBackToChat,
+  isOverlayMode = false,
+  onBackToEvidenceList,
+  crossMidnightRunIds,
+  logicalToday,
+  dayStartHour,
+  focusedApprovalField,
   pendingAgentRuns,
   pendingApprovalDraftByRunId,
   onPendingApprovalSelectionChange,
@@ -119,7 +139,9 @@ export const InspectorPanel = memo(function InspectorPanel({
   useEffect(() => {
     aiAssistantRenderCounters.inspectorPanel += 1;
   });
+  const tabRefs = useRef<Partial<Record<VisibleInspectorTab, HTMLButtonElement | null>>>({});
   const activeKey: VisibleInspectorTab = normalizeVisibleInspectorTab(selection?.tab);
+  const showBackToChat = Boolean(onBackToChat && (surfaceMode === 'drawer' || isOverlayMode));
 
   const selectedLetter = selection?.citationId
     ? (reflectionLetters ?? []).find((letter) => letter.id === selection.citationId)
@@ -145,11 +167,61 @@ export const InspectorPanel = memo(function InspectorPanel({
       ? selectedLetterAction.rewrittenTitle
       : selectedLetterAction?.title;
 
+  const handleBackToEvidence = () => {
+    if (onBackToEvidenceList) {
+      onBackToEvidenceList();
+      return;
+    }
+    onTabSelect?.('evidence');
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const currentIndex = VISIBLE_TABS.indexOf(activeKey);
+    if (currentIndex < 0) {
+      return;
+    }
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % VISIBLE_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + VISIBLE_TABS.length) % VISIBLE_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = VISIBLE_TABS.length - 1;
+    }
+    if (nextIndex < 0) {
+      return;
+    }
+    event.preventDefault();
+    const nextTab = VISIBLE_TABS[nextIndex];
+    onTabSelect?.(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
+
+  const evidenceBackBar = (
+    <div style={{ marginBottom: 10 }}>
+      <DSButton
+        size="sm"
+        intent="solid"
+        mode="secondary"
+        icon="arrow-left"
+        data-testid="ai-inspector-evidence-back"
+        aria-label="返回本地检索"
+        onClick={handleBackToEvidence}
+      >
+        返回本地检索
+      </DSButton>
+    </div>
+  );
+
   const evidenceTabContent: ReactNode = selectedLetter ? (
-    <article
-      className="weekly-reflection-letter ai-inspector-letter"
-      data-testid={`ai-inspector-reflection-letter-${selectedLetter.id}`}
-    >
+    <div>
+      {evidenceBackBar}
+      <article
+        className="weekly-reflection-letter ai-inspector-letter"
+        data-testid={`ai-inspector-reflection-letter-${selectedLetter.id}`}
+      >
       <header className="weekly-reflection-letter-header">
         <h4>本周复盘</h4>
         <p>
@@ -201,13 +273,16 @@ export const InspectorPanel = memo(function InspectorPanel({
       <p className="aiwb-empty" style={{ textAlign: 'left' }}>
         复盘内容仅保存在你的本机设备中，不会上传到云端。
       </p>
-    </article>
+      </article>
+    </div>
   ) : selectedCitation ? (
-    <article
-      className="aiwb-card aiwb-fieldcard--info"
-      data-testid={`ai-inspector-citation-${selectedCitation.evidenceId}`}
-      style={{ minWidth: 0 }}
-    >
+    <div>
+      {evidenceBackBar}
+      <article
+        className="aiwb-card aiwb-fieldcard--info"
+        data-testid={`ai-inspector-citation-${selectedCitation.evidenceId}`}
+        style={{ minWidth: 0 }}
+      >
       <div className="aiwb-card__main" style={{ minWidth: 0 }}>
         <span className="aiwb-card__icon">
           <FileTextIcon size={16} strokeWidth={2.1} />
@@ -251,7 +326,8 @@ export const InspectorPanel = memo(function InspectorPanel({
           </a>
         </p>
       ) : null}
-    </article>
+      </article>
+    </div>
   ) : (
     evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
   );
@@ -265,6 +341,10 @@ export const InspectorPanel = memo(function InspectorPanel({
             pendingRun={run}
             selectedToolCallIds={pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
             editedValuesByToolCallId={pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
+            isCrossMidnight={crossMidnightRunIds ? crossMidnightRunIds.has(run.runId) : undefined}
+            logicalToday={logicalToday}
+            dayStartHour={dayStartHour}
+            focusedField={focusedApprovalField}
             onSelectedToolCallIdsChange={onPendingApprovalSelectionChange}
             onEditedValuesChange={onPendingApprovalEditsChange}
             busy={Boolean(chatBusy || busyAgentRunIds?.has(run.runId))}
@@ -287,17 +367,42 @@ export const InspectorPanel = memo(function InspectorPanel({
   return (
     <section className="aiwb-panel" data-open={open} inert={!open || undefined}>
       <div className="aiwb-panel__inner">
-        <header className="aiwb-panel__head">
-          <div className="aiwb-rail" role="tablist" aria-label="详情页签">
+        <header
+          className="aiwb-panel__head"
+          style={showBackToChat ? { display: 'flex', alignItems: 'center', gap: 8 } : undefined}
+        >
+          {showBackToChat ? (
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="secondary"
+              icon="arrow-left"
+              data-testid="ai-inspector-back-to-chat"
+              aria-label="返回对话"
+              onClick={onBackToChat}
+              style={{ flex: '0 0 auto' }}
+            >
+              返回对话
+            </DSButton>
+          ) : null}
+          <div
+            className="aiwb-rail"
+            role="tablist"
+            aria-label="详情页签"
+            onKeyDown={handleTabKeyDown}
+          >
             {VISIBLE_TABS.map((key) => {
               const Icon = TAB_ICONS[key];
               return (
                 <button
                   key={key}
+                  ref={(el) => {
+                    tabRefs.current[key] = el;
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={activeKey === key}
-                  tabIndex={open ? 0 : -1}
+                  tabIndex={open ? (activeKey === key ? 0 : -1) : -1}
                   className="aiwb-rail__tab"
                   data-active={activeKey === key}
                   onClick={() => onTabSelect?.(key)}

@@ -141,4 +141,87 @@ describe('SummaryExportApp', () => {
       }),
     );
   });
+
+  it('clears thumbnail decode handlers and timer when unmounted mid-decode', async () => {
+    window.history.pushState({}, '', '/?summary-export=1&jobId=job-abort');
+    captureMock.mockResolvedValueOnce(VALID_PNG_DATA_URL);
+
+    interface MockImageState {
+      naturalWidth: number;
+      naturalHeight: number;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+      src: string;
+    }
+    const createdImages: MockImageState[] = [];
+    class HangingImage {
+      private readonly state: MockImageState = {
+        naturalWidth: 0,
+        naturalHeight: 0,
+        onload: null,
+        onerror: null,
+        src: '',
+      };
+      constructor() {
+        createdImages.push(this.state);
+      }
+      get naturalWidth() {
+        return this.state.naturalWidth;
+      }
+      set naturalWidth(value: number) {
+        this.state.naturalWidth = value;
+      }
+      get naturalHeight() {
+        return this.state.naturalHeight;
+      }
+      set naturalHeight(value: number) {
+        this.state.naturalHeight = value;
+      }
+      get onload() {
+        return this.state.onload;
+      }
+      set onload(handler: (() => void) | null) {
+        this.state.onload = handler;
+      }
+      get onerror() {
+        return this.state.onerror;
+      }
+      set onerror(handler: (() => void) | null) {
+        this.state.onerror = handler;
+      }
+      get src() {
+        return this.state.src;
+      }
+      set src(value: string) {
+        this.state.src = value;
+      }
+    }
+    vi.stubGlobal('Image', HangingImage);
+
+    const submitResult = vi.fn();
+    const submitError = vi.fn();
+    (window as Window & { summaryExportInternal?: SummaryExportInternalAPI }).summaryExportInternal = {
+      getJobPayload: vi.fn(async () => ({
+        jobId: 'job-abort',
+        template: 'daily' as const,
+        payload: makeDailyPayload(),
+        theme: 'emerald' as const,
+        colorMode: 'light' as const,
+        localOnly: true,
+      })),
+      submitResult,
+      submitError,
+    };
+
+    const { unmount } = render(<SummaryExportApp />);
+    await waitFor(() => {
+      expect(createdImages).toHaveLength(1);
+    });
+
+    unmount();
+    expect(createdImages[0].onload).toBeNull();
+    expect(createdImages[0].onerror).toBeNull();
+    expect(createdImages[0].src).toBe('');
+    expect(submitResult).not.toHaveBeenCalled();
+  });
 });

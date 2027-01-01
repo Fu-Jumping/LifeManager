@@ -107,6 +107,23 @@ export interface AgentClarificationPrompt {
   options: string[];
 }
 
+export type AgentClarificationActionKind = 'send' | 'focus-input' | 'cancel-local';
+
+export interface AgentClarificationOption {
+  id: string;
+  label: string;
+  contextAppend?: string;
+  actionKind?: AgentClarificationActionKind;
+}
+
+export interface AgentClarificationQuestion {
+  id: string;
+  question: string;
+  selectionMode: 'single' | 'multi';
+  allowFreeform: boolean;
+  options: AgentClarificationOption[];
+}
+
 export interface AgentUsageSummary {
   promptTokens: number;
   completionTokens: number;
@@ -165,6 +182,8 @@ export interface AgentRunInput {
   dayStartHour?: number;
   /** 用户自定义的周起始日（0=周日，1=周一）。 */
   startOfWeek?: 0 | 1;
+  /** 为 true 时，在启动本轮对话前将该会话所有挂起待审批检查点原子标记为 superseded，避免旧卡叠加或续跑污染上下文。 */
+  supersedePendingApprovals?: boolean;
   nowIso?: string;
 }
 
@@ -204,6 +223,7 @@ export interface AgentRunResult {
   pendingActions?: AgentPendingActionDraft[];
   pendingExpiresAt?: string;
   clarificationPrompt?: AgentClarificationPrompt;
+  clarificationQuestion?: AgentClarificationQuestion;
   usageSummary: AgentUsageSummary;
   diagnostics?: AgentRunDiagnostics;
   /** 审批恢复流程中数据库写入是否已提交生效（用于后续总结步遇模型报错时向前端准确告知写入状态）。 */
@@ -256,11 +276,18 @@ export interface AgentListPendingOptions {
   incognito?: boolean;
 }
 
+export type AgentPendingRunStatus =
+  | 'awaiting_approval'
+  | 'resumed'
+  | 'rejected'
+  | 'expired'
+  | 'superseded';
+
 export interface AgentPendingRunSummary {
   runId: string;
   sessionId: string;
   assistantMessageId: string;
-  status: 'awaiting_approval' | 'resumed' | 'rejected' | 'expired';
+  status: AgentPendingRunStatus;
   pendingActions: AgentPendingActionDraft[];
   expiresAt: string;
   createdAt: string;

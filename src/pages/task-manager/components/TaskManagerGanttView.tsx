@@ -1197,7 +1197,10 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                     style={{ width: effectiveLabelColumnWidth }}
                   >
                     <div className="task-manager-gantt__row-copy">
-                      <span style={{ backgroundColor: row.task.color || 'var(--lm-paper-accent)' }} />
+                      <span
+                        className="task-manager-gantt__row-color-bar"
+                        style={{ backgroundColor: row.task.color || 'var(--lm-paper-accent)' }}
+                      />
                       {row.isRecurring ? <DSTag color="blue">重复</DSTag> : null}
                       <button type="button" onClick={() => onView(row.task)} title={row.task.title}>
                         {row.task.title}

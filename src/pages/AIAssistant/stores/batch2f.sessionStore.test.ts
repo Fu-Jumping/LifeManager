@@ -339,4 +339,31 @@ describe('Batch 2F AUD-069 & AUD-117: useAIChatSessionStore rollback & draft per
       expect.objectContaining({ type: 'error', text: expect.any(String) }),
     );
   });
+
+  it('STR-25: skips saveSession on blank transient session setting changes and updates latestRef synchronously', async () => {
+    mocks.readActiveSessions.mockResolvedValue([]);
+    mocks.readMessages.mockResolvedValue([]);
+    mocks.readExecutions.mockResolvedValue([]);
+    mocks.readAllExecutions.mockResolvedValue([]);
+    mocks.saveSession.mockClear();
+
+    const { result } = renderSessionStore(vi.fn());
+    await waitFor(() => expect(result.current.messages).toHaveLength(0));
+    mocks.saveSession.mockClear();
+
+    act(() => {
+      result.current.handleChatModelChange('deepseek-reasoner');
+      result.current.handleChatToolStateChange({
+        localRecords: true,
+        webSearch: true,
+        knowledgeBase: false,
+        mcp: false,
+      });
+      const snap = result.current.getSnapshot();
+      expect(snap.activeChatModel).toBe('deepseek-reasoner');
+      expect(snap.state.chatToolState.webSearch).toBe(true);
+    });
+
+    expect(mocks.saveSession).not.toHaveBeenCalled();
+  });
 });

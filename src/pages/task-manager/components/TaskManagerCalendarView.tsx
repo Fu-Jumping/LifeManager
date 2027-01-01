@@ -577,6 +577,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     syncPanelState(value, resolvedMode);
                   }}
                   aria-label="日历视图切换"
+                  fixedWidth
                   className="task-manager-calendar__view-switch"
                   data-testid="task-manager-calendar-view-switch"
                 />

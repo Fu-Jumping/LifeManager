@@ -891,7 +891,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
               ) : null}
               {node.children?.map(renderNode)}
               {!node.children?.length && !(inlineCreateState && isSamePath(inlineCreateState.folderPath, node.key))
-                ? <div className="notes-tree-empty-folder">空文件夹</div>
+                ? <div className="notes-tree-empty-folder">无 Markdown 笔记</div>
                 : null}
             </div>
           ) : null}
@@ -958,6 +958,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
             <button
               type="button"
               className="notes-doc-item"
+              data-node-focus="true"
               aria-current={isActive ? 'true' : 'false'}
               title={node.title}
               onClick={() => onSelect(node.key)}
@@ -1027,10 +1028,10 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     ) {
       const treeRoot = event.currentTarget;
       const focusableRows = Array.from(
-        treeRoot.querySelectorAll<HTMLElement>('[data-node-path] .notes-folder-row, [data-node-path] .notes-file-row, [data-node-path] button[data-node-focus="true"]'),
+        treeRoot.querySelectorAll<HTMLElement>('[data-node-path] button[data-node-focus="true"]'),
       ).filter((el) => el.offsetParent !== null);
       if (focusableRows.length > 0) {
-        const currentRow = targetEl?.closest<HTMLElement>('[data-node-path] .notes-folder-row, [data-node-path] .notes-file-row, [data-node-path] button[data-node-focus="true"]');
+        const currentRow = targetEl?.closest<HTMLElement>('[data-node-path] button[data-node-focus="true"]');
         const idx = currentRow ? focusableRows.indexOf(currentRow) : -1;
         if (event.key === 'ArrowDown') {
           event.preventDefault();

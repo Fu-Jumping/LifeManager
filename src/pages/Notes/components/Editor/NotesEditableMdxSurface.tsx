@@ -70,25 +70,33 @@ const NotesScrollableToolbarRow: React.FC<{ children: React.ReactNode }> = ({ ch
     const el = rowRef.current;
     if (!el) return;
     const maxScroll = el.scrollWidth - el.clientWidth;
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(maxScroll - el.scrollLeft > 2);
+    setCanScrollLeft(el.scrollLeft > 1);
+    setCanScrollRight(maxScroll - el.scrollLeft > 1);
   }, []);
 
   useEffect(() => {
     const el = rowRef.current;
     if (!el) return;
     syncScrollState();
+    const rafId = typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(syncScrollState)
+      : null;
     el.addEventListener('scroll', syncScrollState, { passive: true });
     window.addEventListener('resize', syncScrollState);
     if (typeof ResizeObserver === 'undefined') {
       return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
         el.removeEventListener('scroll', syncScrollState);
         window.removeEventListener('resize', syncScrollState);
       };
     }
     const observer = new ResizeObserver(syncScrollState);
     observer.observe(el);
+    if (el.parentElement) observer.observe(el.parentElement);
+    const toolbarRoot = el.closest('.mdxeditor-toolbar');
+    if (toolbarRoot) observer.observe(toolbarRoot);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       el.removeEventListener('scroll', syncScrollState);
       window.removeEventListener('resize', syncScrollState);

@@ -858,16 +858,13 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
       />,
     );
 
-    expect(container.querySelector('.aiwb-dock-slot')).toHaveClass('aiwb-scroll');
+    // AI-UX-011：外层 dock-slot 不再叠滚动条，仅保留内层 .aiwb-dock__list 单层滚动。
+    expect(container.querySelector('.aiwb-dock-slot')).not.toHaveClass('aiwb-scroll');
     expect(aiAssistantCss).toMatch(
       /\.aiwb-composer-zone:not\(\.aiwb-composer-zone--startup\)\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*max-height:/s,
     );
-    expect(aiAssistantCss).toMatch(
-      /\.aiwb-dock-slot\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s,
-    );
-    expect(aiAssistantCss).toMatch(/\.aiwb-composer\s*\{[^}]*flex:\s*0 0 auto;/s);
     expect(clarificationDockCss).toMatch(
-      /\.aiwb-dock__list\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s,
+      /\.aiwb-dock__list\s*\{[^}]*min-height:\s*0;[^}]*max-height:[^}]*overflow-y:\s*auto;/s,
     );
   });
 

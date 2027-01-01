@@ -115,6 +115,8 @@ export interface ComposerBarProps {
   onSelectQuickMode?: (mode: AIQuickTaskModeDefinition) => void;
   onClearQuickMode?: () => void;
   onClearContext: () => void;
+  /** 可选：存在挂起待审批操作时发新消息的二选一轻确认条（STR-21）。 */
+  pendingApprovalWarning?: import('react').ReactNode;
   /** 切换无痕模式；未传入时不渲染切换按钮以保持现有布局兼容。 */
   onToggleIncognito?: () => void;
   /** 卸载或窗口关闭前同步落盘尚未失焦提交的草稿。 */
@@ -219,6 +221,7 @@ export const ComposerBar = memo(function ComposerBar({
   onClearContext,
   onToggleIncognito,
   onFlushDraft,
+  pendingApprovalWarning,
 }: ComposerBarProps) {
   useEffect(() => {
     aiAssistantRenderCounters.composerBar += 1;
@@ -239,6 +242,7 @@ export const ComposerBar = memo(function ComposerBar({
   const atPopoverRef = useRef<AtRefPopoverHandle | null>(null);
   const atMatchRangeRef = useRef<{ start: number; end: number } | null>(null);
   const pendingCaretRestoreRef = useRef<number | null>(null);
+  const isComposingRef = useRef(false);
   const [draft, setDraft] = useState(value);
   const [activeMenu, setActiveMenu] = useState<'tools' | 'slash' | 'at' | 'perm' | null>(null);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -294,6 +298,19 @@ export const ComposerBar = memo(function ComposerBar({
     setAtOpenedByTyping(false);
     setModelOpen(false);
   }, [collapsePopoversSignal]);
+
+  useEffect(() => {
+    if (!busy) {
+      return;
+    }
+    setActiveMenu(null);
+    setSlashOpenedByTyping(false);
+    setAtOpenedByTyping(false);
+    if (modelOpen) {
+      setModelOpen(false);
+      setLocalModelCloseSignal((current) => current + 1);
+    }
+  }, [busy, modelOpen]);
 
   const prevOpenPermissionsSignalRef = useRef(openPermissionsSignal ?? 0);
   useEffect(() => {
@@ -612,9 +629,17 @@ export const ComposerBar = memo(function ComposerBar({
     commitDraft('');
   };
 
-  const handleDraftChange = (nextValue: string, selectionStart?: number | null) => {
+  const handleDraftChange = (
+    nextValue: string,
+    selectionStart?: number | null,
+    isComposing = isComposingRef.current,
+  ) => {
     draftRef.current = nextValue;
     setDraft(nextValue);
+    // STR-26：中文拼音组合态跳过 `/` 与 `@` 菜单自动弹出，等选词上屏后再重新判断。
+    if (isComposing) {
+      return;
+    }
     const cursorPos = typeof selectionStart === 'number' ? selectionStart : nextValue.length;
     const atMatch = onAttachedRefsChange ? findAtMatchAtCursor(nextValue, cursorPos) : null;
     if (atMatch && !nextValue.startsWith('/')) {
@@ -731,11 +756,7 @@ export const ComposerBar = memo(function ComposerBar({
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (
-      event.nativeEvent.isComposing
-      || event.keyCode === 229
-      || event.key === 'Process'
-    ) {
+    if (isImeComposingEvent(event) || isComposingRef.current) {
       return;
     }
     if (activeMenu === 'at' && atOpenedByTyping) {
@@ -883,6 +904,11 @@ export const ComposerBar = memo(function ComposerBar({
 
   return (
     <section className="aiwb-composer" ref={composerRef}>
+      {pendingApprovalWarning ? (
+        <div className="aiwb-composer__pending-warning" data-testid="ai-composer-pending-approval-warning">
+          {pendingApprovalWarning}
+        </div>
+      ) : null}
       {activeRefCount > 0 ? (
         <div
           id="ai-attached-refs"
@@ -938,8 +964,25 @@ export const ComposerBar = memo(function ComposerBar({
           aria-activedescendant={activeMenu === 'at' && atOpenedByTyping ? atActiveOptionId : undefined}
           value={draft}
           placeholder={effectivePlaceholder}
-          onChange={(event) => handleDraftChange(event.target.value, event.target.selectionStart)}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            isComposingRef.current = false;
+            handleDraftChange(event.currentTarget.value, event.currentTarget.selectionStart, false);
+          }}
+          onChange={(event) => {
+            const nativeComposing = Boolean(
+              (event.nativeEvent as { isComposing?: boolean } | undefined)?.isComposing,
+            );
+            handleDraftChange(
+              event.target.value,
+              event.target.selectionStart,
+              isComposingRef.current || nativeComposing,
+            );
+          }}
           onBlur={() => {
+            isComposingRef.current = false;
             valueRef.current = draft;
             onChange(draft);
           }}
@@ -955,7 +998,14 @@ export const ComposerBar = memo(function ComposerBar({
               className="aiwb-active-flag"
               data-testid="ai-composer-flag-web-search"
               aria-label="关闭联网增强"
-              onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
+              disabled={busy}
+              title={busy ? '回复生成中，下一轮可调整联网增强' : undefined}
+              onClick={() => {
+                if (busy) {
+                  return;
+                }
+                onToolStateChange(toggleTool(toolState, 'webSearch'));
+              }}
             >
               <GlobeIcon size={12} strokeWidth={2.1} />
               <span>联网增强</span>
@@ -1022,10 +1072,17 @@ export const ComposerBar = memo(function ComposerBar({
                   aria-checked={toolState.webSearch}
                   aria-pressed={toolState.webSearch}
                   data-on={toolState.webSearch || undefined}
+                  disabled={busy}
+                  title={busy ? '回复生成中，下一轮可切换联网增强' : undefined}
                   onMouseDown={(event) => {
                     event.preventDefault();
                   }}
-                  onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
+                  onClick={() => {
+                    if (busy) {
+                      return;
+                    }
+                    onToolStateChange(toggleTool(toolState, 'webSearch'));
+                  }}
                 >
                   <span className="aiwb-composer-menu__lead">
                     <GlobeIcon size={14} strokeWidth={2.1} />
@@ -1307,33 +1364,63 @@ export const ComposerBar = memo(function ComposerBar({
           ) : null}
         </div>
         <div className="aiwb-composer__pills-right">
-          <ModelSelect
-            model={model}
-            options={modelOptions}
-            loading={modelOptionsLoading}
-            error={modelOptionsError}
-            notConfigured={modelOptionsNotConfigured}
-            providerLabel={modelProviderLabel}
-            providerPreset={providerPreset}
-            onOpenProviderSettings={onOpenAISettings}
-            onOpenExternalAgentHub={onOpenExternalAgentHub}
-            reasoningEffort={reasoningEffort}
-            onReasoningEffortChange={onReasoningEffortChange}
-            replyLength={replyLength}
-            onReplyLengthChange={onReplyLengthChange}
-            closeSignal={(collapsePopoversSignal ?? 0) + localModelCloseSignal}
-            onOpenChange={(open) => {
-              setModelOpen(open);
-              if (open) {
-                setActiveMenu(null);
-                setSlashOpenedByTyping(false);
-                setAtOpenedByTyping(false);
-              }
-            }}
-            onOpenSettings={onOpenSettings}
-            onChange={onModelChange}
-            onRefresh={onModelOptionsRefresh}
-          />
+          <div
+            aria-disabled={busy || undefined}
+            title={busy ? '回复生成中，完成后可切换模型（下一轮生效）' : undefined}
+            style={busy ? { display: 'inline-flex', opacity: 0.6 } : { display: 'inline-flex' }}
+          >
+            <span style={busy ? { pointerEvents: 'none', display: 'inline-flex' } : { display: 'inline-flex' }}>
+              <ModelSelect
+                model={model}
+                options={modelOptions}
+                loading={modelOptionsLoading}
+                error={modelOptionsError}
+                notConfigured={modelOptionsNotConfigured}
+                providerLabel={modelProviderLabel}
+                providerPreset={providerPreset}
+                onOpenProviderSettings={onOpenAISettings}
+                onOpenExternalAgentHub={onOpenExternalAgentHub}
+                reasoningEffort={reasoningEffort}
+                onReasoningEffortChange={(effort) => {
+                  if (busy) {
+                    return;
+                  }
+                  onReasoningEffortChange(effort);
+                }}
+                replyLength={replyLength}
+                onReplyLengthChange={
+                  onReplyLengthChange
+                    ? (length) => {
+                        if (busy) {
+                          return;
+                        }
+                        onReplyLengthChange(length);
+                      }
+                    : undefined
+                }
+                closeSignal={(collapsePopoversSignal ?? 0) + localModelCloseSignal}
+                onOpenChange={(open) => {
+                  if (busy && open) {
+                    return;
+                  }
+                  setModelOpen(open);
+                  if (open) {
+                    setActiveMenu(null);
+                    setSlashOpenedByTyping(false);
+                    setAtOpenedByTyping(false);
+                  }
+                }}
+                onOpenSettings={onOpenSettings}
+                onChange={(nextModel) => {
+                  if (busy) {
+                    return;
+                  }
+                  onModelChange(nextModel);
+                }}
+                onRefresh={onModelOptionsRefresh}
+              />
+            </span>
+          </div>
           {busy && onCancel ? (
             <button
               type="button"

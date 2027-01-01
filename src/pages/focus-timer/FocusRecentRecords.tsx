@@ -47,7 +47,7 @@ export const FocusRecentRecords: React.FC<FocusRecentRecordsProps> = ({
         ) : null}
       </div>
       <div className="focus-recent-list transient-scrollbars">
-        {records.slice(0, 5).map((record) => {
+        {records.map((record) => {
           const displayLabel = stripMarkdownToPlainText(record.label) || record.label;
           return (
             <button

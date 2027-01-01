@@ -277,4 +277,22 @@ describe('Wave 3A: ExportArtifactCard, ChatMessageList, AgentPendingApprovalCard
     expect(formatToolDisplayName('summary.get_export_payload')).toBe('整理总结数据');
     expect(formatToolDisplayName('summary.export_image')).toBe('导出总结图片');
   });
+
+  it('retries thumbnail display when artifact.thumbnailDataUrl updates after a prior load error', () => {
+    const brokenUrl = `${VALID_THUMB_DATA_URL}A`;
+    const refreshedUrl = `${VALID_THUMB_DATA_URL}B`;
+    const { rerender } = render(
+      <ExportArtifactCard artifact={makeArtifact({ thumbnailDataUrl: brokenUrl })} />,
+    );
+
+    const thumbImg = screen.getByAltText('每日总结 2026-12-25');
+    fireEvent.error(thumbImg);
+    expect(screen.queryByAltText('每日总结 2026-12-25')).not.toBeInTheDocument();
+
+    rerender(
+      <ExportArtifactCard artifact={makeArtifact({ thumbnailDataUrl: refreshedUrl })} />,
+    );
+    const nextImg = screen.getByAltText('每日总结 2026-12-25');
+    expect(nextImg).toHaveAttribute('src', refreshedUrl);
+  });
 });

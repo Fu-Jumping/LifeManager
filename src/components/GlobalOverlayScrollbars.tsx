@@ -20,11 +20,15 @@ import {
 
 type AxisKey = `${OverlayScrollbarLayer}:${ScrollAxis}`;
 
+type RevealSource = 'scroll' | 'edge-hover';
+
 type AxisState = {
   target: HTMLElement | null;
   hideTimer: number | null;
   isHovered: boolean;
+  isInteractive: boolean;
   isDragging: boolean;
+  revealSource: RevealSource | null;
   dragStartPointer: number;
   dragStartScroll: number;
   dragClientSize: number;
@@ -32,7 +36,8 @@ type AxisState = {
   lastScrollPos: number;
 };
 
-const TRACK_THICKNESS = 12;
+const TRACK_THICKNESS = 8;
+const EDGE_HOVER_BAND_PX = 6;
 const ALL_AXIS_KEYS: readonly AxisKey[] = ['page:y', 'page:x', 'modal:y', 'modal:x'];
 const CLIPPING_OVERFLOW_VALUES = new Set(['hidden', 'clip', 'scroll', 'auto']);
 
@@ -141,7 +146,9 @@ function createAxisState(): AxisState {
     target: null,
     hideTimer: null,
     isHovered: false,
+    isInteractive: false,
     isDragging: false,
+    revealSource: null,
     dragStartPointer: 0,
     dragStartScroll: 0,
     dragClientSize: 0,
@@ -152,7 +159,7 @@ function createAxisState(): AxisState {
 
 function hideTrack(track: HTMLDivElement | null): void {
   if (track) {
-    track.classList.remove('is-visible', 'is-dragging');
+    track.classList.remove('is-visible', 'is-interactive', 'is-dragging');
   }
 }
 
@@ -167,6 +174,8 @@ function hideAxisTrack(axis: AxisState, track: HTMLDivElement | null): void {
   clearAxisTimer(axis);
   axis.isDragging = false;
   axis.isHovered = false;
+  axis.isInteractive = false;
+  axis.revealSource = null;
   hideTrack(track);
 }
 
@@ -193,6 +202,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
   const pointerMoveRafRef = useRef<number | null>(null);
   const mutationRafRef = useRef<number | null>(null);
   const pendingPointerTargetRef = useRef<EventTarget | null>(null);
+  const pendingPointerCoordsRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const pointerCacheRef = useRef<{ target: EventTarget; targets: ScrollableTargets } | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const observedTargetsRef = useRef<Set<HTMLElement>>(new Set());
@@ -262,7 +272,9 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     clearAxisTimer(axis);
     axis.target = null;
     axis.isHovered = false;
+    axis.isInteractive = false;
     axis.isDragging = false;
+    axis.revealSource = null;
     hideTrack(track);
     if (layer === 'modal') {
       syncModalLayerZIndex();
@@ -415,7 +427,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         return;
       }
       if (!axis.isHovered && !axis.isDragging) {
-        hideTrack(track);
+        hideAxisTrack(axis, track);
       }
     }, OVERLAY_SCROLLBAR_HIDE_DELAY_MS);
   }, [clearAxisState, getAxisElements]);
@@ -433,7 +445,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     }
   }, [flushFrame]);
 
-  const revealAxis = useCallback((axisName: ScrollAxis, target: HTMLElement) => {
+  const revealAxis = useCallback((axisName: ScrollAxis, target: HTMLElement, source: RevealSource = 'scroll') => {
     if (!target.isConnected) {
       return;
     }
@@ -443,11 +455,23 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     if (axis.isDragging && axis.target && axis.target !== target) {
       return;
     }
+    const targetChanged = axis.target !== target;
     axis.target = target;
     syncResizeObservers();
     const visible = renderAxis(key);
     if (visible) {
-      track?.classList.add('is-visible');
+      if (source === 'edge-hover') {
+        axis.revealSource = 'edge-hover';
+        axis.isInteractive = true;
+        track?.classList.add('is-visible', 'is-interactive');
+      } else {
+        if (targetChanged || (!axis.isHovered && !axis.isDragging && axis.revealSource !== 'edge-hover')) {
+          axis.revealSource = 'scroll';
+          axis.isInteractive = false;
+          track?.classList.remove('is-interactive');
+        }
+        track?.classList.add('is-visible');
+      }
       scheduleHide(key);
     }
   }, [getAxisElements, renderAxis, scheduleHide, syncResizeObservers]);
@@ -468,12 +492,13 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     event.stopPropagation();
 
     axis.isDragging = true;
+    axis.isInteractive = true;
     axis.dragStartPointer = axisName === 'y' ? event.clientY : event.clientX;
     axis.dragStartScroll = axisName === 'y' ? target.scrollTop : target.scrollLeft;
     axis.dragClientSize = axisName === 'y' ? target.clientHeight : target.clientWidth;
     axis.dragScrollSize = axisName === 'y' ? target.scrollHeight : target.scrollWidth;
     clearAxisTimer(axis);
-    track?.classList.add('is-visible', 'is-dragging');
+    track?.classList.add('is-visible', 'is-interactive', 'is-dragging');
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
     } catch {
@@ -526,6 +551,11 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     }
     axis.isDragging = false;
     track?.classList.remove('is-dragging');
+    if (!axis.isHovered) {
+      axis.isInteractive = false;
+      axis.revealSource = 'scroll';
+      track?.classList.remove('is-interactive');
+    }
     const thumbEl = event.currentTarget;
     try {
       const hasCapture = typeof thumbEl.hasPointerCapture === 'function'
@@ -547,15 +577,22 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       return;
     }
     axis.isHovered = true;
+    axis.isInteractive = true;
+    axis.revealSource = 'edge-hover';
     clearAxisTimer(axis);
     if (axis.target && renderAxis(key)) {
-      track?.classList.add('is-visible');
+      track?.classList.add('is-visible', 'is-interactive');
     }
   }, [clearAxisState, getAxisElements, renderAxis]);
 
   const handleTrackMouseLeave = useCallback((key: AxisKey) => () => {
-    const { axis } = getAxisElements(key);
+    const { axis, track } = getAxisElements(key);
     axis.isHovered = false;
+    if (!axis.isDragging) {
+      axis.isInteractive = false;
+      axis.revealSource = 'scroll';
+      track?.classList.remove('is-interactive');
+    }
     scheduleHide(key);
   }, [getAxisElements, scheduleHide]);
 
@@ -624,10 +661,10 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       const xMoved = canX && (xAxis.target !== target || Math.abs(target.scrollLeft - xAxis.lastScrollPos) > 0.5);
 
       if (yMoved) {
-        revealAxis('y', target);
+        revealAxis('y', target, 'scroll');
       }
       if (xMoved) {
-        revealAxis('x', target);
+        revealAxis('x', target, 'scroll');
       }
       scheduleRender();
     };
@@ -637,12 +674,70 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       const targets = findScrollableTargets(event.target);
       const preferred = targets[axisHint];
       if (preferred) {
-        revealAxis(axisHint, preferred);
+        revealAxis(axisHint, preferred, 'scroll');
       } else {
         const fallbackAxis: ScrollAxis = axisHint === 'y' ? 'x' : 'y';
         const fallback = targets[fallbackAxis];
         if (fallback) {
-          revealAxis(fallbackAxis, fallback);
+          revealAxis(fallbackAxis, fallback, 'scroll');
+        }
+      }
+    };
+
+    const isPointerInEdgeBand = (
+      target: HTMLElement,
+      axisName: ScrollAxis,
+      clientX: number,
+      clientY: number,
+    ): boolean => {
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return false;
+      }
+      const { scaleX, scaleY } = getElementScale(target, rect);
+      const style = window.getComputedStyle(target);
+      const ancestorClip = computeAncestorClipRect(target, style);
+      if (axisName === 'y') {
+        const rawTop = rect.top + target.clientTop * scaleY;
+        const rawBottom = rawTop + target.clientHeight * scaleY;
+        const rawRight = rect.left + (target.clientLeft + target.clientWidth) * scaleX;
+        const clippedTop = ancestorClip?.clipsY ? Math.max(rawTop, ancestorClip.top) : rawTop;
+        const clippedBottom = ancestorClip?.clipsY ? Math.min(rawBottom, ancestorClip.bottom) : rawBottom;
+        const effectiveRight = ancestorClip?.clipsX ? Math.min(rawRight, ancestorClip.right) : rawRight;
+        return (
+          clippedBottom > clippedTop
+          && clientY >= clippedTop
+          && clientY <= clippedBottom
+          && clientX >= effectiveRight - EDGE_HOVER_BAND_PX
+          && clientX <= effectiveRight + 1
+        );
+      }
+      const rawLeft = rect.left + target.clientLeft * scaleX;
+      const rawRight = rawLeft + target.clientWidth * scaleX;
+      const rawBottom = rect.top + (target.clientTop + target.clientHeight) * scaleY;
+      const clippedLeft = ancestorClip?.clipsX ? Math.max(rawLeft, ancestorClip.left) : rawLeft;
+      const clippedRight = ancestorClip?.clipsX ? Math.min(rawRight, ancestorClip.right) : rawRight;
+      const effectiveBottom = ancestorClip?.clipsY ? Math.min(rawBottom, ancestorClip.bottom) : rawBottom;
+      return (
+        clippedRight > clippedLeft
+        && clientX >= clippedLeft
+        && clientX <= clippedRight
+        && clientY >= effectiveBottom - EDGE_HOVER_BAND_PX
+        && clientY <= effectiveBottom + 1
+      );
+    };
+
+    const disarmNonHoveredAxes = (activeYTarget: HTMLElement | null, activeXTarget: HTMLElement | null) => {
+      for (const key of ALL_AXIS_KEYS) {
+        const { axisName, axis, track } = getAxisElements(key);
+        if (axis.isHovered || axis.isDragging || !axis.isInteractive) {
+          continue;
+        }
+        const activeEdgeTarget = axisName === 'y' ? activeYTarget : activeXTarget;
+        if (axis.target !== activeEdgeTarget) {
+          axis.isInteractive = false;
+          axis.revealSource = 'scroll';
+          track?.classList.remove('is-interactive');
         }
       }
     };
@@ -650,8 +745,10 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     const flushPointerMove = () => {
       pointerMoveRafRef.current = null;
       const targetNode = pendingPointerTargetRef.current;
+      const coords = pendingPointerCoordsRef.current;
       pendingPointerTargetRef.current = null;
-      if (!targetNode || isAnyDragging()) {
+      pendingPointerCoordsRef.current = null;
+      if (!targetNode || !coords || isAnyDragging()) {
         return;
       }
       if (targetNode instanceof Node && (!targetNode.isConnected || isNodeInsideAnyTrack(targetNode))) {
@@ -671,11 +768,14 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         targets = findScrollableTargets(targetNode);
         pointerCacheRef.current = { target: targetNode, targets };
       }
-      if (targets.y) {
-        revealAxis('y', targets.y);
+      const yInBand = Boolean(targets.y && isPointerInEdgeBand(targets.y, 'y', coords.clientX, coords.clientY));
+      const xInBand = Boolean(targets.x && isPointerInEdgeBand(targets.x, 'x', coords.clientX, coords.clientY));
+      disarmNonHoveredAxes(yInBand ? targets.y : null, xInBand ? targets.x : null);
+      if (yInBand && targets.y) {
+        revealAxis('y', targets.y, 'edge-hover');
       }
-      if (targets.x) {
-        revealAxis('x', targets.x);
+      if (xInBand && targets.x) {
+        revealAxis('x', targets.x, 'edge-hover');
       }
     };
 
@@ -688,6 +788,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         return;
       }
       pendingPointerTargetRef.current = targetNode;
+      pendingPointerCoordsRef.current = { clientX: event.clientX, clientY: event.clientY };
       if (pointerMoveRafRef.current === null) {
         pointerMoveRafRef.current = window.requestAnimationFrame(flushPointerMove);
       }
@@ -695,8 +796,13 @@ export const GlobalOverlayScrollbars: React.FC = () => {
 
     const handlePointerLeave = () => {
       for (const key of ALL_AXIS_KEYS) {
-        const { axis } = getAxisElements(key);
+        const { axis, track } = getAxisElements(key);
         if (!axis.isDragging && !axis.isHovered) {
+          if (axis.isInteractive || axis.revealSource === 'edge-hover') {
+            axis.isInteractive = false;
+            axis.revealSource = 'scroll';
+            track?.classList.remove('is-interactive');
+          }
           scheduleHide(key);
         }
       }
@@ -705,10 +811,12 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     const releaseActiveInteraction = () => {
       for (const key of ALL_AXIS_KEYS) {
         const { axis, track } = getAxisElements(key);
-        if (axis.isDragging || axis.isHovered) {
+        if (axis.isDragging || axis.isHovered || axis.isInteractive) {
           axis.isDragging = false;
           axis.isHovered = false;
-          track?.classList.remove('is-dragging');
+          axis.isInteractive = false;
+          axis.revealSource = 'scroll';
+          track?.classList.remove('is-dragging', 'is-interactive');
           scheduleHide(key);
         }
       }
@@ -791,6 +899,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         mutationRafRef.current = null;
       }
       pendingPointerTargetRef.current = null;
+      pendingPointerCoordsRef.current = null;
       pointerCacheRef.current = null;
       for (const key of ALL_AXIS_KEYS) {
         const { axis } = getAxisElements(key);
@@ -798,6 +907,8 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         axis.target = null;
         axis.isDragging = false;
         axis.isHovered = false;
+        axis.isInteractive = false;
+        axis.revealSource = null;
       }
     };
   }, [clearAxisState, getAxisElements, revealAxis, scheduleHide, scheduleRender, syncResizeObservers]);

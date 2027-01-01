@@ -184,7 +184,7 @@ describe('Batch 2G — App Shell, Routing, Error Boundaries, Update & Focus Sync
       expect(indexCss).toMatch(/\.app-texture-overlay\s*\{[^}]*z-index:\s*965\s*;/s);
       expect(indexCss).toMatch(/\.app-texture-overlay\s*\{[^}]*pointer-events:\s*none\s*;/s);
       expect(shellCss).toMatch(/\.lm-shell-titlebar[^{]*\{[^}]*z-index:\s*960\s*;/s);
-      expect(overlayCss).toMatch(/\.lm-global-ai-float\.ant-float-btn\s*\{[^}]*z-index:\s*940\s*;/s);
+      expect(overlayCss).toMatch(/\.lm-global-ai-float\.ant-float-btn\s*\{[^}]*z-index:\s*955\s*;/s);
 
       installMockElectronApi(createMinimalDB());
       const { default: App } = await import('./App');
@@ -194,7 +194,7 @@ describe('Batch 2G — App Shell, Routing, Error Boundaries, Update & Focus Sync
       expect(titlebar.style.zIndex).not.toBe('38');
 
       const aiFloat = await screen.findByTestId('global-ai-float-button');
-      expect(aiFloat.style.zIndex).toBe('940');
+      expect(aiFloat.style.zIndex).toBe('955');
     });
   });
 

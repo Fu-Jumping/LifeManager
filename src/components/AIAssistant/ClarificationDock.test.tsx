@@ -65,30 +65,50 @@ describe('ClarificationDock', () => {
     expect(screen.getAllByPlaceholderText('或直接补充说明…')).toHaveLength(2);
   });
 
-  it('highlights single-choice option with switching and re-click deselection', () => {
-    render(<ClarificationDock states={[singleState]} onAnswer={vi.fn()} />);
+  it('submits single-choice option directly when freeform text is empty (AI-UX-005)', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
 
     const optionA = getDockOption('使用当前日期');
-    const optionB = getDockOption('我补充日期');
-
-    // 初始未选：无高亮且提交不可用。
     expect(optionA).toHaveAttribute('data-selected', 'false');
-    expect(optionB).toHaveAttribute('data-selected', 'false');
     expect(getSubmitButton()).toBeDisabled();
 
     fireEvent.click(optionA);
-    expect(optionA).toHaveAttribute('data-selected', 'true');
-    expect(getSubmitButton()).toBeEnabled();
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      stateId: singleState.id,
+      optionId: 'option-a',
+    });
+  });
 
-    // 点另一项：single 语义为切换。
-    fireEvent.click(optionB);
-    expect(optionA).toHaveAttribute('data-selected', 'false');
-    expect(optionB).toHaveAttribute('data-selected', 'true');
+  it('hides freeform input when allowFreeform is false and exposes pure local skip action (AI-UX-005)', () => {
+    const onAnswer = vi.fn();
+    const onSkip = vi.fn();
+    const noFreeformState: AIClarificationState = {
+      ...singleState,
+      id: 'clarification-no-freeform',
+      allowFreeform: false,
+    };
 
-    // 再次点击已选项：取消选中。
-    fireEvent.click(optionB);
-    expect(optionB).toHaveAttribute('data-selected', 'false');
-    expect(getSubmitButton()).toBeDisabled();
+    const { rerender } = render(
+      <ClarificationDock states={[noFreeformState]} onAnswer={onAnswer} onSkip={onSkip} />,
+    );
+    expect(screen.queryByTestId('ai-chat-dock-freeform')).toBeNull();
+    expect(screen.queryByTestId('ai-chat-dock-submit')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ai-chat-dock-skip'));
+    expect(onSkip).toHaveBeenCalledWith(noFreeformState);
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    rerender(<ClarificationDock states={[noFreeformState]} onAnswer={onAnswer} />);
+    fireEvent.click(screen.getByTestId('ai-chat-dock-skip'));
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      stateId: noFreeformState.id,
+      actionKind: 'cancel-local',
+      text: '',
+    });
   });
 
   it('supports multiple selection for multi questions and merges labels on submit', () => {
@@ -144,8 +164,9 @@ describe('ClarificationDock', () => {
     const onAnswer = vi.fn();
     const { rerender } = render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
 
-    fireEvent.click(getDockOption('使用当前日期'));
+    // 先填写补充说明再点单选，保留高亮以便合并提交
     fireEvent.change(getFreeformInput(), { target: { value: '改为周五' } });
+    fireEvent.click(getDockOption('使用当前日期'));
     fireEvent.click(getSubmitButton());
 
     expect(onAnswer).toHaveBeenCalledTimes(1);
@@ -186,8 +207,8 @@ describe('ClarificationDock', () => {
     });
   });
 
-  it('disables submit until an option is selected or meaningful freeform text is entered', () => {
-    render(<ClarificationDock states={[singleState]} onAnswer={vi.fn()} />);
+  it('disables submit until meaningful freeform text is entered or option is toggled in multi mode', () => {
+    const { rerender } = render(<ClarificationDock states={[singleState]} onAnswer={vi.fn()} />);
 
     expect(getSubmitButton()).toBeDisabled();
 
@@ -195,8 +216,11 @@ describe('ClarificationDock', () => {
     fireEvent.change(getFreeformInput(), { target: { value: '   ' } });
     expect(getSubmitButton()).toBeDisabled();
 
-    fireEvent.change(getFreeformInput(), { target: { value: '' } });
-    fireEvent.click(getDockOption('使用当前日期'));
+    fireEvent.change(getFreeformInput(), { target: { value: '周五' } });
+    expect(getSubmitButton()).toBeEnabled();
+
+    rerender(<ClarificationDock states={[multiState]} onAnswer={vi.fn()} />);
+    fireEvent.click(getDockOption('任务'));
     expect(getSubmitButton()).toBeEnabled();
   });
 
@@ -218,8 +242,6 @@ describe('ClarificationDock', () => {
   });
 
   it('keys per-question drafts by state id so a re-asked same-text question starts fresh', () => {
-    // 同题文本跨轮复现（哈希合成 id 同 id）：state.id 相同即同一条澄清，
-    // 草稿按 state.id 归属——换 state.id（不同澄清实例）不继承旧草稿。
     const reAsked: AIClarificationState = {
       ...singleState,
       id: 'clarification-field-missing-question-single-r2',
@@ -228,11 +250,13 @@ describe('ClarificationDock', () => {
       <ClarificationDock states={[singleState]} onAnswer={vi.fn()} />,
     );
 
+    fireEvent.change(getFreeformInput(), { target: { value: '第一轮草稿' } });
     fireEvent.click(getDockOption('使用当前日期'));
     expect(getDockOption('使用当前日期')).toHaveAttribute('data-selected', 'true');
 
     rerender(<ClarificationDock states={[reAsked]} onAnswer={vi.fn()} />);
     expect(getDockOption('使用当前日期')).toHaveAttribute('data-selected', 'false');
+    expect(getFreeformInput().value).toBe('');
   });
 
   it('submits freeform on Enter unless IME is composing', () => {
@@ -322,5 +346,34 @@ describe('ClarificationDock', () => {
       fireEvent.click(screen.getByTestId('ai-chat-dock-submit'));
     });
     expect(getFreeformInput().value).toBe('');
+  });
+
+  it('disables cancel-local and focus-input chips while busy instead of silently ignoring clicks', () => {
+    const onAnswer = vi.fn();
+    const actionState = {
+      ...singleState,
+      id: 'clarification-action-kinds',
+      allowFreeform: false,
+      question: {
+        id: 'q-action-kinds',
+        question: '请选择接下来的处理方式',
+        selectionMode: 'single' as const,
+        options: [
+          { id: 'opt-send', label: '继续分析', contextAppend: '继续分析', actionKind: 'send' },
+          { id: 'opt-focus', label: '我来补充', contextAppend: '', actionKind: 'focus-input' },
+          { id: 'opt-cancel', label: '先算了', contextAppend: '', actionKind: 'cancel-local' },
+        ],
+      },
+    } as unknown as AIClarificationState;
+
+    render(<ClarificationDock states={[actionState]} onAnswer={onAnswer} busy />);
+
+    expect(getDockOption('我来补充')).toBeDisabled();
+    expect(getDockOption('先算了')).toBeDisabled();
+    expect(getDockOption('我来补充')).toHaveAttribute('title', '回复生成中，请稍后再操作');
+    expect(getDockOption('继续分析')).toBeEnabled();
+    fireEvent.click(getDockOption('先算了'));
+    fireEvent.click(getDockOption('我来补充'));
+    expect(onAnswer).not.toHaveBeenCalled();
   });
 });

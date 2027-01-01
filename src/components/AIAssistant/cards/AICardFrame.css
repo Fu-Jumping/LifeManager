@@ -1,0 +1,318 @@
+/* AI 协同卡片统一五段式暖白纸面骨架（零硬编码色值、零毛玻璃、零左侧粗竖条）。 */
+
+.ai-card-frame {
+  container-type: inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: var(--awb-radius-panel, var(--lm-paper-radius-md));
+  background: var(--awb-surface, var(--lm-paper-surface));
+  color: var(--awb-text, var(--lm-paper-text));
+  box-shadow: var(--awb-shadow-1, var(--lm-paper-shadow-card));
+  border: 1px solid transparent;
+  overflow-wrap: anywhere;
+}
+
+.ai-card-frame[data-card-state='pending'] {
+  border-color: var(--awb-accent-line, var(--lm-paper-accent-line));
+}
+
+.ai-card-frame[data-card-state='conflict'],
+.ai-card-frame[data-card-state='partial'] {
+  border-color: color-mix(in srgb, var(--awb-warn, var(--lm-paper-warn)) 32%, transparent);
+}
+
+.ai-card-frame[data-card-state='failed'] {
+  border-color: color-mix(in srgb, var(--awb-danger, var(--lm-paper-danger)) 34%, transparent);
+}
+
+.ai-card-frame[data-card-state='succeeded'],
+.ai-card-frame[data-card-state='superseded'],
+.ai-card-frame[data-card-state='expired'],
+.ai-card-frame[data-card-state='cancelled'],
+.ai-card-frame[data-card-state='undone'] {
+  background: var(--awb-surface-soft, var(--lm-paper-surface-subtle));
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ai-card-frame[data-card-variant='receipt'] {
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--awb-surface-soft, var(--lm-paper-surface-subtle));
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ai-card-frame[data-card-variant='embedded'] {
+  padding: 12px 14px;
+  background: var(--awb-surface-soft, var(--lm-paper-surface-subtle));
+  box-shadow: none;
+}
+
+/* ---------- Header ---------- */
+
+.ai-card-frame__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.ai-card-frame__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.ai-card-frame__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--awb-text-muted, var(--lm-paper-text-secondary));
+}
+
+.ai-card-frame[data-card-state='pending'] .ai-card-frame__icon {
+  color: var(--awb-accent-strong, var(--lm-paper-accent-strong));
+}
+
+.ai-card-frame[data-card-state='succeeded'] .ai-card-frame__icon {
+  color: var(--lm-ds-success-on-bg);
+}
+
+.ai-card-frame[data-card-state='conflict'] .ai-card-frame__icon,
+.ai-card-frame[data-card-state='partial'] .ai-card-frame__icon {
+  color: var(--awb-warn-strong, var(--lm-paper-warn-strong));
+}
+
+.ai-card-frame[data-card-state='failed'] .ai-card-frame__icon {
+  color: var(--awb-danger-strong, var(--lm-paper-danger-strong));
+}
+
+.ai-card-frame__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-card-frame__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--awb-text-title, var(--lm-paper-text));
+  overflow-wrap: anywhere;
+}
+
+.ai-card-frame__subtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--awb-text-muted, var(--lm-paper-text-secondary));
+  overflow-wrap: anywhere;
+}
+
+.ai-card-frame__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* ---------- Notice ---------- */
+
+.ai-card-frame__notice {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--awb-radius-btn, var(--lm-paper-radius-sm));
+  font-size: 12.5px;
+  line-height: 18px;
+  background: var(--awb-surface-soft, var(--lm-paper-surface-subtle));
+  color: var(--awb-text-body, var(--lm-paper-text-secondary));
+}
+
+.ai-card-frame__notice[data-tone='accent'],
+.ai-card-frame__notice[data-tone='info'] {
+  background: var(--awb-accent-soft, var(--lm-paper-accent-soft));
+  color: var(--awb-text, var(--lm-paper-text));
+}
+
+.ai-card-frame__notice[data-tone='success'] {
+  background: var(--lm-ds-success-bg);
+  color: var(--lm-ds-success-on-bg);
+}
+
+.ai-card-frame__notice[data-tone='warn'] {
+  background: var(--awb-warn-soft, var(--lm-paper-warn-soft));
+  color: var(--awb-warn-strong, var(--lm-paper-warn-strong));
+}
+
+.ai-card-frame__notice[data-tone='danger'] {
+  background: var(--awb-danger-soft, var(--lm-paper-danger-soft));
+  color: var(--awb-danger-strong, var(--lm-paper-danger-strong));
+}
+
+.ai-card-frame__notice-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.ai-card-frame__notice-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.ai-card-frame__notice-content {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.ai-card-frame__notice-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* ---------- Body ---------- */
+
+.ai-card-frame__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-card-frame__body--dense {
+  gap: 4px;
+}
+
+/* ---------- Footer ---------- */
+
+.ai-card-frame__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.ai-card-frame__footer-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-card-frame__footer-group--trailing {
+  margin-inline-start: auto;
+}
+
+/* ---------- Quiet Single-Line Receipt ---------- */
+
+.ai-card-receipt {
+  container-type: inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 12px;
+  border-radius: var(--awb-radius-panel, var(--lm-paper-radius-md));
+  background: var(--awb-surface-soft, var(--lm-paper-surface-subtle));
+  color: var(--awb-text-muted, var(--lm-paper-text-secondary));
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.ai-card-receipt__main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.ai-card-receipt__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--awb-text-faint, var(--lm-paper-text-tertiary));
+}
+
+.ai-card-receipt[data-card-state='succeeded'] .ai-card-receipt__icon {
+  color: var(--lm-ds-success-on-bg);
+}
+
+.ai-card-receipt[data-card-state='superseded'] .ai-card-receipt__label,
+.ai-card-receipt[data-card-state='expired'] .ai-card-receipt__label,
+.ai-card-receipt[data-card-state='cancelled'] .ai-card-receipt__label,
+.ai-card-receipt[data-card-state='undone'] .ai-card-receipt__label {
+  color: var(--awb-text-faint, var(--lm-paper-text-tertiary));
+}
+
+.ai-card-receipt__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-card-receipt__meta {
+  font-size: 12px;
+  color: var(--awb-text-faint, var(--lm-paper-text-tertiary));
+  white-space: nowrap;
+}
+
+.ai-card-receipt__trailing {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+@container (max-width: 420px) {
+  .ai-card-frame {
+    padding: 12px;
+  }
+
+  .ai-card-frame__footer-group--trailing {
+    margin-inline-start: 0;
+  }
+
+  .ai-card-receipt__meta {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

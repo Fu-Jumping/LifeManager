@@ -303,10 +303,17 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-31（青竹介绍页的下载入口）
+- 错误现象：首屏两个主按钮都用于演示，准备安装的访客找不到下载入口。
+- 正确做法：主按钮留给 Windows、macOS 与 Android（2027-01-01 增加预留入口）。未开放的平台明确展示状态，正式地址就绪后独立启用。Mac 版让访客按芯片选择。AI 助手保留导航入口与首屏之后的独立展示，播放导览移至实拍下方。
+- 触发条件：调整介绍页首屏、产品导览或发布配置时。
+- 防复犯检查项：未开放时没有下载链接，不自动关联旧安装包。验证分平台、分芯片的下载目标，检查窄屏、导览及 AI 导航，导出长图示例继续只供浏览。
+- 关联模块：`website/`、`scripts/visual-qa/website-check.mjs`。
+
 - 日期：2026-12-31（青竹介绍页的配色）
 - 错误现象：首屏与 AI 助手的青绿、青色和蓝色光带让页面偏向企业软件风格，和青竹桌面端的日常使用感受有落差。
 - 错误方向：沿用参考网站的冷色效果，只调整按钮，或给整页套暖色滤镜，导致真实软件截图也被改色。
-- 正确做法：按桌面端默认纸面、近黑文字和叶绿强调色设计。浅绿与少量暖色只用于辅助层次，AI 由独立构图和滚动对话突出。保留实拍、品牌图标和导出图本身的颜色。
+- 正确做法：按桌面端默认纸面、近黑文字和叶绿强调色设计。浅绿与少量暖色只用于辅助层次，AI 由独立构图和滚动对话突出。保留实拍、品牌图标和导出图本身的颜色。2027-01-01 根据首屏反馈，仅允许首屏实拍和放大镜同步微调显示亮度、对比度与饱和度。用双倍设备像素重拍，禁止放大旧图充当高清素材，导览保持原色。
 - 触发条件：调整介绍页的主视觉、功能演示或交互反馈时。
 - 防复犯检查项：宽窄屏均检查标题、光带、星标、按钮、任务和按压反馈，验证文字对比度、图片原色及操作可见性。网页的颜色取舍不约束客户端主题。
 - 关联模块：`website/`、`src/styles/paper.css`（色彩参考）。
@@ -1746,6 +1753,13 @@
 - 默认继承范围：全站所有 14 个界面模块与公共日期/状态规则。
 - 关联模块：全站 14 个界面 / `src/utils/logicalDate.ts` / `docs/plans/2026-12-17-full-ui-bug-audit-remediation-plan.md`
 
+- 日期：2027-01-01
+- 偏好类型：视觉 / 交互（滚动条无割裂悬浮规范）
+- 偏好内容：严禁给滚动条单独切一块固定横向宽度或常驻轨道槽（包括 `scrollbar-gutter: stable` 与占位式滚动槽），以免和纸面整体产生明显割裂感。统一采用无割裂极细悬浮滚动条：取消“鼠标划过容器任意位置即弹出”，仅在真正滚动/滚轮或光标移入容器最右侧（底边）极窄边缘带时显现；纯滚动显现时保持滑块不拦截按钮点击；收窄滑条宽度与热区，业务页仅通过借用既有列间/卡片自然留白并清零多余微滚和嵌套滚动消除遮挡。
+- 默认继承范围：全站所有滚动容器与 `GlobalOverlayScrollbars` 全局悬浮滚动条引擎。
+- 反例（不应采用）：给列表、周历网格、卡片或弹窗右侧切出独立灰槽/固定宽度通道专门放滚动条；或鼠标仅在内容区移动就弹出宽滑轨压住勾选框与按钮。
+- 关联模块：`src/components/GlobalOverlayScrollbars.tsx` / `src/utils/overlayScrollbarEngine.ts` / `src/styles/overlay-scrollbars.css` / `docs/plans/2027-01-01-frontend-audit-remediation-and-ai-ux-refactor-plan.md`
+
 ## 7.4 关键对话记录（初始）
 
 - 日期：2026-08-20
@@ -2746,3 +2760,10 @@
   3. **各页面收口要点**：AI 助手 `<= 760px` 左栏与 `< 960px` 右栏自动折叠（选会话/新建对话自动收起左抽屉；未切会话拉宽恢复右栏）；笔记与日记库 `< 1060px` 左右双栏同步自动折叠且不写入 `localStorage`；任务管理 `< 1340px` 右栏从宽拖窄自动抑制并在拉宽或窄窗再次点击任务时恢复；专注时钟用 `hasMeasuredShellRef` 修复窄屏微调误关；项目陪跑/数据统计/周历统一接入 `useResponsiveRailState`；`App.tsx` 主导航栏修正 `effectiveCollapsed = isNarrowShell ? !manualNarrowExpand : collapsed`。
 - 关联文档：`docs/plans/2026-12-29-narrow-window-auto-collapse-and-backdrop-unification-plan.md`
 - 关联模块：`src/hooks/useResponsiveRailState.ts` / `src/styles/paper.css` / `src/styles/railBackdropContract.test.ts` / `src/App.tsx` / `src/components/AIAssistant/ChatShell.tsx` / `src/pages/AIAssistant/{index.tsx,index.css,stores/useAIChatSessionStore.ts}` / `src/pages/Notes/{index.tsx,notes-prototype.css}` / `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx` / `src/pages/task-manager/{TaskManagerScene.tsx,TaskManagerScene.css}` / `src/pages/focus-timer/useFocusZenAndShortcuts.ts` / `src/pages/ProjectCompanion/index.tsx` / `src/pages/Statistics/StatisticsScene.tsx` / `src/pages/Calendar/index.tsx`
+
+- 日期：2027-01-01（全站 97 项前端排查后拍板 `1；2；1；2` 全量修复与 AI 交互重构）
+- 对话类型：关键偏好 / 关键约束 / 关键修改
+- 对话摘要：用户在审阅全站 97 项前端排查与 AI 深度审计报告后，明确排除“给滚动条分一块独立横向宽度”的割裂方案，拍板 `1；2；1；2` 并指令全量推进：① 滚动条采用无割裂组合方案（禁单切独立槽，改为仅真滚动/贴最右极窄边显现、滚轮态不拦截点击、借用自然留白、清零多余微滚）；② 按模块打包全量修复 97 项问题；③ 给大模型新增常驻核心工具 `ui.ask_clarification`（44→45，`internalOnly: true`）补齐主动需求澄清；④ AI 前端统一收口至暖白纸面 + 18 个 `DS*` 组件的「人机协同卡片系统」与会话级运行保活机制（分阶段落地）。
+- 落地动作：见 `docs/plans/2027-01-01-frontend-audit-remediation-and-ai-ux-refactor-plan.md` 与后续 Wave 1–3 验证记录。
+- 后续约束：任何滚动遮挡修复不得引入固定独立滚动槽或破坏暖白纸面一体感；AI 核心工具集保持 `<= 45` 且内部元工具对外 MCP 屏蔽。
+- 关联模块：全局悬浮滚动条 / 外壳与全站 9 页 / 专注悬浮窗 / `electron/ai/*` / `src/pages/AIAssistant/*` / `src/components/AIAssistant/*`

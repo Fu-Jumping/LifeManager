@@ -262,6 +262,34 @@
 .focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-stepper output {
   color: var(--lm-ds-grey-1);
 }
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__search input {
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__search input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__search .i {
+  color: rgba(255, 255, 255, 0.55);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option {
+  color: rgba(255, 255, 255, 0.84);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option.is-active {
+  background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 68%, var(--lm-ds-grey-1));
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option__meta,
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__hint {
+  color: rgba(255, 255, 255, 0.62);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-pop__list {
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
 
 .focus-fullscreen-scene button:focus-visible,
 .focus-fullscreen-scene [role="button"]:focus-visible {

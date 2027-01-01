@@ -20,6 +20,7 @@ import type {
   AIInspectorSelection,
   AIInspectorTab,
 } from '../../../components/AIAssistant/types';
+import type { AgentPendingApprovalDraftState } from '../../../components/AIAssistant/AgentPendingApprovalCard';
 import { listActiveReflectionLetters } from '../../../commands/reflectionLetters';
 import { aiChatRepository } from '../../../repositories/aiChatRepository';
 import {
@@ -90,6 +91,81 @@ import {
 } from '../utils/aiAssistantPageHelpers';
 
 export const AI_SURFACE_SYNC_EVENT = 'lifemanager:ai-surface-sync';
+
+/** 会话级审批草稿内存缓存（按 sessionId + runId 索引，切会话切回不丢；不写 localStorage/DB，STR-22）。 */
+const sessionApprovalDraftCache = new Map<string, Map<string, AgentPendingApprovalDraftState>>();
+
+const cloneApprovalDraftState = (
+  draft: AgentPendingApprovalDraftState,
+): AgentPendingApprovalDraftState => {
+  const clonedEdits: AgentPendingApprovalDraftState['editedValuesByToolCallId'] = {};
+  for (const [toolCallId, fields] of Object.entries(draft.editedValuesByToolCallId)) {
+    clonedEdits[toolCallId] = { ...fields };
+  }
+  return {
+    selectedToolCallIds: [...draft.selectedToolCallIds],
+    editedValuesByToolCallId: clonedEdits,
+  };
+};
+
+export const saveSessionApprovalDraft = (
+  sessionId: string,
+  runId: string,
+  draft: AgentPendingApprovalDraftState,
+): void => {
+  const sid = sessionId.trim();
+  const rid = runId.trim();
+  if (!sid || !rid) {
+    return;
+  }
+  let sessionBucket = sessionApprovalDraftCache.get(sid);
+  if (!sessionBucket) {
+    sessionBucket = new Map<string, AgentPendingApprovalDraftState>();
+    sessionApprovalDraftCache.set(sid, sessionBucket);
+  }
+  sessionBucket.set(rid, cloneApprovalDraftState(draft));
+};
+
+export const getSessionApprovalDrafts = (
+  sessionId: string,
+): Readonly<Record<string, AgentPendingApprovalDraftState>> => {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return {};
+  }
+  const sessionBucket = sessionApprovalDraftCache.get(sid);
+  if (!sessionBucket || sessionBucket.size === 0) {
+    return {};
+  }
+  const result: Record<string, AgentPendingApprovalDraftState> = {};
+  for (const [runId, draft] of sessionBucket.entries()) {
+    result[runId] = cloneApprovalDraftState(draft);
+  }
+  return result;
+};
+
+export const clearSessionApprovalDraft = (sessionId: string, runId?: string): void => {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return;
+  }
+  if (!runId) {
+    sessionApprovalDraftCache.delete(sid);
+    return;
+  }
+  const sessionBucket = sessionApprovalDraftCache.get(sid);
+  if (!sessionBucket) {
+    return;
+  }
+  sessionBucket.delete(runId.trim());
+  if (sessionBucket.size === 0) {
+    sessionApprovalDraftCache.delete(sid);
+  }
+};
+
+export const resetSessionApprovalDraftCacheForTests = (): void => {
+  sessionApprovalDraftCache.clear();
+};
 
 let nextSessionStoreOwnerSeq = 1;
 let nextDraftMutationRev = 1;
@@ -453,7 +529,8 @@ const sessionStoreReducer = (
       return {
         ...state,
         incognito: true,
-        incognitoPinStreamLayout: state.messages.length > 0,
+        // STR-29: 从非空普通会话进入无痕模式时统一回到干净欢迎页，避免出现空白对话流。
+        incognitoPinStreamLayout: false,
         activeSession: action.incognitoSession,
         messages: [],
         executions: [],
@@ -2565,6 +2642,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         });
         dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: latestLogicalToday });
       }
+      const nextSession = cur.state.activeSession;
+      if (nextSession?.id) {
+        clearSessionApprovalDraft(nextSession.id);
+      }
       const nextIncognitoSession = createTransientAIChatSession({
         id: createIncognitoAIChatSessionId(),
         topicKey: cur.chatTopicKey,
@@ -2885,6 +2966,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
     const releaseBusyLock = acquireSessionBusyLock(sessionId, effectiveOwnerId);
     lc.deletingSessionIds.add(sessionId);
+    clearSessionApprovalDraft(sessionId);
     try {
       const priorMutation = lc.inFlightSessionMutations.get(sessionId);
       if (priorMutation) {
@@ -3102,6 +3184,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const lc = lifecycleRef.current;
     lc.sessionLoadSeq += 1;
     if (cur.state.incognito) {
+      if (cur.state.activeSession?.id) {
+        clearSessionApprovalDraft(cur.state.activeSession.id);
+      }
       cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
       const restoredSession = lc.preIncognitoSession;
@@ -3227,6 +3312,56 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const lc = lifecycleRef.current;
     const baseSessionSnapshot = cur.state.activeSession ?? cur.chatSession;
     const targetSessionId = baseSessionSnapshot.id;
+    const nextRuntimeSettings: AIModelRuntimeSettings = {
+      ...buildCommittedRuntimeBase(baseSessionSnapshot),
+      model,
+      modelSource: 'session-override',
+      ...(cur.options.providerPreset ? { providerPreset: cur.options.providerPreset } : {}),
+    };
+    const isBlankTransientSession =
+      !cur.state.incognito
+      && !committedSessionByIdRef.current.has(targetSessionId)
+      && !lc.knownPersistedSessionIds.has(targetSessionId)
+      && cur.state.messages.length === 0;
+
+    lc.hasExplicitSessionModel = true;
+    lc.userSelectedModel = true;
+    // STR-25: 同步刷新 latestRef，确保同一事件周期内立刻发送也能读到最新内存模型设置。
+    latestRef.current = {
+      ...cur,
+      activeChatModel: model.trim(),
+      chatRuntimeSettings: {
+        ...cur.chatRuntimeSettings,
+        model: model.trim(),
+        modelSource: 'session-override',
+        ...(cur.options.providerPreset ? { providerPreset: cur.options.providerPreset } : {}),
+      },
+      state: {
+        ...cur.state,
+        chatModel: model,
+        ...(isBlankTransientSession
+          ? {
+              activeSession: {
+                ...baseSessionSnapshot,
+                runtimeSettings: nextRuntimeSettings,
+              },
+            }
+          : {}),
+      },
+    };
+    dispatch({ type: 'SET_MODEL', model });
+    if (isBlankTransientSession) {
+      // STR-25: 空白临时会话切换模型不提前写入空历史会话，待首条消息发送时一并落库。
+      dispatch({
+        type: 'SET_ACTIVE_SESSION',
+        session: {
+          ...baseSessionSnapshot,
+          runtimeSettings: nextRuntimeSettings,
+        },
+      });
+      return;
+    }
+
     if (
       !committedSessionByIdRef.current.has(targetSessionId)
       && !uncommittedInitialBaseByIdRef.current.has(targetSessionId)
@@ -3244,9 +3379,6 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const seq = ++lc.modelSettingSeq;
     const writeSeq = ++lc.settingWriteSeq;
 
-    lc.hasExplicitSessionModel = true;
-    lc.userSelectedModel = true;
-    dispatch({ type: 'SET_MODEL', model });
     void persistSessionPatch(
       (committedBase) => ({
         runtimeSettings: {
@@ -3331,6 +3463,48 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const lc = lifecycleRef.current;
     const baseSessionSnapshot = cur.state.activeSession ?? cur.chatSession;
     const targetSessionId = baseSessionSnapshot.id;
+    const nextRuntimeSettings: AIModelRuntimeSettings = {
+      ...buildCommittedRuntimeBase(baseSessionSnapshot),
+      reasoningEffort: effort,
+    };
+    const isBlankTransientSession =
+      !cur.state.incognito
+      && !committedSessionByIdRef.current.has(targetSessionId)
+      && !lc.knownPersistedSessionIds.has(targetSessionId)
+      && cur.state.messages.length === 0;
+
+    // STR-25: 同步刷新 latestRef，确保紧随其后的发送读到最新思考深度。
+    latestRef.current = {
+      ...cur,
+      chatRuntimeSettings: {
+        ...cur.chatRuntimeSettings,
+        reasoningEffort: effort,
+      },
+      state: {
+        ...cur.state,
+        chatReasoningEffort: effort,
+        ...(isBlankTransientSession
+          ? {
+              activeSession: {
+                ...baseSessionSnapshot,
+                runtimeSettings: nextRuntimeSettings,
+              },
+            }
+          : {}),
+      },
+    };
+    dispatch({ type: 'SET_REASONING_EFFORT', effort });
+    if (isBlankTransientSession) {
+      dispatch({
+        type: 'SET_ACTIVE_SESSION',
+        session: {
+          ...baseSessionSnapshot,
+          runtimeSettings: nextRuntimeSettings,
+        },
+      });
+      return;
+    }
+
     if (
       !committedSessionByIdRef.current.has(targetSessionId)
       && !uncommittedInitialBaseByIdRef.current.has(targetSessionId)
@@ -3349,7 +3523,6 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const seq = ++lc.reasoningEffortSettingSeq;
     const writeSeq = ++lc.settingWriteSeq;
 
-    dispatch({ type: 'SET_REASONING_EFFORT', effort });
     void persistSessionPatch(
       (committedBase) => ({
         runtimeSettings: {
@@ -3418,6 +3591,49 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const lc = lifecycleRef.current;
     const baseSessionSnapshot = cur.state.activeSession ?? cur.chatSession;
     const targetSessionId = baseSessionSnapshot.id;
+    const nextRuntimeSettings: AIModelRuntimeSettings = {
+      ...buildCommittedRuntimeBase(baseSessionSnapshot),
+      replyLength,
+    };
+    const isBlankTransientSession =
+      !cur.state.incognito
+      && !committedSessionByIdRef.current.has(targetSessionId)
+      && !lc.knownPersistedSessionIds.has(targetSessionId)
+      && cur.state.messages.length === 0;
+
+    lc.userSelectedReplyLength = true;
+    // STR-25: 同步刷新 latestRef，确保紧随其后的发送读到最新回复长度。
+    latestRef.current = {
+      ...cur,
+      chatRuntimeSettings: {
+        ...cur.chatRuntimeSettings,
+        replyLength,
+      },
+      state: {
+        ...cur.state,
+        chatReplyLength: replyLength,
+        ...(isBlankTransientSession
+          ? {
+              activeSession: {
+                ...baseSessionSnapshot,
+                runtimeSettings: nextRuntimeSettings,
+              },
+            }
+          : {}),
+      },
+    };
+    dispatch({ type: 'SET_REPLY_LENGTH', replyLength });
+    if (isBlankTransientSession) {
+      dispatch({
+        type: 'SET_ACTIVE_SESSION',
+        session: {
+          ...baseSessionSnapshot,
+          runtimeSettings: nextRuntimeSettings,
+        },
+      });
+      return;
+    }
+
     if (
       !committedSessionByIdRef.current.has(targetSessionId)
       && !uncommittedInitialBaseByIdRef.current.has(targetSessionId)
@@ -3438,8 +3654,6 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const seq = ++lc.replyLengthSettingSeq;
     const writeSeq = ++lc.settingWriteSeq;
 
-    lc.userSelectedReplyLength = true;
-    dispatch({ type: 'SET_REPLY_LENGTH', replyLength });
     void persistSessionPatch(
       (committedBase) => ({
         runtimeSettings: {
@@ -3558,6 +3772,39 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       });
       return;
     }
+    const isBlankTransientSession =
+      !cur.state.incognito
+      && !committedSessionByIdRef.current.has(targetSessionId)
+      && !lc.knownPersistedSessionIds.has(targetSessionId)
+      && cur.state.messages.length === 0;
+    // STR-25: 同步刷新 latestRef，确保紧随其后的发送读到最新工具/联网开关。
+    latestRef.current = {
+      ...cur,
+      state: {
+        ...cur.state,
+        chatToolState: effectiveNextToolState,
+        ...(isBlankTransientSession
+          ? {
+              activeSession: {
+                ...baseSessionSnapshot,
+                toolState: effectiveNextToolState,
+              },
+            }
+          : {}),
+      },
+    };
+    dispatch({ type: 'SET_TOOL_STATE', toolState: effectiveNextToolState });
+    if (isBlankTransientSession) {
+      // STR-25: 空白临时会话切换联网/工具开关不提前落库空历史会话。
+      dispatch({
+        type: 'SET_ACTIVE_SESSION',
+        session: {
+          ...baseSessionSnapshot,
+          toolState: effectiveNextToolState,
+        },
+      });
+      return;
+    }
     if (
       !committedSessionByIdRef.current.has(targetSessionId)
       && !uncommittedInitialBaseByIdRef.current.has(targetSessionId)
@@ -3573,7 +3820,6 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const seq = ++lc.toolStateSettingSeq;
     const writeSeq = ++lc.settingWriteSeq;
 
-    dispatch({ type: 'SET_TOOL_STATE', toolState: effectiveNextToolState });
     void persistSessionPatch(
       () => ({
         toolState: effectiveNextToolState,
@@ -3693,6 +3939,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     dispatch({ type: 'MARK_CONTEXT_EXCLUDED', clearedAt });
   }, []);
 
+  const focusComposer = useCallback(() => {
+    dispatch({ type: 'FOCUS_COMPOSER' });
+  }, []);
+
   const clearMessagesLocal = useCallback(() => {
     dispatch({ type: 'CLEAR_MESSAGES' });
   }, []);
@@ -3763,6 +4013,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     openInspector,
     selectInspectorTab,
     closeInspector,
+    focusComposer,
+    saveApprovalDraft: saveSessionApprovalDraft,
+    getApprovalDraftsForSession: getSessionApprovalDrafts,
+    clearApprovalDraft: clearSessionApprovalDraft,
     applyClarifications,
     updateMessages,
     patchMessage,

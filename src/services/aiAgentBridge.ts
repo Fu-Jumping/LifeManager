@@ -372,8 +372,14 @@ const resolveAssistantReplyText = (result: AgentRunResult): string => {
   if (typeof result.replyText === 'string' && result.replyText.trim().length > 0) {
     return result.replyText;
   }
-  if (result.status === 'clarify_required' && result.clarificationPrompt?.question) {
-    return result.clarificationPrompt.question;
+  if (result.status === 'clarify_required') {
+    const structuredQuestion = result.clarificationQuestion?.question?.trim();
+    if (structuredQuestion) {
+      return structuredQuestion;
+    }
+    if (result.clarificationPrompt?.question) {
+      return result.clarificationPrompt.question;
+    }
   }
   if (result.status === 'awaiting_approval') {
     return '以下操作需要你确认后才会执行。';
@@ -457,28 +463,72 @@ export const mapAgentRunResultToChatTurn = (
   const replyText = resolveAssistantReplyText(result);
 
   let clarification: AIClarificationState | undefined;
-  if (result.status === 'clarify_required' && result.clarificationPrompt) {
-    const questionId = `agent-clarify:${result.runId || assistantMessageId}`;
-    const question: AIAssistantClarificationQuestion = {
-      id: questionId,
-      question: result.clarificationPrompt.question,
-      selectionMode: 'single',
-      options: (result.clarificationPrompt.options ?? []).map((optionText, index) => ({
-        id: `${questionId}:opt-${index + 1}`,
-        label: optionText,
-        contextAppend: optionText,
-      })),
-    };
-    clarification = {
-      id: `clarification-target-choice-${questionId}`,
-      kind: 'target-choice',
-      question,
-      relatedProposalIds: [],
-      relatedCandidatePaths: [],
-      status: 'pending',
-      allowFreeform: true,
-      ...(params.userText.trim() ? { originTurnText: params.userText } : {}),
-    };
+  if (result.status === 'clarify_required') {
+    const structured = result.clarificationQuestion;
+    if (
+      structured
+      && typeof structured.question === 'string'
+      && structured.question.trim().length > 0
+      && Array.isArray(structured.options)
+    ) {
+      const questionId =
+        typeof structured.id === 'string' && structured.id.trim().length > 0
+          ? structured.id.trim()
+          : `agent-clarify:${result.runId || assistantMessageId}`;
+      const question: AIAssistantClarificationQuestion = {
+        id: questionId,
+        question: structured.question.trim(),
+        selectionMode: structured.selectionMode === 'multi' ? 'multiple' : 'single',
+        options: structured.options.map((opt, index) => {
+          const actionKind = opt.actionKind;
+          const rawContextAppend = typeof opt.contextAppend === 'string' ? opt.contextAppend : '';
+          const contextAppend =
+            rawContextAppend.trim().length > 0
+              ? rawContextAppend
+              : (actionKind === 'cancel-local' || actionKind === 'focus-input' ? '' : opt.label);
+          return {
+            id: typeof opt.id === 'string' && opt.id.trim().length > 0
+              ? opt.id.trim()
+              : `${questionId}:opt-${index + 1}`,
+            label: opt.label,
+            contextAppend,
+            ...(actionKind ? { actionKind } : {}),
+          };
+        }),
+      };
+      clarification = {
+        id: `clarification-target-choice-${questionId}`,
+        kind: 'target-choice',
+        question,
+        relatedProposalIds: [],
+        relatedCandidatePaths: [],
+        status: 'pending',
+        allowFreeform: typeof structured.allowFreeform === 'boolean' ? structured.allowFreeform : true,
+        ...(params.userText.trim() ? { originTurnText: params.userText } : {}),
+      };
+    } else if (result.clarificationPrompt) {
+      const questionId = `agent-clarify:${result.runId || assistantMessageId}`;
+      const question: AIAssistantClarificationQuestion = {
+        id: questionId,
+        question: result.clarificationPrompt.question,
+        selectionMode: 'single',
+        options: (result.clarificationPrompt.options ?? []).map((optionText, index) => ({
+          id: `${questionId}:opt-${index + 1}`,
+          label: optionText,
+          contextAppend: optionText,
+        })),
+      };
+      clarification = {
+        id: `clarification-target-choice-${questionId}`,
+        kind: 'target-choice',
+        question,
+        relatedProposalIds: [],
+        relatedCandidatePaths: [],
+        status: 'pending',
+        allowFreeform: true,
+        ...(params.userText.trim() ? { originTurnText: params.userText } : {}),
+      };
+    }
   }
 
   const rawErrorText = result.error?.message?.trim();

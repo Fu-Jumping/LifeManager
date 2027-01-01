@@ -66,6 +66,7 @@ import { createReadTools } from '../tools/readTools';
 import { createSignatureTools } from '../tools/signatureTools';
 import { createSkillTools } from '../tools/skillTools';
 import { createToolDiscoveryTools } from '../tools/toolDiscoveryTools';
+import { createClarificationTools } from '../tools/clarificationTools';
 import { createAgentToolRegistry } from '../tools/toolRegistry';
 import { createWriteTools } from '../tools/writeTools';
 import {
@@ -977,6 +978,7 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
           getToolBus: () => registryHolder.bus!,
           onLoadExtraDomains: () => undefined,
         }),
+        ...createClarificationTools(),
         ...createWriteTools({
           getSnapshot: () => snapshot,
           mutateDB,
@@ -994,9 +996,9 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       registryHolder.bus = registry;
       const activeDefs = registry.listDefinitions();
 
-      // 1. Exact inventory count: 99 registered (95 active + 4 Tier C)
-      expect(allTools).toHaveLength(99);
-      expect(activeDefs).toHaveLength(95);
+      // 1. Exact inventory count: 100 registered (96 active + 4 Tier C)
+      expect(allTools).toHaveLength(100);
+      expect(activeDefs).toHaveLength(96);
 
       // 2. 100% TOOL_COPY_META coverage
       const missingCopyMeta = allTools

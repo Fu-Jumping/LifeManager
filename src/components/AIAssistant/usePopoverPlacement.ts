@@ -10,6 +10,7 @@ export interface UsePopoverPlacementOptions {
   gap?: number;
   viewportMargin?: number;
   maxPreferredHeight?: number;
+  /** @deprecated 已移除强撑保底高度，避免极矮空间下顶裁压顶栏（AI-UX-007）。 */
   minHeight?: number;
   boundarySelector?: string;
 }
@@ -22,7 +23,34 @@ export interface PopoverPlacementResult {
 const DEFAULT_GAP = 8;
 const DEFAULT_MARGIN = 12;
 const DEFAULT_MAX_PREFERRED = 420;
-const DEFAULT_MIN_HEIGHT = 140;
+const POPOVER_CLEARANCE_VAR = '--aiwb-popover-clearance';
+
+const parseCssPixels = (raw: string | null | undefined): number => {
+  if (!raw) {
+    return 0;
+  }
+  const value = Number.parseFloat(raw.trim());
+  return Number.isFinite(value) && value > 0 ? Math.ceil(value) : 0;
+};
+
+const readPopoverClearance = (triggerEl: HTMLElement): number => {
+  const hostEl =
+    triggerEl.closest<HTMLElement>('.aiwb-composer-zone, [style*="--aiwb-popover-clearance"]')
+    ?? triggerEl;
+  const inlineVal = parseCssPixels(hostEl.style.getPropertyValue(POPOVER_CLEARANCE_VAR));
+  if (inlineVal > 0) {
+    return inlineVal;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const computedVal = parseCssPixels(
+      window.getComputedStyle(hostEl).getPropertyValue(POPOVER_CLEARANCE_VAR),
+    );
+    if (computedVal > 0) {
+      return computedVal;
+    }
+  }
+  return 0;
+};
 
 export function resolvePopoverPlacement(params: {
   triggerTop: number;
@@ -33,6 +61,9 @@ export function resolvePopoverPlacement(params: {
   preferredPlacement?: PopoverVerticalPlacement;
   gap?: number;
   viewportMargin?: number;
+  topClearance?: number;
+  maxPreferredHeight?: number;
+  /** @deprecated 已移除强撑保底高度，保留入参兼容旧调用方。 */
   minHeight?: number;
 }): PopoverPlacementResult {
   const {
@@ -44,10 +75,12 @@ export function resolvePopoverPlacement(params: {
     preferredPlacement = 'top',
     gap = DEFAULT_GAP,
     viewportMargin = DEFAULT_MARGIN,
-    minHeight = DEFAULT_MIN_HEIGHT,
+    topClearance = 0,
+    maxPreferredHeight = DEFAULT_MAX_PREFERRED,
   } = params;
 
-  const spaceAbove = Math.max(0, Math.floor(triggerTop - boundaryTop - gap - viewportMargin));
+  const effectiveTopGap = Math.max(gap, topClearance);
+  const spaceAbove = Math.max(0, Math.floor(triggerTop - boundaryTop - effectiveTopGap - viewportMargin));
   const spaceBelow = Math.max(0, Math.floor(boundaryBottom - triggerBottom - gap - viewportMargin));
 
   let placement: PopoverVerticalPlacement = preferredPlacement;
@@ -60,7 +93,7 @@ export function resolvePopoverPlacement(params: {
   }
 
   const chosenSpace = placement === 'top' ? spaceAbove : spaceBelow;
-  const maxHeight = chosenSpace > 0 ? Math.max(minHeight, chosenSpace) : DEFAULT_MAX_PREFERRED;
+  const maxHeight = Math.max(0, Math.min(maxPreferredHeight, chosenSpace));
 
   return { placement, maxHeight };
 }
@@ -73,7 +106,6 @@ export function usePopoverPlacement({
   gap = DEFAULT_GAP,
   viewportMargin = DEFAULT_MARGIN,
   maxPreferredHeight = DEFAULT_MAX_PREFERRED,
-  minHeight = DEFAULT_MIN_HEIGHT,
   boundarySelector = '.aiwb-workspace__main',
 }: UsePopoverPlacementOptions): PopoverPlacementResult {
   const [result, setResult] = useState<PopoverPlacementResult>({
@@ -90,10 +122,18 @@ export function usePopoverPlacement({
     const triggerRect = triggerEl.getBoundingClientRect();
     const boundaryEl = boundarySelector ? triggerEl.closest<HTMLElement>(boundarySelector) : null;
     const boundaryRect = boundaryEl?.getBoundingClientRect();
-    const boundaryTop = boundaryRect && boundaryRect.height > 0 ? Math.max(0, boundaryRect.top) : 0;
+    let boundaryTop = boundaryRect && boundaryRect.height > 0 ? Math.max(0, boundaryRect.top) : 0;
+    const headerEl = boundaryEl?.querySelector<HTMLElement>('.aiwb-header');
+    if (headerEl) {
+      const headerRect = headerEl.getBoundingClientRect();
+      if (headerRect.height > 0) {
+        boundaryTop = Math.max(boundaryTop, headerRect.bottom);
+      }
+    }
     const boundaryBottom = boundaryRect && boundaryRect.height > 0
       ? Math.min(window.innerHeight, boundaryRect.bottom)
       : window.innerHeight;
+    const topClearance = readPopoverClearance(triggerEl);
 
     const menuHeight = menuRef.current?.scrollHeight || menuRef.current?.getBoundingClientRect().height || 0;
     const desiredHeight = Math.min(
@@ -110,13 +150,14 @@ export function usePopoverPlacement({
       preferredPlacement,
       gap,
       viewportMargin,
-      minHeight,
+      topClearance,
+      maxPreferredHeight,
     });
 
     setResult((prev) => (
       prev.placement === next.placement && prev.maxHeight === next.maxHeight ? prev : next
     ));
-  }, [boundarySelector, gap, maxPreferredHeight, menuRef, minHeight, preferredPlacement, triggerRef, viewportMargin]);
+  }, [boundarySelector, gap, maxPreferredHeight, menuRef, preferredPlacement, triggerRef, viewportMargin]);
 
   useLayoutEffect(() => {
     if (!open) {

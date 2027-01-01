@@ -681,6 +681,9 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('height: 100dvh;');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="bar"');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="stack"');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window\[data-responsive-layout="standard"\] \.focus-floating-window__target\s*\{[^}]*width:\s*calc\(100% - 26px\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__target\.is-marquee\s*\{[^}]*#000 12px,\s*#000 calc\(100% - 12px\)/s);
+    expect(focusFloatingWindowCss).toMatch(/@media \(max-width: 260px\) and \(min-height: 88px\)[\s\S]*width:\s*calc\(100% - 24px\);/);
     expect(focusFloatingWindowCss).toContain('--focus-floating-ring-size');
     expect(focusFloatingWindowCss).toContain('--focus-floating-time-primary-size');
     expect(focusFloatingWindowCss).toContain('--focus-floating-action-size');
@@ -893,6 +896,34 @@ describe('FocusFloatingWindowApp', () => {
       resizeObserverCallback?.([], {} as ResizeObserver);
     });
     expect(target).not.toHaveClass('is-marquee');
+
+    // Re-enter marquee with symmetric padding-inline (12px left + 18px right = 30px) matching CSS
+    target.style.paddingRight = '26px';
+    span.style.paddingLeft = '12px';
+    span.style.paddingRight = '18px';
+    Object.defineProperty(span, 'scrollWidth', { configurable: true, value: 112 });
+    await act(async () => {
+      resizeObserverCallback?.([], {} as ResizeObserver);
+    });
+    expect(target).toHaveClass('is-marquee');
+
+    // When text shrinks so intrinsic width (120 - 30 = 90) fits within visibleWidth (94), marquee turns off
+    Object.defineProperty(span, 'scrollWidth', { configurable: true, value: 120 });
+    await act(async () => {
+      resizeObserverCallback?.([], {} as ResizeObserver);
+    });
+    expect(target).not.toHaveClass('is-marquee');
+  });
+
+  it('scopes narrow bar 3-button stack override to data-target-visible="true"', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/focus-floating/FocusFloatingWindowApp.css', 'utf8') as string;
+    const narrowTallBar = css.match(/@media \(max-width: 260px\) and \(min-height: 88px\)\s*\{([\s\S]*?)\n\}/);
+    expect(narrowTallBar).not.toBeNull();
+    expect(narrowTallBar![1]).toContain(
+      '[data-responsive-layout="bar"][data-target-visible="true"]:has(.focus-floating-window__actions > button:nth-child(3)) .focus-floating-window__content',
+    );
   });
 
   it('FOC-14: positions completion notice clear of the close button in bar layout', async () => {

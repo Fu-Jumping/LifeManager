@@ -1785,6 +1785,34 @@ const parseChatChunkUncached = (
       return renderListNode(tree, 'md-c', false);
     }
 
+    // 流式半截表格表头（STR-13）：分隔行尚未到达前先按等宽稳定容器展示，避免竖线文本与表格高度剧烈跳变。
+    if (
+      streaming
+      && cursor === lines.length - 1
+      && isCandidateTableHeader(line)
+      && (line.match(/\|/g)?.length ?? 0) >= 2
+      && /^\s*\|.*\|\s*$/.test(line)
+    ) {
+      const headerCells = parseTableCells(line);
+      if (headerCells.length >= 2) {
+        return (
+          <div key="md-c" className="aiwb-md__table-wrap" data-streaming-table-pending="true">
+            <table className="aiwb-md__table">
+              <thead>
+                <tr>
+                  {headerCells.map((cell, colIndex) => (
+                    <th key={`md-c-pth-${colIndex}`}>
+                      {parseInlineTokens(cell, `md-c-pth-${colIndex}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+            </table>
+          </div>
+        );
+      }
+    }
+
     const paragraphLines: string[] = [lines[cursor]];
     cursor += 1;
     while (cursor < lines.length && !isBlockBoundary(lines, cursor, depth)) {
@@ -1847,9 +1875,13 @@ const splitTextByStreamCuts = (
   text: string,
   textBaseOffset: number,
   cuts: readonly number[] | undefined,
+  skipFadeIn = false,
 ): ReactNode[] => {
   if (!text) {
     return [];
+  }
+  if (skipFadeIn) {
+    return [text];
   }
   const textEndOffset = textBaseOffset + text.length;
   const relevantCuts: number[] = [];
@@ -1985,6 +2017,7 @@ const decorateStreamingContainerChildren = (
   children: ReactNode,
   baseOffset: number,
   cuts: readonly number[] | undefined,
+  skipFadeIn = false,
 ): { nodes: ReactNode[]; nextOffset: number } => {
   const flat = flattenReactNodes(children);
   let offset = baseOffset;
@@ -1992,11 +2025,11 @@ const decorateStreamingContainerChildren = (
   for (const child of flat) {
     if (typeof child === 'string') {
       if (child.length > 0) {
-        nextChildren.push(...splitTextByStreamCuts(child, offset, cuts));
+        nextChildren.push(...splitTextByStreamCuts(child, offset, cuts, skipFadeIn));
         offset += child.length;
       }
     } else if (isValidElement(child) && (child.type === 'ul' || child.type === 'ol')) {
-      const decorated = decorateStreamingTailBlock(child, offset, cuts);
+      const decorated = decorateStreamingTailBlock(child, offset, cuts, skipFadeIn);
       nextChildren.push(decorated.element);
       offset = decorated.nextOffset;
     } else {
@@ -2012,6 +2045,7 @@ const decorateStreamingTailBlock = (
   element: ReactElement,
   chunkBaseOffset: number,
   cuts: readonly number[] | undefined,
+  skipFadeIn = false,
 ): { element: ReactElement; nextOffset: number } => {
   const props = element.props as { className?: string; children?: ReactNode };
   if (element.type === 'p') {
@@ -2025,6 +2059,7 @@ const decorateStreamingTailBlock = (
       props.children,
       chunkBaseOffset,
       cuts,
+      skipFadeIn,
     );
     return {
       element: cloneElement(element, undefined, nodes),
@@ -2037,7 +2072,7 @@ const decorateStreamingTailBlock = (
     const nextItems = items.map((item) => {
       if (isValidElement(item) && item.type === 'li') {
         const liProps = item.props as { children?: ReactNode };
-        const res = decorateStreamingContainerChildren(liProps.children, offset, cuts);
+        const res = decorateStreamingContainerChildren(liProps.children, offset, cuts, skipFadeIn);
         offset = res.nextOffset + 1;
         return cloneElement(item, undefined, res.nodes);
       }
@@ -2054,7 +2089,7 @@ const decorateStreamingTailBlock = (
     let offset = chunkBaseOffset;
     const nextInner = inner.map((child, idx) => {
       if (idx === inner.length - 1 && isValidElement(child)) {
-        const res = decorateStreamingTailBlock(child, offset, cuts);
+        const res = decorateStreamingTailBlock(child, offset, cuts, skipFadeIn);
         offset = res.nextOffset;
         return res.element;
       }
@@ -2074,11 +2109,14 @@ const decorateStreamingTailBlock = (
 
 /**
  * 流式渲染专用入口：一次解析同时返回块级元素与可见文本总长度（用于帧间 streamCuts 对齐）。
+ * skipFadeIn 为 true 时跳过整段 .aiwb-stream-seg 淡入包装，避免 replace-final-reply 闪暗（STR-12）。
  */
 export const renderChatMarkdownStreaming = (
   source: string,
   streamCuts?: readonly number[],
+  options?: { skipFadeIn?: boolean },
 ): { blocks: ReactNode[]; visibleLength: number } => {
+  const skipFadeIn = options?.skipFadeIn === true;
   const normalizedSource = source.replace(/\r\n/g, '\n');
   const chunks = splitLinesIntoChunkArrays(normalizeSourceLines(normalizedSource), 0, true).map(
     (chunkLines) => chunkLines.join('\n'),
@@ -2098,6 +2136,7 @@ export const renderChatMarkdownStreaming = (
           parsed,
           visibleOffset,
           streamCuts,
+          skipFadeIn,
         );
         blocks.push(cloneElement(element, { key: `md-${blocks.length}` }));
         visibleOffset = nextOffset;

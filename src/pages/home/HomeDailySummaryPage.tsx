@@ -269,6 +269,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   return (
     <>
       <HomeSummaryScene
+        activeDate={currentDate}
         hero={(
           <HomeHero
             dateLabel={model.dateLabel}

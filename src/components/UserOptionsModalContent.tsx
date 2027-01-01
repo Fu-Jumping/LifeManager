@@ -3076,7 +3076,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             确认后将恢复以下所有设置项为默认值（包括自定义内容）：
           </p>
           <ul style={{ marginTop: 0, marginBottom: 10, paddingLeft: 20 }}>
-            <li>个人信息与常规设置（头像、昵称、签名、自定义问候语、开机启动与关闭窗口行为）</li>
+            <li>个人信息与常规设置（头像、昵称、签名、自定义问候语、启动开屏动画、提示音与关闭窗口行为）</li>
             <li>伴侣设定、日程与周起始规则、饮食与饮水目标</li>
             <li>专注设定（番茄钟时长、提示音、显示选项、应用锁定黑白名单与解锁规则）</li>
             <li>提醒通知、界面外观与缩放比例（恢复 110%）、每日总结栏目开关</li>

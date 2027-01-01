@@ -470,8 +470,11 @@ describe('FocusLockSettingsGroup', () => {
       expect(screen.getByTestId('focus-lock-feedback')).toHaveTextContent('已重置配对码');
     });
 
-    // Reveal token -> should be the rotated token
-    fireEvent.click(screen.getByTestId('focus-lock-toggle-token-btn'));
+    // Reveal token -> should be the rotated token and expose aria-pressed state
+    const toggleTokenBtn = screen.getByTestId('focus-lock-toggle-token-btn');
+    expect(toggleTokenBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggleTokenBtn);
+    expect(toggleTokenBtn).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('focus-lock-token-input')).toHaveValue('LM-PAIR-ROTATED');
 
     // Now resolve the slower initial pairing -> must NOT overwrite rotated token

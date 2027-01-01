@@ -141,6 +141,7 @@ export const ChatShell = ({
   const dockWrapRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const prevScrollTopRef = useRef(0);
+  const prevScrollHeightRef = useRef(0);
   const userUnlockedScrollRef = useRef(false);
   const scrollRafRef = useRef<number | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -314,6 +315,7 @@ export const ChatShell = ({
   const syncEdgeFades = useCallback(() => {
     const node = streamRef.current;
     if (!node) {
+      prevScrollHeightRef.current = 0;
       setHasMoreAbove(false);
       setHasMoreBelow(false);
       setScrolledUp(false);
@@ -321,7 +323,11 @@ export const ChatShell = ({
     }
     const isScrollable = node.scrollHeight > node.clientHeight;
     const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-    if (!isScrollable) {
+    const contentShrunk = node.scrollHeight < prevScrollHeightRef.current;
+    prevScrollHeightRef.current = node.scrollHeight;
+    // STR-14：内容变短（如思考块折叠或 replace-final-reply）但仍可滚动且已落回距底 <= 24px 时自动复位贴底；
+    // 仅内容高度未缩短时（如触控板微弱上滚 10px）维持用户主动解除贴底状态，不抢滚动。
+    if (!isScrollable || (contentShrunk && distanceFromBottom <= REARM_BOTTOM_THRESHOLD)) {
       userUnlockedScrollRef.current = false;
       nearBottomRef.current = true;
       setScrolledUp(false);
@@ -423,8 +429,10 @@ export const ChatShell = ({
     const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
     const prevScrollTop = prevScrollTopRef.current;
     const scrollingDown = node.scrollTop > prevScrollTop;
+    prevScrollHeightRef.current = node.scrollHeight;
 
-    if (node.scrollTop < prevScrollTop - 2 && distanceFromBottom > REARM_BOTTOM_THRESHOLD) {
+    // STR-15：将慢速上拖阈值从 2px 放宽至 0.5px，避免缓慢拖滚滑块（<= 2px）被误判回拉底部。
+    if (node.scrollTop < prevScrollTop - 0.5 && distanceFromBottom > REARM_BOTTOM_THRESHOLD) {
       userUnlockedScrollRef.current = true;
       nearBottomRef.current = false;
       cancelPendingScrollFrame();
@@ -718,7 +726,7 @@ export const ChatShell = ({
     spec.persistWidth(nextWidth);
   }, [getResizeSpec, inspectorOpen, isLeftVisible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!clarificationDock || !composerPopoverOpen) {
       setPopoverClearance(10);
       return;
@@ -728,8 +736,17 @@ export const ChatShell = ({
       setPopoverClearance(10);
       return;
     }
+    const zoneEl = dockEl.parentElement;
+    const composerEl = zoneEl?.querySelector<HTMLElement>('.aiwb-composer') ?? null;
     const updateClearance = () => {
-      const h = Math.ceil(dockEl.getBoundingClientRect().height);
+      const dockRect = dockEl.getBoundingClientRect();
+      const pillsEl = zoneEl?.querySelector<HTMLElement>('.aiwb-composer__pills');
+      const pillsRect = pillsEl?.getBoundingClientRect();
+      if (pillsRect && pillsRect.top > dockRect.top && dockRect.height > 0) {
+        setPopoverClearance(Math.ceil(pillsRect.top - dockRect.top) + 8);
+        return;
+      }
+      const h = Math.ceil(dockRect.height);
       setPopoverClearance(h > 0 ? h + 14 : 10);
     };
     updateClearance();
@@ -738,6 +755,9 @@ export const ChatShell = ({
     }
     const observer = new ResizeObserver(updateClearance);
     observer.observe(dockEl);
+    if (composerEl) {
+      observer.observe(composerEl);
+    }
     return () => observer.disconnect();
   }, [clarificationDock, composerPopoverOpen]);
 
@@ -760,7 +780,7 @@ export const ChatShell = ({
       style={composerZoneStyle}
     >
       {clarificationDock ? (
-        <div ref={dockWrapRef} className="aiwb-dock-slot aiwb-scroll">
+        <div ref={dockWrapRef} className="aiwb-dock-slot">
           {clarificationDock}
         </div>
       ) : null}
@@ -877,25 +897,25 @@ export const ChatShell = ({
                 >
                   {stream}
                 </main>
-                {scrolledUp ? (
-                  <div className="aiwb-scroll-bottom-slot">
-                    <button
-                      type="button"
-                      className="aiwb-scroll-bottom"
-                      aria-label="回到底部"
-                      data-testid="ai-chat-scroll-bottom"
-                      onClick={() => {
-                        nearBottomRef.current = true;
-                        setScrolledUp(false);
-                        scrollToBottom();
-                      }}
-                    >
-                      <ArrowDownIcon size={14} strokeWidth={2.2} />
-                      <span>回到底部</span>
-                    </button>
-                  </div>
-                ) : null}
               </div>
+              {scrolledUp ? (
+                <div className="aiwb-scroll-bottom-slot">
+                  <button
+                    type="button"
+                    className="aiwb-scroll-bottom"
+                    aria-label="回到底部"
+                    data-testid="ai-chat-scroll-bottom"
+                    onClick={() => {
+                      nearBottomRef.current = true;
+                      setScrolledUp(false);
+                      scrollToBottom();
+                    }}
+                  >
+                    <ArrowDownIcon size={14} strokeWidth={2.2} />
+                    <span>回到底部</span>
+                  </button>
+                </div>
+              ) : null}
               {renderFooter(false)}
             </>
           )}

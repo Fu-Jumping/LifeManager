@@ -117,8 +117,10 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     expect(healthPrototypeCss).toContain('box-sizing: border-box;');
     expect(healthPrototypeCss).toContain('var(--lm-paper-accent-hover)');
     expect(healthPrototypeCss).toContain('@container health-stage (inline-size < 860px)');
-    // T11-14：底部留白避让 AI 悬浮球、14 天窄屏隔列展示日期、移除失效 .tl-feel 网格规则
-    expect(healthPrototypeCss).toContain('padding: 18px 26px 76px;');
+    // T11-14 / NHS-06：底部留白避让 AI 悬浮球、14 天窄屏隔列展示日期、移除失效 .tl-feel 网格规则
+    expect(healthPrototypeCss).toContain('padding: 18px 26px 96px;');
+    expect(healthPrototypeCss).toMatch(/\.water-intake-scroll\s*\{[^}]*max-block-size:\s*108px;[^}]*padding-inline-end:\s*10px;/);
+    expect(healthRecordSceneCss).toMatch(/\.sleep-record-paper-scroll\s*\{[^}]*padding-inline-end:\s*10px;/);
     expect(healthPrototypeCss).toContain('.chart-body.is-dense .chart-col:nth-child(odd) .chart-x b');
     expect(healthPrototypeCss).not.toMatch(/\.tl-feel\s*\{\s*grid-column:\s*3;/);
     expect(healthPrototypeCss).not.toContain('figma-greenhouse');
@@ -308,6 +310,7 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     expect(idx640).toBeLessThan(idx560);
 
     const block720 = healthPrototypeCss.slice(idx720, idx640);
+    expect(block720).toMatch(/\.tl-rail\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1 \/ -1;/);
     expect(block720).toContain('.health-csv-btn__text');
     expect(block720).toContain('.chart-body.is-dense .chart-col:nth-child(odd) .chart-x b');
     expect(block720).toContain('gap: 3px;');

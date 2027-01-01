@@ -200,8 +200,8 @@ export const ConversationSidebar = ({
               ref={searchInputRef}
               type="search"
               data-testid="ai-chat-sidebar-search"
-              aria-label="搜索历史对话"
-              placeholder="搜索对话…"
+              aria-label="搜索对话标题"
+              placeholder="搜索对话标题…"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
             />

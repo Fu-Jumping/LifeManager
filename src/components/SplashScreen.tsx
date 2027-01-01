@@ -1,15 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Space, Typography } from 'antd';
+import { Typography } from 'antd';
 import { CORE_SPIRIT } from '../shared/coreSpirit';
 import { APP_BRAND_NAME } from '../shared/brand';
 import { markStartupTrace } from '../services/startupTrace';
 import { releaseBootSplash } from '../startup/bootSplashBridge';
 import { getStartupReadiness } from '../startup/startupReadiness';
 import { isImeComposingEvent } from '../utils/interactionGuards';
+import QingzhuLogoMotion from './motion/QingzhuLogoMotion';
 import './SplashScreen.css';
-
-const appIconUrl = './logo-128.webp';
 
 const { Title, Text } = Typography;
 
@@ -145,8 +144,6 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     triggerSkipRef.current();
   };
 
-  const rootStrokeColor = 'color-mix(in srgb, #96571E 65%, var(--lm-paper-text, #1B1C1A))';
-  const trunkStrokeColor = 'color-mix(in srgb, #B56E2A 68%, var(--lm-paper-text, #1B1C1A))';
   const exitClassName = isExiting
     ? (exitMode === 'skip' ? ' lm-splash-screen--skip-exiting' : ' lm-splash-screen--exiting')
     : '';
@@ -161,105 +158,31 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
       className={`lm-splash-screen${exitClassName}`}
       onClick={handleRequestSkip}
     >
-      <div className="lm-splash-screen__tree-stage">
-        <svg
-          aria-hidden="true"
-          focusable="false"
-          width="200"
-          height="200"
-          viewBox="0 0 200 200"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="lm-splash-screen__tree-svg"
-        >
-          <path
-            d="M85 180 C95 185 105 185 115 180"
-            stroke={rootStrokeColor}
-            strokeWidth="4"
-            strokeLinecap="round"
-            className="lm-splash-screen__stroke lm-splash-screen__stroke--root"
-          />
-
-          <path
-            d="M100 180 V100"
-            stroke={trunkStrokeColor}
-            strokeWidth="8"
-            strokeLinecap="round"
-            className="lm-splash-screen__stroke lm-splash-screen__stroke--trunk"
-          />
-
-          <path
-            d="M100 140 L75 115"
-            stroke={trunkStrokeColor}
-            strokeWidth="6"
-            strokeLinecap="round"
-            className="lm-splash-screen__stroke lm-splash-screen__stroke--branch-left"
-          />
-
-          <path
-            d="M100 115 L125 90"
-            stroke={trunkStrokeColor}
-            strokeWidth="6"
-            strokeLinecap="round"
-            className="lm-splash-screen__stroke lm-splash-screen__stroke--branch-right"
-          />
-
-          <g className="lm-splash-screen__leaf-float" style={{ transformOrigin: '100px 80px' }}>
-            <circle
-              cx="100"
-              cy="80"
-              r="40"
-              fill="var(--lm-paper-accent)"
-              className="lm-splash-screen__leaf lm-splash-screen__leaf--1"
-            />
-          </g>
-
-          <g className="lm-splash-screen__leaf-float" style={{ transformOrigin: '70px 90px' }}>
-            <circle
-              cx="70"
-              cy="90"
-              r="30"
-              fill="var(--lm-paper-accent-hover)"
-              className="lm-splash-screen__leaf lm-splash-screen__leaf--2"
-            />
-          </g>
-
-          <g className="lm-splash-screen__leaf-float" style={{ transformOrigin: '130px 90px' }}>
-            <circle
-              cx="130"
-              cy="90"
-              r="30"
-              fill="var(--lm-paper-accent-hover)"
-              className="lm-splash-screen__leaf lm-splash-screen__leaf--3"
-            />
-          </g>
-
-          <g className="lm-splash-screen__leaf-float" style={{ transformOrigin: '100px 50px' }}>
-            <circle
-              cx="100"
-              cy="50"
-              r="35"
-              fill="var(--lm-paper-accent-hover)"
-              className="lm-splash-screen__leaf lm-splash-screen__leaf--4"
-            />
-          </g>
-        </svg>
+      <div className="lm-splash-screen__logo-stage">
+        <QingzhuLogoMotion
+          size={144}
+          variant="splash"
+          decorative
+          showShadow
+          elevated
+          svgClassName="lm-splash-screen__logo-svg"
+        />
       </div>
 
       <div className="lm-splash-screen__text-group">
         <div className="lm-splash-screen__text-item lm-splash-screen__text-item--brand">
-          <Space size={12} align="center" style={{ marginBottom: 16 }}>
-            <img
-              src={appIconUrl}
-              width={48}
-              height={48}
-              style={{ borderRadius: 12, boxShadow: 'var(--lm-paper-shadow-card)' }}
-              alt=""
-            />
-            <Text style={{ fontSize: 24, fontWeight: 600, color: 'var(--lm-paper-text)', letterSpacing: '1px' }}>
-              {APP_BRAND_NAME}
-            </Text>
-          </Space>
+          <Text
+            style={{
+              display: 'inline-block',
+              marginBottom: 12,
+              fontSize: 26,
+              fontWeight: 700,
+              color: 'var(--lm-paper-text)',
+              letterSpacing: '0.12em',
+            }}
+          >
+            {APP_BRAND_NAME}
+          </Text>
         </div>
 
         <div className="lm-splash-screen__text-item lm-splash-screen__text-item--spirit">

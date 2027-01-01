@@ -466,4 +466,53 @@ describe('PrototypeFileTree interactions', () => {
     await Promise.resolve();
     await Promise.resolve();
   });
+
+  it('moves keyboard focus across both folders and file buttons on ArrowDown/ArrowUp/Home/End', () => {
+    const { container } = render(
+      <PrototypeFileTree
+        treeData={sampleTree}
+        rootPath="C:\\notes"
+        activeFile={null}
+        expandAll
+        onSelect={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+      />,
+    );
+
+    const allRowElements = Array.from(
+      container.querySelectorAll<HTMLElement>('.notes-folder-row, button.notes-folder-toggle, button.notes-doc-item'),
+    );
+    allRowElements.forEach((el) => {
+      Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => container });
+    });
+
+    const workBtn = screen.getByRole('button', { name: 'work' });
+    const subBtn = screen.getByRole('button', { name: 'sub' });
+    const deepBtn = screen.getByRole('button', { name: 'deep' });
+    const archiveBtn = screen.getByRole('button', { name: 'archive' });
+    const treeRoot = container.querySelector('.notes-tree-root') as HTMLElement;
+    expect(treeRoot).toBeTruthy();
+
+    workBtn.focus();
+    expect(document.activeElement).toBe(workBtn);
+
+    fireEvent.keyDown(workBtn, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(subBtn);
+
+    fireEvent.keyDown(subBtn, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(deepBtn);
+
+    fireEvent.keyDown(deepBtn, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(archiveBtn);
+
+    fireEvent.keyDown(archiveBtn, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(deepBtn);
+
+    fireEvent.keyDown(deepBtn, { key: 'Home' });
+    expect(document.activeElement).toBe(workBtn);
+
+    fireEvent.keyDown(workBtn, { key: 'End' });
+    expect(document.activeElement).toBe(archiveBtn);
+  });
 });

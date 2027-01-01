@@ -587,7 +587,7 @@ describe('FocusTimer paper scene（原型 24090-24387 重建）', () => {
     );
 
     const rows = screen.getAllByTestId('focus-recent-record');
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows[0]).toHaveAttribute('title', '专注记录 1 · 25 分钟');
     expect(within(rows[0]).getByText('25 分')).toBeInTheDocument();
 
@@ -1446,5 +1446,16 @@ describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
       taskId: 'task-c',
       label: '配色任务',
     });
+  });
+
+  it('inverts fullscreen task-picker popover text and options on photo backgrounds', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const fsCss = readFileSync('src/pages/focus-timer/FocusFullscreenScene.css', 'utf8') as string;
+    expect(fsCss).toContain('.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__search input');
+    expect(fsCss).toContain('.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option');
+    expect(fsCss).toContain('.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option__meta');
+    expect(fsCss).toContain('.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__hint');
+    expect(fsCss).toContain('.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-pop__list');
   });
 });

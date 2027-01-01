@@ -682,16 +682,21 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         return;
       }
 
+      const startedActiveFile = activeFileRef.current;
       const resolvedContent = (
         'alreadyResolved' in chosenTemplate && chosenTemplate.alreadyResolved
       )
         ? chosenTemplate.content
         : await resolveTemplateForDate(chosenTemplate.content, targetDate);
 
-      // 异步读取模板变量期间若用户已切换日记，放弃本次套用；若仍在当前日记，读取最新草稿避免静默覆盖新输入。
+      // 异步读取模板变量期间若用户已切换日记，放弃本次套用；若从文件树右键打开目标文件后 React 尚未提交新渲染，
+      // startedActiveFile 仍为切换前文件，不得误判为中途切走而静默丢弃套用。
       const latestActiveFile = activeFileRef.current;
       if (latestActiveFile && !isSamePath(latestActiveFile, targetFile)) {
-        return;
+        const stillBeforeCommit = Boolean(startedActiveFile && isSamePath(latestActiveFile, startedActiveFile));
+        if (!stillBeforeCommit) {
+          return;
+        }
       }
       const latestContent = latestActiveFile && isSamePath(latestActiveFile, targetFile)
         ? fileContentRef.current

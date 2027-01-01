@@ -660,4 +660,21 @@ describe('Paper components', () => {
       leavingDropdown.remove();
     }
   });
+
+  it('resets titlebar inset for fullscreen portaled modals, guards disabled button hovers, and uses strong accent focus borders', () => {
+    const fsModule = (
+      process as unknown as {
+        getBuiltinModule: (name: 'fs') => { readFileSync: (p: string, enc: 'utf8') => string };
+      }
+    ).getBuiltinModule('fs');
+    const modalCss = fsModule.readFileSync('src/components/paper/PaperModal.css', 'utf8');
+    const overlaysCss = fsModule.readFileSync('src/styles/paper-overlays.css', 'utf8');
+
+    expect(modalCss).toMatch(/body:has\(\.lm-app-shell--fullscreen\)\s+\.paper-modal-root\s*\{[^}]*--lm-shell-titlebar-height:\s*0px;/);
+    expect(modalCss).toContain('.paper-modal__footer .ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover');
+    expect(modalCss).toContain('.paper-modal__footer .ant-btn:disabled:not(.ant-btn-loading)');
+    expect(modalCss).toMatch(/\.paper-modal__shell\s+\.ant-input:focus[\s\S]*?border-color:\s*var\(--paper-modal-accent-strong\)\s*!important;/);
+    expect(overlaysCss).toContain('.paper-modal-root .paper-modal__footer .ant-btn:disabled:not(.ant-btn-loading)');
+    expect(overlaysCss).toMatch(/\.paper-modal-root\s+\.paper-modal__shell\s+\.ant-input:focus[\s\S]*?border-color:\s*var\(--lm-paper-accent-strong\)\s*!important;/);
+  });
 });

@@ -66,3 +66,39 @@ export const resolveMessageMetrics = (
 
   return null;
 };
+
+/**
+ * 统一用 Math.floor 格式化耗时秒数（STR-01/STR-02），避免流式与落定间出现跳秒。
+ */
+export const formatElapsedDurationLabel = (durationMs?: number): string | null => {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return null;
+  }
+  const sec = Math.floor(durationMs / 1000);
+  if (sec < 1) {
+    return '< 1 秒';
+  }
+  return `${sec} 秒`;
+};
+
+/**
+ * 格式化无步骤普通回复的耗时与可选首字等待摘要（STR-01）。
+ */
+export const formatReplyLatencySummary = ({
+  durationMs,
+  firstTokenMs,
+}: {
+  durationMs?: number;
+  firstTokenMs?: number;
+}): string | null => {
+  const parts: string[] = [];
+  if (typeof firstTokenMs === 'number' && Number.isFinite(firstTokenMs) && firstTokenMs >= 0) {
+    const firstSec = Math.floor(firstTokenMs / 1000);
+    parts.push(firstSec < 1 ? '首字 < 1 秒' : `首字 ${firstSec} 秒`);
+  }
+  const total = formatElapsedDurationLabel(durationMs);
+  if (total) {
+    parts.push(`耗时 ${total}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+};

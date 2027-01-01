@@ -869,6 +869,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
                   mode="outlined"
                   size="sm"
                   icon={showToken ? 'eye-off' : 'eye'}
+                  aria-pressed={showToken}
                   data-testid="focus-lock-toggle-token-btn"
                   onClick={() => setShowToken((prev) => !prev)}
                 >

@@ -22,7 +22,7 @@ const PageLoadingState: React.FC<PageLoadingStateProps> = ({ size = 48, style })
         ...style,
       }}
     >
-      <CustomLoading size={size} decorative />
+      <CustomLoading size={size} decorative showShadow />
     </div>
   );
 };

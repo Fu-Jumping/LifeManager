@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Tooltip } from 'antd';
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import { FigmaIcon } from './design-system';
+import { useSidebarActivePill } from '../hooks/useSidebarActivePill';
 import type { SidebarDragResult, SidebarMenuNavItem } from './sidebarMenuTypes';
 
 type ElectronDragRegionStyle = React.CSSProperties & {
@@ -24,8 +25,16 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
   onDragEnd,
 }) => {
   const sidebarStateClass = collapsed ? 'sidebar-item--collapsed' : 'sidebar-item--expanded';
+  const [isDraggingAny, setIsDraggingAny] = useState(false);
+  const orderSignature = items.map((item) => item.key).join(',');
+  const { listRef, metrics } = useSidebarActivePill(currentKey, orderSignature, isDraggingAny);
+
+  const handleDragStart = () => {
+    setIsDraggingAny(true);
+  };
 
   const handleDragEnd = (result: SidebarDragResult) => {
+    setIsDraggingAny(false);
     if (!result.destination || result.destination.index === result.source.index) {
       return;
     }
@@ -33,14 +42,28 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
   };
 
   return (
-    <DragDropContext onDragEnd={handleDragEnd}>
+    <DragDropContext onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       <Droppable droppableId="sidebar-menu">
         {(provided) => (
           <div
             {...provided.droppableProps}
-            ref={provided.innerRef}
-            className="lm-sidebar-menu-list"
+            ref={(node) => {
+              provided.innerRef(node);
+              listRef.current = node;
+            }}
+            className={`lm-sidebar-menu-list${metrics.ready ? ' lm-sidebar-menu-list--pill-ready' : ''}${metrics.suppressIconPop ? ' lm-sidebar-menu-list--suppress-icon-pop' : ''}`}
           >
+            {metrics.ready ? (
+              <span
+                aria-hidden="true"
+                data-testid="sidebar-active-pill"
+                className={`lm-sidebar-active-pill${metrics.animate ? ' lm-sidebar-active-pill--animated' : ''}`}
+                style={{
+                  height: `${metrics.height}px`,
+                  transform: `translate3d(0, ${metrics.top}px, 0)`,
+                }}
+              />
+            ) : null}
             {items.map((item, index) => (
               <Draggable key={item.key} draggableId={item.key} index={index}>
                 {(dragProvided, snapshot) => {

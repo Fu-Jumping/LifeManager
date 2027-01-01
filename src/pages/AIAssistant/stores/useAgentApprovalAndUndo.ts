@@ -26,6 +26,8 @@ import {
 import { showGlobalToast } from '../../../services/globalToast';
 import type { AIActionExecution } from '../../../types/ai';
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
+import type { ExternalAgentLeaseState } from '../../../shared/externalAgentTypes';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import type { AIAssistantUndoableAgentAction } from '../utils/aiAssistantPageHelpers';
 import {
   acquireSessionBusyLock,
@@ -33,7 +35,177 @@ import {
   isSessionBusyElsewhere,
   isSessionUndoBusy,
 } from './aiSessionBusyRegistry';
-import { AI_SURFACE_SYNC_EVENT } from './useAIChatSessionStore';
+import {
+  AI_SURFACE_SYNC_EVENT,
+  clearSessionApprovalDraft,
+  getSessionApprovalDrafts,
+  saveSessionApprovalDraft,
+} from './useAIChatSessionStore';
+
+export const READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE = '外部工具正在修改你的记录，当前可聊天不可写入';
+
+/** 判断待审批卡是否产生于上一个逻辑日（跨午夜/换日线），供界面温和标注（STR-28）。 */
+export const isPendingRunFromPreviousLogicalDay = (
+  run: Pick<AgentPendingRunSummary, 'createdAt'>,
+  now: Date = new Date(),
+  dayStartHour = 0,
+): boolean => {
+  const createdMs = Date.parse(run.createdAt);
+  if (!Number.isFinite(createdMs)) {
+    return false;
+  }
+  const createdLogicalDay = formatLogicalDate(new Date(createdMs), dayStartHour);
+  const currentLogicalDay = formatLogicalDate(now, dayStartHour);
+  return createdLogicalDay < currentLogicalDay;
+};
+
+const cloneJsonValue = <T,>(value: T): T => {
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return value;
+  }
+};
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const readComparableArgField = (
+  args: Record<string, unknown> | undefined,
+  field: string,
+): unknown => {
+  if (!args) {
+    return undefined;
+  }
+  if (Object.prototype.hasOwnProperty.call(args, field)) {
+    return args[field];
+  }
+  const nested = isPlainRecord(args.changes) ? args.changes : undefined;
+  if (nested && Object.prototype.hasOwnProperty.call(nested, field)) {
+    return nested[field];
+  }
+  return undefined;
+};
+
+const comparableValuesEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (
+    (typeof left === 'number' && typeof right === 'string')
+    || (typeof left === 'string' && typeof right === 'number')
+  ) {
+    return String(left).trim() === String(right).trim();
+  }
+  if (left === null && right === '') {
+    return true;
+  }
+  if (left === '' && right === null) {
+    return true;
+  }
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
+};
+
+const EDITABLE_FIELD_LABELS: Readonly<Record<string, string>> = {
+  title: '标题',
+  name: '名称',
+  planDate: '计划日期',
+  startDate: '开始日期',
+  endDate: '结束日期',
+  dueDate: '截止日期',
+  targetDate: '目标日期',
+  weekStart: '周起始日期',
+  weekStartDate: '周开始日期',
+  weekEnd: '周结束日期',
+  weekEndDate: '周截止日期',
+  date: '日期',
+  startTime: '开始时间',
+  endTime: '结束时间',
+  bedTime: '入睡时间',
+  wakeTime: '起床时间',
+  time: '时间',
+  estimatedTime: '预计时长',
+  estimatedMinutes: '预计时长',
+  duration: '时长',
+  amount: '数量',
+  calories: '热量',
+  cost: '花费',
+  description: '说明',
+  note: '备注',
+  memo: '备注',
+  content: '内容',
+};
+
+const resolveExecutionDomain = (commandName: string): string => {
+  const lower = commandName.trim().toLowerCase();
+  if (lower.startsWith('task.') || lower.startsWith('tasks.') || lower.startsWith('taskoccurrence.')) {
+    return 'task';
+  }
+  if (lower.startsWith('note.') || lower.startsWith('notes.')) {
+    return 'note';
+  }
+  const prefix = lower.split('.')[0];
+  return prefix || lower;
+};
+
+const extractQuotedTarget = (summary: string | undefined): string => {
+  if (!summary) {
+    return '';
+  }
+  const match = /「([^」]+)」/.exec(summary);
+  return match?.[1]?.trim() ?? '';
+};
+
+const isExecutionStrictlyNewer = (
+  candidate: AIActionExecution,
+  target: AIActionExecution,
+  lifoOrder: readonly AIAssistantUndoableAgentAction[],
+): boolean => {
+  const candidateMs = Date.parse(candidate.executedAt);
+  const targetMs = Date.parse(target.executedAt);
+  if (Number.isFinite(candidateMs) && Number.isFinite(targetMs) && candidateMs !== targetMs) {
+    return candidateMs > targetMs;
+  }
+  const candIdx = lifoOrder.findIndex((item) => item.executionId === candidate.id);
+  const targIdx = lifoOrder.findIndex((item) => item.executionId === target.id);
+  if (candIdx >= 0 && targIdx >= 0 && candIdx !== targIdx) {
+    return candIdx < targIdx;
+  }
+  return false;
+};
+
+const likelyTargetsSameRecord = (
+  laterExec: AIActionExecution,
+  targetExec: AIActionExecution,
+): boolean => {
+  const laterDomain = resolveExecutionDomain(laterExec.commandName);
+  const targetDomain = resolveExecutionDomain(targetExec.commandName);
+  if (laterDomain !== targetDomain) {
+    return false;
+  }
+  const laterQuoted = extractQuotedTarget(laterExec.resultSummary);
+  const targetQuoted = extractQuotedTarget(targetExec.resultSummary);
+  if (laterQuoted && targetQuoted) {
+    return laterQuoted === targetQuoted;
+  }
+  const laterSummary = laterExec.resultSummary.trim();
+  const targetSummary = targetExec.resultSummary.trim();
+  return Boolean(laterSummary && targetSummary && laterSummary === targetSummary);
+};
+
+const snapshotBaselineArgsByRun = (
+  run: AgentPendingRunSummary,
+): Record<string, Record<string, unknown>> => {
+  const next: Record<string, Record<string, unknown>> = {};
+  for (const action of run.pendingActions) {
+    next[action.toolCallId] = cloneJsonValue(action.args ?? {});
+  }
+  return next;
+};
 
 let nextApprovalOwnerSeq = 1;
 
@@ -93,11 +265,25 @@ export interface PendingUndoConflictState {
   remainingBatchIds?: string[];
 }
 
+export interface ApprovalDraftCacheAdapter {
+  getForSession: (sessionId: string) => Readonly<Record<string, AgentPendingApprovalDraftState>>;
+  save: (sessionId: string, runId: string, draft: AgentPendingApprovalDraftState) => void;
+  clear: (sessionId: string, runId?: string) => void;
+}
+
+const DEFAULT_DRAFT_CACHE_ADAPTER: ApprovalDraftCacheAdapter = {
+  getForSession: getSessionApprovalDrafts,
+  save: saveSessionApprovalDraft,
+  clear: clearSessionApprovalDraft,
+};
+
 export interface UseAgentApprovalAndUndoOptions {
   ownerId?: string;
   activeSessionId: string;
   incognito: boolean;
   isSurfaceActive: boolean;
+  dayStartHour?: number;
+  draftCache?: ApprovalDraftCacheAdapter;
   sessionExecutions?: readonly AIActionExecution[];
   findExecutionById: (executionId: string) => AIActionExecution | undefined;
   isExecutionPersisted?: (executionId: string) => boolean;
@@ -115,6 +301,9 @@ interface ApprovalAndUndoState {
   /** 每个待审批 run 已见过的 toolCallId，用于刷新后将新出现的项默认置为勾选态。 */
   seenToolCallIdsByRunId: Record<string, string[]>;
   conflictByRunId: Record<string, string>;
+  versionConflictRunIds: ReadonlySet<string>;
+  refreshedConflictFieldsByRunId: Record<string, string[]>;
+  leaseState: ExternalAgentLeaseState | null;
   /** 多写撤销栈（LIFO：最新在栈顶，最多保留 10 条，多写回合或连续回合不再覆写丢弃旧 token）。 */
   undoQueue: AIAssistantUndoableAgentAction[];
   pendingUndoConflict: PendingUndoConflictState | null;
@@ -126,14 +315,27 @@ interface ApprovalAndUndoState {
 }
 
 type ApprovalAndUndoAction =
-  | { type: 'SET_PENDING_RUNS'; runs: AgentPendingRunSummary[] }
+  | {
+      type: 'SET_PENDING_RUNS';
+      runs: AgentPendingRunSummary[];
+      hydratedDrafts?: Readonly<Record<string, AgentPendingApprovalDraftState>>;
+    }
   | { type: 'UPSERT_PENDING_RUN'; run: AgentPendingRunSummary }
+  | {
+      type: 'MARK_RUNS_SUPERSEDED';
+      sessionId: string;
+      excludeRunIds?: ReadonlySet<string>;
+      updatedAt: string;
+    }
   | { type: 'REMOVE_PENDING_RUN'; runId: string }
   | { type: 'SET_DRAFT_SELECTION'; runId: string; nextIds: string[] }
   | { type: 'SET_DRAFT_EDITS'; runId: string; nextEditedValues: AgentPendingApprovalEditedValues }
+  | { type: 'SET_DRAFT_STATE'; runId: string; draft: AgentPendingApprovalDraftState }
   | { type: 'CLEAR_DRAFT'; runId: string }
-  | { type: 'SET_CONFLICT'; runId: string; message: string }
+  | { type: 'SET_CONFLICT'; runId: string; message: string; isVersionConflict?: boolean }
   | { type: 'CLEAR_CONFLICT'; runId: string }
+  | { type: 'SET_REFRESH_CONFLICT_FIELDS'; runId: string; fields: string[] }
+  | { type: 'SET_LEASE_STATE'; leaseState: ExternalAgentLeaseState | null }
   | { type: 'ENQUEUE_UNDO_ACTIONS'; actions: AIAssistantUndoableAgentAction[] }
   | { type: 'SYNC_UNDO_QUEUE_FROM_EXECUTIONS'; executions: readonly AIActionExecution[] }
   | { type: 'REMOVE_UNDO_ACTION'; executionId: string }
@@ -225,9 +427,12 @@ const approvalAndUndoReducer = (
 ): ApprovalAndUndoState => {
   switch (action.type) {
     case 'SET_PENDING_RUNS': {
+      const mergedDraftSource = action.hydratedDrafts
+        ? { ...action.hydratedDrafts, ...state.draftByRunId }
+        : state.draftByRunId;
       const synced = syncDraftsAndSeenForRuns(
         action.runs,
-        state.draftByRunId,
+        mergedDraftSource,
         state.seenToolCallIdsByRunId,
       );
       return {
@@ -254,6 +459,46 @@ const approvalAndUndoReducer = (
         seenToolCallIdsByRunId: synced.seenToolCallIdsByRunId,
       };
     }
+    case 'MARK_RUNS_SUPERSEDED': {
+      let changed = false;
+      const nextDrafts = { ...state.draftByRunId };
+      const nextSeen = { ...state.seenToolCallIdsByRunId };
+      const nextConflicts = { ...state.conflictByRunId };
+      const nextVersionConflicts = new Set(state.versionConflictRunIds);
+      const nextRefreshConflicts = { ...state.refreshedConflictFieldsByRunId };
+      const nextRuns = state.pendingRuns.map((run) => {
+        if (
+          run.status !== 'awaiting_approval'
+          || (action.sessionId && run.sessionId && run.sessionId !== action.sessionId)
+          || action.excludeRunIds?.has(run.runId)
+        ) {
+          return run;
+        }
+        changed = true;
+        delete nextDrafts[run.runId];
+        delete nextSeen[run.runId];
+        delete nextConflicts[run.runId];
+        nextVersionConflicts.delete(run.runId);
+        delete nextRefreshConflicts[run.runId];
+        return {
+          ...run,
+          status: 'superseded' as const,
+          updatedAt: action.updatedAt,
+        };
+      });
+      if (!changed) {
+        return state;
+      }
+      return {
+        ...state,
+        pendingRuns: nextRuns,
+        draftByRunId: nextDrafts,
+        seenToolCallIdsByRunId: nextSeen,
+        conflictByRunId: nextConflicts,
+        versionConflictRunIds: nextVersionConflicts,
+        refreshedConflictFieldsByRunId: nextRefreshConflicts,
+      };
+    }
     case 'REMOVE_PENDING_RUN': {
       const nextRuns = state.pendingRuns.filter((item) => item.runId !== action.runId);
       const nextDrafts = { ...state.draftByRunId };
@@ -262,12 +507,18 @@ const approvalAndUndoReducer = (
       delete nextSeen[action.runId];
       const nextConflicts = { ...state.conflictByRunId };
       delete nextConflicts[action.runId];
+      const nextVersionConflicts = new Set(state.versionConflictRunIds);
+      nextVersionConflicts.delete(action.runId);
+      const nextRefreshConflicts = { ...state.refreshedConflictFieldsByRunId };
+      delete nextRefreshConflicts[action.runId];
       return {
         ...state,
         pendingRuns: nextRuns,
         draftByRunId: nextDrafts,
         seenToolCallIdsByRunId: nextSeen,
         conflictByRunId: nextConflicts,
+        versionConflictRunIds: nextVersionConflicts,
+        refreshedConflictFieldsByRunId: nextRefreshConflicts,
       };
     }
     case 'SET_DRAFT_SELECTION': {
@@ -316,6 +567,26 @@ const approvalAndUndoReducer = (
         },
       };
     }
+    case 'SET_DRAFT_STATE': {
+      const fallbackIds =
+        state.pendingRuns
+          .find((run) => run.runId === action.runId)
+          ?.pendingActions.map((item) => item.toolCallId) ?? [];
+      const mergedSeen = Array.from(
+        new Set([...(state.seenToolCallIdsByRunId[action.runId] ?? []), ...fallbackIds]),
+      );
+      return {
+        ...state,
+        draftByRunId: {
+          ...state.draftByRunId,
+          [action.runId]: action.draft,
+        },
+        seenToolCallIdsByRunId: {
+          ...state.seenToolCallIdsByRunId,
+          [action.runId]: mergedSeen,
+        },
+      };
+    }
     case 'CLEAR_DRAFT': {
       if (!(action.runId in state.draftByRunId)) {
         return state;
@@ -324,22 +595,54 @@ const approvalAndUndoReducer = (
       delete nextDrafts[action.runId];
       return { ...state, draftByRunId: nextDrafts };
     }
-    case 'SET_CONFLICT':
+    case 'SET_CONFLICT': {
+      const nextVersionConflicts = new Set(state.versionConflictRunIds);
+      if (action.isVersionConflict) {
+        nextVersionConflicts.add(action.runId);
+      } else {
+        nextVersionConflicts.delete(action.runId);
+      }
       return {
         ...state,
         conflictByRunId: {
           ...state.conflictByRunId,
           [action.runId]: action.message,
         },
+        versionConflictRunIds: nextVersionConflicts,
       };
+    }
     case 'CLEAR_CONFLICT': {
-      if (!(action.runId in state.conflictByRunId)) {
+      if (
+        !(action.runId in state.conflictByRunId)
+        && !state.versionConflictRunIds.has(action.runId)
+        && !(action.runId in state.refreshedConflictFieldsByRunId)
+      ) {
         return state;
       }
       const nextConflicts = { ...state.conflictByRunId };
       delete nextConflicts[action.runId];
-      return { ...state, conflictByRunId: nextConflicts };
+      const nextVersionConflicts = new Set(state.versionConflictRunIds);
+      nextVersionConflicts.delete(action.runId);
+      const nextRefreshConflicts = { ...state.refreshedConflictFieldsByRunId };
+      delete nextRefreshConflicts[action.runId];
+      return {
+        ...state,
+        conflictByRunId: nextConflicts,
+        versionConflictRunIds: nextVersionConflicts,
+        refreshedConflictFieldsByRunId: nextRefreshConflicts,
+      };
     }
+    case 'SET_REFRESH_CONFLICT_FIELDS': {
+      const next = { ...state.refreshedConflictFieldsByRunId };
+      if (action.fields.length === 0) {
+        delete next[action.runId];
+      } else {
+        next[action.runId] = action.fields;
+      }
+      return { ...state, refreshedConflictFieldsByRunId: next };
+    }
+    case 'SET_LEASE_STATE':
+      return { ...state, leaseState: action.leaseState };
     case 'ENQUEUE_UNDO_ACTIONS': {
       if (action.actions.length === 0) {
         return state;
@@ -480,6 +783,8 @@ const approvalAndUndoReducer = (
         draftByRunId: {},
         seenToolCallIdsByRunId: {},
         conflictByRunId: {},
+        versionConflictRunIds: new Set<string>(),
+        refreshedConflictFieldsByRunId: {},
         undoQueue: [],
         pendingUndoConflict: null,
       };
@@ -492,6 +797,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     draftByRunId: {},
     seenToolCallIdsByRunId: {},
     conflictByRunId: {},
+    versionConflictRunIds: new Set<string>(),
+    refreshedConflictFieldsByRunId: {},
+    leaseState: null,
     undoQueue: [],
     pendingUndoConflict: null,
     busyRunIds: new Set<string>(),
@@ -520,7 +828,44 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     pendingLoadSeq: 0,
     contextGeneration: 0,
     refreshSeqByRunId: new Map<string, number>(),
+    baselineArgsByRunId: new Map<string, Record<string, Record<string, unknown>>>(),
+    undoSerialTail: Promise.resolve() as Promise<unknown>,
+    activeSingleUndoCount: 0,
   });
+
+  const getDraftCache = useCallback(
+    (): ApprovalDraftCacheAdapter => latestRef.current.options.draftCache ?? DEFAULT_DRAFT_CACHE_ADAPTER,
+    [],
+  );
+
+  // STR-28: 订阅外部代理写租约状态，生效期间提前暴露温和只读提醒并禁用写入确认/撤销。
+  useEffect(() => {
+    if (!options.isSurfaceActive || typeof window === 'undefined') {
+      return undefined;
+    }
+    const api = window.electronAPI;
+    let disposed = false;
+    if (typeof api?.externalAgentGetLeaseState === 'function') {
+      void api.externalAgentGetLeaseState()
+        .then((leaseState) => {
+          if (!disposed) {
+            dispatch({ type: 'SET_LEASE_STATE', leaseState: leaseState ?? null });
+          }
+        })
+        .catch(() => undefined);
+    }
+    const unsubscribe = typeof api?.externalAgentSubscribeLeaseState === 'function'
+      ? api.externalAgentSubscribeLeaseState((leaseState) => {
+          if (!disposed) {
+            dispatch({ type: 'SET_LEASE_STATE', leaseState: leaseState ?? null });
+          }
+        })
+      : undefined;
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [options.isSurfaceActive]);
 
   useEffect(() => {
     locksRef.current.contextGeneration += 1;
@@ -588,13 +933,22 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
           incognito: false,
           activeSessionId: targetSessionId,
         });
-        dispatch({ type: 'SET_PENDING_RUNS', runs: scopedRuns });
+        for (const run of scopedRuns) {
+          if (!locksRef.current.baselineArgsByRunId.has(run.runId)) {
+            locksRef.current.baselineArgsByRunId.set(run.runId, snapshotBaselineArgsByRun(run));
+          }
+        }
+        dispatch({
+          type: 'SET_PENDING_RUNS',
+          runs: scopedRuns,
+          hydratedDrafts: getDraftCache().getForSession(targetSessionId),
+        });
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [filterPendingRunsForScope, options.activeSessionId, options.incognito, options.isSurfaceActive]);
+  }, [filterPendingRunsForScope, getDraftCache, options.activeSessionId, options.incognito, options.isSurfaceActive]);
 
   const acquireRunLock = useCallback((runId: string): symbol | null => {
     if (locksRef.current.inFlightRunTokens.has(runId)) {
@@ -645,8 +999,17 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       incognito: curOpts.incognito,
       activeSessionId: curOpts.activeSessionId,
     });
-    dispatch({ type: 'SET_PENDING_RUNS', runs: scopedRuns });
-  }, [filterPendingRunsForScope]);
+    for (const run of scopedRuns) {
+      if (!locksRef.current.baselineArgsByRunId.has(run.runId)) {
+        locksRef.current.baselineArgsByRunId.set(run.runId, snapshotBaselineArgsByRun(run));
+      }
+    }
+    dispatch({
+      type: 'SET_PENDING_RUNS',
+      runs: scopedRuns,
+      hydratedDrafts: getDraftCache().getForSession(curOpts.activeSessionId),
+    });
+  }, [filterPendingRunsForScope, getDraftCache]);
 
   const upsertPendingRun = useCallback((run: AgentPendingRunSummary, isIncognitoRun = false) => {
     const effectiveIncognito = isIncognitoRun || isIncognitoChatSessionId(run.sessionId);
@@ -664,14 +1027,46 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       return;
     }
     locksRef.current.pendingLoadSeq += 1;
+    if (!locksRef.current.baselineArgsByRunId.has(run.runId)) {
+      locksRef.current.baselineArgsByRunId.set(run.runId, snapshotBaselineArgsByRun(run));
+    }
     dispatch({ type: 'UPSERT_PENDING_RUN', run });
   }, []);
 
   const removePendingRun = useCallback((runId: string) => {
     locksRef.current.pendingLoadSeq += 1;
     locksRef.current.incognitoPendingRunIds.delete(runId);
+    locksRef.current.baselineArgsByRunId.delete(runId);
+    const curSessionId =
+      latestRef.current.state.pendingRuns.find((item) => item.runId === runId)?.sessionId
+      || latestRef.current.options.activeSessionId;
+    getDraftCache().clear(curSessionId, runId);
     dispatch({ type: 'REMOVE_PENDING_RUN', runId });
-  }, []);
+  }, [getDraftCache]);
+
+  /** STR-21: 用户确认放弃旧待确认并发新消息时，将本会话旧审批卡标记为 superseded（留作安静凭条，不删卡）。 */
+  const markRunsSuperseded = useCallback((sessionId: string, excludeRunIds?: ReadonlySet<string>) => {
+    const sid = sessionId.trim() || latestRef.current.options.activeSessionId;
+    const updatedAt = new Date().toISOString();
+    const curRuns = latestRef.current.state.pendingRuns;
+    for (const run of curRuns) {
+      if (
+        run.status === 'awaiting_approval'
+        && (!sid || !run.sessionId || run.sessionId === sid)
+        && !excludeRunIds?.has(run.runId)
+      ) {
+        locksRef.current.incognitoPendingRunIds.delete(run.runId);
+        locksRef.current.baselineArgsByRunId.delete(run.runId);
+        getDraftCache().clear(run.sessionId || sid, run.runId);
+      }
+    }
+    dispatch({
+      type: 'MARK_RUNS_SUPERSEDED',
+      sessionId: sid,
+      ...(excludeRunIds ? { excludeRunIds } : {}),
+      updatedAt,
+    });
+  }, [getDraftCache]);
 
   const isIncognitoPendingRun = useCallback(
     (runId: string): boolean => locksRef.current.incognitoPendingRunIds.has(runId),
@@ -724,30 +1119,70 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   }, [state.draftByRunId, state.pendingRuns]);
 
   const handlePendingApprovalSelectionChange = useCallback((runId: string, nextIds: string[]) => {
+    const cur = latestRef.current;
+    const targetSessionId =
+      cur.state.pendingRuns.find((run) => run.runId === runId)?.sessionId
+      || cur.options.activeSessionId;
+    const prevDraft = cur.state.draftByRunId[runId];
+    const nextDraft: AgentPendingApprovalDraftState = {
+      selectedToolCallIds: [...nextIds],
+      editedValuesByToolCallId: prevDraft?.editedValuesByToolCallId ?? {},
+    };
+    getDraftCache().save(targetSessionId, runId, nextDraft);
     dispatch({ type: 'SET_DRAFT_SELECTION', runId, nextIds });
-  }, []);
+  }, [getDraftCache]);
 
   const handlePendingApprovalEditsChange = useCallback(
     (runId: string, nextEditedValues: AgentPendingApprovalEditedValues) => {
+      const cur = latestRef.current;
+      const run = cur.state.pendingRuns.find((item) => item.runId === runId);
+      const targetSessionId = run?.sessionId || cur.options.activeSessionId;
+      const fallbackIds = run?.pendingActions.map((item) => item.toolCallId) ?? [];
+      const prevDraft = cur.state.draftByRunId[runId];
+      const nextDraft: AgentPendingApprovalDraftState = {
+        selectedToolCallIds: prevDraft?.selectedToolCallIds ?? fallbackIds,
+        editedValuesByToolCallId: nextEditedValues,
+      };
+      getDraftCache().save(targetSessionId, runId, nextDraft);
       dispatch({ type: 'SET_DRAFT_EDITS', runId, nextEditedValues });
+    },
+    [getDraftCache],
+  );
+
+  const setRunConflict = useCallback(
+    (runId: string, message: string, options?: { isVersionConflict?: boolean }) => {
+      dispatch({
+        type: 'SET_CONFLICT',
+        runId,
+        message,
+        ...(options?.isVersionConflict ? { isVersionConflict: true } : {}),
+      });
     },
     [],
   );
-
-  const setRunConflict = useCallback((runId: string, message: string) => {
-    dispatch({ type: 'SET_CONFLICT', runId, message });
-  }, []);
 
   const clearRunConflict = useCallback((runId: string) => {
     dispatch({ type: 'CLEAR_CONFLICT', runId });
   }, []);
 
   const clearRunDraft = useCallback((runId: string) => {
+    const targetSessionId =
+      latestRef.current.state.pendingRuns.find((item) => item.runId === runId)?.sessionId
+      || latestRef.current.options.activeSessionId;
+    getDraftCache().clear(targetSessionId, runId);
     dispatch({ type: 'CLEAR_DRAFT', runId });
-  }, []);
+  }, [getDraftCache]);
 
   const handleRejectAgentRun = useCallback(async (runId: string) => {
     const curOpts = latestRef.current.options;
+    const leaseMode = latestRef.current.state.leaseState?.mode;
+    if (leaseMode === 'active_write_lease' || leaseMode === 'rolling_back') {
+      curOpts.onWriteFeedback({
+        type: 'error',
+        text: READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE,
+      });
+      return;
+    }
     const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
     const targetPending = latestRef.current.state.pendingRuns.find((item) => item.runId === runId);
     const targetSessionId = targetPending?.sessionId || curOpts.activeSessionId;
@@ -816,6 +1251,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
 
   const handleRefreshAgentConflict = useCallback(async (runId: string) => {
     const curOpts = latestRef.current.options;
+    const leaseMode = latestRef.current.state.leaseState?.mode;
+    if (leaseMode === 'active_write_lease' || leaseMode === 'rolling_back') {
+      curOpts.onWriteFeedback({
+        type: 'error',
+        text: READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE,
+      });
+      return;
+    }
     const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
     const targetPending = latestRef.current.state.pendingRuns.find((item) => item.runId === runId);
     const targetSessionId = targetPending?.sessionId || curOpts.activeSessionId;
@@ -849,16 +1292,78 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         return;
       }
       if (res.ok && res.pendingRun) {
-        dispatch({ type: 'UPSERT_PENDING_RUN', run: res.pendingRun });
+        const refreshedRun = res.pendingRun;
+        const prevBaseline = locksRef.current.baselineArgsByRunId.get(runId)
+          ?? (targetPending ? snapshotBaselineArgsByRun(targetPending) : {});
+        const storedDraft = latestRef.current.state.draftByRunId[runId]
+          ?? getDraftCache().getForSession(targetSessionId)[runId];
+        const conflictedFieldLabels: string[] = [];
+
+        if (storedDraft) {
+          const validIds = new Set(refreshedRun.pendingActions.map((item) => item.toolCallId));
+          const mergedEdits: AgentPendingApprovalEditedValues = {};
+          for (const action of refreshedRun.pendingActions) {
+            const toolCallId = action.toolCallId;
+            const userEdits = storedDraft.editedValuesByToolCallId[toolCallId];
+            if (!userEdits) {
+              continue;
+            }
+            const oldArgs = prevBaseline[toolCallId];
+            const newArgs = action.args;
+            const keptFields: Partial<Record<keyof typeof userEdits, string>> = {};
+            for (const [fieldKey, editedVal] of Object.entries(userEdits)) {
+              if (editedVal === undefined) {
+                continue;
+              }
+              const oldVal = readComparableArgField(oldArgs, fieldKey);
+              const newVal = readComparableArgField(newArgs, fieldKey);
+              const serverUnchanged = oldArgs !== undefined && comparableValuesEqual(oldVal, newVal);
+              const matchesNewServer = comparableValuesEqual(editedVal, newVal);
+              if (serverUnchanged || matchesNewServer) {
+                keptFields[fieldKey as keyof typeof userEdits] = editedVal;
+              } else {
+                const label = EDITABLE_FIELD_LABELS[fieldKey] ?? fieldKey;
+                if (!conflictedFieldLabels.includes(label)) {
+                  conflictedFieldLabels.push(label);
+                }
+              }
+            }
+            if (Object.keys(keptFields).length > 0) {
+              mergedEdits[toolCallId] = keptFields;
+            }
+          }
+          const mergedDraft: AgentPendingApprovalDraftState = {
+            selectedToolCallIds: storedDraft.selectedToolCallIds.filter((id) => validIds.has(id)),
+            editedValuesByToolCallId: mergedEdits,
+          };
+          getDraftCache().save(refreshedRun.sessionId || targetSessionId, runId, mergedDraft);
+          dispatch({ type: 'SET_DRAFT_STATE', runId, draft: mergedDraft });
+        }
+
+        locksRef.current.baselineArgsByRunId.set(runId, snapshotBaselineArgsByRun(refreshedRun));
+        dispatch({ type: 'UPSERT_PENDING_RUN', run: refreshedRun });
         dispatch({ type: 'CLEAR_CONFLICT', runId });
-        latestRef.current.options.onWriteFeedback({
-          type: 'success',
-          text: '已重新加载最新状态，可再次确认',
-        });
+        if (conflictedFieldLabels.length > 0) {
+          dispatch({
+            type: 'SET_REFRESH_CONFLICT_FIELDS',
+            runId,
+            fields: conflictedFieldLabels,
+          });
+          latestRef.current.options.onWriteFeedback({
+            type: 'error',
+            text: `已刷新最新状态；以下字段已在后台更新，已采用最新值，请确认：${conflictedFieldLabels.join('、')}`,
+          });
+        } else {
+          dispatch({ type: 'SET_REFRESH_CONFLICT_FIELDS', runId, fields: [] });
+          latestRef.current.options.onWriteFeedback({
+            type: 'success',
+            text: '已重新加载最新状态，可再次确认',
+          });
+        }
         return;
       }
 
-      // A-FE-16: 失效状态清理卡片，不可刷新状态标过期以阻止继续点击。
+      // A-FE-16: 失效状态清理卡片，不可刷新状态直接标为真实 expired 状态（移除 1970-01-01 假过期 hack，STR-22）。
       if (
         res.status === 'expired'
         || res.status === 'not_found'
@@ -879,29 +1384,45 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         res.message,
         '刷新最新状态失败，请稍后重试',
       );
-      if (res.status === 'unrefreshable' && targetPending) {
+      const isUnrefreshable = res.status === 'unrefreshable' && Boolean(targetPending);
+      if (isUnrefreshable && targetPending) {
+        getDraftCache().clear(targetPending.sessionId || targetSessionId, runId);
         dispatch({
           type: 'UPSERT_PENDING_RUN',
           run: {
             ...targetPending,
-            expiresAt: '1970-01-01T00:00:00.000Z',
+            status: 'expired',
+            updatedAt: new Date().toISOString(),
           },
         });
       }
-      dispatch({ type: 'SET_CONFLICT', runId, message: failureMessage });
+      const preserveVersionConflict =
+        !isUnrefreshable && latestRef.current.state.versionConflictRunIds.has(runId);
+      dispatch({
+        type: 'SET_CONFLICT',
+        runId,
+        message: failureMessage,
+        ...(preserveVersionConflict ? { isVersionConflict: true } : {}),
+      });
       latestRef.current.options.onWriteFeedback({ type: 'error', text: failureMessage });
     } catch (error) {
       if (isStaleRefresh()) {
         return;
       }
       const failureMessage = toUserFriendlyErrorMessage(error, '刷新最新状态失败');
-      dispatch({ type: 'SET_CONFLICT', runId, message: failureMessage });
+      const preserveVersionConflict = latestRef.current.state.versionConflictRunIds.has(runId);
+      dispatch({
+        type: 'SET_CONFLICT',
+        runId,
+        message: failureMessage,
+        ...(preserveVersionConflict ? { isVersionConflict: true } : {}),
+      });
       latestRef.current.options.onWriteFeedback({ type: 'error', text: failureMessage });
     } finally {
       releaseBusyLock();
       releaseRunLock(runId, lockToken);
     }
-  }, [acquireRunLock, releaseRunLock, removePendingRun]);
+  }, [acquireRunLock, getDraftCache, releaseRunLock, removePendingRun]);
 
   const enqueueUndoableActions = useCallback((actions: AIAssistantUndoableAgentAction[]) => {
     dispatch({ type: 'ENQUEUE_UNDO_ACTIONS', actions });
@@ -912,6 +1433,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     opts: { withinBatch: boolean; remainingBatchIds?: string[] },
   ): Promise<UndoExecutionOutcome> => {
     const cur = latestRef.current;
+    const leaseMode = cur.state.leaseState?.mode;
+    if (leaseMode === 'active_write_lease' || leaseMode === 'rolling_back') {
+      cur.options.onWriteFeedback({
+        type: 'error',
+        text: READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE,
+      });
+      return 'skipped';
+    }
     const execution = cur.options.findExecutionById(executionId);
     if (!execution || execution.undoneAt) {
       return 'skipped';
@@ -932,6 +1461,23 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         || locksRef.current.inFlightBatchExecutionIds.has(executionId)
         || (turnKey && locksRef.current.inFlightTurnKeys.has(turnKey))
       ) {
+        return 'skipped';
+      }
+      // STR-23: 跨轮撤销顺序检查，若存在更晚一轮对同一记录的未撤销修改则明确提示先撤较晚一轮。
+      const sessionExecutions = cur.options.sessionExecutions ?? [];
+      const newerConflicting = sessionExecutions.find((other) => (
+        other.id !== execution.id
+        && (!other.sessionId || other.sessionId === targetSessionId)
+        && !other.undoneAt
+        && other.undoAvailable
+        && isExecutionStrictlyNewer(other, execution, cur.state.undoQueue)
+        && likelyTargetsSameRecord(other, execution)
+      ));
+      if (newerConflicting) {
+        cur.options.onWriteFeedback({
+          type: 'error',
+          text: `请先撤销较晚一轮对同一记录的修改（${newerConflicting.resultSummary}），再撤销这一轮。`,
+        });
         return 'skipped';
       }
     }
@@ -1057,9 +1603,27 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     }
   }, [acquireExecutionLock, releaseExecutionLock]);
 
+  // STR-23: 跨轮单条撤销统一走串行排队锁：空闲时同步启动（避免无谓微任务延迟），并发时顺序排队防乱序。
   const handleUndoExecution = useCallback(
-    (executionId: string): Promise<UndoExecutionOutcome> =>
-      executeSingleUndo(executionId, { withinBatch: false }),
+    (executionId: string): Promise<UndoExecutionOutcome> => {
+      const locks = locksRef.current;
+      const runTracked = (): Promise<UndoExecutionOutcome> =>
+        executeSingleUndo(executionId, { withinBatch: false }).finally(() => {
+          locks.activeSingleUndoCount = Math.max(0, locks.activeSingleUndoCount - 1);
+        });
+
+      if (locks.activeSingleUndoCount === 0) {
+        locks.activeSingleUndoCount = 1;
+        const immediate = runTracked();
+        locks.undoSerialTail = immediate.then(() => undefined, () => undefined);
+        return immediate;
+      }
+
+      locks.activeSingleUndoCount += 1;
+      const queued = locks.undoSerialTail.then(runTracked, runTracked);
+      locks.undoSerialTail = queued.then(() => undefined, () => undefined);
+      return queued;
+    },
     [executeSingleUndo],
   );
 
@@ -1174,6 +1738,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     ) {
       return;
     }
+    const leaseMode = latestRef.current.state.leaseState?.mode;
+    if (leaseMode === 'active_write_lease' || leaseMode === 'rolling_back') {
+      latestRef.current.options.onWriteFeedback({
+        type: 'error',
+        text: READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE,
+      });
+      return;
+    }
     const seen = new Set<string>();
     const entries: Array<{ id: string; origIdx: number; exec: AIActionExecution | undefined }> = [];
     for (let index = 0; index < executionIds.length; index += 1) {
@@ -1265,6 +1837,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       return;
     }
     const curOpts = latestRef.current.options;
+    const leaseMode = latestRef.current.state.leaseState?.mode;
+    if (leaseMode === 'active_write_lease' || leaseMode === 'rolling_back') {
+      curOpts.onWriteFeedback({
+        type: 'error',
+        text: READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE,
+      });
+      return;
+    }
     const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
     const targetSessionId = target.execution.sessionId || curOpts.activeSessionId;
     if (
@@ -1399,10 +1979,39 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     dispatch({ type: 'RESET_TRANSIENT' });
   }, []);
 
+  const externalWriteLeaseActive =
+    state.leaseState?.mode === 'active_write_lease'
+    || state.leaseState?.mode === 'rolling_back';
+  const readOnlyLeaseMessage = externalWriteLeaseActive
+    ? READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE
+    : null;
+  const crossMidnightRunIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>();
+    const now = new Date();
+    const dayStartHour = options.dayStartHour ?? 0;
+    for (const run of state.pendingRuns) {
+      if (run.status === 'awaiting_approval' && isPendingRunFromPreviousLogicalDay(run, now, dayStartHour)) {
+        ids.add(run.runId);
+      }
+    }
+    return ids;
+  }, [options.dayStartHour, state.pendingRuns]);
+
+  const isRunConflicted = useCallback(
+    (runId: string): boolean => Boolean(latestRef.current.state.conflictByRunId[runId]),
+    [],
+  );
+
   return {
     pendingRuns: state.pendingRuns,
     pendingApprovalDraftsByRunId,
     conflictByRunId: state.conflictByRunId,
+    versionConflictRunIds: state.versionConflictRunIds,
+    refreshedConflictFieldsByRunId: state.refreshedConflictFieldsByRunId,
+    externalWriteLeaseActive,
+    readOnlyLeaseMessage,
+    crossMidnightRunIds,
+    isRunConflicted,
     undoQueue: state.undoQueue,
     latestUndoableAction: state.undoQueue[0] ?? null,
     pendingUndoConflict: state.pendingUndoConflict,
@@ -1416,6 +2025,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     setPendingRuns,
     upsertPendingRun,
     removePendingRun,
+    markRunsSuperseded,
     isIncognitoPendingRun,
     cleanupIncognitoPendingRuns,
     setRunConflict,

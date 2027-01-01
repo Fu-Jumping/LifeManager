@@ -90,7 +90,7 @@ const BoundaryActionButton: React.FC<BoundaryActionButtonProps> = ({
     userSelect: 'none',
     transition: 'background-color 140ms ease, border-color 140ms ease, transform 100ms ease',
     transform: isPressed ? 'translateY(1px)' : 'translateY(0)',
-    outline: isFocused ? '2px solid var(--lm-paper-accent, #2A8851)' : 'none',
+    outline: isFocused ? '2px solid var(--lm-paper-accent-strong, #1A5C36)' : 'none',
     outlineOffset: isFocused ? 2 : 0,
     ...(isPrimary
       ? {

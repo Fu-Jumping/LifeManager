@@ -100,10 +100,10 @@ describe('Home paper overlays', () => {
     const overlaysCss = readFileSync('src/styles/paper-overlays.css', 'utf8');
 
     expect(overlaysCss).toContain(
-      '.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:hover',
+      '.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:not(:disabled):hover',
     );
     expect(overlaysCss).toContain(
-      '.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:focus-visible',
+      '.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:not(:disabled):focus-visible',
     );
     expect(overlaysCss).toMatch(
       /\.paper-modal-root \.paper-modal__header-action--danger\.lm-ds-ghost-btn:not\(:disabled\):hover[\s\S]*?color:\s*var\(--lm-paper-danger-strong\)\s*!important/,

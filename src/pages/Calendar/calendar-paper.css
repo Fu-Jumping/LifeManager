@@ -682,8 +682,8 @@
 }
 
 .calendar-paper-week-board .week-view-all-day-task {
-  --calendar-task-surface: color-mix(in srgb, var(--calendar-task-accent) 8%, var(--lm-paper-surface, #fff));
-  --calendar-task-border: color-mix(in srgb, var(--calendar-task-accent) 22%, var(--lm-paper-line, #e8e2da));
+  --calendar-task-surface: color-mix(in srgb, var(--calendar-task-accent, var(--lm-paper-accent)) 8%, var(--lm-paper-surface, #fff));
+  --calendar-task-border: color-mix(in srgb, var(--calendar-task-accent, var(--lm-paper-accent)) 22%, var(--lm-paper-line, #e8e2da));
   min-block-size: 22px;
   border: 1px solid var(--calendar-task-border);
   background: var(--calendar-task-surface);
@@ -692,7 +692,7 @@
 }
 
 .calendar-paper-week-board .week-view-all-day-task:hover {
-  border-color: var(--calendar-task-accent);
+  border-color: var(--calendar-task-accent, var(--lm-paper-accent));
 }
 
 .calendar-paper-week-board .week-view-time-grid {
@@ -712,27 +712,27 @@
 }
 
 .calendar-paper-week-board .week-view-course-block {
-  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent) 9%, var(--lm-paper-surface, #fff));
-  --calendar-course-border: color-mix(in srgb, var(--calendar-course-accent) 24%, var(--lm-paper-line, #e8e2da));
+  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent, var(--lm-paper-accent)) 9%, var(--lm-paper-surface, #fff));
+  --calendar-course-border: color-mix(in srgb, var(--calendar-course-accent, var(--lm-paper-accent)) 24%, var(--lm-paper-line, #e8e2da));
   box-shadow: none;
   color: var(--lm-paper-text, #1b1c1a);
 }
 
 .calendar-paper-week-board .week-view-course-block:hover {
-  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent) 15%, var(--lm-paper-surface, #fff));
-  border-color: var(--calendar-course-accent);
+  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent, var(--lm-paper-accent)) 15%, var(--lm-paper-surface, #fff));
+  border-color: var(--calendar-course-accent, var(--lm-paper-accent));
 }
 
 .calendar-paper-week-board .week-view-task-block {
-  --calendar-task-surface: color-mix(in srgb, var(--calendar-task-accent) 8%, var(--lm-paper-surface, #fff));
-  --calendar-task-border: color-mix(in srgb, var(--calendar-task-accent) 22%, var(--lm-paper-line, #e8e2da));
+  --calendar-task-surface: color-mix(in srgb, var(--calendar-task-accent, var(--lm-paper-accent)) 8%, var(--lm-paper-surface, #fff));
+  --calendar-task-border: color-mix(in srgb, var(--calendar-task-accent, var(--lm-paper-accent)) 22%, var(--lm-paper-line, #e8e2da));
   box-shadow: none;
   color: var(--lm-paper-text, #1b1c1a);
 }
 
 .calendar-paper-week-board .week-view-task-block:hover,
 .calendar-paper-week-board .week-view-task-block:focus-within {
-  border-color: var(--calendar-task-accent);
+  border-color: var(--calendar-task-accent, var(--lm-paper-accent));
 }
 
 .calendar-paper-week-board .week-view-current-time {
@@ -1141,18 +1141,18 @@ html[data-color-mode='dark'] .calendar-paper-inspector {
 }
 
 html[data-color-mode='dark'] .calendar-paper-week-board .week-view-course-block {
-  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent) 26%, var(--lm-paper-surface));
-  --calendar-course-border: color-mix(in srgb, var(--calendar-course-accent) 48%, var(--lm-paper-line-strong));
+  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent, var(--lm-paper-accent)) 26%, var(--lm-paper-surface));
+  --calendar-course-border: color-mix(in srgb, var(--calendar-course-accent, var(--lm-paper-accent)) 48%, var(--lm-paper-line-strong));
 }
 
 html[data-color-mode='dark'] .calendar-paper-week-board .week-view-task-block,
 html[data-color-mode='dark'] .calendar-paper-week-board .week-view-all-day-task {
-  --calendar-task-surface: color-mix(in srgb, var(--calendar-task-accent) 22%, var(--lm-paper-surface));
-  --calendar-task-border: color-mix(in srgb, var(--calendar-task-accent) 44%, var(--lm-paper-line-strong));
+  --calendar-task-surface: color-mix(in srgb, var(--calendar-task-accent, var(--lm-paper-accent)) 22%, var(--lm-paper-surface));
+  --calendar-task-border: color-mix(in srgb, var(--calendar-task-accent, var(--lm-paper-accent)) 44%, var(--lm-paper-line-strong));
 }
 
 html[data-color-mode='dark'] .calendar-paper-week-board .week-view-course-block:hover {
-  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent) 34%, var(--lm-paper-surface));
+  --calendar-course-surface: color-mix(in srgb, var(--calendar-course-accent, var(--lm-paper-accent)) 34%, var(--lm-paper-surface));
 }
 
 html[data-color-mode='dark'] .calendar-paper-week-board .week-view-time-row-label,

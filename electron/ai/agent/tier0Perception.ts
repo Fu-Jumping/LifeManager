@@ -3,6 +3,7 @@ import type {
   AgentActiveViewContext,
   AgentCircadianWindow,
   AgentClarificationPrompt,
+  AgentClarificationQuestion,
   AgentEmotionLevel,
   AgentRouteDecision,
 } from '../../../src/types/aiAgent';
@@ -29,6 +30,7 @@ export interface Tier0RoutingOptions {
 export interface Tier0RoutingResult {
   route: AgentRouteDecision;
   clarificationPrompt?: AgentClarificationPrompt;
+  clarificationQuestion?: AgentClarificationQuestion;
   fastPathGuidance?: string;
 }
 
@@ -37,6 +39,7 @@ export interface Tier0PerceptionResult {
   emotionLevel: AgentEmotionLevel;
   circadianWindow: AgentCircadianWindow;
   clarificationPrompt?: AgentClarificationPrompt;
+  clarificationQuestion?: AgentClarificationQuestion;
   dynamicTailContext: string;
   fastPathGuidance?: string;
 }
@@ -399,29 +402,54 @@ const isAmbiguousTargetlessCommand = (
   return false;
 };
 
-const buildClarificationPrompt = (normalizedInput: string): AgentClarificationPrompt => {
+const buildClarificationPayload = (normalizedInput: string): {
+  prompt: AgentClarificationPrompt;
+  question: AgentClarificationQuestion;
+} => {
   const isDeleteIntent = /(?:删除|删掉|删了|去掉|移除|清空|取消|\b(?:delete|remove|drop|clear|cancel)\b)/iu.test(
     normalizedInput,
   );
 
   if (isDeleteIntent) {
+    const questionText = '你希望删除哪一条具体记录？请补充名称或从下面方式中选择：';
+    const options: AgentClarificationQuestion['options'] = [
+      { id: 'specify_target', label: '告诉我要删除的具体任务/笔记名称', actionKind: 'focus-input' },
+      { id: 'list_recent', label: '先列出最近相关记录让我选择', actionKind: 'send' },
+      { id: 'cancel', label: '暂不删除，取消本次操作', actionKind: 'cancel-local' },
+    ];
     return {
-      question: '你希望删除哪一条具体记录？请补充名称或从下面方式中选择：',
-      options: [
-        '告诉我要删除的具体任务/笔记名称',
-        '先列出最近相关记录让我选择',
-        '暂不删除，取消本次操作',
-      ],
+      prompt: {
+        question: questionText,
+        options: options.map((opt) => opt.label),
+      },
+      question: {
+        id: 'tier0-clarify-delete',
+        question: questionText,
+        selectionMode: 'single',
+        allowFreeform: true,
+        options,
+      },
     };
   }
 
+  const questionText = '你希望修改哪一条具体记录，以及想要改成什么内容？';
+  const options: AgentClarificationQuestion['options'] = [
+    { id: 'specify_target', label: '补充要修改的具体目标名称和调整内容', actionKind: 'focus-input' },
+    { id: 'list_recent', label: '先列出最近相关记录让我选择', actionKind: 'send' },
+    { id: 'cancel', label: '暂不修改，取消本次操作', actionKind: 'cancel-local' },
+  ];
   return {
-    question: '你希望修改哪一条具体记录，以及想要改成什么内容？',
-    options: [
-      '补充要修改的具体目标名称和调整内容',
-      '先列出最近相关记录让我选择',
-      '暂不修改，取消本次操作',
-    ],
+    prompt: {
+      question: questionText,
+      options: options.map((opt) => opt.label),
+    },
+    question: {
+      id: 'tier0-clarify-edit',
+      question: questionText,
+      selectionMode: 'single',
+      allowFreeform: true,
+      options,
+    },
   };
 };
 
@@ -450,9 +478,11 @@ export const routeTier0 = (
   // 2. 首轮（无历史上下文）缺省目标的歧义修改/删除指令：先走 clarify_first，避免误删误改或无效工具调用。
   // 多轮对话（hasHistory === true）中「刚才那个」「它」可能指代前文刚查出的记录，跳过硬拦截直进 agent_loop。
   if (options.hasHistory !== true && isAmbiguousTargetlessCommand(normalized, options.activeViewContext)) {
+    const clarification = buildClarificationPayload(normalized);
     return {
       route: 'clarify_first',
-      clarificationPrompt: buildClarificationPrompt(normalized),
+      clarificationPrompt: clarification.prompt,
+      clarificationQuestion: clarification.question,
     };
   }
 
@@ -620,6 +650,7 @@ export const analyzeTier0Perception = (
     emotionLevel,
     circadianWindow,
     ...(routing.clarificationPrompt ? { clarificationPrompt: routing.clarificationPrompt } : {}),
+    ...(routing.clarificationQuestion ? { clarificationQuestion: routing.clarificationQuestion } : {}),
     dynamicTailContext,
     ...(routing.fastPathGuidance ? { fastPathGuidance: routing.fastPathGuidance } : {}),
   };

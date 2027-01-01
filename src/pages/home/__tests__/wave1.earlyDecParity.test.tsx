@@ -56,17 +56,17 @@ describe('Wave 1 early-Dec prototype parity (home & BUG-01)', () => {
     localStorage.clear();
   });
 
-  it('BUG-01: locks horizontal overflow contract on HomeSummaryScene.css while preserving hover negative margins', () => {
+  it('BUG-01 / SH-001 / SH-006 / SH-007: borrows column gap for scrollbar breathing room and eliminates nested list scrolling', () => {
     const css = nodeFs.readFileSync('src/pages/home/HomeSummaryScene.css', 'utf8');
     expect(css).toMatch(
-      /\.lm-home-columns\[data-rendered-columns='2'\] \.lm-home-column\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?padding-inline:\s*8px;[\s\S]*?margin-inline:\s*-8px;[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*auto;/,
+      /\.lm-home-columns\[data-rendered-columns='2'\] \.lm-home-column\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?padding-inline:\s*4px 12px;[\s\S]*?margin-inline:\s*-4px -12px;[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*auto;/,
     );
-    expect(css).toMatch(/\.lm-home-goals__list\s*\{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?margin-inline:\s*-8px;/);
-    expect(css).toMatch(/\.lm-home-habits__list\s*\{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?margin-inline:\s*-8px;/);
-    expect(css).toMatch(/\.lm-home-projects__list\s*\{[\s\S]*?overflow-x:\s*hidden;[\s\S]*?margin-inline:\s*-8px;/);
+    expect(css).toMatch(/\.lm-home-goals__list\s*\{[\s\S]*?max-height:\s*none;[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*visible;[\s\S]*?margin-inline:\s*0;/);
+    expect(css).toMatch(/\.lm-home-habits__list\s*\{[\s\S]*?max-height:\s*none;[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*visible;[\s\S]*?margin-inline:\s*0;/);
+    expect(css).toMatch(/\.lm-home-projects__list\s*\{[\s\S]*?max-height:\s*none;[\s\S]*?overflow-x:\s*hidden;[\s\S]*?overflow-y:\s*visible;[\s\S]*?margin-inline:\s*0;/);
     expect(css).toMatch(/\.lm-home-summary\[data-column-count='1'\] \.lm-home-stage\s*\{[\s\S]*?overflow-x:\s*hidden;/);
     expect(css).toMatch(/@media \(max-height: 660px\)\s*\{[\s\S]*?\.lm-home-stage\s*\{[\s\S]*?overflow-x:\s*hidden;/);
-    expect(css).toMatch(/\.lm-home-task\s*\{[\s\S]*?margin-inline:\s*-8px;/);
+    expect(css).toMatch(/\.lm-home-task\s*\{[\s\S]*?margin-inline:\s*0;/);
   });
 
   it('A-02: migrates legacy dailyJournalTemplate, resolves 5 dynamic chips, and handles corrupt storage', () => {

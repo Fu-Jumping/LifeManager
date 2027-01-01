@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReflectionLetter } from '../../types';
-import { DSTag, type DSTagColor } from '../design-system';
+import { DSButton, DSTag, type DSTagColor } from '../design-system';
 import type { AIClarificationAnswerInput } from './useAIChatController';
 import type {
-  AIActionExecution,
   AIAssistantClarificationQuestion,
+  AIClarificationState,
 } from '../../types/ai';
 import {
-  redactSensitiveText,
-  toUserFriendlyErrorMessage,
-} from '../../shared/ai/userFacingCopy';
+  ClarificationQuestionItem,
+  type ClarificationAnswerPayload,
+  type ClarificationQuestionDraft,
+} from './ClarificationDock';
 import {
-  CheckIcon,
-  LightbulbIcon,
-  MessageQuestionIcon,
-} from './aiWorkbenchIcons';
+  AICardBody,
+  AICardFooter,
+  AICardFrame,
+  AICardHeader,
+  AICardReceipt,
+} from './cards/AICardFrame';
 
 /**
- * 流内卡片 renderer（规格 AREA-07/08/09/10）：只消费结构化 block/proposal/evidence 数据并回调交互，
- * 完整字段编辑、完整 before/after 与依据一律进右侧详情栏（信息分层硬约束）。
+ * 流内统一卡片 renderer（基于 AICardFrame + DS*）：
+ * - 已退场旧 ExecutionCard（统一迁移至 CompletedActionsCard）；
+ * - ClarificationCard 复用 ClarificationQuestionItem 核心逻辑（修复 STR-26 IME 'Process'）；
+ * - ClarificationStaticCard 收缩为安静单行留痕凭条；
+ * - ReflectionLetterSummaryCard 按钮文案统一为「在工作台查看全文」（GUARDRAILS §2.2）。
  */
 
 export interface ClarificationCardProps {
@@ -27,21 +33,41 @@ export interface ClarificationCardProps {
   onAnswer: (input: AIClarificationAnswerInput) => void | Promise<unknown>;
 }
 
-interface ClarificationCardDraft {
-  selectedOptionIds: string[];
-  freeformText: string;
-}
-
-const EMPTY_CLARIFICATION_DRAFT: ClarificationCardDraft = {
+const EMPTY_CLARIFICATION_DRAFT: ClarificationQuestionDraft = {
   selectedOptionIds: [],
   freeformText: '',
 };
 
+const toFallbackClarificationState = (
+  question: AIAssistantClarificationQuestion,
+): AIClarificationState => ({
+  id: question.id,
+  kind: 'intent-confirm',
+  question,
+  relatedProposalIds: [],
+  relatedCandidatePaths: [],
+  status: 'pending',
+  allowFreeform: true,
+});
+
+const isSuccessResult = (result: unknown): boolean => (
+  result !== false
+  && !(
+    result
+    && typeof result === 'object'
+    && 'ok' in result
+    && (result as { ok?: unknown }).ok === false
+  )
+);
+
+/**
+ * 兜底澄清卡（仅当会话状态表未命中问题时渲染）：
+ * 与 ClarificationDock 共享同一 ClarificationQuestionItem 实现，杜绝两套交互与 IME 判定分裂。
+ */
 export const ClarificationCard = ({ questions, busy = false, onAnswer }: ClarificationCardProps) => {
-  const [drafts, setDrafts] = useState<Record<string, ClarificationCardDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, ClarificationQuestionDraft>>({});
   const [localSubmitting, setLocalSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const isComposingRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -55,16 +81,13 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
     if (!busy && !localSubmitting) {
       submittingRef.current = false;
     }
-    if (busy || localSubmitting) {
-      isComposingRef.current = false;
-    }
   }, [busy, localSubmitting]);
 
   const effectiveBusy = busy || localSubmitting;
-  const getDraft = (questionId: string): ClarificationCardDraft =>
+  const getDraft = (questionId: string): ClarificationQuestionDraft =>
     drafts[questionId] ?? EMPTY_CLARIFICATION_DRAFT;
 
-  const updateDraft = (questionId: string, patch: Partial<ClarificationCardDraft>) => {
+  const updateDraft = (questionId: string, patch: Partial<ClarificationQuestionDraft>) => {
     setDrafts((current) => ({
       ...current,
       [questionId]: {
@@ -74,33 +97,35 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
     }));
   };
 
-  const dispatchAnswer = (payload: AIClarificationAnswerInput, clearQuestionId?: string) => {
+  const handleSubmitPayload = (
+    payload: ClarificationAnswerPayload,
+    state: AIClarificationState,
+  ) => {
     if (effectiveBusy || submittingRef.current) {
       return;
     }
     submittingRef.current = true;
     const clearDraft = () => {
-      if (!clearQuestionId || !mountedRef.current) {
+      if (!mountedRef.current) {
         return;
       }
       setDrafts((current) => ({
         ...current,
-        [clearQuestionId]: { ...EMPTY_CLARIFICATION_DRAFT },
+        [state.question.id]: { ...EMPTY_CLARIFICATION_DRAFT },
       }));
     };
-    const isSuccessResult = (result: unknown): boolean => (
-      result !== false
-      && !(
-        result
-        && typeof result === 'object'
-        && 'ok' in result
-        && (result as { ok?: unknown }).ok === false
-      )
-    );
+
+    const forwardedPayload: AIClarificationAnswerInput = {
+      questionId: payload.questionId,
+      ...(payload.optionId !== undefined ? { optionId: payload.optionId } : {}),
+      ...(payload.optionIds !== undefined ? { optionIds: payload.optionIds } : {}),
+      ...(payload.text !== undefined ? { text: payload.text } : {}),
+      ...(payload.actionKind !== undefined ? { actionKind: payload.actionKind } : {}),
+    } as AIClarificationAnswerInput;
 
     let maybePromise: unknown;
     try {
-      maybePromise = onAnswer(payload);
+      maybePromise = onAnswer(forwardedPayload);
     } catch {
       submittingRef.current = false;
       return;
@@ -135,160 +160,45 @@ export const ClarificationCard = ({ questions, busy = false, onAnswer }: Clarifi
     }
   };
 
-  const submitQuestionDraft = (question: AIAssistantClarificationQuestion) => {
-    const draft = getDraft(question.id);
-    const freeformText = draft.freeformText.trim();
-    const selectedLabels = draft.selectedOptionIds
-      .map((optionId) => question.options.find((option) => option.id === optionId)?.label?.trim())
-      .filter((label): label is string => Boolean(label));
-
-    if (freeformText && selectedLabels.length > 0) {
-      dispatchAnswer(
-        {
-          questionId: question.id,
-          optionIds: [...draft.selectedOptionIds],
-          text: `${selectedLabels.join('、')}（补充：${freeformText}）`,
-        },
-        question.id,
-      );
-      return;
-    }
-    if (freeformText) {
-      dispatchAnswer({ questionId: question.id, text: freeformText }, question.id);
-      return;
-    }
-    if (question.selectionMode === 'multiple' && selectedLabels.length > 0) {
-      dispatchAnswer(
-        {
-          questionId: question.id,
-          optionIds: [...draft.selectedOptionIds],
-          text: selectedLabels.join('、'),
-        },
-        question.id,
-      );
-    }
-  };
-
   return (
     <div className="aiwb-card-stack">
       {questions.map((question) => {
-        const isMultiple = question.selectionMode === 'multiple';
-        const draft = getDraft(question.id);
-        const canSubmit =
-          !effectiveBusy
-          && (Boolean(draft.freeformText.trim()) || (isMultiple && draft.selectedOptionIds.length > 0));
+        const state = toFallbackClarificationState(question);
         return (
-          <section
+          <AICardFrame
             key={question.id}
-            className="aiwb-card"
+            state="pending"
             role="group"
             aria-label={`澄清 ${question.question}`}
           >
-            <div className="aiwb-card__main">
-              <span className="aiwb-card__icon">
-                <MessageQuestionIcon size={16} strokeWidth={2.1} />
-              </span>
-              <div className="aiwb-card__spacer">
-                <p className="aiwb-question">{question.question}</p>
-              </div>
-            </div>
-            <div className="aiwb-card__body">
-              <div className="aiwb-chiplist">
-                {question.options.map((option) => {
-                  const selected = draft.selectedOptionIds.includes(option.id);
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      className={`aiwb-chip${selected ? ' aiwb-chip--selected' : ''}`}
-                      aria-pressed={isMultiple ? selected : undefined}
-                      disabled={effectiveBusy}
-                      onClick={() => {
-                        if (effectiveBusy || submittingRef.current) return;
-                        if (isMultiple) {
-                          updateDraft(question.id, {
-                            selectedOptionIds: selected
-                              ? draft.selectedOptionIds.filter((id) => id !== option.id)
-                              : [...draft.selectedOptionIds, option.id],
-                          });
-                          return;
-                        }
-                        dispatchAnswer({ questionId: question.id, optionId: option.id }, question.id);
-                      }}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <form
-                className="aiwb-freeform"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (effectiveBusy || submittingRef.current || isComposingRef.current) return;
-                  submitQuestionDraft(question);
-                }}
-              >
-                <input
-                  name="freeform"
-                  value={draft.freeformText}
-                  placeholder="或直接补充说明…"
-                  aria-label={`补充回答 ${question.question}`}
-                  disabled={effectiveBusy}
-                  onCompositionStart={() => {
-                    isComposingRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    isComposingRef.current = false;
-                  }}
-                  onBlur={() => {
-                    isComposingRef.current = false;
-                  }}
-                  onChange={(event) => {
-                    updateDraft(question.id, { freeformText: event.target.value });
-                  }}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === 'Enter'
-                      && (event.nativeEvent.isComposing || event.keyCode === 229 || isComposingRef.current)
-                    ) {
-                      event.preventDefault();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="aiwb-btn aiwb-btn--soft"
-                  aria-label="提交补充"
-                  disabled={!canSubmit}
-                  onClick={() => {
-                    if (!canSubmit || submittingRef.current) return;
-                    submitQuestionDraft(question);
-                  }}
-                >
-                  {isMultiple && draft.selectedOptionIds.length > 0 && !draft.freeformText.trim()
-                    ? `确认（${draft.selectedOptionIds.length}）`
-                    : '发送'}
-                </button>
-              </form>
-            </div>
-          </section>
+            <AICardHeader
+              icon="message-question"
+              state="pending"
+              title="待确认信息"
+              hideBadge
+            />
+            <AICardBody>
+              <ClarificationQuestionItem
+                state={state}
+                draft={getDraft(question.id)}
+                effectiveBusy={effectiveBusy}
+                onDraftChange={(patch) => updateDraft(question.id, patch)}
+                onSubmitPayload={handleSubmitPayload}
+                testIdPrefix="ai-chat-clarification"
+                showSkipButton={false}
+                submitLabel="发送"
+              />
+            </AICardBody>
+          </AICardFrame>
         );
       })}
     </div>
   );
 };
 
-export interface ExecutionCardProps {
-  execution: AIActionExecution;
-  undoBusy?: boolean;
-  anyUndoBusy?: boolean;
-  onUndo: (executionId: string) => void;
-}
-
-/** 流内澄清静态化状态表条目：pending 提示去下方回答，answered 展示答案摘要。 */
+/** 流内澄清静态化状态表条目：pending 提示去下方回答，answered 展示答案摘要，dismissed 标已跳过。 */
 export interface ChatClarificationStatusInfo {
-  status: 'pending' | 'answered';
+  status: 'pending' | 'answered' | 'dismissed';
   answerLabel?: string;
 }
 
@@ -302,8 +212,7 @@ export interface ClarificationStaticCardProps {
 }
 
 /**
- * 澄清静态卡：与 ClarificationCard 同构但不可交互——dock 是唯一回答入口，
- * 回答后流内卡不再复活为可交互，避免重复回答。状态表未命中的问题按 pending 缺省提示。
+ * 澄清静态凭条卡：dock 是唯一回答入口，回答或跳过后收缩为单行安静留痕凭条。
  */
 export const ClarificationStaticCard = ({
   questions,
@@ -312,92 +221,47 @@ export const ClarificationStaticCard = ({
   <div className="aiwb-card-stack">
     {questions.map((question) => {
       const statusInfo = statusByQuestionId[question.id];
+      const dismissed = statusInfo?.status === 'dismissed';
       const answered = statusInfo?.status === 'answered';
       const answerLabel = (statusInfo?.answerLabel ?? '').trim();
+
+      if (answered || dismissed) {
+        return (
+          <AICardReceipt
+            key={question.id}
+            state={dismissed ? 'cancelled' : 'succeeded'}
+            icon="message-question"
+            role="group"
+            aria-label={`澄清 ${question.question}`}
+            label={
+              dismissed
+                ? `${question.question}`
+                : answerLabel
+                  ? `已回答：${answerLabel}`
+                  : question.question
+            }
+            badgeLabel={dismissed ? '已跳过' : '已回答'}
+            badgeColor={dismissed ? 'grey' : 'green'}
+          />
+        );
+      }
+
       return (
-        <section
+        <AICardReceipt
           key={question.id}
-          className="aiwb-card"
+          state="pending"
+          icon="message-question"
           role="group"
           aria-label={`澄清 ${question.question}`}
-        >
-          <div className="aiwb-card__main">
-            <span className="aiwb-card__icon">
-              <MessageQuestionIcon size={16} strokeWidth={2.1} />
-            </span>
-            <div className="aiwb-card__spacer">
-              <p className="aiwb-question">{question.question}</p>
-            </div>
-          </div>
-          <div className="aiwb-card__body">
-            <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
-              {answered
-                ? (answerLabel ? `已回答：${answerLabel}` : '已回答')
-                : '请在下方卡片中回答'}
-            </p>
-          </div>
-        </section>
+          label={question.question}
+          meta="请在下方卡片中回答"
+          badgeLabel="待回答"
+          badgeColor="themed"
+        />
       );
     })}
   </div>
 );
-
-export const ExecutionCard = ({
-  execution,
-  undoBusy = false,
-  anyUndoBusy = false,
-  onUndo,
-}: ExecutionCardProps) => {
-  const undone = Boolean(execution.undoneAt);
-  const failed = Boolean(execution.failureMessage);
-  const undoDisabled = undoBusy || anyUndoBusy;
-
-  return (
-    <section
-      className={`aiwb-card${failed ? ' aiwb-card--blocked' : ''}`}
-      role="status"
-      aria-label={`执行状态 ${execution.resultSummary}`}
-    >
-      <div className="aiwb-card__main">
-        <span className="aiwb-card__icon">
-          <CheckIcon size={14} strokeWidth={2.6} />
-        </span>
-        <div className="aiwb-card__spacer">
-          <p className="aiwb-card__title">{execution.resultSummary}</p>
-        </div>
-        <div className="aiwb-card__actions">
-          {undone ? (
-            <span className="aiwb-btn aiwb-btn--tag">已撤销</span>
-          ) : null}
-          {!undone && execution.undoAvailable ? (
-            <button
-              type="button"
-              className="aiwb-btn aiwb-btn--undo"
-              aria-label="撤销"
-              disabled={undoDisabled}
-              onClick={() => {
-                if (undoDisabled) return;
-                onUndo(execution.id);
-              }}
-            >
-              撤销
-            </button>
-          ) : null}
-        </div>
-      </div>
-      {failed && execution.failureMessage ? (
-        <div className="aiwb-card__body">
-          <p className="aiwb-msg__error" role="alert">
-            {toUserFriendlyErrorMessage(
-              redactSensitiveText(execution.failureMessage),
-              '该操作未能完成，请稍后再试。',
-            )}
-          </p>
-        </div>
-      ) : null}
-    </section>
-  );
-};
 
 const REFLECTION_ACTION_STATUS_META: Record<string, { label: string; color: DSTagColor }> = {
   suggested: { label: '待确认', color: 'yellow' },
@@ -429,62 +293,66 @@ export const ReflectionLetterSummaryCard = ({
       : suggestedAction?.title;
 
   return (
-    <section
-      className="aiwb-card"
+    <AICardFrame
+      state="succeeded"
       role="region"
       aria-label="本周复盘"
-      data-testid={`ai-chat-reflection-letter-${letter.id}`}
+      testId={`ai-chat-reflection-letter-${letter.id}`}
     >
-      <div className="aiwb-card__main">
-        <span className="aiwb-card__icon">
-          <LightbulbIcon size={16} strokeWidth={2.1} />
-        </span>
-        <div className="aiwb-card__spacer">
-          <p className="aiwb-card__title">
-            本周复盘
+      <AICardHeader
+        icon="lightbulb"
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <span>本周复盘</span>
             {hasClueLevel ? (
-              <span className="aiwb-card__badge">数据有限 · 线索</span>
+              <DSTag color="yellow" size="sm">
+                数据有限 · 线索
+              </DSTag>
             ) : null}
-          </p>
-        </div>
-        {actionStatusMeta ? (
-          <DSTag
-            color={actionStatusMeta.color}
-            size="sm"
-            data-testid={`ai-chat-reflection-status-${letter.id}`}
-          >
-            {actionStatusMeta.label}
-          </DSTag>
-        ) : null}
-      </div>
-      <div className="aiwb-card__body">
-        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
-          {`${letter.weekStart} 至 ${letter.weekEnd}`}
-          {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
-        </p>
+          </span>
+        }
+        subtitle={`${letter.weekStart} 至 ${letter.weekEnd}${letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}`}
+        hideBadge
+        extra={
+          actionStatusMeta ? (
+            <DSTag
+              color={actionStatusMeta.color}
+              size="sm"
+              data-testid={`ai-chat-reflection-status-${letter.id}`}
+            >
+              {actionStatusMeta.label}
+            </DSTag>
+          ) : null
+        }
+      />
+      <AICardBody dense>
         {displayActionTitle ? (
           <p
-            className="aiwb-card__subtitle"
-            style={{ whiteSpace: 'normal', minWidth: 0, overflowWrap: 'anywhere' }}
+            className="ai-card-frame__subtitle"
+            style={{ minWidth: 0, overflowWrap: 'anywhere' }}
             data-testid={`ai-chat-reflection-action-${letter.id}`}
           >
             {`建议行动：${displayActionTitle}`}
           </p>
         ) : null}
-        <div className="aiwb-card__actions aiwb-card__actions--footer">
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--outline"
-            aria-label="在详情栏查看全文"
-            onClick={() => onInspect(letter.id)}
-          >
-            在详情栏查看全文
-          </button>
-        </div>
-        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
+        <p className="ai-card-frame__subtitle">
           复盘内容仅保存在你的本机设备中，不会上传到云端。
         </p>
-      </div>
-    </section>
+      </AICardBody>
+      <AICardFooter
+        primary={
+          <DSButton
+            size="sm"
+            intent="solid"
+            mode="outlined"
+            icon="file-text"
+            aria-label="在工作台查看全文"
+            onClick={() => onInspect(letter.id)}
+          >
+            在工作台查看全文
+          </DSButton>
+        }
+      />
+    </AICardFrame>
   );
 };

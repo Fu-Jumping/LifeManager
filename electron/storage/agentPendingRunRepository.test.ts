@@ -330,4 +330,58 @@ describe('agentPendingRunRepository', () => {
 
     db.close();
   });
+
+  it('migrates legacy agent_pending_runs CHECK constraint idempotently, supersedes awaiting runs per session, and prunes superseded rows', () => {
+    const db = new Database(':memory:');
+    // Simulate legacy v2 DB DDL without 'superseded' in CHECK constraint
+    db.exec(`
+      CREATE TABLE "meta" (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO "meta" (key, value) VALUES ('schema_version', '2');
+      CREATE TABLE "agent_pending_runs" (
+        run_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        assistant_message_id TEXT NOT NULL,
+        state_json TEXT NOT NULL,
+        expected_versions_json TEXT NOT NULL DEFAULT '[]',
+        idempotency_key TEXT,
+        status TEXT NOT NULL CHECK (status IN ('awaiting_approval', 'resumed', 'rejected', 'expired')),
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO "agent_pending_runs" VALUES (
+        'legacy-await-a1', 'sess-a', 'm1', '{"ok":1}', '[]', 'idem-1',
+        'awaiting_approval', '2027-01-05T00:00:00.000Z', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z'
+      );
+      INSERT INTO "agent_pending_runs" VALUES (
+        'legacy-await-b1', 'sess-b', 'm2', '{"ok":2}', '[]', 'idem-2',
+        'awaiting_approval', '2027-01-05T00:00:00.000Z', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z'
+      );
+      INSERT INTO "agent_pending_runs" VALUES (
+        'legacy-rejected-a2', 'sess-a', 'm3', '{}', '[]', NULL,
+        'rejected', '2027-01-05T00:00:00.000Z', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z'
+      );
+    `);
+
+    ensureSchema(db);
+    // Calling ensureSchema a second time must be idempotent
+    ensureSchema(db);
+
+    const repo = createAgentPendingRunRepository(db);
+    expect(repo.getPendingRun('legacy-await-a1')?.status).toBe('awaiting_approval');
+
+    const supersededCount = repo.supersedePendingRunsForSession('sess-a', '2027-01-01T02:00:00.000Z');
+    expect(supersededCount).toBe(1);
+    expect(repo.getPendingRun('legacy-await-a1')?.status).toBe('superseded');
+    expect(repo.getPendingRun('legacy-await-b1')?.status).toBe('awaiting_approval');
+    expect(repo.getPendingRun('legacy-rejected-a2')?.status).toBe('rejected');
+
+    const pruned = repo.pruneTerminalRuns('2027-02-15T00:00:00.000Z', 30);
+    expect(pruned).toBe(2);
+    expect(repo.getPendingRun('legacy-await-a1')).toBeNull();
+    expect(repo.getPendingRun('legacy-rejected-a2')).toBeNull();
+    expect(repo.getPendingRun('legacy-await-b1')?.status).toBe('awaiting_approval');
+
+    db.close();
+  });
 });

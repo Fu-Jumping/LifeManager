@@ -222,7 +222,7 @@
   grid-template-columns: 3px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
-  padding: 7px 6px 7px 8px;
+  padding: 6px 6px 6px 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -1381,11 +1381,12 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: var(--lm-paper-text);
 }
 .focus-task-pop__list {
-  max-block-size: 248px;
+  max-block-size: 276px;
   display: flex;
   flex-direction: column;
   gap: 1px;
   padding-block: 5px;
+  padding-inline-end: 10px;
 }
 .focus-task-option {
   display: flex;
@@ -1678,7 +1679,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   gap: 4px;
 }
 .focus-bg-rotate-chips .focus-chip {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   text-align: center;
   padding-inline: 8px;
   white-space: nowrap;

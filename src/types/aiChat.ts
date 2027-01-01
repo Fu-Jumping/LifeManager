@@ -18,7 +18,10 @@ import type {
   TaskStatus,
 } from './index';
 import type { AIAssistantEntrySource } from './aiEntry';
-import type { AgentExportArtifact } from './aiAgent';
+import type {
+  AgentClarificationActionKind,
+  AgentExportArtifact,
+} from './aiAgent';
 
 export interface AIAssistantDateRange {
   /** ISO 本地日期 YYYY-MM-DD。 */
@@ -202,6 +205,7 @@ export interface AIAssistantClarificationOption {
   id: string;
   label: string;
   contextAppend: string;
+  actionKind?: AgentClarificationActionKind;
 }
 
 export interface AIAssistantClarificationQuestion {
@@ -232,6 +236,7 @@ export interface AIClarificationState {
   selectedOptionIds?: string[];
   freeformAnswer?: string;
   answeredAt?: string;
+  dismissedAt?: string;
 }
 
 export type AIMemoryKind =

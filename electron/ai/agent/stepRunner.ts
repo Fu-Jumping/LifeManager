@@ -1,5 +1,6 @@
 import { resolveAgentModelToolProfile } from '../../../src/shared/ai/agentModelCapabilities';
 import type {
+  AgentClarificationPrompt,
   AgentRunError,
   AgentRunResult,
   AgentToolTraceItem,
@@ -275,6 +276,7 @@ const runSingleModelStep = async (params: {
   let stepStreamedText = false;
   let stepStreamedReasoning = false;
   let stepStreamedVisibleText = '';
+  let streamedReasoningBuffer = '';
   const createPolisher = () =>
     state.emotionLevel === 'crisis'
       ? createSecretRedactionStreamFilter()
@@ -315,16 +317,23 @@ const runSingleModelStep = async (params: {
       onReasoningDelta: (chunk) => {
         if (chunk) {
           stepStreamedReasoning = true;
+          streamedReasoningBuffer += chunk;
           emitDelta('reasoning-delta', chunk, step);
         }
       },
       onOrphanThinkClose: () => {
-        // 丢弃孤立 </think> 之前的思考独白时，同步重建 safetyTagFilter 与 stylePolisher 清空全部残留缓冲。
+        // 丢弃孤立 </think> 之前的思考独白时，先将其转送思考通道，再重建过滤器清空全部残留缓冲。
+        const priorMonologue = stepStreamedVisibleText;
         safetyTagFilter = createProviderSafetyTagStreamFilter();
         stylePolisher = createPolisher();
-        if (stepStreamedVisibleText.length > 0) {
+        if (priorMonologue.length > 0) {
           stepStreamedVisibleText = '';
           stepStreamedText = false;
+          if (priorMonologue.trim()) {
+            stepStreamedReasoning = true;
+            streamedReasoningBuffer += priorMonologue;
+            emitDelta('reasoning-delta', priorMonologue, step);
+          }
           emitDelta('replace-final-reply', '', step);
         }
       },
@@ -341,7 +350,16 @@ const runSingleModelStep = async (params: {
     }
   }
 
-  return { stepResult, stepStreamedText, stepStreamedReasoning, stepStreamedVisibleText };
+  const normalizedReasoning =
+    !stepResult.reasoning?.trim() && streamedReasoningBuffer.trim()
+      ? streamedReasoningBuffer.trim()
+      : stepResult.reasoning;
+  const resolvedStepResult: AgentStepSuccess =
+    normalizedReasoning !== stepResult.reasoning
+      ? { ...stepResult, reasoning: normalizedReasoning }
+      : stepResult;
+
+  return { stepResult: resolvedStepResult, stepStreamedText, stepStreamedReasoning, stepStreamedVisibleText };
 };
 
 export type FastPathExecutionResult =
@@ -482,7 +500,7 @@ export const executeFastPathStep = async (params: {
         ? null
         : 'fast_path_empty_fallback';
 
-    if (!stepStreamedReasoning && reasoningText && !stepStreamedText) {
+    if (!stepStreamedReasoning && reasoningText) {
       emitDelta('reasoning-delta', reasoningText, 0);
     }
     syncStepVisibleText(stepStreamedVisibleText, finalReplyText, 0, emitDelta);
@@ -914,7 +932,7 @@ export const executeAgentSteps = async (
           ? 'length_truncated'
           : null;
 
-      if (!stepStreamedReasoning && currentStepReasoning && !stepStreamedText) {
+      if (!stepStreamedReasoning && currentStepReasoning) {
         emitDelta('reasoning-delta', currentStepReasoning, step);
       }
       syncStepVisibleText(stepStreamedVisibleText, replyText, step, emitDelta);
@@ -958,6 +976,36 @@ export const executeAgentSteps = async (
         state.lastSurface,
         hasCommittedWriteTool(state.toolTrace, deps.toolBus),
       );
+    }
+
+    if (batchResult.clarification) {
+      const clarificationQuestion = batchResult.clarification.question;
+      const clarificationPrompt: AgentClarificationPrompt = {
+        question: clarificationQuestion.question,
+        options: clarificationQuestion.options.map((opt) => opt.label),
+      };
+      syncStepVisibleText(stepStreamedVisibleText, clarificationPrompt.question, step, emitDelta);
+      emitDelta('done', '', step);
+      return {
+        ok: true,
+        status: 'clarify_required',
+        runId: state.runId,
+        sessionId: state.sessionId,
+        assistantMessageId: state.assistantMessageId,
+        route: state.route,
+        emotionLevel: state.emotionLevel,
+        circadianWindow: state.circadianWindow,
+        surface: state.lastSurface,
+        replyText: clarificationPrompt.question,
+        ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
+        ...(state.reasoningSteps.length > 0 ? { reasoningSteps: state.reasoningSteps } : {}),
+        toolTrace: state.toolTrace,
+        clarificationPrompt,
+        clarificationQuestion,
+        usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
+        diagnostics: buildRunDiagnostics(state, null),
+        error: null,
+      };
     }
 
     if (batchResult.pendingActions.length > 0) {

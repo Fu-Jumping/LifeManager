@@ -64,7 +64,7 @@ describe('Batch 2G — Overlay Scrollbars & Scroll Edge Fade', () => {
       '.ant-picker-dropdown',
       '.ant-select-dropdown',
       '.paper-floating-panel',
-    ])('classifies %s into modal layer and computes z-index + 5 when >= 1005', (selector) => {
+    ])('classifies %s into modal layer and clamps custom z-index strictly below 1050 (max 1040)', (selector) => {
       const host = document.createElement('div');
       host.className = selector.slice(1);
       host.style.zIndex = '1050';
@@ -74,7 +74,10 @@ describe('Batch 2G — Overlay Scrollbars & Scroll Edge Fade', () => {
 
       expect(isModalOrDrawerScrollHost(inner)).toBe(true);
       expect(getOverlayScrollbarLayer(inner)).toBe('modal');
-      expect(getModalScrollHostCustomZIndex(inner)).toBe(1055);
+      expect(getModalScrollHostCustomZIndex(inner)).toBe(1040);
+
+      host.style.zIndex = '1020';
+      expect(getModalScrollHostCustomZIndex(inner)).toBe(1025);
 
       host.style.zIndex = '990';
       expect(getModalScrollHostCustomZIndex(inner)).toBeNull();
@@ -116,10 +119,11 @@ describe('Batch 2G — Overlay Scrollbars & Scroll Edge Fade', () => {
       render(<GlobalOverlayScrollbars />);
       getStyleSpy.mockClear();
 
-      // First pointermove over leaf -> resolves target
+      // First pointermove inside right 6px edge band over leaf -> resolves target
       fireEvent(document, new Event('pointermove', { bubbles: true }));
       Object.defineProperty(leaf, 'isConnected', { configurable: true, value: true });
-      leaf.dispatchEvent(new Event('pointermove', { bubbles: true }));
+      const firstEdgeMove = new MouseEvent('pointermove', { bubbles: true, clientX: 197, clientY: 80 });
+      leaf.dispatchEvent(firstEdgeMove);
       while (rafQueue.length > 0) {
         const cb = rafQueue.shift()!;
         act(() => cb(16));
@@ -129,7 +133,8 @@ describe('Batch 2G — Overlay Scrollbars & Scroll Edge Fade', () => {
 
       // Second pointermove over same leaf -> hits cache with minimal/zero redundant ancestor walks
       getStyleSpy.mockClear();
-      leaf.dispatchEvent(new Event('pointermove', { bubbles: true }));
+      const secondEdgeMove = new MouseEvent('pointermove', { bubbles: true, clientX: 197, clientY: 80 });
+      leaf.dispatchEvent(secondEdgeMove);
       while (rafQueue.length > 0) {
         const cb = rafQueue.shift()!;
         act(() => cb(32));
@@ -316,7 +321,7 @@ describe('Batch 2G — Overlay Scrollbars & Scroll Edge Fade', () => {
       });
 
       const modalLayer = document.querySelector<HTMLDivElement>('.lm-overlay-scrollbar-layer--modal');
-      expect(modalLayer?.style.zIndex).toBe('1085');
+      expect(modalLayer?.style.zIndex).toBe('1040');
     });
   });
 

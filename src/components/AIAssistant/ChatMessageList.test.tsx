@@ -417,9 +417,9 @@ describe('ChatMessageList', () => {
     // 防回加：右栏 tools 页签已移除，任何入口都不应再跳到该页签。
     expect(onInspect).not.toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
 
-    // 流程内运营卡不受影响。
+    // 流程内运营卡已统一迁移至 CompletedActionsCard。
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
-    expect(within(screen.getByRole('status', { name: '执行状态 已执行' })).getByText('已执行')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ai-completed-actions-card')).getByText('已执行')).toBeInTheDocument();
     expect(screen.getByText('选哪一条？')).toBeInTheDocument();
   });
 
@@ -435,7 +435,7 @@ describe('ChatMessageList', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开分析摘要' }));
 
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: '执行状态 已执行' })).toBeInTheDocument();
+    expect(screen.getByTestId('ai-completed-actions-card')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '澄清 选哪一条？' })).toBeInTheDocument();
   });
 
@@ -1211,11 +1211,13 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(within(screen.getByTestId('ai-chat-tool-call-tc-running')).getByText('进行中')).toBeInTheDocument();
     expect(within(screen.getByTestId('ai-chat-tool-call-tc-pending')).getByText('等待确认')).toBeInTheDocument();
 
-    // 存在非失败步骤时，隐藏中间失败/拦截重试噪点。
-    expect(screen.queryByTestId('ai-chat-tool-call-tc-failed')).toBeNull();
-    expect(screen.queryByTestId('ai-chat-tool-call-tc-blocked')).toBeNull();
-    expect(screen.queryByText('网络超时')).toBeNull();
-    expect(screen.queryByText('高风险操作已拦截')).toBeNull();
+    // STR-08：同批工具无论成功、失败或被拦截一律全部列出，并保留大白话原因。
+    const failedCard = screen.getByTestId('ai-chat-tool-call-tc-failed');
+    expect(within(failedCard).getByText('未完成')).toBeInTheDocument();
+    expect(within(failedCard).getByText('网络超时')).toBeInTheDocument();
+    const blockedCard = screen.getByTestId('ai-chat-tool-call-tc-blocked');
+    expect(within(blockedCard).getByText('已暂停')).toBeInTheDocument();
+    expect(within(blockedCard).getByText('高风险操作已拦截')).toBeInTheDocument();
   });
 
   it('shows a single gentle fallback step when all tool calls failed or were blocked', () => {
@@ -1259,10 +1261,13 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     );
 
     fireEvent.click(screen.getByRole('button', { name: '展开处理步骤' }));
-    const fallbackCard = screen.getByTestId('ai-chat-tool-call-tc-f1');
-    expect(within(fallbackCard).getByText('部分操作未能完成')).toBeInTheDocument();
-    expect(within(fallbackCard).getByText('未完成')).toBeInTheDocument();
-    expect(screen.queryByTestId('ai-chat-tool-call-tc-b1')).toBeNull();
+    // STR-08：全失败时同样逐条列出并保留大白话原因，不再截断成单条泛化兜底。
+    const firstFailedCard = screen.getByTestId('ai-chat-tool-call-tc-f1');
+    const secondBlockedCard = screen.getByTestId('ai-chat-tool-call-tc-b1');
+    expect(within(firstFailedCard).getByText('未完成')).toBeInTheDocument();
+    expect(within(secondBlockedCard).getByText('已暂停')).toBeInTheDocument();
+    expect(within(firstFailedCard).getByRole('alert')).toBeInTheDocument();
+    expect(within(secondBlockedCard).getByRole('alert')).toBeInTheDocument();
     expect(screen.queryByText(/network:timeout|Tier C|web\.search|tasks\.hard_delete/)).toBeNull();
   });
 
@@ -1466,7 +1471,8 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     // 流内含可编辑字段的待审批卡支持逐项勾选与直接确认执行，不重复出现输入框，也可跳转右栏工作台细调
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByRole('checkbox', { name: '删除旧任务' })).toBeChecked();
-    expect(screen.getByRole('button', { name: '确认执行' })).toBeEnabled();
+    // AI-UX-006：冲突态禁用「确认执行」，优先突出「刷新最新数据」。
+    expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '在工作台细调' }));
     expect(onInspect).toHaveBeenCalledWith({ tab: 'actions' });
 
@@ -1634,7 +1640,8 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     );
 
     expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '在工作台细调' })).toBeDisabled();
+    // AI-UX-006：执行中允许只读跳转工作台查看细节。
+    expect(screen.getByRole('button', { name: '在工作台细调' })).toBeEnabled();
     expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
   });
 
@@ -2417,6 +2424,12 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
       />,
     );
 
+    // STR-27：晚到的早期挂起审批卡通过顶部跳转锚点提示，不再强制展开全部历史消息。
+    expect(screen.queryByText('异步审批测试第 5 条')).not.toBeInTheDocument();
+    const jumpBtn = screen.getByTestId('ai-chat-jump-to-pending');
+    expect(jumpBtn).toBeInTheDocument();
+    fireEvent.click(jumpBtn);
+
     expect(screen.getByText('异步审批测试第 5 条')).toBeInTheDocument();
     expect(screen.getByTestId('ai-agent-pending-approval-run-late-pending')).toBeInTheDocument();
   });
@@ -2582,7 +2595,7 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     expect(onAnswer).not.toHaveBeenCalled();
 
     // 同一帧连点提交仅调用一次
-    const submitBtn = screen.getByRole('button', { name: '提交补充' });
+    const submitBtn = screen.getByRole('button', { name: '提交回答 你想优先做哪些？' });
     submitBtn.click();
     submitBtn.click();
     expect(onAnswer).toHaveBeenCalledTimes(1);
@@ -2592,8 +2605,8 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
       text: '复习数学、背英语单词',
     });
 
-    // 同消息内任一执行撤销中时，兄弟 ExecutionCard 的撤销按钮也禁用
-    const undoButtons = screen.getAllByRole('button', { name: '撤销' });
+    // 已迁移至 CompletedActionsCard：同消息内任一执行撤销中时，兄弟撤销按钮也禁用
+    const undoButtons = screen.getAllByRole('button', { name: /^撤销/ });
     expect(undoButtons).toHaveLength(2);
     expect(undoButtons[0]).toBeDisabled();
     expect(undoButtons[1]).toBeDisabled();

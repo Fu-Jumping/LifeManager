@@ -183,6 +183,32 @@ describe('AgentPendingApprovalCard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '刷新最新数据' }));
     expect(onRefreshOnConflict).toHaveBeenCalledWith('run-pending-1');
+    // AI-UX-006：冲突态禁用「确认执行」，只引导刷新最新数据。
+    expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+  });
+
+  it('renders quiet receipt for superseded runs and gentle cross-midnight notice (STR-28)', () => {
+    const supersededRun = makePendingRun({ runId: 'run-sup-1', status: 'superseded' });
+    const { rerender } = render(
+      <AgentPendingApprovalCard
+        pendingRun={supersededRun}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ai-agent-pending-approval-run-sup-1')).toHaveAttribute('data-card-state', 'superseded');
+    expect(screen.getByText('你后续发了新消息，这条旧建议已自动作废')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认执行' })).toBeNull();
+
+    rerender(
+      <AgentPendingApprovalCard
+        pendingRun={makePendingRun({ runId: 'run-xm-1', createdAt: '2026-12-31T15:00:00.000Z' })}
+        isCrossMidnight
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ai-agent-cross-midnight-run-xm-1')).toHaveTextContent('跨天');
   });
 
   describe('inline-summary presentation', () => {
@@ -343,7 +369,8 @@ describe('AgentPendingApprovalCard', () => {
 
       expect(screen.getByRole('checkbox', { name: '新建待办：整理高数错题' })).toBeDisabled();
       expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: '在工作台细调' })).toBeDisabled();
+      // AI-UX-006：执行中允许只读跳转工作台查看详情。
+      expect(screen.getByRole('button', { name: '在工作台细调' })).toBeEnabled();
       expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
     });
   });
@@ -1229,5 +1256,44 @@ describe('AgentPendingApprovalCard', () => {
       expect(within(screen.getByRole('group', { name: '补打卡' })).getByLabelText('日期（不可更改）')).toBeDisabled();
       expect(within(screen.getByRole('group', { name: '集合锁打卡' })).getByLabelText('日期（不可更改）')).toBeDisabled();
     });
+  });
+
+  it('spins header loader icon while busy and invokes uncontrolled parent callbacks outside state updater', () => {
+    const onSelectionChange = vi.fn();
+    const onEditsChange = vi.fn();
+    const run = makePendingRun({ runId: 'run-spin-1' });
+    const { rerender } = render(
+      <AgentPendingApprovalCard
+        pendingRun={run}
+        presentation="full"
+        onSelectedToolCallIdsChange={onSelectionChange}
+        onEditedValuesChange={onEditsChange}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    const checkbox = screen.getByRole('checkbox', { name: '新建复习任务' });
+    fireEvent.click(checkbox);
+    expect(onSelectionChange).toHaveBeenCalledWith('run-spin-1', ['tc-note-2']);
+
+    const titleInput = within(screen.getByRole('group', { name: '新建复习任务' })).getByLabelText('标题');
+    fireEvent.change(titleInput, { target: { value: '修订后任务' } });
+    expect(onEditsChange).toHaveBeenCalledWith('run-spin-1', {
+      'tc-task-1': { title: '修订后任务' },
+    });
+
+    rerender(
+      <AgentPendingApprovalCard
+        pendingRun={run}
+        presentation="full"
+        busy
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+    const card = screen.getByTestId('ai-agent-pending-approval-run-spin-1');
+    expect(card).toHaveAttribute('data-card-state', 'running');
+    expect(card.querySelector('.ai-card-frame__icon svg')).toHaveClass('lm-ds-icon--spin');
   });
 });

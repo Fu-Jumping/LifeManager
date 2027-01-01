@@ -1061,7 +1061,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                     data-testid="ai-web-search-key-save"
                     onClick={onSaveWebSearchKey}
                     loading={aiWebSearchKeySaving}
-                    disabled={aiWebSearchKeyStatus === null || !aiWebSearchKeyDraft.trim()}
+                    disabled={aiWebSearchKeyStatus === null || !aiWebSearchKeyDraft.trim() || aiWebSearchKeySaving}
                   >
                     保存密钥
                   </DSButton>
@@ -1072,6 +1072,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                       data-testid="ai-web-search-key-clear"
                       onClick={onClearWebSearchKey}
                       loading={aiWebSearchKeySaving}
+                      disabled={aiWebSearchKeySaving}
                     >
                       清除密钥
                     </DSButton>

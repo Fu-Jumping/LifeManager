@@ -1,5 +1,6 @@
 import React from 'react';
 import { Tooltip } from 'antd';
+import { useSidebarActivePill } from '../hooks/useSidebarActivePill';
 import type { SidebarMenuNavItem } from './sidebarMenuTypes';
 
 type SidebarMenuStaticProps = {
@@ -16,9 +17,25 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
   onNavigate,
 }) => {
   const sidebarStateClass = collapsed ? 'sidebar-item--collapsed' : 'sidebar-item--expanded';
+  const orderSignature = items.map((item) => item.key).join(',');
+  const { listRef, metrics } = useSidebarActivePill(currentKey, orderSignature, false);
 
   return (
-    <div className="lm-sidebar-menu-list">
+    <div
+      ref={listRef}
+      className={`lm-sidebar-menu-list${metrics.ready ? ' lm-sidebar-menu-list--pill-ready' : ''}${metrics.suppressIconPop ? ' lm-sidebar-menu-list--suppress-icon-pop' : ''}`}
+    >
+      {metrics.ready ? (
+        <span
+          aria-hidden="true"
+          data-testid="sidebar-active-pill"
+          className={`lm-sidebar-active-pill${metrics.animate ? ' lm-sidebar-active-pill--animated' : ''}`}
+          style={{
+            height: `${metrics.height}px`,
+            transform: `translate3d(0, ${metrics.top}px, 0)`,
+          }}
+        />
+      ) : null}
       {items.map((item) => (
         <Tooltip
           key={item.key}
@@ -28,6 +45,7 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
           mouseEnterDelay={0.1}
         >
           <div
+            data-sidebar-key={item.key}
             role="button"
             tabIndex={0}
             aria-current={currentKey === item.key ? 'page' : undefined}

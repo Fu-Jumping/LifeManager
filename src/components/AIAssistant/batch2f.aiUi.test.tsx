@@ -177,14 +177,12 @@ describe('Batch 2F AI UI acceptance tests (AUD-118, AUD-119, AUD-148, AUD-182)',
     expect(expiredAlert).toHaveAttribute('role', 'alert');
     expect(expiredAlert).toHaveTextContent('该确认操作已过期，请重新发起');
 
-    const approveBtn = screen.getByRole('button', { name: /确认执行/ });
-    expect(approveBtn).toBeDisabled();
-
-    const openInspectorBtn = screen.getByTestId('ai-agent-open-inspector-run-expire-1');
-    expect(openInspectorBtn).toBeDisabled();
-
-    const checkbox = screen.getByRole('checkbox');
-    expect(checkbox).toBeDisabled();
+    const receipt = screen.getByTestId('ai-agent-pending-approval-run-expire-1');
+    expect(receipt).toHaveAttribute('data-card-state', 'expired');
+    expect(screen.getByTestId('ai-agent-expired-run-expire-1')).toHaveTextContent('该确认操作已过期');
+    expect(screen.queryByRole('button', { name: /确认执行/ })).toBeNull();
+    expect(screen.queryByTestId('ai-agent-open-inspector-run-expire-1')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
 
     const dismissBtn = screen.getByRole('button', { name: /移除/ });
     fireEvent.click(dismissBtn);

@@ -24,7 +24,7 @@ interface AppearanceModeOption {
 const APPEARANCE_MODE_OPTIONS: readonly AppearanceModeOption[] = [
   { id: 'light', name: '浅色纸面', desc: '暖白纸面，明亮清晰', searchId: 'mode-light' },
   { id: 'dark', name: '深色暖炭', desc: '深色炭底，夜间柔和', searchId: 'mode-dark' },
-  { id: 'schedule', name: '昼夜自动', desc: '07:00 浅色，19:00 深色', searchId: 'mode-schedule' },
+  { id: 'schedule', name: '昼夜自动', desc: '07:00 浅 · 19:00 深', searchId: 'mode-schedule' },
   { id: 'system', name: '跟随系统', desc: '随系统外观自动切换', searchId: 'mode-system' },
 ] as const;
 

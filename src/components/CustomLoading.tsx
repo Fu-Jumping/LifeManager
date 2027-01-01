@@ -1,16 +1,25 @@
 import React from 'react';
-import loadingIcon from '../assets/logo-128.webp';
+import QingzhuLogoMotion from './motion/QingzhuLogoMotion';
 import './CustomLoading.css';
 
 interface CustomLoadingProps {
   size?: number;
   style?: React.CSSProperties;
   decorative?: boolean;
+  showShadow?: boolean;
+  label?: string;
 }
 
-const CustomLoading: React.FC<CustomLoadingProps> = ({ size = 32, style, decorative = false }) => {
+const CustomLoading: React.FC<CustomLoadingProps> = ({
+  size = 32,
+  style,
+  decorative = false,
+  showShadow = false,
+  label = '加载中',
+}) => {
   return (
     <div
+      className="lm-custom-loading"
       style={{
         display: 'flex',
         justifyContent: 'center',
@@ -18,13 +27,13 @@ const CustomLoading: React.FC<CustomLoadingProps> = ({ size = 32, style, decorat
         ...style,
       }}
     >
-      <img
-        src={loadingIcon}
-        alt={decorative ? '' : '加载中'}
-        aria-hidden={decorative ? true : undefined}
-        width={size}
-        height={size}
-        className="lm-custom-loading__img"
+      <QingzhuLogoMotion
+        size={size}
+        variant="loading"
+        decorative={decorative}
+        label={label}
+        showShadow={showShadow}
+        className="lm-custom-loading__logo"
       />
     </div>
   );

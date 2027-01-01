@@ -14,9 +14,10 @@ export type ThumbGeometry = {
 export const IGNORED_SCROLLBAR_SELECTOR =
   '[data-overlay-scrollbar="none"], .tm-tablist, .notes-format-bar, .notes-toolbar-row, .rc-virtual-list-holder, .settings-nav, .health-rail__list';
 
-export const OVERLAY_SCROLLBAR_HIDE_DELAY_MS = 1200;
+export const OVERLAY_SCROLLBAR_HIDE_DELAY_MS = 700;
 export const OVERLAY_SCROLLBAR_TRACK_PADDING = 3;
 export const OVERLAY_SCROLLBAR_MIN_THUMB_SIZE = 28;
+export const OVERLAY_SCROLLBAR_MODAL_MAX_Z_INDEX = 1040;
 
 export function isOverflowScrollableValue(value: string | null | undefined): boolean {
   if (!value) {
@@ -54,7 +55,7 @@ export function isElementScrollableY(
   if (!isOverflowScrollableValue(style.overflowY)) {
     return false;
   }
-  return element.scrollHeight > element.clientHeight + 1;
+  return element.scrollHeight > element.clientHeight + 2;
 }
 
 export function isElementScrollableX(
@@ -74,7 +75,7 @@ export function isElementScrollableX(
   if (!isOverflowScrollableValue(style.overflowX)) {
     return false;
   }
-  return element.scrollWidth > element.clientWidth + 1;
+  return element.scrollWidth > element.clientWidth + 2;
 }
 
 export function isElementVisibleInLayout(element: HTMLElement): boolean {
@@ -152,7 +153,7 @@ export function getModalScrollHostCustomZIndex(element: Element | null): number 
     return null;
   }
   const effectiveZ = getEffectiveZIndex(host);
-  return effectiveZ >= 1005 ? effectiveZ + 5 : null;
+  return effectiveZ >= 1005 ? Math.min(effectiveZ + 5, OVERLAY_SCROLLBAR_MODAL_MAX_Z_INDEX) : null;
 }
 
 export function findScrollableTargets(
@@ -263,7 +264,7 @@ export function computeThumbGeometry(
     !Number.isFinite(scrollPos)
     || !Number.isFinite(clientSize)
     || !Number.isFinite(scrollSize)
-    || scrollSize <= clientSize + 1
+    || scrollSize <= clientSize + 2
     || clientSize <= trackPadding * 2
   ) {
     return null;

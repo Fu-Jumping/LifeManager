@@ -195,10 +195,11 @@ const readPngDimensionsFromDataUrl = (
 
 const createThumbnailFromPngDataUrl = async (
   pngDataUrl: string,
+  signal?: AbortSignal,
 ): Promise<{ width: number; height: number; thumbnailDataUrl?: string }> => {
   const ihdrDims = readPngDimensionsFromDataUrl(pngDataUrl);
 
-  if (typeof Image === 'undefined' || typeof document === 'undefined') {
+  if (signal?.aborted || typeof Image === 'undefined' || typeof document === 'undefined') {
     return {
       width: ihdrDims?.width ?? 0,
       height: ihdrDims?.height ?? 0,
@@ -208,18 +209,39 @@ const createThumbnailFromPngDataUrl = async (
   return new Promise((resolve) => {
     const img = new Image();
     let done = false;
+    let timer: number | null = null;
+    const onAbort = () => {
+      finish(ihdrDims?.width ?? 0, ihdrDims?.height ?? 0, undefined);
+    };
     const finish = (width: number, height: number, thumbnailDataUrl?: string) => {
       if (done) return;
       done = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+      img.onload = null;
+      img.onerror = null;
+      try {
+        img.src = '';
+      } catch {
+        // ignore read-only test stubs
+      }
       resolve({ width, height, thumbnailDataUrl });
     };
 
-    const timer = window.setTimeout(() => {
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timer = window.setTimeout(() => {
       finish(ihdrDims?.width ?? 0, ihdrDims?.height ?? 0, undefined);
     }, THUMBNAIL_DECODE_TIMEOUT_MS);
 
     img.onload = () => {
-      window.clearTimeout(timer);
+      if (done) return;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
       const naturalWidth = img.naturalWidth || ihdrDims?.width || 0;
       const naturalHeight = img.naturalHeight || ihdrDims?.height || 0;
       if (naturalWidth <= 0 || naturalHeight <= 0) {
@@ -273,7 +295,6 @@ const createThumbnailFromPngDataUrl = async (
     };
 
     img.onerror = () => {
-      window.clearTimeout(timer);
       finish(ihdrDims?.width ?? 0, ihdrDims?.height ?? 0, undefined);
     };
 
@@ -419,6 +440,7 @@ const SummaryExportApp: React.FC = () => {
     if (submittedJobIdRef.current === job.jobId) return undefined;
 
     let cancelled = false;
+    const abortController = new AbortController();
     const win = window as SummaryExportWindow;
     const bridge = win.summaryExportInternal;
 
@@ -443,7 +465,7 @@ const SummaryExportApp: React.FC = () => {
       });
       if (cancelled) return;
 
-      const measured = await createThumbnailFromPngDataUrl(dataUrl);
+      const measured = await createThumbnailFromPngDataUrl(dataUrl, abortController.signal);
       if (cancelled) return;
 
       if (submittedJobIdRef.current !== job.jobId) {
@@ -477,6 +499,7 @@ const SummaryExportApp: React.FC = () => {
 
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [job, palette.bg]);
 

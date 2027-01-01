@@ -334,6 +334,24 @@ describe('Notes prototype workbench scene', () => {
     expect(prototypeCss).not.toMatch(/@container\s*\(\s*inline-size\s*<\s*1060px\s*\)\s*\{\s*\.notes-save-status\s*\{\s*display:\s*none;/);
     expect(prototypeCss).toMatch(/\.notes-right-rail\s*\{[^}]*overflow:\s*hidden/);
     expect(prototypeCss).toContain('.notes-sidebar-resize:focus-visible::after');
+    // NHS-02 / NHS-03 / NHS-05 / NHS-07 / NHS-09 / NHS-12 regression guards
+    expect(prototypeCss).toMatch(/#page-notes \.notes-outline-link\s*\{[^}]*flex:\s*none;/);
+    expect(prototypeCss).toMatch(/#page-notes \.notes-outline-list\s*\{[^}]*padding-inline-end:\s*10px;/);
+    expect(prototypeCss).toMatch(/#page-notes \.notes-tree-scroll\s*\{[^}]*padding-inline-end:\s*10px;/);
+    expect(prototypeCss).toMatch(/#page-notes \.notes-statusbar\s*\{[^}]*padding:\s*5px 62px 5px 14px;/);
+    expect(prototypeCss).toMatch(/@container\s+notes-stage\s*\(\s*inline-size\s*>=\s*1060px\s*\)\s*\{\s*#page-notes \.notes-workbench:has\(#notes-right-rail:not\(\[hidden\]\)\) \.notes-statusbar\s*\{\s*padding-inline-end:\s*14px;/);
+    expect(prototypeCss).toContain('#page-notes .notes-tag-add-btn:focus-visible');
+    expect(prototypeCss).toContain('#page-notes .notes-toast__undo:focus-visible');
+    expect(prototypeCss).toContain('#page-notes .notes-toolbar-scroll-btn:focus-visible');
+    expect(prototypeCss).toMatch(/#page-notes \.notes-mdxeditor \.mdxeditor-toolbar:has\(\.notes-toolbar-scroll-wrap\) > \*[\s\S]*?min-inline-size:\s*0;/);
+    expect(prototypeCss).toMatch(/#page-notes \.notes-mdxeditor \.notes-editor-content-body\s*\{[^}]*padding:\s*4px 0 12px;/);
+    expect(prototypeCss).toMatch(/\.notes-tree-children \.notes-tree-children \.notes-tree-children \.notes-tree-children\s*\{/);
+    const readRendererCss = readFileSync('src/components/markdown/MarkdownReadRenderer.css', 'utf8');
+    expect(notesCss).toContain('.tok-invalid');
+    expect(notesCss).toContain('.tok-variableName.tok-definition');
+    expect(readRendererCss).toContain('.tok-propertyName');
+    expect(readRendererCss).toContain('.tok-operator');
+    expect(readRendererCss).toContain('.tok-invalid');
     expect(notesCss).toContain('.mdxeditor-popup-container');
     expect(notesCss).toContain('--basePageBg');
     expect(notesCss).not.toContain('.mdxeditor-popup-container [class*="content"]');

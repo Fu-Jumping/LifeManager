@@ -3,11 +3,15 @@ import { render, fireEvent, act, screen } from '@testing-library/react';
 import {
   IGNORED_SCROLLBAR_SELECTOR,
   OVERLAY_SCROLLBAR_HIDE_DELAY_MS,
+  OVERLAY_SCROLLBAR_MODAL_MAX_Z_INDEX,
   computeScrollPositionFromPointerDelta,
   computeThumbGeometry,
   findScrollableTarget,
   findScrollableTargets,
+  getModalScrollHostCustomZIndex,
   getOverlayScrollbarLayer,
+  isElementScrollableX,
+  isElementScrollableY,
 } from '../utils/overlayScrollbarEngine';
 import { GlobalOverlayScrollbars } from './GlobalOverlayScrollbars';
 
@@ -207,7 +211,35 @@ describe('GlobalOverlayScrollbars', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows vertical overlay thumb on scroll and auto-hides after inactivity delay', () => {
+  it('uses 700ms hide delay, ignores <=2px subpixel micro-overflow, and clamps modal scrollbar z-index below 1050', () => {
+    expect(OVERLAY_SCROLLBAR_HIDE_DELAY_MS).toBe(700);
+    expect(OVERLAY_SCROLLBAR_MODAL_MAX_Z_INDEX).toBe(1040);
+
+    const microEl = document.createElement('div');
+    microEl.style.overflowY = 'auto';
+    microEl.style.overflowX = 'auto';
+    document.body.appendChild(microEl);
+    mockBoxMetrics(microEl, { clientHeight: 300, scrollHeight: 302, clientWidth: 400, scrollWidth: 402 });
+    expect(isElementScrollableY(microEl)).toBe(false);
+    expect(isElementScrollableX(microEl)).toBe(false);
+    expect(computeThumbGeometry(0, 300, 302)).toBeNull();
+
+    mockBoxMetrics(microEl, { clientHeight: 300, scrollHeight: 303, clientWidth: 400, scrollWidth: 403 });
+    expect(isElementScrollableY(microEl)).toBe(true);
+    expect(isElementScrollableX(microEl)).toBe(true);
+
+    const modalWrap = document.createElement('div');
+    modalWrap.className = 'ant-modal-wrap';
+    modalWrap.style.zIndex = '1060';
+    const child = document.createElement('div');
+    modalWrap.appendChild(child);
+    document.body.appendChild(modalWrap);
+    expect(getModalScrollHostCustomZIndex(child)).toBe(1040);
+    modalWrap.style.zIndex = '1020';
+    expect(getModalScrollHostCustomZIndex(child)).toBe(1025);
+  });
+
+  it('shows vertical overlay thumb on scroll as non-interactive and auto-hides after inactivity delay', () => {
     const { getByTestId } = render(
       <>
         <div data-testid="scroller" style={{ overflowY: 'auto' }}>
@@ -222,11 +254,13 @@ describe('GlobalOverlayScrollbars', () => {
     mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1200, scrollTop: 150 });
 
     expect(trackY).not.toHaveClass('is-visible');
+    expect(trackY).not.toHaveClass('is-interactive');
 
     act(() => {
       fireEvent.scroll(scroller);
     });
     expect(trackY).toHaveClass('is-visible');
+    expect(trackY).not.toHaveClass('is-interactive');
 
     act(() => {
       vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS - 50);
@@ -294,7 +328,7 @@ describe('GlobalOverlayScrollbars', () => {
     expect(getByTestId('global-overlay-scrollbar-layer-modal')).toHaveClass('lm-overlay-scrollbar-layer--modal');
   });
 
-  it('throttles pointermove via requestAnimationFrame and clears disconnected targets immediately', async () => {
+  it('ignores interior pointermove, reveals interactive track only on 6px edge-hover, and clears disconnected targets immediately', async () => {
     const { getByTestId, rerender } = render(
       <>
         <div data-testid="scroller" style={{ overflowY: 'auto' }}>
@@ -309,9 +343,18 @@ describe('GlobalOverlayScrollbars', () => {
     const trackY = getByTestId('overlay-scrollbar-track-y');
     mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1000, scrollTop: 0 });
 
+    // Interior pointermove must NOT pop up the scrollbar
     act(() => {
-      fireEvent.pointerMove(child);
-      fireEvent.pointerMove(child);
+      fireEvent.pointerMove(child, { clientX: 120, clientY: 120 });
+      vi.advanceTimersByTime(20);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+    expect(trackY).not.toHaveClass('is-interactive');
+
+    // Moving into the rightmost 6px edge band throttles via rAF and reveals interactive track
+    act(() => {
+      fireEvent.pointerMove(child, { clientX: 397, clientY: 120 });
+      fireEvent.pointerMove(child, { clientX: 397, clientY: 130 });
     });
     // Not yet shown before next animation frame
     expect(trackY).not.toHaveClass('is-visible');
@@ -320,11 +363,20 @@ describe('GlobalOverlayScrollbars', () => {
       vi.advanceTimersByTime(20);
     });
     expect(trackY).toHaveClass('is-visible');
+    expect(trackY).toHaveClass('is-interactive');
+
+    // Leaving edge band back into interior immediately disarms pointer interception
+    act(() => {
+      fireEvent.pointerMove(child, { clientX: 120, clientY: 120 });
+      vi.advanceTimersByTime(20);
+    });
+    expect(trackY).not.toHaveClass('is-interactive');
 
     act(() => {
       fireEvent.pointerEnter(trackY);
     });
     expect(trackY).toHaveClass('is-visible');
+    expect(trackY).toHaveClass('is-interactive');
 
     // Unmount scroller while hovered (keeping GlobalOverlayScrollbars mounted) — rAF-coalesced MutationObserver clears thumb
     rerender(
@@ -338,6 +390,7 @@ describe('GlobalOverlayScrollbars', () => {
       vi.advanceTimersByTime(20);
     });
     expect(trackY).not.toHaveClass('is-visible');
+    expect(trackY).not.toHaveClass('is-interactive');
   });
 
   it('enforces unique deterministic z-index hierarchy across CSS files without stale 5000 comments', async () => {
@@ -548,12 +601,13 @@ describe('GlobalOverlayScrollbars', () => {
     expect(trackY).not.toHaveClass('is-visible');
     expect(trackY).not.toHaveClass('is-dragging');
 
-    // Because isDragging was cleanly reset, hovering another scroller immediately reveals its scrollbar
+    // Because isDragging was cleanly reset, edge-hovering another scroller immediately reveals its scrollbar
     act(() => {
-      fireEvent.pointerMove(otherChild);
+      fireEvent.pointerMove(otherChild, { clientX: 397, clientY: 120 });
       vi.advanceTimersByTime(20);
     });
     expect(trackY).toHaveClass('is-visible');
+    expect(trackY).toHaveClass('is-interactive');
   });
 
   it('does not trigger forced-layout re-renders on unrelated DOM mutations once scrollbars have faded out, while still cleaning disconnected targets', async () => {
@@ -618,5 +672,47 @@ describe('GlobalOverlayScrollbars', () => {
       vi.advanceTimersByTime(50);
     });
     expect(rectSpy).toHaveBeenCalled();
+  });
+
+  it('disarms edge-hover interactive state immediately on pointerleave and clears stale flags after auto-hide', () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <span data-testid="child">content</span>
+        </div>
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const child = getByTestId('child');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1000, scrollTop: 0 });
+
+    act(() => {
+      fireEvent.pointerMove(child, { clientX: 397, clientY: 120 });
+      vi.advanceTimersByTime(20);
+    });
+    expect(trackY).toHaveClass('is-visible');
+    expect(trackY).toHaveClass('is-interactive');
+
+    act(() => {
+      document.documentElement.dispatchEvent(new Event('pointerleave'));
+    });
+    expect(trackY).not.toHaveClass('is-interactive');
+    expect(trackY).toHaveClass('is-visible');
+
+    act(() => {
+      vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+
+    // Re-entering via pure wheel scroll after edge-hover auto-hide stays non-interactive
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1000, scrollTop: 80 });
+    act(() => {
+      fireEvent.scroll(scroller);
+    });
+    expect(trackY).toHaveClass('is-visible');
+    expect(trackY).not.toHaveClass('is-interactive');
   });
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Empty, Popconfirm, Spin, Tooltip, Typography, message as staticMessage } from 'antd';
+import { App, Empty, Popconfirm, Tooltip, Typography, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/zh-cn';
@@ -18,6 +18,7 @@ import TaskInfoModal from './TaskInfoModal';
 import ProgressTaskInfoModal from './ProgressTaskInfoModal';
 import { PaperModal } from './paper/Paper';
 import { DSButton, DSGhostButton, DSTag } from './design-system';
+import CustomLoading from './CustomLoading';
 
 dayjs.extend(relativeTime);
 dayjs.locale('zh-cn');
@@ -296,7 +297,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
 
           {initialLoading ? (
             <div className="recycle-bin-paper__empty">
-              <Spin />
+              <CustomLoading size={36} decorative showShadow />
               <Text type="secondary">加载回收站...</Text>
             </div>
           ) : deletedTasks.length === 0 ? (

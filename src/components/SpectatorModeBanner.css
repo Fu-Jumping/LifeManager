@@ -4,13 +4,21 @@
   box-sizing: border-box;
   position: fixed;
   top: calc(var(--lm-shell-titlebar-height, 38px) + var(--lm-paper-space-2));
-  left: var(--lm-sidebar-width, 232px);
+  left: var(--lm-sidebar-width, 0px);
   right: var(--lm-shell-inset, 8px);
   padding: 0 var(--lm-paper-space-4);
   z-index: 970;
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+
+.lm-app-shell--sidebar-expanded .spectator-mode-banner-anchor {
+  left: var(--lm-sidebar-width, 232px);
+}
+
+.lm-app-shell--sidebar-collapsed .spectator-mode-banner-anchor {
+  left: var(--lm-sidebar-width, 74px);
 }
 
 .spectator-mode-banner {

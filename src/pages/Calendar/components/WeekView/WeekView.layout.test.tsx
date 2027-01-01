@@ -1462,4 +1462,158 @@ describe('WeekView prototype layout', () => {
     expect(document.body).not.toHaveClass('is-cal-resizing');
     expect(onTaskResize).not.toHaveBeenCalled();
   });
+
+  it('SH-005: collapses 3+ overlapping items into one readable primary block plus +N trigger in narrow lanes, and expands side-by-side in wide lanes', async () => {
+    const data = buildData();
+    data.tasks = [
+      { id: 'nw-1', title: '重叠主项甲', status: 'todo', dateMode: 'single', startDate: '2026-05-08', planDate: '2026-05-08', startTime: '14:00', endTime: '15:00' },
+      { id: 'nw-2', title: '重叠次项乙', status: 'todo', dateMode: 'single', startDate: '2026-05-08', planDate: '2026-05-08', startTime: '14:15', endTime: '15:15' },
+      { id: 'nw-3', title: '重叠次项丙', status: 'todo', dateMode: 'single', startDate: '2026-05-08', planDate: '2026-05-08', startTime: '14:30', endTime: '15:30' },
+    ];
+
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    let overlayWidth = 700; // 100px per lane -> 3 cols would be 33px (< 64px threshold)
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('cal-days-overlay')) {
+        return {
+          x: 0, y: 0, top: 0, left: 0, right: overlayWidth, bottom: 720, width: overlayWidth, height: 720,
+          toJSON: () => ({}),
+        };
+      }
+      return origRect.call(this);
+    });
+
+    try {
+      const { container, rerender } = render(
+        <WeekView
+          date={dayjs('2026-05-04')}
+          data={data}
+          startHour={8}
+          endHour={22}
+          onTaskCheck={vi.fn()}
+          onTaskClick={vi.fn()}
+          onCourseClick={vi.fn()}
+          onTaskDrop={vi.fn()}
+        />,
+      );
+
+      const fridayLane = container.querySelector('.cal-day-lane[data-date="2026-05-08"]')!;
+      const narrowBlocks = fridayLane.querySelectorAll('.cal-event-block');
+      expect(narrowBlocks).toHaveLength(1);
+      expect(narrowBlocks[0]).toHaveClass('is-cluster-primary');
+      expect(narrowBlocks[0]).not.toHaveClass('is-crowded');
+      expect(narrowBlocks[0]).toHaveTextContent('重叠主项甲');
+      expect(narrowBlocks[0]).toHaveStyle({ width: 'calc(100% - 4px)' });
+
+      const trigger = screen.getByTestId('calendar-overlap-trigger');
+      expect(trigger).toHaveTextContent('+3');
+      fireEvent.click(trigger);
+      const popover = await screen.findByTestId('calendar-overlap-popover');
+      expect(within(popover).getByText('重叠次项乙')).toBeInTheDocument();
+      expect(within(popover).getByText('重叠次项丙')).toBeInTheDocument();
+
+      // When item #2 is selected in narrow lane, it is promoted as the visible primary card
+      rerender(
+        <WeekView
+          date={dayjs('2026-05-04')}
+          data={data}
+          selected={{ type: 'task', id: 'nw-2' }}
+          startHour={8}
+          endHour={22}
+          onTaskCheck={vi.fn()}
+          onTaskClick={vi.fn()}
+          onCourseClick={vi.fn()}
+          onTaskDrop={vi.fn()}
+        />,
+      );
+      expect(fridayLane.querySelectorAll('.cal-event-block')).toHaveLength(1);
+      expect(fridayLane.querySelector('.cal-event-block')).toHaveTextContent('重叠次项乙');
+    } finally {
+      rectSpy.mockRestore();
+    }
+
+    // Wide lane (1680px -> 240px/lane -> 80px/col >= 64px) renders all 3 side by side
+    overlayWidth = 1680;
+    const wideRectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('cal-days-overlay')) {
+        return {
+          x: 0, y: 0, top: 0, left: 0, right: overlayWidth, bottom: 720, width: overlayWidth, height: 720,
+          toJSON: () => ({}),
+        };
+      }
+      return origRect.call(this);
+    });
+    try {
+      const { container } = render(
+        <WeekView
+          date={dayjs('2026-05-04')}
+          data={data}
+          startHour={8}
+          endHour={22}
+          onTaskCheck={vi.fn()}
+          onTaskClick={vi.fn()}
+          onCourseClick={vi.fn()}
+          onTaskDrop={vi.fn()}
+        />,
+      );
+      const fridayLane = container.querySelector('.cal-day-lane[data-date="2026-05-08"]')!;
+      expect(fridayLane.querySelectorAll('.cal-event-block')).toHaveLength(3);
+      expect(fridayLane.querySelectorAll('.cal-event-block.is-crowded')).toHaveLength(3);
+    } finally {
+      wideRectSpy.mockRestore();
+    }
+  });
+
+  it('clears stale inline composer when navigating to another week and refreshes current time on focus', () => {
+    const data = buildData();
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onQuickCreate={vi.fn()}
+      />,
+    );
+
+    const addBtn = container.querySelector('.cal-allday-col[data-date="2026-05-04"] .cal-allday-plus') as HTMLButtonElement;
+    fireEvent.click(addBtn);
+    const input = screen.getByLabelText('全天事项标题') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '未提交草稿' } });
+    expect(input).toHaveValue('未提交草稿');
+
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-11')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onQuickCreate={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText('全天事项标题')).not.toBeInTheDocument();
+
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onQuickCreate={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText('全天事项标题')).not.toBeInTheDocument();
+  });
 });

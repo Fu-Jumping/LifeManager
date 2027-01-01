@@ -42,6 +42,15 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   background: rgba(6, 5, 4, 0.14) !important;
 }
 
+.paper-modal-root .ant-modal-wrap {
+  box-sizing: border-box;
+  padding-top: var(--lm-shell-titlebar-height, 38px);
+}
+
+body:has(.lm-app-shell--fullscreen) .paper-modal-root {
+  --lm-shell-titlebar-height: 0px;
+}
+
 .paper-modal-root .ant-modal-mask.ant-fade-leave,
 .paper-modal-root .ant-modal-mask.ant-fade-leave-active,
 .paper-modal-root .ant-modal-wrap.paper-modal-wrap--closing,
@@ -164,7 +173,7 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: 100%;
   height: var(--paper-modal-measured-height, auto);
-  max-height: min(86vh, 820px);
+  max-height: min(86vh, calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 32px), 820px);
   overflow: hidden;
   color: var(--paper-modal-text);
   font-family: var(--paper-modal-font);
@@ -191,8 +200,8 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
 }
 
 .paper-modal__shell--fixed-height {
-  height: min(86vh, 790px);
-  max-height: min(86vh, 790px);
+  height: min(86vh, calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 32px), 790px);
+  max-height: min(86vh, calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 32px), 790px);
 }
 
 .paper-modal-root .paper-modal--closing .paper-modal__shell,
@@ -254,10 +263,10 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   box-shadow: none;
 }
 
-.paper-modal__header-action.ant-btn:hover,
-.paper-modal__header-action.ant-btn:focus-visible,
+.paper-modal__header-action.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal__header-action.ant-btn:not(:disabled):not(.ant-btn-disabled):focus-visible,
 .paper-modal__header-action.lm-ds-ghost-btn:not(:disabled):hover,
-.paper-modal__header-action.lm-ds-ghost-btn:focus-visible {
+.paper-modal__header-action.lm-ds-ghost-btn:not(:disabled):focus-visible {
   color: var(--paper-modal-text);
   border-color: transparent;
   background: var(--lm-paper-surface-hover);
@@ -271,10 +280,10 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   background: transparent;
 }
 
-.paper-modal__header-action--danger.ant-btn:hover,
-.paper-modal__header-action--danger.ant-btn:focus-visible,
+.paper-modal__header-action--danger.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal__header-action--danger.ant-btn:not(:disabled):not(.ant-btn-disabled):focus-visible,
 .paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):hover,
-.paper-modal__header-action--danger.lm-ds-ghost-btn:focus-visible {
+.paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):focus-visible {
   color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
   border-color: transparent;
   background: color-mix(in srgb, var(--paper-modal-danger) 12%, transparent);
@@ -337,8 +346,8 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   box-shadow: none;
 }
 
-.paper-modal__footer .ant-btn-primary:hover,
-.paper-modal__footer .ant-btn-primary:focus-visible {
+.paper-modal__footer .ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal__footer .ant-btn-primary:not(:disabled):not(.ant-btn-disabled):focus-visible {
   border-color: var(--paper-modal-accent-hover);
   background: var(--paper-modal-accent-hover);
   color: var(--paper-modal-on-accent);
@@ -353,8 +362,8 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   box-shadow: none;
 }
 
-.paper-modal__footer .ant-btn-default:hover,
-.paper-modal__footer .ant-btn-default:focus-visible {
+.paper-modal__footer .ant-btn-default:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal__footer .ant-btn-default:not(:disabled):not(.ant-btn-disabled):focus-visible {
   border-color: var(--paper-modal-accent);
   color: var(--paper-modal-accent-strong);
   background: var(--paper-modal-accent-soft);
@@ -369,14 +378,24 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   background: var(--paper-modal-danger-soft);
 }
 
-.paper-modal__footer .ant-btn-dangerous:hover,
-.paper-modal__footer .ant-btn-dangerous:focus-visible,
-.paper-modal__footer .task-edit-paper-form__delete.ant-btn:hover,
-.paper-modal__footer .task-edit-paper-form__delete.ant-btn:focus-visible {
+.paper-modal__footer .ant-btn-dangerous:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal__footer .ant-btn-dangerous:not(:disabled):not(.ant-btn-disabled):focus-visible,
+.paper-modal__footer .task-edit-paper-form__delete.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+.paper-modal__footer .task-edit-paper-form__delete.ant-btn:not(:disabled):not(.ant-btn-disabled):focus-visible {
   border-color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
   color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
   background: color-mix(in srgb, var(--paper-modal-danger) 16%, transparent);
   box-shadow: none;
+}
+
+.paper-modal__footer .ant-btn:disabled:not(.ant-btn-loading),
+.paper-modal__footer .ant-btn.ant-btn-disabled:not(.ant-btn-loading) {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.paper-modal__footer .ant-btn.ant-btn-loading {
+  opacity: 0.72;
 }
 
 .paper-modal__footer .task-edit-paper-form__delete,
@@ -443,7 +462,7 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
 .paper-modal__shell .ant-input-number-focused,
 .paper-modal__shell .ant-select-focused:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal__shell .markdown-editor-container:focus-within {
-  border-color: var(--paper-modal-accent) !important;
+  border-color: var(--paper-modal-accent-strong) !important;
   background: var(--paper-modal-surface) !important;
   box-shadow: 0 0 0 2px var(--paper-modal-accent-soft) !important;
 }
@@ -638,12 +657,12 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
   }
 
   .paper-modal__shell {
-    max-height: calc(100dvh - 42px);
+    max-height: calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 32px);
   }
 
   .paper-modal__shell--fixed-height {
-    height: calc(100dvh - 42px);
-    max-height: calc(100dvh - 42px);
+    height: calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 32px);
+    max-height: calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 32px);
   }
 
   .paper-modal__header {
@@ -657,12 +676,12 @@ html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-mo
 
 @media (max-height: 460px) {
   .paper-modal__shell {
-    max-height: min(96vh, 820px);
+    max-height: min(96vh, calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 16px), 820px);
   }
 
   .paper-modal__shell--fixed-height {
-    height: min(96vh, 790px);
-    max-height: min(96vh, 790px);
+    height: min(96vh, calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 16px), 790px);
+    max-height: min(96vh, calc(100dvh - var(--lm-shell-titlebar-height, 38px) - 16px), 790px);
   }
 
   .paper-modal__header {

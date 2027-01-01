@@ -383,7 +383,7 @@ html[data-color-mode='dark'] .health-shell {
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--h-bg);
-  padding: 18px 26px 76px;
+  padding: 18px 26px 96px;
   display: flex;
   flex-direction: column;
 }
@@ -2654,7 +2654,7 @@ select.chip:focus {
   }
 
   .health-stage {
-    padding: 16px 14px 76px;
+    padding: 16px 14px 96px;
   }
 
   .tl-actions {
@@ -2667,8 +2667,19 @@ select.chip:focus {
     row-gap: 4px;
   }
 
+  .tl-time {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
   .tl-rail {
+    grid-column: 2;
     grid-row: 1 / -1;
+  }
+
+  .tl-body {
+    grid-column: 3;
+    grid-row: 1;
   }
 
   .tl-trailing {
@@ -2715,7 +2726,7 @@ select.chip:focus {
 
 @container health-stage (inline-size < 560px) {
   .health-stage {
-    padding: 14px 12px 76px;
+    padding: 14px 12px 96px;
   }
 
   .health-topbar {
@@ -3135,7 +3146,8 @@ select.chip:focus {
 }
 
 /* 逐笔饮水列表（现状真实能力；独立滚动容器合同沿用 water-intake-scroll）。
-   横向胶囊：放不下时换行，超过两行（约 60px）在容器内滚动。 */
+   横向胶囊：单行 24px、行距 4px，对齐四行整高 108px（避免 84px 产生 24px 微量滚动与多余双层嵌套滚动）；
+   右侧留自然内边距避开 8px 悬浮滑轨，不压住逐笔删除按钮。 */
 .water-head-meta__label {
   font-size: 11.5px;
   color: var(--h-text-3);
@@ -3144,11 +3156,13 @@ select.chip:focus {
 .water-intake-panel .water-intake-scroll {
   flex: 1 1 100%;
   min-inline-size: 0;
-  max-block-size: 84px;
+  max-block-size: 108px;
 }
 
 .water-intake-scroll {
-  max-block-size: 84px;
+  box-sizing: border-box;
+  max-block-size: 108px;
+  padding-inline-end: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

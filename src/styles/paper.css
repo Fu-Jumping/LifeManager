@@ -51,9 +51,25 @@
   --lm-cal-grid-hour: rgba(27, 28, 26, 0.068);
   --lm-cal-grid-half: rgba(27, 28, 26, 0.026);
   --lm-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --lm-spring-page: cubic-bezier(0.22, 1, 0.36, 1);
+  --lm-spring-page: linear(0, 0.0453, 0.1541, 0.2939, 0.4415, 0.5816, 0.7052, 0.8079, 0.889, 0.9494, 0.9918, 1.0193, 1.035, 1.0419, 1.0428, 1.0398, 1.0345, 1.0283, 1.022, 1.0161, 1.0111, 1.007, 1.0038, 1.0015, 0.9999, 0.9989, 0.9984, 1);
+  --lm-spring-pill: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --lm-spring-pill: linear(0, 0.0636, 0.2143, 0.4022, 0.5913, 0.759, 0.8932, 0.9906, 1.0531, 1.0863, 1.0971, 1.0924, 1.0785, 1.0605, 1.042, 1.0253, 1.0119, 1.0019, 0.9954, 0.9919, 0.9906, 0.9909, 0.9922, 0.9939, 0.9957, 0.9973, 0.9987, 1);
+  --lm-spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --lm-spring-bouncy: linear(0, 0.0884, 0.2937, 0.5392, 0.7697, 0.9529, 1.0763, 1.1417, 1.1596, 1.1448, 1.1117, 1.0724, 1.0358, 1.0068, 0.9874, 0.9772, 0.9745, 0.977, 0.9823, 0.9886, 0.9944, 0.999, 1.0021, 1.0037, 1.0041, 1.0037, 1.0028, 1);
+  --lm-spring-drawer: cubic-bezier(0.22, 1, 0.36, 1);
+  --lm-spring-drawer: linear(0, 0.0361, 0.1236, 0.2376, 0.3608, 0.4813, 0.5923, 0.6896, 0.7719, 0.8391, 0.8923, 0.9331, 0.9634, 0.9849, 0.9995, 1.0088, 1.014, 1.0164, 1.0168, 1.0159, 1.0143, 1.0123, 1.0102, 1.0082, 1.0064, 1.0048, 1.0035, 1);
+  --lm-spring-snappy: cubic-bezier(0.22, 1.28, 0.36, 1);
+  --lm-spring-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --lm-motion-page-enter: 360ms;
   --lm-paper-motion-fast: 120ms;
   --lm-paper-motion-base: 180ms;
   --lm-paper-ease: cubic-bezier(0.2, 0, 0, 1);
+  --lm-logo-grad-start: #0A6637;
+  --lm-logo-grad-mid: #2B8A4E;
+  --lm-logo-grad-end: #89C144;
+  --lm-logo-leaf-fill: #FFFFFF;
+  --lm-logo-shadow: rgba(20, 86, 48, 0.16);
   /* 原型基础变量（Batch C 补定义；值取自原型 :root 行 170-190，均为纸面中性值，非主题色） */
   --lm-paper-ink-faint: rgba(27, 28, 26, 0.035);
   --lm-paper-ink-mid: rgba(27, 28, 26, 0.16);
@@ -85,6 +101,10 @@
   --chart-c4: #657C9C;
   --chart-c5: #A86B5C;
   --chart-c6: #7D739B;
+  --lm-logo-grad-start: #A05C07;
+  --lm-logo-grad-mid: #D98B16;
+  --lm-logo-grad-end: #F5C95D;
+  --lm-logo-shadow: rgba(160, 92, 7, 0.18);
 }
 
 [data-theme='sunset'] {
@@ -100,6 +120,10 @@
   --chart-c4: #B58468;
   --chart-c5: #A4708F;
   --chart-c6: #6F7C8C;
+  --lm-logo-grad-start: #522E99;
+  --lm-logo-grad-mid: #7950C9;
+  --lm-logo-grad-end: #BB94F5;
+  --lm-logo-shadow: rgba(82, 46, 153, 0.18);
 }
 
 [data-theme='mist'] {
@@ -115,6 +139,10 @@
   --chart-c4: #6A84A3;
   --chart-c5: #8E7F9C;
   --chart-c6: #B07F72;
+  --lm-logo-grad-start: #3F4B5A;
+  --lm-logo-grad-mid: #5E6C7D;
+  --lm-logo-grad-end: #9DB0C4;
+  --lm-logo-shadow: rgba(63, 75, 90, 0.16);
 }
 
 [data-theme='sky'] {
@@ -130,6 +158,10 @@
   --chart-c4: #877EC2;
   --chart-c5: #6C8AA3;
   --chart-c6: #CC8672;
+  --lm-logo-grad-start: #124C84;
+  --lm-logo-grad-mid: #1E6FB8;
+  --lm-logo-grad-end: #6AC0FF;
+  --lm-logo-shadow: rgba(18, 76, 132, 0.18);
 }
 
 [data-theme='soil'] {
@@ -145,6 +177,10 @@
   --chart-c4: #B58D52;
   --chart-c5: #87759C;
   --chart-c6: #767D85;
+  --lm-logo-grad-start: #683E25;
+  --lm-logo-grad-mid: #8C5A3C;
+  --lm-logo-grad-end: #CF9A74;
+  --lm-logo-shadow: rgba(104, 62, 37, 0.18);
 }
 
 /* 深色暖炭纸模式（独立 data-color-mode='dark' × 六套强调色组合） */
@@ -201,6 +237,11 @@ body[data-color-mode='dark'] {
   --lm-sticky-glass: rgba(30, 28, 26, 0.94);
   --lm-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36);
   --lm-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 250, 242, 0.05);
+  --lm-logo-grad-start: #14693B;
+  --lm-logo-grad-mid: #31965A;
+  --lm-logo-grad-end: #91DB7C;
+  --lm-logo-leaf-fill: #F6F3EE;
+  --lm-logo-shadow: rgba(0, 0, 0, 0.42);
 }
 
 html[data-color-mode='dark'][data-theme='sunrise'],
@@ -218,6 +259,9 @@ html[data-color-mode='dark'] [data-theme='sunrise'] {
   --chart-c4: #8CA6CC;
   --chart-c5: #D49383;
   --chart-c6: #A89DC9;
+  --lm-logo-grad-start: #B26A0C;
+  --lm-logo-grad-mid: #E39B28;
+  --lm-logo-grad-end: #FCE08B;
 }
 
 html[data-color-mode='dark'][data-theme='sunset'],
@@ -235,6 +279,9 @@ html[data-color-mode='dark'] [data-theme='sunset'] {
   --chart-c4: #DBAB8E;
   --chart-c5: #CF99B8;
   --chart-c6: #98A6B8;
+  --lm-logo-grad-start: #603BB0;
+  --lm-logo-grad-mid: #8C63DC;
+  --lm-logo-grad-end: #D0B8FC;
 }
 
 html[data-color-mode='dark'][data-theme='mist'],
@@ -252,6 +299,9 @@ html[data-color-mode='dark'] [data-theme='mist'] {
   --chart-c4: #90ADD1;
   --chart-c5: #B5A4C7;
   --chart-c6: #D6A496;
+  --lm-logo-grad-start: #556475;
+  --lm-logo-grad-mid: #879AB0;
+  --lm-logo-grad-end: #C7D7E8;
 }
 
 html[data-color-mode='dark'][data-theme='sky'],
@@ -269,6 +319,9 @@ html[data-color-mode='dark'] [data-theme='sky'] {
   --chart-c4: #B5A9E6;
   --chart-c5: #97B5CC;
   --chart-c6: #E8A792;
+  --lm-logo-grad-start: #1D5E9E;
+  --lm-logo-grad-mid: #4D9BE6;
+  --lm-logo-grad-end: #A3D5FF;
 }
 
 html[data-color-mode='dark'][data-theme='soil'],
@@ -286,6 +339,9 @@ html[data-color-mode='dark'] [data-theme='soil'] {
   --chart-c4: #D9B477;
   --chart-c5: #AFA0C9;
   --chart-c6: #9EA7B0;
+  --lm-logo-grad-start: #835235;
+  --lm-logo-grad-mid: #B87B56;
+  --lm-logo-grad-end: #ECBE9B;
 }
 
 html.is-theme-transitioning body,

@@ -8,19 +8,26 @@
 
 ## 青竹本地产品介绍页
 
-- 直接打开 [website/index.html](../../website/index.html)。静态站独立于桌面端，页面结构与内嵌图标见该文件，样式见 `website/site.css`，首屏放大镜、导航和导览见 `website/site.js`。
+- 直接打开 [website/index.html](../../website/index.html)。静态站独立于桌面端，页面结构与内嵌图标见该文件，中英双语词典与切换见 `website/i18n.js`（默认简体中文，顶栏胶囊按钮切换，支持 `?lang=en|zh` 与本地记忆并在切换时保留交互状态），样式见 `website/site.css`，首屏放大镜、导航和导览见 `website/site.js`。
+- 下载入口集中在 `website/index.html` 的 `#downloads`。发布时分别填写已核对的安装包直链，`data-windows` 为 Windows x64 的 .exe，`data-mac-arm64` 与 `data-mac-x64` 为 Apple 芯片、Intel 处理器的 .dmg，`data-android` 为预留的 Android .apk。留空即不开放，正式地址使用 HTTPS，跨站资源应响应为下载附件。桌面端打包与分发见 `package.json` 和 `.github/workflows/release.yml`。启用和芯片选择见 `website/site.js` 的 `setupDownloads`。「播放导览」在实拍下方。
 - 首屏下方的 AI 助手使用 `website/assistant.css` 和 `website/assistant.js`，三段模拟对话随页面滚动依次展示改计划、查专注、读日记。向上滚动可返回前一段，视口高度不足时按顺序排开。示例使用虚构记录，不发模型请求。
 - 功能探索与总结长图见 `website/features.css` 与 `website/features.js`。周历只展示任务拖动改期，看板摘取普通任务的完成与恢复，番茄钟只演示一轮阅读。周历和看板中的「整理访谈笔记」共用完成状态。核对 `src/pages/Calendar/components/WeekView/index.tsx`、`src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx`、`src/pages/focus-timer/FocusCanvas.tsx` 与 `FocusControlButtons.tsx`。
-- `website/assets/` 中只放发布所需的本地图片。品牌与图标取自 `public/logo-128.webp` 和 `src/assets/figma-icons/iconRegistry.ts`。首屏整窗实拍为 `daily.webp`，导览还使用 `calendar.webp`、`tasks.webp` 和 `focus.webp`。导出长图用 `summary-daily.png` 和 `summary-weekly.png`。完整桌面始终使用实拍，局部操作允许抽象。
-- 桌面界面变更后，先在根目录运行 `npx.cmd vite build`，再运行 `node scripts/visual-qa/website-capture.mjs`。脚本启动本地构建的 Electron 客户端，验证新建的临时用户目录后，向隔离库写入虚构样例。从 1600 × 1000 的应用窗口按默认缩放截取四张图，使用 ImageMagick 无损转为 WebP。每日总结用应用自带按钮展开侧栏，后三张使用紧凑侧栏。发布前使用目标版本重拍并核对。
+- `website/assets/` 中只放发布所需的本地图片。品牌与图标取自 `public/logo-128.webp` 和 `src/assets/figma-icons/iconRegistry.ts`。首屏整窗实拍为 `hero.webp`，导览使用 `daily.webp`、 `calendar.webp`、`tasks.webp` 和 `focus.webp`。导出长图用 `summary-daily.png` 和 `summary-weekly.png`。完整桌面始终使用实拍，局部操作允许抽象。
+- 桌面界面变更后，先在根目录运行 `npx.cmd vite build`，再用 `node scripts/visual-qa/website-capture.mjs --hero` 独立更新首屏（1440 × 900 窗口、双倍像素、灰阶文字抗锯齿，输出 2880 × 1800），用 `node scripts/visual-qa/website-capture.mjs` 更新导览。脚本启动本地构建的 Electron 客户端，验证新建的临时用户目录后，向隔离库写入虚构样例。导览从 1600 × 1000 的应用窗口按默认缩放截取四张图，使用 ImageMagick 无损转为 WebP。每日总结用应用自带按钮展开侧栏，后三张使用紧凑侧栏。发布前使用目标版本重拍并核对。
 - 使用同一构建运行 `node scripts/visual-qa/website-capture.mjs --summaries` 只更新两张真实 PNG，不覆盖四张桌面图。每日图从首页导出弹窗保存，周图从周历「本周概览 → 打开本周总结 → 打开手写周回顾 → 导出本周」保存。锚定 2026-12-30，周图使用所在自然周的最后一天 2027-01-03，使「导出本周」包含 12 月 28 日至 1 月 3 日。导出前复核临时用户和导出目录，导出后检查图头、日记、页脚与尺寸。
-- 根目录运行 `node scripts/visual-qa/website-check.mjs`。在本地文件上验证截图与比例、导览、AI 双向滚动切换和改期反馈、四个功能片段的模拟鼠标循环、手动接管、周历触控与键盘操作、看板联动、计时、每日与每周长图完整展开、窄屏、减少动态效果及中文。检查总结区没有下载和局部翻页入口。Edge 另运行 `artifacts/visual-qa/website/edge-loop-report.json` 对应的本地服务回归，观察桌面与手机上的指针落点和循环状态。报告及截图在 `artifacts/visual-qa/website/`。
+- 根目录运行 `node scripts/visual-qa/website-check.mjs`。使用拦截的测试附件检查未开放、单平台、Mac 芯片选择与三个文件名。真实直链在发布时另行核对。在本地文件上验证截图与比例、导览、AI 双向滚动切换和改期反馈、四个功能片段的模拟鼠标循环、手动接管、周历触控与键盘操作、看板联动、计时、每日与每周长图完整展开、中英双语切换与状态保留、英文版 1440/390/320 按钮不裁切与无溢出、窄屏、减少动态效果及中文。检查总结区没有下载和局部翻页入口。Edge 另运行 `artifacts/visual-qa/website/edge-loop-report.json` 对应的本地服务回归，观察桌面与手机上的指针落点和循环状态。报告及截图在 `artifacts/visual-qa/website/`。
 
-## 1. 我想改导航或页面入口
+## 1. 我想改导航、页面切换动效或青竹加载动画
 
 看：
 
 - `src/App.tsx`
+- `src/utils/pageTransitionDirection.ts`（根据侧栏当前排序推导前进/后退切页方向）
+- `src/styles/motion.css`（全站双轨物理弹簧切页动画与侧栏激活/深浅切换旋入 keyframes）
+- `src/hooks/useSidebarActivePill.ts`、`src/styles/shell.css`（侧栏共享滑动 Q 弹高亮胶囊、按压微缩、图标轻跳反馈）
+- `src/components/motion/qingzhuLogoPaths.ts`、`src/components/motion/QingzhuLogoMotion.tsx` / `.css`（青竹三柱波浪弹跳与叶片轻摇动态 Logo 单一真源，支持 `loading` / `splash` / `static` 三态并自动跟随 6 主题 × 深浅色）
+- `src/components/CustomLoading.tsx`、`src/components/PageLoadingState.tsx`（通用与整页加载占位）
+- `index.html`（原生预启动封面 `#lm-boot-splash` 内联青竹动态变体）、`src/components/SplashScreen.tsx` / `.css`（开屏青竹破土生长动画）
 - `src/components/ErrorBoundary.tsx`（页面级与局部错误边界隔离）
 - `src/constants/assets.ts`（`DEFAULT_AVATAR` 指向 `src/assets/default-avatar.jpg`）
 
@@ -28,6 +35,9 @@
 
 - `sidebarItems`
 - `handleNavigate`
+- `resolvePageTransitionDirection`
+- `QingzhuLogoMotion`
+- `lm-page-spring-forward`
 - `sidebar-user-options-entry-hint`
 - `DEFAULT_AVATAR`
 
@@ -555,9 +565,9 @@
 
 前端工作台、三套单向 Store 与组件：
 
-- 页面与状态 Store：`src/pages/AIAssistant/index.tsx`（839L）、`src/pages/AIAssistant/stores/useAIChatSessionStore.ts`、`src/pages/AIAssistant/stores/useAgentTurnRunner.ts`、`src/pages/AIAssistant/stores/useAgentApprovalAndUndo.ts`
+- 页面与状态 Store：`src/pages/AIAssistant/index.tsx`（839L）、`src/pages/AIAssistant/stores/useAIChatSessionStore.ts`、`src/pages/AIAssistant/stores/useAgentTurnRunner.ts`、`src/pages/AIAssistant/stores/useAgentApprovalAndUndo.ts`、`src/pages/AIAssistant/stores/aiActiveRunRegistry.ts`（会话级活跃运行保活注册表）
 - Hooks 与工具：`src/pages/AIAssistant/hooks/useAIAssistantInspectorContent.tsx`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`、`src/pages/AIAssistant/utils/aiAssistantPageHelpers.ts`、`src/pages/AIAssistant/utils/inspectorEvidenceSearch.ts`
-- 核心壳层与富文本组件：`src/components/AIAssistant/useAIChatController.ts`、`streamDeltaPump.ts`（按推理步隔离的 rAF 流式增量缓冲器）、`ChatShell.tsx`、`ChatInfoBar.tsx`、`ConversationSidebar.tsx`、`ChatMessageList.tsx`、`InspectorPanel.tsx`（257L）、`ComposerBar.tsx`、`ModelSelect.tsx`、`ReasoningEffortSelect.tsx`、`ReplyLengthSelect.tsx`、`ClarificationDock.tsx`、`MemoryCenterModal.tsx`、`ProfileAndMemoryPanel.tsx`、`AgentPendingApprovalCard.tsx`、`ExportArtifactCard.tsx` + `ExportArtifactCard.css`（AI 导图成果预览卡与 `artifactId` 白名单打开/定位）、`StartupDotMatrixBackground.tsx`、`chatMarkdown.tsx`、`ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`、`chatCards.tsx`、`aiWorkbenchIcons.tsx`
+- 核心壳层与富文本组件：`src/components/AIAssistant/useAIChatController.ts`、`streamDeltaPump.ts`（按推理步隔离的 rAF 流式增量缓冲器）、`ChatShell.tsx`、`ChatInfoBar.tsx`、`ConversationSidebar.tsx`、`ChatMessageList.tsx`、`InspectorPanel.tsx`（257L）、`ComposerBar.tsx`、`ModelSelect.tsx`、`ClarificationDock.tsx`、`MemoryCenterModal.tsx`、`ProfileAndMemoryPanel.tsx`、`AgentPendingApprovalCard.tsx`、`CompletedActionsCard.tsx`、`ExportArtifactCard.tsx` + `ExportArtifactCard.css`（AI 导图成果预览卡与 `artifactId` 白名单打开/定位）、`cards/{cardStateTypes.ts,AICardFrame.tsx,AICardFrame.css}`（统一 10 态生命周期与暖白纸面五段式卡片骨架）、`StartupDotMatrixBackground.tsx`、`chatMarkdown.tsx`、`ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`、`chatCards.tsx`、`aiWorkbenchIcons.tsx`（2027-01-01 已退场 `dsPrimitives.tsx`、`ReasoningEffortSelect.tsx`、`ReplyLengthSelect.tsx` 与旧 `ExecutionCard`）
 - 渲染层桥接与持久化：`src/services/aiAgentBridge.ts`、`src/services/aiClient.ts`、`src/services/aiConnectionValidation.ts`、`src/services/aiModelDiscovery.ts`、`src/services/aiSecretStore.ts`、`src/services/aiAssistantDraftStorage.ts`、`src/services/aiOperationDigest.ts`、`src/repositories/aiChatRepository.ts`、`src/commands/aiChat.ts`
 - 共享类型与策略：`src/types/electronApi.ts`（Preload 唯一契约）、`src/types/aiAgent.ts`、`src/types/ai.ts`、`src/types/aiMemory.ts`、`src/types/aiWorkbench.ts`、`src/shared/ai/{agentModelCapabilities,chatCollections,chatScenarioFixtures,dateKeyedLock,endpointProfile,entryContextSummary,entrySourceUi,modelIdClassification,modelRuntimeSettings,providerPresets,providerTypes,quickTaskModes,reflectionContract,surfacePolicy,userFacingCopy}.ts`
 
@@ -565,7 +575,7 @@
 
 - Provider 原生工具调用与统一传输：`electron/ai/providers/httpTransport.ts`（单遍 SSE + 流前瞬时网络重试）、`electron/ai/providers/openaiCompatible.ts`、`electron/ai/providers/azureOpenAI.ts`、`electron/ai/providers/structuredOutput.ts`、`electron/ai/providerRegistry.ts`、`electron/ai/providerValidation.ts`、`electron/ai/jsonRecovery.ts`、`electron/ai/agentToolTypes.ts`、`electron/ai/toolSchemaFreeze.ts`、`electron/ai/xmlReactFallback.ts`
 - 主循环（344L 薄门面 + 拆分模块）、运行时服务与 IPC：`electron/ai/agent/agentLoop.ts`、`runPreflight.ts`、`stepRunner.ts`、`toolExecutor.ts`、`checkpointLifecycle.ts`、`checkpointState.ts`、`responseGuards.ts`、`toolMessageFormatting.ts`、`tier0Perception.ts`、`contextHygiene.ts`、`replyStylePolish.ts`、`electron/ai/runtime/occVersionService.ts`、`electron/ai/agentRuntimeService.ts`、`electron/ai/agentIpc.ts`（87L）、`electron/storage/agentIdempotencyRepository.ts`
-- 工具总线、10 个写业务域、总结导图工具、风险策略与撤销：`electron/ai/tools/toolContract.ts`、`toolRegistry.ts`、`toolMiddleware.ts`、`riskPolicy.ts`（含 `resolveSummaryExportRiskTier`）、`hitlGate.ts`、`sharedToolUtils.ts`、`sharedCourseSchedule.ts`（课表与调停课统一投影引擎）、`notes/notesSecurity.ts`（笔记路径符号链接防御）、`undoTypes.ts`（含 `ExportImageDeleteUndoToken`）、`agentUndo.ts`、`notesUndo.ts`、`toolCatalogTiers.ts`（44 Core + 7 扩展包，含 `summary.get_export_payload` 与 `summary.export_image`）、`toolDiscoveryTools.ts`（`tools.load_extra` 严格尾追）、`readTools.ts`（含只读 `general.hasExportPath`）、`summaryTools.ts`、`writeTools.ts`（34L 聚合导出）、`electron/ai/tools/domains/{tasks,taskBatch,journals,wellness,sleep,habits,focus,progress,calendar,settings}.ts`、`notesTools.ts`、`focusControlTools.ts`、`signatureTools.ts`、`skillTools.ts`、`memoryTools.ts`
+- 工具总线、10 个写业务域、总结导图工具、风险策略与撤销：`electron/ai/tools/toolContract.ts`、`toolRegistry.ts`、`toolMiddleware.ts`、`riskPolicy.ts`（含 `resolveSummaryExportRiskTier`）、`hitlGate.ts`、`sharedToolUtils.ts`、`sharedCourseSchedule.ts`（课表与调停课统一投影引擎）、`notes/notesSecurity.ts`（笔记路径符号链接防御）、`undoTypes.ts`（含 `ExportImageDeleteUndoToken`）、`agentUndo.ts`、`notesUndo.ts`、`toolCatalogTiers.ts`（45 Core + 7 扩展包，含 `summary.get_export_payload`、`summary.export_image` 与 `ui.ask_clarification`）、`toolDiscoveryTools.ts`（`tools.load_extra` 严格尾追）、`clarificationTools.ts`（`ui.ask_clarification` 内部常驻只读澄清工具）、`readTools.ts`（含只读 `general.hasExportPath`）、`summaryTools.ts`、`writeTools.ts`（34L 聚合导出）、`electron/ai/tools/domains/{tasks,taskBatch,journals,wellness,sleep,habits,focus,progress,calendar,settings}.ts`、`notesTools.ts`、`focusControlTools.ts`、`signatureTools.ts`、`skillTools.ts`、`memoryTools.ts`
 - 6 套内置权威技能：`electron/ai/skills/skillLoader.ts`、`skillTypes.ts`、`skillHintRouter.ts`、`electron/ai/skills/{capture-and-triage,planning-and-study,reflection-and-insights,notes-knowledge-curator,local-recall,emotional-support}/SKILL.md`
 - 双层画像与记忆中心：`electron/ai/memory/memoryGuards.ts`、`inlineMemoryExtractor.ts`、`sleepTimeConsolidator.ts`（已接入 `electron/main.ts` 每日空闲定时调度）、`softCommitments.ts`、`electron/ai/memoryIpc.ts`
 - 后端严格类型检查配置：`tsconfig.electron.json`（已接入根 `tsconfig.json` `references`，随 `npx tsc -b` 全量校验 `electron/*`）

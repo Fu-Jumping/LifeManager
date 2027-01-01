@@ -911,8 +911,12 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           <div className="aiwb-mem-edit-stack">
                             <div className="aiwb-mem-row__head">
                               <span className="aiwb-mem-row__title">{fieldDisplayLabel}</span>
-                              <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
-                              <span className="aiwb-mem-meta-plain">{categoryLabel}</span>
+                              {categoryLabel !== fieldDisplayLabel ? (
+                                <>
+                                  <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
+                                  <span className="aiwb-mem-meta-plain">{categoryLabel}</span>
+                                </>
+                              ) : null}
                             </div>
                             <DSInput
                               size="sm"
@@ -981,8 +985,12 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                             <div className="aiwb-mem-row__main">
                               <div className="aiwb-mem-row__head">
                                 <span className="aiwb-mem-row__title">{fieldDisplayLabel}</span>
-                                <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
-                                <span className="aiwb-mem-meta-plain">{categoryLabel}</span>
+                                {categoryLabel !== fieldDisplayLabel ? (
+                                  <>
+                                    <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
+                                    <span className="aiwb-mem-meta-plain">{categoryLabel}</span>
+                                  </>
+                                ) : null}
                                 <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
                                 <span
                                   className={`aiwb-mem-meta-plain${isLocked ? ' aiwb-mem-meta-plain--accent' : ''}`}

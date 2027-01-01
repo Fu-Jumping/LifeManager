@@ -1,14 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { DSCheckbox, DSInput, DSTag, DSTextarea, FigmaIcon } from '../design-system';
+import { DSButton, DSCheckbox, DSInput, DSTag, DSTextarea, FigmaIcon } from '../design-system';
 import { isDateKeyedArgLocked } from '../../shared/ai/dateKeyedLock';
+import { formatLocalDateFromIso } from '../../utils/logicalDate';
 import {
-  CheckIcon,
-  CloseIcon,
-  LoaderIcon,
-  PenLineIcon,
-  RefreshIcon,
-  ShieldAlertIcon,
-} from './aiWorkbenchIcons';
+  AICardBody,
+  AICardFooter,
+  AICardFrame,
+  AICardHeader,
+  AICardNotice,
+  AICardReceipt,
+} from './cards/AICardFrame';
+import type { AICardState } from './cards/cardStateTypes';
 import type { AgentPendingActionDraft, AgentPendingRunSummary } from '../../types/aiAgent';
 
 export interface AgentPendingApprovalApproveInput {
@@ -56,22 +58,35 @@ export interface AgentPendingApprovalDraftState {
   editedValuesByToolCallId: AgentPendingApprovalEditedValues;
 }
 
+export interface AgentPendingApprovalFocusTarget {
+  toolCallId: string;
+  field?: AgentPendingApprovalEditableFieldKey;
+}
+
 export interface AgentPendingApprovalCardProps {
   pendingRun: AgentPendingRunSummary;
   busy?: boolean;
   conflictMessage?: string | null;
-  /** full：右栏完整表单编辑器；inline-summary：流内可勾选摘要卡（隐藏表单输入框，支持逐项勾选与直接确认执行，复杂编辑可跳转右栏工作台）。 */
+  /** full：右栏完整表单编辑器；inline-summary：流内可勾选摘要卡（含改前→改后一行预览与精准错误定位，复杂编辑跳工作台）。 */
   presentation?: 'full' | 'inline-summary';
   /** 受控已勾选工具调用 ID（传入时由父级在流内摘要卡与工作台细调卡之间共享）。 */
   selectedToolCallIds?: readonly string[];
   /** 受控字段修改草稿（传入时由父级共享，避免工作台细调后在流内确认丢弃改动）。 */
   editedValuesByToolCallId?: AgentPendingApprovalEditedValues;
+  /** 外部明确标注该审批卡生成于上一逻辑日（跨午夜/换日线提示，STR-28）。 */
+  isCrossMidnight?: boolean;
+  /** 可选逻辑今天 YYYY-MM-DD（未传 isCrossMidnight 时据此比对 createdAt）。 */
+  logicalToday?: string;
+  /** 一天开始时刻（0-12），配合 createdAt 计算是否跨天。 */
+  dayStartHour?: number;
+  /** 工作台待定位聚焦的字段（由流内报错一键跳转传入）。 */
+  focusedField?: AgentPendingApprovalFocusTarget | null;
   onSelectedToolCallIdsChange?: (runId: string, nextIds: string[]) => void;
   onEditedValuesChange?: (
     runId: string,
     nextEditedValues: AgentPendingApprovalEditedValues,
   ) => void;
-  onOpenInInspector?: () => void;
+  onOpenInInspector?: (focus?: AgentPendingApprovalFocusTarget) => void;
   onApprove: (input: AgentPendingApprovalApproveInput) => void;
   onReject: (runId: string) => void;
   onRefreshOnConflict?: (runId: string) => void;
@@ -131,6 +146,12 @@ const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
   { field: 'memo', label: '备注', control: 'textarea' },
   { field: 'content', label: '内容', control: 'textarea' },
 ];
+
+const FIELD_LABEL_BY_KEY: Readonly<Record<EditableFieldKey, string>> = Object.fromEntries(
+  EDITABLE_FIELD_SCHEMA.map((entry) => [entry.field, entry.label]),
+) as Record<EditableFieldKey, string>;
+
+const LOCKED_DATE_HINT = '按日期定位不可直接改，如需换天请取消后告知新日期';
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -209,6 +230,36 @@ const extractEditableFields = (
   }
 
   return fields;
+};
+
+const formatInlineDiffValue = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '空';
+  }
+  return trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed;
+};
+
+const buildInlineChangePreview = (
+  specs: readonly EditableFieldSpec[],
+  edited?: Partial<Record<EditableFieldKey, string>>,
+): string | null => {
+  const changedParts: string[] = [];
+  for (const spec of specs) {
+    const nextVal = edited?.[spec.field];
+    if (nextVal !== undefined && nextVal !== spec.initialValue) {
+      changedParts.push(
+        `${spec.label}：${formatInlineDiffValue(spec.initialValue)} → ${formatInlineDiffValue(nextVal)}`,
+      );
+      if (changedParts.length >= 2) {
+        break;
+      }
+    }
+  }
+  if (changedParts.length > 0) {
+    return changedParts.join(' · ');
+  }
+  return null;
 };
 
 const REQUIRED_NON_EMPTY_STRING_FIELDS = new Set<EditableFieldKey>(['title', 'name', 'content']);
@@ -499,7 +550,6 @@ const validateFields = (
       const supportsCrossMidnight =
         toolName.startsWith('focusLog.') || draftArgs.allowCrossMidnight === true;
       if (isTaskTool) {
-        // 与 sharedToolUtils.ts / tasks.ts 任务域校验对齐：允许 endTime === '24:00' 与跨午夜时段，仅禁止起止完全相同。
         if (endTime === startTime) {
           errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间不能与开始时间相同');
         } else {
@@ -577,7 +627,13 @@ const buildActionSignature = (pendingRun: AgentPendingRunSummary): string =>
   `${pendingRun.runId}::${pendingRun.updatedAt}::${pendingRun.pendingActions.map((item) => item.toolCallId).join(',')}`;
 
 /**
- * Tier B 待确认操作审批卡：支持逐项勾选、Schema 驱动工作台字段编辑、冲突告警与刷新恢复。
+ * Tier B 待确认操作审批卡（统一至 AICardFrame + DS*）：
+ * - 逐项勾选、Schema 驱动工作台字段编辑、改前→改后一行预览、精准字段报错与定位跳转；
+ * - 冲突态自动禁用「确认执行」并突出「刷新最新数据」（AI-UX-006）；
+ * - 执行中禁用操作钮防连点，但保留「在工作台细调」只读查看入口；
+ * - 锁定日期字段补大白话原因与替代指引（AI-UX-014）；
+ * - 跨午夜/换日线旧审批卡展示温和跨天提示（STR-28）；
+ * - 终态（完成/取消/过期/被新消息替代）收缩为安静单行 AICardReceipt 凭条。
  */
 export const AgentPendingApprovalCard = ({
   pendingRun,
@@ -586,6 +642,10 @@ export const AgentPendingApprovalCard = ({
   presentation = 'full',
   selectedToolCallIds: controlledSelectedToolCallIds,
   editedValuesByToolCallId: controlledEditedValuesByToolCallId,
+  isCrossMidnight,
+  logicalToday,
+  dayStartHour = 0,
+  focusedField,
   onSelectedToolCallIdsChange,
   onEditedValuesChange,
   onOpenInInspector,
@@ -601,9 +661,12 @@ export const AgentPendingApprovalCard = ({
   const busyRef = useRef(busy);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const expiresAtMs = Date.parse(pendingRun.expiresAt);
+  const isSuperseded = pendingRun.status === 'superseded';
+  const isRejected = pendingRun.status === 'rejected';
+  const isResumed = pendingRun.status === 'resumed';
   const isExpired =
     pendingRun.status === 'expired'
-    || (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs);
+    || (pendingRun.status === 'awaiting_approval' && Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs);
   const isExpiredRef = useRef(isExpired);
 
   useEffect(() => {
@@ -613,6 +676,23 @@ export const AgentPendingApprovalCard = ({
       submittingRef.current = false;
     }
   }, [busy, isExpired, actionSignature, conflictMessage]);
+
+  useEffect(() => {
+    if (!focusedField) {
+      return;
+    }
+    const targetId = focusedField.field
+      ? `${instanceId}-${focusedField.toolCallId}-${focusedField.field}`
+      : null;
+    if (!targetId) {
+      return;
+    }
+    const el = document.getElementById(targetId);
+    if (el instanceof HTMLElement) {
+      el.focus();
+      el.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [focusedField, instanceId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -630,7 +710,7 @@ export const AgentPendingApprovalCard = ({
       if (
         cancelled
         || typeof window === 'undefined'
-        || pendingRun.status === 'expired'
+        || pendingRun.status !== 'awaiting_approval'
         || !Number.isFinite(expiresAtMs)
       ) {
         return;
@@ -726,8 +806,15 @@ export const AgentPendingApprovalCard = ({
   }, [pendingRun.pendingActions]);
 
   const selectedSet = useMemo(() => new Set(selectedToolCallIds), [selectedToolCallIds]);
-  const validationErrorsByFieldKey = useMemo(() => {
+  const validationErrorEntries = useMemo(() => {
     const map = new Map<string, string>();
+    const list: Array<{
+      toolCallId: string;
+      actionLabel: string;
+      field: EditableFieldKey;
+      fieldLabel: string;
+      message: string;
+    }> = [];
     for (const draft of pendingRun.pendingActions) {
       if (!selectedSet.has(draft.toolCallId)) {
         continue;
@@ -735,18 +822,31 @@ export const AgentPendingApprovalCard = ({
       const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
       const edited = editedValuesByToolCallId[draft.toolCallId];
       const fieldErrors = validateFields(draft.toolName, draft.args, specs, edited);
+      const actionLabel = typeof draft.label === 'string' && draft.label.trim()
+        ? draft.label.trim()
+        : '待确认操作';
       for (const [field, err] of fieldErrors.entries()) {
         map.set(`${draft.toolCallId}:${field}`, err);
+        list.push({
+          toolCallId: draft.toolCallId,
+          actionLabel,
+          field,
+          fieldLabel: FIELD_LABEL_BY_KEY[field] ?? field,
+          message: err,
+        });
       }
     }
-    return map;
+    return { map, list };
   }, [editableFieldsByToolCallId, editedValuesByToolCallId, pendingRun.pendingActions, selectedSet]);
 
+  const validationErrorsByFieldKey = validationErrorEntries.map;
   const hasConflict = Boolean(conflictMessage && conflictMessage.trim().length > 0);
   const controlsDisabled = busy || isExpired;
+  // AI-UX-006：冲突态禁止继续点「确认执行」，引导用户先刷新最新数据。
   const canApprove =
     !busy
     && !isExpired
+    && !hasConflict
     && selectedToolCallIds.length > 0
     && validationErrorsByFieldKey.size === 0;
   const isInlineSummary = presentation === 'inline-summary';
@@ -754,6 +854,25 @@ export const AgentPendingApprovalCard = ({
   const approveButtonLabel = isInlineSummary && totalActions > 1
     ? `确认执行（已选 ${selectedToolCallIds.length}/${totalActions} 项）`
     : '确认执行';
+
+  const createdLocalDate = useMemo(
+    () => formatLocalDateFromIso(pendingRun.createdAt, dayStartHour),
+    [pendingRun.createdAt, dayStartHour],
+  );
+  const todayLocalDate = useMemo(
+    () => logicalToday ?? formatLocalDateFromIso(new Date(nowMs).toISOString(), dayStartHour),
+    [dayStartHour, logicalToday, nowMs],
+  );
+  const showCrossMidnightNotice =
+    pendingRun.status === 'awaiting_approval'
+    && !isExpired
+    && (
+      isCrossMidnight === true
+      || (
+        isCrossMidnight === undefined
+        && Boolean(createdLocalDate && todayLocalDate && createdLocalDate < todayLocalDate)
+      )
+    );
 
   const toggleActionSelection = (toolCallId: string, checked: boolean) => {
     const computeNext = (current: readonly string[]): string[] => {
@@ -768,11 +887,9 @@ export const AgentPendingApprovalCard = ({
       return;
     }
 
-    setUncontrolledSelectedIds((current) => {
-      const next = computeNext(current);
-      onSelectedToolCallIdsChange?.(pendingRun.runId, next);
-      return next;
-    });
+    const next = computeNext(uncontrolledSelectedIds);
+    setUncontrolledSelectedIds(next);
+    onSelectedToolCallIdsChange?.(pendingRun.runId, next);
   };
 
   const updateFieldValue = (toolCallId: string, field: EditableFieldKey, value: string) => {
@@ -791,15 +908,13 @@ export const AgentPendingApprovalCard = ({
       return;
     }
 
-    setUncontrolledEditedValues((current) => {
-      const next = computeNext(current);
-      onEditedValuesChange?.(pendingRun.runId, next);
-      return next;
-    });
+    const next = computeNext(uncontrolledEditedValues);
+    setUncontrolledEditedValues(next);
+    onEditedValuesChange?.(pendingRun.runId, next);
   };
 
   const handleApproveClick = () => {
-    if (busyRef.current || submittingRef.current || isExpiredRef.current) {
+    if (busyRef.current || submittingRef.current || isExpiredRef.current || hasConflict) {
       return;
     }
 
@@ -944,6 +1059,70 @@ export const AgentPendingApprovalCard = ({
     }
   };
 
+  // 终态：收缩为安静单行凭条（不从对话流凭空消失）。
+  if (isSuperseded) {
+    return (
+      <AICardReceipt
+        state="superseded"
+        testId={`ai-agent-pending-approval-${pendingRun.runId}`}
+        label="你后续发了新消息，这条旧建议已自动作废"
+        badgeLabel="已失效"
+        badgeColor="grey"
+      />
+    );
+  }
+  if (isRejected) {
+    return (
+      <AICardReceipt
+        state="cancelled"
+        testId={`ai-agent-pending-approval-${pendingRun.runId}`}
+        label={`已取消 ${totalActions} 项待确认操作`}
+        badgeLabel="已取消"
+        badgeColor="grey"
+      />
+    );
+  }
+  if (isResumed) {
+    return (
+      <AICardReceipt
+        state="succeeded"
+        testId={`ai-agent-pending-approval-${pendingRun.runId}`}
+        label={`已确认执行 ${totalActions} 项操作`}
+        badgeLabel="已完成"
+        badgeColor="green"
+      />
+    );
+  }
+  if (isExpired) {
+    return (
+      <AICardReceipt
+        state="expired"
+        testId={`ai-agent-pending-approval-${pendingRun.runId}`}
+        label={(
+          <span role="alert" data-testid={`ai-agent-expired-${pendingRun.runId}`}>
+            该确认操作已过期，请重新发起
+          </span>
+        )}
+        badgeLabel="已过期"
+        badgeColor="grey"
+        actions={
+          <DSButton
+            size="sm"
+            intent="solid"
+            mode="secondary"
+            icon="close"
+            disabled={busy}
+            onClick={handleRejectClick}
+          >
+            移除
+          </DSButton>
+        }
+      />
+    );
+  }
+
+  const cardState: AICardState = hasConflict ? 'conflict' : busy ? 'running' : 'pending';
+
   const renderExportPreview = (draft: AgentPendingActionDraft) => {
     const preview = draft.exportPreview;
     const rawTemplate = typeof draft.args.template === 'string' ? draft.args.template : 'daily';
@@ -975,7 +1154,7 @@ export const AgentPendingApprovalCard = ({
           paddingLeft: 24,
           minWidth: 0,
           fontSize: 12,
-          color: 'var(--lm-paper-text-secondary)',
+          color: 'var(--awb-text-muted, var(--lm-paper-text-secondary))',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -983,7 +1162,7 @@ export const AgentPendingApprovalCard = ({
             {templateLabel}
           </DSTag>
           {rangeLabel ? (
-            <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--lm-paper-text)' }}>
+            <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--awb-text, var(--lm-paper-text))' }}>
               {rangeLabel}
             </span>
           ) : null}
@@ -991,7 +1170,7 @@ export const AgentPendingApprovalCard = ({
         {expectedFileName ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <FigmaIcon name="file-image" size={13} />
-            <span style={{ color: 'var(--lm-paper-text)', fontWeight: 500, overflowWrap: 'anywhere' }}>
+            <span style={{ color: 'var(--awb-text, var(--lm-paper-text))', fontWeight: 500, overflowWrap: 'anywhere' }}>
               {expectedFileName}
             </span>
           </div>
@@ -1006,7 +1185,7 @@ export const AgentPendingApprovalCard = ({
           </div>
         ) : null}
         {reason ? (
-          <div style={{ color: 'var(--lm-paper-text-tertiary)' }}>{reason}</div>
+          <div style={{ color: 'var(--awb-text-faint, var(--lm-paper-text-tertiary))' }}>{reason}</div>
         ) : null}
       </div>
     );
@@ -1023,6 +1202,9 @@ export const AgentPendingApprovalCard = ({
       : '待确认操作';
     const trimmedSummary = typeof draft.summary === 'string' ? draft.summary.trim() : '';
     const showSummary = !isSummaryExportDraft && trimmedSummary.length > 0 && trimmedSummary !== safeLabel;
+    const inlineChangePreview = isInlineSummary && !isSummaryExportDraft
+      ? buildInlineChangePreview(specs, edited)
+      : null;
 
     return (
       <div
@@ -1036,6 +1218,9 @@ export const AgentPendingApprovalCard = ({
           display: 'flex',
           flexDirection: 'column',
           gap: showInlineEditors ? 8 : 4,
+          padding: '8px 10px',
+          borderRadius: 'var(--awb-radius-btn, var(--lm-paper-radius-sm))',
+          background: 'var(--awb-surface-soft, var(--lm-paper-surface-subtle))',
           minWidth: 0,
           opacity: checked ? 1 : 0.58,
         }}
@@ -1061,9 +1246,8 @@ export const AgentPendingApprovalCard = ({
           {isSummaryExportDraft ? renderExportPreview(draft) : null}
           {showSummary ? (
             <p
-              className="aiwb-card__subtitle"
+              className="ai-card-frame__subtitle"
               style={{
-                whiteSpace: 'normal',
                 paddingLeft: 24,
                 minWidth: 0,
                 overflowWrap: 'anywhere',
@@ -1072,11 +1256,26 @@ export const AgentPendingApprovalCard = ({
               {draft.summary}
             </p>
           ) : null}
+          {inlineChangePreview ? (
+            <p
+              className="ai-card-frame__subtitle"
+              data-testid={`ai-agent-diff-preview-${draft.toolCallId}`}
+              style={{
+                paddingLeft: 24,
+                color: 'var(--awb-accent-strong, var(--lm-paper-accent-strong))',
+                minWidth: 0,
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {inlineChangePreview}
+            </p>
+          ) : null}
         </div>
         {showInlineEditors ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 24, minWidth: 0 }}>
             {specs.map((spec) => {
               const inputId = `${instanceId}-${draft.toolCallId}-${spec.field}`;
+              const hintId = `${inputId}-hint`;
               const currentValue = edited?.[spec.field] ?? spec.initialValue;
               const fieldError = validationErrorsByFieldKey.get(`${draft.toolCallId}:${spec.field}`);
               const fieldDisabled = controlsDisabled || spec.readOnly;
@@ -1096,10 +1295,11 @@ export const AgentPendingApprovalCard = ({
                 >
                   <label
                     htmlFor={inputId}
+                    title={spec.readOnly ? LOCKED_DATE_HINT : undefined}
                     style={{
                       fontSize: 12,
                       fontWeight: 500,
-                      color: 'var(--awb-text-muted)',
+                      color: 'var(--awb-text-muted, var(--lm-paper-text-secondary))',
                     }}
                   >
                     {labelText}
@@ -1110,6 +1310,8 @@ export const AgentPendingApprovalCard = ({
                       size="sm"
                       rows={3}
                       disabled={fieldDisabled}
+                      title={spec.readOnly ? LOCKED_DATE_HINT : undefined}
+                      aria-describedby={spec.readOnly ? hintId : undefined}
                       value={currentValue}
                       placeholder={placeholderText}
                       onChange={(event) =>
@@ -1121,6 +1323,8 @@ export const AgentPendingApprovalCard = ({
                       id={inputId}
                       size="sm"
                       disabled={fieldDisabled}
+                      title={spec.readOnly ? LOCKED_DATE_HINT : undefined}
+                      aria-describedby={spec.readOnly ? hintId : undefined}
                       inputMode={spec.control === 'number' ? 'decimal' : undefined}
                       value={currentValue}
                       placeholder={placeholderText}
@@ -1129,11 +1333,23 @@ export const AgentPendingApprovalCard = ({
                       }
                     />
                   )}
+                  {spec.readOnly ? (
+                    <span
+                      id={hintId}
+                      className="ai-card-frame__subtitle"
+                      data-testid={`ai-agent-locked-hint-${draft.toolCallId}-${spec.field}`}
+                    >
+                      {LOCKED_DATE_HINT}
+                    </span>
+                  ) : null}
                   {fieldError ? (
                     <span
                       role="alert"
                       data-testid={`ai-agent-field-error-${draft.toolCallId}-${spec.field}`}
-                      style={{ fontSize: 12, color: 'var(--awb-danger, #dc2626)' }}
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--awb-danger-strong, var(--lm-paper-danger-strong))',
+                      }}
                     >
                       {fieldError}
                     </span>
@@ -1147,118 +1363,152 @@ export const AgentPendingApprovalCard = ({
     );
   };
 
+  const firstValidationError = validationErrorEntries.list[0] ?? null;
+
   return (
-    <section
-      className="aiwb-card aiwb-card--selected"
+    <AICardFrame
+      state={cardState}
       role="group"
       aria-label="待确认执行操作"
-      data-testid={`ai-agent-pending-approval-${pendingRun.runId}`}
+      testId={`ai-agent-pending-approval-${pendingRun.runId}`}
     >
-      <div className="aiwb-card__main">
-        <span className="aiwb-card__icon" aria-hidden="true">
-          <ShieldAlertIcon size={16} strokeWidth={2.1} />
-        </span>
-        <div className="aiwb-card__spacer" style={{ justifyContent: 'space-between', gap: 8 }}>
-          <p className="aiwb-card__title">待确认执行</p>
-          <span
-            className="aiwb-card__badge"
+      <AICardHeader
+        icon={cardState === 'running' ? undefined : cardState === 'conflict' ? 'refresh' : 'warning'}
+        state={cardState}
+        title="待确认执行"
+        extra={
+          <DSTag
+            color={hasConflict ? 'yellow' : 'themed'}
+            size="sm"
             data-testid={`ai-agent-pending-count-${pendingRun.runId}`}
-            style={{ fontVariantNumeric: 'tabular-nums', marginLeft: 0 }}
           >
             {`已选 ${selectedToolCallIds.length}/${pendingRun.pendingActions.length} 项`}
-          </span>
-        </div>
-      </div>
+          </DSTag>
+        }
+        hideBadge={!hasConflict && cardState !== 'running'}
+      />
 
-      <div className="aiwb-card__body">
-        {isExpired ? (
-          <div
-            className="aiwb-candidate-alert aiwb-candidate-alert--error"
-            role="alert"
-            data-testid={`ai-agent-expired-${pendingRun.runId}`}
+      <AICardBody>
+        {showCrossMidnightNotice ? (
+          <AICardNotice
+            tone="info"
+            role="note"
+            icon="clock-circle"
+            testId={`ai-agent-cross-midnight-${pendingRun.runId}`}
           >
-            <div className="aiwb-candidate-alert__text">该确认操作已过期，请重新发起</div>
-          </div>
+            {createdLocalDate
+              ? `此操作生成于 ${createdLocalDate}（已跨天），请核对日期后再执行`
+              : '此操作生成于昨天，请核对日期后再执行'}
+          </AICardNotice>
         ) : null}
 
         {hasConflict ? (
-          <div
-            className="aiwb-candidate-alert aiwb-candidate-alert--error"
+          <AICardNotice
+            tone="warn"
             role="alert"
-            data-testid={`ai-agent-conflict-${pendingRun.runId}`}
-          >
-            <div className="aiwb-candidate-alert__text">{conflictMessage}</div>
-            {onRefreshOnConflict ? (
-              <div className="aiwb-candidate-alert__action">
-                <button
-                  type="button"
-                  className="aiwb-btn aiwb-btn--outline"
+            testId={`ai-agent-conflict-${pendingRun.runId}`}
+            actions={
+              onRefreshOnConflict ? (
+                <DSButton
+                  size="sm"
+                  intent="themed"
+                  mode="primary"
+                  icon="refresh"
                   disabled={busy || isExpired}
-                  style={{ border: '1px solid var(--awb-accent-line)' }}
+                  data-testid={`ai-agent-pending-approval-${pendingRun.runId}-refresh`}
                   onClick={handleRefreshClick}
                 >
-                  <RefreshIcon size={13} strokeWidth={2.1} />
-                  <span>刷新最新数据</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+                  刷新最新数据
+                </DSButton>
+              ) : null
+            }
+          >
+            {conflictMessage}
+          </AICardNotice>
         ) : null}
 
-        <div className="aiwb-card-stack">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
           {pendingRun.pendingActions.map(renderDraftRow)}
         </div>
 
-        {isInlineSummary && validationErrorsByFieldKey.size > 0 ? (
-          <div
-            className="aiwb-candidate-alert aiwb-candidate-alert--error"
+        {isInlineSummary && firstValidationError ? (
+          <AICardNotice
+            tone="danger"
             role="alert"
-            data-testid={`ai-agent-inline-validation-alert-${pendingRun.runId}`}
+            testId={`ai-agent-inline-validation-alert-${pendingRun.runId}`}
+            actions={
+              onOpenInInspector ? (
+                <DSButton
+                  size="sm"
+                  intent="danger"
+                  mode="outlined"
+                  icon="edit"
+                  onClick={() =>
+                    onOpenInInspector({
+                      toolCallId: firstValidationError.toolCallId,
+                      field: firstValidationError.field,
+                    })
+                  }
+                >
+                  定位到该字段
+                </DSButton>
+              ) : null
+            }
           >
-            <div className="aiwb-candidate-alert__text">
-              工作台中有未修正的参数错误，请点击「在工作台细调」修改
+            <div>工作台中有未修正的参数错误，请点击「在工作台细调」修改</div>
+            <div style={{ marginTop: 2, opacity: 0.92 }}>
+              {`「${firstValidationError.actionLabel}」${firstValidationError.fieldLabel}：${firstValidationError.message}`}
+              {validationErrorEntries.list.length > 1
+                ? `（另有 ${validationErrorEntries.list.length - 1} 处错误）`
+                : ''}
             </div>
-          </div>
+          </AICardNotice>
         ) : null}
+      </AICardBody>
 
-        <div
-          className="aiwb-card__actions aiwb-card__actions--footer"
-          style={{ flexWrap: 'wrap', gap: 8 }}
-        >
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--primary"
+      <AICardFooter
+        primary={
+          <DSButton
+            size="sm"
+            intent="themed"
+            mode="primary"
+            icon={busy ? undefined : 'check'}
+            loading={busy}
             disabled={!canApprove}
+            title={hasConflict ? '数据已更新，请先刷新最新数据后再执行' : undefined}
             onClick={handleApproveClick}
           >
-            {busy ? <LoaderIcon size={14} /> : <CheckIcon size={14} strokeWidth={2.2} />}
-            <span>{approveButtonLabel}</span>
-          </button>
-          {isInlineSummary && onOpenInInspector ? (
-            <button
-              type="button"
-              className="aiwb-btn aiwb-btn--outline"
+            {approveButtonLabel}
+          </DSButton>
+        }
+        secondary={
+          isInlineSummary && onOpenInInspector ? (
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="outlined"
+              icon="edit"
               data-testid={`ai-agent-open-inspector-${pendingRun.runId}`}
-              disabled={controlsDisabled}
-              style={{ border: '1px solid var(--awb-accent-line)' }}
-              onClick={onOpenInInspector}
+              disabled={isExpired}
+              onClick={() => onOpenInInspector()}
             >
-              <PenLineIcon size={14} strokeWidth={2.1} />
-              <span>在工作台细调</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--soft"
+              在工作台细调
+            </DSButton>
+          ) : null
+        }
+        trailing={
+          <DSButton
+            size="sm"
+            intent="solid"
+            mode="secondary"
+            icon="close"
             disabled={busy}
-            style={{ border: '1px solid var(--awb-border-strong)' }}
             onClick={handleRejectClick}
           >
-            <CloseIcon size={14} strokeWidth={2.2} />
-            <span>{isExpired ? '移除' : '取消操作'}</span>
-          </button>
-        </div>
-      </div>
-    </section>
+            取消操作
+          </DSButton>
+        }
+      />
+    </AICardFrame>
   );
 };

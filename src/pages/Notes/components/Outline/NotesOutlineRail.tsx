@@ -73,6 +73,7 @@ const NotesOutlineRail: React.FC<NotesOutlineRailProps> = ({
 
   return (
     <aside
+      id="notes-right-rail"
       className="wb-right-rail notes-right-rail scroll-hint-y"
       data-testid="notes-outline-rail"
       aria-label="文档大纲"

@@ -1039,4 +1039,58 @@ describe('xmlReactFallback', () => {
     expect(visible).not.toContain('</invoke>');
     expect(visible).not.toContain('```');
   });
+
+  it('STR-03 & STR-06: forwards <think> and orphan </think> monologues to onThinkDelta and caps unclosed inline backticks at 120 chars', () => {
+    // 1) Paired <think>...</think> across arbitrary chunk sizes forwards thinking content cleanly
+    const paired = '前文<think>先核对课表<think>嵌套细节</think>再排时间</think>正式回答。';
+    for (const step of [1, 2, 5]) {
+      let visible = '';
+      let thought = '';
+      const filter = createXmlToolTagStreamFilter(
+        (chunk) => { visible += chunk; },
+        { onThinkDelta: (chunk) => { thought += chunk; } },
+      );
+      for (let i = 0; i < paired.length; i += step) {
+        filter.push(paired.slice(i, i + step));
+      }
+      filter.flush();
+      expect(visible, `step=${step}`).toBe('前文正式回答。');
+      expect(thought, `step=${step}`).toBe('先核对课表嵌套细节再排时间');
+    }
+
+    // 2) Single-chunk and mixed-chunk orphan </think> forward dropped prefix to thinking channel
+    let orphanVisible = '';
+    let orphanThought = '';
+    let orphanCalls = 0;
+    const orphanFilter = createXmlToolTagStreamFilter(
+      (chunk) => { orphanVisible += chunk; },
+      {
+        onOrphanThinkClose: () => {
+          orphanCalls += 1;
+          orphanThought += orphanVisible;
+          orphanVisible = '';
+        },
+        onThinkDelta: (chunk) => { orphanThought += chunk; },
+      },
+    );
+    orphanFilter.push('内部独白</think>真正回答。');
+    orphanFilter.flush();
+    expect(orphanCalls).toBe(1);
+    expect(orphanVisible).toBe('真正回答。');
+    expect(orphanThought).toBe('内部独白');
+
+    // 3) Unclosed backtick stops suppressing internal tags after 120 chars even in one chunk
+    const unclosedTick = `看这个 \` ${'a'.repeat(130)}<think>不应露出的思考</think>结尾`;
+    let tickVisible = '';
+    let tickThought = '';
+    const tickFilter = createXmlToolTagStreamFilter(
+      (chunk) => { tickVisible += chunk; },
+      { onThinkDelta: (chunk) => { tickThought += chunk; } },
+    );
+    tickFilter.push(unclosedTick);
+    tickFilter.flush();
+    expect(tickVisible).not.toContain('不应露出的思考');
+    expect(tickVisible).toContain('结尾');
+    expect(tickThought).toBe('不应露出的思考');
+  });
 });

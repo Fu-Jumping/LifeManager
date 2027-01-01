@@ -238,37 +238,45 @@ describe('Batch 3E Design System & Overlays Regressions (AUD-245, AUD-275, AUD-2
     });
   });
 
-  describe('AUD-287: CustomLoading CSS spin & PageLoadingState decorative image', () => {
-    it('renders CustomLoading with CSS class animation and supports decorative mode', () => {
+  describe('AUD-287: CustomLoading Qingzhu bouncy logo & PageLoadingState decorative icon', () => {
+    it('renders CustomLoading with Qingzhu bouncy logo and supports decorative mode', () => {
       const { rerender } = render(<CustomLoading size={40} />);
-      const defaultImg = screen.getByAltText('加载中');
-      expect(defaultImg).toHaveClass('lm-custom-loading__img');
-      expect(defaultImg).not.toHaveAttribute('aria-hidden');
-      expect(defaultImg.style.animation).toBe('');
+      const defaultLogo = screen.getByRole('img', { name: '加载中' });
+      expect(defaultLogo).toHaveClass('lm-custom-loading__logo', 'lm-qingzhu-logo--loading');
+      expect(defaultLogo).not.toHaveAttribute('aria-hidden');
+      expect(defaultLogo.querySelectorAll('.lm-qingzhu-logo__pillar')).toHaveLength(3);
+      expect(defaultLogo.querySelector('.lm-qingzhu-logo__leaf')).not.toBeNull();
 
       rerender(<CustomLoading size={40} decorative />);
-      const decorativeImg = document.querySelector('img.lm-custom-loading__img') as HTMLImageElement | null;
-      expect(decorativeImg).not.toBeNull();
-      expect(decorativeImg).toHaveAttribute('alt', '');
-      expect(decorativeImg).toHaveAttribute('aria-hidden', 'true');
+      const decorativeLogo = document.querySelector('.lm-custom-loading__logo') as HTMLElement | null;
+      expect(decorativeLogo).not.toBeNull();
+      expect(decorativeLogo).toHaveAttribute('aria-hidden', 'true');
+      expect(decorativeLogo).not.toHaveAttribute('role');
     });
 
     it('renders PageLoadingState with decorative CustomLoading inside role=status', () => {
       render(<PageLoadingState size={48} />);
       const status = screen.getByRole('status', { name: '页面加载中' });
-      const img = status.querySelector('img');
-      expect(img).not.toBeNull();
-      expect(img).toHaveClass('lm-custom-loading__img');
-      expect(img).toHaveAttribute('alt', '');
-      expect(img).toHaveAttribute('aria-hidden', 'true');
-      expect(screen.queryByAltText('加载中')).not.toBeInTheDocument();
+      const logo = status.querySelector('.lm-custom-loading__logo');
+      expect(logo).not.toBeNull();
+      expect(logo).toHaveClass('lm-qingzhu-logo--loading', 'lm-qingzhu-logo--with-shadow');
+      expect(logo).toHaveAttribute('aria-hidden', 'true');
+      expect(screen.queryByRole('img', { name: '加载中' })).not.toBeInTheDocument();
     });
 
-    it('defines prefers-reduced-motion fallback in CustomLoading.css', () => {
-      const css = fs.readFileSync(path.join(repoRoot, 'src/components/CustomLoading.css'), 'utf8');
-      expect(css).toContain('.lm-custom-loading__img');
-      expect(css).toContain('@keyframes lm-custom-loading-spin');
-      expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+    it('defines prefers-reduced-motion fallback in CustomLoading and QingzhuLogoMotion CSS', () => {
+      const loadingCss = fs.readFileSync(path.join(repoRoot, 'src/components/CustomLoading.css'), 'utf8');
+      const logoCss = fs.readFileSync(
+        path.join(repoRoot, 'src/components/motion/QingzhuLogoMotion.css'),
+        'utf8',
+      );
+      expect(loadingCss).toContain('.lm-custom-loading__logo');
+      expect(loadingCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+      expect(logoCss).toContain('@keyframes lm-qingzhu-pillar-bounce-1');
+      expect(logoCss).toContain('@keyframes lm-qingzhu-pillar-bounce-2');
+      expect(logoCss).toContain('@keyframes lm-qingzhu-pillar-bounce-3');
+      expect(logoCss).toContain('@keyframes lm-qingzhu-leaf-sway');
+      expect(logoCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
     });
   });
 

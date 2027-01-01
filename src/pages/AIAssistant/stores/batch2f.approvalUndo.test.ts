@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIActionExecution } from '../../../types/ai';
 import type { AgentPendingRunSummary, AgentRunResult } from '../../../types/aiAgent';
+import type { ExternalAgentLeaseMode } from '../../../shared/externalAgentTypes';
 import type { AIChatSessionStore } from './useAIChatSessionStore';
 
 const mocks = vi.hoisted(() => ({
@@ -737,7 +738,9 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     await act(async () => {
       await statusHook.result.current.handleRefreshAgentConflict('run-term-1');
     });
-    expect(statusHook.result.current.pendingRuns[0]?.expiresAt).toBe('1970-01-01T00:00:00.000Z');
+    // STR-22: 移除 1970-01-01 假过期 hack，改为真实 status: 'expired'。
+    expect(statusHook.result.current.pendingRuns[0]?.status).toBe('expired');
+    expect(statusHook.result.current.pendingRuns[0]?.expiresAt).toBe('2099-01-01T00:00:00.000Z');
 
     mocks.rejectAgentRun.mockResolvedValueOnce({
       ok: false,
@@ -1020,5 +1023,226 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
       true,
     );
     expect(onWriteFeedback).not.toHaveBeenCalled();
+  });
+
+  it('caches approval drafts per session, smartly merges conflict refreshes, marks superseded, detects cross-midnight/lease, and serializes cross-turn undo (STR-21/22/23/28)', async () => {
+    const { resetSessionApprovalDraftCacheForTests } = await import('./useAIChatSessionStore');
+    const { READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE } = await import('./useAgentApprovalAndUndo');
+    resetSessionApprovalDraftCacheForTests();
+    mocks.listPendingAgentRuns.mockResolvedValue([]);
+    mocks.undoAgentActionViaBridge.mockResolvedValue({ ok: true, message: '已撤销' });
+
+    const runA: AgentPendingRunSummary = {
+      runId: 'run-draft-a',
+      sessionId: 'session-draft-a',
+      assistantMessageId: 'msg-draft-a',
+      status: 'awaiting_approval',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      createdAt: '2020-01-01T08:00:00.000Z',
+      updatedAt: '2020-01-01T08:00:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-1',
+          toolName: 'task.update',
+          riskTier: 'tier_b',
+          label: '更新任务',
+          summary: '更新标题与备注',
+          args: { title: '原标题', note: '原备注' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-d1',
+        },
+      ],
+    };
+
+    const onWriteFeedback = vi.fn();
+    const hook = renderHook(
+      ({ sessionId }: { sessionId: string }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-str-batch',
+          activeSessionId: sessionId,
+          incognito: false,
+          isSurfaceActive: true,
+          dayStartHour: 0,
+          findExecutionById: () => undefined,
+          onExecutionUndone: vi.fn(),
+          onWriteFeedback,
+        }),
+      { initialProps: { sessionId: 'session-draft-a' } },
+    );
+
+    act(() => {
+      hook.result.current.setPendingRuns([runA]);
+      hook.result.current.handlePendingApprovalEditsChange('run-draft-a', {
+        'tc-1': { title: '用户改后的标题', note: '用户改后的备注' },
+      });
+    });
+
+    // STR-28: 跨午夜旧审批卡标注
+    expect(hook.result.current.crossMidnightRunIds.has('run-draft-a')).toBe(true);
+
+    // STR-22: 切去 session-b 重置瞬态再切回 session-a，草稿仍保留
+    act(() => {
+      hook.result.current.resetTransientState();
+    });
+    hook.rerender({ sessionId: 'session-draft-b' });
+    hook.rerender({ sessionId: 'session-draft-a' });
+    act(() => {
+      hook.result.current.setPendingRuns([runA]);
+    });
+    expect(hook.result.current.pendingApprovalDraftsByRunId['run-draft-a']?.editedValuesByToolCallId['tc-1']).toEqual({
+      title: '用户改后的标题',
+      note: '用户改后的备注',
+    });
+
+    // STR-22: 冲突刷新时仅保留服务端未变字段(note)，丢弃服务端已变字段(title)并显式提醒
+    mocks.refreshPendingAgentRun.mockResolvedValueOnce({
+      ok: true,
+      runId: 'run-draft-a',
+      status: 'refreshed',
+      message: 'ok',
+      pendingRun: {
+        ...runA,
+        pendingActions: [
+          {
+            ...runA.pendingActions[0]!,
+            args: { title: '服务端新标题', note: '原备注' },
+          },
+        ],
+      },
+    });
+    await act(async () => {
+      await hook.result.current.handleRefreshAgentConflict('run-draft-a');
+    });
+    expect(hook.result.current.pendingApprovalDraftsByRunId['run-draft-a']?.editedValuesByToolCallId['tc-1']).toEqual({
+      note: '用户改后的备注',
+    });
+    expect(hook.result.current.refreshedConflictFieldsByRunId['run-draft-a']).toContain('标题');
+    expect(onWriteFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'error',
+        text: expect.stringContaining('标题'),
+      }),
+    );
+
+    // STR-21: markRunsSuperseded 将旧审批卡标为 superseded 且不删卡
+    act(() => {
+      hook.result.current.markRunsSuperseded('session-draft-a');
+    });
+    expect(hook.result.current.pendingRuns[0]?.status).toBe('superseded');
+
+    // STR-23: 若存在更晚一轮对同一记录的未撤销修改，撤销较早一轮会提示先撤较晚一轮
+    const olderExec = makeExecution('exec-old', '2026-12-28T09:00:00.000Z', '更新任务「高数」');
+    const newerExec = makeExecution('exec-new', '2026-12-28T10:00:00.000Z', '更新任务「高数」');
+    const orderFeedback = vi.fn();
+    mocks.undoAgentActionViaBridge.mockClear();
+    const orderHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-order',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [olderExec, newerExec],
+        findExecutionById: (id) => (id === olderExec.id ? olderExec : id === newerExec.id ? newerExec : undefined),
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback: orderFeedback,
+      }),
+    );
+    let outcome = '';
+    await act(async () => {
+      outcome = await orderHook.result.current.handleUndoExecution(olderExec.id);
+    });
+    expect(outcome).toBe('skipped');
+    expect(mocks.undoAgentActionViaBridge).not.toHaveBeenCalled();
+    expect(orderFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'error',
+        text: expect.stringContaining('请先撤销较晚一轮'),
+      }),
+    );
+
+    // STR-28: 外部写锁生效时暴露 readOnlyLeaseMessage 并阻止撤销
+    const prevApi = window.electronAPI;
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      ...prevApi,
+      externalAgentGetLeaseState: vi.fn(async () => ({
+        mode: 'active_write_lease' as ExternalAgentLeaseMode,
+        leaseId: 'lease-1',
+        batchId: null,
+        clientId: 'codex',
+        readCountActive: 0,
+        deferredFocusCount: 0,
+      })),
+    };
+    const leaseFeedback = vi.fn();
+    const leaseHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-lease',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [newerExec],
+        findExecutionById: (id) => (id === newerExec.id ? newerExec : undefined),
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback: leaseFeedback,
+      }),
+    );
+    await waitFor(() => {
+      expect(leaseHook.result.current.externalWriteLeaseActive).toBe(true);
+    });
+    expect(leaseHook.result.current.readOnlyLeaseMessage).toBe(READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE);
+    await act(async () => {
+      await leaseHook.result.current.handleUndoExecution(newerExec.id);
+    });
+    expect(leaseFeedback).toHaveBeenCalledWith({
+      type: 'error',
+      text: READ_ONLY_EXTERNAL_WRITE_LEASE_MESSAGE,
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = prevApi;
+    resetSessionApprovalDraftCacheForTests();
+  });
+
+  it('preserves versionConflictRunIds when handleRefreshAgentConflict fails or throws (AI-UX-006)', async () => {
+    const run = makePendingRun('run-conflict-keep');
+    mocks.listPendingAgentRuns.mockResolvedValue([run]);
+    mocks.refreshPendingAgentRun
+      .mockResolvedValueOnce({ ok: false, status: 'storage_error', message: '网络暂不可用' })
+      .mockRejectedValueOnce(new Error('刷新通道异常'));
+
+    const feedback = vi.fn();
+    const { result } = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-conflict-keep',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [],
+        findExecutionById: () => undefined,
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback: feedback,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.pendingRuns).toHaveLength(1);
+    });
+
+    act(() => {
+      result.current.setRunConflict(run.runId, '记录已被修改，请先刷新最新状态', {
+        isVersionConflict: true,
+      });
+    });
+    expect(result.current.versionConflictRunIds.has(run.runId)).toBe(true);
+
+    await act(async () => {
+      await result.current.handleRefreshAgentConflict(run.runId);
+    });
+    expect(result.current.versionConflictRunIds.has(run.runId)).toBe(true);
+    expect(result.current.conflictByRunId[run.runId]).toContain('网络暂不可用');
+
+    await act(async () => {
+      await result.current.handleRefreshAgentConflict(run.runId);
+    });
+    expect(result.current.versionConflictRunIds.has(run.runId)).toBe(true);
+    expect(result.current.conflictByRunId[run.runId]).toContain('刷新通道异常');
   });
 });

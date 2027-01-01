@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import HomeGoalsCard from '../HomeGoalsCard';
 import HomeHabitsCard from '../HomeHabitsCard';
 import HomeHero from '../HomeHero';
+import HomeJournalCard from '../HomeJournalCard';
 import HomeSummaryScene from '../HomeSummaryScene';
 import {
   HOME_CARD_COLUMN_GROUPS_THREE,
@@ -351,5 +352,80 @@ describe('HomeSummaryScene layout', () => {
     expect(sceneCss).toContain('@container home-summary (inline-size < 720px)');
     expect(sceneCss).toContain('@container home-summary (inline-size < 620px)');
     expect(sceneCss).toContain('@container home-column (inline-size < 280px)');
+  });
+
+  it('SH-012: resets stage and column scroll positions when activeDate changes', () => {
+    const { rerender } = render(
+      <HomeSummaryScene
+        activeDate="2027-01-01"
+        hero={<div data-testid="mock-hero" />}
+        cards={{
+          journal: <div data-testid="mock-journal" />,
+          goals: <div data-testid="mock-goals" />,
+          focus: <div data-testid="mock-focus" />,
+        }}
+      />,
+    );
+
+    const scene = screen.getByTestId('home-summary-page');
+    const stage = screen.getByTestId('home-summary-stage');
+    const cols = Array.from(scene.querySelectorAll<HTMLElement>('.lm-home-column'));
+    expect(cols.length).toBeGreaterThan(0);
+
+    scene.scrollTop = 40;
+    stage.scrollTop = 60;
+    cols.forEach((col, i) => {
+      col.scrollTop = 80 + i * 20;
+    });
+
+    rerender(
+      <HomeSummaryScene
+        activeDate="2026-12-31"
+        hero={<div data-testid="mock-hero" />}
+        cards={{
+          journal: <div data-testid="mock-journal" />,
+          goals: <div data-testid="mock-goals" />,
+          focus: <div data-testid="mock-focus" />,
+        }}
+      />,
+    );
+
+    expect(scene.scrollTop).toBe(0);
+    expect(stage.scrollTop).toBe(0);
+    cols.forEach((col) => {
+      expect(col.scrollTop).toBe(0);
+    });
+  });
+
+  it('keeps home-journal-more accessible in readOnly mode for export while disabling mutating actions', async () => {
+    const onExport = vi.fn();
+    const onClear = vi.fn();
+    const onTemplate = vi.fn();
+    render(
+      <HomeJournalCard
+        view={{ value: '只读日记内容', chars: 6, updatedLabel: '10:00' }}
+        modalOpen={false}
+        readOnly
+        targetDate="2027-01-01"
+        onChange={vi.fn()}
+        onExpand={vi.fn()}
+        onExport={onExport}
+        onClear={onClear}
+        onTemplate={onTemplate}
+      />,
+    );
+
+    const moreBtn = screen.getByTestId('home-journal-more');
+    expect(moreBtn).not.toBeDisabled();
+    fireEvent.click(moreBtn);
+    const exportItem = await screen.findByText('导出图片');
+    const clearItem = screen.getByText('清空内容').closest('[role="menuitem"]');
+    const templateItem = screen.getByText('模板设置').closest('[role="menuitem"]');
+    expect(clearItem).toHaveAttribute('aria-disabled', 'true');
+    expect(templateItem).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(exportItem);
+    expect(onExport).toHaveBeenCalledTimes(1);
+    expect(onClear).not.toHaveBeenCalled();
+    expect(onTemplate).not.toHaveBeenCalled();
   });
 });

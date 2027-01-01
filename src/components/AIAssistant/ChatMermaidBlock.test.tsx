@@ -651,4 +651,83 @@ describe('ChatMermaidBlock', () => {
     expect(styleText).not.toContain('color: purple');
     expect(styleText).not.toMatch(/#m5\s*[+~]/);
   });
+
+  it('AI-UX-003: zooms modal SVG via real width/height dimensions instead of CSS transform scale', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: '<svg id="mermaid-zoom-1" viewBox="0 0 600 120" width="600" height="120" data-testid="zoom-svg"><rect width="600" height="120" /></svg>',
+      bindFunctions: undefined,
+    });
+
+    const { container } = render(<ChatMermaidBlock source={'graph LR\nA-->B-->C-->D'} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="zoom-svg"]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '放大查看图表' }));
+    const dialog = screen.getByRole('dialog');
+    const canvas = dialog.querySelector('.aiwb-mermaid__modal-canvas') as HTMLElement;
+    const modalSvg = canvas.querySelector('svg') as SVGElement;
+
+    expect(canvas.style.transform).toBe('');
+    expect(canvas.getAttribute('data-zoom-percent')).toBe('100');
+
+    const zoomInBtn = screen.getByRole('button', { name: '放大图表' });
+    // 100% -> 125% -> 150% -> 175% -> 200%
+    fireEvent.click(zoomInBtn);
+    fireEvent.click(zoomInBtn);
+    fireEvent.click(zoomInBtn);
+    fireEvent.click(zoomInBtn);
+
+    expect(canvas.getAttribute('data-zoom-percent')).toBe('200');
+    expect(canvas.style.transform).toBe('');
+    expect(modalSvg.style.width).toBe('1200px');
+    expect(modalSvg.style.height).toBe('240px');
+    expect(modalSvg.style.maxWidth).toBe('none');
+
+    fireEvent.click(screen.getByRole('button', { name: '重置缩放' }));
+    expect(canvas.getAttribute('data-zoom-percent')).toBe('100');
+    expect(modalSvg.style.width).toBe('');
+    expect(modalSvg.style.height).toBe('');
+  });
+
+  it('AI-UX-003: reads runtime CSS variables and re-initializes mermaid when data-theme changes', async () => {
+    document.documentElement.setAttribute('data-theme', 'sunrise');
+    document.documentElement.style.setProperty('--lm-paper-accent', '#d98b16');
+    document.documentElement.style.setProperty('--lm-paper-accent-soft', 'rgba(217, 139, 22, 0.13)');
+    document.documentElement.style.setProperty('--lm-paper-accent-line', 'rgba(217, 139, 22, 0.46)');
+
+    try {
+      const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+      });
+
+      expect(mermaidInitialize).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          themeVariables: expect.objectContaining({
+            activeTaskBorderColor: '#d98b16',
+            doneTaskBkgColor: 'rgba(217, 139, 22, 0.13)',
+            clusterBorder: 'rgba(217, 139, 22, 0.46)',
+          }),
+        }),
+      );
+
+      document.documentElement.setAttribute('data-theme', 'sky');
+      document.documentElement.style.setProperty('--lm-paper-accent', '#1e6fb8');
+      await waitFor(() => {
+        expect(mermaidInitialize).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            themeVariables: expect.objectContaining({
+              activeTaskBorderColor: '#1e6fb8',
+            }),
+          }),
+        );
+      });
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.style.removeProperty('--lm-paper-accent');
+      document.documentElement.style.removeProperty('--lm-paper-accent-soft');
+      document.documentElement.style.removeProperty('--lm-paper-accent-line');
+    }
+  });
 });

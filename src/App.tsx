@@ -77,6 +77,10 @@ import {
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatLogicalDate } from './utils/logicalDate';
+import {
+  resolvePageTransitionDirection,
+  type PageTransitionDirection,
+} from './utils/pageTransitionDirection';
 import { clampAudioVolume } from './utils/audioVolume';
 import type { SidebarDragResult, SidebarMenuNavItem } from './components/sidebarMenuTypes';
 import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
@@ -727,7 +731,27 @@ const AppInner: React.FC = () => {
         && !safeSessionStorageGetItem('splashShown');
   });
 
-  const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
+  const [pageTransition, setPageTransition] = useState<{
+    key: string;
+    direction: PageTransitionDirection;
+  }>(() => ({
+    key: resolveInitialPageKey(visualPage),
+    direction: 'neutral',
+  }));
+  const currentKey = pageTransition.key;
+  const pageTransitionDirection = pageTransition.direction;
+  const menuOrderKeysRef = useRef<string[]>(sidebarItems.map((item) => item.key));
+  const setCurrentKey = useCallback((nextKey: string) => {
+    setPageTransition((prev) => {
+      if (prev.key === nextKey) {
+        return prev;
+      }
+      return {
+        key: nextKey,
+        direction: resolvePageTransitionDirection(prev.key, nextKey, menuOrderKeysRef.current),
+      };
+    });
+  }, []);
   const [aiDrawerEntry, setAiDrawerEntry] = useState<AIAssistantEntryContext | null>(null);
   const [aiWorkbenchEntry, setAiWorkbenchEntry] = useState<AIAssistantEntryContext | null>(null);
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
@@ -801,6 +825,7 @@ const AppInner: React.FC = () => {
     }
     return sidebarItems;
   });
+  menuOrderKeysRef.current = menuItems.map((item) => item.key);
 
   const [isFocusFullscreen, setIsFocusFullscreen] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(() => (
@@ -1660,7 +1685,7 @@ const AppInner: React.FC = () => {
       cancelled = true;
       cleanups.forEach((cleanup) => cleanup());
     };
-  }, [messageApi]);
+  }, [messageApi, setCurrentKey]);
 
   useEffect(() => {
     if (currentKey !== '3' && isFocusFullscreen) {
@@ -2908,6 +2933,7 @@ const AppInner: React.FC = () => {
                   className="lm-page-transition-layer"
                   data-testid="lm-page-transition-layer"
                   data-page-key={currentKey}
+                  data-transition-direction={pageTransitionDirection}
                 >
                   <PageErrorBoundary
                     resetKey={currentKey}
@@ -3062,7 +3088,9 @@ const AppInner: React.FC = () => {
                           onClick={() => void handleToggleQuickColorMode()}
                           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                         >
-                          {isDarkMode ? <FigmaIcon name="sun" size={18} /> : <FigmaIcon name="moon" size={18} />}
+                          <span key={isDarkMode ? 'sun' : 'moon'} className="lm-color-mode-icon-swap" aria-hidden="true">
+                            {isDarkMode ? <FigmaIcon name="sun" size={18} /> : <FigmaIcon name="moon" size={18} />}
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -3399,14 +3427,15 @@ const AppInner: React.FC = () => {
           className="lm-global-ai-float"
           data-testid="global-ai-float-button"
           aria-label="打开 AI 助手"
-          icon={<FigmaIcon name="assistant" size={18} />}
+          icon={<FigmaIcon name="assistant" size={16} />}
           tooltip="打开 AI 助手"
           onClick={handleOpenGlobalAIDrawer}
-          style={{ right: 32, bottom: 32, zIndex: 940 }}
+          style={{ right: 14, bottom: 14, zIndex: 955, width: 36, height: 36 }}
         />
       ) : null}
       <Drawer
-        title={aiDrawerSourceUi.sourceLabel || 'AI 助手'}
+        title={null}
+        aria-label={aiDrawerSourceUi.sourceLabel || 'AI 助手'}
         placement="right"
         size={AI_DRAWER_WIDTH}
         open={isAIDrawerOpen}
@@ -3414,60 +3443,18 @@ const AppInner: React.FC = () => {
         closable={false}
         destroyOnHidden
         rootClassName={paperModalCompatClassNames.drawer}
-        extra={(
-          <DSGhostButton
-            size="sm"
-            iconOnly
-            data-testid="ai-drawer-close-button"
-            aria-label="关闭 AI 助手"
-            title="关闭 AI 助手"
-            icon="close"
-            onClick={handleCloseAIDrawer}
-          />
-        )}
         styles={{
           header: {
-            padding: '10px 16px',
-            minHeight: 48,
+            display: 'none',
           },
           body: {
             padding: 0,
             display: 'flex',
             flexDirection: 'column',
+            position: 'relative',
           },
         }}
       >
-        {isCompactAIDrawer ? (
-          <div
-            data-testid="ai-drawer-compact-hint"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-              padding: '8px 12px',
-              borderBottom: '1px solid var(--lm-paper-line)',
-              background: 'var(--lm-paper-surface-subtle)',
-              fontSize: 12,
-              color: 'var(--lm-paper-text-secondary)',
-            }}
-          >
-            <span>当前窗口较窄，可切换全幅工作台获得更大对话空间。</span>
-            <DSButton
-              size="sm"
-              intent="themed"
-              mode="outlined"
-              icon="external-link"
-              onClick={() => {
-                closeAIDrawer({ restoreFocus: false });
-                handleNavigate('11');
-              }}
-            >
-              前往 AI 工作台
-            </DSButton>
-          </div>
-        ) : null}
         <SectionErrorBoundary
           resetKeys={[isAIDrawerOpen, aiDrawerEntry?.requestId]}
           onReset={resetLazyRetries}
@@ -3483,6 +3470,12 @@ const AppInner: React.FC = () => {
               surfaceMode="drawer"
               isSurfaceActive={isAIDrawerOpen}
               entryContext={aiDrawerEntry}
+              drawerSourceLabel={aiDrawerSourceUi.sourceLabel || 'AI 助手'}
+              isCompactDrawer={isCompactAIDrawer}
+              onOpenFullWorkbench={() => {
+                closeAIDrawer({ restoreFocus: false });
+                handleNavigate('11');
+              }}
               onOpenSettings={handleOpenAIDrawerSettings}
               onOpenAISettings={(presetId) => {
                 closeAIDrawer({ restoreFocus: false });
@@ -3500,6 +3493,16 @@ const AppInner: React.FC = () => {
             />
           </Suspense>
         </SectionErrorBoundary>
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          data-testid="ai-drawer-close-button"
+          aria-label="关闭 AI 助手"
+          title="关闭 AI 助手"
+          icon="close"
+          onClick={handleCloseAIDrawer}
+          style={{ position: 'absolute', top: 5, right: 10, zIndex: 28, width: 32, height: 32 }}
+        />
       </Drawer>
       <FocusLockUnlockModal
         open={isFocusUnlockModalOpen}

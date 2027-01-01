@@ -14,7 +14,7 @@ description: "结合课表精力排期调期、长期项目里程碑、专注陪
 
 ## 1. 精力感知排期与调期
 - 排期或改期前**必须先调 `planning.get_energy_budget`** 读课表、调停课、估时与近 3 日睡眠精力，再查 `records.query` / `context.get_daily_snapshot`，绝不盲排。
-- 高认知任务放无课高产档，精力偏低主动减负；范围明确或目标唯一时直调 `tasks.batch_reschedule` / `task.softDelete` 发确认卡，重名有歧义先列候选。
+- 高认知任务放无课高产档，精力偏低主动减负；范围明确或目标唯一时直调 `tasks.batch_reschedule` / `task.softDelete` 发确认卡，重名多候选或需从 2–4 个方案择一时调 `ui.ask_clarification` 弹卡。
 
 ## 2. 长期项目与习惯卡点
 - 先查倒计时、进度记录与近 7–14 天打卡；留 15%–20% 缓冲倒推 2–4 个周里程碑。

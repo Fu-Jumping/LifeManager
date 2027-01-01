@@ -62,6 +62,7 @@ import {
   rejectPendingAgentRun,
   resumeAgentLoop,
   runAgentLoop,
+  supersedePendingRunsForSession,
 } from './agent/agentLoop';
 import { normalizeInputHistory } from './agent/runPreflight';
 import { analyzeTier0Perception } from './agent/tier0Perception';
@@ -92,8 +93,10 @@ import {
   serializeRunSkillState,
 } from './skills/skillLoader';
 import type { RunSkillState } from './skills/skillTypes';
+import { registerAIRun, type AIRunRegistration } from './runCancellation';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
 import { executeAgentUndoToken, type ExportArtifactRegistryLike } from './tools/agentUndo';
+import { createClarificationTools } from './tools/clarificationTools';
 import { createFocusControlTools } from './tools/focusControlTools';
 import { computeIdempotencyKey } from './tools/hitlGate';
 import { createMemoryTools } from './tools/memoryTools';
@@ -237,6 +240,7 @@ interface ActiveRunState {
   explicitWrite: boolean;
   skillState: RunSkillState;
   extraToolDomains: Set<ExtraToolDomainId>;
+  cancelReg?: AIRunRegistration;
 }
 
 interface SqliteReposBundle {
@@ -379,7 +383,7 @@ const createEphemeralPendingRunRepository = (
         return { ok: false, transitioned: false, reason: 'status_mismatch', run: { ...hit } };
       }
       const next: AgentPendingRun = { ...hit, status: nextStatus, updatedAt: normalizeUtcIso(updatedAt) };
-      if (nextStatus === 'rejected') {
+      if (nextStatus === 'rejected' || nextStatus === 'superseded') {
         store.set(runId, {
           ...next,
           stateJson: '{}',
@@ -391,6 +395,26 @@ const createEphemeralPendingRunRepository = (
         prune();
       }
       return { ok: true, transitioned: true, run: { ...next } };
+    },
+    supersedePendingRunsForSession: (sessionId, updatedAt = now()) => {
+      const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+      if (!trimmedSessionId) return 0;
+      const normalizedUpdatedAt = normalizeUtcIso(updatedAt);
+      let count = 0;
+      for (const [id, item] of Array.from(store.entries())) {
+        if (item.sessionId === trimmedSessionId && item.status === 'awaiting_approval') {
+          store.set(id, {
+            ...item,
+            status: 'superseded',
+            stateJson: '{}',
+            expectedVersions: [],
+            updatedAt: normalizedUpdatedAt,
+          });
+          count += 1;
+        }
+      }
+      if (count > 0) prune();
+      return count;
     },
     expireStaleRuns: (nowIso = now()) => {
       const expired = expireStaleRuns(nowIso);
@@ -977,6 +1001,7 @@ export const createAIAgentService = (
         ...wrappedSignatureTools,
         ...skillTools,
         ...toolDiscoveryTools,
+        ...createClarificationTools(),
         ...wrappedWriteTools,
         ...wrappedMemoryTools,
       ]);
@@ -1095,6 +1120,18 @@ export const createAIAgentService = (
     getDynamicMinMaxSteps: resolveDynamicMinMaxSteps,
   });
 
+  const tryReclaimCancelledSessionLock = (sessionLockKey: string, incomingRunId: string): void => {
+    const existingRunId = activeRunBySessionId.get(sessionLockKey);
+    if (!existingRunId || existingRunId === incomingRunId) {
+      return;
+    }
+    const existingState = activeRuns.get(existingRunId);
+    if (existingState?.cancelReg?.signal?.aborted) {
+      activeRunBySessionId.delete(sessionLockKey);
+      activeRuns.delete(existingRunId);
+    }
+  };
+
   const run = async (input: AgentRunInput): Promise<AgentRunResult> => {
     const runId = typeof input.runId === 'string' && input.runId.trim().length > 0
       ? input.runId.trim()
@@ -1105,6 +1142,7 @@ export const createAIAgentService = (
       ? normalizeIncognitoSessionId(rawSessionKey, runId)
       : rawSessionKey;
     const sessionLockKey = sessionKey || EMPTY_SESSION_LOCK_KEY;
+    tryReclaimCancelledSessionLock(sessionLockKey, runId);
     if (
       activeRuns.has(runId)
       || inFlightPendingRunIds.has(runId)
@@ -1192,6 +1230,7 @@ export const createAIAgentService = (
       explicitWrite: hasExplicitWriteRequest(input.input),
       skillState: createRunSkillState(perception.emotionLevel),
       extraToolDomains: new Set<ExtraToolDomainId>(stickyDomains ?? []),
+      cancelReg: registerAIRun(runId),
     };
     activeRuns.set(runId, runState);
     activeRunBySessionId.set(sessionLockKey, runId);
@@ -1202,6 +1241,20 @@ export const createAIAgentService = (
       const memoryRepo = bundle.getMemoryRepo();
       const toolBus = bundle.getToolBus();
       const pendingRunRepo = bundle.getPendingRunRepo();
+      if (input.supersedePendingApprovals === true && sessionKey) {
+        try {
+          supersedePendingRunsForSession(
+            sessionKey,
+            {
+              pendingRunRepo: isIncognito ? ephemeralPendingRunRepo : pendingRunRepo,
+              now,
+            },
+            resolvedNowIso,
+          );
+        } catch (supersedeError) {
+          console.warn('[AgentRuntime] Failed to supersede pending runs for session:', sessionKey, supersedeError);
+        }
+      }
       syncFtsBestEffort(ftsRepo, bundle.sqliteDb);
 
       const requestedExplicitSkill =
@@ -1386,6 +1439,7 @@ export const createAIAgentService = (
         },
       };
     } finally {
+      runState.cancelReg?.cleanup();
       if (activeRuns.get(runId) === runState) {
         activeRuns.delete(runId);
       }
@@ -1434,6 +1488,7 @@ export const createAIAgentService = (
     let pendingSessionLockKey = '';
     let ownsActiveRun = false;
     let ownedRunState: ActiveRunState | null = null;
+    const ownedCancelRegHolder: { current: AIRunRegistration | null } = { current: null };
     let pendingSessionId = '';
     let pendingAssistantMessageId = '';
 
@@ -1448,6 +1503,7 @@ export const createAIAgentService = (
         pendingSessionId = pending.sessionId ?? '';
         pendingAssistantMessageId = pending.assistantMessageId ?? '';
         const candidateSessionKey = pending.sessionId?.trim() || EMPTY_SESSION_LOCK_KEY;
+        tryReclaimCancelledSessionLock(candidateSessionKey, normalizedRunId);
         if (activeRunBySessionId.has(candidateSessionKey)) {
           return {
             ok: false,
@@ -1501,6 +1557,10 @@ export const createAIAgentService = (
             runState.incognito = resumeCtx.incognito || isEphemeral;
             runState.explicitWrite = hasExplicitWriteRequest(resumeCtx.userInput);
             runState.skillState.emotionLevel = resumeCtx.emotionLevel;
+            if (!runState.cancelReg) {
+              runState.cancelReg = registerAIRun(activeRunId);
+            }
+            ownedCancelRegHolder.current = runState.cancelReg;
             if (!runState.incognito && resumeCtx.sessionId) {
               const sticky = sessionStickyExtraDomains.get(resumeCtx.sessionId);
               if (sticky) {
@@ -1558,6 +1618,7 @@ export const createAIAgentService = (
       };
     } finally {
       inFlightPendingRunIds.delete(normalizedRunId);
+      ownedCancelRegHolder.current?.cleanup();
       if (ownsActiveRun && (!ownedRunState || activeRuns.get(normalizedRunId) === ownedRunState)) {
         activeRuns.delete(normalizedRunId);
       }

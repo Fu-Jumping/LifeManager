@@ -304,6 +304,7 @@ const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
     && isOptionalBoolean(input.complexMode)
     && isOptionalBoolean(input.isProactiveSuggestion)
     && isOptionalBoolean(input.incognito)
+    && isOptionalBoolean(input.supersedePendingApprovals)
     && isOptionalStringArray(input.allowedTools)
     && isOptionalMaxSteps(input.maxSteps)
     && isOptionalDayStartHour(input.dayStartHour)

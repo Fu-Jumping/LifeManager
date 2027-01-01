@@ -14,7 +14,7 @@ description: "多域记事、日记/通知模板拆解与晨起睡前日结，�
 ## 复合输入法则
 即使只说“写进昨天日记”或“看着办”，也须通读分拣：
 1. **查重换算**：先调 `context.get_daily_snapshot`（按需 `records.query`），对照本周日历换算日期（昨日“明日计划”即今日）。
-2. **主记录直落**：直写日记（`journal.appendDailySummary`）、三餐/补价（`diet.create`/`diet.update`）、饮水、睡眠、专注、倒计时或调停课（`course.setException`）。缺时刻/毫升数/未定日期严禁猜数。
+2. **主记录直落**：直写日记（`journal.appendDailySummary`）、三餐/补价（`diet.create`/`diet.update`）、饮水、睡眠、专注、倒计时或调停课（`course.setException`）。缺时刻/毫升数/未定日期严禁猜数，请调 `ui.ask_clarification` 弹卡提问。
 3. **待办打包确认卡**：未勾选 `[ ]`、`明日计划`、通知截止与纪要待办（跳过 `[x]`），逐条用 `task.create({ ..., requireConfirmation: true })` 与其他待确认项合并成勾选卡；**严禁**敷衍“想变成待办跟我说一声”或“回复确认再建”。
 
 ## 口述事件与假设边界

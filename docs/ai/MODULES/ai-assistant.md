@@ -2,22 +2,22 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-29（完成总结图导出全链路 39 项修复与内外部 AI 安全导图能力落地：新增共享聚合层 `src/shared/summaryAggregation/*`、主进程导图引擎 `electron/export/*` 与 `summary-export=1` 隐藏窗、Core 44 工具 `summary.get_export_payload` / `summary.export_image`、`ExportArtifactCard.tsx` 与外部正交 `allowExport` 权限，并修复 `AI-03` 外部写自锁、`AI-02` 导图幻觉守卫与 `AI-09` 锁屏/内部工具治理，详情见文末「2026-12-29 总结图导出全链路 39 项修复与内外部 AI 导图能力」；同日稍早完成 69 项 Agent 运行期报错与异常处理排查修复：Wave A 提交 `2b5e1b79`、Wave B 提交 `13ca5914`，及 70 项 API 接入问题与 66 项小宽度布局问题收口：提交 `408a4af1` 与 `a5804e0c`；历史基线说明保留如下：2026-12-28 Batch 2 Group 2D 全部 11 项高危 P1 修复与验证：落实 Q1=1 将 4 个 `notes.*` 只读工具纳入 `LOCAL_RECORDS_READ_TOOLS`、落实 Q2=2 在关闭读取或 `local-only` 时前后端双端剥离 `@引用` 并提示、全链路保留失败/重试/引用 `@引用`、`confirmForceUndo` 落盘后代际复核与释放锁、执行记录按 `executedAt` 严格逆序撤销、`xmlReactFallback` 单遍线性扫描防 ReDoS、流式总期限尊重剩余预算、离线整固全来源屏蔽遗忘记忆、回顾信错误 API Key 脱敏、`countdown.upsert`/`dietFavorite.upsert` 覆写标记补齐及外部桥接精确白名单别名）
+最后更新时间：2027-01-01（完成全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构：新增 `ui.ask_clarification` 使 Core 达 45 项、`AgentPendingRunStatus` 新增 `'superseded'`、落地 `cards/{cardStateTypes,AICardFrame}` 与 `aiActiveRunRegistry.ts`，退场 `dsPrimitives.tsx` / `ReasoningEffortSelect.tsx` / `ReplyLengthSelect.tsx` / 旧 `ExecutionCard`，并收口抽屉单顶栏、「存入笔记」二选一、`ClarificationDock` 交互、无痕历史传递、Mermaid 真实 SVG 缩放与 5 层 `z-index` 收束，详情见文末「2027-01-01 全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构」；此前基线：2026-12-29 完成总结图导出全链路 39 项修复与内外部 AI 安全导图能力落地：新增共享聚合层 `src/shared/summaryAggregation/*`、主进程导图引擎 `electron/export/*` 与 `summary-export=1` 隐藏窗、Core 44 工具 `summary.get_export_payload` / `summary.export_image`、`ExportArtifactCard.tsx` 与外部正交 `allowExport` 权限，并修复 `AI-03` 外部写自锁、`AI-02` 导图幻觉守卫与 `AI-09` 锁屏/内部工具治理；同日稍早完成 69 项 Agent 运行期报错与异常处理排查修复：Wave A 提交 `2b5e1b79`、Wave B 提交 `13ca5914`，及 70 项 API 接入问题与 66 项小宽度布局问题收口：提交 `408a4af1` 与 `a5804e0c`；历史基线说明保留如下：2026-12-28 Batch 2 Group 2D 全部 11 项高危 P1 修复与验证：落实 Q1=1 将 4 个 `notes.*` 只读工具纳入 `LOCAL_RECORDS_READ_TOOLS`、落实 Q2=2 在关闭读取或 `local-only` 时前后端双端剥离 `@引用` 并提示、全链路保留失败/重试/引用 `@引用`、`confirmForceUndo` 落盘后代际复核与释放锁、执行记录按 `executedAt` 严格逆序撤销、`xmlReactFallback` 单遍线性扫描防 ReDoS、流式总期限尊重剩余预算、离线整固全来源屏蔽遗忘记忆、回顾信错误 API Key 脱敏、`countdown.upsert`/`dietFavorite.upsert` 覆写标记补齐及外部桥接精确白名单别名）
 
 ## 1. 模块边界
 
 AI 助手已完成 Wave 3 单轨收口重构（2026-12-24），旧版 `parseInput` / `coach` / `freeformChat` / `recallAnswer` / `aiChatOrchestrator` / `CandidateCards` / `ActionProposalCards` / `workbenchSync` 双轨实现已整体退场，当前唯一架构为四层清晰边界：
 
-- 渲染层与工作台状态：`src/pages/AIAssistant/index.tsx`（839L）+ 3 个单向 Store（`src/pages/AIAssistant/stores/{useAIChatSessionStore,useAgentTurnRunner,useAgentApprovalAndUndo}.ts`）+ 证据检索（`src/pages/AIAssistant/utils/inspectorEvidenceSearch.ts`）+ UI 组件（`src/components/AIAssistant/*`，含 257L `InspectorPanel.tsx` 与 Schema 驱动 14 字段 `AgentPendingApprovalCard.tsx`）+ 桥接层（`src/services/aiAgentBridge.ts`）
+- 渲染层与工作台状态：`src/pages/AIAssistant/index.tsx`（839L）+ 3 个单向 Store（`src/pages/AIAssistant/stores/{useAIChatSessionStore,useAgentTurnRunner,useAgentApprovalAndUndo}.ts`）+ 运行保活注册表（`src/pages/AIAssistant/stores/aiActiveRunRegistry.ts`）+ 证据检索（`src/pages/AIAssistant/utils/inspectorEvidenceSearch.ts`）+ UI 组件（`src/components/AIAssistant/*`，含统一卡片骨架 `cards/{cardStateTypes.ts,AICardFrame.tsx,AICardFrame.css}`、257L `InspectorPanel.tsx` 与 Schema 驱动 14 字段 `AgentPendingApprovalCard.tsx`）+ 桥接层（`src/services/aiAgentBridge.ts`）
 - 共享契约与类型层：`src/types/electronApi.ts`（唯一 Preload API 契约真源）、`src/types/aiAgent.ts`、`src/types/ai.ts`、`src/shared/ai/reflectionContract.ts`、`src/shared/ai/*`
 - 主进程 Agent 运行时与 Provider 层：`electron/ai/agentIpc.ts`（87L 薄 IPC 注册）→ `electron/ai/agentRuntimeService.ts` + `electron/storage/agentIdempotencyRepository.ts`（SQLite `agent_committed_idempotency` 表）→ `electron/ai/agent/agentLoop.ts`（344L 薄门面）+ 拆分运行模块（`runPreflight` / `stepRunner` / `toolExecutor` / `checkpointLifecycle` / `checkpointState` / `responseGuards` / `toolMessageFormatting` / `tier0Perception` / `contextHygiene` / `replyStylePolish`）+ Provider 传输层（`providers/httpTransport.ts` / `openaiCompatible.ts` / `azureOpenAI.ts` / `structuredOutput.ts`）+ 统一 JSON 恢复（`electron/ai/jsonRecovery.ts`）
-- 主进程工具总线、技能与记忆层：`electron/ai/tools/toolContract.ts` + `toolRegistry.ts` + `toolMiddleware.ts` + `riskPolicy.ts`（唯一风险分级与写策略真源）+ `hitlGate.ts` + `undoTypes.ts` + `agentUndo.ts` + `writeTools.ts`（34L 聚合入口）+ 10 个业务域实现（`electron/ai/tools/domains/*.ts`）+ `readTools.ts` / `summaryTools.ts` / `notesTools.ts` / `memoryTools.ts` / `focusControlTools.ts` / `signatureTools.ts` / `skillTools.ts` / `toolCatalogTiers.ts` / `toolDiscoveryTools.ts`；内置 6 套权威技能（`electron/ai/skills/*/SKILL.md`）与双层画像记忆（`electron/ai/memory/*`）
+- 主进程工具总线、技能与记忆层：`electron/ai/tools/toolContract.ts` + `toolRegistry.ts` + `toolMiddleware.ts` + `riskPolicy.ts`（唯一风险分级与写策略真源）+ `hitlGate.ts` + `undoTypes.ts` + `agentUndo.ts` + `writeTools.ts`（34L 聚合入口）+ 10 个业务域实现（`electron/ai/tools/domains/*.ts`）+ `readTools.ts` / `summaryTools.ts` / `notesTools.ts` / `memoryTools.ts` / `focusControlTools.ts` / `signatureTools.ts` / `skillTools.ts` / `clarificationTools.ts` / `toolCatalogTiers.ts` / `toolDiscoveryTools.ts`；内置 6 套权威技能（`electron/ai/skills/*/SKILL.md`）与双层画像记忆（`electron/ai/memory/*`）
 
 核心原则：
 
 - 所有对话、快速记录、本地回看、周复盘、总结图代导出与陪跑统一走主进程 Agent 单轨运行时（`ai:agent-run` / `ai:agent-resume` / `ai:agent-reject` / `ai:agent-undo`）
 - 低风险单目标写入（Tier A）自动落库并附带可验证写后指纹的逆操作撤销令牌；中高风险/破坏性/批量/复合衍生待办（Tier B）经 SQLite 持久化检查点暂停并弹出可勾选/改参审批卡，确认前绝不落盘；敏感凭据拒写、锁定画像禁覆写、无痕隔离、`local_only` 隐私隔离与外部 MCP `internalOnly` 隔离由主进程确定性守门
-- 单步默认仅向大模型挂载 44 项瘦身 Core 工具（含 `summary.get_export_payload` 与 `summary.export_image`，≤ 45 项门禁），其余低频领域工具通过严格尾追的 `tools.load_extra` 按需扩展（维持 7 包），保持 KV Cache 前缀稳定命中
+- 单步默认仅向大模型挂载 45 项瘦身 Core 工具（含 `summary.get_export_payload`、`summary.export_image` 与 `ui.ask_clarification`，≤ 45 项门禁），其余低频领域工具通过严格尾追的 `tools.load_extra` 按需扩展（维持 7 包），保持 KV Cache 前缀稳定命中
 
 > **历史段落说明**：下文 §2.1–§4.10 保留了历史演进决策记录，其中提及的 `parseInput.ts`、`coach.ts`、`freeformChat.ts`、`recallAnswer.ts`、`aiChatOrchestrator.ts`、`aiActionProposalBuilder.ts`、`aiActionRiskPolicy.ts`、`aiActionExecutor.ts`、`aiClarificationFlow.ts`、`aiAssistantAutoActions.ts`、`CandidateCards.tsx`、`ActionProposalCards.tsx`、`workbenchSync.ts`、`ReflectionConsentModal.tsx`、`aiPendingMemoryReminder.ts` 等均已在 2026-12-24 Wave 3 重构中正式退场，请勿据此恢复；现行代码位置以本节与文末「Wave 3 架构瘦身与单轨收口重构」小节为准。
 
@@ -1623,3 +1623,29 @@ UI 实现注意：
 - **外部桌面 AI 独立 `export` 权限与无头降级（`AI-07`, `AI-08`）**：
   - 新增正交布尔策略 `BridgeClientPolicy.allowExport`（默认 `false`，在 `ExternalAgentHubModal.tsx` / `ExternalAgentStatusPanel.tsx` 可按客户端单独开关），HTTP 侧支持 `X-LM-Export-Scope` 单向收窄，CLI 新增 `--allow-export` / `--scope export` 与 `lm summary payload` / `lm summary export` 子命令。
   - `leaseManager.ts` 对 `summary.export_image` 走专属导出通道：不签发独占写租约、不锁观战模式、不做全库快照，仅在聚合瞬间持共享读锁，并将模板/范围/路径/字节数/SHA-256 记入 `bridge-audit.json`；`headlessLifecycle.isBusy` 纳入 `summaryExportService.hasActiveJob()`，无头图形合成不可用时先试 `offscreen: true` 软渲染重试 1 次，仍不可用时诚实返回同口径 JSON + 自包含 SVG 摘要（`degraded: true`）。
+
+### 2027-01-01 全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构
+
+完成全站 97 项审计修复（跨滚动壳层、核心工作台、笔记/健康/统计及 AI 助手四条线）与 AI 交互卡片系统重构，核心变更如下：
+
+- **主动需求澄清核心工具 `ui.ask_clarification`（`CLR-01` / `CLR-03`）**：
+  - 新增 `electron/ai/tools/clarificationTools.ts`（`internalOnly: true`、`readOnly: true`、`riskTier: 'read'`、`operation: 'read'`），校验 `question`（≤ 200 字）、1–6 项选项、`selectionMode`（`single` / `multi`）、`allowFreeform` 与 `actionKind`（`send` / `focus-input` / `cancel-local`）。
+  - 纳入 `CORE_LLM_TOOL_NAMES`，常驻 Core 工具数由 **44 → 45**（严守 `≤ 45` 门禁）；`listDefinitions(..., { excludeInternal: true })` 确保外部 MCP 零泄露。
+  - `toolExecutor.ts` 将其纳入串行元工具并在命中 `kind: 'clarify'` 后拦截同批后续写操作/审批；`stepRunner.ts` 直接收敛返回 `clarify_required` + `clarificationQuestion`（含审批恢复后返回澄清）；`capture-and-triage`、`planning-and-study`、`notes-knowledge-curator` 三套 `SKILL.md` 同步引导按需弹卡。
+- **挂起审批 `'superseded'` 状态与发新消息二选一（`STR-20` / `STR-21`）**：
+  - `src/types/aiAgent.ts` 的 `AgentPendingRunStatus` 新增 `'superseded'`，`AgentRunInput` 新增可选 `supersedePendingApprovals`（`electron/ai/agentIpc.ts` 放行校验）。
+  - `electron/storage/schema.ts` 放宽 `agent_pending_runs.status` `CHECK` 并为既有 v2 库新增幂等重建表迁移（保持 `SCHEMA_VERSION = 2`）；`agentPendingRunRepository.ts` 与 `checkpointLifecycle.ts` 提供 `supersedePendingRunsForSession`。
+  - 前端仍有 `awaiting_approval` 检查点时发新消息弹出二选一轻确认条（「先处理上方待确认」或「放弃旧待确认并发送新问题」），并将旧卡留作 `'superseded'` 安静凭条；顶栏待确认角标按真实 `awaiting_approval` 计数。
+- **统一卡片骨架与会话级运行保活注册表**：
+  - 新增 `src/components/AIAssistant/cards/{cardStateTypes.ts,AICardFrame.tsx,AICardFrame.css}`：建立 10 态生命周期真源（`pending` / `running` / `succeeded` / `partial` / `failed` / `conflict` / `superseded` / `expired` / `cancelled` / `undone`）与暖白纸面 `DS*` 五段式骨架（`AICardFrame` / `AICardHeader` / `AICardNotice` / `AICardBody` / `AICardFooter` / `AICardReceipt`）。`AgentPendingApprovalCard`、`ClarificationDock`、`CompletedActionsCard`、`ExportArtifactCard` 与 `useAIAssistantInspectorContent` 均已迁入。
+  - 新增 `src/pages/AIAssistant/stores/aiActiveRunRegistry.ts`（`STR-17` / `STR-18`）：模块级单例按 `sessionId` 保活在途运行快照与流订阅，支持切页/关抽屉后不丢流、按原 owner 卸载安全移交接管，并在 `useAgentTurnRunner.ts` 收口取消冻结 `pump.freezeAtDisplayed()`。
+- **旧组件与死文件退场**：
+  - 确认生产代码 0 引用后删除 `src/components/AIAssistant/dsPrimitives.tsx`、`ReasoningEffortSelect.tsx`（含 `.test.tsx`）与 `ReplyLengthSelect.tsx`（含 `.test.tsx`）。
+  - 正式退场 `chatCards.tsx` 中的旧 `ExecutionCard`，统一归口 `CompletedActionsCard`（支持脱敏 `failureMessage`、`role="alert"`、忙态禁撤销原因提示与重试撤销）。
+- **关键交互、无痕、富文本与布局修复**：
+  - 抽屉单顶栏整合（`AI-UX-008`）：`src/App.tsx` 隐藏抽屉外层重复标题栏，来源标题与提示收进内层单顶栏，保留 `ai-drawer-close-button`；`InspectorPanel` 覆盖态支持「← 返回对话」。
+  - 「存入笔记」显式二选一确认（`AI-UX-004`）：经 `PaperModal`（`ai-save-to-note-modal`）明确选择「直接存为本地笔记（不耗额度）」或「请 AI 整理后存入（消耗额度）」。
+  - `ClarificationDock` 增强（`AI-UX-005` / `CLR-03`）：遵循 `allowFreeform === false` 隐藏输入框，支持纯本地「跳过」（`onSkip` / `cancel-local`）、无补充文字时单选直接提交、`focus-input` 本地聚焦输入区，统一 `isImeComposingEvent` 防误触。
+  - 无痕真实历史与过期语义修复（`CLR-02` / `STR-22`）：无痕模式传递真实对话历史（不再固定 `[]`）；消除 `useAgentApprovalAndUndo.ts` 中 `1970-01-01` 假过期 hack，改为真实 `status: 'expired'`，并增加会话级审批草稿内存缓存与冲突字段对比提示；同时修复流式 `think` 标签转发（`xmlReactFallback.ts` `onThinkDelta`）与 `STR-28` 外部写锁温和只读提示。
+  - Mermaid 放大真实 SVG 缩放与 6 主题跟随（`AI-UX-003`）：`ChatMermaidBlock.tsx` 放大弹窗改为真实 SVG `width`/`height`（移除 `transform: scale`），共享 `MutationObserver` 同时监听 `data-color-mode` 与 `data-theme`，读取 `--lm-paper-*` 变量跟随 6 套主题。
+  - 5 层 `z-index` 收束与靠右「回到底部」浮标（`AI-UX-002` / `STR-15`）：`src/pages/AIAssistant/index.css` 收束为内容/滚底 `10`、窄侧栏/抽屉 `24–26`、输入弹层 `45`、`.aiwb-ctx-pop` `980`、弹窗/toast `1100`（悬浮滚动条 `950/1005` 独立保持不变）；`.aiwb-scroll-bottom-slot` 改为靠右悬浮（`right: 20px; bottom: 12px; left: auto; transform: none;`），清除 `#dc2626` 与 `.aiwb-done-card` 左侧粗竖条。

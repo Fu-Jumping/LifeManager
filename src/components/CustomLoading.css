@@ -1,19 +1,16 @@
-.lm-custom-loading__img {
-  animation: lm-custom-loading-spin 1s linear infinite;
+.lm-custom-loading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
 }
 
-@keyframes lm-custom-loading-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.lm-custom-loading__logo {
+  animation: lm-page-loading-enter 220ms var(--lm-spring-soft, cubic-bezier(0.22, 1, 0.36, 1)) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lm-custom-loading__img {
-    animation: none;
-    opacity: 0.85;
+  .lm-custom-loading__logo {
+    animation: lm-motion-fade-gentle 140ms ease-out backwards;
   }
 }

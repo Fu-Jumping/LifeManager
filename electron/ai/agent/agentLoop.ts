@@ -64,6 +64,7 @@ export {
   refreshPendingAgentRun,
   rejectPendingAgentRun,
   resumeAgentLoop,
+  supersedePendingRunsForSession,
 } from './checkpointLifecycle';
 
 const ATTACHED_REF_KIND_LABELS: Record<AIAttachedLocalRef['kind'], string> = {
@@ -173,6 +174,12 @@ export const runAgentLoop = async (
 
   if (effectiveRoute === 'clarify_first') {
     const question = perception.clarificationPrompt?.question ?? '请补充你要操作的具体目标名称：';
+    const clarificationQuestion = perception.clarificationQuestion
+      ? {
+          ...perception.clarificationQuestion,
+          id: `${perception.clarificationQuestion.id}:${runId}`,
+        }
+      : undefined;
     return {
       ok: true,
       status: 'clarify_required',
@@ -185,6 +192,7 @@ export const runAgentLoop = async (
       replyText: question,
       toolTrace: [],
       ...(perception.clarificationPrompt ? { clarificationPrompt: perception.clarificationPrompt } : {}),
+      ...(clarificationQuestion ? { clarificationQuestion } : {}),
       usageSummary: createEmptyUsageSummary(),
       error: null,
     };

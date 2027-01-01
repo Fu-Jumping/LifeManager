@@ -12,6 +12,7 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const appCss = nodeFs.readFileSync('src/index.css', 'utf8');
+const motionCss = nodeFs.readFileSync('src/styles/motion.css', 'utf8');
 const paperCss = nodeFs.readFileSync('src/styles/paper.css', 'utf8');
 const overlaysCss = nodeFs.readFileSync('src/styles/paper-overlays.css', 'utf8');
 const shellCss = nodeFs.readFileSync('src/styles/shell.css', 'utf8');
@@ -585,6 +586,8 @@ describe('App full-bleed page layout', () => {
 
     await screen.findByTestId('daily-summary-page');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-direction', 'neutral');
+    expect(screen.getByTestId('lm-page-transition-layer')).not.toHaveAttribute('data-transition-phase');
 
     await waitFor(() => {
       expect(screen.getByTestId('sidebar-nav-7')).toBeInTheDocument();
@@ -595,6 +598,8 @@ describe('App full-bleed page layout', () => {
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '7');
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-direction', 'forward');
+    expect(screen.getByTestId('lm-page-transition-layer')).not.toHaveAttribute('data-transition-phase');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
     await act(async () => {
@@ -630,25 +635,32 @@ describe('App full-bleed page layout', () => {
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '9');
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-direction', 'backward');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
   });
 
-  it('keeps the base page transition fade-in and leaves no shared greenhouse CSS behind', () => {
+  it('keeps the directional spring page transition and leaves no shared greenhouse CSS behind', () => {
+    expect(appCss).toContain("@import './styles/motion.css';");
+
     const transitionLayerBlock = getCssBlock(
-      appCss,
+      motionCss,
       /\.lm-page-transition-layer\s*\{([\s\S]*?)\n\}/,
     );
-    expect(transitionLayerBlock).toContain('lm-page-content-fade-in 220ms');
+    expect(transitionLayerBlock).toContain('lm-page-fade-fast');
+    expect(transitionLayerBlock).toContain('lm-page-spring-neutral');
 
-    const defaultEnterKeyframes = getCssSection(
-      appCss,
-      '@keyframes lm-page-content-fade-in',
-      '@media (prefers-reduced-motion: reduce)',
+    const forwardKeyframes = getCssSection(
+      motionCss,
+      '@keyframes lm-page-spring-forward',
+      '@keyframes lm-page-spring-backward',
     );
-    expect(defaultEnterKeyframes).toContain('translate3d(36px, 0, 0)');
-    expect(defaultEnterKeyframes).toContain('translate3d(0, 0, 0)');
-    expect(defaultEnterKeyframes).not.toContain('translate3d(18px, 14px, 0)');
-    expect(defaultEnterKeyframes).not.toContain('scale(');
+    expect(forwardKeyframes).toContain('translate3d(0, 16px, 0) scale(0.986)');
+    expect(forwardKeyframes).toContain('translate3d(0, 0, 0) scale(1)');
+    expect(paperCss).toContain('--lm-spring-page: linear(');
+    expect(motionCss).toContain(".lm-page-transition-layer[data-transition-direction='forward']");
+    expect(motionCss).toContain(".lm-page-transition-layer[data-transition-direction='backward']");
+    expect(motionCss).toContain('@keyframes lm-page-spring-backward');
+    expect(motionCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 
     // 负向守卫：确认已删除的温室共享背景 CSS 不再出现。
     expect(appCss).not.toContain('lm-shared-greenhouse-background');

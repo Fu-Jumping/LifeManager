@@ -424,13 +424,32 @@
 
   .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-comment,
   .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .cm-comment { color: rgba(236, 234, 230, 0.62) !important; }
-  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-keyword { color: #c4b5fd !important; }
-  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-string { color: #86efac !important; }
-  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-number { color: #fdba74 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-keyword,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-operatorKeyword { color: #c4b5fd !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-string,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-string2 { color: #86efac !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-number,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-integer,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-float { color: #fdba74 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-bool,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-atom,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-null { color: #fcd34d !important; }
   .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-typeName,
-  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-className { color: #5eead4 !important; }
-  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-variableName { color: #eceae6 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-className,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-namespace { color: #5eead4 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-variableName,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-propertyName { color: #eceae6 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-variableName.tok-definition,
   .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-function { color: #93c5fd !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-operator,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-punctuation { color: #cbd5e1 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-tagName { color: #6ee7b7 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-attributeName { color: #7dd3fc !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-meta,
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-regexp { color: #fca5a5 !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-heading { color: #93c5fd !important; font-weight: 600; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-link { color: #7dd3fc !important; }
+  .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme [class*='codeMirrorWrapper'] .tok-invalid { color: #fca5a5 !important; text-decoration-color: #f87171 !important; }
 
   .markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme .markdown-read-prose mark {
     background: rgba(217, 139, 22, 0.34);

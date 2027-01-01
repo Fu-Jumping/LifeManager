@@ -151,13 +151,14 @@ describe('Batch 3B AUD-227, AUD-228, AUD-298 (App): Startup perf attributes, chu
     expect(appSource).toMatch(/windowClose[\s\S]{0,80}width=\{14\}\s+height=\{14\}\s+decoding="async"/);
   });
 
-  it('AUD-228: SplashScreen references ./logo-128.webp and verify-startup-build enforces SplashScreen isolation, budget, and logo.ico guards', () => {
+  it('AUD-228: SplashScreen uses QingzhuLogoMotion instead of bundling logo-128.webp and verify-startup-build enforces SplashScreen isolation, budget, and logo.ico guards', () => {
     const splashSource = fs.readFileSync(
       path.resolve(process.cwd(), 'src/components/SplashScreen.tsx'),
       'utf8',
     );
     expect(splashSource).not.toMatch(/from\s+['"]\.\.\/assets\/logo-128\.webp['"]/);
-    expect(splashSource).toContain('./logo-128.webp');
+    expect(splashSource).toContain("import QingzhuLogoMotion from './motion/QingzhuLogoMotion';");
+    expect(splashSource).toContain('<QingzhuLogoMotion');
 
     const verifyScriptSource = fs.readFileSync(
       path.resolve(process.cwd(), 'scripts/verify-startup-build.mjs'),

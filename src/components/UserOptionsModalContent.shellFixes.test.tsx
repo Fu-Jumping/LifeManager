@@ -697,4 +697,17 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       removeItemSpy.mockRestore();
     }
   });
+
+  it('lists actual general settings without non-existent auto-start copy in reset-defaults confirmation modal', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="about" />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '恢复默认设置' }));
+    const resetDialog = await screen.findByTestId('settings-reset-defaults-modal');
+    expect(resetDialog).toHaveTextContent('启动开屏动画、提示音与关闭窗口行为');
+    expect(resetDialog).not.toHaveTextContent('开机启动');
+  });
 });

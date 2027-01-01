@@ -841,7 +841,7 @@ const HeatmapPrototypeSection: React.FC<{
 const HeatmapLongSection: React.FC<{
   title: string;
   cells: HeatmapCell[];
-  note: string;
+  note?: string;
   window: StatHeatWindow;
   onWindowChange: (value: StatHeatWindow) => void;
   selectedDate: string | null;
@@ -1091,7 +1091,7 @@ const buildDimensionCharts = (
             key="heatmap-long"
             title="项目推进热力分布（长视图）"
             cells={model.heatmapCells}
-            note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
+            note={undefined}
             window={heatWindow}
             onWindowChange={onHeatWindowChange}
             selectedDate={selectedHeatDate}
@@ -1297,7 +1297,7 @@ const buildDimensionCharts = (
           key="heatmap-long"
           title="项目推进热力分布（长视图）"
           cells={model.heatmapCells}
-          note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
+          note={undefined}
           window={heatWindow}
           onWindowChange={onHeatWindowChange}
           selectedDate={selectedHeatDate}
@@ -1990,6 +1990,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             <div className="stat-range-picker-host" aria-hidden="true">
               <RangePicker
                 open={rangePickerOpen}
+                placement="bottomRight"
                 value={dateRange}
                 format="YYYY-MM-DD"
                 disabledDate={(current, info) => isCustomRangeDateDisabled(current, info?.from)}

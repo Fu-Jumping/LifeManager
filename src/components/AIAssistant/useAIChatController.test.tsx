@@ -853,9 +853,13 @@ describe('useAIChatController', () => {
         turnPromise = result.current.sendMessage('问题').then(() => undefined);
       });
 
-      // 先积累正文/思考/状态并等节流 flush 落地。
+      // 先积累状态并确认上屏，随后推入正文与思考（STR-09：首个非空正文增量即清空过程状态）。
       act(() => {
         capturedStream?.onDelta?.({ kind: 'status', payload: '正在检索本地记录…', stepIndex: 2 } as never);
+      });
+      expect(result.current.messages.find((item) => item.status === 'streaming')?.streamStatus).toBe('正在检索本地记录…');
+
+      act(() => {
         capturedStream?.onDelta?.({ kind: 'text-delta', payload: '半截正文', stepIndex: 2 } as never);
         capturedStream?.onDelta?.({ kind: 'reasoning-delta', payload: '思考片段', stepIndex: 2 } as never);
       });
@@ -864,7 +868,7 @@ describe('useAIChatController', () => {
       const streaming = result.current.messages.find((item) => item.status === 'streaming');
       expect(streaming?.text).toBe('半截正文');
       expect(streaming?.blocks.find((block) => block.kind === 'thinking')?.text).toBe('思考片段');
-      expect(streaming?.streamStatus).toBe('正在检索本地记录…');
+      expect(streaming?.streamStatus).toBeUndefined();
 
       // 主进程重试前重置：正文、思考与 statusText 均清空，activeStepIndex 重置。
       act(() => {
@@ -947,7 +951,7 @@ describe('useAIChatController', () => {
       expect(result.current.messages.every((item) => item.streamStatus === undefined)).toBe(true);
     });
 
-    it('思考增量超过 20000 字符软上限后停止追加（终态由编排器 8000 截断收口）', async () => {
+    it('思考增量超过 20000 字符软上限后停止追加（当前统一对齐 THINKING_STREAM_CAP = 20000）', async () => {
       let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
       let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
@@ -1478,7 +1482,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
       expect(result.current.executions.find((item) => item.id === 'exec-2')?.resultSummary).toBe('已创建 2');
     });
 
-    it('replace-final-reply immediately replaces streamed text, cancels pending throttle timer, and preserves thinking + statusText (RC-3)', async () => {
+    it('replace-final-reply immediately replaces streamed text, cancels pending throttle timer, and preserves thinking while keeping statusText cleared after text-delta (RC-3 / STR-09)', async () => {
       let capturedStream: {
         runId: string;
         assistantMessageId: string;
@@ -1541,7 +1545,8 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
         capturedStream?.onDelta?.({ runId, kind: 'text-delta', payload: '（未刷新尾巴）', at: NOW });
       });
 
-      // 2) 立即发出 replace-final-reply：无需等待 100ms，马上替换正文并保留 thinking 与 streamStatus
+      // 2) 立即发出 replace-final-reply：无需等待 100ms，马上替换正文并保留 thinking；
+      // 此前首个非空 text-delta 已按 STR-09 清空 streamStatus，此处应保持 undefined。
       act(() => {
         capturedStream?.onDelta?.({
           runId,
@@ -1554,7 +1559,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
 
       const streamingMsg = result.current.messages.find((item) => item.status === 'streaming');
       expect(streamingMsg?.text).toBe('纠偏后的最终回复。');
-      expect(streamingMsg?.streamStatus).toBe('正在整理最终回复…');
+      expect(streamingMsg?.streamStatus).toBeUndefined();
       expect(streamingMsg?.blocks).toEqual([
         { kind: 'thinking', text: '先检查日程再总结' },
         { kind: 'text', text: '纠偏后的最终回复。' },

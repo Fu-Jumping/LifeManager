@@ -7,8 +7,9 @@
  *   实现互斥状态迁移，确保并发恢复请求绝不双重执行。
  */
 import type Database from 'better-sqlite3';
+import type { AgentPendingRunStatus } from '../../src/types/aiAgent';
 
-export type PendingRunStatus = 'awaiting_approval' | 'resumed' | 'rejected' | 'expired';
+export type PendingRunStatus = AgentPendingRunStatus;
 
 export interface AgentPendingRun {
   runId: string;
@@ -134,6 +135,7 @@ export interface AgentPendingRunRepository {
     nextStatus: PendingRunStatus,
     updatedAt?: string,
   ) => TransitionRunStatusResult;
+  supersedePendingRunsForSession: (sessionId: string, updatedAt?: string) => number;
   expireStaleRuns: (nowIso?: string) => number;
   pruneTerminalRuns: (nowIso?: string, retentionDays?: number) => number;
   hasIdempotencyKey: (idempotencyKey: string) => boolean;
@@ -199,6 +201,11 @@ export const createAgentPendingRunRepository = (
         updated_at = ?
     WHERE run_id = ? AND status = 'awaiting_approval' AND updated_at = ?
   `);
+  const supersedeBySessionStmt = db.prepare(`
+    UPDATE "agent_pending_runs"
+    SET status = 'superseded', updated_at = ?
+    WHERE session_id = ? AND status = 'awaiting_approval'
+  `);
   const expireStmt = db.prepare(`
     UPDATE "agent_pending_runs"
     SET status = 'expired', updated_at = ?
@@ -206,7 +213,7 @@ export const createAgentPendingRunRepository = (
   `);
   const pruneTerminalStmt = db.prepare(`
     DELETE FROM "agent_pending_runs"
-    WHERE status IN ('resumed', 'rejected', 'expired') AND updated_at <= ?
+    WHERE status IN ('resumed', 'rejected', 'expired', 'superseded') AND updated_at <= ?
   `);
   const hasIdempotencyStmt = db.prepare(
     'SELECT 1 AS found FROM "agent_pending_runs" WHERE idempotency_key = ? LIMIT 1',
@@ -285,6 +292,18 @@ export const createAgentPendingRunRepository = (
     });
 
     return execute();
+  };
+
+  const supersedePendingRunsForSession = (
+    sessionId: string,
+    updatedAt = new Date().toISOString(),
+  ): number => {
+    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!trimmedSessionId) {
+      return 0;
+    }
+    const normalizedUpdatedAt = normalizeUtcIso(updatedAt);
+    return db.transaction(() => supersedeBySessionStmt.run(normalizedUpdatedAt, trimmedSessionId).changes)();
   };
 
   const pruneTerminalRuns = (
@@ -366,6 +385,7 @@ export const createAgentPendingRunRepository = (
     getPendingRun,
     listAwaitingRuns,
     transitionRunStatus,
+    supersedePendingRunsForSession,
     expireStaleRuns,
     pruneTerminalRuns,
     hasIdempotencyKey,

@@ -105,12 +105,12 @@
 .stat-shell .wb-left-rail[hidden] { display: none; }
 
 .stat-shell .wb-center-stage {
-  --stat-fab-clearance: 96px;
+  --stat-fab-clearance: 68px;
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--lm-paper-surface);
-  /* 底部内距比原型多出一段，为全站 AI 悬浮球（right/bottom 32px）预留安全避让区域，
-     避免滚动到底时末行卡片与图例被压住。 */
+  /* 底部内距为全站紧凑 AI 悬浮球（right/bottom 14px, 36×36）预留安全避让区域，
+     避免滚动到底时末行卡片与图例被压住，同时消除专注/睡眠维度 3–6px 微量滚动。 */
   padding: 18px 26px calc(var(--stat-fab-clearance) + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   display: flex;
@@ -1118,7 +1118,7 @@
     box-shadow: var(--lm-shadow-float);
   }
   .stat-shell .wb-center-stage {
-    padding: 16px 18px calc(var(--stat-fab-clearance, 96px) + env(safe-area-inset-bottom, 0px));
+    padding: 16px 18px calc(var(--stat-fab-clearance, 68px) + env(safe-area-inset-bottom, 0px));
   }
   .stat-shell .stat-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1159,7 +1159,7 @@
 }
 @container stat-stage (inline-size < 720px) {
   .stat-shell .wb-center-stage {
-    padding: 14px 14px calc(var(--stat-fab-clearance, 96px) + env(safe-area-inset-bottom, 0px));
+    padding: 14px 14px calc(var(--stat-fab-clearance, 68px) + env(safe-area-inset-bottom, 0px));
     gap: 14px;
   }
   .stat-shell .stat-chart-section {
@@ -1186,11 +1186,12 @@
   .stat-shell .wb-topbar .wb-topbar__left > .tm-tablist {
     max-inline-size: 100%;
     overflow-x: auto;
+    scrollbar-width: none;
   }
 }
 @container stat-stage (inline-size < 600px) {
   .stat-shell .wb-center-stage {
-    padding: 12px 12px calc(var(--stat-fab-clearance, 96px) + env(safe-area-inset-bottom, 0px));
+    padding: 12px 12px calc(var(--stat-fab-clearance, 68px) + env(safe-area-inset-bottom, 0px));
   }
   .stat-shell .stat-chart-section {
     padding: 12px 12px 14px;
@@ -1235,13 +1236,22 @@
    桥接段：真实控件与保留合同（非原型内容，均为最小桥接）
    ================================================================ */
 
-/* 自定义区间日历钮（决策 S-2）：原型顶栏无此元素，用纸面图标钮形态 */
+/* 自定义区间日历钮（决策 S-2）：原型顶栏无此元素，用纸面图标钮形态。
+   隐藏宿主锚定到顶栏右侧按钮组右下角，确保 RangePicker placement="bottomRight"
+   以导出按钮右缘为基准向左展开，避免零宽宿主导致 .ant-picker 向右溢出视口。 */
+.stat-shell .wb-topbar__right {
+  position: relative;
+}
+
 .stat-shell .stat-range-picker-host {
-  inline-size: 0;
-  block-size: 0;
+  inline-size: 260px;
+  block-size: 32px;
   overflow: hidden;
   display: flex;
+  justify-content: flex-end;
   position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
   pointer-events: none;
   opacity: 0;
   visibility: hidden;
@@ -1249,6 +1259,7 @@
 
 /* AntD RangePicker 浮层纸面化（挂 paper-floating-panel，宽度兜底） */
 .stat-shell .stat-range-picker-host .ant-picker {
+  inline-size: 100%;
   min-inline-size: 260px;
 }
 

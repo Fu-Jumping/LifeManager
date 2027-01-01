@@ -539,7 +539,7 @@ describe('TaskManagerScene paper workbench contract', () => {
     ]);
 
     const tableView = screen.getByTestId('task-manager-table-view');
-    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px 96px 88px');
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px 118px 112px');
 
     const taskResizeHandle = screen.getByRole('separator', { name: '调整任务列宽' });
     act(() => {
@@ -548,9 +548,9 @@ describe('TaskManagerScene paper workbench contract', () => {
       fireEvent.pointerUp(window, { pointerId: 1 });
     });
 
-    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 96px 88px');
-    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 162px');
-    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 162px');
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 118px 112px');
+    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 118px 112px 116px 124px 124px 162px');
+    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 118px 112px 116px 124px 124px 162px');
   });
 
   it('keeps the list header outside the body scroll fade while preserving column templates', () => {
@@ -1464,5 +1464,15 @@ describe('TaskManagerScene paper workbench contract', () => {
       globalThis.ResizeObserver = OriginalRO;
       HTMLElement.prototype.getBoundingClientRect = origRect;
     }
+  });
+
+  it('targets AntD 6 .ant-popover-container and .ant-select in light and dark popover/filter styles', () => {
+    const css = nodeFs.readFileSync('src/pages/task-manager/TaskManagerScene.css', 'utf8');
+    expect(css).toContain('.task-manager-paper-popover .ant-popover-container');
+    expect(css).toContain('.task-manager-paper-popconfirm .ant-popover-container');
+    expect(css).toContain("html[data-color-mode='dark'] .task-manager-paper-popover .ant-popover-container");
+    expect(css).toContain("html[data-color-mode='dark'] .task-manager-paper-popconfirm .ant-popover-container");
+    expect(css).toContain('.task-manager-filter-panel .ant-select:not(.ant-select-customize-input):not(.ant-select-customize)');
+    expect(css).toContain("html[data-color-mode='dark'] .task-manager-filter-panel .ant-select:not(.ant-select-customize-input):not(.ant-select-customize)");
   });
 });

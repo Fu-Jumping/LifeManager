@@ -36,6 +36,7 @@ dayjs.extend(isoWeek);
 const HOUR_HEIGHT = 52;
 const MIN_BLOCK_HEIGHT_PX = 20;
 const MIN_VISUAL_DURATION_MIN = Math.ceil((MIN_BLOCK_HEIGHT_PX / HOUR_HEIGHT) * 60);
+const MIN_CLUSTER_BLOCK_WIDTH_PX = 64;
 const SNAP_MINUTES = 15;
 const END_OF_DAY_MINUTES = (24 * 60) - 1;
 const PROTOTYPE_START_HOUR = 8;
@@ -206,10 +207,31 @@ const WeekView: React.FC<WeekViewProps> = ({
   const draftCleanupRef = useRef<(() => void) | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const daysOverlayRef = useRef<HTMLDivElement | null>(null);
   const stickyRef = useRef<HTMLDivElement | null>(null);
   const stickySentinelRef = useRef<HTMLDivElement | null>(null);
+  const [dayLaneWidth, setDayLaneWidth] = useState(0);
   const [isStickyStuck, setIsStickyStuck] = useState(false);
   const hasAutoScrolledRef = useRef(false);
+
+  useEffect(() => {
+    const overlay = daysOverlayRef.current;
+    if (!overlay) {
+      return undefined;
+    }
+    const measure = () => {
+      const nextWidth = overlay.getBoundingClientRect().width / 7;
+      setDayLaneWidth(nextWidth > 0 ? nextWidth : 0);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'function') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(overlay);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const sentinel = stickySentinelRef.current;
@@ -259,9 +281,21 @@ const WeekView: React.FC<WeekViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (nowProp) return;
-    const timer = window.setInterval(() => setInternalNow(dayjs()), 60_000);
-    return () => window.clearInterval(timer);
+    if (nowProp) return undefined;
+    const syncNow = () => setInternalNow(dayjs());
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncNow();
+      }
+    };
+    const timer = window.setInterval(syncNow, 60_000);
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [nowProp]);
 
   const now = nowProp ?? internalNow;
@@ -293,6 +327,10 @@ const WeekView: React.FC<WeekViewProps> = ({
 
   useEffect(() => {
     setActiveOverlapClusterKey(null);
+    composerSessionRef.current += 1;
+    composerClosingRef.current = true;
+    setComposer(null);
+    setComposerTitle('');
     setIsWeekEntering(true);
     const timer = window.setTimeout(() => setIsWeekEntering(false), 220);
     return () => window.clearTimeout(timer);
@@ -1226,8 +1264,33 @@ const WeekView: React.FC<WeekViewProps> = ({
           ) : null}
         </div>
 
-        <div className="cal-days-overlay" role="row">
+        <div ref={daysOverlayRef} className="cal-days-overlay" role="row">
           {dayLayoutList.map(({ day, laidOut, crowdedClusters }) => {
+            const isItemSelected = (item: (typeof laidOut)[number]) => Boolean(selected) && (
+              (item.kind === 'course'
+                && selected?.type === 'course'
+                && selected.id === item.course?.id
+                && (!selected.scheduleId || selected.scheduleId === item.schedule?.id)
+                && (!selected.sessionDate || selected.sessionDate === (item.sessionDate ?? item.date)))
+              || (item.kind === 'task' && selected?.type === 'task' && selected.id === item.task?.id)
+            );
+            const collapsedHiddenIds = new Set<string>();
+            const collapsedPrimaryIds = new Set<string>();
+            if (dayLaneWidth > 0) {
+              crowdedClusters.forEach((cluster) => {
+                const maxColsInCluster = cluster.items.reduce((acc, entry) => Math.max(acc, entry.colCount), 1);
+                if ((dayLaneWidth / maxColsInCluster) >= MIN_CLUSTER_BLOCK_WIDTH_PX) {
+                  return;
+                }
+                const primaryEntry = cluster.items.find(isItemSelected) ?? cluster.items[0];
+                collapsedPrimaryIds.add(primaryEntry.id);
+                cluster.items.forEach((entry) => {
+                  if (entry.id !== primaryEntry.id) {
+                    collapsedHiddenIds.add(entry.id);
+                  }
+                });
+              });
+            }
             return (
               <div
                 key={day.dateStr}
@@ -1254,15 +1317,19 @@ const WeekView: React.FC<WeekViewProps> = ({
 
                 <>
                       {laidOut.map((item) => {
+                  if (collapsedHiddenIds.has(item.id)) {
+                    return null;
+                  }
+                  const isClusterPrimary = collapsedPrimaryIds.has(item.id);
                   const height = Math.max(20, ((item.endMin - item.startMin) / 60) * HOUR_HEIGHT);
-                  const width = 100 / item.colCount;
-                  const left = width * item.col;
+                  const width = isClusterPrimary ? 100 : (100 / item.colCount);
+                  const left = isClusterPrimary ? 0 : (width * item.col);
                   const duration = item.endMin - item.startMin;
                   const compact = duration <= 45 && height >= 26;
                   const micro = height < 26;
-                  const crowded = item.colCount >= 3;
+                  const crowded = !isClusterPrimary && item.colCount >= 3;
                   const completed = item.task?.status === 'completed';
-                  const gap = item.colCount > 1 ? 3 : 4;
+                  const gap = !isClusterPrimary && item.colCount > 1 ? 3 : 4;
                   const style = {
                     top: ((item.startMin - (displayStartHour * 60)) / 60) * HOUR_HEIGHT,
                     height,
@@ -1279,14 +1346,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                       onTaskClick(item.task);
                     }
                   };
-                  const isSelected = Boolean(selected) && (
-                    (item.kind === 'course'
-                      && selected?.type === 'course'
-                      && selected.id === item.course?.id
-                      && (!selected.scheduleId || selected.scheduleId === item.schedule?.id)
-                      && (!selected.sessionDate || selected.sessionDate === (item.sessionDate ?? item.date)))
-                    || (item.kind === 'task' && selected?.type === 'task' && selected.id === item.task?.id)
-                  );
+                  const isSelected = isItemSelected(item);
 
                   const ariaRange = item.overnightLabel
                     ? `${item.overnightLabel}，当日 ${item.displayTimeText}`
@@ -1304,6 +1364,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                         compact ? 'is-compact' : '',
                         micro ? 'is-micro' : '',
                         crowded ? 'is-crowded' : '',
+                        isClusterPrimary ? 'is-cluster-primary' : '',
                         completed ? 'is-completed' : '',
                         isSelected ? 'is-selected' : '',
                       ].filter(Boolean).join(' ')}
@@ -1482,7 +1543,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                           <button
                             type="button"
                             className="cal-overlap-trigger"
-                            style={{ top: cluster.top, right: 3 }}
+                            style={{ top: cluster.top }}
                             data-testid="calendar-overlap-trigger"
                             aria-label={`查看同时间段 ${cluster.items.length} 项重叠日程`}
                             title={`同时间段 ${cluster.items.length} 项重叠，点击展开列表`}

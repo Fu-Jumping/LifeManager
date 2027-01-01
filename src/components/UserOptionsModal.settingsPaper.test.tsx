@@ -158,6 +158,14 @@ describe('UserOptionsModal 纸面迁移合同', () => {
 
     expect(css).toMatch(/\.settings-paper-confirm-root\s+\.ant-modal-confirm-btns\s+\.ant-btn-dangerous:disabled[\s\S]*cursor:\s*not-allowed\s*!important/);
     expect(css).toMatch(/\.settings-paper-confirm-root\s+\.ant-modal-confirm-btns\s+\.ant-btn-dangerous:disabled[\s\S]*opacity:\s*0\.48\s*!important/);
+    expect(css).toContain('.field-hint--danger');
+    expect(css).toContain('.plain-status--success');
+    expect(css).toContain('.plain-status--muted');
+    expect(css).toMatch(/\.code-preview-actions\s*\{[^}]*gap:\s*8px;[^}]*flex-wrap:\s*wrap;/);
+    expect(css).toMatch(/\.set-disclosure__summary:hover\s*\{/);
+    expect(css).toMatch(/\.focus-lock-rule-item__sub\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+    expect(css).toMatch(/@container settings-shell \(inline-size < 780px\)[\s\S]*html\[data-color-mode='dark'\] \.settings-nav__item\.is-active/);
+    expect(css).toMatch(/\.settings-paper-confirm-root \.ant-modal-confirm-btns \.ant-btn-dangerous:not\(:disabled\):not\(\.ant-btn-disabled\):hover/);
     expect(IGNORED_SCROLLBAR_SELECTOR).toContain('.settings-nav');
 
     for (const query of [

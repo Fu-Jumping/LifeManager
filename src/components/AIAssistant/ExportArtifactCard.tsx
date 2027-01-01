@@ -2,10 +2,16 @@ import { useState } from 'react';
 import { DSButton, DSTag, FigmaIcon } from '../design-system';
 import type { AgentExportArtifact } from '../../types/aiAgent';
 import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
+import { AICardFrame, AICardNotice } from './cards/AICardFrame';
 import './ExportArtifactCard.css';
 
 export interface ExportArtifactCardProps {
   artifact: AgentExportArtifact;
+  /** 可选：若本次导出仍可撤销，在成果卡底部直接关联「撤销导出」动作。 */
+  onUndo?: () => void;
+  undoBusy?: boolean;
+  undoDisabled?: boolean;
+  undoDisabledReason?: string;
 }
 
 const SAFE_THUMBNAIL_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -45,19 +51,27 @@ const resolveFriendlyArtifactError = (
 };
 
 /**
- * 聊天消息流中的总结图导出成果卡片：
+ * 聊天消息流中的总结图导出成果卡片（基于 AICardFrame + @container 响应）：
  * 展示缩略图预览、模板徽标、日期范围、文件名、目录摘要、图片尺寸，
- * 并通过 artifactId 白名单通道提供「打开图片」与「打开所在文件夹」操作。
+ * 并通过 artifactId 白名单通道提供「打开图片」「打开所在文件夹」与可选「撤销导出」操作。
  */
-export const ExportArtifactCard = ({ artifact }: ExportArtifactCardProps) => {
+export const ExportArtifactCard = ({
+  artifact,
+  onUndo,
+  undoBusy = false,
+  undoDisabled = false,
+  undoDisabledReason,
+}: ExportArtifactCardProps) => {
   const [busyAction, setBusyAction] = useState<'open' | 'reveal' | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
-  const [thumbBroken, setThumbBroken] = useState(false);
+  const [brokenThumbUrl, setBrokenThumbUrl] = useState<string | null>(null);
 
+  const normalizedThumbnailUrl =
+    typeof artifact.thumbnailDataUrl === 'string' ? artifact.thumbnailDataUrl.trim() : '';
   const hasValidThumbnail =
-    !thumbBroken
-    && typeof artifact.thumbnailDataUrl === 'string'
-    && SAFE_THUMBNAIL_DATA_URL_RE.test(artifact.thumbnailDataUrl.trim());
+    normalizedThumbnailUrl.length > 0
+    && brokenThumbUrl !== normalizedThumbnailUrl
+    && SAFE_THUMBNAIL_DATA_URL_RE.test(normalizedThumbnailUrl);
 
   const dimensionLabel =
     Number.isFinite(artifact.width)
@@ -105,15 +119,17 @@ export const ExportArtifactCard = ({ artifact }: ExportArtifactCardProps) => {
   };
 
   return (
-    <section
-      className="lm-export-artifact-card"
+    <AICardFrame
+      state="succeeded"
+      variant="default"
+      className="aiwb-export-card"
       aria-label={`导出成果 ${artifact.templateLabel} ${artifact.fileName}`}
-      data-testid={`ai-export-artifact-card-${artifact.artifactId}`}
+      testId={`ai-export-artifact-card-${artifact.artifactId}`}
     >
-      <div className="lm-export-artifact-card__body">
+      <div className="aiwb-export-card__body">
         <button
           type="button"
-          className="lm-export-artifact-card__thumb-btn"
+          className="aiwb-export-card__thumb-btn"
           data-testid="ai-export-artifact-thumb"
           aria-label={`打开${artifact.templateLabel}图片`}
           disabled={busyAction !== null}
@@ -121,38 +137,38 @@ export const ExportArtifactCard = ({ artifact }: ExportArtifactCardProps) => {
         >
           {hasValidThumbnail ? (
             <img
-              className="lm-export-artifact-card__thumb-img"
-              src={artifact.thumbnailDataUrl}
+              className="aiwb-export-card__thumb-img"
+              src={normalizedThumbnailUrl}
               alt={`${artifact.templateLabel} ${artifact.rangeLabel}`}
-              onError={() => setThumbBroken(true)}
+              onError={() => setBrokenThumbUrl(normalizedThumbnailUrl)}
             />
           ) : (
-            <span className="lm-export-artifact-card__thumb-placeholder" aria-hidden="true">
+            <span className="aiwb-export-card__thumb-placeholder" aria-hidden="true">
               <FigmaIcon name="file-image" size={28} />
             </span>
           )}
-          <span className="lm-export-artifact-card__thumb-badge" aria-hidden="true">
+          <span className="aiwb-export-card__thumb-badge" aria-hidden="true">
             <FigmaIcon name="external-link" size={13} />
           </span>
         </button>
 
-        <div className="lm-export-artifact-card__info">
-          <div className="lm-export-artifact-card__meta-row">
+        <div className="aiwb-export-card__info">
+          <div className="aiwb-export-card__meta-row">
             <DSTag color="themed" size="sm">
               {artifact.templateLabel}
             </DSTag>
-            <span className="lm-export-artifact-card__range">{artifact.rangeLabel}</span>
+            <span className="aiwb-export-card__range">{artifact.rangeLabel}</span>
           </div>
 
-          <div className="lm-export-artifact-card__file">
-            <p className="lm-export-artifact-card__filename">{artifact.fileName}</p>
+          <div className="aiwb-export-card__file">
+            <p className="aiwb-export-card__filename">{artifact.fileName}</p>
             {artifact.dirDisplayPath ? (
               <span
-                className="lm-export-artifact-card__dir"
+                className="aiwb-export-card__dir"
                 title={artifact.dirDisplayPath}
               >
                 <FigmaIcon name="folder" size={13} />
-                <span className="lm-export-artifact-card__dir-text">
+                <span className="aiwb-export-card__dir-text">
                   {artifact.dirDisplayPath}
                 </span>
               </span>
@@ -160,14 +176,14 @@ export const ExportArtifactCard = ({ artifact }: ExportArtifactCardProps) => {
           </div>
 
           {dimensionLabel || sizeLabel ? (
-            <div className="lm-export-artifact-card__specs">
+            <div className="aiwb-export-card__specs">
               {dimensionLabel ? <span>{dimensionLabel}</span> : null}
               {dimensionLabel && sizeLabel ? <span aria-hidden="true">·</span> : null}
               {sizeLabel ? <span>{sizeLabel}</span> : null}
             </div>
           ) : null}
 
-          <div className="lm-export-artifact-card__actions">
+          <div className="aiwb-export-card__actions">
             <DSButton
               size="sm"
               intent="themed"
@@ -192,20 +208,30 @@ export const ExportArtifactCard = ({ artifact }: ExportArtifactCardProps) => {
             >
               打开所在文件夹
             </DSButton>
+            {onUndo ? (
+              <DSButton
+                size="sm"
+                intent="solid"
+                mode="outlined"
+                icon="undo"
+                data-testid="ai-export-artifact-undo"
+                loading={undoBusy}
+                disabled={undoDisabled || undoBusy || busyAction !== null}
+                title={undoDisabled ? undoDisabledReason : undefined}
+                onClick={onUndo}
+              >
+                {undoBusy ? '撤销中…' : '撤销导出'}
+              </DSButton>
+            ) : null}
           </div>
         </div>
       </div>
 
       {feedbackMessage ? (
-        <div
-          className="lm-export-artifact-card__feedback"
-          role="status"
-          data-testid="ai-export-artifact-feedback"
-        >
-          <FigmaIcon name="warning" size={14} />
-          <span>{feedbackMessage}</span>
-        </div>
+        <AICardNotice tone="warn" testId="ai-export-artifact-feedback">
+          {feedbackMessage}
+        </AICardNotice>
       ) : null}
-    </section>
+    </AICardFrame>
   );
 };

@@ -971,7 +971,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 onClick={() => void handleProjectProgressDelta(1)}
               >
                 <FigmaIcon name="plus" size={13} />
-                <span>打卡 +1</span>
+                <span>{progressMetrics.unit ? `打卡 1 ${progressMetrics.unit}` : '打卡 1'}</span>
               </button>
             </div>
           </section>

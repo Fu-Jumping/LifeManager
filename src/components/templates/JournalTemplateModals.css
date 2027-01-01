@@ -24,9 +24,9 @@
   grid-template-columns: 248px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 16px;
-  height: min(540px, 64dvb, calc(100dvh - 210px));
+  height: min(540px, calc(86dvh - 188px), calc(100dvh - 256px));
   min-height: 220px;
-  max-height: min(64dvb, calc(100dvh - 210px));
+  max-height: min(calc(86dvh - 188px), calc(100dvh - 256px));
   overflow: hidden;
   color: var(--lm-paper-text);
   font-family: var(--lm-paper-font);

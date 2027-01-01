@@ -17,6 +17,7 @@ import { createFocusControlTools } from './focusControlTools';
 import { createSignatureTools } from './signatureTools';
 import { createSkillTools } from './skillTools';
 import { createSummaryTools } from './summaryTools';
+import { createClarificationTools } from './clarificationTools';
 import { createAgentToolRegistry } from './toolRegistry';
 import { loadSkillCatalog, createRunSkillState } from '../skills/skillLoader';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
@@ -56,7 +57,7 @@ describe('toolCatalogTiers & tools.load_extra', () => {
         for (const d of domains) loadedDomains.add(d);
       },
     });
-    const bus = createAgentToolRegistry([...tools, ...discoveryTools]);
+    const bus = createAgentToolRegistry([...tools, ...discoveryTools, ...createClarificationTools()]);
     busHolder.bus = bus;
     focusRuntime.dispose();
     return { bus, loadedDomains };
@@ -92,9 +93,13 @@ describe('toolCatalogTiers & tools.load_extra', () => {
     const reductionRatio = 1 - coreFrozen.serializedToolsJson.length / fullFrozen.serializedToolsJson.length;
     expect(reductionRatio).toBeGreaterThanOrEqual(0.45);
     expect(coreFrozen.tools.length).toBeLessThanOrEqual(45);
-    expect(coreFrozen.tools.length).toBe(44);
+    expect(coreFrozen.tools.length).toBe(45);
     expect(CORE_LLM_TOOL_NAMES.has('summary.get_export_payload')).toBe(true);
     expect(CORE_LLM_TOOL_NAMES.has('summary.export_image')).toBe(true);
+    expect(CORE_LLM_TOOL_NAMES.has('ui.ask_clarification')).toBe(true);
+    expect(
+      bus.listDefinitions(CORE_LLM_TOOL_NAMES, { excludeInternal: true }).map((d) => d.name),
+    ).not.toContain('ui.ask_clarification');
     expect(EXTRA_TOOL_DOMAIN_PACKS.length).toBe(7);
     expect(isValidExtraToolDomain('focus_live')).toBe(true);
     expect(isValidExtraToolDomain('nonexistent')).toBe(false);

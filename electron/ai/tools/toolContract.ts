@@ -1,5 +1,6 @@
 import type {
   AgentActiveViewContext,
+  AgentClarificationQuestion,
   AgentExpectedVersion,
   AgentExportArtifact,
   AgentPendingActionDraft,
@@ -72,6 +73,11 @@ export type AgentToolExecutionOutcome =
   | {
       kind: 'needs_approval';
       draft: AgentPendingActionDraft;
+    }
+  | {
+      kind: 'clarify';
+      prompt: string;
+      question: AgentClarificationQuestion;
     }
   | {
       kind: 'blocked';

@@ -219,10 +219,12 @@ describe('SplashScreen startup readiness gate', () => {
       expect(splash).toHaveAttribute('aria-modal', 'true');
       expect(hasVisibleOverlay()).toBe(true);
 
-      const treeSvg = splash.querySelector('.lm-splash-screen__tree-svg');
-      expect(treeSvg).toHaveAttribute('aria-hidden', 'true');
-      const logoImg = splash.querySelector('img');
-      expect(logoImg).toHaveAttribute('alt', '');
+      const logoSvg = splash.querySelector('.lm-splash-screen__logo-svg');
+      expect(logoSvg).not.toBeNull();
+      expect(logoSvg).toHaveAttribute('aria-hidden', 'true');
+      expect(splash.querySelectorAll('.lm-qingzhu-logo__pillar')).toHaveLength(3);
+      expect(splash.querySelector('.lm-qingzhu-logo__leaf')).not.toBeNull();
+      expect(splash.querySelector('img')).toBeNull();
 
       await act(async () => {
         await Promise.resolve();

@@ -1,0 +1,386 @@
+.lm-qingzhu-logo {
+  --lm-qingzhu-cycle: 1.32s;
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+  user-select: none;
+}
+
+.lm-qingzhu-logo--size-sm {
+  --lm-qingzhu-cycle: 1.16s;
+}
+
+.lm-qingzhu-logo--size-lg {
+  --lm-qingzhu-cycle: 1.42s;
+}
+
+.lm-qingzhu-logo__svg {
+  display: block;
+  overflow: visible;
+}
+
+.lm-qingzhu-logo--elevated .lm-qingzhu-logo__leaf {
+  filter: drop-shadow(0 2px 3.5px rgba(0, 0, 0, 0.08));
+}
+
+.lm-qingzhu-logo__pillar--1 {
+  transform-origin: 53px 248px;
+}
+
+.lm-qingzhu-logo__pillar--2 {
+  transform-origin: 128px 248px;
+}
+
+.lm-qingzhu-logo__pillar--3 {
+  transform-origin: 204px 248px;
+}
+
+.lm-qingzhu-logo__leaf {
+  transform-origin: 85px 234px;
+}
+
+/* Loading 循环态：三柱按高度差异化重力抛物线 Q 弹波浪 + 叶片叶柄锚点轻摇 */
+.lm-qingzhu-logo--loading .lm-qingzhu-logo__pillar--1 {
+  animation: lm-qingzhu-pillar-bounce-1 var(--lm-qingzhu-cycle) linear 0ms infinite;
+}
+
+.lm-qingzhu-logo--loading .lm-qingzhu-logo__pillar--2 {
+  animation: lm-qingzhu-pillar-bounce-2 var(--lm-qingzhu-cycle) linear 115ms infinite;
+}
+
+.lm-qingzhu-logo--loading .lm-qingzhu-logo__pillar--3 {
+  animation: lm-qingzhu-pillar-bounce-3 var(--lm-qingzhu-cycle) linear 215ms infinite;
+}
+
+.lm-qingzhu-logo--loading .lm-qingzhu-logo__leaf {
+  animation: lm-qingzhu-leaf-sway var(--lm-qingzhu-cycle) linear 140ms infinite;
+}
+
+/* Splash 开屏态：破土 Q 弹长高 + 叶片舒展 + 柔和微呼吸（350ms 内主演出完毕，适配极速冷启动） */
+.lm-qingzhu-logo--splash .lm-qingzhu-logo__pillar {
+  opacity: 0;
+  animation:
+    lm-qingzhu-splash-grow 350ms linear both,
+    lm-qingzhu-splash-breathe 2.4s ease-in-out infinite;
+}
+
+.lm-qingzhu-logo--splash .lm-qingzhu-logo__pillar--1 {
+  animation-delay: 0ms, 430ms;
+}
+
+.lm-qingzhu-logo--splash .lm-qingzhu-logo__pillar--2 {
+  animation-delay: 52ms, 550ms;
+}
+
+.lm-qingzhu-logo--splash .lm-qingzhu-logo__pillar--3 {
+  animation-delay: 98ms, 660ms;
+}
+
+.lm-qingzhu-logo--splash .lm-qingzhu-logo__leaf {
+  opacity: 0;
+  animation:
+    lm-qingzhu-splash-leaf-bloom 330ms linear 140ms both,
+    lm-qingzhu-splash-leaf-float 2.4s ease-in-out 560ms infinite;
+}
+
+/* 底部柔和投影 */
+.lm-qingzhu-logo__shadow {
+  width: 64%;
+  height: 10%;
+  min-height: 4px;
+  max-height: 12px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: radial-gradient(
+    ellipse at center,
+    var(--lm-logo-shadow, rgba(20, 86, 48, 0.16)) 0%,
+    transparent 74%
+  );
+  transform-origin: center center;
+}
+
+.lm-qingzhu-logo--loading .lm-qingzhu-logo__shadow {
+  animation: lm-qingzhu-shadow-pulse var(--lm-qingzhu-cycle) linear 115ms infinite;
+}
+
+.lm-qingzhu-logo--splash .lm-qingzhu-logo__shadow {
+  animation:
+    lm-qingzhu-shadow-enter 340ms var(--lm-spring-page, cubic-bezier(0.22, 1, 0.36, 1)) 60ms both,
+    lm-qingzhu-shadow-breathe 2.4s ease-in-out 580ms infinite;
+}
+
+/* 左柱（矮而敦实）：蓄压略饱满，跃起 -11px */
+@keyframes lm-qingzhu-pillar-bounce-1 {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.5);
+  }
+
+  11% {
+    transform: translate3d(0, 2px, 0) scale(1.1, 0.84);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  29% {
+    transform: translate3d(0, -11px, 0) scale(0.93, 1.11);
+    animation-timing-function: cubic-bezier(0.55, 0.05, 0.85, 0.35);
+  }
+
+  46% {
+    transform: translate3d(0, 1.5px, 0) scale(1.055, 0.935);
+    animation-timing-function: cubic-bezier(0.2, 1, 0.35, 1);
+  }
+
+  59% {
+    transform: translate3d(0, -2.2px, 0) scale(0.985, 1.022);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+/* 中柱（均衡承接）：蓄压利落，跃起 -14.5px */
+@keyframes lm-qingzhu-pillar-bounce-2 {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.5);
+  }
+
+  11% {
+    transform: translate3d(0, 2px, 0) scale(1.09, 0.86);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  29% {
+    transform: translate3d(0, -14.5px, 0) scale(0.92, 1.12);
+    animation-timing-function: cubic-bezier(0.55, 0.05, 0.85, 0.35);
+  }
+
+  46% {
+    transform: translate3d(0, 1.5px, 0) scale(1.05, 0.94);
+    animation-timing-function: cubic-bezier(0.2, 1, 0.35, 1);
+  }
+
+  59% {
+    transform: translate3d(0, -2.8px, 0) scale(0.985, 1.025);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+/* 右柱（最高修长）：最高点轻盈舒展微倾 1.3deg，跃起 -17.5px */
+@keyframes lm-qingzhu-pillar-bounce-3 {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.5);
+  }
+
+  11% {
+    transform: translate3d(0, 2px, 0) rotate(-0.8deg) scale(1.07, 0.88);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  29% {
+    transform: translate3d(0, -17.5px, 0) rotate(1.3deg) scale(0.93, 1.11);
+    animation-timing-function: cubic-bezier(0.55, 0.05, 0.85, 0.35);
+  }
+
+  46% {
+    transform: translate3d(0, 1.5px, 0) rotate(-0.5deg) scale(1.045, 0.95);
+    animation-timing-function: cubic-bezier(0.2, 1, 0.35, 1);
+  }
+
+  59% {
+    transform: translate3d(0, -3px, 0) rotate(0.3deg) scale(0.988, 1.02);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+@keyframes lm-qingzhu-leaf-sway {
+  0%,
+  74%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.5);
+  }
+
+  13% {
+    transform: translate3d(0, 1.8px, 0) rotate(-3.2deg) scale(0.975);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  33% {
+    transform: translate3d(0, -8.5px, 0) rotate(5.6deg) scale(1.038);
+    animation-timing-function: cubic-bezier(0.52, 0.08, 0.82, 0.38);
+  }
+
+  50% {
+    transform: translate3d(0, 1px, 0) rotate(-2.1deg) scale(0.99);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  63% {
+    transform: translate3d(0, -1.6px, 0) rotate(1.1deg) scale(1.008);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+@keyframes lm-qingzhu-shadow-pulse {
+  0%,
+  72%,
+  100% {
+    opacity: 0.92;
+    transform: scaleX(1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.85, 0.5);
+  }
+
+  12% {
+    opacity: 1;
+    transform: scaleX(1.08);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  31% {
+    opacity: 0.48;
+    transform: scaleX(0.76);
+    animation-timing-function: cubic-bezier(0.55, 0.05, 0.85, 0.35);
+  }
+
+  47% {
+    opacity: 0.96;
+    transform: scaleX(1.04);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+
+@keyframes lm-qingzhu-splash-grow {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(1.18, 0.2);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  52% {
+    opacity: 1;
+    transform: translate3d(0, -7px, 0) scale(0.92, 1.12);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+
+  76% {
+    opacity: 1;
+    transform: translate3d(0, 1.8px, 0) scale(1.035, 0.955);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+@keyframes lm-qingzhu-splash-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+
+  50% {
+    transform: translate3d(0, -3.5px, 0) scale(0.985, 1.022);
+  }
+}
+
+@keyframes lm-qingzhu-splash-leaf-bloom {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) rotate(-18deg) scale(0.52);
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  56% {
+    opacity: 1;
+    transform: translate3d(0, -2.5px, 0) rotate(4.2deg) scale(1.075);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+
+  80% {
+    opacity: 1;
+    transform: translate3d(0, 0.6px, 0) rotate(-1.6deg) scale(0.985);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes lm-qingzhu-splash-leaf-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(2.6deg);
+  }
+}
+
+@keyframes lm-qingzhu-shadow-enter {
+  from {
+    opacity: 0;
+    transform: scaleX(0.45);
+  }
+
+  to {
+    opacity: 0.9;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes lm-qingzhu-shadow-breathe {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scaleX(1);
+  }
+
+  50% {
+    opacity: 0.68;
+    transform: scaleX(0.92);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-qingzhu-logo--loading .lm-qingzhu-logo__pillar,
+  .lm-qingzhu-logo--loading .lm-qingzhu-logo__leaf,
+  .lm-qingzhu-logo--loading .lm-qingzhu-logo__shadow,
+  .lm-qingzhu-logo--splash .lm-qingzhu-logo__pillar,
+  .lm-qingzhu-logo--splash .lm-qingzhu-logo__leaf,
+  .lm-qingzhu-logo--splash .lm-qingzhu-logo__shadow {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .lm-qingzhu-logo--loading {
+    animation: lm-qingzhu-reduced-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes lm-qingzhu-reduced-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}

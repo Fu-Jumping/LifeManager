@@ -915,7 +915,7 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
         .map((v) => parseInt(v, 10));
       expect(draggedCols[0]).toBe(narrowCols[0] + 40);
 
-      // Widen viewport to 1400 -> un-edited columns recover to default widths and dragged column expands cleanly
+      // Widen viewport to 1400 -> surplus distributes proportionally across content columns and dragged task column keeps +40
       mockFrameWidth = 1400;
       act(() => {
         resizeCallbacks.forEach((cb) => cb());
@@ -924,14 +924,14 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
       const widenedCols = (header.getAttribute('data-column-template') ?? '')
         .split(' ')
         .map((v) => parseInt(v, 10));
-      expect(widenedCols.slice(1)).toEqual([96, 88, 112, 124, 106, 162]);
-      expect(widenedCols[0]).toBe(348);
+      expect(widenedCols.slice(1)).toEqual([182, 150, 133, 141, 155, 162]);
+      expect(widenedCols[0]).toBe(469);
 
-      // Double-click divider resets column back to default width
+      // Double-click divider resets column back to auto-fitted width for the 1400px viewport
       act(() => {
         fireEvent.doubleClick(taskHandle);
       });
-      expect(header).toHaveAttribute('data-column-template', '308px 96px 88px 112px 124px 106px 162px');
+      expect(header).toHaveAttribute('data-column-template', '429px 182px 150px 133px 141px 155px 162px');
 
       // Reverse header scroll syncs body scrollLeft
       const headerViewport = screen.getByTestId('task-manager-table-header-viewport');

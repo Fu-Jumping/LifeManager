@@ -74,7 +74,9 @@ describe('NotesOutlineRail', () => {
 
     render(<NotesOutlineRail markdown={markdown} onSelectHeading={onSelectHeading} />);
 
-    expect(screen.getByTestId('notes-outline-rail')).toBeInTheDocument();
+    const rail = screen.getByTestId('notes-outline-rail');
+    expect(rail).toBeInTheDocument();
+    expect(rail).toHaveAttribute('id', 'notes-right-rail');
     expect(screen.getByText('文档大纲')).toBeInTheDocument();
     expect(screen.getAllByTestId('notes-outline-link')).toHaveLength(3);
     expect(screen.getByText('总览')).toBeInTheDocument();

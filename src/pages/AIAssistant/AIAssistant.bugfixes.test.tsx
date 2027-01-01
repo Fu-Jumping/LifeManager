@@ -436,6 +436,13 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
+    // STR-21: 若会话仍有挂起审批卡，先确认放弃旧待确认再发起新生成
+    const supersedeBtn = screen.queryByTestId('ai-pending-approval-supersede-btn');
+    if (supersedeBtn) {
+      await act(async () => {
+        fireEvent.click(supersedeBtn);
+      });
+    }
     expect(await screen.findByText('正在生成的新问题')).toBeInTheDocument();
 
     dbSnapshot.aiChatMessages = [
@@ -772,13 +779,15 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     const persistedMessageCountBeforeIncognito = (dbSnapshot.aiChatMessages as unknown[]).length;
     expect(persistedMessageCountBeforeIncognito).toBe(2);
 
-    // 切入无痕模式：立即清理残留草稿，后续输入不再写入 localStorage
+    // 切入无痕模式：立即清理残留草稿，后续输入不再写入 localStorage（STR-29 重置欢迎页后重开工具菜单断言）
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     const incognitoBtn = screen.getByTestId('ai-composer-incognito-toggle');
     await act(async () => {
       fireEvent.click(incognitoBtn);
     });
-    expect(incognitoBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('ai-composer-flag-incognito')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByTestId('ai-composer-incognito-toggle')).toHaveAttribute('aria-pressed', 'true');
     expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
 
     const liveTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
@@ -802,10 +811,11 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     expect(incognitoCallArgs?.history ?? []).toEqual([]);
     expect((dbSnapshot.aiChatMessages as unknown[]).length).toBe(persistedMessageCountBeforeIncognito);
 
-    // 即使在无痕态下手动取消生成，也不得将取消记录落库
+    // 即使在无痕态下手动取消生成，也不得将取消记录落库（回复落定后 ChatShell 切换为流式底栏，需重查输入框）
     const mutateCountBeforeCancel = (api.dbChatMutate as ReturnType<typeof vi.fn>).mock.calls.length;
+    const streamTextbox = screen.getByRole('textbox', { name: 'AI 输入' });
     await act(async () => {
-      fireEvent.change(liveTextbox, { target: { value: '写一段待取消的无痕长文' } });
+      fireEvent.change(streamTextbox, { target: { value: '写一段待取消的无痕长文' } });
     });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -2052,10 +2062,15 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       expect(textbox).toHaveValue(unsentDraft);
       expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toContain(unsentDraft);
 
-      // 1. 点击 >1500 字回复的「存入笔记」：不截断、不弹窗误报、不清空输入框草稿与 localStorage
+      // 1. 点击 >1500 字回复的「存入笔记」：弹出二选一确认后选 AI 整理，不截断、不弹窗误报、不清空输入框草稿与 localStorage
       const saveBtns = await screen.findAllByTestId('ai-msg-save-to-note');
       await act(async () => {
         fireEvent.click(saveBtns[0]!);
+      });
+      await screen.findByTestId('ai-save-to-note-modal');
+      expect(api.aiAgentRun).toHaveBeenCalledTimes(0);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('ai-save-to-note-ai'));
       });
       await waitFor(() => {
         expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
@@ -2066,10 +2081,14 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toContain(unsentDraft);
       expect(toasts).toHaveLength(0);
 
-      // 2. 点击 >20,000 字回复的「存入笔记」：按安全上限截断并显式给出 warning 提示，仍保留未发送草稿
+      // 2. 点击 >20,000 字回复的「存入笔记」：确认选 AI 整理后按安全上限截断并显式给出 warning 提示，仍保留未发送草稿
       const saveBtnsAfter = await screen.findAllByTestId('ai-msg-save-to-note');
       await act(async () => {
         fireEvent.click(saveBtnsAfter[1]!);
+      });
+      await screen.findByTestId('ai-save-to-note-modal');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('ai-save-to-note-ai'));
       });
       await waitFor(() => {
         expect(api.aiAgentRun).toHaveBeenCalledTimes(2);

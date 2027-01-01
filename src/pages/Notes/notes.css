@@ -2196,6 +2196,7 @@ html[data-color-mode='dark'] .notes-mdxeditor .mdxeditor-content-editable mark {
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-namespace { color: #5eead4 !important; }
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-variableName,
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-propertyName { color: #eceae6 !important; }
+  html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-variableName.tok-definition,
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-function { color: #93c5fd !important; }
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-operator,
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-punctuation { color: #cbd5e1 !important; }
@@ -2205,6 +2206,7 @@ html[data-color-mode='dark'] .notes-mdxeditor .mdxeditor-content-editable mark {
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-regexp { color: #fca5a5 !important; }
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-heading { color: #93c5fd !important; font-weight: 600; }
   html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-link { color: #7dd3fc !important; }
+  html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .tok-invalid { color: #fca5a5 !important; text-decoration-color: #f87171 !important; }
 }
 
 .notes-editor-surface-inner[hidden] {

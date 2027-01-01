@@ -21,6 +21,14 @@ import './chatRichContent.css';
 
 type ColorMode = 'light' | 'dark';
 
+interface ThemeSnapshot {
+  colorMode: ColorMode;
+  themeName: string;
+}
+
+const getThemeSnapshotKey = (snapshot: ThemeSnapshot): string =>
+  `${snapshot.colorMode}:${snapshot.themeName || 'default'}`;
+
 const MERMAID_FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
 
@@ -95,48 +103,136 @@ const DARK_PAPER_THEME_VARIABLES = {
   fontFamily: MERMAID_FONT_FAMILY,
 };
 
-const getDocumentColorMode = (): ColorMode => {
+const getDocumentThemeSnapshot = (): ThemeSnapshot => {
   if (typeof document === 'undefined') {
-    return 'light';
+    return { colorMode: 'light', themeName: 'default' };
   }
-  return document.documentElement.getAttribute('data-color-mode') === 'dark'
-    ? 'dark'
-    : 'light';
+  const root = document.documentElement;
+  const colorMode: ColorMode = root.getAttribute('data-color-mode') === 'dark' ? 'dark' : 'light';
+  const themeName = (root.getAttribute('data-theme') ?? '').trim() || 'default';
+  return { colorMode, themeName };
 };
 
-/** 模块级共享 data-color-mode 监听：无论同时渲染多少张图表，仅维持单一 MutationObserver。 */
-const colorModeListeners = new Set<(mode: ColorMode) => void>();
-let sharedColorModeObserver: MutationObserver | null = null;
+const readRuntimeCssVar = (styles: CSSStyleDeclaration | null, name: string, fallback: string): string => {
+  const value = styles?.getPropertyValue(name)?.trim();
+  return value || fallback;
+};
 
-const subscribeColorMode = (listener: (mode: ColorMode) => void): (() => void) => {
+/** 浅/深色与 6 套节律主题配色统一从运行时 CSS 变量读取，仅在无样式表测试环境回退基准色。 */
+const resolveMermaidThemeVariables = (snapshot: ThemeSnapshot) => {
+  const base = snapshot.colorMode === 'dark'
+    ? DARK_PAPER_THEME_VARIABLES
+    : PAPER_THEME_VARIABLES;
+  const styles =
+    typeof window !== 'undefined'
+    && typeof document !== 'undefined'
+    && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(document.documentElement)
+      : null;
+
+  const surface = readRuntimeCssVar(styles, '--lm-paper-surface', base.background);
+  const surfaceSubtle = readRuntimeCssVar(styles, '--lm-paper-surface-subtle', base.primaryColor);
+  const surfaceElevated = readRuntimeCssVar(styles, '--lm-paper-surface-elevated', surface);
+  const text = readRuntimeCssVar(styles, '--lm-paper-text', base.textColor);
+  const textSecondary = readRuntimeCssVar(styles, '--lm-paper-text-secondary', base.tertiaryTextColor);
+  const textTertiary = readRuntimeCssVar(styles, '--lm-paper-text-tertiary', base.lineColor);
+  const line = readRuntimeCssVar(styles, '--lm-paper-line', base.secondaryBorderColor);
+  const lineStrong = readRuntimeCssVar(styles, '--lm-paper-line-strong', base.nodeBorder);
+  const accent = readRuntimeCssVar(styles, '--lm-paper-accent', base.nodeBorder);
+  const accentSoft = readRuntimeCssVar(styles, '--lm-paper-accent-soft', base.primaryColor);
+  const accentLine = readRuntimeCssVar(styles, '--lm-paper-accent-line', base.clusterBorder);
+  const warn = readRuntimeCssVar(styles, '--lm-paper-warn', base.noteBorderColor);
+  const warnSoft = readRuntimeCssVar(styles, '--lm-paper-warn-soft', base.noteBkgColor);
+  const danger = readRuntimeCssVar(styles, '--lm-paper-danger', base.noteBorderColor);
+  const dangerSoft = readRuntimeCssVar(styles, '--lm-paper-danger-soft', base.noteBkgColor);
+
+  return {
+    ...base,
+    darkMode: snapshot.colorMode === 'dark',
+    background: surface,
+    primaryColor: surfaceSubtle,
+    primaryTextColor: text,
+    primaryBorderColor: lineStrong,
+    secondaryColor: surface,
+    secondaryTextColor: text,
+    secondaryBorderColor: line,
+    tertiaryColor: surfaceSubtle,
+    tertiaryTextColor: textSecondary,
+    tertiaryBorderColor: line,
+    lineColor: textTertiary,
+    textColor: text,
+    labelTextColor: text,
+    mainBkg: snapshot.colorMode === 'dark' ? surfaceSubtle : surface,
+    nodeBorder: lineStrong,
+    clusterBkg: surfaceSubtle,
+    clusterBorder: accentLine,
+    titleColor: text,
+    edgeLabelBackground: surface,
+    noteBkgColor: warnSoft,
+    noteTextColor: text,
+    noteBorderColor: warn,
+    ...(snapshot.colorMode === 'dark'
+      ? {
+          altSectionBkgColor: surfaceElevated,
+          sectionBkgColor: surfaceSubtle,
+          doneTaskBkgColor: accentSoft,
+          doneTaskBorderColor: accentLine,
+          activeTaskBkgColor: surfaceElevated,
+          activeTaskBorderColor: accent,
+          critBkgColor: dangerSoft,
+          critBorderColor: danger,
+          excludeBkgColor: surfaceElevated,
+          taskTextColor: text,
+          taskTextOutsideColor: text,
+          taskTextLightColor: text,
+          taskTextDarkColor: text,
+          attributeBackgroundColorOdd: surfaceSubtle,
+          attributeBackgroundColorEven: surface,
+        }
+      : {
+          doneTaskBkgColor: accentSoft,
+          doneTaskBorderColor: accentLine,
+          activeTaskBkgColor: surfaceElevated,
+          activeTaskBorderColor: accent,
+          critBkgColor: dangerSoft,
+          critBorderColor: danger,
+        }),
+  };
+};
+
+/** 模块级共享 data-color-mode / data-theme 监听：无论同时渲染多少张图表，仅维持单一 MutationObserver。 */
+const themeListeners = new Set<(snapshot: ThemeSnapshot) => void>();
+let sharedThemeObserver: MutationObserver | null = null;
+
+const subscribeThemeSnapshot = (listener: (snapshot: ThemeSnapshot) => void): (() => void) => {
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
     return () => undefined;
   }
-  colorModeListeners.add(listener);
-  if (!sharedColorModeObserver) {
-    sharedColorModeObserver = new MutationObserver(() => {
-      const nextMode = getDocumentColorMode();
-      for (const callback of colorModeListeners) {
-        callback(nextMode);
+  themeListeners.add(listener);
+  if (!sharedThemeObserver) {
+    sharedThemeObserver = new MutationObserver(() => {
+      const next = getDocumentThemeSnapshot();
+      for (const callback of themeListeners) {
+        callback(next);
       }
     });
-    sharedColorModeObserver.observe(document.documentElement, {
+    sharedThemeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-color-mode'],
+      attributeFilter: ['data-color-mode', 'data-theme'],
     });
   }
   return () => {
-    colorModeListeners.delete(listener);
-    if (colorModeListeners.size === 0 && sharedColorModeObserver) {
-      sharedColorModeObserver.disconnect();
-      sharedColorModeObserver = null;
+    themeListeners.delete(listener);
+    if (themeListeners.size === 0 && sharedThemeObserver) {
+      sharedThemeObserver.disconnect();
+      sharedThemeObserver = null;
     }
   };
 };
 
 /** 模块级单例加载 mermaid，并通过串行队列保护全局 initialize + parse + render。 */
 let mermaidModulePromise: Promise<Mermaid> | null = null;
-let initializedColorMode: ColorMode | null = null;
+let initializedThemeKey: string | null = null;
 let mermaidRenderQueue: Promise<void> = Promise.resolve();
 
 const loadMermaidModule = (): Promise<Mermaid> => {
@@ -1074,6 +1170,49 @@ const getDialogFocusableElements = (container: HTMLElement | null): HTMLElement[
   });
 };
 
+const parsePositivePx = (raw: string | null | undefined): number | null => {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.endsWith('%')) {
+    return null;
+  }
+  const match = /^(\d+(?:\.\d+)?)(?:px)?$/i.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const parsed = Number.parseFloat(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+const readSvgNaturalDimensions = (
+  svgEl: SVGElement,
+): { width: number; height: number } | null => {
+  const rect = svgEl.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    return { width: rect.width, height: rect.height };
+  }
+  const attrW = parsePositivePx(svgEl.getAttribute('width'));
+  const attrH = parsePositivePx(svgEl.getAttribute('height'));
+  if (attrW && attrH) {
+    return { width: attrW, height: attrH };
+  }
+  const viewBox = svgEl.getAttribute('viewBox');
+  if (viewBox) {
+    const parts = viewBox.trim().split(/[\s,]+/).map((item) => Number.parseFloat(item));
+    if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+      const styleMaxW = parsePositivePx(svgEl.style.maxWidth);
+      if (styleMaxW && styleMaxW < parts[2]) {
+        const ratio = parts[3] / parts[2];
+        return { width: styleMaxW, height: styleMaxW * ratio };
+      }
+      return { width: parts[2], height: parts[3] };
+    }
+  }
+  return null;
+};
+
 const ChatMermaidBlockInner = ({
   source,
   closed = true,
@@ -1084,11 +1223,13 @@ const ChatMermaidBlockInner = ({
 }) => {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [colorMode, setColorMode] = useState<ColorMode>(getDocumentColorMode);
+  const [themeSnapshot, setThemeSnapshot] = useState<ThemeSnapshot>(getDocumentThemeSnapshot);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalZoom, setModalZoom] = useState(1);
   const [containerVisible, setContainerVisible] = useState(true);
   const [allowOversizedRender, setAllowOversizedRender] = useState(false);
+
+  const themeKey = getThemeSnapshotKey(themeSnapshot);
 
   const isOversizedSource = useMemo(() => (
     source.length > MAX_MERMAID_SOURCE_CHARS
@@ -1103,6 +1244,13 @@ const ChatMermaidBlockInner = ({
   const rootRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const dialogContainerRef = useRef<HTMLDivElement>(null);
+  const modalCanvasRef = useRef<HTMLDivElement>(null);
+  const modalBaseSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const modalOrigSvgStyleRef = useRef<{
+    width: string;
+    height: string;
+    maxWidth: string;
+  } | null>(null);
   const zoomButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const wasModalOpenRef = useRef(false);
@@ -1180,7 +1328,11 @@ const ChatMermaidBlockInner = ({
     };
   }, []);
 
-  useEffect(() => subscribeColorMode(setColorMode), []);
+  useEffect(() => subscribeThemeSnapshot((next) => {
+    setThemeSnapshot((prev) => (
+      prev.colorMode === next.colorMode && prev.themeName === next.themeName ? prev : next
+    ));
+  }), []);
 
   useEffect(() => {
     setModalOpen(false);
@@ -1216,22 +1368,21 @@ const ChatMermaidBlockInner = ({
         if (!active) {
           return null;
         }
-        if (initializedColorMode !== colorMode) {
+        if (initializedThemeKey !== themeKey) {
           mermaid.initialize({
             startOnLoad: false,
             securityLevel: 'strict',
             suppressErrorRendering: true,
-            darkMode: colorMode === 'dark',
+            darkMode: themeSnapshot.colorMode === 'dark',
             theme: 'base',
             htmlLabels: false,
             flowchart: { htmlLabels: false },
             class: { htmlLabels: false },
             state: { htmlLabels: false } as Record<string, unknown>,
             mindmap: { htmlLabels: false } as Record<string, unknown>,
-            themeVariables:
-              colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
+            themeVariables: resolveMermaidThemeVariables(themeSnapshot),
           });
-          initializedColorMode = colorMode;
+          initializedThemeKey = themeKey;
         }
         if (typeof mermaid.parse === 'function') {
           await mermaid.parse(source);
@@ -1272,12 +1423,64 @@ const ChatMermaidBlockInner = ({
       active = false;
       cleanupMermaidTempElements(renderId);
     };
-  }, [source, closed, colorMode, containerVisible, isOversizedSource, allowOversizedRender]);
+  }, [source, closed, themeKey, themeSnapshot, containerVisible, isOversizedSource, allowOversizedRender]);
 
   const modalSvg = useMemo(
     () => (svg && modalOpen ? rewriteSvgIds(svg, 'aiwb-mermaid-modal-') : null),
     [modalOpen, svg],
   );
+  const inlineSvgHtml = useMemo(
+    () => (svg ? { __html: svg } : undefined),
+    [svg],
+  );
+  const modalSvgHtml = useMemo(
+    () => (modalSvg ? { __html: modalSvg } : undefined),
+    [modalSvg],
+  );
+
+  // 每次重开弹窗或 SVG 内容更新时清空基准尺寸缓存，再按真实排版宽高执行缩放（AI-UX-003）。
+  useLayoutEffect(() => {
+    modalBaseSizeRef.current = null;
+    modalOrigSvgStyleRef.current = null;
+  }, [modalOpen, modalSvg]);
+
+  useLayoutEffect(() => {
+    if (!modalOpen || !modalSvg) {
+      return;
+    }
+    const svgEl = modalCanvasRef.current?.querySelector('svg');
+    if (!svgEl) {
+      return;
+    }
+    if (!modalOrigSvgStyleRef.current) {
+      modalOrigSvgStyleRef.current = {
+        width: svgEl.style.width,
+        height: svgEl.style.height,
+        maxWidth: svgEl.style.maxWidth,
+      };
+    }
+    if (modalZoom === 1) {
+      const orig = modalOrigSvgStyleRef.current;
+      svgEl.style.width = orig.width;
+      svgEl.style.height = orig.height;
+      svgEl.style.maxWidth = orig.maxWidth;
+      modalBaseSizeRef.current = readSvgNaturalDimensions(svgEl);
+      return;
+    }
+    if (!modalBaseSizeRef.current) {
+      modalBaseSizeRef.current = readSvgNaturalDimensions(svgEl);
+    }
+    const baseSize = modalBaseSizeRef.current;
+    if (baseSize) {
+      svgEl.style.width = `${Math.max(1, Math.round(baseSize.width * modalZoom))}px`;
+      svgEl.style.height = `${Math.max(1, Math.round(baseSize.height * modalZoom))}px`;
+      svgEl.style.maxWidth = 'none';
+    } else {
+      svgEl.style.width = `${Math.round(modalZoom * 100)}%`;
+      svgEl.style.height = 'auto';
+      svgEl.style.maxWidth = 'none';
+    }
+  }, [modalOpen, modalSvg, modalZoom]);
 
   useEffect(() => {
     if (modalOpen && modalSvg) {
@@ -1428,11 +1631,13 @@ const ChatMermaidBlockInner = ({
             <span>放大查看</span>
           </button>
         </div>
-        <div
-          className="aiwb-mermaid__canvas aiwb-scroll"
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
-        {modalOpen && modalSvg && typeof document !== 'undefined' && document.body
+        {inlineSvgHtml ? (
+          <div
+            className="aiwb-mermaid__canvas aiwb-scroll"
+            dangerouslySetInnerHTML={inlineSvgHtml}
+          />
+        ) : null}
+        {modalOpen && modalSvgHtml && typeof document !== 'undefined' && document.body
           ? createPortal(
               <dialog
                 ref={dialogRef}
@@ -1498,13 +1703,10 @@ const ChatMermaidBlockInner = ({
                   </div>
                   <div className="aiwb-mermaid__modal-body aiwb-scroll">
                     <div
+                      ref={modalCanvasRef}
                       className="aiwb-mermaid__modal-canvas"
-                      style={
-                        modalZoom === 1
-                          ? undefined
-                          : { transform: `scale(${modalZoom})`, transformOrigin: 'top left' }
-                      }
-                      dangerouslySetInnerHTML={{ __html: modalSvg }}
+                      data-zoom-percent={String(Math.round(modalZoom * 100))}
+                      dangerouslySetInnerHTML={modalSvgHtml}
                     />
                   </div>
                 </div>

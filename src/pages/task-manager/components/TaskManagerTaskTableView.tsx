@@ -119,14 +119,23 @@ const getVisibleTableColumns = (frameWidth: number) => {
   return TASK_MANAGER_TABLE_COLUMNS;
 };
 
+const TABLE_GROW_WEIGHTS: Partial<Record<TaskManagerTableColumnKey, number>> = {
+  task: 0.42,
+  time: 0.22,
+  progress: 0.13,
+  status: 0.11,
+  scene: 0.06,
+  quadrant: 0.06,
+};
+
 const getNarrowColumnFloor = (key: TaskManagerTableColumnKey): number => {
   switch (key) {
     case 'task':
       return 120;
     case 'time':
-      return 86;
+      return 104;
     case 'status':
-      return 88;
+      return 96;
     case 'actions':
       return 96;
     case 'quadrant':
@@ -134,7 +143,7 @@ const getNarrowColumnFloor = (key: TaskManagerTableColumnKey): number => {
     case 'scene':
       return 74;
     case 'progress':
-      return 64;
+      return 72;
     default:
       return 64;
   }
@@ -153,11 +162,37 @@ const computeAutoFitColumnWidths = (
   const result = { ...DEFAULT_COLUMN_WIDTHS };
 
   if (innerBudget >= visibleDefaultTotal || availableWidth <= 0) {
-    if (visibleColumns.length < TASK_MANAGER_TABLE_COLUMNS.length && innerBudget > visibleDefaultTotal) {
-      result.task = Math.min(
-        TASK_MANAGER_TABLE_COLUMNS[0].maxWidth,
-        DEFAULT_COLUMN_WIDTHS.task + (innerBudget - visibleDefaultTotal),
+    let remaining = availableWidth > 0 ? innerBudget - visibleDefaultTotal : 0;
+    if (remaining > 0) {
+      let growable = visibleColumns.filter(
+        (column) => (TABLE_GROW_WEIGHTS[column.key] ?? 0) > 0 && result[column.key] < column.maxWidth,
       );
+      while (remaining > 0 && growable.length > 0) {
+        const totalWeight = growable.reduce(
+          (sum, column) => sum + (TABLE_GROW_WEIGHTS[column.key] ?? 0),
+          0,
+        );
+        let consumed = 0;
+        const nextGrowable: typeof growable = [];
+        for (const column of growable) {
+          const share = Math.max(
+            1,
+            Math.floor((remaining * (TABLE_GROW_WEIGHTS[column.key] ?? 0)) / totalWeight),
+          );
+          const room = column.maxWidth - result[column.key];
+          const delta = Math.min(room, share, remaining - consumed);
+          if (delta > 0) {
+            result[column.key] += delta;
+            consumed += delta;
+          }
+          if (result[column.key] < column.maxWidth) {
+            nextGrowable.push(column);
+          }
+        }
+        if (consumed === 0) break;
+        remaining -= consumed;
+        growable = nextGrowable;
+      }
     }
     return result;
   }

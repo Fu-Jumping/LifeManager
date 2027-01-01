@@ -330,9 +330,13 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
 
     fireEvent.click(screen.getByRole('tab', { name: '近半年' }));
     expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('近半年活跃 3 天');
+    const halfHeatHeading = screen.getByTestId('stat-heat-window').closest('.wb-section-heading');
+    expect(halfHeatHeading?.textContent).not.toMatch(/近半年.*近半年/);
 
     fireEvent.click(screen.getByRole('tab', { name: '近一年' }));
     expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('近一年活跃 3 天');
+    const yearHeatHeading = screen.getByTestId('stat-heat-window').closest('.wb-section-heading');
+    expect(yearHeatHeading?.textContent).not.toMatch(/近一年.*近一年/);
   });
 
   it('STAT-09: hides tooltip on scroll, heatWindow/data changes, clamps horizontally, and flips down near top', () => {
@@ -471,6 +475,8 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     expect(statCss).toContain('.stat-shell .tm-tablist .tm-tab:not([aria-pressed="true"])');
     expect(statCss).toContain('box-sizing: border-box');
     expect(statCss).toContain('visibility: hidden');
+    expect(statCss).toMatch(/\.stat-shell \.wb-topbar__right\s*\{[^}]*position:\s*relative;/s);
+    expect(statCss).toMatch(/\.stat-shell \.stat-range-picker-host\s*\{[^}]*inline-size:\s*260px;[^}]*inset-inline-end:\s*0;[^}]*inset-block-end:\s*0;/s);
     expect(document.querySelector('.stat-range-picker-host')).toBeNull();
 
     renderScene();

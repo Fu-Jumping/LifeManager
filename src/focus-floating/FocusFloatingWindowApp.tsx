@@ -256,8 +256,14 @@ const useOverflowMarquee = (text: string, enabled: boolean) => {
       element.style.setProperty('--focus-floating-target-width', `${visibleWidth}px`);
 
       const span = element.firstElementChild as HTMLElement | null;
-      const extraMarqueePadding = element.classList.contains('is-marquee') && span
-        ? Number.parseFloat(window.getComputedStyle(span).paddingRight || '0') || 0
+      const spanStyle = element.classList.contains('is-marquee') && span
+        ? window.getComputedStyle(span)
+        : null;
+      const extraMarqueePadding = spanStyle
+        ? (
+            (Number.parseFloat(spanStyle.paddingLeft || '0') || 0)
+            + (Number.parseFloat(spanStyle.paddingRight || '0') || 0)
+          )
         : 0;
       const intrinsicWidth = Math.max(
         span?.scrollWidth ?? 0,

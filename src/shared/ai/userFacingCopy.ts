@@ -102,6 +102,11 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     progress: '正在准备相关扩展操作…',
     done: '已加载所需扩展操作',
   },
+  'ui.ask_clarification': {
+    label: '向你确认',
+    progress: '正在整理需要你确认的问题…',
+    done: '已向你发起确认提问',
+  },
 
   // 笔记工作区
   'notes.list_tree': {
@@ -743,6 +748,7 @@ export const PENDING_RUN_STATUS_LABELS: Readonly<Record<string, string>> = {
   resumed: '已确认执行',
   rejected: '已取消',
   expired: '已过期',
+  superseded: '已由新对话替代',
   pending: '等待确认中',
 };
 

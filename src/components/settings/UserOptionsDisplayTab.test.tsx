@@ -176,4 +176,15 @@ describe('UserOptionsDisplayTab zoom race and rollback', () => {
     expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('110%');
     expect(onExternalZoomChange).toHaveBeenLastCalledWith(1.1);
   });
+
+  it('SH-017: uses compact single-line schedule mode description without orphan wrap', () => {
+    render(
+      <UserOptionsDisplayTab
+        settings={DEFAULT_SETTINGS}
+        search={computeSettingsSearchState('')}
+        onCommit={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('07:00 浅 · 19:00 深')).toBeInTheDocument();
+  });
 });

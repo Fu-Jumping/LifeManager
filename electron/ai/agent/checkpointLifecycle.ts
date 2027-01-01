@@ -60,6 +60,39 @@ import { executeAgentSteps } from './stepRunner';
 
 export { hasForbiddenIdentityArgModification, parseCheckpointState };
 
+/**
+ * 将指定会话下全部仍处于 `awaiting_approval` 的旧待审批检查点原子标记为 `superseded`，
+ * 用于用户在新对话消息中绕过旧卡片时消除多卡叠加与旧上下文续跑污染。
+ */
+export const supersedePendingRunsForSession = (
+  sessionId: string,
+  deps: Pick<AgentLoopDeps, 'pendingRunRepo' | 'now'>,
+  nowIsoOverride?: string,
+): number => {
+  const trimmedSessionId = normalizeOptionalString(sessionId);
+  const repo = deps.pendingRunRepo;
+  if (!trimmedSessionId || !repo) {
+    return 0;
+  }
+  const nowIso = normalizeOptionalString(nowIsoOverride) || (deps.now?.() ?? new Date().toISOString());
+  try {
+    repo.expireStaleRuns(nowIso);
+  } catch (expireError) {
+    console.warn('[checkpointLifecycle] best-effort expireStaleRuns failed before supersede:', expireError);
+  }
+  if (typeof repo.supersedePendingRunsForSession === 'function') {
+    return repo.supersedePendingRunsForSession(trimmedSessionId, nowIso);
+  }
+  let count = 0;
+  for (const row of repo.listAwaitingRuns(trimmedSessionId)) {
+    const res = repo.transitionRunStatus(row.runId, 'awaiting_approval', 'superseded', nowIso);
+    if (res.transitioned) {
+      count += 1;
+    }
+  }
+  return count;
+};
+
 const ROLLBACKABLE_RESUME_BLOCK_CODES = new Set<string>([
   'version_conflict',
   'error',
@@ -265,8 +298,44 @@ export const resumeAgentLoop = async (
     });
   }
 
+  const approvedToolCallIdsInput = input.approvedToolCallIds;
+  const isAllApproved = approvedToolCallIdsInput === undefined;
+  const approvedSet = approvedToolCallIdsInput === undefined
+    ? new Set(checkpoint.pendingActions.map((draft) => draft.toolCallId))
+    : new Set(approvedToolCallIdsInput.map((id) => id.trim()).filter(Boolean));
+  const approvedDrafts = checkpoint.pendingActions.filter((draft) => approvedSet.has(draft.toolCallId));
+  const resolveVersionsToVerify = (): AgentExpectedVersion[] => {
+    if (approvedDrafts.length === 0) {
+      return [];
+    }
+    const draftVersions = mergeExpectedVersions(approvedDrafts);
+    return draftVersions.length > 0
+      ? draftVersions
+      : (isAllApproved ? (existingRun.expectedVersions as AgentExpectedVersion[]) : []);
+  };
+
   const preflight = validateProviderPreflight(input, deps.apiKey);
   if (!preflight.ok) {
+    // AI-UX-006: 配置未就绪（如无访问密钥）时，不抢占状态锁先做只读版本核对；
+    // 发现真实版本冲突时优先返回 version_conflict，避免掩盖过期/冲突待确认卡。
+    const preflightVersions = deps.verifyExpectedVersions ? resolveVersionsToVerify() : [];
+    if (deps.verifyExpectedVersions && preflightVersions.length > 0) {
+      try {
+        const versionCheck = await deps.verifyExpectedVersions(preflightVersions, { runId, sessionId });
+        if (!versionCheck.ok) {
+          const conflictMessage = formatVersionConflictMessage(versionCheck.conflicts);
+          return buildErrorRunResult({
+            runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+            replyText: conflictMessage,
+            toolTrace: checkpoint.toolTrace,
+            usageSummary: checkpoint.usageSummary,
+            error: { code: 'version_conflict', message: conflictMessage, retryable: false },
+          });
+        }
+      } catch {
+        // 配置缺失态下只读版本探测异常时不掩盖原始配置提示。
+      }
+    }
     return buildErrorRunResult({
       runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
       toolTrace: checkpoint.toolTrace,
@@ -285,13 +354,6 @@ export const resumeAgentLoop = async (
       error: { code: 'unsupported_agent_step', message: '当前连接的 AI 服务暂不支持助手自动操作，请更换模型或服务设置。', retryable: false },
     });
   }
-
-  const approvedToolCallIdsInput = input.approvedToolCallIds;
-  const isAllApproved = approvedToolCallIdsInput === undefined;
-  const approvedSet = approvedToolCallIdsInput === undefined
-    ? new Set(checkpoint.pendingActions.map((draft) => draft.toolCallId))
-    : new Set(approvedToolCallIdsInput.map((id) => id.trim()).filter(Boolean));
-  const approvedDrafts = checkpoint.pendingActions.filter((draft) => approvedSet.has(draft.toolCallId));
 
   if (input.modifiedArgsByToolCallId !== undefined && !isPlainJsonSerializable(input.modifiedArgsByToolCallId)) {
     return buildErrorRunResult({
@@ -360,10 +422,7 @@ export const resumeAgentLoop = async (
   const priorDurationMs = checkpoint.usageSummary.durationMs ?? 0;
 
   if (deps.verifyExpectedVersions && approvedDrafts.length > 0) {
-    const draftVersions = mergeExpectedVersions(approvedDrafts);
-    const versionsToVerify = draftVersions.length > 0
-      ? draftVersions
-      : (isAllApproved ? (existingRun.expectedVersions as AgentExpectedVersion[]) : []);
+    const versionsToVerify = resolveVersionsToVerify();
 
     if (versionsToVerify.length > 0) {
       let versionCheck: VerifyExpectedVersionsResult;

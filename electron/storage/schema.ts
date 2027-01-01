@@ -307,7 +307,7 @@ const V2_SCHEMA_DDL: readonly string[] = [
   state_json TEXT NOT NULL,
   expected_versions_json TEXT NOT NULL DEFAULT '[]',
   idempotency_key TEXT,
-  status TEXT NOT NULL CHECK (status IN ('awaiting_approval', 'resumed', 'rejected', 'expired')),
+  status TEXT NOT NULL CHECK (status IN ('awaiting_approval', 'resumed', 'rejected', 'expired', 'superseded')),
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -734,6 +734,36 @@ export const ensureSchema = (db: Database.Database): void => {
     ) {
       db.exec('DROP TABLE IF EXISTS "fts_notes"');
       ftsNotesRebuildNeededDbs.add(db);
+    }
+
+    const pendingRunsSqlRow = db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_pending_runs'`)
+      .get() as { sql?: string } | undefined;
+    if (pendingRunsSqlRow?.sql && !pendingRunsSqlRow.sql.includes("'superseded'")) {
+      db.exec(`
+        CREATE TABLE "agent_pending_runs__new" (
+          run_id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          assistant_message_id TEXT NOT NULL,
+          state_json TEXT NOT NULL,
+          expected_versions_json TEXT NOT NULL DEFAULT '[]',
+          idempotency_key TEXT,
+          status TEXT NOT NULL CHECK (status IN ('awaiting_approval', 'resumed', 'rejected', 'expired', 'superseded')),
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO "agent_pending_runs__new" (
+          run_id, session_id, assistant_message_id, state_json, expected_versions_json,
+          idempotency_key, status, expires_at, created_at, updated_at
+        )
+        SELECT
+          run_id, session_id, assistant_message_id, state_json, expected_versions_json,
+          idempotency_key, status, expires_at, created_at, updated_at
+        FROM "agent_pending_runs";
+        DROP TABLE "agent_pending_runs";
+        ALTER TABLE "agent_pending_runs__new" RENAME TO "agent_pending_runs";
+      `);
     }
 
     for (const ddl of SCHEMA_DDL) {

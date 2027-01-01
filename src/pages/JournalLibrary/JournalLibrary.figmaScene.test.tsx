@@ -272,4 +272,45 @@ describe('JournalLibrary prototype workbench scene', () => {
     expect(moodBtn).toHaveTextContent('心情');
     expect(moodBtn).not.toHaveTextContent('平静');
   });
+
+  it('does not drop right-click template apply when switching to another journal file before React commits activeFile', async () => {
+    localStorage.setItem('dailyJournalTemplate', '# 新模板');
+    const prevActive = 'G:\\LifeManager\\Journals\\2026\\2026-05-10.md';
+    const otherFile = 'G:\\LifeManager\\Journals\\2026\\2026-05-09.md';
+    const readFileMock = vi.fn(async () => ({ success: true, content: '' }));
+    vi.doMock('../../services/journalLibrary', () => ({
+      getJournalLibraryAPI: () => ({ readFile: readFileMock }),
+    }));
+    hookState.fileTree = [
+      {
+        key: 'G:\\LifeManager\\Journals\\2026',
+        title: '2026',
+        isLeaf: false,
+        type: 'directory',
+        children: [
+          { key: prevActive, title: '2026-05-10.md', isLeaf: true, type: 'file' },
+          { key: otherFile, title: '2026-05-09.md', isLeaf: true, type: 'file' },
+        ],
+      },
+    ];
+    hookState.activeFile = prevActive;
+    hookState.openFile.mockResolvedValueOnce(true);
+    hookState.updateDraft.mockReturnValue(true);
+
+    render(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
+    await screen.findByTestId('notes-figma-scene');
+
+    fireEvent.contextMenu(screen.getByText('2026-05-09'));
+    fireEvent.click(await screen.findByText('套用日记模板'));
+
+    await waitFor(() => {
+      expect(hookState.openFile).toHaveBeenCalledWith(otherFile);
+      expect(hookState.updateDraft).toHaveBeenCalledWith(otherFile, '# 新模板');
+    });
+    vi.doUnmock('../../services/journalLibrary');
+  });
 });

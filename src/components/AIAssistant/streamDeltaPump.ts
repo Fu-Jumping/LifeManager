@@ -3,7 +3,7 @@ import { truncateUtf16Safe } from '../../shared/textTruncate';
 import type { AIChatBlock, AIToolCallTrace } from '../../types/ai';
 import type { AIChatStreamEvent } from '../../types/aiStream';
 
-/** 流式思考增量软上限：异常服务商无限吐思考时防撑爆渲染层。 */
+/** 流式思考增量软上限（20000 字符，当前前后端唯一思考截断上限；异常服务商无限吐思考时防撑爆渲染层，STR-07）。 */
 export const THINKING_STREAM_CAP = 20000;
 
 /** 未携带显式 stepIndex 的传统单步流事件键位（输出块时省略 step 字段以兼容既有测试契约）。 */
@@ -14,11 +14,17 @@ export interface StreamDeltaSnapshot {
   thinking: string;
   statusText: string;
   blocks: AIChatBlock[];
+  /** 是否刚由 replace-final-reply 触发整段替换：消费方据此跳过首段闪暗淡入动画（STR-12）。 */
+  replacedFinalReply?: boolean;
 }
 
 export interface StreamDeltaPump {
   handleEvent: (event: AIChatStreamEvent) => void;
   getSnapshot: () => StreamDeltaSnapshot;
+  /** 读取当前已经推进到屏幕上的帧快照，不会偷跑未渲染的目标缓冲。 */
+  getDisplayedSnapshot: () => StreamDeltaSnapshot;
+  /** 停止/取消时停在当前已显示帧并丢弃尚未渲染的目标缓冲（STR-29）。 */
+  freezeAtDisplayed: () => StreamDeltaSnapshot;
   clearTimer: () => void;
 }
 
@@ -205,6 +211,8 @@ export const createStreamDeltaPump = (params: {
     displayedText: initialText,
     statusText: params.initialStatusText ?? '',
     dirty: false,
+    replacedFinalReply: false,
+    frozen: false,
   };
 
   let rafId: number | null = null;
@@ -268,6 +276,7 @@ export const createStreamDeltaPump = (params: {
     thinking: combineThinkingSteps(reasoningMap),
     statusText: state.statusText,
     blocks: buildBlocks(text, reasoningMap, toolCallsByStep),
+    ...(state.replacedFinalReply ? { replacedFinalReply: true } : {}),
   });
 
   const buildTargetSnapshot = (): StreamDeltaSnapshot =>
@@ -275,6 +284,18 @@ export const createStreamDeltaPump = (params: {
 
   const buildDisplayedSnapshot = (): StreamDeltaSnapshot =>
     buildSnapshotFrom(state.displayedText, displayedReasoningByStep);
+
+  const freezeAtDisplayed = (): StreamDeltaSnapshot => {
+    clearTimer();
+    state.frozen = true;
+    state.targetText = state.displayedText;
+    targetReasoningByStep.clear();
+    for (const [step, displayed] of displayedReasoningByStep.entries()) {
+      targetReasoningByStep.set(step, displayed);
+    }
+    state.dirty = false;
+    return buildDisplayedSnapshot();
+  };
 
   const runAnimationFrame = () => {
     if (params.shouldIgnore()) {
@@ -400,7 +421,7 @@ export const createStreamDeltaPump = (params: {
   };
 
   const handleEvent = (event: AIChatStreamEvent) => {
-    if (params.shouldIgnore()) {
+    if (params.shouldIgnore() || state.frozen) {
       return;
     }
 
@@ -443,6 +464,7 @@ export const createStreamDeltaPump = (params: {
       leadingFlushDone = false;
       leadingTextFlushDone = false;
       state.dirty = false;
+      state.replacedFinalReply = false;
       params.onFlush(buildDisplayedSnapshot());
       return;
     }
@@ -468,6 +490,7 @@ export const createStreamDeltaPump = (params: {
       leadingFlushDone = safeReply.length > 0;
       leadingTextFlushDone = safeReply.length > 0;
       state.dirty = false;
+      state.replacedFinalReply = true;
       params.onFlush(buildDisplayedSnapshot());
       return;
     }
@@ -502,8 +525,17 @@ export const createStreamDeltaPump = (params: {
     }
 
     const safePayload = typeof event.payload === 'string' ? event.payload : '';
+    let clearedStatusOnText = false;
     if (event.kind === 'text-delta') {
       state.targetText += safePayload;
+      if (safePayload.length > 0) {
+        state.replacedFinalReply = false;
+        // 收到首个正文增量即清空旧过程状态，避免正文已流出还挂着跳动圆点与旧状态（STR-09）。
+        if (state.statusText.length > 0) {
+          state.statusText = '';
+          clearedStatusOnText = true;
+        }
+      }
     } else if (event.kind === 'reasoning-delta') {
       const stepKey = hasFiniteStepIndex
         ? rawStepIndex
@@ -534,7 +566,7 @@ export const createStreamDeltaPump = (params: {
     state.dirty = true;
     const isLeadingTextFrame =
       event.kind === 'text-delta' && !leadingTextFlushDone && state.targetText.length > 0;
-    if (!leadingFlushDone || isLeadingTextFrame) {
+    if (!leadingFlushDone || isLeadingTextFrame || clearedStatusOnText) {
       clearTimer();
       syncDisplayedToTarget();
       leadingFlushDone = true;
@@ -551,6 +583,8 @@ export const createStreamDeltaPump = (params: {
   return {
     handleEvent,
     getSnapshot: buildTargetSnapshot,
+    getDisplayedSnapshot: buildDisplayedSnapshot,
+    freezeAtDisplayed,
     clearTimer,
   };
 };

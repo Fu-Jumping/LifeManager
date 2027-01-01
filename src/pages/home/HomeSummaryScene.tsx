@@ -1,4 +1,4 @@
-import React, { Fragment, useRef } from 'react';
+import React, { Fragment, useEffect, useRef } from 'react';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { HOME_CARD_ORDER, buildHomeCardColumns } from './homeCardLayout';
@@ -7,13 +7,31 @@ import { useHomeColumnCount } from './useHomeColumnCount';
 import './HomeSummaryScene.css';
 
 type HomeSummarySceneProps = {
+  activeDate?: string;
   hero: React.ReactNode;
   cards: Partial<Record<HomeCardKey, React.ReactNode>>;
 };
 
-const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
+const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ activeDate, hero, cards }) => {
   const sceneRef = useRef<HTMLDivElement>(null);
+  const lastActiveDateRef = useRef<string | undefined>(activeDate);
   const columnCount = useHomeColumnCount(sceneRef);
+
+  useEffect(() => {
+    if (!activeDate || lastActiveDateRef.current === activeDate) {
+      lastActiveDateRef.current = activeDate;
+      return;
+    }
+    lastActiveDateRef.current = activeDate;
+    const root = sceneRef.current;
+    if (!root) {
+      return;
+    }
+    root.scrollTop = 0;
+    root.querySelectorAll<HTMLElement>('.lm-home-stage, .lm-home-column').forEach((el) => {
+      el.scrollTop = 0;
+    });
+  }, [activeDate]);
   const visibleKeys = HOME_CARD_ORDER.filter((key) => Boolean(cards[key]));
   const columns = buildHomeCardColumns(visibleKeys, columnCount);
   const hasLeadJournal = (

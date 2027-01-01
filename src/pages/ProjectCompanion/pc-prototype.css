@@ -406,17 +406,19 @@
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--p-bg);
-  /* 底部留白加大：全局 AI 悬浮球（right/bottom 32）为既有功能入口（key 12 显示），
-     滚动到底时末行内容不得进入其可点区（偏离原型 padding-block-end 32 的桥接偏差）。 */
-  padding: 18px 26px 88px;
+  /* padding 全部下沉到 .pc-stage__inner，使 .scroll-hint-y::after 渐隐横条贴死真正视口底边而非悬空；
+     底部 60px 留白避让紧凑 AI 悬浮球（right/bottom 14px，36px）。 */
+  padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .pc-shell .pc-stage__inner {
   inline-size: 100%;
-  max-inline-size: 1040px;
+  max-inline-size: calc(1040px + 52px);
   margin-inline: auto;
+  padding: 18px 26px 60px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1631,7 +1633,12 @@
   }
 
   .pc-shell .pc-stage {
-    padding: 16px 18px 88px;
+    padding: 0;
+  }
+
+  .pc-shell .pc-stage__inner {
+    max-inline-size: 100%;
+    padding: 16px 18px 60px;
   }
 
   .pc-shell .pc-cd-row {
@@ -1759,7 +1766,11 @@
   }
 
   .pc-shell .pc-stage {
-    padding: 14px 12px 88px;
+    padding: 0;
+  }
+
+  .pc-shell .pc-stage__inner {
+    padding: 14px 12px 60px;
   }
 }
 

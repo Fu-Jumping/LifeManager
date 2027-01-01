@@ -29,11 +29,12 @@ import {
   type AgentPendingApprovalApproveInput,
   type AgentPendingApprovalDraftState,
   type AgentPendingApprovalEditedValues,
+  type AgentPendingApprovalFocusTarget,
 } from './AgentPendingApprovalCard';
 import { CompletedActionsCard } from './CompletedActionsCard';
 import { ExportArtifactCard } from './ExportArtifactCard';
 import { ChatMetricsStrip } from './ChatMetricsStrip';
-import { resolveMessageMetrics } from './chatMetricsStripUtils';
+import { formatReplyLatencySummary, resolveMessageMetrics } from './chatMetricsStripUtils';
 import { LOCAL_REF_KIND_META } from './aiLocalRefs';
 import type { CompletedActionTarget } from './completedActionTargets';
 import { renderChatMarkdown, renderChatMarkdownStreaming } from './chatMarkdown';
@@ -41,7 +42,6 @@ import { truncateUtf16Safe } from '../../shared/textTruncate';
 import {
   ClarificationCard,
   ClarificationStaticCard,
-  ExecutionCard,
   ReflectionLetterSummaryCard,
 } from './chatCards';
 import type { ChatClarificationStatusByQuestionId } from './chatCards';
@@ -49,8 +49,10 @@ import { getModelModeLabel } from './chatCardUtils';
 import {
   containsTechnicalCopyLeak,
   formatToolCompletedStep,
+  redactSensitiveText,
   toUserFriendlyErrorMessage,
 } from '../../shared/ai/userFacingCopy';
+import { DSButton } from '../design-system';
 // 思考超长截断尾注：统一由共享反思/对话契约模块提供，保证拆分判定与拼接来源一致。
 import { THINKING_TRUNCATION_SUFFIX } from '../../shared/ai/reflectionContract';
 import { aiAssistantRenderCounters } from './useAIChatController';
@@ -147,6 +149,16 @@ export interface ChatMessageListProps {
   onRejectAgentRun?: (runId: string) => void;
   agentConflictByRunId?: Record<string, string>;
   onRefreshAgentConflict?: (runId: string) => void;
+  /** 跨午夜/换日线旧审批卡 ID 集合（STR-28）。 */
+  crossMidnightRunIds?: ReadonlySet<string>;
+  logicalToday?: string;
+  dayStartHour?: number;
+  /** 流内报错或摘要卡一键打开工作台并可选聚焦字段。 */
+  onOpenApprovalInInspector?: (focus?: AgentPendingApprovalFocusTarget) => void;
+  /** 外部写锁禁用撤销提示原因（STR-28）。 */
+  undoDisabledReason?: string;
+  /** 可选：关联导出成果卡的「撤销导出」动作。 */
+  onUndoExportArtifact?: (artifactId: string) => void;
 }
 
 /**
@@ -193,6 +205,12 @@ export interface ChatMessageRowSharedProps {
   savingNoteMessageIds?: ReadonlySet<string>;
   busyAgentRunIds?: ReadonlySet<string>;
   busyExecutionIds?: ReadonlySet<string>;
+  crossMidnightRunIds?: ReadonlySet<string>;
+  logicalToday?: string;
+  dayStartHour?: number;
+  onOpenApprovalInInspector?: (focus?: AgentPendingApprovalFocusTarget) => void;
+  undoDisabledReason?: string;
+  onUndoExportArtifact?: (artifactId: string) => void;
 }
 
 /* ---------- 渲染收敛（流式#1） ----------
@@ -313,6 +331,29 @@ const sliceTailUtf16Safe = (text: string, maxChars: number): string => {
   return text.slice(start);
 };
 
+/** 单例共享 ResizeObserver（STR-27）：避免每个思考步骤各自新建观察器实例。 */
+const thinkingResizeListeners = new WeakMap<Element, () => void>();
+let sharedThinkingResizeObserver: ResizeObserver | null = null;
+
+const observeThinkingResize = (element: Element, listener: () => void): (() => void) => {
+  if (typeof ResizeObserver === 'undefined') {
+    return () => {};
+  }
+  if (!sharedThinkingResizeObserver) {
+    sharedThinkingResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        thinkingResizeListeners.get(entry.target)?.();
+      }
+    });
+  }
+  thinkingResizeListeners.set(element, listener);
+  sharedThinkingResizeObserver.observe(element);
+  return () => {
+    thinkingResizeListeners.delete(element);
+    sharedThinkingResizeObserver?.unobserve(element);
+  };
+};
+
 /** 思考全文渐进披露：超长时默认收拢（底部渐隐），展开后限高内部滚动。 */
 const ThinkingContent = ({
   text,
@@ -325,8 +366,8 @@ const ThinkingContent = ({
   const [overflowing, setOverflowing] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  // 编排器超 8000 字符时拼入截断尾注；此处把主文本与尾注拆开：主文本走既有
-  // tail/全文与渐进披露逻辑，尾注作为独立弱化行渲染（不进滚动区域语义）。
+  // 编排器/流式通道统一软上限为 20000 字符（THINKING_STREAM_CAP = 20000，STR-07）；
+  // 此处把主文本与截断尾注拆开：主文本走既有 tail/全文与渐进披露逻辑，尾注独立弱化渲染。
   const truncated = text.endsWith(THINKING_TRUNCATION_SUFFIX);
   const mainText = truncated
     ? text.slice(0, text.length - THINKING_TRUNCATION_SUFFIX.length)
@@ -351,15 +392,13 @@ const ThinkingContent = ({
     measureOverflow();
   }, [displayText, measureOverflow]);
 
-  // 容器宽度变化（如侧栏开合、窗口缩放）触发重测；jsdom 无 ResizeObserver 时跳过。
+  // 容器宽度变化（如侧栏开合、窗口缩放）复用单个 ResizeObserver（STR-27）。
   useEffect(() => {
     const el = bodyRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') {
+    if (!el) {
       return;
     }
-    const observer = new ResizeObserver(() => measureOverflow());
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeThinkingResize(el, measureOverflow);
   }, [measureOverflow]);
 
   // 字体加载完成后行高/字宽可能变化，触发一次重测；无 fonts 能力的环境跳过。
@@ -525,12 +564,9 @@ const buildProcessSteps = (
         ),
       });
     } else if (block.kind === 'tool-call' && block.toolCalls.length > 0) {
-      const nonErrorCalls = block.toolCalls.filter(
-        (call) => call.status !== 'failed' && call.status !== 'blocked',
-      );
-      const visibleCalls = nonErrorCalls.length > 0
-        ? nonErrorCalls
-        : block.toolCalls.slice(0, 1);
+      // STR-08：同批工具无论成功、失败或被拦截一律全部列出，不再因有 1 个成功就吞掉失败项，
+      // 也不再全失败时截断为 1 条「部分操作未能完成」并隐藏原因。
+      const visibleCalls = block.toolCalls;
 
       const useIndividualToolSteps =
         block.step !== undefined
@@ -540,34 +576,37 @@ const buildProcessSteps = (
 
       if (useIndividualToolSteps) {
         for (const toolCall of visibleCalls) {
-          const isAllFailedFallback = nonErrorCalls.length === 0
-            && (toolCall.status === 'failed' || toolCall.status === 'blocked');
-          const mappedStatus: AIToolCallTrace['status'] = isAllFailedFallback
-            ? 'failed'
-            : toolCall.status;
+          const mappedStatus: AIToolCallTrace['status'] = toolCall.status;
           const statusLabel = TOOL_CALL_STATUS_LABELS[mappedStatus] ?? '已完成';
           const isErrorStatus = mappedStatus === 'failed' || mappedStatus === 'blocked';
-          const stepText = isAllFailedFallback
-            ? '部分操作未能完成'
-            : formatToolCompletedStep(
-                toolCall.toolName,
-                mappedStatus === 'pending' ? 'awaiting_approval' : mappedStatus,
-                toolCall.resultSummary,
-              );
+          const stepText = formatToolCompletedStep(
+            toolCall.toolName,
+            mappedStatus === 'pending' ? 'awaiting_approval' : mappedStatus,
+            toolCall.resultSummary,
+          );
 
-          const cleanSummary = isAllFailedFallback
-            ? undefined
-            : isCleanUserFacingDetail(toolCall.resultSummary, stepText);
-          const cleanError = isErrorStatus && !isAllFailedFallback
-            ? isCleanUserFacingDetail(toolCall.errorMessage, stepText)
+          const cleanSummary = isCleanUserFacingDetail(toolCall.resultSummary, stepText);
+          const sanitizedError = isErrorStatus && toolCall.errorMessage
+            ? toUserFriendlyErrorMessage(
+                redactSensitiveText(toolCall.errorMessage),
+                mappedStatus === 'blocked'
+                  ? '该步骤因安全或权限限制已暂停，请检查权限设置。'
+                  : '该步骤未能完成，请稍后重试。',
+              )
             : undefined;
-          const hasExternalNote = Boolean(toolCall.externalDataUsed && !isAllFailedFallback);
+          const cleanError = isErrorStatus
+            ? (sanitizedError || (mappedStatus === 'blocked'
+                ? '该步骤因安全或权限限制已暂停，请检查权限设置。'
+                : '该步骤未能完成，请稍后重试。'))
+            : undefined;
+          const hasExternalNote = Boolean(toolCall.externalDataUsed);
           const hasDetail = Boolean(cleanSummary || cleanError || hasExternalNote);
 
           steps.push({
             key: ensureUniqueKey(`trace-tool-${toolCall.id}`),
             stepKind: 'tool',
             label: stepText,
+            detail: isErrorStatus ? cleanError : undefined,
             status: mappedStatus,
             statusLabel,
             testId: `ai-chat-tool-call-${toolCall.id}`,
@@ -580,7 +619,13 @@ const buildProcessSteps = (
                         <p className="aiwb-trace__tooldetail-text">{cleanSummary}</p>
                       ) : null}
                       {cleanError ? (
-                        <p className="aiwb-trace__tooldetail-text">{cleanError}</p>
+                        <p
+                          className="aiwb-trace__tooldetail-text"
+                          role="alert"
+                          style={{ color: 'var(--awb-danger-strong, var(--lm-paper-danger-strong))' }}
+                        >
+                          {cleanError}
+                        </p>
                       ) : null}
                       {hasExternalNote ? (
                         <span className="aiwb-trace__tooldetail-meta">已参考联网公开资料</span>
@@ -594,35 +639,43 @@ const buildProcessSteps = (
         return;
       }
 
+      const failedInGroup = visibleCalls.filter(
+        (call) => call.status === 'failed' || call.status === 'blocked',
+      ).length;
       steps.push({
         key: ensureUniqueKey(`trace-tools-${index}`),
         stepKind: 'legacy-tools',
         label: '处理步骤',
-        detail: `${visibleCalls.length} 步`,
+        detail: failedInGroup > 0
+          ? `${visibleCalls.length} 步（${failedInGroup} 步未完成）`
+          : `${visibleCalls.length} 步`,
         icon: WrenchIcon,
         content: (
           <div className="aiwb-card-stack">
             {visibleCalls.map((toolCall) => {
-              const isAllFailedFallback = nonErrorCalls.length === 0
-                && (toolCall.status === 'failed' || toolCall.status === 'blocked');
-              const mappedStatus: AIToolCallTrace['status'] = isAllFailedFallback
-                ? 'failed'
-                : toolCall.status;
+              const mappedStatus: AIToolCallTrace['status'] = toolCall.status;
               const statusLabel = TOOL_CALL_STATUS_LABELS[mappedStatus] ?? '已完成';
               const isErrorStatus = mappedStatus === 'failed' || mappedStatus === 'blocked';
-              const stepText = isAllFailedFallback
-                ? '部分操作未能完成'
-                : formatToolCompletedStep(
-                    toolCall.toolName,
-                    mappedStatus === 'pending' ? 'awaiting_approval' : mappedStatus,
-                    toolCall.resultSummary,
-                  );
+              const stepText = formatToolCompletedStep(
+                toolCall.toolName,
+                mappedStatus === 'pending' ? 'awaiting_approval' : mappedStatus,
+                toolCall.resultSummary,
+              );
+              const friendlyReason = isErrorStatus
+                ? toUserFriendlyErrorMessage(
+                    toolCall.errorMessage ? redactSensitiveText(toolCall.errorMessage) : '',
+                    mappedStatus === 'blocked'
+                      ? '该步骤因安全或权限限制已暂停，请检查权限设置。'
+                      : '该步骤未能完成，请稍后重试。',
+                  )
+                : null;
 
               return (
                 <div
                   key={toolCall.id}
                   className="aiwb-fieldcard"
                   data-testid={`ai-chat-tool-call-${toolCall.id}`}
+                  data-status={mappedStatus}
                   style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}
                 >
                   <div
@@ -641,6 +694,18 @@ const buildProcessSteps = (
                       {statusLabel}
                     </span>
                   </div>
+                  {friendlyReason ? (
+                    <p
+                      role="alert"
+                      className="aiwb-trace__tooldetail-text"
+                      style={{
+                        margin: 0,
+                        color: 'var(--awb-danger-strong, var(--lm-paper-danger-strong))',
+                      }}
+                    >
+                      {friendlyReason}
+                    </p>
+                  ) : null}
                 </div>
               );
             })}
@@ -664,12 +729,15 @@ const getMonotonicNowMs = (): number => (
  * 最新一条流式 AI 回复自动展开最新思考步骤，旧回复自动收回；用户手动操作过后只尊重手动状态。
  * memo 化（流式#7）：steps 由 ChatMessageItem 以 useMemo 稳定引用，行内状态变化不牵动时间线重渲染。
  */
+const MAX_SEED_DURATION_WINDOW_MS = 30 * 60 * 1000;
+
 const ActivityTrace = memo(({
   steps,
   autoExpand = false,
   isStreaming = false,
   streamStatus,
   durationMs,
+  startedAtIso,
 }: {
   steps: ProcessStep[];
   /** 该消息是否为流内最新一条 AI 回复（渲染层初始态语义，不落库）。 */
@@ -677,37 +745,47 @@ const ActivityTrace = memo(({
   isStreaming?: boolean;
   streamStatus?: string;
   durationMs?: number;
+  startedAtIso?: string;
 }) => {
   const [open, setOpen] = useState(autoExpand);
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
   const [traceTouched, setTraceTouched] = useState(false);
   const [stepsTouched, setStepsTouched] = useState(false);
   const streamAnchorMsRef = useRef<number | null>(null);
-  const baseDurationSecRef = useRef(0);
+  const baseDurationMsRef = useRef(0);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const hasExplicitDuration = typeof durationMs === 'number' && Number.isFinite(durationMs);
-  const baseDurationSec = hasExplicitDuration && durationMs >= 1000
-    ? Math.max(1, Math.round(durationMs / 1000))
-    : 0;
+  // STR-02：全程统一使用 Math.floor 并保留毫秒级累计，避免审批前 <1s 丢零与收尾时跳秒。
+  const normalizedBaseDurationMs = hasExplicitDuration && durationMs > 0 ? durationMs : 0;
+  const baseDurationSec = Math.floor(normalizedBaseDurationMs / 1000);
 
   useEffect(() => {
     if (!isStreaming) {
       if (streamAnchorMsRef.current !== null) {
-        const finalSec =
-          baseDurationSecRef.current
-          + Math.max(0, Math.floor((getMonotonicNowMs() - streamAnchorMsRef.current) / 1000));
-        setElapsedSec(finalSec);
+        const totalMs =
+          baseDurationMsRef.current
+          + Math.max(0, getMonotonicNowMs() - streamAnchorMsRef.current);
+        setElapsedSec(Math.floor(totalMs / 1000));
         streamAnchorMsRef.current = null;
       }
       return;
     }
 
-    // 每次进入流式阶段使用单调时钟锚定起点，并叠加已有累计耗时，避免审批等待或系统校时导致跳表。
+    // 仅首阶段无累计耗时且发送时刻在合理窗口内时从发送时刻起算；审批续跑（normalizedBaseDurationMs > 0）接着累计，绝不把审批等待算入耗时。
     if (streamAnchorMsRef.current === null) {
-      baseDurationSecRef.current = baseDurationSec;
-      streamAnchorMsRef.current = getMonotonicNowMs();
-      setElapsedSec(baseDurationSec);
+      baseDurationMsRef.current = normalizedBaseDurationMs;
+      const nowMonotonic = getMonotonicNowMs();
+      let initialOffsetMs = 0;
+      if (normalizedBaseDurationMs === 0 && startedAtIso) {
+        const startedWallMs = Date.parse(startedAtIso);
+        const wallElapsed = Date.now() - startedWallMs;
+        if (Number.isFinite(wallElapsed) && wallElapsed >= 0 && wallElapsed <= MAX_SEED_DURATION_WINDOW_MS) {
+          initialOffsetMs = wallElapsed;
+        }
+      }
+      streamAnchorMsRef.current = nowMonotonic - initialOffsetMs;
+      setElapsedSec(Math.floor((normalizedBaseDurationMs + initialOffsetMs) / 1000));
     }
 
     const updateElapsed = () => {
@@ -715,16 +793,16 @@ const ActivityTrace = memo(({
       if (anchor === null) {
         return;
       }
-      const nextSec =
-        baseDurationSecRef.current
-        + Math.max(0, Math.floor((getMonotonicNowMs() - anchor) / 1000));
-      setElapsedSec(nextSec);
+      const totalMs =
+        baseDurationMsRef.current
+        + Math.max(0, getMonotonicNowMs() - anchor);
+      setElapsedSec(Math.floor(totalMs / 1000));
     };
     const timerId = window.setInterval(updateElapsed, 1000);
     return () => {
       window.clearInterval(timerId);
     };
-  }, [isStreaming, baseDurationSec]);
+  }, [isStreaming, normalizedBaseDurationMs, startedAtIso]);
 
   const settledSec = hasExplicitDuration
     ? baseDurationSec
@@ -767,7 +845,8 @@ const ActivityTrace = memo(({
   const traceRevealId = `${instanceId}-trace-reveal`;
   const stepRevealIdOf = (key: string) => `${instanceId}-trace-step-${key}`;
 
-  // 非手动干预下，时间线与最新活跃思考步骤跟随「是否为流式最新回复」自动开合。
+  // 非手动干预下：外层在流式展开、结束后按原契约收起；
+  // 多步思考切换时追加展开最新思考而不强行收起前一步（STR-05），避免页面高度猛跳。
   useEffect(() => {
     if (!traceTouched) {
       setOpen(autoExpand);
@@ -775,9 +854,24 @@ const ActivityTrace = memo(({
   }, [autoExpand, traceTouched]);
 
   useEffect(() => {
-    if (!stepsTouched) {
-      setOpenSteps(autoExpand && latestThinkingKey ? new Set([latestThinkingKey]) : new Set());
+    if (stepsTouched) {
+      return;
     }
+    if (!autoExpand) {
+      setOpenSteps(new Set());
+      return;
+    }
+    if (!latestThinkingKey) {
+      return;
+    }
+    setOpenSteps((current) => {
+      if (current.has(latestThinkingKey)) {
+        return current;
+      }
+      const next = new Set(current);
+      next.add(latestThinkingKey);
+      return next;
+    });
   }, [autoExpand, stepsTouched, latestThinkingKey]);
 
   // 外层收起时，若焦点还停在时间线内部（收起态 visibility:hidden 会把节点移出
@@ -969,21 +1063,30 @@ const CopyButton = ({
  * composer 击键引发的父级重渲染不再触发全列表 markdown 重解析。
  */
 const AssistantMarkdownBlock = memo(
-  ({ text, streaming = false }: { text: string; streaming?: boolean }) => {
+  ({
+    text,
+    streaming = false,
+    skipFadeIn = false,
+  }: {
+    text: string;
+    streaming?: boolean;
+    skipFadeIn?: boolean;
+  }) => {
     const safeText = typeof text === 'string' ? text : '';
     const normalizedText = safeText.replace(/\r\n/g, '\n');
     const streamTrackerRef = useRef<{
       streaming: boolean;
       prevText: string;
+      prevVisibleLength: number;
       cuts: number[];
-    }>({ streaming: false, prevText: '', cuts: [] });
+    }>({ streaming: false, prevText: '', prevVisibleLength: 0, cuts: [] });
 
     /* eslint-disable react-hooks/refs -- 仅在 useMemo 中只读上一次已提交的流式切分快照，新快照延迟到 useLayoutEffect 提交，避免每次 delta 触发第二次同步渲染 */
     const computed = useMemo(() => {
       if (!streaming) {
         return {
           content: renderChatMarkdown(safeText),
-          nextTracker: { streaming: false, prevText: '', cuts: [] as number[] },
+          nextTracker: { streaming: false, prevText: '', prevVisibleLength: 0, cuts: [] as number[] },
         };
       }
       const prevTracker = streamTrackerRef.current;
@@ -991,6 +1094,7 @@ const AssistantMarkdownBlock = memo(
         prevTracker.streaming && normalizedText === prevTracker.prevText;
       const isContinuation = Boolean(
         prevTracker.streaming
+        && !skipFadeIn
         && normalizedText.startsWith(prevTracker.prevText)
         && normalizedText.length > prevTracker.prevText.length,
       );
@@ -999,17 +1103,23 @@ const AssistantMarkdownBlock = memo(
         : isContinuation
           ? prevTracker.cuts
           : undefined;
-      const { blocks, visibleLength } = renderChatMarkdownStreaming(normalizedText, renderCuts);
+      // STR-12：replacedFinalReply 触发整段替换时跳过 .aiwb-stream-seg 闪暗淡入。
+      const { blocks, visibleLength } = renderChatMarkdownStreaming(normalizedText, renderCuts, {
+        skipFadeIn,
+      });
       const nextTracker = isExactSameFrame
         ? prevTracker
         : (() => {
-            const priorCuts = isContinuation
+            // 行内格式（如 **重点**）闭合时可见字符数可能略微收缩，此时按安全下界裁剪历史切点减少重闪。
+            const shrunk = visibleLength < prevTracker.prevVisibleLength;
+            const priorCuts = isContinuation && !shrunk
               ? prevTracker.cuts.filter((cut) => cut < visibleLength)
               : [];
             const nextCuts = visibleLength > 0 ? [...priorCuts, visibleLength].slice(-24) : [];
             return {
               streaming: true,
               prevText: normalizedText,
+              prevVisibleLength: visibleLength,
               cuts: nextCuts,
             };
           })();
@@ -1017,7 +1127,7 @@ const AssistantMarkdownBlock = memo(
         content: blocks,
         nextTracker,
       };
-    }, [normalizedText, safeText, streaming]);
+    }, [normalizedText, safeText, skipFadeIn, streaming]);
 
     useLayoutEffect(() => {
       streamTrackerRef.current = computed.nextTracker;
@@ -1044,11 +1154,15 @@ const renderBlock = (
         <p key={`${message.id}-text`} className="aiwb-msg__text">{block.text}</p>
       );
     }
+    const replacedFinalReply = Boolean(
+      (message as { replacedFinalReply?: boolean }).replacedFinalReply,
+    );
     return (
       <AssistantMarkdownBlock
         key={`${message.id}-text`}
         text={block.text}
         streaming={message.status === 'streaming'}
+        skipFadeIn={replacedFinalReply}
       />
     );
   }
@@ -1107,20 +1221,22 @@ const renderBlock = (
   if (block.kind === 'execution-status') {
     const blockExecutions = shared.executions.filter((execution) =>
       block.executionIds.includes(execution.id));
-    const anyUndoBusy = blockExecutions.some((execution) =>
-      shared.busyExecutionIds?.has(execution.id));
+    if (blockExecutions.length === 0) {
+      return null;
+    }
     return (
-      <div key={`${message.id}-executions`} className="aiwb-card-stack">
-        {blockExecutions.map((execution) => (
-          <ExecutionCard
-            key={execution.id}
-            execution={execution}
-            undoBusy={shared.busyExecutionIds?.has(execution.id)}
-            anyUndoBusy={anyUndoBusy}
-            onUndo={shared.onUndoExecution}
-          />
-        ))}
-      </div>
+      <CompletedActionsCard
+        key={`${message.id}-executions`}
+        messageId={message.id}
+        executions={blockExecutions}
+        busyExecutionIds={shared.busyExecutionIds}
+        busy={shared.busy}
+        undoDisabledReason={shared.undoDisabledReason}
+        onUndoExecution={shared.onUndoExecution}
+        onUndoMultipleExecutions={shared.onUndoMultipleExecutions}
+        onNavigateToTarget={shared.onNavigateToExecutionTarget}
+        canNavigateToTarget={shared.canNavigateToExecutionTarget}
+      />
     );
   }
 
@@ -1168,10 +1284,17 @@ const renderBlock = (
   }
 
   if (block.kind === 'export-artifact') {
+    const artifactId = block.artifact.artifactId;
+    const onUndoExport = shared.onUndoExportArtifact;
     return (
       <ExportArtifactCard
-        key={`${message.id}-export-artifact-${block.artifact.artifactId}`}
+        key={`${message.id}-export-artifact-${artifactId}`}
         artifact={block.artifact}
+        onUndo={onUndoExport ? () => onUndoExport(artifactId) : undefined}
+        undoDisabled={Boolean(shared.busy || shared.undoDisabledReason)}
+        undoDisabledReason={
+          shared.undoDisabledReason ?? (shared.busy ? '回复生成中，完成后再撤销' : undefined)
+        }
       />
     );
   }
@@ -1417,6 +1540,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             isStreaming={message.status === 'streaming'}
             streamStatus={message.streamStatus}
             durationMs={message.durationMs}
+            startedAtIso={message.createdAt}
           />
         ) : null}
         {messageMetrics ? <ChatMetricsStrip metrics={messageMetrics} /> : null}
@@ -1444,6 +1568,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             executions={completedCardExecutions}
             busyExecutionIds={shared.busyExecutionIds}
             busy={shared.busy}
+            undoDisabledReason={shared.undoDisabledReason}
             onUndoExecution={shared.onUndoExecution}
             onUndoMultipleExecutions={shared.onUndoMultipleExecutions}
             onNavigateToTarget={shared.onNavigateToExecutionTarget}
@@ -1452,6 +1577,18 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
         ) : null}
         <span className="aiwb-msg__foot">
           <span className="aiwb-msg__time">{formatTime(message.createdAt)}</span>
+          {processSteps.length === 0 && message.status === 'complete' ? (() => {
+            const firstTokenMs = (message as { firstTokenMs?: number }).firstTokenMs;
+            const latencyText = formatReplyLatencySummary({
+              durationMs: message.durationMs,
+              firstTokenMs,
+            });
+            return latencyText ? (
+              <span className="aiwb-msg__time" data-testid="ai-msg-duration">
+                {` · ${latencyText}`}
+              </span>
+            ) : null;
+          })() : null}
           <span
             className={`aiwb-msg__meta${
               message.status === 'streaming'
@@ -1544,9 +1681,18 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 presentation="inline-summary"
                 selectedToolCallIds={pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
                 editedValuesByToolCallId={pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
+                isCrossMidnight={shared.crossMidnightRunIds ? shared.crossMidnightRunIds.has(run.runId) : undefined}
+                logicalToday={shared.logicalToday}
+                dayStartHour={shared.dayStartHour}
                 onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
                 onEditedValuesChange={shared.onPendingApprovalEditsChange}
-                onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
+                onOpenInInspector={(focus) => {
+                  if (shared.onOpenApprovalInInspector) {
+                    shared.onOpenApprovalInInspector(focus);
+                  } else {
+                    shared.onInspect({ tab: 'actions' });
+                  }
+                }}
                 busy={Boolean(shared.busy || shared.busyAgentRunIds?.has(run.runId))}
                 conflictMessage={conflictByRunId?.[run.runId]}
                 onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
@@ -1598,6 +1744,12 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     savingNoteMessageIds: props.savingNoteMessageIds,
     busyAgentRunIds: props.busyAgentRunIds,
     busyExecutionIds: props.busyExecutionIds,
+    crossMidnightRunIds: props.crossMidnightRunIds,
+    logicalToday: props.logicalToday,
+    dayStartHour: props.dayStartHour,
+    onOpenApprovalInInspector: props.onOpenApprovalInInspector,
+    undoDisabledReason: props.undoDisabledReason,
+    onUndoExportArtifact: props.onUndoExportArtifact,
   }), [
     props.executions,
     props.reflectionLetters,
@@ -1623,6 +1775,12 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.savingNoteMessageIds,
     props.busyAgentRunIds,
     props.busyExecutionIds,
+    props.crossMidnightRunIds,
+    props.logicalToday,
+    props.dayStartHour,
+    props.onOpenApprovalInInspector,
+    props.undoDisabledReason,
+    props.onUndoExportArtifact,
   ]);
 
   const executionsByMessageId = useMemo(() => {
@@ -1748,16 +1906,13 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     return props.messages.findIndex((m) => pendingRunsByMessageId.has(m.id));
   }, [pendingRunsByMessageId, props.messages]);
 
+  // STR-27：早期挂起审批卡改顶部跳转锚点提示，不再默认强制展开 100+ 条历史消息。
   const defaultStartIndex = useMemo(() => {
     if (props.messages.length <= LONG_CONVERSATION_WINDOW_SIZE) {
       return 0;
     }
-    let candidate = props.messages.length - LONG_CONVERSATION_WINDOW_SIZE;
-    if (earliestPendingIndex >= 0 && earliestPendingIndex < candidate) {
-      candidate = earliestPendingIndex;
-    }
-    return candidate;
-  }, [earliestPendingIndex, props.messages.length]);
+    return props.messages.length - LONG_CONVERSATION_WINDOW_SIZE;
+  }, [props.messages.length]);
 
   const [expandedWindow, setExpandedWindow] = useState<{
     sessionKey: string;
@@ -1769,19 +1924,15 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
       if (prev.sessionKey !== activeSessionKey) {
         return { sessionKey: activeSessionKey, startIndex: defaultStartIndex };
       }
-      if (earliestPendingIndex >= 0 && earliestPendingIndex < prev.startIndex) {
-        return { sessionKey: activeSessionKey, startIndex: earliestPendingIndex };
-      }
       return prev;
     });
-  }, [activeSessionKey, defaultStartIndex, earliestPendingIndex]);
+  }, [activeSessionKey, defaultStartIndex]);
 
   const baseVisibleStartIndex = expandedWindow.sessionKey === activeSessionKey
     ? Math.min(expandedWindow.startIndex, Math.max(0, props.messages.length - 1))
     : defaultStartIndex;
-  const visibleStartIndex = earliestPendingIndex >= 0
-    ? Math.min(baseVisibleStartIndex, earliestPendingIndex)
-    : baseVisibleStartIndex;
+  const visibleStartIndex = baseVisibleStartIndex;
+  const hasHiddenEarlierPending = earliestPendingIndex >= 0 && earliestPendingIndex < visibleStartIndex;
   const hiddenCount = props.messages.length > 0 ? Math.max(0, visibleStartIndex) : 0;
   const visibleMessages = useMemo(
     () => (hiddenCount > 0 ? props.messages.slice(hiddenCount) : props.messages),
@@ -1793,6 +1944,41 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
 
   return (
     <div className="aiwb-thread">
+      {hasHiddenEarlierPending ? (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '4px 0 6px',
+          }}
+          data-testid="ai-chat-pending-jump-bar"
+        >
+          <DSButton
+            size="sm"
+            intent="themed"
+            mode="secondary"
+            icon="warning"
+            data-testid="ai-chat-jump-to-pending"
+            onClick={() => {
+              const targetMsg = props.messages[earliestPendingIndex];
+              setExpandedWindow({
+                sessionKey: activeSessionKey,
+                startIndex: Math.max(0, earliestPendingIndex),
+              });
+              if (targetMsg) {
+                window.setTimeout(() => {
+                  const el = document.querySelector(`[data-message-id="${targetMsg.id}"]`);
+                  el?.scrollIntoView?.({ block: 'center' });
+                }, 0);
+              }
+            }}
+          >
+            {`有更早的待确认操作（第 ${earliestPendingIndex + 1} 条），点击定位`}
+          </DSButton>
+        </div>
+      ) : null}
       {hiddenCount > 0 || canCollapseHistory ? (
         <div
           style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', padding: '4px 0 8px' }}
@@ -1906,9 +2092,18 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
                 presentation="inline-summary"
                 selectedToolCallIds={props.pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
                 editedValuesByToolCallId={props.pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
+                isCrossMidnight={shared.crossMidnightRunIds ? shared.crossMidnightRunIds.has(run.runId) : undefined}
+                logicalToday={shared.logicalToday}
+                dayStartHour={shared.dayStartHour}
                 onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
                 onEditedValuesChange={shared.onPendingApprovalEditsChange}
-                onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
+                onOpenInInspector={(focus) => {
+                  if (shared.onOpenApprovalInInspector) {
+                    shared.onOpenApprovalInInspector(focus);
+                  } else {
+                    shared.onInspect({ tab: 'actions' });
+                  }
+                }}
                 busy={Boolean(shared.busy || shared.busyAgentRunIds?.has(run.runId))}
                 conflictMessage={props.agentConflictByRunId?.[run.runId]}
                 onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
