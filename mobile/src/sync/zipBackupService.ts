@@ -376,18 +376,35 @@ export function writeZipBytes(entries: readonly ZipWriteEntry[]): Uint8Array {
   if (entries.length > MAX_PKZIP_CLASSIC_ENTRIES) {
     throw new Error(`压缩包条目数超出经典 PKZIP 上限（${MAX_PKZIP_CLASSIC_ENTRIES}）`);
   }
-  const seenLower = new Set<string>();
+  const fileKeySet = new Set<string>();
+  const dirPrefixKeySet = new Set<string>();
+  const registerDirPrefixes = (path: string): void => {
+    const parts = path.split('/');
+    let prefix = '';
+    for (let idx = 0; idx < parts.length - 1; idx += 1) {
+      prefix = prefix ? `${prefix}/${parts[idx]}` : parts[idx];
+      const prefixKey = prefix.normalize('NFC').toLowerCase();
+      if (fileKeySet.has(prefixKey)) {
+        throw new Error(`压缩包存在文件与目录路径冲突：${path}`);
+      }
+      dirPrefixKeySet.add(prefixKey);
+    }
+  };
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
   for (const entry of entries) {
     const safeName = normalizeZipEntryName(entry.name);
-    const lowerKey = safeName.toLowerCase();
-    if (seenLower.has(lowerKey)) {
+    const conflictKey = safeName.normalize('NFC').toLowerCase();
+    if (fileKeySet.has(conflictKey)) {
       throw new Error(`压缩包存在重复条目（忽略大小写）：${safeName}`);
     }
-    seenLower.add(lowerKey);
+    if (dirPrefixKeySet.has(conflictKey)) {
+      throw new Error(`压缩包存在文件与目录路径冲突：${safeName}`);
+    }
+    registerDirPrefixes(safeName);
+    fileKeySet.add(conflictKey);
 
     const nameBytes = utf8Encoder.encode(safeName);
     const data = entry.data;
@@ -518,7 +535,7 @@ export function readZipBytes(
     let prefix = '';
     for (let idx = 0; idx < limit; idx += 1) {
       prefix = prefix ? `${prefix}/${parts[idx]}` : parts[idx];
-      const lowerPrefix = prefix.toLowerCase();
+      const lowerPrefix = prefix.normalize('NFC').toLowerCase();
       if (fileLowerSet.has(lowerPrefix)) {
         throw new Error(`压缩包存在文件与目录路径冲突：${path}`);
       }
@@ -577,7 +594,7 @@ export function readZipBytes(
       continue;
     }
     const safeName = normalizeZipEntryName(decodedName);
-    const lowerKey = safeName.toLowerCase();
+    const lowerKey = safeName.normalize('NFC').toLowerCase();
     if (fileLowerSet.has(lowerKey)) {
       throw new Error(`压缩包存在重复条目：${safeName}`);
     }
@@ -827,6 +844,7 @@ const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> =
     string,
     MobileNoteMeta
   >;
+  const seenMetaLower = new Set<string>();
 
   for (const [rawKey, rawEntry] of Object.entries(source)) {
     if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !isPlainObject(rawEntry)) {
@@ -845,6 +863,11 @@ const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> =
     if (segments.some((seg) => DANGEROUS_OBJECT_KEYS.has(seg))) {
       continue;
     }
+    const metaLower = normalizedKey.normalize('NFC').toLowerCase();
+    if (seenMetaLower.has(metaLower)) {
+      throw new Error(`备份笔记元数据存在重复路径（忽略大小写）：${rawKey}`);
+    }
+    seenMetaLower.add(metaLower);
     const tags = Array.isArray(rawEntry.tags)
       ? rawEntry.tags.filter((tag): tag is string => typeof tag === 'string')
       : [];
@@ -1146,6 +1169,7 @@ export async function importBackupZipBytes(
     : null;
 
   const notesToWrite: Record<string, string> = {};
+  const seenNoteLower = new Set<string>();
   let parsedMeta: Record<string, MobileNoteMeta> = {};
 
   for (const [entryName, content] of files.entries()) {
@@ -1170,6 +1194,11 @@ export async function importBackupZipBytes(
       if (!entryName.toLowerCase().endsWith('.md')) {
         continue;
       }
+      const relLower = rel.normalize('NFC').toLowerCase();
+      if (seenNoteLower.has(relLower)) {
+        throw new Error(`备份包存在重复笔记路径（忽略大小写）：${rel}`);
+      }
+      seenNoteLower.add(relLower);
       notesToWrite[rel] = utf8FatalDecoder.decode(content);
     }
   }
@@ -1349,6 +1378,16 @@ export function createMobileZipBackupService(
   const loadZipFromUri = async (fileUri: string): Promise<Uint8Array> => {
     const cached = memoryBackupStore.get(fileUri);
     if (cached) return cached;
+    if (
+      (fileUri.startsWith('blob:') || fileUri.startsWith('data:'))
+      && typeof globalThis.fetch === 'function'
+    ) {
+      const res = await globalThis.fetch(fileUri);
+      if (!res.ok) {
+        throw new Error(`读取备份文件失败（HTTP ${res.status}）`);
+      }
+      return new Uint8Array(await res.arrayBuffer());
+    }
     let fileCtor: ExpoFsModuleLike['File'] | null = null;
     try {
       const fsMod = (await import('expo-file-system')) as unknown as ExpoFsModuleLike;
@@ -1364,16 +1403,6 @@ export function createMobileZipBackupService(
         const content = await file.bytes();
         return content instanceof Uint8Array ? content : new Uint8Array(content);
       }
-    }
-    if (
-      (fileUri.startsWith('blob:') || fileUri.startsWith('data:'))
-      && typeof globalThis.fetch === 'function'
-    ) {
-      const res = await globalThis.fetch(fileUri);
-      if (!res.ok) {
-        throw new Error(`读取备份文件失败（HTTP ${res.status}）`);
-      }
-      return new Uint8Array(await res.arrayBuffer());
     }
     throw new Error('当前环境无法读取指定备份文件');
   };

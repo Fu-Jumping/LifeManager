@@ -123,6 +123,7 @@ export interface LanSyncNoteFile {
   sha256: string;
   updatedAt: string;
   prevSha256?: string;
+  resurrectMeta?: LanSyncNoteMeta;
 }
 
 export interface LanSyncNoteMeta {

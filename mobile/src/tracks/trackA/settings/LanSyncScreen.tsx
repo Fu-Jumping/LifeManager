@@ -124,11 +124,11 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       setFeedback(null);
       try {
         const result = await adapter.sync.pairWithQrPayload(payload, { syncApiKey });
-        if (!isMountedRef.current) {
-          return;
-        }
         if (result.apiKeyImported) {
           emitSecretChange();
+        }
+        if (!isMountedRef.current) {
+          return;
         }
         setReceipt(result);
         setFeedback({ ok: result.ok, text: result.message });
@@ -223,6 +223,13 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   }, [cameraActive]);
 
   const handlePairByQr = useCallback(async () => {
+    if (busyRef.current) {
+      return;
+    }
+    if (!qrInput.trim()) {
+      setFeedback({ ok: false, text: '请先粘贴桌面端生成的配对链接' });
+      return;
+    }
     cameraRequestSeqRef.current += 1;
     cameraOpeningRef.current = false;
     setCameraActive(false);
@@ -250,11 +257,11 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       const result = await adapter.sync.pairWithCode(hostUrl.trim(), pairingCode.trim(), {
         syncApiKey,
       });
-      if (!isMountedRef.current) {
-        return;
-      }
       if (result.apiKeyImported) {
         emitSecretChange();
+      }
+      if (!isMountedRef.current) {
+        return;
       }
       setReceipt(result);
       setFeedback({ ok: result.ok, text: result.message });
@@ -288,11 +295,11 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
     setFeedback(null);
     try {
       const result = await adapter.sync.syncNow();
-      if (!isMountedRef.current) {
-        return;
-      }
       if (result.apiKeyImported) {
         emitSecretChange();
+      }
+      if (!isMountedRef.current) {
+        return;
       }
       setReceipt(result);
       setFeedback({ ok: result.ok, text: result.message });

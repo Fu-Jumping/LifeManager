@@ -219,6 +219,8 @@ export const AIAssistantScreen: React.FC = () => {
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const dbEpochRef = useRef(0);
+  const energyReqSeqRef = useRef(0);
+  const correlateReqSeqRef = useRef(0);
   const activeSessionIdRef = useRef('demo-session-1');
   const undoingTokensRef = useRef<Set<string>>(new Set());
   const runningRef = useRef(false);
@@ -300,6 +302,10 @@ export const AIAssistantScreen: React.FC = () => {
     const unsubDb = adapter.db.subscribe((event) => {
       if (event.collection === 'all') {
         dbEpochRef.current += 1;
+        energyReqSeqRef.current += 1;
+        correlateReqSeqRef.current += 1;
+        creatingSessionRef.current = false;
+        setCreatingSession(false);
         runningRef.current = false;
         setRunning(false);
         setRunningSessionId(null);
@@ -544,28 +550,55 @@ export const AIAssistantScreen: React.FC = () => {
   const handleQuickModePress = async (mode: QuickModeOption) => {
     setSelectedMode(mode.id);
     setStatusNotice(null);
-    try {
-      if (mode.id === 'energy_budget') {
+    const epoch = dbEpochRef.current;
+    if (mode.id === 'energy_budget') {
+      const reqSeq = energyReqSeqRef.current + 1;
+      energyReqSeqRef.current = reqSeq;
+      try {
         const budget = await adapter.ai.getEnergyBudget(adapter.anchorDate);
-        if (isMountedRef.current) {
+        if (
+          isMountedRef.current &&
+          epoch === dbEpochRef.current &&
+          reqSeq === energyReqSeqRef.current
+        ) {
           setEnergyBudget(budget);
         }
-        return;
+      } catch {
+        if (
+          isMountedRef.current &&
+          epoch === dbEpochRef.current &&
+          reqSeq === energyReqSeqRef.current
+        ) {
+          setStatusNotice({ tone: 'warn', text: '读取分析卡片失败，请稍后重试' });
+        }
       }
-      if (mode.id === 'correlate') {
+      return;
+    }
+    if (mode.id === 'correlate') {
+      const reqSeq = correlateReqSeqRef.current + 1;
+      correlateReqSeqRef.current = reqSeq;
+      try {
         const report = await adapter.ai.correlatePatterns(14);
-        if (isMountedRef.current) {
+        if (
+          isMountedRef.current &&
+          epoch === dbEpochRef.current &&
+          reqSeq === correlateReqSeqRef.current
+        ) {
           setCorrelationReport(report);
         }
-        return;
+      } catch {
+        if (
+          isMountedRef.current &&
+          epoch === dbEpochRef.current &&
+          reqSeq === correlateReqSeqRef.current
+        ) {
+          setStatusNotice({ tone: 'warn', text: '读取分析卡片失败，请稍后重试' });
+        }
       }
-      if (mode.promptHint && !composerText.trim()) {
-        setComposerText(mode.promptHint);
-      }
-    } catch {
-      if (isMountedRef.current) {
-        setStatusNotice({ tone: 'warn', text: '读取分析卡片失败，请稍后重试' });
-      }
+      return;
+    }
+    if (mode.promptHint && !composerText.trim()) {
+      setComposerText(mode.promptHint);
     }
   };
 
@@ -714,24 +747,30 @@ export const AIAssistantScreen: React.FC = () => {
     if (creatingSessionRef.current) {
       return;
     }
+    const epoch = dbEpochRef.current;
     creatingSessionRef.current = true;
     setCreatingSession(true);
     try {
       const newSession = buildNewSession(sessions.length + 1, adapter.anchorDate);
       await adapter.db.upsertEntity('aiChatSessions', newSession);
+      if (epoch !== dbEpochRef.current) {
+        return;
+      }
       await refresh();
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       switchSession(newSession.id);
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setStatusNotice({ tone: 'warn', text: '新建会话失败，请稍后重试' });
       }
     } finally {
-      creatingSessionRef.current = false;
-      if (isMountedRef.current) {
-        setCreatingSession(false);
+      if (epoch === dbEpochRef.current) {
+        creatingSessionRef.current = false;
+        if (isMountedRef.current) {
+          setCreatingSession(false);
+        }
       }
     }
   };
@@ -871,7 +910,10 @@ export const AIAssistantScreen: React.FC = () => {
                   label="收起"
                   icon="close"
                   variant="outline"
-                  onPress={() => setEnergyBudget(null)}
+                  onPress={() => {
+                    energyReqSeqRef.current += 1;
+                    setEnergyBudget(null);
+                  }}
                 />
               </View>
               <Text style={[styles.metricHighlight, { color: tokens.text }]}>
@@ -897,7 +939,10 @@ export const AIAssistantScreen: React.FC = () => {
                   label="收起"
                   icon="close"
                   variant="outline"
-                  onPress={() => setCorrelationReport(null)}
+                  onPress={() => {
+                    correlateReqSeqRef.current += 1;
+                    setCorrelationReport(null);
+                  }}
                 />
               </View>
               {correlationReport.eligible ? (

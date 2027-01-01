@@ -13,6 +13,7 @@ import type {
 } from '@/shared/desktopCore';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import type { ArrayCollectionItem } from '@/storage/collectionRepository';
+import { getOwnRecordValue } from './toolTypes';
 
 export interface NotesTrashEntry {
   path: string;
@@ -217,7 +218,7 @@ export const createUndoEngine = (
       }
       case 'noteMeta': {
         const allMeta = await internals.notesFs.readMeta();
-        const cur = allMeta[op.path] ?? null;
+        const cur = getOwnRecordValue(allMeta, op.path) ?? null;
         if (JSON.stringify(cur) !== JSON.stringify(op.after)) {
           return `笔记元信息「${op.path}」在操作后已被修改`;
         }

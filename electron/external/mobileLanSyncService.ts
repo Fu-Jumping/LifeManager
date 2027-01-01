@@ -63,6 +63,35 @@ const AI_V2_REQUIRED_STRING_KEYS: Record<(typeof AI_V2_ARRAY_FIELDS)[number], re
   agentPendingRuns: ['runId'],
 };
 
+const ALLOWED_THEME_MODES: ReadonlySet<string> = new Set([
+  'emerald',
+  'sunrise',
+  'mist',
+  'sky',
+  'sunset',
+  'soil',
+]);
+
+const WATER_RECORD_STRING_FIELDS = [
+  'date',
+  'id',
+  'createdAt',
+  'updatedAt',
+  'goalUpdatedAt',
+  'deletedAt',
+] as const;
+
+const WATER_INTAKE_STRING_FIELDS = [
+  'intakeId',
+  'time',
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+] as const;
+
+const isOptionalString = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === 'string';
+
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
@@ -231,9 +260,26 @@ export function detectPrimaryLanIpv4(): string {
 
 function sanitizeWaterRecordForMerge(raw: Record<string, unknown>): Partial<DailyWater> {
   const cloned = cloneJson(raw);
+  for (const field of WATER_RECORD_STRING_FIELDS) {
+    const val = cloned[field];
+    if (val !== undefined && val !== null && typeof val !== 'string') {
+      delete cloned[field];
+    }
+  }
   if (cloned.intakes !== undefined) {
     if (Array.isArray(cloned.intakes)) {
-      cloned.intakes = cloned.intakes.filter((item) => isPlainRecord(item));
+      cloned.intakes = cloned.intakes
+        .filter((item): item is Record<string, unknown> => isPlainRecord(item))
+        .map((intake) => {
+          const cleanIntake = { ...intake };
+          for (const field of WATER_INTAKE_STRING_FIELDS) {
+            const val = cleanIntake[field];
+            if (val !== undefined && val !== null && typeof val !== 'string') {
+              delete cleanIntake[field];
+            }
+          }
+          return cleanIntake;
+        });
     } else {
       delete cloned.intakes;
     }
@@ -264,7 +310,9 @@ function extractSafeUserSettings(
     out.general = {
       ...(general.username !== undefined ? { username: general.username as AppSettings['general']['username'] } : {}),
       ...(general.avatar !== undefined ? { avatar: general.avatar as AppSettings['general']['avatar'] } : {}),
-      ...(general.theme !== undefined ? { theme: general.theme as AppSettings['general']['theme'] } : {}),
+      ...(typeof general.theme === 'string' && ALLOWED_THEME_MODES.has(general.theme)
+        ? { theme: general.theme as AppSettings['general']['theme'] }
+        : {}),
       ...(general.signature !== undefined ? { signature: general.signature as AppSettings['general']['signature'] } : {}),
       ...(isPlainRecord(general.greetings)
         ? { greetings: cloneJson(general.greetings) as AppSettings['general']['greetings'] }
@@ -316,15 +364,19 @@ function extractSafeUserSettings(
         : {}),
     };
   }
-  if (iface && (iface.themeAccent !== undefined || iface.colorModePref !== undefined)) {
-    out.interface = {
-      ...(iface.themeAccent !== undefined
-        ? { themeAccent: iface.themeAccent as AppSettings['interface']['themeAccent'] }
-        : {}),
-      ...(iface.colorModePref !== undefined
-        ? { colorModePref: iface.colorModePref as AppSettings['interface']['colorModePref'] }
-        : {}),
-    };
+  if (iface) {
+    const safeThemeAccent =
+      typeof iface.themeAccent === 'string' && ALLOWED_THEME_MODES.has(iface.themeAccent)
+        ? (iface.themeAccent as AppSettings['interface']['themeAccent'])
+        : undefined;
+    if (safeThemeAccent !== undefined || iface.colorModePref !== undefined) {
+      out.interface = {
+        ...(safeThemeAccent !== undefined ? { themeAccent: safeThemeAccent } : {}),
+        ...(iface.colorModePref !== undefined
+          ? { colorModePref: iface.colorModePref as AppSettings['interface']['colorModePref'] }
+          : {}),
+      };
+    }
   }
   if (ai && (ai.allowWellnessWrites !== undefined || ai.replyLength !== undefined)) {
     out.ai = {
@@ -590,7 +642,10 @@ function mergeArrayCollectionLww(
         );
         byId.set(normalizedKey, mergedLocal as unknown as SyncEntityLike);
       } else {
-        byId.set(normalizedKey, sanitizedEntity as unknown as SyncEntityLike);
+        byId.set(
+          normalizedKey,
+          mergeWaterRecords(null, sanitizedEntity, defaultWaterGoal) as unknown as SyncEntityLike,
+        );
       }
     } else {
       byId.set(normalizedKey, cloneJson(entity));
@@ -616,7 +671,11 @@ function mergeArrayCollectionLww(
       byId.set(
         normalizedKey,
         collection === 'waterRecords'
-          ? (sanitizeWaterRecordForMerge(incoming as Record<string, unknown>) as unknown as SyncEntityLike)
+          ? (mergeWaterRecords(
+              null,
+              sanitizeWaterRecordForMerge(incoming as Record<string, unknown>),
+              defaultWaterGoal,
+            ) as unknown as SyncEntityLike)
           : incoming,
       );
       appliedCount += 1;
@@ -1312,16 +1371,45 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        if (
-          rec.intakes !== undefined
-          && (!Array.isArray(rec.intakes) || !rec.intakes.every((intake) => isPlainRecord(intake)))
-        ) {
-          sendJson(res, 400, {
-            ok: false,
-            error: 'INVALID_WATER_RECORD',
-            message: 'waterRecords[].intakes 必须是对象数组',
-          });
-          return;
+        for (const field of WATER_RECORD_STRING_FIELDS) {
+          if (!isOptionalString(rec[field])) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_WATER_RECORD',
+              message: `waterRecords[].${field} 必须是字符串或 null`,
+            });
+            return;
+          }
+        }
+        if (rec.intakes !== undefined) {
+          if (!Array.isArray(rec.intakes)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_WATER_RECORD',
+              message: 'waterRecords[].intakes 必须是对象数组',
+            });
+            return;
+          }
+          for (const intake of rec.intakes) {
+            if (!isPlainRecord(intake)) {
+              sendJson(res, 400, {
+                ok: false,
+                error: 'INVALID_WATER_RECORD',
+                message: 'waterRecords[].intakes 必须是对象数组',
+              });
+              return;
+            }
+            for (const field of WATER_INTAKE_STRING_FIELDS) {
+              if (!isOptionalString(intake[field])) {
+                sendJson(res, 400, {
+                  ok: false,
+                  error: 'INVALID_WATER_RECORD',
+                  message: `waterRecords[].intakes[].${field} 必须是字符串或 null`,
+                });
+                return;
+              }
+            }
+          }
         }
       }
     }
@@ -1598,6 +1686,28 @@ export function createMobileLanSyncService(
           });
           return;
         }
+        let validatedResurrectMeta: LanSyncNoteMetaEntry | undefined;
+        if (file.resurrectMeta !== undefined) {
+          if (
+            !isPlainRecord(file.resurrectMeta)
+            || !Array.isArray(file.resurrectMeta.tags)
+            || !file.resurrectMeta.tags.every((tag) => typeof tag === 'string')
+            || (file.resurrectMeta.starred !== undefined && typeof file.resurrectMeta.starred !== 'boolean')
+          ) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INVALID_NOTE_META',
+              message: `pushFiles resurrectMeta 格式无效：${normalizedPath}`,
+            });
+            return;
+          }
+          validatedResurrectMeta = {
+            tags: Array.from(new Set(file.resurrectMeta.tags)),
+            ...(file.resurrectMeta.starred !== undefined
+              ? { starred: file.resurrectMeta.starred }
+              : {}),
+          };
+        }
         const normalizedPrevSha =
           typeof file.prevSha256 === 'string' && file.prevSha256.trim()
             ? file.prevSha256.trim().toLowerCase()
@@ -1608,6 +1718,7 @@ export function createMobileLanSyncService(
           sha256: actualSha,
           updatedAt: typeof file.updatedAt === 'string' && file.updatedAt ? file.updatedAt : nowIso(),
           ...(normalizedPrevSha ? { prevSha256: normalizedPrevSha } : {}),
+          ...(validatedResurrectMeta ? { resurrectMeta: validatedResurrectMeta } : {}),
         });
       }
 
@@ -1731,8 +1842,23 @@ export function createMobileLanSyncService(
         sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
         return;
       }
+      const rawPathByNormalized = new Map<string, string>();
+      for (const rec of await notesStore.listFiles()) {
+        let normalizedPath: string;
+        try {
+          normalizedPath = normalizeLanNotePosixPath(rec.path);
+        } catch {
+          continue;
+        }
+        const existingRaw = rawPathByNormalized.get(normalizedPath);
+        if (existingRaw === undefined || (existingRaw !== normalizedPath && rec.path === normalizedPath)) {
+          rawPathByNormalized.set(normalizedPath, rec.path);
+        }
+      }
+
       let notesSynced = 0;
       const actuallyDeletedPaths = new Set<string>();
+      const pendingResurrectMeta = new Map<string, LanSyncNoteMetaEntry>();
       const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
 
       if (notesStore.deleteFile) {
@@ -1740,14 +1866,16 @@ export function createMobileLanSyncService(
           if (pushedPaths.has(deleted.path)) {
             continue;
           }
-          const local = await notesStore.readFile(deleted.path);
+          const storePath = rawPathByNormalized.get(deleted.path) ?? deleted.path;
+          const local = await notesStore.readFile(storePath);
           if (!local) {
             continue;
           }
           const localSha = sha256HexUtf8(local.content).toLowerCase();
           // 编辑优先于删除：仅当未提供 prevSha256 或服务端内容摘要仍与删除基线一致时才执行删除
           if (!deleted.prevSha256 || localSha === deleted.prevSha256.toLowerCase()) {
-            await notesStore.deleteFile(deleted.path);
+            await notesStore.deleteFile(storePath);
+            rawPathByNormalized.delete(deleted.path);
             actuallyDeletedPaths.add(deleted.path);
             notesSynced += 1;
           }
@@ -1755,9 +1883,17 @@ export function createMobileLanSyncService(
       }
 
       for (const pushFile of validatedPushFiles) {
-        const local = await notesStore.readFile(pushFile.path);
+        const storePath = rawPathByNormalized.get(pushFile.path) ?? pushFile.path;
+        const local = await notesStore.readFile(storePath);
         if (!local) {
           await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+          rawPathByNormalized.set(pushFile.path, pushFile.path);
+          if (
+            pushFile.resurrectMeta
+            && !Object.prototype.hasOwnProperty.call(validatedIncomingMeta, pushFile.path)
+          ) {
+            pendingResurrectMeta.set(pushFile.path, pushFile.resurrectMeta);
+          }
           notesSynced += 1;
           continue;
         }
@@ -1770,25 +1906,50 @@ export function createMobileLanSyncService(
           && (basedOnServer || compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0)
         ) {
           await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+          if (storePath !== pushFile.path && notesStore.deleteFile) {
+            await notesStore.deleteFile(storePath);
+          }
+          rawPathByNormalized.set(pushFile.path, pushFile.path);
           notesSynced += 1;
         }
       }
 
       const pullFiles: LanSyncNoteFilePayload[] = [];
       const serverPathsSet = new Set<string>();
+      const seenServerNormalized = new Set<string>();
       const serverFiles = await notesStore.listFiles();
-      for (const serverMeta of serverFiles) {
+      const orderedServerFiles = [...serverFiles].sort((a, b) => {
+        let aExact = false;
+        let bExact = false;
+        try {
+          aExact = normalizeLanNotePosixPath(a.path) === a.path;
+        } catch {
+          aExact = false;
+        }
+        try {
+          bExact = normalizeLanNotePosixPath(b.path) === b.path;
+        } catch {
+          bExact = false;
+        }
+        if (aExact !== bExact) return aExact ? -1 : 1;
+        return 0;
+      });
+      for (const serverMeta of orderedServerFiles) {
         let normalizedPath: string;
         try {
           normalizedPath = normalizeLanNotePosixPath(serverMeta.path);
         } catch {
           continue;
         }
-        serverPathsSet.add(normalizedPath);
-        const serverEntry = await notesStore.readFile(normalizedPath);
+        if (seenServerNormalized.has(normalizedPath)) {
+          continue;
+        }
+        const serverEntry = await notesStore.readFile(serverMeta.path);
         if (!serverEntry) {
           continue;
         }
+        seenServerNormalized.add(normalizedPath);
+        serverPathsSet.add(normalizedPath);
         const serverSha = sha256HexUtf8(serverEntry.content);
         const clientEntry = clientManifestMap.get(normalizedPath);
         if (
@@ -1808,6 +1969,26 @@ export function createMobileLanSyncService(
       const serverPaths = Array.from(serverPathsSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
       const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
+      for (const [path, resurrectMeta] of pendingResurrectMeta.entries()) {
+        if (Object.prototype.hasOwnProperty.call(validatedIncomingMeta, path)) {
+          continue;
+        }
+        let hasLocalEntry = false;
+        for (const [k, v] of Object.entries(localMeta)) {
+          if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
+          try {
+            if (normalizeLanNotePosixPath(k) === path) {
+              hasLocalEntry = true;
+              break;
+            }
+          } catch {
+            continue;
+          }
+        }
+        if (!hasLocalEntry) {
+          validatedIncomingMeta[path] = resurrectMeta;
+        }
+      }
       const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(
         localMeta,
         validatedIncomingMeta,

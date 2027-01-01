@@ -446,12 +446,12 @@ export function createNotesFilesystem(
   let backendPromise: Promise<NotesFileBackend> | null = options.backend
     ? Promise.resolve(options.backend)
     : null;
-  let metaWriteQueue: Promise<unknown> = Promise.resolve();
+  let fsWriteQueue: Promise<unknown> = Promise.resolve();
 
-  const withMetaWriteLock = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const prev = metaWriteQueue;
+  const withFsWriteLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = fsWriteQueue;
     let release!: () => void;
-    metaWriteQueue = new Promise<void>((resolve) => {
+    fsWriteQueue = new Promise<void>((resolve) => {
       release = resolve;
     });
     await prev;
@@ -513,7 +513,11 @@ export function createNotesFilesystem(
         const starred = hasStarred ? (record.starred as boolean) : undefined;
         try {
           const normalizedKey = normalizeNotePosixPath(key);
-          if (DANGEROUS_OBJECT_KEYS.has(normalizedKey)) {
+          if (
+            DANGEROUS_OBJECT_KEYS.has(normalizedKey) ||
+            isInternalMetaPath(normalizedKey) ||
+            hasDotPrefixedSegment(normalizedKey)
+          ) {
             continue;
           }
           out[normalizedKey] = starred !== undefined ? { tags, starred } : { tags };
@@ -567,7 +571,7 @@ export function createNotesFilesystem(
 
     async readNote(relativePath) {
       const normalized = normalizeNotePosixPath(relativePath);
-      if (isInternalMetaPath(normalized)) {
+      if (isInternalMetaPath(normalized) || hasDotPrefixedSegment(normalized)) {
         return null;
       }
       const backend = await getBackend();
@@ -586,34 +590,36 @@ export function createNotesFilesystem(
     },
 
     async writeNote(relativePath, content) {
-      const normalized = assertWritableNotePath(relativePath);
-      const backend = await getBackend();
-      const timestamp = getNowIso();
-      await backend.writeText(normalized, content, timestamp);
-      return {
-        path: normalized,
-        title: extractNoteTitle(normalized),
-        content,
-        sha256: sha256Hex(content),
-        updatedAt: timestamp,
-      };
+      return withFsWriteLock(async () => {
+        const normalized = assertWritableNotePath(relativePath);
+        const backend = await getBackend();
+        const timestamp = getNowIso();
+        await backend.writeText(normalized, content, timestamp);
+        return {
+          path: normalized,
+          title: extractNoteTitle(normalized),
+          content,
+          sha256: sha256Hex(content),
+          updatedAt: timestamp,
+        };
+      });
     },
 
     async deleteNote(relativePath) {
-      const normalized = assertWritableNotePath(relativePath);
-      const backend = await getBackend();
-      const deleted = await backend.deleteFile(normalized);
-      if (!deleted) {
-        return false;
-      }
-      await withMetaWriteLock(async () => {
+      return withFsWriteLock(async () => {
+        const normalized = assertWritableNotePath(relativePath);
+        const backend = await getBackend();
+        const deleted = await backend.deleteFile(normalized);
+        if (!deleted) {
+          return false;
+        }
         const metaMap = await readMetaInternal(backend);
         if (Object.prototype.hasOwnProperty.call(metaMap, normalized)) {
           delete metaMap[normalized];
           await writeMetaInternal(backend, metaMap);
         }
+        return true;
       });
-      return true;
     },
 
     async searchNotes(query) {
@@ -667,9 +673,9 @@ export function createNotesFilesystem(
     },
 
     async writeMeta(relativePath, meta) {
-      const normalized = assertWritableNotePath(relativePath);
-      const backend = await getBackend();
-      await withMetaWriteLock(async () => {
+      return withFsWriteLock(async () => {
+        const normalized = assertWritableNotePath(relativePath);
+        const backend = await getBackend();
         const metaMap = await readMetaInternal(backend);
         if (meta === null) {
           delete metaMap[normalized];
@@ -721,27 +727,35 @@ export function createNotesFilesystem(
     },
 
     async seedNotes(files, meta) {
-      const backend = await getBackend();
-      const timestamp = getNowIso();
-      for (const [rawPath, content] of Object.entries(files)) {
-        const normalized = assertWritableNotePath(rawPath);
-        await backend.writeText(normalized, content, timestamp);
-      }
-      if (meta) {
-        await withMetaWriteLock(async () => {
-          const metaMap = await readMetaInternal(backend);
+      return withFsWriteLock(async () => {
+        const normalizedFiles: Array<[string, string]> = [];
+        for (const [rawPath, content] of Object.entries(files)) {
+          normalizedFiles.push([assertWritableNotePath(rawPath), content]);
+        }
+        const normalizedMeta: Array<[string, MobileNoteMeta]> = [];
+        if (meta) {
           for (const [rawPath, entry] of Object.entries(meta)) {
-            const normalized = assertWritableNotePath(rawPath);
-            metaMap[normalized] = cloneMeta(entry);
+            normalizedMeta.push([assertWritableNotePath(rawPath), cloneMeta(entry)]);
+          }
+        }
+        const backend = await getBackend();
+        const timestamp = getNowIso();
+        for (const [normalized, content] of normalizedFiles) {
+          await backend.writeText(normalized, content, timestamp);
+        }
+        if (meta) {
+          const metaMap = await readMetaInternal(backend);
+          for (const [normalized, entry] of normalizedMeta) {
+            metaMap[normalized] = entry;
           }
           await writeMetaInternal(backend, metaMap);
-        });
-      }
+        }
+      });
     },
 
     async clearAllNotes() {
-      const backend = await getBackend();
-      await withMetaWriteLock(async () => {
+      return withFsWriteLock(async () => {
+        const backend = await getBackend();
         await backend.clear();
       });
     },

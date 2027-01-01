@@ -8,6 +8,7 @@ import {
 import { buildSoftCommitments, containsSensitiveCredential } from './memoryEngine';
 import {
   addCalendarDays,
+  getOwnRecordValue,
   isNotDeletedRecord,
   isPlainRecord,
   isValidIsoDate,
@@ -767,7 +768,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     readOnly: true,
     execute: async (args) => {
       const skillName = typeof args.skillName === 'string' ? args.skillName.trim() : '';
-      const skill = BUILTIN_SKILLS[skillName];
+      const skill = getOwnRecordValue(BUILTIN_SKILLS, skillName);
       if (!skill) {
         return {
           kind: 'ok',
@@ -800,7 +801,8 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     execute: async (args) => {
       const skillName = typeof args.skillName === 'string' ? args.skillName.trim() : '';
       const refKey = typeof args.referenceKey === 'string' ? args.referenceKey.trim() : '';
-      const text = BUILTIN_SKILLS[skillName]?.references[refKey];
+      const skill = getOwnRecordValue(BUILTIN_SKILLS, skillName);
+      const text = skill ? getOwnRecordValue(skill.references, refKey) : undefined;
       if (!text) {
         return {
           kind: 'blocked',
@@ -878,9 +880,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         };
       }
       const allMeta = await ctx.internals.notesFs.readMeta();
-      const rawMeta = Object.prototype.hasOwnProperty.call(allMeta, check.normalizedPath)
-        ? allMeta[check.normalizedPath]
-        : undefined;
+      const rawMeta = getOwnRecordValue(allMeta, check.normalizedPath);
       const meta = rawMeta ?? { tags: [], starred: false };
       return {
         kind: 'ok',
@@ -1103,7 +1103,8 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         }
       }
       const isExcludedSession = (sessionId: string): boolean =>
-        excludedSessionIds.has(sessionId) || sessionId.startsWith('incognito:');
+        excludedSessionIds.has(sessionId)
+        || (typeof sessionId === 'string' && sessionId.trim().toLowerCase().startsWith('incognito:'));
       const isClearedBySession = (sessionId: string, createdAt: string): boolean => {
         const clearedAt = clearedAtBySession.get(sessionId);
         if (!clearedAt) return false;

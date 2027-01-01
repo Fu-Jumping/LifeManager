@@ -935,7 +935,7 @@ export function createAiMemoryRepository(
             importance,
             confidence,
             evidenceCount,
-            input.lastAccessedAt ?? null,
+            normalizeNullableUtcIso(input.lastAccessedAt),
             lastConfirmedAt,
             pinned,
             authority,
@@ -1480,9 +1480,7 @@ export function createAiMemoryRepository(
 
         for (const incoming of snapshot.profileFields) {
           const existing = await getProfileField(incoming.fieldKey, tx);
-          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
-          const updatedAt = normalizeUtcIso(incoming.updatedAt, nowIso);
-          const incomingMs = parseTimestampMs(updatedAt);
+          const incomingMs = parseTimestampMs(incoming.updatedAt);
           const existingMs = existing ? parseTimestampMs(existing.updatedAt) : -1;
           if (existing?.authority === 'user_locked' && incoming.authority !== 'user_locked') {
             skippedLockedProfileFields.push(incoming.fieldKey);
@@ -1499,6 +1497,8 @@ export function createAiMemoryRepository(
           if (existing && incomingMs <= existingMs) {
             continue;
           }
+          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
+          const updatedAt = normalizeUtcIso(incoming.updatedAt, nowIso);
           await tx.runAsync(
             `INSERT INTO "user_profile_fields" (
               field_key, category, label, value_text, authority, confidence,
@@ -1534,9 +1534,6 @@ export function createAiMemoryRepository(
         }
 
         for (const incoming of snapshot.profileProposals) {
-          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
-          const cooldownUntil = normalizeNullableUtcIso(incoming.cooldownUntil);
-          const resolvedAt = normalizeNullableUtcIso(incoming.resolvedAt);
           const existing = await getProfileProposal(incoming.id, tx);
           if (existing) {
             if (existing.status !== 'pending' && incoming.status === 'pending') {
@@ -1547,8 +1544,8 @@ export function createAiMemoryRepository(
               parseTimestampMs(existing.createdAt),
             );
             const incomingTs = Math.max(
-              parseTimestampMs(resolvedAt),
-              parseTimestampMs(createdAt),
+              parseTimestampMs(incoming.resolvedAt),
+              parseTimestampMs(incoming.createdAt),
             );
             if (
               !(
@@ -1561,6 +1558,9 @@ export function createAiMemoryRepository(
               continue;
             }
           }
+          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
+          const cooldownUntil = normalizeNullableUtcIso(incoming.cooldownUntil);
+          const resolvedAt = normalizeNullableUtcIso(incoming.resolvedAt);
           await tx.runAsync(
             `INSERT OR REPLACE INTO "profile_revision_proposals" (
               id, field_key, current_value, proposed_value, rationale,
@@ -1586,21 +1586,15 @@ export function createAiMemoryRepository(
         const pendingSupersededLinks: Array<{ id: string; supersededBy: string }> = [];
 
         for (const incoming of snapshot.memories) {
-          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
-          const invalidAt = normalizeNullableUtcIso(incoming.invalidAt);
-          const lastAccessedAt = normalizeNullableUtcIso(incoming.lastAccessedAt);
-          const lastConfirmedAt = normalizeUtcIso(incoming.lastConfirmedAt, createdAt);
-          const deletedAt = normalizeNullableUtcIso(incoming.deletedAt);
-
           const existingRow = await tx.getFirstAsync<RawMemoryRow>(
             'SELECT * FROM "memory_items" WHERE id = ? LIMIT 1',
             [incoming.id],
           );
           const incomingRecency = Math.max(
-            parseTimestampMs(deletedAt),
-            parseTimestampMs(invalidAt),
-            parseTimestampMs(lastConfirmedAt),
-            parseTimestampMs(createdAt),
+            parseTimestampMs(incoming.deletedAt),
+            parseTimestampMs(incoming.invalidAt),
+            parseTimestampMs(incoming.lastConfirmedAt),
+            parseTimestampMs(incoming.createdAt),
           );
           const existingRecency = existingRow
             ? Math.max(
@@ -1610,7 +1604,11 @@ export function createAiMemoryRepository(
                 parseTimestampMs(existingRow.created_at),
               )
             : -1;
-          const incomingRank = memoryLifecycleRank(deletedAt, invalidAt, incoming.status);
+          const incomingRank = memoryLifecycleRank(
+            incoming.deletedAt,
+            incoming.invalidAt,
+            incoming.status,
+          );
           const existingRank = existingRow
             ? memoryLifecycleRank(existingRow.deleted_at, existingRow.invalid_at, existingRow.status)
             : -1;
@@ -1620,6 +1618,11 @@ export function createAiMemoryRepository(
             (incomingRecency === existingRecency && incomingRank > existingRank);
 
           if (shouldWrite) {
+            const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
+            const invalidAt = normalizeNullableUtcIso(incoming.invalidAt);
+            const lastAccessedAt = normalizeNullableUtcIso(incoming.lastAccessedAt);
+            const lastConfirmedAt = normalizeUtcIso(incoming.lastConfirmedAt, createdAt);
+            const deletedAt = normalizeNullableUtcIso(incoming.deletedAt);
             await tx.runAsync(
               `INSERT INTO "memory_items" (
                 id, memory_type, domain, title, content, segmented_text, tags_json,
@@ -1718,16 +1721,13 @@ export function createAiMemoryRepository(
         }
 
         for (const run of snapshot.pendingRuns) {
-          const createdAt = normalizeUtcIso(run.createdAt, nowIso);
-          const updatedAt = normalizeUtcIso(run.updatedAt, createdAt);
-          const expiresAt = normalizeUtcIso(run.expiresAt, nowIso);
           const existing = await getPendingRun(run.runId, tx);
           if (existing) {
             if (existing.status !== 'awaiting_approval' && run.status === 'awaiting_approval') {
               continue;
             }
             const existingMs = parseTimestampMs(existing.updatedAt);
-            const incomingMs = parseTimestampMs(updatedAt);
+            const incomingMs = parseTimestampMs(run.updatedAt);
             if (
               !(
                 incomingMs > existingMs ||
@@ -1739,6 +1739,9 @@ export function createAiMemoryRepository(
               continue;
             }
           }
+          const createdAt = normalizeUtcIso(run.createdAt, nowIso);
+          const updatedAt = normalizeUtcIso(run.updatedAt, createdAt);
+          const expiresAt = normalizeUtcIso(run.expiresAt, nowIso);
           await tx.runAsync(
             `INSERT OR REPLACE INTO "agent_pending_runs" (
               run_id, session_id, assistant_message_id, state_json,

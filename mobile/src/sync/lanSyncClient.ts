@@ -153,22 +153,6 @@ const settingsBaselineMetaKey = (peerDeviceId: string): string =>
 const noteMetaBaselineMetaKey = (peerDeviceId: string): string =>
   `${NOTE_META_BASELINE_META_PREFIX}${sha256Hex(peerDeviceId).slice(0, 24)}`;
 
-const normalizeNoteMetaMap = (raw: unknown): Record<string, LanSyncNoteMeta> => {
-  if (!isPlainRecord(raw)) return {};
-  const out: Record<string, LanSyncNoteMeta> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (!isPlainRecord(v)) continue;
-    const tags = Array.isArray(v.tags)
-      ? Array.from(new Set(v.tags.filter((tag): tag is string => typeof tag === 'string')))
-      : [];
-    out[k] = {
-      tags,
-      ...(typeof v.starred === 'boolean' ? { starred: v.starred } : {}),
-    };
-  }
-  return out;
-};
-
 const DANGEROUS_META_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
   'constructor',
@@ -187,6 +171,27 @@ const tryNormalizeSyncNotePath = (rawPath: unknown): string | null => {
     return null;
   }
   return normalized;
+};
+
+const normalizeNoteMetaMap = (raw: unknown): Record<string, LanSyncNoteMeta> => {
+  if (!isPlainRecord(raw)) return {};
+  const out: Record<string, LanSyncNoteMeta> = Object.create(null) as Record<
+    string,
+    LanSyncNoteMeta
+  >;
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isPlainRecord(v)) continue;
+    const normalizedKey = tryNormalizeSyncNotePath(k);
+    if (!normalizedKey) continue;
+    const tags = Array.isArray(v.tags)
+      ? Array.from(new Set(v.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    out[normalizedKey] = {
+      tags,
+      ...(typeof v.starred === 'boolean' ? { starred: v.starred } : {}),
+    };
+  }
+  return out;
 };
 
 const diffNoteMetaForPush = (
@@ -325,10 +330,12 @@ export function createMobileLanSyncClient(
       if (!raw) return {};
       const parsed: unknown = JSON.parse(raw);
       if (!isPlainRecord(parsed)) return {};
-      const out: Record<string, string> = {};
+      const out: Record<string, string> = Object.create(null) as Record<string, string>;
       for (const [k, v] of Object.entries(parsed)) {
+        const normalizedKey = tryNormalizeSyncNotePath(k);
+        if (!normalizedKey) continue;
         if (typeof v === 'string' && v.trim()) {
-          out[k] = v.trim().toLowerCase();
+          out[normalizedKey] = v.trim().toLowerCase();
         }
       }
       return out;
@@ -666,11 +673,13 @@ export function createMobileLanSyncClient(
 
     // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的合法笔记、本地删除清单与变更的元数据
     const allLocalNotes: LanSyncNoteFile[] = await internals.notesFs.readAllRawFiles();
-    const localNotes = allLocalNotes.filter(
-      (note) => tryNormalizeSyncNotePath(note.path) !== null,
-    );
+    const localNotes: LanSyncNoteFile[] = allLocalNotes.flatMap((note) => {
+      const normalizedPath = tryNormalizeSyncNotePath(note.path);
+      if (!normalizedPath) return [];
+      return [{ ...note, path: normalizedPath }];
+    });
     const localNotePaths = new Set(localNotes.map((note) => note.path));
-    const localMeta = await internals.notesFs.readMeta();
+    const localMeta = normalizeNoteMetaMap(await internals.notesFs.readMeta());
     const noteMetaBaseline = await readNoteMetaBaseline(peerDeviceId);
     const {
       noteMeta: outboundNoteMeta,
@@ -683,7 +692,17 @@ export function createMobileLanSyncClient(
         const prevSha = Object.prototype.hasOwnProperty.call(prevSyncedManifest, note.path)
           ? prevSyncedManifest[note.path]
           : undefined;
-        return prevSha ? { ...note, prevSha256: prevSha } : note;
+        const metaForNote = Object.prototype.hasOwnProperty.call(localMeta, note.path)
+          ? localMeta[note.path]
+          : undefined;
+        const hasResurrectMeta = Boolean(
+          metaForNote && (metaForNote.tags.length > 0 || Boolean(metaForNote.starred)),
+        );
+        return {
+          ...note,
+          ...(prevSha ? { prevSha256: prevSha } : {}),
+          ...(hasResurrectMeta ? { resurrectMeta: metaForNote } : {}),
+        };
       });
     const deletedFiles: LanSyncDeletedNoteEntry[] = [];
     for (const [prevPath, prevSha] of Object.entries(prevSyncedManifest)) {
@@ -779,9 +798,13 @@ export function createMobileLanSyncClient(
     // 若服务端返回 surviving serverPaths，则仅删除上次已同步且本地未修改、现已被服务端删除的笔记
     let deletedNotes = 0;
     if (Array.isArray(notesJson.serverPaths)) {
-      const serverPathSet = new Set(
-        notesJson.serverPaths.filter((p): p is string => typeof p === 'string'),
-      );
+      const serverPathSet = new Set<string>();
+      for (const p of notesJson.serverPaths) {
+        const safeServerPath = tryNormalizeSyncNotePath(p);
+        if (safeServerPath) {
+          serverPathSet.add(safeServerPath);
+        }
+      }
       for (const localNote of localNotes) {
         const prevSha = Object.prototype.hasOwnProperty.call(prevSyncedManifest, localNote.path)
           ? prevSyncedManifest[localNote.path]
@@ -814,8 +837,16 @@ export function createMobileLanSyncClient(
 
     const survivingPaths = new Set(Object.keys(nextSyncedManifest));
     const hasRemoteMergedMeta = isPlainRecord(notesJson.mergedMeta);
-    const mergedMeta = hasRemoteMergedMeta
-      ? mergeNoteMetaThreeWay(effectiveBaselineMeta, localMeta, notesJson.mergedMeta, survivingPaths)
+    const normalizedRemoteMergedMeta = hasRemoteMergedMeta
+      ? normalizeNoteMetaMap(notesJson.mergedMeta)
+      : undefined;
+    const mergedMeta = normalizedRemoteMergedMeta
+      ? mergeNoteMetaThreeWay(
+          effectiveBaselineMeta,
+          localMeta,
+          normalizedRemoteMergedMeta,
+          survivingPaths,
+        )
       : mergeNoteMetaThreeWay(localMeta, localMeta, localMeta, survivingPaths);
 
     let metaChanged = false;
@@ -972,15 +1003,21 @@ export function createMobileLanSyncClient(
         };
       }
 
+      // 先在内存中校验并解密一次性密钥信封，避免信封损坏或被篡改时覆盖现有可用令牌。
+      let pendingApiKey: string | null = null;
+      if (options?.syncApiKey && pairJson.encryptedApiKeyEnvelope) {
+        const decryptedKey = decryptApiKeyEnvelope(pairJson.encryptedApiKeyEnvelope, code).trim();
+        if (decryptedKey) {
+          pendingApiKey = decryptedKey;
+        }
+      }
+
       // 令牌仅写入安全密钥库，sync_peers 表只存非敏感设备元信息。
       await internals.secretStore.saveSyncToken(pairJson.deviceId, pairJson.sessionToken);
 
-      if (options?.syncApiKey && pairJson.encryptedApiKeyEnvelope) {
-        const decryptedKey = decryptApiKeyEnvelope(pairJson.encryptedApiKeyEnvelope, code);
-        if (decryptedKey.trim()) {
-          await internals.secretStore.saveApiKey(decryptedKey.trim());
-          apiKeyImported = true;
-        }
+      if (pendingApiKey) {
+        await internals.secretStore.saveApiKey(pendingApiKey);
+        apiKeyImported = true;
       }
 
       const existingPeers = await internals.aiMemory.listSyncPeers();

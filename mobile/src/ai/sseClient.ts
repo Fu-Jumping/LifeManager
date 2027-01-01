@@ -326,6 +326,7 @@ export const stripInternalToolMarkup = (rawText: string): string => {
     .replace(/<\/?(?:tool_call|think|ds_safety|(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter)\b[^>]*>/gi, '')
     .replace(/<\/?[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/gi, '')
     .replace(/<[｜|]{1,4}tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]{1,4}>/gi, '')
+    .replace(/<(?:\/?(?:tool_call|think|ds_safety|(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter)(?:\s[^>]*)?|[｜|]{1,4}(?:DSML|tool_call)[^>]*)$/i, '')
     .replace(/\r\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -650,6 +651,7 @@ const INTERNAL_MARKUP_STREAM_PREFIXES: readonly string[] = [
   '<invoke',
   '</think',
   '</ds_safety',
+  '</tool_call',
 ];
 
 const PERMANENT_MARKUP_STREAM_REGEX =
@@ -659,7 +661,7 @@ const THINK_OPEN_STREAM_REGEX = /<think(?=\s|>)/i;
 const THINK_CLOSE_STREAM_REGEX = /<\/think\s*>/i;
 const DS_SAFETY_OPEN_STREAM_REGEX = /<ds_safety(?=\s|>)/i;
 const DS_SAFETY_CLOSE_STREAM_REGEX = /<\/ds_safety\s*>/i;
-const STRAY_HIDDEN_CLOSE_STREAM_REGEX = /<\/(?:think|ds_safety)\s*>/i;
+const STRAY_HIDDEN_CLOSE_STREAM_REGEX = /<\/(?:think|ds_safety|tool_call)\s*>/i;
 
 const normalizeStreamMarkupTail = (rawTailLower: string): string =>
   rawTailLower.replace(/｜/g, '|').replace(/^<\|+/, '<|');
@@ -679,7 +681,7 @@ const couldBeOpeningMarkupPrefix = (rawTail: string): boolean => {
   if (/^<(?:think|ds_safety)(?:\s[^>]*|$)$/i.test(lower)) {
     return true;
   }
-  if (/^<\/(?:think|ds_safety)\s*$/i.test(lower)) {
+  if (/^<\/(?:think|ds_safety|tool_call)\s*$/i.test(lower)) {
     return true;
   }
   const normalized = normalizeStreamMarkupTail(lower);
@@ -1079,6 +1081,9 @@ const createSseLineProcessor = (
       return;
     }
     if (/^event:/i.test(trimmed)) {
+      if (dataLines.length > 0) {
+        flushEvent();
+      }
       currentEventName = trimmed.slice(6).trim().toLowerCase();
       return;
     }
@@ -1296,6 +1301,47 @@ const parseNonStreamingCompletionJson = (
   };
 };
 
+const adaptSchemaNodeForGemini = (node: unknown): unknown => {
+  if (Array.isArray(node)) {
+    return node.map((item) => adaptSchemaNodeForGemini(item));
+  }
+  if (!isPlainRecord(node)) {
+    return node;
+  }
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    next[key] = adaptSchemaNodeForGemini(value);
+  }
+  if (Array.isArray(next.type)) {
+    const hasNull = next.type.includes('null');
+    const nonNullTypes = next.type.filter((item) => item !== 'null');
+    if (hasNull) {
+      next.nullable = true;
+      if (nonNullTypes.length === 1) {
+        next.type = nonNullTypes[0];
+      } else if (nonNullTypes.length > 1) {
+        next.type = nonNullTypes;
+      } else {
+        delete next.type;
+      }
+    }
+  }
+  return next;
+};
+
+/**
+ * 递归适配不同服务商对工具参数 JSON Schema 的方言要求（Gemini OpenAI 兼容层不接受 type: [T, 'null']）。
+ */
+export const adaptToolSchemaForProvider = <T>(
+  schema: T,
+  providerPreset: AIProviderPreset,
+): T => {
+  if (providerPreset !== 'gemini-openai') {
+    return schema;
+  }
+  return adaptSchemaNodeForGemini(schema) as T;
+};
+
 export const callOpenAiCompatibleStep = async (
   request: ProviderStepRequest,
 ): Promise<ProviderStepResult> => {
@@ -1367,7 +1413,7 @@ export const callOpenAiCompatibleStep = async (
       function: {
         name: codec.toWireName(tool.name),
         description: tool.description,
-        parameters: tool.parameters,
+        parameters: adaptToolSchemaForProvider(tool.parameters, request.providerPreset),
       },
     }));
     if (request.toolChoice) {

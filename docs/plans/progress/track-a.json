@@ -5,8 +5,8 @@
   "percent": 100,
   "currentMilestone": "M4-A",
   "status": "completed",
-  "updatedAt": "2027-01-01T08:48:46.829Z",
-  "lastSummary": "修复",
+  "updatedAt": "2027-01-01T09:33:04.269Z",
+  "lastSummary": "修复A轨五轮审查发现的NFD同步、Schema兼容、安全隔离与界面竞态缺陷",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -70,10 +70,10 @@
       "title": "双端账本一致性对账与安装包构建配置",
       "status": "completed",
       "percent": 100,
-      "summary": "修复",
-      "updatedAt": "2027-01-01T08:48:46.829Z",
+      "summary": "修复A轨五轮审查发现的NFD同步、Schema兼容、安全隔离与界面竞态缺陷",
+      "updatedAt": "2027-01-01T09:33:04.269Z",
       "details": [
-        "完成四轮"
+        "完成五轮4组独立只读审查与复核，修复27项缺陷并通过双端测试与安卓打包验证"
       ]
     }
   ]

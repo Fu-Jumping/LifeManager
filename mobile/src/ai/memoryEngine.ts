@@ -393,6 +393,7 @@ export const consolidateMemories = async (
     includeInvalidated: false,
     includeDeleted: false,
     includeExcluded: false,
+    onlyStandardPrivacy: true,
     limit: 500,
   });
 

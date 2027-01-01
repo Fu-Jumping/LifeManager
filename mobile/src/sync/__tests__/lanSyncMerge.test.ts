@@ -1446,4 +1446,194 @@ describe('LAN sync protocol, mergeEngine & client', () => {
     );
     expect(proposalMerge.merged.profileRevisionProposals[0]?.status).toBe('accepted');
   });
+
+  it('R5-Y03/R5-Y04/R5-Y05/R5-Y06/R5-Y07: NFC 规范化、脏饮水字段清洗、原型链主题名拦截、resurrectMeta 携带与信封先解再存', async () => {
+    const { extractSafeUserSettings } = await import('../mergeEngine');
+
+    // R5-Y05: 拦截原型链属性名作为 theme / themeAccent
+    for (const evilTheme of ['toString', 'constructor', 'valueOf', '__proto__']) {
+      const safe = extractSafeUserSettings({
+        general: { username: 'U', theme: evilTheme },
+        interface: { themeAccent: evilTheme, colorModePref: 'light' },
+      } as unknown as Parameters<typeof extractSafeUserSettings>[0]);
+      expect(safe?.general?.theme).toBeUndefined();
+      expect(safe?.interface?.themeAccent).toBeUndefined();
+      expect(safe?.interface?.colorModePref).toBe('light');
+    }
+    const goodSafe = extractSafeUserSettings({
+      general: { theme: 'sunset' },
+      interface: { themeAccent: 'soil' },
+    } as unknown as Parameters<typeof extractSafeUserSettings>[0]);
+    expect(goodSafe?.general?.theme).toBe('sunset');
+    expect(goodSafe?.interface?.themeAccent).toBe('soil');
+
+    // R5-Y04: waterRecords 首次插入也规范化，并丢弃非字符串 intakeId/time/createdAt/updatedAt/deletedAt
+    const waterMerge = mergeDatasetPayloads(
+      { collections: {} },
+      {
+        collections: {
+          waterRecords: [
+            {
+              date: MOBILE_ANCHOR_DATE,
+              amount: 250,
+              createdAt: 12345,
+              intakes: [
+                {
+                  intakeId: { bad: true },
+                  time: 900,
+                  amount: 250,
+                  createdAt: 111,
+                  updatedAt: 222,
+                  deletedAt: false,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    );
+    const normalizedWater = waterMerge.merged.collections.waterRecords?.[0] as {
+      id: string;
+      amount: number;
+      goal: number;
+      goalUpdatedAt: string;
+      intakes: Array<{ intakeId: string; time: string; createdAt: string; updatedAt: string; deletedAt: null }>;
+    };
+    expect(normalizedWater.id).toBe(`water:${MOBILE_ANCHOR_DATE}`);
+    expect(normalizedWater.amount).toBe(250);
+    expect(normalizedWater.goal).toBe(2000);
+    expect(typeof normalizedWater.goalUpdatedAt).toBe('string');
+    expect(typeof normalizedWater.intakes[0].intakeId).toBe('string');
+    expect(typeof normalizedWater.intakes[0].time).toBe('string');
+    expect(typeof normalizedWater.intakes[0].createdAt).toBe('string');
+    expect(typeof normalizedWater.intakes[0].updatedAt).toBe('string');
+    expect(normalizedWater.intakes[0].deletedAt).toBeNull();
+
+    // R5-Y03 & R5-Y06: NFC 路径与元数据键规范化 + pushFiles 携带 resurrectMeta
+    const { adapter, notesFs, secretStore } = createHarness(false);
+    await adapter.db.getSnapshot();
+    const internals = adapter.getInternals();
+    const nfdPath = 'Cafe\u0301/笔记.md';
+    const nfcPath = nfdPath.normalize('NFC');
+    await notesFs.writeNote(nfcPath, '# v1');
+    await notesFs.writeMeta(nfcPath, { tags: ['咖啡'], starred: true });
+
+    const peerId = 'peer-r5';
+    await internals.aiMemory.upsertSyncPeer({
+      deviceId: peerId,
+      deviceName: '桌面R5',
+      hostUrl: 'http://192.168.1.55:39200',
+      pairedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+      lastSyncedAt: null,
+      syncCursor: null,
+      deviceFingerprint: null,
+    });
+    await secretStore.saveSyncToken(peerId, 'tok-r5-working');
+
+    // 写入包含 NFD 键与非法隐藏键的旧 manifest 缓存
+    const manifestKey = `mobile_sync_notes_manifest_${sha256Hex(peerId).slice(0, 24)}`;
+    await internals.driver.runAsync(
+      'INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)',
+      [
+        manifestKey,
+        JSON.stringify({
+          [nfdPath]: sha256Hex('# v0'),
+          '.hidden/ignored.md': sha256Hex('# x'),
+        }),
+      ],
+    );
+
+    const origReadAll = notesFs.readAllRawFiles.bind(notesFs);
+    const readAllSpy = vi.spyOn(notesFs, 'readAllRawFiles').mockImplementation(async () =>
+      (await origReadAll()).map((item) =>
+        item.path === nfcPath ? { ...item, path: nfdPath } : item,
+      ),
+    );
+
+    const capturedNotesReqs: Array<{
+      pushFiles: Array<{ path: string; prevSha256?: string; resurrectMeta?: { tags: string[]; starred?: boolean } }>;
+      deletedFiles?: Array<{ path: string }>;
+    }> = [];
+    const client = createMobileLanSyncClient({
+      internals,
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/mobile-sync/delta')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              serverCursor: `${MOBILE_ANCHOR_DATE}T12:00:00.000Z`,
+              serverChanges: { collections: {} },
+              pulledCount: 0,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/mobile-sync/notes/sync')) {
+          capturedNotesReqs.push(
+            JSON.parse(String(init?.body ?? '{}')) as (typeof capturedNotesReqs)[number],
+          );
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              pullFiles: [],
+              serverPaths: [nfdPath],
+              mergedMeta: {
+                [nfdPath]: { tags: ['咖啡', '远端NFC'], starred: true },
+              },
+              notesSynced: 1,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/mobile-sync/pair')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              sessionToken: 'tok-new-must-not-overwrite',
+              deviceId: peerId,
+              deviceName: '桌面R5',
+              protocolVersion: 1,
+              encryptedApiKeyEnvelope: {
+                saltHex: '00112233445566778899aabbccddeeff',
+                ivHex: 'ffeeddccbbaa99887766554433221100',
+                ciphertextBase64: 'AAAA',
+                macHex: '0'.repeat(64),
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+
+    const syncRes = await client.syncNow();
+    readAllSpy.mockRestore();
+    expect(syncRes.ok).toBe(true);
+    const capturedNotesReq = capturedNotesReqs[0];
+    expect(capturedNotesReq).toBeDefined();
+    expect(capturedNotesReq?.pushFiles).toHaveLength(1);
+    expect(capturedNotesReq?.pushFiles[0]?.path).toBe(nfcPath);
+    expect(capturedNotesReq?.pushFiles[0]?.prevSha256).toBe(sha256Hex('# v0'));
+    expect(capturedNotesReq?.pushFiles[0]?.resurrectMeta).toEqual({
+      tags: ['咖啡'],
+      starred: true,
+    });
+    expect(capturedNotesReq?.deletedFiles).toBeUndefined();
+    expect((await notesFs.readNote(nfcPath))?.content).toBe('# v1');
+    expect((await notesFs.readMeta())[nfcPath]).toEqual({
+      tags: ['咖啡', '远端NFC'],
+      starred: true,
+    });
+
+    // R5-Y07: 配对返回的 API Key 信封被篡改时，绝不能覆盖现有可用令牌
+    const badPair = await client.pairWithCode('http://192.168.1.55:39200', '123456', {
+      syncApiKey: true,
+    });
+    expect(badPair.ok).toBe(false);
+    expect(await secretStore.getSyncToken(peerId)).toBe('tok-r5-working');
+    expect(await secretStore.getRawApiKey()).toBeNull();
+  });
 });

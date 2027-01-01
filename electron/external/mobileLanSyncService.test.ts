@@ -1782,4 +1782,218 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     expect(db.tasks.some((t) => t.id === 'must-not-write-revoked')).toBe(false);
     expect(notesStore.files.has('revoked.md')).toBe(false);
   });
+
+  it('R5-Y02/R5-Y04/R5-Y05/R5-Y06: NFD 文件规范化更新/删除与拉取去重、饮水字段校验与首插规范化、原型链主题拦截、以及 resurrectMeta 恢复', async () => {
+    let db = createEmptyDbSnapshot();
+    const nfdPath = 'Cafe\u0301/笔记.md';
+    const nfcPath = nfdPath.normalize('NFC');
+    const nfdDelPath = 'Re\u0301sume.md';
+    const ghostPath = 'ghost-disappeared.md';
+    const notesStore = createMemoryNotesStore(
+      {
+        [nfdPath]: {
+          content: '# 旧 NFD 内容',
+          updatedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+        [nfdDelPath]: {
+          content: '# 待删 NFD 笔记',
+          updatedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+      },
+      {},
+    );
+    const origListFiles = notesStore.listFiles.bind(notesStore);
+    notesStore.listFiles = () => [
+      ...origListFiles(),
+      { path: ghostPath, updatedAt: '2027-01-01T08:00:00.000+08:00' },
+    ];
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r5',
+      deviceName: 'R5 主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = next;
+      },
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '334455' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r5',
+          mobileDeviceName: '青竹手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // R5-Y04: waterRecords 顶层与 intake 非字符串字段均须返回 400 INVALID_WATER_RECORD
+    for (const badWater of [
+      { date: 20270101 },
+      { date: ANCHOR_DATE, id: 123 },
+      { date: ANCHOR_DATE, createdAt: {} },
+      { date: ANCHOR_DATE, updatedAt: [] },
+      { date: ANCHOR_DATE, goalUpdatedAt: false },
+      { date: ANCHOR_DATE, deletedAt: 99 },
+      { date: ANCHOR_DATE, intakes: [{ intakeId: 1, amount: 200 }] },
+      { date: ANCHOR_DATE, intakes: [{ time: 900, amount: 200 }] },
+      { date: ANCHOR_DATE, intakes: [{ createdAt: 1, amount: 200 }] },
+      { date: ANCHOR_DATE, intakes: [{ updatedAt: true, amount: 200 }] },
+      { date: ANCHOR_DATE, intakes: [{ deletedAt: {}, amount: 200 }] },
+    ]) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          clientChanges: { collections: { waterRecords: [badWater] } },
+        }),
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toMatchObject({ error: 'INVALID_WATER_RECORD' });
+    }
+
+    // R5-Y04 & R5-Y05: 首次插入饮水记录被规范化，原型链主题名被拦截不覆盖既有设置
+    db.settings.general.theme = 'sunset';
+    db.settings.interface.themeAccent = 'sky';
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            waterRecords: [
+              {
+                date: ANCHOR_DATE,
+                amount: 300,
+                intakes: [{ time: '09:30', amount: 300 }],
+              },
+            ],
+          },
+          settings: {
+            general: { theme: 'toString' },
+            interface: { themeAccent: 'constructor' },
+          },
+        },
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    expect(db.settings.general.theme).toBe('sunset');
+    expect(db.settings.interface.themeAccent).toBe('sky');
+    expect(db.waterRecords).toHaveLength(1);
+    expect(db.waterRecords[0]).toMatchObject({
+      id: `water:${ANCHOR_DATE}`,
+      date: ANCHOR_DATE,
+      amount: 300,
+      goal: DEFAULT_SETTINGS.diet.dailyWaterGoal,
+      deletedAt: null,
+    });
+    expect(typeof db.waterRecords[0].goalUpdatedAt).toBe('string');
+    expect(typeof db.waterRecords[0].intakes[0].intakeId).toBe('string');
+
+    // R5-Y06: 非法 resurrectMeta 必须返回 400
+    const badResurrectRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'resurrect.md',
+            content: '# r',
+            sha256: sha256('# r'),
+            updatedAt: '2027-01-01T10:00:00.000+08:00',
+            resurrectMeta: { tags: [123] },
+          },
+        ],
+      }),
+    });
+    expect(badResurrectRes.status).toBe(400);
+    expect(await badResurrectRes.json()).toMatchObject({ error: 'INVALID_NOTE_META' });
+
+    // R5-Y02 & R5-Y06: 更新 NFD 文件迁往 NFC 并删除旧 NFD、删除 NFD 文件、忽略 readFile=null 的 ghostPath、复活笔记恢复标签与星标
+    const updatedNfcContent = '# 新 NFC 内容';
+    const resurrectedContent = '# 移动端复活笔记';
+    const syncRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        deletedFiles: [
+          {
+            path: nfdDelPath.normalize('NFC'),
+            prevSha256: sha256('# 待删 NFD 笔记'),
+          },
+        ],
+        pushFiles: [
+          {
+            path: nfcPath,
+            content: updatedNfcContent,
+            sha256: sha256(updatedNfcContent),
+            updatedAt: '2027-01-01T10:00:00.000+08:00',
+            prevSha256: sha256('# 旧 NFD 内容'),
+          },
+          {
+            path: '复活.md',
+            content: resurrectedContent,
+            sha256: sha256(resurrectedContent),
+            updatedAt: '2027-01-01T10:00:00.000+08:00',
+            resurrectMeta: { tags: ['重点', '复盘'], starred: true },
+          },
+        ],
+      }),
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      serverPaths: string[];
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+      pullFiles: Array<{ path: string }>;
+    };
+    expect(notesStore.files.has(nfdPath)).toBe(false);
+    expect(notesStore.files.get(nfcPath)?.content).toBe(updatedNfcContent);
+    expect(notesStore.files.has(nfdDelPath)).toBe(false);
+    expect(syncJson.serverPaths).toEqual([nfcPath, '复活.md']);
+    expect(syncJson.serverPaths).not.toContain(ghostPath);
+    expect(syncJson.mergedMeta['复活.md']).toEqual({ tags: ['重点', '复盘'], starred: true });
+    expect(notesStore.meta['复活.md']).toEqual({ tags: ['重点', '复盘'], starred: true });
+
+    // R5-Y02: 当 listFiles 同时存在 NFD 与 NFC 同名文件时，拉取循环必须去重并优先返回 NFC 版本
+    const dupNfd = 'No\u0308te.md';
+    const dupNfc = dupNfd.normalize('NFC');
+    notesStore.files.set(dupNfd, {
+      content: '# NFD 旧副本',
+      updatedAt: '2027-01-01T08:00:00.000+08:00',
+    });
+    notesStore.files.set(dupNfc, {
+      content: '# NFC 正本',
+      updatedAt: '2027-01-01T09:00:00.000+08:00',
+    });
+    const dupRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+      }),
+    });
+    expect(dupRes.status).toBe(200);
+    const dupJson = (await dupRes.json()) as {
+      pullFiles: Array<{ path: string; content: string }>;
+      serverPaths: string[];
+    };
+    const matchedPulls = dupJson.pullFiles.filter((f) => f.path === dupNfc);
+    expect(matchedPulls).toEqual([{ path: dupNfc, content: '# NFC 正本', sha256: sha256('# NFC 正本'), updatedAt: '2027-01-01T09:00:00.000+08:00' }]);
+    expect(dupJson.serverPaths.filter((p) => p === dupNfc)).toHaveLength(1);
+  });
 });

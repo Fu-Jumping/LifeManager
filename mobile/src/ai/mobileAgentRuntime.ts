@@ -34,6 +34,7 @@ import {
   classifyWriteRisk,
   computeIdempotencyKey,
   hasForbiddenIdentityArgModification,
+  hashCanonicalEntity,
   isNotesWriteTool,
   isWellnessWriteTool,
   LOCAL_RECORDS_READ_TOOLS,
@@ -58,6 +59,7 @@ import { createMobileToolRegistry } from './toolRegistry';
 import {
   createMonotonicClock,
   generateStableId,
+  getOwnRecordValue,
   isValidIsoDate,
   type MobileChatHistoryRecord,
   type MobileLiveFocusSnapshot,
@@ -181,6 +183,10 @@ const buildExpectedVersionRefsForTool = (
     }
     return refs;
   }
+  if (toolName === 'notes.meta_set' && typeof args.relativePath === 'string' && args.relativePath.trim()) {
+    const p = args.relativePath.trim();
+    return [{ collection: 'notesMeta', entityId: p, notePath: p }];
+  }
   if (toolName.startsWith('notes.') && typeof args.relativePath === 'string' && args.relativePath.trim()) {
     const p = args.relativePath.trim();
     return [{ collection: 'notes', entityId: p, notePath: p }];
@@ -200,6 +206,19 @@ const buildExpectedVersionRefsForTool = (
   }
   if (toolName === 'dietFavorite.upsert' && typeof args.id === 'string' && args.id.trim()) {
     return [{ collection: 'dietFavorites', entityId: args.id.trim() }];
+  }
+  if (toolName === 'habit.checkIn') {
+    const habitId = typeof args.habitId === 'string' && args.habitId.trim() ? args.habitId.trim() : '';
+    const date = typeof args.date === 'string' && args.date.trim() ? args.date.trim() : logicalToday;
+    const refs: Array<{ collection: string; entityId: string; date?: string }> = [];
+    if (habitId) {
+      refs.push({ collection: 'habits', entityId: habitId });
+      refs.push({ collection: 'habitRecords', entityId: `${habitId}:${date}`, date });
+    }
+    return refs;
+  }
+  if (toolName === 'water.set_goal') {
+    return [{ collection: 'settings', entityId: 'settings' }];
   }
   if (toolName === 'water.softDeleteIntake' || toolName === 'water.restore_intake') {
     const date = typeof args.date === 'string' && args.date.trim() ? args.date.trim() : logicalToday;
@@ -261,8 +280,17 @@ const buildExpectedVersionRefsForTool = (
   if (toolName === 'weeklyReview.softDelete' && typeof args.reviewId === 'string' && args.reviewId.trim()) {
     return [{ collection: 'weeklyReviews', entityId: args.reviewId.trim() }];
   }
-  if (toolName.startsWith('weeklyReview.') && typeof args.startDate === 'string' && args.startDate.trim()) {
-    return [{ collection: 'weeklyReviews', entityId: args.startDate.trim(), date: args.startDate.trim() }];
+  if (toolName === 'weeklyReview.replace' || toolName === 'weeklyReview.append') {
+    const startDate = typeof args.startDate === 'string' && args.startDate.trim()
+      ? args.startDate.trim()
+      : logicalToday;
+    return [{ collection: 'weeklyReviews', entityId: startDate, date: startDate }];
+  }
+  if (toolName === 'reflectionLetter.generate_or_save') {
+    const weekStart = typeof args.weekStart === 'string' && args.weekStart.trim()
+      ? args.weekStart.trim()
+      : logicalToday;
+    return [{ collection: 'reflectionLetters', entityId: weekStart, date: weekStart }];
   }
   if (
     (toolName === 'reflectionLetter.soft_delete' || toolName === 'reflectionLetter.act')
@@ -490,6 +518,17 @@ export function createMobileAgentRuntime(
     };
   };
 
+  const readNoteMetaHash = async (notePath: string): Promise<string | null> => {
+    try {
+      const normalizedPath = normalizeNotePosixPath(notePath);
+      const allMeta = await internals.notesFs.readMeta();
+      const entry = getOwnRecordValue(allMeta, normalizedPath);
+      return entry !== undefined ? hashCanonicalEntity(entry) : null;
+    } catch {
+      return null;
+    }
+  };
+
   const captureVersionsWithNotesAndMemory = async (
     refs: readonly { collection: string; entityId: string; date?: string; notePath?: string }[],
   ): Promise<AgentExpectedVersion[]> => {
@@ -497,7 +536,13 @@ export function createMobileAgentRuntime(
     const versions = captureExpectedVersions(snap, refs);
     const enriched: AgentExpectedVersion[] = [];
     for (const v of versions) {
-      if (v.collection === 'notes' || v.notePath) {
+      if (v.collection === 'notesMeta') {
+        const sha = await readNoteMetaHash(v.notePath ?? v.entityId);
+        enriched.push({
+          ...v,
+          expectedContentHash: sha,
+        });
+      } else if (v.collection === 'notes' || v.notePath) {
         let sha: string | null = null;
         try {
           const doc = await internals.notesFs.readNote(v.notePath ?? v.entityId);
@@ -789,6 +834,78 @@ export function createMobileAgentRuntime(
           replyText: blockedMsg,
           toolTrace,
           usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+        };
+      }
+      if (settings.ai?.autoLowRiskWrites === false) {
+        const draftArgs: Record<string, unknown> = { date: activeDate, amount, mode: 'add' };
+        const toolCallId = `tc-${runId}-water-approve-1`;
+        const idempotencyKey = computeIdempotencyKey(runId, toolCallId, 'water.setAmount', draftArgs);
+        const refs = buildExpectedVersionRefsForTool('water.setAmount', draftArgs, activeDate, notesTrash);
+        const expectedVersions = await captureVersionsWithNotesAndMemory(refs);
+        const pendingAction: AgentPendingActionDraft = {
+          toolCallId,
+          toolName: 'water.setAmount',
+          riskTier: 'tier_b',
+          label: '记录饮水量',
+          summary: `追加 ${activeDate} 饮水 ${amount}ml`,
+          args: draftArgs,
+          expectedVersions,
+          idempotencyKey,
+        };
+        const expiresAt = addMsToIso(nowIso, PENDING_RUN_TTL_MS);
+
+        await savePendingRunRecord(isIncognito, {
+          runId,
+          sessionId: input.sessionId,
+          assistantMessageId,
+          stateJson: { pendingActions: [pendingAction], incognito: isIncognito, activeDate },
+          expectedVersions,
+          idempotencyKey,
+          status: 'awaiting_approval',
+          expiresAt,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+
+        toolTrace.push({
+          toolCallId,
+          toolName: 'water.setAmount',
+          step: 0,
+          riskTier: 'tier_b',
+          status: 'awaiting_approval',
+          argumentSummary: summarizeArgs(draftArgs),
+          resultSummary: isIncognito ? '已生成仅本次会话可见的饮水待确认审批卡' : '已生成饮水待确认审批卡并持久化至本地数据库',
+          durationMs: 3,
+        });
+
+        emitEvent(onStream, runId, 'proposal-created', JSON.stringify(pendingAction), 0);
+
+        const replyText = [
+          `【免密钥演示沙盒】当前已关闭「低风险自动写入」，已为你准备好追加 ${amount}ml 饮水的待确认审批卡（${activeDate}）。`,
+          '请先在下方确认卡里核对或调整毫升数，再点击「确认写入」或「暂不执行」。',
+        ].join('\n\n');
+        emitEvent(onStream, runId, 'text-delta', replyText, 0);
+        emitEvent(onStream, runId, 'done', '', 0);
+        if (!isIncognito) {
+          chatHistory.push({ sessionId: input.sessionId, role: 'user', content: normalized, createdAt: nowIso });
+          chatHistory.push({ sessionId: input.sessionId, role: 'assistant', content: replyText, createdAt: nowIso });
+        }
+        return {
+          ok: true,
+          status: 'awaiting_approval',
+          runId,
+          sessionId: input.sessionId,
+          assistantMessageId,
+          route: perception.route,
+          emotionLevel: perception.emotionLevel,
+          circadianWindow: perception.circadianWindow,
+          replyText,
+          reasoning: '演示沙盒检测到 autoLowRiskWrites === false，改为生成 Tier B 审批卡等待用户确认。',
+          reasoningSteps: [{ step: 0, text: '依据「低风险自动写入」关闭状态，将 water.setAmount 转为待审批确认卡并写入 agent_pending_runs。' }],
+          toolTrace,
+          pendingActions: [pendingAction],
+          pendingExpiresAt: expiresAt,
+          usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 6 },
         };
       }
       const waterTool = registry.getTool('water.setAmount')!;
@@ -1575,7 +1692,6 @@ export function createMobileAgentRuntime(
         }
         const toolTrace: AgentToolTraceItem[] = [];
         const summaries: string[] = [];
-        let succeededCount = 0;
         let committedMutations = false;
         let recoverableFailures = 0;
 
@@ -1686,6 +1802,7 @@ export function createMobileAgentRuntime(
             snapshot: preflightSnapshot,
             expectedVersions: action.expectedVersions,
             readNoteContentHash,
+            readNoteMetaHash,
             readMemoryVersion,
           });
           if (!occCheck.ok) {
@@ -1882,7 +1999,6 @@ export function createMobileAgentRuntime(
           );
           const outcome = await executeToolSafely(tool, finalArgs, ctx);
           if (outcome.kind === 'ok') {
-            succeededCount += 1;
             if (!tool.readOnly) {
               committedMutations = true;
             }
@@ -1936,7 +2052,7 @@ export function createMobileAgentRuntime(
           }
         }
 
-        if (succeededCount === 0 && recoverableFailures > 0) {
+        if (!committedMutations && recoverableFailures > 0) {
           const errSummary = summaries.join('\n') || '参数校验未通过或操作被拦截，请调整后重试。';
           return {
             ok: false,
@@ -1952,7 +2068,7 @@ export function createMobileAgentRuntime(
             committedMutations: false,
             usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 3 },
             error: {
-              code: toolTrace[0]?.errorCode ?? 'invalid_args',
+              code: toolTrace.find((t) => Boolean(t.errorCode))?.errorCode ?? 'invalid_args',
               message: errSummary,
               retryable: true,
             },

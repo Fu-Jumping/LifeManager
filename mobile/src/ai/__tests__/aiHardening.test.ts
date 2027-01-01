@@ -1600,6 +1600,19 @@ describe('AI hardening regressions', () => {
     const ctx = await makeToolCtx(adapter, undoEngine);
 
     // R2-A05 canonical taskOccurrence ID
+    await adapter.db.upsertEntity('tasks', {
+      id: 't-repeat',
+      title: '每日复盘',
+      status: 'todo',
+      isDailyPlan: true,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: MOBILE_ANCHOR_DATE,
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: FIXED_ISO,
+      updatedAt: FIXED_ISO,
+      deletedAt: null,
+    });
     const occRes = await registry.getTool('taskOccurrence.upsert')!.execute(
       { taskId: 't-repeat', occurrenceDate: MOBILE_ANCHOR_DATE, statusOverride: 'completed' },
       ctx,

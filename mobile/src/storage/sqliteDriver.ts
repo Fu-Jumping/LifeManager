@@ -720,14 +720,14 @@ const validateRowConstraints = (table: TableSchema, row: TableRow): void => {
   }
 };
 
-const findConflictingRowIndex = (
+const doesRowConflict = (
   table: TableSchema,
+  existing: TableRow,
   candidate: TableRow,
   indexes: readonly IndexDef[],
-  ignoreIndex = -1,
   conflictColumns?: readonly string[],
-): number => {
-  const matchesCols = (existing: TableRow, cols: readonly string[]): boolean => {
+): boolean => {
+  const matchesCols = (cols: readonly string[]): boolean => {
     for (const c of cols) {
       const lv = existing[c] ?? null;
       const rv = candidate[c] ?? null;
@@ -738,37 +738,58 @@ const findConflictingRowIndex = (
   };
 
   if (conflictColumns && conflictColumns.length > 0) {
-    for (let i = 0; i < table.rows.length; i += 1) {
-      if (i === ignoreIndex) continue;
-      if (matchesCols(table.rows[i], conflictColumns)) return i;
-    }
-    return -1;
+    return matchesCols(conflictColumns);
   }
 
+  if (table.primaryKeyColumns.length > 0 && matchesCols(table.primaryKeyColumns)) {
+    return true;
+  }
+  for (const col of table.columns) {
+    if (col.isUnique && matchesCols([col.name])) {
+      return true;
+    }
+  }
+  for (const idx of indexes) {
+    if (!idx.unique || idx.tableName !== table.name) continue;
+    if (idx.whereClause) {
+      const pred = compileWhereClause(idx.whereClause, [], { idx: 0 });
+      if (!pred.evaluate(candidate) || !pred.evaluate(existing)) continue;
+    }
+    if (matchesCols(idx.columns)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const findConflictingRowIndex = (
+  table: TableSchema,
+  candidate: TableRow,
+  indexes: readonly IndexDef[],
+  ignoreIndex = -1,
+  conflictColumns?: readonly string[],
+): number => {
   for (let i = 0; i < table.rows.length; i += 1) {
     if (i === ignoreIndex) continue;
-    const existing = table.rows[i];
-
-    if (table.primaryKeyColumns.length > 0 && matchesCols(existing, table.primaryKeyColumns)) {
+    if (doesRowConflict(table, table.rows[i], candidate, indexes, conflictColumns)) {
       return i;
-    }
-    for (const col of table.columns) {
-      if (col.isUnique && matchesCols(existing, [col.name])) {
-        return i;
-      }
-    }
-    for (const idx of indexes) {
-      if (!idx.unique || idx.tableName !== table.name) continue;
-      if (idx.whereClause) {
-        const pred = compileWhereClause(idx.whereClause, [], { idx: 0 });
-        if (!pred.evaluate(candidate) || !pred.evaluate(existing)) continue;
-      }
-      if (matchesCols(existing, idx.columns)) {
-        return i;
-      }
     }
   }
   return -1;
+};
+
+const findAllConflictingRowIndices = (
+  table: TableSchema,
+  candidate: TableRow,
+  indexes: readonly IndexDef[],
+): number[] => {
+  const out: number[] = [];
+  for (let i = 0; i < table.rows.length; i += 1) {
+    if (doesRowConflict(table, table.rows[i], candidate, indexes)) {
+      out.push(i);
+    }
+  }
+  return out;
 };
 
 interface DbSnapshot {
@@ -887,6 +908,17 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
       row[colNames[i]] = parseValueToken(valTokens[i], params, paramState);
     }
 
+    let tentativeNextAutoInc = table.nextAutoInc;
+    if (table.autoIncColumn) {
+      const explicit = row[table.autoIncColumn];
+      if (explicit === null || explicit === undefined) {
+        row[table.autoIncColumn] = tentativeNextAutoInc;
+        tentativeNextAutoInc += 1;
+      } else if (typeof explicit === 'number' && explicit >= tentativeNextAutoInc) {
+        tentativeNextAutoInc = explicit + 1;
+      }
+    }
+
     const allIndexes = Array.from(indexes.values());
     const conflictIdx = findConflictingRowIndex(
       table,
@@ -923,23 +955,34 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
         return { changes: 1, lastInsertRowId: rowId };
       }
       if (mode === 'REPLACE') {
-        table.rows.splice(conflictIdx, 1);
-      } else {
-        throw new Error(`UNIQUE constraint failed on ${table.name}`);
+        validateRowConstraints(table, row);
+        const replaceIndices = findAllConflictingRowIndices(table, row, allIndexes);
+        const removedRows: TableRow[] = [];
+        for (let i = replaceIndices.length - 1; i >= 0; i -= 1) {
+          const [removed] = table.rows.splice(replaceIndices[i], 1);
+          if (removed) {
+            removedRows.push(removed);
+          }
+        }
+        for (const removed of removedRows) {
+          deleteCascade(table.name, removed);
+        }
+        table.nextAutoInc = tentativeNextAutoInc;
+        table.rows.push(row);
+        const lastId =
+          table.autoIncColumn && typeof row[table.autoIncColumn] === 'number'
+            ? (row[table.autoIncColumn] as number)
+            : table.rows.length;
+        return { changes: 1, lastInsertRowId: lastId };
       }
-    }
-
-    if (table.autoIncColumn) {
-      const explicit = row[table.autoIncColumn];
-      if (explicit === null || explicit === undefined) {
-        row[table.autoIncColumn] = table.nextAutoInc;
-        table.nextAutoInc += 1;
-      } else if (typeof explicit === 'number' && explicit >= table.nextAutoInc) {
-        table.nextAutoInc = explicit + 1;
-      }
+      throw new Error(`UNIQUE constraint failed on ${table.name}`);
     }
 
     validateRowConstraints(table, row);
+    if (conflictCols && findConflictingRowIndex(table, row, allIndexes, -1) >= 0) {
+      throw new Error(`UNIQUE constraint failed on ${table.name}`);
+    }
+    table.nextAutoInc = tentativeNextAutoInc;
     table.rows.push(row);
 
     const lastId =

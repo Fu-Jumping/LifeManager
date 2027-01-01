@@ -141,6 +141,7 @@ export interface LanSyncNoteFilePayload {
   sha256: string;
   updatedAt: string;
   prevSha256?: string;
+  resurrectMeta?: LanSyncNoteMetaEntry;
 }
 
 export interface LanSyncNoteMetaEntry {

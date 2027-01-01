@@ -5,6 +5,8 @@ import type {
   DailyJournal,
   DailyWater,
   DBData,
+  HabitRecord,
+  ReflectionLetter,
   SleepRecord,
   WeeklyReview,
 } from '@/shared/desktopCore';
@@ -944,7 +946,7 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const readEntityVersion = (item: VersionedEntityLike): string | null =>
   item.updatedAt ?? item.createdAt ?? null;
 
-const hashCanonicalEntity = (entity: unknown): string =>
+export const hashCanonicalEntity = (entity: unknown): string =>
   sha256Hex(JSON.stringify(canonicalizeJsonValue(entity)));
 
 const lookupCollectionVersion = (
@@ -1056,6 +1058,59 @@ const lookupCollectionVersion = (
     return { exists: false, version: null };
   }
 
+  if (collection === 'habitRecords') {
+    const records: readonly HabitRecord[] = snapshot.habitRecords ?? [];
+    const byId = records.find((r) => r.id === entityId && !r.deletedAt);
+    if (byId) {
+      return {
+        exists: true,
+        version: readEntityVersion(byId),
+        contentHash: hashCanonicalEntity(byId),
+      };
+    }
+    const sepIdx = entityId.lastIndexOf(':');
+    const compositeHabitId = sepIdx > 0 ? entityId.slice(0, sepIdx) : '';
+    const compositeDate = sepIdx > 0 ? entityId.slice(sepIdx + 1) : '';
+    const targetDate = ISO_DATE_PATTERN.test(compositeDate) ? compositeDate : date;
+    if (compositeHabitId && targetDate) {
+      const byHabitDate = records.find(
+        (r) => r.habitId === compositeHabitId && r.date === targetDate && !r.deletedAt,
+      );
+      if (byHabitDate) {
+        return {
+          exists: true,
+          version: readEntityVersion(byHabitDate),
+          contentHash: hashCanonicalEntity(byHabitDate),
+        };
+      }
+    }
+    return { exists: false, version: null };
+  }
+
+  if (collection === 'reflectionLetters') {
+    const letters: readonly ReflectionLetter[] = snapshot.reflectionLetters ?? [];
+    const byId = letters.find((r) => r.id === entityId && !r.deletedAt);
+    if (byId) {
+      return {
+        exists: true,
+        version: readEntityVersion(byId),
+        contentHash: hashCanonicalEntity(byId),
+      };
+    }
+    const weekKey = ISO_DATE_PATTERN.test(entityId) ? entityId : date;
+    if (weekKey) {
+      const byWeekStart = letters.find((r) => r.weekStart === weekKey && !r.deletedAt);
+      if (byWeekStart) {
+        return {
+          exists: true,
+          version: readEntityVersion(byWeekStart),
+          contentHash: hashCanonicalEntity(byWeekStart),
+        };
+      }
+    }
+    return { exists: false, version: null };
+  }
+
   const rawCollection = (snapshot as unknown as Record<string, unknown>)[collection];
   if (!Array.isArray(rawCollection)) {
     return { exists: false, version: null };
@@ -1080,6 +1135,16 @@ export const captureExpectedVersions = (
 ): AgentExpectedVersion[] =>
   refs.map((ref) => {
     const entityId = ref.collection === 'journals' && !ref.entityId ? (ref.date ?? '') : ref.entityId;
+    if (ref.collection === 'notesMeta') {
+      return {
+        collection: 'notesMeta',
+        entityId: ref.notePath ?? entityId,
+        notePath: ref.notePath ?? entityId,
+        ...(ref.role ? { role: ref.role } : {}),
+        expectedUpdatedAt: null,
+        expectedContentHash: null,
+      };
+    }
     if (ref.collection === 'notes' || ref.notePath) {
       return {
         collection: 'notes',
@@ -1105,6 +1170,7 @@ export interface VerifyExpectedVersionsInput {
   snapshot: DBData;
   expectedVersions: readonly AgentExpectedVersion[];
   readNoteContentHash?: (notePath: string) => Promise<string | null>;
+  readNoteMetaHash?: (notePath: string) => Promise<string | null>;
   readMemoryVersion?: (memoryId: string) => Promise<{ updatedAt: string | null; contentHash: string | null } | null>;
 }
 
@@ -1117,6 +1183,31 @@ export const verifyExpectedVersions = async (
   const conflicts: VersionConflict[] = [];
 
   for (const expectedVersion of input.expectedVersions) {
+    if (expectedVersion.collection === 'notesMeta') {
+      const notePath = expectedVersion.notePath ?? expectedVersion.entityId;
+      const expected = expectedVersion.expectedContentHash ?? expectedVersion.expectedUpdatedAt ?? null;
+      if (!input.readNoteMetaHash) {
+        conflicts.push({
+          collection: 'notesMeta',
+          entityId: expectedVersion.entityId,
+          expected,
+          actual: null,
+          reason: 'note_meta_reader_unavailable',
+        });
+        continue;
+      }
+      const actual = await input.readNoteMetaHash(notePath);
+      if (actual !== expected) {
+        conflicts.push({
+          collection: 'notesMeta',
+          entityId: expectedVersion.entityId,
+          expected,
+          actual,
+          reason: expected === null ? 'created_concurrently' : actual === null ? 'missing_or_deleted' : 'content_hash_mismatch',
+        });
+      }
+      continue;
+    }
     const isNote = expectedVersion.collection === 'notes' || typeof expectedVersion.notePath === 'string';
     if (isNote) {
       const notePath = expectedVersion.notePath ?? expectedVersion.entityId;

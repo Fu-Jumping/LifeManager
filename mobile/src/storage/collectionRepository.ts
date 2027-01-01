@@ -506,7 +506,8 @@ export function createCollectionRepository(
         const prev = existingRow
           ? (JSON.parse(existingRow.payload) as Partial<DailyJournal>)
           : undefined;
-        const updatedAt = patch.updatedAt ?? getNowIso();
+        const fallbackNow = normalizeUtcIso(getNowIso()) ?? new Date().toISOString();
+        const normalizedUpdatedAt = normalizeUtcIso(patch.updatedAt) ?? fallbackNow;
         const next: DailyJournal = {
           ...prev,
           ...patch,
@@ -515,11 +516,11 @@ export function createCollectionRepository(
           showInLibrary: patch.showInLibrary ?? prev?.showInLibrary ?? true,
           mood: patch.mood ?? prev?.mood,
           starred: patch.starred ?? prev?.starred ?? false,
-          updatedAt,
+          updatedAt: normalizedUpdatedAt,
         };
         await tx.runAsync(
           'INSERT OR REPLACE INTO "journals" (date, updated_at, payload) VALUES (?, ?, ?)',
-          [date, normalizeUtcIso(updatedAt), JSON.stringify(next)],
+          [date, normalizedUpdatedAt, JSON.stringify(next)],
         );
         return next;
       });

@@ -946,4 +946,133 @@ describe('离线 PKZIP 备份与 RFC 1951 解压兼容（M3-A）', () => {
       vi.resetModules();
     }
   });
+
+  it('R5-Y01/R5-Y08: NFC+大小写冲突检查、重复笔记元数据拒收、以及 blob:/data: 优先于 expo-file-system', async () => {
+    // R5-Y01: writeZipBytes 拒绝 NFC/NFD 重复与文件/目录冲突（含大小写与 NFC/NFD 差异）
+    const nfdName = 'notes/Cafe\u0301.md';
+    const nfcName = nfdName.normalize('NFC');
+    expect(() =>
+      writeZipBytes([
+        { name: nfdName, data: encoder.encode('a') },
+        { name: nfcName.toLowerCase(), data: encoder.encode('b') },
+      ]),
+    ).toThrow(/重复条目/);
+    expect(() =>
+      writeZipBytes([
+        { name: 'notes/Cafe\u0301.md', data: encoder.encode('a') },
+        { name: 'notes/café.md/sub.md', data: encoder.encode('b') },
+      ]),
+    ).toThrow(/文件与目录路径冲突/);
+    expect(() =>
+      writeZipBytes([
+        { name: 'notes/café.md/sub.md', data: encoder.encode('b') },
+        { name: 'notes/Cafe\u0301.md', data: encoder.encode('a') },
+      ]),
+    ).toThrow(/文件与目录路径冲突/);
+
+    // R5-Y01: readZipBytes 对绕过 writeZipBytes 构造的 NFC/NFD 重复与目录冲突拒收，同时保留原始 Map 键供 manifest 精确查找
+    expect(() =>
+      readZipBytes(
+        buildDeflateZipBytes([
+          { name: nfdName, data: encoder.encode('a') },
+          { name: nfcName.toLowerCase(), data: encoder.encode('b') },
+        ]),
+      ),
+    ).toThrow(/重复条目/);
+    expect(() =>
+      readZipBytes(
+        buildDeflateZipBytes([
+          { name: 'notes/Cafe\u0301.md/', data: new Uint8Array(0) },
+          { name: 'notes/café.md', data: encoder.encode('a') },
+        ]),
+      ),
+    ).toThrow(/文件与目录路径冲突/);
+
+    const preservedZip = readZipBytes(
+      buildDeflateZipBytes([{ name: 'notes/MixedCase.md', data: encoder.encode('# hi') }]),
+    );
+    expect(preservedZip.has('notes/MixedCase.md')).toBe(true);
+    expect(preservedZip.has('notes/mixedcase.md')).toBe(false);
+
+    // R5-Y01: importBackupZipBytes 拒绝 note-meta.json 内归一化后重复的键
+    const srcAdapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+    await srcAdapter.db.getSnapshot();
+    const baseExport = await exportBackupZipBytes(srcAdapter.getInternals(), {
+      exportedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+    });
+    const baseMap = readZipBytes(baseExport.bytes);
+    const dupMetaBytes = encoder.encode(
+      JSON.stringify({
+        version: 1,
+        docs: {
+          'Cafe\u0301.md': { tags: ['nfd'] },
+          'café.md': { tags: ['nfc'] },
+        },
+      }),
+    );
+    const dupMetaManifest = JSON.parse(decoder.decode(baseMap.get('manifest.json')!)) as {
+      entries: Record<string, { bytes: number; sha256: string }>;
+    };
+    dupMetaManifest.entries['notes/.lifemanager/note-meta.json'] = {
+      bytes: dupMetaBytes.length,
+      sha256: sha256Hex(dupMetaBytes),
+    };
+    const dupMetaEntries = Array.from(baseMap.entries())
+      .filter(([name]) => name !== 'manifest.json' && name !== 'notes/.lifemanager/note-meta.json')
+      .map(([name, data]) => ({ name, data }));
+    dupMetaEntries.push({ name: 'notes/.lifemanager/note-meta.json', data: dupMetaBytes });
+    dupMetaEntries.push({
+      name: 'manifest.json',
+      data: encoder.encode(JSON.stringify(dupMetaManifest)),
+    });
+    const dstAdapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+      seedDemoData: false,
+    });
+    await dstAdapter.db.getSnapshot();
+    await expect(
+      importBackupZipBytes(dstAdapter.getInternals(), writeZipBytes(dupMetaEntries)),
+    ).rejects.toThrow(/重复路径/);
+
+    // R5-Y08: data:/blob: URI 必须优先走 fetch，不应实例化 expo-file-system File（避免 Web 上构造失败或抛错）
+    const fileCtorSpy = vi.fn();
+    vi.resetModules();
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: { uri: '' } },
+      File: class {
+        constructor(uri: string) {
+          fileCtorSpy(uri);
+          throw new Error('File constructor must not be called for blob:/data: URIs');
+        }
+      },
+    }));
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const uri = String(input);
+      if (uri.startsWith('blob:')) {
+        return new Response(new Uint8Array(baseExport.bytes), { status: 200 });
+      }
+      return origFetch(input);
+    }) as typeof fetch;
+    try {
+      const mod = await import('../zipBackupService');
+      const svc = mod.createMobileZipBackupService({ internals: dstAdapter.getInternals() });
+      const dataUrl = `data:application/zip;base64,${Buffer.from(baseExport.bytes).toString('base64')}`;
+      const dataRes = await svc.importBackupZip(dataUrl);
+      expect(dataRes.error).toBeUndefined();
+      expect(dataRes.ok).toBe(true);
+      const blobRes = await svc.importBackupZip('blob:https://qingzhu.local/backup-1');
+      expect(blobRes.error).toBeUndefined();
+      expect(blobRes.ok).toBe(true);
+      expect(fileCtorSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = origFetch;
+      vi.doUnmock('expo-file-system');
+      vi.resetModules();
+    }
+  });
 });

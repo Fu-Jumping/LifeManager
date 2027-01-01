@@ -49,6 +49,32 @@ const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
   'prototype',
 ]);
 
+const ALLOWED_THEME_MODES: ReadonlySet<string> = new Set([
+  'emerald',
+  'sunrise',
+  'mist',
+  'sky',
+  'sunset',
+  'soil',
+]);
+
+const WATER_RECORD_STRING_FIELDS = [
+  'date',
+  'id',
+  'createdAt',
+  'updatedAt',
+  'goalUpdatedAt',
+  'deletedAt',
+] as const;
+
+const WATER_INTAKE_STRING_FIELDS = [
+  'intakeId',
+  'time',
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+] as const;
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -86,9 +112,26 @@ const cloneRecord = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const sanitizeWaterRecord = (raw: Record<string, unknown>): DailyWater => {
   const cloned = cloneRecord(raw);
+  for (const field of WATER_RECORD_STRING_FIELDS) {
+    const val = cloned[field];
+    if (val !== undefined && val !== null && typeof val !== 'string') {
+      delete cloned[field];
+    }
+  }
   if (cloned.intakes !== undefined) {
     if (Array.isArray(cloned.intakes)) {
-      cloned.intakes = cloned.intakes.filter((item) => isPlainObject(item));
+      cloned.intakes = cloned.intakes
+        .filter((item): item is Record<string, unknown> => isPlainObject(item))
+        .map((intake) => {
+          const cleanIntake = { ...intake };
+          for (const field of WATER_INTAKE_STRING_FIELDS) {
+            const val = cleanIntake[field];
+            if (val !== undefined && val !== null && typeof val !== 'string') {
+              delete cleanIntake[field];
+            }
+          }
+          return cleanIntake;
+        });
     } else {
       delete cloned.intakes;
     }
@@ -120,7 +163,9 @@ export const extractSafeUserSettings = (
     out.general = {
       ...(general.username !== undefined ? { username: general.username as AppSettings['general']['username'] } : {}),
       ...(general.avatar !== undefined ? { avatar: general.avatar as AppSettings['general']['avatar'] } : {}),
-      ...(general.theme !== undefined ? { theme: general.theme as AppSettings['general']['theme'] } : {}),
+      ...(typeof general.theme === 'string' && ALLOWED_THEME_MODES.has(general.theme)
+        ? { theme: general.theme as AppSettings['general']['theme'] }
+        : {}),
       ...(general.signature !== undefined ? { signature: general.signature as AppSettings['general']['signature'] } : {}),
       ...(isPlainObject(general.greetings)
         ? { greetings: cloneRecord(general.greetings) as AppSettings['general']['greetings'] }
@@ -172,15 +217,19 @@ export const extractSafeUserSettings = (
         : {}),
     };
   }
-  if (iface && (iface.themeAccent !== undefined || iface.colorModePref !== undefined)) {
-    out.interface = {
-      ...(iface.themeAccent !== undefined
-        ? { themeAccent: iface.themeAccent as AppSettings['interface']['themeAccent'] }
-        : {}),
-      ...(iface.colorModePref !== undefined
-        ? { colorModePref: iface.colorModePref as AppSettings['interface']['colorModePref'] }
-        : {}),
-    };
+  if (iface) {
+    const safeThemeAccent =
+      typeof iface.themeAccent === 'string' && ALLOWED_THEME_MODES.has(iface.themeAccent)
+        ? (iface.themeAccent as AppSettings['interface']['themeAccent'])
+        : undefined;
+    if (safeThemeAccent !== undefined || iface.colorModePref !== undefined) {
+      out.interface = {
+        ...(safeThemeAccent !== undefined ? { themeAccent: safeThemeAccent } : {}),
+        ...(iface.colorModePref !== undefined
+          ? { colorModePref: iface.colorModePref as AppSettings['interface']['colorModePref'] }
+          : {}),
+      };
+    }
   }
   if (ai && (ai.allowWellnessWrites !== undefined || ai.replyLength !== undefined)) {
     out.ai = {
@@ -218,7 +267,7 @@ export const mergeArrayCollectionLww = (
       const existing = byDate.get(key);
       byDate.set(
         key,
-        existing ? mergeWaterRecords(existing, rec, defaultWaterGoal) : rec,
+        mergeWaterRecords(existing ?? null, rec, defaultWaterGoal),
       );
     }
 
@@ -230,7 +279,7 @@ export const mergeArrayCollectionLww = (
       if (!key) continue;
       const existing = byDate.get(key);
       if (!existing) {
-        byDate.set(key, rec);
+        byDate.set(key, mergeWaterRecords(null, rec, defaultWaterGoal));
         appliedFromRemote += 1;
       } else {
         const merged = mergeWaterRecords(existing, rec, defaultWaterGoal);

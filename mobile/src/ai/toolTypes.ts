@@ -76,6 +76,14 @@ export interface MobileRegisteredTool {
 export const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+export const getOwnRecordValue = <T>(
+  record: Record<string, T> | null | undefined,
+  key: string,
+): T | undefined =>
+  record != null && Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+
 export const isValidIsoDate = (value: unknown): value is string => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
@@ -95,17 +103,13 @@ export const validateSafeNoteRelativePath = (
     return { ok: false, error: '笔记路径不能为空。' };
   }
   const rawSegments = rawPath.trim().replace(/\\/g, '/').split('/');
-  if (rawSegments.some((seg) => seg === '.' || seg === '..' || seg.toLowerCase() === '.lifemanager')) {
-    return { ok: false, error: '笔记路径禁止包含点目录段（. / ..）或内部目录 .lifemanager。' };
+  if (rawSegments.some((seg) => seg.startsWith('.'))) {
+    return { ok: false, error: '笔记路径禁止包含以点号开头的隐藏目录或文件段（如 . / .. / .lifemanager）。' };
   }
   try {
     const normalizedPath = normalizeNotePosixPath(rawPath);
-    if (
-      normalizedPath
-        .split('/')
-        .some((seg) => seg === '.' || seg === '..' || seg.toLowerCase() === '.lifemanager')
-    ) {
-      return { ok: false, error: '笔记路径禁止包含点目录段（. / ..）或内部目录 .lifemanager。' };
+    if (normalizedPath.split('/').some((seg) => seg.startsWith('.'))) {
+      return { ok: false, error: '笔记路径禁止包含以点号开头的隐藏目录或文件段（如 . / .. / .lifemanager）。' };
     }
     return { ok: true, normalizedPath };
   } catch (err) {

@@ -147,6 +147,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const isMountedRef = useRef(true);
   const hydrateSeqRef = useRef(0);
   const secretSeqRef = useRef(0);
+  const busySecretRef = useRef(false);
+  const pendingSecretRefreshRef = useRef(false);
+  const selfEmittingSecretRef = useRef(false);
   const aiEditSeqRef = useRef(0);
   const aiWriteSeqRef = useRef(0);
   const colorModeWriteSeqRef = useRef(0);
@@ -162,9 +165,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [maskedKey, setMaskedKey] = useState<string | null>(null);
+  const [busySecret, setBusySecret] = useState(false);
   const [demoOverride, setDemoOverride] = useState<boolean>(() => getDemoModeOverride());
   const [appearanceMessage, setAppearanceMessage] = useState<string | null>(null);
-  const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [aiMessage, setAiMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   const [lastBackupUri, setLastBackupUri] = useState('');
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
@@ -177,7 +181,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     };
   }, []);
 
+  const notifySelfSecretChange = useCallback(() => {
+    selfEmittingSecretRef.current = true;
+    try {
+      emitSecretChange();
+    } finally {
+      selfEmittingSecretRef.current = false;
+    }
+  }, []);
+
   const refreshSecretState = useCallback(async () => {
+    if (busySecretRef.current) {
+      pendingSecretRefreshRef.current = true;
+      return;
+    }
     const seq = secretSeqRef.current + 1;
     secretSeqRef.current = seq;
     try {
@@ -192,7 +209,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       setMaskedKey(preview);
     } catch {
       if (isMountedRef.current && seq === secretSeqRef.current) {
-        setAiMessage('读取密钥状态失败，请稍后重试');
+        setAiMessage({ tone: 'error', text: '读取密钥状态失败，请稍后重试' });
       }
     }
   }, [adapter]);
@@ -227,7 +244,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         }
       } catch {
         if (isMountedRef.current && seq === hydrateSeqRef.current) {
-          setAiMessage('读取本地设置失败，请稍后重试');
+          setAiMessage({ tone: 'error', text: '读取本地设置失败，请稍后重试' });
         }
       }
     },
@@ -251,6 +268,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       }
     });
     const unsubSecret = subscribeSecretChange(() => {
+      if (selfEmittingSecretRef.current) {
+        return;
+      }
       void refreshSecretState();
     });
     const unsubDemo = subscribeDemoModeOverride(() => {
@@ -353,30 +373,41 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       if (aiEditSeqRef.current === editSeq && aiWriteSeqRef.current === writeSeq) {
         dirtyRef.current.ai = false;
         if (isMountedRef.current) {
-          setAiMessage('已保存接口地址与模型配置');
+          setAiMessage({ tone: 'info', text: '已保存接口地址与模型配置' });
         }
       }
     } catch {
       if (isMountedRef.current && aiWriteSeqRef.current === writeSeq) {
-        setAiMessage('保存接口配置失败，请稍后重试');
+        setAiMessage({ tone: 'error', text: '保存接口配置失败，请稍后重试' });
       }
     }
   };
 
   const handleSaveApiKey = async () => {
-    const trimmed = apiKeyInput.trim();
-    if (!trimmed) {
-      setAiMessage(
-        secretStatus?.hasKey
-          ? '请先输入新密钥；如需移除已存密钥，请点击「清除密钥」'
-          : '请先输入 API 密钥后再保存',
-      );
+    if (busySecretRef.current) {
       return;
     }
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed) {
+      setAiMessage({
+        tone: 'error',
+        text: secretStatus?.hasKey
+          ? '请先输入新密钥；如需移除已存密钥，请点击「清除密钥」'
+          : '请先输入 API 密钥后再保存',
+      });
+      return;
+    }
+    busySecretRef.current = true;
+    setBusySecret(true);
     const seq = secretSeqRef.current + 1;
     secretSeqRef.current = seq;
     try {
       const status = await adapter.secrets.saveApiKey(trimmed);
+      setDemoModeOverride(false);
+      notifySelfSecretChange();
+      if (!isMountedRef.current || seq !== secretSeqRef.current) {
+        return;
+      }
       const preview = await adapter.secrets.getMaskedApiKeyPreview();
       if (!isMountedRef.current || seq !== secretSeqRef.current) {
         return;
@@ -385,36 +416,61 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       setMaskedKey(preview);
       setApiKeyInput('');
       if (status.hasKey) {
-        setDemoModeOverride(false);
-        setAiMessage('密钥已安全保存至系统密钥库');
+        setAiMessage({ tone: 'info', text: '密钥已安全保存至系统密钥库' });
       } else {
-        setAiMessage('密钥为空，已保持未配置状态');
+        setAiMessage({ tone: 'info', text: '密钥为空，已保持未配置状态' });
       }
-      emitSecretChange();
     } catch {
       if (isMountedRef.current && seq === secretSeqRef.current) {
-        setAiMessage('保存密钥失败，请检查系统密钥库状态');
+        setAiMessage({ tone: 'error', text: '保存密钥失败，请检查系统密钥库状态' });
+      }
+    } finally {
+      busySecretRef.current = false;
+      if (isMountedRef.current) {
+        setBusySecret(false);
+        if (pendingSecretRefreshRef.current) {
+          pendingSecretRefreshRef.current = false;
+          void refreshSecretState();
+        }
+      } else {
+        pendingSecretRefreshRef.current = false;
       }
     }
   };
 
   const handleClearApiKey = async () => {
+    if (busySecretRef.current) {
+      return;
+    }
+    busySecretRef.current = true;
+    setBusySecret(true);
     const seq = secretSeqRef.current + 1;
     secretSeqRef.current = seq;
     try {
       const status = await adapter.secrets.clearApiKey();
+      setDemoModeOverride(false);
+      notifySelfSecretChange();
       if (!isMountedRef.current || seq !== secretSeqRef.current) {
         return;
       }
       setSecretStatus(status);
       setMaskedKey(null);
       setApiKeyInput('');
-      setDemoModeOverride(false);
-      setAiMessage('已清除本地保存的密钥');
-      emitSecretChange();
+      setAiMessage({ tone: 'info', text: '已清除本地保存的密钥' });
     } catch {
       if (isMountedRef.current && seq === secretSeqRef.current) {
-        setAiMessage('清除密钥失败，请稍后重试');
+        setAiMessage({ tone: 'error', text: '清除密钥失败，请稍后重试' });
+      }
+    } finally {
+      busySecretRef.current = false;
+      if (isMountedRef.current) {
+        setBusySecret(false);
+        if (pendingSecretRefreshRef.current) {
+          pendingSecretRefreshRef.current = false;
+          void refreshSecretState();
+        }
+      } else {
+        pendingSecretRefreshRef.current = false;
       }
     }
   };
@@ -736,6 +792,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 label="保存密钥"
                 icon="lock"
                 variant="primary"
+                disabled={busySecret}
                 onPress={() => void handleSaveApiKey()}
                 testID="settings-save-apikey-btn"
               />
@@ -743,6 +800,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 label="清除密钥"
                 icon="trash"
                 variant="outline"
+                disabled={busySecret}
                 onPress={() => void handleClearApiKey()}
                 testID="settings-clear-apikey-btn"
               />
@@ -758,9 +816,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             {aiMessage ? (
               <Text
                 testID="settings-ai-message"
-                style={[styles.feedbackText, { color: tokens.accentStrong }]}
+                style={[
+                  styles.feedbackText,
+                  { color: aiMessage.tone === 'error' ? tokens.dangerStrong : tokens.accentStrong },
+                ]}
               >
-                {aiMessage}
+                {aiMessage.text}
               </Text>
             ) : null}
           </PaperCard>

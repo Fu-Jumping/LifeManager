@@ -84,6 +84,8 @@ export const MemoryCenterScreen: React.FC = () => {
   const isMountedRef = useRef(true);
   const busyActionRef = useRef(false);
   const loadSeqRef = useRef(0);
+  const appliedQueryRef = useRef('');
+  const dbEpochRef = useRef(0);
 
   const [snapshot, setSnapshot] = useState<AgentMemoryCenterSnapshot | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -150,6 +152,10 @@ export const MemoryCenterScreen: React.FC = () => {
     void loadSnapshot(appliedQuery);
     const unsubscribe = adapter.db.subscribe((event) => {
       if (event.collection === 'all') {
+        dbEpochRef.current += 1;
+        busyActionRef.current = false;
+        setBusyAction(false);
+        appliedQueryRef.current = '';
         setProposalDrafts({});
         setEditingFieldKey(null);
         setEditingFieldValue('');
@@ -162,7 +168,7 @@ export const MemoryCenterScreen: React.FC = () => {
         setFeedback(null);
         void loadSnapshot('');
       } else if (event.collection === 'memory') {
-        void loadSnapshot(appliedQuery);
+        void loadSnapshot(appliedQueryRef.current);
       }
     });
     return unsubscribe;
@@ -187,11 +193,12 @@ export const MemoryCenterScreen: React.FC = () => {
       setFeedback({ tone: 'warn', text: '请先填写修改后的画像内容再采纳' });
       return;
     }
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.resolveProfileProposal(proposal.id, decision, editedValue);
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (!res.ok) {
@@ -202,15 +209,17 @@ export const MemoryCenterScreen: React.FC = () => {
         tone: 'info',
         text: decision === 'accepted' ? '已更新至个人画像' : '已忽略该条画像建议',
       });
-      await loadSnapshot(appliedQuery);
+      await loadSnapshot(appliedQueryRef.current);
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '处理画像建议失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };
@@ -220,11 +229,12 @@ export const MemoryCenterScreen: React.FC = () => {
       return;
     }
     const nextLocked = field.authority !== 'user_locked';
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.setProfileFieldLock(field.fieldKey, nextLocked);
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.ok) {
@@ -233,18 +243,20 @@ export const MemoryCenterScreen: React.FC = () => {
           tone: 'info',
           text: nextLocked ? `已锁定「${displayLabel}」` : `已解除锁定「${displayLabel}」`,
         });
-        await loadSnapshot(appliedQuery);
+        await loadSnapshot(appliedQueryRef.current);
       } else {
         setFeedback({ tone: 'warn', text: '未能切换锁定状态，请稍后重试' });
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '更新锁定状态失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };
@@ -264,6 +276,7 @@ export const MemoryCenterScreen: React.FC = () => {
       setFeedback({ tone: 'warn', text: '画像内容不能为空' });
       return;
     }
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
@@ -275,25 +288,27 @@ export const MemoryCenterScreen: React.FC = () => {
         privacyLevel: field.privacyLevel,
         lock: field.authority === 'user_locked',
       });
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.ok) {
         setEditingFieldKey(null);
         setEditingFieldValue('');
         setFeedback({ tone: 'info', text: `已保存「${formatProfileLabel(field)}」` });
-        await loadSnapshot(appliedQuery);
+        await loadSnapshot(appliedQueryRef.current);
       } else {
         setFeedback({ tone: 'warn', text: '保存画像内容失败，请稍后重试' });
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '保存画像内容失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };
@@ -309,6 +324,7 @@ export const MemoryCenterScreen: React.FC = () => {
       return;
     }
     const fieldKey = `custom_${label.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '_')}_${Date.now().toString(36)}`;
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
@@ -319,7 +335,7 @@ export const MemoryCenterScreen: React.FC = () => {
         valueText,
         lock: false,
       });
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.ok) {
@@ -327,27 +343,32 @@ export const MemoryCenterScreen: React.FC = () => {
         setNewValue('');
         setShowAddForm(false);
         setFeedback({ tone: 'info', text: `已新增画像「${label}」` });
-        await loadSnapshot(appliedQuery);
+        await loadSnapshot(appliedQueryRef.current);
       } else {
         setFeedback({ tone: 'warn', text: '新增画像失败，请稍后重试' });
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '新增画像失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };
 
   const handleSearch = () => {
-    setAppliedQuery(searchQuery.trim());
+    const trimmed = searchQuery.trim();
+    appliedQueryRef.current = trimmed;
+    setAppliedQuery(trimmed);
   };
 
   const handleClearSearch = () => {
+    appliedQueryRef.current = '';
     setSearchQuery('');
     setAppliedQuery('');
   };
@@ -356,26 +377,29 @@ export const MemoryCenterScreen: React.FC = () => {
     if (busyActionRef.current) {
       return;
     }
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.updateMemoryItem(item.id, { pinned: !item.pinned });
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.ok) {
-        await loadSnapshot(appliedQuery);
+        await loadSnapshot(appliedQueryRef.current);
       } else {
         setFeedback({ tone: 'warn', text: '更新置顶状态失败，请稍后重试' });
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '更新置顶状态失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };
@@ -385,11 +409,12 @@ export const MemoryCenterScreen: React.FC = () => {
       return;
     }
     const nextStatus = item.status === 'archived' ? 'active' : 'archived';
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.updateMemoryItem(item.id, { status: nextStatus });
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.ok) {
@@ -397,18 +422,20 @@ export const MemoryCenterScreen: React.FC = () => {
           tone: 'info',
           text: nextStatus === 'archived' ? '已归档该条记忆' : '已恢复该条记忆',
         });
-        await loadSnapshot(appliedQuery);
+        await loadSnapshot(appliedQueryRef.current);
       } else {
         setFeedback({ tone: 'warn', text: '更新归档状态失败，请稍后重试' });
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '更新归档状态失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };
@@ -417,27 +444,30 @@ export const MemoryCenterScreen: React.FC = () => {
     if (busyActionRef.current) {
       return;
     }
+    const epoch = dbEpochRef.current;
     busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await adapter.ai.forgetMemoryItem(item.id);
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || epoch !== dbEpochRef.current) {
         return;
       }
       if (res.ok) {
         setFeedback({ tone: 'info', text: `已遗忘「${item.title}」` });
-        await loadSnapshot(appliedQuery);
+        await loadSnapshot(appliedQueryRef.current);
       } else {
         setFeedback({ tone: 'warn', text: '遗忘该条记忆失败，请稍后重试' });
       }
     } catch {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && epoch === dbEpochRef.current) {
         setFeedback({ tone: 'warn', text: '遗忘该条记忆失败，请稍后重试' });
       }
     } finally {
-      busyActionRef.current = false;
-      if (isMountedRef.current) {
-        setBusyAction(false);
+      if (epoch === dbEpochRef.current) {
+        busyActionRef.current = false;
+        if (isMountedRef.current) {
+          setBusyAction(false);
+        }
       }
     }
   };

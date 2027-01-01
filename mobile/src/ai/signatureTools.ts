@@ -20,6 +20,7 @@ import {
   addCalendarDays,
   diffCalendarDays,
   enumerateDates,
+  getOwnRecordValue,
   isNotDeletedRecord,
   isValidIsoDate,
   type MobileRegisteredTool,
@@ -561,7 +562,9 @@ const computeCorrelationBundle = (
       if (dim === 'mood') {
         const rawMood = snapshot.journals?.[date]?.mood?.trim();
         if (rawMood) {
-          const val = MOOD_VALENCE_MAP[rawMood.toLowerCase()] ?? MOOD_VALENCE_MAP[rawMood];
+          const val =
+            getOwnRecordValue(MOOD_VALENCE_MAP, rawMood.toLowerCase())
+            ?? getOwnRecordValue(MOOD_VALENCE_MAP, rawMood);
           if (val !== undefined) {
             map.set(date, val);
             dayObserved += 1;
