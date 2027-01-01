@@ -1,0 +1,47 @@
+.poster-view {display:flex;flex-direction:column;min-height:0;flex:1}
+.poster-view .subhead small {margin-left:auto}
+.poster-scroll {overflow:auto;overscroll-behavior:contain;min-height:0;flex:1;background:var(--ground);padding:14px;scrollbar-width:thin}
+.poster-frame {box-shadow:0 5px 18px #20170814;overflow:clip}
+.poster {width:1080px;transform-origin:0 0;background:var(--paper);color:var(--ink);font-size:42px;overflow-wrap:anywhere;line-height:1.55}
+.poster h2 {font-size:100px;line-height:1.4}
+.p-cover {position:relative;padding:75px 80px 56px;isolation:isolate}
+.p-cover p {margin-top:14px;font-size:38px}
+.p-body {padding:0 76px 65px}
+.p-body section {margin:62px 0}
+.poster h3 {font-size:53px;color:var(--accent);margin:0 0 26px;font-family:var(--title)}
+.p-stats {display:flex;justify-content:space-between;font-size:36px;color:var(--muted);padding:40px 10px 0}
+.p-stats em {font:600 57px/1.6 var(--title);display:block;color:var(--ink)}
+.p-row {display:flex;align-items:flex-start;gap:26px;margin:20px 0}
+.p-row .icon {margin-top:9px;color:var(--accent)}
+.p-row time {color:var(--muted);flex-shrink:0}
+.p-row small {margin-left:auto;white-space:nowrap;color:var(--muted);font-size:39px}
+.p-note p {white-space:pre-wrap;line-height:1.95}
+.poster footer {border-top:2px solid var(--line);display:flex;gap:14px;align-items:center;padding-top:42px;font-size:40px;font-weight:600}
+.poster footer .brand-logo {width:64px;height:64px}
+.poster footer span:last-child {margin-left:auto;font-size:34px;font-weight:400;color:var(--muted)}
+[data-route="竹笺"] .p-cover {height:510px}
+[data-route="竹笺"] .poster {font-family:var(--title)}
+[data-route="竹笺"] .p-note {background:var(--wash);margin-inline:-76px;padding:48px 76px}
+[data-route="刻度"] .p-cover {color:#fafff3;background:var(--pine)}
+.p-dashboard {display:grid;grid-template-columns:290px 1fr;gap:52px;align-items:center;margin-top:36px}
+.p-dashboard > div:first-child {display:flex;align-items:baseline;gap:12px;border-bottom:2px solid #ffffff70;padding-bottom:13px}
+.p-dashboard > div:first-child b {font:650 120px/1 var(--numbers);letter-spacing:-.075em}
+.p-dashboard > div:first-child span {font-size:32px}
+.p-ledger {display:grid;gap:19px}
+.p-ledger > div {display:grid;grid-template-columns:104px minmax(130px,1fr) auto;align-items:center;gap:13px;font-size:33px}
+.p-ledger b {font:600 32px var(--numbers);white-space:nowrap}
+.p-ledger i {display:block;grid-column:2/-1;height:9px;background:#ffffff32;border-radius:8px;position:relative}
+.p-ledger i::before {content:'';position:absolute;inset:0 auto 0 0;width:var(--progress,44%);background:#d7ef86;border-radius:8px}
+.p-summary {font-weight:600;color:var(--accent);padding:50px 0 10px}
+[data-route="刻度"] .p-body section {display:grid;grid-template-columns:240px 1fr;gap:8px 30px}
+[data-route="刻度"] .p-body section h3 {grid-column:1;font-size:47px}
+[data-route="刻度"] .p-body section > :not(h3) {grid-column:2;margin:0 0 16px;font-size:38px}
+[data-route="刻度"] .p-body section > :nth-child(2) {grid-row:1}
+[data-route="刻度"] .p-row small {font-size:33px}
+[data-route="拾光"] .p-cover {background:var(--peach);color:var(--accent);padding:98px 74px 115px}
+[data-route="拾光"] .p-cover .still {position:absolute;right:24px;bottom:12px;width:495px}
+.p-trail .p-row time {color:var(--accent);width:156px;font-weight:600}
+.p-trail .p-row {margin:35px 0}
+.p-trail .p-row::after {display:none}
+.p-trail p {color:var(--accent)}
+[data-route="拾光"] .p-note {background:var(--peach);padding:45px 58px;border-radius:40px}

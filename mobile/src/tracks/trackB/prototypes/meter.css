@@ -1,0 +1,14 @@
+.phone[data-route="刻度"] .progress {align-items:stretch;gap:13px;min-height:98px;margin:9px 0 0}
+.phone[data-route="刻度"] .lead-measure {display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;min-width:90px;padding-right:11px;border-right:1px solid var(--line)}
+.phone[data-route="刻度"] .lead-measure > small {font-size:11px;color:var(--muted)}
+.phone[data-route="刻度"] .lead-measure > b {font:600 29px/.98 var(--title);letter-spacing:-.045em}
+.phone[data-route="刻度"] .lead-measure > b > span {font:400 11px var(--numbers);letter-spacing:0;color:var(--muted)}
+.phone[data-route="刻度"] .lead-measure > button {justify-content:flex-start;min-height:27px;gap:3px;color:var(--muted);font-size:11px}
+.phone[data-route="刻度"] .lead-measure > button svg:last-child {margin-left:2px;color:var(--accent)}
+.phone[data-route="刻度"] .readings {display:flex;flex:1;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.phone[data-route="刻度"] .measure-line {display:grid;grid-template-columns:29px minmax(20px,1fr) auto;gap:7px;min-height:27px;width:100%;text-align:left;border-radius:6px;font-size:12px}
+.measure-line b {font:550 11px var(--numbers);white-space:nowrap}
+.measure-line progress {height:5px;min-width:0;width:100%;border:0;border-radius:4px;background:var(--line);overflow:hidden}
+.measure-line progress::-webkit-progress-bar {background:var(--line);border-radius:4px}
+.measure-line progress::-webkit-progress-value {background:var(--accent);border-radius:4px}
+.measure-line progress::-moz-progress-bar {background:var(--accent);border-radius:4px}

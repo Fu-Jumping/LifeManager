@@ -2,14 +2,24 @@
   "track": "B",
   "machineLabel": "本电脑 · Codex（B 轨：先多版原型比稿 → 八大日常页面 → 最终合流）",
   "branch": "feat/mobile-main",
-  "percent": 0,
-  "currentMilestone": "M0",
-  "status": "ready",
-  "updatedAt": "2027-01-01T13:42:00.000+08:00",
-  "lastSummary": "待本电脑 Codex 先产出 3 套不同方向的移动端可交互原型供对比选型，拍板后再推进 M1-B 至 M4-B",
+  "percent": 10,
+  "currentMilestone": "M1-B-Proto",
+  "status": "in_progress",
+  "updatedAt": "2027-01-01T06:53:33.871Z",
+  "lastSummary": "完成移动端多版本可交互界面原型比稿",
   "checks": [
     {
-      "label": "免密钥演示插头就绪",
+      "label": "移动端类型检查",
+      "command": "npm.cmd --prefix mobile run typecheck",
+      "passed": true
+    },
+    {
+      "label": "移动端代码规范检查",
+      "command": "npm.cmd --prefix mobile run lint",
+      "passed": true
+    },
+    {
+      "label": "移动端自动化测试",
       "command": "npm.cmd --prefix mobile run test",
       "passed": true
     }
@@ -18,10 +28,11 @@
     {
       "id": "M1-B-Proto",
       "title": "多版本移动端界面原型比稿（完成后暂停等选型）",
-      "status": "pending",
+      "status": "completed",
       "percent": 10,
-      "summary": "待本电脑 Codex 先行产出 3 套差异化可交互原型并起预览",
-      "updatedAt": ""
+      "summary": "完成移动端多版本可交互界面原型比稿",
+      "updatedAt": "2027-01-01T06:53:33.871Z",
+      "details": []
     },
     {
       "id": "M1-B",

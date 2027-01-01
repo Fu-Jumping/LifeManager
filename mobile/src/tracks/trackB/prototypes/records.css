@@ -1,0 +1,59 @@
+.hub .simple-title {margin:0 0 18px}
+.hub-art {height:102px;border-radius:22px;padding:16px;background:linear-gradient(120deg,var(--wash),var(--paper));position:relative;overflow:hidden}
+.hub-art::after {content:'';position:absolute;inset:0 0 0 42%;opacity:.25;background:radial-gradient(ellipse at 80% 54%,var(--accent),transparent 66%);pointer-events:none}
+.hub-art .tool {position:relative;z-index:1}
+.hub-art .primary,.hub .primary {background:var(--accent);color:var(--on);border-radius:13px;padding:0 14px;min-height:43px}
+.hub-list {display:grid;gap:5px;margin:19px 0}
+.hub-list > button {justify-content:flex-start;min-height:62px;text-align:left;border-radius:14px;gap:10px;font-size:15px}
+.hub-list > button > span {display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:var(--wash);color:var(--accent)}
+.hub-list > button small {margin-left:auto;color:var(--muted);font-size:12px}
+.hub-list > button > .icon:last-child {color:var(--muted)}
+.tasks > .segment {position:sticky;top:53px;z-index:1;margin:0 -1px 14px;display:flex;padding:3px;background:var(--wash);border-radius:15px}
+.tasks > .segment button {flex:1;min-height:41px;border-radius:12px;gap:5px;font-size:13px}
+.tasks > .segment button[aria-pressed=true] {background:var(--paper);color:var(--accent);font-weight:600;box-shadow:0 1px 4px #161a1718}
+.tasks > .segment button svg {width:17px}
+.tasks h2 {display:flex;align-items:center;justify-content:space-between;margin:13px 0 5px;font-size:17px}
+.check-row .check {width:21px;height:21px}
+.matrix {display:grid;grid-template-columns:1fr 1fr;gap:9px;padding:3px 0}
+.matrix > section {padding:9px 10px;border-radius:16px;background:var(--wash);min-height:145px;overflow:hidden}
+.matrix h3 {font-size:13px;font-weight:650;margin:0 0 6px;color:var(--accent)}
+.matrix .check-row {align-items:flex-start;gap:5px;padding:5px 0;min-height:52px;font-size:12px}
+.matrix .check-row .check {width:17px;height:17px;border-radius:6px}
+.matrix .check-row .check svg {width:13px}
+.projects {margin-top:19px;padding-top:12px;border-top:1px solid var(--line)}
+.projects h2 {font-size:16px}
+.projects > div {padding:10px 1px}
+.projects > div p {font-size:13px;line-height:1.6}
+.projects progress {width:100%;height:7px;margin:9px 0 3px}
+.projects small {display:block;text-align:right;font:12px var(--numbers);color:var(--muted)}
+.health {display:grid;gap:21px;padding-top:8px}
+.health .water-block > .primary {margin-top:10px}
+.cups {display:flex;justify-content:space-between;align-items:center;padding:7px 2px;color:var(--line);gap:4px}
+.cups svg {width:19px;max-width:10%;color:var(--line)}
+.cups svg.filled {color:var(--accent)}
+.intakes {display:flex;overflow-x:auto;gap:7px;scrollbar-width:none;padding:12px 0 3px}
+.intakes span {flex:none;font-size:11px;padding:6px 9px;background:var(--wash);border-radius:9px;color:var(--muted)}
+.health .log {min-height:40px}
+.sleep-brief {display:flex;justify-content:flex-start;gap:12px;min-height:49px;font-size:14px}
+.sleep-brief svg {color:var(--accent)}
+.sleep-brief b {margin-left:auto;color:var(--accent)}
+.quality {font-size:12px;color:var(--muted)}
+.hub .switch-entry {margin-top:13px}
+.focus-page {text-align:center;padding-top:25px}
+.focus-page .phone h1 {font-size:22px;margin-bottom:32px}
+.timer {font:300 65px/.95 var(--numbers);letter-spacing:-.075em;margin:41px 0 26px}
+.timer-buttons {display:flex;gap:8px;justify-content:center;margin-bottom:33px}
+.timer-buttons .tool {border:1px solid var(--line);width:48px;height:48px}
+.focus-page > .log {text-align:left}
+.assistant {padding-top:18px}
+.assistant > h1 {margin-bottom:10px}
+.reply {margin:25px 0 14px;padding:17px 3px 24px;border-bottom:1px solid var(--line)}
+.reply > .icon {display:block;color:var(--accent);margin-bottom:12px}
+.reply small {font-size:12px;color:var(--muted)}
+.reply p {font-size:15px;line-height:1.8;margin:5px 0;color:var(--ink)}
+.assistant > button {width:100%;justify-content:space-between;margin:6px 0;font-size:14px}
+.profile {text-align:center;margin:26px 0 24px}
+.profile > span {display:grid;place-items:center;width:74px;height:74px;margin:0 auto 11px;border-radius:25px;background:var(--pressed);color:var(--accent);font-size:31px;font-family:var(--serif)}
+.profile h2 {font-size:21px}
+.profile p {font-size:13px;color:var(--muted);margin-top:5px}
+.mine > .tool {width:100%;margin:6px 0;font-size:14px}
