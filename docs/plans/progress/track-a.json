@@ -2,11 +2,11 @@
   "track": "A",
   "machineLabel": "另一台电脑（A 轨：底层数据、AI 助手与无线同步）",
   "branch": "feat/mobile-main",
-  "percent": 55,
-  "currentMilestone": "M2-A",
+  "percent": 85,
+  "currentMilestone": "M3-A",
   "status": "in_progress",
-  "updatedAt": "2027-01-01T06:05:18.767Z",
-  "lastSummary": "完成移动端 AI 智能体运行时、27 字段审批卡与记忆中心",
+  "updatedAt": "2027-01-01T06:13:32.194Z",
+  "lastSummary": "完成双端局域网扫码与配对码双向同步、ZIP 备份及设置页",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -21,6 +21,11 @@
     {
       "label": "移动端自动化测试",
       "command": "npm.cmd --prefix mobile run test",
+      "passed": true
+    },
+    {
+      "label": "桌面端同步服务测试",
+      "command": "npx.cmd vitest run --config vitest.electron.config.ts electron/external",
       "passed": true
     }
   ],
@@ -54,10 +59,11 @@
     {
       "id": "M3-A",
       "title": "电脑与手机同 Wi-Fi 无线同步及备份设置页",
-      "status": "pending",
+      "status": "completed",
       "percent": 85,
-      "summary": "待另一台电脑执行",
-      "updatedAt": ""
+      "summary": "完成双端局域网扫码与配对码双向同步、ZIP 备份及设置页",
+      "updatedAt": "2027-01-01T06:13:32.194Z",
+      "details": []
     },
     {
       "id": "M4-A",

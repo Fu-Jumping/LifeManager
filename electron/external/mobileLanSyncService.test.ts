@@ -1,0 +1,571 @@
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
+import type { DBData, Task } from '../../src/types';
+import {
+  MOBILE_LAN_SYNC_ARRAY_COLLECTIONS,
+  MOBILE_LAN_SYNC_ENDPOINTS,
+  MOBILE_LAN_SYNC_PROTOCOL_VERSION,
+  decodePairingQrPayload,
+  decryptApiKeyEnvelope,
+  encodePairingQrPayload,
+  encryptApiKeyEnvelope,
+  type LanSyncAiV2Payload,
+  type LanSyncNoteMetaEntry,
+} from './mobileLanSyncContract';
+import {
+  createMobileLanSyncService,
+  type MobileLanSyncNotesStore,
+  type MobileLanSyncService,
+} from './mobileLanSyncService';
+
+const ANCHOR_DATE = '2027-01-01';
+const ANCHOR_MS = Date.parse('2027-01-01T09:00:00.000+08:00');
+const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+function createEmptyDbSnapshot(): DBData {
+  return {
+    tasks: [],
+    taskOccurrences: [],
+    habits: [],
+    habitRecords: [],
+    focusLogs: [],
+    progressRecords: [],
+    countdowns: [],
+    journals: {},
+    dailyStats: [{ date: ANCHOR_DATE, totalFocusMinutes: 95, completedTasks: 1 }],
+    semesters: [],
+    courses: [],
+    courseExceptions: [],
+    weeklyReviews: [],
+    sleepRecords: [],
+    dietRecords: [],
+    dietFavorites: [],
+    waterRecords: [],
+    reflectionLetters: [],
+    aiMemoryCards: [],
+    aiChatSessions: [],
+    aiChatMessages: [],
+    aiActionProposals: [],
+    aiActionExecutions: [],
+    aiAssistantProfiles: [],
+    aiExternalToolConfigs: [],
+    settings: normalizeSettings(DEFAULT_SETTINGS).settings,
+  };
+}
+
+function createMemoryNotesStore(
+  initialFiles: Record<string, { content: string; updatedAt: string }> = {},
+  initialMeta: Record<string, LanSyncNoteMetaEntry> = {},
+): MobileLanSyncNotesStore & {
+  files: Map<string, { content: string; updatedAt: string }>;
+  meta: Record<string, LanSyncNoteMetaEntry>;
+} {
+  const files = new Map<string, { content: string; updatedAt: string }>(
+    Object.entries(initialFiles),
+  );
+  let meta: Record<string, LanSyncNoteMetaEntry> = { ...initialMeta };
+
+  return {
+    files,
+    get meta() {
+      return meta;
+    },
+    listFiles() {
+      return Array.from(files.entries()).map(([path, entry]) => ({
+        path,
+        updatedAt: entry.updatedAt,
+      }));
+    },
+    readFile(relativePosixPath) {
+      return files.get(relativePosixPath) ?? null;
+    },
+    writeFile(relativePosixPath, content, updatedAt) {
+      files.set(relativePosixPath, { content, updatedAt });
+    },
+    readMeta() {
+      return meta;
+    },
+    writeMeta(merged) {
+      meta = merged;
+    },
+  };
+}
+
+describe('mobileLanSyncContract 协议编解码与 API Key 加密信封', () => {
+  it('QR URI 编解码往返一致且拒绝非法协议版本与非法配对码', () => {
+    const uri = encodePairingQrPayload({
+      hostUrl: 'http://192.168.1.24:39200',
+      pairingCode: '482910',
+      deviceId: 'desktop-win-01',
+      deviceName: '书房电脑',
+    });
+    expect(uri).toBe(
+      'qingzhu-sync://pair?host=http%3A%2F%2F192.168.1.24%3A39200&code=482910&deviceId=desktop-win-01&deviceName=%E4%B9%A6%E6%88%BF%E7%94%B5%E8%84%91&v=1',
+    );
+    expect(decodePairingQrPayload(uri)).toEqual({
+      hostUrl: 'http://192.168.1.24:39200',
+      pairingCode: '482910',
+      deviceId: 'desktop-win-01',
+      deviceName: '书房电脑',
+      version: 1,
+    });
+    expect(decodePairingQrPayload(uri.replace('&v=1', '&v=2'))).toBeNull();
+    expect(decodePairingQrPayload(uri.replace('code=482910', 'code=12ab'))).toBeNull();
+    expect(decodePairingQrPayload('https://example.com')).toBeNull();
+  });
+
+  it('确定性 SHA-256 CTR + HMAC-SHA256 密钥信封可精确加解密并拦截错误配对码或篡改', () => {
+    const envelope = encryptApiKeyEnvelope('sk-qingzhu-中文密钥-2027-01-01', '654321', {
+      saltHex: '00112233445566778899aabbccddeeff',
+      ivHex: 'ffeeddccbbaa99887766554433221100',
+    });
+
+    expect(envelope.saltHex).toBe('00112233445566778899aabbccddeeff');
+    expect(envelope.ivHex).toBe('ffeeddccbbaa99887766554433221100');
+    expect(envelope.macHex).toMatch(/^[0-9a-f]{64}$/);
+    expect(decryptApiKeyEnvelope(envelope, '654321')).toBe('sk-qingzhu-中文密钥-2027-01-01');
+    expect(() => decryptApiKeyEnvelope(envelope, '111111')).toThrow();
+    expect(() =>
+      decryptApiKeyEnvelope({ ...envelope, ciphertextBase64: Buffer.from('tampered').toString('base64') }, '654321'),
+    ).toThrow();
+  });
+
+  it('同步数组集合精确包含 23 项并排除 dailyStats', () => {
+    expect(MOBILE_LAN_SYNC_ARRAY_COLLECTIONS).toHaveLength(23);
+    expect((MOBILE_LAN_SYNC_ARRAY_COLLECTIONS as readonly string[]).includes('dailyStats')).toBe(false);
+  });
+});
+
+describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () => {
+  const activeServices: MobileLanSyncService[] = [];
+
+  afterEach(async () => {
+    while (activeServices.length > 0) {
+      const svc = activeServices.pop();
+      if (svc) {
+        await svc.stop();
+      }
+    }
+  });
+
+  it('覆盖健康检查、QR/配对码配对、一次性加密密钥导出、5 次错误锁定与过期拒绝', async () => {
+    let clockMs = ANCHOR_MS;
+    let db = createEmptyDbSnapshot();
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-test-01',
+      deviceName: '测试桌面端',
+      allowApiKeyTransfer: true,
+      getApiKey: () => 'sk-desktop-secret-998877',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = next;
+      },
+      now: () => clockMs,
+      nowIso: () => new Date(clockMs).toISOString(),
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+
+    // Health
+    const healthRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.health}`);
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({
+      ok: true,
+      protocolVersion: MOBILE_LAN_SYNC_PROTOCOL_VERSION,
+      deviceId: 'desktop-test-01',
+      deviceName: '测试桌面端',
+    });
+
+    // Unauthorized delta rejected
+    const unauthRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientChanges: {} }),
+    });
+    expect(unauthRes.status).toBe(401);
+
+    // Pair + one-time encrypted API key transfer
+    const session = svc.createPairingSession({ pairingCode: '246810', ttlMs: 60_000 });
+    const decoded = decodePairingQrPayload(session.qrPayload);
+    expect(decoded?.hostUrl).toBe(hostUrl);
+    expect(decoded?.pairingCode).toBe('246810');
+
+    const pair1Res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '246810',
+        mobileDeviceId: 'phone-01',
+        mobileDeviceName: '青竹手机',
+        requestApiKey: true,
+      }),
+    });
+    expect(pair1Res.status).toBe(200);
+    const pair1 = (await pair1Res.json()) as {
+      ok: boolean;
+      sessionToken: string;
+      encryptedApiKeyEnvelope?: {
+        saltHex: string;
+        ivHex: string;
+        ciphertextBase64: string;
+        macHex: string;
+      };
+    };
+    expect(pair1.ok).toBe(true);
+    expect(pair1.encryptedApiKeyEnvelope).toBeDefined();
+    expect(decryptApiKeyEnvelope(pair1.encryptedApiKeyEnvelope!, '246810')).toBe(
+      'sk-desktop-secret-998877',
+    );
+
+    // Second transfer must NOT return encryptedApiKeyEnvelope
+    const pair2Res = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '246810',
+        mobileDeviceId: 'phone-01',
+        mobileDeviceName: '青竹手机',
+        requestApiKey: true,
+      }),
+    });
+    expect(pair2Res.status).toBe(200);
+    const pair2 = (await pair2Res.json()) as { encryptedApiKeyEnvelope?: unknown };
+    expect(pair2.encryptedApiKeyEnvelope).toBeUndefined();
+
+    // 5 failed attempts -> lockout
+    svc.createPairingSession({ pairingCode: '135790', ttlMs: 60_000 });
+    for (let i = 0; i < 4; i += 1) {
+      const failRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: '000000',
+          mobileDeviceId: 'phone-02',
+          mobileDeviceName: '攻击端',
+        }),
+      });
+      expect(failRes.status).toBe(401);
+    }
+    const lockRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '000000',
+        mobileDeviceId: 'phone-02',
+        mobileDeviceName: '攻击端',
+      }),
+    });
+    expect(lockRes.status).toBe(429);
+
+    // Even valid code blocked after lock
+    const blockedGoodRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '135790',
+        mobileDeviceId: 'phone-02',
+        mobileDeviceName: '青竹手机',
+      }),
+    });
+    expect(blockedGoodRes.status).toBe(429);
+
+    // Expiry check
+    svc.createPairingSession({ pairingCode: '999888', ttlMs: 1_000 });
+    clockMs += 5_000;
+    const expiredRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pairingCode: '999888',
+        mobileDeviceId: 'phone-01',
+        mobileDeviceName: '青竹手机',
+      }),
+    });
+    expect(expiredRes.status).toBe(410);
+  });
+
+  it('完成双向增量合并、软删除墓碑同步、dailyStats 排除、AI v2 user_locked 保护与日记镜像回调', async () => {
+    const onJournalsChanged = vi.fn();
+    let db = createEmptyDbSnapshot();
+    const existingTask: Task = {
+      id: 'task-1',
+      title: '桌面旧标题',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q1',
+      planDate: ANCHOR_DATE,
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 30,
+      timeSpent: 0,
+      createdAt: '2027-01-01T08:00:00.000+08:00',
+      updatedAt: '2027-01-01T08:30:00.000+08:00',
+      deletedAt: null,
+    };
+    const deletedTask: Task = {
+      ...existingTask,
+      id: 'task-del',
+      title: '待删除任务',
+      updatedAt: '2027-01-01T08:00:00.000+08:00',
+    };
+    db.tasks = [existingTask, deletedTask];
+    db.journals[ANCHOR_DATE] = {
+      date: ANCHOR_DATE,
+      lifeLog: '旧日记内容',
+      showInLibrary: true,
+      updatedAt: '2027-01-01T08:00:00.000+08:00',
+    };
+
+    let aiV2: LanSyncAiV2Payload = {
+      userProfileFields: [
+        {
+          fieldKey: 'chronotype_peak',
+          category: '作息与精力',
+          label: '专注时段',
+          valueText: '上午 09:30–11:30（用户锁定）',
+          authority: 'user_locked',
+          confidence: 1,
+          evidenceCount: 5,
+          evidenceRefs: [],
+          privacyLevel: 'standard',
+          updatedBy: 'user',
+          createdAt: '2027-01-01T08:00:00.000+08:00',
+          updatedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+      ],
+      profileRevisionProposals: [],
+      memoryItems: [],
+      memoryProvenance: [],
+      memoryAuditLog: [],
+      agentPendingRuns: [],
+    };
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-test-02',
+      deviceName: '测试桌面端',
+      getSnapshot: () => db,
+      applyMergedSnapshot: (next) => {
+        db = next;
+      },
+      getAiV2Snapshot: () => aiV2,
+      applyAiV2Snapshot: (next) => {
+        aiV2 = next;
+      },
+      onJournalsChanged,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T09:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '112233' });
+    const pairJson = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-sync-1',
+          mobileDeviceName: '青竹手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${pairJson.sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientChanges: {
+          collections: {
+            tasks: [
+              {
+                ...existingTask,
+                title: '手机新标题',
+                updatedAt: '2027-01-01T09:10:00.000+08:00',
+              },
+              {
+                ...deletedTask,
+                deletedAt: '2027-01-01T09:12:00.000+08:00',
+                updatedAt: '2027-01-01T09:12:00.000+08:00',
+              },
+            ],
+            // 故意混入 dailyStats，服务端必须忽略
+            dailyStats: [{ date: ANCHOR_DATE, totalFocusMinutes: 999 }],
+          },
+          journals: {
+            [ANCHOR_DATE]: {
+              date: ANCHOR_DATE,
+              lifeLog: '来自手机的新日记',
+              showInLibrary: true,
+              updatedAt: '2027-01-01T09:15:00.000+08:00',
+            },
+          },
+          aiV2: {
+            userProfileFields: [
+              {
+                fieldKey: 'chronotype_peak',
+                category: '作息与精力',
+                label: '专注时段',
+                valueText: '试图覆盖锁定字段的 AI 推断',
+                authority: 'ai_inferred',
+                confidence: 0.7,
+                evidenceCount: 1,
+                evidenceRefs: [],
+                privacyLevel: 'standard',
+                updatedBy: 'ai',
+                createdAt: '2027-01-01T09:20:00.000+08:00',
+                updatedAt: '2027-01-01T09:20:00.000+08:00',
+              },
+            ],
+            memoryItems: [
+              {
+                id: 'mem-mobile-1',
+                memoryType: 'semantic',
+                domain: 'study',
+                title: '来自手机的新记忆',
+                content: '分布式系统优先复习共识协议',
+                segmentedText: '分布式 共识',
+                tags: ['期末'],
+                validFrom: ANCHOR_DATE,
+                validTo: null,
+                createdAt: '2027-01-01T09:20:00.000+08:00',
+                invalidAt: null,
+                supersededBy: null,
+                status: 'active',
+                importance: 8,
+                confidence: 0.9,
+                evidenceCount: 3,
+                lastAccessedAt: null,
+                lastConfirmedAt: '2027-01-01T09:20:00.000+08:00',
+                pinned: true,
+                authority: 'user_explicit',
+                privacyLevel: 'standard',
+                deletedAt: null,
+                provenance: [],
+              },
+            ],
+          },
+        },
+      }),
+    });
+
+    expect(deltaRes.status).toBe(200);
+    const deltaJson = (await deltaRes.json()) as {
+      ok: boolean;
+      appliedCount: number;
+      serverChanges: { collections?: Record<string, unknown[]> };
+    };
+    expect(deltaJson.ok).toBe(true);
+    expect(deltaJson.appliedCount).toBeGreaterThanOrEqual(4);
+    expect(deltaJson.serverChanges.collections?.dailyStats).toBeUndefined();
+    expect(db.tasks.find((t) => t.id === 'task-1')?.title).toBe('手机新标题');
+    expect(db.tasks.find((t) => t.id === 'task-del')?.deletedAt).toBe(
+      '2027-01-01T09:12:00.000+08:00',
+    );
+    expect(db.dailyStats?.[0]?.totalFocusMinutes).toBe(95);
+    expect(onJournalsChanged).toHaveBeenCalledWith([ANCHOR_DATE]);
+    expect(aiV2.userProfileFields?.[0]?.valueText).toBe('上午 09:30–11:30（用户锁定）');
+    expect(aiV2.memoryItems?.some((m) => m.id === 'mem-mobile-1')).toBe(true);
+  });
+
+  it('完成 Notes SHA-256 增量同步并拒绝目录穿越路径', async () => {
+    const serverNote = '# 桌面笔记\n\n来自桌面端的重点';
+    const notesStore = createMemoryNotesStore(
+      {
+        '学业/桌面笔记.md': {
+          content: serverNote,
+          updatedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+      },
+      {
+        '学业/桌面笔记.md': { tags: ['桌面'], starred: true },
+      },
+    );
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-notes-01',
+      deviceName: '测试桌面端',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T09:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '556677' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-n1',
+          mobileDeviceName: '青竹手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    // Path traversal rejected
+    const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: '../evil.md',
+            content: 'hack',
+            sha256: sha256('hack'),
+            updatedAt: '2027-01-01T09:00:00.000+08:00',
+          },
+        ],
+      }),
+    });
+    expect(badRes.status).toBe(400);
+
+    // Valid bidirectional SHA-256 diff
+    const mobileNote = '# 手机随笔\n\n新年第一天计划';
+    const syncRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: '随笔/手机随笔.md',
+            content: mobileNote,
+            sha256: sha256(mobileNote),
+            updatedAt: '2027-01-01T09:30:00.000+08:00',
+          },
+        ],
+        noteMeta: {
+          '学业/桌面笔记.md': { tags: ['期末'] },
+          '随笔/手机随笔.md': { tags: ['手机'], starred: false },
+        },
+      }),
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      pullFiles: Array<{ path: string; content: string; sha256: string }>;
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+      notesSynced: number;
+    };
+    expect(syncJson.ok).toBe(true);
+    expect(notesStore.files.get('随笔/手机随笔.md')?.content).toBe(mobileNote);
+    expect(syncJson.pullFiles.some((f) => f.path === '学业/桌面笔记.md' && f.sha256 === sha256(serverNote))).toBe(true);
+    expect(syncJson.mergedMeta['学业/桌面笔记.md']).toEqual({
+      tags: ['桌面', '期末'],
+      starred: true,
+    });
+  });
+});
