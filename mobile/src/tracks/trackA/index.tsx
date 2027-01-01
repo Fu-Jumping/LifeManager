@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -7,72 +7,15 @@ import {
   PaperCard,
   PaperSurface,
 } from '@/components/paper';
-import {
-  usePlatformAdapter,
-  usePlatformSnapshot,
-} from '@/contracts/MobilePlatformAdapter';
+import { usePlatformAdapter } from '@/contracts/MobilePlatformAdapter';
 import { usePaperTheme } from '@/theme';
+import { AIAssistantScreen } from './ai/AIAssistantScreen';
+import { MemoryCenterScreen } from './ai/MemoryCenterScreen';
 
 export { createTrackAPlatformAdapter } from './adapterBootstrap';
+export { AIAssistantScreen, MemoryCenterScreen };
 
-export const TrackAAIAssistantScreen: React.FC = () => {
-  const { tokens } = usePaperTheme();
-  const adapter = usePlatformAdapter();
-  const { data } = usePlatformSnapshot();
-  const router = useRouter();
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-
-  const messageCount = data?.aiChatMessages?.filter((m) => !m.clearedAt).length ?? 0;
-
-  const handleQuickDemoTurn = async () => {
-    const res = await adapter.ai.runTurn({
-      sessionId: 'demo-session-1',
-      input: '今晚八点复习分布式系统一小时',
-      activeDate: adapter.anchorDate,
-      demoMode: true,
-    });
-    setStatusMessage(res.replyText);
-  };
-
-  return (
-    <PaperSurface testID="track-a-ai-screen">
-      <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.headerRow}>
-          <Text style={[styles.title, { color: tokens.text }]}>AI 助手</Text>
-          <PaperBadge
-            label={adapter.mode === 'sqlite' ? '本地库模式' : '免密钥演示'}
-            tone="accent"
-          />
-        </View>
-
-        <PaperCard>
-          <Text style={[styles.cardTitle, { color: tokens.text }]}>对话与确认卡</Text>
-          <Text style={[styles.metric, { color: tokens.textSecondary }]}>
-            已加载会话消息：{messageCount} 条
-          </Text>
-          {statusMessage ? (
-            <Text style={[styles.replyText, { color: tokens.text }]}>{statusMessage}</Text>
-          ) : null}
-          <View style={styles.actions}>
-            <PaperButton
-              label="运行演示拆解"
-              icon="sparkle"
-              variant="primary"
-              onPress={() => void handleQuickDemoTurn()}
-              testID="ai-demo-turn-btn"
-            />
-            <PaperButton
-              label="记忆中心"
-              icon="memory-stack"
-              variant="outline"
-              onPress={() => router.push('/track-a/memory-center')}
-            />
-          </View>
-        </PaperCard>
-      </ScrollView>
-    </PaperSurface>
-  );
-};
+export const TrackAAIAssistantScreen: React.FC = () => <AIAssistantScreen />;
 
 export const TrackASettingsScreen: React.FC = () => {
   const { tokens, colorMode, setColorModePref } = usePaperTheme();
@@ -120,8 +63,11 @@ export const TrackASubScreen: React.FC<TrackASubScreenProps> = ({ screen }) => {
   const { tokens } = usePaperTheme();
   const router = useRouter();
 
+  if (screen === 'memory-center') {
+    return <MemoryCenterScreen />;
+  }
+
   const titleMap: Record<string, string> = {
-    'memory-center': '记忆中心',
     'lan-sync': '同 Wi-Fi 双向同步',
     backup: '离线备份与恢复',
     'ai-settings': 'AI 密钥与模型',
@@ -167,11 +113,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   metric: {
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 12,
-  },
-  replyText: {
     fontSize: 14,
     lineHeight: 20,
     marginBottom: 12,

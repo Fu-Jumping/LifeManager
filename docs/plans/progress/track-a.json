@@ -2,11 +2,11 @@
   "track": "A",
   "machineLabel": "另一台电脑（A 轨：底层数据、AI 助手与无线同步）",
   "branch": "feat/mobile-main",
-  "percent": 25,
-  "currentMilestone": "M1-A",
+  "percent": 55,
+  "currentMilestone": "M2-A",
   "status": "in_progress",
-  "updatedAt": "2027-01-01T05:51:21.016Z",
-  "lastSummary": "完成移动端 SQLite 行级存储引擎与安全密钥库",
+  "updatedAt": "2027-01-01T06:05:18.767Z",
+  "lastSummary": "完成移动端 AI 智能体运行时、27 字段审批卡与记忆中心",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -45,10 +45,11 @@
     {
       "id": "M2-A",
       "title": "AI 助手全套能力与可微调确认卡",
-      "status": "pending",
+      "status": "completed",
       "percent": 55,
-      "summary": "待另一台电脑执行",
-      "updatedAt": ""
+      "summary": "完成移动端 AI 智能体运行时、27 字段审批卡与记忆中心",
+      "updatedAt": "2027-01-01T06:05:18.767Z",
+      "details": []
     },
     {
       "id": "M3-A",

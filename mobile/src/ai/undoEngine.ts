@@ -1,0 +1,349 @@
+import type { MobileArrayCollectionKey, MobileArrayCollectionMap } from '@/contracts/MobilePlatformAdapter';
+import type {
+  AgentUndoResult,
+  AppSettings,
+  DailyJournal,
+  UserProfileFieldView,
+} from '@/shared/desktopCore';
+import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
+import type { ArrayCollectionItem } from '@/storage/collectionRepository';
+
+export type UndoOperation =
+  | {
+      kind: 'entity';
+      collection: MobileArrayCollectionKey;
+      entityId: string;
+      before: Record<string, unknown> | null;
+      after: Record<string, unknown> | null;
+    }
+  | {
+      kind: 'journal';
+      date: string;
+      before: DailyJournal | null;
+      after: DailyJournal | null;
+    }
+  | {
+      kind: 'settings';
+      before: AppSettings;
+      after: AppSettings;
+    }
+  | {
+      kind: 'note';
+      path: string;
+      beforeContent: string | null;
+      afterContent: string | null;
+      afterSha256: string | null;
+    }
+  | {
+      kind: 'memory';
+      memoryId: string;
+      mode: 'create' | 'forget' | 'update';
+      beforeTitle?: string;
+      beforeContent?: string;
+      beforePinned?: boolean;
+      beforeStatus?: 'active' | 'archived' | 'invalidated';
+      afterUpdatedAt?: string | null;
+    }
+  | {
+      kind: 'profile';
+      fieldKey: string;
+      before: UserProfileFieldView | null;
+      afterUpdatedAt: string;
+    };
+
+export interface UndoEntry {
+  token: string;
+  toolName: string;
+  summary: string;
+  createdAt: string;
+  operations: UndoOperation[];
+  undone: boolean;
+}
+
+export interface UndoEngine {
+  register: (input: {
+    toolName: string;
+    summary: string;
+    createdAt: string;
+    operations: UndoOperation[];
+  }) => string;
+  undo: (token: string, force?: boolean) => Promise<AgentUndoResult>;
+  getEntry: (token: string) => UndoEntry | null;
+  listEntries: () => UndoEntry[];
+  clear: () => void;
+}
+
+const cloneJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+const readRecencyToken = (record: unknown): string | null => {
+  if (!record || typeof record !== 'object') {
+    return null;
+  }
+  const obj = record as Record<string, unknown>;
+  for (const key of ['updatedAt', 'deletedAt', 'createdAt']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val;
+    }
+  }
+  return null;
+};
+
+const hasEntityConflict = (
+  current: Record<string, unknown> | null,
+  expectedAfter: Record<string, unknown> | null,
+): boolean => {
+  if (expectedAfter === null) {
+    return current !== null;
+  }
+  if (current === null) {
+    return true;
+  }
+  const curVersion = readRecencyToken(current);
+  const expVersion = readRecencyToken(expectedAfter);
+  if (curVersion && expVersion && curVersion !== expVersion) {
+    return true;
+  }
+  return JSON.stringify(current) !== JSON.stringify(expectedAfter);
+};
+
+/**
+ * 逆操作撤销日志引擎（覆盖 Tier A 自动执行与已审批恢复的 Tier B 写入，支持 OCC 冲突保护与 force 强制撤销）。
+ */
+export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): UndoEngine => {
+  const entries = new Map<string, UndoEntry>();
+  let sequence = 0;
+
+  const checkOperationConflict = async (op: UndoOperation): Promise<string | null> => {
+    switch (op.kind) {
+      case 'entity': {
+        const current = await internals.collections.getEntityById(op.collection, op.entityId);
+        const curRecord = current ? (current as unknown as Record<string, unknown>) : null;
+        if (hasEntityConflict(curRecord, op.after)) {
+          return `记录 ${op.collection}/${op.entityId} 在操作后已被再次修改`;
+        }
+        return null;
+      }
+      case 'journal': {
+        const journals = await internals.collections.getJournals();
+        const cur = journals[op.date] ?? null;
+        if (
+          op.after
+          && cur
+          && cur.updatedAt !== op.after.updatedAt
+          && cur.lifeLog !== op.after.lifeLog
+        ) {
+          return `日记 ${op.date} 在操作后已被手动修改`;
+        }
+        return null;
+      }
+      case 'settings': {
+        const currentSettings = await internals.collections.getSettings();
+        if (JSON.stringify(currentSettings) !== JSON.stringify(op.after)) {
+          return '系统设置在操作后已发生其他变动';
+        }
+        return null;
+      }
+      case 'note': {
+        const currentNote = await internals.notesFs.readNote(op.path);
+        const curHash = currentNote?.sha256 ?? null;
+        if (curHash !== op.afterSha256) {
+          return `笔记「${op.path}」在操作后已被编辑或删除`;
+        }
+        return null;
+      }
+      case 'memory': {
+        const currentMem = await internals.aiMemory.getMemoryItem(op.memoryId, {
+          includeDeleted: true,
+        });
+        if (op.mode === 'update' && op.afterUpdatedAt && currentMem?.lastConfirmedAt !== op.afterUpdatedAt) {
+          return `记忆 ${op.memoryId} 在操作后已被再次修改`;
+        }
+        return null;
+      }
+      case 'profile': {
+        const currentField = await internals.aiMemory.getProfileField(op.fieldKey);
+        if (currentField && currentField.updatedAt !== op.afterUpdatedAt) {
+          return `画像字段「${op.fieldKey}」在操作后已被再次修改`;
+        }
+        return null;
+      }
+    }
+  };
+
+  const revertOperation = async (op: UndoOperation): Promise<string> => {
+    switch (op.kind) {
+      case 'entity': {
+        if (op.before === null) {
+          await internals.collections.softDeleteEntity(
+            op.collection,
+            op.entityId,
+            `${internals.anchorDate}T12:00:00.000+08:00`,
+          );
+        } else {
+          await internals.collections.upsertEntity(
+            op.collection,
+            cloneJson(op.before) as unknown as ArrayCollectionItem<typeof op.collection>,
+          );
+        }
+        internals.emitChange(op.collection, op.entityId);
+        return `${op.collection}:${op.entityId}`;
+      }
+      case 'journal': {
+        if (op.before === null) {
+          await internals.collections.upsertJournal(op.date, {
+            date: op.date,
+            lifeLog: '',
+            mood: undefined,
+            starred: false,
+            showInLibrary: false,
+            updatedAt: `${internals.anchorDate}T12:00:00.000+08:00`,
+          });
+        } else {
+          await internals.collections.upsertJournal(op.date, cloneJson(op.before));
+        }
+        internals.emitChange('journals', op.date);
+        return `journals:${op.date}`;
+      }
+      case 'settings': {
+        await internals.collections.updateSettings(op.before);
+        internals.emitChange('settings');
+        return 'settings';
+      }
+      case 'note': {
+        if (op.beforeContent === null) {
+          await internals.notesFs.deleteNote(op.path);
+        } else {
+          await internals.notesFs.writeNote(op.path, op.beforeContent);
+        }
+        internals.emitChange('notes', op.path);
+        return `notes:${op.path}`;
+      }
+      case 'memory': {
+        if (op.mode === 'create') {
+          await internals.aiMemory.forgetMemoryItem(op.memoryId, {
+            soft: true,
+            reason: 'undo_create',
+            actor: 'user',
+          });
+        } else if (op.mode === 'forget') {
+          await internals.aiMemory.restoreMemoryItem(op.memoryId);
+        } else {
+          await internals.aiMemory.updateMemoryItem(op.memoryId, {
+            ...(op.beforeTitle !== undefined ? { title: op.beforeTitle } : {}),
+            ...(op.beforeContent !== undefined ? { content: op.beforeContent } : {}),
+            ...(op.beforePinned !== undefined ? { pinned: op.beforePinned } : {}),
+            ...(op.beforeStatus !== undefined ? { status: op.beforeStatus } : {}),
+            actor: 'user',
+            reason: 'undo_update',
+          });
+        }
+        internals.emitChange('memory', op.memoryId);
+        return `memory:${op.memoryId}`;
+      }
+      case 'profile': {
+        if (op.before) {
+          await internals.aiMemory.upsertProfileField({
+            fieldKey: op.before.fieldKey,
+            category: op.before.category,
+            label: op.before.label,
+            valueText: op.before.valueText,
+            actor: 'user',
+            authority: op.before.authority,
+            confidence: op.before.confidence,
+            evidenceCount: op.before.evidenceCount,
+            evidenceRefs: op.before.evidenceRefs,
+            privacyLevel: op.before.privacyLevel,
+            reason: 'undo_profile_update',
+          });
+        }
+        internals.emitChange('memory', op.fieldKey);
+        return `profile:${op.fieldKey}`;
+      }
+    }
+  };
+
+  return {
+    register(input) {
+      sequence += 1;
+      const token = `undo-${sequence}-${input.toolName.replace(/\./g, '-')}`;
+      entries.set(token, {
+        token,
+        toolName: input.toolName,
+        summary: input.summary,
+        createdAt: input.createdAt,
+        operations: input.operations.map((op) => cloneJson(op)),
+        undone: false,
+      });
+      return token;
+    },
+
+    async undo(token, force = false) {
+      const entry = entries.get(token);
+      if (!entry) {
+        return {
+          ok: false,
+          message: '未找到对应的撤销凭证，可能已过期或已被清理。',
+        };
+      }
+      if (entry.undone) {
+        return {
+          ok: false,
+          message: '这条操作已经撤销过了，无需重复撤销。',
+        };
+      }
+
+      if (!force) {
+        for (const op of entry.operations) {
+          const conflictReason = await checkOperationConflict(op);
+          if (conflictReason) {
+            return {
+              ok: false,
+              conflict: true,
+              conflictMessage: `${conflictReason}。确认仍要强制恢复到操作前的状态吗？`,
+              message: '检测到后续手动修改，已暂停自动撤销以防覆盖你的内容。',
+            };
+          }
+        }
+      }
+
+      const changedKeys: string[] = [];
+      for (let i = entry.operations.length - 1; i >= 0; i -= 1) {
+        const key = await revertOperation(entry.operations[i]);
+        changedKeys.push(key);
+      }
+      entry.undone = true;
+
+      return {
+        ok: true,
+        message: `已撤销：${entry.summary}`,
+        changedKeys,
+      };
+    },
+
+    getEntry(token) {
+      return entries.get(token) ?? null;
+    },
+
+    listEntries() {
+      return [...entries.values()];
+    },
+
+    clear() {
+      entries.clear();
+    },
+  };
+};
+
+export const createEntityUndoOp = <K extends MobileArrayCollectionKey>(
+  collection: K,
+  entityId: string,
+  before: MobileArrayCollectionMap[K] | null,
+  after: MobileArrayCollectionMap[K] | null,
+): UndoOperation => ({
+  kind: 'entity',
+  collection,
+  entityId,
+  before: before ? cloneJson(before as unknown as Record<string, unknown>) : null,
+  after: after ? cloneJson(after as unknown as Record<string, unknown>) : null,
+});
