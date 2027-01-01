@@ -5,7 +5,7 @@ import { usePaperTheme } from '@/theme';
 
 export interface PaperFieldInputProps {
   label: string;
-  value: string;
+  value?: string;
   onChangeText: (next: string) => void;
   placeholder?: string;
   multiline?: boolean;
@@ -16,6 +16,10 @@ export interface PaperFieldInputProps {
   onToggleNull?: () => void;
   note?: string;
   errorText?: string;
+  secureTextEntry?: boolean;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  autoCorrect?: boolean;
+  maxLength?: number;
   testID?: string;
   clearToggleTestID?: string;
   style?: ViewStyle;
@@ -37,6 +41,10 @@ export const PaperFieldInput: React.FC<PaperFieldInputProps> = ({
   onToggleNull,
   note,
   errorText,
+  secureTextEntry = false,
+  autoCapitalize,
+  autoCorrect,
+  maxLength,
   testID,
   clearToggleTestID,
   style,
@@ -63,13 +71,17 @@ export const PaperFieldInput: React.FC<PaperFieldInputProps> = ({
       <TextInput
         testID={testID}
         accessibilityLabel={label}
-        value={isNull ? '' : value}
+        value={isNull ? '' : value ?? ''}
         onChangeText={onChangeText}
         placeholder={isNull ? '提交后将清空该项' : placeholder}
         placeholderTextColor={tokens.textTertiary}
         editable={!isDisabled}
         multiline={multiline}
         keyboardType={numeric ? 'numeric' : 'default'}
+        secureTextEntry={secureTextEntry}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
+        maxLength={maxLength}
         style={[
           styles.input,
           multiline ? styles.multilineInput : null,
@@ -100,7 +112,7 @@ export interface PaperSwitchRowProps {
   style?: ViewStyle;
 }
 
-/** 纸面开关行：>=44pt 高度、单层细分隔布局。 */
+/** 纸面开关行：>=44pt 高度、单层顶部细分隔线，避免框内套框。 */
 export const PaperSwitchRow: React.FC<PaperSwitchRowProps> = ({
   label,
   value,
@@ -109,27 +121,35 @@ export const PaperSwitchRow: React.FC<PaperSwitchRowProps> = ({
   testID,
   style,
 }) => {
-  const { tokens } = usePaperTheme();
+  const { tokens, colorMode } = usePaperTheme();
   return (
     <View
       style={[
         styles.switchRow,
         {
-          borderColor: tokens.line,
-          borderRadius: tokens.radiusMd,
-          backgroundColor: tokens.surface,
+          borderTopColor: tokens.line,
         },
         style,
       ]}
     >
-      <Text style={[styles.label, { color: tokens.text }]}>{label}</Text>
+      <Text
+        style={[
+          styles.label,
+          { color: disabled ? tokens.textSecondary : tokens.text, flex: 1 },
+        ]}
+      >
+        {label}
+      </Text>
       <Switch
         testID={testID}
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
         trackColor={{ false: tokens.lineStrong, true: tokens.accent }}
-        thumbColor={tokens.surface}
+        thumbColor={
+          value ? tokens.onAccent : colorMode === 'dark' ? tokens.text : tokens.surface
+        }
+        ios_backgroundColor={tokens.lineStrong}
       />
     </View>
   );
@@ -172,9 +192,9 @@ const styles = StyleSheet.create({
   },
   switchRow: {
     minHeight: 44,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderTopWidth: 1,
+    paddingHorizontal: 0,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

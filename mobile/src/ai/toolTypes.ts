@@ -116,5 +116,35 @@ export const isNotDeletedRecord = (item: unknown): boolean => {
   return deletedAt === undefined || deletedAt === null || deletedAt === '';
 };
 
+export const shortRandomSuffix = (length = 6): string => {
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint32Array) => Uint32Array } }).crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    cryptoObj.getRandomValues(buf);
+    return buf[0].toString(36).padStart(length, '0').slice(-length);
+  }
+  return Math.random().toString(36).slice(2, 2 + length).padEnd(length, '0');
+};
+
 export const generateStableId = (prefix: string, nowIso: string, seed: number): string =>
-  `${prefix}-${nowIso.replace(/[-.TZ+]/g, '').replace(/:/g, '').slice(0, 14)}-${seed}`;
+  `${prefix}-${nowIso.replace(/[-.TZ+]/g, '').replace(/:/g, '').slice(0, 14)}-${seed}-${shortRandomSuffix(6)}`;
+
+export const createMonotonicClock = (baseNow?: () => string): (() => string) => {
+  const source = baseNow ?? (() => new Date().toISOString());
+  let lastMs = Number.NEGATIVE_INFINITY;
+  return () => {
+    const raw = source();
+    const parsed = Date.parse(raw);
+    if (!Number.isFinite(parsed)) {
+      const fallback = Math.max(Date.now(), Number.isFinite(lastMs) ? lastMs + 1 : Date.now());
+      lastMs = fallback;
+      return new Date(fallback).toISOString();
+    }
+    if (parsed <= lastMs) {
+      lastMs += 1;
+      return new Date(lastMs).toISOString();
+    }
+    lastMs = parsed;
+    return raw;
+  };
+};

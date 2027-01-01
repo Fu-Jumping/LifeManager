@@ -111,6 +111,7 @@ describe('mobileLanSyncContract 协议编解码与 API Key 加密信封', () => 
       version: 1,
     });
     expect(decodePairingQrPayload(uri.replace('&v=1', '&v=2'))).toBeNull();
+    expect(decodePairingQrPayload(uri.replace('&v=1', '&v=1abc'))).toBeNull();
     expect(decodePairingQrPayload(uri.replace('code=482910', 'code=12ab'))).toBeNull();
     expect(decodePairingQrPayload('https://example.com')).toBeNull();
   });
@@ -567,5 +568,299 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       tags: ['桌面', '期末'],
       starred: true,
     });
+  });
+
+  it('并发 /pair 仅允许首个请求导出一次性密钥，并拒绝畸形/隐藏/大小写重复笔记路径及保护桌面 DeviceSettings', async () => {
+    let db = createEmptyDbSnapshot();
+    db.settings.general.exportPath = 'D:\\DesktopOnly\\Exports';
+    db.settings.focus.sounds.volume = 73;
+    db.settings.interface.showSplashScreen = false;
+    db.settings.interface.closeAction = 'tray';
+    db.settings.ai.baseUrl = 'https://desktop-endpoint.example/v1';
+    db.settings.ai.model = 'gpt-desktop-pro';
+
+    let aiV2: LanSyncAiV2Payload = {
+      userProfileFields: [
+        {
+          fieldKey: 'work_style',
+          category: '习惯',
+          label: '工作方式',
+          valueText: '用户手改版本',
+          authority: 'user_edited',
+          confidence: 1,
+          evidenceCount: 2,
+          evidenceRefs: [],
+          privacyLevel: 'standard',
+          updatedBy: 'user',
+          createdAt: '2027-01-01T08:00:00.000+08:00',
+          updatedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+      ],
+      profileRevisionProposals: [
+        {
+          id: 'prop-resolved-1',
+          fieldKey: 'sleep_target',
+          currentValue: null,
+          proposedValue: '23:00',
+          rationale: '已接受',
+          evidenceRefs: [],
+          confidence: 0.9,
+          status: 'accepted',
+          cooldownUntil: null,
+          createdAt: '2027-01-01T07:00:00.000+08:00',
+          resolvedAt: '2027-01-01T08:00:00.000+08:00',
+        },
+      ],
+      memoryItems: [
+        {
+          id: 'mem-inv-1',
+          memoryType: 'semantic',
+          domain: 'study',
+          title: '旧记忆',
+          content: '有效',
+          segmentedText: '有效',
+          tags: [],
+          validFrom: ANCHOR_DATE,
+          validTo: null,
+          createdAt: '2027-01-01T07:00:00.000+08:00',
+          invalidAt: null,
+          supersededBy: null,
+          status: 'active',
+          importance: 5,
+          confidence: 0.8,
+          evidenceCount: 1,
+          lastAccessedAt: null,
+          lastConfirmedAt: '2027-01-01T07:00:00.000+08:00',
+          pinned: false,
+          authority: 'ai_inferred',
+          privacyLevel: 'standard',
+          deletedAt: null,
+          provenance: [],
+        },
+      ],
+      memoryProvenance: [],
+      memoryAuditLog: [],
+      agentPendingRuns: [],
+    };
+
+    const notesStore = createMemoryNotesStore();
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-race-01',
+      deviceName: '并发测试桌面端',
+      allowApiKeyTransfer: true,
+      getApiKey: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return 'sk-one-time-race-key';
+      },
+      getSnapshot: () => db,
+      applyMergedSnapshot: async (next) => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        db = next;
+      },
+      getAiV2Snapshot: () => aiV2,
+      applyAiV2Snapshot: (next) => {
+        aiV2 = next;
+      },
+      notesStore,
+      onJournalsChanged: () => {
+        throw new Error('mirror failed non-fatally');
+      },
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T10:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '778899' });
+
+    const [p1, p2] = await Promise.all([
+      fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-a',
+          mobileDeviceName: '手机A',
+          requestApiKey: true,
+        }),
+      }).then((r) => r.json() as Promise<{ sessionToken: string; encryptedApiKeyEnvelope?: unknown }>),
+      fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-b',
+          mobileDeviceName: '手机B',
+          requestApiKey: true,
+        }),
+      }).then((r) => r.json() as Promise<{ sessionToken: string; encryptedApiKeyEnvelope?: unknown }>),
+    ]);
+    const keyTransferCount = [p1, p2].filter((p) => Boolean(p.encryptedApiKeyEnvelope)).length;
+    expect(keyTransferCount).toBe(1);
+
+    // 并发 /delta 互斥执行且不丢任务，同时保护桌面 DeviceSettings 与 user_edited / resolved proposal
+    const [d1, d2] = await Promise.all([
+      fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p1.sessionToken}` },
+        body: JSON.stringify({
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'concurrent-task-1',
+                  title: '并发任务一',
+                  status: 'todo',
+                  dateMode: 'single',
+                  planDate: ANCHOR_DATE,
+                  isDailyPlan: true,
+                  timeSpent: 0,
+                  createdAt: '2027-01-01T10:00:00.000+08:00',
+                  updatedAt: '2027-01-01T10:00:00.000+08:00',
+                  deletedAt: null,
+                },
+              ],
+            },
+            journals: {
+              [ANCHOR_DATE]: {
+                date: ANCHOR_DATE,
+                lifeLog: '触发非致命镜像回调异常的日记',
+                showInLibrary: true,
+                updatedAt: '2027-01-01T10:00:00.000+08:00',
+              },
+            },
+            settings: {
+              general: { username: '新用户名', exportPath: '/evil/mobile/path' },
+              focus: { sounds: { volume: 1 } },
+              interface: { showSplashScreen: true, closeAction: 'quit', themeAccent: 'sky' },
+              ai: { baseUrl: 'https://mobile.override/v1', model: 'mobile-model', replyLength: 'concise' },
+            },
+          },
+        }),
+      }),
+      fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p2.sessionToken}` },
+        body: JSON.stringify({
+          clientChanges: {
+            collections: {
+              tasks: [
+                {
+                  id: 'concurrent-task-2',
+                  title: '并发任务二',
+                  status: 'todo',
+                  dateMode: 'single',
+                  planDate: ANCHOR_DATE,
+                  isDailyPlan: true,
+                  timeSpent: 0,
+                  createdAt: '2027-01-01T10:01:00.000+08:00',
+                  updatedAt: '2027-01-01T10:01:00.000+08:00',
+                  deletedAt: null,
+                },
+              ],
+            },
+            aiV2: {
+              userProfileFields: [
+                {
+                  fieldKey: 'work_style',
+                  category: '习惯',
+                  label: '工作方式',
+                  valueText: 'AI 推断覆盖',
+                  authority: 'ai_inferred',
+                  confidence: 0.6,
+                  evidenceCount: 1,
+                  evidenceRefs: [],
+                  privacyLevel: 'standard',
+                  updatedBy: 'ai',
+                  createdAt: '2027-01-01T10:05:00.000+08:00',
+                  updatedAt: '2027-01-01T10:05:00.000+08:00',
+                },
+              ],
+              profileRevisionProposals: [
+                {
+                  id: 'prop-resolved-1',
+                  fieldKey: 'sleep_target',
+                  currentValue: null,
+                  proposedValue: '23:00',
+                  rationale: '陈旧 pending',
+                  evidenceRefs: [],
+                  confidence: 0.9,
+                  status: 'pending',
+                  cooldownUntil: null,
+                  createdAt: '2027-01-01T11:00:00.000+08:00',
+                  resolvedAt: null,
+                },
+              ],
+              memoryItems: [
+                {
+                  ...aiV2.memoryItems![0],
+                  status: 'invalidated',
+                  invalidAt: '2027-01-01T10:02:00.000+08:00',
+                },
+              ],
+            },
+          },
+        }),
+      }),
+    ]);
+
+    expect(d1.status).toBe(200);
+    expect(d2.status).toBe(200);
+    expect(db.tasks.map((t) => t.id).sort()).toEqual(['concurrent-task-1', 'concurrent-task-2']);
+    expect(db.settings.general.username).toBe('新用户名');
+    expect(db.settings.general.exportPath).toBe('D:\\DesktopOnly\\Exports');
+    expect(db.settings.focus.sounds.volume).toBe(73);
+    expect(db.settings.interface.showSplashScreen).toBe(false);
+    expect(db.settings.interface.closeAction).toBe('tray');
+    expect(db.settings.interface.themeAccent).toBe('sky');
+    expect(db.settings.ai.baseUrl).toBe('https://desktop-endpoint.example/v1');
+    expect(db.settings.ai.model).toBe('gpt-desktop-pro');
+    expect(db.settings.ai.replyLength).toBe('concise');
+    expect(aiV2.userProfileFields?.[0]?.valueText).toBe('用户手改版本');
+    expect(aiV2.profileRevisionProposals?.[0]?.status).toBe('accepted');
+    expect(aiV2.memoryItems?.[0]?.invalidAt).toBe('2027-01-01T10:02:00.000+08:00');
+
+    // 隐藏目录 .LifeManager、原型键、畸形 noteMeta、大小写重复路径均返回 HTTP 400
+    const badHiddenRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p1.sessionToken}` },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          { path: '.LifeManager/note-meta.json', content: '{}', sha256: sha256('{}'), updatedAt: '2027-01-01T10:00:00.000+08:00' },
+        ],
+      }),
+    });
+    expect(badHiddenRes.status).toBe(400);
+
+    const badDupRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p1.sessionToken}` },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          { path: 'Study/Note.md', content: 'a', sha256: sha256('a'), updatedAt: '2027-01-01T10:00:00.000+08:00' },
+          { path: 'study/note.md', content: 'b', sha256: sha256('b'), updatedAt: '2027-01-01T10:00:00.000+08:00' },
+        ],
+      }),
+    });
+    expect(badDupRes.status).toBe(400);
+
+    const badMetaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p1.sessionToken}` },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+        noteMeta: { 'normal.md': null },
+      }),
+    });
+    expect(badMetaRes.status).toBe(400);
+
+    const badProtoRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p1.sessionToken}` },
+      body: '{"clientManifest":[],"pushFiles":[],"noteMeta":{"__proto__":{"tags":["x"]}}}',
+    });
+    expect(badProtoRes.status).toBe(400);
   });
 });

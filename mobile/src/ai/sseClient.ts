@@ -78,6 +78,7 @@ export interface ProviderStepRequest {
   thinkingActive?: boolean;
   encodeDotToolNames?: boolean;
   stream?: boolean;
+  stepIndex?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   onTextDelta?: (chunk: string) => void;
@@ -597,11 +598,180 @@ const readNumberField = (obj: Record<string, unknown>, key: string): number => {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 };
 
-interface AccumulatingToolCall {
+export interface AccumulatingToolCall {
   id: string;
   name: string;
   argumentsRaw: string;
 }
+
+export interface SseParseState {
+  text: string;
+  reasoning: string;
+  finishReason: string;
+  usage: ProviderStepUsage;
+  toolCalls: Map<number, AccumulatingToolCall>;
+  lastToolCallIndex: number | null;
+  nextFallbackToolCallIndex: number;
+  suppressTextDelta: boolean;
+  pendingDeltaTail: string;
+}
+
+const createInitialSseParseState = (): SseParseState => ({
+  text: '',
+  reasoning: '',
+  finishReason: 'stop',
+  usage: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0 },
+  toolCalls: new Map<number, AccumulatingToolCall>(),
+  lastToolCallIndex: null,
+  nextFallbackToolCallIndex: 0,
+  suppressTextDelta: false,
+  pendingDeltaTail: '',
+});
+
+const INTERNAL_MARKUP_STREAM_PREFIXES: readonly string[] = [
+  '<think',
+  '<tool_call',
+  '<ds_safety',
+  '<｜dsml',
+  '<|dsml',
+  '<｜tool_call',
+  '<|tool_call',
+  '<function_calls',
+  '<antml:',
+];
+
+const emitFilteredTextDelta = (
+  chunk: string,
+  state: SseParseState,
+  onTextDelta?: (chunk: string) => void,
+  flushAll = false,
+): void => {
+  if (!onTextDelta || state.suppressTextDelta) {
+    return;
+  }
+  const combined = state.pendingDeltaTail + chunk;
+  state.pendingDeltaTail = '';
+  if (!combined) {
+    return;
+  }
+  const lower = combined.toLowerCase();
+  let earliestHit = -1;
+  for (const prefix of INTERNAL_MARKUP_STREAM_PREFIXES) {
+    const idx = lower.indexOf(prefix);
+    if (idx >= 0 && (earliestHit === -1 || idx < earliestHit)) {
+      earliestHit = idx;
+    }
+  }
+  if (earliestHit >= 0) {
+    if (earliestHit > 0) {
+      onTextDelta(combined.slice(0, earliestHit));
+    }
+    state.suppressTextDelta = true;
+    return;
+  }
+  if (!flushAll) {
+    const lastLt = combined.lastIndexOf('<');
+    if (lastLt >= 0) {
+      const tailLower = lower.slice(lastLt);
+      const couldMatchPrefix = INTERNAL_MARKUP_STREAM_PREFIXES.some((prefix) =>
+        prefix.startsWith(tailLower),
+      );
+      if (couldMatchPrefix) {
+        if (lastLt > 0) {
+          onTextDelta(combined.slice(0, lastLt));
+        }
+        state.pendingDeltaTail = combined.slice(lastLt);
+        return;
+      }
+    }
+  }
+  onTextDelta(combined);
+};
+
+/**
+ * 纯 TypeScript 有状态 UTF-8 流式字节解码器（Hermes 无 TextDecoder 环境下的安全回退）。
+ */
+export const createUtf8StreamDecoder = (): {
+  decode: (bytes?: Uint8Array, stream?: boolean) => string;
+} => {
+  let pending: number[] = [];
+
+  const emitCodePoint = (cp: number): string => {
+    if (cp <= 0xffff) {
+      return String.fromCharCode(cp);
+    }
+    const adjusted = cp - 0x10000;
+    return String.fromCharCode(0xd800 + (adjusted >> 10), 0xdc00 + (adjusted & 0x3ff));
+  };
+
+  return {
+    decode(bytes?: Uint8Array, stream = false): string {
+      const buf = bytes && bytes.length > 0 ? [...pending, ...bytes] : [...pending];
+      pending = [];
+      let out = '';
+      let i = 0;
+
+      while (i < buf.length) {
+        const b0 = buf[i];
+        if (b0 < 0x80) {
+          out += String.fromCharCode(b0);
+          i += 1;
+          continue;
+        }
+        let needed = 0;
+        let minCp = 0;
+        let cp = 0;
+        if (b0 >= 0xc2 && b0 <= 0xdf) {
+          needed = 2;
+          minCp = 0x80;
+          cp = b0 & 0x1f;
+        } else if (b0 >= 0xe0 && b0 <= 0xef) {
+          needed = 3;
+          minCp = 0x800;
+          cp = b0 & 0x0f;
+        } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+          needed = 4;
+          minCp = 0x10000;
+          cp = b0 & 0x07;
+        } else {
+          out += '\ufffd';
+          i += 1;
+          continue;
+        }
+
+        if (i + needed > buf.length) {
+          if (stream) {
+            pending = buf.slice(i);
+            break;
+          }
+          out += '\ufffd';
+          break;
+        }
+
+        let valid = true;
+        for (let k = 1; k < needed; k += 1) {
+          const bk = buf[i + k];
+          if ((bk & 0xc0) !== 0x80) {
+            valid = false;
+            break;
+          }
+          cp = (cp << 6) | (bk & 0x3f);
+        }
+
+        if (!valid || cp < minCp || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+          out += '\ufffd';
+          i += 1;
+          continue;
+        }
+
+        out += emitCodePoint(cp);
+        i += needed;
+      }
+
+      return out;
+    },
+  };
+};
 
 const finalizeAccumulatedToolCalls = (
   entries: Map<number, AccumulatingToolCall>,
@@ -625,13 +795,7 @@ const finalizeAccumulatedToolCalls = (
 
 const parseSsePayloadChunk = (
   dataLine: string,
-  state: {
-    text: string;
-    reasoning: string;
-    finishReason: string;
-    usage: ProviderStepUsage;
-    toolCalls: Map<number, AccumulatingToolCall>;
-  },
+  state: SseParseState,
   onTextDelta?: (chunk: string) => void,
   onReasoningDelta?: (chunk: string) => void,
 ): void => {
@@ -681,18 +845,33 @@ const parseSsePayloadChunk = (
 
   if (typeof delta.content === 'string' && delta.content.length > 0) {
     state.text += delta.content;
-    onTextDelta?.(delta.content);
+    emitFilteredTextDelta(delta.content, state, onTextDelta, false);
   }
 
   if (Array.isArray(delta.tool_calls)) {
     for (const rawTc of delta.tool_calls) {
       if (!isPlainRecord(rawTc)) continue;
-      const index = typeof rawTc.index === 'number' && Number.isInteger(rawTc.index)
-        ? rawTc.index
-        : 0;
+      const incomingId = typeof rawTc.id === 'string' ? rawTc.id.trim() : '';
+      let index: number;
+      if (typeof rawTc.index === 'number' && Number.isInteger(rawTc.index) && rawTc.index >= 0) {
+        index = rawTc.index;
+      } else if (incomingId) {
+        const lastEntry =
+          state.lastToolCallIndex !== null ? state.toolCalls.get(state.lastToolCallIndex) : undefined;
+        if (state.lastToolCallIndex !== null && lastEntry?.id === incomingId) {
+          index = state.lastToolCallIndex;
+        } else {
+          index = state.nextFallbackToolCallIndex;
+          state.nextFallbackToolCallIndex += 1;
+        }
+      } else {
+        index = state.lastToolCallIndex ?? 0;
+      }
+      state.lastToolCallIndex = index;
+      state.nextFallbackToolCallIndex = Math.max(state.nextFallbackToolCallIndex, index + 1);
       const current = state.toolCalls.get(index) ?? { id: '', name: '', argumentsRaw: '' };
-      if (typeof rawTc.id === 'string' && rawTc.id.length > 0) {
-        current.id = rawTc.id;
+      if (incomingId) {
+        current.id = incomingId;
       }
       if (isPlainRecord(rawTc.function)) {
         if (typeof rawTc.function.name === 'string' && rawTc.function.name.length > 0) {
@@ -707,6 +886,101 @@ const parseSsePayloadChunk = (
   }
 };
 
+const createSseLineProcessor = (
+  state: SseParseState,
+  callbacks?: {
+    onTextDelta?: (chunk: string) => void;
+    onReasoningDelta?: (chunk: string) => void;
+  },
+): { push: (chunk: string) => void; finish: () => void } => {
+  let bomHandled = false;
+  let buffer = '';
+  let dataLines: string[] = [];
+
+  const flushEvent = (): void => {
+    if (dataLines.length === 0) return;
+    const payload = dataLines.join('\n').trim();
+    dataLines = [];
+    if (!payload || payload === '[DONE]') return;
+    parseSsePayloadChunk(payload, state, callbacks?.onTextDelta, callbacks?.onReasoningDelta);
+  };
+
+  const processLine = (line: string): void => {
+    if (line === '') {
+      flushEvent();
+      return;
+    }
+    const trimmed = line.trim();
+    if (trimmed.startsWith(':')) {
+      return;
+    }
+    if (/^(?:event|id|retry):/i.test(trimmed)) {
+      return;
+    }
+    if (!trimmed.startsWith('data:')) {
+      return;
+    }
+    const data = trimmed.slice(5).trim();
+    if (data === '[DONE]') {
+      flushEvent();
+      return;
+    }
+    // 兼容部分网关省略空行、直接用单换行分隔 JSON 事件的情况。
+    if (dataLines.length > 0 && data.startsWith('{')) {
+      flushEvent();
+    }
+    dataLines.push(data);
+  };
+
+  return {
+    push(chunk: string): void {
+      let text = chunk;
+      if (!bomHandled) {
+        text = text.replace(/^\uFEFF/, '');
+        bomHandled = true;
+      }
+      buffer += text.replace(/\r\n?/g, '\n');
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        processLine(line);
+      }
+    },
+    finish(): void {
+      if (buffer.length > 0) {
+        processLine(buffer);
+        buffer = '';
+      }
+      flushEvent();
+      emitFilteredTextDelta('', state, callbacks?.onTextDelta, true);
+    },
+  };
+};
+
+/**
+ * 解析完整 SSE 文本缓冲区（共享给无 ReadableStream 或误标 Content-Type 的回退响应）。
+ */
+export const parseSseTextBuffer = (
+  rawText: string,
+  codec: ToolWireNameCodec,
+  callbacks?: {
+    onTextDelta?: (chunk: string) => void;
+    onReasoningDelta?: (chunk: string) => void;
+  },
+): Omit<ProviderStepResult, 'ok' | 'error'> => {
+  const state = createInitialSseParseState();
+  const processor = createSseLineProcessor(state, callbacks);
+  processor.push(rawText);
+  processor.finish();
+  return {
+    text: state.text,
+    reasoning: state.reasoning,
+    toolCalls: finalizeAccumulatedToolCalls(state.toolCalls, codec),
+    finishReason: state.finishReason,
+    usage: state.usage,
+  };
+};
+
 /**
  * 纯 Fetch OpenAI 兼容 SSE 流式解析器（支持标准 JSON 回退、AbortSignal、点号工具名编解码与 ISS-058 token 预算）。
  */
@@ -718,50 +992,32 @@ export const decodeSseEventStream = async (
     onReasoningDelta?: (chunk: string) => void;
   },
 ): Promise<Omit<ProviderStepResult, 'ok' | 'error'>> => {
-  const state = {
-    text: '',
-    reasoning: '',
-    finishReason: 'stop',
-    usage: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0 },
-    toolCalls: new Map<number, AccumulatingToolCall>(),
-  };
-
+  const state = createInitialSseParseState();
+  const processor = createSseLineProcessor(state, callbacks);
   const reader = body.getReader();
-  const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
-  let buffer = '';
-
-  const processBufferLines = (flushRemainder: boolean): void => {
-    const normalized = buffer.replace(/\r\n/g, '\n');
-    const lines = normalized.split('\n');
-    buffer = flushRemainder ? '' : (lines.pop() ?? '');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) {
-        continue;
-      }
-      const data = trimmed.slice(5).trim();
-      if (!data || data === '[DONE]') {
-        continue;
-      }
-      parseSsePayloadChunk(data, state, callbacks?.onTextDelta, callbacks?.onReasoningDelta);
-    }
-  };
+  const nativeDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
+  const fallbackDecoder = nativeDecoder ? null : createUtf8StreamDecoder();
 
   try {
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) {
-        if (decoder) {
-          buffer += decoder.decode();
+        const tail = nativeDecoder
+          ? nativeDecoder.decode()
+          : fallbackDecoder!.decode(undefined, false);
+        if (tail) {
+          processor.push(tail);
         }
-        processBufferLines(true);
+        processor.finish();
         break;
       }
       if (chunk.value) {
-        buffer += decoder
-          ? decoder.decode(chunk.value, { stream: true })
-          : String.fromCharCode(...chunk.value);
-        processBufferLines(false);
+        const text = nativeDecoder
+          ? nativeDecoder.decode(chunk.value, { stream: true })
+          : fallbackDecoder!.decode(chunk.value, true);
+        if (text) {
+          processor.push(text);
+        }
       }
     }
   } finally {
@@ -934,7 +1190,7 @@ export const callOpenAiCompatibleStep = async (
       'Content-Type': 'application/json',
       Authorization: `Bearer ${request.apiKey.trim()}`,
     };
-    const response = await fetchFn(url, {
+    let response = await fetchFn(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
@@ -942,60 +1198,82 @@ export const callOpenAiCompatibleStep = async (
     });
 
     if (!response.ok) {
-      const errorBody = await response.text().catch(() => '');
-      return {
-        ok: false,
-        text: '',
-        reasoning: '',
-        toolCalls: [],
-        finishReason: 'error',
-        usage: emptyUsage,
-        error: classifyProviderHttpError(response.status, errorBody),
-      };
+      let errorBody = await response.text().catch(() => '');
+      const shouldRetryWithoutStreamOptions =
+        (response.status === 400 || response.status === 422)
+        && body.stream_options !== undefined
+        && /stream_options|include_usage/i.test(errorBody);
+      if (shouldRetryWithoutStreamOptions) {
+        const retryBody = { ...body };
+        delete retryBody.stream_options;
+        response = await fetchFn(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(retryBody),
+          signal: request.signal,
+        });
+        if (!response.ok) {
+          errorBody = await response.text().catch(() => '');
+        }
+      }
+      if (!response.ok) {
+        return {
+          ok: false,
+          text: '',
+          reasoning: '',
+          toolCalls: [],
+          finishReason: 'error',
+          usage: emptyUsage,
+          error: classifyProviderHttpError(response.status, errorBody),
+        };
+      }
     }
 
     const contentType = response.headers.get('content-type') ?? '';
+    const isEventStream = contentType.toLowerCase().includes('text/event-stream');
+    const canStreamRead = typeof response.body?.getReader === 'function';
     let result: Omit<ProviderStepResult, 'ok' | 'error'>;
-    if (useStream && contentType.includes('text/event-stream') && response.body) {
+    if (useStream && isEventStream && canStreamRead && response.body) {
       result = await decodeSseEventStream(response.body, codec, {
         onTextDelta: request.onTextDelta,
         onReasoningDelta: request.onReasoningDelta,
       });
     } else {
       const rawText = await response.text();
-      if (useStream && rawText.trimStart().startsWith('data:')) {
-        const state = {
-          text: '',
-          reasoning: '',
-          finishReason: 'stop',
-          usage: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0 },
-          toolCalls: new Map<number, AccumulatingToolCall>(),
-        };
-        for (const line of rawText.replace(/\r\n/g, '\n').split('\n')) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const payload = trimmed.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          parseSsePayloadChunk(payload, state, request.onTextDelta, request.onReasoningDelta);
-        }
-        result = {
-          text: state.text,
-          reasoning: state.reasoning,
-          toolCalls: finalizeAccumulatedToolCalls(state.toolCalls, codec),
-          finishReason: state.finishReason,
-          usage: state.usage,
-        };
+      const bomStripped = rawText.replace(/^\uFEFF/, '');
+      if (isEventStream || (useStream && /(?:^|\n)\s*data:/m.test(bomStripped))) {
+        result = parseSseTextBuffer(rawText, codec, {
+          onTextDelta: request.onTextDelta,
+          onReasoningDelta: request.onReasoningDelta,
+        });
       } else {
-        result = parseNonStreamingCompletionJson(rawText, codec);
+        try {
+          result = parseNonStreamingCompletionJson(bomStripped, codec);
+        } catch (parseErr) {
+          return {
+            ok: false,
+            text: '',
+            reasoning: '',
+            toolCalls: [],
+            finishReason: 'error',
+            usage: emptyUsage,
+            error: {
+              code: 'bad-response',
+              retryable: false,
+              message: `模型返回的响应格式无效：${parseErr instanceof Error ? parseErr.message : 'JSON 解析失败'}`,
+            },
+          };
+        }
         if (result.reasoning) request.onReasoningDelta?.(result.reasoning);
-        if (result.text) request.onTextDelta?.(result.text);
+        const safeDelta = stripInternalToolMarkup(result.text);
+        if (safeDelta) request.onTextDelta?.(safeDelta);
       }
     }
 
     let finalToolCalls = result.toolCalls;
     let visibleText = result.text;
     if (finalToolCalls.length === 0 && /<tool_call\b/i.test(result.text)) {
-      const salvaged = parseXmlFallbackToolCalls(result.text, codec);
+      const salvaged = parseXmlFallbackToolCalls(result.text, codec, request.stepIndex ?? 0);
       if (salvaged.length > 0) {
         finalToolCalls = salvaged;
       }

@@ -39,6 +39,7 @@ export interface SqlitePlatformAdapterHandle extends MobilePlatformAdapter {
   readonly mode: 'sqlite';
   readonly isDemoSandbox: boolean;
   readonly anchorDate: string;
+  ensureReady: () => Promise<void>;
   getInternals: () => SqlitePlatformAdapterInternals;
 }
 
@@ -209,10 +210,18 @@ const seedInitialAiV2Data = async (
   });
 };
 
+interface MediaLibraryAssetLike {
+  getUri: () => Promise<string>;
+}
+
 interface MediaLibraryModuleLike {
-  requestPermissionsAsync?: () => Promise<{ granted?: boolean }>;
-  saveToLibraryAsync?: (uri: string) => Promise<void>;
-  createAssetAsync?: (uri: string) => Promise<{ uri?: string }>;
+  requestPermissionsAsync?: (
+    writeOnly?: boolean,
+    granularPermissions?: ReadonlyArray<'photo' | 'video' | 'audio'>,
+  ) => Promise<{ granted?: boolean }>;
+  Asset?: {
+    create?: (filePath: string) => Promise<MediaLibraryAssetLike>;
+  };
 }
 
 interface SharingModuleLike {
@@ -220,71 +229,115 @@ interface SharingModuleLike {
   shareAsync?: (uri: string, options?: { dialogTitle?: string }) => Promise<void>;
 }
 
+const EXISTING_DATA_CHECK_TABLES = [
+  'tasks',
+  'habits',
+  'journals',
+  'focusLogs',
+  'user_profile_fields',
+  'memory_items',
+  'sync_peers',
+] as const;
+
 const savePosterWithNativeFallback = async (
   uri: string,
   fileName: string,
 ): Promise<MobilePosterSaveResult> => {
+  let mediaLib: MediaLibraryModuleLike;
   try {
-    const mediaLib = (await import('expo-media-library')) as unknown as MediaLibraryModuleLike;
-    if (typeof mediaLib.requestPermissionsAsync === 'function') {
-      const perm = await mediaLib.requestPermissionsAsync();
-      if (!perm?.granted) {
-        return {
-          ok: false,
-          message: '未获得系统相册写入权限，请在系统设置中允许访问相册。',
-        };
-      }
-    }
-    if (typeof mediaLib.createAssetAsync === 'function') {
-      const asset = await mediaLib.createAssetAsync(uri);
-      return {
-        ok: true,
-        assetUri: asset?.uri ?? `photos://qingzhu/${fileName}`,
-        message: `已保存高清总结长图「${fileName}」至系统相册`,
-      };
-    }
-    if (typeof mediaLib.saveToLibraryAsync === 'function') {
-      await mediaLib.saveToLibraryAsync(uri);
-      return {
-        ok: true,
-        assetUri: `photos://qingzhu/${fileName}`,
-        message: `已保存高清总结长图「${fileName}」至系统相册`,
-      };
-    }
+    mediaLib = (await import('expo-media-library')) as unknown as MediaLibraryModuleLike;
   } catch {
-    // 非原生环境（jsdom / Web / Node）回退至模拟保存结果。
+    // 非原生环境（jsdom / Web / Node）无法加载 expo-media-library，回退模拟保存结果。
+    return {
+      ok: true,
+      assetUri: `photos://qingzhu/${fileName}`,
+      message: `已保存高清总结长图「${fileName}」至系统相册`,
+    };
   }
-  return {
-    ok: true,
-    assetUri: `photos://qingzhu/${fileName}`,
-    message: `已保存高清总结长图「${fileName}」至系统相册`,
-  };
+
+  if (
+    typeof mediaLib?.requestPermissionsAsync !== 'function' ||
+    typeof mediaLib?.Asset?.create !== 'function'
+  ) {
+    return {
+      ok: false,
+      message: '当前系统不支持保存长图到相册。',
+    };
+  }
+
+  try {
+    const perm = await mediaLib.requestPermissionsAsync(true, ['photo']);
+    if (!perm?.granted) {
+      return {
+        ok: false,
+        message: '未获得系统相册写入权限，请在系统设置中允许访问相册。',
+      };
+    }
+    const asset = await mediaLib.Asset.create(uri);
+    const assetUri = await asset.getUri();
+    return {
+      ok: true,
+      assetUri: assetUri || `photos://qingzhu/${fileName}`,
+      message: `已保存高清总结长图「${fileName}」至系统相册`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error && error.message.trim()
+          ? `保存图片至系统相册失败：${error.message}`
+          : '保存图片至系统相册失败，请稍后重试。',
+    };
+  }
 };
 
 const shareFileWithNativeFallback = async (
   uri: string,
   title?: string,
 ): Promise<{ ok: boolean; message: string }> => {
+  let sharing: SharingModuleLike;
   try {
-    const sharing = (await import('expo-sharing')) as unknown as SharingModuleLike;
-    const available =
-      typeof sharing.isAvailableAsync === 'function'
-        ? await sharing.isAvailableAsync()
-        : false;
-    if (available && typeof sharing.shareAsync === 'function') {
-      await sharing.shareAsync(uri, { dialogTitle: title ?? '青竹总结长图' });
+    sharing = (await import('expo-sharing')) as unknown as SharingModuleLike;
+  } catch {
+    // 非原生环境（jsdom / Web / Node）无法加载 expo-sharing，回退模拟分享结果。
+    return {
+      ok: true,
+      message: `已调起系统分享：${title ?? '青竹总结长图'}`,
+    };
+  }
+
+  if (
+    typeof sharing?.isAvailableAsync !== 'function' ||
+    typeof sharing?.shareAsync !== 'function'
+  ) {
+    return {
+      ok: true,
+      message: `已调起系统分享：${title ?? '青竹总结长图'}`,
+    };
+  }
+
+  try {
+    const available = await sharing.isAvailableAsync();
+    if (!available) {
       return {
-        ok: true,
-        message: `已调起系统分享：${title ?? '青竹总结长图'}`,
+        ok: false,
+        message: '当前设备暂不支持系统文件分享。',
       };
     }
-  } catch {
-    // 非原生环境（jsdom / Web / Node）回退至模拟分享结果。
+    await sharing.shareAsync(uri, { dialogTitle: title ?? '青竹总结长图' });
+    return {
+      ok: true,
+      message: `已调起系统分享：${title ?? '青竹总结长图'}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error && error.message.trim()
+          ? `调起系统分享失败：${error.message}`
+          : '调起系统分享失败，请稍后重试。',
+    };
   }
-  return {
-    ok: true,
-    message: `已调起系统分享：${title ?? '青竹总结长图'}`,
-  };
 };
 
 /**
@@ -296,12 +349,13 @@ export function createSqlitePlatformAdapter(
   const anchorDate = options?.anchorDate ?? MOBILE_ANCHOR_DATE;
   const isDemoSandbox = options?.isDemoSandbox ?? true;
   const seedDemoData = options?.seedDemoData ?? true;
-  const now = options?.now ?? (() => `${anchorDate}T12:00:00.000+08:00`);
+  const now = options?.now ?? (() => new Date().toISOString());
 
   const driver = options?.driver ?? createExpoSqliteDriver(options?.dbName);
   const collections = createCollectionRepository(driver, { now });
   const aiMemory = createAiMemoryRepository(driver, { now });
-  const notesFs = options?.notesFs ?? createNotesFilesystem({ anchorDate });
+  const notesFs =
+    options?.notesFs ?? createNotesFilesystem({ anchorDate, now: options?.now });
   const secretStore = options?.secretStore ?? createMobileSecretStore();
 
   let fallbackMock: MobilePlatformAdapter | null = null;
@@ -322,12 +376,54 @@ export function createSqlitePlatformAdapter(
       entityId,
       at: now(),
     };
-    listeners.forEach((listener) => listener(event));
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener(event);
+      } catch {
+        // 隔离单个订阅者的异常，确保其余监听者正常收到通知。
+      }
+    }
   };
 
   let initPromise: Promise<void> | null = null;
+  let resetQueue: Promise<unknown> = Promise.resolve();
+
+  const runSerializedReset = async <T>(op: () => Promise<T>): Promise<T> => {
+    const prev = resetQueue;
+    let release!: () => void;
+    resetQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await op();
+    } finally {
+      release();
+    }
+  };
+
+  const hasExistingUserData = async (): Promise<boolean> => {
+    for (const table of EXISTING_DATA_CHECK_TABLES) {
+      const row = await driver.getFirstAsync<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM "${table}"`,
+      );
+      if (row && Number(row.count) > 0) {
+        return true;
+      }
+    }
+    const tree = await notesFs.listTree();
+    return tree.length > 0;
+  };
+
+  const clearPeerSyncTokens = async (): Promise<void> => {
+    const peers = await aiMemory.listSyncPeers();
+    for (const peer of peers) {
+      await secretStore.clearSyncToken(peer.deviceId);
+    }
+  };
 
   const seedDemoIntoStorage = async (): Promise<void> => {
+    await clearPeerSyncTokens();
     await collections.replaceAllFromSnapshot(createDemoSeedDBData(anchorDate));
     const notesSeed = createDemoNotesSeed();
     await notesFs.clearAllNotes();
@@ -349,9 +445,18 @@ export function createSqlitePlatformAdapter(
         return;
       }
       const sentinel = await readMetaValue(driver, SEED_SENTINEL_META_KEY);
-      if (!sentinel) {
-        await seedDemoIntoStorage();
+      if (sentinel) {
+        return;
       }
+      if (await hasExistingUserData()) {
+        await writeMetaValue(
+          driver,
+          SEED_SENTINEL_META_KEY,
+          JSON.stringify({ skippedExistingData: true, appliedAt: now() }),
+        );
+        return;
+      }
+      await seedDemoIntoStorage();
     })().catch((error) => {
       initPromise = null;
       throw error;
@@ -379,6 +484,7 @@ export function createSqlitePlatformAdapter(
     mode: 'sqlite',
     isDemoSandbox,
     anchorDate,
+    ensureReady: ensureInitialized,
 
     getInternals: () => internals,
 
@@ -434,13 +540,15 @@ export function createSqlitePlatformAdapter(
       },
 
       async resetDemoSandbox(): Promise<DBData> {
-        await ensureInitialized();
-        await seedDemoIntoStorage();
-        if (fallbackMock) {
-          await fallbackMock.db.resetDemoSandbox();
-        }
-        emitChange('all');
-        return collections.getSnapshot();
+        return runSerializedReset(async () => {
+          await ensureInitialized();
+          await seedDemoIntoStorage();
+          if (fallbackMock) {
+            await fallbackMock.db.resetDemoSandbox();
+          }
+          emitChange('all');
+          return collections.getSnapshot();
+        });
       },
 
       subscribe(listener) {
@@ -490,21 +598,58 @@ export function createSqlitePlatformAdapter(
     },
 
     ai: {
-      runTurn: (input, onStream) => getAiDelegate().runTurn(input, onStream),
-      resumePending: (input, onStream) => getAiDelegate().resumePending(input, onStream),
-      rejectPending: (runId, reason) => getAiDelegate().rejectPending(runId, reason),
-      undoAction: (undoToken, force) => getAiDelegate().undoAction(undoToken, force),
-      listPendingRuns: (sessionId) => getAiDelegate().listPendingRuns(sessionId),
-      getMemoryCenterSnapshot: (query) => getAiDelegate().getMemoryCenterSnapshot(query),
-      upsertProfileField: (req) => getAiDelegate().upsertProfileField(req),
-      setProfileFieldLock: (fieldKey, locked) =>
-        getAiDelegate().setProfileFieldLock(fieldKey, locked),
-      resolveProfileProposal: (proposalId, decision, editedValue) =>
-        getAiDelegate().resolveProfileProposal(proposalId, decision, editedValue),
-      updateMemoryItem: (id, patch) => getAiDelegate().updateMemoryItem(id, patch),
-      forgetMemoryItem: (id) => getAiDelegate().forgetMemoryItem(id),
-      correlatePatterns: (days) => getAiDelegate().correlatePatterns(days),
-      getEnergyBudget: (date) => getAiDelegate().getEnergyBudget(date),
+      runTurn: async (input, onStream) => {
+        await ensureInitialized();
+        return getAiDelegate().runTurn(input, onStream);
+      },
+      resumePending: async (input, onStream) => {
+        await ensureInitialized();
+        return getAiDelegate().resumePending(input, onStream);
+      },
+      rejectPending: async (runId, reason) => {
+        await ensureInitialized();
+        return getAiDelegate().rejectPending(runId, reason);
+      },
+      undoAction: async (undoToken, force) => {
+        await ensureInitialized();
+        return getAiDelegate().undoAction(undoToken, force);
+      },
+      listPendingRuns: async (sessionId) => {
+        await ensureInitialized();
+        return getAiDelegate().listPendingRuns(sessionId);
+      },
+      getMemoryCenterSnapshot: async (query) => {
+        await ensureInitialized();
+        return getAiDelegate().getMemoryCenterSnapshot(query);
+      },
+      upsertProfileField: async (req) => {
+        await ensureInitialized();
+        return getAiDelegate().upsertProfileField(req);
+      },
+      setProfileFieldLock: async (fieldKey, locked) => {
+        await ensureInitialized();
+        return getAiDelegate().setProfileFieldLock(fieldKey, locked);
+      },
+      resolveProfileProposal: async (proposalId, decision, editedValue) => {
+        await ensureInitialized();
+        return getAiDelegate().resolveProfileProposal(proposalId, decision, editedValue);
+      },
+      updateMemoryItem: async (id, patch) => {
+        await ensureInitialized();
+        return getAiDelegate().updateMemoryItem(id, patch);
+      },
+      forgetMemoryItem: async (id) => {
+        await ensureInitialized();
+        return getAiDelegate().forgetMemoryItem(id);
+      },
+      correlatePatterns: async (days) => {
+        await ensureInitialized();
+        return getAiDelegate().correlatePatterns(days);
+      },
+      getEnergyBudget: async (date) => {
+        await ensureInitialized();
+        return getAiDelegate().getEnergyBudget(date);
+      },
     },
 
     secrets: {
@@ -515,14 +660,30 @@ export function createSqlitePlatformAdapter(
     },
 
     sync: {
-      getStatus: () => getSyncDelegate().getStatus(),
-      pairWithQrPayload: (qrPayload, pairOptions) =>
-        getSyncDelegate().pairWithQrPayload(qrPayload, pairOptions),
-      pairWithCode: (hostUrl, pairingCode, pairOptions) =>
-        getSyncDelegate().pairWithCode(hostUrl, pairingCode, pairOptions),
-      syncNow: () => getSyncDelegate().syncNow(),
-      exportBackupZip: () => getSyncDelegate().exportBackupZip(),
-      importBackupZip: (fileUri) => getSyncDelegate().importBackupZip(fileUri),
+      getStatus: async () => {
+        await ensureInitialized();
+        return getSyncDelegate().getStatus();
+      },
+      pairWithQrPayload: async (qrPayload, pairOptions) => {
+        await ensureInitialized();
+        return getSyncDelegate().pairWithQrPayload(qrPayload, pairOptions);
+      },
+      pairWithCode: async (hostUrl, pairingCode, pairOptions) => {
+        await ensureInitialized();
+        return getSyncDelegate().pairWithCode(hostUrl, pairingCode, pairOptions);
+      },
+      syncNow: async () => {
+        await ensureInitialized();
+        return getSyncDelegate().syncNow();
+      },
+      exportBackupZip: async () => {
+        await ensureInitialized();
+        return getSyncDelegate().exportBackupZip();
+      },
+      importBackupZip: async (fileUri) => {
+        await ensureInitialized();
+        return getSyncDelegate().importBackupZip(fileUri);
+      },
     },
 
     media: {

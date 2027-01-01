@@ -1,5 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   PaperBadge,
@@ -31,6 +38,31 @@ const MEMORY_TYPE_LABELS: Readonly<Record<MemoryItemView['memoryType'], string>>
   procedural: '习惯方法',
 };
 
+const KNOWN_PROFILE_LABELS: Readonly<Record<string, string>> = {
+  chronotype_peak: '高效专注黄金时段',
+  diet_preference: '日常饮食偏好',
+  sleep_target: '目标入睡时间',
+  focus_preference: '专注节奏偏好',
+  energy_pattern: '精力起伏规律',
+  study_goal: '学习目标',
+  work_schedule: '作息与日程',
+  water_goal: '饮水目标',
+  exercise_habit: '运动习惯',
+  communication_style: '沟通风格偏好',
+  tone_preference: '回复语气偏好',
+};
+
+function resolveProfileFieldLabel(
+  fieldKey: string,
+  profileFields: readonly UserProfileFieldView[],
+): string {
+  const existing = profileFields.find((item) => item.fieldKey === fieldKey);
+  if (existing?.label) {
+    return existing.label;
+  }
+  return KNOWN_PROFILE_LABELS[fieldKey] ?? '个人偏好';
+}
+
 /**
  * 记忆中心（双层画像、待确认更新建议、长期离散记忆检索与软承诺跟进）。
  * 严守暖白纸面 / 深色暖炭规范：单层细分隔线、无箱套框、无装饰性小标签与表情符号。
@@ -40,10 +72,13 @@ export const MemoryCenterScreen: React.FC = () => {
   const adapter = usePlatformAdapter();
   const router = useRouter();
 
+  const isMountedRef = useRef(true);
+
   const [snapshot, setSnapshot] = useState<AgentMemoryCenterSnapshot | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
 
   const [proposalDrafts, setProposalDrafts] = useState<Record<string, string>>({});
@@ -55,20 +90,39 @@ export const MemoryCenterScreen: React.FC = () => {
   const [newLabel, setNewLabel] = useState('');
   const [newValue, setNewValue] = useState('');
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadSnapshot = useCallback(
     async (query: string) => {
-      const next = await adapter.ai.getMemoryCenterSnapshot(query.trim() || undefined);
-      setSnapshot(next);
-      setProposalDrafts((prev) => {
-        const merged: Record<string, string> = { ...prev };
-        for (const proposal of next.pendingProposals) {
-          if (merged[proposal.id] === undefined) {
-            merged[proposal.id] = proposal.proposedValue;
-          }
+      try {
+        const next = await adapter.ai.getMemoryCenterSnapshot(query.trim() || undefined);
+        if (!isMountedRef.current) {
+          return;
         }
-        return merged;
-      });
-      setLoading(false);
+        setSnapshot(next);
+        setProposalDrafts((prev) => {
+          const merged: Record<string, string> = { ...prev };
+          for (const proposal of next.pendingProposals) {
+            if (merged[proposal.id] === undefined) {
+              merged[proposal.id] = proposal.proposedValue;
+            }
+          }
+          return merged;
+        });
+      } catch {
+        if (isMountedRef.current) {
+          setFeedback({ tone: 'warn', text: '读取记忆中心失败，请稍后重试' });
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setLoading(false);
+        }
+      }
     },
     [adapter],
   );
@@ -88,6 +142,9 @@ export const MemoryCenterScreen: React.FC = () => {
     decision: 'accepted' | 'rejected',
     useEditedValue: boolean,
   ) => {
+    if (busyAction) {
+      return;
+    }
     const editedValue = useEditedValue
       ? (proposalDrafts[proposal.id] ?? proposal.proposedValue).trim()
       : undefined;
@@ -95,78 +152,150 @@ export const MemoryCenterScreen: React.FC = () => {
       setFeedback({ tone: 'warn', text: '请先填写修改后的画像内容再采纳' });
       return;
     }
-    const res = await adapter.ai.resolveProfileProposal(proposal.id, decision, editedValue);
-    if (!res.ok) {
-      setFeedback({ tone: 'warn', text: '未能更新该条建议，请刷新后重试' });
-      return;
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.resolveProfileProposal(proposal.id, decision, editedValue);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setFeedback({ tone: 'warn', text: '未能更新该条建议，请刷新后重试' });
+        return;
+      }
+      setFeedback({
+        tone: 'info',
+        text: decision === 'accepted' ? '已更新至个人画像' : '已忽略该条画像建议',
+      });
+      await loadSnapshot(appliedQuery);
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '处理画像建议失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
-    setFeedback({
-      tone: 'info',
-      text: decision === 'accepted' ? '已更新至个人画像' : '已忽略该条画像建议',
-    });
-    await loadSnapshot(appliedQuery);
   };
 
   const handleToggleFieldLock = async (field: UserProfileFieldView) => {
+    if (busyAction) {
+      return;
+    }
     const nextLocked = field.authority !== 'user_locked';
-    const res = await adapter.ai.setProfileFieldLock(field.fieldKey, nextLocked);
-    if (res.ok) {
-      setFeedback({
-        tone: 'info',
-        text: nextLocked ? `已锁定「${field.label}」` : `已解除锁定「${field.label}」`,
-      });
-      await loadSnapshot(appliedQuery);
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.setProfileFieldLock(field.fieldKey, nextLocked);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.ok) {
+        setFeedback({
+          tone: 'info',
+          text: nextLocked ? `已锁定「${field.label}」` : `已解除锁定「${field.label}」`,
+        });
+        await loadSnapshot(appliedQuery);
+      } else {
+        setFeedback({ tone: 'warn', text: '未能切换锁定状态，请稍后重试' });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '更新锁定状态失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
   const handleStartEditField = (field: UserProfileFieldView) => {
+    setShowAddForm(false);
     setEditingFieldKey(field.fieldKey);
     setEditingFieldValue(field.valueText);
   };
 
   const handleSaveFieldEdit = async (field: UserProfileFieldView) => {
+    if (busyAction) {
+      return;
+    }
     const trimmed = editingFieldValue.trim();
     if (!trimmed) {
       setFeedback({ tone: 'warn', text: '画像内容不能为空' });
       return;
     }
-    const res = await adapter.ai.upsertProfileField({
-      fieldKey: field.fieldKey,
-      category: field.category,
-      label: field.label,
-      valueText: trimmed,
-      privacyLevel: field.privacyLevel,
-      lock: field.authority === 'user_locked',
-    });
-    if (res.ok) {
-      setEditingFieldKey(null);
-      setEditingFieldValue('');
-      setFeedback({ tone: 'info', text: `已保存「${field.label}」` });
-      await loadSnapshot(appliedQuery);
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.upsertProfileField({
+        fieldKey: field.fieldKey,
+        category: field.category,
+        label: field.label,
+        valueText: trimmed,
+        privacyLevel: field.privacyLevel,
+        lock: field.authority === 'user_locked',
+      });
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.ok) {
+        setEditingFieldKey(null);
+        setEditingFieldValue('');
+        setFeedback({ tone: 'info', text: `已保存「${field.label}」` });
+        await loadSnapshot(appliedQuery);
+      } else {
+        setFeedback({ tone: 'warn', text: '保存画像内容失败，请稍后重试' });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '保存画像内容失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
   const handleAddProfileField = async () => {
+    if (busyAction) {
+      return;
+    }
     const label = newLabel.trim();
     const valueText = newValue.trim();
     if (!label || !valueText) {
       setFeedback({ tone: 'warn', text: '请填写画像名称和内容' });
       return;
     }
-    const fieldKey = `custom_${label.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '_')}_${(snapshot?.profileFields.length ?? 0) + 1}`;
-    const res = await adapter.ai.upsertProfileField({
-      fieldKey,
-      category: newCategory.trim() || '生活偏好',
-      label,
-      valueText,
-      lock: false,
-    });
-    if (res.ok) {
-      setNewLabel('');
-      setNewValue('');
-      setShowAddForm(false);
-      setFeedback({ tone: 'info', text: `已新增画像「${label}」` });
-      await loadSnapshot(appliedQuery);
+    const fieldKey = `custom_${label.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '_')}_${Date.now().toString(36)}`;
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.upsertProfileField({
+        fieldKey,
+        category: newCategory.trim() || '生活偏好',
+        label,
+        valueText,
+        lock: false,
+      });
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.ok) {
+        setNewLabel('');
+        setNewValue('');
+        setShowAddForm(false);
+        setFeedback({ tone: 'info', text: `已新增画像「${label}」` });
+        await loadSnapshot(appliedQuery);
+      } else {
+        setFeedback({ tone: 'warn', text: '新增画像失败，请稍后重试' });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '新增画像失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
@@ -180,29 +309,86 @@ export const MemoryCenterScreen: React.FC = () => {
   };
 
   const handleTogglePin = async (item: MemoryItemView) => {
-    const res = await adapter.ai.updateMemoryItem(item.id, { pinned: !item.pinned });
-    if (res.ok) {
-      await loadSnapshot(appliedQuery);
+    if (busyAction) {
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.updateMemoryItem(item.id, { pinned: !item.pinned });
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.ok) {
+        await loadSnapshot(appliedQuery);
+      } else {
+        setFeedback({ tone: 'warn', text: '更新置顶状态失败，请稍后重试' });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '更新置顶状态失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
   const handleToggleArchive = async (item: MemoryItemView) => {
+    if (busyAction) {
+      return;
+    }
     const nextStatus = item.status === 'archived' ? 'active' : 'archived';
-    const res = await adapter.ai.updateMemoryItem(item.id, { status: nextStatus });
-    if (res.ok) {
-      setFeedback({
-        tone: 'info',
-        text: nextStatus === 'archived' ? '已归档该条记忆' : '已恢复该条记忆',
-      });
-      await loadSnapshot(appliedQuery);
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.updateMemoryItem(item.id, { status: nextStatus });
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.ok) {
+        setFeedback({
+          tone: 'info',
+          text: nextStatus === 'archived' ? '已归档该条记忆' : '已恢复该条记忆',
+        });
+        await loadSnapshot(appliedQuery);
+      } else {
+        setFeedback({ tone: 'warn', text: '更新归档状态失败，请稍后重试' });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '更新归档状态失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
   const handleForgetMemory = async (item: MemoryItemView) => {
-    const res = await adapter.ai.forgetMemoryItem(item.id);
-    if (res.ok) {
-      setFeedback({ tone: 'info', text: `已遗忘「${item.title}」` });
-      await loadSnapshot(appliedQuery);
+    if (busyAction) {
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const res = await adapter.ai.forgetMemoryItem(item.id);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.ok) {
+        setFeedback({ tone: 'info', text: `已遗忘「${item.title}」` });
+        await loadSnapshot(appliedQuery);
+      } else {
+        setFeedback({ tone: 'warn', text: '遗忘该条记忆失败，请稍后重试' });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ tone: 'warn', text: '遗忘该条记忆失败，请稍后重试' });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
@@ -211,176 +397,288 @@ export const MemoryCenterScreen: React.FC = () => {
   const softCommitments = snapshot?.softCommitments ?? [];
   const memories = snapshot?.memories ?? [];
 
+  const hasFormPrimary = showAddForm || editingFieldKey !== null;
+
   return (
     <PaperSurface testID="track-a-memory-center-screen">
-      <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.headerRow}>
-          <Text style={[styles.pageTitle, { color: tokens.text }]}>记忆中心</Text>
-          <PaperButton
-            label="返回"
-            icon="arrow-left"
-            variant="outline"
-            onPress={() => router.back()}
-            testID="memory-back-btn"
-          />
-        </View>
-
-        {feedback ? (
-          <View
-            testID="memory-feedback-banner"
-            style={[
-              styles.feedbackBanner,
-              {
-                backgroundColor: feedback.tone === 'warn' ? tokens.warnSoft : tokens.surfaceSubtle,
-                borderColor: feedback.tone === 'warn' ? tokens.warn : tokens.line,
-                borderRadius: tokens.radiusMd,
-              },
-            ]}
-          >
-            <PaperIcon
-              name={feedback.tone === 'warn' ? 'warning' : 'info'}
-              size={16}
-              color={feedback.tone === 'warn' ? tokens.warnStrong : tokens.textSecondary}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.headerRow}>
+            <PaperButton
+              label="返回"
+              icon="arrow-left"
+              variant="outline"
+              onPress={() => router.back()}
+              testID="memory-back-btn"
             />
-            <Text
+            <Text style={[styles.pageTitle, { color: tokens.text }]}>记忆中心</Text>
+          </View>
+
+          {feedback ? (
+            <View
+              testID="memory-feedback-banner"
               style={[
-                styles.feedbackText,
-                { color: feedback.tone === 'warn' ? tokens.warnStrong : tokens.text },
+                styles.feedbackBanner,
+                {
+                  backgroundColor: feedback.tone === 'warn' ? tokens.warnSoft : tokens.surfaceSubtle,
+                  borderColor: feedback.tone === 'warn' ? tokens.warn : tokens.line,
+                  borderRadius: tokens.radiusMd,
+                },
               ]}
             >
-              {feedback.text}
-            </Text>
-          </View>
-        ) : null}
-
-        {pendingProposals.length > 0 ? (
-          <PaperCard testID="memory-proposals-section">
-            <View style={styles.sectionHeader}>
-              <Text style={[styles.sectionTitle, { color: tokens.text }]}>待确认画像更新</Text>
-              <PaperBadge label={`${pendingProposals.length} 条`} tone="warn" />
-            </View>
-            {pendingProposals.map((proposal, index) => (
-              <View
-                key={proposal.id}
-                testID={`memory-proposal-${proposal.id}`}
+              <PaperIcon
+                name={feedback.tone === 'warn' ? 'warning' : 'info'}
+                size={16}
+                color={feedback.tone === 'warn' ? tokens.warnStrong : tokens.textSecondary}
+              />
+              <Text
                 style={[
-                  styles.itemBlock,
-                  index > 0
-                    ? { borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 14 }
-                    : null,
+                  styles.feedbackText,
+                  { color: feedback.tone === 'warn' ? tokens.warnStrong : tokens.text },
                 ]}
               >
-                <Text style={[styles.itemTitle, { color: tokens.text }]}>{proposal.fieldKey}</Text>
-                <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
-                  {proposal.rationale}
-                </Text>
-                {proposal.currentValue ? (
-                  <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
-                    当前：{proposal.currentValue}
-                  </Text>
-                ) : null}
-                <PaperFieldInput
-                  label="建议内容"
-                  value={proposalDrafts[proposal.id] ?? proposal.proposedValue}
-                  onChangeText={(text) =>
-                    setProposalDrafts((prev) => ({ ...prev, [proposal.id]: text }))
-                  }
-                  multiline
-                  testID={`proposal-edit-${proposal.id}`}
-                />
-                <View style={styles.actionRow}>
-                  <PaperButton
-                    label="采纳"
-                    icon="check"
-                    variant="primary"
-                    onPress={() => void handleResolveProposal(proposal, 'accepted', false)}
-                    testID={`proposal-accept-${proposal.id}`}
-                  />
-                  <PaperButton
-                    label="按修改采纳"
-                    icon="edit"
-                    variant="outline"
-                    onPress={() => void handleResolveProposal(proposal, 'accepted', true)}
-                    testID={`proposal-edit-accept-${proposal.id}`}
-                  />
-                  <PaperButton
-                    label="忽略"
-                    icon="close"
-                    variant="outline"
-                    onPress={() => void handleResolveProposal(proposal, 'rejected', false)}
-                    testID={`proposal-reject-${proposal.id}`}
-                  />
-                </View>
-              </View>
-            ))}
-          </PaperCard>
-        ) : null}
-
-        <PaperCard testID="memory-profile-section">
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: tokens.text }]}>个人画像</Text>
-            <PaperButton
-              label={showAddForm ? '收起' : '新增画像'}
-              icon={showAddForm ? 'close' : 'plus'}
-              variant="outline"
-              onPress={() => setShowAddForm((prev) => !prev)}
-              testID="memory-toggle-add-profile-btn"
-            />
-          </View>
-
-          {showAddForm ? (
-            <View
-              style={[
-                styles.addForm,
-                { borderBottomWidth: 1, borderBottomColor: tokens.line, paddingBottom: 14 },
-              ]}
-            >
-              <PaperFieldInput
-                label="分类"
-                value={newCategory}
-                onChangeText={setNewCategory}
-                placeholder="例如 作息与精力"
-                testID="profile-new-category-input"
-              />
-              <PaperFieldInput
-                label="名称"
-                value={newLabel}
-                onChangeText={setNewLabel}
-                placeholder="例如 晚间阅读习惯"
-                testID="profile-new-label-input"
-              />
-              <PaperFieldInput
-                label="内容"
-                value={newValue}
-                onChangeText={setNewValue}
-                placeholder="描述希望助手记住的偏好"
-                multiline
-                testID="profile-new-value-input"
-              />
-              <View style={styles.actionRow}>
-                <PaperButton
-                  label="保存画像"
-                  icon="check"
-                  variant="primary"
-                  onPress={() => void handleAddProfileField()}
-                  testID="profile-new-save-btn"
-                />
-              </View>
+                {feedback.text}
+              </Text>
             </View>
           ) : null}
 
-          {profileFields.length === 0 ? (
-            <Text style={[styles.emptyText, { color: tokens.textTertiary }]}>
-              {loading ? '正在加载画像' : '暂无个人画像条目'}
-            </Text>
-          ) : (
-            profileFields.map((field, index) => {
-              const isLocked = field.authority === 'user_locked';
-              const isEditing = editingFieldKey === field.fieldKey;
-              return (
+          {pendingProposals.length > 0 ? (
+            <PaperCard testID="memory-proposals-section" style={styles.sectionCard}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: tokens.text }]}>待确认画像更新</Text>
+                <PaperBadge label={`${pendingProposals.length} 条`} tone="warn" />
+              </View>
+              {pendingProposals.map((proposal, index) => (
                 <View
-                  key={field.fieldKey}
-                  testID={`profile-field-${field.fieldKey}`}
+                  key={proposal.id}
+                  testID={`memory-proposal-${proposal.id}`}
+                  style={[
+                    styles.itemBlock,
+                    index > 0
+                      ? { borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 14 }
+                      : null,
+                  ]}
+                >
+                  <Text style={[styles.itemTitle, { color: tokens.text }]}>
+                    {resolveProfileFieldLabel(proposal.fieldKey, profileFields)}
+                  </Text>
+                  <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
+                    {proposal.rationale}
+                  </Text>
+                  {proposal.currentValue ? (
+                    <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
+                      当前：{proposal.currentValue}
+                    </Text>
+                  ) : null}
+                  <PaperFieldInput
+                    label="建议内容"
+                    value={proposalDrafts[proposal.id] ?? proposal.proposedValue}
+                    onChangeText={(text) =>
+                      setProposalDrafts((prev) => ({ ...prev, [proposal.id]: text }))
+                    }
+                    multiline
+                    editable={!busyAction}
+                    testID={`proposal-edit-${proposal.id}`}
+                  />
+                  <View style={styles.actionRow}>
+                    <PaperButton
+                      label="采纳"
+                      icon="check"
+                      variant={!hasFormPrimary && index === 0 ? 'primary' : 'secondary'}
+                      disabled={busyAction}
+                      onPress={() => void handleResolveProposal(proposal, 'accepted', false)}
+                      testID={`proposal-accept-${proposal.id}`}
+                    />
+                    <PaperButton
+                      label="按修改采纳"
+                      icon="edit"
+                      variant="outline"
+                      disabled={busyAction}
+                      onPress={() => void handleResolveProposal(proposal, 'accepted', true)}
+                      testID={`proposal-edit-accept-${proposal.id}`}
+                    />
+                    <PaperButton
+                      label="忽略"
+                      icon="close"
+                      variant="outline"
+                      disabled={busyAction}
+                      onPress={() => void handleResolveProposal(proposal, 'rejected', false)}
+                      testID={`proposal-reject-${proposal.id}`}
+                    />
+                  </View>
+                </View>
+              ))}
+            </PaperCard>
+          ) : null}
+
+          <PaperCard testID="memory-profile-section" style={styles.sectionCard}>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionTitle, { color: tokens.text }]}>个人画像</Text>
+              <PaperButton
+                label={showAddForm ? '收起' : '新增画像'}
+                icon={showAddForm ? 'close' : 'plus'}
+                variant="outline"
+                disabled={busyAction}
+                onPress={() => {
+                  setEditingFieldKey(null);
+                  setShowAddForm((prev) => !prev);
+                }}
+                testID="memory-toggle-add-profile-btn"
+              />
+            </View>
+
+            {showAddForm ? (
+              <View
+                style={[
+                  styles.addForm,
+                  { borderBottomWidth: 1, borderBottomColor: tokens.line, paddingBottom: 14 },
+                ]}
+              >
+                <PaperFieldInput
+                  label="分类"
+                  value={newCategory}
+                  onChangeText={setNewCategory}
+                  placeholder="例如 作息与精力"
+                  editable={!busyAction}
+                  testID="profile-new-category-input"
+                />
+                <PaperFieldInput
+                  label="名称"
+                  value={newLabel}
+                  onChangeText={setNewLabel}
+                  placeholder="例如 晚间阅读习惯"
+                  editable={!busyAction}
+                  testID="profile-new-label-input"
+                />
+                <PaperFieldInput
+                  label="内容"
+                  value={newValue}
+                  onChangeText={setNewValue}
+                  placeholder="描述希望助手记住的偏好"
+                  multiline
+                  editable={!busyAction}
+                  testID="profile-new-value-input"
+                />
+                <View style={styles.actionRow}>
+                  <PaperButton
+                    label="保存画像"
+                    icon="check"
+                    variant="primary"
+                    disabled={busyAction}
+                    onPress={() => void handleAddProfileField()}
+                    testID="profile-new-save-btn"
+                  />
+                </View>
+              </View>
+            ) : null}
+
+            {profileFields.length === 0 ? (
+              <Text style={[styles.emptyText, { color: tokens.textTertiary }]}>
+                {loading ? '正在加载画像' : '暂无个人画像条目'}
+              </Text>
+            ) : (
+              profileFields.map((field, index) => {
+                const isLocked = field.authority === 'user_locked';
+                const isEditing = editingFieldKey === field.fieldKey;
+                return (
+                  <View
+                    key={field.fieldKey}
+                    testID={`profile-field-${field.fieldKey}`}
+                    style={[
+                      styles.itemBlock,
+                      index > 0
+                        ? { borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 14 }
+                        : null,
+                    ]}
+                  >
+                    <View style={styles.itemTitleRow}>
+                      <Text style={[styles.itemTitle, { color: tokens.text }]}>{field.label}</Text>
+                      {isLocked ? (
+                        <PaperBadge
+                          label="已锁定"
+                          tone="accent"
+                          testID={`profile-locked-badge-${field.fieldKey}`}
+                        />
+                      ) : null}
+                    </View>
+                    <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
+                      {field.category} · 依据 {field.evidenceCount} 条
+                    </Text>
+
+                    {isEditing ? (
+                      <>
+                        <PaperFieldInput
+                          label="画像内容"
+                          value={editingFieldValue}
+                          onChangeText={setEditingFieldValue}
+                          multiline
+                          editable={!busyAction}
+                          testID={`profile-edit-input-${field.fieldKey}`}
+                        />
+                        <View style={styles.actionRow}>
+                          <PaperButton
+                            label="保存"
+                            icon="check"
+                            variant={showAddForm ? 'secondary' : 'primary'}
+                            disabled={busyAction}
+                            onPress={() => void handleSaveFieldEdit(field)}
+                            testID={`profile-save-${field.fieldKey}`}
+                          />
+                          <PaperButton
+                            label="取消"
+                            icon="close"
+                            variant="outline"
+                            disabled={busyAction}
+                            onPress={() => {
+                              setEditingFieldKey(null);
+                              setEditingFieldValue('');
+                            }}
+                          />
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
+                          {field.valueText}
+                        </Text>
+                        <View style={styles.actionRow}>
+                          <PaperButton
+                            label={isLocked ? '解除锁定' : '锁定'}
+                            icon={isLocked ? 'unlock' : 'lock'}
+                            variant={isLocked ? 'secondary' : 'outline'}
+                            disabled={busyAction}
+                            onPress={() => void handleToggleFieldLock(field)}
+                            testID={`profile-lock-${field.fieldKey}`}
+                          />
+                          <PaperButton
+                            label="编辑"
+                            icon="edit"
+                            variant="outline"
+                            disabled={busyAction}
+                            onPress={() => handleStartEditField(field)}
+                            testID={`profile-edit-${field.fieldKey}`}
+                          />
+                        </View>
+                      </>
+                    )}
+                  </View>
+                );
+              })
+            )}
+          </PaperCard>
+
+          {softCommitments.length > 0 ? (
+            <PaperCard testID="memory-commitments-section" style={styles.sectionCard}>
+              <Text style={[styles.sectionTitle, { color: tokens.text }]}>软承诺跟进</Text>
+              {softCommitments.map((commitment, index) => (
+                <View
+                  key={commitment.memoryId}
                   style={[
                     styles.itemBlock,
                     index > 0
@@ -389,204 +687,126 @@ export const MemoryCenterScreen: React.FC = () => {
                   ]}
                 >
                   <View style={styles.itemTitleRow}>
-                    <Text style={[styles.itemTitle, { color: tokens.text }]}>{field.label}</Text>
-                    {isLocked ? (
-                      <PaperBadge
-                        label="已锁定"
-                        tone="accent"
-                        testID={`profile-locked-badge-${field.fieldKey}`}
-                      />
-                    ) : null}
+                    <Text style={[styles.itemTitle, { color: tokens.text }]}>
+                      {commitment.title}
+                    </Text>
+                    <Text style={[styles.itemMeta, { color: tokens.accentStrong }]}>
+                      {FOLLOW_UP_LABELS[commitment.statusLabel] ?? '跟进中'}
+                    </Text>
                   </View>
+                  <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
+                    {commitment.content}
+                  </Text>
                   <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
-                    {field.category} · 依据 {field.evidenceCount} 条
-                  </Text>
-
-                  {isEditing ? (
-                    <>
-                      <PaperFieldInput
-                        label="画像内容"
-                        value={editingFieldValue}
-                        onChangeText={setEditingFieldValue}
-                        multiline
-                        testID={`profile-edit-input-${field.fieldKey}`}
-                      />
-                      <View style={styles.actionRow}>
-                        <PaperButton
-                          label="保存"
-                          icon="check"
-                          variant="primary"
-                          onPress={() => void handleSaveFieldEdit(field)}
-                          testID={`profile-save-${field.fieldKey}`}
-                        />
-                        <PaperButton
-                          label="取消"
-                          icon="close"
-                          variant="outline"
-                          onPress={() => {
-                            setEditingFieldKey(null);
-                            setEditingFieldValue('');
-                          }}
-                        />
-                      </View>
-                    </>
-                  ) : (
-                    <>
-                      <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
-                        {field.valueText}
-                      </Text>
-                      <View style={styles.actionRow}>
-                        <PaperButton
-                          label={isLocked ? '解除锁定' : '锁定'}
-                          icon={isLocked ? 'unlock' : 'lock'}
-                          variant={isLocked ? 'secondary' : 'outline'}
-                          onPress={() => void handleToggleFieldLock(field)}
-                          testID={`profile-lock-${field.fieldKey}`}
-                        />
-                        <PaperButton
-                          label="编辑"
-                          icon="edit"
-                          variant="outline"
-                          onPress={() => handleStartEditField(field)}
-                          testID={`profile-edit-${field.fieldKey}`}
-                        />
-                      </View>
-                    </>
-                  )}
-                </View>
-              );
-            })
-          )}
-        </PaperCard>
-
-        {softCommitments.length > 0 ? (
-          <PaperCard testID="memory-commitments-section">
-            <Text style={[styles.sectionTitle, { color: tokens.text }]}>软承诺跟进</Text>
-            {softCommitments.map((commitment, index) => (
-              <View
-                key={commitment.memoryId}
-                style={[
-                  styles.itemBlock,
-                  index > 0
-                    ? { borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 14 }
-                    : null,
-                ]}
-              >
-                <View style={styles.itemTitleRow}>
-                  <Text style={[styles.itemTitle, { color: tokens.text }]}>
-                    {commitment.title}
-                  </Text>
-                  <Text style={[styles.itemMeta, { color: tokens.accentStrong }]}>
-                    {FOLLOW_UP_LABELS[commitment.statusLabel] ?? '跟进中'}
+                    {commitment.followUpHint}
+                    {commitment.dueDate ? ` · 截止 ${commitment.dueDate}` : ''}
                   </Text>
                 </View>
-                <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
-                  {commitment.content}
-                </Text>
-                <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
-                  {commitment.followUpHint}
-                  {commitment.dueDate ? ` · 截止 ${commitment.dueDate}` : ''}
-                </Text>
-              </View>
-            ))}
-          </PaperCard>
-        ) : null}
+              ))}
+            </PaperCard>
+          ) : null}
 
-        <PaperCard testID="memory-items-section">
-          <Text style={[styles.sectionTitle, { color: tokens.text }]}>长期记忆</Text>
-          <View style={styles.searchRow}>
-            <PaperFieldInput
-              label="检索记忆"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="输入标题、正文或标签"
-              testID="memory-search-input"
-              style={styles.searchInput}
-            />
-            <View style={styles.searchButtons}>
-              <PaperButton
-                label="搜索"
-                icon="search"
-                variant="outline"
-                onPress={handleSearch}
-                testID="memory-search-btn"
+          <PaperCard testID="memory-items-section" style={styles.sectionCard}>
+            <Text style={[styles.sectionTitle, { color: tokens.text }]}>长期记忆</Text>
+            <View style={styles.searchRow}>
+              <PaperFieldInput
+                label="检索记忆"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="输入标题、正文或标签"
+                testID="memory-search-input"
               />
-              {appliedQuery ? (
+              <View style={styles.searchButtons}>
                 <PaperButton
-                  label="清除"
-                  icon="close"
-                  variant="secondary"
-                  onPress={handleClearSearch}
-                  testID="memory-search-clear-btn"
+                  label="搜索"
+                  icon="search"
+                  variant="outline"
+                  onPress={handleSearch}
+                  testID="memory-search-btn"
                 />
-              ) : null}
+                {appliedQuery ? (
+                  <PaperButton
+                    label="清除"
+                    icon="close"
+                    variant="secondary"
+                    onPress={handleClearSearch}
+                    testID="memory-search-clear-btn"
+                  />
+                ) : null}
+              </View>
             </View>
-          </View>
 
-          {memories.length === 0 ? (
-            <Text style={[styles.emptyText, { color: tokens.textTertiary }]}>
-              {loading ? '正在加载记忆' : appliedQuery ? '未找到匹配的记忆' : '暂无长期记忆'}
-            </Text>
-          ) : (
-            memories.map((item, index) => (
-              <View
-                key={item.id}
-                testID={`memory-item-${item.id}`}
-                style={[
-                  styles.itemBlock,
-                  index > 0
-                    ? { borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 14 }
-                    : null,
-                ]}
-              >
-                <View style={styles.itemTitleRow}>
-                  <Text style={[styles.itemTitle, { color: tokens.text }]}>{item.title}</Text>
-                  <View style={styles.inlineBadges}>
-                    {item.pinned ? <PaperBadge label="已置顶" tone="accent" /> : null}
-                    {item.status === 'archived' ? <PaperBadge label="已归档" tone="neutral" /> : null}
+            {memories.length === 0 ? (
+              <Text style={[styles.emptyText, { color: tokens.textTertiary }]}>
+                {loading ? '正在加载记忆' : appliedQuery ? '未找到匹配的记忆' : '暂无长期记忆'}
+              </Text>
+            ) : (
+              memories.map((item, index) => (
+                <View
+                  key={item.id}
+                  testID={`memory-item-${item.id}`}
+                  style={[
+                    styles.itemBlock,
+                    index > 0
+                      ? { borderTopWidth: 1, borderTopColor: tokens.line, paddingTop: 14 }
+                      : null,
+                  ]}
+                >
+                  <View style={styles.itemTitleRow}>
+                    <Text style={[styles.itemTitle, { color: tokens.text }]}>{item.title}</Text>
+                    <View style={styles.inlineBadges}>
+                      {item.pinned ? <PaperBadge label="已置顶" tone="accent" /> : null}
+                      {item.status === 'archived' ? <PaperBadge label="已归档" tone="neutral" /> : null}
+                    </View>
+                  </View>
+                  <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
+                    {item.content}
+                  </Text>
+                  <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
+                    {MEMORY_TYPE_LABELS[item.memoryType]} · {item.validFrom}
+                    {item.validTo ? ` 至 ${item.validTo}` : ''}
+                    {item.tags.length > 0 ? ` · ${item.tags.join(' · ')}` : ''}
+                  </Text>
+                  <View style={styles.actionRow}>
+                    <PaperButton
+                      label={item.pinned ? '取消置顶' : '置顶'}
+                      icon="star"
+                      variant={item.pinned ? 'secondary' : 'outline'}
+                      disabled={busyAction}
+                      onPress={() => void handleTogglePin(item)}
+                      testID={`memory-pin-${item.id}`}
+                    />
+                    <PaperButton
+                      label={item.status === 'archived' ? '恢复' : '归档'}
+                      icon="history"
+                      variant="outline"
+                      disabled={busyAction}
+                      onPress={() => void handleToggleArchive(item)}
+                      testID={`memory-archive-${item.id}`}
+                    />
+                    <PaperButton
+                      label="遗忘"
+                      icon="trash"
+                      variant="danger"
+                      disabled={busyAction}
+                      onPress={() => void handleForgetMemory(item)}
+                      testID={`memory-forget-${item.id}`}
+                    />
                   </View>
                 </View>
-                <Text style={[styles.itemBody, { color: tokens.textSecondary }]}>
-                  {item.content}
-                </Text>
-                <Text style={[styles.itemMeta, { color: tokens.textTertiary }]}>
-                  {MEMORY_TYPE_LABELS[item.memoryType]} · {item.validFrom}
-                  {item.validTo ? ` 至 ${item.validTo}` : ''}
-                  {item.tags.length > 0 ? ` · ${item.tags.join(' · ')}` : ''}
-                </Text>
-                <View style={styles.actionRow}>
-                  <PaperButton
-                    label={item.pinned ? '取消置顶' : '置顶'}
-                    icon="star"
-                    variant={item.pinned ? 'secondary' : 'outline'}
-                    onPress={() => void handleTogglePin(item)}
-                    testID={`memory-pin-${item.id}`}
-                  />
-                  <PaperButton
-                    label={item.status === 'archived' ? '恢复' : '归档'}
-                    icon="history"
-                    variant="outline"
-                    onPress={() => void handleToggleArchive(item)}
-                    testID={`memory-archive-${item.id}`}
-                  />
-                  <PaperButton
-                    label="遗忘"
-                    icon="trash"
-                    variant="danger"
-                    onPress={() => void handleForgetMemory(item)}
-                    testID={`memory-forget-${item.id}`}
-                  />
-                </View>
-              </View>
-            ))
-          )}
-        </PaperCard>
-      </ScrollView>
+              ))
+            )}
+          </PaperCard>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </PaperSurface>
   );
 };
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   container: {
     padding: 16,
     gap: 20,
@@ -595,12 +815,12 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 12,
   },
   pageTitle: {
     fontSize: 22,
     fontWeight: '700',
+    flex: 1,
   },
   feedbackBanner: {
     borderWidth: 1,
@@ -615,25 +835,27 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     flex: 1,
   },
+  sectionCard: {
+    gap: 10,
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    marginBottom: 8,
+    marginBottom: 2,
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '600',
-    marginBottom: 4,
   },
   addForm: {
     gap: 10,
-    marginBottom: 14,
+    marginBottom: 4,
   },
   itemBlock: {
     gap: 8,
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
   itemTitleRow: {
     flexDirection: 'row',
@@ -659,6 +881,7 @@ const styles = StyleSheet.create({
   itemMeta: {
     fontSize: 12,
     lineHeight: 18,
+    fontVariant: ['tabular-nums'],
   },
   actionRow: {
     flexDirection: 'row',
@@ -668,11 +891,7 @@ const styles = StyleSheet.create({
   },
   searchRow: {
     gap: 8,
-    marginTop: 6,
-    marginBottom: 12,
-  },
-  searchInput: {
-    flex: 1,
+    marginBottom: 4,
   },
   searchButtons: {
     flexDirection: 'row',

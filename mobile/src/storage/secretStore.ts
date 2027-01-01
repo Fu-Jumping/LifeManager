@@ -101,8 +101,11 @@ function maskApiKey(rawKey: string | null): string | null {
   if (!rawKey) {
     return null;
   }
-  if (rawKey.length <= 8) {
+  if (rawKey.length <= 10) {
     return '****';
+  }
+  if (rawKey.length <= 12) {
+    return `${rawKey.slice(0, 2)}****${rawKey.slice(-2)}`;
   }
   return `${rawKey.slice(0, 4)}****${rawKey.slice(-4)}`;
 }
@@ -119,6 +122,21 @@ export function createMobileSecretStore(
     ? Promise.resolve(options.backend)
     : null;
   let cachedVersion: number | null = null;
+  let mutationQueue: Promise<unknown> = Promise.resolve();
+
+  const withMutationLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const prev = mutationQueue;
+    let release!: () => void;
+    mutationQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
 
   const getBackend = async (): Promise<SecretStorageBackend> => {
     if (!backendPromise) {
@@ -129,27 +147,30 @@ export function createMobileSecretStore(
     return backendPromise;
   };
 
-  const readVersion = async (backend: SecretStorageBackend): Promise<number> => {
+  const readVersionState = async (
+    backend: SecretStorageBackend,
+  ): Promise<{ version: number; readFailed: boolean }> => {
     if (cachedVersion !== null) {
-      return cachedVersion;
+      return { version: cachedVersion, readFailed: false };
     }
     try {
       const raw = await backend.getItem(SECRET_VERSION_STORAGE_KEY);
       const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
       cachedVersion = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+      return { version: cachedVersion, readFailed: false };
     } catch {
-      cachedVersion = 1;
+      return { version: 1, readFailed: true };
     }
-    return cachedVersion;
   };
 
   const bumpVersion = async (backend: SecretStorageBackend): Promise<number> => {
-    const nextVersion = (await readVersion(backend)) + 1;
+    const { version } = await readVersionState(backend);
+    const nextVersion = version + 1;
     cachedVersion = nextVersion;
     try {
       await backend.setItem(SECRET_VERSION_STORAGE_KEY, String(nextVersion));
     } catch {
-      // 写入版本号失败时不覆盖主密钥操作状态，保留内存递增版本号
+      // 版本号写入失败时保留内存递增版本号，避免与已写入的主密钥状态失配。
     }
     return nextVersion;
   };
@@ -167,17 +188,17 @@ export function createMobileSecretStore(
   };
 
   const buildStatus = async (backend: SecretStorageBackend): Promise<AISecretStatus> => {
-    const [keyState, secretVersion] = await Promise.all([
+    const [keyState, versionState] = await Promise.all([
       readApiKeyInternal(backend),
-      readVersion(backend),
+      readVersionState(backend),
     ]);
     return {
       hasKey: Boolean(keyState.value),
       storageMode: backend.storageMode,
       canPersist: backend.canPersist,
-      secretVersion,
+      secretVersion: versionState.version,
       confirmedEndpoint: null,
-      decryptFailed: keyState.decryptFailed,
+      decryptFailed: keyState.decryptFailed || versionState.readFailed,
     };
   };
 
@@ -187,23 +208,27 @@ export function createMobileSecretStore(
       return buildStatus(backend);
     },
 
-    async saveApiKey(apiKey) {
-      const backend = await getBackend();
-      const trimmed = apiKey.trim();
-      if (trimmed) {
-        await backend.setItem(API_KEY_STORAGE_KEY, trimmed);
-      } else {
-        await backend.deleteItem(API_KEY_STORAGE_KEY);
-      }
-      await bumpVersion(backend);
-      return buildStatus(backend);
+    saveApiKey(apiKey) {
+      return withMutationLock(async () => {
+        const backend = await getBackend();
+        const trimmed = apiKey.trim();
+        if (trimmed) {
+          await backend.setItem(API_KEY_STORAGE_KEY, trimmed);
+        } else {
+          await backend.deleteItem(API_KEY_STORAGE_KEY);
+        }
+        await bumpVersion(backend);
+        return buildStatus(backend);
+      });
     },
 
-    async clearApiKey() {
-      const backend = await getBackend();
-      await backend.deleteItem(API_KEY_STORAGE_KEY);
-      await bumpVersion(backend);
-      return buildStatus(backend);
+    clearApiKey() {
+      return withMutationLock(async () => {
+        const backend = await getBackend();
+        await backend.deleteItem(API_KEY_STORAGE_KEY);
+        await bumpVersion(backend);
+        return buildStatus(backend);
+      });
     },
 
     async getMaskedApiKeyPreview() {

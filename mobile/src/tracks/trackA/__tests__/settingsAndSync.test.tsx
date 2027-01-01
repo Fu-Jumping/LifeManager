@@ -1,6 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MOBILE_ANCHOR_DATE,
   PlatformAdapterProvider,
@@ -9,8 +9,36 @@ import { createInMemorySqlDriver } from '@/storage/sqliteDriver';
 import { createSqlitePlatformAdapter } from '@/storage/sqlitePlatformAdapter';
 import { encodePairingQrPayload } from '@/sync/lanSyncProtocol';
 import { PaperThemeProvider } from '@/theme';
+import { setDemoModeOverride } from '../secretStatusBus';
 import { LanSyncScreen } from '../settings/LanSyncScreen';
 import { SettingsScreen } from '../settings/SettingsScreen';
+
+let mockScannedCallback: ((result: { data?: string }) => void) | null = null;
+const mockRequestCameraPermissionsAsync = vi.fn().mockResolvedValue({ granted: true, status: 'granted' });
+
+vi.mock('expo-camera', () => {
+  const MockCameraView: React.FC<{
+    onBarcodeScanned?: (result: { data?: string }) => void;
+    facing?: string;
+    barcodeScannerSettings?: { barcodeTypes: string[] };
+  }> = ({ onBarcodeScanned }) => {
+    mockScannedCallback = onBarcodeScanned ?? null;
+    return React.createElement('div', { 'data-testid': 'mock-camera-view' });
+  };
+  return {
+    CameraView: MockCameraView,
+    Camera: {
+      requestCameraPermissionsAsync: () => mockRequestCameraPermissionsAsync(),
+    },
+  };
+});
+
+afterEach(() => {
+  mockScannedCallback = null;
+  mockRequestCameraPermissionsAsync.mockClear();
+  setDemoModeOverride(false);
+  vi.restoreAllMocks();
+});
 
 describe('Track A 设置页与局域网同步页交互（M3-A）', () => {
   it('SettingsScreen 支持深浅模式与 6 套主题色持久化、密钥掩码保存清除及不含密钥 ZIP 导出恢复', async () => {
@@ -54,6 +82,7 @@ describe('Track A 设置页与局域网同步页交互（M3-A）', () => {
     fireEvent.click(screen.getByTestId('settings-export-zip-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('settings-backup-message').textContent).toContain('不含任何 API 密钥');
+      expect(screen.getByTestId('settings-share-backup-btn')).toBeTruthy();
     });
 
     fireEvent.click(screen.getByTestId('settings-import-zip-btn'));
@@ -62,7 +91,92 @@ describe('Track A 设置页与局域网同步页交互（M3-A）', () => {
     });
   });
 
-  it('LanSyncScreen 支持 6 位配对码校验、QR 链接配对与立即同步回执', async () => {
+  it('SettingsScreen 延迟回填不覆盖快速切换的主题色，切换服务商预设联动更新 model 与 baseUrl', async () => {
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+
+    await adapter.db.updateSettings({
+      interface: { colorModePref: 'light', themeAccent: 'emerald' },
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+      },
+    });
+
+    const origGetSnapshot = adapter.db.getSnapshot.bind(adapter.db);
+    const deferred: {
+      resolve: ((val: Awaited<ReturnType<typeof origGetSnapshot>>) => void) | null;
+    } = { resolve: null };
+    let firstCall = true;
+    vi.spyOn(adapter.db, 'getSnapshot').mockImplementation(async () => {
+      const snap = await origGetSnapshot();
+      if (firstCall) {
+        firstCall = false;
+        return new Promise((resolve) => {
+          deferred.resolve = resolve;
+        });
+      }
+      return snap;
+    });
+
+    render(
+      <PaperThemeProvider>
+        <PlatformAdapterProvider adapter={adapter}>
+          <SettingsScreen />
+        </PlatformAdapterProvider>
+      </PaperThemeProvider>,
+    );
+
+    // 初始快照尚未返回时，用户立即点击深色与晴空主题
+    fireEvent.click(screen.getByTestId('settings-color-dark'));
+    fireEvent.click(screen.getByTestId('settings-theme-sky'));
+
+    // 延迟的初始快照此时到达，不应覆盖用户的点击
+    const staleSnap = await origGetSnapshot();
+    if (staleSnap.settings) {
+      staleSnap.settings.interface.colorModePref = 'light';
+      staleSnap.settings.interface.themeAccent = 'emerald';
+    }
+    await act(async () => {
+      deferred.resolve?.(staleSnap);
+    });
+
+    await waitFor(async () => {
+      const snap = await origGetSnapshot();
+      expect(snap.settings?.interface.colorModePref).toBe('dark');
+      expect(snap.settings?.interface.themeAccent).toBe('sky');
+    });
+
+    // 切换到 DeepSeek 预设应联动更新 baseUrl 与默认 model
+    fireEvent.click(screen.getByTestId('settings-preset-deepseek'));
+    expect((screen.getByTestId('settings-ai-baseurl') as HTMLInputElement).value).toBe(
+      'https://api.deepseek.com/v1',
+    );
+    expect((screen.getByTestId('settings-ai-model') as HTMLInputElement).value).toBe(
+      'deepseek-chat',
+    );
+
+    // 再切换到 Qwen 预设（当前值为预设默认 model），仍应联动更新
+    fireEvent.click(screen.getByTestId('settings-preset-dashscope-qwen'));
+    expect((screen.getByTestId('settings-ai-model') as HTMLInputElement).value).toBe('qwen-plus');
+
+    // 用户手填自定义模型后切换预设不应覆写自定义 model
+    fireEvent.change(screen.getByTestId('settings-ai-model'), {
+      target: { value: 'my-custom-model' },
+    });
+    fireEvent.click(screen.getByTestId('settings-preset-zhipu'));
+    expect((screen.getByTestId('settings-ai-model') as HTMLInputElement).value).toBe(
+      'my-custom-model',
+    );
+    expect((screen.getByTestId('settings-ai-baseurl') as HTMLInputElement).value).toBe(
+      'https://open.bigmodel.cn/api/paas/v4',
+    );
+  });
+
+  it('LanSyncScreen 支持 6 位配对码校验、QR 链接配对、清空编辑地址与真实相机扫码单次触发', async () => {
     const adapter = createSqlitePlatformAdapter({
       driver: createInMemorySqlDriver(),
       anchorDate: MOBILE_ANCHOR_DATE,
@@ -90,26 +204,45 @@ describe('Track A 设置页与局域网同步页交互（M3-A）', () => {
       expect(screen.getByTestId('lan-sync-feedback').textContent).toContain('6 位');
     });
 
-    // 通过 QR 链接完成配对并展示回执
+    // 通过相机预览扫描二维码并触发单次配对
     const qrPayload = encodePairingQrPayload({
       hostUrl: 'http://192.168.1.100:39200',
       pairingCode: '654321',
       deviceId: 'desktop-test-1',
       deviceName: '青竹桌面测试机',
     });
-    fireEvent.change(screen.getByTestId('lan-sync-qr-input'), {
-      target: { value: qrPayload },
+    const qrSpy = vi.spyOn(adapter.sync, 'pairWithQrPayload');
+
+    fireEvent.click(screen.getByTestId('lan-sync-camera-toggle-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('lan-sync-camera-preview')).toBeTruthy();
+      expect(screen.getByTestId('mock-camera-view')).toBeTruthy();
     });
-    fireEvent.click(screen.getByTestId('lan-sync-qr-submit-btn'));
+
+    expect(mockScannedCallback).toBeTruthy();
+    await act(async () => {
+      mockScannedCallback?.({ data: qrPayload });
+      mockScannedCallback?.({ data: qrPayload });
+    });
 
     await waitFor(() => {
+      expect(qrSpy).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('lan-sync-receipt')).toBeTruthy();
       expect(screen.getByTestId('lan-sync-now-btn')).toBeTruthy();
+      expect(screen.queryByTestId('lan-sync-camera-preview')).toBeNull();
     });
+
+    // 配对后清空桌面端地址并改写，不应被自动回填覆盖
+    const hostInput = screen.getByTestId('lan-sync-host-input') as HTMLInputElement;
+    fireEvent.change(hostInput, { target: { value: '' } });
+    expect(hostInput.value).toBe('');
+    fireEvent.change(hostInput, { target: { value: 'http://192.168.1.222:39200' } });
+    expect(hostInput.value).toBe('http://192.168.1.222:39200');
 
     fireEvent.click(screen.getByTestId('lan-sync-now-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('lan-sync-feedback').textContent).toContain('同步已完成');
     });
+    expect(hostInput.value).toBe('http://192.168.1.222:39200');
   });
 });

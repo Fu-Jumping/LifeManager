@@ -11,6 +11,7 @@ import type {
   MobileZipBackupExportResult,
   MobileZipBackupImportResult,
 } from '@/contracts/MobilePlatformAdapter';
+import type { AiV2SyncSnapshot } from '@/storage/aiMemoryRepository';
 import { crc32Uint32, sha256Hex } from '@/storage/cryptoHash';
 import { normalizeNotePosixPath } from '@/storage/notesFilesystem';
 import { SCHEMA_VERSION } from '@/storage/schema';
@@ -32,11 +33,21 @@ const VERSION_MADE_BY_UNIX_20 = (3 << 8) | 20;
 const DEFAULT_MAX_ZIP_ENTRIES = 10_000;
 const DEFAULT_MAX_ZIP_TOTAL_BYTES = 128 * 1024 * 1024;
 const MAX_EOCD_SEARCH = 65_535 + 22;
+const MAX_PKZIP_CLASSIC_ENTRIES = 0xfffe;
+const MAX_UINT32 = 0xffffffff;
 
 const NOTES_META_ENTRY = 'notes/.lifemanager/note-meta.json';
 const DB_SNAPSHOT_ENTRY = 'db-snapshot.json';
+const AI_V2_SNAPSHOT_ENTRY = 'ai-v2-snapshot.json';
+const SQLITE_DB_ENTRY = 'lifemanager.db';
 const BACKUP_PREFS_ENTRY = 'backup-prefs.json';
 const MANIFEST_ENTRY = 'manifest.json';
+
+const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 const FIXED_BASE_LENGTH = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -57,8 +68,6 @@ const FIXED_EXTRA_DIST = [
 const CODE_LENGTH_ORDER = [
   16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 ];
-
-const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 const utf8Encoder = new TextEncoder();
 const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
@@ -117,7 +126,7 @@ const buildHuffmanTable = (lengths: readonly number[], numSymbols: number): Huff
 };
 
 /**
- * 纯 TypeScript RFC 1951 raw DEFLATE 解压器（支持 BTYPE 0/1/2，零 Node/C++ 依赖）。
+ * 纯 TypeScript RFC 1951 raw DEFLATE 解压器（支持 BTYPE 0/1/2，使用受上限保护的可扩容 Uint8Array 防 zip-bomb OOM）。
  */
 export function inflateRawDeflate(
   input: Uint8Array,
@@ -180,14 +189,43 @@ export function inflateRawDeflate(
   const fixedDistLengths = new Array<number>(32).fill(5);
   const fixedDistTable = buildHuffmanTable(fixedDistLengths, 32);
 
-  const output: number[] = [];
+  const maxCap = Math.max(0, Math.floor(maxOutputBytes));
+  let capacity = Math.min(maxCap, Math.max(256, Math.min(input.length * 4, 65_536)));
+  let buffer = new Uint8Array(capacity);
+  let outLen = 0;
   let isFinal = false;
 
-  const pushByte = (b: number): void => {
-    if (output.length >= maxOutputBytes) {
+  const ensureCapacity = (needed: number): void => {
+    if (needed > maxCap) {
       throw new Error('ZIP inflate exceeded maximum uncompressed size');
     }
-    output.push(b & 0xff);
+    if (needed <= capacity) {
+      return;
+    }
+    let nextCap = capacity > 0 ? capacity : 256;
+    while (nextCap < needed) {
+      const doubled = Math.min(maxCap, nextCap * 2);
+      if (doubled === nextCap) {
+        nextCap = needed;
+        break;
+      }
+      nextCap = doubled;
+    }
+    const nextBuf = new Uint8Array(nextCap);
+    nextBuf.set(buffer.subarray(0, outLen), 0);
+    buffer = nextBuf;
+    capacity = nextCap;
+  };
+
+  const pushByte = (b: number): void => {
+    if (outLen >= maxCap) {
+      throw new Error('ZIP inflate exceeded maximum uncompressed size');
+    }
+    if (outLen + 1 > capacity) {
+      ensureCapacity(outLen + 1);
+    }
+    buffer[outLen] = b & 0xff;
+    outLen += 1;
   };
 
   const decodeCompressedBlock = (litTable: HuffmanTable, distTable: HuffmanTable): void => {
@@ -208,14 +246,13 @@ export function inflateRawDeflate(
           throw new Error(`Invalid DEFLATE distance symbol: ${distSym}`);
         }
         const distance = FIXED_BASE_DIST[distSym] + readBits(FIXED_EXTRA_DIST[distSym]);
-        if (distance <= 0 || distance > output.length) {
+        if (distance <= 0 || distance > outLen) {
           throw new Error(`Invalid DEFLATE back-reference distance: ${distance}`);
         }
-        if (output.length + length > maxOutputBytes) {
-          throw new Error('ZIP inflate exceeded maximum uncompressed size');
-        }
+        ensureCapacity(outLen + length);
         for (let i = 0; i < length; i += 1) {
-          output.push(output[output.length - distance]);
+          buffer[outLen] = buffer[outLen - distance];
+          outLen += 1;
         }
       }
     }
@@ -239,12 +276,9 @@ export function inflateRawDeflate(
       if (bytePos + len > input.length) {
         throw new Error('Invalid DEFLATE stored block truncated');
       }
-      if (output.length + len > maxOutputBytes) {
-        throw new Error('ZIP inflate exceeded maximum uncompressed size');
-      }
-      for (let i = 0; i < len; i += 1) {
-        output.push(input[bytePos + i]);
-      }
+      ensureCapacity(outLen + len);
+      buffer.set(input.subarray(bytePos, bytePos + len), outLen);
+      outLen += len;
       bytePos += len;
     } else if (blockType === 1) {
       decodeCompressedBlock(fixedLitTable, fixedDistTable);
@@ -252,7 +286,7 @@ export function inflateRawDeflate(
       const hlit = readBits(5) + 257;
       const hdist = readBits(5) + 1;
       const hclen = readBits(4) + 4;
-      if (hlit > 286 || hdist > 30) {
+      if (hlit > 286 || hdist > 32) {
         throw new Error('Invalid DEFLATE dynamic Huffman header counts');
       }
       const codeLenLengths = new Array<number>(19).fill(0);
@@ -296,46 +330,8 @@ export function inflateRawDeflate(
     }
   }
 
-  return Uint8Array.from(output);
+  return outLen === buffer.length ? buffer : buffer.slice(0, outLen);
 }
-
-const bytesToBase64 = (bytes: Uint8Array): string => {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const b0 = bytes[i];
-    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    const triple = (b0 << 16) | (b1 << 8) | b2;
-    out += BASE64_ALPHABET[(triple >>> 18) & 0x3f];
-    out += BASE64_ALPHABET[(triple >>> 12) & 0x3f];
-    out += i + 1 < bytes.length ? BASE64_ALPHABET[(triple >>> 6) & 0x3f] : '=';
-    out += i + 2 < bytes.length ? BASE64_ALPHABET[triple & 0x3f] : '=';
-  }
-  return out;
-};
-
-const base64ToBytes = (b64: string): Uint8Array => {
-  const clean = b64.replace(/\s+/g, '');
-  if (clean.length === 0) return new Uint8Array(0);
-  if (clean.length % 4 !== 0) {
-    throw new Error('Invalid Base64 length');
-  }
-  const out: number[] = [];
-  for (let i = 0; i < clean.length; i += 4) {
-    const c0 = BASE64_ALPHABET.indexOf(clean[i]);
-    const c1 = BASE64_ALPHABET.indexOf(clean[i + 1]);
-    const c2 = clean[i + 2] === '=' ? -1 : BASE64_ALPHABET.indexOf(clean[i + 2]);
-    const c3 = clean[i + 3] === '=' ? -1 : BASE64_ALPHABET.indexOf(clean[i + 3]);
-    if (c0 < 0 || c1 < 0 || (clean[i + 2] !== '=' && c2 < 0) || (clean[i + 3] !== '=' && c3 < 0)) {
-      throw new Error('Invalid Base64 character');
-    }
-    const triple = (c0 << 18) | (c1 << 12) | ((Math.max(0, c2)) << 6) | Math.max(0, c3);
-    out.push((triple >>> 16) & 0xff);
-    if (c2 >= 0) out.push((triple >>> 8) & 0xff);
-    if (c3 >= 0) out.push(triple & 0xff);
-  }
-  return Uint8Array.from(out);
-};
 
 const normalizeZipEntryName = (rawName: string): string => {
   if (!rawName || rawName.includes('\\')) {
@@ -354,6 +350,9 @@ const normalizeZipEntryName = (rawName: string): string => {
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..') {
       throw new Error(`压缩包路径存在越界片段：${rawName}`);
+    }
+    if (DANGEROUS_OBJECT_KEYS.has(seg)) {
+      throw new Error(`压缩包路径包含非法保留键名：${rawName}`);
     }
   }
   return rawName;
@@ -374,16 +373,29 @@ const concatBytes = (chunks: readonly Uint8Array[]): Uint8Array => {
  * 纯 TypeScript PKZIP 2.0 写入器（STORE 方法 0、UTF-8 标志 0x0800、IEEE CRC-32）。
  */
 export function writeZipBytes(entries: readonly ZipWriteEntry[]): Uint8Array {
+  if (entries.length > MAX_PKZIP_CLASSIC_ENTRIES) {
+    throw new Error(`压缩包条目数超出经典 PKZIP 上限（${MAX_PKZIP_CLASSIC_ENTRIES}）`);
+  }
+  const seenLower = new Set<string>();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
   for (const entry of entries) {
     const safeName = normalizeZipEntryName(entry.name);
+    const lowerKey = safeName.toLowerCase();
+    if (seenLower.has(lowerKey)) {
+      throw new Error(`压缩包存在重复条目（忽略大小写）：${safeName}`);
+    }
+    seenLower.add(lowerKey);
+
     const nameBytes = utf8Encoder.encode(safeName);
     const data = entry.data;
     const crc = crc32Uint32(data);
     const size = data.length;
+    if (size > MAX_UINT32 || offset + 30 + nameBytes.length + size > MAX_UINT32) {
+      throw new Error('压缩包体积超出经典 PKZIP 4GB 上限');
+    }
 
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
@@ -442,7 +454,7 @@ export function writeZipBytes(entries: readonly ZipWriteEntry[]): Uint8Array {
 }
 
 /**
- * 纯 TypeScript PKZIP 2.0 读取器（支持 STORE 方法 0 与 DEFLATE 方法 8，严格校验路径/CRC-32/长度）。
+ * 纯 TypeScript PKZIP 2.0 读取器（支持 STORE 方法 0 与 DEFLATE 方法 8，严格校验 EOCD/ZIP64/分卷/边界/本地与中央头一致/CRC-32/总解压预算）。
  */
 export function readZipBytes(
   zipBytes: Uint8Array,
@@ -459,17 +471,37 @@ export function readZipBytes(
   let eocdOffset = -1;
   for (let pos = zipBytes.length - 22; pos >= searchStart; pos -= 1) {
     if (view.getUint32(pos, true) === EOCD_SIG) {
-      eocdOffset = pos;
-      break;
+      const commentLen = view.getUint16(pos + 20, true);
+      if (pos + 22 + commentLen === zipBytes.length) {
+        eocdOffset = pos;
+        break;
+      }
     }
   }
   if (eocdOffset < 0) {
     throw new Error('未找到有效的 ZIP 目录尾标记');
   }
 
+  const diskNum = view.getUint16(eocdOffset + 4, true);
+  const cdDisk = view.getUint16(eocdOffset + 6, true);
+  const diskEntries = view.getUint16(eocdOffset + 8, true);
   const totalEntries = view.getUint16(eocdOffset + 10, true);
   const cdSize = view.getUint32(eocdOffset + 12, true);
   const cdOffset = view.getUint32(eocdOffset + 16, true);
+
+  if (
+    diskNum === 0xffff
+    || cdDisk === 0xffff
+    || diskEntries === 0xffff
+    || totalEntries === 0xffff
+    || cdSize === MAX_UINT32
+    || cdOffset === MAX_UINT32
+  ) {
+    throw new Error('暂不支持 ZIP64 或分卷压缩包');
+  }
+  if (diskNum !== 0 || cdDisk !== 0 || diskEntries !== totalEntries) {
+    throw new Error('暂不支持分卷 ZIP 压缩包');
+  }
   if (totalEntries > maxEntries) {
     throw new Error(`压缩包条目数超过安全上限（${maxEntries}）`);
   }
@@ -479,7 +511,7 @@ export function readZipBytes(
 
   const files = new Map<string, Uint8Array>();
   const lowerKeys = new Set<string>();
-  let totalUncompressed = 0;
+  let actualTotalUncompressed = 0;
   let cursor = cdOffset;
 
   for (let i = 0; i < totalEntries; i += 1) {
@@ -500,13 +532,33 @@ export function readZipBytes(
     const nameLen = view.getUint16(cursor + 28, true);
     const extraLen = view.getUint16(cursor + 30, true);
     const commentLen = view.getUint16(cursor + 32, true);
+    const diskStart = view.getUint16(cursor + 34, true);
     const localOffset = view.getUint32(cursor + 42, true);
 
+    if (
+      diskStart === 0xffff
+      || diskStart !== 0
+      || compressedSize === MAX_UINT32
+      || uncompressedSize === MAX_UINT32
+      || localOffset === MAX_UINT32
+    ) {
+      throw new Error('暂不支持 ZIP64 或分卷压缩包条目');
+    }
+
+    const nextCursor = cursor + 46 + nameLen + extraLen + commentLen;
+    if (nextCursor > cdOffset + cdSize) {
+      throw new Error('ZIP 中央目录项已截断');
+    }
+
     const nameSlice = zipBytes.subarray(cursor + 46, cursor + 46 + nameLen);
-    cursor += 46 + nameLen + extraLen + commentLen;
+    cursor = nextCursor;
 
     const decodedName = utf8FatalDecoder.decode(nameSlice);
     if (decodedName.endsWith('/')) {
+      const dirPath = decodedName.slice(0, -1);
+      if (dirPath.length > 0) {
+        normalizeZipEntryName(dirPath);
+      }
       continue;
     }
     const safeName = normalizeZipEntryName(decodedName);
@@ -516,31 +568,53 @@ export function readZipBytes(
     }
     lowerKeys.add(lowerKey);
 
-    totalUncompressed += uncompressedSize;
-    if (totalUncompressed > maxTotalBytes) {
+    const remainingBudget = maxTotalBytes - actualTotalUncompressed;
+    if (remainingBudget < 0 || uncompressedSize > remainingBudget) {
       throw new Error('压缩包解压后体积超出安全上限');
     }
 
-    if (localOffset + 30 > zipBytes.length) {
+    if (localOffset + 30 > cdOffset) {
       throw new Error(`ZIP 本地头越界：${safeName}`);
     }
     if (view.getUint32(localOffset, true) !== LOCAL_FILE_HEADER_SIG) {
       throw new Error(`ZIP 本地头签名无效：${safeName}`);
     }
+    const localFlags = view.getUint16(localOffset + 6, true);
+    const localMethod = view.getUint16(localOffset + 8, true);
     const localNameLen = view.getUint16(localOffset + 26, true);
     const localExtraLen = view.getUint16(localOffset + 28, true);
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (localMethod !== method) {
+      throw new Error(`ZIP 本地与中央目录压缩方法不一致：${safeName}`);
+    }
+    if (localFlags !== flags) {
+      throw new Error(`ZIP 本地与中央目录标志位不一致：${safeName}`);
+    }
+
+    const localNameStart = localOffset + 30;
+    const localNameEnd = localNameStart + localNameLen;
+    if (localNameEnd > cdOffset) {
+      throw new Error(`ZIP 本地头文件名越界：${safeName}`);
+    }
+    const localDecodedName = utf8FatalDecoder.decode(zipBytes.subarray(localNameStart, localNameEnd));
+    if (localDecodedName !== decodedName) {
+      throw new Error(`ZIP 本地与中央目录文件名不一致：${safeName}`);
+    }
+
+    const dataStart = localNameEnd + localExtraLen;
     const dataEnd = dataStart + compressedSize;
-    if (dataEnd > zipBytes.length) {
-      throw new Error(`ZIP 条目数据已截断：${safeName}`);
+    if (dataEnd > cdOffset) {
+      throw new Error(`ZIP 条目数据已截断或与中央目录重叠：${safeName}`);
     }
 
     const rawPayload = zipBytes.subarray(dataStart, dataEnd);
     let data: Uint8Array;
     if (method === METHOD_STORED) {
+      if (rawPayload.length !== uncompressedSize || rawPayload.length > remainingBudget) {
+        throw new Error(`ZIP 条目长度超出安全上限或不匹配：${safeName}`);
+      }
       data = rawPayload.slice();
     } else if (method === METHOD_DEFLATE) {
-      data = inflateRawDeflate(rawPayload, maxTotalBytes);
+      data = inflateRawDeflate(rawPayload, Math.min(uncompressedSize, remainingBudget));
     } else {
       throw new Error(`不支持的 ZIP 压缩方法（${method}）：${safeName}`);
     }
@@ -548,6 +622,11 @@ export function readZipBytes(
     if (data.length !== uncompressedSize) {
       throw new Error(`ZIP 条目解压长度不匹配：${safeName}`);
     }
+    actualTotalUncompressed += data.length;
+    if (actualTotalUncompressed > maxTotalBytes) {
+      throw new Error('压缩包解压后体积超出安全上限');
+    }
+
     const actualCrc = crc32Uint32(data);
     if (actualCrc !== expectedCrc) {
       throw new Error(`ZIP 条目 CRC-32 校验失败：${safeName}`);
@@ -602,6 +681,20 @@ const validateManifestShape = (raw: unknown): BackupManifest => {
   if (raw.formatVersion !== BACKUP_FORMAT_VERSION) {
     throw new Error(`不支持的备份格式版本：${String(raw.formatVersion)}`);
   }
+  if (raw.storageBackend !== 'sqlite' && raw.storageBackend !== 'json') {
+    throw new Error(`不支持的存储后端标识：${String(raw.storageBackend)}`);
+  }
+  if (!isNonNegativeInt(raw.schemaVersion) || raw.schemaVersion < 1) {
+    throw new Error('manifest.json 中的 schemaVersion 无效');
+  }
+  if (raw.schemaVersion > SCHEMA_VERSION) {
+    throw new Error(
+      `备份数据库版本（v${raw.schemaVersion}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
+    );
+  }
+  if (raw.notesIncluded !== undefined && typeof raw.notesIncluded !== 'boolean') {
+    throw new Error('manifest.json 中的 notesIncluded 字段无效');
+  }
   if (raw.secretsExcluded !== true) {
     throw new Error('备份清单必须声明 secretsExcluded = true');
   }
@@ -610,27 +703,102 @@ const validateManifestShape = (raw: unknown): BackupManifest => {
   }
   const s = raw.summary;
   if (
-    !isNonNegativeInt(s.tasks) ||
-    !isNonNegativeInt(s.habits) ||
-    !isNonNegativeInt(s.journals) ||
-    !isNonNegativeInt(s.focusLogs) ||
-    !isNonNegativeInt(s.weeklyReviews) ||
-    !isNonNegativeInt(s.aiChatSessions) ||
-    !isNonNegativeInt(s.userProfileFields) ||
-    !isNonNegativeInt(s.memoryItems) ||
-    !isNonNegativeInt(s.notesFiles)
+    !isNonNegativeInt(s.tasks)
+    || !isNonNegativeInt(s.habits)
+    || !isNonNegativeInt(s.journals)
+    || !isNonNegativeInt(s.focusLogs)
+    || !isNonNegativeInt(s.weeklyReviews)
+    || !isNonNegativeInt(s.aiChatSessions)
+    || !isNonNegativeInt(s.userProfileFields)
+    || !isNonNegativeInt(s.memoryItems)
+    || !isNonNegativeInt(s.notesFiles)
   ) {
     throw new Error('manifest.json 的 summary 计数无效');
   }
   return raw as unknown as BackupManifest;
 };
 
+const normalizeNoteMetaMapForExport = (
+  rawMeta: Record<string, MobileNoteMeta>,
+): Record<string, MobileNoteMeta> => {
+  const docs: Record<string, MobileNoteMeta> = {};
+  for (const [key, value] of Object.entries(rawMeta)) {
+    if (DANGEROUS_OBJECT_KEYS.has(key) || !isPlainObject(value)) continue;
+    let normalizedKey: string;
+    try {
+      normalizedKey = normalizeNotePosixPath(key);
+    } catch {
+      continue;
+    }
+    const tags = Array.isArray(value.tags)
+      ? Array.from(new Set(value.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    docs[normalizedKey] = {
+      tags,
+      ...(typeof value.starred === 'boolean' ? { starred: value.starred } : {}),
+    };
+  }
+  return docs;
+};
+
+const parseNoteMetaFromBackup = (raw: unknown): Record<string, MobileNoteMeta> => {
+  if (!isPlainObject(raw)) {
+    return {};
+  }
+  const source = isPlainObject(raw.docs) ? raw.docs : raw;
+  const parsedMeta: Record<string, MobileNoteMeta> = Object.create(null) as Record<
+    string,
+    MobileNoteMeta
+  >;
+
+  for (const [rawKey, rawEntry] of Object.entries(source)) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !isPlainObject(rawEntry)) {
+      continue;
+    }
+    let normalizedKey: string;
+    try {
+      normalizedKey = normalizeNotePosixPath(rawKey);
+    } catch {
+      continue;
+    }
+    const segments = normalizedKey.split('/');
+    if (segments.some((seg) => DANGEROUS_OBJECT_KEYS.has(seg))) {
+      continue;
+    }
+    const tags = Array.isArray(rawEntry.tags)
+      ? rawEntry.tags.filter((tag): tag is string => typeof tag === 'string')
+      : [];
+    parsedMeta[normalizedKey] = {
+      tags,
+      ...(typeof rawEntry.starred === 'boolean' ? { starred: rawEntry.starred } : {}),
+    };
+  }
+
+  return parsedMeta;
+};
+
+const parseAiV2Snapshot = (raw: unknown): AiV2SyncSnapshot | null => {
+  if (!isPlainObject(raw)) {
+    return null;
+  }
+  if (
+    !Array.isArray(raw.profileFields)
+    || !Array.isArray(raw.profileProposals)
+    || !Array.isArray(raw.memories)
+    || !Array.isArray(raw.pendingRuns)
+    || !Array.isArray(raw.auditLogs)
+  ) {
+    throw new Error('ai-v2-snapshot.json 格式无效');
+  }
+  return raw as unknown as AiV2SyncSnapshot;
+};
+
 /**
- * 导出严格兼容桌面端 `BACKUP_FORMAT_VERSION = 1` 的离线 `.zip` 字节流（绝不包含任何 API 密钥）。
+ * 导出严格兼容桌面端 `BACKUP_FORMAT_VERSION = 1` 的离线 `.zip` 字节流（绝不包含任何 API 密钥；同时导出规范 `{ version: 1, docs }` 笔记元数据与 AI v2 快照）。
  */
 export async function exportBackupZipBytes(
   internals: SqlitePlatformAdapterInternals,
-  options?: { appVersion?: string; exportedAt?: string },
+  options?: { appVersion?: string; exportedAt?: string; now?: () => string },
 ): Promise<{
   bytes: Uint8Array;
   fileName: string;
@@ -639,10 +807,11 @@ export async function exportBackupZipBytes(
   const snapshot = await internals.collections.getSnapshot();
   const profileFields = await internals.aiMemory.listProfileFields();
   const memories = await internals.aiMemory.listMemoryItems({ includeArchived: true });
+  const aiV2Snapshot = await internals.aiMemory.exportAiV2Snapshot();
   const rawNotes = await internals.notesFs.readAllRawFiles();
   const noteMeta = await internals.notesFs.readMeta();
 
-  const exportedAt = options?.exportedAt ?? `${internals.anchorDate}T12:00:00.000+08:00`;
+  const exportedAt = options?.exportedAt ?? (options?.now ? options.now() : new Date().toISOString());
   const zipEntries: ZipWriteEntry[] = [];
   const digests: Record<string, BackupEntryDigest> = {};
 
@@ -657,7 +826,14 @@ export async function exportBackupZipBytes(
   const snapshotBytes = utf8Encoder.encode(JSON.stringify(snapshot, null, 2));
   pushEntry(DB_SNAPSHOT_ENTRY, snapshotBytes);
 
-  const metaBytes = utf8Encoder.encode(JSON.stringify(noteMeta, null, 2));
+  const aiV2Bytes = utf8Encoder.encode(JSON.stringify(aiV2Snapshot, null, 2));
+  pushEntry(AI_V2_SNAPSHOT_ENTRY, aiV2Bytes);
+
+  const canonicalMetaEnvelope = {
+    version: 1,
+    docs: normalizeNoteMetaMapForExport(noteMeta),
+  };
+  const metaBytes = utf8Encoder.encode(JSON.stringify(canonicalMetaEnvelope, null, 2));
   pushEntry(NOTES_META_ENTRY, metaBytes);
 
   const sortedNotes = [...rawNotes].sort((a, b) => a.path.localeCompare(b.path));
@@ -698,7 +874,7 @@ export async function exportBackupZipBytes(
 }
 
 /**
- * 校验并从 `.zip` 字节流恢复业务快照与笔记文件（拒绝未登记条目、CRC-32/SHA-256 失配与越界路径）。
+ * 校验并从 `.zip` 字节流恢复业务快照、AI v2 记忆表与笔记文件（拒绝未登记条目、CRC-32/SHA-256 失配、SQLite 原生库提示引导与越界路径）。
  */
 export async function importBackupZipBytes(
   internals: SqlitePlatformAdapterInternals,
@@ -723,9 +899,9 @@ export async function importBackupZipBytes(
 
   for (const [entryName, digest] of Object.entries(manifest.entries)) {
     if (
-      !isPlainObject(digest) ||
-      !isNonNegativeInt(digest.bytes) ||
-      typeof digest.sha256 !== 'string'
+      !isPlainObject(digest)
+      || !isNonNegativeInt(digest.bytes)
+      || typeof digest.sha256 !== 'string'
     ) {
       throw new Error(`manifest.json 条目校验信息无效：${entryName}`);
     }
@@ -740,6 +916,11 @@ export async function importBackupZipBytes(
 
   const snapshotBytes = files.get(DB_SNAPSHOT_ENTRY);
   if (!snapshotBytes) {
+    if (manifest.storageBackend === 'sqlite' || files.has(SQLITE_DB_ENTRY)) {
+      throw new Error(
+        '此备份包为桌面端 SQLite 格式（lifemanager.db），移动端暂不支持直接导入。请在桌面端导出 JSON 快照备份，或通过同 Wi-Fi 局域网同步迁移数据。',
+      );
+    }
     throw new Error('备份包缺少 db-snapshot.json');
   }
   const snapshot = JSON.parse(utf8FatalDecoder.decode(snapshotBytes)) as DBData;
@@ -747,18 +928,26 @@ export async function importBackupZipBytes(
     throw new Error('db-snapshot.json 内容无效');
   }
 
+  const aiV2Bytes = files.get(AI_V2_SNAPSHOT_ENTRY);
+  const aiV2Snapshot = aiV2Bytes
+    ? parseAiV2Snapshot(JSON.parse(utf8FatalDecoder.decode(aiV2Bytes)) as unknown)
+    : null;
+
   const notesToWrite: Record<string, string> = {};
   let parsedMeta: Record<string, MobileNoteMeta> = {};
 
   for (const [entryName, content] of files.entries()) {
-    if (entryName === MANIFEST_ENTRY || entryName === DB_SNAPSHOT_ENTRY || entryName === BACKUP_PREFS_ENTRY) {
+    if (
+      entryName === MANIFEST_ENTRY
+      || entryName === DB_SNAPSHOT_ENTRY
+      || entryName === AI_V2_SNAPSHOT_ENTRY
+      || entryName === BACKUP_PREFS_ENTRY
+    ) {
       continue;
     }
     if (entryName === NOTES_META_ENTRY) {
       const rawMeta = JSON.parse(utf8FatalDecoder.decode(content)) as unknown;
-      if (isPlainObject(rawMeta)) {
-        parsedMeta = rawMeta as Record<string, MobileNoteMeta>;
-      }
+      parsedMeta = parseNoteMetaFromBackup(rawMeta);
       continue;
     }
     if (entryName.startsWith('notes/')) {
@@ -768,7 +957,15 @@ export async function importBackupZipBytes(
   }
 
   await internals.collections.replaceAllFromSnapshot(snapshot);
-  if (Object.keys(notesToWrite).length > 0 || files.has(NOTES_META_ENTRY)) {
+  if (aiV2Snapshot) {
+    await internals.aiMemory.importOrMergeAiV2Snapshot(aiV2Snapshot, {
+      nowIso: manifest.exportedAt,
+    });
+  }
+  const shouldRestoreNotes =
+    manifest.notesIncluded !== false
+    && (Object.keys(notesToWrite).length > 0 || files.has(NOTES_META_ENTRY));
+  if (shouldRestoreNotes) {
     await internals.notesFs.clearAllNotes();
     await internals.notesFs.seedNotes(notesToWrite, parsedMeta);
   }
@@ -778,25 +975,16 @@ export async function importBackupZipBytes(
     tasks: Array.isArray(snapshot.tasks) ? snapshot.tasks.length : 0,
     habits: Array.isArray(snapshot.habits) ? snapshot.habits.length : 0,
     journals: isPlainObject(snapshot.journals) ? Object.keys(snapshot.journals).length : 0,
-    notes: Object.keys(notesToWrite).length,
+    notes: shouldRestoreNotes ? Object.keys(notesToWrite).length : 0,
+    ...(aiV2Snapshot
+      ? {
+          userProfileFields: aiV2Snapshot.profileFields.length,
+          memoryItems: aiV2Snapshot.memories.length,
+        }
+      : {}),
   };
 
   return { manifest, restoredCounts };
-}
-
-interface ExpoFsModuleLike {
-  cacheDirectory?: string | null;
-  documentDirectory?: string | null;
-  EncodingType?: { Base64?: string };
-  writeAsStringAsync?: (
-    fileUri: string,
-    contents: string,
-    options?: { encoding?: string },
-  ) => Promise<void>;
-  readAsStringAsync?: (
-    fileUri: string,
-    options?: { encoding?: string },
-  ) => Promise<string>;
 }
 
 interface ExpoDocumentPickerModuleLike {
@@ -811,6 +999,7 @@ const memoryBackupStore = new Map<string, Uint8Array>();
 export interface MobileZipBackupServiceDeps {
   internals: SqlitePlatformAdapterInternals;
   anchorDate?: string;
+  now?: () => string;
 }
 
 export interface MobileZipBackupService
@@ -820,25 +1009,25 @@ export interface MobileZipBackupService
 }
 
 /**
- * 创建移动端离线 `.zip` 备份导出/恢复服务（优先懒加载 Expo 原生文件与选择器，测试/Web 环境优雅回退）。
+ * 创建移动端离线 `.zip` 备份导出/恢复服务（使用 Expo SDK 58 `Paths` / `Directory` / `File` 类 API，非原生环境回退内存存储）。
  */
 export function createMobileZipBackupService(
   deps: MobileZipBackupServiceDeps,
 ): MobileZipBackupService {
   const { internals } = deps;
-  const anchorDate = deps.anchorDate ?? internals.anchorDate;
+  const getNowIso = deps.now ?? (() => new Date().toISOString());
 
   const persistZipToUri = async (fileName: string, bytes: Uint8Array): Promise<string> => {
     try {
-      const fsMod = (await import('expo-file-system')) as unknown as ExpoFsModuleLike;
-      const baseDir = fsMod.documentDirectory ?? fsMod.cacheDirectory;
-      if (baseDir && typeof fsMod.writeAsStringAsync === 'function') {
-        const uri = `${baseDir.replace(/\/+$/, '')}/${fileName}`;
-        await fsMod.writeAsStringAsync(uri, bytesToBase64(bytes), {
-          encoding: fsMod.EncodingType?.Base64 ?? 'base64',
-        });
-        memoryBackupStore.set(uri, bytes);
-        return uri;
+      const fsMod = await import('expo-file-system');
+      const base = fsMod.Paths?.document ?? fsMod.Paths?.cache;
+      if (base && typeof fsMod.Directory === 'function' && typeof fsMod.File === 'function') {
+        const dir = new fsMod.Directory(base, 'qingzhu-backups');
+        dir.create({ intermediates: true, idempotent: true });
+        const file = new fsMod.File(dir, fileName);
+        file.create({ intermediates: true, overwrite: true });
+        await file.write(bytes);
+        return file.uri;
       }
     } catch {
       // 非原生环境回退至内存 URI。
@@ -851,12 +1040,15 @@ export function createMobileZipBackupService(
   const loadZipFromUri = async (fileUri: string): Promise<Uint8Array> => {
     const cached = memoryBackupStore.get(fileUri);
     if (cached) return cached;
-    const fsMod = (await import('expo-file-system')) as unknown as ExpoFsModuleLike;
-    if (typeof fsMod.readAsStringAsync === 'function') {
-      const b64 = await fsMod.readAsStringAsync(fileUri, {
-        encoding: fsMod.EncodingType?.Base64 ?? 'base64',
-      });
-      return base64ToBytes(b64);
+    try {
+      const fsMod = await import('expo-file-system');
+      if (typeof fsMod.File === 'function') {
+        const file = new fsMod.File(fileUri);
+        const content = await file.bytes();
+        return new Uint8Array(content);
+      }
+    } catch {
+      // 交由下方明确错误提示
     }
     throw new Error('当前环境无法读取指定备份文件');
   };
@@ -864,7 +1056,7 @@ export function createMobileZipBackupService(
   const exportBackupZip = async (): Promise<MobileZipBackupExportResult> => {
     try {
       const exported = await exportBackupZipBytes(internals, {
-        exportedAt: `${anchorDate}T12:00:00.000+08:00`,
+        exportedAt: getNowIso(),
       });
       const fileUri = await persistZipToUri(exported.fileName, exported.bytes);
       return {

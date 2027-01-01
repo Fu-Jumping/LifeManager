@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
   PaperButton,
   PaperCard,
@@ -21,6 +22,7 @@ const APP_PACKAGE_ID = 'cn.qingzhuapp.mobile';
 
 export interface AboutAndDiagnosticsScreenProps {
   onBack?: () => void;
+  onOpenDiagnostics?: () => void;
   variant?: 'diagnostics' | 'about';
 }
 
@@ -56,24 +58,44 @@ function formatSecretStorageLabel(status: AISecretStatus | null): string {
  */
 export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps> = ({
   onBack,
+  onOpenDiagnostics,
   variant = 'diagnostics',
 }) => {
   const { tokens } = usePaperTheme();
   const adapter = usePlatformAdapter();
+  const router = useRouter();
   const { data } = usePlatformSnapshot();
+
+  const isMountedRef = useRef(true);
 
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [syncStatus, setSyncStatus] = useState<MobileSyncStatus | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [summaryPreview, setSummaryPreview] = useState<string | null>(null);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadRuntimeMeta = useCallback(async () => {
-    const [sec, sync] = await Promise.all([
-      adapter.secrets.getApiKeyStatus(),
-      adapter.sync.getStatus(),
-    ]);
-    setSecretStatus(sec);
-    setSyncStatus(sync);
+    try {
+      const [sec, sync] = await Promise.all([
+        adapter.secrets.getApiKeyStatus(),
+        adapter.sync.getStatus(),
+      ]);
+      if (!isMountedRef.current) {
+        return;
+      }
+      setSecretStatus(sec);
+      setSyncStatus(sync);
+    } catch {
+      if (isMountedRef.current) {
+        setCopyFeedback('读取运行状态失败，请稍后重试');
+      }
+    }
   }, [adapter]);
 
   useEffect(() => {
@@ -134,13 +156,25 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
       const clipboard = (await import('expo-clipboard')) as unknown as ClipboardModuleLike;
       if (typeof clipboard.setStringAsync === 'function') {
         const copied = await clipboard.setStringAsync(text);
-        setCopyFeedback(copied ? '已复制脱敏诊断摘要' : '已生成脱敏诊断摘要');
+        if (isMountedRef.current) {
+          setCopyFeedback(copied ? '已复制脱敏诊断摘要' : '已生成脱敏诊断摘要');
+        }
         return;
       }
     } catch {
       // 非原生剪贴板环境直接展示脱敏摘要供手动复制
     }
-    setCopyFeedback('已生成脱敏诊断摘要');
+    if (isMountedRef.current) {
+      setCopyFeedback('已生成脱敏诊断摘要');
+    }
+  };
+
+  const handleOpenDiagnostics = () => {
+    if (onOpenDiagnostics) {
+      onOpenDiagnostics();
+      return;
+    }
+    router.push('/track-a/diagnostics');
   };
 
   const pageTitle = variant === 'about' ? '关于青竹' : '运行诊断';
@@ -152,7 +186,6 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
     <PaperSurface testID="track-a-diagnostics-screen">
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.headerRow}>
-          <Text style={[styles.title, { color: tokens.text }]}>{pageTitle}</Text>
           {onBack ? (
             <PaperButton
               label="返回"
@@ -162,125 +195,174 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
               testID="diagnostics-back-btn"
             />
           ) : null}
+          <Text style={[styles.title, { color: tokens.text }]}>{pageTitle}</Text>
         </View>
 
-        <PaperCard testID="diagnostics-app-card">
+        <PaperCard testID="diagnostics-app-card" style={styles.sectionCard}>
           <Text style={[styles.sectionTitle, { color: tokens.text }]}>应用信息</Text>
-          <View style={styles.row}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>名称与版本</Text>
-            <Text style={[styles.rowValue, { color: tokens.text }]}>
-              {APP_DISPLAY_NAME} {APP_VERSION}
-            </Text>
-          </View>
-          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>应用标识</Text>
-            <Text style={[styles.rowValue, { color: tokens.text }]}>{APP_PACKAGE_ID}</Text>
-          </View>
-          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>基准日期</Text>
-            <Text style={[styles.rowValue, { color: tokens.text }]}>{adapter.anchorDate}</Text>
-          </View>
-        </PaperCard>
-
-        <PaperCard testID="diagnostics-runtime-card">
-          <Text style={[styles.sectionTitle, { color: tokens.text }]}>运行环境</Text>
-          <View style={styles.row}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>存储引擎</Text>
-            <Text style={[styles.rowValue, { color: tokens.text }]}>{adapterLabel}</Text>
-          </View>
-          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>库表版本</Text>
-            <Text style={[styles.rowValue, { color: tokens.text }]}>v{SCHEMA_VERSION}</Text>
-          </View>
-          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>AI 密钥状态</Text>
-            <Text
-              testID="diagnostics-apikey-status"
-              style={[styles.rowValue, { color: tokens.text }]}
-            >
-              {formatSecretStorageLabel(secretStatus)}
-            </Text>
-          </View>
-          <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
-            <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>同 Wi-Fi 配对</Text>
-            <Text
-              testID="diagnostics-peer-status"
-              style={[styles.rowValue, { color: tokens.text }]}
-            >
-              {peerLabel}
-            </Text>
-          </View>
-          {syncStatus?.peer?.lastSyncedAt ? (
-            <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
-              <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>最近同步</Text>
+          <View>
+            <View style={styles.row}>
+              <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>名称与版本</Text>
               <Text style={[styles.rowValue, { color: tokens.text }]}>
-                {syncStatus.peer.lastSyncedAt}
+                {APP_DISPLAY_NAME} {APP_VERSION}
               </Text>
             </View>
-          ) : null}
+            <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
+              <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>应用标识</Text>
+              <Text style={[styles.rowValue, { color: tokens.text }]}>{APP_PACKAGE_ID}</Text>
+            </View>
+            {variant !== 'about' ? (
+              <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
+                <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>基准日期</Text>
+                <Text style={[styles.rowValue, { color: tokens.text }]}>{adapter.anchorDate}</Text>
+              </View>
+            ) : null}
+          </View>
         </PaperCard>
 
-        <PaperCard testID="diagnostics-counts-card">
-          <Text style={[styles.sectionTitle, { color: tokens.text }]}>本地数据计数</Text>
-          {entityCounts.map((row, index) => (
-            <View
-              key={row.key}
-              testID={`diagnostics-count-${row.key}`}
-              style={[
-                styles.row,
-                index > 0 ? { borderTopWidth: 1, borderTopColor: tokens.line } : null,
-              ]}
-            >
-              <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>{row.label}</Text>
-              <Text style={[styles.rowValue, { color: tokens.text }]}>{row.count}</Text>
-            </View>
-          ))}
-        </PaperCard>
+        {variant === 'about' ? (
+          <>
+            <PaperCard testID="about-privacy-card" style={styles.sectionCard}>
+              <Text style={[styles.sectionTitle, { color: tokens.text }]}>本地优先隐私承诺</Text>
+              <View>
+                <View style={styles.commitmentRow}>
+                  <Text style={[styles.commitmentTitle, { color: tokens.text }]}>数据留在本机</Text>
+                  <Text style={[styles.commitmentBody, { color: tokens.textSecondary }]}>
+                    任务、日记、专注与笔记默认写入本机存储，不上传第三方服务器
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.commitmentRow,
+                    { borderTopWidth: 1, borderTopColor: tokens.line },
+                  ]}
+                >
+                  <Text style={[styles.commitmentTitle, { color: tokens.text }]}>密钥独立保管</Text>
+                  <Text style={[styles.commitmentBody, { color: tokens.textSecondary }]}>
+                    API 密钥仅保存在系统安全密钥库，不进入离线备份包或诊断摘要
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.commitmentRow,
+                    { borderTopWidth: 1, borderTopColor: tokens.line },
+                  ]}
+                >
+                  <Text style={[styles.commitmentTitle, { color: tokens.text }]}>局域网直连同步</Text>
+                  <Text style={[styles.commitmentBody, { color: tokens.textSecondary }]}>
+                    与桌面端同步仅在同一个 Wi-Fi 内直接传输，无需经由云端中转
+                  </Text>
+                </View>
+              </View>
+            </PaperCard>
 
-        <PaperCard testID="diagnostics-export-card" style={styles.exportCard}>
-          <PaperButton
-            label="复制脱敏诊断"
-            icon="copy"
-            variant="primary"
-            onPress={() => void handleCopySummary()}
-            testID="diagnostics-copy-btn"
-          />
+            <PaperCard style={styles.sectionCard}>
+              <PaperButton
+                label="查看运行诊断"
+                icon="wrench"
+                variant="secondary"
+                onPress={handleOpenDiagnostics}
+                testID="about-open-diagnostics-btn"
+              />
+            </PaperCard>
+          </>
+        ) : (
+          <>
+            <PaperCard testID="diagnostics-runtime-card" style={styles.sectionCard}>
+              <Text style={[styles.sectionTitle, { color: tokens.text }]}>运行环境</Text>
+              <View>
+                <View style={styles.row}>
+                  <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>存储引擎</Text>
+                  <Text style={[styles.rowValue, { color: tokens.text }]}>{adapterLabel}</Text>
+                </View>
+                <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
+                  <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>库表版本</Text>
+                  <Text style={[styles.rowValue, styles.tabularValue, { color: tokens.text }]}>
+                    v{SCHEMA_VERSION}
+                  </Text>
+                </View>
+                <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
+                  <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>AI 密钥状态</Text>
+                  <Text
+                    testID="diagnostics-apikey-status"
+                    style={[styles.rowValue, { color: tokens.text }]}
+                  >
+                    {formatSecretStorageLabel(secretStatus)}
+                  </Text>
+                </View>
+                <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
+                  <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>同 Wi-Fi 配对</Text>
+                  <Text
+                    testID="diagnostics-peer-status"
+                    style={[styles.rowValue, { color: tokens.text }]}
+                  >
+                    {peerLabel}
+                  </Text>
+                </View>
+                {syncStatus?.peer?.lastSyncedAt ? (
+                  <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
+                    <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>最近同步</Text>
+                    <Text style={[styles.rowValue, { color: tokens.text }]}>
+                      {syncStatus.peer.lastSyncedAt}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </PaperCard>
 
-          {copyFeedback ? (
-            <View
-              testID="diagnostics-copy-feedback"
-              style={[
-                styles.feedbackRow,
-                {
-                  backgroundColor: tokens.surfaceSubtle,
-                  borderColor: tokens.line,
-                  borderRadius: tokens.radiusMd,
-                },
-              ]}
-            >
-              <PaperIcon name="info" size={16} color={tokens.textSecondary} />
-              <Text style={[styles.feedbackText, { color: tokens.text }]}>{copyFeedback}</Text>
-            </View>
-          ) : null}
+            <PaperCard testID="diagnostics-counts-card" style={styles.sectionCard}>
+              <Text style={[styles.sectionTitle, { color: tokens.text }]}>本地数据计数</Text>
+              <View>
+                {entityCounts.map((row, index) => (
+                  <View
+                    key={row.key}
+                    testID={`diagnostics-count-${row.key}`}
+                    style={[
+                      styles.row,
+                      index > 0 ? { borderTopWidth: 1, borderTopColor: tokens.line } : null,
+                    ]}
+                  >
+                    <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>{row.label}</Text>
+                    <Text style={[styles.rowValue, styles.tabularValue, { color: tokens.text }]}>
+                      {row.count}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </PaperCard>
 
-          {summaryPreview ? (
-            <View
-              testID="diagnostics-summary-preview"
-              style={[
-                styles.previewBox,
-                {
-                  backgroundColor: tokens.surfaceSubtle,
-                  borderColor: tokens.line,
-                  borderRadius: tokens.radiusMd,
-                },
-              ]}
-            >
-              <Text style={[styles.previewText, { color: tokens.textSecondary }]}>
-                {summaryPreview}
-              </Text>
-            </View>
-          ) : null}
-        </PaperCard>
+            <PaperCard testID="diagnostics-export-card" style={styles.exportCard}>
+              <PaperButton
+                label="复制脱敏诊断"
+                icon="copy"
+                variant="primary"
+                onPress={() => void handleCopySummary()}
+                testID="diagnostics-copy-btn"
+              />
+
+              {copyFeedback ? (
+                <View
+                  testID="diagnostics-copy-feedback"
+                  style={[styles.feedbackRow, { borderTopColor: tokens.line }]}
+                >
+                  <PaperIcon name="info" size={16} color={tokens.textSecondary} />
+                  <Text style={[styles.feedbackText, { color: tokens.text }]}>{copyFeedback}</Text>
+                </View>
+              ) : null}
+
+              {summaryPreview ? (
+                <View
+                  testID="diagnostics-summary-preview"
+                  style={[styles.previewBlock, { borderTopColor: tokens.line }]}
+                >
+                  <Text selectable style={[styles.previewText, { color: tokens.textSecondary }]}>
+                    {summaryPreview}
+                  </Text>
+                </View>
+              ) : null}
+            </PaperCard>
+          </>
+        )}
       </ScrollView>
     </PaperSurface>
   );
@@ -289,23 +371,25 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
 const styles = StyleSheet.create({
   container: {
     padding: 16,
-    gap: 16,
+    gap: 20,
     paddingBottom: 32,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 12,
   },
   title: {
     fontSize: 22,
     fontWeight: '700',
+    flex: 1,
+  },
+  sectionCard: {
+    gap: 8,
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '600',
-    marginBottom: 8,
   },
   row: {
     minHeight: 44,
@@ -325,13 +409,27 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     textAlign: 'right',
   },
+  tabularValue: {
+    fontVariant: ['tabular-nums'],
+  },
+  commitmentRow: {
+    paddingVertical: 10,
+    gap: 4,
+  },
+  commitmentTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  commitmentBody: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
   exportCard: {
     gap: 12,
   },
   feedbackRow: {
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderTopWidth: 1,
+    paddingTop: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -341,9 +439,9 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     flex: 1,
   },
-  previewBox: {
-    borderWidth: 1,
-    padding: 12,
+  previewBlock: {
+    borderTopWidth: 1,
+    paddingTop: 10,
   },
   previewText: {
     fontSize: 12,

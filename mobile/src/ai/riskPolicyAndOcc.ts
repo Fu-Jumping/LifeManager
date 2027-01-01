@@ -1,5 +1,6 @@
 import type {
   AgentExpectedVersion,
+  AgentPendingActionDraft,
   AgentToolRiskTier,
   DailyJournal,
   DailyWater,
@@ -102,21 +103,257 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
 const isFieldNullableForTool = (toolName: string, field: EditableFieldKey): boolean =>
   Boolean(NULLABLE_FIELDS_BY_TOOL[toolName]?.has(field));
 
-const DATE_KEYED_COLLECTIONS = new Set<string>(['journals', 'sleepRecords', 'waterRecords', 'weeklyReviews']);
-const DATE_KEY_FIELDS = new Set<EditableFieldKey>(['date', 'weekStart', 'weekStartDate', 'weekEnd', 'weekEndDate']);
+export const DATE_KEYED_ENTITY_COLLECTIONS: ReadonlySet<string> = new Set([
+  'journals',
+  'waterRecords',
+  'sleepRecords',
+  'weeklyReviews',
+  'habitRecords',
+]);
 
-const isDateKeyedArgLocked = (
+export const DATE_KEYED_TOOL_PREFIXES: readonly string[] = [
+  'journal.',
+  'sleep.',
+  'water.',
+  'weeklyReview.',
+  'reflectionLetter.',
+];
+
+export const DATE_KEYED_EXACT_TOOLS: ReadonlySet<string> = new Set([
+  'course.setException',
+  'taskOccurrence.upsert',
+  'habitRecord.soft_delete',
+  'habit.checkIn',
+]);
+
+export const DATE_KEYED_ARG_KEYS: ReadonlySet<string> = new Set([
+  'date',
+  'weekStart',
+  'weekStartDate',
+  'startDate',
+  'weekEnd',
+  'weekEndDate',
+  'endDate',
+]);
+
+export const COURSE_EXCEPTION_IDENTITY_ARG_KEYS: ReadonlySet<string> = new Set([
+  'date',
+  'originalDate',
+  'originalStartTime',
+  'courseName',
+]);
+
+export const TASK_OCCURRENCE_IDENTITY_ARG_KEYS: ReadonlySet<string> = new Set([
+  'date',
+  'occurrenceDate',
+]);
+
+export const EXTRA_PROTECTED_IDENTITY_ARG_KEYS: ReadonlySet<string> = new Set([
+  'favoriteId',
+  'courseName',
+  'originalDate',
+  'occurrenceDate',
+]);
+
+const PROTECTED_IDENTITY_ARG_KEYS: ReadonlySet<string> = new Set([
+  'taskId',
+  'recordId',
+  'habitId',
+  'courseId',
+  'exceptionId',
+  'semesterId',
+  'countdownId',
+  'letterId',
+  'memoryId',
+  'relativePath',
+  'sourcePath',
+  'targetPath',
+  'intakeId',
+  'trashId',
+  'favoriteId',
+  'fieldKey',
+  'id',
+  'taskIds',
+  'ids',
+  ...EXTRA_PROTECTED_IDENTITY_ARG_KEYS,
+]);
+
+const NESTED_BATCH_ARRAY_KEYS: ReadonlySet<string> = new Set([
+  'items',
+  'records',
+  'tasks',
+  'updates',
+  'reschedules',
+]);
+
+const NESTED_IDENTITY_KEYS: readonly string[] = [
+  'taskId',
+  'recordId',
+  'favoriteId',
+  'habitId',
+  'courseId',
+  'exceptionId',
+  'semesterId',
+  'countdownId',
+  'letterId',
+  'memoryId',
+  'relativePath',
+  'sourcePath',
+  'targetPath',
+  'intakeId',
+  'trashId',
+  'id',
+  'date',
+  'originalDate',
+  'occurrenceDate',
+];
+
+export const isDateKeyedToolOrCollection = (
   toolName: string,
-  field: EditableFieldKey,
+  expectedVersions?: ReadonlyArray<{ collection: string }>,
+): boolean =>
+  DATE_KEYED_TOOL_PREFIXES.some((prefix) => toolName.startsWith(prefix))
+  || DATE_KEYED_EXACT_TOOLS.has(toolName)
+  || (Array.isArray(expectedVersions)
+    && expectedVersions.some((item) => DATE_KEYED_ENTITY_COLLECTIONS.has(item.collection)));
+
+export const isDateKeyedArgLocked = (
+  toolName: string,
+  argKey: string,
   expectedVersions?: ReadonlyArray<{ collection: string }>,
 ): boolean => {
-  if (!DATE_KEY_FIELDS.has(field)) {
+  if (toolName === 'course.setException' && COURSE_EXCEPTION_IDENTITY_ARG_KEYS.has(argKey)) {
+    return true;
+  }
+  if (toolName === 'taskOccurrence.upsert' && TASK_OCCURRENCE_IDENTITY_ARG_KEYS.has(argKey)) {
+    return true;
+  }
+  if (!DATE_KEYED_ARG_KEYS.has(argKey)) {
     return false;
   }
-  if (toolName === 'journal.replaceDay' || toolName === 'journal.appendDailySummary' || toolName === 'sleep.upsert' || toolName === 'water.setAmount') {
-    return Boolean(expectedVersions && expectedVersions.some((v) => DATE_KEYED_COLLECTIONS.has(v.collection)));
+  return isDateKeyedToolOrCollection(toolName, expectedVersions);
+};
+
+const isPlainJsonSerializable = (
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+  depth = 0,
+): boolean => {
+  if (depth > 16) return false;
+  if (
+    value === null
+    || value === undefined
+    || typeof value === 'string'
+    || typeof value === 'boolean'
+  ) {
+    return true;
   }
-  return false;
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  if (typeof value !== 'object') {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.every((item) => isPlainJsonSerializable(item, seen, depth + 1));
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return false;
+    }
+    return Object.values(value as Record<string, unknown>).every((entry) =>
+      isPlainJsonSerializable(entry, seen, depth + 1),
+    );
+  } finally {
+    seen.delete(value);
+  }
+};
+
+const extractNestedItemIdentityKeys = (value: unknown): string[] => {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return String(item ?? '');
+    }
+    const rec = item as Record<string, unknown>;
+    const parts: string[] = [];
+    for (const key of NESTED_IDENTITY_KEYS) {
+      if (rec[key] !== undefined && rec[key] !== null) {
+        parts.push(`${key}=${String(rec[key])}`);
+      }
+    }
+    return parts.join('|');
+  });
+};
+
+/**
+ * 校验用户审批改参是否篡改了目标身份键、数组靶标或日期主键锁字段（对齐桌面端 checkpointState.ts）。
+ */
+export const hasForbiddenIdentityArgModification = (
+  draft: AgentPendingActionDraft,
+  modifiedArgs: Record<string, unknown> | undefined,
+): boolean => {
+  if (modifiedArgs === undefined) {
+    return false;
+  }
+  if (!isPlainRecord(modifiedArgs) || !isPlainJsonSerializable(modifiedArgs)) {
+    return true;
+  }
+  const orig = isPlainRecord(draft.args) ? draft.args : {};
+
+  const checkMap = (
+    baseMap: Record<string, unknown>,
+    patchMap: Record<string, unknown>,
+    allowNestedChanges: boolean,
+  ): boolean => {
+    for (const [key, nextVal] of Object.entries(patchMap)) {
+      if (allowNestedChanges && key === 'changes' && isPlainRecord(nextVal)) {
+        const origChanges = isPlainRecord(baseMap.changes) ? baseMap.changes : {};
+        if (checkMap(origChanges, nextVal, false)) {
+          return true;
+        }
+        continue;
+      }
+      const isDateIdentity =
+        isDateKeyedArgLocked(draft.toolName, key, draft.expectedVersions)
+        || (
+          (draft.toolName === 'habitRecord.soft_delete' || draft.toolName === 'habit.checkIn')
+          && key === 'date'
+        );
+      if (PROTECTED_IDENTITY_ARG_KEYS.has(key) || isDateIdentity) {
+        if (
+          JSON.stringify(canonicalizeJsonValue(baseMap[key]))
+          !== JSON.stringify(canonicalizeJsonValue(nextVal))
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (NESTED_BATCH_ARRAY_KEYS.has(key) && Array.isArray(baseMap[key])) {
+        if (!Array.isArray(nextVal)) {
+          return true;
+        }
+        if (
+          JSON.stringify(extractNestedItemIdentityKeys(baseMap[key]))
+          !== JSON.stringify(extractNestedItemIdentityKeys(nextVal))
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  try {
+    return checkMap(orig, modifiedArgs, true);
+  } catch {
+    return true;
+  }
 };
 
 const readEditableFieldValue = (
@@ -207,29 +444,26 @@ export const applyModifiedArgs = (
   toolName?: string,
 ): Record<string, unknown> => {
   const next = deepCloneRecord(args);
-  const nestedChanges = isPlainRecord(next.changes) ? next.changes : null;
 
-  for (const [rawKey, rawVal] of Object.entries(editedMap)) {
+  const applyEntry = (target: Record<string, unknown>, rawKey: string, rawVal: unknown): void => {
     const fieldKey = rawKey as EditableFieldKey;
     const schema = SCHEMA_BY_FIELD.get(fieldKey);
-    const hasTop = Object.prototype.hasOwnProperty.call(next, rawKey);
-    const hasNested = Boolean(nestedChanges && Object.prototype.hasOwnProperty.call(nestedChanges, rawKey));
-    const target = !hasTop && hasNested && nestedChanges ? nestedChanges : next;
-    const nullable = toolName ? isFieldNullableForTool(toolName, fieldKey) : rawVal === null;
+    const nullable = toolName ? isFieldNullableForTool(toolName, fieldKey) : false;
 
     if (rawVal === null || rawVal === '') {
       if (rawVal === null && nullable) {
         target[rawKey] = null;
-        continue;
+        return;
       }
       if (rawVal === '' && schema?.control === 'number' && nullable) {
         target[rawKey] = null;
-        continue;
+        return;
       }
       if (rawVal === '' && nullable && schema?.control === 'textarea') {
         target[rawKey] = null;
-        continue;
+        return;
       }
+      return;
     }
 
     if (schema?.control === 'number') {
@@ -244,14 +478,28 @@ export const applyModifiedArgs = (
           }
         }
       }
-      continue;
+      return;
     }
 
     if (typeof rawVal === 'string' || typeof rawVal === 'number' || typeof rawVal === 'boolean') {
       target[rawKey] = rawVal;
-    } else if (rawVal === null) {
-      target[rawKey] = null;
     }
+  };
+
+  for (const [rawKey, rawVal] of Object.entries(editedMap)) {
+    if (rawKey === 'changes' && isPlainRecord(rawVal)) {
+      const nestedTarget = isPlainRecord(next.changes) ? next.changes : {};
+      next.changes = nestedTarget;
+      for (const [subKey, subVal] of Object.entries(rawVal)) {
+        applyEntry(nestedTarget, subKey, subVal);
+      }
+      continue;
+    }
+    const nestedChanges = isPlainRecord(next.changes) ? next.changes : null;
+    const hasTop = Object.prototype.hasOwnProperty.call(next, rawKey);
+    const hasNested = Boolean(nestedChanges && Object.prototype.hasOwnProperty.call(nestedChanges, rawKey));
+    const target = !hasTop && hasNested && nestedChanges ? nestedChanges : next;
+    applyEntry(target, rawKey, rawVal);
   }
 
   return next;
@@ -268,6 +516,26 @@ export interface ClassifyWriteRiskInput {
   allowWellnessWrites?: boolean;
   autoLowRiskWrites?: boolean;
 }
+
+export const LOCAL_RECORDS_READ_TOOLS = new Set<string>([
+  'records.query',
+  'records.search_fulltext',
+  'journal.read_range',
+  'context.get_daily_snapshot',
+  'reflectionLetters.list',
+  'dietFavorites.list',
+  'focus.get_live_snapshot',
+  'taskOccurrences.list',
+  'chat.search_history',
+  'patterns.correlate',
+  'planning.get_energy_budget',
+  'notes.list_tree',
+  'notes.search',
+  'notes.read',
+  'notes.meta_get',
+  'summary.get_export_payload',
+  'summary.export_image',
+]);
 
 export const WELLNESS_WRITE_TOOL_PREFIXES = [
   'sleep.',
@@ -632,6 +900,9 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const readEntityVersion = (item: VersionedEntityLike): string | null =>
   item.updatedAt ?? item.createdAt ?? null;
 
+const hashCanonicalEntity = (entity: unknown): string =>
+  sha256Hex(JSON.stringify(canonicalizeJsonValue(entity)));
+
 const lookupCollectionVersion = (
   snapshot: DBData,
   collection: string,
@@ -644,20 +915,10 @@ const lookupCollectionVersion = (
     if (!journal) {
       return { exists: false, version: null };
     }
-    if (journal.updatedAt) {
-      return { exists: true, version: journal.updatedAt };
-    }
     return {
       exists: true,
-      version: null,
-      contentHash: sha256Hex(
-        JSON.stringify({
-          lifeLog: journal.lifeLog ?? '',
-          mood: journal.mood ?? null,
-          starred: Boolean(journal.starred),
-          showInLibrary: journal.showInLibrary !== false,
-        }),
-      ),
+      version: journal.updatedAt ?? null,
+      contentHash: hashCanonicalEntity(journal),
     };
   }
 
@@ -665,23 +926,41 @@ const lookupCollectionVersion = (
     return {
       exists: true,
       version: null,
-      contentHash: sha256Hex(JSON.stringify(canonicalizeJsonValue(snapshot.settings ?? {}))),
+      contentHash: hashCanonicalEntity(snapshot.settings ?? {}),
     };
   }
 
   if (collection === 'waterRecords') {
     const records: readonly DailyWater[] = snapshot.waterRecords ?? [];
     const byId = records.find((r) => r.id === entityId && !r.deletedAt);
-    if (byId) return { exists: true, version: readEntityVersion(byId) };
+    if (byId) {
+      return {
+        exists: true,
+        version: readEntityVersion(byId),
+        contentHash: hashCanonicalEntity(byId),
+      };
+    }
     for (const day of records) {
       if (day.deletedAt) continue;
       const intake = (day.intakes ?? []).find((item) => item.intakeId === entityId && !item.deletedAt);
-      if (intake) return { exists: true, version: intake.updatedAt ?? intake.createdAt ?? null };
+      if (intake) {
+        return {
+          exists: true,
+          version: intake.updatedAt ?? intake.createdAt ?? null,
+          contentHash: hashCanonicalEntity(intake),
+        };
+      }
     }
     const targetDate = date ?? (ISO_DATE_PATTERN.test(entityId) ? entityId : undefined);
     if (targetDate) {
       const byDate = records.find((r) => r.date === targetDate && !r.deletedAt);
-      if (byDate) return { exists: true, version: readEntityVersion(byDate) };
+      if (byDate) {
+        return {
+          exists: true,
+          version: readEntityVersion(byDate),
+          contentHash: hashCanonicalEntity(byDate),
+        };
+      }
     }
     return { exists: false, version: null };
   }
@@ -689,11 +968,23 @@ const lookupCollectionVersion = (
   if (collection === 'sleepRecords') {
     const records: readonly SleepRecord[] = snapshot.sleepRecords ?? [];
     const byId = records.find((r) => r.id === entityId && !r.deletedAt);
-    if (byId) return { exists: true, version: readEntityVersion(byId) };
+    if (byId) {
+      return {
+        exists: true,
+        version: readEntityVersion(byId),
+        contentHash: hashCanonicalEntity(byId),
+      };
+    }
     const dateKey = ISO_DATE_PATTERN.test(entityId) ? entityId : date;
     if (dateKey) {
       const byDate = records.find((r) => r.date === dateKey && !r.deletedAt);
-      if (byDate) return { exists: true, version: readEntityVersion(byDate) };
+      if (byDate) {
+        return {
+          exists: true,
+          version: readEntityVersion(byDate),
+          contentHash: hashCanonicalEntity(byDate),
+        };
+      }
     }
     return { exists: false, version: null };
   }
@@ -701,10 +992,22 @@ const lookupCollectionVersion = (
   if (collection === 'weeklyReviews') {
     const reviews: readonly WeeklyReview[] = snapshot.weeklyReviews ?? [];
     const byId = reviews.find((r) => r.id === entityId && !r.deletedAt);
-    if (byId) return { exists: true, version: readEntityVersion(byId) };
+    if (byId) {
+      return {
+        exists: true,
+        version: readEntityVersion(byId),
+        contentHash: hashCanonicalEntity(byId),
+      };
+    }
     if (ISO_DATE_PATTERN.test(entityId)) {
       const byDate = reviews.find((r) => r.startDate === entityId && !r.deletedAt);
-      if (byDate) return { exists: true, version: readEntityVersion(byDate) };
+      if (byDate) {
+        return {
+          exists: true,
+          version: readEntityVersion(byDate),
+          contentHash: hashCanonicalEntity(byDate),
+        };
+      }
     }
     return { exists: false, version: null };
   }
@@ -720,7 +1023,11 @@ const lookupCollectionVersion = (
   if (!found) {
     return { exists: false, version: null };
   }
-  return { exists: true, version: readEntityVersion(found) };
+  return {
+    exists: true,
+    version: readEntityVersion(found),
+    contentHash: hashCanonicalEntity(found),
+  };
 };
 
 export const captureExpectedVersions = (

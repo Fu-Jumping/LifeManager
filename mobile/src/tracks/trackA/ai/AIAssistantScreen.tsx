@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -36,6 +36,11 @@ import type {
   AISecretStatus,
 } from '@/shared/desktopCore';
 import { usePaperTheme } from '@/theme';
+import {
+  getDemoModeOverride,
+  subscribeDemoModeOverride,
+  subscribeSecretChange,
+} from '../secretStatusBus';
 import { ApprovalFieldEditor } from './ApprovalFieldEditor';
 
 type QuickModeId = 'record_breakdown' | 'energy_budget' | 'correlate' | 'reflection';
@@ -53,6 +58,126 @@ const QUICK_MODES: readonly QuickModeOption[] = [
   { id: 'correlate', label: '关联洞察', icon: 'line-chart' },
   { id: 'reflection', label: '复盘陪伴', icon: 'leaf', promptHint: '陪我回顾今天的推进节奏' },
 ];
+
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+  'context.get_daily_snapshot': '读取今日概览',
+  'records.query': '查询历史记录',
+  'records.search_fulltext': '检索本地记录',
+  'chat.search_history': '检索历史对话',
+  'journal.read_range': '读取日记片段',
+  'journal.appendDailySummary': '补充今日总结',
+  'journal.replaceDay': '更新当日日记',
+  'journal.update_meta': '更新日记标记',
+  'task.create': '创建任务',
+  'task.markStatus': '更新任务状态',
+  'task.updateFields': '修改任务详情',
+  'task.softDelete': '删除任务',
+  'task.restore': '恢复任务',
+  'taskOccurrence.upsert': '更新重复任务',
+  'taskProgress.set_status': '更新阶段状态',
+  'taskProgress.soft_delete': '撤销进度记录',
+  'tasks.batch_reschedule': '批量改期任务',
+  'tasks.batch_update': '批量更新任务',
+  'progress.log': '记录项目进度',
+  'habit.create': '创建习惯',
+  'habit.update': '更新习惯',
+  'habit.checkIn': '习惯打卡',
+  'habit.archive': '归档习惯',
+  'habitRecord.soft_delete': '删除打卡记录',
+  'focusLog.create': '记录专注时长',
+  'focusLog.replace': '修改专注记录',
+  'focusLog.delete': '删除专注记录',
+  'focusLog.restore': '恢复专注记录',
+  'focus.get_live_snapshot': '读取当前专注',
+  'focus.start': '开始专注',
+  'focus.pause': '暂停专注',
+  'focus.resume': '继续专注',
+  'focus.stop': '结束专注',
+  'focus.set_idle_preview': '调整专注预览',
+  'focus.floating_control': '切换悬浮计时',
+  'sleep.upsert': '记录睡眠',
+  'sleep.batch_upsert': '批量记录睡眠',
+  'sleep.softDelete': '删除睡眠记录',
+  'diet.create': '记录饮食',
+  'diet.update': '修改饮食记录',
+  'diet.softDelete': '删除饮食记录',
+  'dietFavorite.upsert': '保存常用餐食',
+  'dietFavorite.soft_delete': '删除常用餐食',
+  'dietFavorites.list': '读取常用餐食',
+  'water.setAmount': '记录饮水',
+  'water.set_goal': '调整饮水目标',
+  'water.softDeleteIntake': '删除饮水记录',
+  'water.restore_intake': '恢复饮水记录',
+  'countdown.upsert': '保存倒数日',
+  'countdown.softDelete': '删除倒数日',
+  'course.upsert': '保存课程',
+  'course.softDelete': '删除课程',
+  'course.setException': '调整单节课程',
+  'courseException.soft_delete': '恢复原定课程',
+  'semester.upsert': '保存学期',
+  'semester.soft_delete': '删除学期',
+  'weeklyReview.append': '补充周复盘',
+  'weeklyReview.replace': '更新周复盘',
+  'weeklyReview.softDelete': '删除周复盘',
+  'reflectionLetter.list': '读取周信',
+  'reflectionLetters.list': '读取周信',
+  'reflectionLetter.generate_or_save': '保存周信',
+  'reflectionLetter.act': '处理周信建议',
+  'reflectionLetter.soft_delete': '删除周信',
+  'notes.list_tree': '浏览笔记目录',
+  'notes.search': '检索笔记',
+  'notes.read': '读取笔记',
+  'notes.create_note': '新建笔记',
+  'notes.update_note': '更新笔记',
+  'notes.append_to_note': '追加笔记内容',
+  'notes.create_dir': '新建笔记文件夹',
+  'notes.rename': '重命名笔记',
+  'notes.move': '移动笔记',
+  'notes.soft_delete': '删除笔记',
+  'notes.restore': '恢复笔记',
+  'notes.meta_get': '读取笔记标签',
+  'notes.meta_set': '更新笔记标签',
+  'memory.search': '检索长期记忆',
+  'memory.list_commitments': '读取跟进约定',
+  'memory.save_fact': '记住事实',
+  'memory.save_commitment': '记录跟进约定',
+  'memory.update': '更新记忆',
+  'memory.forget': '遗忘记忆',
+  'memory.consolidate': '整理记忆',
+  'memory.audit_list': '查看记忆变更',
+  'profile.get': '读取个人画像',
+  'profile.propose_update': '建议更新画像',
+  'patterns.correlate': '分析关联规律',
+  'planning.get_energy_budget': '测算精力预算',
+  'summary.get_export_payload': '准备总结数据',
+  'summary.export_image': '导出总结长图',
+  'settings.get_public': '读取偏好设置',
+  'settings.update_public': '更新偏好设置',
+  'web.search': '联网检索',
+};
+
+function formatToolLabel(toolName: string): string {
+  return TOOL_LABELS[toolName] ?? '助手操作';
+}
+
+function mergeUniqueMessages(
+  existing: readonly AIChatMessage[],
+  incoming: readonly AIChatMessage[],
+): AIChatMessage[] {
+  const result: AIChatMessage[] = [];
+  const indexById = new Map<string, number>();
+
+  for (const msg of [...existing, ...incoming]) {
+    const prevIdx = indexById.get(msg.id);
+    if (prevIdx !== undefined) {
+      result[prevIdx] = msg;
+    } else {
+      indexById.set(msg.id, result.length);
+      result.push(msg);
+    }
+  }
+  return result;
+}
 
 interface RunMetaRecord {
   emotionLevel: AgentRunResult['emotionLevel'];
@@ -77,6 +202,9 @@ export const AIAssistantScreen: React.FC = () => {
   const { data, refresh } = usePlatformSnapshot();
   const router = useRouter();
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
   const [activeSessionId, setActiveSessionId] = useState('demo-session-1');
   const [selectedMode, setSelectedMode] = useState<QuickModeId>('record_breakdown');
   const [composerText, setComposerText] = useState('');
@@ -86,6 +214,7 @@ export const AIAssistantScreen: React.FC = () => {
   const [statusNotice, setStatusNotice] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
 
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
+  const [demoOverride, setDemoOverride] = useState<boolean>(() => getDemoModeOverride());
   const [pendingRuns, setPendingRuns] = useState<AgentPendingRunSummary[]>([]);
   const [runMetaByMsgId, setRunMetaByMsgId] = useState<Record<string, RunMetaRecord>>({});
   const [expandedTraceIds, setExpandedTraceIds] = useState<Record<string, boolean>>({});
@@ -96,6 +225,13 @@ export const AIAssistantScreen: React.FC = () => {
   const [energyBudget, setEnergyBudget] = useState<MobileEnergyBudget | null>(null);
   const [correlationReport, setCorrelationReport] = useState<MobileCorrelationReport | null>(null);
   const [sessionModalVisible, setSessionModalVisible] = useState(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const sessions = useMemo(
     () => (data?.aiChatSessions ?? []).filter((session) => !session.archivedAt),
@@ -110,71 +246,106 @@ export const AIAssistantScreen: React.FC = () => {
 
   const loadAuxState = useCallback(
     async (sessionId: string) => {
-      const [pending, sec] = await Promise.all([
-        adapter.ai.listPendingRuns(sessionId),
-        adapter.secrets.getApiKeyStatus(),
-      ]);
-      setPendingRuns(pending);
-      setSecretStatus(sec);
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      try {
+        const [pending, sec] = await Promise.all([
+          adapter.ai.listPendingRuns(sessionId),
+          adapter.secrets.getApiKeyStatus(),
+        ]);
+        if (!isMountedRef.current || requestSeqRef.current !== seq) {
+          return;
+        }
+        setPendingRuns(pending);
+        setSecretStatus(sec);
+      } catch {
+        if (isMountedRef.current && requestSeqRef.current === seq) {
+          setStatusNotice({ tone: 'warn', text: '读取助手状态失败，请稍后重试' });
+        }
+      }
     },
     [adapter],
   );
 
   useEffect(() => {
-    if (!data) {
-      return;
-    }
     void loadAuxState(activeSessionId);
-    const unsubscribe = adapter.db.subscribe(() => {
+    const unsubDb = adapter.db.subscribe(() => {
       void loadAuxState(activeSessionId);
     });
-    return unsubscribe;
-  }, [activeSessionId, adapter, data, loadAuxState]);
+    const unsubSecret = subscribeSecretChange(() => {
+      void loadAuxState(activeSessionId);
+    });
+    const unsubDemo = subscribeDemoModeOverride(() => {
+      setDemoOverride(getDemoModeOverride());
+    });
+    return () => {
+      unsubDb();
+      unsubSecret();
+      unsubDemo();
+    };
+  }, [activeSessionId, adapter, loadAuxState]);
 
   const activeMessages = useMemo(() => {
     const persisted = (data?.aiChatMessages ?? []).filter(
       (msg) => msg.sessionId === activeSessionId && !msg.clearedAt,
     );
-    const seenIds = new Set(persisted.map((msg) => msg.id));
     const extras = localFallbackMessages.filter(
-      (msg) => msg.sessionId === activeSessionId && !seenIds.has(msg.id),
+      (msg) => msg.sessionId === activeSessionId && !msg.clearedAt,
     );
-    return [...persisted, ...extras];
+    return mergeUniqueMessages(persisted, extras);
   }, [activeSessionId, data?.aiChatMessages, localFallbackMessages]);
 
-  const showDemoBanner = adapter.isDemoSandbox || !secretStatus?.hasKey;
+  const showDemoBanner = !secretStatus?.hasKey || demoOverride;
 
   const recordRunResult = useCallback(
-    (result: AgentRunResult) => {
-      if (result.emotionLevel === 'crisis') {
-        setCrisisReply(result.replyText);
-      } else {
-        setCrisisReply(null);
+    async (
+      result: AgentRunResult,
+      options?: { isResumed?: boolean; incognito?: boolean },
+    ) => {
+      if (isMountedRef.current) {
+        if (result.emotionLevel === 'crisis') {
+          setCrisisReply(result.replyText);
+        } else {
+          setCrisisReply(null);
+        }
       }
 
-      const fallbackMsg: AIChatMessage = {
-        id: result.assistantMessageId,
+      const assistantMsgId = options?.isResumed
+        ? `msg-${result.runId}-resumed`
+        : result.assistantMessageId;
+
+      const assistantMsg: AIChatMessage = {
+        id: assistantMsgId,
         sessionId: result.sessionId,
         role: 'assistant',
         text: result.replyText,
         blocks: [{ kind: 'text', text: result.replyText }],
         status: result.ok ? 'complete' : 'failed',
-        createdAt: `${adapter.anchorDate}T12:00:00.000+08:00`,
+        createdAt: new Date().toISOString(),
         clearedAt: null,
       };
-      setLocalFallbackMessages((prev) => [...prev, fallbackMsg]);
 
+      if (!options?.incognito) {
+        await adapter.db.upsertEntity('aiChatMessages', assistantMsg);
+      }
+
+      if (!isMountedRef.current) {
+        return;
+      }
+
+      setLocalFallbackMessages((prev) => mergeUniqueMessages(prev, [assistantMsg]));
       setRunMetaByMsgId((prev) => ({
         ...prev,
-        [result.assistantMessageId]: {
+        [assistantMsgId]: {
           emotionLevel: result.emotionLevel,
           replyText: result.replyText,
-          reasoningSteps: result.reasoningSteps ?? (result.reasoning ? [{ step: 1, text: result.reasoning }] : []),
+          reasoningSteps:
+            result.reasoningSteps ?? (result.reasoning ? [{ step: 1, text: result.reasoning }] : []),
           toolTrace: result.toolTrace,
         },
       }));
     },
-    [adapter.anchorDate],
+    [adapter],
   );
 
   const executeTurn = async (prompt: string, forceDemo: boolean) => {
@@ -183,20 +354,48 @@ export const AIAssistantScreen: React.FC = () => {
       return;
     }
 
+    const incognito = false;
     setRunning(true);
     setStreamText('');
     setStatusNotice(null);
 
     try {
+      const latestSecret = await adapter.secrets.getApiKeyStatus();
+      if (isMountedRef.current) {
+        setSecretStatus(latestSecret);
+      }
+      const useDemoMode = forceDemo || !latestSecret.hasKey || getDemoModeOverride();
+
+      const userMsg: AIChatMessage = {
+        id: `msg-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        sessionId: activeSessionId,
+        role: 'user',
+        text: trimmed,
+        blocks: [{ kind: 'text', text: trimmed }],
+        status: 'complete',
+        createdAt: new Date().toISOString(),
+        clearedAt: null,
+      };
+      if (!incognito) {
+        await adapter.db.upsertEntity('aiChatMessages', userMsg);
+      }
+      if (isMountedRef.current) {
+        setLocalFallbackMessages((prev) => mergeUniqueMessages(prev, [userMsg]));
+      }
+
       const result = await adapter.ai.runTurn(
         {
           sessionId: activeSessionId,
           input: trimmed,
           activeDate: adapter.anchorDate,
           explicitSkill: selectedMode,
-          demoMode: forceDemo || showDemoBanner,
+          demoMode: useDemoMode,
+          incognito,
         },
         (event) => {
+          if (!isMountedRef.current) {
+            return;
+          }
           if (event.kind === 'text-delta') {
             setStreamText((prev) => prev + event.payload);
           } else if (event.kind === 'reset') {
@@ -206,30 +405,48 @@ export const AIAssistantScreen: React.FC = () => {
           }
         },
       );
-      recordRunResult(result);
-      setComposerText('');
+      await recordRunResult(result, { incognito });
+      if (isMountedRef.current && result.ok) {
+        setComposerText('');
+      }
       await Promise.all([refresh(), loadAuxState(activeSessionId)]);
+    } catch {
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: 'warn', text: '助手回复失败，请检查网络或密钥设置后重试' });
+      }
     } finally {
-      setRunning(false);
-      setStreamText('');
+      if (isMountedRef.current) {
+        setRunning(false);
+        setStreamText('');
+      }
     }
   };
 
   const handleQuickModePress = async (mode: QuickModeOption) => {
     setSelectedMode(mode.id);
     setStatusNotice(null);
-    if (mode.id === 'energy_budget') {
-      const budget = await adapter.ai.getEnergyBudget(adapter.anchorDate);
-      setEnergyBudget(budget);
-      return;
-    }
-    if (mode.id === 'correlate') {
-      const report = await adapter.ai.correlatePatterns(14);
-      setCorrelationReport(report);
-      return;
-    }
-    if (mode.promptHint && !composerText.trim()) {
-      setComposerText(mode.promptHint);
+    try {
+      if (mode.id === 'energy_budget') {
+        const budget = await adapter.ai.getEnergyBudget(adapter.anchorDate);
+        if (isMountedRef.current) {
+          setEnergyBudget(budget);
+        }
+        return;
+      }
+      if (mode.id === 'correlate') {
+        const report = await adapter.ai.correlatePatterns(14);
+        if (isMountedRef.current) {
+          setCorrelationReport(report);
+        }
+        return;
+      }
+      if (mode.promptHint && !composerText.trim()) {
+        setComposerText(mode.promptHint);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: 'warn', text: '读取分析卡片失败，请稍后重试' });
+      }
     }
   };
 
@@ -242,14 +459,21 @@ export const AIAssistantScreen: React.FC = () => {
     setStatusNotice(null);
     try {
       const result = await adapter.ai.resumePending(input);
-      recordRunResult(result);
-      setStatusNotice({
-        tone: result.ok ? 'info' : 'warn',
-        text: result.replyText,
-      });
+      await recordRunResult(result, { isResumed: true });
+      if (isMountedRef.current && !result.ok) {
+        setStatusNotice({ tone: 'warn', text: result.replyText });
+      } else if (isMountedRef.current && result.committedMutations) {
+        setStatusNotice({ tone: 'info', text: '已执行确认写入' });
+      }
       await Promise.all([refresh(), loadAuxState(activeSessionId)]);
+    } catch {
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: 'warn', text: '执行确认操作失败，请稍后重试' });
+      }
     } finally {
-      setSubmittingRunId(null);
+      if (isMountedRef.current) {
+        setSubmittingRunId(null);
+      }
     }
   };
 
@@ -257,52 +481,79 @@ export const AIAssistantScreen: React.FC = () => {
     setSubmittingRunId(runId);
     try {
       const res = await adapter.ai.rejectPending(runId, reason);
-      setStatusNotice({ tone: res.ok ? 'info' : 'warn', text: res.message });
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: res.ok ? 'info' : 'warn', text: res.message });
+      }
       await Promise.all([refresh(), loadAuxState(activeSessionId)]);
+    } catch {
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: 'warn', text: '取消待确认操作失败，请稍后重试' });
+      }
     } finally {
-      setSubmittingRunId(null);
+      if (isMountedRef.current) {
+        setSubmittingRunId(null);
+      }
     }
   };
 
   const handleUndo = async (undoToken: string, force = false) => {
-    const res = await adapter.ai.undoAction(undoToken, force);
-    if (res.conflict) {
+    try {
+      const res = await adapter.ai.undoAction(undoToken, force);
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (res.conflict) {
+        setUndoStates((prev) => ({
+          ...prev,
+          [undoToken]: {
+            done: false,
+            conflictMessage: res.conflictMessage ?? '检测到记录已被手动修改，确认后将强制撤回',
+          },
+        }));
+        return;
+      }
       setUndoStates((prev) => ({
         ...prev,
-        [undoToken]: {
-          done: false,
-          conflictMessage: res.conflictMessage ?? '检测到记录已被手动修改，确认后将强制撤回。',
-        },
+        [undoToken]: { done: res.ok },
       }));
-      return;
+      setStatusNotice({
+        tone: res.ok ? 'info' : 'warn',
+        text: res.message,
+      });
+      await refresh();
+    } catch {
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: 'warn', text: '撤回操作失败，请稍后重试' });
+      }
     }
-    setUndoStates((prev) => ({
-      ...prev,
-      [undoToken]: { done: res.ok },
-    }));
-    setStatusNotice({
-      tone: res.ok ? 'info' : 'warn',
-      text: res.message,
-    });
-    await refresh();
   };
 
   const handleCreateSession = async () => {
-    const nextIndex = sessions.length + 1;
-    const nowIso = `${adapter.anchorDate}T12:00:00.000+08:00`;
-    const newSession: AIChatSession = {
-      id: `session-${adapter.anchorDate}-${nextIndex}`,
-      title: `对话 ${nextIndex}`,
-      source: 'ai-assistant',
-      activeDate: adapter.anchorDate,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      archivedAt: null,
-    };
-    await adapter.db.upsertEntity('aiChatSessions', newSession);
-    setActiveSessionId(newSession.id);
-    setSessionModalVisible(false);
-    await refresh();
+    try {
+      const nextIndex = sessions.length + 1;
+      const nowIso = new Date().toISOString();
+      const suffix = Math.random().toString(36).slice(2, 8);
+      const newSession: AIChatSession = {
+        id: `session-${Date.now()}-${suffix}`,
+        title: `对话 ${nextIndex}`,
+        source: 'ai-assistant',
+        activeDate: adapter.anchorDate,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        archivedAt: null,
+      };
+      await adapter.db.upsertEntity('aiChatSessions', newSession);
+      if (!isMountedRef.current) {
+        return;
+      }
+      setActiveSessionId(newSession.id);
+      setSessionModalVisible(false);
+      await refresh();
+    } catch {
+      if (isMountedRef.current) {
+        setStatusNotice({ tone: 'warn', text: '新建会话失败，请稍后重试' });
+      }
+    }
   };
 
   const toggleTrace = (messageId: string) => {
@@ -314,6 +565,8 @@ export const AIAssistantScreen: React.FC = () => {
 
   const activeSessionTitle =
     sessions.find((session) => session.id === activeSessionId)?.title ?? '今日对话';
+
+  const composerIsPrimary = pendingRuns.length === 0 && composerText.trim().length > 0;
 
   return (
     <PaperSurface testID="track-a-ai-screen">
@@ -346,7 +599,10 @@ export const AIAssistantScreen: React.FC = () => {
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
           {showDemoBanner ? (
             <PaperCard subtle testID="ai-demo-banner" style={styles.bannerCard}>
               <View style={styles.bannerRow}>
@@ -409,6 +665,7 @@ export const AIAssistantScreen: React.FC = () => {
               style={{
                 backgroundColor: tokens.dangerSoft,
                 borderColor: tokens.danger,
+                gap: 8,
               }}
             >
               <View style={styles.inlineHeader}>
@@ -485,7 +742,7 @@ export const AIAssistantScreen: React.FC = () => {
               ) : (
                 <Text style={[styles.bodyText, { color: tokens.textSecondary }]}>
                   {correlationReport.notice ??
-                    `有效同日样本 ${correlationReport.validSampleDays} 天，满 ${correlationReport.minRequiredDays} 天后展示关联结论。`}
+                    `有效同日样本 ${correlationReport.validSampleDays} 天，满 ${correlationReport.minRequiredDays} 天后展示关联结论`}
                 </Text>
               )}
             </PaperCard>
@@ -596,8 +853,7 @@ export const AIAssistantScreen: React.FC = () => {
                               key={trace.toolCallId}
                               style={[styles.metaLine, { color: tokens.textSecondary }]}
                             >
-                              {trace.toolName} · {trace.resultSummary ?? trace.argumentSummary}（
-                              {trace.durationMs}ms）
+                              {formatToolLabel(trace.toolName)} · {trace.resultSummary ?? trace.argumentSummary}
                             </Text>
                           ))}
                         </View>
@@ -608,6 +864,7 @@ export const AIAssistantScreen: React.FC = () => {
                   {undoableTraces.map((trace) => {
                     const token = trace.undoToken ?? '';
                     const undoState = undoStates[token];
+                    const actionLabel = formatToolLabel(trace.toolName);
                     return (
                       <View
                         key={`undo-${token}`}
@@ -619,8 +876,8 @@ export const AIAssistantScreen: React.FC = () => {
                         <Text style={[styles.metaLine, { color: tokens.textSecondary, flex: 1 }]}>
                           {undoState?.conflictMessage ??
                             (undoState?.done
-                              ? `已撤回：${trace.resultSummary ?? trace.toolName}`
-                              : trace.resultSummary ?? `已执行：${trace.toolName}`)}
+                              ? `已撤回：${trace.resultSummary ?? actionLabel}`
+                              : trace.resultSummary ?? `已执行：${actionLabel}`)}
                         </Text>
                         {undoState?.conflictMessage ? (
                           <PaperButton
@@ -647,11 +904,12 @@ export const AIAssistantScreen: React.FC = () => {
             })}
           </View>
 
-          {pendingRuns.map((pendingRun) => (
+          {pendingRuns.map((pendingRun, index) => (
             <ApprovalFieldEditor
               key={pendingRun.runId}
               pendingRun={pendingRun}
               submitting={submittingRunId === pendingRun.runId}
+              isPrimaryFocus={index === 0}
               onApprove={handleApprovePending}
               onReject={handleRejectPending}
             />
@@ -660,7 +918,7 @@ export const AIAssistantScreen: React.FC = () => {
           {running ? (
             <PaperCard subtle testID="ai-streaming-card" style={styles.streamCard}>
               <View style={styles.inlineHeader}>
-                <ActivityIndicator size="small" color={tokens.accent} />
+                <ActivityIndicator size="small" color={tokens.accentStrong} />
                 <Text style={[styles.metaLine, { color: tokens.textSecondary }]}>正在生成回复</Text>
               </View>
               {streamText ? (
@@ -700,7 +958,7 @@ export const AIAssistantScreen: React.FC = () => {
           <PaperButton
             label="发送"
             icon="send"
-            variant="primary"
+            variant={composerIsPrimary ? 'primary' : 'secondary'}
             disabled={running || !composerText.trim()}
             onPress={() => void executeTurn(composerText, false)}
             testID="ai-send-btn"
@@ -726,41 +984,46 @@ export const AIAssistantScreen: React.FC = () => {
                 testID="ai-session-close-btn"
               />
             </View>
-            <View style={styles.sessionList}>
-              {sessions.map((session) => {
-                const isCurrent = session.id === activeSessionId;
-                return (
-                  <Pressable
-                    key={session.id}
-                    testID={`ai-session-item-${session.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={session.title}
-                    onPress={() => {
-                      setActiveSessionId(session.id);
-                      setSessionModalVisible(false);
-                    }}
-                    style={({ pressed }) => [
-                      styles.sessionRow,
-                      {
-                        backgroundColor: isCurrent ? tokens.surfaceSubtle : tokens.surface,
-                        borderColor: isCurrent ? tokens.text : tokens.line,
-                        borderRadius: tokens.radiusMd,
-                        opacity: pressed ? 0.82 : 1,
-                      },
-                    ]}
-                  >
-                    <PaperIcon
-                      name={isCurrent ? 'check-circle' : 'assistant'}
-                      size={16}
-                      color={isCurrent ? tokens.accentStrong : tokens.textSecondary}
-                    />
-                    <Text style={[styles.sessionRowTitle, { color: tokens.text }]}>
-                      {session.title}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <ScrollView
+              style={styles.sessionScroll}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={styles.sessionList}>
+                {sessions.map((session) => {
+                  const isCurrent = session.id === activeSessionId;
+                  return (
+                    <Pressable
+                      key={session.id}
+                      testID={`ai-session-item-${session.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={session.title}
+                      onPress={() => {
+                        setActiveSessionId(session.id);
+                        setSessionModalVisible(false);
+                      }}
+                      style={({ pressed }) => [
+                        styles.sessionRow,
+                        {
+                          backgroundColor: isCurrent ? tokens.surfaceSubtle : tokens.surface,
+                          borderColor: isCurrent ? tokens.text : tokens.line,
+                          borderRadius: tokens.radiusMd,
+                          opacity: pressed ? 0.82 : 1,
+                        },
+                      ]}
+                    >
+                      <PaperIcon
+                        name={isCurrent ? 'check-circle' : 'assistant'}
+                        size={16}
+                        color={isCurrent ? tokens.accentStrong : tokens.textSecondary}
+                      />
+                      <Text style={[styles.sessionRowTitle, { color: tokens.text }]}>
+                        {session.title}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
             <PaperButton
               label="新建会话"
               icon="plus"
@@ -864,6 +1127,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     lineHeight: 20,
+    fontVariant: ['tabular-nums'],
   },
   metricBlock: {
     gap: 4,
@@ -880,11 +1144,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 20,
-    marginTop: 6,
   },
   metaLine: {
     fontSize: 12,
     lineHeight: 18,
+    fontVariant: ['tabular-nums'],
   },
   noticeRow: {
     borderWidth: 1,
@@ -966,6 +1230,9 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     gap: 14,
+  },
+  sessionScroll: {
+    maxHeight: 320,
   },
   sessionList: {
     gap: 8,

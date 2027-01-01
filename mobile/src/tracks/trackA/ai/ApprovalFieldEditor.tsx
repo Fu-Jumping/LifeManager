@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   extractEditableFields,
-  applyModifiedArgs,
   type EditableFieldSpec,
 } from '@/ai/riskPolicyAndOcc';
 import {
@@ -21,6 +20,7 @@ import { PaperFieldInput } from '../components/PaperFieldInput';
 export interface ApprovalFieldEditorProps {
   pendingRun: AgentPendingRunSummary;
   submitting?: boolean;
+  isPrimaryFocus?: boolean;
   onApprove: (input: {
     runId: string;
     approvedToolCallIds: string[];
@@ -35,6 +35,14 @@ interface ActionFieldState {
 }
 
 const REQUIRED_NON_EMPTY_FIELDS = new Set(['title', 'name', 'content']);
+const NON_NEGATIVE_NUMERIC_FIELDS = new Set([
+  'estimatedTime',
+  'estimatedMinutes',
+  'duration',
+  'amount',
+  'calories',
+  'cost',
+]);
 
 function buildInitialSelection(actions: readonly AgentPendingActionDraft[]): Record<string, boolean> {
   const initial: Record<string, boolean> = {};
@@ -85,18 +93,25 @@ function validateField(
     if (!Number.isFinite(num)) {
       return `${spec.label}须为有效数字`;
     }
+    if (NON_NEGATIVE_NUMERIC_FIELDS.has(spec.field) && num < 0) {
+      return `${spec.label}不能为负数`;
+    }
+    if (spec.field === 'calories' && !Number.isInteger(num)) {
+      return `${spec.label}须为整数`;
+    }
   }
   return null;
 }
 
 /**
  * 27 字段 Schema 驱动的内联确认卡。
- * 每个待确认批次仅渲染 1 个主按钮（确认写入），其余操作退居描边按钮；
+ * 每个待确认批次仅在主焦点卡渲染 1 个主按钮（确认写入），其余操作退居次级或描边按钮；
  * 对 summary.export_image 严格只读预览，不开放任何路径输入。
  */
 export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
   pendingRun,
   submitting = false,
+  isPrimaryFocus = true,
   onApprove,
   onReject,
 }) => {
@@ -160,9 +175,7 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
       return {
         ...prev,
         [toolCallId]: {
-          values: nextIsNull
-            ? { ...current.values, [field]: '' }
-            : current.values,
+          values: current.values,
           nulls: { ...current.nulls, [field]: nextIsNull },
         },
       };
@@ -210,6 +223,8 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
           const trimmed = rawValue.trim();
           if (trimmed) {
             editedMap[spec.field] = Number(trimmed);
+          } else if (spec.allowNull) {
+            editedMap[spec.field] = null;
           }
         } else {
           editedMap[spec.field] = rawValue;
@@ -217,11 +232,7 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
       }
 
       if (Object.keys(editedMap).length > 0) {
-        modifiedArgsByToolCallId[action.toolCallId] = applyModifiedArgs(
-          action.args,
-          editedMap,
-          action.toolName,
-        );
+        modifiedArgsByToolCallId[action.toolCallId] = editedMap;
       }
     }
 
@@ -348,7 +359,7 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
         <PaperButton
           label={submitting ? '写入中' : '确认写入'}
           icon="check"
-          variant="primary"
+          variant={isPrimaryFocus ? 'primary' : 'secondary'}
           disabled={submitting || approvedToolCallIds.length === 0}
           onPress={() => void handleConfirm()}
           testID={`approve-run-${pendingRun.runId}`}

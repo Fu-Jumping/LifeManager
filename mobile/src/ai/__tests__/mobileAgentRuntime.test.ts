@@ -43,6 +43,7 @@ describe('mobileAgentRuntime & protocols', () => {
     const runtime = createMobileAgentRuntime({
       internals: adapter.getInternals(),
       anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
     });
     const summary = runtime.getToolCatalogSummary();
     expect(summary.coreCount).toBe(44);
@@ -159,6 +160,7 @@ describe('mobileAgentRuntime & protocols', () => {
     const runtime = createMobileAgentRuntime({
       internals: adapter.getInternals(),
       anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
     });
     const res = await runtime.runTurn({
       sessionId: 'crisis-s1',
@@ -177,6 +179,7 @@ describe('mobileAgentRuntime & protocols', () => {
     const runtime = createMobileAgentRuntime({
       internals: adapter.getInternals(),
       anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
     });
 
     // 1. Demo turn creates real Tier B pending run
@@ -261,6 +264,7 @@ describe('mobileAgentRuntime & protocols', () => {
       internals: adapter.getInternals(),
       anchorDate: MOBILE_ANCHOR_DATE,
       fetchImpl: mockFetch,
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
     });
     const res = await runtime.runTurn({
       sessionId: 'llm-s1',

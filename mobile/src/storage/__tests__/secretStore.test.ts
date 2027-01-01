@@ -30,16 +30,68 @@ describe('createMobileSecretStore 移动端安全密钥库', () => {
 
     await store.saveApiKey('shortkey');
     expect(await store.getMaskedApiKeyPreview()).toBe('****');
+    await store.saveApiKey('1234567890');
+    expect(await store.getMaskedApiKeyPreview()).toBe('****');
+    await store.saveApiKey('12345678901');
+    expect(await store.getMaskedApiKeyPreview()).toBe('12****01');
+    await store.saveApiKey('123456789012');
+    expect(await store.getMaskedApiKeyPreview()).toBe('12****12');
+    await store.saveApiKey('1234567890123');
+    expect(await store.getMaskedApiKeyPreview()).toBe('1234****0123');
 
     const clearedByWhitespace = await store.saveApiKey('   ');
     expect(clearedByWhitespace.hasKey).toBe(false);
-    expect(clearedByWhitespace.secretVersion).toBe(4);
+    expect(clearedByWhitespace.secretVersion).toBe(8);
     expect(await store.getRawApiKey()).toBeNull();
 
     await store.saveApiKey('sk-readded-abcdef1234');
     const cleared = await store.clearApiKey();
     expect(cleared.hasKey).toBe(false);
-    expect(cleared.secretVersion).toBe(6);
+    expect(cleared.secretVersion).toBe(10);
+    expect(await store.getRawApiKey()).toBeNull();
+  });
+
+  it('并发 saveApiKey/clearApiKey 严格串行并单调递增版本号，且 readVersion 读取失败不缓存默认 1', async () => {
+    const rawMap = new Map<string, string>();
+    let failVersionRead = true;
+    rawMap.set('qingzhu.ai.secret_version', '5');
+
+    const backend: SecretStorageBackend = {
+      storageMode: 'safe-storage',
+      canPersist: true,
+      async getItem(key) {
+        if (key === 'qingzhu.ai.secret_version' && failVersionRead) {
+          throw new Error('transient keychain error');
+        }
+        return rawMap.get(key) ?? null;
+      },
+      async setItem(key, value) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        rawMap.set(key, value);
+      },
+      async deleteItem(key) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        rawMap.delete(key);
+      },
+    };
+
+    const store = createMobileSecretStore({ backend });
+    const failedStatus = await store.getApiKeyStatus();
+    expect(failedStatus.secretVersion).toBe(1);
+    expect(failedStatus.decryptFailed).toBe(true);
+
+    // 恢复后应重新读取到持久化的版本 5，而不是被错误缓存为 1
+    failVersionRead = false;
+    const recoveredStatus = await store.getApiKeyStatus();
+    expect(recoveredStatus.secretVersion).toBe(5);
+    expect(recoveredStatus.decryptFailed).toBe(false);
+
+    const results = await Promise.all([
+      store.saveApiKey('sk-concurrent-key-0001'),
+      store.saveApiKey('sk-concurrent-key-0002'),
+      store.clearApiKey(),
+    ]);
+    expect(results.map((r) => r.secretVersion)).toEqual([6, 7, 8]);
     expect(await store.getRawApiKey()).toBeNull();
   });
 

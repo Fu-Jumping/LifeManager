@@ -3,7 +3,7 @@ import {
   normalizeExpandedSyncCollections,
   type ExpandedSyncCollectionKey,
 } from '@desktop-core/shared/expandedSyncNormalization';
-import { normalizeSettings } from '@desktop-core/shared/settings';
+import { DEFAULT_SETTINGS, normalizeSettings } from '@desktop-core/shared/settings';
 import type {
   AppSettings,
   DailyJournal,
@@ -15,7 +15,7 @@ import type {
   ProfileRevisionProposalView,
   UserProfileFieldView,
 } from '@desktop-core/types/aiMemory';
-import { compareIsoTimestamps } from '@desktop-core/utils/syncFilters';
+import { compareIsoTimestamps, isSoftDeleted } from '@desktop-core/utils/syncFilters';
 import type {
   AgentPendingRunRecord,
   AiV2SyncMemoryRecord,
@@ -28,6 +28,7 @@ import {
   type LanSyncNoteFile,
   type LanSyncNoteManifestEntry,
   type LanSyncNoteMeta,
+  type LanSyncSettingsPayload,
   type SyncedArrayCollectionKey,
 } from './lanSyncProtocol';
 
@@ -42,24 +43,18 @@ const EXPANDED_KEYS_SET = new Set<string>([
   'waterRecords',
 ]);
 
-const readEntityId = (item: Record<string, unknown>): string | null => {
-  const raw = item.id;
-  if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
-  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
-  return null;
-};
+const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
-const readEntityLwwTimestamp = (item: Record<string, unknown>): string | null => {
-  const candidates: Array<unknown> = [
-    item.updatedAt,
-    item.deletedAt,
-    item.executedAt,
-    item.generatedAt,
-    item.lastUsedAt,
-    item.createdAt,
-  ];
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const pickLatestIso = (...values: Array<unknown>): string | null => {
   let best: string | null = null;
-  for (const raw of candidates) {
+  for (const raw of values) {
     if (typeof raw !== 'string' || !raw.trim()) continue;
     if (best === null || compareIsoTimestamps(raw, best) > 0) {
       best = raw;
@@ -68,10 +63,107 @@ const readEntityLwwTimestamp = (item: Record<string, unknown>): string | null =>
   return best;
 };
 
+const readEntityId = (item: Record<string, unknown>): string | null => {
+  const raw = item.id;
+  if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  return null;
+};
+
+const readEntityLwwTimestamp = (item: Record<string, unknown>): string | null =>
+  pickLatestIso(
+    item.updatedAt,
+    item.deletedAt,
+    item.executedAt,
+    item.generatedAt,
+    item.lastUsedAt,
+    item.createdAt,
+  );
+
 const cloneRecord = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 /**
- * 单个数组集合的 LWW 双向合并（支持软删除墓碑；`waterRecords` 复用桌面端 `mergeWaterRecords`）。
+ * 仅提取可跨设备同步的 `UserSettings` 安全字段，绝不包含任何 `DeviceSettings`。
+ */
+export const extractSafeUserSettings = (
+  settings: AppSettings | LanSyncSettingsPayload | undefined | null,
+): LanSyncSettingsPayload | undefined => {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return undefined;
+  const general = settings.general;
+  const focus = settings.focus;
+  const notifications = settings.notifications;
+  const dailySummary = settings.dailySummary;
+  const iface = settings.interface;
+  const ai = settings.ai;
+
+  const out: LanSyncSettingsPayload = {};
+
+  if (general) {
+    out.general = {
+      ...(general.username !== undefined ? { username: general.username } : {}),
+      ...(general.avatar !== undefined ? { avatar: general.avatar } : {}),
+      ...(general.theme !== undefined ? { theme: general.theme } : {}),
+      ...(general.signature !== undefined ? { signature: general.signature } : {}),
+      ...(general.greetings !== undefined ? { greetings: cloneRecord(general.greetings) } : {}),
+    };
+  }
+  if (settings.companion) {
+    out.companion = cloneRecord(settings.companion);
+  }
+  if (settings.schedule) {
+    out.schedule = cloneRecord(settings.schedule);
+  }
+  if (focus) {
+    out.focus = {
+      ...(focus.defaultDuration !== undefined ? { defaultDuration: focus.defaultDuration } : {}),
+      ...(focus.allowManualEntry !== undefined ? { allowManualEntry: focus.allowManualEntry } : {}),
+      ...(focus.pomodoro !== undefined ? { pomodoro: cloneRecord(focus.pomodoro) } : {}),
+      ...(focus.display !== undefined ? { display: cloneRecord(focus.display) } : {}),
+    };
+  }
+  if (notifications) {
+    out.notifications = {
+      ...(notifications.dailySummary !== undefined
+        ? { dailySummary: cloneRecord(notifications.dailySummary) }
+        : {}),
+      ...(notifications.focusReminder !== undefined
+        ? { focusReminder: cloneRecord(notifications.focusReminder) }
+        : {}),
+    };
+  }
+  if (settings.diet) {
+    out.diet = cloneRecord(settings.diet);
+  }
+  if (dailySummary) {
+    out.dailySummary = {
+      ...(dailySummary.sections !== undefined
+        ? { sections: cloneRecord(dailySummary.sections) }
+        : {}),
+      ...(dailySummary.journalTemplates !== undefined
+        ? { journalTemplates: cloneRecord(dailySummary.journalTemplates) }
+        : {}),
+    };
+  }
+  if (iface && (iface.themeAccent !== undefined || iface.colorModePref !== undefined)) {
+    out.interface = {
+      ...(iface.themeAccent !== undefined ? { themeAccent: iface.themeAccent } : {}),
+      ...(iface.colorModePref !== undefined ? { colorModePref: iface.colorModePref } : {}),
+    };
+  }
+  if (ai && (ai.allowWellnessWrites !== undefined || ai.replyLength !== undefined)) {
+    out.ai = {
+      ...(ai.allowWellnessWrites !== undefined
+        ? { allowWellnessWrites: ai.allowWellnessWrites }
+        : {}),
+      ...(ai.replyLength !== undefined ? { replyLength: ai.replyLength } : {}),
+    };
+  }
+
+  return out;
+};
+
+/**
+ * 单个数组集合的 LWW 双向合并（支持软删除墓碑；`waterRecords` 复用桌面端 `mergeWaterRecords`；丢弃远端无 ID 记录）。
  */
 export const mergeArrayCollectionLww = (
   collection: SyncedArrayCollectionKey,
@@ -84,28 +176,34 @@ export const mergeArrayCollectionLww = (
     let appliedFromRemote = 0;
 
     for (const raw of localItems) {
+      if (!isPlainObject(raw)) continue;
       const rec = raw as unknown as DailyWater;
-      if (!rec.date) continue;
-      const existing = byDate.get(rec.date);
+      if (!rec.date || typeof rec.date !== 'string') continue;
+      const key = rec.date.trim();
+      if (!key) continue;
+      const existing = byDate.get(key);
       byDate.set(
-        rec.date,
+        key,
         existing ? mergeWaterRecords(existing, rec, defaultWaterGoal) : cloneRecord(rec),
       );
     }
 
     for (const raw of remoteItems) {
+      if (!isPlainObject(raw)) continue;
       const rec = raw as unknown as DailyWater;
-      if (!rec.date) continue;
-      const existing = byDate.get(rec.date);
+      if (!rec.date || typeof rec.date !== 'string') continue;
+      const key = rec.date.trim();
+      if (!key) continue;
+      const existing = byDate.get(key);
       if (!existing) {
-        byDate.set(rec.date, cloneRecord(rec));
+        byDate.set(key, cloneRecord(rec));
         appliedFromRemote += 1;
       } else {
         const merged = mergeWaterRecords(existing, rec, defaultWaterGoal);
         if (JSON.stringify(merged) !== JSON.stringify(existing)) {
           appliedFromRemote += 1;
         }
-        byDate.set(rec.date, merged);
+        byDate.set(key, merged);
       }
     }
 
@@ -121,6 +219,7 @@ export const mergeArrayCollectionLww = (
   let appliedFromRemote = 0;
 
   for (const item of localItems) {
+    if (!isPlainObject(item)) continue;
     const id = readEntityId(item);
     if (!id) {
       extras.push(cloneRecord(item));
@@ -135,9 +234,10 @@ export const mergeArrayCollectionLww = (
   }
 
   for (const item of remoteItems) {
+    if (!isPlainObject(item)) continue;
     const id = readEntityId(item);
+    // 丢弃远端缺少唯一标识的记录，避免每次同步产生重复副本
     if (!id) {
-      extras.push(cloneRecord(item));
       continue;
     }
     const existing = byId.get(id);
@@ -152,8 +252,12 @@ export const mergeArrayCollectionLww = (
       appliedFromRemote += 1;
     } else if (cmp === 0) {
       // 同时间戳冲突时优先保留删除墓碑，避免软删除在多端同步中“复活”。
-      const remoteDeleted = typeof item.deletedAt === 'string' && item.deletedAt.trim().length > 0;
-      const localDeleted = typeof existing.deletedAt === 'string' && existing.deletedAt.trim().length > 0;
+      const remoteDeleted = isSoftDeleted(
+        typeof item.deletedAt === 'string' ? item.deletedAt : null,
+      );
+      const localDeleted = isSoftDeleted(
+        typeof existing.deletedAt === 'string' ? existing.deletedAt : null,
+      );
       if (remoteDeleted && !localDeleted) {
         byId.set(id, cloneRecord(item));
         appliedFromRemote += 1;
@@ -176,7 +280,7 @@ export const mergeArrayCollectionLww = (
 };
 
 /**
- * 日记 Map 按日期执行 LWW 合并。
+ * 日记 Map 按日期执行 LWW 合并（严格过滤原型污染保留键名）。
  */
 export const mergeJournalsLww = (
   localJournals: Record<string, DailyJournal> | undefined,
@@ -185,15 +289,18 @@ export const mergeJournalsLww = (
   const merged: Record<string, DailyJournal> = {};
   const changedDates: string[] = [];
   for (const [date, item] of Object.entries(localJournals ?? {})) {
+    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainObject(item)) continue;
     merged[date] = cloneRecord(item);
   }
   for (const [date, remoteItem] of Object.entries(remoteJournals ?? {})) {
-    const localItem = merged[date];
-    if (!localItem) {
+    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainObject(remoteItem)) continue;
+    const hasLocal = Object.prototype.hasOwnProperty.call(merged, date);
+    if (!hasLocal) {
       merged[date] = cloneRecord(remoteItem);
       changedDates.push(date);
       continue;
     }
+    const localItem = merged[date];
     const cmp = compareIsoTimestamps(remoteItem.updatedAt, localItem.updatedAt);
     if (cmp > 0) {
       merged[date] = cloneRecord(remoteItem);
@@ -204,50 +311,104 @@ export const mergeJournalsLww = (
 };
 
 /**
- * 合并应用设置（保留本地非空 AI 端点设备配置，不传播任何密钥字段）。
+ * 安全合并应用设置：仅合并 `UserSettings` 安全字段（含 `interface.{themeAccent,colorModePref}` 与 `ai.{allowWellnessWrites,replyLength}`），
+ * 严禁覆盖本机 `DeviceSettings`（导出路径、音量、锁机、桌面窗口 Flags、AI 端点/模型/校验态）。
  */
 export const mergeSettingsSafe = (
-  localSettings: AppSettings | undefined,
-  remoteSettings: AppSettings | undefined,
+  localSettings: AppSettings | LanSyncSettingsPayload | undefined,
+  remoteSettings: AppSettings | LanSyncSettingsPayload | undefined,
 ): AppSettings | undefined => {
   if (!localSettings && !remoteSettings) return undefined;
-  if (!remoteSettings) return normalizeSettings(localSettings).settings;
-  if (!localSettings) return normalizeSettings(remoteSettings).settings;
+  const base = normalizeSettings(localSettings ?? DEFAULT_SETTINGS).settings;
+  if (!remoteSettings) return base;
+
+  const safeRemote = extractSafeUserSettings(remoteSettings);
+  if (!safeRemote) return base;
+
   return normalizeSettings({
-    ...localSettings,
+    ...base,
     general: {
-      ...localSettings.general,
-      username: remoteSettings.general?.username || localSettings.general?.username,
-      theme: remoteSettings.general?.theme || localSettings.general?.theme,
-      signature: remoteSettings.general?.signature ?? localSettings.general?.signature,
+      ...base.general,
+      ...(safeRemote.general?.username ? { username: safeRemote.general.username } : {}),
+      ...(safeRemote.general?.avatar !== undefined ? { avatar: safeRemote.general.avatar } : {}),
+      ...(safeRemote.general?.theme ? { theme: safeRemote.general.theme } : {}),
+      ...(safeRemote.general?.signature !== undefined
+        ? { signature: safeRemote.general.signature }
+        : {}),
+      ...(safeRemote.general?.greetings !== undefined
+        ? { greetings: { ...base.general.greetings, ...safeRemote.general.greetings } }
+        : {}),
+    },
+    companion: {
+      ...base.companion,
+      ...safeRemote.companion,
     },
     schedule: {
-      ...localSettings.schedule,
-      ...remoteSettings.schedule,
+      ...base.schedule,
+      ...safeRemote.schedule,
+    },
+    focus: {
+      ...base.focus,
+      ...(safeRemote.focus?.defaultDuration !== undefined
+        ? { defaultDuration: safeRemote.focus.defaultDuration }
+        : {}),
+      ...(safeRemote.focus?.allowManualEntry !== undefined
+        ? { allowManualEntry: safeRemote.focus.allowManualEntry }
+        : {}),
+      pomodoro: {
+        ...base.focus.pomodoro,
+        ...safeRemote.focus?.pomodoro,
+      },
+      display: {
+        ...base.focus.display,
+        ...safeRemote.focus?.display,
+      },
+    },
+    notifications: {
+      dailySummary: {
+        ...base.notifications.dailySummary,
+        ...safeRemote.notifications?.dailySummary,
+      },
+      focusReminder: {
+        ...base.notifications.focusReminder,
+        ...safeRemote.notifications?.focusReminder,
+      },
+    },
+    interface: {
+      ...base.interface,
+      ...(safeRemote.interface?.themeAccent !== undefined
+        ? { themeAccent: safeRemote.interface.themeAccent }
+        : {}),
+      ...(safeRemote.interface?.colorModePref !== undefined
+        ? { colorModePref: safeRemote.interface.colorModePref }
+        : {}),
     },
     diet: {
-      ...localSettings.diet,
-      ...remoteSettings.diet,
+      ...base.diet,
+      ...safeRemote.diet,
     },
     dailySummary: {
       sections: {
-        ...localSettings.dailySummary?.sections,
-        ...remoteSettings.dailySummary?.sections,
+        ...base.dailySummary.sections,
+        ...safeRemote.dailySummary?.sections,
       },
       journalTemplates:
-        remoteSettings.dailySummary?.journalTemplates ?? localSettings.dailySummary?.journalTemplates,
+        safeRemote.dailySummary?.journalTemplates ?? base.dailySummary.journalTemplates,
     },
     ai: {
-      ...localSettings.ai,
-      allowWellnessWrites:
-        remoteSettings.ai?.allowWellnessWrites ?? localSettings.ai?.allowWellnessWrites,
-      replyLength: remoteSettings.ai?.replyLength ?? localSettings.ai?.replyLength,
+      ...base.ai,
+      ...(safeRemote.ai?.allowWellnessWrites !== undefined
+        ? { allowWellnessWrites: safeRemote.ai.allowWellnessWrites }
+        : {}),
+      ...(safeRemote.ai?.replyLength !== undefined
+        ? { replyLength: safeRemote.ai.replyLength }
+        : {}),
     },
   }).settings;
 };
 
 /**
- * 合并 6 张 AI v2 表：严格尊重本地 `user_locked` 画像字段不被远端非锁定推断覆写。
+ * 合并 6 张 AI v2 表：严格保护 `user_locked`、`user_edited`（防 `ai_inferred` 覆写）、已决议提议及软删除墓碑。
  */
 export const mergeAiV2Payloads = (
   local: Partial<LanSyncAiV2Payload> | undefined,
@@ -276,6 +437,10 @@ export const mergeAiV2Payloads = (
       skippedLockedProfileFields.push(remoteField.fieldKey);
       continue;
     }
+    if (existing.authority === 'user_edited' && remoteField.authority === 'ai_inferred') {
+      skippedLockedProfileFields.push(remoteField.fieldKey);
+      continue;
+    }
     if (compareIsoTimestamps(remoteField.updatedAt, existing.updatedAt) > 0) {
       profileMap.set(remoteField.fieldKey, cloneRecord(remoteField));
       appliedFromRemote += 1;
@@ -294,8 +459,11 @@ export const mergeAiV2Payloads = (
       appliedFromRemote += 1;
       continue;
     }
-    const rTs = rp.resolvedAt ?? rp.createdAt;
-    const lTs = existing.resolvedAt ?? existing.createdAt;
+    if (existing.status !== 'pending' && rp.status === 'pending') {
+      continue;
+    }
+    const rTs = pickLatestIso(rp.resolvedAt, rp.createdAt);
+    const lTs = pickLatestIso(existing.resolvedAt, existing.createdAt);
     if (compareIsoTimestamps(rTs, lTs) > 0) {
       proposalMap.set(rp.id, cloneRecord(rp));
       appliedFromRemote += 1;
@@ -314,9 +482,18 @@ export const mergeAiV2Payloads = (
       appliedFromRemote += 1;
       continue;
     }
-    const rTs = rm.deletedAt ?? rm.lastConfirmedAt ?? rm.createdAt;
-    const lTs = existing.deletedAt ?? existing.lastConfirmedAt ?? existing.createdAt;
-    if (compareIsoTimestamps(rTs, lTs) > 0) {
+    const rTs = pickLatestIso(rm.deletedAt, rm.invalidAt, rm.lastConfirmedAt, rm.createdAt);
+    const lTs = pickLatestIso(
+      existing.deletedAt,
+      existing.invalidAt,
+      existing.lastConfirmedAt,
+      existing.createdAt,
+    );
+    const cmp = compareIsoTimestamps(rTs, lTs);
+    if (
+      cmp > 0
+      || (cmp === 0 && isSoftDeleted(rm.deletedAt) && !isSoftDeleted(existing.deletedAt))
+    ) {
       memoryMap.set(rm.id, cloneRecord(rm));
       appliedFromRemote += 1;
     }
@@ -335,10 +512,10 @@ export const mergeAiV2Payloads = (
     }
   }
 
-  // 5. memoryAuditLog (append-only dedup)
+  // 5. memoryAuditLog (append-only dedup including actor)
   const auditMap = new Map<string, MemoryAuditLogRecord>();
   const auditKey = (a: MemoryAuditLogRecord): string =>
-    `${a.targetTable}::${a.targetId}::${a.action}::${a.createdAt}`;
+    `${a.targetTable}::${a.targetId}::${a.action}::${a.actor}::${a.createdAt}`;
   for (const a of local?.memoryAuditLog ?? []) auditMap.set(auditKey(a), cloneRecord(a));
   for (const ra of remote?.memoryAuditLog ?? []) {
     const k = auditKey(ra);
@@ -467,22 +644,41 @@ export const planNotesSha256Diff = (
   return { pushFiles, needPullPaths, unchangedPaths };
 };
 
+/**
+ * 与桌面端 `mergeNoteMetaMaps` 语义保持一致：标签去重并集，`starred` 若远端显式给出则以远端为准（支持双端取消星标）。
+ */
 export const mergeNoteMetaRecords = (
   localMeta: Record<string, LanSyncNoteMeta> | undefined,
   remoteMeta: Record<string, LanSyncNoteMeta> | undefined,
 ): Record<string, LanSyncNoteMeta> => {
-  const merged: Record<string, LanSyncNoteMeta> = {};
+  const merged: Record<string, LanSyncNoteMeta> = Object.create(null) as Record<string, LanSyncNoteMeta>;
   for (const [path, meta] of Object.entries(localMeta ?? {})) {
-    merged[path] = { tags: [...meta.tags], starred: meta.starred };
+    if (DANGEROUS_OBJECT_KEYS.has(path) || !isPlainObject(meta)) continue;
+    const tags = Array.isArray(meta.tags)
+      ? Array.from(new Set(meta.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    merged[path] = {
+      tags,
+      ...(meta.starred !== undefined ? { starred: Boolean(meta.starred) } : {}),
+    };
   }
   for (const [path, meta] of Object.entries(remoteMeta ?? {})) {
-    const existing = merged[path];
-    if (!existing) {
-      merged[path] = { tags: [...meta.tags], starred: meta.starred };
-    } else {
+    if (DANGEROUS_OBJECT_KEYS.has(path) || !isPlainObject(meta)) continue;
+    const incomingTags = Array.isArray(meta.tags)
+      ? meta.tags.filter((tag): tag is string => typeof tag === 'string')
+      : [];
+    const hasExisting = Object.prototype.hasOwnProperty.call(merged, path);
+    if (!hasExisting) {
       merged[path] = {
-        tags: [...new Set([...existing.tags, ...meta.tags])],
-        starred: existing.starred || meta.starred,
+        tags: Array.from(new Set(incomingTags)),
+        ...(meta.starred !== undefined ? { starred: Boolean(meta.starred) } : {}),
+      };
+    } else {
+      const existing = merged[path];
+      const nextStarred = meta.starred !== undefined ? Boolean(meta.starred) : existing.starred;
+      merged[path] = {
+        tags: Array.from(new Set([...existing.tags, ...incomingTags])),
+        ...(nextStarred !== undefined ? { starred: nextStarred } : {}),
       };
     }
   }

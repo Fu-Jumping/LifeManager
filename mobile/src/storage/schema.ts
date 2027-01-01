@@ -231,7 +231,7 @@ const AI_V2_SCHEMA_DDL: readonly string[] = [
   valid_to TEXT,
   created_at TEXT NOT NULL,
   invalid_at TEXT,
-  superseded_by TEXT REFERENCES memory_items(id),
+  superseded_by TEXT REFERENCES memory_items(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived', 'invalidated')),
   importance INTEGER NOT NULL DEFAULT 5 CHECK (importance BETWEEN 1 AND 10),
   confidence REAL NOT NULL DEFAULT 0.7,
@@ -380,8 +380,29 @@ export async function writeMetaValue(
   await driver.runAsync('INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)', [key, value]);
 }
 
+interface TableInfoRow {
+  name: string;
+}
+
+const ensureColumnIfMissing = async (
+  driver: MobileSqlDriver,
+  table: string,
+  requiredColumns: readonly string[],
+): Promise<void> => {
+  const columns = await driver.getAllAsync<TableInfoRow>(`PRAGMA table_info("${table}")`);
+  if (columns.length === 0) {
+    return;
+  }
+  const existing = new Set(columns.map((col) => col.name));
+  for (const colName of requiredColumns) {
+    if (!existing.has(colName)) {
+      await driver.execAsync(`ALTER TABLE "${table}" ADD COLUMN ${colName} TEXT`);
+    }
+  }
+};
+
 /**
- * 幂等创建全部 35 张表及索引，并校验 schema_version 防降级边界。
+ * 幂等创建全部 35 张表及索引，补齐桌面端 v2 库可能缺失的增量同步列，并校验 schema_version 防降级边界。
  */
 export async function ensureSchema(driver: MobileSqlDriver): Promise<void> {
   const knownCountRow = await driver.getFirstAsync<TableCountRow>(KNOWN_TABLE_COUNT_SQL);
@@ -400,12 +421,18 @@ export async function ensureSchema(driver: MobileSqlDriver): Promise<void> {
 
   const needsVersionWrite = existingVersion === null || existingVersion < SCHEMA_VERSION;
 
-  await driver.withTransactionAsync(async () => {
+  await driver.withTransactionAsync(async (tx) => {
+    // 先补齐既有表（如桌面端创建的 v2 库）缺失的 updated_at/deleted_at，确保后续索引 DDL 成功。
+    for (const table of ARRAY_COLLECTIONS) {
+      await ensureColumnIfMissing(tx, table, ['updated_at', 'deleted_at']);
+    }
+    await ensureColumnIfMissing(tx, 'journals', ['updated_at']);
+
     for (const ddl of SCHEMA_DDL) {
-      await driver.execAsync(ddl);
+      await tx.execAsync(ddl);
     }
     if (needsVersionWrite) {
-      await driver.runAsync(SCHEMA_VERSION_WRITE_SQL, [JSON.stringify(SCHEMA_VERSION)]);
+      await tx.runAsync(SCHEMA_VERSION_WRITE_SQL, [JSON.stringify(SCHEMA_VERSION)]);
     }
   });
 }

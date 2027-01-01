@@ -30,7 +30,10 @@ export function createTrackAPlatformAdapter(): MobilePlatformAdapter | null {
         throw new Error('SQLite 平台适配器尚未初始化完成');
       }
       if (!initReady) {
-        initReady = singletonAdapter.db.getSnapshot().then(() => undefined);
+        initReady = singletonAdapter.ensureReady().catch((err) => {
+          initReady = null;
+          throw err;
+        });
       }
       await initReady;
       return singletonAdapter.getInternals();
@@ -111,7 +114,7 @@ export function createTrackAPlatformAdapter(): MobilePlatformAdapter | null {
 
     singletonAdapter = createSqlitePlatformAdapter({
       anchorDate: MOBILE_ANCHOR_DATE,
-      isDemoSandbox: true,
+      isDemoSandbox: false,
       seedDemoData: true,
       aiDelegate,
       syncDelegate,

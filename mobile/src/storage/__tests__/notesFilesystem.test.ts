@@ -56,6 +56,38 @@ describe('cryptoHash 纯 TS 密码学哈希与校验工具', () => {
     expect(sha256Hex(binarySample)).toBe(expectedBinHex);
   });
 
+  it('sha256Hex 在 TextEncoder 缺失的回退路径上对孤立代理项与 Node Buffer.from(utf8) 逐位一致', () => {
+    const samples = [
+      '\ud800',
+      '\udc00',
+      'a\ud800b',
+      'a\udfffb',
+      '\ud800\ud800',
+      '\ud83d\ude00\ud83d',
+      '青竹\ud800笔记\udc00结束',
+    ];
+    const originalTextEncoder = globalThis.TextEncoder;
+    try {
+      Object.defineProperty(globalThis, 'TextEncoder', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      for (const sample of samples) {
+        const expectedHex = createHash('sha256')
+          .update(Buffer.from(sample, 'utf8'))
+          .digest('hex');
+        expect(sha256Hex(sample)).toBe(expectedHex);
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'TextEncoder', {
+        value: originalTextEncoder,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
   it('crc32Uint32 与标准 IEEE 802.3 测试向量及中文 UTF-8 字节一致', () => {
     const encoder = new TextEncoder();
     expect(crc32Uint32(new Uint8Array(0))).toBe(0x00000000);
@@ -90,7 +122,7 @@ describe('normalizeNotePosixPath 路径规范化与安全校验', () => {
     expect(normalizeNotePosixPath('日记//2027-01-01.md')).toBe('日记/2027-01-01.md');
   });
 
-  it('拒绝目录穿越、绝对路径、盘符前缀、协议前缀、空字符及空路径', () => {
+  it('拒绝目录穿越、绝对路径、盘符前缀、协议前缀、保留键名、空字符及空路径', () => {
     const invalidPaths = [
       '../secret.md',
       '..\\secret.md',
@@ -102,6 +134,10 @@ describe('normalizeNotePosixPath 路径规范化与安全校验', () => {
       'D:\\notes\\a.md',
       'c:relative.md',
       'file:///tmp/a.md',
+      '__proto__/evil.md',
+      'notes/constructor/a.md',
+      'prototype/a.md',
+      'constructor',
       'note\0.md',
       'note\n.md',
       '',
@@ -116,9 +152,14 @@ describe('normalizeNotePosixPath 路径规范化与安全校验', () => {
 });
 
 describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
-  it('支持写入、读取、删除、真实 SHA-256 与 UTF-8 字节统计', async () => {
+  it('支持写入、读取、删除、真实 SHA-256 与 UTF-8 字节统计（支持注入 now 与默认实时时钟）', async () => {
+    const pinnedNow = `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`;
     const backend = createInMemoryNotesBackend();
-    const fs = createNotesFilesystem({ backend, anchorDate: MOBILE_ANCHOR_DATE });
+    const fs = createNotesFilesystem({
+      backend,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => pinnedNow,
+    });
 
     const content = '# 分布式系统\n\nRaft 选举与日志复制\n';
     const expectedSha = createHash('sha256').update(content, 'utf8').digest('hex');
@@ -128,7 +169,7 @@ describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
     expect(written.path).toBe('学业/分布式/重点.md');
     expect(written.title).toBe('重点');
     expect(written.sha256).toBe(expectedSha);
-    expect(written.updatedAt).toBe(`${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`);
+    expect(written.updatedAt).toBe(pinnedNow);
 
     const loaded = await fs.readNote('./学业/分布式/重点.md');
     expect(loaded).not.toBeNull();
@@ -141,7 +182,7 @@ describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
         path: '学业/分布式/重点.md',
         sha256: expectedSha,
         bytes: expectedBytes,
-        updatedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+        updatedAt: pinnedNow,
       },
     ]);
 
@@ -153,11 +194,21 @@ describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
     expect(await fs.deleteNote('学业/分布式/不存在.md')).toBe(false);
     expect(await fs.deleteNote('学业/分布式/重点.md')).toBe(true);
     expect(await fs.readNote('学业/分布式/重点.md')).toBeNull();
+
+    const liveFs = createNotesFilesystem({ backend: createInMemoryNotesBackend() });
+    const liveWritten = await liveFs.writeNote('实时.md', 'content');
+    expect(Number.isFinite(Date.parse(liveWritten.updatedAt))).toBe(true);
+    expect(liveWritten.updatedAt.endsWith('Z')).toBe(true);
   });
 
-  it('将标签与星标持久化至 .lifemanager/note-meta.json 且不污染笔记列表与搜索', async () => {
+  it('以桌面端 { version: 1, docs } 封套持久化元数据，兼容读取旧扁平格式并防御并发丢写与危险键名', async () => {
     const sharedBackend = createInMemoryNotesBackend();
-    const fs1 = createNotesFilesystem({ backend: sharedBackend, anchorDate: MOBILE_ANCHOR_DATE });
+    const pinnedNow = `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`;
+    const fs1 = createNotesFilesystem({
+      backend: sharedBackend,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => pinnedNow,
+    });
 
     await fs1.writeNote('学业/分布式重点.md', '# 重点\n\nRaft 算法精要');
     await fs1.writeMeta('学业/分布式重点.md', { tags: ['期末', '分布式'], starred: true });
@@ -165,11 +216,18 @@ describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
     const sidecarEntry = await sharedBackend.readText(NOTE_META_RELATIVE_PATH);
     expect(sidecarEntry).not.toBeNull();
     expect(JSON.parse(sidecarEntry?.content ?? '{}')).toEqual({
-      '学业/分布式重点.md': { tags: ['期末', '分布式'], starred: true },
+      version: 1,
+      docs: {
+        '学业/分布式重点.md': { tags: ['期末', '分布式'], starred: true },
+      },
     });
 
     // 重新基于同一后端创建实例验证侧车持久化
-    const fs2 = createNotesFilesystem({ backend: sharedBackend, anchorDate: MOBILE_ANCHOR_DATE });
+    const fs2 = createNotesFilesystem({
+      backend: sharedBackend,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => pinnedNow,
+    });
     expect(await fs2.readMeta()).toEqual({
       '学业/分布式重点.md': { tags: ['期末', '分布式'], starred: true },
     });
@@ -184,6 +242,39 @@ describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
 
     await fs2.deleteNote('学业/分布式重点.md');
     expect(await fs2.readMeta()).toEqual({});
+
+    // 兼容旧版扁平映射，并跳过 version、非元数据值与危险原型键
+    const legacyBackend = createInMemoryNotesBackend();
+    await legacyBackend.writeText(
+      NOTE_META_RELATIVE_PATH,
+      '{"version":1,"junk":{"foo":"bar"},"__proto__":{"tags":["evil"]},"constructor":{"tags":["evil"]},"旧笔记.md":{"tags":["历史"],"starred":false}}',
+      pinnedNow,
+    );
+    const legacyFs = createNotesFilesystem({ backend: legacyBackend, now: () => pinnedNow });
+    expect(await legacyFs.readMeta()).toEqual({
+      '旧笔记.md': { tags: ['历史'], starred: false },
+    });
+
+    // 并发 writeMeta / seedNotes 不应互相覆盖（受 withMetaWriteLock 串行保护）
+    const slowBackend = createInMemoryNotesBackend();
+    const baseWrite = slowBackend.writeText.bind(slowBackend);
+    slowBackend.writeText = async (p, content, ts) => {
+      if (p === NOTE_META_RELATIVE_PATH) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return baseWrite(p, content, ts);
+    };
+    const concurrentFs = createNotesFilesystem({ backend: slowBackend, now: () => pinnedNow });
+    await Promise.all([
+      concurrentFs.writeMeta('a.md', { tags: ['t1'] }),
+      concurrentFs.writeMeta('b.md', { tags: ['t2'], starred: true }),
+      concurrentFs.seedNotes({ 'c.md': '# c' }, { 'c.md': { tags: ['t3'] } }),
+    ]);
+    expect(await concurrentFs.readMeta()).toEqual({
+      'a.md': { tags: ['t1'] },
+      'b.md': { tags: ['t2'], starred: true },
+      'c.md': { tags: ['t3'] },
+    });
   });
 
   it('支持多级目录树、标题/内容检索、seedNotes 与 clearAllNotes', async () => {

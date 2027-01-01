@@ -1,0 +1,323 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MOBILE_ANCHOR_DATE } from '@/contracts/MobilePlatformAdapter';
+
+afterEach(() => {
+  vi.resetModules();
+  vi.doUnmock('expo-sqlite');
+  vi.doUnmock('expo-media-library');
+  vi.doUnmock('expo-sharing');
+  vi.doUnmock('expo-file-system');
+});
+
+describe('Expo 原生桥接回归测试（SQLite / Notes FS / Media / Sharing）', () => {
+  it('createExpoSqliteDriver 执行 PRAGMA、串行化 BEGIN IMMEDIATE / SAVEPOINT，并在原生打开失败时重置并抛错', async () => {
+    const calls: string[] = [];
+    let shouldFailOpen = true;
+    let releaseFirstQuery: () => void = () => {};
+    const firstQueryStarted = new Promise<void>((resolve) => {
+      releaseFirstQuery = resolve;
+    });
+    let allowFirstQueryFinish: () => void = () => {};
+    const firstQueryGate = new Promise<void>((resolve) => {
+      allowFirstQueryFinish = resolve;
+    });
+
+    const fakeNativeDb = {
+      async execAsync(sql: string) {
+        calls.push(`exec:${sql}`);
+        if (sql === 'PRAGMA journal_mode = WAL;') {
+          throw new Error('WAL unsupported');
+        }
+      },
+      async runAsync(sql: string) {
+        calls.push(`run:${sql}`);
+        if (sql === 'SELECT SLOW') {
+          releaseFirstQuery();
+          await firstQueryGate;
+        }
+        return { changes: 1, lastInsertRowId: 1 };
+      },
+      async getFirstAsync<T>() {
+        calls.push('getFirst');
+        return null as T | null;
+      },
+      async getAllAsync<T>() {
+        calls.push('getAll');
+        return [] as T[];
+      },
+      async withTransactionAsync(task: () => Promise<void>) {
+        await task();
+      },
+      async closeAsync() {
+        calls.push('close');
+      },
+    };
+
+    vi.doMock('expo-sqlite', () => ({
+      async openDatabaseAsync() {
+        if (shouldFailOpen) {
+          throw new Error('disk full');
+        }
+        return fakeNativeDb;
+      },
+    }));
+
+    const { createExpoSqliteDriver } = await import('../sqliteDriver');
+    const driver = createExpoSqliteDriver('native_test.db');
+
+    // 打开失败必须向上抛出，不能静默回退内存库
+    await expect(driver.execAsync('SELECT 1')).rejects.toThrow('disk full');
+    expect(driver.backendKind).toBe('memory');
+
+    // resolvedPromise 已重置，再次调用可成功打开并执行 PRAGMA
+    shouldFailOpen = false;
+    await driver.execAsync('SELECT 1');
+    expect(driver.backendKind).toBe('expo-sqlite');
+    expect(calls.slice(0, 3)).toEqual([
+      'exec:PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;',
+      'exec:PRAGMA journal_mode = WAL;',
+      'exec:SELECT 1',
+    ]);
+
+    calls.length = 0;
+    await driver.withTransactionAsync(async (tx) => {
+      await tx.runAsync('INSERT OUTER');
+      await expect(
+        tx.withTransactionAsync(async (innerTx) => {
+          await innerTx.runAsync('INSERT INNER');
+          throw new Error('inner rollback');
+        }),
+      ).rejects.toThrow('inner rollback');
+    });
+    expect(calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT OUTER',
+      'exec:SAVEPOINT "sp_1"',
+      'run:INSERT INNER',
+      'exec:ROLLBACK TO SAVEPOINT "sp_1"',
+      'exec:RELEASE SAVEPOINT "sp_1"',
+      'exec:COMMIT',
+    ]);
+
+    // 两个独立并发事务严格串行：txA 失败回滚时绝不卷入或吞掉 txB 的提交
+    calls.length = 0;
+    let notifyTxAEntered: () => void = () => {};
+    const txAEntered = new Promise<void>((resolve) => {
+      notifyTxAEntered = resolve;
+    });
+    let releaseTxA: () => void = () => {};
+    const txAGate = new Promise<void>((resolve) => {
+      releaseTxA = resolve;
+    });
+    const txA = driver
+      .withTransactionAsync(async (tx) => {
+        await tx.runAsync('INSERT A');
+        notifyTxAEntered();
+        await txAGate;
+        throw new Error('txA rollback');
+      })
+      .catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+
+    await txAEntered;
+    const txB = driver.withTransactionAsync(async (tx) => {
+      await tx.runAsync('INSERT B');
+    });
+    await Promise.resolve();
+    expect(calls).toEqual(['exec:BEGIN IMMEDIATE', 'run:INSERT A']);
+    releaseTxA();
+    expect(await txA).toBe('txA rollback');
+    await txB;
+    expect(calls).toEqual([
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT A',
+      'exec:ROLLBACK',
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT B',
+      'exec:COMMIT',
+    ]);
+
+    // 独立查询与事务开始之间严格串行
+    calls.length = 0;
+    const slowRun = driver.runAsync('SELECT SLOW');
+    await firstQueryStarted;
+    const txPromise = driver.withTransactionAsync(async (tx) => {
+      await tx.runAsync('INSERT AFTER');
+    });
+    await Promise.resolve();
+    expect(calls).toEqual(['run:SELECT SLOW']);
+    allowFirstQueryFinish();
+    await Promise.all([slowRun, txPromise]);
+    expect(calls).toEqual([
+      'run:SELECT SLOW',
+      'exec:BEGIN IMMEDIATE',
+      'run:INSERT AFTER',
+      'exec:COMMIT',
+    ]);
+
+    await driver.closeAsync();
+    expect(driver.backendKind).toBe('memory');
+  });
+
+  it('savePosterToAlbum 在 expo-media-library 缺少 SDK 58 API 时返回 ok: false', async () => {
+    vi.doMock('expo-media-library', () => ({
+      requestPermissionsAsync: undefined,
+      Asset: undefined,
+    }));
+    const { createInMemorySqlDriver } = await import('../sqliteDriver');
+    const { createSqlitePlatformAdapter } = await import('../sqlitePlatformAdapter');
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+    const res = await adapter.media.savePosterToAlbum('file:///cache/p.png', 'p.png');
+    expect(res.ok).toBe(false);
+    expect(res.message).toBe('当前系统不支持保存长图到相册。');
+  });
+
+  it('savePosterToAlbum 使用 Expo SDK 58 Asset.create API 并在拒权/异常时返回 ok: false；shareFile 在不可用或异常时返回 ok: false', async () => {
+    let granted = true;
+    let throwCreate = false;
+    let sharingAvailable = true;
+    let throwShare = false;
+    const requestPermissionsAsync = vi.fn(async () => ({ granted }));
+    const createAsset = vi.fn(async (_uri: string) => {
+      if (throwCreate) throw new Error('storage error');
+      return {
+        async getUri() {
+          return 'content://media/external/images/42';
+        },
+      };
+    });
+
+    vi.doMock('expo-media-library', () => ({
+      requestPermissionsAsync,
+      Asset: { create: createAsset },
+    }));
+    vi.doMock('expo-sharing', () => ({
+      async isAvailableAsync() {
+        return sharingAvailable;
+      },
+      async shareAsync() {
+        if (throwShare) throw new Error('share canceled');
+      },
+    }));
+
+    const { createInMemorySqlDriver } = await import('../sqliteDriver');
+    const { createSqlitePlatformAdapter } = await import('../sqlitePlatformAdapter');
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+
+    const saved = await adapter.media.savePosterToAlbum('file:///cache/p.png', 'p.png');
+    expect(requestPermissionsAsync).toHaveBeenCalledWith(true, ['photo']);
+    expect(saved.ok).toBe(true);
+    expect(saved.assetUri).toBe('content://media/external/images/42');
+
+    granted = false;
+    const denied = await adapter.media.savePosterToAlbum('file:///cache/p.png', 'p.png');
+    expect(denied.ok).toBe(false);
+
+    granted = true;
+    throwCreate = true;
+    const createFailed = await adapter.media.savePosterToAlbum('file:///cache/p.png', 'p.png');
+    expect(createFailed.ok).toBe(false);
+    expect(createFailed.message).toContain('storage error');
+
+    sharingAvailable = false;
+    expect((await adapter.media.shareFile('file:///cache/p.png', '总结')).ok).toBe(false);
+
+    sharingAvailable = true;
+    throwShare = true;
+    const shareFailed = await adapter.media.shareFile('file:///cache/p.png', '总结');
+    expect(shareFailed.ok).toBe(false);
+    expect(shareFailed.message).toContain('share canceled');
+  });
+
+  it('notesFilesystem 在 iOS /private/var 与 /var URI 不一致时仍能按目录段列出文件，并在原生初始化抛错时重置而不静默回退内存', async () => {
+    let failRootCreate = true;
+
+    class MockFile {
+      uri: string;
+      name: string;
+      exists = true;
+      lastModified = Date.parse(`${MOBILE_ANCHOR_DATE}T08:00:00.000Z`);
+      constructor(...parts: Array<string | MockDirectory | MockFile>) {
+        const last = parts[parts.length - 1];
+        this.name = typeof last === 'string' ? last : last.name;
+        this.uri = `file:///private/var/mobile/docs/${this.name}`;
+      }
+      async text() {
+        return '# iOS 笔记';
+      }
+      create() {
+        this.exists = true;
+      }
+      async write() {}
+      delete() {}
+    }
+
+    class MockDirectory {
+      uri: string;
+      name: string;
+      exists = true;
+      private readonly entries: Array<MockDirectory | MockFile>;
+      constructor(...parts: Array<string | MockDirectory>) {
+        const last = parts[parts.length - 1];
+        this.name = typeof last === 'string' ? last : last.name;
+        // 故意返回不含 /private 的前缀以复现 iOS 路径不一致
+        this.uri = `file:///var/mobile/docs/${this.name}`;
+        this.entries = [];
+        if (this.name === 'qingzhu-notes' && !failRootCreate) {
+          const sub = new MockDirectory('学业');
+          sub.push(new MockFile('期末复习.md'));
+          this.push(sub);
+        }
+      }
+      create() {
+        if (failRootCreate) {
+          throw new Error('permission denied');
+        }
+        this.exists = true;
+      }
+      list() {
+        return this.entries;
+      }
+      push(entry: MockDirectory | MockFile) {
+        this.entries.push(entry);
+      }
+    }
+
+    vi.doMock('expo-file-system', () => {
+      const rootDoc = new MockDirectory('Documents');
+      return {
+        Paths: { document: rootDoc },
+        Directory: MockDirectory,
+        File: MockFile,
+      };
+    });
+
+    const { createNotesFilesystem } = await import('../notesFilesystem');
+    const fs = createNotesFilesystem({ anchorDate: MOBILE_ANCHOR_DATE });
+
+    await expect(fs.listTree()).rejects.toThrow('permission denied');
+
+    failRootCreate = false;
+    const tree = await fs.listTree();
+    expect(tree).toEqual([
+      {
+        path: '学业',
+        name: '学业',
+        type: 'directory',
+        children: [
+          {
+            path: '学业/期末复习.md',
+            name: '期末复习',
+            type: 'file',
+            updatedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+          },
+        ],
+      },
+    ]);
+  });
+});

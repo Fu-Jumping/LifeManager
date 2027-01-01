@@ -1,4 +1,8 @@
-import { DEFAULT_SETTINGS, normalizeSettings } from '@desktop-core/shared/settings';
+import {
+  DEFAULT_SETTINGS,
+  mergeSettingsPatch,
+  normalizeSettings,
+} from '@desktop-core/shared/settings';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -241,78 +245,46 @@ interface JournalSqlRow {
   payload: string;
 }
 
-const mergeSettingsWithPatch = (base: AppSettings, patch: AppSettingsPatch): AppSettings =>
-  normalizeSettings({
-    ...base,
-    general: { ...base.general, ...patch.general },
-    companion: { ...base.companion, ...patch.companion },
-    schedule: { ...base.schedule, ...patch.schedule },
-    focus: {
-      ...base.focus,
-      ...patch.focus,
-      pomodoro: { ...base.focus.pomodoro, ...patch.focus?.pomodoro },
-      sounds: { ...base.focus.sounds, ...patch.focus?.sounds },
-      display: { ...base.focus.display, ...patch.focus?.display },
-    },
-    notifications: {
-      dailySummary: {
-        ...base.notifications.dailySummary,
-        ...patch.notifications?.dailySummary,
-      },
-      focusReminder: {
-        ...base.notifications.focusReminder,
-        ...patch.notifications?.focusReminder,
-      },
-    },
-    interface: { ...base.interface, ...patch.interface },
-    diet: { ...base.diet, ...patch.diet },
-    dailySummary: {
-      sections: {
-        ...base.dailySummary.sections,
-        ...patch.dailySummary?.sections,
-      },
-      journalTemplates:
-        patch.dailySummary?.journalTemplates ?? base.dailySummary.journalTemplates,
-    },
-    ai: { ...base.ai, ...patch.ai },
-  }).settings;
-
 export function createCollectionRepository(
   driver: MobileSqlDriver,
   options?: CollectionRepositoryOptions,
 ): CollectionRepository {
   const getNowIso = options?.now ?? (() => new Date().toISOString());
 
-  const upsertSingleRaw = async (collection: ArrayCollection, rawItem: unknown): Promise<unknown> => {
+  const upsertSingleRaw = async (
+    collection: ArrayCollection,
+    rawItem: unknown,
+    db: MobileSqlDriver = driver,
+  ): Promise<unknown> => {
     const normalized = normalizeNumericEntityId(collection, rawItem);
     const extractor = COLLECTION_EXTRACTORS[collection];
     const extId = extractColumnValue(normalized, extractor.extId);
     const dateVal = extractColumnValue(normalized, extractor.date);
     const statusVal = extractColumnValue(normalized, extractor.status);
     const typeVal = extractColumnValue(normalized, extractor.type);
-    const updatedAtVal = extractUpdatedAtColumn(normalized);
+    const updatedAtVal = extractUpdatedAtColumn(normalized) ?? normalizeUtcIso(getNowIso());
     const deletedAtVal = extractDeletedAtColumn(normalized);
     const payload = JSON.stringify(normalized);
 
     if (extId !== null) {
-      const existing = await driver.getFirstAsync<SeqRow>(
+      const existing = await db.getFirstAsync<SeqRow>(
         `SELECT seq FROM "${collection}" WHERE ext_id = ? LIMIT 1`,
         [extId],
       );
       if (existing) {
-        await driver.runAsync(
+        await db.runAsync(
           `UPDATE "${collection}" SET date = ?, status = ?, type = ?, updated_at = ?, deleted_at = ?, payload = ? WHERE seq = ?`,
           [dateVal, statusVal, typeVal, updatedAtVal, deletedAtVal, payload, existing.seq],
         );
         return normalized;
       }
     } else if (collection === 'dailyStats' && dateVal !== null) {
-      const existing = await driver.getFirstAsync<SeqRow>(
+      const existing = await db.getFirstAsync<SeqRow>(
         `SELECT seq FROM "${collection}" WHERE date = ? LIMIT 1`,
         [dateVal],
       );
       if (existing) {
-        await driver.runAsync(
+        await db.runAsync(
           `UPDATE "${collection}" SET status = ?, type = ?, updated_at = ?, deleted_at = ?, payload = ? WHERE seq = ?`,
           [statusVal, typeVal, updatedAtVal, deletedAtVal, payload, existing.seq],
         );
@@ -320,26 +292,29 @@ export function createCollectionRepository(
       }
     }
 
-    await driver.runAsync(
+    await db.runAsync(
       `INSERT INTO "${collection}" (ext_id, date, status, type, updated_at, deleted_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [extId, dateVal, statusVal, typeVal, updatedAtVal, deletedAtVal, payload],
     );
     return normalized;
   };
 
-  const writeSettingsRows = async (settings: AppSettings): Promise<void> => {
-    await driver.runAsync('DELETE FROM "settings_kv"');
+  const writeSettingsRows = async (
+    settings: AppSettings,
+    db: MobileSqlDriver = driver,
+  ): Promise<void> => {
+    await db.runAsync('DELETE FROM "settings_kv"');
     for (const [key, value] of Object.entries(settings)) {
       if (DANGEROUS_OBJECT_KEYS.has(key) || value === undefined) continue;
-      await driver.runAsync(
+      await db.runAsync(
         'INSERT OR REPLACE INTO "settings_kv" (key, value) VALUES (?, ?)',
         [key, JSON.stringify(value)],
       );
     }
   };
 
-  const getSettings = async (): Promise<AppSettings> => {
-    const rows = await driver.getAllAsync<KvRow>('SELECT key, value FROM "settings_kv"');
+  const getSettings = async (db: MobileSqlDriver = driver): Promise<AppSettings> => {
+    const rows = await db.getAllAsync<KvRow>('SELECT key, value FROM "settings_kv"');
     if (rows.length === 0) {
       return normalizeSettings(DEFAULT_SETTINGS).settings;
     }
@@ -399,16 +374,16 @@ export function createCollectionRepository(
       collection: K,
       item: ArrayCollectionItem<K>,
     ): Promise<ArrayCollectionItem<K>> {
-      const saved = await driver.withTransactionAsync(() =>
-        upsertSingleRaw(collection, clone(item)),
+      const saved = await driver.withTransactionAsync((tx) =>
+        upsertSingleRaw(collection, clone(item), tx),
       );
       return clone(saved as ArrayCollectionItem<K>);
     },
 
     async softDeleteEntity(collection, id, deletedAt) {
       const ts = deletedAt ?? getNowIso();
-      return driver.withTransactionAsync(async () => {
-        const row = await driver.getFirstAsync<{ seq: number; payload: string }>(
+      return driver.withTransactionAsync(async (tx) => {
+        const row = await tx.getFirstAsync<{ seq: number; payload: string }>(
           `SELECT seq, payload FROM "${collection}" WHERE ext_id = ? LIMIT 1`,
           [id],
         );
@@ -420,7 +395,7 @@ export function createCollectionRepository(
           updatedAt: ts,
         };
         const extractor = COLLECTION_EXTRACTORS[collection];
-        await driver.runAsync(
+        await tx.runAsync(
           `UPDATE "${collection}" SET date = ?, status = ?, type = ?, updated_at = ?, deleted_at = ?, payload = ? WHERE seq = ?`,
           [
             extractColumnValue(next, extractor.date),
@@ -438,8 +413,8 @@ export function createCollectionRepository(
 
     async restoreEntity(collection, id, restoredAt) {
       const ts = restoredAt ?? getNowIso();
-      return driver.withTransactionAsync(async () => {
-        const row = await driver.getFirstAsync<{ seq: number; payload: string }>(
+      return driver.withTransactionAsync(async (tx) => {
+        const row = await tx.getFirstAsync<{ seq: number; payload: string }>(
           `SELECT seq, payload FROM "${collection}" WHERE ext_id = ? LIMIT 1`,
           [id],
         );
@@ -451,7 +426,7 @@ export function createCollectionRepository(
           updatedAt: ts,
         };
         const extractor = COLLECTION_EXTRACTORS[collection];
-        await driver.runAsync(
+        await tx.runAsync(
           `UPDATE "${collection}" SET date = ?, status = ?, type = ?, updated_at = ?, deleted_at = NULL, payload = ? WHERE seq = ?`,
           [
             extractColumnValue(next, extractor.date),
@@ -490,7 +465,7 @@ export function createCollectionRepository(
       const normalizedSince = normalizeUtcIso(sinceIso);
       const rows = normalizedSince
         ? await driver.getAllAsync<PayloadRow>(
-            `SELECT payload FROM "${collection}" WHERE updated_at IS NOT NULL AND updated_at > ? ORDER BY updated_at ASC, seq ASC`,
+            `SELECT payload FROM "${collection}" WHERE updated_at IS NULL OR updated_at > ? ORDER BY updated_at ASC, seq ASC`,
             [normalizedSince],
           )
         : await driver.getAllAsync<PayloadRow>(
@@ -503,8 +478,8 @@ export function createCollectionRepository(
       if (DANGEROUS_OBJECT_KEYS.has(date)) {
         throw new Error(`Refusing unsafe journal date key: ${date}`);
       }
-      const saved = await driver.withTransactionAsync(async () => {
-        const existingRow = await driver.getFirstAsync<PayloadRow>(
+      const saved = await driver.withTransactionAsync(async (tx) => {
+        const existingRow = await tx.getFirstAsync<PayloadRow>(
           'SELECT payload FROM "journals" WHERE date = ? LIMIT 1',
           [date],
         );
@@ -522,7 +497,7 @@ export function createCollectionRepository(
           starred: patch.starred ?? prev?.starred ?? false,
           updatedAt,
         };
-        await driver.runAsync(
+        await tx.runAsync(
           'INSERT OR REPLACE INTO "journals" (date, updated_at, payload) VALUES (?, ?, ?)',
           [date, normalizeUtcIso(updatedAt), JSON.stringify(next)],
         );
@@ -537,7 +512,7 @@ export function createCollectionRepository(
       const normalizedSince = normalizeUtcIso(sinceIso);
       const rows = normalizedSince
         ? await driver.getAllAsync<JournalSqlRow>(
-            'SELECT date, payload FROM "journals" WHERE updated_at IS NOT NULL AND updated_at > ? ORDER BY updated_at ASC, date ASC',
+            'SELECT date, payload FROM "journals" WHERE updated_at IS NULL OR updated_at > ? ORDER BY updated_at ASC, date ASC',
             [normalizedSince],
           )
         : await driver.getAllAsync<JournalSqlRow>(
@@ -548,13 +523,13 @@ export function createCollectionRepository(
         .map((row) => JSON.parse(row.payload) as DailyJournal);
     },
 
-    getSettings,
+    getSettings: () => getSettings(driver),
 
     async updateSettings(patch) {
-      const saved = await driver.withTransactionAsync(async () => {
-        const current = await getSettings();
-        const merged = mergeSettingsWithPatch(current, patch);
-        await writeSettingsRows(merged);
+      const saved = await driver.withTransactionAsync(async (tx) => {
+        const current = await getSettings(tx);
+        const merged = mergeSettingsPatch(current, patch);
+        await writeSettingsRows(merged, tx);
         return merged;
       });
       return clone(saved);
@@ -571,26 +546,28 @@ export function createCollectionRepository(
     },
 
     async replaceAllFromSnapshot(snapshot: DBData): Promise<void> {
-      await driver.withTransactionAsync(async () => {
+      await driver.withTransactionAsync(async (tx) => {
         const rawSnapshot = snapshot as unknown as Record<string, unknown>;
         for (const collection of ARRAY_COLLECTIONS) {
-          await driver.runAsync(`DELETE FROM "${collection}"`);
+          await tx.runAsync(`DELETE FROM "${collection}"`);
           const records = Array.isArray(rawSnapshot[collection])
             ? deduplicateRecords(collection, rawSnapshot[collection] as unknown[])
             : [];
           for (const record of records) {
-            await upsertSingleRaw(collection, record);
+            await upsertSingleRaw(collection, record, tx);
           }
         }
 
-        await driver.runAsync('DELETE FROM "journals"');
+        await tx.runAsync('DELETE FROM "journals"');
         const journals = snapshot.journals ?? {};
+        const fallbackNow = normalizeUtcIso(getNowIso());
         for (const [date, journal] of Object.entries(journals)) {
           if (DANGEROUS_OBJECT_KEYS.has(date)) continue;
-          const updatedAt = isPlainObject(journal) && typeof journal.updatedAt === 'string'
-            ? normalizeUtcIso(journal.updatedAt)
-            : null;
-          await driver.runAsync(
+          const updatedAt =
+            isPlainObject(journal) && typeof journal.updatedAt === 'string'
+              ? (normalizeUtcIso(journal.updatedAt) ?? fallbackNow)
+              : fallbackNow;
+          await tx.runAsync(
             'INSERT OR REPLACE INTO "journals" (date, updated_at, payload) VALUES (?, ?, ?)',
             [date, updatedAt, JSON.stringify(journal)],
           );
@@ -598,9 +575,9 @@ export function createCollectionRepository(
 
         if (snapshot.settings) {
           const normalized = normalizeSettings(snapshot.settings).settings;
-          await writeSettingsRows(normalized);
+          await writeSettingsRows(normalized, tx);
         } else {
-          await driver.runAsync('DELETE FROM "settings_kv"');
+          await tx.runAsync('DELETE FROM "settings_kv"');
         }
       });
     },

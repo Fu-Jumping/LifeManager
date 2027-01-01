@@ -1,11 +1,13 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import { mergeWaterRecords } from '../../src/commands/waterModel';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
 import type { AppSettings, DailyJournal, DailyWater, DBData } from '../../src/types';
 import { compareIsoTimestamps, isSoftDeleted } from '../../src/utils/syncFilters';
 import {
+  DANGEROUS_OBJECT_KEYS,
   MOBILE_LAN_SYNC_ARRAY_COLLECTIONS,
   MOBILE_LAN_SYNC_ENDPOINTS,
   MOBILE_LAN_SYNC_PROTOCOL_VERSION,
@@ -23,6 +25,7 @@ import {
   type LanSyncNoteManifestEntry,
   type LanSyncNoteMetaEntry,
   type LanSyncPendingRunRecord,
+  type LanSyncSettingsPayload,
   type MobileLanSyncDeltaRequest,
   type MobileLanSyncDeltaResponse,
   type MobileLanSyncHealthResponse,
@@ -36,6 +39,9 @@ import {
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
 const DEFAULT_PAIRING_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_PAIRING_ATTEMPTS = 5;
+const SERVER_HEADERS_TIMEOUT_MS = 10_000;
+const SERVER_REQUEST_TIMEOUT_MS = 30_000;
+const BODY_READ_TIMEOUT_MS = 15_000;
 
 export interface MobileLanSyncNoteRecord {
   path: string;
@@ -58,6 +64,7 @@ export interface MobileLanSyncNotesStore {
 
 export interface MobileLanSyncServiceOptions {
   host?: string;
+  advertiseHost?: string;
   port?: number;
   deviceId: string;
   deviceName: string;
@@ -96,6 +103,9 @@ interface SyncEntityLike {
   createdAt?: string;
   updatedAt?: string;
   deletedAt?: string | null;
+  executedAt?: string;
+  generatedAt?: string;
+  lastUsedAt?: string;
 }
 
 interface ActiveBearerSession {
@@ -131,7 +141,14 @@ function pickLatestIso(...values: Array<string | null | undefined>): string | nu
 }
 
 function resolveEntityTimestamp(item: SyncEntityLike): string | null {
-  return pickLatestIso(item.updatedAt, item.deletedAt, item.createdAt);
+  return pickLatestIso(
+    item.updatedAt,
+    item.deletedAt,
+    item.executedAt,
+    item.generatedAt,
+    item.lastUsedAt,
+    item.createdAt,
+  );
 }
 
 function constantTimeStringEqual(left: string, right: string): boolean {
@@ -140,12 +157,219 @@ function constantTimeStringEqual(left: string, right: string): boolean {
   return timingSafeEqual(leftHash, rightHash);
 }
 
-function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
+function detectPrimaryLanIpv4(): string {
+  const interfaces = os.networkInterfaces();
+  let fallback: string | null = null;
+  for (const list of Object.values(interfaces)) {
+    if (!list) continue;
+    for (const addr of list) {
+      if (addr.internal || addr.family !== 'IPv4' || !addr.address) continue;
+      if (
+        addr.address.startsWith('192.168.')
+        || addr.address.startsWith('10.')
+        || /^172\.(1[6-9]|2\d|3[0-1])\./.test(addr.address)
+      ) {
+        return addr.address;
+      }
+      if (!fallback) {
+        fallback = addr.address;
+      }
+    }
+  }
+  return fallback ?? '127.0.0.1';
+}
+
+function extractSafeUserSettings(
+  settings: AppSettings | LanSyncSettingsPayload | null | undefined,
+): LanSyncSettingsPayload | undefined {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return undefined;
+  }
+  const out: LanSyncSettingsPayload = {};
+
+  if (settings.general) {
+    out.general = {
+      ...(settings.general.username !== undefined ? { username: settings.general.username } : {}),
+      ...(settings.general.avatar !== undefined ? { avatar: settings.general.avatar } : {}),
+      ...(settings.general.theme !== undefined ? { theme: settings.general.theme } : {}),
+      ...(settings.general.signature !== undefined ? { signature: settings.general.signature } : {}),
+      ...(settings.general.greetings !== undefined ? { greetings: cloneJson(settings.general.greetings) } : {}),
+    };
+  }
+  if (settings.companion) {
+    out.companion = cloneJson(settings.companion);
+  }
+  if (settings.schedule) {
+    out.schedule = cloneJson(settings.schedule);
+  }
+  if (settings.focus) {
+    out.focus = {
+      ...(settings.focus.defaultDuration !== undefined
+        ? { defaultDuration: settings.focus.defaultDuration }
+        : {}),
+      ...(settings.focus.allowManualEntry !== undefined
+        ? { allowManualEntry: settings.focus.allowManualEntry }
+        : {}),
+      ...(settings.focus.pomodoro !== undefined ? { pomodoro: cloneJson(settings.focus.pomodoro) } : {}),
+      ...(settings.focus.display !== undefined ? { display: cloneJson(settings.focus.display) } : {}),
+    };
+  }
+  if (settings.notifications) {
+    out.notifications = {
+      ...(settings.notifications.dailySummary !== undefined
+        ? { dailySummary: cloneJson(settings.notifications.dailySummary) }
+        : {}),
+      ...(settings.notifications.focusReminder !== undefined
+        ? { focusReminder: cloneJson(settings.notifications.focusReminder) }
+        : {}),
+    };
+  }
+  if (settings.diet) {
+    out.diet = cloneJson(settings.diet);
+  }
+  if (settings.dailySummary) {
+    out.dailySummary = {
+      ...(settings.dailySummary.sections !== undefined
+        ? { sections: cloneJson(settings.dailySummary.sections) }
+        : {}),
+      ...(settings.dailySummary.journalTemplates !== undefined
+        ? { journalTemplates: cloneJson(settings.dailySummary.journalTemplates) }
+        : {}),
+    };
+  }
+  if (
+    settings.interface
+    && (settings.interface.themeAccent !== undefined || settings.interface.colorModePref !== undefined)
+  ) {
+    out.interface = {
+      ...(settings.interface.themeAccent !== undefined
+        ? { themeAccent: settings.interface.themeAccent }
+        : {}),
+      ...(settings.interface.colorModePref !== undefined
+        ? { colorModePref: settings.interface.colorModePref }
+        : {}),
+    };
+  }
+  if (
+    settings.ai
+    && (settings.ai.allowWellnessWrites !== undefined || settings.ai.replyLength !== undefined)
+  ) {
+    out.ai = {
+      ...(settings.ai.allowWellnessWrites !== undefined
+        ? { allowWellnessWrites: settings.ai.allowWellnessWrites }
+        : {}),
+      ...(settings.ai.replyLength !== undefined ? { replyLength: settings.ai.replyLength } : {}),
+    };
+  }
+
+  return out;
+}
+
+function mergeSafeUserSettings(
+  baseSettings: AppSettings,
+  incomingRaw: AppSettings | LanSyncSettingsPayload,
+): AppSettings {
+  const safeIncoming = extractSafeUserSettings(incomingRaw);
+  if (!safeIncoming) {
+    return baseSettings;
+  }
+  return normalizeSettings({
+    ...baseSettings,
+    general: {
+      ...baseSettings.general,
+      ...(safeIncoming.general?.username ? { username: safeIncoming.general.username } : {}),
+      ...(safeIncoming.general?.avatar !== undefined ? { avatar: safeIncoming.general.avatar } : {}),
+      ...(safeIncoming.general?.theme ? { theme: safeIncoming.general.theme } : {}),
+      ...(safeIncoming.general?.signature !== undefined
+        ? { signature: safeIncoming.general.signature }
+        : {}),
+      ...(safeIncoming.general?.greetings !== undefined
+        ? { greetings: { ...baseSettings.general.greetings, ...safeIncoming.general.greetings } }
+        : {}),
+    },
+    companion: {
+      ...baseSettings.companion,
+      ...safeIncoming.companion,
+    },
+    schedule: {
+      ...baseSettings.schedule,
+      ...safeIncoming.schedule,
+    },
+    focus: {
+      ...baseSettings.focus,
+      ...(safeIncoming.focus?.defaultDuration !== undefined
+        ? { defaultDuration: safeIncoming.focus.defaultDuration }
+        : {}),
+      ...(safeIncoming.focus?.allowManualEntry !== undefined
+        ? { allowManualEntry: safeIncoming.focus.allowManualEntry }
+        : {}),
+      pomodoro: {
+        ...baseSettings.focus.pomodoro,
+        ...safeIncoming.focus?.pomodoro,
+      },
+      display: {
+        ...baseSettings.focus.display,
+        ...safeIncoming.focus?.display,
+      },
+    },
+    notifications: {
+      dailySummary: {
+        ...baseSettings.notifications.dailySummary,
+        ...safeIncoming.notifications?.dailySummary,
+      },
+      focusReminder: {
+        ...baseSettings.notifications.focusReminder,
+        ...safeIncoming.notifications?.focusReminder,
+      },
+    },
+    interface: {
+      ...baseSettings.interface,
+      ...(safeIncoming.interface?.themeAccent !== undefined
+        ? { themeAccent: safeIncoming.interface.themeAccent }
+        : {}),
+      ...(safeIncoming.interface?.colorModePref !== undefined
+        ? { colorModePref: safeIncoming.interface.colorModePref }
+        : {}),
+    },
+    diet: {
+      ...baseSettings.diet,
+      ...safeIncoming.diet,
+    },
+    dailySummary: {
+      sections: {
+        ...baseSettings.dailySummary.sections,
+        ...safeIncoming.dailySummary?.sections,
+      },
+      journalTemplates:
+        safeIncoming.dailySummary?.journalTemplates ?? baseSettings.dailySummary.journalTemplates,
+    },
+    ai: {
+      ...baseSettings.ai,
+      ...(safeIncoming.ai?.allowWellnessWrites !== undefined
+        ? { allowWellnessWrites: safeIncoming.ai.allowWellnessWrites }
+        : {}),
+      ...(safeIncoming.ai?.replyLength !== undefined
+        ? { replyLength: safeIncoming.ai.replyLength }
+        : {}),
+    },
+  }).settings;
+}
+
+function sendJson(
+  res: ServerResponse,
+  statusCode: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): void {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   const payload = JSON.stringify(body);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(payload, 'utf8'),
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(payload);
 }
@@ -154,22 +378,60 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
 
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buf.length;
-    if (totalBytes > MAX_JSON_BODY_BYTES) {
-      const err = new Error('PAYLOAD_TOO_LARGE');
-      throw err;
-    }
-    chunks.push(buf);
-  }
+  return new Promise<unknown>((resolve, reject) => {
+    let settled = false;
+    const finishReject = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      reject(err);
+    };
 
-  if (totalBytes === 0) {
-    return {};
-  }
+    const timer = setTimeout(() => {
+      req.destroy();
+      finishReject(new Error('REQUEST_TIMEOUT'));
+    }, BODY_READ_TIMEOUT_MS);
 
-  const raw = Buffer.concat(chunks).toString('utf8');
-  return JSON.parse(raw) as unknown;
+    const onData = (chunk: Buffer | string): void => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        req.pause();
+        finishReject(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.removeListener('data', onData);
+      req.removeListener('error', onError);
+      if (totalBytes === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(JSON.parse(raw) as unknown);
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    const onError = (err: Error): void => {
+      finishReject(err);
+    };
+
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onError);
+  });
 }
 
 function extractBearerToken(req: IncomingMessage): string | null {
@@ -186,9 +448,11 @@ function mergeArrayCollectionLww(
   collection: LanSyncArrayCollectionKey,
   localRaw: unknown[],
   incomingRaw: unknown[],
+  defaultWaterGoal = DEFAULT_SETTINGS.diet.dailyWaterGoal,
 ): { merged: unknown[]; appliedCount: number } {
   const byId = new Map<string, SyncEntityLike>();
   const anonymous: unknown[] = [];
+  let appliedCount = 0;
 
   for (const item of localRaw) {
     if (!isPlainRecord(item)) {
@@ -204,10 +468,20 @@ function mergeArrayCollectionLww(
       anonymous.push(item);
       continue;
     }
-    byId.set(key, cloneJson(entity));
+    const normalizedKey = key.trim();
+    const existingLocal = byId.get(normalizedKey);
+    if (collection === 'waterRecords' && existingLocal) {
+      const mergedLocal = mergeWaterRecords(
+        existingLocal as Partial<DailyWater>,
+        cloneJson(entity) as Partial<DailyWater>,
+        defaultWaterGoal,
+      );
+      byId.set(normalizedKey, mergedLocal as unknown as SyncEntityLike);
+    } else {
+      byId.set(normalizedKey, cloneJson(entity));
+    }
   }
 
-  let appliedCount = 0;
   for (const item of incomingRaw) {
     if (!isPlainRecord(item)) {
       continue;
@@ -220,10 +494,11 @@ function mergeArrayCollectionLww(
     if (typeof key !== 'string' || !key.trim()) {
       continue;
     }
+    const normalizedKey = key.trim();
 
-    const existing = byId.get(key);
+    const existing = byId.get(normalizedKey);
     if (!existing) {
-      byId.set(key, incoming);
+      byId.set(normalizedKey, incoming);
       appliedCount += 1;
       continue;
     }
@@ -232,9 +507,10 @@ function mergeArrayCollectionLww(
       const mergedWater = mergeWaterRecords(
         existing as Partial<DailyWater>,
         incoming as Partial<DailyWater>,
+        defaultWaterGoal,
       );
       if (JSON.stringify(mergedWater) !== JSON.stringify(existing)) {
-        byId.set(key, mergedWater as unknown as SyncEntityLike);
+        byId.set(normalizedKey, mergedWater as unknown as SyncEntityLike);
         appliedCount += 1;
       }
       continue;
@@ -243,14 +519,14 @@ function mergeArrayCollectionLww(
     const existingTs = resolveEntityTimestamp(existing);
     const incomingTs = resolveEntityTimestamp(incoming);
     if (compareIsoTimestamps(incomingTs, existingTs) > 0) {
-      byId.set(key, incoming);
+      byId.set(normalizedKey, incoming);
       appliedCount += 1;
     } else if (
-      compareIsoTimestamps(incomingTs, existingTs) === 0 &&
-      isSoftDeleted(incoming.deletedAt) &&
-      !isSoftDeleted(existing.deletedAt)
+      compareIsoTimestamps(incomingTs, existingTs) === 0
+      && isSoftDeleted(incoming.deletedAt)
+      && !isSoftDeleted(existing.deletedAt)
     ) {
-      byId.set(key, incoming);
+      byId.set(normalizedKey, incoming);
       appliedCount += 1;
     }
   }
@@ -265,19 +541,26 @@ function mergeJournalsLww(
   localJournals: Record<string, DailyJournal>,
   incomingJournals: Record<string, DailyJournal>,
 ): { merged: Record<string, DailyJournal>; changedDates: string[] } {
-  const merged: Record<string, DailyJournal> = cloneJson(localJournals);
+  const merged: Record<string, DailyJournal> = Object.create(null) as Record<string, DailyJournal>;
+  for (const [date, entry] of Object.entries(localJournals)) {
+    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainRecord(entry)) {
+      continue;
+    }
+    merged[date] = cloneJson(entry);
+  }
   const changedDates: string[] = [];
 
   for (const [date, incoming] of Object.entries(incomingJournals)) {
-    if (!isPlainRecord(incoming)) {
+    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainRecord(incoming)) {
       continue;
     }
-    const existing = merged[date];
-    if (!existing) {
+    const hasExisting = Object.prototype.hasOwnProperty.call(merged, date);
+    if (!hasExisting) {
       merged[date] = cloneJson(incoming);
       changedDates.push(date);
       continue;
     }
+    const existing = merged[date];
     if (compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
       merged[date] = cloneJson(incoming);
       changedDates.push(date);
@@ -293,7 +576,7 @@ function mergeAiV2Lww(
 ): { merged: LanSyncAiV2Payload; appliedCount: number } {
   let appliedCount = 0;
 
-  // 1. user_profile_fields — 严格保护本地 user_locked 字段
+  // 1. user_profile_fields — 保护本地 user_locked 以及防 ai_inferred 覆写 user_edited
   const profileMap = new Map(
     (localAi.userProfileFields ?? []).map((field) => [field.fieldKey, cloneJson(field)]),
   );
@@ -307,18 +590,24 @@ function mergeAiV2Lww(
     if (existing.authority === 'user_locked' && incoming.authority !== 'user_locked') {
       continue;
     }
+    if (existing.authority === 'user_edited' && incoming.authority === 'ai_inferred') {
+      continue;
+    }
     if (compareIsoTimestamps(incoming.updatedAt, existing.updatedAt) > 0) {
       profileMap.set(incoming.fieldKey, cloneJson(incoming));
       appliedCount += 1;
     }
   }
 
-  // 2. profile_revision_proposals
+  // 2. profile_revision_proposals — 保护已决议提议不被 pending 覆写
   const proposalMap = new Map(
     (localAi.profileRevisionProposals ?? []).map((prop) => [prop.id, cloneJson(prop)]),
   );
   for (const incoming of incomingAi.profileRevisionProposals ?? []) {
     const existing = proposalMap.get(incoming.id);
+    if (existing && existing.status !== 'pending' && incoming.status === 'pending') {
+      continue;
+    }
     const incomingTs = pickLatestIso(incoming.resolvedAt, incoming.createdAt);
     const existingTs = existing ? pickLatestIso(existing.resolvedAt, existing.createdAt) : null;
     if (!existing || compareIsoTimestamps(incomingTs, existingTs) > 0) {
@@ -327,33 +616,40 @@ function mergeAiV2Lww(
     }
   }
 
-  // 3. memory_items
+  // 3. memory_items — 包含 invalidAt，同时间戳优先软删除墓碑
   const memoryMap = new Map<string, LanSyncMemoryItemRecord>(
     (localAi.memoryItems ?? []).map((mem) => [mem.id, cloneJson(mem)]),
   );
   for (const incoming of incomingAi.memoryItems ?? []) {
     const existing = memoryMap.get(incoming.id);
+    if (!existing) {
+      memoryMap.set(incoming.id, cloneJson(incoming));
+      appliedCount += 1;
+      continue;
+    }
     const incomingTs = pickLatestIso(
       incoming.deletedAt,
       incoming.invalidAt,
       incoming.lastConfirmedAt,
       incoming.createdAt,
     );
-    const existingTs = existing
-      ? pickLatestIso(
-          existing.deletedAt,
-          existing.invalidAt,
-          existing.lastConfirmedAt,
-          existing.createdAt,
-        )
-      : null;
-    if (!existing || compareIsoTimestamps(incomingTs, existingTs) > 0) {
+    const existingTs = pickLatestIso(
+      existing.deletedAt,
+      existing.invalidAt,
+      existing.lastConfirmedAt,
+      existing.createdAt,
+    );
+    const cmp = compareIsoTimestamps(incomingTs, existingTs);
+    if (
+      cmp > 0
+      || (cmp === 0 && isSoftDeleted(incoming.deletedAt) && !isSoftDeleted(existing.deletedAt))
+    ) {
       memoryMap.set(incoming.id, cloneJson(incoming));
       appliedCount += 1;
     }
   }
 
-  // 4. memory_provenance（幂等并集）
+  // 4. memory_provenance（并集去重）
   const provMap = new Map<string, LanSyncMemoryProvenanceRecord>();
   const provKey = (item: LanSyncMemoryProvenanceRecord): string =>
     `${item.memoryId}|${item.sourceType}|${item.sourceId}|${item.sourceDate}`;
@@ -368,7 +664,7 @@ function mergeAiV2Lww(
     }
   }
 
-  // 5. memory_audit_log（幂等并集）
+  // 5. memory_audit_log（并集去重，包含 actor）
   const auditMap = new Map<string, LanSyncMemoryAuditLogRecord>();
   const auditKey = (item: LanSyncMemoryAuditLogRecord): string =>
     `${item.targetTable}|${item.targetId}|${item.action}|${item.actor}|${item.createdAt}`;
@@ -411,7 +707,8 @@ function mergeAiV2Lww(
 function filterSinceCursor(
   snapshot: DBData,
   aiV2: LanSyncAiV2Payload | null,
-  sinceCursor?: string | null,
+  sinceCursor: string | null | undefined,
+  settingsUpdatedAt: string | null,
 ): { payload: LanSyncDatasetPayload; pulledCount: number } {
   const cursor = typeof sinceCursor === 'string' && sinceCursor.trim() ? sinceCursor.trim() : null;
   let pulledCount = 0;
@@ -428,7 +725,8 @@ function filterSinceCursor(
       ? raw.filter((item) => {
           if (!isPlainRecord(item)) return false;
           const ts = resolveEntityTimestamp(item as SyncEntityLike);
-          return ts !== null && compareIsoTimestamps(ts, cursor) > 0;
+          // 缺失时间戳的本地记录也必须包含，防止静默漏同步
+          return ts === null || compareIsoTimestamps(ts, cursor) > 0;
         })
       : raw;
     if (filtered.length > 0) {
@@ -439,31 +737,39 @@ function filterSinceCursor(
 
   const journals: Record<string, DailyJournal> = {};
   for (const [date, journal] of Object.entries(snapshot.journals ?? {})) {
-    if (!cursor || compareIsoTimestamps(journal.updatedAt, cursor) > 0) {
+    if (DANGEROUS_OBJECT_KEYS.has(date) || !isPlainRecord(journal)) continue;
+    const ts = journal.updatedAt ?? null;
+    if (!cursor || !ts || compareIsoTimestamps(ts, cursor) > 0) {
       journals[date] = cloneJson(journal);
       pulledCount += 1;
     }
   }
 
-  let settings: AppSettings | null | undefined;
-  if (!cursor && snapshot.settings) {
-    settings = cloneJson(snapshot.settings);
+  let settings: LanSyncSettingsPayload | undefined;
+  const safeDesktopSettings = extractSafeUserSettings(snapshot.settings);
+  if (
+    safeDesktopSettings
+    && (!cursor || (settingsUpdatedAt !== null && compareIsoTimestamps(settingsUpdatedAt, cursor) > 0))
+  ) {
+    settings = safeDesktopSettings;
     pulledCount += 1;
   }
 
   const filteredAiV2: LanSyncAiV2Payload = {};
   if (aiV2) {
     const fields = (aiV2.userProfileFields ?? []).filter(
-      (f) => !cursor || compareIsoTimestamps(f.updatedAt, cursor) > 0,
+      (f) => !cursor || !f.updatedAt || compareIsoTimestamps(f.updatedAt, cursor) > 0,
     );
     if (fields.length > 0) {
       filteredAiV2.userProfileFields = cloneJson(fields);
       pulledCount += fields.length;
     }
 
-    const proposals = (aiV2.profileRevisionProposals ?? []).filter(
-      (p) => !cursor || compareIsoTimestamps(pickLatestIso(p.resolvedAt, p.createdAt), cursor) > 0,
-    );
+    const proposals = (aiV2.profileRevisionProposals ?? []).filter((p) => {
+      if (!cursor) return true;
+      const ts = pickLatestIso(p.resolvedAt, p.createdAt);
+      return ts === null || compareIsoTimestamps(ts, cursor) > 0;
+    });
     if (proposals.length > 0) {
       filteredAiV2.profileRevisionProposals = cloneJson(proposals);
       pulledCount += proposals.length;
@@ -471,7 +777,8 @@ function filterSinceCursor(
 
     const memories = (aiV2.memoryItems ?? []).filter((m) => {
       if (!cursor) return true;
-      return compareIsoTimestamps(pickLatestIso(m.deletedAt, m.invalidAt, m.lastConfirmedAt, m.createdAt), cursor) > 0;
+      const ts = pickLatestIso(m.deletedAt, m.invalidAt, m.lastConfirmedAt, m.createdAt);
+      return ts === null || compareIsoTimestamps(ts, cursor) > 0;
     });
     if (memories.length > 0) {
       filteredAiV2.memoryItems = cloneJson(memories);
@@ -479,7 +786,7 @@ function filterSinceCursor(
     }
 
     const provenance = (aiV2.memoryProvenance ?? []).filter(
-      (p) => !cursor || compareIsoTimestamps(p.createdAt, cursor) > 0,
+      (p) => !cursor || !p.createdAt || compareIsoTimestamps(p.createdAt, cursor) > 0,
     );
     if (provenance.length > 0) {
       filteredAiV2.memoryProvenance = cloneJson(provenance);
@@ -487,7 +794,7 @@ function filterSinceCursor(
     }
 
     const auditLog = (aiV2.memoryAuditLog ?? []).filter(
-      (a) => !cursor || compareIsoTimestamps(a.createdAt, cursor) > 0,
+      (a) => !cursor || !a.createdAt || compareIsoTimestamps(a.createdAt, cursor) > 0,
     );
     if (auditLog.length > 0) {
       filteredAiV2.memoryAuditLog = cloneJson(auditLog);
@@ -495,7 +802,7 @@ function filterSinceCursor(
     }
 
     const pendingRuns = (aiV2.agentPendingRuns ?? []).filter(
-      (r) => !cursor || compareIsoTimestamps(r.updatedAt, cursor) > 0,
+      (r) => !cursor || !r.updatedAt || compareIsoTimestamps(r.updatedAt, cursor) > 0,
     );
     if (pendingRuns.length > 0) {
       filteredAiV2.agentPendingRuns = cloneJson(pendingRuns);
@@ -518,33 +825,49 @@ function mergeNoteMetaMaps(
   localMeta: Record<string, LanSyncNoteMetaEntry>,
   incomingMeta: Record<string, LanSyncNoteMetaEntry>,
 ): { merged: Record<string, LanSyncNoteMetaEntry>; changed: boolean } {
-  const merged: Record<string, LanSyncNoteMetaEntry> = {};
+  const merged: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
+    string,
+    LanSyncNoteMetaEntry
+  >;
   for (const [k, v] of Object.entries(localMeta)) {
-    merged[k] = {
-      tags: [...v.tags],
-      ...(v.starred !== undefined ? { starred: v.starred } : {}),
+    if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
+    let normalizedKey: string;
+    try {
+      normalizedKey = normalizeLanNotePosixPath(k);
+    } catch {
+      continue;
+    }
+    const tags = Array.isArray(v.tags)
+      ? Array.from(new Set(v.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    merged[normalizedKey] = {
+      tags,
+      ...(typeof v.starred === 'boolean' ? { starred: v.starred } : {}),
     };
   }
   let changed = false;
 
   for (const [rawKey, entry] of Object.entries(incomingMeta)) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !isPlainRecord(entry)) continue;
     const normalizedPath = normalizeLanNotePosixPath(rawKey);
-    const existing = merged[normalizedPath];
-    if (!existing) {
+    const cleanTags = Array.isArray(entry.tags)
+      ? Array.from(new Set(entry.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    const hasExisting = Object.prototype.hasOwnProperty.call(merged, normalizedPath);
+    if (!hasExisting) {
       merged[normalizedPath] = {
-        tags: Array.from(new Set(entry.tags.filter((tag) => typeof tag === 'string'))),
+        tags: cleanTags,
         ...(entry.starred !== undefined ? { starred: Boolean(entry.starred) } : {}),
       };
       changed = true;
       continue;
     }
-    const nextTags = Array.from(
-      new Set([...existing.tags, ...entry.tags.filter((tag) => typeof tag === 'string')]),
-    );
+    const existing = merged[normalizedPath];
+    const nextTags = Array.from(new Set([...existing.tags, ...cleanTags]));
     const nextStarred = entry.starred !== undefined ? Boolean(entry.starred) : existing.starred;
     if (
-      nextTags.length !== existing.tags.length ||
-      nextStarred !== existing.starred
+      nextTags.length !== existing.tags.length
+      || nextStarred !== existing.starred
     ) {
       merged[normalizedPath] = {
         tags: nextTags,
@@ -575,6 +898,36 @@ export function createMobileLanSyncService(
   let activeHostUrl = `http://${host}:${configuredPort}`;
   let pairingSession: MobileLanSyncPairingSession | null = null;
   const bearerSessions = new Map<string, ActiveBearerSession>();
+  let syncLockChain: Promise<void> = Promise.resolve();
+  let lastSeenSettingsDigest: string | null = null;
+  let settingsUpdatedAt: string | null = null;
+
+  const withSyncLock = async <T>(task: () => Promise<T>): Promise<T> => {
+    const prev = syncLockChain;
+    let release!: () => void;
+    syncLockChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  };
+
+  const trackSettingsVersion = (settings: AppSettings | undefined, timestamp: string): void => {
+    const safe = extractSafeUserSettings(settings);
+    const digest = safe ? sha256HexUtf8(JSON.stringify(safe)) : null;
+    if (lastSeenSettingsDigest === null) {
+      lastSeenSettingsDigest = digest;
+      return;
+    }
+    if (digest !== lastSeenSettingsDigest) {
+      lastSeenSettingsDigest = digest;
+      settingsUpdatedAt = timestamp;
+    }
+  };
 
   const requireAuthorizedSession = (req: IncomingMessage, res: ServerResponse): ActiveBearerSession | null => {
     const token = extractBearerToken(req);
@@ -582,12 +935,18 @@ export function createMobileLanSyncService(
       sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '缺少配对会话令牌' });
       return null;
     }
-    const session = bearerSessions.get(token);
-    if (!session) {
+    // 完整遍历并使用常量时间摘要比对，避免提前退出泄露令牌信息
+    let matched: ActiveBearerSession | null = null;
+    for (const [storedToken, session] of bearerSessions.entries()) {
+      if (constantTimeStringEqual(token, storedToken)) {
+        matched = session;
+      }
+    }
+    if (!matched) {
       sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED', message: '配对会话令牌无效或已撤销' });
       return null;
     }
-    return session;
+    return matched;
   };
 
   const handleHealth = (res: ServerResponse): void => {
@@ -608,25 +967,27 @@ export function createMobileLanSyncService(
     }
     const body = rawBody as unknown as MobileLanSyncPairRequest;
 
-    if (!pairingSession) {
+    // 在任何 await 前捕获活跃会话快照，防止并发旋转/过期竞态
+    const activeSession = pairingSession;
+    if (!activeSession) {
       sendJson(res, 410, { ok: false, error: 'PAIRING_EXPIRED', message: '当前无有效配对会话' });
       return;
     }
-    if (nowMs() > Date.parse(pairingSession.expiresAt)) {
+    if (nowMs() > Date.parse(activeSession.expiresAt)) {
       sendJson(res, 410, { ok: false, error: 'PAIRING_EXPIRED', message: '配对码已过期，请重新生成' });
       return;
     }
-    if (pairingSession.locked || pairingSession.failedAttempts >= maxPairingAttempts) {
-      pairingSession.locked = true;
+    if (activeSession.locked || activeSession.failedAttempts >= maxPairingAttempts) {
+      activeSession.locked = true;
       sendJson(res, 429, { ok: false, error: 'PAIRING_LOCKED', message: '错误次数过多，本次配对已锁定' });
       return;
     }
 
     const candidateCode = typeof body.pairingCode === 'string' ? body.pairingCode.trim() : '';
-    if (!isValidPairingCode(candidateCode) || !constantTimeStringEqual(candidateCode, pairingSession.pairingCode)) {
-      pairingSession.failedAttempts += 1;
-      if (pairingSession.failedAttempts >= maxPairingAttempts) {
-        pairingSession.locked = true;
+    if (!isValidPairingCode(candidateCode) || !constantTimeStringEqual(candidateCode, activeSession.pairingCode)) {
+      activeSession.failedAttempts += 1;
+      if (activeSession.failedAttempts >= maxPairingAttempts) {
+        activeSession.locked = true;
         sendJson(res, 429, {
           ok: false,
           error: 'PAIRING_LOCKED',
@@ -639,7 +1000,7 @@ export function createMobileLanSyncService(
         ok: false,
         error: 'INVALID_PAIRING_CODE',
         message: '配对码错误',
-        remainingAttempts: maxPairingAttempts - pairingSession.failedAttempts,
+        remainingAttempts: maxPairingAttempts - activeSession.failedAttempts,
       });
       return;
     }
@@ -661,15 +1022,23 @@ export function createMobileLanSyncService(
 
     let encryptedApiKeyEnvelope: MobileLanSyncPairResponse['encryptedApiKeyEnvelope'];
     if (
-      pairingSession.allowApiKeyTransfer &&
-      body.requestApiKey === true &&
-      !pairingSession.apiKeyTransferred &&
-      options.getApiKey
+      activeSession.allowApiKeyTransfer
+      && body.requestApiKey === true
+      && !activeSession.apiKeyTransferred
+      && options.getApiKey
     ) {
-      const rawKey = (await options.getApiKey())?.trim() ?? '';
-      if (rawKey) {
-        encryptedApiKeyEnvelope = encryptApiKeyEnvelope(rawKey, pairingSession.pairingCode);
-        pairingSession.apiKeyTransferred = true;
+      // 在 await 前同步占位，彻底消除并发 /pair 同时导出一次性 API Key 的 TOCTOU 竞态
+      activeSession.apiKeyTransferred = true;
+      try {
+        const rawKey = (await options.getApiKey())?.trim() ?? '';
+        if (rawKey) {
+          encryptedApiKeyEnvelope = encryptApiKeyEnvelope(rawKey, activeSession.pairingCode);
+        } else {
+          activeSession.apiKeyTransferred = false;
+        }
+      } catch (err) {
+        activeSession.apiKeyTransferred = false;
+        throw err;
       }
     }
 
@@ -698,104 +1067,114 @@ export function createMobileLanSyncService(
       ? body.clientChanges
       : {};
 
-    const currentSnapshot = cloneJson(await options.getSnapshot());
-    const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
-    let appliedCount = 0;
-    const changedCollections: string[] = [];
+    await withSyncLock(async () => {
+      const currentIso = nowIso();
+      const currentSnapshot = cloneJson(await options.getSnapshot());
+      trackSettingsVersion(currentSnapshot.settings, currentIso);
+      const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
+      const defaultWaterGoal =
+        currentSnapshot.settings?.diet?.dailyWaterGoal ?? DEFAULT_SETTINGS.diet.dailyWaterGoal;
+      let appliedCount = 0;
+      const changedCollections: string[] = [];
 
-    // 合并 23 个同步数组集合（显式跳过 dailyStats）
-    const incomingCollections = isPlainRecord(clientChanges.collections)
-      ? clientChanges.collections
-      : {};
-    for (const collection of MOBILE_LAN_SYNC_ARRAY_COLLECTIONS) {
-      const incomingItems = incomingCollections[collection];
-      if (!Array.isArray(incomingItems) || incomingItems.length === 0) {
-        continue;
+      // 合并 23 个同步数组集合（显式跳过 dailyStats）
+      const incomingCollections = isPlainRecord(clientChanges.collections)
+        ? clientChanges.collections
+        : {};
+      for (const collection of MOBILE_LAN_SYNC_ARRAY_COLLECTIONS) {
+        const incomingItems = incomingCollections[collection];
+        if (!Array.isArray(incomingItems) || incomingItems.length === 0) {
+          continue;
+        }
+        const localItems = Array.isArray(snapshotRecord[collection])
+          ? (snapshotRecord[collection] as unknown[])
+          : [];
+        const result = mergeArrayCollectionLww(
+          collection,
+          localItems,
+          incomingItems,
+          defaultWaterGoal,
+        );
+        if (result.appliedCount > 0) {
+          snapshotRecord[collection] = result.merged;
+          appliedCount += result.appliedCount;
+          changedCollections.push(collection);
+        }
       }
-      const localItems = Array.isArray(snapshotRecord[collection])
-        ? (snapshotRecord[collection] as unknown[])
-        : [];
-      const result = mergeArrayCollectionLww(collection, localItems, incomingItems);
-      if (result.appliedCount > 0) {
-        snapshotRecord[collection] = result.merged;
-        appliedCount += result.appliedCount;
-        changedCollections.push(collection);
-      }
-    }
 
-    // 合并 journals
-    let changedJournalDates: string[] = [];
-    if (isPlainRecord(clientChanges.journals)) {
-      const journalResult = mergeJournalsLww(
-        currentSnapshot.journals ?? {},
-        clientChanges.journals as Record<string, DailyJournal>,
+      // 合并 journals
+      let changedJournalDates: string[] = [];
+      if (isPlainRecord(clientChanges.journals)) {
+        const journalResult = mergeJournalsLww(
+          currentSnapshot.journals ?? {},
+          clientChanges.journals as Record<string, DailyJournal>,
+        );
+        if (journalResult.changedDates.length > 0) {
+          currentSnapshot.journals = journalResult.merged;
+          changedJournalDates = journalResult.changedDates;
+          appliedCount += journalResult.changedDates.length;
+          changedCollections.push('journals');
+        }
+      }
+
+      // 仅合并 UserSettings 安全字段，严格保护桌面端 DeviceSettings
+      if (isPlainRecord(clientChanges.settings)) {
+        const baseSettings: AppSettings = currentSnapshot.settings ?? DEFAULT_SETTINGS;
+        const mergedSettings = mergeSafeUserSettings(
+          baseSettings,
+          clientChanges.settings as AppSettings | LanSyncSettingsPayload,
+        );
+        if (JSON.stringify(mergedSettings) !== JSON.stringify(currentSnapshot.settings)) {
+          currentSnapshot.settings = mergedSettings;
+          appliedCount += 1;
+          changedCollections.push('settings');
+          trackSettingsVersion(mergedSettings, currentIso);
+        }
+      }
+
+      if (changedCollections.length > 0) {
+        await options.applyMergedSnapshot(currentSnapshot, {
+          changedCollections,
+          journalsChanged: changedJournalDates.length > 0,
+        });
+      }
+      if (changedJournalDates.length > 0 && options.onJournalsChanged) {
+        try {
+          await options.onJournalsChanged(changedJournalDates);
+        } catch (err) {
+          console.warn('[mobileLanSyncService] onJournalsChanged callback failed:', err);
+        }
+      }
+
+      // 合并 6 张 AI v2 表（遵守 user_locked / user_edited 保护）
+      let currentAiV2: LanSyncAiV2Payload | null = options.getAiV2Snapshot
+        ? cloneJson(await options.getAiV2Snapshot())
+        : null;
+      if (currentAiV2 && isPlainRecord(clientChanges.aiV2)) {
+        const aiResult = mergeAiV2Lww(currentAiV2, clientChanges.aiV2 as LanSyncAiV2Payload);
+        if (aiResult.appliedCount > 0) {
+          currentAiV2 = aiResult.merged;
+          appliedCount += aiResult.appliedCount;
+          await options.applyAiV2Snapshot?.(currentAiV2);
+        }
+      }
+
+      const { payload: serverChanges, pulledCount } = filterSinceCursor(
+        currentSnapshot,
+        currentAiV2,
+        body.sinceCursor,
+        settingsUpdatedAt,
       );
-      if (journalResult.changedDates.length > 0) {
-        currentSnapshot.journals = journalResult.merged;
-        changedJournalDates = journalResult.changedDates;
-        appliedCount += journalResult.changedDates.length;
-        changedCollections.push('journals');
-      }
-    }
 
-    // 合并 settings
-    if (isPlainRecord(clientChanges.settings)) {
-      const baseSettings: AppSettings = currentSnapshot.settings ?? DEFAULT_SETTINGS;
-      const incomingSettings = clientChanges.settings as Partial<AppSettings>;
-      const mergedSettings = normalizeSettings({
-        ...baseSettings,
-        ...incomingSettings,
-        general: { ...baseSettings.general, ...incomingSettings.general },
-        companion: { ...baseSettings.companion, ...incomingSettings.companion },
-        schedule: { ...baseSettings.schedule, ...incomingSettings.schedule },
-        interface: { ...baseSettings.interface, ...incomingSettings.interface },
-        diet: { ...baseSettings.diet, ...incomingSettings.diet },
-        ai: { ...baseSettings.ai, ...incomingSettings.ai },
-      }).settings;
-      if (JSON.stringify(mergedSettings) !== JSON.stringify(currentSnapshot.settings)) {
-        currentSnapshot.settings = mergedSettings;
-        appliedCount += 1;
-        changedCollections.push('settings');
-      }
-    }
-
-    if (changedCollections.length > 0) {
-      await options.applyMergedSnapshot(currentSnapshot, {
-        changedCollections,
-        journalsChanged: changedJournalDates.length > 0,
-      });
-    }
-    if (changedJournalDates.length > 0 && options.onJournalsChanged) {
-      await options.onJournalsChanged(changedJournalDates);
-    }
-
-    // 合并 6 张 AI v2 表（遵守 user_locked 保护）
-    let currentAiV2: LanSyncAiV2Payload | null = options.getAiV2Snapshot
-      ? cloneJson(await options.getAiV2Snapshot())
-      : null;
-    if (currentAiV2 && isPlainRecord(clientChanges.aiV2)) {
-      const aiResult = mergeAiV2Lww(currentAiV2, clientChanges.aiV2 as LanSyncAiV2Payload);
-      if (aiResult.appliedCount > 0) {
-        currentAiV2 = aiResult.merged;
-        appliedCount += aiResult.appliedCount;
-        await options.applyAiV2Snapshot?.(currentAiV2);
-      }
-    }
-
-    const { payload: serverChanges, pulledCount } = filterSinceCursor(
-      currentSnapshot,
-      currentAiV2,
-      body.sinceCursor,
-    );
-
-    const response: MobileLanSyncDeltaResponse = {
-      ok: true,
-      serverCursor: nowIso(),
-      serverChanges,
-      appliedCount,
-      pulledCount,
-    };
-    sendJson(res, 200, response);
+      const response: MobileLanSyncDeltaResponse = {
+        ok: true,
+        serverCursor: currentIso,
+        serverChanges,
+        appliedCount,
+        pulledCount,
+      };
+      sendJson(res, 200, response);
+    });
   };
 
   const handleNotesSync = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -811,6 +1190,7 @@ export function createMobileLanSyncService(
       } satisfies MobileLanSyncNotesResponse);
       return;
     }
+    const notesStore = options.notesStore;
 
     const rawBody = await readJsonBody(req);
     if (!isPlainRecord(rawBody)) {
@@ -820,43 +1200,126 @@ export function createMobileLanSyncService(
     const body = rawBody as unknown as MobileLanSyncNotesRequest;
     const clientManifestRaw = Array.isArray(body.clientManifest) ? body.clientManifest : [];
     const pushFilesRaw = Array.isArray(body.pushFiles) ? body.pushFiles : [];
-    const incomingMetaRaw = isPlainRecord(body.noteMeta)
-      ? (body.noteMeta as Record<string, LanSyncNoteMetaEntry>)
-      : {};
 
-    // 校验所有路径，拒绝任何目录穿越或非法路径
+    if (body.noteMeta !== undefined && !isPlainRecord(body.noteMeta)) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'INVALID_NOTE_META',
+        message: 'noteMeta 必须是对象映射',
+      });
+      return;
+    }
+    const incomingMetaRaw = isPlainRecord(body.noteMeta) ? body.noteMeta : {};
+
+    // 校验所有路径、重复路径（忽略大小写）与元数据格式，拒绝恶意或畸形负载
     const clientManifestMap = new Map<string, LanSyncNoteManifestEntry>();
     const validatedPushFiles: LanSyncNoteFilePayload[] = [];
+    const validatedIncomingMeta: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
+      string,
+      LanSyncNoteMetaEntry
+    >;
+    const seenPushLower = new Set<string>();
+    const seenMetaLower = new Set<string>();
+
     try {
       for (const entry of clientManifestRaw) {
-        const path = normalizeLanNotePosixPath(entry.path);
-        clientManifestMap.set(path, {
-          path,
-          sha256: String(entry.sha256 ?? ''),
-          updatedAt: String(entry.updatedAt ?? ''),
+        if (!isPlainRecord(entry) || typeof entry.path !== 'string') {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_NOTE_MANIFEST',
+            message: 'clientManifest 条目格式无效',
+          });
+          return;
+        }
+        const normalizedPath = normalizeLanNotePosixPath(entry.path);
+        clientManifestMap.set(normalizedPath, {
+          path: normalizedPath,
+          sha256: typeof entry.sha256 === 'string' ? entry.sha256 : '',
+          updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
         });
       }
+
       for (const file of pushFilesRaw) {
-        const path = normalizeLanNotePosixPath(file.path);
-        const content = String(file.content ?? '');
-        const actualSha = sha256HexUtf8(content);
-        if (file.sha256 && file.sha256.toLowerCase() !== actualSha) {
+        if (
+          !isPlainRecord(file)
+          || typeof file.path !== 'string'
+          || typeof file.content !== 'string'
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_NOTE_FILE',
+            message: 'pushFiles 条目格式无效',
+          });
+          return;
+        }
+        const normalizedPath = normalizeLanNotePosixPath(file.path);
+        const lowerKey = normalizedPath.toLowerCase();
+        if (seenPushLower.has(lowerKey)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'DUPLICATE_NOTE_PATH',
+            message: `pushFiles 包含重复笔记路径（忽略大小写）：${normalizedPath}`,
+          });
+          return;
+        }
+        seenPushLower.add(lowerKey);
+
+        const actualSha = sha256HexUtf8(file.content);
+        if (typeof file.sha256 === 'string' && file.sha256 && file.sha256.toLowerCase() !== actualSha) {
           sendJson(res, 400, {
             ok: false,
             error: 'SHA256_MISMATCH',
-            message: `笔记内容摘要不一致：${path}`,
+            message: `笔记内容摘要不一致：${normalizedPath}`,
           });
           return;
         }
         validatedPushFiles.push({
-          path,
-          content,
+          path: normalizedPath,
+          content: file.content,
           sha256: actualSha,
-          updatedAt: String(file.updatedAt ?? nowIso()),
+          updatedAt: typeof file.updatedAt === 'string' && file.updatedAt ? file.updatedAt : nowIso(),
         });
       }
-      for (const rawKey of Object.keys(incomingMetaRaw)) {
-        normalizeLanNotePosixPath(rawKey);
+
+      for (const [rawKey, rawEntry] of Object.entries(incomingMetaRaw)) {
+        if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_NOTE_PATH',
+            message: 'noteMeta 包含非法保留键名',
+          });
+          return;
+        }
+        const normalizedPath = normalizeLanNotePosixPath(rawKey);
+        const lowerKey = normalizedPath.toLowerCase();
+        if (seenMetaLower.has(lowerKey)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'DUPLICATE_NOTE_PATH',
+            message: `noteMeta 包含重复笔记路径（忽略大小写）：${normalizedPath}`,
+          });
+          return;
+        }
+        seenMetaLower.add(lowerKey);
+
+        if (
+          !isPlainRecord(rawEntry)
+          || !Array.isArray(rawEntry.tags)
+          || !rawEntry.tags.every((tag) => typeof tag === 'string')
+          || (rawEntry.starred !== undefined && typeof rawEntry.starred !== 'boolean')
+        ) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'INVALID_NOTE_META',
+            message: `noteMeta 条目格式无效：${normalizedPath}`,
+          });
+          return;
+        }
+
+        validatedIncomingMeta[normalizedPath] = {
+          tags: rawEntry.tags,
+          ...(rawEntry.starred !== undefined ? { starred: rawEntry.starred } : {}),
+        };
       }
     } catch (err) {
       sendJson(res, 400, {
@@ -867,66 +1330,68 @@ export function createMobileLanSyncService(
       return;
     }
 
-    let notesSynced = 0;
-    for (const pushFile of validatedPushFiles) {
-      const local = await options.notesStore.readFile(pushFile.path);
-      if (!local) {
-        await options.notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
-        notesSynced += 1;
-        continue;
+    await withSyncLock(async () => {
+      let notesSynced = 0;
+      for (const pushFile of validatedPushFiles) {
+        const local = await notesStore.readFile(pushFile.path);
+        if (!local) {
+          await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+          notesSynced += 1;
+          continue;
+        }
+        const localSha = sha256HexUtf8(local.content);
+        if (localSha !== pushFile.sha256 && compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0) {
+          await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
+          notesSynced += 1;
+        }
       }
-      const localSha = sha256HexUtf8(local.content);
-      if (localSha !== pushFile.sha256 && compareIsoTimestamps(pushFile.updatedAt, local.updatedAt) > 0) {
-        await options.notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
-        notesSynced += 1;
-      }
-    }
 
-    const pullFiles: LanSyncNoteFilePayload[] = [];
-    const serverFiles = await options.notesStore.listFiles();
-    for (const serverMeta of serverFiles) {
-      let normalizedPath: string;
-      try {
-        normalizedPath = normalizeLanNotePosixPath(serverMeta.path);
-      } catch {
-        continue;
+      const pullFiles: LanSyncNoteFilePayload[] = [];
+      const serverFiles = await notesStore.listFiles();
+      for (const serverMeta of serverFiles) {
+        let normalizedPath: string;
+        try {
+          normalizedPath = normalizeLanNotePosixPath(serverMeta.path);
+        } catch {
+          continue;
+        }
+        const serverEntry = await notesStore.readFile(normalizedPath);
+        if (!serverEntry) {
+          continue;
+        }
+        const serverSha = sha256HexUtf8(serverEntry.content);
+        const clientEntry = clientManifestMap.get(normalizedPath);
+        if (
+          !clientEntry
+          || (clientEntry.sha256.toLowerCase() !== serverSha
+            && compareIsoTimestamps(serverEntry.updatedAt, clientEntry.updatedAt) >= 0)
+        ) {
+          pullFiles.push({
+            path: normalizedPath,
+            content: serverEntry.content,
+            sha256: serverSha,
+            updatedAt: serverEntry.updatedAt,
+          });
+        }
       }
-      const serverEntry = await options.notesStore.readFile(normalizedPath);
-      if (!serverEntry) {
-        continue;
-      }
-      const serverSha = sha256HexUtf8(serverEntry.content);
-      const clientEntry = clientManifestMap.get(normalizedPath);
-      if (
-        !clientEntry ||
-        (clientEntry.sha256.toLowerCase() !== serverSha &&
-          compareIsoTimestamps(serverEntry.updatedAt, clientEntry.updatedAt) >= 0)
-      ) {
-        pullFiles.push({
-          path: normalizedPath,
-          content: serverEntry.content,
-          sha256: serverSha,
-          updatedAt: serverEntry.updatedAt,
-        });
-      }
-    }
 
-    const localMeta = options.notesStore.readMeta ? await options.notesStore.readMeta() : {};
-    const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(
-      localMeta,
-      incomingMetaRaw,
-    );
-    if (metaChanged && options.notesStore.writeMeta) {
-      await options.notesStore.writeMeta(mergedMeta);
-    }
+      const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
+      const { merged: mergedMeta, changed: metaChanged } = mergeNoteMetaMaps(
+        localMeta,
+        validatedIncomingMeta,
+      );
+      if (metaChanged && notesStore.writeMeta) {
+        await notesStore.writeMeta(mergedMeta);
+      }
 
-    const response: MobileLanSyncNotesResponse = {
-      ok: true,
-      pullFiles,
-      mergedMeta,
-      notesSynced: notesSynced + pullFiles.length,
-    };
-    sendJson(res, 200, response);
+      const response: MobileLanSyncNotesResponse = {
+        ok: true,
+        pullFiles,
+        mergedMeta,
+        notesSynced: notesSynced + pullFiles.length,
+      };
+      sendJson(res, 200, response);
+    });
   };
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -973,7 +1438,21 @@ export function createMobileLanSyncService(
       sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
     } catch (error) {
       if (error instanceof Error && error.message === 'PAYLOAD_TOO_LARGE') {
-        sendJson(res, 413, { ok: false, error: 'PAYLOAD_TOO_LARGE', message: '请求体积超出限制' });
+        sendJson(
+          res,
+          413,
+          { ok: false, error: 'PAYLOAD_TOO_LARGE', message: '请求体积超出限制' },
+          { Connection: 'close' },
+        );
+        return;
+      }
+      if (error instanceof Error && error.message === 'REQUEST_TIMEOUT') {
+        sendJson(
+          res,
+          408,
+          { ok: false, error: 'REQUEST_TIMEOUT', message: '读取请求体超时' },
+          { Connection: 'close' },
+        );
         return;
       }
       if (error instanceof SyntaxError) {
@@ -991,16 +1470,14 @@ export function createMobileLanSyncService(
         return { host, port: address.port, hostUrl: activeHostUrl };
       }
 
-      server = http.createServer((req, res) => {
+      const instance = http.createServer((req, res) => {
         void handleRequest(req, res);
       });
+      instance.headersTimeout = SERVER_HEADERS_TIMEOUT_MS;
+      instance.requestTimeout = SERVER_REQUEST_TIMEOUT_MS;
+      server = instance;
 
       await new Promise<void>((resolve, reject) => {
-        const instance = server;
-        if (!instance) {
-          reject(new Error('HTTP server failed to initialize'));
-          return;
-        }
         instance.once('error', reject);
         instance.listen(configuredPort, host, () => {
           instance.removeListener('error', reject);
@@ -1008,8 +1485,15 @@ export function createMobileLanSyncService(
         });
       });
 
-      const address = server.address() as AddressInfo;
-      activeHostUrl = `http://${host}:${address.port}`;
+      const address = instance.address() as AddressInfo;
+      const advertisedHost =
+        options.advertiseHost?.trim()
+        || (host === '0.0.0.0' || host === '::' ? detectPrimaryLanIpv4() : host);
+      const formattedHost =
+        advertisedHost.includes(':') && !advertisedHost.startsWith('[')
+          ? `[${advertisedHost}]`
+          : advertisedHost;
+      activeHostUrl = `http://${formattedHost}:${address.port}`;
       return { host, port: address.port, hostUrl: activeHostUrl };
     },
 
@@ -1019,6 +1503,7 @@ export function createMobileLanSyncService(
       if (!instance) {
         return;
       }
+      instance.closeIdleConnections?.();
       await new Promise<void>((resolve, reject) => {
         instance.close((err) => {
           if (err) reject(err);

@@ -225,8 +225,24 @@ const parseWallTime = (nowIso?: string): ParsedWallTime => {
         && minute >= 0
         && minute <= 59
       ) {
+        if (/Z$/i.test(trimmed)) {
+          // 末尾带 Z 的 UTC 时间戳需转换为本机墙钟分量，避免跨时区昼夜窗与逻辑今日偏移。
+          const utcMs = Date.parse(trimmed);
+          if (Number.isFinite(utcMs)) {
+            const dt = new Date(utcMs);
+            return {
+              year: dt.getFullYear(),
+              month: dt.getMonth() + 1,
+              day: dt.getDate(),
+              hour: dt.getHours(),
+              minute: dt.getMinutes(),
+              weekday: dt.getDay(),
+              isoDate: formatDateParts(dt.getFullYear(), dt.getMonth() + 1, dt.getDate()),
+            };
+          }
+        }
         if (offsetMinutes !== null && TIMEZONE_SUFFIX_PATTERN.test(trimmed)) {
-          // 保留输入 ISO 自带的墙钟时区偏移（例如 +08:00），避免测试环境时区差异导致昼夜窗或逻辑日期漂移。
+          // 显式数字时区偏移（例如 +08:00）保留其字面墙钟时间。
           const utcDate = new Date(Date.UTC(year, month - 1, day));
           return {
             year,
@@ -266,14 +282,15 @@ const parseWallTime = (nowIso?: string): ParsedWallTime => {
     }
   }
 
+  const now = new Date();
   return {
-    year: 2027,
-    month: 1,
-    day: 1,
-    hour: 12,
-    minute: 0,
-    weekday: new Date(Date.UTC(2027, 0, 1)).getUTCDay(),
-    isoDate: '2027-01-01',
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+    hour: now.getHours(),
+    minute: now.getMinutes(),
+    weekday: now.getDay(),
+    isoDate: formatDateParts(now.getFullYear(), now.getMonth() + 1, now.getDate()),
   };
 };
 
@@ -559,7 +576,7 @@ export const routeTier0 = (
 export const buildDynamicTailContext = (params: DynamicTailContextInput): string => {
   const rawNowIso = typeof params.nowIso === 'string' && params.nowIso.trim().length > 0
     ? params.nowIso.trim()
-    : '2027-01-01T12:00:00.000+08:00';
+    : new Date().toISOString();
   const dayStartHour = normalizeDayStartHour(params.dayStartHour);
   const startOfWeek: 0 | 1 = params.startOfWeek === 0 ? 0 : 1;
   const wall = parseWallTime(rawNowIso);

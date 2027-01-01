@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -29,6 +29,13 @@ import {
   usePaperTheme,
 } from '@/theme';
 import { PaperFieldInput, PaperSwitchRow } from '../components/PaperFieldInput';
+import {
+  emitSecretChange,
+  getDemoModeOverride,
+  setDemoModeOverride,
+  subscribeDemoModeOverride,
+  subscribeSecretChange,
+} from '../secretStatusBus';
 
 interface PresetOption {
   id: AIProviderPreset;
@@ -100,6 +107,24 @@ const COLOR_MODE_OPTIONS: ReadonlyArray<{
 
 const THEME_MODES = Object.keys(PAPER_THEME_LABELS) as ResolvedThemeMode[];
 
+interface DocumentPickerModuleLike {
+  getDocumentAsync?: (options?: {
+    type?: string | string[];
+    copyToCacheDirectory?: boolean;
+  }) => Promise<{
+    canceled?: boolean;
+    assets?: Array<{ uri?: string; name?: string }>;
+  }>;
+}
+
+function isEmptyOrPresetModel(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return true;
+  }
+  return PROVIDER_PRESET_OPTIONS.some((opt) => opt.defaultModel && opt.defaultModel === trimmed);
+}
+
 /**
  * 我的与设置页：外观（浅/深/系统 + 6 套主题色）、AI 密钥与模型（仅写入安全密钥库）、局域网同步与不含密钥的 ZIP 备份。
  */
@@ -115,140 +140,309 @@ export const SettingsScreen: React.FC = () => {
     setThemeMode,
   } = usePaperTheme();
 
+  const isMountedRef = useRef(true);
+  const dirtyRef = useRef({ colorMode: false, themeAccent: false, ai: false });
+
   const [providerPreset, setProviderPreset] = useState<AIProviderPreset>('openai');
   const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
   const [model, setModel] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [maskedKey, setMaskedKey] = useState<string | null>(null);
-  const [demoMode, setDemoMode] = useState(adapter.isDemoSandbox);
+  const [demoOverride, setDemoOverride] = useState<boolean>(() => getDemoModeOverride());
   const [aiMessage, setAiMessage] = useState<string | null>(null);
 
   const [lastBackupUri, setLastBackupUri] = useState('');
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [busyBackup, setBusyBackup] = useState(false);
 
-  const loadInitialState = useCallback(async () => {
-    const [snap, status, preview] = await Promise.all([
-      adapter.db.getSnapshot(),
-      adapter.secrets.getApiKeyStatus(),
-      adapter.secrets.getMaskedApiKeyPreview(),
-    ]);
-    const aiCfg = snap.settings?.ai;
-    if (aiCfg) {
-      setProviderPreset(aiCfg.providerPreset);
-      setBaseUrl(aiCfg.baseUrl ?? '');
-      setModel(aiCfg.model ?? '');
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const refreshSecretState = useCallback(async () => {
+    try {
+      const [status, preview] = await Promise.all([
+        adapter.secrets.getApiKeyStatus(),
+        adapter.secrets.getMaskedApiKeyPreview(),
+      ]);
+      if (!isMountedRef.current) {
+        return;
+      }
+      setSecretStatus(status);
+      setMaskedKey(preview);
+    } catch {
+      if (isMountedRef.current) {
+        setAiMessage('读取密钥状态失败，请稍后重试');
+      }
     }
-    const iface = snap.settings?.interface;
-    if (iface?.colorModePref) {
-      setColorModePref(iface.colorModePref);
-    }
-    if (iface?.themeAccent) {
-      setThemeMode(iface.themeAccent);
-    }
-    setSecretStatus(status);
-    setMaskedKey(preview);
-    if (status.hasKey) {
-      setDemoMode(false);
-    }
-  }, [adapter, setColorModePref, setThemeMode]);
+  }, [adapter]);
+
+  const hydrateState = useCallback(
+    async (force = false) => {
+      try {
+        const [snap, status, preview] = await Promise.all([
+          adapter.db.getSnapshot(),
+          adapter.secrets.getApiKeyStatus(),
+          adapter.secrets.getMaskedApiKeyPreview(),
+        ]);
+        if (!isMountedRef.current) {
+          return;
+        }
+        const aiCfg = snap.settings?.ai;
+        if (aiCfg && (force || !dirtyRef.current.ai)) {
+          setProviderPreset(aiCfg.providerPreset);
+          setBaseUrl(aiCfg.baseUrl ?? '');
+          setModel(aiCfg.model ?? '');
+        }
+        const iface = snap.settings?.interface;
+        if (iface?.colorModePref && (force || !dirtyRef.current.colorMode)) {
+          setColorModePref(iface.colorModePref);
+        }
+        if (iface?.themeAccent && (force || !dirtyRef.current.themeAccent)) {
+          setThemeMode(iface.themeAccent);
+        }
+        setSecretStatus(status);
+        setMaskedKey(preview);
+      } catch {
+        if (isMountedRef.current) {
+          setAiMessage('读取本地设置失败，请稍后重试');
+        }
+      }
+    },
+    [adapter, setColorModePref, setThemeMode],
+  );
 
   useEffect(() => {
-    void loadInitialState();
-  }, [loadInitialState]);
+    void hydrateState(false);
+    const unsubSecret = subscribeSecretChange(() => {
+      void refreshSecretState();
+    });
+    const unsubDemo = subscribeDemoModeOverride(() => {
+      setDemoOverride(getDemoModeOverride());
+    });
+    return () => {
+      unsubSecret();
+      unsubDemo();
+    };
+  }, [hydrateState, refreshSecretState]);
 
   const handleSelectColorMode = async (pref: ColorModePreference) => {
+    dirtyRef.current.colorMode = true;
     setColorModePref(pref);
-    await adapter.db.updateSettings({
-      interface: { colorModePref: pref },
-    });
+    try {
+      await adapter.db.updateSettings({
+        interface: { colorModePref: pref },
+      });
+    } catch {
+      if (isMountedRef.current) {
+        setAiMessage('保存外观模式失败，请稍后重试');
+      }
+    }
   };
 
   const handleSelectThemeAccent = async (accent: ResolvedThemeMode) => {
+    dirtyRef.current.themeAccent = true;
     setThemeMode(accent);
-    await adapter.db.updateSettings({
-      interface: { themeAccent: accent },
-    });
+    try {
+      await adapter.db.updateSettings({
+        interface: { themeAccent: accent },
+      });
+    } catch {
+      if (isMountedRef.current) {
+        setAiMessage('保存主题色失败，请稍后重试');
+      }
+    }
   };
 
   const handleSelectPreset = (option: PresetOption) => {
+    dirtyRef.current.ai = true;
     setProviderPreset(option.id);
     if (option.defaultBaseUrl) {
       setBaseUrl(option.defaultBaseUrl);
     }
-    if (!model.trim() && option.defaultModel) {
+    if (option.defaultModel && isEmptyOrPresetModel(model)) {
       setModel(option.defaultModel);
     }
     setAiMessage(null);
   };
 
   const handleSaveAiConfig = async () => {
-    await adapter.db.updateSettings({
-      ai: {
-        providerPreset,
-        baseUrl: baseUrl.trim(),
-        model: model.trim() || undefined,
-      },
-    });
-    setAiMessage('已保存接口地址与模型配置。');
+    try {
+      await adapter.db.updateSettings({
+        ai: {
+          providerPreset,
+          baseUrl: baseUrl.trim(),
+          model: model.trim() || undefined,
+        },
+      });
+      dirtyRef.current.ai = false;
+      if (isMountedRef.current) {
+        setAiMessage('已保存接口地址与模型配置');
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setAiMessage('保存接口配置失败，请稍后重试');
+      }
+    }
   };
 
   const handleSaveApiKey = async () => {
-    const status = await adapter.secrets.saveApiKey(apiKeyInput);
-    const preview = await adapter.secrets.getMaskedApiKeyPreview();
-    setSecretStatus(status);
-    setMaskedKey(preview);
-    setApiKeyInput('');
-    if (status.hasKey) {
-      setDemoMode(false);
-      setAiMessage('密钥已安全保存至系统密钥库。');
-    } else {
-      setAiMessage('密钥为空，已保持未配置状态。');
+    try {
+      const status = await adapter.secrets.saveApiKey(apiKeyInput);
+      const preview = await adapter.secrets.getMaskedApiKeyPreview();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setSecretStatus(status);
+      setMaskedKey(preview);
+      setApiKeyInput('');
+      if (status.hasKey) {
+        setDemoModeOverride(false);
+        setAiMessage('密钥已安全保存至系统密钥库');
+      } else {
+        setAiMessage('密钥为空，已保持未配置状态');
+      }
+      emitSecretChange();
+    } catch {
+      if (isMountedRef.current) {
+        setAiMessage('保存密钥失败，请检查系统密钥库状态');
+      }
     }
   };
 
   const handleClearApiKey = async () => {
-    const status = await adapter.secrets.clearApiKey();
-    setSecretStatus(status);
-    setMaskedKey(null);
-    setApiKeyInput('');
-    setDemoMode(true);
-    setAiMessage('已清除本地保存的密钥。');
+    try {
+      const status = await adapter.secrets.clearApiKey();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setSecretStatus(status);
+      setMaskedKey(null);
+      setApiKeyInput('');
+      setDemoModeOverride(false);
+      setAiMessage('已清除本地保存的密钥');
+      emitSecretChange();
+    } catch {
+      if (isMountedRef.current) {
+        setAiMessage('清除密钥失败，请稍后重试');
+      }
+    }
+  };
+
+  const handleToggleDemoMode = (next: boolean) => {
+    if (!secretStatus?.hasKey) {
+      return;
+    }
+    setDemoModeOverride(next);
   };
 
   const handleExportZip = async () => {
     setBusyBackup(true);
     try {
       const res = await adapter.sync.exportBackupZip();
+      if (!isMountedRef.current) {
+        return;
+      }
       if (res.ok && res.fileUri) {
         setLastBackupUri(res.fileUri);
         const kb = res.bytes ? Math.max(1, Math.round(res.bytes / 1024)) : 0;
         setBackupMessage(
-          `已导出 ${res.fileName ?? '备份包'}（约 ${kb} KB，不含任何 API 密钥）。`,
+          `已导出 ${res.fileName ?? '备份包'}（约 ${kb} KB，不含任何 API 密钥）`,
         );
       } else {
         setBackupMessage(res.message);
       }
+    } catch {
+      if (isMountedRef.current) {
+        setBackupMessage('导出备份包失败，请稍后重试');
+      }
     } finally {
-      setBusyBackup(false);
+      if (isMountedRef.current) {
+        setBusyBackup(false);
+      }
     }
   };
 
-  const handleImportZip = async () => {
-    const targetUri = lastBackupUri.trim();
-    if (!targetUri) {
-      setBackupMessage('请先导出备份包或填入备份文件地址后再恢复。');
+  const handleShareBackup = async () => {
+    const uri = lastBackupUri.trim();
+    if (!uri) {
+      setBackupMessage('请先导出备份包后再分享');
       return;
     }
     setBusyBackup(true);
     try {
-      const res = await adapter.sync.importBackupZip(targetUri);
-      setBackupMessage(res.message);
+      const res = await adapter.media.shareFile(uri, '青竹离线备份包');
+      if (isMountedRef.current) {
+        setBackupMessage(res.message);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setBackupMessage('唤起系统分享失败，请稍后重试');
+      }
     } finally {
-      setBusyBackup(false);
+      if (isMountedRef.current) {
+        setBusyBackup(false);
+      }
     }
   };
+
+  const handleImportZip = async () => {
+    let targetUri = lastBackupUri.trim();
+    if (!targetUri) {
+      try {
+        const picker = (await import('expo-document-picker')) as unknown as DocumentPickerModuleLike;
+        if (typeof picker.getDocumentAsync !== 'function') {
+          setBackupMessage('请先导出备份包或填入备份文件地址后再恢复');
+          return;
+        }
+        const picked = await picker.getDocumentAsync({
+          type: ['application/zip', 'application/octet-stream', '*/*'],
+          copyToCacheDirectory: true,
+        });
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (picked.canceled || !picked.assets?.[0]?.uri) {
+          setBackupMessage('已取消选择备份文件');
+          return;
+        }
+        targetUri = picked.assets[0].uri;
+        setLastBackupUri(targetUri);
+      } catch {
+        if (isMountedRef.current) {
+          setBackupMessage('请先导出备份包或填入备份文件地址后再恢复');
+        }
+        return;
+      }
+    }
+
+    setBusyBackup(true);
+    try {
+      const res = await adapter.sync.importBackupZip(targetUri);
+      if (!isMountedRef.current) {
+        return;
+      }
+      setBackupMessage(res.message);
+      if (res.ok) {
+        dirtyRef.current = { colorMode: false, themeAccent: false, ai: false };
+        await hydrateState(true);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setBackupMessage('恢复备份失败，请确认文件完整有效');
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setBusyBackup(false);
+      }
+    }
+  };
+
+  const effectiveDemoMode = !secretStatus?.hasKey ? true : demoOverride;
 
   return (
     <PaperSurface testID="track-a-settings-screen">
@@ -256,16 +450,18 @@ export const SettingsScreen: React.FC = () => {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}
       >
-        <ScrollView contentContainerStyle={styles.container}>
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.headerRow}>
             <Text style={[styles.title, { color: tokens.text }]}>我的与设置</Text>
-            <PaperBadge
-              label={adapter.mode === 'sqlite' ? '本地库' : '演示模式'}
-              tone={adapter.mode === 'sqlite' ? 'accent' : 'neutral'}
-            />
+            {adapter.mode !== 'sqlite' ? (
+              <PaperBadge label="演示模式" tone="neutral" />
+            ) : null}
           </View>
 
-          <PaperCard>
+          <PaperCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <PaperIcon name="palette" size={18} color={tokens.accentStrong} />
               <Text style={[styles.cardTitle, { color: tokens.text }]}>外观</Text>
@@ -284,7 +480,7 @@ export const SettingsScreen: React.FC = () => {
                     testID={`settings-color-${option.pref}`}
                     style={
                       active
-                        ? { borderColor: tokens.accent, backgroundColor: tokens.accentSoft }
+                        ? { borderColor: tokens.accentStrong, backgroundColor: tokens.accentSoft }
                         : undefined
                     }
                   />
@@ -306,7 +502,7 @@ export const SettingsScreen: React.FC = () => {
                     style={[
                       styles.swatchButton,
                       {
-                        borderColor: active ? swatchTokens.accent : tokens.lineStrong,
+                        borderColor: active ? swatchTokens.accentStrong : tokens.lineStrong,
                         backgroundColor: active ? swatchTokens.accentSoft : tokens.surface,
                         borderRadius: tokens.radiusMd,
                       },
@@ -315,7 +511,10 @@ export const SettingsScreen: React.FC = () => {
                     <View
                       style={[
                         styles.swatchDot,
-                        { backgroundColor: swatchTokens.accent },
+                        {
+                          backgroundColor: swatchTokens.accent,
+                          borderColor: tokens.lineStrong,
+                        },
                       ]}
                     />
                     <Text style={[styles.swatchLabel, { color: tokens.text }]}>
@@ -330,7 +529,7 @@ export const SettingsScreen: React.FC = () => {
             </View>
           </PaperCard>
 
-          <PaperCard>
+          <PaperCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <PaperIcon name="sparkle" size={18} color={tokens.accentStrong} />
               <Text style={[styles.cardTitle, { color: tokens.text }]}>AI 密钥与模型</Text>
@@ -354,7 +553,7 @@ export const SettingsScreen: React.FC = () => {
                     testID={`settings-preset-${opt.id}`}
                     style={
                       active
-                        ? { borderColor: tokens.accent, backgroundColor: tokens.accentSoft }
+                        ? { borderColor: tokens.accentStrong, backgroundColor: tokens.accentSoft }
                         : undefined
                     }
                   />
@@ -365,30 +564,44 @@ export const SettingsScreen: React.FC = () => {
             <PaperFieldInput
               label="接口地址"
               value={baseUrl}
-              onChangeText={setBaseUrl}
+              onChangeText={(next) => {
+                dirtyRef.current.ai = true;
+                setBaseUrl(next);
+              }}
               placeholder="https://api.openai.com/v1"
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="settings-ai-baseurl"
             />
             <PaperFieldInput
               label="模型名称"
               value={model}
-              onChangeText={setModel}
+              onChangeText={(next) => {
+                dirtyRef.current.ai = true;
+                setModel(next);
+              }}
               placeholder="例如 gpt-4.1-mini"
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="settings-ai-model"
             />
             <PaperFieldInput
               label="API 密钥"
               value={apiKeyInput}
               onChangeText={setApiKeyInput}
-              placeholder={maskedKey ? `当前已存：${maskedKey}` : '输入后仅存系统安全密钥库'}
-              note={maskedKey ? `已保存密钥：${maskedKey}` : '当前未保存任何 API 密钥'}
+              placeholder={maskedKey ? '重新输入可覆盖已存密钥' : '输入 API 密钥'}
+              note={maskedKey ? `已保存密钥：${maskedKey}` : undefined}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="settings-ai-apikey"
             />
 
             <PaperSwitchRow
               label="免密钥演示模式"
-              value={demoMode}
-              onValueChange={setDemoMode}
+              value={effectiveDemoMode}
+              onValueChange={handleToggleDemoMode}
+              disabled={!secretStatus?.hasKey}
               testID="settings-demo-mode-switch"
             />
 
@@ -426,7 +639,7 @@ export const SettingsScreen: React.FC = () => {
             ) : null}
           </PaperCard>
 
-          <PaperCard>
+          <PaperCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <PaperIcon name="sync" size={18} color={tokens.accentStrong} />
               <Text style={[styles.cardTitle, { color: tokens.text }]}>同步与离线备份</Text>
@@ -436,7 +649,7 @@ export const SettingsScreen: React.FC = () => {
               <PaperButton
                 label="同 Wi-Fi 同步"
                 icon="sync"
-                variant="primary"
+                variant="secondary"
                 onPress={() => router.push('/track-a/lan-sync')}
                 testID="settings-open-lan-sync-btn"
               />
@@ -456,14 +669,26 @@ export const SettingsScreen: React.FC = () => {
                 onPress={() => void handleImportZip()}
                 testID="settings-import-zip-btn"
               />
+              {lastBackupUri.trim() ? (
+                <PaperButton
+                  label="分享备份包"
+                  icon="share"
+                  variant="outline"
+                  disabled={busyBackup}
+                  onPress={() => void handleShareBackup()}
+                  testID="settings-share-backup-btn"
+                />
+              ) : null}
             </View>
 
             <PaperFieldInput
               label="恢复文件地址"
               value={lastBackupUri}
               onChangeText={setLastBackupUri}
-              placeholder="导出后自动填入，或手动输入备份文件地址"
-              note="离线备份包兼容桌面端，不含任何 API 密钥。"
+              placeholder="留空点击恢复可选择文件"
+              note="兼容桌面端，不含任何 API 密钥"
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="settings-backup-uri-input"
             />
 
@@ -477,14 +702,14 @@ export const SettingsScreen: React.FC = () => {
             ) : null}
           </PaperCard>
 
-          <PaperCard>
+          <PaperCard style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
               <PaperIcon name="info" size={18} color={tokens.accentStrong} />
               <Text style={[styles.cardTitle, { color: tokens.text }]}>隐私与更多</Text>
             </View>
 
             <Text style={[styles.bodyText, { color: tokens.textSecondary }]}>
-              业务记录与笔记保存在本机存储，API 密钥单独存入系统安全密钥库，不经第三方中转。
+              业务记录与笔记保存在本机存储，API 密钥单独存入系统安全密钥库，不经第三方中转
             </Text>
 
             <View style={styles.rowWrap}>
@@ -516,7 +741,8 @@ const styles = StyleSheet.create({
   },
   container: {
     padding: 16,
-    gap: 12,
+    gap: 20,
+    paddingBottom: 32,
   },
   headerRow: {
     flexDirection: 'row',
@@ -528,11 +754,14 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
   },
+  sectionCard: {
+    gap: 12,
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 12,
+    marginBottom: 2,
   },
   cardTitle: {
     fontSize: 16,
@@ -543,13 +772,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginTop: 8,
   },
   swatchGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginTop: 12,
   },
   swatchButton: {
     minHeight: 44,
@@ -564,6 +791,7 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
+    borderWidth: 1,
   },
   swatchLabel: {
     fontSize: 14,
@@ -572,11 +800,9 @@ const styles = StyleSheet.create({
   bodyText: {
     fontSize: 14,
     lineHeight: 20,
-    marginBottom: 8,
   },
   feedbackText: {
     fontSize: 13,
     lineHeight: 18,
-    marginTop: 10,
   },
 });

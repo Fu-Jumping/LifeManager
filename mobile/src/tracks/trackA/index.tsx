@@ -49,28 +49,38 @@ export const TrackASubScreen: React.FC<TrackASubScreenProps> = ({ screen }) => {
   if (screen === 'diagnostics' || screen === 'about') {
     return (
       <View style={styles.flex} testID={`track-a-sub-${screen}`}>
-        <AboutAndDiagnosticsScreen variant={screen} onBack={() => router.back()} />
+        <AboutAndDiagnosticsScreen
+          variant={screen}
+          onBack={() => router.back()}
+          onOpenDiagnostics={() => router.push('/track-a/diagnostics')}
+        />
       </View>
     );
   }
 
-  const titleMap: Record<string, string> = {
-    backup: '离线备份与恢复',
-    'ai-settings': 'AI 密钥与模型',
-  };
+  if (screen === 'backup' || screen === 'ai-settings') {
+    return (
+      <View style={styles.flex} testID={`track-a-sub-${screen}`}>
+        <SettingsScreen />
+      </View>
+    );
+  }
 
   return (
     <PaperSurface testID={`track-a-sub-${screen}`}>
       <View style={styles.container}>
         <View style={styles.headerRow}>
-          <Text style={[styles.title, { color: tokens.text }]}>
-            {titleMap[screen] ?? '系统设置'}
-          </Text>
-          <PaperButton label="返回" icon="arrow-left" variant="outline" onPress={() => router.back()} />
+          <PaperButton
+            label="返回"
+            icon="arrow-left"
+            variant="outline"
+            onPress={() => router.back()}
+          />
+          <Text style={[styles.title, { color: tokens.text }]}>系统设置</Text>
         </View>
         <PaperCard>
           <Text style={[styles.metric, { color: tokens.textSecondary }]}>
-            A 轨子页面槽位已就绪：{screen}
+            该页面内容已整合至「我的与设置」
           </Text>
         </PaperCard>
       </View>
@@ -84,21 +94,20 @@ const styles = StyleSheet.create({
   },
   container: {
     padding: 16,
-    gap: 12,
+    gap: 16,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 12,
   },
   title: {
     fontSize: 22,
     fontWeight: '700',
+    flex: 1,
   },
   metric: {
     fontSize: 14,
     lineHeight: 20,
-    marginBottom: 12,
   },
 });

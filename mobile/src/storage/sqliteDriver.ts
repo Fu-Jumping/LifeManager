@@ -11,7 +11,7 @@ export interface MobileSqlDriver {
   runAsync: (sql: string, params?: readonly SqlParam[]) => Promise<SqlRunResult>;
   getFirstAsync: <T>(sql: string, params?: readonly SqlParam[]) => Promise<T | null>;
   getAllAsync: <T>(sql: string, params?: readonly SqlParam[]) => Promise<T[]>;
-  withTransactionAsync: <T>(fn: () => Promise<T>) => Promise<T>;
+  withTransactionAsync: <T>(fn: (tx: MobileSqlDriver) => Promise<T>) => Promise<T>;
   closeAsync: () => Promise<void>;
 }
 
@@ -793,7 +793,20 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
   let tables = new Map<string, TableSchema>();
   let indexes = new Map<string, IndexDef>();
   let txQueue: Promise<unknown> = Promise.resolve();
-  let inTransactionDepth = 0;
+
+  const runSerialized = async <T>(op: () => Promise<T>): Promise<T> => {
+    const prev = txQueue;
+    let release!: () => void;
+    txQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await op();
+    } finally {
+      release();
+    }
+  };
 
   const takeSnapshot = (): DbSnapshot => {
     const tablesCopy = new Map<string, TableSchema>();
@@ -1167,6 +1180,34 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
       }
       return { changes: 0, lastInsertRowId: 0 };
     }
+    if (/^ALTER\s+TABLE\b/i.test(sql)) {
+      const am =
+        /^ALTER\s+TABLE\s+("[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_]*)\s+ADD\s+(?:COLUMN\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_]*)(?:\s+([\s\S]*))?$/i.exec(
+          sql,
+        );
+      if (!am) throw new Error(`Unsupported ALTER TABLE SQL: ${sql}`);
+      const table = getTableOrThrow(unquoteIdent(am[1]));
+      const colName = unquoteIdent(am[2]);
+      const spec = am[3] ?? '';
+      if (!table.columns.some((c) => c.name === colName)) {
+        const defaultMatch = /\bDEFAULT\s+('(?:[^']|'')*'|-?\d+(?:\.\d+)?|NULL)/i.exec(spec);
+        const hasDefault = Boolean(defaultMatch);
+        const defaultValue = defaultMatch ? parseLiteral(defaultMatch[1]) : null;
+        table.columns.push({
+          name: colName,
+          isPrimaryKey: false,
+          isAutoIncrement: false,
+          notNull: /\bNOT\s+NULL\b/i.test(spec),
+          isUnique: /\bUNIQUE\b/i.test(spec),
+          hasDefault,
+          defaultValue,
+        });
+        for (const row of table.rows) {
+          row[colName] = hasDefault ? cloneValue(defaultValue) : null;
+        }
+      }
+      return { changes: 0, lastInsertRowId: 0 };
+    }
     if (/^INSERT\b/i.test(sql)) {
       return execInsert(sql, params);
     }
@@ -1182,75 +1223,119 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
     throw new Error(`Unsupported SQL statement: ${sql}`);
   };
 
+  const execAsyncRaw = async (sql: string): Promise<void> => {
+    for (const stmt of splitSqlStatements(sql)) {
+      if (/^SELECT\b/i.test(stmt)) {
+        execSelect(stmt, []);
+      } else {
+        executeSingle(stmt, []);
+      }
+    }
+  };
+
+  const runAsyncRaw = async (
+    sql: string,
+    params: readonly SqlParam[] = [],
+  ): Promise<SqlRunResult> => {
+    const statements = splitSqlStatements(sql);
+    if (statements.length === 0) {
+      return { changes: 0, lastInsertRowId: 0 };
+    }
+    let result: SqlRunResult = { changes: 0, lastInsertRowId: 0 };
+    for (const stmt of statements) {
+      result = executeSingle(stmt, params);
+    }
+    return result;
+  };
+
+  const getFirstAsyncRaw = async <T>(
+    sql: string,
+    params: readonly SqlParam[] = [],
+  ): Promise<T | null> => {
+    const pragmaMatch = /^PRAGMA\s+table_info\s*\(([^)]+)\)\s*;?$/i.exec(sql.trim());
+    if (pragmaMatch) {
+      const table = tables.get(unquoteIdent(pragmaMatch[1]));
+      if (!table || table.columns.length === 0) return null;
+      const firstCol = table.columns[0];
+      return {
+        cid: 0,
+        name: firstCol.name,
+        type: 'TEXT',
+        notnull: firstCol.notNull ? 1 : 0,
+        dflt_value: firstCol.defaultValue,
+        pk: firstCol.isPrimaryKey ? 1 : 0,
+      } as unknown as T;
+    }
+    const rows = execSelect(sql, params);
+    return rows.length > 0 ? (rows[0] as unknown as T) : null;
+  };
+
+  const getAllAsyncRaw = async <T>(
+    sql: string,
+    params: readonly SqlParam[] = [],
+  ): Promise<T[]> => {
+    const pragmaMatch = /^PRAGMA\s+table_info\s*\(([^)]+)\)\s*;?$/i.exec(sql.trim());
+    if (pragmaMatch) {
+      const table = tables.get(unquoteIdent(pragmaMatch[1]));
+      if (!table) return [];
+      return table.columns.map((col, idx) => ({
+        cid: idx,
+        name: col.name,
+        type: 'TEXT',
+        notnull: col.notNull ? 1 : 0,
+        dflt_value: col.defaultValue,
+        pk: col.isPrimaryKey ? 1 : 0,
+      })) as unknown as T[];
+    }
+    return execSelect(sql, params) as unknown as T[];
+  };
+
+  const createTxHandle = (): MobileSqlDriver => ({
+    backendKind: 'memory',
+    execAsync: execAsyncRaw,
+    runAsync: runAsyncRaw,
+    getFirstAsync: getFirstAsyncRaw,
+    getAllAsync: getAllAsyncRaw,
+    async withTransactionAsync<T>(fn: (tx: MobileSqlDriver) => Promise<T>): Promise<T> {
+      const snapshot = takeSnapshot();
+      try {
+        return await fn(createTxHandle());
+      } catch (error) {
+        restoreSnapshot(snapshot);
+        throw error;
+      }
+    },
+    async closeAsync() {
+      throw new Error('Cannot close database inside an active transaction');
+    },
+  });
+
   return {
     backendKind: 'memory',
 
-    async execAsync(sql) {
-      for (const stmt of splitSqlStatements(sql)) {
-        if (/^SELECT\b/i.test(stmt)) {
-          execSelect(stmt, []);
-        } else {
-          executeSingle(stmt, []);
-        }
-      }
-    },
+    execAsync: (sql) => runSerialized(() => execAsyncRaw(sql)),
+    runAsync: (sql, params) => runSerialized(() => runAsyncRaw(sql, params)),
+    getFirstAsync: <T>(sql: string, params?: readonly SqlParam[]) =>
+      runSerialized(() => getFirstAsyncRaw<T>(sql, params)),
+    getAllAsync: <T>(sql: string, params?: readonly SqlParam[]) =>
+      runSerialized(() => getAllAsyncRaw<T>(sql, params)),
 
-    async runAsync(sql, params = []) {
-      const statements = splitSqlStatements(sql);
-      if (statements.length === 0) {
-        return { changes: 0, lastInsertRowId: 0 };
-      }
-      let result: SqlRunResult = { changes: 0, lastInsertRowId: 0 };
-      for (const stmt of statements) {
-        result = executeSingle(stmt, params);
-      }
-      return result;
-    },
-
-    async getFirstAsync<T>(sql: string, params: readonly SqlParam[] = []) {
-      const rows = execSelect(sql, params);
-      return rows.length > 0 ? (rows[0] as unknown as T) : null;
-    },
-
-    async getAllAsync<T>(sql: string, params: readonly SqlParam[] = []) {
-      return execSelect(sql, params) as unknown as T[];
-    },
-
-    async withTransactionAsync<T>(fn: () => Promise<T>): Promise<T> {
-      const runInside = async (): Promise<T> => {
+    withTransactionAsync<T>(fn: (tx: MobileSqlDriver) => Promise<T>): Promise<T> {
+      return runSerialized(async () => {
         const snapshot = takeSnapshot();
-        inTransactionDepth += 1;
         try {
-          const result = await fn();
-          inTransactionDepth -= 1;
-          return result;
+          return await fn(createTxHandle());
         } catch (error) {
-          inTransactionDepth -= 1;
           restoreSnapshot(snapshot);
           throw error;
         }
-      };
-
-      if (inTransactionDepth > 0) {
-        return runInside();
-      }
-
-      const prev = txQueue;
-      let release!: () => void;
-      txQueue = new Promise<void>((resolve) => {
-        release = resolve;
       });
-      await prev;
-      try {
-        return await runInside();
-      } finally {
-        release();
-      }
     },
 
     async closeAsync() {
       tables.clear();
       indexes.clear();
+      txQueue = Promise.resolve();
     },
 
     getTableNames() {
@@ -1266,48 +1351,133 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
 
 /**
  * 创建移动端 SQLite 驱动：优先懒加载 `expo-sqlite`（`openDatabaseAsync`），
- * 在 Vitest / jsdom / Web / Node 等无原生 SQLite 环境自动回退至纯 TS 事务内存引擎。
+ * 仅在 `expo-sqlite` 模块不可用（Vitest / jsdom / Web / Node）时回退至纯 TS 事务内存引擎。
+ * 若原生模块已加载且 `openDatabaseAsync` 抛出异常，将重置状态并向上抛出，避免静默丢数据。
  */
 export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlDriver {
   let resolvedPromise: Promise<MobileSqlDriver> | null = null;
   let activeKind: 'expo-sqlite' | 'memory' = 'memory';
+  let txQueue: Promise<unknown> = Promise.resolve();
+
+  const runSerialized = async <T>(op: () => Promise<T>): Promise<T> => {
+    const prev = txQueue;
+    let release!: () => void;
+    txQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await op();
+    } finally {
+      release();
+    }
+  };
+
+  const createNativeTxHandle = (
+    nativeDb: NativeSqliteDbLike,
+    depth: number,
+  ): MobileSqlDriver => ({
+    backendKind: 'expo-sqlite',
+    execAsync: (sql: string) => nativeDb.execAsync(sql),
+    runAsync: (sql: string, params: readonly SqlParam[] = []) =>
+      nativeDb.runAsync(sql, [...params]),
+    getFirstAsync: <T>(sql: string, params: readonly SqlParam[] = []) =>
+      nativeDb.getFirstAsync<T>(sql, [...params]),
+    getAllAsync: <T>(sql: string, params: readonly SqlParam[] = []) =>
+      nativeDb.getAllAsync<T>(sql, [...params]),
+    withTransactionAsync: async <T>(fn: (tx: MobileSqlDriver) => Promise<T>): Promise<T> => {
+      const spName = `sp_${depth}`;
+      let savepointCreated = false;
+      try {
+        await nativeDb.execAsync(`SAVEPOINT "${spName}"`);
+        savepointCreated = true;
+        const result = await fn(createNativeTxHandle(nativeDb, depth + 1));
+        await nativeDb.execAsync(`RELEASE SAVEPOINT "${spName}"`);
+        return result;
+      } catch (error) {
+        if (savepointCreated) {
+          try {
+            await nativeDb.execAsync(`ROLLBACK TO SAVEPOINT "${spName}"`);
+            await nativeDb.execAsync(`RELEASE SAVEPOINT "${spName}"`);
+          } catch {
+            // 保留原始业务错误，不被保存点清理异常掩盖。
+          }
+        }
+        throw error;
+      }
+    },
+    async closeAsync() {
+      throw new Error('Cannot close database inside an active transaction');
+    },
+  });
+
+  const wrapNativeDb = (nativeDb: NativeSqliteDbLike): MobileSqlDriver => ({
+    backendKind: 'expo-sqlite',
+    // 根连接上所有独立查询与事务一律经 txQueue 严格串行，彻底杜绝并发调用交错回滚；
+    // 事务回调内部须使用传入的 scoped tx 句柄执行查询或嵌套 SAVEPOINT。
+    execAsync: (sql: string) => runSerialized(() => nativeDb.execAsync(sql)),
+    runAsync: (sql: string, params: readonly SqlParam[] = []) =>
+      runSerialized(() => nativeDb.runAsync(sql, [...params])),
+    getFirstAsync: <T>(sql: string, params: readonly SqlParam[] = []) =>
+      runSerialized(() => nativeDb.getFirstAsync<T>(sql, [...params])),
+    getAllAsync: <T>(sql: string, params: readonly SqlParam[] = []) =>
+      runSerialized(() => nativeDb.getAllAsync<T>(sql, [...params])),
+    withTransactionAsync: <T>(fn: (tx: MobileSqlDriver) => Promise<T>): Promise<T> =>
+      runSerialized(async () => {
+        await nativeDb.execAsync('BEGIN IMMEDIATE');
+        try {
+          const result = await fn(createNativeTxHandle(nativeDb, 1));
+          await nativeDb.execAsync('COMMIT');
+          return result;
+        } catch (error) {
+          try {
+            await nativeDb.execAsync('ROLLBACK');
+          } catch {
+            // 保留原始业务错误，不被回滚异常掩盖。
+          }
+          throw error;
+        }
+      }),
+    closeAsync: () => nativeDb.closeAsync(),
+  });
 
   const resolveDriver = (): Promise<MobileSqlDriver> => {
     if (resolvedPromise) return resolvedPromise;
     resolvedPromise = (async () => {
+      let loaded: {
+        openDatabaseAsync?: (name: string) => Promise<NativeSqliteDbLike>;
+      } | null = null;
       try {
-        const loaded = (await import('expo-sqlite')) as unknown as {
+        loaded = (await import('expo-sqlite')) as unknown as {
           openDatabaseAsync?: (name: string) => Promise<NativeSqliteDbLike>;
         };
-        if (typeof loaded?.openDatabaseAsync === 'function') {
-          const nativeDb = await loaded.openDatabaseAsync(dbName);
-          if (nativeDb && typeof nativeDb.execAsync === 'function') {
-            activeKind = 'expo-sqlite';
-            return {
-              backendKind: 'expo-sqlite',
-              execAsync: (sql: string) => nativeDb.execAsync(sql),
-              runAsync: (sql: string, params: readonly SqlParam[] = []) =>
-                nativeDb.runAsync(sql, [...params]),
-              getFirstAsync: <T>(sql: string, params: readonly SqlParam[] = []) =>
-                nativeDb.getFirstAsync<T>(sql, [...params]),
-              getAllAsync: <T>(sql: string, params: readonly SqlParam[] = []) =>
-                nativeDb.getAllAsync<T>(sql, [...params]),
-              withTransactionAsync: async <T>(fn: () => Promise<T>): Promise<T> => {
-                let result!: T;
-                await nativeDb.withTransactionAsync(async () => {
-                  result = await fn();
-                });
-                return result;
-              },
-              closeAsync: () => nativeDb.closeAsync(),
-            };
-          }
-        }
       } catch {
         // 无原生 expo-sqlite 环境（如 Vitest / jsdom / Web / Node），回退纯 TS 内存引擎。
+        activeKind = 'memory';
+        return createInMemorySqlDriver();
       }
-      activeKind = 'memory';
-      return createInMemorySqlDriver();
+      if (typeof loaded?.openDatabaseAsync !== 'function') {
+        activeKind = 'memory';
+        return createInMemorySqlDriver();
+      }
+      try {
+        const nativeDb = await loaded.openDatabaseAsync(dbName);
+        if (!nativeDb || typeof nativeDb.execAsync !== 'function') {
+          throw new Error('expo-sqlite openDatabaseAsync returned an invalid database handle');
+        }
+        await nativeDb.execAsync('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+        try {
+          await nativeDb.execAsync('PRAGMA journal_mode = WAL;');
+        } catch {
+          // 部分环境不支持 WAL 日志模式时忽略该项，不阻断数据库打开。
+        }
+        activeKind = 'expo-sqlite';
+        return wrapNativeDb(nativeDb);
+      } catch (error) {
+        resolvedPromise = null;
+        activeKind = 'memory';
+        throw error;
+      }
     })();
     return resolvedPromise;
   };
@@ -1328,13 +1498,20 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
     async getAllAsync<T>(sql: string, params?: readonly SqlParam[]) {
       return (await resolveDriver()).getAllAsync<T>(sql, params);
     },
-    async withTransactionAsync<T>(fn: () => Promise<T>) {
+    async withTransactionAsync<T>(fn: (tx: MobileSqlDriver) => Promise<T>) {
       return (await resolveDriver()).withTransactionAsync(fn);
     },
     async closeAsync() {
-      if (resolvedPromise) {
-        const driver = await resolvedPromise;
-        await driver.closeAsync();
+      const pending = resolvedPromise;
+      try {
+        if (pending) {
+          const driver = await pending;
+          await driver.closeAsync();
+        }
+      } finally {
+        resolvedPromise = null;
+        activeKind = 'memory';
+        txQueue = Promise.resolve();
       }
     },
   };

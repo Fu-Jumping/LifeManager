@@ -1,6 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MOBILE_ANCHOR_DATE,
   PlatformAdapterProvider,
@@ -54,6 +54,31 @@ describe('AboutAndDiagnosticsScreen 运行诊断与脱敏导出', () => {
     expect(document.body.textContent ?? '').not.toContain(rawSecret);
     expect(document.body.textContent ?? '').not.toContain('sk-super');
 
+    // 新增一条任务后，诊断计数实时刷新
+    await act(async () => {
+      await adapter.db.upsertEntity('tasks', {
+        id: 'diag-live-task-1',
+        title: '验证实时刷新',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q1',
+        planDate: MOBILE_ANCHOR_DATE,
+        dateMode: 'single',
+        isDailyPlan: true,
+        estimatedTime: 30,
+        timeSpent: 0,
+        createdAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+        updatedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+        deletedAt: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        within(screen.getByTestId('diagnostics-count-tasks')).getByText(String(expectedTaskCount + 1)),
+      ).toBeTruthy();
+    });
+
     fireEvent.click(screen.getByTestId('diagnostics-copy-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('diagnostics-copy-feedback')).toBeTruthy();
@@ -70,8 +95,29 @@ describe('AboutAndDiagnosticsScreen 运行诊断与脱敏导出', () => {
     expect(parsed.apiKeyConfigured).toBe(true);
     expect(parsed.schemaVersion).toBe(2);
     expect(parsed.packageId).toBe('cn.qingzhuapp.mobile');
-    expect(parsed.counts.tasks).toBe(expectedTaskCount);
+    expect(parsed.counts.tasks).toBe(expectedTaskCount + 1);
     expect(previewText).not.toContain(rawSecret);
+  });
+
+  it('variant=about 展示本地优先隐私承诺与跳转诊断入口，且不堆叠诊断计数', async () => {
+    const adapter = createMockPlatformAdapter(MOBILE_ANCHOR_DATE);
+    const onOpenDiagnostics = vi.fn();
+
+    renderWithProviders(
+      adapter,
+      <AboutAndDiagnosticsScreen variant="about" onOpenDiagnostics={onOpenDiagnostics} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('track-a-diagnostics-screen')).toBeTruthy();
+      expect(screen.getByText('关于青竹')).toBeTruthy();
+      expect(screen.getByTestId('about-privacy-card')).toBeTruthy();
+      expect(screen.getByText('本地优先隐私承诺')).toBeTruthy();
+      expect(screen.queryByTestId('diagnostics-counts-card')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId('about-open-diagnostics-btn'));
+    expect(onOpenDiagnostics).toHaveBeenCalledTimes(1);
   });
 
   it('通过 TrackASubScreen 挂载 diagnostics 与 about 路由并保留 slot testID', async () => {

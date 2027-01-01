@@ -426,7 +426,7 @@ const safeParseJson = <T,>(raw: string, fallback: T): T => {
 };
 
 const clamp = (val: number, min: number, max: number): number =>
-  Math.min(max, Math.max(min, val));
+  Number.isFinite(val) ? Math.min(max, Math.max(min, val)) : min;
 
 const mapProfileRow = (row: RawProfileRow): UserProfileFieldView => ({
   fieldKey: row.field_key,
@@ -552,8 +552,9 @@ export function createAiMemoryRepository(
 
   const appendAuditInternal = async (
     entry: Omit<MemoryAuditLogRecord, 'id'>,
+    db: MobileSqlDriver = driver,
   ): Promise<MemoryAuditLogRecord> => {
-    const res = await driver.runAsync(
+    const res = await db.runAsync(
       `INSERT INTO "memory_audit_log" (target_table, target_id, action, actor, before_json, after_json, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         entry.targetTable,
@@ -572,24 +573,33 @@ export function createAiMemoryRepository(
     };
   };
 
-  const listMemoryProvenance = async (memoryId: string): Promise<MemoryProvenanceView[]> => {
-    const rows = await driver.getAllAsync<RawProvenanceRow>(
+  const listMemoryProvenance = async (
+    memoryId: string,
+    db: MobileSqlDriver = driver,
+  ): Promise<MemoryProvenanceView[]> => {
+    const rows = await db.getAllAsync<RawProvenanceRow>(
       'SELECT * FROM "memory_provenance" WHERE memory_id = ? ORDER BY id ASC',
       [memoryId],
     );
     return rows.map(mapProvenanceRow);
   };
 
-  const getProfileField = async (fieldKey: string): Promise<UserProfileFieldView | null> => {
-    const row = await driver.getFirstAsync<RawProfileRow>(
+  const getProfileField = async (
+    fieldKey: string,
+    db: MobileSqlDriver = driver,
+  ): Promise<UserProfileFieldView | null> => {
+    const row = await db.getFirstAsync<RawProfileRow>(
       'SELECT * FROM "user_profile_fields" WHERE field_key = ? LIMIT 1',
       [fieldKey],
     );
     return row ? mapProfileRow(row) : null;
   };
 
-  const getProfileProposal = async (id: string): Promise<ProfileRevisionProposalView | null> => {
-    const row = await driver.getFirstAsync<RawProposalRow>(
+  const getProfileProposal = async (
+    id: string,
+    db: MobileSqlDriver = driver,
+  ): Promise<ProfileRevisionProposalView | null> => {
+    const row = await db.getFirstAsync<RawProposalRow>(
       'SELECT * FROM "profile_revision_proposals" WHERE id = ? LIMIT 1',
       [id],
     );
@@ -599,21 +609,23 @@ export function createAiMemoryRepository(
   const getMemoryItem = async (
     id: string,
     getOptions?: { includeDeleted?: boolean },
+    db: MobileSqlDriver = driver,
   ): Promise<MemoryItemView | null> => {
     const sql = getOptions?.includeDeleted
       ? 'SELECT * FROM "memory_items" WHERE id = ? LIMIT 1'
       : 'SELECT * FROM "memory_items" WHERE id = ? AND deleted_at IS NULL LIMIT 1';
-    const row = await driver.getFirstAsync<RawMemoryRow>(sql, [id]);
+    const row = await db.getFirstAsync<RawMemoryRow>(sql, [id]);
     if (!row) return null;
-    const prov = await listMemoryProvenance(row.id);
+    const prov = await listMemoryProvenance(row.id, db);
     return mapMemoryRow(row, prov);
   };
 
   const upsertProfileFieldInternal = async (
     input: UpsertProfileFieldInput,
+    db: MobileSqlDriver = driver,
   ): Promise<UpsertProfileFieldResult> => {
     const nowIso = normalizeUtcIso(input.nowIso, getNowIso());
-    const existing = await getProfileField(input.fieldKey);
+    const existing = await getProfileField(input.fieldKey, db);
 
     if (
       existing &&
@@ -631,7 +643,7 @@ export function createAiMemoryRepository(
     const privacyLevel: PrivacyLevel = input.privacyLevel ?? existing?.privacyLevel ?? 'standard';
     const createdAt = existing?.createdAt ?? nowIso;
 
-    await driver.runAsync(
+    await db.runAsync(
       `INSERT INTO "user_profile_fields" (
         field_key, category, label, value_text, authority, confidence,
         evidence_count, evidence_refs_json, privacy_level, updated_by, created_at, updated_at
@@ -663,23 +675,29 @@ export function createAiMemoryRepository(
       ],
     );
 
-    const saved = (await getProfileField(input.fieldKey))!;
-    await appendAuditInternal({
-      targetTable: 'user_profile_fields',
-      targetId: input.fieldKey,
-      action: existing ? 'update' : 'insert',
-      actor: input.actor,
-      beforeJson: existing ? JSON.stringify(existing) : null,
-      afterJson: JSON.stringify(saved),
-      reason: input.reason ?? null,
-      createdAt: nowIso,
-    });
+    const saved = (await getProfileField(input.fieldKey, db))!;
+    await appendAuditInternal(
+      {
+        targetTable: 'user_profile_fields',
+        targetId: input.fieldKey,
+        action: existing ? 'update' : 'insert',
+        actor: input.actor,
+        beforeJson: existing ? JSON.stringify(existing) : null,
+        afterJson: JSON.stringify(saved),
+        reason: input.reason ?? null,
+        createdAt: nowIso,
+      },
+      db,
+    );
 
     return { ok: true, blockedByUserLock: false, field: saved };
   };
 
-  const getPendingRun = async (runId: string): Promise<AgentPendingRunRecord | null> => {
-    const row = await driver.getFirstAsync<RawPendingRunRow>(
+  const getPendingRun = async (
+    runId: string,
+    db: MobileSqlDriver = driver,
+  ): Promise<AgentPendingRunRecord | null> => {
+    const row = await db.getFirstAsync<RawPendingRunRow>(
       'SELECT * FROM "agent_pending_runs" WHERE run_id = ? LIMIT 1',
       [runId],
     );
@@ -694,33 +712,36 @@ export function createAiMemoryRepository(
       return rows.map(mapProfileRow);
     },
 
-    getProfileField,
+    getProfileField: (fieldKey) => getProfileField(fieldKey, driver),
 
     upsertProfileField(input) {
-      return driver.withTransactionAsync(() => upsertProfileFieldInternal(input));
+      return driver.withTransactionAsync((tx) => upsertProfileFieldInternal(input, tx));
     },
 
     async setProfileFieldLock(fieldKey, locked, nowIso) {
-      return driver.withTransactionAsync(async () => {
-        const existing = await getProfileField(fieldKey);
+      return driver.withTransactionAsync(async (tx) => {
+        const existing = await getProfileField(fieldKey, tx);
         if (!existing) return null;
         const ts = normalizeUtcIso(nowIso, getNowIso());
         const nextAuthority: ProfileAuthority = locked ? 'user_locked' : 'user_edited';
-        await driver.runAsync(
+        await tx.runAsync(
           'UPDATE "user_profile_fields" SET authority = ?, updated_by = ?, updated_at = ? WHERE field_key = ?',
           [nextAuthority, 'user', ts, fieldKey],
         );
-        const updated = await getProfileField(fieldKey);
-        await appendAuditInternal({
-          targetTable: 'user_profile_fields',
-          targetId: fieldKey,
-          action: locked ? 'lock' : 'unlock',
-          actor: 'user',
-          beforeJson: JSON.stringify(existing),
-          afterJson: updated ? JSON.stringify(updated) : null,
-          reason: null,
-          createdAt: ts,
-        });
+        const updated = await getProfileField(fieldKey, tx);
+        await appendAuditInternal(
+          {
+            targetTable: 'user_profile_fields',
+            targetId: fieldKey,
+            action: locked ? 'lock' : 'unlock',
+            actor: 'user',
+            beforeJson: JSON.stringify(existing),
+            afterJson: updated ? JSON.stringify(updated) : null,
+            reason: null,
+            createdAt: ts,
+          },
+          tx,
+        );
         return updated;
       });
     },
@@ -737,12 +758,12 @@ export function createAiMemoryRepository(
       return rows.map(mapProposalRow);
     },
 
-    getProfileProposal,
+    getProfileProposal: (id) => getProfileProposal(id, driver),
 
     async proposeProfileRevision(input) {
-      return driver.withTransactionAsync(async () => {
+      return driver.withTransactionAsync(async (tx) => {
         const nowIso = normalizeUtcIso(input.nowIso, getNowIso());
-        const pendingRow = await driver.getFirstAsync<RawProposalRow>(
+        const pendingRow = await tx.getFirstAsync<RawProposalRow>(
           `SELECT * FROM "profile_revision_proposals" WHERE field_key = ? AND status = 'pending' LIMIT 1`,
           [input.fieldKey],
         );
@@ -754,7 +775,7 @@ export function createAiMemoryRepository(
           };
         }
 
-        const rejectedRow = await driver.getFirstAsync<RawProposalRow>(
+        const rejectedRow = await tx.getFirstAsync<RawProposalRow>(
           `SELECT * FROM "profile_revision_proposals" WHERE field_key = ? AND status = 'rejected' AND cooldown_until IS NOT NULL AND cooldown_until > ? ORDER BY cooldown_until DESC LIMIT 1`,
           [input.fieldKey, nowIso],
         );
@@ -768,8 +789,9 @@ export function createAiMemoryRepository(
         }
 
         const id = input.id?.trim() || defaultIdGenerator('prop');
-        const currentValue = input.currentValue ?? (await getProfileField(input.fieldKey))?.valueText ?? null;
-        await driver.runAsync(
+        const currentValue =
+          input.currentValue ?? (await getProfileField(input.fieldKey, tx))?.valueText ?? null;
+        await tx.runAsync(
           `INSERT INTO "profile_revision_proposals" (
             id, field_key, current_value, proposed_value, rationale,
             evidence_refs_json, confidence, status, cooldown_until, created_at, resolved_at
@@ -785,14 +807,14 @@ export function createAiMemoryRepository(
             nowIso,
           ],
         );
-        const created = (await getProfileProposal(id))!;
+        const created = (await getProfileProposal(id, tx))!;
         return { created: true, proposal: created };
       });
     },
 
     async resolveProfileProposal(proposalId, decision, resolveOpts) {
-      return driver.withTransactionAsync(async () => {
-        const existing = await getProfileProposal(proposalId);
+      return driver.withTransactionAsync(async (tx) => {
+        const existing = await getProfileProposal(proposalId, tx);
         if (!existing) {
           return { ok: false, reason: 'not_found', proposal: null, field: null };
         }
@@ -807,29 +829,32 @@ export function createAiMemoryRepository(
             ? new Date(Date.parse(nowIso) + cooldownDays * MS_PER_DAY).toISOString()
             : null;
 
-        await driver.runAsync(
+        await tx.runAsync(
           `UPDATE "profile_revision_proposals" SET status = ?, cooldown_until = ?, resolved_at = ? WHERE id = ?`,
           [decision, cooldownUntil, nowIso, proposalId],
         );
-        const updatedProposal = (await getProfileProposal(proposalId))!;
+        const updatedProposal = (await getProfileProposal(proposalId, tx))!;
 
         let field: UserProfileFieldView | null = null;
         if (decision === 'accepted') {
-          const currentField = await getProfileField(existing.fieldKey);
+          const currentField = await getProfileField(existing.fieldKey, tx);
           const nextValue = resolveOpts?.editedValueText?.trim() || existing.proposedValue;
-          const upsertRes = await upsertProfileFieldInternal({
-            fieldKey: existing.fieldKey,
-            category: resolveOpts?.category ?? currentField?.category ?? '偏好与习惯',
-            label: resolveOpts?.label ?? currentField?.label ?? existing.fieldKey,
-            valueText: nextValue,
-            actor: 'user',
-            authority: resolveOpts?.preserveLock ? 'user_locked' : 'user_edited',
-            confidence: 1,
-            evidenceCount: Math.max(1, existing.evidenceRefs.length),
-            evidenceRefs: existing.evidenceRefs,
-            reason: `Accepted proposal ${proposalId}`,
-            nowIso,
-          });
+          const upsertRes = await upsertProfileFieldInternal(
+            {
+              fieldKey: existing.fieldKey,
+              category: resolveOpts?.category ?? currentField?.category ?? '偏好与习惯',
+              label: resolveOpts?.label ?? currentField?.label ?? existing.fieldKey,
+              valueText: nextValue,
+              actor: 'user',
+              authority: resolveOpts?.preserveLock ? 'user_locked' : 'user_edited',
+              confidence: 1,
+              evidenceCount: Math.max(1, existing.evidenceRefs.length),
+              evidenceRefs: existing.evidenceRefs,
+              reason: `Accepted proposal ${proposalId}`,
+              nowIso,
+            },
+            tx,
+          );
           field = upsertRes.field;
         }
 
@@ -838,7 +863,7 @@ export function createAiMemoryRepository(
     },
 
     async addMemoryItem(input) {
-      return driver.withTransactionAsync(async () => {
+      return driver.withTransactionAsync(async (tx) => {
         const createdAt = normalizeUtcIso(input.createdAt, getNowIso());
         const id = input.id?.trim() || defaultIdGenerator('mem');
         const segmentedText = input.segmentedText ?? `${input.title} ${input.content}`;
@@ -853,7 +878,7 @@ export function createAiMemoryRepository(
         const authority: MemoryAuthority = input.authority ?? 'ai_inferred';
         const privacyLevel: PrivacyLevel = input.privacyLevel ?? 'standard';
 
-        await driver.runAsync(
+        await tx.runAsync(
           `INSERT INTO "memory_items" (
             id, memory_type, domain, title, content, segmented_text, tags_json,
             valid_from, valid_to, created_at, invalid_at, superseded_by, status,
@@ -884,7 +909,7 @@ export function createAiMemoryRepository(
         );
 
         for (const prov of input.provenance ?? []) {
-          await driver.runAsync(
+          await tx.runAsync(
             `INSERT INTO "memory_provenance" (memory_id, source_type, source_id, source_date, source_excerpt, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
             [
               id,
@@ -897,22 +922,25 @@ export function createAiMemoryRepository(
           );
         }
 
-        const saved = (await getMemoryItem(id, { includeDeleted: true }))!;
-        await appendAuditInternal({
-          targetTable: 'memory_items',
-          targetId: id,
-          action: 'insert',
-          actor: input.actor ?? 'ai',
-          beforeJson: null,
-          afterJson: JSON.stringify(saved),
-          reason: input.reason ?? null,
-          createdAt,
-        });
+        const saved = (await getMemoryItem(id, { includeDeleted: true }, tx))!;
+        await appendAuditInternal(
+          {
+            targetTable: 'memory_items',
+            targetId: id,
+            action: 'insert',
+            actor: input.actor ?? 'ai',
+            beforeJson: null,
+            afterJson: JSON.stringify(saved),
+            reason: input.reason ?? null,
+            createdAt,
+          },
+          tx,
+        );
         return saved;
       });
     },
 
-    getMemoryItem,
+    getMemoryItem: (id, getOptions) => getMemoryItem(id, getOptions, driver),
 
     async listMemoryItems(listOptions) {
       const rows = await driver.getAllAsync<RawMemoryRow>(
@@ -950,13 +978,13 @@ export function createAiMemoryRepository(
     },
 
     async updateMemoryItem(id, patch) {
-      return driver.withTransactionAsync(async () => {
-        const existingRow = await driver.getFirstAsync<RawMemoryRow>(
+      return driver.withTransactionAsync(async (tx) => {
+        const existingRow = await tx.getFirstAsync<RawMemoryRow>(
           'SELECT * FROM "memory_items" WHERE id = ? LIMIT 1',
           [id],
         );
         if (!existingRow) return null;
-        const beforeProv = await listMemoryProvenance(id);
+        const beforeProv = await listMemoryProvenance(id, tx);
         const before = mapMemoryRow(existingRow, beforeProv);
         const nowIso = normalizeUtcIso(patch.nowIso, getNowIso());
 
@@ -965,7 +993,7 @@ export function createAiMemoryRepository(
         const segmentedText = patch.segmentedText ?? (patch.title || patch.content ? `${title} ${content}` : existingRow.segmented_text);
         const tagsJson = patch.tags ? JSON.stringify(patch.tags) : existingRow.tags_json;
 
-        await driver.runAsync(
+        await tx.runAsync(
           `UPDATE "memory_items" SET
             memory_type = ?, domain = ?, title = ?, content = ?, segmented_text = ?, tags_json = ?,
             valid_from = ?, valid_to = ?, status = ?, importance = ?, confidence = ?,
@@ -994,93 +1022,109 @@ export function createAiMemoryRepository(
           ],
         );
 
-        const updated = await getMemoryItem(id, { includeDeleted: true });
-        await appendAuditInternal({
-          targetTable: 'memory_items',
-          targetId: id,
-          action: 'update',
-          actor: patch.actor ?? 'user',
-          beforeJson: JSON.stringify(before),
-          afterJson: updated ? JSON.stringify(updated) : null,
-          reason: patch.reason ?? null,
-          createdAt: nowIso,
-        });
+        const updated = await getMemoryItem(id, { includeDeleted: true }, tx);
+        await appendAuditInternal(
+          {
+            targetTable: 'memory_items',
+            targetId: id,
+            action: 'update',
+            actor: patch.actor ?? 'user',
+            beforeJson: JSON.stringify(before),
+            afterJson: updated ? JSON.stringify(updated) : null,
+            reason: patch.reason ?? null,
+            createdAt: nowIso,
+          },
+          tx,
+        );
         return updated;
       });
     },
 
     async invalidateMemoryItem(id, invOptions) {
-      return driver.withTransactionAsync(async () => {
-        const before = await getMemoryItem(id, { includeDeleted: true });
+      return driver.withTransactionAsync(async (tx) => {
+        const before = await getMemoryItem(id, { includeDeleted: true }, tx);
         if (!before) return null;
         const invalidAt = normalizeUtcIso(invOptions?.invalidAt, getNowIso());
-        await driver.runAsync(
+        await tx.runAsync(
           `UPDATE "memory_items" SET status = 'invalidated', invalid_at = ?, superseded_by = ? WHERE id = ?`,
           [invalidAt, invOptions?.supersededBy ?? null, id],
         );
-        const after = await getMemoryItem(id, { includeDeleted: true });
-        await appendAuditInternal({
-          targetTable: 'memory_items',
-          targetId: id,
-          action: 'invalidate',
-          actor: invOptions?.actor ?? 'ai',
-          beforeJson: JSON.stringify(before),
-          afterJson: after ? JSON.stringify(after) : null,
-          reason: invOptions?.reason ?? null,
-          createdAt: invalidAt,
-        });
+        const after = await getMemoryItem(id, { includeDeleted: true }, tx);
+        await appendAuditInternal(
+          {
+            targetTable: 'memory_items',
+            targetId: id,
+            action: 'invalidate',
+            actor: invOptions?.actor ?? 'ai',
+            beforeJson: JSON.stringify(before),
+            afterJson: after ? JSON.stringify(after) : null,
+            reason: invOptions?.reason ?? null,
+            createdAt: invalidAt,
+          },
+          tx,
+        );
         return after;
       });
     },
 
     async forgetMemoryItem(id, forgetOptions) {
-      return driver.withTransactionAsync(async () => {
-        const before = await getMemoryItem(id, { includeDeleted: true });
+      return driver.withTransactionAsync(async (tx) => {
+        const before = await getMemoryItem(id, { includeDeleted: true }, tx);
         if (!before) return false;
         const nowIso = normalizeUtcIso(forgetOptions?.nowIso, getNowIso());
         if (forgetOptions?.soft) {
-          await driver.runAsync(
+          await tx.runAsync(
             'UPDATE "memory_items" SET deleted_at = ?, status = ? WHERE id = ?',
             [nowIso, 'archived', id],
           );
         } else {
-          await driver.runAsync('DELETE FROM "memory_provenance" WHERE memory_id = ?', [id]);
-          await driver.runAsync('DELETE FROM "memory_items" WHERE id = ?', [id]);
+          await tx.runAsync(
+            'UPDATE "memory_items" SET superseded_by = NULL WHERE superseded_by = ?',
+            [id],
+          );
+          await tx.runAsync('DELETE FROM "memory_provenance" WHERE memory_id = ?', [id]);
+          await tx.runAsync('DELETE FROM "memory_items" WHERE id = ?', [id]);
         }
-        await appendAuditInternal({
-          targetTable: 'memory_items',
-          targetId: id,
-          action: forgetOptions?.soft ? 'soft_forget' : 'hard_forget',
-          actor: forgetOptions?.actor ?? 'user',
-          beforeJson: JSON.stringify(before),
-          afterJson: null,
-          reason: forgetOptions?.reason ?? null,
-          createdAt: nowIso,
-        });
+        await appendAuditInternal(
+          {
+            targetTable: 'memory_items',
+            targetId: id,
+            action: forgetOptions?.soft ? 'soft_forget' : 'hard_forget',
+            actor: forgetOptions?.actor ?? 'user',
+            beforeJson: JSON.stringify(before),
+            afterJson: null,
+            reason: forgetOptions?.reason ?? null,
+            createdAt: nowIso,
+          },
+          tx,
+        );
         return true;
       });
     },
 
     async restoreMemoryItem(id, nowIso) {
-      return driver.withTransactionAsync(async () => {
-        const before = await getMemoryItem(id, { includeDeleted: true });
+      return driver.withTransactionAsync(async (tx) => {
+        const before = await getMemoryItem(id, { includeDeleted: true }, tx);
         if (!before) return null;
         const ts = normalizeUtcIso(nowIso, getNowIso());
-        await driver.runAsync(
+        await tx.runAsync(
           `UPDATE "memory_items" SET deleted_at = NULL, status = 'active', invalid_at = NULL, last_confirmed_at = ? WHERE id = ?`,
           [ts, id],
         );
-        const after = await getMemoryItem(id, { includeDeleted: true });
-        await appendAuditInternal({
-          targetTable: 'memory_items',
-          targetId: id,
-          action: 'restore',
-          actor: 'user',
-          beforeJson: JSON.stringify(before),
-          afterJson: after ? JSON.stringify(after) : null,
-          reason: null,
-          createdAt: ts,
-        });
+        const after = await getMemoryItem(id, { includeDeleted: true }, tx);
+        await appendAuditInternal(
+          {
+            targetTable: 'memory_items',
+            targetId: id,
+            action: 'restore',
+            actor: 'user',
+            beforeJson: JSON.stringify(before),
+            afterJson: after ? JSON.stringify(after) : null,
+            reason: null,
+            createdAt: ts,
+          },
+          tx,
+        );
         return after;
       });
     },
@@ -1109,11 +1153,9 @@ export function createAiMemoryRepository(
       };
     },
 
-    listMemoryProvenance,
+    listMemoryProvenance: (memoryId) => listMemoryProvenance(memoryId, driver),
 
-    appendAuditLog(entry) {
-      return appendAuditInternal(entry);
-    },
+    appendAuditLog: (entry) => appendAuditInternal(entry, driver),
 
     async listAuditLogs(targetTable, targetId, limit = 100) {
       let rows: RawAuditRow[];
@@ -1172,7 +1214,7 @@ export function createAiMemoryRepository(
       return (await getPendingRun(input.runId))!;
     },
 
-    getPendingRun,
+    getPendingRun: (runId) => getPendingRun(runId, driver),
 
     async listPendingRuns(sessionId, nowIso) {
       const rows = sessionId
@@ -1190,13 +1232,13 @@ export function createAiMemoryRepository(
     },
 
     async transitionPendingRunStatus(runId, expectedStatus, nextStatus, updatedAt) {
-      return driver.withTransactionAsync(async () => {
+      return driver.withTransactionAsync(async (tx) => {
         const ts = normalizeUtcIso(updatedAt, getNowIso());
-        const res = await driver.runAsync(
+        const res = await tx.runAsync(
           'UPDATE "agent_pending_runs" SET status = ?, updated_at = ? WHERE run_id = ? AND status = ?',
           [nextStatus, ts, runId, expectedStatus],
         );
-        const current = await getPendingRun(runId);
+        const current = await getPendingRun(runId, tx);
         if (!current) {
           return { ok: false, transitioned: false, reason: 'not_found', run: null };
         }
@@ -1265,6 +1307,15 @@ export function createAiMemoryRepository(
     },
 
     async upsertSyncPeer(peer) {
+      const nowFallback = getNowIso();
+      const normalizedPeer: SyncPeerRecord = {
+        ...peer,
+        pairedAt: normalizeUtcIso(peer.pairedAt, nowFallback),
+        lastSyncedAt:
+          peer.lastSyncedAt && peer.lastSyncedAt.trim().length > 0
+            ? normalizeUtcIso(peer.lastSyncedAt, nowFallback)
+            : null,
+      };
       await driver.runAsync(
         `INSERT INTO "sync_peers" (
           device_id, device_name, host_url, paired_at, last_synced_at, sync_cursor, device_fingerprint
@@ -1277,16 +1328,16 @@ export function createAiMemoryRepository(
           sync_cursor = excluded.sync_cursor,
           device_fingerprint = excluded.device_fingerprint`,
         [
-          peer.deviceId,
-          peer.deviceName,
-          peer.hostUrl,
-          peer.pairedAt,
-          peer.lastSyncedAt,
-          peer.syncCursor,
-          peer.deviceFingerprint,
+          normalizedPeer.deviceId,
+          normalizedPeer.deviceName,
+          normalizedPeer.hostUrl,
+          normalizedPeer.pairedAt,
+          normalizedPeer.lastSyncedAt,
+          normalizedPeer.syncCursor,
+          normalizedPeer.deviceFingerprint,
         ],
       );
-      return { ...peer };
+      return { ...normalizedPeer };
     },
 
     async getSyncPeer(deviceId) {
@@ -1362,7 +1413,7 @@ export function createAiMemoryRepository(
 
     async importOrMergeAiV2Snapshot(snapshot, mergeOptions) {
       const nowIso = normalizeUtcIso(mergeOptions?.nowIso, getNowIso());
-      return driver.withTransactionAsync(async (): Promise<AiV2MergeResult> => {
+      return driver.withTransactionAsync(async (tx): Promise<AiV2MergeResult> => {
         let profileFieldsMerged = 0;
         const skippedLockedProfileFields: string[] = [];
         let proposalsMerged = 0;
@@ -1371,10 +1422,14 @@ export function createAiMemoryRepository(
         let auditLogsAdded = 0;
 
         for (const incoming of snapshot.profileFields) {
-          const existing = await getProfileField(incoming.fieldKey);
+          const existing = await getProfileField(incoming.fieldKey, tx);
+          const incomingMs = parseTimestampMs(incoming.updatedAt);
+          const existingMs = existing ? parseTimestampMs(existing.updatedAt) : -1;
           if (existing?.authority === 'user_locked') {
-            skippedLockedProfileFields.push(incoming.fieldKey);
-            continue;
+            if (incoming.authority !== 'user_locked' || incomingMs <= existingMs) {
+              skippedLockedProfileFields.push(incoming.fieldKey);
+              continue;
+            }
           }
           if (
             existing &&
@@ -1384,13 +1439,10 @@ export function createAiMemoryRepository(
             skippedLockedProfileFields.push(incoming.fieldKey);
             continue;
           }
-          if (
-            existing &&
-            parseTimestampMs(incoming.updatedAt) < parseTimestampMs(existing.updatedAt)
-          ) {
+          if (existing && incomingMs < existingMs) {
             continue;
           }
-          await driver.runAsync(
+          await tx.runAsync(
             `INSERT INTO "user_profile_fields" (
               field_key, category, label, value_text, authority, confidence,
               evidence_count, evidence_refs_json, privacy_level, updated_by, created_at, updated_at
@@ -1425,7 +1477,7 @@ export function createAiMemoryRepository(
         }
 
         for (const incoming of snapshot.profileProposals) {
-          const existing = await getProfileProposal(incoming.id);
+          const existing = await getProfileProposal(incoming.id, tx);
           if (existing) {
             const existingTs = parseTimestampMs(existing.resolvedAt ?? existing.createdAt);
             const incomingTs = parseTimestampMs(incoming.resolvedAt ?? incoming.createdAt);
@@ -1436,7 +1488,7 @@ export function createAiMemoryRepository(
               continue;
             }
           }
-          await driver.runAsync(
+          await tx.runAsync(
             `INSERT OR REPLACE INTO "profile_revision_proposals" (
               id, field_key, current_value, proposed_value, rationale,
               evidence_refs_json, confidence, status, cooldown_until, created_at, resolved_at
@@ -1458,24 +1510,41 @@ export function createAiMemoryRepository(
           proposalsMerged += 1;
         }
 
+        const pendingSupersededLinks: Array<{ id: string; supersededBy: string }> = [];
+
         for (const incoming of snapshot.memories) {
-          const existingRow = await driver.getFirstAsync<RawMemoryRow>(
+          const existingRow = await tx.getFirstAsync<RawMemoryRow>(
             'SELECT * FROM "memory_items" WHERE id = ? LIMIT 1',
             [incoming.id],
           );
+          const incomingRecency = Math.max(
+            parseTimestampMs(incoming.deletedAt),
+            parseTimestampMs(incoming.invalidAt),
+            parseTimestampMs(incoming.lastConfirmedAt),
+            parseTimestampMs(incoming.createdAt),
+          );
+          const existingRecency = existingRow
+            ? Math.max(
+                parseTimestampMs(existingRow.deleted_at),
+                parseTimestampMs(existingRow.invalid_at),
+                parseTimestampMs(existingRow.last_confirmed_at),
+                parseTimestampMs(existingRow.created_at),
+              )
+            : -1;
           const shouldWrite =
             !existingRow ||
-            parseTimestampMs(incoming.deletedAt ?? incoming.lastConfirmedAt ?? incoming.createdAt) >=
-              parseTimestampMs(existingRow.deleted_at ?? existingRow.last_confirmed_at ?? existingRow.created_at);
+            incomingRecency > existingRecency ||
+            (incomingRecency === existingRecency &&
+              (incoming.deletedAt !== null || existingRow.deleted_at === null));
 
           if (shouldWrite) {
-            await driver.runAsync(
+            await tx.runAsync(
               `INSERT INTO "memory_items" (
                 id, memory_type, domain, title, content, segmented_text, tags_json,
                 valid_from, valid_to, created_at, invalid_at, superseded_by, status,
                 importance, confidence, evidence_count, last_accessed_at, last_confirmed_at,
                 pinned, authority, privacy_level, deleted_at, embedding_blob
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
               ON CONFLICT(id) DO UPDATE SET
                 memory_type = excluded.memory_type,
                 domain = excluded.domain,
@@ -1486,7 +1555,7 @@ export function createAiMemoryRepository(
                 valid_from = excluded.valid_from,
                 valid_to = excluded.valid_to,
                 invalid_at = excluded.invalid_at,
-                superseded_by = excluded.superseded_by,
+                superseded_by = NULL,
                 status = excluded.status,
                 importance = excluded.importance,
                 confidence = excluded.confidence,
@@ -1509,7 +1578,6 @@ export function createAiMemoryRepository(
                 incoming.validTo,
                 incoming.createdAt,
                 incoming.invalidAt,
-                incoming.supersededBy,
                 incoming.status,
                 clamp(Math.round(incoming.importance), 1, 10),
                 clamp(incoming.confidence, 0, 1),
@@ -1522,17 +1590,23 @@ export function createAiMemoryRepository(
                 incoming.deletedAt,
               ],
             );
+            if (incoming.supersededBy) {
+              pendingSupersededLinks.push({
+                id: incoming.id,
+                supersededBy: incoming.supersededBy,
+              });
+            }
             memoriesMerged += 1;
           }
 
-          const existingProv = await listMemoryProvenance(incoming.id);
+          const existingProv = await listMemoryProvenance(incoming.id, tx);
           const existingKeys = new Set(
             existingProv.map((p) => `${p.sourceType}|${p.sourceId}|${p.sourceDate}`),
           );
-          for (const prov of incoming.provenance) {
+          for (const prov of incoming.provenance ?? []) {
             const pk = `${prov.sourceType}|${prov.sourceId}|${prov.sourceDate}`;
             if (existingKeys.has(pk)) continue;
-            await driver.runAsync(
+            await tx.runAsync(
               `INSERT INTO "memory_provenance" (memory_id, source_type, source_id, source_date, source_excerpt, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
               [
                 incoming.id,
@@ -1547,12 +1621,26 @@ export function createAiMemoryRepository(
           }
         }
 
+        // 第二遍回填 superseded_by，确保目标记忆已落盘且满足自引用外键约束。
+        for (const link of pendingSupersededLinks) {
+          const target = await tx.getFirstAsync<{ id: string }>(
+            'SELECT id FROM "memory_items" WHERE id = ? LIMIT 1',
+            [link.supersededBy],
+          );
+          if (target) {
+            await tx.runAsync(
+              'UPDATE "memory_items" SET superseded_by = ? WHERE id = ?',
+              [link.supersededBy, link.id],
+            );
+          }
+        }
+
         for (const run of snapshot.pendingRuns) {
-          const existing = await getPendingRun(run.runId);
+          const existing = await getPendingRun(run.runId, tx);
           if (existing && parseTimestampMs(run.updatedAt) < parseTimestampMs(existing.updatedAt)) {
             continue;
           }
-          await driver.runAsync(
+          await tx.runAsync(
             `INSERT OR REPLACE INTO "agent_pending_runs" (
               run_id, session_id, assistant_message_id, state_json,
               expected_versions_json, idempotency_key, status, expires_at, created_at, updated_at
@@ -1573,7 +1661,7 @@ export function createAiMemoryRepository(
           pendingRunsMerged += 1;
         }
 
-        const existingAudits = await driver.getAllAsync<RawAuditRow>(
+        const existingAudits = await tx.getAllAsync<RawAuditRow>(
           'SELECT * FROM "memory_audit_log"',
         );
         const auditKeys = new Set(
@@ -1584,16 +1672,19 @@ export function createAiMemoryRepository(
         for (const log of snapshot.auditLogs) {
           const ak = `${log.targetTable}|${log.targetId}|${log.action}|${log.actor}|${log.createdAt}`;
           if (auditKeys.has(ak)) continue;
-          await appendAuditInternal({
-            targetTable: log.targetTable,
-            targetId: log.targetId,
-            action: log.action,
-            actor: log.actor,
-            beforeJson: log.beforeJson,
-            afterJson: log.afterJson,
-            reason: log.reason,
-            createdAt: log.createdAt,
-          });
+          await appendAuditInternal(
+            {
+              targetTable: log.targetTable,
+              targetId: log.targetId,
+              action: log.action,
+              actor: log.actor,
+              beforeJson: log.beforeJson,
+              afterJson: log.afterJson,
+              reason: log.reason,
+              createdAt: log.createdAt,
+            },
+            tx,
+          );
           auditKeys.add(ak);
           auditLogsAdded += 1;
         }
@@ -1610,15 +1701,15 @@ export function createAiMemoryRepository(
     },
 
     async clearAllAiV2Data() {
-      await driver.withTransactionAsync(async () => {
-        await driver.runAsync('DELETE FROM "memory_provenance"');
-        await driver.runAsync('DELETE FROM "memory_items"');
-        await driver.runAsync('DELETE FROM "profile_revision_proposals"');
-        await driver.runAsync('DELETE FROM "user_profile_fields"');
-        await driver.runAsync('DELETE FROM "memory_audit_log"');
-        await driver.runAsync('DELETE FROM "agent_pending_runs"');
-        await driver.runAsync('DELETE FROM "agent_committed_idempotency"');
-        await driver.runAsync('DELETE FROM "sync_peers"');
+      await driver.withTransactionAsync(async (tx) => {
+        await tx.runAsync('DELETE FROM "memory_provenance"');
+        await tx.runAsync('DELETE FROM "memory_items"');
+        await tx.runAsync('DELETE FROM "profile_revision_proposals"');
+        await tx.runAsync('DELETE FROM "user_profile_fields"');
+        await tx.runAsync('DELETE FROM "memory_audit_log"');
+        await tx.runAsync('DELETE FROM "agent_pending_runs"');
+        await tx.runAsync('DELETE FROM "agent_committed_idempotency"');
+        await tx.runAsync('DELETE FROM "sync_peers"');
       });
     },
   };

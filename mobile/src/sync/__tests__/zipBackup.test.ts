@@ -116,9 +116,17 @@ describe('离线 PKZIP 备份与 RFC 1951 解压兼容（M3-A）', () => {
       expect(decoder.decode(data)).not.toContain(secretKey);
     }
     expect(unzipped.has('db-snapshot.json')).toBe(true);
+    expect(unzipped.has('ai-v2-snapshot.json')).toBe(true);
     expect(unzipped.has('notes/.lifemanager/note-meta.json')).toBe(true);
     expect(unzipped.has('notes/测试/备份验证.md')).toBe(true);
     expect(unzipped.has('manifest.json')).toBe(true);
+
+    // note-meta.json 必须采用桌面端规范 { version: 1, docs: ... } 包装
+    const exportedMetaEnvelope = JSON.parse(
+      decoder.decode(unzipped.get('notes/.lifemanager/note-meta.json')!),
+    ) as { version?: number; docs?: Record<string, { tags: string[]; starred?: boolean }> };
+    expect(exportedMetaEnvelope.version).toBe(1);
+    expect(exportedMetaEnvelope.docs?.['学业/分布式系统期末重点.md']?.starred).toBe(true);
 
     const dstAdapter = createSqlitePlatformAdapter({
       driver: createInMemorySqlDriver(),
@@ -128,10 +136,15 @@ describe('离线 PKZIP 备份与 RFC 1951 解压兼容（M3-A）', () => {
     await dstAdapter.db.getSnapshot();
     const restored = await importBackupZipBytes(dstAdapter.getInternals(), exported.bytes);
     expect(restored.manifest.secretsExcluded).toBe(true);
+    expect(restored.restoredCounts.userProfileFields).toBeGreaterThan(0);
+    expect(restored.restoredCounts.memoryItems).toBeGreaterThan(0);
 
     const dstSnap = await dstAdapter.db.getSnapshot();
     expect(dstSnap.tasks.some((t) => t.id === 'zip-task-1')).toBe(true);
     expect((await dstAdapter.notes.readNote('测试/备份验证.md'))?.content).toContain('中文内容完整保留');
+    expect((await dstAdapter.notes.readMeta())['学业/分布式系统期末重点.md']?.starred).toBe(true);
+    expect((await dstAdapter.getInternals().aiMemory.listProfileFields()).length).toBeGreaterThan(0);
+    expect((await dstAdapter.getInternals().aiMemory.listMemoryItems()).length).toBeGreaterThan(0);
     expect((await dstAdapter.secrets.getApiKeyStatus()).hasKey).toBe(false);
   });
 
@@ -237,10 +250,62 @@ describe('离线 PKZIP 备份与 RFC 1951 解压兼容（M3-A）', () => {
     }
     expect(() => readZipBytes(corruptBytes)).toThrow(/CRC-32/);
 
+    // 大小写重复条目拒收
+    expect(() =>
+      writeZipBytes([
+        { name: 'Notes/A.md', data: encoder.encode('1') },
+        { name: 'notes/a.md', data: encoder.encode('2') },
+      ]),
+    ).toThrow(/重复条目/);
+
+    // zip-bomb 预算上限截断
+    const hugeZeroBytes = new Uint8Array(64 * 1024);
+    const bombDeflated = new Uint8Array(zlib.deflateRawSync(hugeZeroBytes));
+    expect(() => inflateRawDeflate(bombDeflated, 1024)).toThrow(/maximum uncompressed size/);
+
+    // EOCD 末尾伪造注释字节校验
+    const badEocd = base.bytes.slice();
+    const extended = new Uint8Array(badEocd.length + 10);
+    extended.set(badEocd, 0);
+    expect(() => readZipBytes(extended)).toThrow(/目录尾/);
+
+    // SQLite 桌面端原格式包给出清晰引导提示
+    const fakeSqliteBytes = encoder.encode('SQLite format 3\0');
+    const sqliteManifest = {
+      formatVersion: BACKUP_FORMAT_VERSION,
+      appVersion: '1.0.0',
+      exportedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+      storageBackend: 'sqlite' as const,
+      schemaVersion: 2,
+      secretsExcluded: true as const,
+      notesIncluded: false,
+      summary: {
+        tasks: 0,
+        habits: 0,
+        journals: 0,
+        focusLogs: 0,
+        weeklyReviews: 0,
+        aiChatSessions: 0,
+        userProfileFields: 0,
+        memoryItems: 0,
+        notesFiles: 0,
+      },
+      entries: {
+        'lifemanager.db': { bytes: fakeSqliteBytes.length, sha256: sha256Hex(fakeSqliteBytes) },
+      },
+    };
+    const sqliteZip = writeZipBytes([
+      { name: 'lifemanager.db', data: fakeSqliteBytes },
+      { name: 'manifest.json', data: encoder.encode(JSON.stringify(sqliteManifest)) },
+    ]);
+    await expect(importBackupZipBytes(adapter.getInternals(), sqliteZip)).rejects.toThrow(
+      /桌面端 SQLite 格式/,
+    );
+
     // 服务层 export -> import 闭环
     const service = createMobileZipBackupService({
       internals: adapter.getInternals(),
-      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
     });
     const exportRes = await service.exportBackupZip();
     expect(exportRes.ok).toBe(true);

@@ -1,8 +1,14 @@
-import type { MobileArrayCollectionKey, MobileArrayCollectionMap } from '@/contracts/MobilePlatformAdapter';
+import type {
+  MobileArrayCollectionKey,
+  MobileArrayCollectionMap,
+  MobileNoteMeta,
+} from '@/contracts/MobilePlatformAdapter';
 import type {
   AgentUndoResult,
   AppSettings,
   DailyJournal,
+  MemoryItemView,
+  ProfileAuthority,
   UserProfileFieldView,
 } from '@/shared/desktopCore';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
@@ -35,9 +41,17 @@ export type UndoOperation =
       afterSha256: string | null;
     }
   | {
+      kind: 'noteMeta';
+      path: string;
+      before: MobileNoteMeta | null;
+      after: MobileNoteMeta | null;
+    }
+  | {
       kind: 'memory';
       memoryId: string;
       mode: 'create' | 'forget' | 'update';
+      beforeSnapshot?: MemoryItemView | null;
+      afterSnapshot?: MemoryItemView | null;
       beforeTitle?: string;
       beforeContent?: string;
       beforePinned?: boolean;
@@ -49,6 +63,8 @@ export type UndoOperation =
       fieldKey: string;
       before: UserProfileFieldView | null;
       afterUpdatedAt: string;
+      afterValueText?: string;
+      afterAuthority?: ProfileAuthority;
     };
 
 export interface UndoEntry {
@@ -107,11 +123,30 @@ const hasEntityConflict = (
   return JSON.stringify(current) !== JSON.stringify(expectedAfter);
 };
 
+const memorySnapshotSignature = (mem: MemoryItemView | null): string | null => {
+  if (!mem) return null;
+  return JSON.stringify({
+    title: mem.title,
+    content: mem.content,
+    pinned: mem.pinned,
+    status: mem.status,
+    domain: mem.domain,
+    tags: mem.tags,
+    invalidAt: mem.invalidAt ?? null,
+    supersededBy: mem.supersededBy ?? null,
+    lastConfirmedAt: mem.lastConfirmedAt,
+  });
+};
+
 /**
  * 逆操作撤销日志引擎（覆盖 Tier A 自动执行与已审批恢复的 Tier B 写入，支持 OCC 冲突保护与 force 强制撤销）。
  */
-export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): UndoEngine => {
+export const createUndoEngine = (
+  internals: SqlitePlatformAdapterInternals,
+  now?: () => string,
+): UndoEngine => {
   const entries = new Map<string, UndoEntry>();
+  const getNowIso = now ?? (() => new Date().toISOString());
   let sequence = 0;
 
   const checkOperationConflict = async (op: UndoOperation): Promise<string | null> => {
@@ -127,12 +162,7 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
       case 'journal': {
         const journals = await internals.collections.getJournals();
         const cur = journals[op.date] ?? null;
-        if (
-          op.after
-          && cur
-          && cur.updatedAt !== op.after.updatedAt
-          && cur.lifeLog !== op.after.lifeLog
-        ) {
+        if (JSON.stringify(cur) !== JSON.stringify(op.after)) {
           return `日记 ${op.date} 在操作后已被手动修改`;
         }
         return null;
@@ -152,10 +182,24 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
         }
         return null;
       }
+      case 'noteMeta': {
+        const allMeta = await internals.notesFs.readMeta();
+        const cur = allMeta[op.path] ?? null;
+        if (JSON.stringify(cur) !== JSON.stringify(op.after)) {
+          return `笔记元信息「${op.path}」在操作后已被修改`;
+        }
+        return null;
+      }
       case 'memory': {
         const currentMem = await internals.aiMemory.getMemoryItem(op.memoryId, {
           includeDeleted: true,
         });
+        if (op.afterSnapshot !== undefined) {
+          if (memorySnapshotSignature(currentMem) !== memorySnapshotSignature(op.afterSnapshot)) {
+            return `记忆 ${op.memoryId} 在操作后已被再次修改`;
+          }
+          return null;
+        }
         if (op.mode === 'update' && op.afterUpdatedAt && currentMem?.lastConfirmedAt !== op.afterUpdatedAt) {
           return `记忆 ${op.memoryId} 在操作后已被再次修改`;
         }
@@ -163,8 +207,20 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
       }
       case 'profile': {
         const currentField = await internals.aiMemory.getProfileField(op.fieldKey);
-        if (currentField && currentField.updatedAt !== op.afterUpdatedAt) {
+        if (!currentField) {
+          return `画像字段「${op.fieldKey}」在操作后已被移除`;
+        }
+        if (currentField.authority === 'user_locked' && op.before?.authority !== 'user_locked') {
+          return `画像字段「${op.fieldKey}」已被你锁定，撤销不会解除锁定`;
+        }
+        if (currentField.updatedAt !== op.afterUpdatedAt) {
           return `画像字段「${op.fieldKey}」在操作后已被再次修改`;
+        }
+        if (op.afterValueText !== undefined && currentField.valueText !== op.afterValueText) {
+          return `画像字段「${op.fieldKey}」的内容在操作后已被修改`;
+        }
+        if (op.afterAuthority !== undefined && currentField.authority !== op.afterAuthority) {
+          return `画像字段「${op.fieldKey}」的权限状态在操作后已被修改`;
         }
         return null;
       }
@@ -172,13 +228,14 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
   };
 
   const revertOperation = async (op: UndoOperation): Promise<string> => {
+    const nowIso = getNowIso();
     switch (op.kind) {
       case 'entity': {
         if (op.before === null) {
           await internals.collections.softDeleteEntity(
             op.collection,
             op.entityId,
-            `${internals.anchorDate}T12:00:00.000+08:00`,
+            nowIso,
           );
         } else {
           await internals.collections.upsertEntity(
@@ -197,7 +254,7 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
             mood: undefined,
             starred: false,
             showInLibrary: false,
-            updatedAt: `${internals.anchorDate}T12:00:00.000+08:00`,
+            updatedAt: nowIso,
           });
         } else {
           await internals.collections.upsertJournal(op.date, cloneJson(op.before));
@@ -219,15 +276,42 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
         internals.emitChange('notes', op.path);
         return `notes:${op.path}`;
       }
+      case 'noteMeta': {
+        await internals.notesFs.writeMeta(op.path, op.before ? cloneJson(op.before) : null);
+        internals.emitChange('notes', op.path);
+        return `notes-meta:${op.path}`;
+      }
       case 'memory': {
         if (op.mode === 'create') {
           await internals.aiMemory.forgetMemoryItem(op.memoryId, {
             soft: true,
             reason: 'undo_create',
             actor: 'user',
+            nowIso,
           });
         } else if (op.mode === 'forget') {
-          await internals.aiMemory.restoreMemoryItem(op.memoryId);
+          await internals.aiMemory.restoreMemoryItem(op.memoryId, nowIso);
+        } else if (op.beforeSnapshot) {
+          await internals.aiMemory.updateMemoryItem(op.memoryId, {
+            memoryType: op.beforeSnapshot.memoryType,
+            domain: op.beforeSnapshot.domain,
+            title: op.beforeSnapshot.title,
+            content: op.beforeSnapshot.content,
+            segmentedText: op.beforeSnapshot.segmentedText,
+            tags: op.beforeSnapshot.tags,
+            validFrom: op.beforeSnapshot.validFrom,
+            validTo: op.beforeSnapshot.validTo,
+            status: op.beforeSnapshot.status,
+            importance: op.beforeSnapshot.importance,
+            confidence: op.beforeSnapshot.confidence,
+            pinned: op.beforeSnapshot.pinned,
+            authority: op.beforeSnapshot.authority,
+            privacyLevel: op.beforeSnapshot.privacyLevel,
+            lastConfirmedAt: op.beforeSnapshot.lastConfirmedAt,
+            actor: 'user',
+            reason: 'undo_update',
+            nowIso,
+          });
         } else {
           await internals.aiMemory.updateMemoryItem(op.memoryId, {
             ...(op.beforeTitle !== undefined ? { title: op.beforeTitle } : {}),
@@ -236,6 +320,7 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
             ...(op.beforeStatus !== undefined ? { status: op.beforeStatus } : {}),
             actor: 'user',
             reason: 'undo_update',
+            nowIso,
           });
         }
         internals.emitChange('memory', op.memoryId);
@@ -243,18 +328,22 @@ export const createUndoEngine = (internals: SqlitePlatformAdapterInternals): Und
       }
       case 'profile': {
         if (op.before) {
+          const current = await internals.aiMemory.getProfileField(op.fieldKey);
+          const safeAuthority: ProfileAuthority =
+            current?.authority === 'user_locked' ? 'user_locked' : op.before.authority;
           await internals.aiMemory.upsertProfileField({
             fieldKey: op.before.fieldKey,
             category: op.before.category,
             label: op.before.label,
             valueText: op.before.valueText,
             actor: 'user',
-            authority: op.before.authority,
+            authority: safeAuthority,
             confidence: op.before.confidence,
             evidenceCount: op.before.evidenceCount,
             evidenceRefs: op.before.evidenceRefs,
             privacyLevel: op.before.privacyLevel,
             reason: 'undo_profile_update',
+            nowIso,
           });
         }
         internals.emitChange('memory', op.fieldKey);

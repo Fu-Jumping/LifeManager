@@ -209,8 +209,41 @@ const resolveCourseSlotsForDate = (
         });
         continue;
       }
+      if (ex?.type === 'modify' && ex.newDate && ex.newDate !== date) {
+        continue;
+      }
       const startTime = ex?.newStartTime ?? sch.startTime;
       const endTime = ex?.newEndTime ?? sch.endTime;
+      const s = parseTimeToMinutes(startTime);
+      const e = parseTimeToMinutes(endTime);
+      slots.push({
+        courseId: course.id,
+        name: course.name,
+        startTime,
+        endTime,
+        minutes: s !== null && e !== null ? Math.max(0, e - s) : 0,
+        cancelled: false,
+      });
+    }
+
+    for (const ex of activeExceptions) {
+      if (
+        ex.courseId !== course.id
+        || ex.type !== 'modify'
+        || ex.newDate !== date
+        || ex.originalDate === date
+      ) {
+        continue;
+      }
+      const origWeekday = isValidIsoDate(ex.originalDate) ? getIsoWeekday(ex.originalDate) : null;
+      const matchedSch =
+        schedules.find(
+          (sch) =>
+            (origWeekday === null || sch.dayOfWeek === origWeekday)
+            && (!ex.originalStartTime || ex.originalStartTime === sch.startTime),
+        ) ?? schedules[0];
+      const startTime = ex.newStartTime ?? matchedSch?.startTime ?? '08:00';
+      const endTime = ex.newEndTime ?? matchedSch?.endTime ?? '09:40';
       const s = parseTimeToMinutes(startTime);
       const e = parseTimeToMinutes(endTime);
       slots.push({
@@ -227,6 +260,22 @@ const resolveCourseSlotsForDate = (
   return slots;
 };
 
+const parseStartHourFromFocusLog = (raw: string | undefined): number | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/Z$/i.test(trimmed) && trimmed.includes('T')) {
+    const ms = Date.parse(trimmed);
+    if (Number.isFinite(ms)) {
+      return new Date(ms).getHours();
+    }
+  }
+  const match = trimmed.match(/(?:^|T|\s)(\d{1,2}):\d{2}/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : null;
+};
+
 const extractPeakFocusWindow = (
   focusLogs: readonly FocusLog[],
 ): { peakHours: string[]; peakWindowLabel: string } => {
@@ -235,10 +284,8 @@ const extractPeakFocusWindow = (
     if (!isNotDeletedRecord(log) || !Number.isFinite(log.duration) || log.duration <= 0) {
       continue;
     }
-    const match = typeof log.startTime === 'string' ? log.startTime.match(/^(\d{1,2}):\d{2}/) : null;
-    if (!match) continue;
-    const h = Number(match[1]);
-    if (!Number.isInteger(h) || h < 0 || h > 23) continue;
+    const h = parseStartHourFromFocusLog(log.startTime);
+    if (h === null) continue;
     minutesByHour.set(h, (minutesByHour.get(h) ?? 0) + log.duration);
   }
   const ranked = [...minutesByHour.entries()]
@@ -248,11 +295,21 @@ const extractPeakFocusWindow = (
   if (ranked.length === 0) {
     return { peakHours: ['09', '10'], peakWindowLabel: '09:00–11:00（默认推荐）' };
   }
-  const minH = Math.min(...ranked);
-  const maxH = Math.max(...ranked) + 1;
+  const sortedAsc = [...ranked].sort((a, b) => a - b);
+  const ranges: Array<[number, number]> = [];
+  for (const hour of sortedAsc) {
+    const last = ranges[ranges.length - 1];
+    if (last && hour === last[1]) {
+      last[1] = Math.min(24, hour + 1);
+    } else {
+      ranges.push([hour, Math.min(24, hour + 1)]);
+    }
+  }
   return {
-    peakHours: ranked.map((h) => String(h).padStart(2, '0')),
-    peakWindowLabel: `${String(minH).padStart(2, '0')}:00–${String(Math.min(24, maxH)).padStart(2, '0')}:00`,
+    peakHours: sortedAsc.map((h) => String(h).padStart(2, '0')),
+    peakWindowLabel: ranges
+      .map(([start, end]) => `${String(start).padStart(2, '0')}:00–${String(end).padStart(2, '0')}:00`)
+      .join('、'),
   };
 };
 
@@ -262,9 +319,40 @@ const deriveSleepContextForDate = (
 ): {
   sampleDays: number;
   avgSleepMinutes: number | null;
+  avgSleepQuality: number | null;
   energyLevel: 'high' | 'normal' | 'low' | 'unknown';
   capMinutes: number;
 } => {
+  const summarizePool = (pool: readonly SleepRecord[]) => {
+    const withDur = pool
+      .map((rec) => ({ mins: resolveSleepMinutes(rec), quality: rec.quality }))
+      .filter((entry) => entry.mins > 0);
+    if (withDur.length === 0) {
+      return null;
+    }
+    const avg = Math.round(withDur.reduce((s, v) => s + v.mins, 0) / withDur.length);
+    const qualities = withDur
+      .map((entry) => entry.quality)
+      .filter((q): q is NonNullable<SleepRecord['quality']> => typeof q === 'number' && Number.isFinite(q));
+    const avgQuality =
+      qualities.length > 0
+        ? Math.round((qualities.reduce((s, q) => s + q, 0) / qualities.length) * 100) / 100
+        : null;
+    const energyLevel: 'high' | 'normal' | 'low' =
+      avg >= 450 && (avgQuality === null || avgQuality >= 3.5)
+        ? 'high'
+        : avg >= 390
+          ? 'normal'
+          : 'low';
+    return {
+      sampleDays: withDur.length,
+      avgSleepMinutes: avg,
+      avgSleepQuality: avgQuality,
+      energyLevel,
+      capMinutes: ENERGY_FOCUS_CAP_MINUTES[energyLevel],
+    };
+  };
+
   const windowStart = addCalendarDays(targetDate, -3);
   const windowEnd = addCalendarDays(targetDate, -1);
   const deduped = dedupeSleepRecordsByDate(
@@ -272,36 +360,25 @@ const deriveSleepContextForDate = (
       (rec) => isNotDeletedRecord(rec) && rec.date >= windowStart && rec.date <= windowEnd,
     ),
   );
-  const durations = deduped.map((rec) => resolveSleepMinutes(rec)).filter((m) => m > 0);
-  if (durations.length === 0) {
-    const sameDay = dedupeSleepRecordsByDate(
-      sleepRecords.filter((rec) => isNotDeletedRecord(rec) && rec.date === targetDate),
-    );
-    const sameDayDur = sameDay.map((rec) => resolveSleepMinutes(rec)).filter((m) => m > 0);
-    if (sameDayDur.length === 0) {
-      return {
-        sampleDays: 0,
-        avgSleepMinutes: null,
-        energyLevel: 'unknown',
-        capMinutes: ENERGY_FOCUS_CAP_MINUTES.unknown,
-      };
-    }
-    const avg = Math.round(sameDayDur.reduce((s, v) => s + v, 0) / sameDayDur.length);
-    const energyLevel = avg >= 450 ? 'high' : avg >= 390 ? 'normal' : 'low';
-    return {
-      sampleDays: sameDayDur.length,
-      avgSleepMinutes: avg,
-      energyLevel,
-      capMinutes: ENERGY_FOCUS_CAP_MINUTES[energyLevel],
-    };
+  const recentSummary = summarizePool(deduped);
+  if (recentSummary) {
+    return recentSummary;
   }
-  const avg = Math.round(durations.reduce((s, v) => s + v, 0) / durations.length);
-  const energyLevel = avg >= 450 ? 'high' : avg >= 390 ? 'normal' : 'low';
+
+  const sameDay = dedupeSleepRecordsByDate(
+    sleepRecords.filter((rec) => isNotDeletedRecord(rec) && rec.date === targetDate),
+  );
+  const sameDaySummary = summarizePool(sameDay);
+  if (sameDaySummary) {
+    return sameDaySummary;
+  }
+
   return {
-    sampleDays: durations.length,
-    avgSleepMinutes: avg,
-    energyLevel,
-    capMinutes: ENERGY_FOCUS_CAP_MINUTES[energyLevel],
+    sampleDays: 0,
+    avgSleepMinutes: null,
+    avgSleepQuality: null,
+    energyLevel: 'unknown',
+    capMinutes: ENERGY_FOCUS_CAP_MINUTES.unknown,
   };
 };
 
@@ -340,7 +417,8 @@ export const computeEnergyBudgetForDate = (snapshot: DBData, date: string): Mobi
     0,
   );
   const availableFocusMinutes = Math.max(0, sleepCtx.capMinutes - courseMinutes);
-  const recommendedDeepBlocks = Math.max(1, Math.floor(Math.min(availableFocusMinutes, 270) / 50));
+  const recommendedDeepBlocks =
+    availableFocusMinutes >= 50 ? Math.floor(Math.min(availableFocusMinutes, 270) / 50) : 0;
   const sleepHours = sleepCtx.avgSleepMinutes !== null
     ? Math.round((sleepCtx.avgSleepMinutes / 60) * 10) / 10
     : null;
@@ -606,7 +684,12 @@ const computeCorrelationBundle = (
     }
   }
 
-  const dataSufficiency = validSampleDays >= 14 ? 'sufficient' : 'limited';
+  const dataSufficiency: 'insufficient' | 'limited' | 'sufficient' =
+    correlations.length === 0
+      ? 'insufficient'
+      : validSampleDays >= 14
+        ? 'sufficient'
+        : 'limited';
   return {
     startDate,
     endDate,

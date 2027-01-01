@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -7,6 +7,8 @@ import {
   StyleSheet,
   Text,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import {
   PaperBadge,
@@ -22,12 +24,21 @@ import {
 } from '@/contracts/MobilePlatformAdapter';
 import { usePaperTheme } from '@/theme';
 import { PaperFieldInput, PaperSwitchRow } from '../components/PaperFieldInput';
+import { emitSecretChange } from '../secretStatusBus';
 
 export interface LanSyncScreenProps {
   onBack?: () => void;
 }
 
+type CameraViewComponentType = React.ComponentType<{
+  style?: StyleProp<ViewStyle>;
+  facing?: 'front' | 'back';
+  barcodeScannerSettings?: { barcodeTypes: string[] };
+  onBarcodeScanned?: (result: { data?: string }) => void;
+}>;
+
 interface CameraModuleLike {
+  CameraView?: CameraViewComponentType;
   Camera?: {
     requestCameraPermissionsAsync?: () => Promise<{ status?: string; granted?: boolean }>;
   };
@@ -41,31 +52,110 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   const adapter = usePlatformAdapter();
   const { tokens } = usePaperTheme();
 
+  const isMountedRef = useRef(true);
+  const hostHydratedRef = useRef(false);
+  const scanLockRef = useRef(false);
+
   const [status, setStatus] = useState<MobileSyncStatus | null>(null);
   const [hostUrl, setHostUrl] = useState('');
   const [pairingCode, setPairingCode] = useState('');
   const [qrInput, setQrInput] = useState('');
   const [syncApiKey, setSyncApiKey] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [CameraViewComp, setCameraViewComp] = useState<CameraViewComponentType | null>(null);
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [receipt, setReceipt] = useState<MobileLanSyncResult | null>(null);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const loadStatus = useCallback(async () => {
-    const next = await adapter.sync.getStatus();
-    setStatus(next);
-    if (next.peer?.hostUrl && !hostUrl) {
-      setHostUrl(next.peer.hostUrl);
+    try {
+      const next = await adapter.sync.getStatus();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setStatus(next);
+      if (next.peer?.hostUrl && !hostHydratedRef.current) {
+        hostHydratedRef.current = true;
+        setHostUrl(next.peer.hostUrl);
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ ok: false, text: '读取同步状态失败，请稍后重试' });
+      }
     }
-  }, [adapter, hostUrl]);
+  }, [adapter]);
 
   useEffect(() => {
     void loadStatus();
   }, [loadStatus]);
 
+  const pairWithQrValue = useCallback(
+    async (rawPayload: string) => {
+      const payload = rawPayload.trim();
+      if (!payload) {
+        setFeedback({ ok: false, text: '请先粘贴桌面端生成的配对链接' });
+        return;
+      }
+      setBusy(true);
+      setFeedback(null);
+      try {
+        const result = await adapter.sync.pairWithQrPayload(payload, { syncApiKey });
+        if (!isMountedRef.current) {
+          return;
+        }
+        if (result.apiKeyImported) {
+          emitSecretChange();
+        }
+        setReceipt(result);
+        setFeedback({ ok: result.ok, text: result.message });
+        if (result.ok) {
+          setQrInput('');
+          setCameraActive(false);
+          scanLockRef.current = false;
+        }
+        await loadStatus();
+      } catch {
+        if (isMountedRef.current) {
+          setFeedback({ ok: false, text: '扫码配对失败，请确认设备处于同一 Wi-Fi 后重试' });
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setBusy(false);
+        }
+      }
+    },
+    [adapter, loadStatus, syncApiKey],
+  );
+
+  const handleBarcodeScanned = useCallback(
+    (result: { data?: string }) => {
+      if (scanLockRef.current) {
+        return;
+      }
+      const scanned = typeof result.data === 'string' ? result.data.trim() : '';
+      if (!scanned) {
+        return;
+      }
+      scanLockRef.current = true;
+      setQrInput(scanned);
+      setCameraActive(false);
+      setCameraMessage(null);
+      void pairWithQrValue(scanned);
+    },
+    [pairWithQrValue],
+  );
+
   const handleToggleCamera = useCallback(async () => {
     if (cameraActive) {
+      scanLockRef.current = false;
       setCameraActive(false);
       setCameraMessage(null);
       return;
@@ -74,59 +164,69 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       const mod = (await import('expo-camera')) as unknown as CameraModuleLike;
       const reqPerm = mod.Camera?.requestCameraPermissionsAsync;
       if (typeof reqPerm !== 'function') {
-        setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对码链接或输入 6 位数字。');
+        if (isMountedRef.current) {
+          setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对链接或输入 6 位数字');
+        }
         return;
       }
       const perm = await reqPerm();
+      if (!isMountedRef.current) {
+        return;
+      }
       if (perm?.granted || perm?.status === 'granted') {
+        scanLockRef.current = false;
+        setCameraViewComp(() => mod.CameraView ?? null);
         setCameraActive(true);
-        setCameraMessage('已开启相机扫码权限，如未识别到镜头画面，可随时粘贴二维码内容。');
+        setCameraMessage(
+          mod.CameraView
+            ? null
+            : '当前环境暂未提供相机预览组件，请直接粘贴配对链接或输入 6 位数字',
+        );
       } else {
-        setCameraMessage('未获得相机权限，请在系统设置开启后重试，或直接粘贴配对链接。');
+        setCameraMessage('未获得相机权限，请在系统设置开启后重试，或直接粘贴配对链接');
       }
     } catch {
-      setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对码链接或输入 6 位数字。');
+      if (isMountedRef.current) {
+        setCameraMessage('当前环境暂不支持相机扫码，请直接粘贴配对链接或输入 6 位数字');
+      }
     }
   }, [cameraActive]);
 
   const handlePairByQr = useCallback(async () => {
-    if (!qrInput.trim()) {
-      setFeedback({ ok: false, text: '请先粘贴桌面端生成的配对链接。' });
-      return;
-    }
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const result = await adapter.sync.pairWithQrPayload(qrInput.trim(), { syncApiKey });
-      setReceipt(result);
-      setFeedback({ ok: result.ok, text: result.message });
-      if (result.ok) {
-        setQrInput('');
-        setCameraActive(false);
-      }
-      await loadStatus();
-    } finally {
-      setBusy(false);
-    }
-  }, [adapter, loadStatus, qrInput, syncApiKey]);
+    await pairWithQrValue(qrInput);
+  }, [pairWithQrValue, qrInput]);
 
   const handlePairByCode = useCallback(async () => {
     if (!hostUrl.trim() || !pairingCode.trim()) {
-      setFeedback({ ok: false, text: '请填写桌面端地址和 6 位数字配对码。' });
+      setFeedback({ ok: false, text: '请填写桌面端地址和 6 位数字配对码' });
       return;
     }
     setBusy(true);
     setFeedback(null);
     try {
-      const result = await adapter.sync.pairWithCode(hostUrl.trim(), pairingCode.trim(), { syncApiKey });
+      const result = await adapter.sync.pairWithCode(hostUrl.trim(), pairingCode.trim(), {
+        syncApiKey,
+      });
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (result.apiKeyImported) {
+        emitSecretChange();
+      }
       setReceipt(result);
       setFeedback({ ok: result.ok, text: result.message });
       if (result.ok) {
         setPairingCode('');
       }
       await loadStatus();
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ ok: false, text: '配对连接失败，请核对地址与 6 位数字配对码' });
+      }
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) {
+        setBusy(false);
+      }
     }
   }, [adapter, hostUrl, loadStatus, pairingCode, syncApiKey]);
 
@@ -135,11 +235,23 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
     setFeedback(null);
     try {
       const result = await adapter.sync.syncNow();
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (result.apiKeyImported) {
+        emitSecretChange();
+      }
       setReceipt(result);
       setFeedback({ ok: result.ok, text: result.message });
       await loadStatus();
+    } catch {
+      if (isMountedRef.current) {
+        setFeedback({ ok: false, text: '同步失败，请确认桌面端仍处于同一 Wi-Fi' });
+      }
     } finally {
-      setBusy(false);
+      if (isMountedRef.current) {
+        setBusy(false);
+      }
     }
   }, [adapter, loadStatus]);
 
@@ -151,12 +263,15 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.headerRow}>
             {onBack ? (
               <PaperButton
                 label="返回"
-                icon="chevron-left"
+                icon="arrow-left"
                 variant="outline"
                 onPress={onBack}
                 testID="lan-sync-back-btn"
@@ -169,7 +284,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
           {paired && status?.peer ? (
             <PaperCard style={styles.sectionCard}>
               <View style={styles.peerRow}>
-                <PaperIcon name="sync" size={20} color={tokens.accent} />
+                <PaperIcon name="sync" size={20} color={tokens.accentStrong} />
                 <View style={styles.peerInfo}>
                   <Text style={[styles.peerName, { color: tokens.text }]}>
                     {status.peer.deviceName}
@@ -200,7 +315,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
           <PaperCard style={styles.sectionCard}>
             <Text style={[styles.sectionTitle, { color: tokens.text }]}>扫码配对</Text>
             <PaperButton
-              label={cameraActive ? '关闭相机' : '扫码配对'}
+              label={cameraActive ? '关闭相机' : '打开相机扫码'}
               icon="camera"
               variant="secondary"
               disabled={busy}
@@ -209,6 +324,26 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
               }}
               testID="lan-sync-camera-toggle-btn"
             />
+            {cameraActive && CameraViewComp ? (
+              <View
+                testID="lan-sync-camera-preview"
+                style={[
+                  styles.cameraPreview,
+                  {
+                    borderRadius: tokens.radiusMd,
+                    borderColor: tokens.lineStrong,
+                    backgroundColor: tokens.bg,
+                  },
+                ]}
+              >
+                <CameraViewComp
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={handleBarcodeScanned}
+                />
+              </View>
+            ) : null}
             {cameraMessage ? (
               <Text style={[styles.feedbackLine, { color: tokens.textSecondary }]}>
                 {cameraMessage}
@@ -219,6 +354,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
               value={qrInput}
               onChangeText={setQrInput}
               placeholder="qingzhu-sync://pair?host=..."
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="lan-sync-qr-input"
             />
             <PaperButton
@@ -233,6 +370,16 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
             />
           </PaperCard>
 
+          <View style={styles.sharedOptionRow}>
+            <PaperSwitchRow
+              label="同步桌面 AI 密钥"
+              value={syncApiKey}
+              onValueChange={setSyncApiKey}
+              disabled={busy}
+              testID="lan-sync-apikey-switch"
+            />
+          </View>
+
           <PaperCard style={styles.sectionCard}>
             <Text style={[styles.sectionTitle, { color: tokens.text }]}>配对码连接</Text>
             <PaperFieldInput
@@ -240,6 +387,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
               value={hostUrl}
               onChangeText={setHostUrl}
               placeholder="http://192.168.1.10:37821"
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="lan-sync-host-input"
             />
             <PaperFieldInput
@@ -248,13 +397,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
               onChangeText={setPairingCode}
               placeholder="输入 6 位数字"
               numeric
+              maxLength={6}
               testID="lan-sync-code-input"
-            />
-            <PaperSwitchRow
-              label="同步桌面 AI 密钥"
-              value={syncApiKey}
-              onValueChange={setSyncApiKey}
-              testID="lan-sync-apikey-switch"
             />
             <PaperButton
               label={busy ? '正在连接' : '配对并同步'}
@@ -270,7 +414,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
 
           {busy ? (
             <View style={styles.busyRow}>
-              <ActivityIndicator color={tokens.accent} />
+              <ActivityIndicator color={tokens.accentStrong} />
               <Text style={[styles.feedbackLine, { color: tokens.textSecondary }]}>
                 正在传输加密同步数据
               </Text>
@@ -346,7 +490,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    gap: 16,
+    gap: 20,
+    paddingBottom: 32,
   },
   headerRow: {
     flexDirection: 'row',
@@ -364,6 +509,14 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '600',
+  },
+  sharedOptionRow: {
+    paddingHorizontal: 4,
+  },
+  cameraPreview: {
+    height: 240,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   peerRow: {
     flexDirection: 'row',

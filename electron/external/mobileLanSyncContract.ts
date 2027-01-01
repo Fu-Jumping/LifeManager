@@ -97,10 +97,35 @@ export interface LanSyncAiV2Payload {
   agentPendingRuns?: LanSyncPendingRunRecord[];
 }
 
+export interface LanSyncSettingsPayload {
+  general?: Partial<
+    Pick<AppSettings['general'], 'username' | 'avatar' | 'theme' | 'signature' | 'greetings'>
+  >;
+  companion?: Partial<AppSettings['companion']>;
+  schedule?: Partial<AppSettings['schedule']>;
+  focus?: {
+    defaultDuration?: AppSettings['focus']['defaultDuration'];
+    allowManualEntry?: AppSettings['focus']['allowManualEntry'];
+    pomodoro?: Partial<AppSettings['focus']['pomodoro']>;
+    display?: Partial<AppSettings['focus']['display']>;
+  };
+  notifications?: {
+    dailySummary?: Partial<AppSettings['notifications']['dailySummary']>;
+    focusReminder?: Partial<AppSettings['notifications']['focusReminder']>;
+  };
+  diet?: Partial<AppSettings['diet']>;
+  dailySummary?: {
+    sections?: Partial<AppSettings['dailySummary']['sections']>;
+    journalTemplates?: AppSettings['dailySummary']['journalTemplates'];
+  };
+  interface?: Partial<Pick<AppSettings['interface'], 'themeAccent' | 'colorModePref'>>;
+  ai?: Partial<Pick<AppSettings['ai'], 'allowWellnessWrites' | 'replyLength'>>;
+}
+
 export interface LanSyncDatasetPayload {
   collections?: Partial<Record<LanSyncArrayCollectionKey, unknown[]>>;
   journals?: Record<string, DailyJournal>;
-  settings?: AppSettings | null;
+  settings?: AppSettings | LanSyncSettingsPayload | null;
   aiV2?: LanSyncAiV2Payload;
 }
 
@@ -173,9 +198,20 @@ export interface MobileLanSyncNotesResponse {
 
 const PAIRING_CODE_PATTERN = /^\d{6}$/;
 const HEX_PATTERN = /^[0-9a-f]+$/i;
+const DIGITS_ONLY_PATTERN = /^\d+$/;
 const CONTROL_CHAR_PATTERN = /\p{Cc}/u;
 const DRIVE_PREFIX_PATTERN = /^[a-zA-Z]:/;
 const SCHEME_PREFIX_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const WINDOWS_ILLEGAL_CHAR_PATTERN = /[<>:"|?*]/;
+const WINDOWS_TRAILING_DOT_OR_SPACE_PATTERN = /[. ]$/;
+const WINDOWS_RESERVED_NAME_PATTERN = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+const MAX_NOTE_POSIX_PATH_LENGTH = 255;
+
+export const DANGEROUS_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 export function isValidPairingCode(rawCode: string): boolean {
   return typeof rawCode === 'string' && PAIRING_CODE_PATTERN.test(rawCode.trim());
@@ -219,17 +255,34 @@ export function normalizeLanNotePosixPath(rawPath: string): string {
     if (segment === '..') {
       throw new Error('笔记路径禁止包含上级目录跳转（..）');
     }
+    if (DANGEROUS_OBJECT_KEYS.has(segment)) {
+      throw new Error('笔记路径包含非法保留键名');
+    }
+    if (segment.startsWith('.')) {
+      throw new Error('禁止直接同步隐藏目录或内部元数据路径');
+    }
+    if (WINDOWS_ILLEGAL_CHAR_PATTERN.test(segment)) {
+      throw new Error('笔记路径包含操作系统非法字符');
+    }
+    if (WINDOWS_TRAILING_DOT_OR_SPACE_PATTERN.test(segment)) {
+      throw new Error('笔记路径片段不能以点或空格结尾');
+    }
+    if (WINDOWS_RESERVED_NAME_PATTERN.test(segment)) {
+      throw new Error('笔记路径包含系统保留文件名');
+    }
     segments.push(segment);
   }
 
   if (segments.length === 0) {
     throw new Error('笔记路径不能为空');
   }
-  if (segments[0] === '.lifemanager') {
-    throw new Error('禁止直接同步内部元数据目录');
+
+  const normalized = segments.join('/');
+  if (normalized.length > MAX_NOTE_POSIX_PATH_LENGTH) {
+    throw new Error(`笔记路径长度超出限制（最多 ${MAX_NOTE_POSIX_PATH_LENGTH} 个字符）`);
   }
 
-  return segments.join('/');
+  return normalized;
 }
 
 export function encodePairingQrPayload(input: {
@@ -284,6 +337,9 @@ export function decodePairingQrPayload(raw: string): DecodedPairingQrPayload | n
     const deviceId = parsed.searchParams.get('deviceId')?.trim() ?? '';
     const deviceName = parsed.searchParams.get('deviceName')?.trim() ?? '';
     const versionRaw = parsed.searchParams.get('v')?.trim() ?? String(MOBILE_LAN_SYNC_PROTOCOL_VERSION);
+    if (!DIGITS_ONLY_PATTERN.test(versionRaw)) {
+      return null;
+    }
     const version = Number.parseInt(versionRaw, 10);
 
     if (!/^https?:\/\//i.test(hostUrl)) {

@@ -6,9 +6,13 @@ import type {
 } from '@/contracts/MobilePlatformAdapter';
 import type { AiV2SyncSnapshot } from '@/storage/aiMemoryRepository';
 import type { ArrayCollectionItem } from '@/storage/collectionRepository';
+import { sha256Hex } from '@/storage/cryptoHash';
+import { readMetaValue, writeMetaValue } from '@/storage/schema';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import {
   decryptApiKeyEnvelope,
+  generateRandomBytes,
+  initExpoCryptoFallback,
   isValidPairingCode,
   MOBILE_LAN_SYNC_PROTOCOL_VERSION,
   normalizeLanHostUrl,
@@ -23,12 +27,23 @@ import {
   type MobileLanSyncNotesResponse,
   type MobileLanSyncPairRequest,
   type MobileLanSyncPairResponse,
+  type SyncedArrayCollectionKey,
 } from './lanSyncProtocol';
-import { mergeDatasetPayloads, mergeNoteMetaRecords } from './mergeEngine';
+import {
+  extractSafeUserSettings,
+  mergeDatasetPayloads,
+  mergeNoteMetaRecords,
+} from './mergeEngine';
+
+const PAIR_TIMEOUT_MS = 15_000;
+const SYNC_TIMEOUT_MS = 30_000;
+const MOBILE_DEVICE_ID_META_KEY = 'mobile_sync_device_id';
+const NOTES_MANIFEST_META_PREFIX = 'mobile_sync_notes_manifest_';
 
 export interface CreateMobileLanSyncClientDeps {
   internals: SqlitePlatformAdapterInternals;
   anchorDate?: string;
+  now?: () => string;
   fetchImpl?: typeof fetch;
   deviceId?: string;
   deviceName?: string;
@@ -74,6 +89,67 @@ const toAiV2Snapshot = (payload: Partial<LanSyncAiV2Payload>, exportedAt: string
   };
 };
 
+const entityIdentityKey = (
+  collection: SyncedArrayCollectionKey,
+  item: Record<string, unknown>,
+): string | null => {
+  if (collection === 'waterRecords') {
+    const dateVal = item.date;
+    if (typeof dateVal === 'string' && dateVal.trim()) {
+      return dateVal.trim();
+    }
+  }
+  const idVal = item.id;
+  if (typeof idVal === 'string' && idVal.trim()) return idVal.trim();
+  if (typeof idVal === 'number' && Number.isFinite(idVal)) return String(idVal);
+  return null;
+};
+
+const generateInstallDeviceId = (): string => {
+  try {
+    const rand = generateRandomBytes(8);
+    let hex = '';
+    for (let i = 0; i < rand.length; i += 1) {
+      hex += rand[i].toString(16).padStart(2, '0');
+    }
+    return `mobile-qingzhu-${hex}`;
+  } catch {
+    const fallbackSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    return `mobile-qingzhu-${fallbackSuffix}`;
+  }
+};
+
+const notesManifestMetaKey = (peerDeviceId: string): string =>
+  `${NOTES_MANIFEST_META_PREFIX}${sha256Hex(peerDeviceId).slice(0, 24)}`;
+
+const fetchWithTimeout = async (
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetchFn(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('局域网请求超时，请确认桌面端仍保持开启且处于同一 Wi-Fi。');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /**
  * 创建局域网扫码/6 位配对码同步客户端。
  * 令牌与解密后的 API 密钥一律存入 `secretStore`，`sync_peers` 表只记录非敏感设备信息。
@@ -82,13 +158,40 @@ export function createMobileLanSyncClient(
   deps: CreateMobileLanSyncClientDeps,
 ): MobileLanSyncClient {
   const { internals } = deps;
-  const anchorDate = deps.anchorDate ?? internals.anchorDate;
-  const mobileDeviceId = deps.deviceId ?? 'mobile-qingzhu-android';
   const mobileDeviceName = deps.deviceName ?? '青竹移动端';
+  let cachedDeviceId: string | null = deps.deviceId?.trim() || null;
   let syncing = false;
   let lastResult: MobileSyncStatus['lastResult'] | undefined;
 
-  const getNowIso = (): string => `${anchorDate}T12:00:00.000+08:00`;
+  const getNowIso =
+    deps.now
+    ?? (deps.anchorDate
+      ? () => `${deps.anchorDate}T12:00:00.000+08:00`
+      : () => new Date().toISOString());
+
+  const resolveDeviceId = async (): Promise<string> => {
+    if (cachedDeviceId) {
+      return cachedDeviceId;
+    }
+    await initExpoCryptoFallback();
+    try {
+      const stored = await readMetaValue(internals.driver, MOBILE_DEVICE_ID_META_KEY);
+      if (stored && stored.trim()) {
+        cachedDeviceId = stored.trim();
+        return cachedDeviceId;
+      }
+    } catch {
+      // 表尚未初始化时先在内存生成，下次写入
+    }
+    const generated = generateInstallDeviceId();
+    cachedDeviceId = generated;
+    try {
+      await writeMetaValue(internals.driver, MOBILE_DEVICE_ID_META_KEY, generated);
+    } catch {
+      // 忽略写入失败，保持会话内稳定
+    }
+    return generated;
+  };
 
   const getFetch = (): typeof fetch => {
     const fn = deps.fetchImpl ?? globalThis.fetch;
@@ -103,25 +206,54 @@ export function createMobileLanSyncClient(
     return peers[0] ?? null;
   };
 
-  const collectLocalDataset = async (sinceCursor?: string | null): Promise<LanSyncDatasetPayload> => {
+  const readSyncedNoteManifest = async (peerDeviceId: string): Promise<Record<string, string>> => {
+    try {
+      const raw = await readMetaValue(internals.driver, notesManifestMetaKey(peerDeviceId));
+      if (!raw) return {};
+      const parsed: unknown = JSON.parse(raw);
+      if (!isPlainRecord(parsed)) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === 'string' && v.trim()) {
+          out[k] = v.trim().toLowerCase();
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  };
+
+  const writeSyncedNoteManifest = async (
+    peerDeviceId: string,
+    manifest: Record<string, string>,
+  ): Promise<void> => {
+    try {
+      await writeMetaValue(
+        internals.driver,
+        notesManifestMetaKey(peerDeviceId),
+        JSON.stringify(manifest),
+      );
+    } catch {
+      // 非关键缓存写入失败不中断同步
+    }
+  };
+
+  const collectFullLocalDataset = async (): Promise<LanSyncDatasetPayload> => {
+    const snapshot = await internals.collections.getSnapshot();
+    const snapshotRecord = snapshot as unknown as Record<string, unknown>;
     const collections: LanSyncDatasetPayload['collections'] = {};
     for (const key of SYNCED_ARRAY_COLLECTION_KEYS) {
-      const items = await internals.collections.listChangesSince(key, sinceCursor ?? undefined);
-      if (items.length > 0) {
-        collections[key] = items as unknown as Array<Record<string, unknown>>;
+      const raw = snapshotRecord[key];
+      if (Array.isArray(raw) && raw.length > 0) {
+        collections[key] = raw as Array<Record<string, unknown>>;
       }
     }
-    const journalsList = await internals.collections.listJournalChangesSince(sinceCursor ?? undefined);
-    const journals: Record<string, typeof journalsList[number]> = {};
-    for (const entry of journalsList) {
-      journals[entry.date] = entry;
-    }
-    const settings = await internals.collections.getSettings();
     const aiSnap = await internals.aiMemory.exportAiV2Snapshot();
     return {
       collections,
-      journals,
-      settings,
+      journals: snapshot.journals ?? {},
+      settings: snapshot.settings,
       aiV2: toLanSyncAiV2Payload(aiSnap),
     };
   };
@@ -139,36 +271,65 @@ export function createMobileLanSyncClient(
     return total;
   };
 
-  const applyMergedDatasetLocally = async (
+  const applyChangedDatasetLocally = async (
+    localFull: LanSyncDatasetPayload,
     merged: LanSyncDatasetPayload,
+    changedJournalDates: readonly string[],
+    hasRemoteAiV2: boolean,
     nowIso: string,
   ): Promise<void> => {
     for (const key of SYNCED_ARRAY_COLLECTION_KEYS) {
-      const items = merged.collections[key];
-      if (!items || items.length === 0) continue;
-      for (const item of items) {
+      const mergedItems = merged.collections[key];
+      if (!mergedItems || mergedItems.length === 0) continue;
+      const localMap = new Map<string, string>();
+      for (const localItem of localFull.collections[key] ?? []) {
+        const idKey = entityIdentityKey(key, localItem);
+        if (idKey) {
+          localMap.set(idKey, JSON.stringify(localItem));
+        }
+      }
+      let collectionChanged = false;
+      for (const item of mergedItems) {
+        const idKey = entityIdentityKey(key, item);
+        const prevSerialized = idKey ? localMap.get(idKey) : undefined;
+        if (prevSerialized !== undefined && prevSerialized === JSON.stringify(item)) {
+          continue;
+        }
         await internals.collections.upsertEntity(
           key,
           item as unknown as ArrayCollectionItem<typeof key>,
         );
+        collectionChanged = true;
       }
-      internals.emitChange(
-        key === 'aiAssistantProfiles' || key === 'aiExternalToolConfigs' ? 'all' : key,
-      );
+      if (collectionChanged) {
+        internals.emitChange(
+          key === 'aiAssistantProfiles' || key === 'aiExternalToolConfigs' ? 'all' : key,
+        );
+      }
     }
-    if (merged.journals) {
-      for (const [date, journal] of Object.entries(merged.journals)) {
+
+    if (merged.journals && changedJournalDates.length > 0) {
+      for (const date of changedJournalDates) {
+        const journal = merged.journals[date];
+        if (!journal) continue;
         await internals.collections.upsertJournal(date, journal);
       }
-      if (Object.keys(merged.journals).length > 0) {
-        internals.emitChange('journals');
-      }
+      internals.emitChange('journals');
     }
-    if (merged.settings) {
+
+    if (
+      merged.settings
+      && JSON.stringify(merged.settings) !== JSON.stringify(localFull.settings)
+    ) {
       await internals.collections.updateSettings(merged.settings);
       internals.emitChange('settings');
     }
-    if (merged.aiV2) {
+
+    if (
+      merged.aiV2
+      && hasRemoteAiV2
+      && JSON.stringify(merged.aiV2) !== JSON.stringify(localFull.aiV2)
+    ) {
       await internals.aiMemory.importOrMergeAiV2Snapshot(
         toAiV2Snapshot(merged.aiV2, nowIso),
         { nowIso },
@@ -188,21 +349,33 @@ export function createMobileLanSyncClient(
     const fetchFn = getFetch();
     const normalizedHost = normalizeLanHostUrl(hostUrl);
 
-    const localDelta = await collectLocalDataset(sinceCursor);
-    const pushedCount = countDatasetEntities(localDelta);
+    // 始终加载本地全量快照：避免用远端游标过滤本地变更导致时钟偏移漏传或覆盖未改动本地记录
+    const fullLocal = await collectFullLocalDataset();
+    const outboundPayload: LanSyncDatasetPayload = {
+      collections: fullLocal.collections,
+      journals: fullLocal.journals,
+      settings: extractSafeUserSettings(fullLocal.settings),
+      aiV2: fullLocal.aiV2,
+    };
+    const pushedCount = countDatasetEntities(outboundPayload);
 
     const deltaReq: MobileLanSyncDeltaRequest = {
       sinceCursor,
-      clientChanges: localDelta,
+      clientChanges: outboundPayload,
     };
-    const deltaRes = await fetchFn(`${normalizedHost}/api/mobile-sync/delta`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
+    const deltaRes = await fetchWithTimeout(
+      fetchFn,
+      `${normalizedHost}/api/mobile-sync/delta`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify(deltaReq),
       },
-      body: JSON.stringify(deltaReq),
-    });
+      SYNC_TIMEOUT_MS,
+    );
     if (!deltaRes.ok) {
       const errBody = (await deltaRes.json().catch(() => ({}))) as { error?: string };
       throw new Error(errBody.error ?? `增量同步失败（HTTP ${deltaRes.status}）`);
@@ -213,35 +386,62 @@ export function createMobileLanSyncClient(
     }
 
     const serverChanges: LanSyncDatasetPayload = deltaJson.serverChanges ?? { collections: {} };
-    const defaultGoal = localDelta.settings?.diet?.dailyWaterGoal ?? 2000;
-    const mergedOutcome = mergeDatasetPayloads(localDelta, serverChanges, defaultGoal);
-    await applyMergedDatasetLocally(mergedOutcome.merged, nowIso);
+    const defaultGoal =
+      (fullLocal.settings?.diet?.dailyWaterGoal as number | undefined) ?? 2000;
+    const mergedOutcome = mergeDatasetPayloads(fullLocal, serverChanges, defaultGoal);
+    const hasRemoteAiV2 = Boolean(
+      serverChanges.aiV2
+      && (
+        (serverChanges.aiV2.userProfileFields?.length ?? 0) > 0
+        || (serverChanges.aiV2.profileRevisionProposals?.length ?? 0) > 0
+        || (serverChanges.aiV2.memoryItems?.length ?? 0) > 0
+        || (serverChanges.aiV2.memoryProvenance?.length ?? 0) > 0
+        || (serverChanges.aiV2.memoryAuditLog?.length ?? 0) > 0
+        || (serverChanges.aiV2.agentPendingRuns?.length ?? 0) > 0
+      ),
+    );
+    await applyChangedDatasetLocally(
+      fullLocal,
+      mergedOutcome.merged,
+      mergedOutcome.changedJournalDates,
+      hasRemoteAiV2,
+      nowIso,
+    );
 
     const pulledCount =
       typeof deltaJson.pulledCount === 'number'
         ? deltaJson.pulledCount
         : countDatasetEntities(serverChanges);
 
-    // 笔记 SHA-256 增量同步
+    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的笔记
     const localNotes: LanSyncNoteFile[] = await internals.notesFs.readAllRawFiles();
     const localMeta = await internals.notesFs.readMeta();
+    const prevSyncedManifest = await readSyncedNoteManifest(peerDeviceId);
+    const pushFiles = localNotes.filter(
+      (note) => prevSyncedManifest[note.path] !== note.sha256.toLowerCase(),
+    );
     const notesReq: MobileLanSyncNotesRequest = {
       clientManifest: localNotes.map((f) => ({
         path: f.path,
         sha256: f.sha256,
         updatedAt: f.updatedAt,
       })),
-      pushFiles: localNotes,
+      pushFiles,
       noteMeta: localMeta,
     };
-    const notesRes = await fetchFn(`${normalizedHost}/api/mobile-sync/notes/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionToken}`,
+    const notesRes = await fetchWithTimeout(
+      fetchFn,
+      `${normalizedHost}/api/mobile-sync/notes/sync`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify(notesReq),
       },
-      body: JSON.stringify(notesReq),
-    });
+      SYNC_TIMEOUT_MS,
+    );
     if (!notesRes.ok) {
       const errBody = (await notesRes.json().catch(() => ({}))) as { error?: string };
       throw new Error(errBody.error ?? `笔记同步失败（HTTP ${notesRes.status}）`);
@@ -251,18 +451,44 @@ export function createMobileLanSyncClient(
       throw new Error(notesJson.error ?? '笔记同步被桌面端拒绝');
     }
 
-    let pulledNotes = 0;
+    const nextSyncedManifest: Record<string, string> = {};
+    for (const note of localNotes) {
+      nextSyncedManifest[note.path] = note.sha256.toLowerCase();
+    }
+
+    // 先校验所有拉取笔记的 SHA-256 摘要，任一不一致立即中止写入
+    const verifiedPullFiles: Array<{ path: string; content: string; sha256: string }> = [];
     for (const file of notesJson.pullFiles ?? []) {
+      const expectedSha = typeof file.sha256 === 'string' ? file.sha256.trim().toLowerCase() : '';
+      const actualSha = sha256Hex(file.content).toLowerCase();
+      if (!expectedSha || actualSha !== expectedSha) {
+        throw new Error(`拉取笔记校验失败（摘要不匹配）：${file.path}`);
+      }
+      verifiedPullFiles.push({
+        path: file.path,
+        content: file.content,
+        sha256: actualSha,
+      });
+    }
+
+    let pulledNotes = 0;
+    for (const file of verifiedPullFiles) {
       await internals.notesFs.writeNote(file.path, file.content);
+      nextSyncedManifest[file.path] = file.sha256;
       pulledNotes += 1;
     }
+
     const mergedMeta = mergeNoteMetaRecords(localMeta, notesJson.mergedMeta);
     for (const [path, meta] of Object.entries(mergedMeta)) {
-      await internals.notesFs.writeMeta(path, meta);
+      const prevMeta = localMeta[path];
+      if (!prevMeta || JSON.stringify(prevMeta) !== JSON.stringify(meta)) {
+        await internals.notesFs.writeMeta(path, meta);
+      }
     }
     if (pulledNotes > 0) {
       internals.emitChange('notes');
     }
+    await writeSyncedNoteManifest(peerDeviceId, nextSyncedManifest);
 
     const notesSynced = typeof notesJson.notesSynced === 'number' ? notesJson.notesSynced : pulledNotes;
     const nextCursor = deltaJson.serverCursor ?? nowIso;
@@ -297,6 +523,19 @@ export function createMobileLanSyncClient(
     options?: { syncApiKey?: boolean },
   ): Promise<MobileLanSyncResult> => {
     const nowIso = getNowIso();
+    if (syncing) {
+      return {
+        ok: false,
+        at: nowIso,
+        pulledCount: 0,
+        pushedCount: 0,
+        notesSynced: 0,
+        apiKeyImported: false,
+        message: '同步正在进行中，请稍候。',
+        error: 'sync_in_progress',
+      };
+    }
+
     const code = pairingCode.trim();
     if (!isValidPairingCode(code)) {
       return {
@@ -328,19 +567,26 @@ export function createMobileLanSyncClient(
     }
 
     syncing = true;
+    let apiKeyImported = false;
     try {
       const fetchFn = getFetch();
+      const mobileDeviceId = await resolveDeviceId();
       const pairReq: MobileLanSyncPairRequest = {
         pairingCode: code,
         mobileDeviceId,
         mobileDeviceName,
         requestApiKey: options?.syncApiKey === true,
       };
-      const pairRes = await fetchFn(`${normalizedHost}/api/mobile-sync/pair`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(pairReq),
-      });
+      const pairRes = await fetchWithTimeout(
+        fetchFn,
+        `${normalizedHost}/api/mobile-sync/pair`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(pairReq),
+        },
+        PAIR_TIMEOUT_MS,
+      );
       const pairJson = (await pairRes.json().catch(() => ({}))) as MobileLanSyncPairResponse;
       if (!pairRes.ok || !pairJson.ok || !pairJson.sessionToken || !pairJson.deviceId) {
         const msg = pairJson.error ?? `配对失败（HTTP ${pairRes.status}）`;
@@ -377,7 +623,6 @@ export function createMobileLanSyncClient(
       // 令牌仅写入安全密钥库，sync_peers 表只存非敏感设备元信息。
       await internals.secretStore.saveSyncToken(pairJson.deviceId, pairJson.sessionToken);
 
-      let apiKeyImported = false;
       if (options?.syncApiKey && pairJson.encryptedApiKeyEnvelope) {
         const decryptedKey = decryptApiKeyEnvelope(pairJson.encryptedApiKeyEnvelope, code);
         if (decryptedKey.trim()) {
@@ -412,7 +657,7 @@ export function createMobileLanSyncClient(
         pulledCount: 0,
         pushedCount: 0,
         notesSynced: 0,
-        apiKeyImported: false,
+        apiKeyImported,
         message: msg,
         error: msg,
       };
@@ -465,8 +710,7 @@ export function createMobileLanSyncClient(
 
     async syncNow() {
       const nowIso = getNowIso();
-      const peer = await readPrimaryPeer();
-      if (!peer) {
+      if (syncing) {
         return {
           ok: false,
           at: nowIso,
@@ -474,26 +718,39 @@ export function createMobileLanSyncClient(
           pushedCount: 0,
           notesSynced: 0,
           apiKeyImported: false,
-          message: '尚未配对桌面端，请先扫码或输入 6 位配对码。',
-          error: 'not_paired',
+          message: '同步正在进行中，请稍候。',
+          error: 'sync_in_progress',
         };
       }
-      const token = await internals.secretStore.getSyncToken(peer.deviceId);
-      if (!token) {
-        return {
-          ok: false,
-          at: nowIso,
-          pulledCount: 0,
-          pushedCount: 0,
-          notesSynced: 0,
-          apiKeyImported: false,
-          message: '同步授权令牌已失效，请重新配对。',
-          error: 'missing_token',
-        };
-      }
-
       syncing = true;
       try {
+        const peer = await readPrimaryPeer();
+        if (!peer) {
+          return {
+            ok: false,
+            at: nowIso,
+            pulledCount: 0,
+            pushedCount: 0,
+            notesSynced: 0,
+            apiKeyImported: false,
+            message: '尚未配对桌面端，请先扫码或输入 6 位配对码。',
+            error: 'not_paired',
+          };
+        }
+        const token = await internals.secretStore.getSyncToken(peer.deviceId);
+        if (!token) {
+          return {
+            ok: false,
+            at: nowIso,
+            pulledCount: 0,
+            pushedCount: 0,
+            notesSynced: 0,
+            apiKeyImported: false,
+            message: '同步授权令牌已失效，请重新配对。',
+            error: 'missing_token',
+          };
+        }
+
         return await runSyncWithPeer(peer.hostUrl, peer.deviceId, token, peer.syncCursor, false);
       } catch (error) {
         const msg = error instanceof Error ? error.message : '同步失败，请稍后重试。';
@@ -520,6 +777,7 @@ export function createMobileLanSyncClient(
       }
       await internals.secretStore.clearSyncToken(peer.deviceId);
       await internals.aiMemory.removeSyncPeer(peer.deviceId);
+      await writeSyncedNoteManifest(peer.deviceId, {});
       lastResult = undefined;
       return { ok: true, message: `已解除与「${peer.deviceName}」的配对。` };
     },

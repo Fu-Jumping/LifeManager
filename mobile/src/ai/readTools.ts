@@ -1,5 +1,7 @@
 import {
   buildSummaryExportPayload,
+  isProjectTask,
+  resolveTasksForDate,
   type DBData,
   type SummaryExportTemplate,
 } from '@/shared/desktopCore';
@@ -99,9 +101,25 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     execute: async (args, ctx) => {
       const date = isValidIsoDate(args.date) ? args.date : ctx.logicalToday;
       const snap = await ctx.internals.collections.getSnapshot();
-      const tasks = (snap.tasks ?? []).filter(
-        (t) => isNotDeletedRecord(t) && (t.planDate === date || t.startDate === date),
-      );
+      const startOfWeek: 0 | 1 = snap.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const directTasks = (snap.tasks ?? []).filter((t) => {
+        if (!isNotDeletedRecord(t) || t.archived || t.dateMode === 'recurring') {
+          return false;
+        }
+        if (t.dateMode === 'range' && t.startDate && t.endDate) {
+          return t.startDate <= date && t.endDate >= date;
+        }
+        if (isProjectTask(t) && t.startDate) {
+          return t.startDate <= date && (!t.endDate || t.endDate >= date);
+        }
+        return t.planDate === date || (!t.planDate && t.startDate === date);
+      });
+      const resolvedRecurring = resolveTasksForDate(snap, date, { startOfWeek });
+      const seenTaskIds = new Set(directTasks.map((t) => t.id));
+      const tasks = [
+        ...directTasks,
+        ...resolvedRecurring.filter((t) => !seenTaskIds.has(t.id)),
+      ];
       const focusLogs = (snap.focusLogs ?? []).filter((l) => isNotDeletedRecord(l) && l.date === date);
       const sleep = (snap.sleepRecords ?? []).filter((r) => isNotDeletedRecord(r) && r.date === date);
       const diet = (snap.dietRecords ?? []).filter((r) => isNotDeletedRecord(r) && r.date === date);
@@ -214,6 +232,36 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         if (!isNotDeletedRecord(meal)) continue;
         if (filterByKeyword(meal, query)) {
           hits.push({ collection: 'dietRecords', id: meal.id, snippet: `${meal.date} ${meal.name}` });
+        }
+      }
+      for (const habit of snap.habits ?? []) {
+        if (!isNotDeletedRecord(habit)) continue;
+        if (filterByKeyword(habit, query)) {
+          hits.push({ collection: 'habits', id: habit.id, snippet: habit.title });
+        }
+      }
+      for (const cd of snap.countdowns ?? []) {
+        if (!isNotDeletedRecord(cd)) continue;
+        if (filterByKeyword(cd, query)) {
+          hits.push({ collection: 'countdowns', id: cd.id, snippet: `${cd.targetDate} ${cd.title}` });
+        }
+      }
+      for (const sleep of snap.sleepRecords ?? []) {
+        if (!isNotDeletedRecord(sleep)) continue;
+        if (filterByKeyword(sleep, query)) {
+          hits.push({ collection: 'sleepRecords', id: sleep.id, snippet: `${sleep.date} ${sleep.bedTime}-${sleep.wakeTime}` });
+        }
+      }
+      for (const review of snap.weeklyReviews ?? []) {
+        if (!isNotDeletedRecord(review)) continue;
+        if (filterByKeyword(review, query)) {
+          hits.push({ collection: 'weeklyReviews', id: review.id, snippet: `${review.startDate} ${review.content.slice(0, 60)}` });
+        }
+      }
+      for (const course of snap.courses ?? []) {
+        if (!isNotDeletedRecord(course)) continue;
+        if (filterByKeyword(course, query)) {
+          hits.push({ collection: 'courses', id: course.id, snippet: course.name });
         }
       }
       const trimmed = hits.slice(0, limit);
@@ -486,18 +534,70 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           recoverable: true,
         };
       }
-      if (!ctx.webSearchKey || !ctx.fetchImpl) {
+      if (!query) {
         return {
-          kind: 'ok',
-          data: { query, citations: [], offlineFallback: true },
-          summary: `当前为免密钥或离线环境，未执行外部网页检索（「${query}」）。`,
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: '搜索关键词不能为空。',
+          recoverable: true,
         };
       }
-      return {
-        kind: 'ok',
-        data: { query, citations: [], ready: true },
-        summary: `已完成公开网页检索请求预处理：「${query}」。`,
-      };
+      if (!ctx.webSearchKey || !ctx.fetchImpl) {
+        return {
+          kind: 'blocked',
+          code: 'web_search_not_configured',
+          message: '尚未配置联网搜索密钥或当前环境不支持外网请求，无法执行网页检索。',
+          recoverable: true,
+        };
+      }
+      try {
+        const res = await ctx.fetchImpl('https://api.tavily.com/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            api_key: ctx.webSearchKey,
+            query,
+            max_results: 5,
+          }),
+        });
+        if (!res.ok) {
+          return {
+            kind: 'blocked',
+            code: 'web_search_failed',
+            message: `联网搜索请求失败（HTTP ${res.status}）。`,
+            recoverable: true,
+          };
+        }
+        const payload = (await res.json()) as {
+          answer?: string;
+          results?: Array<{ title?: string; url?: string; content?: string }>;
+        };
+        const citations = Array.isArray(payload.results)
+          ? payload.results
+              .filter((r) => typeof r.url === 'string' && r.url.trim().length > 0)
+              .map((r) => ({
+                title: typeof r.title === 'string' ? r.title : r.url!,
+                url: r.url!,
+                snippet: typeof r.content === 'string' ? r.content.slice(0, 180) : '',
+              }))
+          : [];
+        return {
+          kind: 'ok',
+          data: {
+            query,
+            answer: typeof payload.answer === 'string' ? payload.answer : '',
+            citations,
+          },
+          summary: `已完成联网检索「${query}」，返回 ${citations.length} 条参考来源。`,
+        };
+      } catch (err) {
+        return {
+          kind: 'blocked',
+          code: 'web_search_failed',
+          message: `联网搜索失败：${err instanceof Error ? err.message : '网络异常'}`,
+          recoverable: true,
+        };
+      }
     },
   },
   {
@@ -721,9 +821,62 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     readOnly: true,
     execute: async (args, ctx) => {
       const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+      if (!query) {
+        return {
+          kind: 'ok',
+          data: { query: '', count: 0, hits: [] },
+          summary: '检索词为空，返回 0 条历史消息。',
+        };
+      }
       const limit = typeof args.limit === 'number' ? Math.max(1, Math.min(30, Math.floor(args.limit))) : 15;
-      const hits = ctx.chatHistory
-        .filter((m) => (isPlainRecord(m) ? m.content.toLowerCase().includes(query) : false))
+      const persisted = await ctx.internals.collections.listCollection('aiChatMessages', {
+        includeDeleted: false,
+      });
+      const combined: Array<{ sessionId: string; role: string; content: string; createdAt: string }> = [];
+      const seenKeys = new Set<string>();
+      for (const msg of persisted) {
+        if (!isPlainRecord(msg) || msg.clearedAt) continue;
+        const blockTexts = Array.isArray(msg.blocks)
+          ? msg.blocks
+              .map((block) => {
+                if (block.kind === 'text') return block.text;
+                if (block.kind === 'analysis-summary') return `${block.title} ${block.summary}`;
+                return '';
+              })
+              .filter((t) => t.length > 0)
+              .join('\n')
+          : '';
+        const textContent = [
+          typeof msg.text === 'string' ? msg.text : '',
+          blockTexts,
+        ]
+          .filter((t) => t.length > 0)
+          .join('\n');
+        if (!textContent) continue;
+        const key = `${msg.sessionId}::${msg.role}::${textContent}::${msg.createdAt}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        combined.push({
+          sessionId: msg.sessionId,
+          role: msg.role,
+          content: textContent,
+          createdAt: msg.createdAt,
+        });
+      }
+      for (const msg of ctx.chatHistory) {
+        if (!isPlainRecord(msg)) continue;
+        const key = `${msg.sessionId}::${msg.role}::${msg.content}::${msg.createdAt}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        combined.push({
+          sessionId: msg.sessionId,
+          role: msg.role,
+          content: msg.content,
+          createdAt: msg.createdAt,
+        });
+      }
+      const hits = combined
+        .filter((m) => m.content.toLowerCase().includes(query))
         .slice(-limit);
       return {
         kind: 'ok',

@@ -41,10 +41,35 @@ export interface LanSyncAiV2Payload {
   agentPendingRuns: AgentPendingRunRecord[];
 }
 
+export interface LanSyncSettingsPayload {
+  general?: Partial<
+    Pick<AppSettings['general'], 'username' | 'avatar' | 'theme' | 'signature' | 'greetings'>
+  >;
+  companion?: Partial<AppSettings['companion']>;
+  schedule?: Partial<AppSettings['schedule']>;
+  focus?: {
+    defaultDuration?: AppSettings['focus']['defaultDuration'];
+    allowManualEntry?: AppSettings['focus']['allowManualEntry'];
+    pomodoro?: Partial<AppSettings['focus']['pomodoro']>;
+    display?: Partial<AppSettings['focus']['display']>;
+  };
+  notifications?: {
+    dailySummary?: Partial<AppSettings['notifications']['dailySummary']>;
+    focusReminder?: Partial<AppSettings['notifications']['focusReminder']>;
+  };
+  diet?: Partial<AppSettings['diet']>;
+  dailySummary?: {
+    sections?: Partial<AppSettings['dailySummary']['sections']>;
+    journalTemplates?: AppSettings['dailySummary']['journalTemplates'];
+  };
+  interface?: Partial<Pick<AppSettings['interface'], 'themeAccent' | 'colorModePref'>>;
+  ai?: Partial<Pick<AppSettings['ai'], 'allowWellnessWrites' | 'replyLength'>>;
+}
+
 export interface LanSyncDatasetPayload {
   collections: Partial<Record<SyncedArrayCollectionKey, Array<Record<string, unknown>>>>;
   journals?: Record<string, DailyJournal>;
-  settings?: AppSettings;
+  settings?: AppSettings | LanSyncSettingsPayload;
   aiV2?: Partial<LanSyncAiV2Payload>;
 }
 
@@ -128,6 +153,7 @@ export interface ParsedPairingQrPayload {
 
 const PAIRING_CODE_REGEX = /^\d{6}$/;
 const HEX_REGEX = /^[0-9a-f]+$/i;
+const DIGITS_ONLY_REGEX = /^\d+$/;
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 export const isValidPairingCode = (code: string): boolean =>
@@ -239,10 +265,26 @@ export const base64ToBytes = (base64: string): Uint8Array => {
   const out = new Uint8Array(outputLen);
   let outIdx = 0;
   for (let i = 0; i < cleaned.length; i += 4) {
-    const c0 = BASE64_CHARS.indexOf(cleaned[i]);
-    const c1 = BASE64_CHARS.indexOf(cleaned[i + 1]);
-    const c2 = cleaned[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 2]);
-    const c3 = cleaned[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 3]);
+    const ch0 = cleaned[i];
+    const ch1 = cleaned[i + 1];
+    const ch2 = cleaned[i + 2];
+    const ch3 = cleaned[i + 3];
+    const isFinalBlock = i + 4 === cleaned.length;
+
+    if (ch0 === '=' || ch1 === '=') {
+      throw new Error('Base64 填充位置非法');
+    }
+    if (!isFinalBlock && (ch2 === '=' || ch3 === '=')) {
+      throw new Error('Base64 中间包含非法填充字符');
+    }
+    if (ch2 === '=' && ch3 !== '=') {
+      throw new Error('Base64 填充格式非法');
+    }
+
+    const c0 = BASE64_CHARS.indexOf(ch0);
+    const c1 = BASE64_CHARS.indexOf(ch1);
+    const c2 = ch2 === '=' ? 0 : BASE64_CHARS.indexOf(ch2);
+    const c3 = ch3 === '=' ? 0 : BASE64_CHARS.indexOf(ch3);
     if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) {
       throw new Error('Base64 包含非法字符');
     }
@@ -314,16 +356,68 @@ const constantTimeEqualHex = (leftHex: string, rightHex: string): boolean => {
   return diff === 0;
 };
 
-const generateRandomBytes = (length: number): Uint8Array => {
-  const out = new Uint8Array(length);
+interface ExpoCryptoLike {
+  getRandomBytes?: (byteCount: number) => Uint8Array;
+}
+
+let cachedExpoGetRandomBytes: ((byteCount: number) => Uint8Array) | null = null;
+
+/**
+ * 在缺少 Web Crypto 的原生环境下异步预热 `expo-crypto` 随机数生成器。
+ */
+export async function initExpoCryptoFallback(): Promise<boolean> {
   if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    return true;
+  }
+  if (cachedExpoGetRandomBytes) {
+    return true;
+  }
+  try {
+    const mod = (await import('expo-crypto')) as unknown as ExpoCryptoLike;
+    if (typeof mod.getRandomBytes === 'function') {
+      cachedExpoGetRandomBytes = mod.getRandomBytes;
+      return true;
+    }
+  } catch {
+    // 非 Expo 环境无该模块时交由调用方明确报错
+  }
+  return false;
+}
+
+const tryLoadExpoCryptoSync = (): ((byteCount: number) => Uint8Array) | null => {
+  if (cachedExpoGetRandomBytes) {
+    return cachedExpoGetRandomBytes;
+  }
+  const maybeRequire = (globalThis as { require?: (id: string) => unknown }).require;
+  if (typeof maybeRequire !== 'function') {
+    return null;
+  }
+  try {
+    const mod = maybeRequire('expo-crypto') as ExpoCryptoLike | null | undefined;
+    if (mod && typeof mod.getRandomBytes === 'function') {
+      cachedExpoGetRandomBytes = mod.getRandomBytes;
+      return cachedExpoGetRandomBytes;
+    }
+  } catch {
+    // 模块不可用
+  }
+  return null;
+};
+
+export const generateRandomBytes = (length: number): Uint8Array => {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const out = new Uint8Array(length);
     globalThis.crypto.getRandomValues(out);
     return out;
   }
-  for (let i = 0; i < length; i += 1) {
-    out[i] = (i * 37 + 17) & 0xff;
+  const expoGetRandomBytes = tryLoadExpoCryptoSync();
+  if (expoGetRandomBytes) {
+    const generated = expoGetRandomBytes(length);
+    if (generated instanceof Uint8Array && generated.length === length) {
+      return generated;
+    }
   }
-  return out;
+  throw new Error('当前运行环境缺少安全随机数生成器（CSPRNG），已拒绝使用不安全随机数');
 };
 
 const deriveEnvelopeKeys = (
@@ -393,14 +487,18 @@ export const parsePairingQrPayload = (rawUri: string): ParsedPairingQrPayload =>
     const eqIdx = part.indexOf('=');
     const key = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
     const val = eqIdx >= 0 ? part.slice(eqIdx + 1) : '';
-    params.set(key, decodeURIComponent(val));
+    try {
+      params.set(key, decodeURIComponent(val));
+    } catch {
+      throw new Error('二维码参数编码无效');
+    }
   }
 
   const hostRaw = params.get('host') ?? '';
   const pairingCode = (params.get('code') ?? '').trim();
   const deviceId = (params.get('deviceId') ?? '').trim();
   const deviceName = (params.get('deviceName') ?? '').trim() || '青竹桌面端';
-  const versionRaw = Number.parseInt(params.get('v') ?? '1', 10);
+  const versionText = (params.get('v') ?? String(MOBILE_LAN_SYNC_PROTOCOL_VERSION)).trim();
 
   if (!hostRaw) {
     throw new Error('配对码缺少桌面端地址');
@@ -412,6 +510,10 @@ export const parsePairingQrPayload = (rawUri: string): ParsedPairingQrPayload =>
   if (!deviceId) {
     throw new Error('配对码缺少桌面设备标识');
   }
+  if (!DIGITS_ONLY_REGEX.test(versionText)) {
+    throw new Error(`同步协议版本格式无效（收到 v${versionText}）`);
+  }
+  const versionRaw = Number.parseInt(versionText, 10);
   if (versionRaw !== MOBILE_LAN_SYNC_PROTOCOL_VERSION) {
     throw new Error(`同步协议版本不兼容（收到 v${versionRaw}）`);
   }
@@ -438,6 +540,12 @@ export const encryptApiKeyEnvelope = (
   }
   const saltHex = (deterministic?.saltHex ?? bytesToHex(generateRandomBytes(16))).toLowerCase();
   const ivHex = (deterministic?.ivHex ?? bytesToHex(generateRandomBytes(16))).toLowerCase();
+  if (!HEX_REGEX.test(saltHex) || saltHex.length === 0 || saltHex.length % 2 !== 0) {
+    throw new Error('saltHex 格式无效');
+  }
+  if (!HEX_REGEX.test(ivHex) || ivHex.length !== 32) {
+    throw new Error('ivHex 格式无效（需为 32 位十六进制字符串）');
+  }
   const ivBytes = hexToBytes(ivHex);
   const { encKey, macKey } = deriveEnvelopeKeys(pairingCode, saltHex);
   const plainBytes = utf8Encode(plaintextApiKey);
@@ -461,14 +569,32 @@ export const decryptApiKeyEnvelope = (
   if (!isValidPairingCode(pairingCode)) {
     throw new Error('配对码必须是 6 位数字');
   }
-  if (!envelope || !envelope.saltHex || !envelope.ivHex || !envelope.ciphertextBase64 || !envelope.macHex) {
+  if (
+    !envelope
+    || typeof envelope.saltHex !== 'string'
+    || typeof envelope.ivHex !== 'string'
+    || typeof envelope.ciphertextBase64 !== 'string'
+    || typeof envelope.macHex !== 'string'
+  ) {
     throw new Error('密钥传输信封不完整');
   }
-  const ivBytes = hexToBytes(envelope.ivHex);
+  const saltHex = envelope.saltHex.trim().toLowerCase();
+  const ivHex = envelope.ivHex.trim().toLowerCase();
+  const macHex = envelope.macHex.trim().toLowerCase();
+  if (!HEX_REGEX.test(saltHex) || saltHex.length === 0 || saltHex.length % 2 !== 0) {
+    throw new Error('saltHex 格式无效');
+  }
+  if (!HEX_REGEX.test(ivHex) || ivHex.length !== 32) {
+    throw new Error('ivHex 格式无效（需为 32 位十六进制字符串）');
+  }
+  if (!HEX_REGEX.test(macHex) || macHex.length !== 64) {
+    throw new Error('macHex 格式无效（需为 64 位十六进制字符串）');
+  }
+  const ivBytes = hexToBytes(ivHex);
   const ciphertext = base64ToBytes(envelope.ciphertextBase64);
-  const { encKey, macKey } = deriveEnvelopeKeys(pairingCode, envelope.saltHex);
+  const { encKey, macKey } = deriveEnvelopeKeys(pairingCode, saltHex);
   const expectedMac = hmacSha256Hex(macKey, concatBytes(ivBytes, ciphertext)).toLowerCase();
-  if (!constantTimeEqualHex(expectedMac, envelope.macHex)) {
+  if (!constantTimeEqualHex(expectedMac, macHex)) {
     throw new Error('密钥校验失败：配对码不匹配或数据已被篡改');
   }
   const plainBytes = xorSha256Ctr(ciphertext, encKey, ivBytes);

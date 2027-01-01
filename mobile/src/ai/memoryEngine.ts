@@ -262,7 +262,9 @@ export const applyGuardedProfileMutation = async (
   aiMemory: AiMemoryRepository,
   input: ProposeOrUpdateProfileInput,
 ): Promise<ProposeOrUpdateProfileOutcome> => {
-  const credCheck = containsSensitiveCredential(`${input.label}\n${input.proposedValue}`);
+  const credCheck = containsSensitiveCredential(
+    `${input.label}\n${input.proposedValue}\n${input.rationale}`,
+  );
   if (credCheck.matched) {
     return {
       kind: 'blocked',
@@ -336,6 +338,7 @@ export interface ConsolidateMemoriesResult {
   scanned: number;
   promotedToSemantic: number;
   promotedIds: string[];
+  invalidatedIds: string[];
   skippedCredentialCount: number;
   skippedBarnumCount: number;
 }
@@ -403,7 +406,18 @@ export const consolidateMemories = async (
   }
 
   const promotedIds: string[] = [];
-  for (const [, group] of groups) {
+  const invalidatedIds: string[] = [];
+  const existingSemanticByKey = new Map<string, MemoryItemView[]>();
+  for (const item of items) {
+    if (item.memoryType === 'semantic' && item.status === 'active') {
+      const key = normalizePromotionKey(item);
+      const list = existingSemanticByKey.get(key) ?? [];
+      list.push(item);
+      existingSemanticByKey.set(key, list);
+    }
+  }
+
+  for (const [groupKey, group] of groups) {
     const distinctDays = collectDistinctDays(group);
     if (distinctDays.size < MIN_PROMOTION_DISTINCT_DAYS) {
       continue;
@@ -449,6 +463,19 @@ export const consolidateMemories = async (
         reason: 'promoted_to_semantic',
         actor: 'ai',
       });
+      invalidatedIds.push(oldItem.id);
+    }
+
+    const oldSemantics = existingSemanticByKey.get(groupKey) ?? [];
+    for (const oldSem of oldSemantics) {
+      if (oldSem.id === promoted.id) continue;
+      await aiMemory.invalidateMemoryItem(oldSem.id, {
+        supersededBy: promoted.id,
+        invalidAt: nowIso,
+        reason: 'superseded_by_repromotion',
+        actor: 'ai',
+      });
+      invalidatedIds.push(oldSem.id);
     }
     promotedIds.push(promoted.id);
   }
@@ -457,6 +484,7 @@ export const consolidateMemories = async (
     scanned: items.length,
     promotedToSemantic: promotedIds.length,
     promotedIds,
+    invalidatedIds,
     skippedCredentialCount,
     skippedBarnumCount,
   };
@@ -565,6 +593,61 @@ export const buildMemoryCenterSnapshot = async (
   };
 };
 
+const extractRecallTokens = (query: string): string[] => {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [];
+  const tokens = new Set<string>();
+  const asciiMatches = normalized.match(/[a-z0-9]{2,}/g) ?? [];
+  for (const word of asciiMatches) {
+    tokens.add(word);
+  }
+  const cjkChunks = normalized.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g) ?? [];
+  for (const chunk of cjkChunks) {
+    if (chunk.length === 1) {
+      tokens.add(chunk);
+      continue;
+    }
+    for (let i = 0; i < chunk.length - 1; i += 1) {
+      tokens.add(chunk.slice(i, i + 2));
+    }
+  }
+  return [...tokens];
+};
+
+const rankMemoriesForQuery = (
+  memories: readonly MemoryItemView[],
+  userQuery: string,
+): MemoryItemView[] => {
+  const tokens = extractRecallTokens(userQuery);
+  const scored = memories.map((item, originalIndex) => {
+    let overlap = 0;
+    if (tokens.length > 0) {
+      const hay = `${item.title} ${item.content} ${item.segmentedText} ${item.tags.join(' ')} ${item.domain}`.toLowerCase();
+      for (const token of tokens) {
+        if (hay.includes(token)) {
+          overlap += item.title.toLowerCase().includes(token) ? 2 : 1;
+        }
+      }
+    }
+    return { item, overlap, originalIndex };
+  });
+
+  const hasAnyOverlap = scored.some((entry) => entry.overlap > 0);
+  scored.sort((a, b) => {
+    if (hasAnyOverlap && b.overlap !== a.overlap) {
+      return b.overlap - a.overlap;
+    }
+    if (a.item.pinned !== b.item.pinned) {
+      return a.item.pinned ? -1 : 1;
+    }
+    if (b.item.importance !== a.item.importance) {
+      return b.item.importance - a.item.importance;
+    }
+    return a.originalIndex - b.originalIndex;
+  });
+  return scored.map((entry) => entry.item);
+};
+
 /**
  * 在 Token 预算内构建注入用户轮次尾部的记忆上下文（严格隔离敏感凭证、空洞描述与 excluded_from_ai）。
  */
@@ -584,15 +667,14 @@ export const buildMemoryTailContext = async (
   const softBudget = options?.softCommitmentsTokenBudget ?? SOFT_COMMITMENTS_TOKEN_BUDGET_DEFAULT;
   const totalBudget = options?.totalTokenBudget ?? MEMORY_TAIL_TOTAL_TOKEN_BUDGET_DEFAULT;
 
-  const [profileFields, memories] = await Promise.all([
+  const [profileFields, allActiveMemories] = await Promise.all([
     aiMemory.listProfileFields(),
     aiMemory.listMemoryItems({
-      query: userQuery.trim() || undefined,
       includeArchived: false,
       includeInvalidated: false,
       includeDeleted: false,
       includeExcluded: false,
-      limit: 15,
+      limit: 200,
     }),
   ]);
 
@@ -615,7 +697,7 @@ export const buildMemoryTailContext = async (
     }
   }
 
-  const softItems = buildSoftCommitments(memories, anchorDate);
+  const softItems = buildSoftCommitments(allActiveMemories, anchorDate);
   const softLines: string[] = [];
   for (const sc of softItems) {
     const line = `- ${escapeMemoryPromptControlTags(sc.title)}: ${escapeMemoryPromptControlTags(sc.content)}`;
@@ -624,8 +706,9 @@ export const buildMemoryTailContext = async (
     }
   }
 
+  const rankedMemories = rankMemoriesForQuery(allActiveMemories, userQuery).slice(0, 15);
   const memLines: string[] = [];
-  for (const item of memories) {
+  for (const item of rankedMemories) {
     if (
       item.privacyLevel !== 'standard'
       || item.status !== 'active'
