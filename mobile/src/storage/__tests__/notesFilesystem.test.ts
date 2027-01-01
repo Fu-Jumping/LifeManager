@@ -318,4 +318,28 @@ describe('createNotesFilesystem 笔记文件系统与元数据侧车', () => {
     expect(await fs.listTree()).toEqual([]);
     expect(await fs.readMeta()).toEqual({});
   });
+
+  it('大小写不敏感拦截 .LifeManager / .LIFEMANAGER 等内部元数据路径', async () => {
+    const backend = createInMemoryNotesBackend();
+    const pinnedNow = `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`;
+    const fs = createNotesFilesystem({
+      backend,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => pinnedNow,
+    });
+
+    await expect(fs.writeNote('.LifeManager/note-meta.json', '{}')).rejects.toThrow();
+    await expect(fs.writeNote('.LIFEMANAGER/secret.md', 'x')).rejects.toThrow();
+    await expect(fs.writeNote('学业/.LifeManager/hidden.md', 'x')).rejects.toThrow();
+    await expect(fs.writeMeta('.LifeManager/note-meta.json', { tags: ['bad'] })).rejects.toThrow();
+
+    await backend.writeText('.LifeManager/note-meta.json', '{}', pinnedNow);
+    await backend.writeText('学业/.LIFEMANAGER/internal.md', 'internal', pinnedNow);
+    await backend.writeText('正常笔记.md', '# 正常内容', pinnedNow);
+
+    expect((await fs.listTree()).map((n) => n.path)).toEqual(['正常笔记.md']);
+    expect(await fs.readNote('.LifeManager/note-meta.json')).toBeNull();
+    expect(await fs.readNote('学业/.LIFEMANAGER/internal.md')).toBeNull();
+    expect(await fs.searchNotes('internal')).toEqual([]);
+  });
 });

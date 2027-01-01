@@ -697,7 +697,15 @@ export const buildMemoryTailContext = async (
     }
   }
 
-  const softItems = buildSoftCommitments(allActiveMemories, anchorDate);
+  const safeActiveMemories = allActiveMemories.filter(
+    (item) =>
+      item.privacyLevel === 'standard'
+      && item.status === 'active'
+      && !isBarnumOrVagueStatement(item.content)
+      && !containsSensitiveCredential(`${item.title}\n${item.content}`).matched,
+  );
+
+  const softItems = buildSoftCommitments(safeActiveMemories, anchorDate);
   const softLines: string[] = [];
   for (const sc of softItems) {
     const line = `- ${escapeMemoryPromptControlTags(sc.title)}: ${escapeMemoryPromptControlTags(sc.content)}`;
@@ -706,17 +714,9 @@ export const buildMemoryTailContext = async (
     }
   }
 
-  const rankedMemories = rankMemoriesForQuery(allActiveMemories, userQuery).slice(0, 15);
+  const rankedMemories = rankMemoriesForQuery(safeActiveMemories, userQuery).slice(0, 15);
   const memLines: string[] = [];
   for (const item of rankedMemories) {
-    if (
-      item.privacyLevel !== 'standard'
-      || item.status !== 'active'
-      || isBarnumOrVagueStatement(item.content)
-      || containsSensitiveCredential(`${item.title}\n${item.content}`).matched
-    ) {
-      continue;
-    }
     const line = `- [${item.memoryType}/${item.domain} | ${item.validFrom.slice(0, 10)}] ${escapeMemoryPromptControlTags(item.title)}: ${escapeMemoryPromptControlTags(item.content)}`;
     if (estimateTokenCount([...memLines, line].join('\n')) <= memoryBudget) {
       memLines.push(line);

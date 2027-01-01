@@ -125,10 +125,14 @@ function isEmptyOrPresetModel(value: string): boolean {
   return PROVIDER_PRESET_OPTIONS.some((opt) => opt.defaultModel && opt.defaultModel === trimmed);
 }
 
+export interface SettingsScreenProps {
+  onBack?: () => void;
+}
+
 /**
  * 我的与设置页：外观（浅/深/系统 + 6 套主题色）、AI 密钥与模型（仅写入安全密钥库）、局域网同步与不含密钥的 ZIP 备份。
  */
-export const SettingsScreen: React.FC = () => {
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const adapter = usePlatformAdapter();
   const router = useRouter();
   const {
@@ -142,6 +146,7 @@ export const SettingsScreen: React.FC = () => {
 
   const isMountedRef = useRef(true);
   const dirtyRef = useRef({ colorMode: false, themeAccent: false, ai: false });
+  const busyBackupRef = useRef(false);
 
   const [providerPreset, setProviderPreset] = useState<AIProviderPreset>('openai');
   const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1');
@@ -276,7 +281,7 @@ export const SettingsScreen: React.FC = () => {
         ai: {
           providerPreset,
           baseUrl: baseUrl.trim(),
-          model: model.trim() || undefined,
+          model: model.trim(),
         },
       });
       dirtyRef.current.ai = false;
@@ -291,8 +296,17 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const handleSaveApiKey = async () => {
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed) {
+      setAiMessage(
+        secretStatus?.hasKey
+          ? '请先输入新密钥；如需移除已存密钥，请点击「清除密钥」'
+          : '请先输入 API 密钥后再保存',
+      );
+      return;
+    }
     try {
-      const status = await adapter.secrets.saveApiKey(apiKeyInput);
+      const status = await adapter.secrets.saveApiKey(trimmed);
       const preview = await adapter.secrets.getMaskedApiKeyPreview();
       if (!isMountedRef.current) {
         return;
@@ -341,6 +355,10 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const handleExportZip = async () => {
+    if (busyBackupRef.current || busyBackup) {
+      return;
+    }
+    busyBackupRef.current = true;
     setBusyBackup(true);
     try {
       const res = await adapter.sync.exportBackupZip();
@@ -361,6 +379,7 @@ export const SettingsScreen: React.FC = () => {
         setBackupMessage('导出备份包失败，请稍后重试');
       }
     } finally {
+      busyBackupRef.current = false;
       if (isMountedRef.current) {
         setBusyBackup(false);
       }
@@ -368,11 +387,15 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const handleShareBackup = async () => {
+    if (busyBackupRef.current || busyBackup) {
+      return;
+    }
     const uri = lastBackupUri.trim();
     if (!uri) {
       setBackupMessage('请先导出备份包后再分享');
       return;
     }
+    busyBackupRef.current = true;
     setBusyBackup(true);
     try {
       const res = await adapter.media.shareFile(uri, '青竹离线备份包');
@@ -384,6 +407,7 @@ export const SettingsScreen: React.FC = () => {
         setBackupMessage('唤起系统分享失败，请稍后重试');
       }
     } finally {
+      busyBackupRef.current = false;
       if (isMountedRef.current) {
         setBusyBackup(false);
       }
@@ -391,37 +415,41 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const handleImportZip = async () => {
-    let targetUri = lastBackupUri.trim();
-    if (!targetUri) {
-      try {
-        const picker = (await import('expo-document-picker')) as unknown as DocumentPickerModuleLike;
-        if (typeof picker.getDocumentAsync !== 'function') {
-          setBackupMessage('请先导出备份包或填入备份文件地址后再恢复');
-          return;
-        }
-        const picked = await picker.getDocumentAsync({
-          type: ['application/zip', 'application/octet-stream', '*/*'],
-          copyToCacheDirectory: true,
-        });
-        if (!isMountedRef.current) {
-          return;
-        }
-        if (picked.canceled || !picked.assets?.[0]?.uri) {
-          setBackupMessage('已取消选择备份文件');
-          return;
-        }
-        targetUri = picked.assets[0].uri;
-        setLastBackupUri(targetUri);
-      } catch {
-        if (isMountedRef.current) {
-          setBackupMessage('请先导出备份包或填入备份文件地址后再恢复');
-        }
-        return;
-      }
+    if (busyBackupRef.current || busyBackup) {
+      return;
     }
-
+    busyBackupRef.current = true;
     setBusyBackup(true);
     try {
+      let targetUri = lastBackupUri.trim();
+      if (!targetUri) {
+        try {
+          const picker = (await import('expo-document-picker')) as unknown as DocumentPickerModuleLike;
+          if (typeof picker.getDocumentAsync !== 'function') {
+            setBackupMessage('请先导出备份包或填入备份文件地址后再恢复');
+            return;
+          }
+          const picked = await picker.getDocumentAsync({
+            type: ['application/zip', 'application/octet-stream', '*/*'],
+            copyToCacheDirectory: true,
+          });
+          if (!isMountedRef.current) {
+            return;
+          }
+          if (picked.canceled || !picked.assets?.[0]?.uri) {
+            setBackupMessage('已取消选择备份文件');
+            return;
+          }
+          targetUri = picked.assets[0].uri;
+          setLastBackupUri(targetUri);
+        } catch {
+          if (isMountedRef.current) {
+            setBackupMessage('请先导出备份包或填入备份文件地址后再恢复');
+          }
+          return;
+        }
+      }
+
       const res = await adapter.sync.importBackupZip(targetUri);
       if (!isMountedRef.current) {
         return;
@@ -436,6 +464,7 @@ export const SettingsScreen: React.FC = () => {
         setBackupMessage('恢复备份失败，请确认文件完整有效');
       }
     } finally {
+      busyBackupRef.current = false;
       if (isMountedRef.current) {
         setBusyBackup(false);
       }
@@ -455,6 +484,15 @@ export const SettingsScreen: React.FC = () => {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.headerRow}>
+            {onBack ? (
+              <PaperButton
+                label="返回"
+                icon="arrow-left"
+                variant="outline"
+                onPress={onBack}
+                testID="settings-back-btn"
+              />
+            ) : null}
             <Text style={[styles.title, { color: tokens.text }]}>我的与设置</Text>
             {adapter.mode !== 'sqlite' ? (
               <PaperBadge label="演示模式" tone="neutral" />
@@ -691,6 +729,21 @@ export const SettingsScreen: React.FC = () => {
               autoCorrect={false}
               testID="settings-backup-uri-input"
             />
+            {lastBackupUri.trim() ? (
+              <View style={styles.rowWrap}>
+                <PaperButton
+                  label="清除地址"
+                  icon="close"
+                  variant="outline"
+                  disabled={busyBackup}
+                  onPress={() => {
+                    setLastBackupUri('');
+                    setBackupMessage(null);
+                  }}
+                  testID="settings-clear-backup-uri-btn"
+                />
+              </View>
+            ) : null}
 
             {backupMessage ? (
               <Text
@@ -753,6 +806,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: '700',
+    flex: 1,
   },
   sectionCard: {
     gap: 12,

@@ -54,6 +54,7 @@ import { createEntityUndoOp, type UndoOperation } from './undoEngine';
 const VALID_DATE_MODES: readonly DateMode[] = ['single', 'range', 'recurring', 'progress'];
 const VALID_PROJECT_KINDS: readonly ProjectKind[] = ['stage', 'continuous'];
 const VALID_TASK_STATUSES: readonly TaskStatus[] = ['todo', 'blocked', 'in_review', 'completed'];
+const VALID_PROJECT_STATUSES = ['not_started', 'in_progress', 'paused', 'completed'] as const;
 const VALID_TASK_SCENES: readonly TaskScene[] = ['life', 'study', 'internship', 'club', 'self_growth', 'finance'];
 const VALID_TASK_QUADRANTS: readonly TaskQuadrant[] = ['q1', 'q2', 'q3', 'q4', 'someday'];
 const VALID_MEAL_TYPES: readonly MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
@@ -288,7 +289,7 @@ const validateMergedTaskState = (
       ? patch.recurringRule
       : effectiveDateMode === 'recurring'
         ? before?.recurringRule
-        : before?.recurringRule;
+        : undefined;
   const effectiveProjectKind: ProjectKind | undefined =
     patch.projectKind === 'stage' || patch.projectKind === 'continuous'
       ? patch.projectKind
@@ -306,6 +307,9 @@ const validateMergedTaskState = (
   }
   if (effectiveDateMode === 'progress' && !effectiveProgressConfig) {
     return { ok: false, error: 'progress 模式必须包含 progressConfig' };
+  }
+  if (effectiveDateMode !== 'recurring' && patch.recurringRule !== undefined) {
+    return { ok: false, error: '非 recurring 模式不能设置 recurringRule' };
   }
   if (effectiveDateMode === 'progress' && effectiveRecurringRule) {
     return { ok: false, error: 'progress 模式不能同时设置 recurringRule' };
@@ -444,6 +448,10 @@ const applyTaskPatchToEntity = (
     }
   }
 
+  if (effectiveDateMode !== 'recurring') {
+    delete nextTask.recurringRule;
+  }
+
   return nextTask;
 };
 
@@ -522,7 +530,10 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
         return { ok: false, error: 'title 不能为空' };
       }
       const check = validateTaskDateModeArgs(args, false);
-      return check.ok ? { ok: true, normalized: check.normalized } : check;
+      if (!check.ok) return check;
+      const mergedCheck = validateMergedTaskState(null, check.normalized);
+      if (!mergedCheck.ok) return mergedCheck;
+      return { ok: true, normalized: check.normalized };
     },
     execute: async (args, ctx) => {
       const check = validateTaskDateModeArgs(args, false);
@@ -643,8 +654,20 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'tier_b',
     readOnly: false,
+    validateArgs: (args) => {
+      const taskIds = Array.isArray(args.taskIds)
+        ? [...new Set(args.taskIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()))]
+        : [];
+      const planDate = isValidIsoDate(args.planDate) ? args.planDate : null;
+      if (taskIds.length === 0 || !planDate) {
+        return { ok: false, error: '需提供非空 taskIds 与合法 planDate' };
+      }
+      return { ok: true, normalized: { taskIds, planDate } };
+    },
     execute: async (args, ctx) => {
-      const taskIds = Array.isArray(args.taskIds) ? args.taskIds.filter((x): x is string => typeof x === 'string') : [];
+      const taskIds = Array.isArray(args.taskIds)
+        ? [...new Set(args.taskIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()))]
+        : [];
       const planDate = isValidIsoDate(args.planDate) ? args.planDate : null;
       if (taskIds.length === 0 || !planDate) return blocked('invalid_args', '需提供非空 taskIds 与合法 planDate');
       const ops: UndoOperation[] = [];
@@ -652,9 +675,10 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       for (const id of taskIds) {
         const before = await ctx.internals.collections.getEntityById('tasks', id);
         if (!before || !isNotDeletedRecord(before)) continue;
+        const anchorStart = before.startDate ?? before.planDate;
         const shiftedEndDate =
-          before.startDate && before.endDate
-            ? addCalendarDays(before.endDate, diffCalendarDays(before.startDate, planDate))
+          anchorStart && before.endDate
+            ? addCalendarDays(before.endDate, diffCalendarDays(anchorStart, planDate))
             : before.endDate;
         const after: Task = {
           ...before,
@@ -668,17 +692,20 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
         ops.push(createEntityUndoOp('tasks', id, before, after));
         updatedIds.push(id);
       }
-      const undoToken = ctx.undoEngine.register({
-        toolName: 'tasks.batch_reschedule',
-        summary: `已批量改期 ${updatedIds.length} 项任务至 ${planDate}`,
-        createdAt: ctx.nowIso,
-        operations: ops,
-      });
+      const undoToken =
+        ops.length > 0
+          ? ctx.undoEngine.register({
+              toolName: 'tasks.batch_reschedule',
+              summary: `已批量改期 ${updatedIds.length} 项任务至 ${planDate}`,
+              createdAt: ctx.nowIso,
+              operations: ops,
+            })
+          : undefined;
       return {
         kind: 'ok',
         data: { updatedIds, planDate },
         summary: `已将 ${updatedIds.length} 项任务改期至 ${planDate}。`,
-        undoToken,
+        ...(undoToken ? { undoToken } : {}),
         changedKeys: updatedIds.map((id) => `tasks:${id}`),
       };
     },
@@ -787,9 +814,19 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     readOnly: false,
     execute: async (args, ctx) => {
       const taskId = typeof args.taskId === 'string' ? args.taskId.trim() : '';
+      const rawStatus = args.status;
+      if (
+        typeof rawStatus !== 'string'
+        || !(VALID_PROJECT_STATUSES as readonly string[]).includes(rawStatus)
+      ) {
+        return blocked('invalid_args', 'status 仅支持 not_started / in_progress / paused / completed');
+      }
+      const status = rawStatus as (typeof VALID_PROJECT_STATUSES)[number];
       const before = await ctx.internals.collections.getEntityById('tasks', taskId);
       if (!before || !isNotDeletedRecord(before)) return blocked('not_found', `未找到任务 ${taskId}`);
-      const status = args.status as 'not_started' | 'in_progress' | 'paused' | 'completed';
+      if (before.dateMode !== 'progress' || !before.progressConfig) {
+        return blocked('invalid_args', `任务「${before.title}」不是进度型任务，无法更新阶段状态。`);
+      }
       const after: Task = {
         ...before,
         projectMeta: {
@@ -1595,6 +1632,16 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       if (sensitive) return blocked('sensitive_field', `禁止通过智能体修改敏感字段：${sensitive}`);
       const patch = isPlainRecord(args.patch) ? (args.patch as AppSettingsPatch) : null;
       if (!patch) return blocked('invalid_args', 'patch 必须是对象');
+      if (
+        ctx.settings.ai?.allowWellnessWrites === false
+        && isPlainRecord(patch.diet)
+        && Object.values(patch.diet).some((val) => val !== undefined)
+      ) {
+        return blocked(
+          'wellness_write_blocked',
+          '当前已关闭「允许 AI 写入健康记录」开关，无法通过偏好设置修改饮食或饮水目标。',
+        );
+      }
       const before = await ctx.internals.collections.getSettings();
       const after = await ctx.internals.collections.updateSettings(patch);
       ctx.internals.emitChange('settings');
@@ -1958,7 +2005,7 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
         includeDeleted: false,
       });
       const existingByDate = new Map<string, SleepRecord>(existingList.map((r) => [r.date, r]));
-      const ops: UndoOperation[] = [];
+      const opsById = new Map<string, UndoOperation>();
       let count = 0;
       for (const raw of records) {
         if (!isPlainRecord(raw) || !isValidIsoDate(raw.date)) continue;
@@ -1991,9 +2038,18 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
         };
         await ctx.internals.collections.upsertEntity('sleepRecords', rec);
         existingByDate.set(raw.date, rec);
-        ops.push(createEntityUndoOp('sleepRecords', rec.id, before, rec));
+        const existingOp = opsById.get(rec.id);
+        if (existingOp && existingOp.kind === 'entity') {
+          opsById.set(rec.id, {
+            ...existingOp,
+            after: JSON.parse(JSON.stringify(rec)) as Record<string, unknown>,
+          });
+        } else {
+          opsById.set(rec.id, createEntityUndoOp('sleepRecords', rec.id, before, rec));
+        }
         count += 1;
       }
+      const ops = [...opsById.values()];
       if (count > 0) {
         ctx.internals.emitChange('sleepRecords');
       }
@@ -2239,10 +2295,15 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       } catch (err) {
         return blocked('invalid_args', err instanceof Error ? err.message : '笔记路径无效');
       }
-      const tags = Array.isArray(args.tags) ? args.tags.filter((t): t is string => typeof t === 'string') : [];
       const allMeta = await ctx.internals.notesFs.readMeta();
       const beforeMeta = allMeta[path] ?? null;
-      const afterMeta = { tags, starred: args.starred === true };
+      const tags = Array.isArray(args.tags)
+        ? args.tags.filter((t): t is string => typeof t === 'string')
+        : (beforeMeta?.tags ?? []);
+      const starred = typeof args.starred === 'boolean'
+        ? args.starred
+        : (beforeMeta?.starred ?? false);
+      const afterMeta = { tags, starred };
       await ctx.internals.notesFs.writeMeta(path, afterMeta);
       ctx.internals.emitChange('notes', path);
       const undoToken = ctx.undoEngine.register({
@@ -2272,6 +2333,9 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
         return blocked('invalid_args', err instanceof Error ? err.message : '目录路径无效');
       }
       const before = await ctx.internals.notesFs.readNote(readmePath);
+      if (before) {
+        return blocked('already_exists', `目录「${dir}」的说明文件已存在。`);
+      }
       const doc = await ctx.internals.notesFs.writeNote(readmePath, `# ${dir.split('/').pop() ?? dir}\n`);
       ctx.internals.emitChange('notes', dir);
       const undoToken = ctx.undoEngine.register({
@@ -2282,7 +2346,7 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
           {
             kind: 'note',
             path: doc.path,
-            beforeContent: before?.content ?? null,
+            beforeContent: null,
             afterContent: doc.content,
             afterSha256: doc.sha256,
           },
@@ -2405,7 +2469,7 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const allMeta = await ctx.internals.notesFs.readMeta();
       const beforeMeta = allMeta[doc.path] ?? null;
       const trashId = nextId('ntrash', ctx.nowIso);
-      ctx.notesTrash.set(trashId, { path: doc.path, content: doc.content, deletedAt: ctx.nowIso });
+      ctx.notesTrash.set(trashId, { path: doc.path, content: doc.content, meta: beforeMeta, deletedAt: ctx.nowIso });
       const deleted = await ctx.internals.notesFs.deleteNote(doc.path);
       if (!deleted) return blocked('not_found', `未找到笔记「${path}」`);
       ctx.internals.emitChange('notes', doc.path);
@@ -2437,22 +2501,34 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       const entry = ctx.notesTrash.get(trashId);
       if (!entry) return blocked('not_found', `未找到回收站条目 ${trashId}`);
       const existing = await ctx.internals.notesFs.readNote(entry.path);
+      const allMeta = await ctx.internals.notesFs.readMeta();
+      const existingMeta = allMeta[entry.path] ?? null;
       const restored = await ctx.internals.notesFs.writeNote(entry.path, entry.content);
+      const ops: UndoOperation[] = [
+        {
+          kind: 'note',
+          path: restored.path,
+          beforeContent: existing?.content ?? null,
+          afterContent: restored.content,
+          afterSha256: restored.sha256,
+        },
+      ];
+      if (entry.meta) {
+        await ctx.internals.notesFs.writeMeta(restored.path, entry.meta);
+        ops.push({
+          kind: 'noteMeta',
+          path: restored.path,
+          before: existingMeta,
+          after: entry.meta,
+        });
+      }
       ctx.notesTrash.delete(trashId);
       ctx.internals.emitChange('notes', entry.path);
       const undoToken = ctx.undoEngine.register({
         toolName: 'notes.restore',
         summary: `已恢复笔记「${entry.path}」`,
         createdAt: ctx.nowIso,
-        operations: [
-          {
-            kind: 'note',
-            path: restored.path,
-            beforeContent: existing?.content ?? null,
-            afterContent: restored.content,
-            afterSha256: restored.sha256,
-          },
-        ],
+        operations: ops,
       });
       return { kind: 'ok', data: { restoredPath: entry.path }, summary: `已恢复笔记「${entry.path}」。`, undoToken };
     },
@@ -2673,10 +2749,21 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
     },
     riskTier: 'tier_b',
     readOnly: false,
+    validateArgs: (args) => {
+      const ids = Array.isArray(args.taskIds)
+        ? [...new Set(args.taskIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()))]
+        : [];
+      if (ids.length === 0) return { ok: false, error: 'taskIds 不能为空' };
+      const check = validateTaskDateModeArgs(args, true);
+      if (!check.ok) return check;
+      return { ok: true, normalized: { taskIds: ids, changes: check.normalized } };
+    },
     execute: async (args, ctx) => {
       const check = validateTaskDateModeArgs(args, true);
       if (!check.ok) return blocked('invalid_args', check.error);
-      const ids = Array.isArray(args.taskIds) ? args.taskIds.filter((x): x is string => typeof x === 'string') : [];
+      const ids = Array.isArray(args.taskIds)
+        ? [...new Set(args.taskIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim()))]
+        : [];
       if (ids.length === 0) return blocked('invalid_args', 'taskIds 不能为空');
       const targets: Task[] = [];
       for (const id of ids) {
@@ -2768,14 +2855,20 @@ export const createWriteTools = (): MobileRegisteredTool[] => [
       if (args.effectiveDate !== undefined && !isValidIsoDate(args.effectiveDate)) {
         return blocked('invalid_args', 'effectiveDate 必须是合法的 YYYY-MM-DD 日期');
       }
-      const existingList = await ctx.internals.collections.listCollection('taskOccurrences', {
-        includeDeleted: false,
-      });
+      const canonicalId = `${taskId}:${occDate}`;
+      const byCanonical = await ctx.internals.collections.getEntityById('taskOccurrences', canonicalId);
+      const existingList =
+        byCanonical && isNotDeletedRecord(byCanonical)
+          ? []
+          : await ctx.internals.collections.listCollection('taskOccurrences', {
+              includeDeleted: false,
+            });
       const before =
-        existingList.find((item) => item.taskId === taskId && item.occurrenceDate === occDate)
+        (byCanonical && isNotDeletedRecord(byCanonical) ? byCanonical : null)
+        ?? existingList.find((item) => item.taskId === taskId && item.occurrenceDate === occDate)
         ?? null;
       const occ: TaskOccurrenceRecord = {
-        id: before?.id ?? nextId('occ', ctx.nowIso),
+        id: before?.id ?? canonicalId,
         taskId,
         occurrenceDate: occDate,
         effectiveDate: isValidIsoDate(args.effectiveDate)

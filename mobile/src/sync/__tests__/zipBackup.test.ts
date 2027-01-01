@@ -1,5 +1,5 @@
 import zlib from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BACKUP_FORMAT_VERSION } from '@desktop-core/types/backup';
 import { MOBILE_ANCHOR_DATE } from '@/contracts/MobilePlatformAdapter';
 import { crc32Uint32, sha256Hex } from '@/storage/cryptoHash';
@@ -315,5 +315,203 @@ describe('离线 PKZIP 备份与 RFC 1951 解压兼容（M3-A）', () => {
     const importRes = await service.importBackupZip(exportRes.fileUri!);
     expect(importRes.ok).toBe(true);
     expect(importRes.secretsExcluded).toBe(true);
+  });
+
+  it('R2-Y02/R2-Y03: 恢复时仅清空 6 张 AI v2 表、保留同步设备与幂等记录、过期 pendingRuns，并跳过笔记二进制附件', async () => {
+    const srcAdapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+    await srcAdapter.db.getSnapshot();
+    await srcAdapter.getInternals().aiMemory.savePendingRun({
+      runId: 'run-awaiting-1',
+      sessionId: 'demo-session-1',
+      assistantMessageId: 'demo-msg-1',
+      stateJson: { step: 1 },
+      status: 'awaiting_approval',
+      expiresAt: `${MOBILE_ANCHOR_DATE}T23:59:59.000Z`,
+      createdAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`,
+      updatedAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`,
+    });
+    const baseExport = await exportBackupZipBytes(srcAdapter.getInternals(), {
+      exportedAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+    });
+
+    // 目标库先写入陈旧 AI v2 数据 + sync_peers + agent_committed_idempotency
+    const dstAdapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+      seedDemoData: false,
+    });
+    await dstAdapter.db.getSnapshot();
+    await dstAdapter.getInternals().aiMemory.addMemoryItem({
+      id: 'stale-memory-before-restore',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '恢复前旧记忆',
+      content: '恢复后必须被清空',
+      createdAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+    });
+    await dstAdapter.getInternals().aiMemory.upsertSyncPeer({
+      deviceId: 'keep-peer-1',
+      deviceName: '保留桌面端',
+      hostUrl: 'http://192.168.1.10:39200',
+      pairedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+      lastSyncedAt: null,
+      syncCursor: null,
+      deviceFingerprint: null,
+    });
+    await dstAdapter.getInternals().aiMemory.recordIdempotencyKey({
+      key: 'keep-idem-1',
+      runId: 'run-old',
+      toolCallId: 'tc-1',
+      nowIso: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+    });
+
+    // 1. 包含 ai-v2-snapshot.json 与二进制附件 notes/images/cover.png 的备份包
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe]);
+    const zipMap = readZipBytes(baseExport.bytes);
+    const manifestObj = JSON.parse(decoder.decode(zipMap.get('manifest.json')!)) as {
+      entries: Record<string, { bytes: number; sha256: string }>;
+    };
+    manifestObj.entries['notes/images/cover.png'] = {
+      bytes: pngBytes.length,
+      sha256: sha256Hex(pngBytes),
+    };
+    const withAttachmentEntries = Array.from(zipMap.entries())
+      .filter(([name]) => name !== 'manifest.json')
+      .map(([name, data]) => ({ name, data }));
+    withAttachmentEntries.push({ name: 'notes/images/cover.png', data: pngBytes });
+    withAttachmentEntries.push({
+      name: 'manifest.json',
+      data: encoder.encode(JSON.stringify(manifestObj, null, 2)),
+    });
+
+    const restored1 = await importBackupZipBytes(
+      dstAdapter.getInternals(),
+      writeZipBytes(withAttachmentEntries),
+    );
+    expect(restored1.restoredCounts.notes).toBeGreaterThan(0);
+    expect(await dstAdapter.notes.readNote('images/cover.png')).toBeNull();
+    const afterAi1 = await dstAdapter.getInternals().aiMemory.exportAiV2Snapshot();
+    expect(afterAi1.memories.some((m) => m.id === 'stale-memory-before-restore')).toBe(false);
+    expect(afterAi1.pendingRuns.find((r) => r.runId === 'run-awaiting-1')?.status).toBe('expired');
+    expect((await dstAdapter.getInternals().aiMemory.listSyncPeers()).map((p) => p.deviceId)).toEqual([
+      'keep-peer-1',
+    ]);
+    const idemRows = await dstAdapter
+      .getInternals()
+      .driver.getAllAsync<{ idempotency_key: string }>('SELECT idempotency_key FROM "agent_committed_idempotency"');
+    expect(idemRows.map((r) => r.idempotency_key)).toEqual(['keep-idem-1']);
+
+    // 2. 不含 ai-v2-snapshot.json 的旧备份包仍须清空 6 张 AI v2 表并保留 sync_peers / 幂等表
+    const noAiManifest = JSON.parse(decoder.decode(zipMap.get('manifest.json')!)) as {
+      entries: Record<string, { bytes: number; sha256: string }>;
+    };
+    delete noAiManifest.entries['ai-v2-snapshot.json'];
+    const noAiEntries = Array.from(zipMap.entries())
+      .filter(([name]) => name !== 'manifest.json' && name !== 'ai-v2-snapshot.json')
+      .map(([name, data]) => ({ name, data }));
+    noAiEntries.push({
+      name: 'manifest.json',
+      data: encoder.encode(JSON.stringify(noAiManifest, null, 2)),
+    });
+
+    await importBackupZipBytes(dstAdapter.getInternals(), writeZipBytes(noAiEntries));
+    const afterAi2 = await dstAdapter.getInternals().aiMemory.exportAiV2Snapshot();
+    expect(afterAi2.profileFields).toEqual([]);
+    expect(afterAi2.profileProposals).toEqual([]);
+    expect(afterAi2.memories).toEqual([]);
+    expect(afterAi2.pendingRuns).toEqual([]);
+    expect(afterAi2.auditLogs).toEqual([]);
+    expect((await dstAdapter.getInternals().aiMemory.listSyncPeers()).map((p) => p.deviceId)).toEqual([
+      'keep-peer-1',
+    ]);
+    const idemRows2 = await dstAdapter
+      .getInternals()
+      .driver.getAllAsync<{ idempotency_key: string }>('SELECT idempotency_key FROM "agent_committed_idempotency"');
+    expect(idemRows2.map((r) => r.idempotency_key)).toEqual(['keep-idem-1']);
+  });
+
+  it('R2-Y08: 原生文件系统写入失败必须返回 ok: false，Web 空 URI 才回退内存备份', async () => {
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+    await adapter.db.getSnapshot();
+
+    // 模拟真实原生环境磁盘已满，并验证传入 File 构造函数的必须是原始 Directory 实例且含有效 uri
+    vi.resetModules();
+    const createdDirs: FakeDirectory[] = [];
+    let receivedDirArg: unknown = null;
+    class FakeDirectory {
+      uri: string;
+      constructor(base: { uri?: string }, name: string) {
+        this.uri = `${base.uri}/${name}`;
+        createdDirs.push(this);
+      }
+      create() {}
+    }
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: { uri: 'file:///var/mobile/Documents' } },
+      Directory: FakeDirectory,
+      File: class {
+        uri = 'file:///var/mobile/Documents/qingzhu-backups/test.zip';
+        constructor(dirOrUri: unknown) {
+          receivedDirArg = dirOrUri;
+        }
+        create() {}
+        async write() {
+          throw new Error('ENOSPC: no space left on device');
+        }
+      },
+    }));
+    try {
+      const mod = await import('../zipBackupService');
+      const svc = mod.createMobileZipBackupService({
+        internals: adapter.getInternals(),
+        now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+      });
+      const res = await svc.exportBackupZip();
+      expect(createdDirs).toHaveLength(1);
+      expect(receivedDirArg).toBe(createdDirs[0]);
+      expect(receivedDirArg).toBeInstanceOf(FakeDirectory);
+      expect((receivedDirArg as FakeDirectory).uri).toBe(
+        'file:///var/mobile/Documents/qingzhu-backups',
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain('ENOSPC');
+    } finally {
+      vi.doUnmock('expo-file-system');
+      vi.resetModules();
+    }
+
+    // 模拟 Web 空 URI 桩：允许安全回退内存
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: { uri: '' } },
+      Directory: class {
+        create() {}
+      },
+      File: class {
+        uri = '';
+        create() {}
+        async write() {
+          throw new Error('should not be called');
+        }
+      },
+    }));
+    try {
+      const mod = await import('../zipBackupService');
+      const svc = mod.createMobileZipBackupService({
+        internals: adapter.getInternals(),
+        now: () => `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+      });
+      const res = await svc.exportBackupZip();
+      expect(res.ok).toBe(true);
+      expect(res.fileUri).toContain('file:///qingzhu-backups/');
+    } finally {
+      vi.doUnmock('expo-file-system');
+      vi.resetModules();
+    }
   });
 });

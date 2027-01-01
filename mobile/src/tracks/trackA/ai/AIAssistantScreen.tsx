@@ -160,6 +160,20 @@ function formatToolLabel(toolName: string): string {
   return TOOL_LABELS[toolName] ?? '助手操作';
 }
 
+function buildNewSession(nextIndex: number, activeDate: string): AIChatSession {
+  const nowIso = new Date().toISOString();
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return {
+    id: `session-${Date.now()}-${suffix}`,
+    title: `对话 ${nextIndex}`,
+    source: 'ai-assistant',
+    activeDate,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    archivedAt: null,
+  };
+}
+
 function mergeUniqueMessages(
   existing: readonly AIChatMessage[],
   incoming: readonly AIChatMessage[],
@@ -204,11 +218,14 @@ export const AIAssistantScreen: React.FC = () => {
 
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const activeSessionIdRef = useRef('demo-session-1');
+  const undoingTokensRef = useRef<Set<string>>(new Set());
 
   const [activeSessionId, setActiveSessionId] = useState('demo-session-1');
   const [selectedMode, setSelectedMode] = useState<QuickModeId>('record_breakdown');
   const [composerText, setComposerText] = useState('');
   const [running, setRunning] = useState(false);
+  const [runningSessionId, setRunningSessionId] = useState<string | null>(null);
   const [submittingRunId, setSubmittingRunId] = useState<string | null>(null);
   const [streamText, setStreamText] = useState('');
   const [statusNotice, setStatusNotice] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
@@ -219,8 +236,9 @@ export const AIAssistantScreen: React.FC = () => {
   const [runMetaByMsgId, setRunMetaByMsgId] = useState<Record<string, RunMetaRecord>>({});
   const [expandedTraceIds, setExpandedTraceIds] = useState<Record<string, boolean>>({});
   const [undoStates, setUndoStates] = useState<Record<string, UndoStateRecord>>({});
+  const [undoingTokens, setUndoingTokens] = useState<Record<string, boolean>>({});
   const [localFallbackMessages, setLocalFallbackMessages] = useState<AIChatMessage[]>([]);
-  const [crisisReply, setCrisisReply] = useState<string | null>(null);
+  const [crisisReply, setCrisisReply] = useState<{ sessionId: string; text: string } | null>(null);
 
   const [energyBudget, setEnergyBudget] = useState<MobileEnergyBudget | null>(null);
   const [correlationReport, setCorrelationReport] = useState<MobileCorrelationReport | null>(null);
@@ -233,6 +251,10 @@ export const AIAssistantScreen: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
   const sessions = useMemo(
     () => (data?.aiChatSessions ?? []).filter((session) => !session.archivedAt),
     [data?.aiChatSessions],
@@ -240,6 +262,7 @@ export const AIAssistantScreen: React.FC = () => {
 
   useEffect(() => {
     if (sessions.length > 0 && !sessions.some((s) => s.id === activeSessionId)) {
+      activeSessionIdRef.current = sessions[0].id;
       setActiveSessionId(sessions[0].id);
     }
   }, [activeSessionId, sessions]);
@@ -269,11 +292,21 @@ export const AIAssistantScreen: React.FC = () => {
 
   useEffect(() => {
     void loadAuxState(activeSessionId);
-    const unsubDb = adapter.db.subscribe(() => {
-      void loadAuxState(activeSessionId);
+    const unsubDb = adapter.db.subscribe((event) => {
+      if (event.collection === 'all') {
+        setLocalFallbackMessages([]);
+        setCrisisReply(null);
+        setUndoStates({});
+        setPendingRuns([]);
+        setRunMetaByMsgId({});
+        setExpandedTraceIds({});
+        undoingTokensRef.current.clear();
+        setUndoingTokens({});
+      }
+      void loadAuxState(activeSessionIdRef.current);
     });
     const unsubSecret = subscribeSecretChange(() => {
-      void loadAuxState(activeSessionId);
+      void loadAuxState(activeSessionIdRef.current);
     });
     const unsubDemo = subscribeDemoModeOverride(() => {
       setDemoOverride(getDemoModeOverride());
@@ -304,9 +337,9 @@ export const AIAssistantScreen: React.FC = () => {
     ) => {
       if (isMountedRef.current) {
         if (result.emotionLevel === 'crisis') {
-          setCrisisReply(result.replyText);
+          setCrisisReply({ sessionId: result.sessionId, text: result.replyText });
         } else {
-          setCrisisReply(null);
+          setCrisisReply((prev) => (prev?.sessionId === result.sessionId ? null : prev));
         }
       }
 
@@ -355,7 +388,9 @@ export const AIAssistantScreen: React.FC = () => {
     }
 
     const incognito = false;
+    const targetSessionId = activeSessionId;
     setRunning(true);
+    setRunningSessionId(targetSessionId);
     setStreamText('');
     setStatusNotice(null);
 
@@ -366,26 +401,40 @@ export const AIAssistantScreen: React.FC = () => {
       }
       const useDemoMode = forceDemo || !latestSecret.hasKey || getDemoModeOverride();
 
-      const userMsg: AIChatMessage = {
-        id: `msg-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        sessionId: activeSessionId,
-        role: 'user',
-        text: trimmed,
-        blocks: [{ kind: 'text', text: trimmed }],
-        status: 'complete',
-        createdAt: new Date().toISOString(),
-        clearedAt: null,
-      };
-      if (!incognito) {
-        await adapter.db.upsertEntity('aiChatMessages', userMsg);
-      }
-      if (isMountedRef.current) {
-        setLocalFallbackMessages((prev) => mergeUniqueMessages(prev, [userMsg]));
+      if (adapter.mode !== 'mock') {
+        if (!incognito && !sessions.some((s) => s.id === targetSessionId)) {
+          const nowIso = new Date().toISOString();
+          await adapter.db.upsertEntity('aiChatSessions', {
+            id: targetSessionId,
+            title: '今日对话',
+            source: 'ai-assistant',
+            activeDate: adapter.anchorDate,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            archivedAt: null,
+          });
+        }
+        const userMsg: AIChatMessage = {
+          id: `msg-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          sessionId: targetSessionId,
+          role: 'user',
+          text: trimmed,
+          blocks: [{ kind: 'text', text: trimmed }],
+          status: 'complete',
+          createdAt: new Date().toISOString(),
+          clearedAt: null,
+        };
+        if (!incognito) {
+          await adapter.db.upsertEntity('aiChatMessages', userMsg);
+        }
+        if (isMountedRef.current) {
+          setLocalFallbackMessages((prev) => mergeUniqueMessages(prev, [userMsg]));
+        }
       }
 
       const result = await adapter.ai.runTurn(
         {
-          sessionId: activeSessionId,
+          sessionId: targetSessionId,
           input: trimmed,
           activeDate: adapter.anchorDate,
           explicitSkill: selectedMode,
@@ -393,7 +442,7 @@ export const AIAssistantScreen: React.FC = () => {
           incognito,
         },
         (event) => {
-          if (!isMountedRef.current) {
+          if (!isMountedRef.current || activeSessionIdRef.current !== targetSessionId) {
             return;
           }
           if (event.kind === 'text-delta') {
@@ -409,7 +458,7 @@ export const AIAssistantScreen: React.FC = () => {
       if (isMountedRef.current && result.ok) {
         setComposerText('');
       }
-      await Promise.all([refresh(), loadAuxState(activeSessionId)]);
+      await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
       if (isMountedRef.current) {
         setStatusNotice({ tone: 'warn', text: '助手回复失败，请检查网络或密钥设置后重试' });
@@ -417,6 +466,7 @@ export const AIAssistantScreen: React.FC = () => {
     } finally {
       if (isMountedRef.current) {
         setRunning(false);
+        setRunningSessionId(null);
         setStreamText('');
       }
     }
@@ -455,17 +505,22 @@ export const AIAssistantScreen: React.FC = () => {
     approvedToolCallIds: string[];
     modifiedArgsByToolCallId: Record<string, Record<string, unknown>>;
   }) => {
+    if (submittingRunId !== null) {
+      return;
+    }
     setSubmittingRunId(input.runId);
     setStatusNotice(null);
     try {
       const result = await adapter.ai.resumePending(input);
-      await recordRunResult(result, { isResumed: true });
+      if (result.ok && Boolean(result.sessionId)) {
+        await recordRunResult(result, { isResumed: true });
+      }
       if (isMountedRef.current && !result.ok) {
         setStatusNotice({ tone: 'warn', text: result.replyText });
       } else if (isMountedRef.current && result.committedMutations) {
         setStatusNotice({ tone: 'info', text: '已执行确认写入' });
       }
-      await Promise.all([refresh(), loadAuxState(activeSessionId)]);
+      await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
       if (isMountedRef.current) {
         setStatusNotice({ tone: 'warn', text: '执行确认操作失败，请稍后重试' });
@@ -478,13 +533,16 @@ export const AIAssistantScreen: React.FC = () => {
   };
 
   const handleRejectPending = async (runId: string, reason?: string) => {
+    if (submittingRunId !== null) {
+      return;
+    }
     setSubmittingRunId(runId);
     try {
       const res = await adapter.ai.rejectPending(runId, reason);
       if (isMountedRef.current) {
         setStatusNotice({ tone: res.ok ? 'info' : 'warn', text: res.message });
       }
-      await Promise.all([refresh(), loadAuxState(activeSessionId)]);
+      await Promise.all([refresh(), loadAuxState(activeSessionIdRef.current)]);
     } catch {
       if (isMountedRef.current) {
         setStatusNotice({ tone: 'warn', text: '取消待确认操作失败，请稍后重试' });
@@ -497,24 +555,36 @@ export const AIAssistantScreen: React.FC = () => {
   };
 
   const handleUndo = async (undoToken: string, force = false) => {
+    if (!undoToken || undoingTokensRef.current.has(undoToken) || undoStates[undoToken]?.done) {
+      return;
+    }
+    undoingTokensRef.current.add(undoToken);
+    setUndoingTokens((prev) => ({ ...prev, [undoToken]: true }));
     try {
       const res = await adapter.ai.undoAction(undoToken, force);
       if (!isMountedRef.current) {
         return;
       }
       if (res.conflict) {
-        setUndoStates((prev) => ({
-          ...prev,
-          [undoToken]: {
-            done: false,
-            conflictMessage: res.conflictMessage ?? '检测到记录已被手动修改，确认后将强制撤回',
-          },
-        }));
+        setUndoStates((prev) => {
+          if (prev[undoToken]?.done) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [undoToken]: {
+              done: false,
+              conflictMessage: res.conflictMessage ?? '检测到记录已被手动修改，确认后将强制撤回',
+            },
+          };
+        });
         return;
       }
       setUndoStates((prev) => ({
         ...prev,
-        [undoToken]: { done: res.ok },
+        [undoToken]: {
+          done: prev[undoToken]?.done ? true : res.ok,
+        },
       }));
       setStatusNotice({
         tone: res.ok ? 'info' : 'warn',
@@ -525,30 +595,38 @@ export const AIAssistantScreen: React.FC = () => {
       if (isMountedRef.current) {
         setStatusNotice({ tone: 'warn', text: '撤回操作失败，请稍后重试' });
       }
+    } finally {
+      undoingTokensRef.current.delete(undoToken);
+      if (isMountedRef.current) {
+        setUndoingTokens((prev) => {
+          if (!prev[undoToken]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[undoToken];
+          return next;
+        });
+      }
     }
+  };
+
+  const switchSession = (nextSessionId: string) => {
+    activeSessionIdRef.current = nextSessionId;
+    setActiveSessionId(nextSessionId);
+    setCrisisReply(null);
+    setStatusNotice(null);
+    setSessionModalVisible(false);
   };
 
   const handleCreateSession = async () => {
     try {
-      const nextIndex = sessions.length + 1;
-      const nowIso = new Date().toISOString();
-      const suffix = Math.random().toString(36).slice(2, 8);
-      const newSession: AIChatSession = {
-        id: `session-${Date.now()}-${suffix}`,
-        title: `对话 ${nextIndex}`,
-        source: 'ai-assistant',
-        activeDate: adapter.anchorDate,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        archivedAt: null,
-      };
+      const newSession = buildNewSession(sessions.length + 1, adapter.anchorDate);
       await adapter.db.upsertEntity('aiChatSessions', newSession);
+      await refresh();
       if (!isMountedRef.current) {
         return;
       }
-      setActiveSessionId(newSession.id);
-      setSessionModalVisible(false);
-      await refresh();
+      switchSession(newSession.id);
     } catch {
       if (isMountedRef.current) {
         setStatusNotice({ tone: 'warn', text: '新建会话失败，请稍后重试' });
@@ -586,6 +664,7 @@ export const AIAssistantScreen: React.FC = () => {
               label="会话"
               icon="history"
               variant="outline"
+              disabled={running || submittingRunId !== null}
               onPress={() => setSessionModalVisible(true)}
               testID="ai-session-switcher-btn"
             />
@@ -659,7 +738,7 @@ export const AIAssistantScreen: React.FC = () => {
             })}
           </View>
 
-          {crisisReply ? (
+          {crisisReply && crisisReply.sessionId === activeSessionId ? (
             <PaperCard
               testID="ai-crisis-card"
               style={{
@@ -672,7 +751,7 @@ export const AIAssistantScreen: React.FC = () => {
                 <PaperIcon name="warning" size={18} color={tokens.dangerStrong} />
                 <Text style={[styles.cardTitle, { color: tokens.dangerStrong }]}>支持热线</Text>
               </View>
-              <Text style={[styles.bodyText, { color: tokens.text }]}>{crisisReply}</Text>
+              <Text style={[styles.bodyText, { color: tokens.text }]}>{crisisReply.text}</Text>
               <Text style={[styles.helplineText, { color: tokens.dangerStrong }]}>
                 心理援助热线：12356 · 24 小时希望热线：400-161-9995
               </Text>
@@ -840,12 +919,12 @@ export const AIAssistantScreen: React.FC = () => {
                             { borderTopWidth: 1, borderTopColor: tokens.line },
                           ]}
                         >
-                          {(meta?.reasoningSteps ?? []).map((step) => (
+                          {(meta?.reasoningSteps ?? []).map((step, idx) => (
                             <Text
-                              key={`rs-${step.step}`}
+                              key={`rs-${step.step}-${idx}`}
                               style={[styles.metaLine, { color: tokens.textSecondary }]}
                             >
-                              思考 {step.step}：{step.text}
+                              思考 {idx + 1}：{step.text}
                             </Text>
                           ))}
                           {(meta?.toolTrace ?? []).map((trace) => (
@@ -853,7 +932,7 @@ export const AIAssistantScreen: React.FC = () => {
                               key={trace.toolCallId}
                               style={[styles.metaLine, { color: tokens.textSecondary }]}
                             >
-                              {formatToolLabel(trace.toolName)} · {trace.resultSummary ?? trace.argumentSummary}
+                              {formatToolLabel(trace.toolName)} · {trace.resultSummary ?? trace.errorMessage ?? '已完成'}
                             </Text>
                           ))}
                         </View>
@@ -881,17 +960,19 @@ export const AIAssistantScreen: React.FC = () => {
                         </Text>
                         {undoState?.conflictMessage ? (
                           <PaperButton
-                            label="强制撤回"
+                            label={undoingTokens[token] ? '撤回中' : '强制撤回'}
                             icon="warning"
                             variant="danger"
+                            disabled={Boolean(undoingTokens[token])}
                             onPress={() => void handleUndo(token, true)}
                             testID={`ai-undo-force-${token}`}
                           />
                         ) : undoState?.done ? null : (
                           <PaperButton
-                            label="撤回"
+                            label={undoingTokens[token] ? '撤回中' : '撤回'}
                             icon="undo"
                             variant="outline"
+                            disabled={Boolean(undoingTokens[token])}
                             onPress={() => void handleUndo(token, false)}
                             testID={`ai-undo-btn-${token}`}
                           />
@@ -908,14 +989,14 @@ export const AIAssistantScreen: React.FC = () => {
             <ApprovalFieldEditor
               key={pendingRun.runId}
               pendingRun={pendingRun}
-              submitting={submittingRunId === pendingRun.runId}
+              submitting={submittingRunId !== null}
               isPrimaryFocus={index === 0}
               onApprove={handleApprovePending}
               onReject={handleRejectPending}
             />
           ))}
 
-          {running ? (
+          {running && runningSessionId === activeSessionId ? (
             <PaperCard subtle testID="ai-streaming-card" style={styles.streamCard}>
               <View style={styles.inlineHeader}>
                 <ActivityIndicator size="small" color={tokens.accentStrong} />
@@ -997,10 +1078,7 @@ export const AIAssistantScreen: React.FC = () => {
                       testID={`ai-session-item-${session.id}`}
                       accessibilityRole="button"
                       accessibilityLabel={session.title}
-                      onPress={() => {
-                        setActiveSessionId(session.id);
-                        setSessionModalVisible(false);
-                      }}
+                      onPress={() => switchSession(session.id)}
                       style={({ pressed }) => [
                         styles.sessionRow,
                         {

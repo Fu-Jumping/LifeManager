@@ -19,7 +19,12 @@ import {
   type CollectionRepository,
 } from './collectionRepository';
 import { createNotesFilesystem, type MobileNotesFilesystem } from './notesFilesystem';
-import { ensureSchema, readMetaValue, writeMetaValue } from './schema';
+import {
+  ALL_TABLE_NAMES,
+  ensureSchema,
+  readMetaValue,
+  writeMetaValue,
+} from './schema';
 import { createMobileSecretStore, type MobileSecretStore } from './secretStore';
 import { createExpoSqliteDriver, type MobileSqlDriver } from './sqliteDriver';
 
@@ -211,7 +216,8 @@ const seedInitialAiV2Data = async (
 };
 
 interface MediaLibraryAssetLike {
-  getUri: () => Promise<string>;
+  id?: string;
+  getUri?: () => Promise<string>;
 }
 
 interface MediaLibraryModuleLike {
@@ -229,15 +235,9 @@ interface SharingModuleLike {
   shareAsync?: (uri: string, options?: { dialogTitle?: string }) => Promise<void>;
 }
 
-const EXISTING_DATA_CHECK_TABLES = [
-  'tasks',
-  'habits',
-  'journals',
-  'focusLogs',
-  'user_profile_fields',
-  'memory_items',
-  'sync_peers',
-] as const;
+const EXISTING_DATA_CHECK_TABLES = ALL_TABLE_NAMES.filter(
+  (name) => name !== 'meta',
+);
 
 const savePosterWithNativeFallback = async (
   uri: string,
@@ -274,7 +274,20 @@ const savePosterWithNativeFallback = async (
       };
     }
     const asset = await mediaLib.Asset.create(uri);
-    const assetUri = await asset.getUri();
+    let assetUri = '';
+    if (typeof asset?.getUri === 'function') {
+      try {
+        const resolvedUri = await asset.getUri();
+        if (typeof resolvedUri === 'string' && resolvedUri.trim().length > 0) {
+          assetUri = resolvedUri.trim();
+        }
+      } catch {
+        // iOS addOnly 权限或 Android 分区存储限制下，Asset.create 已落盘但回读 URI 可能抛错，回退至 asset.id 或占位 URI。
+      }
+    }
+    if (!assetUri && typeof asset?.id === 'string' && asset.id.trim().length > 0) {
+      assetUri = asset.id.trim();
+    }
     return {
       ok: true,
       assetUri: assetUri || `photos://qingzhu/${fileName}`,
@@ -402,12 +415,25 @@ export function createSqlitePlatformAdapter(
     }
   };
 
+  const isSeedSentinelInProgress = (raw: string): boolean => {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        (parsed as { state?: unknown }).state === 'in_progress'
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const hasExistingUserData = async (): Promise<boolean> => {
     for (const table of EXISTING_DATA_CHECK_TABLES) {
-      const row = await driver.getFirstAsync<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM "${table}"`,
+      const row = await driver.getFirstAsync<{ found: number }>(
+        `SELECT 1 AS found FROM "${table}" LIMIT 1`,
       );
-      if (row && Number(row.count) > 0) {
+      if (row) {
         return true;
       }
     }
@@ -423,6 +449,11 @@ export function createSqlitePlatformAdapter(
   };
 
   const seedDemoIntoStorage = async (): Promise<void> => {
+    await writeMetaValue(
+      driver,
+      SEED_SENTINEL_META_KEY,
+      JSON.stringify({ state: 'in_progress', startedAt: now() }),
+    );
     await clearPeerSyncTokens();
     await collections.replaceAllFromSnapshot(createDemoSeedDBData(anchorDate));
     const notesSeed = createDemoNotesSeed();
@@ -433,7 +464,7 @@ export function createSqlitePlatformAdapter(
     await writeMetaValue(
       driver,
       SEED_SENTINEL_META_KEY,
-      JSON.stringify({ appliedAt: now(), anchorDate }),
+      JSON.stringify({ state: 'completed', appliedAt: now(), anchorDate }),
     );
   };
 
@@ -445,10 +476,10 @@ export function createSqlitePlatformAdapter(
         return;
       }
       const sentinel = await readMetaValue(driver, SEED_SENTINEL_META_KEY);
-      if (sentinel) {
+      if (sentinel !== null && !isSeedSentinelInProgress(sentinel)) {
         return;
       }
-      if (await hasExistingUserData()) {
+      if (sentinel === null && (await hasExistingUserData())) {
         await writeMetaValue(
           driver,
           SEED_SENTINEL_META_KEY,

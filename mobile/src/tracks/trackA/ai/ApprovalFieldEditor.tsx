@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   extractEditableFields,
@@ -124,6 +124,23 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const actionsSignature = useMemo(
+    () => JSON.stringify(pendingRun.pendingActions),
+    [pendingRun.pendingActions],
+  );
+  const resetKey = `${pendingRun.runId}|${pendingRun.updatedAt}|${actionsSignature}`;
+  const lastResetKeyRef = useRef(resetKey);
+
+  useEffect(() => {
+    if (lastResetKeyRef.current === resetKey) {
+      return;
+    }
+    lastResetKeyRef.current = resetKey;
+    setSelectedMap(buildInitialSelection(pendingRun.pendingActions));
+    setFieldState(buildInitialFieldState(pendingRun.pendingActions));
+    setErrors({});
+  }, [resetKey, pendingRun.pendingActions]);
+
   const actionSpecs = useMemo(() => {
     const map: Record<string, EditableFieldSpec[]> = {};
     for (const action of pendingRun.pendingActions) {
@@ -208,7 +225,7 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
 
       for (const spec of specs) {
         const rawValue = current.values[spec.field] ?? spec.initialValue;
-        const isNull = Boolean(current.nulls[spec.field]);
+        const isNull = current.nulls[spec.field] ?? spec.initialIsNull;
         const err = validateField(spec, rawValue, isNull);
         if (err) {
           nextErrors[`${action.toolCallId}:${spec.field}`] = err;
@@ -241,6 +258,7 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
       return;
     }
 
+    setErrors({});
     await onApprove({
       runId: pendingRun.runId,
       approvedToolCallIds,
@@ -339,9 +357,9 @@ export const ApprovalFieldEditor: React.FC<ApprovalFieldEditorProps> = ({
                       numeric={spec.control === 'number'}
                       editable={!spec.readOnly && !submitting}
                       allowNull={spec.allowNull}
-                      isNull={Boolean(current.nulls[spec.field])}
+                      isNull={current.nulls[spec.field] ?? spec.initialIsNull}
                       onToggleNull={() => toggleFieldNull(action.toolCallId, spec.field)}
-                      note={spec.readOnly ? '该日期键已锁定，不可修改' : undefined}
+                      note={spec.readOnly ? '该日期已锁定，不可修改' : undefined}
                       errorText={errors[errorKey]}
                       onChangeText={(next) => updateFieldValue(action.toolCallId, spec.field, next)}
                       testID={`approval-field-${action.toolCallId}-${spec.field}`}

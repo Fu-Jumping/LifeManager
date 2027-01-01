@@ -778,7 +778,11 @@ export const createSignatureTools = (): MobileRegisteredTool[] => [
     },
     execute: async (args, ctx) => {
       const snapshot = await ctx.internals.collections.getSnapshot();
-      const startDate = isValidIsoDate(args.startDate) ? args.startDate : ctx.logicalToday;
+      const startDate = isValidIsoDate(args.startDate)
+        ? args.startDate
+        : args.startDate === undefined && isValidIsoDate(args.endDate) && args.endDate < ctx.logicalToday
+          ? args.endDate
+          : ctx.logicalToday;
       const rawEnd = isValidIsoDate(args.endDate) ? args.endDate : addCalendarDays(startDate, 6);
       const maxEnd = addCalendarDays(startDate, MAX_BUDGET_RANGE_DAYS - 1);
       const endDate = rawEnd > maxEnd ? maxEnd : rawEnd;

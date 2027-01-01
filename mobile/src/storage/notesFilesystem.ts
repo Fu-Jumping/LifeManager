@@ -97,7 +97,7 @@ function utf8ByteLength(text: string): number {
 }
 
 function isInternalMetaPath(posixPath: string): boolean {
-  return posixPath === '.lifemanager' || posixPath.startsWith('.lifemanager/');
+  return posixPath.split('/').some((seg) => seg.toLowerCase() === '.lifemanager');
 }
 
 function extractNoteTitle(posixPath: string): string {
@@ -220,15 +220,23 @@ async function createExpoNotesBackend(): Promise<NotesFileBackend | null> {
   } catch {
     return null;
   }
+  const docDir = fs.Paths?.document;
   if (
-    !fs.Paths?.document ||
+    !docDir ||
+    typeof docDir.uri !== 'string' ||
+    docDir.uri.trim().length === 0 ||
+    typeof docDir.create !== 'function' ||
+    typeof docDir.list !== 'function' ||
     typeof fs.Directory !== 'function' ||
     typeof fs.File !== 'function'
   ) {
     return null;
   }
 
-  const rootDir = new fs.Directory(fs.Paths.document, NOTES_SANDBOX_DIR_NAME);
+  const rootDir = new fs.Directory(docDir, NOTES_SANDBOX_DIR_NAME);
+  if (typeof rootDir.create !== 'function' || typeof rootDir.list !== 'function') {
+    return null;
+  }
   rootDir.create({ intermediates: true, idempotent: true });
   if (!rootDir.exists) {
     throw new Error(`初始化原生笔记目录失败：${rootDir.uri}`);
@@ -259,11 +267,11 @@ async function createExpoNotesBackend(): Promise<NotesFileBackend | null> {
     }
     const results: NotesBackendFileRecord[] = [];
     for (const entry of dir.list()) {
-      const rawName =
+      // Expo SDK 58 的 entry.name 已解码，仅在缺失/空白时从 URI 回退段单次解码，防止误伤字面 `%20` 等文件名。
+      const decodedName =
         typeof entry.name === 'string' && entry.name.trim().length > 0
           ? entry.name
-          : stripTrailingSlash(entry.uri).split('/').pop() ?? '';
-      const decodedName = safeDecodeSegment(rawName);
+          : safeDecodeSegment(stripTrailingSlash(entry.uri).split('/').pop() ?? '');
       if (!decodedName) {
         continue;
       }

@@ -4,6 +4,7 @@ import type {
   MobileSyncPeerInfo,
   MobileSyncStatus,
 } from '@/contracts/MobilePlatformAdapter';
+import { DEFAULT_SETTINGS } from '@/shared/desktopCore';
 import type { AiV2SyncSnapshot } from '@/storage/aiMemoryRepository';
 import type { ArrayCollectionItem } from '@/storage/collectionRepository';
 import { sha256Hex } from '@/storage/cryptoHash';
@@ -21,6 +22,8 @@ import {
   type LanSyncAiV2Payload,
   type LanSyncDatasetPayload,
   type LanSyncNoteFile,
+  type LanSyncNoteMeta,
+  type LanSyncSettingsPayload,
   type MobileLanSyncDeltaRequest,
   type MobileLanSyncDeltaResponse,
   type MobileLanSyncNotesRequest,
@@ -30,15 +33,19 @@ import {
   type SyncedArrayCollectionKey,
 } from './lanSyncProtocol';
 import {
+  diffSafeUserSettings,
   extractSafeUserSettings,
   mergeDatasetPayloads,
   mergeNoteMetaRecords,
+  mergeSettingsThreeWay,
 } from './mergeEngine';
 
 const PAIR_TIMEOUT_MS = 15_000;
 const SYNC_TIMEOUT_MS = 30_000;
 const MOBILE_DEVICE_ID_META_KEY = 'mobile_sync_device_id';
 const NOTES_MANIFEST_META_PREFIX = 'mobile_sync_notes_manifest_';
+const SETTINGS_BASELINE_META_PREFIX = 'mobile_sync_settings_baseline_';
+const NOTE_META_BASELINE_META_PREFIX = 'mobile_sync_notes_meta_baseline_';
 
 export interface CreateMobileLanSyncClientDeps {
   internals: SqlitePlatformAdapterInternals;
@@ -75,10 +82,22 @@ const toAiV2Snapshot = (payload: Partial<LanSyncAiV2Payload>, exportedAt: string
     list.push(p);
     provByMemory.set(p.memoryId, list);
   }
-  const memories = (payload.memoryItems ?? []).map((m) => ({
-    ...m,
-    provenance: m.provenance && m.provenance.length > 0 ? m.provenance : (provByMemory.get(m.id) ?? []),
-  }));
+  const memories = (payload.memoryItems ?? []).map((m) => {
+    const combined = [...(m.provenance ?? []), ...(provByMemory.get(m.id) ?? [])];
+    const seen = new Set<string>();
+    const deduped: AiV2SyncSnapshot['memories'][number]['provenance'] = [];
+    for (const p of combined) {
+      const key = `${p.sourceType}|${p.sourceId}|${p.sourceDate}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(p);
+    }
+    return {
+      ...m,
+      deletedAt: m.deletedAt ?? null,
+      provenance: deduped,
+    };
+  });
   return {
     exportedAt,
     profileFields: payload.userProfileFields ?? [],
@@ -121,6 +140,65 @@ const generateInstallDeviceId = (): string => {
 
 const notesManifestMetaKey = (peerDeviceId: string): string =>
   `${NOTES_MANIFEST_META_PREFIX}${sha256Hex(peerDeviceId).slice(0, 24)}`;
+
+const settingsBaselineMetaKey = (peerDeviceId: string): string =>
+  `${SETTINGS_BASELINE_META_PREFIX}${sha256Hex(peerDeviceId).slice(0, 24)}`;
+
+const noteMetaBaselineMetaKey = (peerDeviceId: string): string =>
+  `${NOTE_META_BASELINE_META_PREFIX}${sha256Hex(peerDeviceId).slice(0, 24)}`;
+
+const normalizeNoteMetaMap = (raw: unknown): Record<string, LanSyncNoteMeta> => {
+  if (!isPlainRecord(raw)) return {};
+  const out: Record<string, LanSyncNoteMeta> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isPlainRecord(v)) continue;
+    const tags = Array.isArray(v.tags)
+      ? Array.from(new Set(v.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    out[k] = {
+      tags,
+      ...(typeof v.starred === 'boolean' ? { starred: v.starred } : {}),
+    };
+  }
+  return out;
+};
+
+const diffNoteMetaForPush = (
+  localMeta: Record<string, LanSyncNoteMeta>,
+  baselineMeta: Record<string, LanSyncNoteMeta>,
+): Record<string, LanSyncNoteMeta> => {
+  const out: Record<string, LanSyncNoteMeta> = {};
+  for (const [path, localEntry] of Object.entries(localMeta)) {
+    const localTags = Array.isArray(localEntry.tags)
+      ? Array.from(new Set(localEntry.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    const baseEntry = Object.prototype.hasOwnProperty.call(baselineMeta, path)
+      ? baselineMeta[path]
+      : undefined;
+    if (!baseEntry) {
+      out[path] = {
+        tags: localTags,
+        ...(localEntry.starred !== undefined ? { starred: Boolean(localEntry.starred) } : {}),
+      };
+      continue;
+    }
+    const baseTags = Array.isArray(baseEntry.tags)
+      ? Array.from(new Set(baseEntry.tags.filter((tag): tag is string => typeof tag === 'string')))
+      : [];
+    const baseTagSet = new Set(baseTags);
+    const hasNewTags = localTags.some((tag) => !baseTagSet.has(tag));
+    const starredChanged =
+      localEntry.starred !== undefined && Boolean(localEntry.starred) !== baseEntry.starred;
+    if (!hasNewTags && !starredChanged) {
+      continue;
+    }
+    out[path] = {
+      tags: hasNewTags ? localTags : [],
+      ...(starredChanged ? { starred: Boolean(localEntry.starred) } : {}),
+    };
+  }
+  return out;
+};
 
 const fetchWithTimeout = async (
   fetchFn: typeof fetch,
@@ -239,6 +317,71 @@ export function createMobileLanSyncClient(
     }
   };
 
+  const readSettingsBaseline = async (
+    peerDeviceId: string,
+  ): Promise<LanSyncSettingsPayload | null> => {
+    try {
+      const raw = await readMetaValue(internals.driver, settingsBaselineMetaKey(peerDeviceId));
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw);
+      if (!isPlainRecord(parsed)) return null;
+      return extractSafeUserSettings(parsed as LanSyncSettingsPayload) ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeSettingsBaseline = async (
+    peerDeviceId: string,
+    baseline: LanSyncSettingsPayload | undefined,
+  ): Promise<void> => {
+    if (!baseline) return;
+    try {
+      await writeMetaValue(
+        internals.driver,
+        settingsBaselineMetaKey(peerDeviceId),
+        JSON.stringify(baseline),
+      );
+    } catch {
+      // 非关键缓存写入失败不中断同步
+    }
+  };
+
+  const readNoteMetaBaseline = async (
+    peerDeviceId: string,
+  ): Promise<Record<string, LanSyncNoteMeta>> => {
+    try {
+      const raw = await readMetaValue(internals.driver, noteMetaBaselineMetaKey(peerDeviceId));
+      if (!raw) return {};
+      return normalizeNoteMetaMap(JSON.parse(raw) as unknown);
+    } catch {
+      return {};
+    }
+  };
+
+  const writeNoteMetaBaseline = async (
+    peerDeviceId: string,
+    meta: Record<string, LanSyncNoteMeta>,
+  ): Promise<void> => {
+    try {
+      await writeMetaValue(
+        internals.driver,
+        noteMetaBaselineMetaKey(peerDeviceId),
+        JSON.stringify(meta),
+      );
+    } catch {
+      // 非关键缓存写入失败不中断同步
+    }
+  };
+
+  const deleteMetaValue = async (key: string): Promise<void> => {
+    try {
+      await internals.driver.runAsync('DELETE FROM "meta" WHERE key = ?', [key]);
+    } catch {
+      // 非关键缓存清理失败不中断解绑
+    }
+  };
+
   const collectFullLocalDataset = async (): Promise<LanSyncDatasetPayload> => {
     const snapshot = await internals.collections.getSnapshot();
     const snapshotRecord = snapshot as unknown as Record<string, unknown>;
@@ -351,10 +494,17 @@ export function createMobileLanSyncClient(
 
     // 始终加载本地全量快照：避免用远端游标过滤本地变更导致时钟偏移漏传或覆盖未改动本地记录
     const fullLocal = await collectFullLocalDataset();
+    const storedSettingsBaseline = await readSettingsBaseline(peerDeviceId);
+    const effectiveSettingsBaseline =
+      storedSettingsBaseline ?? extractSafeUserSettings(DEFAULT_SETTINGS);
+    const settingsDiff = diffSafeUserSettings(
+      effectiveSettingsBaseline,
+      extractSafeUserSettings(fullLocal.settings),
+    );
     const outboundPayload: LanSyncDatasetPayload = {
       collections: fullLocal.collections,
       journals: fullLocal.journals,
-      settings: extractSafeUserSettings(fullLocal.settings),
+      ...(settingsDiff ? { settings: settingsDiff } : {}),
       aiV2: fullLocal.aiV2,
     };
     const pushedCount = countDatasetEntities(outboundPayload);
@@ -389,6 +539,17 @@ export function createMobileLanSyncClient(
     const defaultGoal =
       (fullLocal.settings?.diet?.dailyWaterGoal as number | undefined) ?? 2000;
     const mergedOutcome = mergeDatasetPayloads(fullLocal, serverChanges, defaultGoal);
+    const mergedSettings = serverChanges.settings
+      ? mergeSettingsThreeWay(
+          effectiveSettingsBaseline,
+          fullLocal.settings,
+          serverChanges.settings,
+        )
+      : fullLocal.settings;
+    const mergedWithThreeWaySettings: LanSyncDatasetPayload = {
+      ...mergedOutcome.merged,
+      settings: mergedSettings,
+    };
     const hasRemoteAiV2 = Boolean(
       serverChanges.aiV2
       && (
@@ -402,20 +563,23 @@ export function createMobileLanSyncClient(
     );
     await applyChangedDatasetLocally(
       fullLocal,
-      mergedOutcome.merged,
+      mergedWithThreeWaySettings,
       mergedOutcome.changedJournalDates,
       hasRemoteAiV2,
       nowIso,
     );
+    await writeSettingsBaseline(peerDeviceId, extractSafeUserSettings(mergedSettings));
 
     const pulledCount =
       typeof deltaJson.pulledCount === 'number'
         ? deltaJson.pulledCount
         : countDatasetEntities(serverChanges);
 
-    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的笔记
+    // 笔记 SHA-256 增量同步：仅上传较上次已同步摘要发生变化的笔记与发生变化的元数据
     const localNotes: LanSyncNoteFile[] = await internals.notesFs.readAllRawFiles();
     const localMeta = await internals.notesFs.readMeta();
+    const noteMetaBaseline = await readNoteMetaBaseline(peerDeviceId);
+    const outboundNoteMeta = diffNoteMetaForPush(localMeta, noteMetaBaseline);
     const prevSyncedManifest = await readSyncedNoteManifest(peerDeviceId);
     const pushFiles = localNotes.filter(
       (note) => prevSyncedManifest[note.path] !== note.sha256.toLowerCase(),
@@ -427,7 +591,7 @@ export function createMobileLanSyncClient(
         updatedAt: f.updatedAt,
       })),
       pushFiles,
-      noteMeta: localMeta,
+      noteMeta: outboundNoteMeta,
     };
     const notesRes = await fetchWithTimeout(
       fetchFn,
@@ -488,6 +652,7 @@ export function createMobileLanSyncClient(
     if (pulledNotes > 0) {
       internals.emitChange('notes');
     }
+    await writeNoteMetaBaseline(peerDeviceId, mergedMeta);
     await writeSyncedNoteManifest(peerDeviceId, nextSyncedManifest);
 
     const notesSynced = typeof notesJson.notesSynced === 'number' ? notesJson.notesSynced : pulledNotes;
@@ -777,7 +942,9 @@ export function createMobileLanSyncClient(
       }
       await internals.secretStore.clearSyncToken(peer.deviceId);
       await internals.aiMemory.removeSyncPeer(peer.deviceId);
-      await writeSyncedNoteManifest(peer.deviceId, {});
+      await deleteMetaValue(notesManifestMetaKey(peer.deviceId));
+      await deleteMetaValue(settingsBaselineMetaKey(peer.deviceId));
+      await deleteMetaValue(noteMetaBaselineMetaKey(peer.deviceId));
       lastResult = undefined;
       return { ok: true, message: `已解除与「${peer.deviceName}」的配对。` };
     },

@@ -15,6 +15,8 @@ import {
 import type { AISecretStatus } from '@/shared/desktopCore';
 import { SCHEMA_VERSION } from '@/storage/schema';
 import { usePaperTheme } from '@/theme';
+import { subscribeSecretChange } from '../secretStatusBus';
+import { formatReadableTimestamp } from './formatTimestamp';
 
 const APP_DISPLAY_NAME = '青竹';
 const APP_VERSION = '1.0.0';
@@ -100,10 +102,16 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
 
   useEffect(() => {
     void loadRuntimeMeta();
-    const unsubscribe = adapter.db.subscribe(() => {
+    const unsubDb = adapter.db.subscribe(() => {
       void loadRuntimeMeta();
     });
-    return unsubscribe;
+    const unsubSecret = subscribeSecretChange(() => {
+      void loadRuntimeMeta();
+    });
+    return () => {
+      unsubDb();
+      unsubSecret();
+    };
   }, [adapter, loadRuntimeMeta]);
 
   const entityCounts = useMemo<EntityCountRow[]>(() => {
@@ -214,7 +222,9 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
             {variant !== 'about' ? (
               <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
                 <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>基准日期</Text>
-                <Text style={[styles.rowValue, { color: tokens.text }]}>{adapter.anchorDate}</Text>
+                <Text style={[styles.rowValue, styles.tabularValue, { color: tokens.text }]}>
+                  {adapter.anchorDate}
+                </Text>
               </View>
             ) : null}
           </View>
@@ -256,15 +266,13 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
               </View>
             </PaperCard>
 
-            <PaperCard style={styles.sectionCard}>
-              <PaperButton
-                label="查看运行诊断"
-                icon="wrench"
-                variant="secondary"
-                onPress={handleOpenDiagnostics}
-                testID="about-open-diagnostics-btn"
-              />
-            </PaperCard>
+            <PaperButton
+              label="查看运行诊断"
+              icon="wrench"
+              variant="secondary"
+              onPress={handleOpenDiagnostics}
+              testID="about-open-diagnostics-btn"
+            />
           </>
         ) : (
           <>
@@ -302,8 +310,11 @@ export const AboutAndDiagnosticsScreen: React.FC<AboutAndDiagnosticsScreenProps>
                 {syncStatus?.peer?.lastSyncedAt ? (
                   <View style={[styles.row, { borderTopWidth: 1, borderTopColor: tokens.line }]}>
                     <Text style={[styles.rowLabel, { color: tokens.textSecondary }]}>最近同步</Text>
-                    <Text style={[styles.rowValue, { color: tokens.text }]}>
-                      {syncStatus.peer.lastSyncedAt}
+                    <Text
+                      testID="diagnostics-last-synced"
+                      style={[styles.rowValue, styles.tabularValue, { color: tokens.text }]}
+                    >
+                      {formatReadableTimestamp(syncStatus.peer.lastSyncedAt)}
                     </Text>
                   </View>
                 ) : null}

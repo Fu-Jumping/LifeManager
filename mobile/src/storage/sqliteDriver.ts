@@ -1332,10 +1332,11 @@ export function createInMemorySqlDriver(): InMemorySqlDriver {
       });
     },
 
-    async closeAsync() {
-      tables.clear();
-      indexes.clear();
-      txQueue = Promise.resolve();
+    closeAsync() {
+      return runSerialized(async () => {
+        tables.clear();
+        indexes.clear();
+      });
     },
 
     getTableNames() {
@@ -1438,7 +1439,7 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
           throw error;
         }
       }),
-    closeAsync: () => nativeDb.closeAsync(),
+    closeAsync: () => runSerialized(() => nativeDb.closeAsync()),
   });
 
   const resolveDriver = (): Promise<MobileSqlDriver> => {
@@ -1503,15 +1504,14 @@ export function createExpoSqliteDriver(dbName = 'qingzhu_mobile.db'): MobileSqlD
     },
     async closeAsync() {
       const pending = resolvedPromise;
+      resolvedPromise = null;
       try {
         if (pending) {
           const driver = await pending;
           await driver.closeAsync();
         }
       } finally {
-        resolvedPromise = null;
         activeKind = 'memory';
-        txQueue = Promise.resolve();
       }
     },
   };

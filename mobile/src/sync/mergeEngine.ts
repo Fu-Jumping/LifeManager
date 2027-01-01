@@ -407,6 +407,223 @@ export const mergeSettingsSafe = (
   }).settings;
 };
 
+const isEqualValue = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    return a.every((item, idx) => isEqualValue(item, b[idx]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a).filter((k) => !DANGEROUS_OBJECT_KEYS.has(k) && a[k] !== undefined);
+    const keysB = Object.keys(b).filter((k) => !DANGEROUS_OBJECT_KEYS.has(k) && b[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((k) => Object.prototype.hasOwnProperty.call(b, k) && isEqualValue(a[k], b[k]));
+  }
+  return false;
+};
+
+const diffSafeObjects = (
+  base: Record<string, unknown> | undefined,
+  curr: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined => {
+  if (!curr) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [key, currVal] of Object.entries(curr)) {
+    if (DANGEROUS_OBJECT_KEYS.has(key) || currVal === undefined) continue;
+    const baseVal = base && Object.prototype.hasOwnProperty.call(base, key) ? base[key] : undefined;
+    if (isPlainObject(currVal)) {
+      if (isPlainObject(baseVal)) {
+        const nestedDiff = diffSafeObjects(baseVal, currVal);
+        if (nestedDiff && Object.keys(nestedDiff).length > 0) {
+          out[key] = nestedDiff;
+        }
+      } else if (!isEqualValue(baseVal, currVal)) {
+        out[key] = cloneRecord(currVal);
+      }
+    } else if (!isEqualValue(baseVal, currVal)) {
+      out[key] = cloneRecord(currVal);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+const mergeThreeWayObjects = (
+  baseObj: Record<string, unknown>,
+  localObj: Record<string, unknown>,
+  remoteObj: Record<string, unknown>,
+): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  const keys = new Set([
+    ...Object.keys(baseObj),
+    ...Object.keys(localObj),
+    ...Object.keys(remoteObj),
+  ]);
+  for (const key of keys) {
+    if (DANGEROUS_OBJECT_KEYS.has(key)) continue;
+    const hasBase = Object.prototype.hasOwnProperty.call(baseObj, key) && baseObj[key] !== undefined;
+    const hasLocal = Object.prototype.hasOwnProperty.call(localObj, key) && localObj[key] !== undefined;
+    const hasRemote = Object.prototype.hasOwnProperty.call(remoteObj, key) && remoteObj[key] !== undefined;
+    const baseVal = hasBase ? baseObj[key] : undefined;
+    const localVal = hasLocal ? localObj[key] : undefined;
+    const remoteVal = hasRemote ? remoteObj[key] : undefined;
+
+    if (!hasRemote) {
+      if (hasLocal) {
+        out[key] = cloneRecord(localVal);
+      }
+      continue;
+    }
+    if (!hasLocal) {
+      out[key] = cloneRecord(remoteVal);
+      continue;
+    }
+    if (isPlainObject(localVal) && isPlainObject(remoteVal)) {
+      out[key] = mergeThreeWayObjects(
+        isPlainObject(baseVal) ? baseVal : {},
+        localVal,
+        remoteVal,
+      );
+      continue;
+    }
+    if (hasBase) {
+      const localChanged = !isEqualValue(localVal, baseVal);
+      const remoteChanged = !isEqualValue(remoteVal, baseVal);
+      if (remoteChanged && !localChanged) {
+        out[key] = cloneRecord(remoteVal);
+      } else if (localChanged && !remoteChanged) {
+        out[key] = cloneRecord(localVal);
+      } else if (!localChanged && !remoteChanged) {
+        out[key] = cloneRecord(localVal);
+      } else {
+        out[key] = cloneRecord(remoteVal);
+      }
+    } else {
+      out[key] = cloneRecord(remoteVal);
+    }
+  }
+  return out;
+};
+
+/**
+ * 对比 `current` 与 `baseline` 的安全 `UserSettings` 叶子字段差异；若完全一致返回 `undefined`。
+ */
+export const diffSafeUserSettings = (
+  baseline: AppSettings | LanSyncSettingsPayload | undefined | null,
+  current: AppSettings | LanSyncSettingsPayload | undefined | null,
+): LanSyncSettingsPayload | undefined => {
+  const safeCurrent = extractSafeUserSettings(current);
+  if (!safeCurrent) return undefined;
+  const safeBaseline = extractSafeUserSettings(baseline);
+  const diff = diffSafeObjects(
+    safeBaseline as Record<string, unknown> | undefined,
+    safeCurrent as Record<string, unknown>,
+  );
+  return diff as LanSyncSettingsPayload | undefined;
+};
+
+/**
+ * 三路合并安全 `UserSettings` 叶子字段，保留本机 `DeviceSettings` 及双方非冲突修改。
+ */
+export const mergeSettingsThreeWay = (
+  baseline: AppSettings | LanSyncSettingsPayload | undefined | null,
+  local: AppSettings | LanSyncSettingsPayload | undefined,
+  remote: AppSettings | LanSyncSettingsPayload | undefined,
+): AppSettings | undefined => {
+  if (!local && !remote) return undefined;
+  const baseLocal = normalizeSettings(local ?? DEFAULT_SETTINGS).settings;
+  if (!remote) return baseLocal;
+  const safeRemote = extractSafeUserSettings(remote);
+  if (!safeRemote) return baseLocal;
+  const safeLocal = extractSafeUserSettings(baseLocal) ?? {};
+  const safeBaseline = extractSafeUserSettings(baseline ?? DEFAULT_SETTINGS) ?? {};
+  const mergedSafe = mergeThreeWayObjects(
+    safeBaseline as Record<string, unknown>,
+    safeLocal as Record<string, unknown>,
+    safeRemote as Record<string, unknown>,
+  ) as LanSyncSettingsPayload;
+
+  return normalizeSettings({
+    ...baseLocal,
+    general: {
+      ...baseLocal.general,
+      ...(mergedSafe.general?.username ? { username: mergedSafe.general.username } : {}),
+      ...(mergedSafe.general?.avatar !== undefined ? { avatar: mergedSafe.general.avatar } : {}),
+      ...(mergedSafe.general?.theme ? { theme: mergedSafe.general.theme } : {}),
+      ...(mergedSafe.general?.signature !== undefined
+        ? { signature: mergedSafe.general.signature }
+        : {}),
+      ...(mergedSafe.general?.greetings !== undefined
+        ? { greetings: mergedSafe.general.greetings }
+        : {}),
+    },
+    companion: {
+      ...baseLocal.companion,
+      ...mergedSafe.companion,
+    },
+    schedule: {
+      ...baseLocal.schedule,
+      ...mergedSafe.schedule,
+    },
+    focus: {
+      ...baseLocal.focus,
+      ...(mergedSafe.focus?.defaultDuration !== undefined
+        ? { defaultDuration: mergedSafe.focus.defaultDuration }
+        : {}),
+      ...(mergedSafe.focus?.allowManualEntry !== undefined
+        ? { allowManualEntry: mergedSafe.focus.allowManualEntry }
+        : {}),
+      pomodoro: {
+        ...baseLocal.focus.pomodoro,
+        ...mergedSafe.focus?.pomodoro,
+      },
+      display: {
+        ...baseLocal.focus.display,
+        ...mergedSafe.focus?.display,
+      },
+    },
+    notifications: {
+      dailySummary: {
+        ...baseLocal.notifications.dailySummary,
+        ...mergedSafe.notifications?.dailySummary,
+      },
+      focusReminder: {
+        ...baseLocal.notifications.focusReminder,
+        ...mergedSafe.notifications?.focusReminder,
+      },
+    },
+    interface: {
+      ...baseLocal.interface,
+      ...(mergedSafe.interface?.themeAccent !== undefined
+        ? { themeAccent: mergedSafe.interface.themeAccent }
+        : {}),
+      ...(mergedSafe.interface?.colorModePref !== undefined
+        ? { colorModePref: mergedSafe.interface.colorModePref }
+        : {}),
+    },
+    diet: {
+      ...baseLocal.diet,
+      ...mergedSafe.diet,
+    },
+    dailySummary: {
+      sections: {
+        ...baseLocal.dailySummary.sections,
+        ...mergedSafe.dailySummary?.sections,
+      },
+      journalTemplates:
+        mergedSafe.dailySummary?.journalTemplates ?? baseLocal.dailySummary.journalTemplates,
+    },
+    ai: {
+      ...baseLocal.ai,
+      ...(mergedSafe.ai?.allowWellnessWrites !== undefined
+        ? { allowWellnessWrites: mergedSafe.ai.allowWellnessWrites }
+        : {}),
+      ...(mergedSafe.ai?.replyLength !== undefined
+        ? { replyLength: mergedSafe.ai.replyLength }
+        : {}),
+    },
+  }).settings;
+};
+
 /**
  * 合并 6 张 AI v2 表：严格保护 `user_locked`、`user_edited`（防 `ai_inferred` 覆写）、已决议提议及软删除墓碑。
  */

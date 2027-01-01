@@ -1,3 +1,4 @@
+import type { MobileNoteMeta } from '@/contracts/MobilePlatformAdapter';
 import type { AgentToolRiskTier, AppSettings } from '@/shared/desktopCore';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import type { AgentToolDefinition } from './sseClient';
@@ -33,7 +34,7 @@ export interface MobileToolExecutionContext {
   internals: SqlitePlatformAdapterInternals;
   undoEngine: UndoEngine;
   liveFocus: MobileLiveFocusSnapshot;
-  notesTrash: Map<string, { path: string; content: string; deletedAt: string }>;
+  notesTrash: Map<string, { path: string; content: string; meta?: MobileNoteMeta | null; deletedAt: string }>;
   chatHistory: readonly MobileChatHistoryRecord[];
   nowIso: string;
   logicalToday: string;
@@ -129,22 +130,43 @@ export const shortRandomSuffix = (length = 6): string => {
 export const generateStableId = (prefix: string, nowIso: string, seed: number): string =>
   `${prefix}-${nowIso.replace(/[-.TZ+]/g, '').replace(/:/g, '').slice(0, 14)}-${seed}-${shortRandomSuffix(6)}`;
 
+const formatIsoWithOffset = (ms: number, offsetSuffix: string | null): string => {
+  if (!offsetSuffix) {
+    return new Date(ms).toISOString();
+  }
+  const match = offsetSuffix.match(/^([+-])(\d{2}):?(\d{2})$/);
+  if (!match) {
+    return new Date(ms).toISOString();
+  }
+  const sign = match[1] === '-' ? -1 : 1;
+  const offsetMinutes = sign * (Number(match[2]) * 60 + Number(match[3]));
+  const shifted = new Date(ms + offsetMinutes * 60_000);
+  if (!Number.isFinite(shifted.getTime())) {
+    return new Date(ms).toISOString();
+  }
+  return `${shifted.toISOString().slice(0, 23)}${match[1]}${match[2]}:${match[3]}`;
+};
+
 export const createMonotonicClock = (baseNow?: () => string): (() => string) => {
   const source = baseNow ?? (() => new Date().toISOString());
   let lastMs = Number.NEGATIVE_INFINITY;
+  let lastOffsetSuffix: string | null = null;
   return () => {
     const raw = source();
+    const offsetMatch = raw.match(/([+-]\d{2}:?\d{2})$/);
+    const offsetSuffix = offsetMatch ? offsetMatch[1] : null;
     const parsed = Date.parse(raw);
     if (!Number.isFinite(parsed)) {
       const fallback = Math.max(Date.now(), Number.isFinite(lastMs) ? lastMs + 1 : Date.now());
       lastMs = fallback;
-      return new Date(fallback).toISOString();
+      return formatIsoWithOffset(fallback, lastOffsetSuffix);
     }
     if (parsed <= lastMs) {
       lastMs += 1;
-      return new Date(lastMs).toISOString();
+      return formatIsoWithOffset(lastMs, offsetSuffix ?? lastOffsetSuffix);
     }
     lastMs = parsed;
+    lastOffsetSuffix = offsetSuffix;
     return raw;
   };
 };

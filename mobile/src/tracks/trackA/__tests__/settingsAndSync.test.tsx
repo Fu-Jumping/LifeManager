@@ -10,11 +10,18 @@ import { createSqlitePlatformAdapter } from '@/storage/sqlitePlatformAdapter';
 import { encodePairingQrPayload } from '@/sync/lanSyncProtocol';
 import { PaperThemeProvider } from '@/theme';
 import { setDemoModeOverride } from '../secretStatusBus';
+import { TrackASubScreen } from '../index';
 import { LanSyncScreen } from '../settings/LanSyncScreen';
 import { SettingsScreen } from '../settings/SettingsScreen';
 
 let mockScannedCallback: ((result: { data?: string }) => void) | null = null;
+let mockHasCameraView = true;
 const mockRequestCameraPermissionsAsync = vi.fn().mockResolvedValue({ granted: true, status: 'granted' });
+const mockGetDocumentAsync = vi.fn();
+
+vi.mock('expo-document-picker', () => ({
+  getDocumentAsync: (...args: unknown[]) => mockGetDocumentAsync(...args),
+}));
 
 vi.mock('expo-camera', () => {
   const MockCameraView: React.FC<{
@@ -26,7 +33,9 @@ vi.mock('expo-camera', () => {
     return React.createElement('div', { 'data-testid': 'mock-camera-view' });
   };
   return {
-    CameraView: MockCameraView,
+    get CameraView() {
+      return mockHasCameraView ? MockCameraView : undefined;
+    },
     Camera: {
       requestCameraPermissionsAsync: () => mockRequestCameraPermissionsAsync(),
     },
@@ -35,7 +44,9 @@ vi.mock('expo-camera', () => {
 
 afterEach(() => {
   mockScannedCallback = null;
+  mockHasCameraView = true;
   mockRequestCameraPermissionsAsync.mockClear();
+  mockGetDocumentAsync.mockReset();
   setDemoModeOverride(false);
   vi.restoreAllMocks();
 });
@@ -244,5 +255,204 @@ describe('Track A 设置页与局域网同步页交互（M3-A）', () => {
       expect(screen.getByTestId('lan-sync-feedback').textContent).toContain('同步已完成');
     });
     expect(hostInput.value).toBe('http://192.168.1.222:39200');
+  });
+
+  it('R2-U01/U02/U05: 空密钥不误删已存密钥、支持返回按钮与清空模型/备份地址、导入选择文件期间防并发', async () => {
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+    const saveSpy = vi.spyOn(adapter.secrets, 'saveApiKey');
+    const onBack = vi.fn();
+
+    const { unmount } = render(
+      <PaperThemeProvider>
+        <PlatformAdapterProvider adapter={adapter}>
+          <SettingsScreen onBack={onBack} />
+        </PlatformAdapterProvider>
+      </PaperThemeProvider>,
+    );
+
+    // 返回按钮生效
+    fireEvent.click(screen.getByTestId('settings-back-btn'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    // 未配密钥时空保存给出提示且不调用 saveApiKey
+    fireEvent.change(screen.getByTestId('settings-ai-apikey'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('settings-save-apikey-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-ai-message').textContent).toContain('请先输入 API 密钥后再保存');
+    });
+    expect(saveSpy).not.toHaveBeenCalled();
+
+    // 已配密钥时空保存不得静默删除已存密钥
+    fireEvent.change(screen.getByTestId('settings-ai-apikey'), {
+      target: { value: 'sk-keep-me-123456' },
+    });
+    fireEvent.click(screen.getByTestId('settings-save-apikey-btn'));
+    await waitFor(() => {
+      expect(screen.getByText(/sk-k\*\*\*\*3456/)).toBeTruthy();
+    });
+    saveSpy.mockClear();
+
+    fireEvent.change(screen.getByTestId('settings-ai-apikey'), { target: { value: '  ' } });
+    fireEvent.click(screen.getByTestId('settings-save-apikey-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-ai-message').textContent).toContain('清除密钥');
+    });
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect((await adapter.secrets.getApiKeyStatus()).hasKey).toBe(true);
+
+    // 清空自定义模型并保存应重置为默认（undefined）
+    fireEvent.change(screen.getByTestId('settings-ai-model'), { target: { value: 'custom-x' } });
+    fireEvent.click(screen.getByTestId('settings-save-ai-config-btn'));
+    await waitFor(async () => {
+      expect((await adapter.db.getSnapshot()).settings?.ai.model).toBe('custom-x');
+    });
+    fireEvent.change(screen.getByTestId('settings-ai-model'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId('settings-save-ai-config-btn'));
+    await waitFor(async () => {
+      expect((await adapter.db.getSnapshot()).settings?.ai.model).toBeUndefined();
+    });
+
+    // 恢复文件地址支持一键清除；为空时并发点击恢复只呼起一次文件选择器
+    fireEvent.change(screen.getByTestId('settings-backup-uri-input'), {
+      target: { value: 'file:///tmp/demo.zip' },
+    });
+    fireEvent.click(screen.getByTestId('settings-clear-backup-uri-btn'));
+    expect((screen.getByTestId('settings-backup-uri-input') as HTMLInputElement).value).toBe('');
+
+    let resolvePicker: ((val: { canceled: boolean }) => void) | null = null;
+    mockGetDocumentAsync.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePicker = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId('settings-import-zip-btn'));
+    fireEvent.click(screen.getByTestId('settings-import-zip-btn'));
+    await waitFor(() => {
+      expect(mockGetDocumentAsync).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      resolvePicker?.({ canceled: true });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-backup-message').textContent).toContain('已取消选择备份文件');
+    });
+    unmount();
+
+    // TrackASubScreen backup 与 ai-settings 渲染返回按钮
+    render(
+      <PaperThemeProvider>
+        <PlatformAdapterProvider adapter={adapter}>
+          <TrackASubScreen screen="backup" />
+        </PlatformAdapterProvider>
+      </PaperThemeProvider>,
+    );
+    expect(screen.getByTestId('track-a-sub-backup')).toBeTruthy();
+    expect(screen.getByTestId('settings-back-btn')).toBeTruthy();
+  });
+
+  it('R2-U06 & R2-U11 #4: 扫码失败后解锁、无 CameraView 时保持关闭、同步中忽略扫码并格式化最近同步时间', async () => {
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+
+    const { unmount } = render(
+      <PaperThemeProvider>
+        <PlatformAdapterProvider adapter={adapter}>
+          <LanSyncScreen />
+        </PlatformAdapterProvider>
+      </PaperThemeProvider>,
+    );
+
+    // 1) 无 CameraView 时不应进入 cameraActive（「关闭相机」）
+    mockHasCameraView = false;
+    fireEvent.click(screen.getByTestId('lan-sync-camera-toggle-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('lan-sync-camera-toggle-btn').textContent).toContain('打开相机扫码');
+    });
+
+    // 2) 扫码失败后 scanLock 解锁，第二次扫码仍可触发
+    mockHasCameraView = true;
+    const qrSpy = vi
+      .spyOn(adapter.sync, 'pairWithQrPayload')
+      .mockResolvedValueOnce({
+        ok: false,
+        at: `${MOBILE_ANCHOR_DATE}T12:10:00.000+08:00`,
+        pulledCount: 0,
+        pushedCount: 0,
+        notesSynced: 0,
+        apiKeyImported: false,
+        message: '配对码已过期',
+      });
+
+    fireEvent.click(screen.getByTestId('lan-sync-camera-toggle-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('lan-sync-camera-preview')).toBeTruthy();
+    });
+    const validQr = encodePairingQrPayload({
+      hostUrl: 'http://192.168.1.100:39200',
+      pairingCode: '654321',
+      deviceId: 'desktop-test-2',
+      deviceName: '青竹桌面测试机',
+    });
+    await act(async () => {
+      mockScannedCallback?.({ data: validQr });
+    });
+    await waitFor(() => {
+      expect(qrSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('lan-sync-feedback').textContent).toContain('配对码已过期');
+    });
+
+    fireEvent.click(screen.getByTestId('lan-sync-camera-toggle-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('lan-sync-camera-preview')).toBeTruthy();
+    });
+    await act(async () => {
+      mockScannedCallback?.({ data: validQr });
+    });
+    await waitFor(() => {
+      expect(qrSpy).toHaveBeenCalledTimes(2);
+      const lastSyncedText = screen.getByTestId('lan-sync-last-synced').textContent ?? '';
+      expect(lastSyncedText).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+      expect(lastSyncedText).not.toContain('T');
+    });
+
+    // 3) 手动同步进行中关闭相机并忽略扫码
+    let resolveSync: ((val: Awaited<ReturnType<typeof adapter.sync.syncNow>>) => void) | null = null;
+    vi.spyOn(adapter.sync, 'syncNow').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSync = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId('lan-sync-camera-toggle-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('lan-sync-camera-preview')).toBeTruthy();
+    });
+    const staleScanned = mockScannedCallback;
+    fireEvent.click(screen.getByTestId('lan-sync-now-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('lan-sync-camera-preview')).toBeNull();
+    });
+    await act(async () => {
+      staleScanned?.({ data: validQr });
+    });
+    expect(qrSpy).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      resolveSync?.({
+        ok: true,
+        at: `${MOBILE_ANCHOR_DATE}T12:25:00.000+08:00`,
+        pulledCount: 0,
+        pushedCount: 0,
+        notesSynced: 0,
+        apiKeyImported: false,
+        message: '同步已完成',
+      });
+    });
+    unmount();
   });
 });

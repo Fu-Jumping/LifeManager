@@ -35,7 +35,11 @@ export const TrackASubScreen: React.FC<TrackASubScreenProps> = ({ screen }) => {
   const router = useRouter();
 
   if (screen === 'memory-center') {
-    return <MemoryCenterScreen />;
+    return (
+      <View style={styles.flex} testID="track-a-sub-memory-center">
+        <MemoryCenterScreen />
+      </View>
+    );
   }
 
   if (screen === 'lan-sync') {
@@ -61,7 +65,7 @@ export const TrackASubScreen: React.FC<TrackASubScreenProps> = ({ screen }) => {
   if (screen === 'backup' || screen === 'ai-settings') {
     return (
       <View style={styles.flex} testID={`track-a-sub-${screen}`}>
-        <SettingsScreen />
+        <SettingsScreen onBack={() => router.back()} />
       </View>
     );
   }

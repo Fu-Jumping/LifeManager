@@ -18,7 +18,14 @@ import {
   SYNCED_ARRAY_COLLECTION_KEYS,
   type LanSyncDatasetPayload,
 } from '../lanSyncProtocol';
-import { mergeDatasetPayloads, mergeNoteMetaRecords, mergeSettingsSafe, planNotesSha256Diff } from '../mergeEngine';
+import {
+  diffSafeUserSettings,
+  mergeDatasetPayloads,
+  mergeNoteMetaRecords,
+  mergeSettingsSafe,
+  mergeSettingsThreeWay,
+  planNotesSha256Diff,
+} from '../mergeEngine';
 
 const createHarness = (seedDemoData = false) => {
   const driver = createInMemorySqlDriver();
@@ -542,5 +549,208 @@ describe('LAN sync protocol, mergeEngine & client', () => {
     const results = [r1, r2];
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.find((r) => !r.ok)?.error).toBe('sync_in_progress');
+  });
+
+  it('R2-Y01/R2-Y05/R2-Y06: 三路设置合并、provenance 并集去重与 deletedAt 规范化、noteMeta 基线差分防止撤销桌面取消星标', async () => {
+    // 1. diffSafeUserSettings 与 mergeSettingsThreeWay 纯函数验证
+    const baseSettings = normalizeSettings(DEFAULT_SETTINGS).settings;
+    const localEdit = normalizeSettings({
+      ...baseSettings,
+      general: { ...baseSettings.general, username: '手机昵称', exportPath: 'mobile-only-path' },
+      diet: { ...baseSettings.diet, dailyWaterGoal: 2500 },
+    }).settings;
+    expect(diffSafeUserSettings(baseSettings, baseSettings)).toBeUndefined();
+    expect(diffSafeUserSettings(baseSettings, localEdit)).toEqual({
+      general: { username: '手机昵称' },
+      diet: { dailyWaterGoal: 2500 },
+    });
+
+    const remoteEdit = normalizeSettings({
+      ...baseSettings,
+      general: { ...baseSettings.general, signature: '桌面签名', exportPath: 'desktop-only-path' },
+      interface: { ...baseSettings.interface, themeAccent: 'sky', closeAction: 'tray' },
+    }).settings;
+    const merged3 = mergeSettingsThreeWay(baseSettings, localEdit, remoteEdit)!;
+    expect(merged3.general.username).toBe('手机昵称');
+    expect(merged3.general.signature).toBe('桌面签名');
+    expect(merged3.diet.dailyWaterGoal).toBe(2500);
+    expect(merged3.interface.themeAccent).toBe('sky');
+    expect(merged3.general.exportPath).toBe('mobile-only-path');
+    expect(merged3.interface.closeAction).toBe(baseSettings.interface.closeAction);
+
+    // 2. 客户端首轮空设置省略、三路合并、provenance 并集去重、deletedAt: null、noteMeta 差分与 unpair 清理
+    const { adapter, notesFs } = createHarness(false);
+    await adapter.db.getSnapshot();
+    const peerId = 'desktop-r2-client';
+    await adapter.getInternals().aiMemory.upsertSyncPeer({
+      deviceId: peerId,
+      deviceName: '桌面端',
+      hostUrl: 'http://192.168.1.77:37821',
+      pairedAt: `${MOBILE_ANCHOR_DATE}T08:00:00.000Z`,
+      lastSyncedAt: null,
+      syncCursor: null,
+      deviceFingerprint: null,
+    });
+    await adapter.getInternals().secretStore.saveSyncToken(peerId, 'tok-r2');
+    await notesFs.writeNote('星标测试.md', '# 星标测试');
+    await notesFs.writeMeta('星标测试.md', { tags: ['初始'], starred: true });
+
+    const seenDeltaBodies: Array<{ clientChanges?: { settings?: unknown } }> = [];
+    const seenNoteMetas: Array<Record<string, { tags: string[]; starred?: boolean }>> = [];
+    let desktopNoteStarred = true;
+    let desktopSignature = '桌面首轮签名';
+
+    const client = createMobileLanSyncClient({
+      internals: adapter.getInternals(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/api/mobile-sync/delta')) {
+          const reqBody = JSON.parse(String(init?.body ?? '{}')) as {
+            clientChanges?: { settings?: { general?: { username?: string } } };
+          };
+          seenDeltaBodies.push(reqBody);
+          const remoteUsername = reqBody.clientChanges?.settings?.general?.username ?? '用户';
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              serverCursor: `${MOBILE_ANCHOR_DATE}T12:30:00.000Z`,
+              serverChanges: {
+                collections: {},
+                settings: {
+                  general: {
+                    username: remoteUsername,
+                    signature: desktopSignature,
+                  },
+                },
+                aiV2: {
+                  memoryItems: [
+                    {
+                      id: 'mem-union-1',
+                      memoryType: 'semantic',
+                      domain: 'study',
+                      title: '溯源并集测试',
+                      content: '同时来自内嵌与平铺 provenance',
+                      segmentedText: '溯源 并集',
+                      tags: ['R2'],
+                      validFrom: MOBILE_ANCHOR_DATE,
+                      validTo: null,
+                      createdAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`,
+                      invalidAt: null,
+                      supersededBy: null,
+                      status: 'active',
+                      importance: 6,
+                      confidence: 0.9,
+                      evidenceCount: 2,
+                      lastAccessedAt: null,
+                      lastConfirmedAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`,
+                      pinned: false,
+                      authority: 'user_explicit',
+                      privacyLevel: 'standard',
+                      provenance: [
+                        {
+                          id: 1,
+                          memoryId: 'mem-union-1',
+                          sourceType: 'journals',
+                          sourceId: 'j-1',
+                          sourceDate: MOBILE_ANCHOR_DATE,
+                          sourceExcerpt: '内嵌来源',
+                          createdAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`,
+                        },
+                      ],
+                    },
+                  ],
+                  memoryProvenance: [
+                    {
+                      id: 1,
+                      memoryId: 'mem-union-1',
+                      sourceType: 'journals',
+                      sourceId: 'j-1',
+                      sourceDate: MOBILE_ANCHOR_DATE,
+                      sourceExcerpt: '内嵌来源',
+                      createdAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000Z`,
+                    },
+                    {
+                      id: 2,
+                      memoryId: 'mem-union-1',
+                      sourceType: 'focusLogs',
+                      sourceId: 'f-2',
+                      sourceDate: MOBILE_ANCHOR_DATE,
+                      sourceExcerpt: '平铺额外来源',
+                      createdAt: `${MOBILE_ANCHOR_DATE}T10:05:00.000Z`,
+                    },
+                  ],
+                },
+              },
+              pulledCount: 2,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/api/mobile-sync/notes/sync')) {
+          const reqBody = JSON.parse(String(init?.body ?? '{}')) as {
+            noteMeta?: Record<string, { tags: string[]; starred?: boolean }>;
+          };
+          const incoming = reqBody.noteMeta ?? {};
+          seenNoteMetas.push(incoming);
+          if (incoming['星标测试.md']?.starred !== undefined) {
+            desktopNoteStarred = incoming['星标测试.md'].starred;
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              pullFiles: [],
+              mergedMeta: {
+                '星标测试.md': {
+                  tags: Array.from(new Set(['初始', ...(incoming['星标测试.md']?.tags ?? [])])),
+                  starred: desktopNoteStarred,
+                },
+              },
+              notesSynced: 0,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('not found', { status: 404 });
+      },
+    });
+
+    // 首轮：默认设置必须省略 clientChanges.settings，接收桌面签名并并集写入两条 provenance（且 deletedAt === null）
+    const rSync1 = await client.syncNow();
+    expect(rSync1.ok).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(seenDeltaBodies[0].clientChanges ?? {}, 'settings')).toBe(false);
+    expect((await adapter.db.getSnapshot()).settings?.general.signature).toBe('桌面首轮签名');
+
+    const memSnap = await adapter.getInternals().aiMemory.exportAiV2Snapshot();
+    const unionMem = memSnap.memories.find((m) => m.id === 'mem-union-1');
+    expect(unionMem?.deletedAt).toBeNull();
+    expect(unionMem?.provenance.map((p) => p.sourceId).sort()).toEqual(['f-2', 'j-1']);
+
+    // 第二轮：手机仅改 username 与新增笔记标签，桌面同时改 signature 并取消笔记星标
+    await adapter.db.updateSettings({ general: { username: '手机改名' } });
+    desktopSignature = '桌面二次签名';
+    desktopNoteStarred = false;
+    await notesFs.writeMeta('星标测试.md', { tags: ['初始', '手机标签'], starred: true });
+
+    const rSync2 = await client.syncNow();
+    expect(rSync2.ok).toBe(true);
+    expect(seenDeltaBodies[1].clientChanges?.settings).toEqual({
+      general: { username: '手机改名' },
+    });
+    const postSettings = (await adapter.db.getSnapshot()).settings;
+    expect(postSettings?.general.username).toBe('手机改名');
+    expect(postSettings?.general.signature).toBe('桌面二次签名');
+
+    // noteMeta 请求不得再带未变更的 starred: true，避免撤销桌面取消星标
+    expect(seenNoteMetas[1]['星标测试.md']).toEqual({ tags: ['初始', '手机标签'] });
+    expect((await notesFs.readMeta())['星标测试.md']?.starred).toBe(false);
+
+    // unpair 后应清空全部三个 per-peer meta 基线键
+    await client.unpair();
+    const metaRows = await adapter
+      .getInternals()
+      .driver.getAllAsync<{ key: string }>('SELECT key FROM "meta"');
+    const syncMetaKeys = metaRows.map((row) => row.key).filter((k) => k.startsWith('mobile_sync_'));
+    expect(syncMetaKeys).toEqual([]);
   });
 });

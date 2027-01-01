@@ -52,19 +52,25 @@ const KNOWN_PROFILE_LABELS: Readonly<Record<string, string>> = {
   tone_preference: '回复语气偏好',
 };
 
+function formatProfileLabel(field: UserProfileFieldView): string {
+  return field.label === field.fieldKey
+    ? (KNOWN_PROFILE_LABELS[field.fieldKey] ?? field.label)
+    : field.label;
+}
+
 function resolveProfileFieldLabel(
   fieldKey: string,
   profileFields: readonly UserProfileFieldView[],
 ): string {
   const existing = profileFields.find((item) => item.fieldKey === fieldKey);
-  if (existing?.label) {
+  if (existing?.label && existing.label !== existing.fieldKey) {
     return existing.label;
   }
-  return KNOWN_PROFILE_LABELS[fieldKey] ?? '个人偏好';
+  return KNOWN_PROFILE_LABELS[fieldKey] ?? existing?.label ?? '个人偏好';
 }
 
 /**
- * 记忆中心（双层画像、待确认更新建议、长期离散记忆检索与软承诺跟进）。
+ * 记忆中心（双层画像、待确认更新建议、长期离散记忆检索与跟进约定）。
  * 严守暖白纸面 / 深色暖炭规范：单层细分隔线、无箱套框、无装饰性小标签与表情符号。
  */
 export const MemoryCenterScreen: React.FC = () => {
@@ -145,10 +151,14 @@ export const MemoryCenterScreen: React.FC = () => {
     if (busyAction) {
       return;
     }
-    const editedValue = useEditedValue
-      ? (proposalDrafts[proposal.id] ?? proposal.proposedValue).trim()
+    const draft = proposalDrafts[proposal.id];
+    const hasDraftEdit =
+      decision === 'accepted' && draft !== undefined && draft !== proposal.proposedValue;
+    const shouldUseDraft = decision === 'accepted' && (useEditedValue || hasDraftEdit);
+    const editedValue = shouldUseDraft
+      ? (draft ?? proposal.proposedValue).trim()
       : undefined;
-    if (useEditedValue && !editedValue) {
+    if (shouldUseDraft && !editedValue) {
       setFeedback({ tone: 'warn', text: '请先填写修改后的画像内容再采纳' });
       return;
     }
@@ -190,9 +200,10 @@ export const MemoryCenterScreen: React.FC = () => {
         return;
       }
       if (res.ok) {
+        const displayLabel = formatProfileLabel(field);
         setFeedback({
           tone: 'info',
-          text: nextLocked ? `已锁定「${field.label}」` : `已解除锁定「${field.label}」`,
+          text: nextLocked ? `已锁定「${displayLabel}」` : `已解除锁定「${displayLabel}」`,
         });
         await loadSnapshot(appliedQuery);
       } else {
@@ -240,7 +251,7 @@ export const MemoryCenterScreen: React.FC = () => {
       if (res.ok) {
         setEditingFieldKey(null);
         setEditingFieldValue('');
-        setFeedback({ tone: 'info', text: `已保存「${field.label}」` });
+        setFeedback({ tone: 'info', text: `已保存「${formatProfileLabel(field)}」` });
         await loadSnapshot(appliedQuery);
       } else {
         setFeedback({ tone: 'warn', text: '保存画像内容失败，请稍后重试' });
@@ -598,7 +609,9 @@ export const MemoryCenterScreen: React.FC = () => {
                     ]}
                   >
                     <View style={styles.itemTitleRow}>
-                      <Text style={[styles.itemTitle, { color: tokens.text }]}>{field.label}</Text>
+                      <Text style={[styles.itemTitle, { color: tokens.text }]}>
+                        {formatProfileLabel(field)}
+                      </Text>
                       {isLocked ? (
                         <PaperBadge
                           label="已锁定"
@@ -675,7 +688,7 @@ export const MemoryCenterScreen: React.FC = () => {
 
           {softCommitments.length > 0 ? (
             <PaperCard testID="memory-commitments-section" style={styles.sectionCard}>
-              <Text style={[styles.sectionTitle, { color: tokens.text }]}>软承诺跟进</Text>
+              <Text style={[styles.sectionTitle, { color: tokens.text }]}>跟进约定</Text>
               {softCommitments.map((commitment, index) => (
                 <View
                   key={commitment.memoryId}

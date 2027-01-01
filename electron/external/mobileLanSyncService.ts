@@ -81,6 +81,7 @@ export interface MobileLanSyncServiceOptions {
   onJournalsChanged?: (changedDates: string[]) => Promise<void> | void;
   pairingTtlMs?: number;
   maxPairingAttempts?: number;
+  bodyReadTimeoutMs?: number;
   now?: () => number;
   nowIso?: () => string;
 }
@@ -157,26 +158,44 @@ function constantTimeStringEqual(left: string, right: string): boolean {
   return timingSafeEqual(leftHash, rightHash);
 }
 
-function detectPrimaryLanIpv4(): string {
+const VIRTUAL_ADAPTER_PATTERN =
+  /vethernet|wsl|hyper-v|vmware|vmnet|virtualbox|vbox|docker|tailscale|zerotier|\bmeta\b|clash|mihomo|utun|\btun\d*\b|\btap\d*\b/i;
+
+export function detectPrimaryLanIpv4(): string {
   const interfaces = os.networkInterfaces();
-  let fallback: string | null = null;
-  for (const list of Object.values(interfaces)) {
+  let bestAddress: string | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const [name, list] of Object.entries(interfaces)) {
     if (!list) continue;
+    const isVirtual = VIRTUAL_ADAPTER_PATTERN.test(name);
     for (const addr of list) {
-      if (addr.internal || addr.family !== 'IPv4' || !addr.address) continue;
-      if (
-        addr.address.startsWith('192.168.')
-        || addr.address.startsWith('10.')
-        || /^172\.(1[6-9]|2\d|3[0-1])\./.test(addr.address)
-      ) {
-        return addr.address;
+      if (addr.internal || (addr.family !== 'IPv4' && String(addr.family) !== '4') || !addr.address) {
+        continue;
       }
-      if (!fallback) {
-        fallback = addr.address;
+      const ip = addr.address;
+      // 跳过 APIPA (169.254.0.0/16) 与 TUN/Fake-IP 保留段 (198.18.0.0/15)
+      if (ip.startsWith('169.254.') || /^198\.1[89]\./.test(ip)) {
+        continue;
+      }
+      let tier: number;
+      if (ip.startsWith('192.168.')) {
+        tier = 0;
+      } else if (ip.startsWith('10.')) {
+        tier = 1;
+      } else if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) {
+        tier = 2;
+      } else {
+        tier = 3;
+      }
+      const score = (isVirtual ? 10 : 0) + tier;
+      if (score < bestScore) {
+        bestScore = score;
+        bestAddress = ip;
       }
     }
   }
-  return fallback ?? '127.0.0.1';
+  return bestAddress ?? '127.0.0.1';
 }
 
 function extractSafeUserSettings(
@@ -374,7 +393,10 @@ function sendJson(
   res.end(payload);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(
+  req: IncomingMessage,
+  bodyReadTimeoutMs = BODY_READ_TIMEOUT_MS,
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
 
@@ -391,9 +413,9 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
     };
 
     const timer = setTimeout(() => {
-      req.destroy();
+      req.pause();
       finishReject(new Error('REQUEST_TIMEOUT'));
-    }, BODY_READ_TIMEOUT_MS);
+    }, bodyReadTimeoutMs);
 
     const onData = (chunk: Buffer | string): void => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -708,7 +730,6 @@ function filterSinceCursor(
   snapshot: DBData,
   aiV2: LanSyncAiV2Payload | null,
   sinceCursor: string | null | undefined,
-  settingsUpdatedAt: string | null,
 ): { payload: LanSyncDatasetPayload; pulledCount: number } {
   const cursor = typeof sinceCursor === 'string' && sinceCursor.trim() ? sinceCursor.trim() : null;
   let pulledCount = 0;
@@ -747,10 +768,9 @@ function filterSinceCursor(
 
   let settings: LanSyncSettingsPayload | undefined;
   const safeDesktopSettings = extractSafeUserSettings(snapshot.settings);
-  if (
-    safeDesktopSettings
-    && (!cursor || (settingsUpdatedAt !== null && compareIsoTimestamps(settingsUpdatedAt, cursor) > 0))
-  ) {
+  // 始终下发安全 UserSettings，确保桌面端重启、首次配对或时钟偏移不会抑制设置同步；
+  // 移动端通过三路叶子合并保证不会覆盖本机未冲突修改。
+  if (safeDesktopSettings) {
     settings = safeDesktopSettings;
     pulledCount += 1;
   }
@@ -891,6 +911,7 @@ export function createMobileLanSyncService(
   const configuredPort = options.port ?? 0;
   const pairingTtlMs = options.pairingTtlMs ?? DEFAULT_PAIRING_TTL_MS;
   const maxPairingAttempts = options.maxPairingAttempts ?? DEFAULT_MAX_PAIRING_ATTEMPTS;
+  const bodyReadTimeoutMs = options.bodyReadTimeoutMs ?? BODY_READ_TIMEOUT_MS;
   const nowMs = options.now ?? (() => Date.now());
   const nowIso = options.nowIso ?? (() => new Date(nowMs()).toISOString());
 
@@ -899,8 +920,6 @@ export function createMobileLanSyncService(
   let pairingSession: MobileLanSyncPairingSession | null = null;
   const bearerSessions = new Map<string, ActiveBearerSession>();
   let syncLockChain: Promise<void> = Promise.resolve();
-  let lastSeenSettingsDigest: string | null = null;
-  let settingsUpdatedAt: string | null = null;
 
   const withSyncLock = async <T>(task: () => Promise<T>): Promise<T> => {
     const prev = syncLockChain;
@@ -913,19 +932,6 @@ export function createMobileLanSyncService(
       return await task();
     } finally {
       release();
-    }
-  };
-
-  const trackSettingsVersion = (settings: AppSettings | undefined, timestamp: string): void => {
-    const safe = extractSafeUserSettings(settings);
-    const digest = safe ? sha256HexUtf8(JSON.stringify(safe)) : null;
-    if (lastSeenSettingsDigest === null) {
-      lastSeenSettingsDigest = digest;
-      return;
-    }
-    if (digest !== lastSeenSettingsDigest) {
-      lastSeenSettingsDigest = digest;
-      settingsUpdatedAt = timestamp;
     }
   };
 
@@ -960,7 +966,7 @@ export function createMobileLanSyncService(
   };
 
   const handlePair = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const rawBody = await readJsonBody(req);
+    const rawBody = await readJsonBody(req, bodyReadTimeoutMs);
     if (!isPlainRecord(rawBody)) {
       sendJson(res, 400, { ok: false, error: 'INVALID_BODY', message: '请求体格式错误' });
       return;
@@ -1057,7 +1063,7 @@ export function createMobileLanSyncService(
     if (!requireAuthorizedSession(req, res)) {
       return;
     }
-    const rawBody = await readJsonBody(req);
+    const rawBody = await readJsonBody(req, bodyReadTimeoutMs);
     if (!isPlainRecord(rawBody)) {
       sendJson(res, 400, { ok: false, error: 'INVALID_BODY', message: '请求体格式错误' });
       return;
@@ -1070,7 +1076,6 @@ export function createMobileLanSyncService(
     await withSyncLock(async () => {
       const currentIso = nowIso();
       const currentSnapshot = cloneJson(await options.getSnapshot());
-      trackSettingsVersion(currentSnapshot.settings, currentIso);
       const snapshotRecord = currentSnapshot as unknown as Record<string, unknown>;
       const defaultWaterGoal =
         currentSnapshot.settings?.diet?.dailyWaterGoal ?? DEFAULT_SETTINGS.diet.dailyWaterGoal;
@@ -1128,7 +1133,6 @@ export function createMobileLanSyncService(
           currentSnapshot.settings = mergedSettings;
           appliedCount += 1;
           changedCollections.push('settings');
-          trackSettingsVersion(mergedSettings, currentIso);
         }
       }
 
@@ -1163,7 +1167,6 @@ export function createMobileLanSyncService(
         currentSnapshot,
         currentAiV2,
         body.sinceCursor,
-        settingsUpdatedAt,
       );
 
       const response: MobileLanSyncDeltaResponse = {
@@ -1192,7 +1195,7 @@ export function createMobileLanSyncService(
     }
     const notesStore = options.notesStore;
 
-    const rawBody = await readJsonBody(req);
+    const rawBody = await readJsonBody(req, bodyReadTimeoutMs);
     if (!isPlainRecord(rawBody)) {
       sendJson(res, 400, { ok: false, error: 'INVALID_BODY', message: '请求体格式错误' });
       return;
@@ -1346,6 +1349,7 @@ export function createMobileLanSyncService(
         }
       }
 
+      const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
       const pullFiles: LanSyncNoteFilePayload[] = [];
       const serverFiles = await notesStore.listFiles();
       for (const serverMeta of serverFiles) {
@@ -1364,7 +1368,8 @@ export function createMobileLanSyncService(
         if (
           !clientEntry
           || (clientEntry.sha256.toLowerCase() !== serverSha
-            && compareIsoTimestamps(serverEntry.updatedAt, clientEntry.updatedAt) >= 0)
+            && (!pushedPaths.has(normalizedPath)
+              || compareIsoTimestamps(serverEntry.updatedAt, clientEntry.updatedAt) >= 0))
         ) {
           pullFiles.push({
             path: normalizedPath,
@@ -1453,6 +1458,13 @@ export function createMobileLanSyncService(
           { ok: false, error: 'REQUEST_TIMEOUT', message: '读取请求体超时' },
           { Connection: 'close' },
         );
+        const cleanup = (): void => {
+          res.removeListener('finish', cleanup);
+          res.removeListener('close', cleanup);
+          req.destroy();
+        };
+        res.once('finish', cleanup);
+        res.once('close', cleanup);
         return;
       }
       if (error instanceof SyntaxError) {

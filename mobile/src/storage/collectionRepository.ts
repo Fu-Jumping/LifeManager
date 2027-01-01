@@ -330,8 +330,8 @@ export function createCollectionRepository(
     return normalizeSettings(raw).settings;
   };
 
-  const getJournals = async (): Promise<DBData['journals']> => {
-    const rows = await driver.getAllAsync<JournalSqlRow>(
+  const getJournals = async (db: MobileSqlDriver = driver): Promise<DBData['journals']> => {
+    const rows = await db.getAllAsync<JournalSqlRow>(
       'SELECT date, payload FROM "journals" ORDER BY date ASC',
     );
     const map: DBData['journals'] = {};
@@ -352,12 +352,13 @@ export function createCollectionRepository(
   const listCollection = async <K extends ArrayCollection>(
     collection: K,
     listOptions?: ListCollectionOptions,
+    db: MobileSqlDriver = driver,
   ): Promise<Array<ArrayCollectionItem<K>>> => {
     const includeDeleted = listOptions?.includeDeleted ?? true;
     const sql = includeDeleted
       ? `SELECT payload FROM "${collection}" ORDER BY seq ASC`
       : `SELECT payload FROM "${collection}" WHERE deleted_at IS NULL ORDER BY seq ASC`;
-    const rows = await driver.getAllAsync<PayloadRow>(sql);
+    const rows = await db.getAllAsync<PayloadRow>(sql);
     const items: Array<ArrayCollectionItem<K>> = [];
     for (const row of rows) {
       try {
@@ -453,7 +454,7 @@ export function createCollectionRepository(
       return JSON.parse(row.payload) as ArrayCollectionItem<K>;
     },
 
-    listCollection,
+    listCollection: (collection, listOptions) => listCollection(collection, listOptions, driver),
 
     async listChangesSince<K extends ArrayCollection>(
       collection: K,
@@ -506,7 +507,7 @@ export function createCollectionRepository(
       return clone(saved);
     },
 
-    getJournals,
+    getJournals: () => getJournals(driver),
 
     async listJournalChangesSince(sinceIso?: string) {
       const normalizedSince = normalizeUtcIso(sinceIso);
@@ -536,13 +537,19 @@ export function createCollectionRepository(
     },
 
     async getSnapshot(): Promise<DBData> {
-      const snapshot: Record<string, unknown> = {};
-      for (const collection of ARRAY_COLLECTIONS) {
-        snapshot[collection] = await listCollection(collection, { includeDeleted: true });
-      }
-      snapshot.journals = await getJournals();
-      snapshot.settings = await getSettings();
-      return snapshot as unknown as DBData;
+      return driver.withTransactionAsync(async (tx) => {
+        const snapshot: Record<string, unknown> = {};
+        for (const collection of ARRAY_COLLECTIONS) {
+          snapshot[collection] = await listCollection(
+            collection,
+            { includeDeleted: true },
+            tx,
+          );
+        }
+        snapshot.journals = await getJournals(tx);
+        snapshot.settings = await getSettings(tx);
+        return snapshot as unknown as DBData;
+      });
     },
 
     async replaceAllFromSnapshot(snapshot: DBData): Promise<void> {

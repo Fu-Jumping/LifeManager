@@ -165,6 +165,9 @@ const PROTECTED_IDENTITY_ARG_KEYS: ReadonlySet<string> = new Set([
   'countdownId',
   'letterId',
   'memoryId',
+  'logId',
+  'reviewId',
+  'dirPath',
   'relativePath',
   'sourcePath',
   'targetPath',
@@ -197,6 +200,9 @@ const NESTED_IDENTITY_KEYS: readonly string[] = [
   'countdownId',
   'letterId',
   'memoryId',
+  'logId',
+  'reviewId',
+  'dirPath',
   'relativePath',
   'sourcePath',
   'targetPath',
@@ -304,6 +310,9 @@ export const hasForbiddenIdentityArgModification = (
   if (!isPlainRecord(modifiedArgs) || !isPlainJsonSerializable(modifiedArgs)) {
     return true;
   }
+  if (draft.toolName === 'summary.export_image' && Object.keys(modifiedArgs).length > 0) {
+    return true;
+  }
   const orig = isPlainRecord(draft.args) ? draft.args : {};
 
   const checkMap = (
@@ -312,12 +321,17 @@ export const hasForbiddenIdentityArgModification = (
     allowNestedChanges: boolean,
   ): boolean => {
     for (const [key, nextVal] of Object.entries(patchMap)) {
-      if (allowNestedChanges && key === 'changes' && isPlainRecord(nextVal)) {
-        const origChanges = isPlainRecord(baseMap.changes) ? baseMap.changes : {};
-        if (checkMap(origChanges, nextVal, false)) {
+      if (allowNestedChanges && key === 'changes') {
+        if (isPlainRecord(baseMap.changes) && !isPlainRecord(nextVal)) {
           return true;
         }
-        continue;
+        if (isPlainRecord(nextVal)) {
+          const origChanges = isPlainRecord(baseMap.changes) ? baseMap.changes : {};
+          if (checkMap(origChanges, nextVal, false)) {
+            return true;
+          }
+          continue;
+        }
       }
       const isDateIdentity =
         isDateKeyedArgLocked(draft.toolName, key, draft.expectedVersions)
@@ -444,10 +458,16 @@ export const applyModifiedArgs = (
   toolName?: string,
 ): Record<string, unknown> => {
   const next = deepCloneRecord(args);
+  if (toolName === 'summary.export_image') {
+    return next;
+  }
 
   const applyEntry = (target: Record<string, unknown>, rawKey: string, rawVal: unknown): void => {
     const fieldKey = rawKey as EditableFieldKey;
     const schema = SCHEMA_BY_FIELD.get(fieldKey);
+    if (!schema) {
+      return;
+    }
     const nullable = toolName ? isFieldNullableForTool(toolName, fieldKey) : false;
 
     if (rawVal === null || rawVal === '') {
@@ -455,18 +475,18 @@ export const applyModifiedArgs = (
         target[rawKey] = null;
         return;
       }
-      if (rawVal === '' && schema?.control === 'number' && nullable) {
+      if (rawVal === '' && schema.control === 'number' && nullable) {
         target[rawKey] = null;
         return;
       }
-      if (rawVal === '' && nullable && schema?.control === 'textarea') {
+      if (rawVal === '' && nullable && schema.control === 'textarea') {
         target[rawKey] = null;
         return;
       }
       return;
     }
 
-    if (schema?.control === 'number') {
+    if (schema.control === 'number') {
       if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
         target[rawKey] = rawVal;
       } else if (typeof rawVal === 'string') {
@@ -488,11 +508,20 @@ export const applyModifiedArgs = (
 
   for (const [rawKey, rawVal] of Object.entries(editedMap)) {
     if (rawKey === 'changes' && isPlainRecord(rawVal)) {
+      const validSubEntries = Object.entries(rawVal).filter(([subKey]) =>
+        SCHEMA_BY_FIELD.has(subKey as EditableFieldKey),
+      );
+      if (validSubEntries.length === 0) {
+        continue;
+      }
       const nestedTarget = isPlainRecord(next.changes) ? next.changes : {};
       next.changes = nestedTarget;
-      for (const [subKey, subVal] of Object.entries(rawVal)) {
+      for (const [subKey, subVal] of validSubEntries) {
         applyEntry(nestedTarget, subKey, subVal);
       }
+      continue;
+    }
+    if (!SCHEMA_BY_FIELD.has(rawKey as EditableFieldKey)) {
       continue;
     }
     const nestedChanges = isPlainRecord(next.changes) ? next.changes : null;
@@ -773,6 +802,16 @@ const hasOverwriteArgs = (args?: Record<string, unknown>): boolean => {
   return isPlainRecord(args.changes) && (args.changes.overwrite === true || args.changes.mode === 'overwrite');
 };
 
+const HIGH_RISK_AI_SETTINGS_KEYS = new Set<string>([
+  'allowWellnessWrites',
+  'allowLocalRecordsRead',
+  'notesReadOnly',
+  'autoLowRiskWrites',
+  'enableWebSearch',
+  'outboundPolicy',
+  'externalFocusDeferralPolicy',
+]);
+
 /**
  * 写操作风险分级器（read / tier_a / tier_b / tier_c）。
  */
@@ -815,7 +854,14 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
     && isPlainRecord(input.args)
     && (() => {
       const patch = isPlainRecord(input.args.patch) ? input.args.patch : input.args;
-      return isPlainRecord(patch.ai) && patch.ai.allowWellnessWrites !== undefined;
+      const touchesHighRiskAi =
+        isPlainRecord(patch.ai)
+        && Object.entries(patch.ai).some(
+          ([key, val]) => HIGH_RISK_AI_SETTINGS_KEYS.has(key) && val !== undefined,
+        );
+      const touchesFocusLock =
+        isPlainRecord(patch.focus) && patch.focus.lock !== undefined;
+      return touchesHighRiskAi || touchesFocusLock;
     })()
   ) {
     return 'tier_b';

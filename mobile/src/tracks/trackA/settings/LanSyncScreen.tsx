@@ -25,6 +25,7 @@ import {
 import { usePaperTheme } from '@/theme';
 import { PaperFieldInput, PaperSwitchRow } from '../components/PaperFieldInput';
 import { emitSecretChange } from '../secretStatusBus';
+import { formatReadableTimestamp } from './formatTimestamp';
 
 export interface LanSyncScreenProps {
   onBack?: () => void;
@@ -55,6 +56,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   const isMountedRef = useRef(true);
   const hostHydratedRef = useRef(false);
   const scanLockRef = useRef(false);
+  const busyRef = useRef(false);
 
   const [status, setStatus] = useState<MobileSyncStatus | null>(null);
   const [hostUrl, setHostUrl] = useState('');
@@ -67,6 +69,10 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [receipt, setReceipt] = useState<MobileLanSyncResult | null>(null);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -99,11 +105,15 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
 
   const pairWithQrValue = useCallback(
     async (rawPayload: string) => {
+      if (busyRef.current) {
+        return;
+      }
       const payload = rawPayload.trim();
       if (!payload) {
         setFeedback({ ok: false, text: '请先粘贴桌面端生成的配对链接' });
         return;
       }
+      busyRef.current = true;
       setBusy(true);
       setFeedback(null);
       try {
@@ -119,7 +129,6 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         if (result.ok) {
           setQrInput('');
           setCameraActive(false);
-          scanLockRef.current = false;
         }
         await loadStatus();
       } catch {
@@ -127,6 +136,8 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
           setFeedback({ ok: false, text: '扫码配对失败，请确认设备处于同一 Wi-Fi 后重试' });
         }
       } finally {
+        scanLockRef.current = false;
+        busyRef.current = false;
         if (isMountedRef.current) {
           setBusy(false);
         }
@@ -137,7 +148,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
 
   const handleBarcodeScanned = useCallback(
     (result: { data?: string }) => {
-      if (scanLockRef.current) {
+      if (scanLockRef.current || busyRef.current) {
         return;
       }
       const scanned = typeof result.data === 'string' ? result.data.trim() : '';
@@ -176,7 +187,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
       if (perm?.granted || perm?.status === 'granted') {
         scanLockRef.current = false;
         setCameraViewComp(() => mod.CameraView ?? null);
-        setCameraActive(true);
+        setCameraActive(Boolean(mod.CameraView));
         setCameraMessage(
           mod.CameraView
             ? null
@@ -193,14 +204,22 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   }, [cameraActive]);
 
   const handlePairByQr = useCallback(async () => {
+    setCameraActive(false);
+    setCameraMessage(null);
     await pairWithQrValue(qrInput);
   }, [pairWithQrValue, qrInput]);
 
   const handlePairByCode = useCallback(async () => {
+    if (busyRef.current) {
+      return;
+    }
     if (!hostUrl.trim() || !pairingCode.trim()) {
       setFeedback({ ok: false, text: '请填写桌面端地址和 6 位数字配对码' });
       return;
     }
+    setCameraActive(false);
+    setCameraMessage(null);
+    busyRef.current = true;
     setBusy(true);
     setFeedback(null);
     try {
@@ -224,6 +243,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         setFeedback({ ok: false, text: '配对连接失败，请核对地址与 6 位数字配对码' });
       }
     } finally {
+      busyRef.current = false;
       if (isMountedRef.current) {
         setBusy(false);
       }
@@ -231,6 +251,12 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
   }, [adapter, hostUrl, loadStatus, pairingCode, syncApiKey]);
 
   const handleSyncNow = useCallback(async () => {
+    if (busyRef.current) {
+      return;
+    }
+    setCameraActive(false);
+    setCameraMessage(null);
+    busyRef.current = true;
     setBusy(true);
     setFeedback(null);
     try {
@@ -249,6 +275,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
         setFeedback({ ok: false, text: '同步失败，请确认桌面端仍处于同一 Wi-Fi' });
       }
     } finally {
+      busyRef.current = false;
       if (isMountedRef.current) {
         setBusy(false);
       }
@@ -295,8 +322,11 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
                 </View>
               </View>
               {status.peer.lastSyncedAt ? (
-                <Text style={[styles.peerMeta, { color: tokens.textTertiary }]}>
-                  上次同步：{status.peer.lastSyncedAt}
+                <Text
+                  testID="lan-sync-last-synced"
+                  style={[styles.peerMeta, styles.tabularValue, { color: tokens.textTertiary }]}
+                >
+                  上次同步：{formatReadableTimestamp(status.peer.lastSyncedAt)}
                 </Text>
               ) : null}
               <PaperButton
@@ -337,7 +367,7 @@ export const LanSyncScreen: React.FC<LanSyncScreenProps> = ({ onBack }) => {
                 ]}
               >
                 <CameraViewComp
-                  style={StyleSheet.absoluteFill}
+                  style={styles.cameraFill}
                   facing="back"
                   barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
                   onBarcodeScanned={handleBarcodeScanned}
@@ -518,6 +548,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+  cameraFill: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
   peerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -534,6 +571,9 @@ const styles = StyleSheet.create({
   peerMeta: {
     fontSize: 13,
     lineHeight: 18,
+  },
+  tabularValue: {
+    fontVariant: ['tabular-nums'],
   },
   busyRow: {
     flexDirection: 'row',

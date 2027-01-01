@@ -568,7 +568,410 @@ describe('M2-A AI 工作台、27 字段审批卡与记忆中心', () => {
     // 确认 TrackASubScreen memory-center 路由已挂载真实记忆中心
     renderWithProviders(adapter, <TrackASubScreen screen="memory-center" />);
     await waitFor(() => {
+      expect(screen.getByTestId('track-a-sub-memory-center')).toBeTruthy();
       expect(screen.getAllByTestId('track-a-memory-center-screen').length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('R2-U03/U04/U08/U10/U11: 会话切换、防重复用户气泡、自动补建会话、撤回防重入、DB 重置清理、推理编号与全卡提交锁定', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // 1) Mock 模式下发送消息不产生重复用户气泡
+    const mockAdapter = createMockPlatformAdapter(MOBILE_ANCHOR_DATE);
+    const { unmount: unmountMock } = renderWithProviders(mockAdapter, <AIAssistantScreen />);
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-composer-input')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('ai-composer-input'), {
+      target: { value: '唯一用户气泡测试' },
+    });
+    fireEvent.click(screen.getByTestId('ai-send-btn'));
+    await waitFor(() => {
+      expect(screen.getAllByText('唯一用户气泡测试')).toHaveLength(1);
+    });
+    unmountMock();
+
+    // 2) SQLite 无种子场景：首次发消息自动补建 AIChatSession 行，且推理 step=0 显示「思考 1：」且不泄露原始 JSON
+    const bareSqlite = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      notesFs: createNotesFilesystem({
+        backend: createInMemoryNotesBackend(),
+        anchorDate: MOBILE_ANCHOR_DATE,
+      }),
+      secretStore: createMobileSecretStore({
+        backend: createInMemorySecretBackend(),
+      }),
+      anchorDate: MOBILE_ANCHOR_DATE,
+      seedDemoData: false,
+    });
+    vi.spyOn(bareSqlite.ai, 'runTurn').mockImplementation(async (input, onStream) => {
+      onStream?.({
+        runId: 'run-r2-trace',
+        kind: 'text-delta',
+        payload: '正在处理',
+        at: `${MOBILE_ANCHOR_DATE}T10:00:00.000+08:00`,
+        stepIndex: 0,
+      });
+      return {
+        ok: true,
+        status: 'completed',
+        runId: 'run-r2-trace',
+        sessionId: input.sessionId,
+        assistantMessageId: 'asst-r2-trace',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已完成记录',
+        reasoningSteps: [
+          { step: 0, text: '先检查今日安排' },
+          { step: 0, text: '再决定回复重点' },
+        ],
+        toolTrace: [
+          {
+            toolCallId: 'tc-raw-json',
+            toolName: 'task.create',
+            step: 1,
+            riskTier: 'tier_b',
+            status: 'succeeded',
+            argumentSummary: '{"secret":"raw-json-should-not-render"}',
+            durationMs: 10,
+          },
+        ],
+        usageSummary: {
+          promptTokens: 0,
+          completionTokens: 0,
+          cachedInputTokens: 0,
+          steps: 1,
+          durationMs: 10,
+        },
+      };
+    });
+
+    const { unmount: unmountBare } = renderWithProviders(bareSqlite, <AIAssistantScreen />);
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-composer-input')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('ai-composer-input'), {
+      target: { value: '检查自动建会话' },
+    });
+    fireEvent.click(screen.getByTestId('ai-send-btn'));
+
+    await waitFor(async () => {
+      const snap = await bareSqlite.db.getSnapshot();
+      expect(
+        (snap.aiChatSessions ?? []).some((s) => s.id === 'demo-session-1' && s.title === '今日对话'),
+      ).toBe(true);
+      expect(screen.getByTestId('ai-trace-toggle-asst-r2-trace')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('ai-trace-toggle-asst-r2-trace'));
+    await waitFor(() => {
+      const bodyText = document.body.textContent ?? '';
+      expect(bodyText).toContain('思考 1：先检查今日安排');
+      expect(bodyText).toContain('思考 2：再决定回复重点');
+      expect(bodyText).not.toContain('思考 0');
+      expect(bodyText).toContain('创建任务 · 已完成');
+      expect(bodyText).not.toContain('raw-json-should-not-render');
+    });
+
+    const dupKeyErrors = consoleErrorSpy.mock.calls.filter((args) =>
+      String(args[0] ?? '').includes('same key'),
+    );
+    expect(dupKeyErrors).toHaveLength(0);
+    unmountBare();
+
+    // 3) 多审批卡提交锁定、失败 resumePending 不写入助手气泡、undo 防重入、resetDemoSandbox 清理、会话切换禁用
+    const sqlite = createWiredSqliteAdapter();
+    const pendingTwo: AgentPendingRunSummary[] = [
+      {
+        runId: 'run-lock-1',
+        sessionId: 'demo-session-1',
+        assistantMessageId: 'msg-lock-1',
+        status: 'awaiting_approval',
+        createdAt: `${MOBILE_ANCHOR_DATE}T09:00:00.000+08:00`,
+        updatedAt: `${MOBILE_ANCHOR_DATE}T09:00:00.000+08:00`,
+        expiresAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+        pendingActions: [
+          {
+            toolCallId: 'tc-lock-1',
+            toolName: 'task.create',
+            label: '任务一',
+            summary: '第一条待确认',
+            riskTier: 'tier_b',
+            args: { title: '待办一', planDate: MOBILE_ANCHOR_DATE },
+            idempotencyKey: 'idem-lock-1',
+            expectedVersions: [],
+          },
+        ],
+      },
+      {
+        runId: 'run-lock-2',
+        sessionId: 'demo-session-1',
+        assistantMessageId: 'msg-lock-2',
+        status: 'awaiting_approval',
+        createdAt: `${MOBILE_ANCHOR_DATE}T09:01:00.000+08:00`,
+        updatedAt: `${MOBILE_ANCHOR_DATE}T09:01:00.000+08:00`,
+        expiresAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+        pendingActions: [
+          {
+            toolCallId: 'tc-lock-2',
+            toolName: 'task.create',
+            label: '任务二',
+            summary: '第二条待确认',
+            riskTier: 'tier_b',
+            args: { title: '待办二', planDate: MOBILE_ANCHOR_DATE },
+            idempotencyKey: 'idem-lock-2',
+            expectedVersions: [],
+          },
+        ],
+      },
+    ];
+    vi.spyOn(sqlite.ai, 'listPendingRuns').mockResolvedValue(pendingTwo);
+
+    let resolveResume: ((val: Awaited<ReturnType<typeof sqlite.ai.resumePending>>) => void) | null =
+      null;
+    vi.spyOn(sqlite.ai, 'resumePending').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveResume = resolve;
+        }),
+    );
+
+    renderWithProviders(sqlite, <AIAssistantScreen />);
+    await waitFor(() => {
+      expect(screen.getByTestId('approve-run-run-lock-1')).toBeTruthy();
+      expect(screen.getByTestId('approve-run-run-lock-2')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('approve-run-run-lock-1'));
+    await waitFor(() => {
+      expect((screen.getByTestId('approve-run-run-lock-2') as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByTestId('ai-session-switcher-btn') as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+    });
+
+    await act(async () => {
+      resolveResume?.({
+        ok: false,
+        status: 'error',
+        runId: 'run-lock-1',
+        sessionId: 'demo-session-1',
+        assistantMessageId: 'msg-lock-1',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '参数校验未通过，请检查后重试',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-status-notice').textContent).toContain('参数校验未通过');
+      expect(screen.queryByTestId('ai-msg-msg-run-lock-1-resumed')).toBeNull();
+    });
+
+    // 触发 DB 全量重置，验证状态清空
+    await act(async () => {
+      await sqlite.db.resetDemoSandbox();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-crisis-card')).toBeNull();
+    });
+  });
+
+  it('R2-U08: 撤回防双击重入且完成后不回退为未撤回状态', async () => {
+    const sqlite = createWiredSqliteAdapter();
+    let resolveUndo: ((val: Awaited<ReturnType<typeof sqlite.ai.undoAction>>) => void) | null = null;
+    const undoSpy = vi.spyOn(sqlite.ai, 'undoAction').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveUndo = resolve;
+        }),
+    );
+    vi.spyOn(sqlite.ai, 'runTurn').mockResolvedValue({
+      ok: true,
+      status: 'completed',
+      runId: 'run-undo-guard',
+      sessionId: 'demo-session-1',
+      assistantMessageId: 'asst-undo-guard',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '已新建任务',
+      toolTrace: [
+        {
+          toolCallId: 'tc-undo-guard',
+          toolName: 'task.create',
+          step: 1,
+          riskTier: 'tier_b',
+          status: 'succeeded',
+          argumentSummary: '任务',
+          resultSummary: '已写入任务',
+          undoToken: 'tok-guard-1',
+          durationMs: 5,
+        },
+      ],
+      usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+    });
+
+    renderWithProviders(sqlite, <AIAssistantScreen />);
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-composer-input')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('ai-composer-input'), { target: { value: '帮我记一下' } });
+    fireEvent.click(screen.getByTestId('ai-send-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-undo-btn-tok-guard-1')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId('ai-undo-btn-tok-guard-1'));
+    fireEvent.click(screen.getByTestId('ai-undo-btn-tok-guard-1'));
+    expect(undoSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveUndo?.({ ok: true, message: '已撤回该次操作' });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-undo-btn-tok-guard-1')).toBeNull();
+    });
+  });
+
+  it('R2-U09 & R2-U11 #1: ApprovalFieldEditor 随 pendingRun 切换重置状态、清空报错并展示简化锁定文案', async () => {
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    const onReject = vi.fn().mockResolvedValue(undefined);
+
+    const runA: AgentPendingRunSummary = {
+      runId: 'run-reset-a',
+      sessionId: 'demo-session-1',
+      assistantMessageId: 'msg-reset-a',
+      status: 'awaiting_approval',
+      createdAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000+08:00`,
+      updatedAt: `${MOBILE_ANCHOR_DATE}T10:00:00.000+08:00`,
+      expiresAt: `${MOBILE_ANCHOR_DATE}T12:00:00.000+08:00`,
+      pendingActions: [
+        {
+          toolCallId: 'tc-a',
+          toolName: 'sleep.upsert',
+          label: '记录睡眠',
+          summary: '补充昨晚睡眠',
+          riskTier: 'tier_b',
+          args: { date: MOBILE_ANCHOR_DATE, wakeTime: '07:30' },
+          idempotencyKey: 'idem-reset-a',
+          expectedVersions: [],
+        },
+      ],
+    };
+
+    const runB: AgentPendingRunSummary = {
+      ...runA,
+      runId: 'run-reset-b',
+      updatedAt: `${MOBILE_ANCHOR_DATE}T10:05:00.000+08:00`,
+      pendingActions: [
+        {
+          toolCallId: 'tc-b',
+          toolName: 'task.create',
+          label: '新建任务',
+          summary: '任务二',
+          riskTier: 'tier_b',
+          args: { title: '新任务 B' },
+          idempotencyKey: 'idem-reset-b',
+          expectedVersions: [],
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <PaperThemeProvider>
+        <ApprovalFieldEditor pendingRun={runA} onApprove={onApprove} onReject={onReject} />
+      </PaperThemeProvider>,
+    );
+
+    expect(screen.getByText('该日期已锁定，不可修改')).toBeTruthy();
+    expect(screen.queryByText('该日期键已锁定，不可修改')).toBeNull();
+
+    // 取消勾选 runA 后切换到 runB，runB 应默认勾选
+    fireEvent.click(screen.getByTestId('approval-toggle-tc-a'));
+    expect((screen.getByTestId('approve-run-run-reset-a') as HTMLButtonElement).disabled).toBe(true);
+
+    rerender(
+      <PaperThemeProvider>
+        <ApprovalFieldEditor pendingRun={runB} onApprove={onApprove} onReject={onReject} />
+      </PaperThemeProvider>,
+    );
+
+    expect((screen.getByTestId('approve-run-run-reset-b') as HTMLButtonElement).disabled).toBe(false);
+    // 先制造校验错误，再修正并提交，确认错误清除且触发 onApprove
+    fireEvent.change(screen.getByTestId('approval-field-tc-b-title'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('approve-run-run-reset-b'));
+    await waitFor(() => {
+      expect(screen.getByText('标题不能为空')).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId('approval-field-tc-b-title'), {
+      target: { value: '修复后的任务' },
+    });
+
+    // 模拟后台刷新返回相同内容的克隆数组，不应清空用户已输入的文字
+    rerender(
+      <PaperThemeProvider>
+        <ApprovalFieldEditor
+          pendingRun={{
+            ...runB,
+            pendingActions: runB.pendingActions.map((a) => ({ ...a, args: { ...a.args } })),
+          }}
+          onApprove={onApprove}
+          onReject={onReject}
+        />
+      </PaperThemeProvider>,
+    );
+    expect((screen.getByTestId('approval-field-tc-b-title') as HTMLInputElement).value).toBe(
+      '修复后的任务',
+    );
+
+    fireEvent.click(screen.getByTestId('approve-run-run-reset-b'));
+    await waitFor(() => {
+      expect(onApprove).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('标题不能为空')).toBeNull();
+    });
+  });
+
+  it('R2-U07 & R2-U11 #2: 记忆中心映射裸 fieldKey、主「采纳」应用草稿编辑、展示「跟进约定」', async () => {
+    const adapter = createMockPlatformAdapter(MOBILE_ANCHOR_DATE);
+    await adapter.ai.upsertProfileField({
+      fieldKey: 'diet_preference',
+      category: '饮食习惯',
+      label: 'diet_preference',
+      valueText: '清淡少油',
+      lock: false,
+    });
+
+    const resolveSpy = vi.spyOn(adapter.ai, 'resolveProfileProposal');
+
+    renderWithProviders(adapter, <MemoryCenterScreen />);
+    await waitFor(() => {
+      expect(screen.getByText('日常饮食偏好')).toBeTruthy();
+      expect(screen.getByText('跟进约定')).toBeTruthy();
+      expect(screen.queryByText('软承诺跟进')).toBeNull();
+    });
+
+    fireEvent.click(screen.getByTestId('profile-lock-diet_preference'));
+    await waitFor(() => {
+      expect(screen.getByTestId('memory-feedback-banner').textContent).toContain('日常饮食偏好');
+    });
+
+    // 修改草稿后直接点主「采纳」应生效而不丢弃修改
+    fireEvent.change(screen.getByTestId('proposal-edit-prop-sleep-target'), {
+      target: { value: '目标 22:45 熄灯休息' },
+    });
+    fireEvent.click(screen.getByTestId('proposal-accept-prop-sleep-target'));
+    await waitFor(() => {
+      expect(resolveSpy).toHaveBeenCalledWith(
+        'prop-sleep-target',
+        'accepted',
+        '目标 22:45 熄灯休息',
+      );
+      expect(screen.getByText(/目标 22:45 熄灯休息/)).toBeTruthy();
     });
   });
 });

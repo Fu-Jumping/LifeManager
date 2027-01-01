@@ -156,6 +156,152 @@ describe('Expo 原生桥接回归测试（SQLite / Notes FS / Media / Sharing）
 
     await driver.closeAsync();
     expect(driver.backendKind).toBe('memory');
+
+    // closeAsync 必须等待队列中事务完成后再关闭底层连接
+    calls.length = 0;
+    let notifyTxEntered: () => void = () => {};
+    const txEntered = new Promise<void>((resolve) => {
+      notifyTxEntered = resolve;
+    });
+    let releaseTx: () => void = () => {};
+    const txGate = new Promise<void>((resolve) => {
+      releaseTx = resolve;
+    });
+    const inFlightTx = driver.withTransactionAsync(async (tx) => {
+      await tx.runAsync('INSERT DRAIN');
+      notifyTxEntered();
+      await txGate;
+    });
+    await txEntered;
+    const closePromise = driver.closeAsync();
+    await Promise.resolve();
+    expect(calls).not.toContain('close');
+    releaseTx();
+    await Promise.all([inFlightTx, closePromise]);
+    const commitIdx = calls.indexOf('exec:COMMIT');
+    const closeIdx = calls.indexOf('close');
+    expect(commitIdx).toBeGreaterThan(-1);
+    expect(closeIdx).toBeGreaterThan(commitIdx);
+  });
+
+  it('savePosterToAlbum 在 iOS addOnly 下 asset.getUri() 抛错时仍返回 ok: true 并回退 asset.id 或占位 URI', async () => {
+    let returnedAsset: { id?: string; getUri?: () => Promise<string> } = {
+      id: 'ph://ios-asset-99',
+      async getUri() {
+        throw new Error('addOnly permission cannot read URI');
+      },
+    };
+    vi.doMock('expo-media-library', () => ({
+      requestPermissionsAsync: async () => ({ granted: true }),
+      Asset: {
+        create: async () => returnedAsset,
+      },
+    }));
+    const { createInMemorySqlDriver } = await import('../sqliteDriver');
+    const { createSqlitePlatformAdapter } = await import('../sqlitePlatformAdapter');
+    const adapter = createSqlitePlatformAdapter({
+      driver: createInMemorySqlDriver(),
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+
+    const withIdFallback = await adapter.media.savePosterToAlbum(
+      'file:///cache/p.png',
+      'summary.png',
+    );
+    expect(withIdFallback.ok).toBe(true);
+    expect(withIdFallback.assetUri).toBe('ph://ios-asset-99');
+
+    returnedAsset = {
+      async getUri() {
+        throw new Error('scoped storage denied');
+      },
+    };
+    const withPlaceholderFallback = await adapter.media.savePosterToAlbum(
+      'file:///cache/p.png',
+      'summary.png',
+    );
+    expect(withPlaceholderFallback.ok).toBe(true);
+    expect(withPlaceholderFallback.assetUri).toBe('photos://qingzhu/summary.png');
+  });
+
+  it('notesFilesystem 在 Expo Web 存根 Directory("") 下平稳回退内存后端，且不二次解码 entry.name 中的 %20', async () => {
+    // 1. Expo Web 空 URI 存根平稳回退内存后端，不抛异常
+    class StubDirectory {
+      uri: string;
+      constructor(uri = '') {
+        this.uri = uri;
+      }
+    }
+    class StubFile {
+      uri = '';
+    }
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: new StubDirectory('') },
+      Directory: StubDirectory,
+      File: StubFile,
+    }));
+
+    const { createNotesFilesystem: createWebNotesFs } = await import('../notesFilesystem');
+    const webFs = createWebNotesFs({ anchorDate: MOBILE_ANCHOR_DATE });
+    await webFs.writeNote('Web回退.md', '# Web 回退测试');
+    expect((await webFs.readNote('Web回退.md'))?.content).toBe('# Web 回退测试');
+
+    // 2. entry.name 含字面 `%20` 时不做二次解码；缺失 entry.name 时从 URI 单次解码
+    vi.resetModules();
+    class PercentMockFile {
+      uri: string;
+      name: string;
+      exists = true;
+      lastModified = Date.parse(`${MOBILE_ANCHOR_DATE}T08:00:00.000Z`);
+      constructor(name: string, uri: string) {
+        this.name = name;
+        this.uri = uri;
+      }
+      async text() {
+        return '# pct';
+      }
+      create() {}
+      async write() {}
+      delete() {}
+    }
+    class PercentMockDirectory {
+      uri: string;
+      name: string;
+      exists = true;
+      private readonly entries: Array<PercentMockDirectory | PercentMockFile>;
+      constructor(...parts: Array<string | PercentMockDirectory>) {
+        const last = parts[parts.length - 1];
+        this.name = typeof last === 'string' ? last : last.name;
+        this.uri = `file:///var/mobile/docs/${this.name}`;
+        this.entries = [];
+        if (this.name === 'qingzhu-notes') {
+          this.entries.push(
+            new PercentMockFile(
+              '报告%20v1.md',
+              'file:///var/mobile/docs/qingzhu-notes/%E6%8A%A5%E5%91%8A%2520v1.md',
+            ),
+            new PercentMockFile(
+              '',
+              'file:///var/mobile/docs/qingzhu-notes/%E5%9B%9E%E9%80%80%2520v2.md',
+            ),
+          );
+        }
+      }
+      create() {}
+      list() {
+        return this.entries;
+      }
+    }
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: new PercentMockDirectory('Documents') },
+      Directory: PercentMockDirectory,
+      File: PercentMockFile,
+    }));
+
+    const { createNotesFilesystem: createPercentNotesFs } = await import('../notesFilesystem');
+    const percentFs = createPercentNotesFs({ anchorDate: MOBILE_ANCHOR_DATE });
+    const tree = await percentFs.listTree();
+    expect(tree.map((n) => n.path)).toEqual(['报告%20v1.md', '回退%20v2.md']);
   });
 
   it('savePosterToAlbum 在 expo-media-library 缺少 SDK 58 API 时返回 ok: false', async () => {

@@ -9,6 +9,7 @@ import {
 import { createMockPlatformAdapter } from '@/contracts/MockPlatformAdapter';
 import { PaperThemeProvider } from '@/theme';
 import { AboutAndDiagnosticsScreen, TrackASubScreen } from '@/tracks/trackA';
+import { emitSecretChange } from '../secretStatusBus';
 
 function renderWithProviders(adapter: MobilePlatformAdapter, node: React.ReactElement) {
   return render(
@@ -136,6 +137,29 @@ describe('AboutAndDiagnosticsScreen 运行诊断与脱敏导出', () => {
       expect(screen.getByTestId('track-a-sub-about')).toBeTruthy();
       expect(screen.getByTestId('track-a-diagnostics-screen')).toBeTruthy();
       expect(screen.getByText('关于青竹')).toBeTruthy();
+    });
+  });
+
+  it('R2-U11 #3/#4/#5: 密钥变更实时刷新诊断状态、最近同步时间格式化为可读文本', async () => {
+    const adapter = createMockPlatformAdapter(MOBILE_ANCHOR_DATE);
+    await adapter.sync.pairWithCode('http://192.168.1.24:39200', '246810');
+
+    renderWithProviders(adapter, <AboutAndDiagnosticsScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diagnostics-apikey-status').textContent).toContain('未配置');
+      const lastSynced = screen.getByTestId('diagnostics-last-synced').textContent ?? '';
+      expect(lastSynced).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+      expect(lastSynced).not.toContain('T');
+    });
+
+    await act(async () => {
+      await adapter.secrets.saveApiKey('sk-live-secret-status-9999');
+      emitSecretChange();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diagnostics-apikey-status').textContent).toContain('已配置');
     });
   });
 });

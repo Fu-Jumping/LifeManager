@@ -417,6 +417,17 @@ const normalizeUtcIso = (raw: string | undefined, fallback: string): string => {
   return Number.isFinite(fbMs) ? new Date(fbMs).toISOString() : fallback;
 };
 
+const normalizeNullableUtcIso = (raw: string | null | undefined): string | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : trimmed;
+};
+
+const normalizeEvidenceCount = (value: number | undefined): number =>
+  Math.max(1, Math.floor(Number.isFinite(value) ? (value as number) : 1));
+
 const safeParseJson = <T,>(raw: string, fallback: T): T => {
   try {
     return JSON.parse(raw) as T;
@@ -1108,7 +1119,7 @@ export function createAiMemoryRepository(
         if (!before) return null;
         const ts = normalizeUtcIso(nowIso, getNowIso());
         await tx.runAsync(
-          `UPDATE "memory_items" SET deleted_at = NULL, status = 'active', invalid_at = NULL, last_confirmed_at = ? WHERE id = ?`,
+          `UPDATE "memory_items" SET deleted_at = NULL, status = 'active', invalid_at = NULL, superseded_by = NULL, last_confirmed_at = ? WHERE id = ?`,
           [ts, id],
         );
         const after = await getMemoryItem(id, { includeDeleted: true }, tx);
@@ -1377,38 +1388,40 @@ export function createAiMemoryRepository(
     },
 
     async exportAiV2Snapshot(): Promise<AiV2SyncSnapshot> {
-      const profileRows = await driver.getAllAsync<RawProfileRow>(
-        'SELECT * FROM "user_profile_fields" ORDER BY field_key ASC',
-      );
-      const proposalRows = await driver.getAllAsync<RawProposalRow>(
-        'SELECT * FROM "profile_revision_proposals" ORDER BY created_at ASC',
-      );
-      const memoryRows = await driver.getAllAsync<RawMemoryRow>(
-        'SELECT * FROM "memory_items" ORDER BY created_at ASC',
-      );
-      const memories: AiV2SyncMemoryRecord[] = [];
-      for (const row of memoryRows) {
-        const prov = await listMemoryProvenance(row.id);
-        memories.push({
-          ...mapMemoryRow(row, prov),
-          deletedAt: row.deleted_at,
-        });
-      }
-      const pendingRows = await driver.getAllAsync<RawPendingRunRow>(
-        'SELECT * FROM "agent_pending_runs" ORDER BY created_at ASC',
-      );
-      const auditRows = await driver.getAllAsync<RawAuditRow>(
-        'SELECT * FROM "memory_audit_log" ORDER BY id ASC',
-      );
+      return driver.withTransactionAsync(async (tx) => {
+        const profileRows = await tx.getAllAsync<RawProfileRow>(
+          'SELECT * FROM "user_profile_fields" ORDER BY field_key ASC',
+        );
+        const proposalRows = await tx.getAllAsync<RawProposalRow>(
+          'SELECT * FROM "profile_revision_proposals" ORDER BY created_at ASC',
+        );
+        const memoryRows = await tx.getAllAsync<RawMemoryRow>(
+          'SELECT * FROM "memory_items" ORDER BY created_at ASC',
+        );
+        const memories: AiV2SyncMemoryRecord[] = [];
+        for (const row of memoryRows) {
+          const prov = await listMemoryProvenance(row.id, tx);
+          memories.push({
+            ...mapMemoryRow(row, prov),
+            deletedAt: row.deleted_at,
+          });
+        }
+        const pendingRows = await tx.getAllAsync<RawPendingRunRow>(
+          'SELECT * FROM "agent_pending_runs" ORDER BY created_at ASC',
+        );
+        const auditRows = await tx.getAllAsync<RawAuditRow>(
+          'SELECT * FROM "memory_audit_log" ORDER BY id ASC',
+        );
 
-      return {
-        exportedAt: getNowIso(),
-        profileFields: profileRows.map(mapProfileRow),
-        profileProposals: proposalRows.map(mapProposalRow),
-        memories,
-        pendingRuns: pendingRows.map(mapPendingRunRow),
-        auditLogs: auditRows.map(mapAuditRow),
-      };
+        return {
+          exportedAt: getNowIso(),
+          profileFields: profileRows.map(mapProfileRow),
+          profileProposals: proposalRows.map(mapProposalRow),
+          memories,
+          pendingRuns: pendingRows.map(mapPendingRunRow),
+          auditLogs: auditRows.map(mapAuditRow),
+        };
+      });
     },
 
     async importOrMergeAiV2Snapshot(snapshot, mergeOptions) {
@@ -1423,7 +1436,9 @@ export function createAiMemoryRepository(
 
         for (const incoming of snapshot.profileFields) {
           const existing = await getProfileField(incoming.fieldKey, tx);
-          const incomingMs = parseTimestampMs(incoming.updatedAt);
+          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
+          const updatedAt = normalizeUtcIso(incoming.updatedAt, nowIso);
+          const incomingMs = parseTimestampMs(updatedAt);
           const existingMs = existing ? parseTimestampMs(existing.updatedAt) : -1;
           if (existing?.authority === 'user_locked') {
             if (incoming.authority !== 'user_locked' || incomingMs <= existingMs) {
@@ -1465,22 +1480,25 @@ export function createAiMemoryRepository(
               incoming.valueText,
               incoming.authority,
               clamp(incoming.confidence, 0, 1),
-              Math.max(1, incoming.evidenceCount),
-              JSON.stringify(incoming.evidenceRefs),
+              normalizeEvidenceCount(incoming.evidenceCount),
+              JSON.stringify(incoming.evidenceRefs ?? []),
               incoming.privacyLevel,
               incoming.updatedBy,
-              incoming.createdAt || nowIso,
-              incoming.updatedAt || nowIso,
+              createdAt,
+              updatedAt,
             ],
           );
           profileFieldsMerged += 1;
         }
 
         for (const incoming of snapshot.profileProposals) {
+          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
+          const cooldownUntil = normalizeNullableUtcIso(incoming.cooldownUntil);
+          const resolvedAt = normalizeNullableUtcIso(incoming.resolvedAt);
           const existing = await getProfileProposal(incoming.id, tx);
           if (existing) {
             const existingTs = parseTimestampMs(existing.resolvedAt ?? existing.createdAt);
-            const incomingTs = parseTimestampMs(incoming.resolvedAt ?? incoming.createdAt);
+            const incomingTs = parseTimestampMs(resolvedAt ?? createdAt);
             if (existing.status !== 'pending' && incoming.status === 'pending') {
               continue;
             }
@@ -1499,12 +1517,12 @@ export function createAiMemoryRepository(
               incoming.currentValue,
               incoming.proposedValue,
               incoming.rationale,
-              JSON.stringify(incoming.evidenceRefs),
+              JSON.stringify(incoming.evidenceRefs ?? []),
               clamp(incoming.confidence, 0, 1),
               incoming.status,
-              incoming.cooldownUntil,
-              incoming.createdAt,
-              incoming.resolvedAt,
+              cooldownUntil,
+              createdAt,
+              resolvedAt,
             ],
           );
           proposalsMerged += 1;
@@ -1513,15 +1531,21 @@ export function createAiMemoryRepository(
         const pendingSupersededLinks: Array<{ id: string; supersededBy: string }> = [];
 
         for (const incoming of snapshot.memories) {
+          const createdAt = normalizeUtcIso(incoming.createdAt, nowIso);
+          const invalidAt = normalizeNullableUtcIso(incoming.invalidAt);
+          const lastAccessedAt = normalizeNullableUtcIso(incoming.lastAccessedAt);
+          const lastConfirmedAt = normalizeUtcIso(incoming.lastConfirmedAt, createdAt);
+          const deletedAt = normalizeNullableUtcIso(incoming.deletedAt);
+
           const existingRow = await tx.getFirstAsync<RawMemoryRow>(
             'SELECT * FROM "memory_items" WHERE id = ? LIMIT 1',
             [incoming.id],
           );
           const incomingRecency = Math.max(
-            parseTimestampMs(incoming.deletedAt),
-            parseTimestampMs(incoming.invalidAt),
-            parseTimestampMs(incoming.lastConfirmedAt),
-            parseTimestampMs(incoming.createdAt),
+            parseTimestampMs(deletedAt),
+            parseTimestampMs(invalidAt),
+            parseTimestampMs(lastConfirmedAt),
+            parseTimestampMs(createdAt),
           );
           const existingRecency = existingRow
             ? Math.max(
@@ -1535,7 +1559,7 @@ export function createAiMemoryRepository(
             !existingRow ||
             incomingRecency > existingRecency ||
             (incomingRecency === existingRecency &&
-              (incoming.deletedAt !== null || existingRow.deleted_at === null));
+              (deletedAt !== null || existingRow.deleted_at === null));
 
           if (shouldWrite) {
             await tx.runAsync(
@@ -1573,21 +1597,21 @@ export function createAiMemoryRepository(
                 incoming.title,
                 incoming.content,
                 incoming.segmentedText,
-                JSON.stringify(incoming.tags),
+                JSON.stringify(incoming.tags ?? []),
                 incoming.validFrom,
                 incoming.validTo,
-                incoming.createdAt,
-                incoming.invalidAt,
+                createdAt,
+                invalidAt,
                 incoming.status,
                 clamp(Math.round(incoming.importance), 1, 10),
                 clamp(incoming.confidence, 0, 1),
-                Math.max(1, incoming.evidenceCount),
-                incoming.lastAccessedAt,
-                incoming.lastConfirmedAt,
+                normalizeEvidenceCount(incoming.evidenceCount),
+                lastAccessedAt,
+                lastConfirmedAt,
                 incoming.pinned ? 1 : 0,
                 incoming.authority,
                 incoming.privacyLevel,
-                incoming.deletedAt,
+                deletedAt,
               ],
             );
             if (incoming.supersededBy) {
@@ -1614,7 +1638,7 @@ export function createAiMemoryRepository(
                 prov.sourceId,
                 prov.sourceDate,
                 prov.sourceExcerpt,
-                prov.createdAt || nowIso,
+                normalizeUtcIso(prov.createdAt, nowIso),
               ],
             );
             existingKeys.add(pk);
@@ -1636,8 +1660,11 @@ export function createAiMemoryRepository(
         }
 
         for (const run of snapshot.pendingRuns) {
+          const createdAt = normalizeUtcIso(run.createdAt, nowIso);
+          const updatedAt = normalizeUtcIso(run.updatedAt, createdAt);
+          const expiresAt = normalizeUtcIso(run.expiresAt, nowIso);
           const existing = await getPendingRun(run.runId, tx);
-          if (existing && parseTimestampMs(run.updatedAt) < parseTimestampMs(existing.updatedAt)) {
+          if (existing && parseTimestampMs(updatedAt) < parseTimestampMs(existing.updatedAt)) {
             continue;
           }
           await tx.runAsync(
@@ -1650,12 +1677,12 @@ export function createAiMemoryRepository(
               run.sessionId,
               run.assistantMessageId,
               run.stateJson,
-              JSON.stringify(run.expectedVersions),
+              JSON.stringify(run.expectedVersions ?? []),
               run.idempotencyKey,
               run.status,
-              run.expiresAt,
-              run.createdAt,
-              run.updatedAt,
+              expiresAt,
+              createdAt,
+              updatedAt,
             ],
           );
           pendingRunsMerged += 1;
@@ -1670,7 +1697,8 @@ export function createAiMemoryRepository(
           ),
         );
         for (const log of snapshot.auditLogs) {
-          const ak = `${log.targetTable}|${log.targetId}|${log.action}|${log.actor}|${log.createdAt}`;
+          const logCreatedAt = normalizeUtcIso(log.createdAt, nowIso);
+          const ak = `${log.targetTable}|${log.targetId}|${log.action}|${log.actor}|${logCreatedAt}`;
           if (auditKeys.has(ak)) continue;
           await appendAuditInternal(
             {
@@ -1681,7 +1709,7 @@ export function createAiMemoryRepository(
               beforeJson: log.beforeJson,
               afterJson: log.afterJson,
               reason: log.reason,
-              createdAt: log.createdAt,
+              createdAt: logCreatedAt,
             },
             tx,
           );

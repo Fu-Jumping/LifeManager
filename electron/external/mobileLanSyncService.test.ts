@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import http from 'node:http';
+import os from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
 import type { DBData, Task } from '../../src/types';
@@ -15,6 +17,7 @@ import {
 } from './mobileLanSyncContract';
 import {
   createMobileLanSyncService,
+  detectPrimaryLanIpv4,
   type MobileLanSyncNotesStore,
   type MobileLanSyncService,
 } from './mobileLanSyncService';
@@ -862,5 +865,194 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
       body: '{"clientManifest":[],"pushFiles":[],"noteMeta":{"__proto__":{"tags":["x"]}}}',
     });
     expect(badProtoRes.status).toBe(400);
+  });
+
+  it('R2-Y01/R2-Y04: 服务重启后仍下发桌面安全 UserSettings，且未推送的偏移时钟笔记仍会被拉取', async () => {
+    const db = createEmptyDbSnapshot();
+    db.settings.general.signature = '桌面重启后保留签名';
+    const notesStore = createMemoryNotesStore({
+      '学业/时钟偏移.md': {
+        content: '# 桌面最新修订',
+        updatedAt: '2027-01-01T08:00:00.000+08:00',
+      },
+    });
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r2-01',
+      deviceName: '桌面回归主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '314159' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r2',
+          mobileDeviceName: '青竹手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    // 即使携带更晚的 sinceCursor，桌面重启后的安全 UserSettings 也必须下发
+    const deltaRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        sinceCursor: '2027-01-01T15:00:00.000+08:00',
+        clientChanges: {},
+      }),
+    });
+    expect(deltaRes.status).toBe(200);
+    const deltaJson = (await deltaRes.json()) as {
+      serverChanges: { settings?: { general?: { signature?: string } } };
+    };
+    expect(deltaJson.serverChanges.settings?.general?.signature).toBe('桌面重启后保留签名');
+
+    // 客户端未 push 该文件且清单时间更晚，服务端仍应拉取摘要不同的桌面端文件
+    const notesRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        clientManifest: [
+          {
+            path: '学业/时钟偏移.md',
+            sha256: sha256('# 手机旧版本'),
+            updatedAt: '2027-01-01T16:00:00.000+08:00',
+          },
+        ],
+        pushFiles: [],
+      }),
+    });
+    expect(notesRes.status).toBe(200);
+    const notesJson = (await notesRes.json()) as {
+      pullFiles: Array<{ path: string; content: string }>;
+    };
+    expect(notesJson.pullFiles).toEqual([
+      expect.objectContaining({
+        path: '学业/时钟偏移.md',
+        content: '# 桌面最新修订',
+      }),
+    ]);
+
+    // 若客户端主动 push 了同一路径且时间更晚，则不应被桌面旧版覆盖拉回
+    const notesPushRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        clientManifest: [
+          {
+            path: '学业/时钟偏移.md',
+            sha256: sha256('# 手机旧版本'),
+            updatedAt: '2027-01-01T16:00:00.000+08:00',
+          },
+        ],
+        pushFiles: [
+          {
+            path: '学业/时钟偏移.md',
+            content: '# 手机最新推送',
+            sha256: sha256('# 手机最新推送'),
+            updatedAt: '2027-01-01T16:00:00.000+08:00',
+          },
+        ],
+      }),
+    });
+    expect(notesPushRes.status).toBe(200);
+    expect(notesStore.files.get('学业/时钟偏移.md')?.content).toBe('# 手机最新推送');
+  });
+
+  it('R2-Y07: detectPrimaryLanIpv4 跳过 APIPA/Fake-IP 并优先选择物理网卡 RFC1918 地址', () => {
+    const fakeEntry = (address: string) => ({
+      address,
+      netmask: '255.255.255.0',
+      family: 'IPv4' as const,
+      mac: '00:00:00:00:00:00',
+      internal: false,
+      cidr: `${address}/24`,
+    });
+    const spy = vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+      Loopback: [{ ...fakeEntry('127.0.0.1'), internal: true }],
+      Meta: [fakeEntry('198.18.0.1')],
+      'vEthernet (WSL)': [fakeEntry('172.24.16.1')],
+      Tailscale: [fakeEntry('100.64.0.9')],
+      APIPA: [fakeEntry('169.254.12.34')],
+      'VMware Network Adapter VMnet8': [fakeEntry('192.168.152.1')],
+      'WLAN': [fakeEntry('10.20.30.40')],
+    });
+    try {
+      expect(detectPrimaryLanIpv4()).toBe('10.20.30.40');
+      spy.mockReturnValue({
+        'Clash Meta': [fakeEntry('198.18.0.1')],
+        'Ethernet 172': [fakeEntry('172.16.5.2')],
+        'Wi-Fi': [fakeEntry('192.168.31.18')],
+      });
+      expect(detectPrimaryLanIpv4()).toBe('192.168.31.18');
+      spy.mockReturnValue({
+        APIPA: [fakeEntry('169.254.1.2')],
+        tun0: [fakeEntry('198.19.0.1')],
+      });
+      expect(detectPrimaryLanIpv4()).toBe('127.0.0.1');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('R2-Y09: 读取请求体超时返回规范 HTTP 408 REQUEST_TIMEOUT 并带 Connection: close', async () => {
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-timeout-01',
+      deviceName: '超时测试主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      bodyReadTimeoutMs: 120,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { host, port } = await svc.start();
+
+    const result = await new Promise<{
+      statusCode: number | undefined;
+      connectionHeader: string | undefined;
+      body: string;
+    }>((resolve, reject) => {
+      const req = http.request(
+        {
+          host,
+          port,
+          method: 'POST',
+          path: MOBILE_LAN_SYNC_ENDPOINTS.pair,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': '128',
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode,
+              connectionHeader: res.headers.connection,
+              body: Buffer.concat(chunks).toString('utf8'),
+            });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.write('{"pairingCode":"');
+    });
+
+    expect(result.statusCode).toBe(408);
+    expect(result.connectionHeader?.toLowerCase()).toBe('close');
+    expect(JSON.parse(result.body)).toMatchObject({
+      ok: false,
+      error: 'REQUEST_TIMEOUT',
+    });
   });
 });

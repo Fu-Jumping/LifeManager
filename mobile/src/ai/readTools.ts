@@ -5,7 +5,7 @@ import {
   type DBData,
   type SummaryExportTemplate,
 } from '@/shared/desktopCore';
-import { buildSoftCommitments } from './memoryEngine';
+import { buildSoftCommitments, containsSensitiveCredential } from './memoryEngine';
 import {
   addCalendarDays,
   isNotDeletedRecord,
@@ -386,12 +386,17 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     riskTier: 'read',
     readOnly: true,
     execute: async (args, ctx) => {
-      const items = await ctx.internals.aiMemory.listMemoryItems({
+      const rawItems = await ctx.internals.aiMemory.listMemoryItems({
         query: typeof args.query === 'string' ? args.query : undefined,
         includeArchived: args.includeArchived === true,
         includeExcluded: false,
         limit: typeof args.limit === 'number' ? args.limit : 20,
       });
+      const items = rawItems.filter(
+        (m) =>
+          m.privacyLevel === 'standard'
+          && !containsSensitiveCredential(`${m.title}\n${m.content}`).matched,
+      );
       return {
         kind: 'ok',
         data: { count: items.length, items },
@@ -408,8 +413,25 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     riskTier: 'read',
     readOnly: true,
     execute: async (_args, ctx) => {
-      const fields = await ctx.internals.aiMemory.listProfileFields();
-      const proposals = await ctx.internals.aiMemory.listProfileProposals('pending');
+      const [allFields, allProposals] = await Promise.all([
+        ctx.internals.aiMemory.listProfileFields(),
+        ctx.internals.aiMemory.listProfileProposals('pending'),
+      ]);
+      const restrictedFieldKeys = new Set(
+        allFields
+          .filter((f) => f.privacyLevel === 'excluded_from_ai' || f.privacyLevel === 'local_only')
+          .map((f) => f.fieldKey),
+      );
+      const fields = allFields.filter(
+        (f) =>
+          f.privacyLevel === 'standard'
+          && !containsSensitiveCredential(`${f.label}\n${f.valueText}`).matched,
+      );
+      const proposals = allProposals.filter(
+        (p) =>
+          !restrictedFieldKeys.has(p.fieldKey)
+          && !containsSensitiveCredential(`${p.currentValue}\n${p.proposedValue}\n${p.rationale}`).matched,
+      );
       return {
         kind: 'ok',
         data: { fields, pendingProposals: proposals },
@@ -490,12 +512,17 @@ export const createReadTools = (): MobileRegisteredTool[] => [
     riskTier: 'read',
     readOnly: true,
     execute: async (_args, ctx) => {
-      const memories = await ctx.internals.aiMemory.listMemoryItems({
+      const rawMemories = await ctx.internals.aiMemory.listMemoryItems({
         includeArchived: false,
         includeInvalidated: false,
         includeExcluded: false,
         limit: 100,
       });
+      const memories = rawMemories.filter(
+        (m) =>
+          m.privacyLevel === 'standard'
+          && !containsSensitiveCredential(`${m.title}\n${m.content}`).matched,
+      );
       const commitments = buildSoftCommitments(memories, ctx.logicalToday);
       return {
         kind: 'ok',
@@ -542,7 +569,8 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           recoverable: true,
         };
       }
-      if (!ctx.webSearchKey || !ctx.fetchImpl) {
+      const fetchFn = ctx.fetchImpl ?? globalThis.fetch;
+      if (!ctx.webSearchKey || typeof fetchFn !== 'function') {
         return {
           kind: 'blocked',
           code: 'web_search_not_configured',
@@ -550,8 +578,10 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           recoverable: true,
         };
       }
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 12_000) : null;
       try {
-        const res = await ctx.fetchImpl('https://api.tavily.com/search', {
+        const res = await fetchFn('https://api.tavily.com/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -559,6 +589,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
             query,
             max_results: 5,
           }),
+          ...(controller ? { signal: controller.signal } : {}),
         });
         if (!res.ok) {
           return {
@@ -568,16 +599,22 @@ export const createReadTools = (): MobileRegisteredTool[] => [
             recoverable: true,
           };
         }
-        const payload = (await res.json()) as {
-          answer?: string;
-          results?: Array<{ title?: string; url?: string; content?: string }>;
-        };
+        const payload: unknown = await res.json();
+        if (!isPlainRecord(payload)) {
+          return {
+            kind: 'blocked',
+            code: 'web_search_failed',
+            message: '联网搜索返回了无效的数据格式。',
+            recoverable: true,
+          };
+        }
         const citations = Array.isArray(payload.results)
           ? payload.results
+              .filter(isPlainRecord)
               .filter((r) => typeof r.url === 'string' && r.url.trim().length > 0)
               .map((r) => ({
-                title: typeof r.title === 'string' ? r.title : r.url!,
-                url: r.url!,
+                title: typeof r.title === 'string' ? r.title : (r.url as string),
+                url: r.url as string,
                 snippet: typeof r.content === 'string' ? r.content.slice(0, 180) : '',
               }))
           : [];
@@ -597,6 +634,10 @@ export const createReadTools = (): MobileRegisteredTool[] => [
           message: `联网搜索失败：${err instanceof Error ? err.message : '网络异常'}`,
           recoverable: true,
         };
+      } finally {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
       }
     },
   },
@@ -829,29 +870,67 @@ export const createReadTools = (): MobileRegisteredTool[] => [
         };
       }
       const limit = typeof args.limit === 'number' ? Math.max(1, Math.min(30, Math.floor(args.limit))) : 15;
-      const persisted = await ctx.internals.collections.listCollection('aiChatMessages', {
-        includeDeleted: false,
-      });
+      const [persisted, sessions] = await Promise.all([
+        ctx.internals.collections.listCollection('aiChatMessages', {
+          includeDeleted: false,
+        }),
+        ctx.internals.collections.listCollection('aiChatSessions', {
+          includeDeleted: false,
+        }),
+      ]);
+      const clearedAtBySession = new Map<string, string>();
+      for (const session of sessions) {
+        if (
+          isPlainRecord(session)
+          && typeof session.id === 'string'
+          && typeof session.contextClearedAt === 'string'
+          && session.contextClearedAt.length > 0
+        ) {
+          clearedAtBySession.set(session.id, session.contextClearedAt);
+        }
+      }
+      const isClearedBySession = (sessionId: string, createdAt: string): boolean => {
+        const clearedAt = clearedAtBySession.get(sessionId);
+        if (!clearedAt) return false;
+        const msgMs = Date.parse(createdAt);
+        const clearMs = Date.parse(clearedAt);
+        if (Number.isFinite(msgMs) && Number.isFinite(clearMs)) {
+          return msgMs <= clearMs;
+        }
+        return createdAt <= clearedAt;
+      };
       const combined: Array<{ sessionId: string; role: string; content: string; createdAt: string }> = [];
       const seenKeys = new Set<string>();
       for (const msg of persisted) {
-        if (!isPlainRecord(msg) || msg.clearedAt) continue;
-        const blockTexts = Array.isArray(msg.blocks)
-          ? msg.blocks
-              .map((block) => {
-                if (block.kind === 'text') return block.text;
-                if (block.kind === 'analysis-summary') return `${block.title} ${block.summary}`;
-                return '';
-              })
-              .filter((t) => t.length > 0)
-              .join('\n')
-          : '';
-        const textContent = [
-          typeof msg.text === 'string' ? msg.text : '',
-          blockTexts,
-        ]
-          .filter((t) => t.length > 0)
-          .join('\n');
+        if (!isPlainRecord(msg) || msg.clearedAt || msg.contextExcluded === true) continue;
+        if (isClearedBySession(msg.sessionId, msg.createdAt)) continue;
+        const parts: string[] = [];
+        const seenParts = new Set<string>();
+        const baseText = typeof msg.text === 'string' ? msg.text : '';
+        const trimmedBase = baseText.trim();
+        if (trimmedBase) {
+          seenParts.add(trimmedBase);
+          parts.push(baseText);
+        }
+        if (Array.isArray(msg.blocks)) {
+          for (const block of msg.blocks) {
+            if (!isPlainRecord(block)) continue;
+            let candidate = '';
+            if (block.kind === 'text' && typeof block.text === 'string') {
+              candidate = block.text;
+            } else if (block.kind === 'analysis-summary') {
+              const title = typeof block.title === 'string' ? block.title : '';
+              const summary = typeof block.summary === 'string' ? block.summary : '';
+              candidate = `${title} ${summary}`.trim();
+            }
+            const trimmedCandidate = candidate.trim();
+            if (trimmedCandidate && !seenParts.has(trimmedCandidate)) {
+              seenParts.add(trimmedCandidate);
+              parts.push(candidate);
+            }
+          }
+        }
+        const textContent = parts.join('\n');
         if (!textContent) continue;
         const key = `${msg.sessionId}::${msg.role}::${textContent}::${msg.createdAt}`;
         if (seenKeys.has(key)) continue;
@@ -865,6 +944,7 @@ export const createReadTools = (): MobileRegisteredTool[] => [
       }
       for (const msg of ctx.chatHistory) {
         if (!isPlainRecord(msg)) continue;
+        if (isClearedBySession(msg.sessionId, msg.createdAt)) continue;
         const key = `${msg.sessionId}::${msg.role}::${msg.content}::${msg.createdAt}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);

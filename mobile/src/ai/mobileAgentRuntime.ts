@@ -3,6 +3,7 @@ import type {
   MobileAgentTurnInput,
   MobileCorrelationReport,
   MobileEnergyBudget,
+  MobileNoteMeta,
   MobilePlatformAdapter,
 } from '@/contracts/MobilePlatformAdapter';
 import type {
@@ -19,6 +20,7 @@ import type {
   ProfileFieldUpsertRequest,
   UserProfileFieldView,
 } from '@/shared/desktopCore';
+import { normalizeNotePosixPath } from '@/storage/notesFilesystem';
 import type { SqlitePlatformAdapterInternals } from '@/storage/sqlitePlatformAdapter';
 import {
   applyGuardedProfileMutation,
@@ -49,6 +51,7 @@ import {
 import {
   analyzeTier0Perception,
   CRISIS_HARD_STOP_REPLY,
+  resolveLogicalToday,
 } from './tier0Perception';
 import { createMobileToolRegistry } from './toolRegistry';
 import {
@@ -125,7 +128,25 @@ const buildExpectedVersionRefsForTool = (
   toolName: string,
   args: Record<string, unknown>,
   logicalToday: string,
+  notesTrash?: ReadonlyMap<string, { path: string; content: string; meta?: MobileNoteMeta | null; deletedAt: string }>,
 ): Array<{ collection: string; entityId: string; date?: string; notePath?: string }> => {
+  if (toolName === 'notes.create_dir' && typeof args.dirPath === 'string' && args.dirPath.trim()) {
+    const dir = args.dirPath.trim().replace(/\/+$/, '');
+    let readmePath = `${dir}/README.md`;
+    try {
+      readmePath = normalizeNotePosixPath(`${dir}/README.md`);
+    } catch {
+      // Keep raw fallback path; tool validation/execution will reject invalid traversal paths.
+    }
+    return [{ collection: 'notes', entityId: readmePath, notePath: readmePath }];
+  }
+  if (toolName === 'notes.restore' && typeof args.trashId === 'string' && args.trashId.trim()) {
+    const entry = notesTrash?.get(args.trashId.trim());
+    if (entry) {
+      return [{ collection: 'notes', entityId: entry.path, notePath: entry.path }];
+    }
+    return [];
+  }
   if (toolName === 'notes.rename' || toolName === 'notes.move') {
     const refs: Array<{ collection: string; entityId: string; notePath?: string }> = [];
     if (typeof args.sourcePath === 'string' && args.sourcePath.trim()) {
@@ -167,6 +188,26 @@ const buildExpectedVersionRefsForTool = (
   if (toolName === 'sleep.upsert') {
     const date = typeof args.date === 'string' && args.date.trim() ? args.date.trim() : logicalToday;
     return [{ collection: 'sleepRecords', entityId: date, date }];
+  }
+  if (toolName === 'sleep.batch_upsert' && Array.isArray(args.records)) {
+    const seen = new Set<string>();
+    const refs: Array<{ collection: string; entityId: string; date?: string }> = [];
+    for (const raw of args.records) {
+      if (isPlainRecord(raw) && isValidIsoDate(raw.date) && !seen.has(raw.date)) {
+        seen.add(raw.date);
+        refs.push({ collection: 'sleepRecords', entityId: raw.date, date: raw.date });
+      }
+    }
+    return refs;
+  }
+  if (toolName === 'taskOccurrence.upsert') {
+    const taskId = typeof args.taskId === 'string' && args.taskId.trim() ? args.taskId.trim() : '';
+    const occDate = typeof args.occurrenceDate === 'string' && args.occurrenceDate.trim()
+      ? args.occurrenceDate.trim()
+      : logicalToday;
+    return taskId
+      ? [{ collection: 'taskOccurrences', entityId: `${taskId}:${occDate}`, date: occDate }]
+      : [];
   }
   if (toolName === 'semester.soft_delete' && typeof args.semesterId === 'string' && args.semesterId.trim()) {
     return [{ collection: 'semesters', entityId: args.semesterId.trim() }];
@@ -261,6 +302,7 @@ const buildToolLabel = (toolName: string): string => {
     'weeklyReview.replace': '替换周复盘',
     'weeklyReview.softDelete': '删除周复盘',
     'settings.update_public': '调整高敏偏好开关',
+    'web.search': '确认执行联网搜索',
   };
   return labels[toolName] ?? `确认执行 ${toolName}`;
 };
@@ -300,7 +342,7 @@ export function createMobileAgentRuntime(
   const makeNowIso = createMonotonicClock(deps.now);
   const registry = createMobileToolRegistry();
   const undoEngine = createUndoEngine(internals, makeNowIso);
-  const notesTrash = new Map<string, { path: string; content: string; deletedAt: string }>();
+  const notesTrash = new Map<string, { path: string; content: string; meta?: MobileNoteMeta | null; deletedAt: string }>();
   const chatHistory: MobileChatHistoryRecord[] = [];
   const resumingRunIds = new Set<string>();
   const liveFocus: MobileLiveFocusSnapshot = {
@@ -401,7 +443,7 @@ export function createMobileAgentRuntime(
     toolCallId,
     settings,
     loadedExtraDomains,
-    fetchImpl: deps.fetchImpl,
+    fetchImpl: deps.fetchImpl ?? globalThis.fetch,
     webSearchKey: await internals.secretStore.getWebSearchKey(),
   });
 
@@ -439,7 +481,7 @@ export function createMobileAgentRuntime(
     const loadedExtraDomains = new Set<string>();
     const toolTrace: AgentToolTraceItem[] = [];
     const normalized = input.input.trim();
-    const activeDate = input.activeDate ?? perception.logicalToday;
+    const activeDate = isValidIsoDate(input.activeDate) ? input.activeDate : perception.logicalToday;
 
     emitEvent(onStream, runId, 'status', '免密钥演示沙盒已启动，正在读取本地状态…', 0);
     emitEvent(
@@ -752,7 +794,7 @@ export function createMobileAgentRuntime(
       runId,
       sessionId: input.sessionId,
       assistantMessageId,
-      stateJson: { pendingActions: [pendingAction] },
+      stateJson: { pendingActions: [pendingAction], incognito: input.incognito === true, activeDate },
       expectedVersions,
       idempotencyKey,
       status: 'awaiting_approval',
@@ -953,7 +995,7 @@ export function createMobileAgentRuntime(
           maxTokens: maxTokensOverride,
           stepIndex: step,
           stream: settings.ai?.enableStreaming !== false,
-          fetchImpl: deps.fetchImpl,
+          fetchImpl: deps.fetchImpl ?? globalThis.fetch,
           onTextDelta: (chunk) => emitEvent(onStream, runId, 'text-delta', chunk, step),
           onReasoningDelta: (chunk) => emitEvent(onStream, runId, 'reasoning-delta', chunk, step),
         });
@@ -1053,13 +1095,17 @@ export function createMobileAgentRuntime(
 
           const registered = registry.getTool(call.name);
           const rawArgs = call.argumentsParsed;
-          const riskTier = classifyWriteRisk({
+          const rawRiskTier = classifyWriteRisk({
             toolName: call.name,
             args: rawArgs,
             targetCount: resolveTargetCount(rawArgs),
             allowWellnessWrites: settings.ai?.allowWellnessWrites,
             autoLowRiskWrites: settings.ai?.autoLowRiskWrites,
           });
+          const riskTier =
+            call.name === 'web.search' && settings.ai?.outboundPolicy === 'confirm-local'
+              ? 'tier_b'
+              : rawRiskTier;
 
           if (riskTier === 'tier_c') {
             const msg = '该操作涉及永久删除、清空全库或高敏密钥，已被安全门禁永久禁止。';
@@ -1141,7 +1187,7 @@ export function createMobileAgentRuntime(
           }
 
           if (riskTier === 'tier_b') {
-            const refs = buildExpectedVersionRefsForTool(call.name, args, activeDate);
+            const refs = buildExpectedVersionRefsForTool(call.name, args, activeDate, notesTrash);
             const expectedVersions = await captureVersionsWithNotesAndMemory(refs);
             const idempotencyKey = computeIdempotencyKey(runId, call.id, call.name, args);
             const draft: AgentPendingActionDraft = {
@@ -1261,6 +1307,7 @@ export function createMobileAgentRuntime(
 
       if (!finalReply) {
         finalReply = '已完成多步处理。如需继续调整，请告诉我下一步安排。';
+        emitEvent(onStream, runId, 'replace-final-reply', finalReply, executedSteps);
       }
       if (!input.incognito) {
         chatHistory.push({ sessionId: input.sessionId, role: 'user', content: input.input, createdAt: nowIso });
@@ -1385,19 +1432,37 @@ export function createMobileAgentRuntime(
             return {};
           }
         })();
+        const settings = await internals.collections.getSettings();
         const isIncognitoRun = parsedState.incognito === true;
         const resumeActiveDate =
           typeof parsedState.activeDate === 'string' && isValidIsoDate(parsedState.activeDate)
             ? parsedState.activeDate
-            : (isValidIsoDate(nowIso.slice(0, 10)) ? nowIso.slice(0, 10) : anchorDate);
+            : resolveLogicalToday(nowIso, settings.schedule?.dayStartHour);
 
         const actions = parsePendingActionsFromStateJson(pendingRun.stateJson);
         const approvedSet = new Set(input.approvedToolCallIds);
         const selectedActions = actions.filter((a) => approvedSet.has(a.toolCallId));
-        const settings = await internals.collections.getSettings();
+        if (selectedActions.length === 0) {
+          return {
+            ok: false,
+            status: 'error',
+            runId: input.runId,
+            sessionId: pendingRun.sessionId,
+            assistantMessageId: pendingRun.assistantMessageId,
+            route: 'agent_loop',
+            emotionLevel: 'neutral',
+            circadianWindow: 'midday',
+            replyText: '未勾选任何待执行操作，请至少选择一项后再提交。',
+            toolTrace: [],
+            committedMutations: false,
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+            error: { code: 'no_actions_selected', message: '未勾选任何待执行项', retryable: true },
+          };
+        }
         const toolTrace: AgentToolTraceItem[] = [];
         const summaries: string[] = [];
         let committedMutations = false;
+        let recoverableFailures = 0;
 
         for (const action of selectedActions) {
           const alreadyCommitted = await internals.aiMemory.hasIdempotencyKey(action.idempotencyKey, nowIso);
@@ -1573,6 +1638,7 @@ export function createMobileAgentRuntime(
             const validation = tool.validateArgs(finalArgs);
             if (!validation.ok) {
               const msg = validation.error ?? '审批参数校验未通过';
+              recoverableFailures += 1;
               toolTrace.push({
                 toolCallId: action.toolCallId,
                 toolName: action.toolName,
@@ -1621,6 +1687,9 @@ export function createMobileAgentRuntime(
             });
             emitEvent(onStream, input.runId, 'tool-call-result', outcome.summary, 0);
           } else {
+            if (outcome.recoverable) {
+              recoverableFailures += 1;
+            }
             summaries.push(outcome.message);
             toolTrace.push({
               toolCallId: action.toolCallId,
@@ -1634,6 +1703,29 @@ export function createMobileAgentRuntime(
               durationMs: 2,
             });
           }
+        }
+
+        if (!committedMutations && recoverableFailures === selectedActions.length) {
+          const errSummary = summaries.join('\n') || '参数校验未通过或操作被拦截，请调整后重试。';
+          return {
+            ok: false,
+            status: 'error',
+            runId: input.runId,
+            sessionId: pendingRun.sessionId,
+            assistantMessageId: pendingRun.assistantMessageId,
+            route: 'agent_loop',
+            emotionLevel: 'neutral',
+            circadianWindow: 'midday',
+            replyText: errSummary,
+            toolTrace,
+            committedMutations: false,
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 3 },
+            error: {
+              code: toolTrace[0]?.errorCode ?? 'invalid_args',
+              message: errSummary,
+              retryable: true,
+            },
+          };
         }
 
         await internals.aiMemory.transitionPendingRunStatus(
@@ -1666,6 +1758,9 @@ export function createMobileAgentRuntime(
     },
 
     async rejectPending(runId, _reason) {
+      if (resumingRunIds.has(runId)) {
+        return { ok: false, message: '该审批单正在执行中，无法同时取消。' };
+      }
       const nowIso = makeNowIso();
       const transition = await internals.aiMemory.transitionPendingRunStatus(
         runId,

@@ -618,4 +618,41 @@ describe('跨端全链路对账验证（M4-A）', () => {
       await server.stop();
     }
   });
+
+  it('R2-Y01: 全新移动端首次配对保留桌面端既有 UserSettings（含 signature = 双端对账一致）', async () => {
+    let desktopDb = buildFull26CollectionSnapshot();
+    const server = createMobileLanSyncService({
+      host: '127.0.0.1',
+      port: 0,
+      deviceId: 'desktop-settings-parity',
+      deviceName: '青竹桌面测试主机',
+      getSnapshot: () => desktopDb,
+      applyMergedSnapshot: (merged) => {
+        desktopDb = merged;
+      },
+      now: () => Date.parse(BASE_ISO),
+      nowIso: () => NEWEST_ISO,
+    });
+    await server.start();
+    try {
+      const freshMobile = createSqlitePlatformAdapter({
+        driver: createInMemorySqlDriver(),
+        anchorDate: MOBILE_ANCHOR_DATE,
+        seedDemoData: false,
+      });
+      await freshMobile.db.getSnapshot();
+      const client = createMobileLanSyncClient({
+        internals: freshMobile.getInternals(),
+        anchorDate: MOBILE_ANCHOR_DATE,
+        fetchImpl: globalThis.fetch,
+      });
+      const session = server.createPairingSession({ pairingCode: '246810' });
+      const res = await client.pairWithQrPayload(session.qrPayload);
+      expect(res.ok).toBe(true);
+      expect(desktopDb.settings?.general.signature).toBe('双端对账一致');
+      expect((await freshMobile.db.getSnapshot()).settings?.general.signature).toBe('双端对账一致');
+    } finally {
+      await server.stop();
+    }
+  });
 });

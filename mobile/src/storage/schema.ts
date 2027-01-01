@@ -384,27 +384,81 @@ interface TableInfoRow {
   name: string;
 }
 
+const RECENCY_FIELDS = [
+  'updatedAt',
+  'executedAt',
+  'generatedAt',
+  'lastUsedAt',
+  'createdAt',
+] as const;
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const normalizeUtcIsoOrFallback = (raw: unknown, fallback: string): string => {
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const ms = Date.parse(raw.trim());
+    if (Number.isFinite(ms)) {
+      return new Date(ms).toISOString();
+    }
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return new Date(raw).toISOString();
+  }
+  const fbMs = Date.parse(fallback);
+  return Number.isFinite(fbMs) ? new Date(fbMs).toISOString() : fallback;
+};
+
+const normalizeNullableUtcIso = (raw: unknown): string | null => {
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const ms = Date.parse(raw.trim());
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : raw.trim();
+  }
+  return null;
+};
+
+const extractPayloadRecencyIso = (record: Record<string, unknown>, fallback: string): string => {
+  for (const field of RECENCY_FIELDS) {
+    const val = record[field];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      const ms = Date.parse(val.trim());
+      if (Number.isFinite(ms)) {
+        return new Date(ms).toISOString();
+      }
+    } else if (typeof val === 'number' && Number.isFinite(val)) {
+      return new Date(val).toISOString();
+    }
+  }
+  return fallback;
+};
+
 const ensureColumnIfMissing = async (
   driver: MobileSqlDriver,
   table: string,
   requiredColumns: readonly string[],
-): Promise<void> => {
+): Promise<string[]> => {
   const columns = await driver.getAllAsync<TableInfoRow>(`PRAGMA table_info("${table}")`);
   if (columns.length === 0) {
-    return;
+    return [];
   }
   const existing = new Set(columns.map((col) => col.name));
+  const added: string[] = [];
   for (const colName of requiredColumns) {
     if (!existing.has(colName)) {
       await driver.execAsync(`ALTER TABLE "${table}" ADD COLUMN ${colName} TEXT`);
+      added.push(colName);
     }
   }
+  return added;
 };
 
 /**
  * 幂等创建全部 35 张表及索引，补齐桌面端 v2 库可能缺失的增量同步列，并校验 schema_version 防降级边界。
  */
-export async function ensureSchema(driver: MobileSqlDriver): Promise<void> {
+export async function ensureSchema(
+  driver: MobileSqlDriver,
+  options?: { now?: () => string },
+): Promise<void> {
   const knownCountRow = await driver.getFirstAsync<TableCountRow>(KNOWN_TABLE_COUNT_SQL);
   const knownCount = knownCountRow ? Number(knownCountRow.table_count) : 0;
   const existingVersion = await readSchemaVersion(driver);
@@ -420,13 +474,59 @@ export async function ensureSchema(driver: MobileSqlDriver): Promise<void> {
   }
 
   const needsVersionWrite = existingVersion === null || existingVersion < SCHEMA_VERSION;
+  const nowIso = normalizeUtcIsoOrFallback(options?.now?.(), new Date().toISOString());
 
   await driver.withTransactionAsync(async (tx) => {
-    // 先补齐既有表（如桌面端创建的 v2 库）缺失的 updated_at/deleted_at，确保后续索引 DDL 成功。
+    // 先补齐既有表（如桌面端创建的 v2 库）缺失的 updated_at/deleted_at 并回填历史行，确保后续索引 DDL 与增量同步口径一致。
     for (const table of ARRAY_COLLECTIONS) {
-      await ensureColumnIfMissing(tx, table, ['updated_at', 'deleted_at']);
+      const addedCols = await ensureColumnIfMissing(tx, table, ['updated_at', 'deleted_at']);
+      if (addedCols.includes('updated_at') || addedCols.includes('deleted_at')) {
+        const rows = await tx.getAllAsync<{ seq: number; payload: string }>(
+          `SELECT seq, payload FROM "${table}"`,
+        );
+        for (const row of rows) {
+          let parsed: Record<string, unknown> | null = null;
+          try {
+            const raw: unknown = JSON.parse(row.payload);
+            if (isPlainRecord(raw)) {
+              parsed = raw;
+            }
+          } catch {
+            parsed = null;
+          }
+          const updatedAt = parsed ? extractPayloadRecencyIso(parsed, nowIso) : nowIso;
+          const deletedAt = parsed ? normalizeNullableUtcIso(parsed.deletedAt) : null;
+          await tx.runAsync(
+            `UPDATE "${table}" SET updated_at = ?, deleted_at = ? WHERE seq = ?`,
+            [updatedAt, deletedAt, row.seq],
+          );
+        }
+      }
     }
-    await ensureColumnIfMissing(tx, 'journals', ['updated_at']);
+
+    const addedJournalCols = await ensureColumnIfMissing(tx, 'journals', ['updated_at']);
+    if (addedJournalCols.includes('updated_at')) {
+      const rows = await tx.getAllAsync<{ date: string; payload: string }>(
+        'SELECT date, payload FROM "journals"',
+      );
+      for (const row of rows) {
+        let updatedAt = nowIso;
+        try {
+          const raw: unknown = JSON.parse(row.payload);
+          if (isPlainRecord(raw)) {
+            updatedAt = normalizeUtcIsoOrFallback(raw.updatedAt, nowIso);
+          }
+        } catch {
+          updatedAt = nowIso;
+        }
+        await tx.runAsync('UPDATE "journals" SET updated_at = ? WHERE date = ?', [
+          updatedAt,
+          row.date,
+        ]);
+      }
+    }
+
+    await ensureColumnIfMissing(tx, 'memory_items', ['deleted_at']);
 
     for (const ddl of SCHEMA_DDL) {
       await tx.execAsync(ddl);

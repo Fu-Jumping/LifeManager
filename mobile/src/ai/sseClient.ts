@@ -613,6 +613,7 @@ export interface SseParseState {
   lastToolCallIndex: number | null;
   nextFallbackToolCallIndex: number;
   suppressTextDelta: boolean;
+  inThinkTag: boolean;
   pendingDeltaTail: string;
 }
 
@@ -625,6 +626,7 @@ const createInitialSseParseState = (): SseParseState => ({
   lastToolCallIndex: null,
   nextFallbackToolCallIndex: 0,
   suppressTextDelta: false,
+  inThinkTag: false,
   pendingDeltaTail: '',
 });
 
@@ -632,13 +634,30 @@ const INTERNAL_MARKUP_STREAM_PREFIXES: readonly string[] = [
   '<think',
   '<tool_call',
   '<ds_safety',
-  '<｜dsml',
   '<|dsml',
-  '<｜tool_call',
   '<|tool_call',
   '<function_calls',
   '<antml:',
+  '<invoke',
 ];
+
+const PERMANENT_MARKUP_STREAM_REGEX =
+  /<(?:tool_call\b|ds_safety\b|function_calls\b|antml:|invoke\b|[｜|]+(?:dsml|tool_call))/i;
+
+const THINK_OPEN_STREAM_REGEX = /<think(?=\s|>)/i;
+const THINK_CLOSE_STREAM_REGEX = /<\/think\s*>/i;
+
+const normalizeStreamMarkupTail = (rawTailLower: string): string =>
+  rawTailLower.replace(/｜/g, '|').replace(/^<\|+/, '<|');
+
+const couldBeOpeningMarkupPrefix = (rawTail: string): boolean => {
+  const lower = rawTail.toLowerCase();
+  if (/^<think\b[^>]*$/i.test(lower)) {
+    return true;
+  }
+  const normalized = normalizeStreamMarkupTail(lower);
+  return INTERNAL_MARKUP_STREAM_PREFIXES.some((prefix) => prefix.startsWith(normalized));
+};
 
 const emitFilteredTextDelta = (
   chunk: string,
@@ -649,43 +668,76 @@ const emitFilteredTextDelta = (
   if (!onTextDelta || state.suppressTextDelta) {
     return;
   }
-  const combined = state.pendingDeltaTail + chunk;
+  let remaining = state.pendingDeltaTail + chunk;
   state.pendingDeltaTail = '';
-  if (!combined) {
+  if (!remaining) {
     return;
   }
-  const lower = combined.toLowerCase();
-  let earliestHit = -1;
-  for (const prefix of INTERNAL_MARKUP_STREAM_PREFIXES) {
-    const idx = lower.indexOf(prefix);
-    if (idx >= 0 && (earliestHit === -1 || idx < earliestHit)) {
-      earliestHit = idx;
-    }
-  }
-  if (earliestHit >= 0) {
-    if (earliestHit > 0) {
-      onTextDelta(combined.slice(0, earliestHit));
-    }
-    state.suppressTextDelta = true;
-    return;
-  }
-  if (!flushAll) {
-    const lastLt = combined.lastIndexOf('<');
-    if (lastLt >= 0) {
-      const tailLower = lower.slice(lastLt);
-      const couldMatchPrefix = INTERNAL_MARKUP_STREAM_PREFIXES.some((prefix) =>
-        prefix.startsWith(tailLower),
-      );
-      if (couldMatchPrefix) {
-        if (lastLt > 0) {
-          onTextDelta(combined.slice(0, lastLt));
+
+  while (remaining.length > 0) {
+    if (state.inThinkTag) {
+      const closeMatch = THINK_CLOSE_STREAM_REGEX.exec(remaining);
+      if (closeMatch) {
+        state.inThinkTag = false;
+        remaining = remaining.slice(closeMatch.index + closeMatch[0].length);
+        continue;
+      }
+      if (!flushAll) {
+        const lastLt = remaining.lastIndexOf('<');
+        if (lastLt >= 0) {
+          const tailLower = remaining.slice(lastLt).toLowerCase();
+          if ('</think'.startsWith(tailLower) || /^<\/think\s*$/i.test(tailLower)) {
+            state.pendingDeltaTail = remaining.slice(lastLt);
+          }
         }
-        state.pendingDeltaTail = combined.slice(lastLt);
+      }
+      return;
+    }
+
+    const permMatch = PERMANENT_MARKUP_STREAM_REGEX.exec(remaining);
+    const thinkMatch = THINK_OPEN_STREAM_REGEX.exec(remaining);
+
+    if (permMatch && (!thinkMatch || permMatch.index <= thinkMatch.index)) {
+      if (permMatch.index > 0) {
+        onTextDelta(remaining.slice(0, permMatch.index));
+      }
+      state.suppressTextDelta = true;
+      return;
+    }
+
+    if (thinkMatch) {
+      if (thinkMatch.index > 0) {
+        onTextDelta(remaining.slice(0, thinkMatch.index));
+      }
+      const gt = remaining.indexOf('>', thinkMatch.index + thinkMatch[0].length);
+      if (gt === -1) {
+        if (!flushAll) {
+          state.pendingDeltaTail = remaining.slice(thinkMatch.index);
+        }
         return;
       }
+      state.inThinkTag = true;
+      remaining = remaining.slice(gt + 1);
+      continue;
     }
+
+    if (!flushAll) {
+      const lastLt = remaining.lastIndexOf('<');
+      if (lastLt >= 0) {
+        const tail = remaining.slice(lastLt);
+        if (couldBeOpeningMarkupPrefix(tail)) {
+          if (lastLt > 0) {
+            onTextDelta(remaining.slice(0, lastLt));
+          }
+          state.pendingDeltaTail = tail;
+          return;
+        }
+      }
+    }
+
+    onTextDelta(remaining);
+    return;
   }
-  onTextDelta(combined);
 };
 
 /**
@@ -745,7 +797,11 @@ export const createUtf8StreamDecoder = (): {
             break;
           }
           out += '\ufffd';
-          break;
+          i += 1;
+          while (i < buf.length && (buf[i] & 0xc0) === 0x80) {
+            i += 1;
+          }
+          continue;
         }
 
         let valid = true;
@@ -856,10 +912,15 @@ const parseSsePayloadChunk = (
       if (typeof rawTc.index === 'number' && Number.isInteger(rawTc.index) && rawTc.index >= 0) {
         index = rawTc.index;
       } else if (incomingId) {
-        const lastEntry =
-          state.lastToolCallIndex !== null ? state.toolCalls.get(state.lastToolCallIndex) : undefined;
-        if (state.lastToolCallIndex !== null && lastEntry?.id === incomingId) {
-          index = state.lastToolCallIndex;
+        let matchedIndex: number | null = null;
+        for (const [existingIndex, existingEntry] of state.toolCalls.entries()) {
+          if (existingEntry.id === incomingId) {
+            matchedIndex = existingIndex;
+            break;
+          }
+        }
+        if (matchedIndex !== null) {
+          index = matchedIndex;
         } else {
           index = state.nextFallbackToolCallIndex;
           state.nextFallbackToolCallIndex += 1;
@@ -894,6 +955,7 @@ const createSseLineProcessor = (
   },
 ): { push: (chunk: string) => void; finish: () => void } => {
   let bomHandled = false;
+  let trailingCr = false;
   let buffer = '';
   let dataLines: string[] = [];
 
@@ -925,9 +987,17 @@ const createSseLineProcessor = (
       flushEvent();
       return;
     }
-    // 兼容部分网关省略空行、直接用单换行分隔 JSON 事件的情况。
+    // 兼容部分网关省略空行、直接用单换行分隔 JSON 事件的情况；仅当累积内容已构成完整 JSON 时才自动 flush。
     if (dataLines.length > 0 && data.startsWith('{')) {
-      flushEvent();
+      const pending = dataLines.join('\n').trim();
+      if (pending) {
+        try {
+          JSON.parse(pending);
+          flushEvent();
+        } catch {
+          // 前序 data 行尚未构成完整 JSON，继续拼接多行 SSE data。
+        }
+      }
     }
     dataLines.push(data);
   };
@@ -939,7 +1009,24 @@ const createSseLineProcessor = (
         text = text.replace(/^\uFEFF/, '');
         bomHandled = true;
       }
-      buffer += text.replace(/\r\n?/g, '\n');
+      if (text.length === 0) {
+        return;
+      }
+      if (trailingCr) {
+        if (text.startsWith('\n')) {
+          text = text.slice(1);
+        }
+        trailingCr = false;
+      }
+      if (text.length === 0) {
+        return;
+      }
+      if (text.endsWith('\r')) {
+        trailingCr = true;
+        buffer += `${text.slice(0, -1).replace(/\r\n?/g, '\n')}\n`;
+      } else {
+        buffer += text.replace(/\r\n?/g, '\n');
+      }
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const line of lines) {
@@ -1052,6 +1139,13 @@ const parseNonStreamingCompletionJson = (
         : 0,
   };
   const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+  if (choices.length === 0 && isPlainRecord(parsed.error)) {
+    const errMsg =
+      typeof parsed.error.message === 'string' && parsed.error.message.trim()
+        ? parsed.error.message.trim()
+        : '模型服务返回了错误对象';
+    throw new Error(errMsg);
+  }
   const firstChoice = isPlainRecord(choices[0]) ? choices[0] : {};
   const message = isPlainRecord(firstChoice.message) ? firstChoice.message : {};
   const text = typeof message.content === 'string' ? message.content : '';

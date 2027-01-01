@@ -19,7 +19,7 @@ import {
   readMetaValue,
   readSchemaVersion,
 } from '../schema';
-import { createInMemorySqlDriver } from '../sqliteDriver';
+import { createInMemorySqlDriver, type MobileSqlDriver } from '../sqliteDriver';
 import { createSqlitePlatformAdapter } from '../sqlitePlatformAdapter';
 
 const ANCHOR_ISO = `${MOBILE_ANCHOR_DATE}T09:00:00.000+08:00`;
@@ -929,5 +929,423 @@ describe('移动端 SQLite 行级存储引擎（M1-A）', () => {
     await Promise.all([adapter.db.resetDemoSandbox(), adapter.db.resetDemoSandbox()]);
     expect(await internals.secretStore.getSyncToken('peer-reset-1')).toBeNull();
     expect(await internals.aiMemory.listSyncPeers()).toEqual([]);
+  });
+
+  it('hasExistingUserData 检测 dietRecords 与 settings_kv 等全部非 meta 表，且 half-seeded(in_progress) 触发自动恢复', async () => {
+    // 1. 仅存在 dietRecords 时视为已有用户数据，不被演示种子覆盖
+    const dietDriver = createInMemorySqlDriver();
+    await ensureSchema(dietDriver);
+    const dietRepo = createCollectionRepository(dietDriver, { now: () => ANCHOR_ISO });
+    await dietRepo.upsertEntity('dietRecords', {
+      id: 'diet-only-user',
+      date: MOBILE_ANCHOR_DATE,
+      type: 'lunch',
+      name: '用户真实午餐',
+      calories: 560,
+      createdAt: ANCHOR_ISO,
+      updatedAt: ANCHOR_ISO,
+    } as unknown as Parameters<typeof dietRepo.upsertEntity<'dietRecords'>>[1]);
+
+    const dietAdapter = createSqlitePlatformAdapter({
+      driver: dietDriver,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => ANCHOR_ISO,
+    });
+    const dietSnap = await dietAdapter.db.getSnapshot();
+    expect(dietSnap.dietRecords.map((r) => r.id)).toEqual(['diet-only-user']);
+    expect(dietSnap.tasks).toEqual([]);
+    expect(JSON.parse((await readMetaValue(dietDriver, 'demo_seed_v1_applied')) ?? '{}')).toEqual({
+      skippedExistingData: true,
+      appliedAt: ANCHOR_ISO,
+    });
+
+    // 2. 仅存在 settings_kv 时同样视为已有用户数据
+    const settingsDriver = createInMemorySqlDriver();
+    await ensureSchema(settingsDriver);
+    await settingsDriver.runAsync(
+      'INSERT OR REPLACE INTO "settings_kv" (key, value) VALUES (?, ?)',
+      ['general', JSON.stringify({ username: '老用户' })],
+    );
+    const settingsAdapter = createSqlitePlatformAdapter({
+      driver: settingsDriver,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => ANCHOR_ISO,
+    });
+    const settingsSnap = await settingsAdapter.db.getSnapshot();
+    expect(settingsSnap.settings?.general.username).toBe('老用户');
+    expect(settingsSnap.tasks).toEqual([]);
+
+    // 3. demo_seed_v1_applied 为 state: 'in_progress' 时，即使 tasks 已有残余数据也必须重新完成播种并标记 completed
+    const halfSeededDriver = createInMemorySqlDriver();
+    await ensureSchema(halfSeededDriver);
+    await halfSeededDriver.runAsync(
+      'INSERT OR REPLACE INTO "meta" (key, value) VALUES (?, ?)',
+      [
+        'demo_seed_v1_applied',
+        JSON.stringify({ state: 'in_progress', startedAt: ANCHOR_ISO }),
+      ],
+    );
+    await halfSeededDriver.runAsync(
+      'INSERT INTO "tasks" (ext_id, date, status, type, updated_at, deleted_at, payload) VALUES (?, ?, ?, ?, ?, NULL, ?)',
+      [
+        'partial-seed-task',
+        MOBILE_ANCHOR_DATE,
+        'todo',
+        'single',
+        ANCHOR_ISO,
+        JSON.stringify({ id: 'partial-seed-task', title: '残余半成品' }),
+      ],
+    );
+    const recoveredAdapter = createSqlitePlatformAdapter({
+      driver: halfSeededDriver,
+      anchorDate: MOBILE_ANCHOR_DATE,
+      now: () => ANCHOR_ISO,
+    });
+    const recoveredSnap = await recoveredAdapter.db.getSnapshot();
+    expect(recoveredSnap.tasks.some((t) => t.id === 'partial-seed-task')).toBe(false);
+    expect(recoveredSnap.tasks.length).toBeGreaterThanOrEqual(5);
+    expect(
+      JSON.parse((await readMetaValue(halfSeededDriver, 'demo_seed_v1_applied')) ?? '{}'),
+    ).toEqual({
+      state: 'completed',
+      appliedAt: ANCHOR_ISO,
+      anchorDate: MOBILE_ANCHOR_DATE,
+    });
+  });
+
+  it('ensureSchema 迁移桌面端 v2 库时回填 updated_at/deleted_at（含 journals）并为既有 memory_items 补齐 deleted_at', async () => {
+    const desktopDriver = createInMemorySqlDriver();
+    await desktopDriver.execAsync(
+      'CREATE TABLE IF NOT EXISTS "meta" (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    );
+    await desktopDriver.runAsync('INSERT INTO "meta" (key, value) VALUES (?, ?)', [
+      SCHEMA_VERSION_META_KEY,
+      JSON.stringify(2),
+    ]);
+    await desktopDriver.execAsync(
+      'CREATE TABLE IF NOT EXISTS "journals" (date TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+    );
+    for (const table of ARRAY_COLLECTIONS) {
+      await desktopDriver.execAsync(
+        `CREATE TABLE IF NOT EXISTS "${table}" (seq INTEGER PRIMARY KEY AUTOINCREMENT, ext_id TEXT, date TEXT, status TEXT, type TEXT, payload TEXT NOT NULL)`,
+      );
+    }
+    await desktopDriver.execAsync(
+      `CREATE TABLE IF NOT EXISTS "memory_items" (
+        id TEXT PRIMARY KEY,
+        memory_type TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        segmented_text TEXT NOT NULL,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        created_at TEXT NOT NULL,
+        invalid_at TEXT,
+        superseded_by TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        importance INTEGER NOT NULL DEFAULT 5,
+        confidence REAL NOT NULL DEFAULT 0.7,
+        evidence_count INTEGER NOT NULL DEFAULT 1,
+        last_accessed_at TEXT,
+        last_confirmed_at TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        authority TEXT NOT NULL DEFAULT 'ai_inferred',
+        privacy_level TEXT NOT NULL DEFAULT 'standard',
+        embedding_blob BLOB
+      )`,
+    );
+
+    await desktopDriver.runAsync(
+      'INSERT INTO "tasks" (ext_id, date, status, type, payload) VALUES (?, ?, ?, ?, ?)',
+      [
+        'desk-task-1',
+        MOBILE_ANCHOR_DATE,
+        'todo',
+        'single',
+        JSON.stringify({
+          id: 'desk-task-1',
+          updatedAt: '2027-01-01T10:30:00.000+08:00',
+          deletedAt: '2027-01-01T11:00:00.000+08:00',
+        }),
+      ],
+    );
+    await desktopDriver.runAsync(
+      'INSERT INTO "tasks" (ext_id, date, status, type, payload) VALUES (?, ?, ?, ?, ?)',
+      ['desk-task-fallback', MOBILE_ANCHOR_DATE, 'todo', 'single', '{not-valid-json'],
+    );
+    await desktopDriver.runAsync(
+      'INSERT INTO "journals" (date, payload) VALUES (?, ?)',
+      [
+        MOBILE_ANCHOR_DATE,
+        JSON.stringify({
+          date: MOBILE_ANCHOR_DATE,
+          lifeLog: '桌面日记',
+          updatedAt: '2027-01-01T12:00:00.000+08:00',
+        }),
+      ],
+    );
+
+    const migrationNow = '2027-01-01T08:00:00.000Z';
+    await ensureSchema(desktopDriver, { now: () => migrationNow });
+
+    const migratedTask = await desktopDriver.getFirstAsync<{
+      updated_at: string | null;
+      deleted_at: string | null;
+    }>('SELECT updated_at, deleted_at FROM "tasks" WHERE ext_id = ?', ['desk-task-1']);
+    expect(migratedTask).toEqual({
+      updated_at: '2027-01-01T02:30:00.000Z',
+      deleted_at: '2027-01-01T03:00:00.000Z',
+    });
+
+    const fallbackTask = await desktopDriver.getFirstAsync<{
+      updated_at: string | null;
+      deleted_at: string | null;
+    }>('SELECT updated_at, deleted_at FROM "tasks" WHERE ext_id = ?', ['desk-task-fallback']);
+    expect(fallbackTask).toEqual({
+      updated_at: migrationNow,
+      deleted_at: null,
+    });
+
+    const migratedJournal = await desktopDriver.getFirstAsync<{ updated_at: string | null }>(
+      'SELECT updated_at FROM "journals" WHERE date = ?',
+      [MOBILE_ANCHOR_DATE],
+    );
+    expect(migratedJournal?.updated_at).toBe('2027-01-01T04:00:00.000Z');
+
+    const memCols = await desktopDriver.getAllAsync<{ name: string }>(
+      'PRAGMA table_info("memory_items")',
+    );
+    expect(memCols.some((c) => c.name === 'deleted_at')).toBe(true);
+  });
+
+  it('AI v2 导入将 +08:00 时间戳规范化为 UTC Z、守卫空数组与 NaN evidenceCount，且 restoreMemoryItem 清空 superseded_by', async () => {
+    const driver = createInMemorySqlDriver();
+    await ensureSchema(driver);
+    const aiRepo = createAiMemoryRepository(driver, { now: () => ANCHOR_ISO });
+
+    await aiRepo.importOrMergeAiV2Snapshot({
+      exportedAt: ANCHOR_ISO,
+      profileFields: [
+        {
+          fieldKey: 'tz_profile',
+          category: '作息',
+          label: '时区测试',
+          valueText: 'UTC 规范化',
+          authority: 'user_edited',
+          confidence: 0.9,
+          evidenceCount: Number.NaN,
+          evidenceRefs: undefined as unknown as [],
+          privacyLevel: 'standard',
+          updatedBy: 'user',
+          createdAt: '2027-01-01T10:00:00.000+08:00',
+          updatedAt: '2027-01-01T12:00:00.000+08:00',
+        },
+      ],
+      profileProposals: [
+        {
+          id: 'tz-prop',
+          fieldKey: 'tz_profile',
+          currentValue: null,
+          proposedValue: '新值',
+          rationale: '理由',
+          evidenceRefs: undefined as unknown as [],
+          confidence: 0.8,
+          status: 'rejected',
+          cooldownUntil: '2027-01-08T10:00:00.000+08:00',
+          createdAt: '2027-01-01T09:00:00.000+08:00',
+          resolvedAt: '2027-01-01T11:00:00.000+08:00',
+        },
+      ],
+      memories: [
+        {
+          id: 'tz-target',
+          memoryType: 'semantic',
+          domain: 'study',
+          title: '新目标记忆',
+          content: '替代者',
+          segmentedText: '新目标',
+          tags: undefined as unknown as string[],
+          validFrom: MOBILE_ANCHOR_DATE,
+          validTo: null,
+          createdAt: '2027-01-01T10:00:00.000+08:00',
+          invalidAt: null,
+          supersededBy: null,
+          status: 'active',
+          importance: 6,
+          confidence: 0.8,
+          evidenceCount: Number.NaN,
+          lastAccessedAt: '2027-01-01T13:00:00.000+08:00',
+          lastConfirmedAt: '2027-01-01T14:00:00.000+08:00',
+          pinned: false,
+          authority: 'user_explicit',
+          privacyLevel: 'standard',
+          deletedAt: null,
+          provenance: [
+            {
+              id: 1,
+              memoryId: 'tz-target',
+              sourceType: 'journals',
+              sourceId: MOBILE_ANCHOR_DATE,
+              sourceDate: MOBILE_ANCHOR_DATE,
+              sourceExcerpt: '摘录',
+              createdAt: '2027-01-01T10:00:00.000+08:00',
+            },
+          ],
+        },
+        {
+          id: 'tz-old',
+          memoryType: 'semantic',
+          domain: 'study',
+          title: '被替代旧记忆',
+          content: '待恢复',
+          segmentedText: '被替代',
+          tags: ['旧'],
+          validFrom: MOBILE_ANCHOR_DATE,
+          validTo: null,
+          createdAt: '2027-01-01T09:00:00.000+08:00',
+          invalidAt: '2027-01-01T15:00:00.000+08:00',
+          supersededBy: 'tz-target',
+          status: 'invalidated',
+          importance: 5,
+          confidence: 0.7,
+          evidenceCount: 0,
+          lastAccessedAt: null,
+          lastConfirmedAt: '2027-01-01T09:00:00.000+08:00',
+          pinned: false,
+          authority: 'ai_inferred',
+          privacyLevel: 'standard',
+          deletedAt: '2027-01-01T16:00:00.000+08:00',
+          provenance: [],
+        },
+      ],
+      pendingRuns: [
+        {
+          runId: 'tz-run',
+          sessionId: 'sess-tz',
+          assistantMessageId: 'msg-tz',
+          stateJson: '{}',
+          expectedVersions: undefined as unknown as [],
+          idempotencyKey: null,
+          status: 'awaiting_approval',
+          expiresAt: '2027-01-02T10:00:00.000+08:00',
+          createdAt: '2027-01-01T10:00:00.000+08:00',
+          updatedAt: '2027-01-01T11:00:00.000+08:00',
+        },
+      ],
+      auditLogs: [
+        {
+          id: 99,
+          targetTable: 'memory_items',
+          targetId: 'tz-target',
+          action: 'insert',
+          actor: 'user',
+          beforeJson: null,
+          afterJson: null,
+          reason: null,
+          createdAt: '2027-01-01T10:00:00.000+08:00',
+        },
+      ],
+    });
+
+    const profile = await aiRepo.getProfileField('tz_profile');
+    expect(profile?.createdAt).toBe('2027-01-01T02:00:00.000Z');
+    expect(profile?.updatedAt).toBe('2027-01-01T04:00:00.000Z');
+    expect(profile?.evidenceCount).toBe(1);
+    expect(profile?.evidenceRefs).toEqual([]);
+
+    const proposal = await aiRepo.getProfileProposal('tz-prop');
+    expect(proposal?.cooldownUntil).toBe('2027-01-08T02:00:00.000Z');
+    expect(proposal?.createdAt).toBe('2027-01-01T01:00:00.000Z');
+    expect(proposal?.resolvedAt).toBe('2027-01-01T03:00:00.000Z');
+    expect(proposal?.evidenceRefs).toEqual([]);
+
+    const target = await aiRepo.getMemoryItem('tz-target');
+    expect(target?.createdAt).toBe('2027-01-01T02:00:00.000Z');
+    expect(target?.lastAccessedAt).toBe('2027-01-01T05:00:00.000Z');
+    expect(target?.lastConfirmedAt).toBe('2027-01-01T06:00:00.000Z');
+    expect(target?.tags).toEqual([]);
+    expect(target?.evidenceCount).toBe(1);
+    expect(target?.provenance[0]?.createdAt).toBe('2027-01-01T02:00:00.000Z');
+
+    const oldRow = await driver.getFirstAsync<{ deleted_at: string | null; invalid_at: string | null }>(
+      'SELECT deleted_at, invalid_at FROM "memory_items" WHERE id = ?',
+      ['tz-old'],
+    );
+    expect(oldRow).toEqual({
+      deleted_at: '2027-01-01T08:00:00.000Z',
+      invalid_at: '2027-01-01T07:00:00.000Z',
+    });
+
+    const run = await aiRepo.getPendingRun('tz-run');
+    expect(run?.expiresAt).toBe('2027-01-02T02:00:00.000Z');
+    expect(run?.createdAt).toBe('2027-01-01T02:00:00.000Z');
+    expect(run?.updatedAt).toBe('2027-01-01T03:00:00.000Z');
+    expect(run?.expectedVersions).toEqual([]);
+
+    const restored = await aiRepo.restoreMemoryItem('tz-old', '2027-01-02T09:00:00.000+08:00');
+    expect(restored?.status).toBe('active');
+    expect(restored?.invalidAt).toBeNull();
+    expect(restored?.supersededBy).toBeNull();
+    expect(restored?.lastConfirmedAt).toBe('2027-01-02T01:00:00.000Z');
+
+    const logs = await aiRepo.listAuditLogs('memory_items', 'tz-target');
+    expect(logs[0]?.createdAt).toBe('2027-01-01T02:00:00.000Z');
+  });
+
+  it('内存驱动 closeAsync 等待进行中事务完成后再清空，且 getSnapshot/exportAiV2Snapshot 均在事务内原子读取', async () => {
+    const driver = createInMemorySqlDriver();
+    await ensureSchema(driver);
+
+    const events: string[] = [];
+    let notifyEntered: () => void = () => {};
+    const entered = new Promise<void>((resolve) => {
+      notifyEntered = resolve;
+    });
+    let releaseTx: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseTx = resolve;
+    });
+
+    const txPromise = driver.withTransactionAsync(async (tx) => {
+      events.push('tx-start');
+      await tx.runAsync(
+        'INSERT INTO "tasks" (ext_id, date, status, type, updated_at, deleted_at, payload) VALUES (?, ?, ?, ?, ?, NULL, ?)',
+        ['close-drain-task', MOBILE_ANCHOR_DATE, 'todo', 'single', ANCHOR_ISO, '{}'],
+      );
+      notifyEntered();
+      await gate;
+      events.push('tx-end');
+    });
+    await entered;
+    const closePromise = driver.closeAsync().then(() => {
+      events.push('closed');
+    });
+    await Promise.resolve();
+    expect(events).toEqual(['tx-start']);
+    releaseTx();
+    await Promise.all([txPromise, closePromise]);
+    expect(events).toEqual(['tx-start', 'tx-end', 'closed']);
+    expect(driver.getTableNames()).toEqual([]);
+
+    // 校验快照导出包裹在 withTransactionAsync 内
+    const txDriver = createInMemorySqlDriver();
+    await ensureSchema(txDriver);
+    let txCalls = 0;
+    const wrappedDriver: MobileSqlDriver = {
+      ...txDriver,
+      withTransactionAsync: <T,>(
+        fn: (tx: MobileSqlDriver) => Promise<T>,
+      ): Promise<T> => {
+        txCalls += 1;
+        return txDriver.withTransactionAsync(fn);
+      },
+    };
+    const colRepo = createCollectionRepository(wrappedDriver, { now: () => ANCHOR_ISO });
+    const aiRepo = createAiMemoryRepository(wrappedDriver, { now: () => ANCHOR_ISO });
+    await colRepo.getSnapshot();
+    await aiRepo.exportAiV2Snapshot();
+    expect(txCalls).toBe(2);
   });
 });

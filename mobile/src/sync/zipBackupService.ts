@@ -932,6 +932,16 @@ export async function importBackupZipBytes(
   const aiV2Snapshot = aiV2Bytes
     ? parseAiV2Snapshot(JSON.parse(utf8FatalDecoder.decode(aiV2Bytes)) as unknown)
     : null;
+  const normalizedAiV2Snapshot: AiV2SyncSnapshot | null = aiV2Snapshot
+    ? {
+        ...aiV2Snapshot,
+        pendingRuns: aiV2Snapshot.pendingRuns.map((run) =>
+          run.status === 'awaiting_approval'
+            ? { ...run, status: 'expired' as const }
+            : run,
+        ),
+      }
+    : null;
 
   const notesToWrite: Record<string, string> = {};
   let parsedMeta: Record<string, MobileNoteMeta> = {};
@@ -951,14 +961,26 @@ export async function importBackupZipBytes(
       continue;
     }
     if (entryName.startsWith('notes/')) {
+      if (!entryName.toLowerCase().endsWith('.md')) {
+        continue;
+      }
       const rel = normalizeNotePosixPath(entryName.slice('notes/'.length));
       notesToWrite[rel] = utf8FatalDecoder.decode(content);
     }
   }
 
   await internals.collections.replaceAllFromSnapshot(snapshot);
-  if (aiV2Snapshot) {
-    await internals.aiMemory.importOrMergeAiV2Snapshot(aiV2Snapshot, {
+  // 仅清空 6 张 AI v2 表（无论备份是否包含 ai-v2-snapshot.json），严禁触碰 sync_peers 与 agent_committed_idempotency。
+  await internals.driver.withTransactionAsync(async (tx) => {
+    await tx.runAsync('DELETE FROM "memory_provenance"');
+    await tx.runAsync('DELETE FROM "memory_items"');
+    await tx.runAsync('DELETE FROM "profile_revision_proposals"');
+    await tx.runAsync('DELETE FROM "user_profile_fields"');
+    await tx.runAsync('DELETE FROM "memory_audit_log"');
+    await tx.runAsync('DELETE FROM "agent_pending_runs"');
+  });
+  if (normalizedAiV2Snapshot) {
+    await internals.aiMemory.importOrMergeAiV2Snapshot(normalizedAiV2Snapshot, {
       nowIso: manifest.exportedAt,
     });
   }
@@ -976,10 +998,10 @@ export async function importBackupZipBytes(
     habits: Array.isArray(snapshot.habits) ? snapshot.habits.length : 0,
     journals: isPlainObject(snapshot.journals) ? Object.keys(snapshot.journals).length : 0,
     notes: shouldRestoreNotes ? Object.keys(notesToWrite).length : 0,
-    ...(aiV2Snapshot
+    ...(normalizedAiV2Snapshot
       ? {
-          userProfileFields: aiV2Snapshot.profileFields.length,
-          memoryItems: aiV2Snapshot.memories.length,
+          userProfileFields: normalizedAiV2Snapshot.profileFields.length,
+          memoryItems: normalizedAiV2Snapshot.memories.length,
         }
       : {}),
   };
@@ -1008,6 +1030,27 @@ export interface MobileZipBackupService
   getStoredBackupBytes: (fileUri: string) => Uint8Array | null;
 }
 
+interface ExpoFsDirLike {
+  uri?: string;
+  create?: (options?: { intermediates?: boolean; idempotent?: boolean }) => void;
+}
+
+interface ExpoFsFileLike {
+  uri: string;
+  create: (options?: { intermediates?: boolean; overwrite?: boolean }) => void;
+  write: (data: Uint8Array) => Promise<void> | void;
+  bytes: () => Promise<ArrayBufferLike | Uint8Array>;
+}
+
+interface ExpoFsModuleLike {
+  Paths?: {
+    document?: { uri?: string };
+    cache?: { uri?: string };
+  };
+  Directory?: new (base: { uri?: string }, name: string) => ExpoFsDirLike;
+  File?: new (dirOrUri: ExpoFsDirLike | string, name?: string) => ExpoFsFileLike;
+}
+
 /**
  * 创建移动端离线 `.zip` 备份导出/恢复服务（使用 Expo SDK 58 `Paths` / `Directory` / `File` 类 API，非原生环境回退内存存储）。
  */
@@ -1018,20 +1061,38 @@ export function createMobileZipBackupService(
   const getNowIso = deps.now ?? (() => new Date().toISOString());
 
   const persistZipToUri = async (fileName: string, bytes: Uint8Array): Promise<string> => {
+    let nativeTarget: {
+      dir: ExpoFsDirLike;
+      createDir: NonNullable<ExpoFsDirLike['create']>;
+      fileCtor: NonNullable<ExpoFsModuleLike['File']>;
+    } | null = null;
+
     try {
-      const fsMod = await import('expo-file-system');
+      const fsMod = (await import('expo-file-system')) as unknown as ExpoFsModuleLike;
       const base = fsMod.Paths?.document ?? fsMod.Paths?.cache;
-      if (base && typeof fsMod.Directory === 'function' && typeof fsMod.File === 'function') {
+      const hasBaseUri = typeof base?.uri === 'string' && base.uri.trim().length > 0;
+      if (hasBaseUri && typeof fsMod.Directory === 'function' && typeof fsMod.File === 'function') {
         const dir = new fsMod.Directory(base, 'qingzhu-backups');
-        dir.create({ intermediates: true, idempotent: true });
-        const file = new fsMod.File(dir, fileName);
-        file.create({ intermediates: true, overwrite: true });
-        await file.write(bytes);
-        return file.uri;
+        if (typeof dir.create === 'function') {
+          nativeTarget = {
+            dir,
+            createDir: dir.create.bind(dir),
+            fileCtor: fsMod.File,
+          };
+        }
       }
     } catch {
-      // 非原生环境回退至内存 URI。
+      nativeTarget = null;
     }
+
+    if (nativeTarget) {
+      nativeTarget.createDir({ intermediates: true, idempotent: true });
+      const file = new nativeTarget.fileCtor(nativeTarget.dir, fileName);
+      file.create({ intermediates: true, overwrite: true });
+      await file.write(bytes);
+      return file.uri;
+    }
+
     const fallbackUri = `file:///qingzhu-backups/${fileName}`;
     memoryBackupStore.set(fallbackUri, bytes);
     return fallbackUri;
