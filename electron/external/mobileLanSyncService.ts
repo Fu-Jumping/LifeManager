@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mergeWaterRecords } from '../../src/commands/waterModel';
-import { normalizeSettings } from '../../src/shared/settings';
+import { DEFAULT_SETTINGS, normalizeSettings } from '../../src/shared/settings';
 import type { AppSettings, DailyJournal, DailyWater, DBData } from '../../src/types';
 import { compareIsoTimestamps, isSoftDeleted } from '../../src/utils/syncFilters';
 import {
@@ -740,7 +740,7 @@ export function createMobileLanSyncService(
 
     // 合并 settings
     if (isPlainRecord(clientChanges.settings)) {
-      const baseSettings = currentSnapshot.settings ?? {};
+      const baseSettings: AppSettings = currentSnapshot.settings ?? DEFAULT_SETTINGS;
       const incomingSettings = clientChanges.settings as Partial<AppSettings>;
       const mergedSettings = normalizeSettings({
         ...baseSettings,

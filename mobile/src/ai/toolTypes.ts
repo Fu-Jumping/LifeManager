@@ -117,4 +117,4 @@ export const isNotDeletedRecord = (item: unknown): boolean => {
 };
 
 export const generateStableId = (prefix: string, nowIso: string, seed: number): string =>
-  `${prefix}-${nowIso.replace(/[-:.TZ+]/g, '').slice(0, 14)}-${seed}`;
+  `${prefix}-${nowIso.replace(/[-.TZ+]/g, '').replace(/:/g, '').slice(0, 14)}-${seed}`;

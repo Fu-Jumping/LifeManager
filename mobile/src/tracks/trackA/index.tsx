@@ -9,11 +9,18 @@ import {
 import { usePaperTheme } from '@/theme';
 import { AIAssistantScreen } from './ai/AIAssistantScreen';
 import { MemoryCenterScreen } from './ai/MemoryCenterScreen';
+import { AboutAndDiagnosticsScreen } from './settings/AboutAndDiagnosticsScreen';
 import { LanSyncScreen } from './settings/LanSyncScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
 
 export { createTrackAPlatformAdapter } from './adapterBootstrap';
-export { AIAssistantScreen, MemoryCenterScreen, SettingsScreen, LanSyncScreen };
+export {
+  AIAssistantScreen,
+  MemoryCenterScreen,
+  SettingsScreen,
+  LanSyncScreen,
+  AboutAndDiagnosticsScreen,
+};
 
 export const TrackAAIAssistantScreen: React.FC = () => <AIAssistantScreen />;
 
@@ -39,11 +46,17 @@ export const TrackASubScreen: React.FC<TrackASubScreenProps> = ({ screen }) => {
     );
   }
 
+  if (screen === 'diagnostics' || screen === 'about') {
+    return (
+      <View style={styles.flex} testID={`track-a-sub-${screen}`}>
+        <AboutAndDiagnosticsScreen variant={screen} onBack={() => router.back()} />
+      </View>
+    );
+  }
+
   const titleMap: Record<string, string> = {
     backup: '离线备份与恢复',
     'ai-settings': 'AI 密钥与模型',
-    diagnostics: '运行诊断',
-    about: '关于青竹',
   };
 
   return (

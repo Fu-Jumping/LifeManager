@@ -21,6 +21,25 @@
         "NSPhotoLibraryAddUsageDescription": "青竹需要相册写入权限以保存 1080px 纸面每日总结高清长图。",
         "NSPhotoLibraryUsageDescription": "青竹需要相册读取权限以添加饮食照片或导入本地记录图片。",
         "NSLocalNetworkUsageDescription": "青竹需要局域网权限以在同 Wi-Fi 下与电脑桌面端安全双向同步数据。"
+      },
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1"
+            ]
+          }
+        ]
       }
     },
     "android": {

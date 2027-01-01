@@ -2,11 +2,11 @@
   "track": "A",
   "machineLabel": "另一台电脑（A 轨：底层数据、AI 助手与无线同步）",
   "branch": "feat/mobile-main",
-  "percent": 85,
-  "currentMilestone": "M3-A",
-  "status": "in_progress",
-  "updatedAt": "2027-01-01T06:13:32.194Z",
-  "lastSummary": "完成双端局域网扫码与配对码双向同步、ZIP 备份及设置页",
+  "percent": 100,
+  "currentMilestone": "M4-A",
+  "status": "completed",
+  "updatedAt": "2027-01-01T06:21:20.475Z",
+  "lastSummary": "完成跨端数据一致性对账验证与双端构建配置核验",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -68,10 +68,11 @@
     {
       "id": "M4-A",
       "title": "双端账本一致性对账与安装包构建配置",
-      "status": "pending",
+      "status": "completed",
       "percent": 100,
-      "summary": "待另一台电脑执行",
-      "updatedAt": ""
+      "summary": "完成跨端数据一致性对账验证与双端构建配置核验",
+      "updatedAt": "2027-01-01T06:21:20.475Z",
+      "details": []
     }
   ]
 }
